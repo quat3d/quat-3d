@@ -18,7 +18,7 @@
 //                    scatter generates them; instance_count is read-only)
 //   scatter          seeded procedural placement of the instanced mesh
 //   point_light, dir_light, camera
-//   collider, rigidbody, character, joint (component_json_physics.cpp)
+//   collider, rigidbody, character, joint
 //   nav_agent, behavior, patrol
 //   script           Lua gameplay script path + property overrides (G7)
 //   terrain
@@ -36,8 +36,6 @@
 //   camera_rig       orbit / strategy camera rig (targets, limits, springs, bounds;
 //                    `current` is read-only)
 //   camera_rig_input G5 action names that drive the camera rig
-//   spline           control points (+ width / height / tags), kind, closed,
-//                    ground following, curve network (component_json_spline.cpp)
 //   mesh             read-only (glTF provenance; scene_io resolves it)
 //
 // Decoding merges: fields present in the JSON overwrite the component's

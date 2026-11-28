@@ -65,8 +65,34 @@ impl QuatServer {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use super::QuatServer;
     use crate::params::{SplineFitParams, SplinePoint, SplineSetParams, StrokePoint};
     use serde_json::json;
+
+    #[test]
+    fn the_group_offers_every_spline_method() {
+        let names: BTreeSet<String> = QuatServer::spline_tools()
+            .list_all()
+            .into_iter()
+            .map(|t| t.name.to_string())
+            .collect();
+        let expected: BTreeSet<String> = [
+            "spline_get",
+            "spline_set",
+            "spline_sample",
+            "spline_closest",
+            "spline_crossings",
+            "spline_offset",
+            "spline_network",
+            "spline_fit",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(names, expected);
+    }
 
     #[test]
     fn points_accept_both_forms_and_serialize_as_the_engine_reads_them() {

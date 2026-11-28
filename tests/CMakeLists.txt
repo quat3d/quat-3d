@@ -22,7 +22,7 @@ add_executable(engine_tests
 target_link_libraries(engine_tests PRIVATE
     engine_flags engine_editor_build engine_core engine_input engine_rhi engine_asset engine_scene
     engine_renderer engine_physics engine_animation engine_terrain engine_nav engine_net
-    engine_remote engine_remote_world engine_audio engine_weather engine_spline engine_script engine_cook
+    engine_remote engine_remote_world engine_audio engine_weather engine_script engine_cook
     engine_gltf_io game_world # gltf_io.hpp internals (fastgltf)
     engine_project engine_pack
     quat_asset_gen
@@ -94,6 +94,13 @@ elseif(CMAKE_NM)
 else()
     message(WARNING "binary-content checks (no texture encoder, no remote control): no nm found; not registered")
 endif()
+
+# Registration tables (S9): a file dropped into a registration directory is
+# registered without editing a list.
+add_test(NAME registration_generator
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/registration_generator
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/registration_generator_test.cmake)
 
 # Game packages carry the engine's LICENSE and THIRD_PARTY_NOTICES.md (#122):
 # scripts/package-release.sh with a real player (Linux: the layout under test
