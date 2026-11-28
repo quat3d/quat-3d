@@ -20,7 +20,7 @@ add_executable(engine_tests
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
     ${ENGINE_TEST_SOURCES})
 target_link_libraries(engine_tests PRIVATE
-    engine_flags engine_editor_build engine_core engine_rhi engine_asset engine_scene
+    engine_flags engine_editor_build engine_core engine_input engine_rhi engine_asset engine_scene
     engine_renderer engine_physics engine_animation engine_terrain engine_nav engine_net
     engine_remote engine_remote_world engine_audio engine_weather engine_script engine_cook
     engine_gltf_io game_world # gltf_io.hpp internals (fastgltf)
@@ -94,3 +94,20 @@ elseif(CMAKE_NM)
 else()
     message(WARNING "binary-content checks (no texture encoder, no remote control): no nm found; not registered")
 endif()
+
+# Game packages carry the engine's LICENSE and THIRD_PARTY_NOTICES.md (#122):
+# scripts/package-release.sh with a real player (Linux: the layout under test
+# runs ldd / patchelf on it). Skipped (77) without patchelf.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_program(QUAT_BASH_FOR_TESTS bash)
+    if(QUAT_BASH_FOR_TESTS)
+        add_test(NAME package_licences
+            COMMAND ${QUAT_BASH_FOR_TESTS} ${PROJECT_SOURCE_DIR}/tests/pack/package_licences_test.sh
+                    ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR} $<TARGET_FILE:quat-player-shipping>)
+        set_tests_properties(package_licences PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+endif()
+
+# Engine SDK guards: install, self-contained public headers, the SDK
+# consumer, refusals, layering (ROADMAP P8).
+add_subdirectory(sdk)
