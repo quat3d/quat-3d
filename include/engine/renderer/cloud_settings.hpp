@@ -20,7 +20,7 @@ struct CloudSettings {
     float bottom_km    = 1.5F;  // shell bottom altitude above the ground
     float thickness_km = 2.5F;  // shell thickness
     float size_km      = 10.0F; // base feature ("puff") size
-    float detail       = 0.4F;  // edge erosion strength (0..1)
+    float detail       = 0.5F;  // edge erosion strength (0..1)
     float wind_speed   = 12.0F; // drift speed, m/s
     float wind_dir_deg = 35.0F; // world-space heading the clouds drift toward
     bool  shadows      = true;  // with weather: clouds shadow the sun (R13.1)

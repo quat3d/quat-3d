@@ -31,9 +31,14 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
 - **Shape** (`lib/clouds.slang`): coverage, cloud type (stratus,
   stratocumulus, cumulus) and precipitation come from the weather
   (`weather.cloud_cover`, `weather.precipitation`) and the `clouds` render
-  settings. The weather noise varies them over the world. Height profiles
-  per type; coverage carves the base shape; curl-distorted detail erodes the
-  edges (wisps at the base, billows at the top). A closing sky turns toward
+  settings. The weather noise varies them over the world. Coverage carves
+  the base shape, narrowed with height by a per-type vertical profile
+  (Nubis 2017): every cloud has a flat base, then narrows like a dome whose
+  top rises with the type (stratus: the bottom fifth of the shell; cumulus:
+  all of it), so only the strongest noise cores tower into rounded tops.
+  What survives is renormalised, so cores are optically thick (dark bases)
+  whatever the coverage. Curl-distorted detail erodes the edges (wisps at
+  the base, billows at the top). A closing sky turns toward
   layered cloud; rain clouds are thicker. A thin **cirrus** layer (single
   scattering of a slab) sits at `cirrus_altitude_km`.
 - **Light**: energy-conserving integration of each step, a dual-lobe
@@ -64,7 +69,7 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
 | `density` | 24 /km | Extinction at full density |
 | `bottom_km`, `thickness_km` | 1.5, 2.5 | The cloud layer |
 | `size_km` | 10 | Base feature size |
-| `detail` | 0.4 | Edge erosion |
+| `detail` | 0.5 | Edge erosion |
 | `type` | 0.8 | 0 stratus, 0.5 stratocumulus, 1 cumulus |
 | `cirrus_coverage`, `cirrus_altitude_km`, `cirrus_opacity` | 0.35, 9, 0.35 | Cirrus layer |
 | `march_steps` | 48 | Samples of a vertical ray (twice as many at the horizon) |

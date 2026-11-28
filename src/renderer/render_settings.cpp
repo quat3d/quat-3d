@@ -310,7 +310,7 @@ constexpr std::array k_core_fields = {
     RenderSettingDesc{"clouds", "size_km", "puff size", T::number, 1.0F, 80.0F, 10.0F, "km",
                       "Base size of the cloud shapes",
                       &field_ref<&S::clouds, &CloudSettings::size_km>},
-    RenderSettingDesc{"clouds", "detail", "detail", T::number, 0.0F, 1.0F, 0.4F, "",
+    RenderSettingDesc{"clouds", "detail", "detail", T::number, 0.0F, 1.0F, 0.5F, "",
                       "Edge erosion strength",
                       &field_ref<&S::clouds, &CloudSettings::detail>},
     RenderSettingDesc{"clouds", "wind_speed", "wind speed", T::number, 0.0F, 100.0F, 12.0F, "m/s",

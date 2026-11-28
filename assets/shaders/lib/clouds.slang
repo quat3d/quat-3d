@@ -60,15 +60,23 @@ public float cloud_phase(CloudLayer L, float cos_theta, float c_pow) {
                 L.phase.z);
 }
 
-// Type-dependent height profile (GPU Pro 7): stratus hug the base,
-// stratocumulus fill the lower half, cumulus tower to the top. `h` is the
-// height fraction in the shell, `type` 0 stratus .. 0.5 stratocumulus .. 1
-// cumulus.
+// Type-dependent vertical profile (Schneider, GPU Pro 7 and "Nubis:
+// Authoring Real-Time Volumetric Cloudscapes", SIGGRAPH 2017): the fraction
+// of the local coverage left at height fraction `h`. It scales the coverage
+// threshold, not the shape: a cell exists where the base noise beats
+// 1 - coverage x profile, so the profile carves a flat base (a sharp ramp
+// over the bottom 5 %) and narrows the cloud upward like a dome, so only the
+// strongest noise cores tower into rounded tops. The dome's top rises with
+// the cloud type: 0 stratus (the bottom ~22 % of the shell), 0.5
+// stratocumulus (~60 %), 1 cumulus (the whole shell).
+// Smallest coverage the density is renormalised by (cloud_density).
+public static const float CLOUD_MIN_RENORM = 0.2;
+
 public float cloud_height_profile(float h, float type) {
-    float stratus = saturate(remap(h, 0.0, 0.07, 0.0, 1.0)) * saturate(remap(h, 0.15, 0.3, 1.0, 0.0));
-    float strato = saturate(remap(h, 0.0, 0.2, 0.0, 1.0)) * saturate(remap(h, 0.35, 0.65, 1.0, 0.0));
-    float cumulus = saturate(remap(h, 0.0, 0.1, 0.0, 1.0)) * saturate(remap(h, 0.6, 0.95, 1.0, 0.0));
-    return type < 0.5 ? lerp(stratus, strato, type * 2.0) : lerp(strato, cumulus, type * 2.0 - 1.0);
+    float base = saturate(remap(h, 0.0, 0.05, 0.0, 1.0));
+    float top = lerp(0.22, 1.0, saturate(type));
+    float r = saturate(h / top);
+    return base * sqrt(saturate(1.0 - r * r));
 }
 
 // Local weather at world-anchored xz (km): x coverage, y type, z
@@ -107,10 +115,16 @@ public float cloud_density(CloudLayer L, Texture3D base, Texture3D detail, Textu
     float4 b = base.SampleLevel(samp, anchored * L.scale.x, 0.0);
     float low_fbm = b.g * 0.625 + b.b * 0.25 + b.a * 0.125;
     float shape = saturate(remap(saturate(remap(b.r, low_fbm - 1.0, 1.0, 0.0, 1.0)),
-                                 CLOUD_SHAPE_LO, CLOUD_SHAPE_HI, 0.0, 1.0)) * profile;
-    // Coverage carves the shape and scales what remains (Schneider 2015):
-    // sparse skies get small, thin cumuli rather than faint giant ones.
-    float d = saturate(remap(shape, 1.0 - w.x, 1.0, 0.0, 1.0)) * w.x;
+                                 CLOUD_SHAPE_LO, CLOUD_SHAPE_HI, 0.0, 1.0));
+    // Coverage, narrowed with height by the profile, carves the shape
+    // (Schneider 2015 / Nubis 2017). What survives is renormalised to 0..1,
+    // so the cores of small and large clouds alike are optically thick:
+    // dark flat bases, bright billowing tops.
+    // The renormalisation's gain is capped (1 / CLOUD_MIN_RENORM): where the
+    // dome narrows to nothing it would otherwise amplify the 8-bit noise's
+    // filtering error without bound, so tops fade softly instead.
+    float cov = w.x * profile;
+    float d = saturate((shape - (1.0 - cov)) / max(cov, CLOUD_MIN_RENORM));
     if (d <= 0.0 || cheap) return d * (1.0 + 2.0 * w.z);
 
     // Curl-distorted detail, stronger toward the base (wisps).

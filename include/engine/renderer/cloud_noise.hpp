@@ -63,6 +63,11 @@ struct Volumes {
     std::vector<glm::u8vec4> detail;  // k_detail_size³
     std::vector<glm::u8vec4> curl;    // k_curl_size²
     std::vector<glm::u8vec4> weather; // k_weather_size²
+    // Fractional bits of the filter weights when sampled (0 = exact). Vulkan
+    // lets linear filtering quantise them to the device's
+    // subTexelPrecisionBits (at least 4; 8 on lavapipe); a GPU comparison
+    // sets it so the reference filters as the device does.
+    std::uint32_t sub_texel_bits = 0;
 };
 
 // Bakes every texture on the CPU (multi-threaded; ~1 s in release). With
@@ -72,10 +77,11 @@ struct Volumes {
 
 // Trilinear / bilinear REPEAT sampling of a baked texture at normalised
 // coordinates, as a Vulkan linear sampler with REPEAT addressing filters it
-// (texel centres at (i + 0.5) / size). Returns values in [0, 1].
+// (texel centres at (i + 0.5) / size). Returns values in [0, 1]. With
+// `sub_texel_bits` > 0 the weights are rounded to that many fractional bits.
 [[nodiscard]] glm::vec4 sample3d(const std::vector<glm::u8vec4>& texels, std::uint32_t size,
-                                 glm::vec3 uvw);
+                                 glm::vec3 uvw, std::uint32_t sub_texel_bits = 0);
 [[nodiscard]] glm::vec4 sample2d(const std::vector<glm::u8vec4>& texels, std::uint32_t size,
-                                 glm::vec2 uv);
+                                 glm::vec2 uv, std::uint32_t sub_texel_bits = 0);
 
 } // namespace engine::renderer::cloud_noise

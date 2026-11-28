@@ -159,12 +159,24 @@ TEST(CloudLayer, FollowsSettingsWeatherAndLights) {
 }
 
 TEST(CloudLayer, HeightProfilesFollowTheType) {
-    // Stratus hug the base; cumulus reach the top of the shell.
+    // Stratus hug the base; cumulus reach the top of the shell. Every type
+    // has a flat base (full coverage from 5 % of the shell up) and narrows
+    // upward like a dome, monotonically, so tops are rounded.
     EXPECT_GT(cr::height_profile(0.1F, 0.0F), 0.5F);
     EXPECT_EQ(cr::height_profile(0.5F, 0.0F), 0.0F);
-    EXPECT_GT(cr::height_profile(0.5F, 1.0F), 0.9F);
+    EXPECT_GT(cr::height_profile(0.5F, 1.0F), 0.85F);
+    EXPECT_GT(cr::height_profile(0.9F, 1.0F), 0.3F);
     EXPECT_EQ(cr::height_profile(0.0F, 1.0F), 0.0F);
     EXPECT_EQ(cr::height_profile(1.0F, 1.0F), 0.0F);
+    for (const float type : {0.0F, 0.5F, 1.0F}) {
+        EXPECT_GT(cr::height_profile(0.06F, type), 0.95F) << "flat base, type " << type;
+        float prev = 2.0F;
+        for (float h = 0.06F; h < 1.0F; h += 0.02F) {
+            const float p = cr::height_profile(h, type);
+            EXPECT_LE(p, prev + 1e-6F) << "h " << h << " type " << type;
+            prev = p;
+        }
+    }
 }
 
 } // namespace

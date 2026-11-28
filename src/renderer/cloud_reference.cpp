@@ -16,9 +16,11 @@ namespace {
 // the base volume's Perlin octave spans tile / 4 (about 2.5 x size_km / 4
 // per cloud cluster), its Worley octaves tile / 8 .. tile / 128 (billows).
 constexpr float k_base_tile_per_size = 2.5F;
-constexpr float k_detail_tile_per_base = 1.0F / 14.0F;
+constexpr float k_detail_tile_per_base = 1.0F / 8.0F;
 constexpr float k_weather_tile_per_size = 7.0F;
 constexpr float k_curl_km = 0.25F;     // detail displacement by the curl field
+// lib/clouds.slang CLOUD_MIN_RENORM: the density renormalisation's largest gain is 1 / this.
+constexpr float k_cloud_min_renorm = 0.2F;
 constexpr float k_cirrus_tile_km = 45.0F;
 constexpr float k_cirrus_drift = 2.5F; // jet-stream winds aloft vs the cumulus drift
 constexpr float k_detail_drift = 0.35F; // detail churns faster than the base
@@ -88,14 +90,10 @@ float cloud_phase(const CloudLayerGpu& l, float cos_theta, float c_pow) {
 
 float height_profile(float h, float type) {
     using cloud_noise::remap;
-    const float stratus = saturate(remap(h, 0.0F, 0.07F, 0.0F, 1.0F)) *
-                          saturate(remap(h, 0.15F, 0.3F, 1.0F, 0.0F));
-    const float strato = saturate(remap(h, 0.0F, 0.2F, 0.0F, 1.0F)) *
-                         saturate(remap(h, 0.35F, 0.65F, 1.0F, 0.0F));
-    const float cumulus = saturate(remap(h, 0.0F, 0.1F, 0.0F, 1.0F)) *
-                          saturate(remap(h, 0.6F, 0.95F, 1.0F, 0.0F));
-    return type < 0.5F ? mix(stratus, strato, type * 2.0F)
-                       : mix(strato, cumulus, type * 2.0F - 1.0F);
+    const float base = saturate(remap(h, 0.0F, 0.05F, 0.0F, 1.0F));
+    const float top = mix(0.22F, 1.0F, saturate(type));
+    const float r = saturate(h / top);
+    return base * std::sqrt(saturate(1.0F - r * r));
 }
 
 glm::vec3 integrate_step(const glm::vec3& s, float sigma_t, float dt, float& trans) {
@@ -128,10 +126,12 @@ namespace {
 [[nodiscard]] glm::vec3 weather(const CloudLayerGpu& l, const cloud_noise::Volumes& n,
                                 glm::vec2 xz) {
     const glm::vec2 p = xz + glm::vec2(l.offset.x, l.offset.y);
-    const glm::vec4 w0 = cloud_noise::sample2d(n.weather, cloud_noise::k_weather_size, p * l.scale.z);
+    const glm::vec4 w0 = cloud_noise::sample2d(n.weather, cloud_noise::k_weather_size, p * l.scale.z,
+                                                    n.sub_texel_bits);
     const glm::vec2 q =
         glm::vec2(0.8F * p.x - 0.6F * p.y, 0.6F * p.x + 0.8F * p.y) * (l.scale.z * 2.71F);
-    const glm::vec4 w1 = cloud_noise::sample2d(n.weather, cloud_noise::k_weather_size, q + 0.37F);
+    const glm::vec4 w1 = cloud_noise::sample2d(n.weather, cloud_noise::k_weather_size, q + 0.37F,
+                                                    n.sub_texel_bits);
     const float field = w0.r * 0.7F + w1.r * 0.3F - 0.5F;
     const float global = l.shell.z;
     const float spread = 2.2F * std::min(global, 1.0F - global) + 0.15F;
@@ -153,21 +153,24 @@ float density(const CloudLayerGpu& l, const cloud_noise::Volumes& n, const glm::
     const float profile = height_profile(h, w.y);
     if (profile <= 0.0F) return 0.0F;
     const glm::vec3 anchored(p.x + l.offset.x, p.y, p.z + l.offset.y);
-    const glm::vec4 b = cloud_noise::sample3d(n.base, cloud_noise::k_base_size, anchored * l.scale.x);
+    const glm::vec4 b = cloud_noise::sample3d(n.base, cloud_noise::k_base_size, anchored * l.scale.x,
+                                                n.sub_texel_bits);
     const float low_fbm = b.g * 0.625F + b.b * 0.25F + b.a * 0.125F;
     const float shape =
         saturate(remap(saturate(remap(b.r, low_fbm - 1.0F, 1.0F, 0.0F, 1.0F)),
-                       cloud_noise::k_shape_lo, cloud_noise::k_shape_hi, 0.0F, 1.0F)) *
-        profile;
-    float d = saturate(remap(shape, 1.0F - w.x, 1.0F, 0.0F, 1.0F)) * w.x;
+                       cloud_noise::k_shape_lo, cloud_noise::k_shape_hi, 0.0F, 1.0F));
+    const float cov = w.x * profile;
+    float d = saturate((shape - (1.0F - cov)) / std::max(cov, k_cloud_min_renorm));
     if (d <= 0.0F || cheap) return d * (1.0F + 2.0F * w.z);
     const glm::vec4 cu = cloud_noise::sample2d(n.curl, cloud_noise::k_curl_size,
-                                               glm::vec2(anchored.x, anchored.z) * l.scale.x * 4.0F);
+                                               glm::vec2(anchored.x, anchored.z) * l.scale.x * 4.0F,
+                                               n.sub_texel_bits);
     const glm::vec2 c = glm::vec2(cu.r, cu.g) * 2.0F - 1.0F;
     glm::vec3 q(anchored.x + l.offset.z, p.y, anchored.z + l.offset.w);
     q.x += c.x * l.scale.w * (1.0F - h);
     q.z += c.y * l.scale.w * (1.0F - h);
-    const glm::vec4 dn = cloud_noise::sample3d(n.detail, cloud_noise::k_detail_size, q * l.scale.y);
+    const glm::vec4 dn = cloud_noise::sample3d(n.detail, cloud_noise::k_detail_size, q * l.scale.y,
+                                                 n.sub_texel_bits);
     const float high_fbm = dn.r * 0.625F + dn.g * 0.25F + dn.b * 0.125F;
     const float erode = mix(high_fbm, 1.0F - high_fbm, saturate(h * 6.0F));
     d = saturate(remap(d, erode * l.medium.z, 1.0F, 0.0F, 1.0F));

@@ -57,6 +57,15 @@ template <typename Fn> void parallel_slices(std::uint32_t count, Fn fn) {
     return glm::vec4(t[i]) * (1.0F / 255.0F);
 }
 
+// Rounds filter weights to `bits` fractional bits (0: exact), as a device
+// with subTexelPrecisionBits = bits may.
+template <typename V>
+[[nodiscard]] V quantise_weights(V f, std::uint32_t bits) {
+    if (bits == 0) return f;
+    const float scale = static_cast<float>(1U << std::min(bits, 23U));
+    return glm::round(f * scale) / scale;
+}
+
 } // namespace
 
 glm::uvec3 pcg3d(glm::uvec3 v) {
@@ -223,10 +232,11 @@ Volumes bake_cpu(std::uint32_t base_only_slices) {
     return out;
 }
 
-glm::vec4 sample3d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, glm::vec3 uvw) {
+glm::vec4 sample3d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, glm::vec3 uvw,
+                   std::uint32_t sub_texel_bits) {
     const glm::vec3 t = uvw * static_cast<float>(size) - 0.5F;
     const glm::vec3 fl = glm::floor(t);
-    const glm::vec3 f = t - fl;
+    const glm::vec3 f = quantise_weights(t - fl, sub_texel_bits);
     const glm::ivec3 i0(fl);
     const auto s = static_cast<int>(size);
     auto at = [&](int x, int y, int z) {
@@ -240,10 +250,11 @@ glm::vec4 sample3d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, g
     return glm::mix(glm::mix(x00, x10, f.y), glm::mix(x01, x11, f.y), f.z);
 }
 
-glm::vec4 sample2d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, glm::vec2 uv) {
+glm::vec4 sample2d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, glm::vec2 uv,
+                   std::uint32_t sub_texel_bits) {
     const glm::vec2 t = uv * static_cast<float>(size) - 0.5F;
     const glm::vec2 fl = glm::floor(t);
-    const glm::vec2 f = t - fl;
+    const glm::vec2 f = quantise_weights(t - fl, sub_texel_bits);
     const glm::ivec2 i0(fl);
     const auto s = static_cast<int>(size);
     auto at = [&](int x, int y) {

@@ -257,7 +257,7 @@ pub struct CloudParams {
     /// Base size of cloud features, km, 1..80 (default 10).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_km: Option<f64>,
-    /// Edge erosion / wispiness, 0..1 (default 0.4).
+    /// Edge erosion / wispiness, 0..1 (default 0.5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<f64>,
     /// Drift speed, m/s, 0..100 (default 12). Ignored while the scene has a weather (its wind drives the clouds).
