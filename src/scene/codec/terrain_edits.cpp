@@ -12,13 +12,14 @@
 namespace engine::scene::codec {
 
 std::expected<void, core::Error> register_terrain_edits(ComponentRegistry& registry) {
-    // Right after `terrain` (1700), whose entity it lives on.
+    // After `terrain`: the stamps are in its local frame, on its entity.
     ComponentCodec codec{.name = "terrain_edits",
                          .summary = "The terrain's ordered edit stamps (flatten, raise, lower, "
                                     "smooth, paint) in terrain-local metres",
                          .addable = true,
                          .writable = true,
-                         .order = 1750};
+                         .order = 1750,
+                         .after = {"terrain"}};
     return registry.add(detail::field_codec<TerrainEditLayer>(
         std::move(codec), encode_terrain_edits, decode_terrain_edits));
 }

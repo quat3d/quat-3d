@@ -19,6 +19,8 @@ struct ComponentInspector<scene::CameraRigInput> {
 void register_camera_rig_input_inspector(InspectorRegistry& registry) {
     registry.add({.name = "camera_rig_input",
                   .order = 900,
+                  .after = {"camera_rig"},
+                  .icon = icon::orbit,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::CameraRigInput>(state, r, e, true);
         }});

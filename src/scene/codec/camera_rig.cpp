@@ -26,7 +26,8 @@ std::expected<void, core::Error> register_camera_rig(ComponentRegistry& registry
                          .summary = "Orbit / strategy camera rig driving the entity: focus, yaw, pitch eased with zoom, distance, springs, ground following, bounds",
                          .addable = true,
                          .writable = true,
-                         .order = 2700};
+                         .order = 2700,
+                         .after = {"camera"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const CameraRig& c = r.get<CameraRig>(e);
         return json(detail::encode_camera_rig(c));

@@ -54,6 +54,7 @@ add_library(engine_scene STATIC
     world_clock.cpp
     world_clock_json.cpp
     world_clock_api.cpp
+    sun_source.cpp
     bounds.cpp
     view_clip.cpp)
 # EnTT is PUBLIC: components.hpp exposes entt types (Parent/Children) to consumers.
