@@ -257,7 +257,7 @@ JSON-RPC over loopback TCP to the engine.
     the camera (the standard approach for dense ground cover).
   - **R9.4 Instance culling + LOD.** GPU frustum/occlusion culling per
     instance (with R6) and distance fade / LOD selection.
-  - **R9.5 Placement along curves, on surfaces, masks and brushes**
+  - ✅ **R9.5 Placement along curves, on surfaces, masks and brushes**
     (design: [`docs/design/cozy-builder.md` §4.5](docs/design/cozy-builder.md#45-placement-along-curves-on-surfaces-and-brushes-r95)).
     Scatter domains beyond rect / circle: along a G18 spline or curve
     network (1D spacing with jitter, bands across the curve, tangent / normal
@@ -266,7 +266,11 @@ JSON-RPC over loopback TCP to the engine.
     (distance to curves, polygons, volumes; G19 paint channels); a
     `ScatterBrush` of replayable add / erase strokes, each seeded, so undo
     is popping a stroke. Deterministic as R9.2. *(needs G18.1, G19.1 for
-    paint masks)*
+    paint masks)* Done: `docs/scatter.md`; bit-identical on every platform.
+    The paint-mask input (`ScatterGround::paint`) and the surface resolver
+    (`ScatterSources::mesh`, for `DynamicMesh` ids) are in place; G19.1 and
+    R23.2 wire them to their stores when they land (`RemoteBridge`).
+    Raycast projection onto colliders (design §4.5) is not part of it.
 - [ ] **R10 — GPU compute migration.** Move data-parallel work to compute
   passes (CLAUDE.md "GPU compute first"):
   - ✅ **R10.1 Clustered light culling on the GPU.** (cycle 1) Phase 7.2 shipped a flat

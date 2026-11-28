@@ -127,10 +127,17 @@ struct Inputs {
         }
         case ScatterArea::curve: {
             in.curve_splines = referenced_splines(r, e, in.scatter->curve.source);
+            // How far placements reach from the curve: the widest band, with
+            // relative bands in half widths of the widest point.
+            float half_width = 0.0F;
+            for (const entt::entity se : in.curve_splines) {
+                for (const SplinePoint& p : r.get<const Spline>(se).points) half_width = std::max(half_width, p.width);
+            }
+            half_width = std::min(half_width, spline::k_max_width) * 0.5F;
             float across = 0.0F;
             for (const ScatterBand& b : in.scatter->curve.bands) {
                 const float m = std::max(std::abs(b.across.x), std::abs(b.across.y));
-                across = std::max(across, b.relative ? m * spline::k_max_width : m);
+                across = std::max(across, b.relative ? m * half_width : m);
             }
             grow_by_splines(r, in.curve_splines, std::min(across, 1.0e4F) + 2.0F, in.has_region, in.region);
             break;
@@ -297,6 +304,20 @@ std::shared_ptr<const SurfaceMesh> primitive_surface(std::string_view id) {
         return cache[i];
     }
     return nullptr;
+}
+
+std::uint32_t next_stroke_seed(const ScatterBrush& brush) {
+    Fnv64 h;
+    h.u64(brush.strokes.size());
+    h.u32(brush.strokes.empty() ? 0U : brush.strokes.back().seed);
+    const auto seed = static_cast<std::uint32_t>(h.value() ^ (h.value() >> 32U));
+    return seed == 0 ? 1U : seed;
+}
+
+std::size_t undo_strokes(ScatterBrush& brush, std::size_t count) {
+    const std::size_t removed = std::min(count, brush.strokes.size());
+    brush.strokes.resize(brush.strokes.size() - removed);
+    return removed;
 }
 
 std::size_t scatter_system(entt::registry& registry, const ScatterGround& ground, const ScatterSources& sources) {

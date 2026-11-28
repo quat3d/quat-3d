@@ -17,6 +17,7 @@ add_library(engine_script STATIC
     script_api_services.cpp
     script_api_input.cpp
     script_api_spline.cpp
+    script_api_scatter.cpp
     script_source.cpp
     script_runtime.cpp
     script_files.cpp)

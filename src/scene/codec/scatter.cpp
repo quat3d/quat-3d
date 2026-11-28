@@ -1,4 +1,5 @@
-// Codec component `scatter`: Seeded procedural placement of the entity's instanced mesh on the terrain.
+// Codec component `scatter`: Seeded procedural placement of the entity's instanced mesh on the
+// terrain (R9.2), along curves or on a surface (R9.5; `curve` / `surface`, scatter_json.cpp).
 // Registered by the generated engine_components.cpp (ROADMAP S9); see
 // include/engine/scene/component_registry.hpp and src/scene/codec/README.md.
 
@@ -12,6 +13,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/scatter.hpp"
 #include "scene/component_json_internal.hpp"
+#include "scene/scatter_json.hpp"
 
 namespace engine::scene::codec {
 
@@ -22,7 +24,9 @@ using core::EnumName;
 using core::JsonFields;
 
 constexpr EnumName<ScatterArea> k_scatter_areas[] = {{"rect", ScatterArea::rect},
-                                                     {"circle", ScatterArea::circle}};
+                                                     {"circle", ScatterArea::circle},
+                                                     {"curve", ScatterArea::curve},
+                                                     {"surface", ScatterArea::surface}};
 constexpr EnumName<ScatterPattern> k_scatter_patterns[] = {
     {"poisson", ScatterPattern::poisson}, {"jittered_grid", ScatterPattern::jittered_grid}};
 
@@ -30,13 +34,13 @@ constexpr EnumName<ScatterPattern> k_scatter_patterns[] = {
 
 std::expected<void, core::Error> register_scatter(ComponentRegistry& registry) {
     ComponentCodec codec{.name = "scatter",
-                         .summary = "Seeded procedural placement of the entity's instanced mesh on the terrain",
+                         .summary = "Seeded procedural placement of the entity's instanced mesh on the terrain, along curves or on a surface",
                          .addable = true,
                          .writable = true,
                          .order = 500};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const Scatter& sc = r.get<Scatter>(e);
-        return json({{"seed", sc.seed},
+        json out({{"seed", sc.seed},
                      {"area", enum_name(k_scatter_areas, sc.area)},
                      {"size", json::array({sc.size.x, sc.size.y})},
                      {"radius", sc.radius},
@@ -51,6 +55,10 @@ std::expected<void, core::Error> register_scatter(ComponentRegistry& registry) {
                      {"slope", json::array({sc.slope_deg.x, sc.slope_deg.y})},
                      {"height", json::array({sc.height_m.x, sc.height_m.y})},
                      {"max_instances", sc.max_instances}});
+        // The R9.5 domain settings are written with the domain that uses them.
+        if (sc.area == ScatterArea::curve) out["curve"] = encode_scatter_curve(sc.curve);
+        if (sc.area == ScatterArea::surface) out["surface"] = encode_scatter_surface(sc.surface);
+        return out;
     };
     codec.apply = [](entt::registry& r, entt::entity e, const json& v, bool strict)
         -> std::expected<void, core::Error> {
@@ -81,6 +89,8 @@ std::expected<void, core::Error> register_scatter(ComponentRegistry& registry) {
             read_range(f, "slope", s.slope_deg, 0.0F, 90.0F);
             read_range(f, "height", s.height_m, -100000.0F, 100000.0F);
             f.integer("max_instances", s.max_instances, 0, static_cast<std::int64_t>(k_max_instances));
+            decode_scatter_curve(f, "curve", s.curve);
+            decode_scatter_surface(f, "surface", s.surface);
         });
     };
     codec.remove = [](entt::registry& r, entt::entity e) {

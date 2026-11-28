@@ -62,6 +62,7 @@ void register_api(LuaVm& vm, ApiContext& ctx) {
     register_services(vm, ctx);
     register_input(vm, ctx);
     register_spline(vm, ctx);
+    register_scatter(vm, ctx);
 }
 
 } // namespace detail

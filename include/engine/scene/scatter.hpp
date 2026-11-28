@@ -28,6 +28,7 @@
 #include <entt/entity/fwd.hpp>
 #include <glm/glm.hpp>
 
+#include "engine/core/json_fields.hpp"
 #include "engine/scene/components.hpp"
 
 namespace engine::terrain {
@@ -109,6 +110,21 @@ struct ScatterSources {
 // run it after transform_system. Returns the number of entities regenerated.
 std::size_t scatter_system(entt::registry& registry, const ScatterGround& ground,
                            const ScatterSources& sources = {});
+
+// The seed a new stroke gets when its caller gives none (remote, Lua,
+// editor): a hash of the brush's stroke count and last seed, never 0, so
+// repeating the same edits reproduces the same seeds.
+[[nodiscard]] std::uint32_t next_stroke_seed(const ScatterBrush& brush);
+
+// Reads a stroke's `op` (add | erase), `radius`, `density`, `strength` and
+// `seed` from request parameters (the remote and script APIs share these
+// checks; the centre is theirs to read). `has_seed` tells whether a seed was
+// given (otherwise use next_stroke_seed). Errors are recorded on `fields`.
+void read_stroke_options(core::JsonFields& fields, ScatterStroke& stroke, bool& has_seed);
+
+// Removes the last `count` strokes (undo); returns how many were removed.
+// scatter_system regenerates the layer exactly as it was before them.
+std::size_t undo_strokes(ScatterBrush& brush, std::size_t count = 1);
 
 // Why an entity's scatter placed nothing it was asked to (a curve domain
 // with no matching spline, an unknown surface mesh, an invalid spline), or

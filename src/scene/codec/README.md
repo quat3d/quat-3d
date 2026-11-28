@@ -35,7 +35,7 @@ Engine components use steps of 100:
 
 | order | components |
 |---|---|
-| 100–800 | transform, primitive, material, instanced_mesh, scatter, point_light, dir_light, camera |
+| 100–800 | transform, primitive, material, instanced_mesh, scatter, scatter_masks (510), scatter_brush (520), point_light, dir_light, camera |
 | 900–1200 | collider, rigidbody, character, joint |
 | 1300–1600 | nav_agent, behavior, patrol, script |
 | 1700–2200 | terrain, grass, weather, particle_emitter, world_clock, net_replicated |

@@ -47,6 +47,7 @@ add_library(engine_scene STATIC
     scatter_mask.cpp
     scatter_brush.cpp
     scatter_system.cpp
+    scatter_json.cpp
     instanced_mesh.cpp
     instanced_mesh_resolve.cpp
     ground_placement.cpp
