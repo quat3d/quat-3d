@@ -26,7 +26,10 @@ struct Triangulation {
 // Triangulates one polygon (outer ring + holes, any orientation). Refuses
 // fewer than 3 outer points, non-finite coordinates, and input whose
 // triangles do not cover its area (self-intersecting rings: run repair()
-// first) with a precise error.
+// first) with a precise error. The result is conforming: every point is a
+// vertex (unless it repeats another point's position) and none lies inside
+// another triangle's edge, so meshes sharing a ring with it weld without
+// T-junctions (earcut skips collinear points; they are split back in).
 [[nodiscard]] std::expected<Triangulation, core::Error> triangulate(const Polygon& polygon);
 
 } // namespace engine::geometry

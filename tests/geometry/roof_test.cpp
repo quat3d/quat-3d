@@ -1,4 +1,7 @@
+#include <array>
 #include <cmath>
+#include <map>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -76,6 +79,41 @@ TEST(GeometryRoof, GableEndsAreVerticalAndSeparateMaterial) {
     EXPECT_NEAR(submesh_area(*roof, roof->submeshes[0]), 2.0 * 6.0 * std::sqrt(4.0 + 1.0), 1e-4);
 }
 
+namespace {
+
+// A roof is watertight above its eaves: every edge is shared by exactly two
+// triangles (compared by exact vertex position, so a rim the cap and the
+// slopes compute differently, or a T-junction, shows up as an open edge),
+// except the eave edges at base height.
+void expect_watertight_above_eaves(const MeshData& m, float eave_height) {
+    using P = std::array<float, 3>;
+    std::map<std::pair<P, P>, int> edges;
+    auto pos = [&](std::uint32_t i) {
+        const glm::vec3 v = m.vertices[i].position;
+        return P{v.x, v.y, v.z};
+    };
+    for (std::size_t t = 0; t < m.triangle_count(); ++t) {
+        for (int e = 0; e < 3; ++e) {
+            P a = pos(m.indices[3 * t + e]);
+            P b = pos(m.indices[3 * t + (e + 1) % 3]);
+            if (b < a) std::swap(a, b);
+            ++edges[{a, b}];
+        }
+    }
+    for (const auto& [edge, count] : edges) {
+        const bool eave = edge.first[1] == eave_height && edge.second[1] == eave_height;
+        if (eave) {
+            EXPECT_EQ(count, 1) << "eave edge (" << edge.first[0] << ", " << edge.first[2] << ")";
+        } else {
+            EXPECT_EQ(count, 2) << "open or non-manifold edge (" << edge.first[0] << ", " << edge.first[1]
+                                << ", " << edge.first[2] << ") - (" << edge.second[0] << ", " << edge.second[1]
+                                << ", " << edge.second[2] << ")";
+        }
+    }
+}
+
+} // namespace
+
 TEST(GeometryRoof, FlatTopCutsAtMaxHeight) {
     const Polygon p{rect(0, 0, 10, 6), {}};
     auto sk = straight_skeleton(p);
@@ -96,6 +134,29 @@ TEST(GeometryRoof, FlatTopCutsAtMaxHeight) {
         }
     }
     EXPECT_NEAR(top, 8.0 * 4.0, 1e-3); // inset by 1
+    expect_watertight_above_eaves(*roof, 0.0F);
+}
+
+// The flat top shares its rim with the slopes and the gables exactly, also
+// on an L-shaped footprint with gable ends and around a courtyard.
+TEST(GeometryRoof, FlatTopIsWatertight) {
+    RoofOptions options;
+    options.base_height = 3.0;
+    options.max_height = 0.75;
+    const Polygon l{{{0, 0}, {9, 0}, {9, 4}, {4, 4}, {4, 9}, {0, 9}}, {}};
+    auto gabled = straight_skeleton(l, std::vector<double>{1, 0, 1, 1, 0, 1});
+    ASSERT_OK(gabled);
+    auto roof = roof_mesh(*gabled, options);
+    ASSERT_OK(roof);
+    ASSERT_OK(validate(*roof));
+    expect_watertight_above_eaves(*roof, 3.0F);
+
+    const Polygon courtyard{rect(0, 0, 12, 10), {{{4, 3}, {4, 7}, {8, 7}, {8, 3}}}};
+    auto ring = straight_skeleton(courtyard);
+    ASSERT_OK(ring);
+    roof = roof_mesh(*ring, options);
+    ASSERT_OK(roof);
+    expect_watertight_above_eaves(*roof, 3.0F);
 }
 
 TEST(GeometryRoof, RefusesBadOptions) {

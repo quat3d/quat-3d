@@ -13,11 +13,17 @@
 // canonical: each output polygon is an outer ring with its holes, ordered
 // deterministically.
 //
-// Determinism: integer arithmetic is exact; intersection points and round
-// joins use doubles inside Clipper2, which vcpkg compiles with the platform's
-// floating-point settings, so outputs agree across platforms except for rare
-// half-quantum rounding ties (see docs/geometry.md).
+// Determinism: integer arithmetic is exact, and Clipper2 is vendored and
+// compiled inside engine_geometry under its floating-point rules (no
+// contraction), with the trigonometry of round joins in det_math, so results
+// are bit-identical across compilers, C libraries and CPUs (docs/geometry.md).
+//
+// Size limits: inputs hold at most kPolygonMaxPoints points, and an offset
+// with round joins at most kPolygonMaxArcSteps segments per full turn and an
+// estimated kPolygonMaxOffsetPoints output points; past them a call is
+// refused with a precise error rather than allocating without bound.
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <span>
@@ -31,6 +37,9 @@ namespace engine::geometry {
 
 inline constexpr double kPolygonScale = 65536.0;          // grid steps per metre
 inline constexpr double kPolygonMaxCoordinate = 1.0e6;    // metres
+inline constexpr std::size_t kPolygonMaxPoints = std::size_t{1} << 20;        // per call, all rings
+inline constexpr double kPolygonMaxArcSteps = 1024.0;                        // round-join segments per turn
+inline constexpr std::size_t kPolygonMaxOffsetPoints = std::size_t{1} << 22; // estimated offset output
 
 using Ring = std::vector<glm::dvec2>;
 

@@ -461,7 +461,8 @@ JSON-RPC over loopback TCP to the engine.
   Generic: any game that builds meshes at runtime (builders, roads, rivers,
   destruction debris).
   - [x] **R23.1 Geometry kernel** (`engine_geometry`, CPU, deterministic,
-    no graphics dependency): Clipper2 polygon offset / booleans / repair,
+    no graphics dependency): Clipper2 polygon offset / booleans / repair
+    (vendored, so its round joins use the deterministic trig),
     earcut triangulation with holes, a weighted straight skeleton (own
     implementation; CGAL's is GPL) per Aichholzer et al. 1995, Felkel &
     Obdržálek 1998 with Eder / Held / Palfrader 2020's robustness lessons and
@@ -469,7 +470,8 @@ JSON-RPC over loopback TCP to the engine.
     tapered extrusion; a `MeshData` builder (welding, crease normals,
     MikkTSpace tangents, box / planar / along-curve UVs, meshopt); seeded
     procedural stone meshes. Fixture + fuzz property tests. Bit-identical
-    across OSes (no FP contraction, deterministic trig, golden hashes;
+    across OSes, Clipper2 included (no FP contraction, deterministic trig,
+    golden hashes for meshes and polygon operations; bounded work per call;
     [`docs/geometry.md`](docs/geometry.md)). R23 ships as two PRs: R23.1
     first, then R23.2. Sweeps take polylines with rotation-minimising
     frames until G18 (#131) lands; the `engine_spline` adapter is a G18

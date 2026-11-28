@@ -16,9 +16,11 @@ using quat::test::geometry::rect;
 
 namespace {
 
-// Invariants every skeleton satisfies: input nodes first at time 0, one
-// face per edge starting with that edge, face nodes distinct, faces of
-// moving edges tiling the polygon.
+// Invariants every skeleton satisfies: input nodes first at time 0, later
+// nodes after time 0 (or at 0 exactly where two rings touch at an input
+// vertex: weakly simple input merges there at once), one face per edge
+// starting with that edge, face nodes distinct, faces of moving edges tiling
+// the polygon.
 void check_invariants(const StraightSkeleton& sk, const Polygon& p) {
     const std::size_t inputs = sk.edge_weights.size();
     ASSERT_EQ(sk.faces.size(), inputs);
@@ -26,6 +28,10 @@ void check_invariants(const StraightSkeleton& sk, const Polygon& p) {
     for (std::size_t n = 0; n < sk.nodes.size(); ++n) {
         if (n < inputs) {
             EXPECT_EQ(sk.nodes[n].time, 0.0);
+        } else if (sk.nodes[n].time == 0.0) {
+            const bool at_input = std::any_of(sk.nodes.begin(), sk.nodes.begin() + static_cast<std::ptrdiff_t>(inputs),
+                                              [&](const SkeletonNode& i) { return i.position == sk.nodes[n].position; });
+            EXPECT_TRUE(at_input) << "node " << n << " at time 0 is not where rings touch";
         } else {
             EXPECT_GT(sk.nodes[n].time, 0.0);
         }
@@ -172,6 +178,16 @@ TEST(GeometryStraightSkeleton, RefusesInvalidInput) {
                                      std::vector<double>{0, 0, 0, 1, 0, 0});
     ASSERT_ERR(stalled);
     EXPECT_NE(stalled.error().message.find("weight-0"), std::string::npos);
+    // Too many vertices: refused before any work (the simulation is
+    // super-quadratic in the worst case).
+    Polygon many;
+    for (std::size_t i = 0; i <= kSkeletonMaxVertices; ++i) {
+        const double a = 6.283185307179586 * static_cast<double>(i) / static_cast<double>(kSkeletonMaxVertices + 1);
+        many.outer.push_back({100.0 * std::cos(a), 100.0 * std::sin(a)});
+    }
+    auto big = straight_skeleton(many);
+    ASSERT_ERR(big);
+    EXPECT_NE(big.error().message.find("limit"), std::string::npos);
 }
 
 TEST(GeometryStraightSkeleton, RegularPolygonMeetsAtItsInradius) {
@@ -226,4 +242,77 @@ TEST(GeometryStraightSkeleton, FuzzRectangleUnions) {
         }
     }
     EXPECT_GT(checked, 600);
+}
+
+// The inputs that break event-driven skeletons (Eder, Held & Palfrader 2020):
+// exact simultaneous events made near-simultaneous by tiny jitter (they then
+// straddle the batching tolerance), and near-collinear neighbours (between
+// the clean-up merge and the parallel-bisector switch). Each case ends in a
+// valid skeleton or a precise refusal (a jitter can make a touching ring
+// cross itself), never a hang.
+TEST(GeometryStraightSkeleton, FuzzNearDegenerate) {
+    std::mt19937 rng(2020);
+    std::uniform_real_distribution<double> exponent(-9.0, -6.0);
+    auto tiny = [&] { return (rng() % 2 == 0 ? -1.0 : 1.0) * std::pow(10.0, exponent(rng)); };
+    int built = 0;
+    int refused = 0;
+    auto run = [&](const Polygon& p, int k) {
+        auto sk = straight_skeleton(p);
+        if (sk) {
+            check_invariants(*sk, p);
+            ++built;
+        } else {
+            EXPECT_FALSE(sk.error().message.empty()) << "case " << k;
+            ++refused;
+        }
+    };
+    for (int k = 0; k < 300; ++k) {
+        // Rectilinear unions, every vertex jittered by 1e-9 .. 1e-6 m.
+        std::vector<Ring> rings;
+        const int count = 1 + static_cast<int>(rng() % 5);
+        for (int i = 0; i < count; ++i) {
+            rings.push_back(rect(rng() % 8, rng() % 8, 1 + rng() % 4, 1 + rng() % 4));
+        }
+        auto set = repair(rings);
+        ASSERT_OK(set);
+        for (Polygon p : *set) {
+            for (glm::dvec2& v : p.outer) v += glm::dvec2(tiny(), tiny());
+            for (Ring& hole : p.holes) {
+                for (glm::dvec2& v : hole) v += glm::dvec2(tiny(), tiny());
+            }
+            run(p, k);
+        }
+        // A rectangle whose sides bend by 1e-10 .. 1e-6 rad at a midpoint,
+        // inward or outward (nearly straight convex and reflex vertices).
+        const double w = 2.0 + rng() % 6;
+        const double h = 2.0 + rng() % 6;
+        const Ring corners = rect(0, 0, w, h);
+        Polygon bent;
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const glm::dvec2 a = corners[i];
+            const glm::dvec2 b = corners[(i + 1) % corners.size()];
+            const glm::dvec2 d = b - a;
+            const double bend = (rng() % 2 == 0 ? -1.0 : 1.0) * std::pow(10.0, -10.0 + 4.0 * (rng() % 1000) / 1000.0);
+            bent.outer.push_back(a);
+            bent.outer.push_back(a + 0.5 * d + bend * 0.5 * glm::dvec2(-d.y, d.x));
+        }
+        run(bent, k);
+    }
+    EXPECT_GT(built, 10 * refused) << built << " built, " << refused << " refused";
+}
+
+// A hole touching the outer ring at a shared vertex (weakly simple).
+TEST(GeometryStraightSkeleton, HoleTouchingTheOuterRing) {
+    const Polygon p{{{0, 0}, {10, 0}, {10, 10}, {5, 6}, {0, 10}}, {{{5, 6}, {7, 3}, {3, 3}}}};
+    auto sk = straight_skeleton(p);
+    ASSERT_OK(sk);
+    check_invariants(*sk, p);
+    auto roof = roof_mesh(*sk, RoofOptions{});
+    ASSERT_OK(roof);
+    EXPECT_OK(validate(*roof));
+    // Two holes touching each other at a vertex, too.
+    const Polygon q{rect(0, 0, 12, 8), {{{6, 4}, {4, 2}, {2, 4}, {4, 6}}, {{6, 4}, {8, 6}, {10, 4}, {8, 2}}}};
+    auto sq = straight_skeleton(q);
+    ASSERT_OK(sq);
+    check_invariants(*sq, q);
 }
