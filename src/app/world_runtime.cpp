@@ -16,6 +16,7 @@
 
 #include "app/frame_renderer.hpp" // k_frames_in_flight
 #include "app/nav_bake.hpp"
+#include "engine/core/env.hpp"
 #include "engine/core/profile.hpp"
 #include "app/remote_bridge.hpp"
 #include "engine/core/event_ring.hpp"
@@ -26,6 +27,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/ground_placement.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/spline.hpp"
 #include "engine/scene/view_clip.hpp"
 #include "engine/terrain/budget.hpp"
 
@@ -196,9 +198,7 @@ void WorldRuntime::init_scripts(const std::filesystem::path& project_root,
 #ifdef ENGINE_EDITOR
     options.watch = true;
 #endif
-    if (const char* env = std::getenv("QUAT_SCRIPT_HOT_RELOAD"); env != nullptr) {
-        options.watch = std::strcmp(env, "0") != 0;
-    }
+    options.watch = engine::core::env_flag("QUAT_SCRIPT_HOT_RELOAD", options.watch);
     if (const engine::game::ModuleSet* m = modules_.modules(); m != nullptr) {
         options.modules.assign(m->lua_modules().begin(), m->lua_modules().end());
     }
@@ -322,9 +322,16 @@ void WorldRuntime::simulate(engine::scene::Scene& scene, std::uint64_t frame_num
         modules_.run(Phase::post_physics, scene, physics, frame_number, sim_dt);
     }
     // Advances any Animators by simulated time; modules' post_transform and
-    // pre_render phases run inside it.
-    scene.tick(sim_dt, foot_probe_,
-               run_modules ? modules_.hooks(scene, physics, frame_number) : engine::scene::SceneTickHooks{});
+    // pre_render phases run inside it. Splines (G18): world-space curves and
+    // ground-draped samples for the edits and transforms resolved above,
+    // rebuilt before pre_render so module systems read this frame's caches.
+    engine::scene::SceneTickHooks hooks =
+        run_modules ? modules_.hooks(scene, physics, frame_number) : engine::scene::SceneTickHooks{};
+    hooks.pre_render = [&scene, this, modules_pre_render = std::move(hooks.pre_render)](float dt) {
+        engine::scene::update_spline_caches(scene.registry(), ground_height_at_);
+        if (modules_pre_render) modules_pre_render(dt);
+    };
+    scene.tick(sim_dt, foot_probe_, hooks);
 
     // Replication: the host broadcasts moved entities (fresh world poses).
     QUAT_ZONE_C("net_publish", engine::core::ProfileCategory::system);
