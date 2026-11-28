@@ -40,6 +40,7 @@ Engine components use steps of 100:
 | 1300–1600 | nav_agent, behavior, patrol, script |
 | 1700–2200 | terrain, grass, weather, particle_emitter, world_clock, season, climate, net_replicated |
 | 2300–2800 | audio_source, audio_listener, animator, foot_ik, camera_rig, camera_rig_input |
+| 2850 | spline |
 | 2900 | mesh (read-only) |
 
 To place a new engine component between two others, give it an unused value

@@ -31,14 +31,13 @@ namespace rhi = engine::rhi;
 }
 
 TEST(GrassSeason, LookBlendsTheSeasonDryness) {
-    const r::GrassSettings s; // dryness 0, 0.12, 0.7, 0.85; freshness 0.3
+    const r::GrassSettings s; // dryness 0, 0, 0.7, 0.85; freshness 0.3
     const r::GrassSeasonLook spring = r::grass_season_look(s, weights_at(0.125));
     EXPECT_NEAR(spring.dryness, 0.0F, 1e-6F);
     EXPECT_NEAR(spring.freshness, s.spring_freshness, 1e-6F);
     const r::GrassSeasonLook autumn = r::grass_season_look(s, weights_at(0.625));
     EXPECT_NEAR(autumn.dryness, s.season_dryness[2], 1e-6F);
     EXPECT_NEAR(autumn.freshness, 0.0F, 1e-6F);
-    // Between summer and autumn: halfway.
     const r::GrassSeasonLook late_summer = r::grass_season_look(s, weights_at(0.5));
     EXPECT_NEAR(late_summer.dryness, 0.5F * (s.season_dryness[1] + s.season_dryness[2]), 1e-5F);
     // Garbage weights cannot leave [0, 1].
@@ -53,6 +52,25 @@ TEST(GrassSeason, LookBlendsTheSeasonDryness) {
     const r::GrassSettings clean = r::sanitize(bad);
     EXPECT_EQ(clean.season_dryness, (std::array<float, 4>{0.0F, 1.0F, 0.0F, 0.5F}));
     EXPECT_EQ(clean.spring_freshness, 1.0F);
+}
+
+// The season acts through grass v2's own look: more clumps dry, a fresher
+// green ramp in spring; midsummer is the field as authored.
+TEST(GrassSeason, SeasonalSettingsDryClumpsAndFreshenSpring) {
+    const r::GrassSettings s;
+    const r::GrassSettings summer = r::grass_seasonal_settings(s, weights_at(0.375));
+    EXPECT_EQ(summer.dry_fraction, s.dry_fraction);
+    EXPECT_EQ(summer.base_color, s.base_color);
+    EXPECT_EQ(summer.tip_color, s.tip_color);
+    const r::GrassSettings autumn = r::grass_seasonal_settings(s, weights_at(0.625));
+    EXPECT_NEAR(autumn.dry_fraction, s.dry_fraction + (1.0F - s.dry_fraction) * 0.7F, 1e-5F);
+    EXPECT_EQ(autumn.base_color, s.base_color);
+    const r::GrassSettings winter = r::grass_seasonal_settings(s, weights_at(0.875));
+    EXPECT_GT(winter.dry_fraction, autumn.dry_fraction);
+    const r::GrassSettings spring = r::grass_seasonal_settings(s, weights_at(0.125));
+    EXPECT_EQ(spring.dry_fraction, s.dry_fraction);
+    EXPECT_GT(spring.tip_color.g, s.tip_color.g * 1.2F);
+    EXPECT_LT(spring.tip_color.r / spring.tip_color.g, s.tip_color.r / s.tip_color.g);
 }
 
 glm::mat4 vulkan_perspective(float fov_y, float aspect, float near_z, float far_z) {
@@ -117,16 +135,16 @@ TEST(GpuGrassSeason, AutumnDriesTowardStrawAndSpringIsFresher) {
     const auto autumn = field_albedo(*g, weights_at(0.625));
     const auto spring = field_albedo(*g, weights_at(0.125));
     ASSERT_TRUE(own && summer && autumn && spring);
-    // Mean blade colours, from the defaults (base -> tip over the blade):
-    // the field's own green ~(0.17, 0.22, 0.06), straw ~(0.31, 0.25, 0.11).
-    // Green fields: green leads red. Straw: red overtakes green.
+    // Grass v2 dries whole clumps toward dry_color: the field's own share is
+    // 15 %, autumn's 75 %. Green fields: green leads red; dried ones: red
+    // catches up with green.
     const auto rg = [](const glm::vec3& c) { return c.r / c.g; };
-    EXPECT_GT(own->g, 1.15F * own->r);
-    EXPECT_GT(summer->g, 1.08F * summer->r) << "midsummer is still green";
-    EXPECT_GT(autumn->r, 0.95F * autumn->g) << "autumn blades are straw";
-    EXPECT_GT(rg(*autumn), 1.3F * rg(*own));
-    // Spring growth: a brighter green than the field's own colours, not drier.
-    EXPECT_GT(spring->g, 1.15F * own->g);
+    EXPECT_GT(own->g, 1.1F * own->r);
+    EXPECT_NEAR(rg(*summer), rg(*own), 0.02F) << "midsummer is the field as authored";
+    EXPECT_GT(autumn->r, 0.85F * autumn->g) << "autumn fields are dry";
+    EXPECT_GT(rg(*autumn), 1.15F * rg(*own));
+    // Spring growth: a brighter, fresher green than the field's own colours.
+    EXPECT_GT(spring->g, 1.12F * own->g);
     EXPECT_LT(rg(*spring), rg(*own));
 }
 
