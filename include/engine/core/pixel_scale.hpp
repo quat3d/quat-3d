@@ -55,13 +55,24 @@ struct PixelExtent {
             std::clamp(points_to_pixels(height, scale_y), lo, max_dim)};
 }
 
-// True when the display warrants upscaling by default: the window's display
-// scale (pixel density x content scale, SDL_GetWindowDisplayScale) is 1.5 or
-// more — a Retina Mac (2), a 4K monitor at 150-200 % on Windows or Wayland.
-// Rendering every physical pixel there costs 2.25-4x a standard display.
-inline constexpr float k_high_density_display_scale = 1.5F;
-[[nodiscard]] inline bool is_high_density_display(float display_scale) {
-    return sane_pixel_scale(display_scale) >= k_high_density_display_scale;
+// True when the window is on a high-density display: its pixel density
+// (framebuffer pixels per window point, SDL_GetWindowPixelDensity) is 1.5 or
+// more — a Retina Mac (2), a scaled Wayland output (1.5-2). There the OS lays
+// windows out in points and every point is 2.25-4 shaded pixels. Windows and
+// X11 always report density 1 (their scaling is a content scale for the UI,
+// not more pixels per point), so a 1080p laptop at 150 % is not high density.
+inline constexpr float k_high_pixel_density = 1.5F;
+[[nodiscard]] inline bool is_high_density_display(float pixel_density) {
+    return sane_pixel_scale(pixel_density) >= k_high_pixel_density;
+}
+
+// The nearest position on the framebuffer's pixel grid to window coordinate
+// `points` at `scale` pixels per point, in points. A 1:1 image drawn there
+// samples whole texels at fractional densities (1.25, 1.5); at integer
+// densities every whole point already is on the grid.
+[[nodiscard]] inline float snap_to_pixel_grid(float points, float scale) {
+    const float s = sane_pixel_scale(scale);
+    return std::round(points * s) / s;
 }
 
 } // namespace engine::core

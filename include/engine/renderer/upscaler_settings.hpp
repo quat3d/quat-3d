@@ -22,10 +22,12 @@ enum class UpscalerBackend : std::uint8_t {
 
 // Quality modes and their render scale per axis (AMD's FSR 2 ratios).
 // `automatic` (the default, "auto" in JSON) picks per display when the frame
-// renders: `quality` on a high-density display (display scale >= 1.5: a
-// Retina Mac, a 4K monitor at 150-200 %), where native resolution costs
-// 2.25-4x the pixels for little visible gain, else `native_aa`. It is stored
-// as `auto`, so a scene saved on one machine still adapts on another.
+// renders: `quality` on a high-density display (pixel density >= 1.5: a
+// Retina Mac, a scaled Wayland output; core::is_high_density_display), where
+// native resolution costs 2.25-4x the pixels per point for little visible
+// gain, else `native_aa` (Windows / X11 report density 1 whatever their
+// scaling, so a 1080p laptop at 150 % renders natively). It is stored as
+// `auto`, so a scene saved on one machine still adapts on another.
 enum class UpscalerMode : std::uint8_t {
     automatic,   // quality on high-density displays, else native_aa
     native_aa,   // 1.0: anti-aliasing only
@@ -54,13 +56,13 @@ struct UpscalerSettings {
 [[nodiscard]] UpscalerMode    upscaler_mode(const UpscalerSettings& settings);
 [[nodiscard]] UpscalerBackend upscaler_backend(const UpscalerSettings& settings);
 
-// The concrete mode `mode` means on a display of `display_scale`
-// (SDL_GetWindowDisplayScale): `automatic` resolves, the others are returned
+// The concrete mode `mode` means for a window of `pixel_density`
+// (SDL_GetWindowPixelDensity): `automatic` resolves, the others are returned
 // as they are.
-[[nodiscard]] UpscalerMode resolve_upscaler_mode(UpscalerMode mode, float display_scale);
-// `settings` with an `automatic` mode resolved for `display_scale`.
+[[nodiscard]] UpscalerMode resolve_upscaler_mode(UpscalerMode mode, float pixel_density);
+// `settings` with an `automatic` mode resolved for `pixel_density`.
 [[nodiscard]] UpscalerSettings resolve_upscaler_settings(UpscalerSettings settings,
-                                                         float display_scale);
+                                                         float pixel_density);
 
 // The render scale of a concrete mode (an unresolved `automatic` counts as
 // native).

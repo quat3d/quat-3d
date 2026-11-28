@@ -22,6 +22,14 @@ class Device;
 [[nodiscard]] VkExtent2D choose_swapchain_extent(const VkSurfaceCapabilitiesKHR& caps,
                                                  VkExtent2D window_pixels);
 
+// True when a swapchain built for window pixel extent `requested`
+// (Swapchain::requested_extent) no longer matches the window's current pixel
+// extent — a resize, or the same window moved between displays of different
+// pixel density — and must be recreated.
+[[nodiscard]] inline bool swapchain_is_stale(VkExtent2D requested, VkExtent2D window_pixels) {
+    return requested.width != window_pixels.width || requested.height != window_pixels.height;
+}
+
 // Owns the VkSwapchainKHR and its image views. The surface is owned elsewhere
 // (normally the Device, via CreateInfo::create_surface); the swapchain only
 // references it, and creation fails clearly when the device's present queue

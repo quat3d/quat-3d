@@ -73,11 +73,22 @@ TEST(PixelScale, PixelsToPointsInvertsTheScale) {
     EXPECT_FLOAT_EQ(pixels_to_points(64.0F, 0.0F), 64.0F);
 }
 
+TEST(PixelScale, SnapsToThePixelGrid) {
+    using engine::core::snap_to_pixel_grid;
+    EXPECT_FLOAT_EQ(snap_to_pixel_grid(101.0F, 1.5F), 152.0F / 1.5F); // 151.5 px -> 152
+    EXPECT_FLOAT_EQ(snap_to_pixel_grid(100.0F, 1.5F), 100.0F);         // 150 px, already on it
+    EXPECT_FLOAT_EQ(snap_to_pixel_grid(10.3F, 1.25F), 10.4F);          // 12.875 px -> 13
+    EXPECT_FLOAT_EQ(snap_to_pixel_grid(37.0F, 2.0F), 37.0F);           // integer density
+    EXPECT_FLOAT_EQ(snap_to_pixel_grid(37.25F, 2.0F), 37.5F);
+    EXPECT_FLOAT_EQ(snap_to_pixel_grid(7.4F, 0.0F), 7.0F);             // scale falls back to 1
+}
+
 TEST(PixelScale, HighDensityThreshold) {
     EXPECT_FALSE(is_high_density_display(1.0F));
     EXPECT_FALSE(is_high_density_display(1.25F));
     EXPECT_TRUE(is_high_density_display(1.5F));
     EXPECT_TRUE(is_high_density_display(2.0F));
+    // Pixel density, not display scale: Windows at 150 % reports density 1.
     EXPECT_FALSE(is_high_density_display(k_nan));
     EXPECT_FALSE(is_high_density_display(0.0F));
 }

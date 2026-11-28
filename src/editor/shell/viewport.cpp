@@ -216,12 +216,23 @@ void draw_viewport(EditorShell& shell) {
     // panel's size in framebuffer pixels (x2 on a Retina display), so the
     // image is drawn 1:1 and not magnified by the compositor. Mouse, picking
     // and gizmo coordinates stay in points, relative to the image rect.
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    // At a fractional density (Wayland 125 / 150 %) the panel can start on a
+    // half pixel: snap the image's corners to the pixel grid so its texels
+    // land 1:1 on framebuffer pixels instead of being filtered across two.
     const ImVec2 fb_scale = ImGui::GetIO().DisplayFramebufferScale;
+    const ImVec2 cursor = ImGui::GetCursorScreenPos();
+    const ImVec2 region = ImGui::GetContentRegionAvail();
+    const ImVec2 snapped(core::snap_to_pixel_grid(cursor.x, fb_scale.x),
+                         core::snap_to_pixel_grid(cursor.y, fb_scale.y));
+    const ImVec2 snapped_max(core::snap_to_pixel_grid(cursor.x + region.x, fb_scale.x),
+                             core::snap_to_pixel_grid(cursor.y + region.y, fb_scale.y));
+    const ImVec2 avail(std::max(snapped_max.x - snapped.x, 0.0F),
+                       std::max(snapped_max.y - snapped.y, 0.0F));
     const core::PixelExtent px = core::points_to_pixel_extent(
         avail.x, avail.y, fb_scale.x, fb_scale.y, 1, k_max_viewport_pixels);
     shell.viewport_width = px.width;
     shell.viewport_height = px.height;
+    ImGui::SetCursorScreenPos(snapped);
     ImGui::Image(static_cast<ImTextureID>(renderer::ImGuiPass::viewport_texture_id), avail);
     shell.viewport_hovered = ImGui::IsItemHovered();
     const ImVec2 min = ImGui::GetItemRectMin();

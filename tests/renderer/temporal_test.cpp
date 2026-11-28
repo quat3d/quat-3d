@@ -108,16 +108,24 @@ TEST(UpscalerSettings, ModesMapToRenderExtents) {
 }
 
 // fix/hidpi-rendering: the default `auto` mode renders at the quality scale
-// on high-density displays (Retina, 4K at 150-200 %) and natively elsewhere;
-// explicit modes are never changed by the display.
-TEST(UpscalerSettings, AutoModeFollowsTheDisplayDensity) {
+// on high pixel density windows (Retina, scaled Wayland) and natively
+// elsewhere — including Windows / X11 at 150 %, whose density is always 1
+// (review of #149); explicit modes are never changed by the display.
+TEST(UpscalerSettings, AutoModeFollowsThePixelDensity) {
     const r::UpscalerSettings defaults;
     EXPECT_EQ(r::upscaler_mode(defaults), r::UpscalerMode::automatic);
     EXPECT_EQ(r::to_string(r::UpscalerMode::automatic), "auto");
     EXPECT_EQ(r::resolve_upscaler_mode(r::UpscalerMode::automatic, 1.0F),
               r::UpscalerMode::native_aa);
+    // Wayland at 125 %: still close to one pixel per point.
     EXPECT_EQ(r::resolve_upscaler_mode(r::UpscalerMode::automatic, 1.25F),
               r::UpscalerMode::native_aa);
+    // A 1920x1080 Windows laptop at the default 150 %: SDL reports display
+    // scale 1.5 but pixel density 1 — the window is already in pixels, so
+    // the game renders every one of them.
+    const r::UpscalerSettings windows_150 = r::resolve_upscaler_settings(defaults, 1.0F);
+    EXPECT_EQ(r::upscaler_mode(windows_150), r::UpscalerMode::native_aa);
+    EXPECT_EQ(r::upscaler_render_extent({1920, 1080}, windows_150).width, 1920U);
     EXPECT_EQ(r::resolve_upscaler_mode(r::UpscalerMode::automatic, 1.5F),
               r::UpscalerMode::quality);
     EXPECT_EQ(r::resolve_upscaler_mode(r::UpscalerMode::automatic, 2.0F),

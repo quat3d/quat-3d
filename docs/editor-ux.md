@@ -125,8 +125,10 @@ in pixels (ImGui's `DisplayFramebufferScale` = 2); on Windows the window is
 in pixels and only the content scale (150 %) scales the UI. The Viewport
 panel renders the scene at its size in **pixels** (points x
 `DisplayFramebufferScale`, `core::points_to_pixel_extent`), so the image is
-drawn 1:1; mouse, picking, gizmo and overlay coordinates stay in points
-relative to the image rect. The viewport stats overlay shows the scene's
+drawn 1:1 (its corners snapped to the pixel grid, so fractional densities
+such as Wayland's 125 % do not filter it across texels; the extent is also
+held under the device's `maxImageDimension2D`); mouse, picking, gizmo and
+overlay coordinates stay in points relative to the image rect. The viewport stats overlay shows the scene's
 `render` size (before the upscaler) and `output` size; the Stats panel,
 Profiler and Renderer > Upscaling show both as "render -> output (scale)".
 

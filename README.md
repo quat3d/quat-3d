@@ -77,8 +77,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   moving, skinned, instanced and wind-animated geometry; render scale modes
   (auto, native, quality, balanced, performance), set like every other render
   setting from the Renderer panel, `render.settings.*` / MCP or a scene file.
-  The default `auto` renders at the quality scale (2/3 per axis) on HiDPI
-  displays and natively elsewhere
+  The default `auto` renders at the quality scale (2/3 per axis) on high
+  pixel density windows (Retina, scaled Wayland) and natively elsewhere,
+  including Windows at any display scaling
 - HiDPI: the window gets every physical pixel on Retina Macs and scaled
   Wayland / Windows displays; the scene, the editor viewport and the UI render
   at the framebuffer's pixel size (the viewport's stats overlay shows the

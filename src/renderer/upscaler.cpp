@@ -35,14 +35,14 @@ UpscalerBackend upscaler_backend(const UpscalerSettings& settings) {
     return clamp_index<UpscalerBackend, upscaler_backend_names.size()>(settings.backend);
 }
 
-UpscalerMode resolve_upscaler_mode(UpscalerMode mode, float display_scale) {
+UpscalerMode resolve_upscaler_mode(UpscalerMode mode, float pixel_density) {
     if (mode != UpscalerMode::automatic) return mode;
-    return core::is_high_density_display(display_scale) ? UpscalerMode::quality
+    return core::is_high_density_display(pixel_density) ? UpscalerMode::quality
                                                         : UpscalerMode::native_aa;
 }
 
-UpscalerSettings resolve_upscaler_settings(UpscalerSettings settings, float display_scale) {
-    settings.mode = static_cast<int>(resolve_upscaler_mode(upscaler_mode(settings), display_scale));
+UpscalerSettings resolve_upscaler_settings(UpscalerSettings settings, float pixel_density) {
+    settings.mode = static_cast<int>(resolve_upscaler_mode(upscaler_mode(settings), pixel_density));
     return settings;
 }
 

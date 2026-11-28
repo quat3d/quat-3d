@@ -420,11 +420,11 @@ bool Application::pump_events() {
             if (event.key.key == SDLK_ESCAPE) running = false;
             break;
         // A resize, or a move between displays of different density (Retina
-        // <-> standard): the framebuffer's pixel size changes even when the
-        // window's point size does not.
+        // <-> standard), which changes the framebuffer's pixel size even when
+        // the window's point size does not. A display change that keeps the
+        // pixel size needs no new swapchain; ensure_swapchain also compares
+        // the window's pixel size every frame (rhi::swapchain_is_stale).
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-        case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
-        case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             renderer_.request_swapchain_recreate();
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -484,7 +484,7 @@ bool Application::run_frame() {
         return true;
     }
     if (!renderer_.ensure_swapchain(pixel_extent)) return false;
-    renderer_.set_display_scale(SDL_GetWindowDisplayScale(platform_.window));
+    renderer_.set_pixel_density(SDL_GetWindowPixelDensity(platform_.window));
 
     const std::uint32_t slot = renderer_.wait_for_slot();
     if (shader_reload_) shader_reload_->update(presented_); // R2: swap rebuilt pipelines

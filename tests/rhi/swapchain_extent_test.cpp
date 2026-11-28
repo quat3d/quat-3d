@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
+#include "engine/core/log.hpp"
 #include "engine/core/pixel_scale.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/swapchain.hpp"
@@ -68,6 +69,20 @@ TEST(SwapchainExtent, UndefinedExtentIsClampedToTheSurfaceLimits) {
     EXPECT_TRUE(same(choose_swapchain_extent(c, {5120, 2}), {4096, 8}));
 }
 
+// The frame loop's staleness rule (FrameRenderer::ensure_swapchain): a
+// window moved from a Retina to a standard display keeps its point size but
+// halves its pixel size, and the swapchain built for the old size is stale.
+TEST(SwapchainExtent, StaleWhenTheWindowPixelSizeChanges) {
+    using engine::rhi::swapchain_is_stale;
+    const VkExtent2D retina = window_pixels(1280, 800, 2.0F);
+    const VkExtent2D standard = window_pixels(1280, 800, 1.0F);
+    EXPECT_FALSE(swapchain_is_stale(retina, retina));
+    EXPECT_TRUE(swapchain_is_stale(retina, standard));
+    EXPECT_TRUE(swapchain_is_stale(standard, retina));
+    EXPECT_TRUE(swapchain_is_stale({1280, 800}, {1280, 801})); // one axis is enough
+    EXPECT_TRUE(swapchain_is_stale({}, standard));             // never built
+}
+
 [[nodiscard]] bool instance_extension_available(const char* name) {
     std::uint32_t count = 0;
     vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
@@ -89,6 +104,7 @@ TEST(GpuSwapchainExtent, PixelDensityTwoGetsATwiceSizedSwapchain) {
     }
     const std::array<const char*, 2> instance_exts{VK_KHR_SURFACE_EXTENSION_NAME,
                                                    VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME};
+    const std::uint64_t log_start = engine::core::log_ring().last_seq();
     auto device = engine::rhi::Device::create({
         .instance_extensions = instance_exts,
         .enable_validation = true,
@@ -133,6 +149,17 @@ TEST(GpuSwapchainExtent, PixelDensityTwoGetsATwiceSizedSwapchain) {
     engine::rhi::Swapchain moved = std::move(*swapchain);
     EXPECT_TRUE(same(moved.requested_extent(), standard));
     vkDeviceWaitIdle(device->handle());
+    moved = engine::rhi::Swapchain{}; // before the device destroys the surface
+
+    // The validation layer reported nothing for the create, recreate, move
+    // and destroy (no leaked views, no VUID on the 2x extent).
+    engine::core::LogQuery query;
+    query.since_seq = log_start;
+    query.min_level = engine::core::LogLevel::warn;
+    query.category = "vulkan";
+    for (const auto& line : engine::core::log_ring().query(query).lines) {
+        ADD_FAILURE() << line.message;
+    }
 }
 
 } // namespace

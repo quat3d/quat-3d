@@ -86,13 +86,17 @@ bool EditorBridge::keyboard_captured() const {
 VkExtent2D EditorBridge::scene_extent(VkExtent2D present_extent) const {
     VkExtent2D draw_extent = present_extent;
     if (editor_.active() && editor_.viewport_width() > 0 && editor_.viewport_height() > 0) {
-        // The panel's size in framebuffer pixels (EditorLayer::viewport_width).
+        // The panel's size in framebuffer pixels (EditorLayer::viewport_width),
+        // within what the device can create (Vulkan guarantees only 4096).
         using engine::editor::k_max_viewport_pixels;
         using engine::editor::k_min_viewport_pixels;
-        draw_extent.width =
-            std::clamp(editor_.viewport_width(), k_min_viewport_pixels, k_max_viewport_pixels);
-        draw_extent.height =
-            std::clamp(editor_.viewport_height(), k_min_viewport_pixels, k_max_viewport_pixels);
+        std::uint32_t max_dim = k_max_viewport_pixels;
+        if (t_.device != nullptr) {
+            max_dim = std::min(max_dim, t_.device->properties().limits.maxImageDimension2D);
+        }
+        max_dim = std::max(max_dim, k_min_viewport_pixels);
+        draw_extent.width = std::clamp(editor_.viewport_width(), k_min_viewport_pixels, max_dim);
+        draw_extent.height = std::clamp(editor_.viewport_height(), k_min_viewport_pixels, max_dim);
     }
     return draw_extent;
 }

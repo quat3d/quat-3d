@@ -105,7 +105,7 @@ pub struct TaaParams {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UpscalerMode {
-    /// `quality` on high-density displays (display scale >= 1.5), else `native_aa`.
+    /// `quality` when the window's pixel density is >= 1.5 (Retina, scaled Wayland), else `native_aa`.
     Auto,
     /// Full resolution, anti-aliasing only.
     NativeAa,
