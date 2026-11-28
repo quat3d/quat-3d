@@ -41,6 +41,7 @@ enum Field : std::uint32_t {
     f_thickness,
     f_clearcoat,
     f_clearcoat_roughness,
+    f_diffuse_transmission,
 };
 
 constexpr std::uint32_t bit(Field f) { return 1U << f; }
@@ -78,6 +79,9 @@ constexpr std::array k_fields = {
                       "Strength of a clear lacquer layer", bit(f_clearcoat), false},
     MaterialFieldInfo{"clearcoat_roughness", "clearcoat roughness", K::scalar, 0.0F, 1.0F,
                       "Roughness of the clear lacquer layer", bit(f_clearcoat_roughness), false},
+    MaterialFieldInfo{"diffuse_transmission", "diffuse transmission", K::scalar, 0.0F, 1.0F,
+                      "Light let through thin surfaces (leaves, grass), lit from behind",
+                      bit(f_diffuse_transmission), false},
 };
 
 [[nodiscard]] Field field_index(const MaterialFieldInfo& field) {
@@ -158,6 +162,7 @@ glm::vec4 material_field_value(const asset::PbrMaterialParams& p, const Material
     case f_thickness: return {p.thickness, 0.0F, 0.0F, 0.0F};
     case f_clearcoat: return {p.clearcoat_factor, 0.0F, 0.0F, 0.0F};
     case f_clearcoat_roughness: return {p.clearcoat_roughness, 0.0F, 0.0F, 0.0F};
+    case f_diffuse_transmission: return {p.diffuse_transmission, 0.0F, 0.0F, 0.0F};
     }
     return glm::vec4(0.0F);
 }
@@ -187,6 +192,7 @@ void set_material_field_value(asset::PbrMaterialParams& p, const MaterialFieldIn
     case f_thickness: p.thickness = v.x; break;
     case f_clearcoat: p.clearcoat_factor = v.x; break;
     case f_clearcoat_roughness: p.clearcoat_roughness = v.x; break;
+    case f_diffuse_transmission: p.diffuse_transmission = v.x; break;
     }
 }
 

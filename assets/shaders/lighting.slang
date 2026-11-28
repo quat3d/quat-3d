@@ -37,6 +37,7 @@ import hdr; // hdr_store
 import weather_surface;
 import cloud_shadow_common;
 import brdf_energy;
+import diffuse_transmission; // thin-surface translucency (emissive.a)
 
 static const float PI = 3.14159265358979;
 
@@ -108,7 +109,7 @@ StructuredBuffer<uint2>       g_cluster_grid;    // offset, count
 StructuredBuffer<uint>        g_cluster_indices;
 // Cloud shadow map (CloudShadowPass; sampled when weather_b.x > 0.5).
 Texture2D                     g_cloud_shadow;
-Texture2D                     g_emissive; // GBuffer emission: rgb emitted radiance (A6)
+Texture2D                     g_emissive; // GBuffer emission: rgb emitted radiance (A6), a diffuse transmission
 // R21: screen-space reflections (SsrPass; rgb radiance, a weight; read when
 // realism.z > 0.5) and the HDRI environment cube (sky mode 3 background).
 Texture2D                     g_reflections;
@@ -209,7 +210,7 @@ float3 f_schlick(float vdoth, float3 f0) {
 // non-metal reflectance (0.04; still water 0.02). `energy` scales the
 // specular lobe (R21 multiple-scattering compensation; 1 = single scatter).
 float3 surface_brdf(float3 N, float3 V, float3 L, float3 albedo, float metallic, float roughness,
-                    float dielectric_f0, float3 energy) {
+                    float dielectric_f0, float3 energy, float transmission) {
     float3 h = normalize(V + L);
     float ndotl = max(dot(N, L), 0.0);
     float ndotv = max(dot(N, V), 1e-4);
@@ -225,7 +226,9 @@ float3 surface_brdf(float3 N, float3 V, float3 L, float3 albedo, float metallic,
 
     float3 spec    = D * Vis * F * energy;
     float3 kd      = (1.0 - F) * (1.0 - metallic);
-    float3 diffuse = kd * albedo / PI;
+    // KHR_materials_diffuse_transmission: the transmitted share of the
+    // diffuse lobe leaves through the back face (diffuse_transmission()).
+    float3 diffuse = kd * albedo * (1.0 - transmission) / PI;
     return (diffuse + spec) * ndotl;
 }
 
@@ -372,6 +375,10 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float  depth  = g_depth.Load(int3(coord, 0)).r;
 
     float occlusion = mat.b;
+    // GBuffer emissive: rgb emitted radiance, a = diffuse transmission
+    // (KHR_materials_diffuse_transmission; 0 for opaque surfaces).
+    const float4 emission = g_emissive.Load(int3(coord, 0));
+    const float transmission = saturate(emission.a);
     float2 coat     = g_clearcoat.Load(int3(coord, 0)).rg;
     float  cc       = coat.r;
     float  ccr      = max(coat.g, 0.03); // floor keeps the smooth-coat GGX finite
@@ -427,8 +434,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         csp.v_axis = g_frame.cloud_shadow_v;
         shadow *= cloud_shadow_sample(g_cloud_shadow, g_ibl_sampler, csp, world_pos);
     }
-    float3 sun    = surface_brdf(n, v, ldir, base_color, metallic, roughness, f0, energy);
+    float3 sun    = surface_brdf(n, v, ldir, base_color, metallic, roughness, f0, energy,
+                                 transmission);
     float3 color  = layer_clearcoat_direct(sun, n, v, ldir, cc, ccr) * sun_radiance * shadow;
+    // Thin surfaces lit from behind (leaves, grass): the same visibility.
+    color += diffuse_transmission(n, v, ldir, base_color * (1.0 - metallic), transmission) *
+             sun_radiance * shadow;
 
     // Clustered point/spot lights (no shadows): only this pixel's froxel list.
     if (g_cluster_params.dims.w > 0) {
@@ -440,8 +451,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             if (!light_incident(light, world_pos, lp, radiance)) {
                 continue;
             }
-            float3 base = surface_brdf(n, v, lp, base_color, metallic, roughness, f0, energy);
+            float3 base = surface_brdf(n, v, lp, base_color, metallic, roughness, f0, energy,
+                                       transmission);
             color += layer_clearcoat_direct(base, n, v, lp, cc, ccr) * radiance;
+            color += diffuse_transmission(n, v, lp, base_color * (1.0 - metallic), transmission) *
+                     radiance;
         }
     }
 
@@ -481,6 +495,6 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     if (g_frame.csm_misc.x > 0.5) {
         color *= csm_debug_color(cascade);
     }
-    color += g_emissive.Load(int3(coord, 0)).rgb; // self-emission, unlit (after AO and the debug tint)
+    color += emission.rgb; // self-emission, unlit (after AO and the debug tint)
     g_hdr[coord] = float4(hdr_store(color), 1.0);
 }

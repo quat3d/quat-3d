@@ -142,6 +142,14 @@ void apply_uv_transform(asset::PbrMaterialParams& p, std::size_t slot,
             p.clearcoat_factor = mat.clearcoat->clearcoatFactor;
             p.clearcoat_roughness = mat.clearcoat->clearcoatRoughnessFactor;
         }
+        // KHR_materials_diffuse_transmission → thin translucent surfaces
+        // (leaves). The factor only: the transmission colour is taken as the
+        // base colour, and the factor / colour textures are a later slice.
+        if (mat.diffuseTransmission != nullptr) {
+            p.diffuse_transmission =
+                std::clamp(static_cast<float>(mat.diffuseTransmission->diffuseTransmissionFactor),
+                           0.0F, 1.0F);
+        }
         // KHR_materials_volume → Beer-Lambert attenuation through the medium.
         // The spec default attenuationDistance is +inf (no attenuation); store
         // that as 0 so the shader can branch on `attenuation.w > 0`.

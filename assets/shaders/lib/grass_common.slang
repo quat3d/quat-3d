@@ -31,7 +31,7 @@ public struct GrassParams {
     public float4   look;           // x colour variation, y dry fraction, z root tint, w 1 = GBuffer bound (root tint)
     public float4   dry_color;      // rgb dry tip colour, w min blade width (px)
     public float4   footprint;      // x pixels per metre at 1 m (0 = off), y mean blade width, z ground cover near, w far
-    public float4   cover_color;    // rgb thatch colour (ground cover near the camera)
+    public float4   cover_color;    // rgb thatch colour (ground cover near the camera), w blade translucency
     public float4   far_color;      // rgb the blades' mean colour (ground cover at the radius)
     public float4x4 inv_view_proj;  // inverse of view_proj (GBuffer depth -> world)
     public float4   screen;         // xy render extent (px), zw 1 / extent

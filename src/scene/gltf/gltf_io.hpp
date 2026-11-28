@@ -45,6 +45,7 @@ inline constexpr auto kParserExtensions = fastgltf::Extensions::KHR_materials_tr
                                           fastgltf::Extensions::KHR_texture_transform |
                                           fastgltf::Extensions::KHR_materials_emissive_strength |
                                           fastgltf::Extensions::KHR_materials_clearcoat |
+                                          fastgltf::Extensions::KHR_materials_diffuse_transmission |
                                           fastgltf::Extensions::KHR_texture_basisu |
                                           fastgltf::Extensions::EXT_meshopt_compression |
                                           fastgltf::Extensions::KHR_mesh_quantization;

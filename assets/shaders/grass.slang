@@ -15,7 +15,10 @@
 // blending), so grass stays in the deferred path. Grass v2 (Ghost of
 // Tsushima's grass, Wohllaib GDC 2021): blades share their clump's height,
 // facing, lean and dryness, curl along their lean, taper only near the tip,
-// vary in hue and value, and blend into the ground's albedo at the root. The velocity target (R11)
+// vary in hue and value, and blend into the ground's albedo at the root.
+// Blades are thin: their diffuse transmission (GrassSettings::translucency,
+// written to the GBuffer's emissive.a) lets the lighting pass light them
+// from behind (lib/diffuse_transmission.slang, #164). The velocity target (R11)
 // gets the blade's motion by evaluating it again at the previous wind time
 // (with weather, in last frame's wind field, so gusts sweeping through give
 // motion vectors too).
@@ -207,12 +210,19 @@ float2 oct_encode(float3 n) {
     return e;
 }
 
+// Blade cuticle: a waxy dielectric (F0 0.04). Measured leaf specular lobes
+// are broad (Bousquet et al., "Leaf BRDF measurements and model for specular
+// and diffuse components differentiation", Remote Sensing of Environment 2005:
+// microfacet roughness ~0.2-0.5), which is perceptual roughness ~0.6-0.7.
+static const float GRASS_ROUGHNESS = 0.7;
+static const float GRASS_UP_BEND = 0.15;
+
 struct GBufferOut {
     float4 albedo    : SV_Target0;
     float2 normal    : SV_Target1;
     float4 material  : SV_Target2; // r metallic, g roughness, b occlusion, a coverage
     float2 clearcoat : SV_Target3;
-    float4 emissive  : SV_Target4; // grass emits nothing
+    float4 emissive  : SV_Target4; // rgb 0 (no emission), a diffuse transmission
     float2 velocity  : SV_Target5;
 }
 
@@ -224,7 +234,10 @@ GBufferOut fragment_main(VsOut input) {
     float3 n = normalize(input.normal);
     if (dot(n, view) < 0.0) n = -n;
     n = normalize(n + normalize(input.side) * (input.coord.x * 0.55));
-    n = normalize(lerp(n, float3(0.0, 1.0, 0.0), 0.35));
+    // A light pull toward up keeps the field soft. More than this turns
+    // near-horizontal views into a grazing-angle mirror of the sky (the
+    // silvery look of #164): the blade's own facing must dominate.
+    n = normalize(lerp(n, float3(0.0, 1.0, 0.0), GRASS_UP_BEND));
 
     const float t = saturate(input.coord.y);
     // Green ramp root -> tip, and a dry (straw) ramp for dry clumps.
@@ -246,9 +259,11 @@ GBufferOut fragment_main(VsOut input) {
     GBufferOut o;
     o.albedo = float4(saturate(albedo), 1.0);
     o.normal = oct_encode(n);
-    o.material = float4(0.0, 0.62, occlusion, 1.0);
+    o.material = float4(0.0, GRASS_ROUGHNESS, occlusion, 1.0);
     o.clearcoat = float2(0.0, 0.0);
-    o.emissive = float4(0.0, 0.0, 0.0, 0.0);
+    // Diffuse transmission (lighting.slang, lib/diffuse_transmission.slang):
+    // blades thin toward the tip, which lets more light through.
+    o.emissive = float4(0.0, 0.0, 0.0, g_params.cover_color.w * lerp(0.75, 1.0, t));
     o.velocity = surface_velocity(input.cur_clip, input.prev_clip, g_params.motion.yz);
     return o;
 }

@@ -68,6 +68,10 @@ struct GrassSettings {
     glm::vec3     dry_color{0.33F, 0.25F, 0.09F}; // tip colour of dry clumps (linear)
     float         dry_fraction = 0.15F;   // share of clumps that are dry
     float         root_tint = 0.6F;       // blade roots blend into the ground's albedo
+    // Diffuse transmission of the blades (KHR_materials_diffuse_transmission
+    // in the GBuffer): the share of the diffuse light that passes through a
+    // blade, so grass lit from behind glows instead of greying out.
+    float         translucency = 0.45F;
     // The ground under and beyond the blades is tinted toward a thatch colour
     // near the camera and toward the blades' average colour at the radius and
     // beyond, so gaps read as undergrowth and the field does not end at the radius.

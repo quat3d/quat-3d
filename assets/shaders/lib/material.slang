@@ -60,7 +60,7 @@ public struct PbrMaterialParams {
     // field from the C++ layout at offset 84.
     public float  clearcoat_factor;
     public float  clearcoat_roughness;
-    public float  pad;
+    public float  diffuse_transmission; // KHR_materials_diffuse_transmission factor
     // KHR_texture_transform per texture slot: uv' = M * uv + offset. uv_mat
     // packs the 2x2 matrix rows as (m00, m01, m10, m11); offsets are packed two
     // per float4 (slot 2k -> xy, slot 2k+1 -> zw). Identity when absent.
@@ -103,6 +103,7 @@ public struct SurfaceSample {
     public float  alpha;
     public float  clearcoat;           // KHR_materials_clearcoat strength
     public float  clearcoat_roughness; // perceptual coat roughness
+    public float  transmission;        // KHR_materials_diffuse_transmission share (thin foliage)
 }
 
 // Everything a material sees at one shading point.
@@ -197,6 +198,7 @@ public struct PbrMaterial {
 
         s.clearcoat = params.clearcoat_factor;
         s.clearcoat_roughness = params.clearcoat_roughness;
+        s.transmission = params.diffuse_transmission;
 
         return s;
     }
