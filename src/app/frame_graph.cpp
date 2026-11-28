@@ -352,12 +352,17 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // material), culled per instance (shadow casters against the cascades'
     // cull volume). R11: the opaque placements record their previous
     // transforms for the velocity target.
+    // R9.4.2: the placements keep stable LOD history slots across frames.
+    lod_slots_.begin_frame();
     const engine::scene::FrameDrawLists batches = engine::scene::build_frame_draw_lists(
         *in.registry, fs.draws, fs.shadow_draws, cam.view_proj, fs.shadow_cull_view_proj,
-        &temporal_.motion());
+        &temporal_.motion(), &lod_slots_);
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;
     const engine::renderer::InstancedDrawList& opaque_batches = batches.opaque;
     const engine::renderer::RenderSettings& settings = settings_;
+    fr.mesh.set_lod(settings.lod, lod_slots_.capacity());
+    fr.shadow.set_lod(settings.lod, lod_slots_.capacity(),
+                      static_cast<float>(render_extent.height));
     auto gbuffer = fr.mesh.add_to_graph(graph, render_extent, fs.jittered_vp, opaque_batches,
                                         fs.motion);
     if (!gbuffer) {

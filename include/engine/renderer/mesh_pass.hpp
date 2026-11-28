@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -43,6 +44,8 @@
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/instance_cull_pass.hpp"
+#include "engine/renderer/instance_lod_history.hpp"
+#include "engine/renderer/lod_settings.hpp"
 #include "engine/renderer/material_pipelines.hpp"
 #include "engine/renderer/velocity.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
@@ -94,11 +97,14 @@ struct GBufferTargets {
 // How a material is drawn into the GBuffer. `module` names its material
 // shader module (empty = the built-in gbuffer.slang program; an authored
 // material shader, ROADMAP A6, otherwise); `alpha` picks the opaque or the
-// alpha-tested (glTF MASK) entry point of the built-in program.
+// alpha-tested (glTF MASK) entry point of the built-in program; `dithered`
+// its LOD-crossfade twin (R9.4.2), which draws the instances blending
+// between two levels.
 enum class GBufferAlphaMode : std::uint8_t { opaque, masked };
 struct GBufferVariant {
     std::string      module;
     GBufferAlphaMode alpha = GBufferAlphaMode::opaque;
+    bool             dithered = false;
 
     [[nodiscard]] auto operator<=>(const GBufferVariant&) const = default;
 };
@@ -121,7 +127,7 @@ struct GBufferPushConstants {
     std::uint32_t   has_motion = 0;
     std::uint32_t   has_prev_positions = 0; // per draw
     float           time = 0.0F; // material clock, seconds
-    float           pad = 0.0F;
+    std::uint32_t   frame = 0;   // frame counter: the LOD crossfade dither
     VkDeviceAddress prev_positions = 0; // per draw
     std::array<std::uint32_t, 2> pad2{}; // camera is 16-byte aligned
     // xyz = camera position, w = 1; orthographic: xyz = unit direction toward
@@ -143,7 +149,8 @@ public:
     [[nodiscard]] static std::expected<MeshPass, core::Error>
     create(const rhi::Device& device, rhi::GpuAllocator& allocator,
            rhi::PipelineCache& cache, const rhi::TransferContext& transfer,
-           const std::string& cooked_shader_dir);
+           const std::string& cooked_shader_dir,
+           std::shared_ptr<InstanceLodHistory> lod_history = nullptr);
 
     MeshPass() = default;
     MeshPass(MeshPass&&) noexcept = default;
@@ -179,11 +186,23 @@ public:
     // sampler when it changes; call between frames of this pass's slot.
     [[nodiscard]] std::expected<void, core::Error> set_texture_lod_bias(float bias);
 
+    // Instance levels of detail (R9.4.2, instance_lod.hpp): the settings and
+    // the history slots the instance records' keys use (LodSlots::capacity();
+    // 0 = no hysteresis or crossfade). The history is the one given to
+    // create() (shared by the frame slots), if any.
+    void set_lod(const LodSettings& settings, std::uint32_t slots) {
+        lod_settings_ = settings;
+        lod_slots_ = slots;
+    }
+
     // The material clock (MaterialInput::time): seconds since the pass was
     // created, or a fixed value (deterministic captures, tests); nullopt
     // returns to the running clock.
     void set_material_time(std::optional<float> seconds) { fixed_time_ = seconds; }
     [[nodiscard]] float material_time() const;
+
+    // This frame's camera cull (tests and tools read its outputs back).
+    [[nodiscard]] const InstanceCuller& culler() const { return culler_; }
 
     // Pipelines of authored material shaders (ROADMAP A6).
     [[nodiscard]] const MaterialPipelines& material_pipelines() const { return materials_; }
@@ -199,6 +218,8 @@ private:
         std::uint32_t            descriptor_index = 0;
         std::uint32_t            draw = 0; // index in the draw list (culler)
         const rhi::ManagedPipeline* pipeline = nullptr; // built-in or material shader
+        // The LOD-crossfade (dithered) pipeline; null when the draw cannot fade.
+        const rhi::ManagedPipeline* fade_pipeline = nullptr;
         GBufferAlphaMode         alpha = GBufferAlphaMode::opaque;
     };
 
@@ -232,6 +253,10 @@ private:
     InstanceBuffer                     motion_;
     // R6 / R9.4: the camera's GPU instance cull (one view).
     InstanceCuller                     culler_;
+    std::shared_ptr<InstanceLodHistory> lod_history_;
+    LodSettings                        lod_settings_{};
+    std::uint32_t                      lod_slots_ = 0;
+    std::uint32_t                      frame_counter_ = 0; // crossfade dither sequence
     VkDeviceAddress                    frame_instances_ = 0;
     VkDeviceAddress                    frame_motion_ = 0;
     GBufferPushConstants               frame_push_{};

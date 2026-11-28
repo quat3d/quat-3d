@@ -110,6 +110,7 @@ CsmShared::create(const rhi::Device& device, rhi::GpuAllocator& allocator) {
     std::memset(out->range_state_.mapped(), 0, kRangeStateBytes); // no history yet
     if (auto f = out->range_state_.flush(); !f) return std::unexpected(f.error());
     out->range_state_address_ = rhi::buffer_device_address(vk, out->range_state_);
+    out->lod_history_ = std::make_unique<InstanceLodHistory>(vk, allocator);
     return out;
 }
 
@@ -308,7 +309,9 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
     // cascades just fitted (or uploaded).
     std::array<CullViewGpu, max_cascades> views{};
     for (std::uint32_t c = 0; c < count; ++c) {
-        views[c] = s.gpu_culling ? cascade_cull_view(c, s.caster_min_texels) : keep_all_cull_view();
+        views[c] = s.gpu_culling
+                       ? cascade_cull_view(c, s.caster_min_texels, lod_reference_height_)
+                       : keep_all_cull_view();
     }
     InstanceCullInput cull;
     cull.instances = frame_instances_;
@@ -318,6 +321,12 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
     cull.cascades_address = cascades_address_;
     const CullReceiver receiver = cull_receiver(view.view, view.projection);
     cull.receiver = &receiver;
+    // R9.4.2: casters pick their levels from the texels they cover, with
+    // the shadow bias and the hysteresis band, switching without a fade.
+    cull.lod.settings = lod_settings_;
+    cull.lod.shadow_bias = s.lod_bias;
+    cull.history = shared_->lod_history_.get();
+    cull.lod_slots = lod_slots_;
     if (auto r = culler_.add_to_graph(graph, casters, cull); !r) {
         return std::unexpected(r.error());
     }

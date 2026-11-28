@@ -12,6 +12,8 @@ add_library(engine_renderer STATIC
     hiz_pass.cpp
     instance_buffer.cpp
     instance_cull.cpp
+    instance_lod.cpp
+    instance_lod_history.cpp
     instance_cull_pass.cpp
     non_finite_counters.cpp
     mesh_pass.cpp

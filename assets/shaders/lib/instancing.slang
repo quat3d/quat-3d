@@ -49,8 +49,28 @@ public struct InstanceData {
 // pointers come straight from the push constants, so no pointer is reached
 // through an array element (issue #103). A struct, not a bare uint pointer:
 // older SPIRV-Cross releases size a pointer-to-scalar member like the scalar.
+// `fade` is the LOD crossfade (R9.4.2, engine/renderer/instance_lod.hpp):
+// 1 for a solid instance; while two levels blend, the incoming one carries
+// +p and keeps the pixels whose dither noise is below p, the outgoing one -p
+// and keeps the rest, so every pixel is covered exactly once.
 public struct VisibleInstance {
-    public uint index;
+    public uint  index;
+    public float fade;
+}
+
+// Interleaved gradient noise (Jimenez 2014, "Next Generation Post Processing
+// in Call of Duty: Advanced Warfare"), shifted per frame: the crossfade
+// dither in [0, 1) at pixel `pixel` (instance_lod.hpp lod_dither_noise).
+public float lod_dither_noise(float2 pixel, uint frame) {
+    float2 p = pixel + 5.588238 * float(frame & 63u);
+    return frac(52.9829189 * frac(0.06711056 * p.x + 0.00583715 * p.y));
+}
+
+// Whether a fragment of an instance faded by `fade` survives the crossfade
+// dither `noise` (instance_lod.hpp lod_dither_keep).
+public bool lod_dither_keep(float fade, float noise) {
+    // The sign bit tells the halves apart, so an outgoing -0 keeps everything.
+    return (asuint(fade) >> 31) == 0 ? noise < fade : noise >= -fade;
 }
 
 // Vulkan InstanceIndex (includes the draw's firstInstance). Vertex stage only.

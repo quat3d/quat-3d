@@ -145,6 +145,10 @@ void draw_instanced_mesh(entt::registry& r, entt::entity e, scene::InstancedMesh
                              {.reset = 0.0F,
                               .tooltip = "Farther placements cast no shadow (0 = no limit)"});
     }
+    (void)ui::prop_float("LOD bias", mesh.lod_bias,
+                         {.speed = 0.05F, .min = -8.0F, .max = 8.0F, .format = "%.2f"},
+                         {.reset = 0.0F,
+                          .tooltip = "Coarser levels of detail sooner (each unit halves the size)"});
 
     char buf[96];
     if (const auto* parts = r.try_get<scene::InstancedMeshParts>(e)) {

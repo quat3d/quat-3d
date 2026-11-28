@@ -101,6 +101,9 @@ struct InstancedDraw {
     // Shadow passes (R9.4): instances farther than this from the camera cast
     // no shadow (InstancedMesh::shadow_distance); 0 = no limit.
     float                       shadow_distance = 0.0F;
+    // R9.4.2: LOD selection bias (InstancedMesh::lod_bias): the projected
+    // size is scaled by 2^-bias, so positive values pick coarser levels.
+    float                       lod_bias = 0.0F;
 };
 
 // Draws plus the flat instance array they index. Every draw's instance range

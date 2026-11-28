@@ -29,6 +29,7 @@
 #include "engine/renderer/shadow_pass.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "render/instance_cull_fixtures.hpp"
 #include "render/occlusion_fixtures.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -43,93 +44,7 @@ namespace asset = engine::asset;
 namespace occ = quat::test::occlusion;
 using engine::core::Error;
 
-const glm::vec3 k_eye(0.0F, 4.0F, 6.0F);
-const glm::vec3 k_target(0.0F, 0.0F, -30.0F);
-const glm::vec3 k_to_light = glm::normalize(glm::vec3(-0.5F, 1.0F, 0.3F));
-
-// A unit box with bounds and, when `split`, two submeshes (two draws'
-// worth of indirect commands).
-std::expected<asset::MeshAsset, Error> unit_box(quat::test::GpuContext& g, bool split) {
-    auto box = occ::upload_box(g, glm::vec3(-0.5F), glm::vec3(0.5F));
-    if (!box) return std::unexpected(box.error());
-    box->bounds = {glm::vec3(-0.5F), glm::vec3(0.5F)};
-    if (split) {
-        const std::uint32_t half = box->index_count / 2;
-        box->submeshes = {asset::SubMesh{0, half, 0},
-                          asset::SubMesh{half, box->index_count - half, 0}};
-    }
-    return box;
-}
-
-// A field of boxes around the camera and far beyond it, in two draws (the
-// second split into two submeshes), with scales from pebbles to towers.
-r::InstancedDrawList scatter(const asset::MeshAsset& a, const asset::MeshAsset& b,
-                             const asset::MaterialAsset* material) {
-    r::InstancedDrawList list;
-    std::uint32_t        seed = 12345U;
-    const auto rnd = [&seed]() {
-        seed = seed * 1664525U + 1013904223U;
-        return static_cast<float>(seed >> 8) / 16777216.0F;
-    };
-    for (int d = 0; d < 2; ++d) {
-        r::InstancedDraw draw;
-        draw.mesh = d == 0 ? &a : &b;
-        draw.material = material;
-        draw.first_instance = static_cast<std::uint32_t>(list.instances.size());
-        for (int i = 0; i < 300; ++i) {
-            const glm::vec3 p(rnd() * 240.0F - 120.0F, rnd() * 3.0F, rnd() * 240.0F - 180.0F);
-            const float s = 0.05F + rnd() * rnd() * 4.0F;
-            glm::mat4 m = glm::translate(glm::mat4(1.0F), p);
-            m = glm::rotate(m, rnd() * 6.2831853F, glm::vec3(0.0F, 1.0F, 0.0F));
-            m = glm::scale(m, glm::vec3(s, s * (0.5F + rnd() * 2.0F), s));
-            list.instances.push_back(r::make_instance_data(m));
-        }
-        draw.instance_count = static_cast<std::uint32_t>(list.instances.size()) - draw.first_instance;
-        list.draws.push_back(draw);
-    }
-    return list;
-}
-
-r::CsmView csm_view(const occ::Camera& cam) { return {cam.view, cam.proj, k_to_light}; }
-
-r::CsmSettings cpu_fit_settings() {
-    r::CsmSettings s;
-    s.gpu_depth_bounds = false; // CPU-fitted cascades: the test knows them
-    s.max_distance = 100.0F;
-    s.caster_distance = 60.0F;
-    return s;
-}
-
-// Copies `src` (a graph buffer) into a host buffer at the end of `graph`.
-std::expected<rhi::GpuBuffer, Error> read_back(quat::test::GpuContext& g, rhi::RenderGraph& graph,
-                                               rhi::ResourceHandle src, VkDeviceSize bytes,
-                                               const char* name) {
-    auto host = quat::test::host_readback_buffer(g.allocator, std::max<VkDeviceSize>(bytes, 4));
-    if (!host) return std::unexpected(host.error());
-    const VkBuffer dst = host->handle();
-    (void)graph.add_pass(name, rhi::PassType::transfer)
-        .reads(src, rhi::ResourceUsage::transfer_src)
-        .execute([=](rhi::PassContext& ctx) {
-            const VkBufferCopy region{0, 0, bytes};
-            if (bytes > 0) vkCmdCopyBuffer(ctx.cmd(), ctx.resolve(src).buffer, dst, 1, &region);
-        });
-    return host;
-}
-
-std::expected<void, Error> run(quat::test::GpuContext& g, rhi::RenderGraph& graph) {
-    if (auto c = graph.compile(); !c) return std::unexpected(c.error());
-    return quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
-        graph.execute(cmd);
-        quat::test::transfer_to_host_barrier(cmd);
-    });
-}
-
-std::vector<std::uint32_t> host_u32(const rhi::GpuBuffer& b, std::size_t count) {
-    std::vector<std::uint32_t> out(count);
-    (void)b.invalidate_mapped();
-    std::memcpy(out.data(), b.mapped(), count * sizeof(std::uint32_t));
-    return out;
-}
+using namespace quat::test::cull; // NOLINT(google-build-using-namespace)
 
 std::size_t differing(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
     if (a.size() != b.size()) return std::max(a.size(), b.size());
@@ -286,18 +201,20 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
     ASSERT_TRUE(out.visible.valid());
     const std::size_t n = culled.instances.size();
     const std::size_t commands = culler->command_count();
-    ASSERT_EQ(commands, 3U); // one + two submeshes
-    auto visible = read_back(*g, graph, out.visible, views.size() * n * 4, "test_visible");
+    // (one + two submeshes) x one level x (solid, fading)
+    ASSERT_EQ(commands, 6U);
+    // Two {index, fade} entries of room per instance.
+    auto visible = read_back(*g, graph, out.visible, views.size() * 2 * n * 8, "test_visible");
     ASSERT_OK(visible);
     auto cmds = read_back(*g, graph, out.commands, views.size() * commands * 20, "test_commands");
     ASSERT_OK(cmds);
-    auto counts = read_back(*g, graph, out.draw_counts, views.size() * 2 * 4, "test_counts");
+    auto counts = read_back(*g, graph, out.draw_counts, views.size() * 2 * 2 * 4, "test_counts");
     ASSERT_OK(counts);
     ASSERT_OK(run(*g, graph));
 
-    const std::vector<std::uint32_t> vis = host_u32(*visible, views.size() * n);
+    const std::vector<std::uint32_t> vis = host_u32(*visible, views.size() * 2 * n * 2);
     const std::vector<std::uint32_t> cmd = host_u32(*cmds, views.size() * commands * 5);
-    const std::vector<std::uint32_t> cnt = host_u32(*counts, views.size() * 2);
+    const std::vector<std::uint32_t> cnt = host_u32(*counts, views.size() * 2 * 2);
 
     std::vector<glm::mat4> models;
     for (const r::InstanceData& d : culled.instances) models.push_back(d.model);
@@ -309,7 +226,7 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
         draws[d].first_instance = src.first_instance;
         draws[d].instance_count = src.instance_count;
         draws[d].first_command = first_command;
-        draws[d].command_count = static_cast<std::uint32_t>(src.mesh->submeshes.size());
+        draws[d].command_count = 2 * static_cast<std::uint32_t>(src.mesh->submeshes.size());
         draws[d].shadow_distance = src.shadow_distance;
         first_command += draws[d].command_count;
     }
@@ -322,8 +239,14 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
             // The GPU's survivors of this draw, in its range of the list.
             const std::uint32_t kept = cmd[(v * commands + dr.first_command) * 5 + 1];
             ASSERT_LE(kept, dr.instance_count);
-            std::vector<std::uint32_t> gpu(vis.begin() + static_cast<std::ptrdiff_t>(v * n + dr.first_instance),
-                                           vis.begin() + static_cast<std::ptrdiff_t>(v * n + dr.first_instance + kept));
+            std::vector<std::uint32_t> gpu;
+            for (std::uint32_t k = 0; k < kept; ++k) {
+                const std::size_t at = (v * 2 * n + 2 * dr.first_instance + k) * 2;
+                gpu.push_back(vis[at]);
+                float fade = 0.0F;
+                std::memcpy(&fade, &vis[at + 1], sizeof(fade));
+                EXPECT_EQ(fade, 1.0F); // single-level meshes are always solid
+            }
             std::sort(gpu.begin(), gpu.end());
             ASSERT_EQ(std::adjacent_find(gpu.begin(), gpu.end()), gpu.end()) << "duplicate slot";
             // Every instance the reference decides with a margin (radius
@@ -338,24 +261,30 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
                     << "view " << v << " draw " << d << " instance " << i;
                 ++compared;
             }
-            // Each submesh's command: its index range, the survivors, the
-            // range start; the draw count skips empty draws.
-            for (std::uint32_t c = 0; c < dr.command_count; ++c) {
+            // Each submesh's solid command: its index range, the
+            // survivors, the bucket start (twice the draw's first
+            // instance); empty draws are zeroed and the draw count skips
+            // them; nothing fades.
+            const std::uint32_t submeshes = dr.command_count / 2;
+            for (std::uint32_t c = 0; c < submeshes; ++c) {
                 const std::size_t at = (v * commands + dr.first_command + c) * 5;
                 const asset::SubMesh& sm = culled.draws[d].mesh->submeshes[c];
-                EXPECT_EQ(cmd[at + 0], sm.index_count);
+                EXPECT_EQ(cmd[at + 0], kept > 0 ? sm.index_count : 0U);
                 EXPECT_EQ(cmd[at + 1], kept);
-                EXPECT_EQ(cmd[at + 2], sm.index_offset);
+                EXPECT_EQ(cmd[at + 2], kept > 0 ? sm.index_offset : 0U);
                 EXPECT_EQ(cmd[at + 3], 0U);
-                EXPECT_EQ(cmd[at + 4], dr.first_instance);
+                EXPECT_EQ(cmd[at + 4], kept > 0 ? 2 * dr.first_instance : 0U);
+                const std::size_t fading = (v * commands + dr.first_command + submeshes + c) * 5;
+                EXPECT_EQ(cmd[fading + 1], 0U);
             }
-            EXPECT_EQ(cnt[v * 2 + d], kept > 0 ? dr.command_count : 0U);
+            EXPECT_EQ(cnt[(v * 2 + d) * 2], kept > 0 ? submeshes : 0U);
+            EXPECT_EQ(cnt[(v * 2 + d) * 2 + 1], 0U);
         }
     }
     EXPECT_GT(compared, views.size() * n * 9 / 10);
     // The views really cull: the camera keeps a fraction, keep-all all.
     const auto kept_in = [&](std::size_t v) {
-        return cmd[(v * commands) * 5 + 1] + cmd[(v * commands + 1) * 5 + 1];
+        return cmd[(v * commands) * 5 + 1] + cmd[(v * commands + draws[1].first_command) * 5 + 1];
     };
     EXPECT_LT(kept_in(0), n / 2);
     EXPECT_LT(kept_in(1), n / 2);

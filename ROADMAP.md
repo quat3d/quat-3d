@@ -267,9 +267,13 @@ JSON-RPC over loopback TCP to the engine.
       them. Shadow savings: a projected-size cull for casters
       (`shadows.caster_min_texels`) and a per-model caster distance
       (`instanced_mesh.shadow_distance`). CPU reference + GPU tests.
-    - [ ] R9.4.2 Instance LOD: distance / screen-size selection with a
-      hysteresis band and a dithered crossfade, from R17.1's mesh LODs
-      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters.
+    - [x] R9.4.2 Instance LOD: screen-size selection in the GPU cull
+      (camera: projected sphere; cascades: texels against the render
+      height) with a hysteresis band over a persistent per-instance history
+      (stable slots per InstancedMesh placement) and a dithered crossfade in
+      the GBuffer (complementary IGN masks, solid / fading buckets drawn with
+      plain / dithered pipelines), from R17.1's mesh LODs; `lod.*` render
+      settings, `shadows.lod_bias` and `instanced_mesh.lod_bias`.
     - [ ] R9.4.3 Two-pass Hi-Z occlusion culling for the main view (Haar &
       Aaltonen 2015) on R12's pyramid (shared with R6).
     - [ ] R9.4.4 Far-cascade caching / staggered updates, if correct with

@@ -41,6 +41,20 @@
 // Draws flagged never_cull (skinned meshes, whose bind-pose bounds do not
 // hold the animated pose) pass every test.
 //
+// Levels of detail (R9.4.2, the contract in instance_lod.hpp): each survivor
+// also gets a level, and in camera views possibly a crossfade between two.
+// It is counted into one of its (view, draw)'s buckets — solid or fading,
+// per level — and the visible list holds each bucket contiguously inside the
+// draw's range, which has room for two entries per instance:
+// [2 * first_instance, 2 * (first_instance + instance_count)). Per view and
+// draw the commands are laid out as `lod_count` levels of `submesh` commands
+// for the solid buckets, then the same for the fading ones; each half is
+// compacted (non-empty levels first) and has its own draw count, so the
+// passes draw the solid half with their plain pipelines and the fading half
+// with the dithered ones. The pass runs four steps: reset the counters, cull
+// (test, select, count, history), finalize (bucket offsets, commands, draw
+// counts) and scatter (write the visible entries at their offsets).
+//
 // Plane extraction: Gribb & Hartmann 2001, "Fast Extraction of Viewing
 // Frustum Planes from the World-View-Projection Matrix". The pass structure
 // (compaction into per-draw ranges, indirect arguments per view) follows
@@ -54,6 +68,8 @@
 #include <glm/glm.hpp>
 
 #include "engine/renderer/csm.hpp"
+#include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/instance_lod.hpp"
 
 namespace engine::renderer {
 
@@ -66,18 +82,25 @@ inline constexpr std::uint32_t cull_chunk_size = 64;
 // instance_cull.slang (48 bytes, std430).
 struct CullDrawGpu {
     glm::vec4     local_sphere{0.0F}; // object-space bounds: xyz centre, w radius
-    std::uint32_t first_instance = 0; // instance array index = base of its compacted range
+    std::uint32_t first_instance = 0; // instance array index (visible range at twice it)
     std::uint32_t instance_count = 0;
-    std::uint32_t first_command = 0;  // into each view's command array
-    std::uint32_t command_count = 0;  // one per submesh
+    std::uint32_t first_command = 0;  // into each view's commands; ranges at half of it
+    std::uint32_t command_count = 0;  // 2 * lod_count * submeshes (solid, then fading)
     float         shadow_distance = 0.0F; // shadow views: max caster distance, 0 = unlimited
     std::uint32_t flags = 0;              // cull_draw_* bits
-    std::uint32_t pad0 = 0;
-    std::uint32_t pad1 = 0;
+    float         lod_bias = 0.0F;        // levels: size scaled by 2^-bias
+    std::uint32_t lod_count = 1;          // the mesh's levels (1..max_instance_lods)
 };
 static_assert(sizeof(CullDrawGpu) == 48, "must match instance_cull.slang CullDraw");
 
 inline constexpr std::uint32_t cull_draw_never_cull = 1U; // always visible in every view
+
+// One visible-list entry; mirrors VisibleInstance in lib/instancing.slang.
+struct VisibleInstanceGpu {
+    std::uint32_t index = 0;   // into the instance array
+    float         fade = 1.0F; // LOD crossfade (instance_lod.hpp LodEntry::fade)
+};
+static_assert(sizeof(VisibleInstanceGpu) == 8, "must match lib/instancing.slang VisibleInstance");
 
 enum class CullViewKind : std::uint32_t {
     planes = 0,  // the view's own planes (camera)
@@ -91,12 +114,15 @@ struct CullViewGpu {
     std::uint32_t kind = 0;            // CullViewKind
     std::uint32_t cascade = 0;         // kind cascade: which cascade
     float         min_caster_texels = 0.0F; // kind cascade: projected-size threshold (diameter)
-    std::uint32_t pad = 0;
+    // LOD size scale: kind planes, P11 of the projection (negative:
+    // orthographic, size = radius * -lod_scale); kind cascade, 1 / the
+    // reference height in pixels; 0 = always LOD 0.
+    float         lod_scale = 0.0F;
 };
 static_assert(sizeof(CullViewGpu) == 112, "must match instance_cull.slang CullView");
 
 // The cull dispatch's constants; mirrors CullParams in instance_cull.slang
-// (std140, 608 bytes).
+// (std140, 736 bytes).
 struct CullParamsGpu {
     glm::vec4     camera{0.0F}; // xyz camera position (caster distance)
     std::uint32_t view_count = 0;
@@ -112,9 +138,16 @@ struct CullParamsGpu {
     // offset: depth(x) = dot(xyz, x) + w), the distance the cascades split.
     std::array<glm::vec4, 4> receiver_sides{};
     glm::vec4     receiver_depth{0.0F};
+    // Levels (instance_lod.hpp): xyz the screen thresholds; params x
+    // hysteresis, y shadow-view bias; info x history slots per view (0 =
+    // none), y frame counter, z fade step (of lod_fade_full) in planes views, w 1 when
+    // levels are enabled (lod.enabled).
+    glm::vec4     lod_thresholds{0.0F};
+    glm::vec4     lod_params{0.0F};
+    glm::uvec4    lod_info{0U};
     std::array<CullViewGpu, max_cull_views> views{};
 };
-static_assert(sizeof(CullParamsGpu) == 688, "must match instance_cull.slang CullParams");
+static_assert(sizeof(CullParamsGpu) == 736, "must match instance_cull.slang CullParams");
 
 // The receiver camera of shadow views (CullParamsGpu::receiver_*), from its
 // unjittered view and projection.
@@ -133,6 +166,8 @@ struct ResolvedCullView {
     float min_caster_texels = 0.0F;
     bool  shadow = false;       // apply the draws' caster distance
     bool  keep_all = false;
+    float lod_scale = 0.0F;     // CullViewGpu::lod_scale
+    bool  lod_cascade = false;  // size from texels (cascade) rather than the projection
     // Receiver slice (cascade views with a receiver camera).
     bool      has_receiver = false;
     CullReceiver receiver{};
@@ -146,10 +181,13 @@ struct ResolvedCullView {
 // normalised: left, right, bottom, top, near, far.
 [[nodiscard]] std::array<glm::vec4, 6> cull_frustum_planes(const glm::mat4& view_proj);
 
-// The camera view.
+// The camera view (with its LOD size scale from the projection).
 [[nodiscard]] CullViewGpu camera_cull_view(const glm::mat4& view_proj);
-// Cascade `cascade` of the GPU cascade buffer (planes resolved on the GPU).
-[[nodiscard]] CullViewGpu cascade_cull_view(std::uint32_t cascade, float min_caster_texels);
+// Cascade `cascade` of the GPU cascade buffer (planes resolved on the GPU);
+// LODs compare its texels against a screen `reference_height` pixels tall
+// (0: always LOD 0).
+[[nodiscard]] CullViewGpu cascade_cull_view(std::uint32_t cascade, float min_caster_texels,
+                                            float reference_height = 0.0F);
 // Everything visible.
 [[nodiscard]] CullViewGpu keep_all_cull_view();
 
@@ -166,13 +204,50 @@ struct ResolvedCullView {
 [[nodiscard]] bool cull_accepts(const ResolvedCullView& view, const CullDrawGpu& draw,
                                 const glm::vec4& sphere, const glm::vec3& camera);
 
-// CPU reference of the whole pass: per view, per draw, the ascending
-// instance-array indices that survive (the GPU fills the same set in
-// arbitrary order). `models[i]` is instance i's model matrix.
-[[nodiscard]] std::vector<std::vector<std::vector<std::uint32_t>>>
+// The LOD size of an instance with world sphere `sphere` in `view` (before
+// the draw's bias), instance_lod.hpp; 0 when the view selects no levels.
+[[nodiscard]] float cull_lod_size(const ResolvedCullView& view, const glm::vec4& sphere,
+                                  const glm::vec3& camera);
+
+// What a cull run reads besides views, draws and instances: the LOD
+// settings and, for history, the frame counter and each instance's history
+// key (instance_lod.hpp set_lod_key) and the views' history words.
+struct CullLodInput {
+    LodSettings   settings{};
+    float         shadow_bias = 0.0F; // CsmSettings::lod_bias, cascade views
+    std::uint32_t frame = 0;
+};
+// The fade step (of lod_fade_full) of a view: camera views fade, others switch.
+[[nodiscard]] std::uint32_t cull_fade_step(const CullViewGpu& view, const LodSettings& settings);
+// The kernel's LOD constants (CullParamsGpu lod_*) for `lod` with `slots`
+// history slots per view (0 = no history).
+void set_cull_lod_params(CullParamsGpu& params, const CullLodInput& lod, std::uint32_t slots);
+
+// One visible entry: the instance-array index and its fade.
+struct CullEntry {
+    std::uint32_t index = 0;
+    float         fade = 1.0F;
+    friend bool operator==(const CullEntry&, const CullEntry&) = default;
+};
+
+// CPU reference of the whole pass. `out[v][d][b]` is bucket b
+// (instance_lod.hpp solid_bucket / fading_bucket) of draw d in view v, in
+// ascending instance order (the GPU fills the same set in arbitrary order).
+// `instances[i]` is instance i's record (model + history key). `history`, if
+// given, holds `slots` words per view: read as the previous frame's and
+// updated in place, as the kernel does.
+using CullBuckets = std::array<std::vector<CullEntry>, lod_bucket_count>;
+[[nodiscard]] std::vector<std::vector<CullBuckets>>
 reference_cull(std::span<const CullViewGpu> views, const GpuCascades& cascades,
-               std::span<const CullDrawGpu> draws, std::span<const glm::mat4> models,
-               const glm::vec3& camera, const CullReceiver* receiver = nullptr);
+               std::span<const CullDrawGpu> draws, std::span<const InstanceData> instances,
+               const glm::vec3& camera, const CullReceiver* receiver = nullptr,
+               const CullLodInput& lod = {}, std::span<std::uint32_t> history = {},
+               std::uint32_t slots = 0);
+
+// The surviving instance indices of each (view, draw), every bucket merged
+// (ascending, an instance once): the visibility the LOD buckets split.
+[[nodiscard]] std::vector<std::vector<std::vector<std::uint32_t>>>
+reference_visible(const std::vector<std::vector<CullBuckets>>& buckets);
 
 // Shadow-filter margin around a receiver, in shadow texels of the cascade
 // (PCF / PCSS kernel, normal offset, blocker search), used by the

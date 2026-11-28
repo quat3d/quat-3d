@@ -56,6 +56,8 @@
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/instance_cull_pass.hpp"
+#include "engine/renderer/instance_lod_history.hpp"
+#include "engine/renderer/lod_settings.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -159,6 +161,8 @@ public:
     [[nodiscard]] const rhi::GpuBuffer& range_state() const { return range_state_; }
     // The translucency map (null until a frame had translucent casters).
     [[nodiscard]] VkImage translucent_map() const { return translucent_map_.handle(); }
+    // The casters' LOD history (R9.4.2), one row per cascade.
+    [[nodiscard]] InstanceLodHistory& lod_history() { return *lod_history_; }
 
 private:
     friend class ShadowPass;
@@ -177,6 +181,7 @@ private:
     rhi::GpuImage               translucent_map_;
     rhi::ImageView              translucent_array_view_;
     std::vector<rhi::ImageView> translucent_layer_views_;
+    std::unique_ptr<InstanceLodHistory> lod_history_;
 };
 
 
@@ -208,6 +213,16 @@ public:
     [[nodiscard]] std::expected<CascadedShadows, core::Error>
     add_to_graph(rhi::RenderGraph& graph, const CsmView& view, const CsmSettings& settings,
                  const HiZTargets* hiz, std::span<const DrawItem> draws);
+
+    // Instance levels of detail of the casters (R9.4.2, instance_lod.hpp):
+    // the settings (shadow views add CsmSettings::lod_bias and never
+    // crossfade), the history slots the instance keys use (0 = none) and the
+    // camera's render height, against which a caster's texels pick a level.
+    void set_lod(const LodSettings& settings, std::uint32_t slots, float reference_height) {
+        lod_settings_ = settings;
+        lod_slots_ = slots;
+        lod_reference_height_ = reference_height;
+    }
 
     // The cascade buffer (host-visible: tests read what the GPU fitted).
     [[nodiscard]] const rhi::GpuBuffer& cascade_buffer() const { return cascades_; }
@@ -264,6 +279,9 @@ private:
     VkDeviceAddress        frame_instances_ = 0;
     // Per-cascade GPU culling of the casters (one view per cascade).
     InstanceCuller         culler_;
+    LodSettings            lod_settings_{};
+    std::uint32_t          lod_slots_ = 0;
+    float                  lod_reference_height_ = 1080.0F;
     std::vector<FrameDraw> frame_draws_;
     std::vector<ShadowCasterFn> frame_extra_;
 

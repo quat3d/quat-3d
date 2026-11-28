@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -26,7 +27,7 @@ namespace {
 // instance_cull.slang's resources by name (slots from reflection).
 enum Slot : std::uint8_t {
     s_params, s_instances, s_draws, s_chunks, s_cascades, s_submeshes,
-    s_counts, s_visible, s_commands, s_draw_counts, s_count
+    s_counts, s_offsets, s_decisions, s_history, s_visible, s_commands, s_draw_counts, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -36,10 +37,17 @@ constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_cascades", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_submeshes", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_counts", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_offsets", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_decisions", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_history", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_visible", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_commands", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_draw_counts", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
 }};
+// Per (view, draw): one counter / offset per bucket, two draw counts.
+constexpr std::uint32_t kHalves = 2;
+// Per (view, instance): two decision entries (bucket | fade, slot) as uint4.
+constexpr VkDeviceSize kDecisionBytes = 16;
 
 constexpr std::uint32_t kCommandStride = sizeof(VkDrawIndexedIndirectCommand);
 static_assert(kCommandStride == 20, "instance_cull.slang writes 5 uints per command");
@@ -70,7 +78,8 @@ InstanceCuller::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.draw_count_ = caps.count && caps.multi_draw;
 
     for (auto [kernel, entry] : {std::pair{&ks.cull, "compute_main"},
-                                 std::pair{&ks.finalize, "finalize_main"}}) {
+                                 std::pair{&ks.finalize, "finalize_main"},
+                                 std::pair{&ks.scatter, "scatter_main"}}) {
         auto k = detail::build_compute_kernel(device, ks.fns, cache, cooked_shader_dir,
                                               "instance_cull", kResources, 0, "instance cull",
                                               entry);
@@ -93,6 +102,8 @@ InstanceCuller::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     }
     std::memset(out.no_cascades_.mapped(), 0, sizeof(GpuCascades));
     if (auto f = out.no_cascades_.flush(); !f) return std::unexpected(f.error());
+    // Never written: with no history the kernel reads no word (lod_info.x 0).
+    if (auto r = out.ensure(out.no_history_, 16, 0, true); !r) return std::unexpected(r.error());
     return out;
 }
 
@@ -132,32 +143,41 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
         const bool valid = d.mesh != nullptr && d.mesh->valid() && d.instance_count > 0 &&
                            std::size_t{d.first_instance} + d.instance_count <= list.instances.size();
         if (valid) {
+            const auto sub_count = static_cast<std::uint32_t>(d.mesh->submeshes.size());
+            const std::uint32_t levels = std::clamp(d.mesh->lod_count, 1U, max_instance_lods);
             g.local_sphere = local_sphere(d.mesh->bounds);
             g.first_instance = d.first_instance;
             g.instance_count = d.instance_count;
-            g.first_command = static_cast<std::uint32_t>(submeshes.size());
-            g.command_count = static_cast<std::uint32_t>(d.mesh->submeshes.size());
+            // Ranges are listed per (level, submesh); each view has twice
+            // as many commands (the solid half, then the fading half).
+            g.first_command = 2 * static_cast<std::uint32_t>(submeshes.size());
+            g.command_count = 2 * levels * sub_count;
             g.shadow_distance = std::max(d.shadow_distance, 0.0F);
+            g.lod_bias = std::isfinite(d.lod_bias) ? std::clamp(d.lod_bias, -8.0F, 8.0F) : 0.0F;
+            g.lod_count = levels;
             // Skinned vertices leave the bind-pose bounds; a mesh without
             // bounds (an all-zero Aabb, never computed) cannot be culled.
             const asset::Aabb& b = d.mesh->bounds;
             if (d.skinned_vertices != VK_NULL_HANDLE || b.min == b.max) {
                 g.flags |= cull_draw_never_cull;
             }
-            for (const asset::SubMesh& sm : d.mesh->submeshes) {
-                submeshes.emplace_back(sm.index_count, sm.index_offset);
+            for (std::uint32_t lod = 0; lod < levels; ++lod) {
+                for (std::uint32_t k = 0; k < sub_count; ++k) {
+                    const asset::SubMeshLod range = d.mesh->lod_range(lod, k);
+                    submeshes.emplace_back(range.index_count, range.index_offset);
+                }
             }
             for (std::uint32_t k = 0; k < d.instance_count; k += cull_chunk_size) {
                 chunks.emplace_back(static_cast<std::uint32_t>(i), k);
             }
-            r = {g.first_command, g.command_count, g.first_instance, g.instance_count};
+            r = {g.first_command, g.command_count, g.first_instance, g.instance_count, levels};
         }
         draws.push_back(g);
         records_.push_back(r);
     }
     view_count_ = static_cast<std::uint32_t>(std::min<std::size_t>(in.views.size(), max_cull_views));
     draw_count_total_ = static_cast<std::uint32_t>(draws.size());
-    command_count_ = static_cast<std::uint32_t>(submeshes.size());
+    command_count_ = 2 * static_cast<std::uint32_t>(submeshes.size());
     instance_count_ = static_cast<std::uint32_t>(list.instances.size());
     chunk_count_ = static_cast<std::uint32_t>(chunks.size());
     groups_x_ = std::min(chunk_count_, kMaxGroupsX);
@@ -192,13 +212,26 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
         // The direct fallback draws every instance: its lists must be full.
         p.views[v] = indirect_ ? in.views[v] : keep_all_cull_view();
     }
+    CullLodInput lod = in.lod;
+    if (history_frame_ != 0) lod.frame = history_frame_;
+    set_cull_lod_params(p, lod, history_slots_);
     if (auto r = put(params_, &p, sizeof(p), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT); !r) return r;
 
     // GPU-written outputs, one block per view.
     const VkDeviceSize views = std::max(view_count_, 1U);
     const VkDeviceSize per_draw = views * draw_count_total_ * sizeof(std::uint32_t);
-    if (auto r = ensure(counts_, per_draw, VK_BUFFER_USAGE_TRANSFER_DST_BIT, false); !r) return r;
-    if (auto r = ensure(draw_counts_, per_draw, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, false); !r) {
+    if (auto r = ensure(counts_, per_draw * lod_bucket_count, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                        false);
+        !r) {
+        return r;
+    }
+    if (auto r = ensure(offsets_, per_draw * lod_bucket_count, 0, false); !r) return r;
+    if (auto r = ensure(draw_counts_, per_draw * kHalves, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                        false);
+        !r) {
+        return r;
+    }
+    if (auto r = ensure(decisions_, views * instance_count_ * kDecisionBytes, 0, false); !r) {
         return r;
     }
     if (auto r = ensure(commands_, views * command_count_ * kCommandStride,
@@ -206,31 +239,41 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
         !r) {
         return r;
     }
-    if (auto r = ensure(visible_, views * instance_count_ * sizeof(std::uint32_t), 0, false); !r) {
+    if (auto r = ensure(visible_, views * 2 * instance_count_ * sizeof(VisibleInstanceGpu), 0,
+                        false);
+        !r) {
         return r;
     }
     visible_address_ = rhi::buffer_device_address(device_->handle(), visible_);
     return {};
 }
 
-void InstanceCuller::write_sets(const InstanceCullInput& in) {
+void InstanceCuller::write_sets(const InstanceCullInput& in, VkDeviceAddress history,
+                                VkDeviceSize history_bytes) {
     const VkDevice vk = device_->handle();
     const auto whole = [vk](const rhi::GpuBuffer& b) {
         return std::pair{rhi::buffer_device_address(vk, b), b.size()};
     };
     const VkDeviceSize instance_bytes =
         std::max<VkDeviceSize>(VkDeviceSize{instance_count_} * sizeof(InstanceData), 16);
-    for (Kernel* k : {&kernels_->cull, &kernels_->finalize}) {
+    for (Kernel* k : {&kernels_->cull, &kernels_->finalize, &kernels_->scatter}) {
         rhi::DescriptorBuffer& set = k->set;
         set.write_uniform_buffer(slots_[s_params], whole(params_).first, sizeof(CullParamsGpu));
         set.write_storage_buffer(slots_[s_instances], in.instances, instance_bytes);
         for (auto [slot, buffer] : {std::pair{s_draws, &draws_}, std::pair{s_chunks, &chunks_},
                                     std::pair{s_submeshes, &submeshes_},
-                                    std::pair{s_counts, &counts_}, std::pair{s_visible, &visible_},
+                                    std::pair{s_counts, &counts_}, std::pair{s_offsets, &offsets_},
+                                    std::pair{s_decisions, &decisions_},
+                                    std::pair{s_visible, &visible_},
                                     std::pair{s_commands, &commands_},
                                     std::pair{s_draw_counts, &draw_counts_}}) {
             const auto [address, size] = whole(*buffer);
             set.write_storage_buffer(slots_[slot], address, size);
+        }
+        if (history != 0) {
+            set.write_storage_buffer(slots_[s_history], history, history_bytes);
+        } else {
+            set.write_storage_buffer(slots_[s_history], whole(no_history_).first, 16);
         }
         if (in.cascades_address != 0) {
             set.write_storage_buffer(slots_[s_cascades], in.cascades_address, sizeof(GpuCascades));
@@ -249,41 +292,61 @@ std::expected<void, core::Error> InstanceCuller::add_to_graph(rhi::RenderGraph& 
     if (!list.instances.empty() && in.instances == 0) {
         return fail("instance cull: the instance array is not uploaded");
     }
+    // The LOD history continues every frame (whether or not anything is
+    // drawn), so a frame without instances still advances its counter.
+    InstanceLodHistory::Frame history{};
+    if (in.history != nullptr && indirect_ && in.lod_slots > 0 && !in.views.empty()) {
+        auto f = in.history->begin_frame(graph, in.lod_slots,
+                                         static_cast<std::uint32_t>(in.views.size()));
+        if (!f) return std::unexpected(f.error());
+        history = *f;
+    }
+    history_frame_ = history.frame;
+    history_slots_ = history.buffer.valid() ? history.slots : 0;
     if (auto r = upload_inputs(list, in); !r) return r;
-    h_counts_ = h_visible_ = h_commands_ = h_draw_counts_ = rhi::ResourceHandle{};
+    h_counts_ = h_offsets_ = h_decisions_ = h_visible_ = h_commands_ = h_draw_counts_ =
+        rhi::ResourceHandle{};
+    h_history_ = history_slots_ != 0 ? history.buffer : rhi::ResourceHandle{};
     if (view_count_ == 0 || chunk_count_ == 0) return {};
-    write_sets(in);
+    write_sets(in, history_slots_ != 0 ? history.address : 0, history.bytes);
 
     h_counts_ = graph.import_buffer("cull_counts", counts_.handle(), counts_.size());
+    h_offsets_ = graph.import_buffer("cull_offsets", offsets_.handle(), offsets_.size());
+    h_decisions_ = graph.import_buffer("cull_decisions", decisions_.handle(), decisions_.size());
     h_visible_ = graph.import_buffer("cull_visible", visible_.handle(), visible_.size());
     h_commands_ = graph.import_buffer("cull_commands", commands_.handle(), commands_.size());
     h_draw_counts_ =
         graph.import_buffer("cull_draw_counts", draw_counts_.handle(), draw_counts_.size());
 
     const rhi::ResourceHandle counts = h_counts_;
-    const VkDeviceSize count_bytes =
-        VkDeviceSize{view_count_} * draw_count_total_ * sizeof(std::uint32_t);
+    const VkDeviceSize count_bytes = VkDeviceSize{view_count_} * draw_count_total_ *
+                                     lod_bucket_count * sizeof(std::uint32_t);
     (void)graph.add_pass("instance_cull_reset", rhi::PassType::transfer)
         .writes(counts, rhi::ResourceUsage::transfer_dst)
         .execute([counts, count_bytes](rhi::PassContext& ctx) {
             vkCmdFillBuffer(ctx.cmd(), ctx.resolve(counts).buffer, 0, count_bytes, 0);
         });
 
+    const auto dispatch_chunks = [this](rhi::PassContext& ctx, const Kernel& k) {
+        const std::uint32_t gy = (chunk_count_ + groups_x_ - 1) / groups_x_;
+        const VkCommandBuffer cmd = ctx.cmd();
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline.handle());
+        k.set.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline.layout(), 0);
+        vkCmdDispatch(cmd, groups_x_, gy, 1);
+    };
+
     auto cull = graph.add_pass("instance_cull", rhi::PassType::compute);
     if (in.cascades.valid()) cull.reads(in.cascades, rhi::ResourceUsage::buffer_read_compute);
+    if (h_history_.valid()) cull.writes(h_history_, rhi::ResourceUsage::buffer_write_compute);
     cull.writes(counts, rhi::ResourceUsage::buffer_write_compute)
-        .writes(h_visible_, rhi::ResourceUsage::buffer_write_compute)
-        .execute([this](rhi::PassContext& ctx) {
-            const std::uint32_t gy = (chunk_count_ + groups_x_ - 1) / groups_x_;
-            const VkCommandBuffer cmd = ctx.cmd();
-            const Kernel& k = kernels_->cull;
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline.handle());
-            k.set.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline.layout(), 0);
-            vkCmdDispatch(cmd, groups_x_, gy, 1);
+        .writes(h_decisions_, rhi::ResourceUsage::buffer_write_compute)
+        .execute([this, dispatch_chunks](rhi::PassContext& ctx) {
+            dispatch_chunks(ctx, kernels_->cull);
         });
 
     (void)graph.add_pass("instance_cull_finalize", rhi::PassType::compute)
         .reads(counts, rhi::ResourceUsage::buffer_read_compute)
+        .writes(h_offsets_, rhi::ResourceUsage::buffer_write_compute)
         .writes(h_commands_, rhi::ResourceUsage::buffer_write_compute)
         .writes(h_draw_counts_, rhi::ResourceUsage::buffer_write_compute)
         .execute([this](rhi::PassContext& ctx) {
@@ -292,6 +355,14 @@ std::expected<void, core::Error> InstanceCuller::add_to_graph(rhi::RenderGraph& 
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline.handle());
             k.set.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline.layout(), 0);
             vkCmdDispatch(cmd, detail::groups_of(view_count_ * draw_count_total_, 64), 1, 1);
+        });
+
+    (void)graph.add_pass("instance_cull_scatter", rhi::PassType::compute)
+        .reads(h_offsets_, rhi::ResourceUsage::buffer_read_compute)
+        .reads(h_decisions_, rhi::ResourceUsage::buffer_read_compute)
+        .writes(h_visible_, rhi::ResourceUsage::buffer_write_compute)
+        .execute([this, dispatch_chunks](rhi::PassContext& ctx) {
+            dispatch_chunks(ctx, kernels_->scatter);
         });
     return {};
 }
@@ -305,34 +376,46 @@ void InstanceCuller::declare_reads(rhi::RenderGraph::PassBuilder& pass) const {
 
 VkDeviceAddress InstanceCuller::visible_address(std::uint32_t view) const {
     if (visible_address_ == 0) return 0;
-    return visible_address_ + VkDeviceSize{view} * instance_count_ * sizeof(std::uint32_t);
+    return visible_address_ +
+           VkDeviceSize{view} * 2 * instance_count_ * sizeof(VisibleInstanceGpu);
 }
 
-void InstanceCuller::draw(VkCommandBuffer cmd, std::uint32_t view, std::uint32_t draw) const {
+bool InstanceCuller::may_fade(std::uint32_t draw) const {
+    return indirect_ && draw < records_.size() && records_[draw].lod_count > 1;
+}
+
+void InstanceCuller::draw(VkCommandBuffer cmd, std::uint32_t view, std::uint32_t draw,
+                          CullHalf half) const {
     if (draw >= records_.size() || view >= view_count_) return;
     const DrawRecord& r = records_[draw];
     if (r.command_count == 0) return;
-    const VkDeviceSize first =
-        (VkDeviceSize{view} * command_count_ + r.first_command) * kCommandStride;
+    const std::uint32_t per_half = r.command_count / kHalves;
     if (!indirect_) {
-        // Direct fallback: the visible list holds the draw's whole range.
+        // Direct fallback: the visible list holds the draw's whole range at
+        // LOD 0, solid (its first per_half / lod_count ranges).
+        if (half != CullHalf::solid) return;
         const auto* sub = static_cast<const std::uint32_t*>(submeshes_.mapped()) +
-                          std::size_t{r.first_command} * 2;
-        for (std::uint32_t k = 0; k < r.command_count; ++k) {
+                          std::size_t{r.first_command / 2} * 2;
+        const std::uint32_t submesh_count = per_half / std::max(r.lod_count, 1U);
+        for (std::uint32_t k = 0; k < submesh_count; ++k) {
             vkCmdDrawIndexed(cmd, sub[2 * k], r.instance_count, sub[2 * k + 1], 0,
-                             r.first_instance);
+                             2 * r.first_instance);
         }
         return;
     }
+    const std::uint32_t h = half == CullHalf::fading ? 1U : 0U;
+    const VkDeviceSize first =
+        (VkDeviceSize{view} * command_count_ + r.first_command + h * per_half) * kCommandStride;
     if (draw_count_) {
         const VkDeviceSize count_offset =
-            (VkDeviceSize{view} * draw_count_total_ + draw) * sizeof(std::uint32_t);
+            ((VkDeviceSize{view} * draw_count_total_ + draw) * kHalves + h) *
+            sizeof(std::uint32_t);
         vkCmdDrawIndexedIndirectCount(cmd, commands_.handle(), first, draw_counts_.handle(),
-                                      count_offset, r.command_count, kCommandStride);
+                                      count_offset, per_half, kCommandStride);
     } else if (multi_draw_) {
-        vkCmdDrawIndexedIndirect(cmd, commands_.handle(), first, r.command_count, kCommandStride);
+        vkCmdDrawIndexedIndirect(cmd, commands_.handle(), first, per_half, kCommandStride);
     } else {
-        for (std::uint32_t k = 0; k < r.command_count; ++k) {
+        for (std::uint32_t k = 0; k < per_half; ++k) {
             vkCmdDrawIndexedIndirect(cmd, commands_.handle(), first + VkDeviceSize{k} * kCommandStride,
                                      1, kCommandStride);
         }
