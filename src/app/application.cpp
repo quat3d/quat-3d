@@ -169,6 +169,21 @@ bool Application::init_platform() {
         return false;
     }
     swapchain_ = std::move(*swapchain_result);
+    {
+        // One line that tells a HiDPI problem apart from a rendering one: the
+        // window's size in points, its density, and the swapchain in pixels
+        // (2x the points on a Retina display).
+        int pw = 0;
+        int ph = 0;
+        (void)SDL_GetWindowSize(platform_.window, &pw, &ph);
+        const VkExtent2D e = swapchain_.extent();
+        std::fprintf(stderr,
+                     "[app] swapchain %ux%u px for a %dx%d window (pixel density %.2f, "
+                     "display scale %.2f)\n",
+                     e.width, e.height, pw, ph,
+                     static_cast<double>(SDL_GetWindowPixelDensity(platform_.window)),
+                     static_cast<double>(SDL_GetWindowDisplayScale(platform_.window)));
+    }
     return true;
 }
 

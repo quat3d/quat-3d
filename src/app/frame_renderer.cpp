@@ -391,6 +391,9 @@ bool FrameRenderer::ensure_swapchain(VkExtent2D pixel_extent) {
     }
     recreate_render_finished();
     needs_recreate_ = false;
+    std::fprintf(stderr, "[app] swapchain recreated: %ux%u px (window %ux%u px)\n",
+                 swapchain_->extent().width, swapchain_->extent().height, pixel_extent.width,
+                 pixel_extent.height);
     return true;
 }
 
