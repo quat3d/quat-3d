@@ -1142,6 +1142,14 @@ arrays of 1..48 numbers, key i at year phase i / n; plus
 `temperature_variability_c` (0..15), `weather_period_days` (0.25..60),
 `transition` (0..1).
 
+What the season changes on screen (R25.2): deciduous foliage — glTF
+materials whose extras carry a `quat_seasonal` ramp (the generated oak, birch
+and bush; format in `engine/asset/material_season.hpp`) — turns colour and
+drops its leaves (bare at mid-winter, in the colour and shadow passes
+alike), and grass dries toward straw by the `grass` component's
+`season_dryness` with fresher growth in spring. Without a season both keep
+their authored look.
+
 | Method | Params | Result |
 |---|---|---|
 | `season.get` | `{climate?: bool}` | season fields + `in_scene`, `entity`, `year_minutes`, `day_minutes`, `has_clock`, `season`, `weights:{spring, summer, autumn, winter}`, `southern`, `day_length_h`, `polar`, `climate:{custom, mean_temperature_c, diurnal_range_c, temperature_c, precipitation_chance, cloud_cover, wind_speed, snow_fraction}`, `weather?:{kind, precipitation_type, temperature_anomaly_c, period, blend_to_next}`, `climate_curves?` |
