@@ -80,7 +80,7 @@ std::expected<void, core::Error> validate_skin_bindings(const fastgltf::Asset& a
 std::expected<std::vector<entt::entity>, core::Error>
 assemble_scene(const fastgltf::Asset& a, const std::string& key_prefix,
                rhi::GpuAllocator& allocator, const rhi::TransferContext& transfer,
-               asset::AssetManager& assets, Scene& scene) {
+               asset::AssetManager& assets, Scene& scene, const MeshLodTable& lods) {
     // Checked before anything is uploaded or cached.
     if (auto ok = validate_skin_bindings(a); !ok) return std::unexpected(ok.error());
 
@@ -136,7 +136,7 @@ assemble_scene(const fastgltf::Asset& a, const std::string& key_prefix,
         for (std::size_t p = 0; p < mesh.primitives.size(); ++p) {
             const fastgltf::Primitive& prim = mesh.primitives[p];
             if (prim.type != fastgltf::PrimitiveType::Triangles) continue;
-            auto md = extract_primitive(a, prim);
+            auto md = extract_primitive(a, prim, lods.of(m, p));
             if (!md) return std::unexpected(md.error());
             const MeshData prim_data = std::move(*md);
             const std::string k =
@@ -306,7 +306,8 @@ GltfLoader::instantiate(const std::filesystem::path& path, rhi::GpuAllocator& al
     }
     auto parsed = parse_gltf(data.get(), path.parent_path());
     if (!parsed) return std::unexpected(parsed.error());
-    return assemble_scene(*parsed, core::path_to_generic_utf8(path), allocator, transfer, assets, scene);
+    return assemble_scene(*parsed, core::path_to_generic_utf8(path), allocator, transfer, assets,
+                          scene, read_mesh_lods(file_bytes(data.get()), *parsed));
 }
 
 // ---------------------------------------------------------------------------
