@@ -77,6 +77,7 @@ tool_groups! {
     script_tools,
     shader_tools,
     sim_tools,
+    spline_tools,
     terrain_tools,
     time_tools,
     tuning_tools,

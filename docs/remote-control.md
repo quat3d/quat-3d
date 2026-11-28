@@ -316,7 +316,11 @@ while the scene has weather), `wind_frequency` Hz 0..10, `slope`
 [min,max] degrees, `height` [min,max] ground height m, `terrain_only` (false:
 also flat ground at `ground_y` where no terrain is loaded), `lod_start`
 0..1 × radius where blades start thinning, `far_density` 0..1 kept at the
-radius),
+radius, `min_blade_px` 0..8 projected width below which blades thin out and
+widen (0 = off); grass v2 look: `clump_size` m 0..8 (0 = no clumps),
+`clump_strength` 0..0.9, `color_variation` 0..1, `dry_color`, `dry_fraction`
+0..1, `root_tint` 0..1, `ground_cover_color`, `ground_cover` 0..1 near the
+camera and `far_ground_cover` 0..1 from the thinning start outwards),
 `weather` (the scene's weather, one entity at most — see "Weather" below),
 `point_light`, `dir_light`, `camera`, `collider`, `rigidbody`, `character`,
 `nav_agent`, `behavior`, `patrol`, `terrain` (only an edit that changes the
@@ -363,6 +367,14 @@ values. Unknown fields are errors (they name the known fields).
 | `camera.rig.get` | `{entity?}` (the active camera's rig, or the only one) | `{entity, camera_rig:{...targets, limits, bounds, current:{focus, yaw_deg, pitch_deg, distance, eye}}, camera_rig_input?}` — see [`camera-rig.md`](camera-rig.md) |
 | `camera.rig.set` | `{entity?, immediate?=false, ...camera_rig fields}` | `camera.rig.get` result; `immediate` snaps the damped pose and places the entity |
 | `camera.rig.frame` | `{entity?, target?, margin?=0.1, immediate?=false}` | `camera.rig.get` result: focus at the content's centre, distance (and pitch) fitted at the rig's yaw |
+| `spline.get` | `{entity}` | `{entity, spline:{kind, closed, follow_ground, ground_offset, network, id, points}, valid, length, segments, bounds:{min,max}}` (`error` instead when invalid) — see [`splines.md`](splines.md) |
+| `spline.set` | `{entity, kind?, points?, closed?, follow_ground?, ground_offset?, network?, id?}` (adds the spline when absent; `points` replaces all; validated whole) | `spline.get` result |
+| `spline.sample` | `{entity, spacing?=1, phase?=0, fit_to_ends?=false, frames?: "up_locked" \| "rotation_minimising", ground?}` (at most 4096 samples) | `{entity, length, samples:[{position, tangent, width, height, tags, distance, up?, right?}], missing_ground}`; `unavailable` when draping without terrain |
+| `spline.closest` | `{entity, point:[x,y,z], xz?=false}` | `{param, distance, position, tangent, width, gap, length}` |
+| `spline.crossings` | `{entity, other?}` (self-crossings without `other`) | `{crossings:[{param_a, param_b, position_a, position_b}]}` (XZ) |
+| `spline.offset` | `{entity, distance?, width_factor?, spacing?=0.25, trim?=true}` | `{closed, points:[[x,y,z]]}` |
+| `spline.network` | `{network, snap_radius?=0.25, straight_deg?=15}` | `{network, nodes:[{id, kind, position, ends:[{edge, at_start, direction:[x,z]}]}], edges:[{id, entity, spline_id, t0, t1, length, from, to}]}`; ids are 16 hex digits |
+| `spline.fit` | `{points:[[x,y,z] \| {position, straight?}], entity?, output?: "catmull_rom" \| "cubic_bezier", fit_tolerance?=0.1, jitter_tolerance?=0.05, sample_spacing?=0.25, corner_cos?=0.5, close_radius?=0.75, min_length?=0.25, width?=1, ground?=false}` | `{spline, closed, pieces}`, or with `entity` (written there, entity-local; network / id kept) the `spline.get` result plus `pieces` |
 | `input.actions` | `{action?}` | `{contexts:[{name, on_stack, exclusive, consume}], stack:[names], actions:[{name, type, context, trigger, bindings, value:[x,y], active, actuated, held_s}]}` — see [`input.md`](input.md) |
 | `input.inject` | `{action, value: bool \| number \| [x,y], frames?=1}` or `{action, clear:true}` | `{action, value, frames}`; the value replaces the bindings' for those frames and goes through the trigger |
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |

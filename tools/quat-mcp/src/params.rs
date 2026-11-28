@@ -27,6 +27,7 @@ param_groups! {
     project,
     script,
     shader,
+    spline,
     terrain,
     time,
     tuning,
