@@ -57,6 +57,8 @@ struct ComponentInspector<scene::BehaviorTree> {
 void register_behavior_inspector(InspectorRegistry& registry) {
     registry.add({.name = "behavior",
                   .order = 1900,
+                  .codec = "behavior",
+                  .icon = icon::workflow,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::BehaviorTree>(state, r, e, true);
         }});

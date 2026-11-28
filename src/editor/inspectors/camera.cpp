@@ -41,6 +41,8 @@ struct ComponentInspector<scene::Camera> {
 void register_camera_inspector(InspectorRegistry& registry) {
     registry.add({.name = "camera",
                   .order = 700,
+                  .codec = "camera",
+                  .icon = icon::camera,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::Camera>(state, r, e, true);
         }});

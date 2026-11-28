@@ -20,6 +20,8 @@ struct ComponentInspector<scene::Animator> {
 void register_animator_inspector(InspectorRegistry& registry) {
     registry.add({.name = "animator",
                   .order = 1000,
+                  .codec = "animator",
+                  .icon = icon::clapperboard,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::Animator>(state, r, e);
         }});

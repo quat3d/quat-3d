@@ -21,6 +21,9 @@ struct ComponentInspector<scene::Scatter> {
 void register_scatter_inspector(InspectorRegistry& registry) {
     registry.add({.name = "scatter",
                   .order = 1700,
+                  .after = {"instanced_mesh"},
+                  .codec = "scatter",
+                  .icon = icon::trees,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::Scatter>(state, r, e, true);
         }});

@@ -20,6 +20,9 @@ struct ComponentInspector<scene::RigidBody> {
 void register_rigidbody_inspector(InspectorRegistry& registry) {
     registry.add({.name = "rigidbody",
                   .order = 2300,
+                  .after = {"collider"},
+                  .codec = "rigidbody",
+                  .icon = icon::atom,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::RigidBody>(state, r, e, true);
         }});

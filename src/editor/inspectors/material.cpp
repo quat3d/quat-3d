@@ -11,6 +11,9 @@ namespace engine::editor {
 void register_material_inspector(InspectorRegistry& registry) {
     registry.add({.name = "material",
                   .order = 400,
+                  .after = {"mesh_renderer"},
+                  .codec = "material",
+                  .icon = icon::palette,
                   .draw = [](panels::InspectorState& /*state*/, entt::registry& r, entt::entity e) {
             draw_material_inspector(r, e);
         }});

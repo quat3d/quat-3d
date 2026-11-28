@@ -21,6 +21,8 @@ struct ComponentInspector<scene::ParticleEmitter> {
 void register_particle_emitter_inspector(InspectorRegistry& registry) {
     registry.add({.name = "particle_emitter",
                   .order = 1400,
+                  .codec = "particle_emitter",
+                  .icon = icon::sparkles,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::ParticleEmitter>(state, r, e, true);
         }});
