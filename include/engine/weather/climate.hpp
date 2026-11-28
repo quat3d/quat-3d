@@ -51,7 +51,10 @@ inline constexpr double      k_tropical_year_days = 365.24219; // mean tropical 
 inline constexpr std::size_t k_climate_max_keys = 48;
 
 struct Climate {
-    // Daily mean air temperature (C).
+    // Daily mean air temperature (C): the midpoint of the day's maximum and
+    // minimum (the diurnal course swings +- diurnal_range / 2 around it). With
+    // Parton & Logan's long night tail the true 24-hour average runs a little
+    // below this midpoint.
     std::vector<float> temperature_c = {2.7F, 7.6F,  12.7F, 16.7F, 18.5F, 17.6F,
                                         14.3F, 9.4F, 4.3F,  0.3F,  -1.5F, -0.6F};
     // Daily maximum minus minimum (C), before cloud damping.
