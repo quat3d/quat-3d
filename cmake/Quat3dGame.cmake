@@ -159,7 +159,8 @@ endfunction()
 # one <owner>_data target fills `data` (_quat_game_output_dir), and every
 # executable of the game depends on it. A generated game's players share that
 # directory, and per-executable POST_BUILD copies into it raced when Ninja
-# linked them in parallel. Sets <owner>_DLLS_COPIED in the caller's scope when
+# linked them in parallel. Data targets of different games sharing a
+# directory are chained the same way. Sets <owner>_DLLS_COPIED in the caller's scope when
 # the target copies the Windows DLLs too (else each executable copies them).
 function(_quat_game_data owner data assets materials)
     set(commands
@@ -196,6 +197,15 @@ function(_quat_game_data owner data assets materials)
     endif()
     set(${owner}_DLLS_COPIED ${dlls_copied} PARENT_SCOPE)
     add_custom_target(${owner}_data ${commands} COMMAND_EXPAND_LISTS VERBATIM)
+    # Several games built into one directory (a project with a hand-written
+    # main and a generated player, as examples/sdk-consumer has) copy into the
+    # same files: their data targets run one after another, never in parallel.
+    string(MD5 data_key "${data}")
+    get_property(previous GLOBAL PROPERTY _QUAT_GAME_DATA_${data_key})
+    if(previous)
+        add_dependencies(${owner}_data ${previous})
+    endif()
+    set_property(GLOBAL PROPERTY _QUAT_GAME_DATA_${data_key} ${owner}_data)
     if(TARGET shaders)
         add_dependencies(${owner}_data shaders)
     endif()
