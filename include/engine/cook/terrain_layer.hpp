@@ -16,13 +16,12 @@
 // share a mip chain and can be array slices together), with full mip chains
 // in linear light (normals renormalised), Basis UASTC + Zstd.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <span>
-
-#include <glm/vec3.hpp>
 
 #include "engine/cook/gltf_cooker.hpp"
 #include "engine/core/error.hpp"
@@ -60,9 +59,9 @@ struct AlbedoCalibration {
 
 // Mean linear colour, luminance and saturation of sRGB-encoded RGBA8 texels.
 struct AlbedoStats {
-    glm::vec3 mean_linear{0.0F};
-    float     luminance = 0.0F;
-    float     saturation = 0.0F;
+    std::array<float, 3> mean_linear{};
+    float                luminance = 0.0F;
+    float                saturation = 0.0F;
 };
 [[nodiscard]] AlbedoStats albedo_stats(std::span<const std::byte> srgb_rgba8);
 

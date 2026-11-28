@@ -214,10 +214,11 @@ AlbedoStats albedo_stats(std::span<const std::byte> srgb_rgba8) {
             lin[i][c] = to_linear(static_cast<float>(std::to_integer<std::uint8_t>(srgb_rgba8[i * 4 + c])) / 255.0F);
         }
     }
+    const glm::vec3 mean = mean_rgb(lin);
     AlbedoStats s;
-    s.mean_linear = mean_rgb(lin);
-    s.luminance = luminance(s.mean_linear);
-    s.saturation = saturation(s.mean_linear);
+    s.mean_linear = {mean.r, mean.g, mean.b};
+    s.luminance = luminance(mean);
+    s.saturation = saturation(mean);
     return s;
 }
 
