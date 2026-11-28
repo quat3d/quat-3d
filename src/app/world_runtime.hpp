@@ -28,6 +28,7 @@
 #include "app/play_mode.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
+#include "app/precipitation_runtime.hpp"
 #include "engine/asset/mesh_asset.hpp" // Aabb
 #include "engine/core/error.hpp"
 #include "engine/nav/navmesh.hpp"
@@ -209,6 +210,10 @@ public:
     [[nodiscard]] GrassRuntime* grass() { return grass_ ? &*grass_ : nullptr; }
     // GPU particles (R10.3); null before init().
     [[nodiscard]] ParticleRuntime* particles() { return particles_ ? &*particles_ : nullptr; }
+    // Rain / snow / lightning (R13.2); null before init().
+    [[nodiscard]] PrecipitationRuntime* precipitation() {
+        return precipitation_ ? &*precipitation_ : nullptr;
+    }
     // Restarts every particle emitter (editor Play / Stop).
     void reset_particles() {
         if (particles_) particles_->reset_all();
@@ -247,6 +252,7 @@ private:
     engine::renderer::TerrainPass            terrain_pass_;
     std::optional<GrassRuntime>              grass_; // samples terrain_pass_'s tiles
     std::optional<ParticleRuntime>           particles_; // uploads flipbooks via terrain_transfer_
+    std::optional<PrecipitationRuntime>      precipitation_;
     std::future<engine::terrain::Heightmap>  terrain_job_;
     engine::terrain::CancelToken             terrain_cancel_; // stops terrain_job_ on the CPU
     engine::terrain::Heightmap               terrain_heightmap_; // CPU copy retained for physics (12.3)

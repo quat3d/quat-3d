@@ -15,6 +15,7 @@ add_library(engine_script STATIC
     script_api_entity.cpp
     script_api_scene.cpp
     script_api_services.cpp
+    script_api_weather.cpp
     script_api_input.cpp
     script_api_spline.cpp
     script_source.cpp

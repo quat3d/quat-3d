@@ -19,6 +19,7 @@
 
 #include "engine/renderer/cloud_settings.hpp"
 #include "engine/renderer/post_settings.hpp"
+#include "engine/renderer/precipitation_settings.hpp"
 #include "engine/renderer/reflection_settings.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/upscaler_settings.hpp"
@@ -79,6 +80,7 @@ struct RenderSettings {
     // CloudSettings::time_s is frame-loop state, not a setting: the renderer
     // overwrites it each frame and the table does not list it.
     CloudSettings    clouds;
+    PrecipitationSettings precipitation; // R13.2: rain, snow, splashes, lightning
     // R20: the cinematic post stack (post_settings.hpp).
     DofSettings        dof;
     MotionBlurSettings motion_blur;

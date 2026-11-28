@@ -12,6 +12,7 @@
 #include "app/frame_renderer.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
+#include "app/precipitation_runtime.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -456,6 +457,18 @@ bool FrameRenderer::record(const FrameInputs& in) {
         fs.weather,
         in.terrain != nullptr ? in.terrain_snowline : engine::renderer::k_no_snowline_m);
     tuning.cloud_shadow = cloud_shadow;
+    // R13.2: the rain-occlusion map (covered ground stays dry), puddle
+    // ripples and the lightning flash (precipitation_runtime.cpp).
+    if (in.precipitation != nullptr) {
+        tuning.precipitation = in.precipitation->prepare(
+            graph, {.slot = frame_, .registry = in.registry, .cam = &cam,
+                    .jittered_proj = fs.jittered_vp * glm::inverse(cam.view),
+                    .extent = render_extent, .weather = fs.has_weather ? &fs.weather : nullptr,
+                    .settings = settings.precipitation, .cloud_bottom_km = clouds.bottom_km,
+                    .sun = fs.light, .wind = wind, .casters = fs.shadow_draws,
+                    .terrain = in.terrain, .terrain_anchor = in.terrain_anchor,
+                    .sim_dt = in.sim_dt, .dt = in.dt});
+    }
     auto hdr = fr.lighting.add_to_graph(graph, *gbuffer, render_extent, fs.light,
                                         fs.jittered_inv_vp, cam.position, occlusion, clustered,
                                         /*enable_sky=*/true, ibl_views, atmos_skyview(),
@@ -483,6 +496,11 @@ bool FrameRenderer::record(const FrameInputs& in) {
         in.particles->add_to_graph(graph, *in.registry,
                                    {frame_, &*gbuffer, *hdr, &clustered, &cam, fs.jittered_vp,
                                     fs.light, render_extent, in.sim_dt});
+    }
+    // R13.2: rain / snow, splashes, far sheets and lightning over the lit
+    // HDR, depth-tested against the GBuffer (before the upscaler).
+    if (in.precipitation != nullptr) {
+        in.precipitation->draw(graph, {gbuffer->depth, *hdr, clustered, ibl_views});
     }
     // R21: this frame's lit HDR is what next frame's reflections show.
     add_reflection_color(graph, *hdr);

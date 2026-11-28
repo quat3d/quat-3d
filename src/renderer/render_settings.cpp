@@ -8,6 +8,7 @@
 #include <type_traits>
 
 #include "render_settings_fields.hpp"
+#include "render_settings_precipitation.hpp"
 
 namespace engine::renderer {
 
@@ -34,6 +35,8 @@ constexpr std::array k_groups = {
                        "Procedural sky or an HDRI panorama for background, ambient and reflections"},
     RenderSettingGroup{"ssr", "Reflections", "Screen-space reflections over the environment"},
     RenderSettingGroup{"clouds", "Clouds", "Volumetric cloud layer of the sky"},
+    RenderSettingGroup{"precipitation", "Precipitation",
+                       "Falling rain and snow, splashes, distant sheets and lightning"},
     RenderSettingGroup{"dof", "Depth of field", "Bokeh blur from the camera's lens and focus"},
     RenderSettingGroup{"motion_blur", "Motion blur", "Blur along motion over the camera's shutter"},
     RenderSettingGroup{"tonemap", "Tonemapping", "HDR to display mapping"},
@@ -323,7 +326,8 @@ constexpr std::array k_core_fields = {
                       &field_ref<&S::clouds, &CloudSettings::shadows>},
 };
 
-constexpr auto k_fields = concat_fields(k_core_fields, k_post_fields);
+constexpr auto k_fields =
+    concat_fields(concat_fields(k_core_fields, k_precipitation_fields), k_post_fields);
 
 // Keys of the pre-R12 single shadow map (one orthographic box), still
 // accepted from older scene files and clients.

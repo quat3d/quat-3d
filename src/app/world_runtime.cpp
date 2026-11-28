@@ -178,6 +178,7 @@ void WorldRuntime::init(const engine::rhi::Device& device, engine::rhi::GpuAlloc
                    k_frames_in_flight);
     particles_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
                        project_root, k_frames_in_flight);
+    precipitation_.emplace(device, allocator, pipeline_cache, shader_dir, k_frames_in_flight);
 
     net_ = engine::net::NetSession::from_environment(scene.registry());
 
@@ -189,6 +190,7 @@ void WorldRuntime::init(const engine::rhi::Device& device, engine::rhi::GpuAlloc
 
 void WorldRuntime::init_audio(const std::filesystem::path& asset_root) {
     audio_.emplace(AudioRuntime::create(asset_root));
+    if (precipitation_) precipitation_->set_audio(audio_->engine()); // thunder (R13.2)
 }
 
 void WorldRuntime::init_scripts(const std::filesystem::path& project_root,

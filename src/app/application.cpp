@@ -522,6 +522,10 @@ bool Application::run_frame() {
 #endif
     frame_inputs.grass = world_.grass();
     frame_inputs.particles = world_.particles();
+    if (PrecipitationRuntime* precipitation = world_.precipitation()) {
+        precipitation->collect_requests(scene_.registry()); // weather.strike (R13.2)
+        frame_inputs.precipitation = precipitation;
+    }
     frame_inputs.sim_dt = sim_dt;
     if (world_.terrain_drawable()) {
         frame_inputs.terrain = &world_.terrain_pass();

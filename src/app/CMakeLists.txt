@@ -24,6 +24,8 @@ set(GAME_WORLD_SOURCES
     play_mode.cpp
     grass_runtime.cpp
     particle_runtime.cpp
+    precipitation_lightning.cpp
+    precipitation_runtime.cpp
     nav_bake.cpp
     input_runtime.cpp)
 set(GAME_WORLD_LIBRARIES

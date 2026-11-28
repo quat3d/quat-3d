@@ -42,7 +42,7 @@ TEST(InspectorSections, KeepTheirOrder) {
     for (const ed::InspectorEntry& e : ed::inspector_registry().entries()) order.push_back(e.name);
     const std::vector<std::string_view> expected{
         "transform", "primitive", "mesh_renderer", "material", "dir_light", "point_light",
-        "camera", "camera_rig", "camera_rig_input", "spline", "animator", "foot_ik", "terrain", "grass",
+        "camera", "precipitation_view", "camera_rig", "camera_rig_input", "spline", "animator", "foot_ik", "terrain", "grass",
         "particle_emitter", "world_clock", "instanced_mesh", "scatter", "nav_agent", "behavior",
         "patrol", "script", "collider", "rigidbody", "joint", "audio_source", "audio_listener"};
     EXPECT_EQ(order, expected);

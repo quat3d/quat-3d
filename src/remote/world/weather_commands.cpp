@@ -1,10 +1,13 @@
 // weather.get / weather.set (ROADMAP R13.1): the scene's weather singleton.
 
+#include <cmath>
 #include <string>
 
 #include <nlohmann/json.hpp>
 
+#include "engine/scene/precipitation_view.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/weather_api.hpp"
 #include "engine/scene/weather_json.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/weather/wind_field.hpp"
@@ -69,27 +72,44 @@ RpcResult weather_get(Context& ctx, const Json& params) {
 }
 
 RpcResult weather_set(Context& ctx, const Json& params) {
-    if (!params.is_object() && !params.is_null()) {
-        return bad_params("expected an object of weather fields");
-    }
-    entt::registry& r = ctx.scene->registry();
-    const entt::entity existing = weather::find_weather(r);
+    auto e = scene::set_weather(*ctx.scene, params);
+    if (!e) return bad_params(e.error().message);
+    Json out = weather_get(ctx, Json::object()).value_or(Json::object());
+    const Json report = scene::weather_report(ctx.scene->registry());
+    if (report.contains("transition")) out["transition"] = report["transition"];
+    return out;
+}
 
-    Json fields = params.is_null() ? Json::object() : params;
-    bool reset = false;
-    if (const auto it = fields.find("reset"); it != fields.end()) {
-        if (!it->is_boolean()) return bad_params("reset: expected true or false");
-        reset = it->get<bool>();
-        fields.erase(it);
+// weather.strike (R13.2): a lightning strike on the next rendered frame.
+RpcResult weather_strike(Context& ctx, const Json& params) {
+    core::JsonFields f(params, "");
+    double seed = 1.0;
+    double distance = 0.0;
+    f.number("seed", seed, 0.0, 4294967295.0);
+    f.number("distance_m", distance, 0.0, 4000.0);
+    const Json* bearing = f.raw("bearing");
+    if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    scene::LightningRequest req;
+    req.seed = static_cast<std::uint32_t>(seed);
+    req.distance_m = static_cast<float>(distance);
+    if (bearing != nullptr && !bearing->is_null()) {
+        glm::vec3 b{};
+        glm::vec2 xz{};
+        if (bearing->is_array() && bearing->size() == 2 && (*bearing)[0].is_number() &&
+            (*bearing)[1].is_number()) {
+            xz = {(*bearing)[0].get<float>(), (*bearing)[1].get<float>()};
+        } else if (core::JsonFields::read_vec3(*bearing, b)) {
+            xz = {b.x, b.z};
+        } else {
+            return bad_params("bearing: expected [x, z] (a world direction from the camera)");
+        }
+        if (!std::isfinite(xz.x) || !std::isfinite(xz.y) || glm::length(xz) < 1e-6F) {
+            return bad_params("bearing: expected a non-zero, finite direction");
+        }
+        req.bearing = glm::normalize(xz);
     }
-    // Decode completely before changing anything.
-    weather::WeatherState state = reset ? weather::WeatherState{} : current(r, existing);
-    if (auto ok = scene::apply_weather_json(state, fields, /*strict=*/true, "weather"); !ok) {
-        return bad_params(ok.error().message);
-    }
-    const entt::entity e = existing != entt::null ? existing : ctx.scene->create_entity("Weather");
-    r.emplace_or_replace<weather::WeatherState>(e, state);
-    return weather_get(ctx, Json::object());
+    scene::request_lightning(ctx.scene->registry(), req);
+    return Json{{"queued", true}, {"seed", req.seed}};
 }
 
 } // namespace
@@ -102,9 +122,14 @@ void register_weather_commands(RpcServer& server, const ContextPtr& ctx) {
                       [ctx](const Json& p) { return weather_get(*ctx, p); });
     server.add_method("weather.set",
                       "Merge weather fields (see weather.get schema), creating the scene's "
-                      "weather entity if needed; {reset: true} starts from the defaults. "
-                      "Returns weather.get.",
+                      "weather entity if needed; {reset: true} starts from the defaults, "
+                      "{transition_s: s} eases the named fields there over s seconds. "
+                      "Returns weather.get (plus the running transition).",
                       [ctx](const Json& p) { return weather_set(*ctx, p); });
+    server.add_method("weather.strike",
+                      "A lightning strike on the next frame: {seed?, bearing?: [x, z] from the "
+                      "camera, distance_m?: <= 4000}; thunder follows at the speed of sound.",
+                      [ctx](const Json& p) { return weather_strike(*ctx, p); });
 }
 
 } // namespace engine::remote::world
