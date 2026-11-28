@@ -137,7 +137,7 @@ below is a real tool with its real parameters; the scene file is what
    `polycount`: thousands of instances need a few thousand triangles each.
    `asset_fetch {"id": "fern_02"}` (1k) for each; its `alpha_modes` tells you
    whether the foliage is MASK or BLEND. Heavy or BLEND foliage is cooked
-   with `quat-cook --simplify 0.05 --blend-to-mask 0.5` (the manifest's
+   with `quat-cook --simplify 0.05 --blend-to-mask 0.5 --lods 4` (the manifest's
    `cook` entries record this).
 2. **Ground and grass.** One `scene_batch` with `scene.create` commands:
    the ground model as an `instanced_mesh` with one instance, then

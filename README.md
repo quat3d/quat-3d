@@ -471,6 +471,9 @@ faster and needs about a quarter of the texture memory:
 
 Cooked files are meant for the engine: normal maps are stored in a two-channel
 layout other glTF viewers do not expect (`--normal-layout rgb` avoids that).
+`--lods 4` also stores up to three coarser levels of detail in the same file
+(simplified rocks and trunks, thinned foliage that keeps its coverage); other
+viewers ignore them and show the full mesh.
 Options (codecs, quality) are listed in
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#cooking-assets).
 
