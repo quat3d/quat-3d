@@ -46,8 +46,8 @@ struct LightingConstants {
     glm::vec4 cloud_shadow_u{0.0F}; // CloudShadowProjection
     glm::vec4 cloud_shadow_v{0.0F};
     glm::vec4 realism{0.0F};    // multiscatter, horizon occlusion, reflections bound, sun disc 1 - cos r (R21)
-    glm::vec4 exposure{1.0F, 1.0F, 1.0F, 0.0F}; // x pre-exposure, y 1/IBL scale,
-                                                // z 1/reflections' pre-exposure
+    glm::vec4 exposure{1.0F, 0.0F, 1.0F, 0.0F}; // x pre-exposure, z 1 / the
+                                                // reflections' pre-exposure
 };
 static_assert(sizeof(LightingConstants) == 384, "must match lighting.slang LightingConstants");
 
@@ -273,7 +273,7 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     const auto inverse = [](float v) {
         return std::isfinite(v) && v > 0.0F ? 1.0F / v : 1.0F;
     };
-    c.exposure = {pre_ok ? tuning.pre_exposure : 1.0F, inverse(tuning.ibl_scale),
+    c.exposure = {pre_ok ? tuning.pre_exposure : 1.0F, 0.0F,
                   inverse(tuning.reflection_pre_exposure), 0.0F};
     // Host writes land before vkQueueSubmit, which makes them visible.
     std::memcpy(constants_.mapped(), &c, sizeof(c));

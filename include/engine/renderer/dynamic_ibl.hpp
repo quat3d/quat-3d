@@ -50,10 +50,6 @@ struct IblCycleParams {
     VkImageView   skyview = VK_NULL_HANDLE;
     VkImageView   transmittance = VK_NULL_HANDLE;
     CloudSettings clouds{};
-    // Multiplier baked into the maps: the frame's HDR pre-exposure, so a
-    // night sky (~1e-8 HDR units) does not underflow the RGBA16F cubes.
-    // Consumers divide the sampled radiance by scale() (R22.2.1).
-    float scale = 1.0F;
 };
 
 class DynamicIbl {
@@ -75,9 +71,10 @@ public:
     // Views of the most recently completed probe, for lighting/transparent.
     // The handles change on cycle completion — fetch every frame, after
     // add_step_to_graph.
+    // The maps store radiance * 2^-e with e in alpha, e the sky-view LUT's
+    // exponent latched at cycle start (lib hdr.slang decode_ibl), so night
+    // and day keep RGBA16F's precision.
     [[nodiscard]] IblViewSet views() const;
-    // The IblCycleParams::scale the maps behind views() were baked with.
-    [[nodiscard]] float scale() const { return set_scale_[front_]; }
 
     // Record the next refresh step into the frame graph (call once per frame,
     // before declaring any pass that samples views()). `params` is latched at
@@ -138,7 +135,6 @@ private:
 
     std::array<ProbeSet, 2> sets_;
     std::uint32_t           front_ = 0;
-    std::array<float, 2>    set_scale_{1.0F, 1.0F}; // per set: its bake scale
     std::uint32_t           step_  = 0; // next step of the current cycle
     IblCycleParams          cycle_params_{};
     float                   last_cycle_start_s_ = 0.0F; // clouds.time_s clock

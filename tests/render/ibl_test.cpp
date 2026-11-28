@@ -2,6 +2,7 @@
 // BRDF LUT, irradiance and prefiltered cubes, and the incrementally refreshed
 // DynamicIbl probe responding to a sun move.
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -82,7 +83,8 @@ std::expected<r::IblCycleParams, Error> lut_sky(r::AtmospherePass& atmos, const 
     auto irr = quat::test::read_rgba16f(g, probe.front_irradiance_image(), 0, k_up_face,
                                         r::ibl_irradiance_size, r::ibl_irradiance_size);
     if (!irr) return std::unexpected(irr.error());
-    return glm::vec3(face_centre(*irr, r::ibl_irradiance_size));
+    const glm::vec4 t = face_centre(*irr, r::ibl_irradiance_size);
+    return glm::vec3(t) * std::exp2(t.a); // lib hdr.slang decode_ibl
 }
 
 // The dynamic probe through the atmosphere LUT path — its transmittance makes
@@ -128,16 +130,14 @@ std::expected<ProbeRun, Error> noon_then_dusk(quat::test::GpuContext& g) {
 }
 
 // A moonless night (R22.2.1): the sky is ~2e-8 HDR units, below RGBA16F's
-// smallest subnormal, so the probe bakes it times the frame's pre-exposure
-// (IblCycleParams::scale). Zenith irradiance divided by the scale, baked at
-// 1e6 by the initial cycle and at 1e4 by a cycle the 6.6 EV move starts.
-struct NightRun {
-    glm::vec3 at_1e6{0.0F};
-    glm::vec3 at_1e4{0.0F};
-    float     scale_after = 0.0F; // DynamicIbl::scale() after the second cycle
+// smallest subnormal. The probe stores radiance * 2^-e with e (alpha) the
+// sky-view LUT's exponent, so the night survives the initial bake.
+struct NightProbe {
+    glm::vec3 zenith{0.0F}; // decoded irradiance, HDR units
+    float     exponent = 0.0F;
 };
 
-std::expected<NightRun, Error> night_at_two_scales(quat::test::GpuContext& g) {
+std::expected<NightProbe, Error> night_probe(quat::test::GpuContext& g) {
     namespace ph = r::photometry;
     auto atmos = r::AtmospherePass::create(g.device, g.allocator, g.cache, g.shader_dir);
     if (!atmos) return std::unexpected(atmos.error());
@@ -149,27 +149,13 @@ std::expected<NightRun, Error> night_at_two_scales(quat::test::GpuContext& g) {
     if (auto s = atmos->ensure_skyview(p.sun_to, lights); !s) return std::unexpected(s.error());
     p.skyview = atmos->skyview_view();
     p.transmittance = atmos->transmittance_view();
-    p.scale = 1.0e6F;
     auto probe = r::DynamicIbl::create(g.device, g.allocator, g.cache, g.shader_dir, p);
     if (!probe) return std::unexpected(probe.error());
-    NightRun run;
-    auto zenith = front_zenith(g, *probe);
-    if (!zenith) return std::unexpected(zenith.error());
-    run.at_1e6 = *zenith / probe->scale();
-    p.scale = 1.0e4F;
-    for (std::uint32_t i = 0; i < r::DynamicIbl::cycle_step_count(); ++i) {
-        rhi::RenderGraph graph;
-        if (auto s = probe->add_step_to_graph(graph, p); !s) return std::unexpected(s.error());
-        if (auto c = graph.compile(); !c) return std::unexpected(c.error());
-        auto ran = quat::test::submit_and_wait(g.device,
-                                               [&](VkCommandBuffer cmd) { graph.execute(cmd); });
-        if (!ran) return std::unexpected(ran.error());
-    }
-    run.scale_after = probe->scale();
-    zenith = front_zenith(g, *probe);
-    if (!zenith) return std::unexpected(zenith.error());
-    run.at_1e4 = *zenith / probe->scale();
-    return run;
+    auto irr = quat::test::read_rgba16f(g, probe->front_irradiance_image(), 0, k_up_face,
+                                        r::ibl_irradiance_size, r::ibl_irradiance_size);
+    if (!irr) return std::unexpected(irr.error());
+    const glm::vec4 t = face_centre(*irr, r::ibl_irradiance_size);
+    return NightProbe{glm::vec3(t) * std::exp2(t.a), t.a};
 }
 
 const std::expected<ProbeRun, Error>& probe_run(quat::test::GpuContext& g) {
@@ -243,19 +229,17 @@ TEST(GpuDynamicIbl, IrradianceFollowsTheSunDown) {
     EXPECT_LE(run->dusk_zenith.b, run->noon_zenith.b * 0.8F);
 }
 
-// The night sky survives the probe: non-zero, the same at both scales, and
-// of the order of the dome's luminance (E / pi in lux -> HDR units; the
-// irradiance map holds radiance-weighted cosine averages of that order).
-TEST(GpuDynamicIbl, NightSkyIsKeptByThePreExposureScale) {
+// The night sky survives the probe: stored near 1 with a large negative
+// exponent, and decoded to the order of the dome's luminance (E / pi in lux
+// -> HDR units; the irradiance map holds cosine-weighted averages of it).
+TEST(GpuDynamicIbl, NightSkyKeepsItsPrecision) {
     QUAT_REQUIRE_GPU(g);
     namespace ph = r::photometry;
-    auto run = night_at_two_scales(*g);
-    ASSERT_OK(run);
-    EXPECT_EQ(run->scale_after, 1.0e4F) << "a 6.6 EV pre-exposure move must re-bake";
+    auto night = night_probe(*g);
+    ASSERT_OK(night);
+    EXPECT_LT(night->exponent, -20.0F) << "the night was not normalised";
     const float dome = ph::k_night_sky_floor_lux / 3.14159265F / ph::k_nits_per_unit;
-    const float a = glm::dot(run->at_1e6, glm::vec3(0.2126F, 0.7152F, 0.0722F));
-    const float b = glm::dot(run->at_1e4, glm::vec3(0.2126F, 0.7152F, 0.0722F));
-    EXPECT_GT(a, dome * 0.3F);
-    EXPECT_LT(a, dome * 4.0F);
-    EXPECT_NEAR(b, a, a * 0.05F);
+    const float zenith = glm::dot(night->zenith, glm::vec3(0.2126F, 0.7152F, 0.0722F));
+    EXPECT_GT(zenith, dome * 0.3F);
+    EXPECT_LT(zenith, dome * 4.0F);
 }

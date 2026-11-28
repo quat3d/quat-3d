@@ -100,10 +100,8 @@ struct LightingTuning {
     // R22.2.1: the HDR target's pre-exposure (photometry.hpp); every value
     // the pass writes is multiplied by it.
     float pre_exposure = 1.0F;
-    // The multiplier baked into the IBL maps (DynamicIbl::scale; 1 for static
-    // and HDRI maps) and the pre-exposure of the HDR the reflections were
-    // traced in (the previous frame's); both are divided out when sampled.
-    float ibl_scale = 1.0F;
+    // The pre-exposure of the HDR the reflections were traced in (the
+    // previous frame's); divided out when they are sampled.
     float reflection_pre_exposure = 1.0F;
 };
 

@@ -22,8 +22,6 @@ struct BakeParams {
                         // dispatches all 6 layers)
     uint   tile_x;      // texel offset of this dispatch's tile (0 = full face)
     uint   tile_y;
-    float  scale;       // radiance multiplier: the frame's pre-exposure for the
-                        // dynamic probe (DynamicIbl::scale), 1 for static bakes
 }
 [[vk::push_constant]] BakeParams pc;
 
@@ -43,6 +41,18 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float2 uv = (float2(px) + 0.5) / float(pc.face_size);
     float3 dir = cube_dir(face, uv);
     float3 sun = normalize(pc.sun_dir.xyz);
+
+    // The maps hold radiance * 2^-e with e in alpha (decode_ibl, lib
+    // hdr), e the sky-view LUT's own exponent: a moonless night
+    // (~1e-8 HDR units) and noon both sit near 1 in RGBA16F (R22.2.1). The
+    // first dispatch of a bake (face 0, tile 0) reads e from the LUT; the
+    // dynamic probe's later steps read it back from that dispatch's texel,
+    // so one cycle never mixes exponents while the LUT updates.
+    float e = 0.0;
+    if (pc.sun_dir.w > 0.5) {
+        bool first = pc.face_offset == 0 && pc.tile_x == 0 && pc.tile_y == 0;
+        e = first ? g_skyview.Load(int3(0, 0, 0)).a : g_out[uint3(0, 0, 0)].a;
+    }
 
     float3 radiance;
     if (pc.sun_dir.w > 0.5) {
@@ -66,5 +76,5 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     } else {
         radiance = sky(dir, sun);
     }
-    g_out[uint3(px, face)] = float4(radiance * pc.scale, 1.0);
+    g_out[uint3(px, face)] = float4(radiance * exp2(-e), e);
 }

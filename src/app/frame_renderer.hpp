@@ -386,9 +386,6 @@ private:
     struct EnvironmentMaps {
         engine::renderer::IblViewSet ibl{};
         VkImageView                  background = VK_NULL_HANDLE; // HDRI cube, else none
-        // The multiplier baked into `ibl` (DynamicIbl::scale); consumers
-        // scale the IBL intensity by its inverse.
-        float                        ibl_scale = 1.0F;
     };
     // The HDRI is loaded and selected (settings_.environment.source).
     [[nodiscard]] bool hdri_active() const;

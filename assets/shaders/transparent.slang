@@ -221,7 +221,7 @@ float4 fragment_main(VsOut input) : SV_Target0 {
         // Environment reflection: split-sum IBL, same as the deferred pass.
         float3 R = reflect(-V, world_n);
         float3 prefiltered =
-            g_prefiltered.SampleLevel(g_ibl_sampler, R, roughness * PREFILTER_MAX_LOD).rgb;
+            decode_ibl(g_prefiltered.SampleLevel(g_ibl_sampler, R, roughness * PREFILTER_MAX_LOD));
         float2 brdf = g_brdf_lut.SampleLevel(g_ibl_sampler, float2(ndotv, roughness), 0.0).rg;
         float3 spec_ibl = prefiltered * (F * brdf.x + brdf.y) * pc.camera_pos.w;
 
@@ -236,7 +236,7 @@ float4 fragment_main(VsOut input) : SV_Target0 {
 
         // The non-transmitted fraction shades as regular dielectric diffuse.
         float3 irradiance =
-            g_irradiance.SampleLevel(g_ibl_sampler, world_n, 0.0).rgb * pc.camera_pos.w;
+            decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, world_n, 0.0)) * pc.camera_pos.w;
         float3 diffuse = irradiance * albedo * occ;
 
         float3 point_spec = clustered_lighting(input.world_pos, world_n, V, albedo, metallic,
