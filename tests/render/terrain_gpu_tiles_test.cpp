@@ -39,6 +39,20 @@ namespace engine::renderer {
 // (the GPU job stops, the tile is regenerated on a CPU worker), through the
 // source's own fallback, without a fault-injection switch in the engine.
 struct GpuTileSourceTestAccess {
+    // Collects finished jobs and delivers them with one edited texel changed
+    // by 1 mm, as a driver that does not reproduce the CPU reference would.
+    static void deliver_tampered(GpuTileSource& src) {
+        for (TerrainSynthPass::Result& r : src.synth_.collect()) {
+            terrain::Heightmap& m = r.heights;
+            for (std::size_t i = 0; i < m.heights.size() && !m.base_heights.empty(); ++i) {
+                if (m.heights[i] != m.base_heights[i]) {
+                    m.heights[i] += 0.001F;
+                    break;
+                }
+            }
+            src.deliver(std::move(r));
+        }
+    }
     static void fail_pending(GpuTileSource& src) {
         std::vector<std::uint64_t> ids;
         for (const auto& [id, pending] : src.pending_) ids.push_back(id);
@@ -263,6 +277,64 @@ void source_frame(quat::test::GpuContext& g, r::GpuTileSource& source) {
     ASSERT_OK(quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
         graph.execute(cmd);
     }));
+}
+
+// Review of #135: a GPU-edited tile that differs from the CPU reference (a
+// fast-math driver) is replaced by the CPU's result and GPU edits stop, so
+// GPU and CPU edits never meet with a seam.
+TEST(GpuTerrainTiles, EditGuardFallsBackToTheCpu) {
+    using namespace std::chrono_literals;
+    QUAT_REQUIRE_GPU(g);
+    auto created = r::GpuTileSource::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(created);
+    r::GpuTileSource& src = **created;
+    t::TerrainEditList list;
+    t::TerrainStamp level;
+    level.points = {{0.0F, 0.0F}};
+    level.radius = 30.0F;
+    level.falloff = 10.0F;
+    level.op = t::StampOp::flatten;
+    level.height = 6.0F;
+    ASSERT_TRUE(list.add(level));
+    src.set_edits(list.stamps(), list.revision());
+    t::TerrainParams params = tile_params();
+    params.grid.iterations = 0;
+    auto tile = src.generate(params, {});
+    for (int frame = 0; frame < 50 && tile.wait_for(0s) != std::future_status::ready; ++frame) {
+        rhi::RenderGraph graph;
+        src.add_to_graph(graph);
+        ASSERT_OK(graph.compile());
+        ASSERT_OK(quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
+            graph.execute(cmd);
+        }));
+        r::GpuTileSourceTestAccess::deliver_tampered(src);
+    }
+    ASSERT_EQ(tile.wait_for(0s), std::future_status::ready);
+    const t::Heightmap map = tile.get();
+    ASSERT_TRUE(map.valid());
+    EXPECT_FALSE(src.gpu_edits_enabled());
+    EXPECT_EQ(map.gpu_tile, 0U) << "the GPU's images must not be adopted";
+    EXPECT_EQ(map.edit_revision, list.revision());
+    // The heights are the CPU reference's on the GPU's generated field.
+    t::Heightmap cpu;
+    cpu.resolution = map.resolution;
+    cpu.tile_size_m = map.tile_size_m;
+    cpu.heights = map.base_heights;
+    (void)t::apply_edits(cpu, t::TileFrame{{0, 0}, map.resolution, map.tile_size_m},
+                         list.stamps());
+    EXPECT_EQ(map.heights, cpu.heights);
+    EXPECT_EQ(map.paint, cpu.paint);
+    // Later tiles arrive unedited, for the CPU to edit.
+    src.set_edits(list.stamps(), list.revision());
+    params.world_tile = {1, 0};
+    auto next = src.generate(params, {});
+    for (int frame = 0; frame < 50 && next.wait_for(0s) != std::future_status::ready; ++frame) {
+        source_frame(*g, src);
+    }
+    ASSERT_EQ(next.wait_for(0s), std::future_status::ready);
+    const t::Heightmap plain = next.get();
+    EXPECT_EQ(plain.edit_revision, 0U);
+    EXPECT_TRUE(plain.base_heights.empty());
 }
 
 // PR #3 review (1): a dropped request must not keep the one-at-a-time

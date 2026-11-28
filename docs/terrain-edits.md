@@ -122,6 +122,14 @@ a corner shared by four tiles). The GPU kernels reproduce the CPU reference
 The GPU test compares with tolerance 0, including the shared edge of two
 GPU tiles.
 
+A driver may still not honour these rules: MoltenVK compiles Metal with
+fast-math by default, which may reassociate the exact sums. So
+`GpuTileSource` checks its first four GPU-edited tiles against the CPU
+reference (recomputed from the GPU's own generated heights). On any
+difference it uses the CPU result for that tile, switches GPU edits off for
+the session and logs why; tiles then arrive unedited and the CPU edits them.
+Either way, GPU- and CPU-edited texels never meet with a seam.
+
 ## API
 
 - Remote: `terrain.edit.add / update / remove / list / clear`

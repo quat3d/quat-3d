@@ -1,10 +1,12 @@
 #include "engine/renderer/terrain_gpu_tiles.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <iterator>
 #include <utility>
 #include <vector>
 
+#include "engine/core/log.hpp"
 #include "engine/terrain/edits.hpp"
 #include "engine/terrain/generator.hpp"
 
@@ -44,7 +46,9 @@ bool GpuTileSource::supports(const terrain::TerrainParams& params) const {
 
 void GpuTileSource::set_edits(std::span<const terrain::TerrainStamp> stamps,
                               std::uint64_t revision) {
-    if (!synth_.edits_supported()) return; // the CPU applies them on delivery
+    // Without GPU edits the tiles arrive unedited (revision 0) and the CPU
+    // applies the edits on delivery.
+    if (!synth_.edits_supported() || !gpu_edits_enabled_) return;
     edits_.assign(stamps.begin(), stamps.end());
     edit_revision_ = revision;
 }
@@ -54,10 +58,10 @@ std::future<terrain::Heightmap> GpuTileSource::generate(const terrain::TerrainPa
     // The stamps that reach this tile, in order (G19.1).
     TerrainSynthPass::EditRequest edits;
     edits.revision = edit_revision_;
+    std::vector<terrain::TerrainStamp> reach;
     if (!edits_.empty() && params.resolution >= 2) {
         const terrain::TileFrame frame{params.world_tile, params.resolution, params.tile_size_m};
         const terrain::EditRect bounds = frame.bounds();
-        std::vector<terrain::TerrainStamp> reach;
         for (const terrain::TerrainStamp& st : edits_) {
             if (terrain::stamp_bounds(st).overlaps(bounds)) reach.push_back(st);
         }
@@ -68,6 +72,7 @@ std::future<terrain::Heightmap> GpuTileSource::generate(const terrain::TerrainPa
     Pending& p = pending_[id];
     p.params = params;
     p.cancel = std::move(cancel);
+    p.stamps = std::move(reach);
     return p.promise.get_future();
 }
 
@@ -111,11 +116,51 @@ void GpuTileSource::deliver(TerrainSynthPass::Result result) {
     }
     const auto it = pending_.find(result.id);
     if (it == pending_.end()) return;
-    result.heights.gpu_tile = result.id;
-    parked_.emplace(result.id,
-                    Parked{std::move(result.image), std::move(result.paint), unclaimed_frames});
+    if (verify_edits(result, it->second)) {
+        result.heights.gpu_tile = result.id;
+        parked_.emplace(result.id,
+                        Parked{std::move(result.image), std::move(result.paint), unclaimed_frames});
+    } // else: the CPU's heights and paint upload instead of the GPU's images
     it->second.promise.set_value(std::move(result.heights));
     pending_.erase(it);
+}
+
+bool GpuTileSource::verify_edits(TerrainSynthPass::Result& result, const Pending& pending) {
+    terrain::Heightmap& gpu = result.heights;
+    if (gpu.base_heights.empty() || edit_checks_left_ <= 0) return true;
+    terrain::Heightmap cpu;
+    cpu.resolution = gpu.resolution;
+    cpu.tile_size_m = gpu.tile_size_m;
+    cpu.heights = gpu.base_heights;
+    const terrain::TileFrame frame{result.tile, gpu.resolution, gpu.tile_size_m};
+    (void)terrain::apply_edits(cpu, frame, pending.stamps);
+    const bool same =
+        cpu.heights.size() == gpu.heights.size() && cpu.paint == gpu.paint &&
+        std::memcmp(cpu.heights.data(), gpu.heights.data(), cpu.heights.size() * sizeof(float)) == 0;
+    if (same) {
+        --edit_checks_left_;
+        return true;
+    }
+    std::size_t differing = 0;
+    for (std::size_t i = 0; i < cpu.heights.size(); ++i) {
+        if (std::memcmp(&cpu.heights[i], &gpu.heights[i], sizeof(float)) != 0 ||
+            cpu.paint[i] != gpu.paint[i]) {
+            ++differing;
+        }
+    }
+    core::log(core::LogLevel::warn, "terrain",
+              "GPU terrain edits differ from the CPU reference on this device ({} texels of tile "
+              "({},{})); edits run on the CPU from now on",
+              differing, result.tile.x, result.tile.y);
+    gpu_edits_enabled_ = false;
+    edits_.clear();
+    edit_revision_ = 0;
+    gpu.heights = std::move(cpu.heights);
+    gpu.paint = std::move(cpu.paint);
+    gpu.edit_cells = std::move(cpu.edit_cells);
+    gpu.min_height = cpu.min_height;
+    gpu.max_height = cpu.max_height;
+    return false;
 }
 
 void GpuTileSource::fall_back_to_cpu(std::uint64_t id) {

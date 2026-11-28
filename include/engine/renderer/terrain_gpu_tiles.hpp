@@ -62,6 +62,14 @@ public:
     generate(const terrain::TerrainParams& params, terrain::CancelToken cancel) override;
     // Terrain edits (G19.1) applied, on the GPU, to the tiles generated from
     // now on (those already queued keep theirs; the CPU fixes them up).
+    //
+    // Exactness guard: the first edit_checks GPU-edited tiles are recomputed
+    // on the CPU from the GPU's own generated heights and compared bit for
+    // bit. A driver that does not reproduce the reference (MoltenVK compiles
+    // Metal with fast-math by default, which may reassociate the exact sums
+    // the kernels rely on) gets that tile's CPU result instead, and GPU
+    // edits are switched off for the rest of the session (logged), so GPU-
+    // and CPU-edited texels never meet with a seam.
     void set_edits(std::span<const terrain::TerrainStamp> stamps, std::uint64_t revision) override;
 
     // Per-frame upkeep, whether or not terrain draws this frame: applies
@@ -88,6 +96,10 @@ public:
     // it before blocking on a future once frames stop running (teardown), or
     // when nothing wants the tiles any more (the Terrain entity is gone).
     void abandon();
+
+    static constexpr int edit_checks = 4;
+    // False once a GPU-edited tile differed from the CPU reference.
+    [[nodiscard]] bool gpu_edits_enabled() const { return gpu_edits_enabled_; }
 
     // Tiles queued or in flight (frames must keep calling add_to_graph).
     [[nodiscard]] bool busy() const { return !pending_.empty() || !synth_.idle(); }
@@ -120,6 +132,7 @@ private:
         std::promise<terrain::Heightmap> promise;
         terrain::TerrainParams           params;
         terrain::CancelToken             cancel; // may be null
+        std::vector<terrain::TerrainStamp> stamps; // edits sent with the job (G19.1)
     };
     struct Parked {
         rhi::GpuImage image;
@@ -133,6 +146,11 @@ private:
     terrain::CpuTileJobs             cpu_fallbacks_; // GPU jobs regenerating on the CPU
     std::vector<terrain::TerrainStamp> edits_;        // set_edits
     std::uint64_t                      edit_revision_ = 0;
+    bool                               gpu_edits_enabled_ = true;
+    int                                edit_checks_left_ = edit_checks;
+
+    // The exactness guard above; true when `result` may be used as is.
+    bool verify_edits(TerrainSynthPass::Result& result, const Pending& pending);
 };
 
 } // namespace engine::renderer
