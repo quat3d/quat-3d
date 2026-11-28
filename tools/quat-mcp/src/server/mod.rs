@@ -139,6 +139,14 @@ impl QuatServer {
         self
     }
 
+    /// How long a confirmation question (legacy `elicitation/create`) waits
+    /// for the user (default 5 minutes); tests shorten it.
+    #[must_use]
+    pub fn with_confirm_timeout(mut self, timeout: Duration) -> Self {
+        self.confirmations = Arc::new(confirm::Confirmations::new(timeout));
+        self
+    }
+
     /// Where the asset tools download from and to (default: Poly Haven into
     /// the current directory's `assets/`).
     #[must_use]

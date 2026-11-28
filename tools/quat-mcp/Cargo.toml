@@ -37,6 +37,7 @@ dirs = "6"
 [dev-dependencies]
 rmcp = { version = "3.12", default-features = false, features = ["server", "client", "macros", "transport-io", "schemars", "base64", "elicitation"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "fs"] }
+jsonschema = { version = "0.63", default-features = false }
 tempfile = "3"
 
 [lints.rust]

@@ -82,6 +82,13 @@ Logs go to stderr; stdout carries the MCP protocol.
 
 ## Use with Claude Code
 
+`scene_clear`, `scene_load`, `script_delete` and `shader_delete` ask the
+user before they run (see [Protocol](#protocol)). In a Claude Code build
+with elicitation support that is a second prompt after Claude Code's own
+tool-permission prompt. Without elicitation, the first call is refused,
+Claude asks you in the chat, and calls again with `confirm: true` once you
+agree.
+
 The easiest way is the **quat-3d plugin**: it registers quat-mcp and installs
 the workflow skills. Put quat-mcp on your PATH first
 (`cargo install --path tools/quat-mcp`), then in Claude Code:
@@ -305,7 +312,10 @@ with `server/discover`, and 2025-11-25 clients (and older) with the
   tool and its arguments and used once. On older protocols quat-mcp sends
   `elicitation/create`. A client without elicitation gets the question back
   as a tool error, and the model calls again with `confirm: true` once the
-  user agreed. A declined confirmation changes nothing.
+  user agreed. Where the client can ask, `confirm` is ignored, so a model
+  cannot skip the question. A legacy question waits at most 5 minutes and
+  is dropped when the call is cancelled. A declined or unanswered
+  confirmation changes nothing.
 - **Icons.** The server and every tool group have an SVG icon (`icons/`),
   served as data URIs in a light- and a dark-theme colour.
 

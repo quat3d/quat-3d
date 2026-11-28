@@ -177,7 +177,8 @@ pub const POLICIES: &[Policy] = &[
     write("nav_bake", "Bake navmesh", Sim, true),
     read("input_actions", "Input actions", Sim),
     write("input_inject", "Inject input", Sim, false),
-    write("input_bind", "Bind input", Sim, true),
+    // Persists the player's rebinding file, replacing the action's bindings.
+    destroy("input_bind", "Bind input", Sim, true),
     write("input_context", "Push/pop input context", Sim, false),
     // debugging and profiling
     read("debug_log", "Engine log", Debug).large(),
@@ -241,7 +242,8 @@ pub const POLICIES: &[Policy] = &[
     read("asset_list_models", "List models", Asset),
     write("asset_spawn_model", "Spawn model", Asset, false),
     read("asset_search", "Search Poly Haven", Asset).open_world(),
-    write("asset_fetch", "Download from Poly Haven", Asset, true).open_world(),
+    // `overwrite: true` replaces a downloaded model's files.
+    destroy("asset_fetch", "Download from Poly Haven", Asset, true).open_world(),
     // project
     read("project_info", "Project info", Project),
     destroy("project_build", "Build game package", Project, false),
