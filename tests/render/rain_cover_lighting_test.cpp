@@ -1,0 +1,225 @@
+// R13.2 in the deferred lighting pass: the rain-occlusion map keeps covered
+// ground dry and bare, rain rings the puddles, and a lightning flash lights
+// the scene. A flat floor (normal +Y) seen from straight above; the "roof"
+// is drawn into the rain-occlusion map only, so the camera still sees the
+// floor beneath it.
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <gtest/gtest.h>
+#include <vulkan/vulkan.h>
+
+#include "engine/asset/material_asset.hpp"
+#include "engine/asset/mesh_asset.hpp"
+#include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/lighting_pass.hpp"
+#include "engine/renderer/mesh_pass.hpp"
+#include "engine/renderer/rain_occlusion_pass.hpp"
+#include "engine/renderer/weather_surfaces.hpp"
+#include "engine/rhi/render_graph.hpp"
+#include "support/expect_ok.hpp"
+#include "support/gpu_context.hpp"
+#include "support/render_readback.hpp"
+
+namespace {
+
+namespace r = engine::renderer;
+namespace rhi = engine::rhi;
+namespace asset = engine::asset;
+namespace w = engine::weather;
+using engine::core::Error;
+using quat::test::HostImage;
+
+constexpr VkExtent2D k_extent{64, 64};
+constexpr float      k_half_m = 20.0F;
+
+[[nodiscard]] glm::mat4 top_down_view_proj() {
+    glm::mat4 m(0.0F);
+    m[0] = {1.0F / k_half_m, 0.0F, 0.0F, 0.0F};
+    m[1] = {0.0F, 0.0F, 0.01F, 0.0F};
+    m[2] = {0.0F, 1.0F / k_half_m, 0.0F, 0.0F};
+    m[3] = {0.0F, 0.0F, 0.5F, 1.0F};
+    return m;
+}
+
+const glm::vec3 k_sun = glm::normalize(glm::vec3(0.3F, 1.0F, 0.2F));
+
+struct Scene {
+    r::WeatherSurfaces weather{};
+    bool               roof = false;  // covers x < 0 (y = 3 m) in the occlusion map
+    float              ripples = 0.0F;
+    float              flash = 0.0F;
+    glm::vec3          camera{0.0F, 50.0F, 0.0F};
+};
+
+[[nodiscard]] std::vector<asset::Vertex> quad(float x0, float x1, float y, float z0, float z1) {
+    std::vector<asset::Vertex> v(4);
+    v[0].position = {x0, y, z0};
+    v[1].position = {x1, y, z0};
+    v[2].position = {x1, y, z1};
+    v[3].position = {x0, y, z1};
+    for (asset::Vertex& p : v) {
+        p.normal = {0.0F, 1.0F, 0.0F};
+        p.tangent = {1.0F, 0.0F, 0.0F, 1.0F};
+    }
+    return v;
+}
+
+std::expected<HostImage, Error> render(quat::test::GpuContext& g, const Scene& sc) {
+    const std::array<std::uint32_t, 6> indices{0, 1, 2, 0, 2, 3};
+    const auto floor_verts = quad(-k_half_m, k_half_m, 0.0F, -k_half_m, k_half_m);
+    auto floor = quat::test::upload_mesh(g, floor_verts, indices);
+    if (!floor) return std::unexpected(floor.error());
+    const auto roof_verts = quad(-k_half_m, 0.0F, 3.0F, -k_half_m, k_half_m);
+    auto roof = quat::test::upload_mesh(g, roof_verts, indices);
+    if (!roof) return std::unexpected(roof.error());
+    asset::PbrMaterialParams params;
+    params.base_color_factor = {0.5F, 0.5F, 0.5F, 1.0F};
+    params.metallic_factor = 0.0F;
+    params.roughness_factor = 0.9F;
+    auto material = asset::upload_material(params, asset::MaterialTextures{}, g.allocator, g.transfer);
+    if (!material) return std::unexpected(material.error());
+    auto mesh_pass = r::MeshPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir);
+    if (!mesh_pass) return std::unexpected(mesh_pass.error());
+    auto lighting = r::LightingPass::create(g.device, g.allocator, g.cache, g.shader_dir);
+    if (!lighting) return std::unexpected(lighting.error());
+    auto occlusion = r::RainOcclusionPass::create(g.device, g.allocator, g.cache, g.shader_dir, 1);
+    if (!occlusion) return std::unexpected(occlusion.error());
+
+    r::DirectionalLightParams light;
+    light.direction = glm::vec4(k_sun, 0.0F);
+    light.color = {1.0F, 1.0F, 1.0F, 1.0F};
+    light.ambient = {0.0F, 0.0F, 0.0F, 0.0F};
+    r::LightingTuning tuning;
+    tuning.weather = sc.weather;
+    tuning.ibl_intensity = 0.0F;
+
+    rhi::TransientImagePool pool(g.device, g.allocator);
+    rhi::RenderGraph graph(pool);
+    // The map around a camera on the ground at the origin, rain falling straight down.
+    const w::RainOcclusionFrame frame = w::rain_occlusion_frame({0.0F, 1.7F, 0.0F}, {0.0F, -1.0F, 0.0F});
+    r::InstancedDrawList casters;
+    casters.instances.push_back(r::make_instance_data(glm::mat4(1.0F)));
+    casters.instances.push_back(r::make_instance_data(glm::mat4(1.0F)));
+    r::InstancedDraw ground;
+    ground.mesh = &*floor;
+    ground.instance_count = 1;
+    casters.draws.push_back(ground);
+    if (sc.roof) {
+        r::InstancedDraw d;
+        d.mesh = &*roof;
+        d.first_instance = 1;
+        d.instance_count = 1;
+        casters.draws.push_back(d);
+    }
+    auto map = occlusion->add_to_graph(graph, 0, frame, casters);
+    if (!map) return std::unexpected(map.error());
+    tuning.precipitation.occlusion = map->depth;
+    tuning.precipitation.frame = frame;
+    tuning.precipitation.ripples = sc.ripples;
+    tuning.precipitation.time_s = 12.3F;
+    tuning.precipitation.flash = sc.flash;
+    tuning.precipitation.flash_direction = glm::normalize(glm::vec3(-0.5F, 0.6F, 0.2F));
+
+    const glm::mat4 vp = top_down_view_proj();
+    const r::DrawItem item{&*floor, &*material, glm::mat4(1.0F)};
+    auto targets = mesh_pass->add_to_graph(graph, k_extent, vp, {&item, 1});
+    if (!targets) return std::unexpected(targets.error());
+    auto hdr = lighting->add_to_graph(graph, *targets, k_extent, light, glm::inverse(vp), sc.camera,
+                                      {}, {}, false, {}, VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                      r::CloudSettings{}, tuning);
+    if (!hdr) return std::unexpected(hdr.error());
+    return quat::test::render_to_host(g, graph, *hdr, k_extent, 8);
+}
+
+// Pixel column whose floor point is at world x (rows: z).
+[[nodiscard]] std::uint32_t column_at(float x) {
+    return static_cast<std::uint32_t>((x / k_half_m * 0.5F + 0.5F) * static_cast<float>(k_extent.width));
+}
+
+TEST(GpuRainCover, CoveredGroundStaysDry) {
+    QUAT_REQUIRE_GPU(g);
+    Scene dry;
+    Scene wet;
+    wet.weather.wetness = 0.5F;
+    wet.roof = true;
+    auto a = render(*g, dry);
+    ASSERT_OK(a);
+    auto b = render(*g, wet);
+    ASSERT_OK(b);
+    // Rows inside the map (it spans +-48 m, the floor +-20 m), away from the
+    // roof's edge at x = 0: covered at x = -10, open at x = +10.
+    for (const std::uint32_t y : {16U, 32U, 48U}) {
+        const glm::vec4 dry_cov = a->rgba16f(column_at(-10.0F), y);
+        const glm::vec4 wet_cov = b->rgba16f(column_at(-10.0F), y);
+        const glm::vec4 dry_open = a->rgba16f(column_at(10.0F), y);
+        const glm::vec4 wet_open = b->rgba16f(column_at(10.0F), y);
+        EXPECT_NEAR(wet_cov.g, dry_cov.g, 1e-3F) << "under the roof: dry";
+        EXPECT_LT(wet_open.g, 0.8F * dry_open.g) << "in the open: wet and darker";
+    }
+}
+
+TEST(GpuRainCover, WithoutTheMapEverythingIsWet) {
+    QUAT_REQUIRE_GPU(g);
+    Scene dry;
+    Scene wet;
+    wet.weather.wetness = 0.5F;
+    wet.roof = false;
+    auto a = render(*g, dry);
+    ASSERT_OK(a);
+    auto b = render(*g, wet);
+    ASSERT_OK(b);
+    EXPECT_LT(b->rgba16f(column_at(-10.0F), 32).g, 0.8F * a->rgba16f(column_at(-10.0F), 32).g);
+}
+
+TEST(GpuRainCover, RainRingsThePuddles) {
+    QUAT_REQUIRE_GPU(g);
+    // Soaked ground with puddles, the camera in the sun's mirror direction:
+    // still water reflects evenly; landing drops scatter the reflection.
+    Scene calm;
+    calm.weather.wetness = 1.0F;
+    calm.camera = glm::vec3(-k_sun.x, k_sun.y, -k_sun.z) * 2000.0F;
+    Scene rain = calm;
+    rain.ripples = 1.0F;
+    auto a = render(*g, calm);
+    ASSERT_OK(a);
+    auto b = render(*g, rain);
+    ASSERT_OK(b);
+    int changed = 0;
+    for (std::uint32_t y = 0; y < k_extent.height; ++y) {
+        for (std::uint32_t x = 0; x < k_extent.width; ++x) {
+            const float da = a->rgba16f(x, y).g;
+            const float db = b->rgba16f(x, y).g;
+            ASSERT_TRUE(std::isfinite(db));
+            changed += std::abs(da - db) > 0.02F * std::max(da, 1e-3F);
+        }
+    }
+    EXPECT_GT(changed, 40) << "puddle pixels disturbed by ripples";
+}
+
+TEST(GpuRainCover, LightningFlashLightsTheScene) {
+    QUAT_REQUIRE_GPU(g);
+    Scene night;
+    Scene flash;
+    flash.flash = 1.0F;
+    flash.roof = true;
+    night.roof = true;
+    auto a = render(*g, night);
+    ASSERT_OK(a);
+    auto b = render(*g, flash);
+    ASSERT_OK(b);
+    const float open_gain = b->rgba16f(column_at(10.0F), 32).g - a->rgba16f(column_at(10.0F), 32).g;
+    const float covered_gain =
+        b->rgba16f(column_at(-10.0F), 32).g - a->rgba16f(column_at(-10.0F), 32).g;
+    EXPECT_GT(open_gain, 0.2F);
+    EXPECT_GT(covered_gain, 0.0F);              // the deck's light reaches under the porch...
+    EXPECT_LT(covered_gain, 0.6F * open_gain);  // ...less than the open ground
+}
+
+} // namespace

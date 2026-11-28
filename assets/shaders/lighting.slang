@@ -48,7 +48,7 @@ static const float SKY_LUT_BRIGHTNESS = 8.0;
 // match prefilter_mip_count in ibl_pass.cpp.
 static const float PREFILTER_MAX_LOD = 4.0;
 
-// Per-frame values (std140, 368 bytes; LightingConstants in lighting_pass.cpp).
+// Per-frame values (std140, 464 bytes; LightingConstants in lighting_pass.cpp).
 // Matrices are glm columns (applied with mul_cols).
 struct LightingConstants {
     float4 inv_view_proj[4]; // clip -> world (jittered), reconstructs positions
@@ -70,6 +70,13 @@ struct LightingConstants {
     float4 cloud_shadow_v;
     float4 realism;          // x multiscatter, y horizon occlusion, z reflections bound,
                              // w HDRI sun disc 1 - cos(radius) (0 = none) (R21)
+    // R13.2: the rain-occlusion map (g_rain_occlusion), ripples and lightning.
+    float4 rain_origin;      // xyz top-plane centre, w half extent m
+    float4 rain_u;           // xyz axis, w depth range m
+    float4 rain_v;           // xyz axis, w depth bias (map units)
+    float4 rain_fall;        // xyz fall direction, w resolution
+    float4 rain_misc;        // x map bound, y ripple strength, z ripple time s, w unused
+    float4 flash;            // xyz toward the lightning flash, w brightness (0 = none)
 }
 ConstantBuffer<LightingConstants> g_frame;
 
@@ -113,6 +120,11 @@ Texture2D                     g_emissive; // GBuffer emission: rgb emitted radia
 // realism.z > 0.5) and the HDRI environment cube (sky mode 3 background).
 Texture2D                     g_reflections;
 TextureCube                   g_environment;
+// R13.2: rain-occlusion map depth (RainOcclusionPass; read when rain_misc.x > 0.5).
+Texture2D<float>              g_rain_occlusion;
+
+// Lightning: the lit cloud deck's light at full flash (HDR units, bluish).
+static const float3 FLASH_LIGHT = float3(2.2, 2.4, 3.0);
 
 // Schlick Fresnel with a roughness term, for the ambient/environment specular
 // (the view-independent IBL term, unlike the per-light f_schlick).
@@ -364,6 +376,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             } else {
                 bg = sky(ray, sun);
             }
+            // R13.2: a lightning flash lights the cloud deck from inside,
+            // brightest toward the flash.
+            if (g_frame.flash.w > 0.0) {
+                float toward = pow(saturate(dot(ray, g_frame.flash.xyz)), 6.0);
+                bg += FLASH_LIGHT * g_frame.flash.w * (0.25 + 1.5 * toward) * saturate(ray.y * 4.0 + 0.2);
+            }
         }
         g_hdr[coord] = float4(hdr_store(bg), 1.0);
         return;
@@ -388,12 +406,21 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     surface.metallic = mat.r;
     surface.roughness = mat.g;
     surface.dielectric_f0 = 0.04;
+    // R13.2: under cover in the rain-occlusion map the surface stays dry and
+    // bare (a porch, the ground under a tree).
+    float exposure = 1.0;
+    if (g_frame.rain_misc.x > 0.5) {
+        exposure = rain_exposure(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
+                                 g_frame.rain_v, g_frame.rain_fall, world_pos, surface.normal);
+    }
     WetLayer wet;
-    wet.wetness = g_frame.weather.x;
-    wet.water = g_frame.weather.y;
+    wet.wetness = g_frame.weather.x * exposure;
+    wet.water = g_frame.weather.y * exposure;
+    wet.ripples = g_frame.rain_misc.y * exposure;
+    wet.time = g_frame.rain_misc.z;
     apply_surface_layer(wet, surface, world_pos);
     SnowLayer snow;
-    snow.amount = g_frame.weather.z;
+    snow.amount = g_frame.weather.z * exposure;
     snow.snowline = g_frame.weather.w;
     apply_surface_layer(snow, surface, world_pos);
     float3 n = surface.normal;
@@ -479,6 +506,15 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         color += layer_clearcoat_ibl(ambient, n, v, cc, ccr) * g_frame.ambient.w;
     } else {
         color += g_frame.ambient.rgb * base_color * diffuse_occ;
+    }
+    // R13.2: a lightning flash — the lit cloud deck above (an ambient boost,
+    // weaker under cover) and its light from the flash's direction.
+    if (g_frame.flash.w > 0.0) {
+        float sky_open = lerp(0.35, 1.0, exposure) * (0.6 + 0.4 * saturate(n.y));
+        float3 deck = FLASH_LIGHT * g_frame.flash.w;
+        color += base_color * (1.0 - metallic) * diffuse_occ * deck * sky_open * 0.5;
+        color += surface_brdf(n, v, g_frame.flash.xyz, base_color, metallic, roughness, f0, energy) *
+                 deck * exposure;
     }
     if (g_frame.csm_misc.x > 0.5) {
         color *= csm_debug_color(cascade);
