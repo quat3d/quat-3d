@@ -96,10 +96,11 @@ pub struct SeasonSetParams {
     /// Season year, 1800..2199: varies the weather; anchors the driven clock date.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub year: Option<i32>,
-    /// Real minutes per year at simulation speed 1 (independent mode; 40 = cozy; 0 stops).
+    /// Real minutes per year at simulation speed 1 (independent mode; 40 = cozy; 0 stops;
+    /// else at least 1/60, a year per second). Not with `phase_rate`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub year_minutes: Option<f64>,
-    /// Years per simulated second, 0..1 (the raw form of `year_minutes`).
+    /// Years per simulated second, 0..1 (the raw form of `year_minutes`; not with it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase_rate: Option<f64>,
     /// Real minutes per day: sets the world clock's `time_scale` (needs a clock).

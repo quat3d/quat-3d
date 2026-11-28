@@ -68,7 +68,8 @@ void draw_phase(entt::registry& r, scene::SeasonState& s) {
     float minutes = s.phase_rate > 0.0 ? static_cast<float>(1.0 / (60.0 * s.phase_rate)) : 0.0F;
     if (ui::prop_float("Year length", minutes, {.speed = 0.5F, .min = 0.0F, .max = 100000.0F, .format = "%.1f min"},
                        {.tooltip = "Real minutes per year at simulation speed 1 (0 stops the year)"})) {
-        s.phase_rate = minutes > 0.0F ? 1.0 / (60.0 * static_cast<double>(minutes)) : 0.0;
+        // Clamped to the shortest year the codec accepts (one second).
+        s.phase_rate = scene::phase_rate_for_year_minutes(static_cast<double>(minutes));
     }
     (void)ui::prop_bool("Drive clock date", s.drive_clock_date,
                         {.tooltip = "Write the world clock's date from the phase: sun path, day length "

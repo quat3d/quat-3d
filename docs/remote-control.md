@@ -1118,8 +1118,16 @@ rain, storm, snow, with a temperature anomaly) writes the scene's weather
 wind, clouds, precipitation and temperature, creating the weather when the
 scene has none; `step_weather` accumulates wetness and snow from them. With
 `weather_clock_time` (default) the accumulation runs in world-clock time
-(simulation dt × the clock's `time_scale`). `weather.set` turns
-`weather_auto` off.
+(simulation dt × the clock's `time_scale`), in sub-steps of at most 600
+world seconds, each forced by the weather re-sampled at its middle, so a
+fast clock keeps its diurnal and synoptic course (up to 64 sub-steps a frame;
+beyond, about 1.15 million × real time at 30 Hz, the sub-steps lengthen).
+The air temperature follows Parton & Logan's (1981) diurnal course: coldest
+just before sunrise, warmest about 1.7 h after solar noon, cooling through
+the night, shaped by the day length. The sequence is a pure function of
+(climate, seed, period): bit-identical for a given build; a period on the
+knife edge between two outcomes may differ under another compiler or C
+library. `weather.set` turns `weather_auto` off.
 
 Season fields (also the `season` component of the scene codec): `enabled`,
 `mode`, `year_phase` (0..1), `year` (1800..2199), `phase_rate` (0..1),
@@ -1134,7 +1142,7 @@ arrays of 1..48 numbers, key i at year phase i / n; plus
 | Method | Params | Result |
 |---|---|---|
 | `season.get` | `{climate?: bool}` | season fields + `in_scene`, `entity`, `year_minutes`, `day_minutes`, `has_clock`, `season`, `weights:{spring, summer, autumn, winter}`, `southern`, `day_length_h`, `polar`, `climate:{custom, mean_temperature_c, diurnal_range_c, temperature_c, precipitation_chance, cloud_cover, wind_speed, snow_fraction}`, `weather?:{kind, precipitation_type, temperature_anomaly_c, period, blend_to_next}`, `climate_curves?` |
-| `season.set` | any season field, plus `season` (`"spring"` … `"winter"`: the middle of it; not with `year_phase`), `year_minutes` (0..1e6), `day_minutes` (the clock's `time_scale` = 1440 / minutes; needs a clock), `real_calendar` (clock mode on today's date at real speed; creates the clock), `climate` (object merged into the climate, or `null` for the default), `weather_preset` (a kind applied now in this season's climate; turns `weather_auto` off), `spin_up_s` (0..3600: simulate up to the new state so surfaces show it) | `season.get` result; creates the season |
+| `season.set` | any season field, plus `season` (`"spring"` … `"winter"`: the middle of it; not with `year_phase`), `year_minutes` (0 stops the year, else 1/60..1e6: phase_rate is at most a year per second; not with `phase_rate`), `day_minutes` (the clock's `time_scale` = 1440 / minutes; needs a clock), `real_calendar` (clock mode on today's date at real speed; creates the clock), `climate` (object merged into the climate, or `null` for the default), `weather_preset` (a kind applied now in this season's climate; turns `weather_auto` off), `spin_up_s` (0..3600: simulate up to the new state so surfaces show it) | `season.get` result; creates the season |
 
 In clock mode `season` / `year_phase` move the clock's date (keeping its
 time of day). Weather presets follow the season: `showers` and `storm` fall

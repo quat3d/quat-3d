@@ -24,10 +24,11 @@
 //   - rain / snow split: Dai (2008), "Temperature and pressure dependence of
 //     the rain-snow phase transition over land and ocean", GRL 35, L12802;
 //     the land fit of snow frequency against surface air temperature;
-//   - diurnal temperature: the sinusoidal day of Parton & Logan (1981), "A
-//     model for diurnal variation in soil and air temperature", Agricultural
-//     Meteorology 23, reduced to one harmonic with the maximum ~3 h after
-//     solar noon, damped by cloud cover;
+//   - diurnal temperature: Parton & Logan (1981), "A model for diurnal
+//     variation in soil and air temperature", Agricultural Meteorology 23:
+//     a truncated sine from the minimum just before sunrise to sunset, with
+//     the maximum lagging solar noon, then an exponential night decay to the
+//     next minimum; shaped by the day length, damped by cloud cover;
 //   - the default curves: first harmonics of the annual cycle with the
 //     ~1-month thermal lag behind the solstices (Trenberth 1983, "What are
 //     the seasons?", BAMS 64), shaped as a cool-temperate inland northern-
@@ -114,19 +115,42 @@ struct ClimateCurveDesc {
 struct ClimateSample {
     float mean_temperature_c = 0.0F;
     float diurnal_range_c = 0.0F;
-    // cos(2 pi (solar hour - k_diurnal_max_hour) / 24) in [-1, 1]; 0 when the
-    // time of day is unknown (the daily mean is used).
+    // Where the day is in its temperature course: -1 at the daily minimum,
+    // +1 at the maximum (diurnal_course); 0 when the time of day is unknown
+    // (the daily mean is used).
     float diurnal = 0.0F;
     float precipitation_chance = 0.0F;
     float cloud_cover = 0.0F;
     float wind_speed = 0.0F;
 };
 
-inline constexpr double k_diurnal_max_hour = 15.0; // local solar time of the daily maximum
+// The Sun's day at the place, for the diurnal course.
+struct SolarDay {
+    double hour = 12.0;         // local apparent solar time (0..24; noon at 12)
+    double day_length_h = 12.0; // sunrise to sunset
+    bool   polar_day = false;   // the Sun does not set
+    bool   polar_night = false; // the Sun does not rise
+};
 
-// The climate at `phase`; `solar_hour` is the local mean solar time (0..24).
+// Parton & Logan's (1981) coefficients for air temperature at 150 cm: the
+// day sine starts at the minimum, sunrise + c, and peaks day length / 2 + a
+// later (solar noon + c + a); the night decays with coefficient b.
+inline constexpr double k_pl_max_lag_h = 1.86;  // a
+inline constexpr double k_pl_night_decay = 2.2; // b
+inline constexpr double k_pl_min_lag_h = -0.17; // c: the minimum, relative to sunrise
+
+// The normalised diurnal temperature course at `sun`: -1 at the daily minimum
+// (sunrise + c), +1 at the maximum (solar noon + c + a), in between
+// Parton & Logan's day sine and night exponential (the night form normalised
+// to end exactly at the minimum, so the course is continuous). A day shorter
+// than half an hour, or the polar night, has no course (0, the daily mean);
+// a day longer than 23.5 h, or the polar day, follows one harmonic with the
+// same maximum.
+[[nodiscard]] float diurnal_course(const SolarDay& sun);
+
+// The climate at `phase`; `sun` places the time of day (none: the daily mean).
 [[nodiscard]] ClimateSample sample_climate(const Climate& climate, double phase,
-                                           std::optional<double> solar_hour);
+                                           std::optional<SolarDay> sun);
 
 // Air temperature: mean + anomaly + the diurnal swing, halved under full
 // cloud (clouds narrow the day / night range).
@@ -155,8 +179,12 @@ struct WeatherDay {
     friend bool operator==(const WeatherDay&, const WeatherDay&) = default;
 };
 
-// The period's weather: a pure function of (climate, seed, period), the same
-// on every platform. `period` counts weather periods since season day 0
+// The period's weather: a pure function of (climate, seed, period). The
+// generator and its uniforms are exact integer arithmetic; the climate curves
+// and the rain / snow split go through floating point (std::tanh among it),
+// so the sequence is bit-identical for a given build, and a period that falls
+// on a knife edge between two outcomes may resolve differently under another
+// compiler or C library. `period` counts weather periods since season day 0
 // (see season_days in engine/scene/season.hpp).
 [[nodiscard]] WeatherDay weather_day(const Climate& climate, std::uint64_t seed, std::int64_t period);
 

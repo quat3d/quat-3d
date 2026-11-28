@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include "engine/astro/time.hpp"
+#include "engine/scene/component_json.hpp"
 #include "engine/scene/season.hpp"
 #include "engine/scene/world_clock.hpp"
 #include "engine/weather/climate.hpp"
@@ -122,6 +123,34 @@ TEST_F(SeasonCommands, ValidatesEverythingBeforeChangingAnything) {
     (void)ok("scene.destroy", {{"entity", entt::to_integral(s::find_world_clock(reg()))}});
     bad({{"mode", "clock"}, {"season", "summer"}}, "in clock mode the phase follows the world clock");
     bad({{"day_minutes", 12}}, "no world clock");
+}
+
+// year_minutes maps onto phase_rate, which the codec bounds to a year per
+// second: every rate season.set stores must survive a save and a load.
+TEST_F(SeasonCommands, YearLengthStaysWithinWhatTheCodecLoads) {
+    const auto bad = [&](const Json& p, const std::string& needle) {
+        const std::string m = err("season.set", p, code::invalid_params);
+        EXPECT_TRUE(contains(m, needle)) << p.dump() << " -> " << m;
+    };
+    bad({{"year_minutes", 0.01}}, "year_minutes: expected 0 (stop the year) or a year of at least");
+    bad({{"year_minutes", 40}, {"phase_rate", 0.001}}, "either year_minutes or phase_rate");
+
+    // The shortest year is exactly the codec's largest rate.
+    const Json fast = ok("season.set", {{"mode", "independent"}, {"year_minutes", s::k_min_year_minutes}});
+    EXPECT_DOUBLE_EQ(fast["phase_rate"].get<double>(), s::k_max_phase_rate);
+    // 0 stops the year.
+    EXPECT_EQ(ok("season.set", {{"year_minutes", 0}})["phase_rate"], 0.0);
+    // Save -> load of what season.set left on the entity.
+    (void)ok("season.set", {{"year_minutes", s::k_min_year_minutes}});
+    const entt::entity e = s::find_season(reg());
+    const Json saved = s::encode_components(reg(), e)["season"];
+    entt::registry   other;
+    const entt::entity o = other.create();
+    auto loaded = s::apply_component(other, o, "season", saved, true);
+    ASSERT_TRUE(loaded) << loaded.error().message;
+    EXPECT_EQ(other.get<s::SeasonState>(o), reg().get<s::SeasonState>(e));
+    EXPECT_EQ(s::phase_rate_for_year_minutes(1e-9), s::k_max_phase_rate);
+    EXPECT_EQ(s::phase_rate_for_year_minutes(-3.0), 0.0);
 }
 
 TEST_F(SeasonCommands, PresetsFollowTheSeasonAndSuspendAutoWeather) {

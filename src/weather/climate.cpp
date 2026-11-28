@@ -98,7 +98,44 @@ Climate sanitized(const Climate& climate) {
     return c;
 }
 
-ClimateSample sample_climate(const Climate& climate, double phase, std::optional<double> solar_hour) {
+float diurnal_course(const SolarDay& sun) {
+    if (!std::isfinite(sun.hour) || !std::isfinite(sun.day_length_h)) return 0.0F;
+    constexpr double a = k_pl_max_lag_h;
+    constexpr double b = k_pl_night_decay;
+    constexpr double c = k_pl_min_lag_h;
+    // Days too short or too long for a night or a day segment.
+    constexpr double k_min_day_h = 0.5;
+    constexpr double k_max_day_h = 23.5;
+    const double h = 24.0 * wrap01(sun.hour / 24.0);
+    const double y = std::clamp(sun.day_length_h, 0.0, 24.0);
+    if (sun.polar_night || y <= k_min_day_h) return 0.0F; // no sun: the daily mean
+    if (sun.polar_day || y >= k_max_day_h) {
+        return static_cast<float>(std::cos(2.0 * std::numbers::pi * (h - (12.0 + c + a)) / 24.0));
+    }
+    // Parton & Logan (1981), Agricultural Meteorology 23, 205: by day a sine
+    // from the minimum at sunrise + c over a half period of (day length + 2a);
+    // by night an exponential decay with coefficient b from the sunset value.
+    // Their night form ends e^-b of the evening drop above the minimum; it is
+    // normalised here to reach the minimum exactly, so the course is
+    // continuous across the dawn.
+    const double sunrise = 12.0 - 0.5 * y;
+    const double sunset = 12.0 + 0.5 * y;
+    const double t_min = sunrise + c;
+    const double span = y + 2.0 * a;
+    double g = 0.0; // 0 at the minimum, 1 at the maximum
+    if (h >= t_min && h <= sunset) {
+        g = std::sin(std::numbers::pi * (h - t_min) / span);
+    } else {
+        const double g_set = std::sin(std::numbers::pi * (sunset - t_min) / span);
+        const double night = 24.0 - sunset + t_min; // sunset to the next minimum
+        const double n = h > sunset ? h - sunset : h + 24.0 - sunset;
+        const double floor_b = std::exp(-b);
+        g = g_set * (std::exp(-b * n / night) - floor_b) / (1.0 - floor_b);
+    }
+    return static_cast<float>(2.0 * std::clamp(g, 0.0, 1.0) - 1.0);
+}
+
+ClimateSample sample_climate(const Climate& climate, double phase, std::optional<SolarDay> sun) {
     ClimateSample s;
     // Interpolated values may overshoot between keys: clamp to each range.
     const auto at = [&](ClimateCurve curve) {
@@ -110,12 +147,7 @@ ClimateSample sample_climate(const Climate& climate, double phase, std::optional
     s.precipitation_chance = at(ClimateCurve::precipitation_chance);
     s.cloud_cover = at(ClimateCurve::cloud_cover);
     s.wind_speed = at(ClimateCurve::wind_speed);
-    if (solar_hour && std::isfinite(*solar_hour)) {
-        // One harmonic of Parton & Logan's (1981) diurnal course: the maximum
-        // a few hours after solar noon, the minimum near sunrise.
-        s.diurnal = static_cast<float>(
-            std::cos(2.0 * std::numbers::pi * (*solar_hour - k_diurnal_max_hour) / 24.0));
-    }
+    if (sun) s.diurnal = diurnal_course(*sun);
     return s;
 }
 

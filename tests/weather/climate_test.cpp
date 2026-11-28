@@ -110,14 +110,85 @@ TEST(ClimateDefault, ColdestInMidWinterWarmestAfterTheSummerSolstice) {
 TEST(ClimateDiurnal, PeaksMidAfternoonAndClearNightsAreColder) {
     const w::Climate c = constant_climate(10.0F, 0.3F, 0.5F);
     const auto at = [&](double h, float cloud) {
-        return w::air_temperature(w::sample_climate(c, 0.1, h), 0.0F, cloud);
+        return w::air_temperature(w::sample_climate(c, 0.1, w::SolarDay{.hour = h}), 0.0F, cloud);
     };
-    EXPECT_NEAR(at(w::k_diurnal_max_hour, 0.0F), 14.0F, 1e-4F); // mean + range / 2
-    EXPECT_NEAR(at(w::k_diurnal_max_hour - 12.0, 0.0F), 6.0F, 1e-4F);
+    const double t_max = 12.0 + w::k_pl_min_lag_h + w::k_pl_max_lag_h;
+    const double t_min = 6.0 + w::k_pl_min_lag_h; // a 12-hour day
+    EXPECT_NEAR(at(t_max, 0.0F), 14.0F, 1e-4F); // mean + range / 2
+    EXPECT_NEAR(at(t_min, 0.0F), 6.0F, 1e-4F);
     EXPECT_GT(at(14.0, 0.0F), at(9.0, 0.0F));
     // Overcast halves the swing; without a time of day, the mean.
-    EXPECT_NEAR(at(w::k_diurnal_max_hour - 12.0, 1.0F), 8.0F, 1e-4F);
+    EXPECT_NEAR(at(t_min, 1.0F), 8.0F, 1e-4F);
     EXPECT_FLOAT_EQ(w::air_temperature(w::sample_climate(c, 0.1, std::nullopt), 1.5F, 0.0F), 11.5F);
+}
+
+// Parton & Logan (1981): the minimum sits at sunrise + c whatever the day
+// length, the maximum at solar noon + c + a, the night cools monotonically
+// from sunset to the minimum, and the course is continuous.
+TEST(ClimateDiurnal, MinimumFollowsSunriseInJuneAndDecember) {
+    // Paris: ~16.2 h of day at the June solstice, ~8.2 h at the December one.
+    for (const double day : {16.2, 8.2, 12.0}) {
+        const double sunrise = 12.0 - day / 2.0;
+        const double sunset = 12.0 + day / 2.0;
+        const auto   course = [&](double h) {
+            return w::diurnal_course(w::SolarDay{.hour = h, .day_length_h = day});
+        };
+        double lo_h = 0.0;
+        double hi_h = 0.0;
+        float  lo = 2.0F;
+        float  hi = -2.0F;
+        for (int i = 0; i < 24 * 600; ++i) {
+            const double h = i / 600.0;
+            const float  v = course(h);
+            if (v < lo) {
+                lo = v;
+                lo_h = h;
+            }
+            if (v > hi) {
+                hi = v;
+                hi_h = h;
+            }
+        }
+        EXPECT_NEAR(lo_h, sunrise + w::k_pl_min_lag_h, 0.01) << day;
+        EXPECT_NEAR(lo, -1.0F, 1e-5F) << day;
+        EXPECT_NEAR(hi_h, 12.0 + w::k_pl_min_lag_h + w::k_pl_max_lag_h, 0.01) << day;
+        EXPECT_NEAR(hi, 1.0F, 1e-5F) << day;
+        // Night: monotonic decay from sunset to the next minimum, across midnight.
+        float prev = course(sunset);
+        for (double h = sunset + 0.05; h < sunrise + 24.0 + w::k_pl_min_lag_h; h += 0.05) {
+            const float v = course(h);
+            EXPECT_LE(v, prev + 1e-6F) << day << " h " << h;
+            prev = v;
+        }
+        // Continuous at sunset and at the dawn minimum.
+        EXPECT_NEAR(course(sunset - 1e-6), course(sunset + 1e-6), 1e-4F) << day;
+        const double dawn = sunrise + w::k_pl_min_lag_h;
+        EXPECT_NEAR(course(dawn - 1e-6), course(dawn + 1e-6), 1e-4F) << day;
+    }
+}
+
+TEST(ClimateDiurnal, WinterDawnIsStillCooling) {
+    // The reviewer's case: a Paris winter morning (8.2 h of day) at 07:30
+    // solar time is colder than at 03:00 and not yet at the minimum.
+    const auto course = [](double h) { return w::diurnal_course(w::SolarDay{.hour = h, .day_length_h = 8.2}); };
+    EXPECT_LT(course(7.5), course(3.0));
+    EXPECT_GT(course(7.5), -1.0F);
+    EXPECT_LT(course(7.5), course(11.0));
+}
+
+TEST(ClimateDiurnal, PolarDaysAndNights) {
+    // The polar night has no solar forcing: the daily mean all day.
+    for (double h = 0.0; h < 24.0; h += 1.0) {
+        EXPECT_EQ(w::diurnal_course(w::SolarDay{.hour = h, .day_length_h = 0.0, .polar_night = true}), 0.0F);
+        EXPECT_EQ(w::diurnal_course(w::SolarDay{.hour = h, .day_length_h = 0.2}), 0.0F);
+    }
+    // The midnight sun: one harmonic, warmest at noon + c + a.
+    const double peak = 12.0 + w::k_pl_min_lag_h + w::k_pl_max_lag_h;
+    const w::SolarDay polar{.hour = peak, .day_length_h = 24.0, .polar_day = true};
+    EXPECT_NEAR(w::diurnal_course(polar), 1.0F, 1e-6F);
+    EXPECT_NEAR(w::diurnal_course(w::SolarDay{.hour = peak - 12.0, .day_length_h = 23.8}), -1.0F, 1e-6F);
+    // Garbage in, the mean out.
+    EXPECT_EQ(w::diurnal_course(w::SolarDay{.hour = std::nan(""), .day_length_h = 12.0}), 0.0F);
 }
 
 TEST(ClimateSnow, DaiRainSnowTransition) {
@@ -251,7 +322,7 @@ TEST(WeatherSequence, FrequenciesFollowTheClimate) {
 
 TEST(WeatherSequence, EasesContinuouslyIntoTheNextPeriod) {
     const w::Climate      c;
-    const w::ClimateSample sample = w::sample_climate(c, 0.8, 14.0);
+    const w::ClimateSample sample = w::sample_climate(c, 0.8, w::SolarDay{.hour = 14.0});
     const w::WeatherState  base;
     const double           period = c.weather_period_days;
     for (std::int64_t k = 10; k < 60; ++k) {

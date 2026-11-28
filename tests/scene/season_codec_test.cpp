@@ -6,7 +6,11 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "engine/astro/time.hpp"
 #include "engine/scene/component_json.hpp"
+#include "engine/scene/world_clock.hpp"
+#include "engine/weather/weather_state.hpp"
+#include "scene/season_world.hpp"
 #include "engine/scene/season.hpp"
 #include "engine/scene/season_json.hpp"
 #include "engine/weather/climate.hpp"
@@ -99,6 +103,49 @@ TEST_F(SeasonCodec, ClimateCurvesRoundTripAndAreValidated) {
     EXPECT_TRUE(contains(message({{"weather_period_days", 0.0}}), "weather_period_days"));
     // A failed edit left the climate as it was.
     EXPECT_EQ(r.get<w::Climate>(e).temperature_c.size(), 4U);
+}
+
+// Save mid-season (snow lying, mid weather period), load the entities into
+// another registry through the scene codec, and run both on: the loaded world
+// continues exactly as the uninterrupted one. The derived SeasonSample and the
+// sky are not saved; they are rebuilt on the first tick.
+TEST(SeasonSaveLoad, ContinuesLikeAnUninterruptedRun) {
+    s::WorldClock c;
+    c.utc = engine::astro::utc_from_civil({2026, 7, 1, 11, 0, 0.0}, 120);
+    c.utc_offset_min = 120;
+    c.time_scale = 120.0;
+    c.fixed_day = true;
+    s::SeasonState st;
+    st.mode = s::SeasonMode::independent;
+    st.year_phase = 0.86; // mid-winter
+    st.drive_clock_date = true;
+    st.weather_seed = 5;
+    engine::test::SeasonWorld world(st, &c);
+    world.r.emplace<w::Climate>(world.season); // saved too (the default curves)
+    constexpr float k_dt = 1.0F / 60.0F;
+    for (int i = 0; i < 3600; ++i) world.tick(k_dt);
+    ASSERT_GT(world.weather().snow + world.weather().wetness, 0.1F) << "something lying at the save";
+
+    entt::registry loaded;
+    for (const entt::entity e : {world.clock, world.season}) {
+        const json saved = s::encode_components(world.r, e);
+        const entt::entity copy = loaded.create();
+        for (const auto& [name, value] : saved.items()) {
+            ASSERT_OK(s::apply_component(loaded, copy, name, value, true));
+        }
+    }
+    ASSERT_EQ(loaded.get<s::SeasonState>(s::find_season(loaded)), world.state())
+        << "year_phase and year round-trip exactly";
+    for (int i = 0; i < 1800; ++i) {
+        world.tick(k_dt);
+        engine::test::tick_season(loaded, k_dt);
+    }
+    EXPECT_EQ(loaded.get<s::SeasonState>(s::find_season(loaded)), world.state());
+    EXPECT_EQ(loaded.get<s::WorldClock>(s::find_world_clock(loaded)).utc, world.world_clock().utc);
+    const s::SeasonSample& smp = loaded.get<s::SeasonSample>(s::find_season(loaded));
+    EXPECT_EQ(smp.weather_period, world.sample().weather_period);
+    EXPECT_EQ(smp.weather_day, world.sample().weather_day);
+    EXPECT_TRUE(engine::test::same_weather(loaded.get<w::WeatherState>(w::find_weather(loaded)), world.weather()));
 }
 
 } // namespace

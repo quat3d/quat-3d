@@ -135,7 +135,8 @@ std::expected<void, core::Error> set_season(Scene& scene, const Json& params) {
     std::string preset_name;
     const bool  has_season = f.has("season");
     f.string("season", season_name, k_max_name_length);
-    double minutes = 0.0;
+    double     minutes = 0.0;
+    const bool has_rate = f.has("phase_rate");
     if (f.has("year_minutes")) {
         f.number("year_minutes", minutes, 0.0, k_max_year_minutes);
         x.year_minutes = minutes;
@@ -163,6 +164,15 @@ std::expected<void, core::Error> set_season(Scene& scene, const Json& params) {
     if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
 
     // ---- validate the extras (nothing has changed yet) ----
+    if (x.year_minutes) {
+        if (has_rate) return fail("year_minutes: give either year_minutes or phase_rate, not both");
+        if (*x.year_minutes > 0.0 && *x.year_minutes < k_min_year_minutes) {
+            return fail("year_minutes: expected 0 (stop the year) or a year of at least " +
+                        std::to_string(k_min_year_minutes) + " minutes (one second; phase_rate is at most " +
+                        std::to_string(k_max_phase_rate) + " years per second), got " +
+                        std::to_string(*x.year_minutes));
+        }
+    }
     if (has_season) {
         Season which{};
         if (!parse_season(season_name, which)) {
@@ -209,7 +219,7 @@ std::expected<void, core::Error> set_season(Scene& scene, const Json& params) {
                             {"enabled", true}};
         if (auto ok = set_world_clock(scene, clock); !ok) return std::unexpected(ok.error());
     }
-    if (x.year_minutes) s.phase_rate = *x.year_minutes > 0.0 ? 1.0 / (60.0 * *x.year_minutes) : 0.0;
+    if (x.year_minutes) s.phase_rate = phase_rate_for_year_minutes(*x.year_minutes);
     if (x.day_minutes) {
         WorldClock& c = r.get<WorldClock>(find_world_clock(r));
         c.time_scale = std::min(1440.0 / *x.day_minutes, k_max_clock_time_scale);

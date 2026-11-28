@@ -74,6 +74,12 @@ struct SeasonState {
 };
 
 inline constexpr double k_max_phase_rate = 1.0; // a year per simulated second
+// The shortest year length (minutes) a phase_rate can express.
+inline constexpr double k_min_year_minutes = 1.0 / (60.0 * k_max_phase_rate);
+// phase_rate for a year of `minutes` simulated minutes: 0 (or less, or not
+// finite) stops the year; shorter than k_min_year_minutes clamps to
+// k_max_phase_rate, so the result always round-trips through the codec.
+[[nodiscard]] double phase_rate_for_year_minutes(double minutes);
 
 enum class Season : std::uint8_t { spring, summer, autumn, winter };
 inline constexpr std::array<std::string_view, 4> k_season_names = {"spring", "summer", "autumn",
@@ -96,6 +102,12 @@ struct SeasonSample {
     bool  polar_day = false;
     bool  polar_night = false;
     astro::UtcTime almanac_day{-1}; // local midnight the day length belongs to
+    // Clock mode: the season year the clock is in, reused while the clock
+    // stays inside [year_start, year_end) (re-solved on the Sun on leaving).
+    astro::UtcTime year_start{0};
+    astro::UtcTime year_end{0};
+    std::int32_t   cached_year = 0;
+    bool           year_south = false;
     // The climate now (time of day included when there is a clock).
     weather::ClimateSample climate;
     bool                   custom_climate = false; // the entity has a Climate
@@ -144,10 +156,24 @@ void season_system(entt::registry& registry, float dt);
 // advancing time: after an edit, so the next read sees the new state.
 void apply_season(entt::registry& registry);
 
-// The dt weather::weather_system should integrate this tick: `dt` times the
-// enabled clock's time_scale while an enabled season has weather_clock_time,
-// else `dt`. Scene::tick and spin_up_season() use it.
+// The dt the weather should integrate this tick: `dt` times the enabled
+// clock's time_scale while an enabled season has weather_clock_time, else
+// `dt`.
 [[nodiscard]] float weather_dt(const entt::registry& registry, float dt);
+
+// Accumulates the scene's wetness and snow over this tick's weather_dt (R13.1's
+// step_weather). While the season drives the weather in world-clock time, the
+// step is split into sub-steps of at most k_max_weather_substep_s world
+// seconds, each forced by the climate and weather sequence re-sampled at its
+// middle (the clock and phase that far ahead), so an accelerated day keeps
+// its diurnal and synoptic course instead of one frame's forcing held for
+// hours. Past k_max_weather_substeps sub-steps (above ~1.15e6x real time at
+// 30 Hz) the sub-steps lengthen: still stable (the integration is exact for
+// each sub-step's forcing), but coarser. Called from Scene::tick before the
+// world clock advances, and by spin_up_season().
+inline constexpr double k_max_weather_substep_s = 600.0;
+inline constexpr int    k_max_weather_substeps = 64;
+void season_weather_system(entt::registry& registry, float dt);
 
 // Applies the season-aware weather preset `kind` (weather::weather_preset)
 // to the scene's WeatherState now, creating it on the season's entity when

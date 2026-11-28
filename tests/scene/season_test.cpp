@@ -3,7 +3,6 @@
 // the climate-driven weather and determinism.
 
 #include <cmath>
-#include <cstring>
 
 #include <entt/entity/registry.hpp>
 #include <gtest/gtest.h>
@@ -14,6 +13,7 @@
 #include "engine/scene/world_clock.hpp"
 #include "engine/weather/climate.hpp"
 #include "engine/weather/weather_state.hpp"
+#include "scene/season_world.hpp"
 
 namespace {
 
@@ -136,33 +136,8 @@ TEST(SeasonNames, RoundTrip) {
     EXPECT_FALSE(s::parse_season("fall", x));
 }
 
-// A registry with a clock (optional) and a season.
-struct SeasonWorld {
-    entt::registry r;
-    entt::entity   clock = entt::null;
-    entt::entity   season = entt::null;
-
-    SeasonWorld(const s::SeasonState& st, const s::WorldClock* c) {
-        if (c != nullptr) {
-            clock = r.create();
-            r.emplace<s::WorldClock>(clock, *c);
-            s::apply_world_clock(r);
-        }
-        season = r.create();
-        r.emplace<s::SeasonState>(season, st);
-        s::apply_season(r);
-    }
-    // Scene::tick's order for the systems involved.
-    void tick(float dt) {
-        w::weather_system(r, s::weather_dt(r, dt));
-        s::world_clock_system(r, dt);
-        s::season_system(r, dt);
-    }
-    s::SeasonState&        state() { return r.get<s::SeasonState>(season); }
-    const s::SeasonSample& sample() { return r.get<s::SeasonSample>(season); }
-    s::WorldClock&         world_clock() { return r.get<s::WorldClock>(clock); }
-    w::WeatherState&       weather() { return r.get<w::WeatherState>(w::find_weather(r)); }
-};
+using engine::test::SeasonWorld;
+using engine::test::same_weather;
 
 TEST(SeasonClockMode, FollowsTheClockWithItsDaylight) {
     s::WorldClock paris;
@@ -316,10 +291,6 @@ TEST(SeasonWeather, ManualWeatherAutoOffLeavesTheWeatherAlone) {
     EXPECT_EQ(w::find_weather(world.r), k_none);
 }
 
-[[nodiscard]] bool same_bytes(const w::WeatherState& x, const w::WeatherState& y) {
-    return std::memcmp(&x, &y, sizeof x) == 0;
-}
-
 TEST(SeasonDeterminism, SameDtSequenceSameStateBitForBit) {
     s::WorldClock c;
     c.time_scale = 120.0;
@@ -339,7 +310,7 @@ TEST(SeasonDeterminism, SameDtSequenceSameStateBitForBit) {
     }
     EXPECT_EQ(one.state(), two.state());
     EXPECT_EQ(one.world_clock().utc, two.world_clock().utc);
-    EXPECT_TRUE(same_bytes(one.weather(), two.weather()));
+    EXPECT_TRUE(same_weather(one.weather(), two.weather()));
     EXPECT_EQ(one.sample().weather_period, two.sample().weather_period);
 
     // Another seed: another weather.
@@ -350,7 +321,7 @@ TEST(SeasonDeterminism, SameDtSequenceSameStateBitForBit) {
         const float dt = 1.0F / 60.0F + static_cast<float>(i % 7) * 0.003F;
         three.tick(dt);
         one.tick(dt);
-        differ += !same_bytes(one.weather(), three.weather());
+        differ += !same_weather(one.weather(), three.weather());
     }
     EXPECT_GT(differ, 0);
 }
@@ -373,13 +344,13 @@ TEST(SeasonSpinUp, AccumulatesThenLandsExactlyOnTheState) {
     s::spin_up_season(two.r, 600.0);
     EXPECT_EQ(one.state(), st) << "mode, phase and year restored exactly";
     EXPECT_EQ(one.world_clock().utc, before_clock.utc);
-    EXPECT_TRUE(same_bytes(one.weather(), two.weather()));
+    EXPECT_TRUE(same_weather(one.weather(), two.weather()));
     // Ten minutes of a cold winter left some snow or wet ground behind.
     EXPECT_GT(one.weather().snow + one.weather().wetness, 0.0F);
     // Nothing to do without time.
     const w::WeatherState held = one.weather();
     s::spin_up_season(one.r, 0.0);
-    EXPECT_TRUE(same_bytes(one.weather(), held));
+    EXPECT_TRUE(same_weather(one.weather(), held));
 }
 
 TEST(SeasonWeather, SurfacesEvolveInWorldClockTime) {

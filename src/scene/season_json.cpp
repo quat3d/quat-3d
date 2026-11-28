@@ -38,31 +38,11 @@ constexpr core::EnumName<SeasonMode> k_modes[] = {
 // A curve: 1..k_climate_max_keys finite numbers within [lo, hi]; nothing
 // changes on error.
 void read_curve(core::JsonFields& f, const weather::ClimateCurveDesc& d, std::vector<float>& out) {
-    const Json* v = f.raw(d.name);
-    if (v == nullptr) return;
     const std::string expected = "expected an array of 1.." + std::to_string(weather::k_climate_max_keys) +
                                  " numbers in " + range_text(d.min, d.max) +
                                  (d.unit.empty() ? std::string{} : " (" + std::string(d.unit) + ")") +
                                  ", key i at year phase i / n";
-    if (!v->is_array() || v->empty() || v->size() > weather::k_climate_max_keys) {
-        f.fail(d.name, expected);
-        return;
-    }
-    std::vector<float> keys;
-    keys.reserve(v->size());
-    for (const Json& k : *v) {
-        if (!k.is_number()) {
-            f.fail(d.name, expected);
-            return;
-        }
-        const double x = k.get<double>();
-        if (!std::isfinite(x) || x < d.min || x > d.max) {
-            f.fail(d.name, expected);
-            return;
-        }
-        keys.push_back(static_cast<float>(x));
-    }
-    out = std::move(keys);
+    f.numbers(d.name, out, 1, weather::k_climate_max_keys, d.min, d.max, expected);
 }
 
 } // namespace

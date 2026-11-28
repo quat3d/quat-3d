@@ -56,6 +56,50 @@ void advance_phase(SeasonState& s, double delta) {
     return 24.0 * wrap01(h / 24.0);
 }
 
+// The local day's almanac at the clock, cached in the sample per local day.
+void refresh_almanac(SeasonSample& smp, const WorldClock& clock) {
+    const astro::UtcTime midnight = astro::local_midnight(clock.utc, clock.utc_offset_min);
+    if (midnight == smp.almanac_day) return;
+    // A few hundred ephemeris evaluations: once per local day.
+    const DayAlmanac day = day_almanac(clock);
+    smp.almanac_day = midnight;
+    smp.polar_day = day.polar_day;
+    smp.polar_night = day.polar_night;
+    if (day.sunrise && day.sunset) {
+        double len = static_cast<double>(day.sunset->ns - day.sunrise->ns) * 1e-9 / 3600.0;
+        if (len < 0.0) len += 24.0; // the Sun set before it rose this local day
+        smp.day_length_h = static_cast<float>(std::clamp(len, 0.0, 24.0));
+    } else {
+        smp.day_length_h = day.polar_day ? 24.0F : (day.polar_night ? 0.0F : 12.0F);
+    }
+}
+
+[[nodiscard]] weather::SolarDay solar_day(const SeasonSample& smp, const WorldClock& clock,
+                                          const astro::SkyState* sky) {
+    return {.hour = solar_hour(clock, sky),
+            .day_length_h = smp.day_length_h,
+            .polar_day = smp.polar_day,
+            .polar_night = smp.polar_night};
+}
+
+[[nodiscard]] weather::Climate season_climate(const entt::registry& r, entt::entity e) {
+    const weather::Climate* custom = r.try_get<weather::Climate>(e);
+    return weather::sanitized(custom != nullptr ? *custom : weather::Climate{});
+}
+
+// The season year in clock mode: re-solved (a Newton solve on the Sun) only
+// when the clock leaves the cached year's interval.
+[[nodiscard]] std::int32_t clock_season_year(SeasonSample& smp, astro::UtcTime utc, bool southern) {
+    if (smp.year_south == southern && !(utc < smp.year_start) && utc < smp.year_end) return smp.cached_year;
+    const std::int32_t year = season_year_at(utc, southern);
+    smp.cached_year = year;
+    smp.year_south = southern;
+    smp.year_start = instant_of_phase(year, 0.0, southern);
+    smp.year_end = instant_of_phase(clamp_year(static_cast<std::int64_t>(year) + 1), 0.0, southern);
+    if (!(smp.year_start < smp.year_end)) smp.year_end = smp.year_start; // the last year: no cache
+    return year;
+}
+
 void derive_sample(entt::registry& r, entt::entity e, SeasonState& s, const WorldClock* clock,
                    entt::entity clock_entity) {
     SeasonSample& smp = r.get_or_emplace<SeasonSample>(e);
@@ -63,34 +107,19 @@ void derive_sample(entt::registry& r, entt::entity e, SeasonState& s, const Worl
     smp.weights = season_weights(s.year_phase);
     smp.has_clock = clock != nullptr;
     smp.southern = clock != nullptr && clock->latitude_deg < 0.0;
-    std::optional<double> hour;
+    std::optional<weather::SolarDay> sun;
     if (clock != nullptr) {
-        const astro::UtcTime midnight = astro::local_midnight(clock->utc, clock->utc_offset_min);
-        if (midnight != smp.almanac_day) {
-            // A few hundred ephemeris evaluations: once per local day.
-            const DayAlmanac day = day_almanac(*clock);
-            smp.almanac_day = midnight;
-            smp.polar_day = day.polar_day;
-            smp.polar_night = day.polar_night;
-            if (day.sunrise && day.sunset) {
-                double len = static_cast<double>(day.sunset->ns - day.sunrise->ns) * 1e-9 / 3600.0;
-                if (len < 0.0) len += 24.0; // the Sun set before it rose this local day
-                smp.day_length_h = static_cast<float>(std::clamp(len, 0.0, 24.0));
-            } else {
-                smp.day_length_h = day.polar_day ? 24.0F : (day.polar_night ? 0.0F : 12.0F);
-            }
-        }
-        hour = solar_hour(*clock, r.try_get<astro::SkyState>(clock_entity));
+        refresh_almanac(smp, *clock);
+        sun = solar_day(smp, *clock, r.try_get<astro::SkyState>(clock_entity));
     } else {
         smp.almanac_day = astro::UtcTime{-1};
         smp.day_length_h = 12.0F;
         smp.polar_day = smp.polar_night = false;
     }
 
-    const weather::Climate* custom = r.try_get<weather::Climate>(e);
-    smp.custom_climate = custom != nullptr;
-    const weather::Climate climate = weather::sanitized(custom != nullptr ? *custom : weather::Climate{});
-    smp.climate = weather::sample_climate(climate, s.year_phase, hour);
+    smp.custom_climate = r.all_of<weather::Climate>(e);
+    const weather::Climate climate = season_climate(r, e);
+    smp.climate = weather::sample_climate(climate, s.year_phase, sun);
     smp.season_days = season_days(s.year, s.year_phase);
     if (!s.weather_auto) return;
 
@@ -109,6 +138,11 @@ void derive_sample(entt::registry& r, entt::entity e, SeasonState& s, const Worl
 }
 
 } // namespace
+
+double phase_rate_for_year_minutes(double minutes) {
+    if (!std::isfinite(minutes) || minutes <= 0.0) return 0.0;
+    return std::min(1.0 / (60.0 * minutes), k_max_phase_rate);
+}
 
 double season_centre(Season season) { return 0.125 + 0.25 * static_cast<double>(season); }
 
@@ -225,7 +259,7 @@ void season_system(entt::registry& r, float dt) {
     case SeasonMode::clock:
         if (clock != nullptr) {
             s.year_phase = year_phase_at(clock->utc, clock->latitude_deg);
-            s.year = season_year_at(clock->utc, clock->latitude_deg < 0.0);
+            s.year = clock_season_year(r.get_or_emplace<SeasonSample>(e), clock->utc, clock->latitude_deg < 0.0);
         }
         break;
     case SeasonMode::independent:
@@ -261,6 +295,57 @@ float weather_dt(const entt::registry& r, float dt) {
     return static_cast<float>(static_cast<double>(dt) * c.time_scale);
 }
 
+void season_weather_system(entt::registry& r, float dt) {
+    const float        world_dt = weather_dt(r, dt);
+    const entt::entity e = find_season(r);
+    const entt::entity we = weather::find_weather(r);
+    const entt::entity ce = find_world_clock(r);
+    const SeasonState*  s = e != entt::null ? &r.get<SeasonState>(e) : nullptr;
+    const WorldClock*   clock = ce != entt::null ? &r.get<WorldClock>(ce) : nullptr;
+    // Only the season's own weather, integrated in world-clock time, has
+    // forcing that changes within the step; anything else is constant over
+    // it, and step_weather is exact for constant forcing.
+    if (s == nullptr || !s->enabled || !s->weather_auto || !s->weather_clock_time || we == entt::null ||
+        clock == nullptr || !clock->enabled || !(clock->time_scale > 0.0) || !(world_dt > 0.0F) ||
+        !std::isfinite(world_dt)) {
+        weather::weather_system(r, world_dt);
+        return;
+    }
+    // Derived state is not saved: right after a load, derive the sky and the
+    // sample before integrating, so the first step matches an uninterrupted run.
+    if (!r.all_of<SeasonSample>(e)) {
+        if (!r.all_of<astro::SkyState>(ce)) apply_world_clock(r);
+        apply_season(r);
+    }
+    const SeasonSample* smp = &r.get<SeasonSample>(e);
+    const auto   steps = static_cast<int>(std::clamp(
+        std::ceil(static_cast<double>(world_dt) / k_max_weather_substep_s), 1.0, static_cast<double>(k_max_weather_substeps)));
+    const double h = static_cast<double>(world_dt) / steps;
+    const weather::Climate  climate = season_climate(r, e);
+    const astro::SkyState*  sky = r.try_get<astro::SkyState>(ce);
+    weather::WeatherState&  w = r.get<weather::WeatherState>(we);
+    for (int k = 0; k < steps; ++k) {
+        // The forcing at the middle of the sub-step (midpoint rule): the
+        // clock and the phase that far ahead of the frame's start.
+        const double ahead = (static_cast<double>(k) + 0.5) * h; // world seconds
+        WorldClock   at = *clock;
+        at.utc = advance_clock_time(*clock, ahead);
+        double phase_ahead = 0.0; // years
+        switch (s->mode) {
+        case SeasonMode::clock: phase_ahead = wrap_half(year_phase_at(at.utc, at.latitude_deg) - s->year_phase); break;
+        case SeasonMode::independent:
+            phase_ahead = ahead / clock->time_scale * std::clamp(s->phase_rate, 0.0, k_max_phase_rate);
+            break;
+        case SeasonMode::manual: break;
+        }
+        const weather::ClimateSample sample =
+            weather::sample_climate(climate, s->year_phase + phase_ahead, solar_day(*smp, at, sky));
+        const double days = smp->season_days + phase_ahead * weather::k_tropical_year_days;
+        w = weather::auto_weather(climate, s->weather_seed, days, sample, weather::sanitized(w)).state;
+        weather::step_weather(w, static_cast<float>(h));
+    }
+}
+
 void apply_weather_preset(entt::registry& r, weather::WeatherKind kind) {
     const entt::entity e = find_season(r);
     if (e != entt::null) r.get<SeasonState>(e).weather_auto = false;
@@ -270,11 +355,10 @@ void apply_weather_preset(entt::registry& r, weather::WeatherKind kind) {
     weather::ClimateSample now;
     if (smp != nullptr) {
         now = smp->climate;
+    } else if (e != entt::null) {
+        now = weather::sample_climate(season_climate(r, e), r.get<SeasonState>(e).year_phase, std::nullopt);
     } else {
-        const weather::Climate* custom = e != entt::null ? r.try_get<weather::Climate>(e) : nullptr;
-        const double            phase = e != entt::null ? r.get<SeasonState>(e).year_phase : 0.0;
-        now = weather::sample_climate(weather::sanitized(custom != nullptr ? *custom : weather::Climate{}),
-                                      phase, std::nullopt);
+        now = weather::sample_climate(weather::Climate{}, 0.0, std::nullopt);
     }
     entt::entity we = weather::find_weather(r);
     if (we == entt::null) {
@@ -318,7 +402,7 @@ void spin_up_season(entt::registry& r, double seconds, float step) {
     while (left > 1e-9) {
         const auto dt = static_cast<float>(std::min(dt_step, left));
         left -= static_cast<double>(dt);
-        weather::weather_system(r, weather_dt(r, dt));
+        season_weather_system(r, dt);
         world_clock_system(r, dt);
         season_system(r, dt);
     }
