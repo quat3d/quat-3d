@@ -34,7 +34,10 @@ json manifest() {
 // The terrain_layer spec of the asset cooked into `set`.
 json spec_of(const json& m, std::string_view set) {
     for (const json& a : m["assets"]) {
-        if (a.contains("terrain_layer") && a["terrain_layer"]["set"] == set) return a["terrain_layer"];
+        // Compared as std::string: json == string_view is ambiguous on MSVC.
+        if (a.contains("terrain_layer") && a["terrain_layer"]["set"] == std::string(set)) {
+            return a["terrain_layer"];
+        }
     }
     ADD_FAILURE() << "no terrain_layer set " << set;
     return json::object();
