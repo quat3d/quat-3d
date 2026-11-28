@@ -51,6 +51,8 @@ struct ComponentInspector<scene::PatrolRoute> {
 void register_patrol_inspector(InspectorRegistry& registry) {
     registry.add({.name = "patrol",
                   .order = 2000,
+                  .after = {"nav_agent"},
+                  .icon = icon::route,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::PatrolRoute>(state, r, e, true);
         }});

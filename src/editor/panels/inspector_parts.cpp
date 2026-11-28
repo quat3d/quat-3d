@@ -15,6 +15,7 @@
 
 #include "../scene_hierarchy.hpp"
 #include "../ui/fonts.hpp"
+#include "../inspectors/inspect.hpp"
 #include "../ui/icons.hpp"
 #include "../ui/metrics.hpp"
 #include "../ui/toasts.hpp"
@@ -27,28 +28,6 @@
 namespace engine::editor::panels {
 
 namespace {
-
-struct CodecIcon {
-    std::string_view codec;
-    const char*      icon;
-};
-constexpr CodecIcon k_codec_icons[] = {
-    {"transform", icon::move},           {"primitive", icon::shapes},
-    {"instanced_mesh", icon::boxes},     {"scatter", icon::trees},
-    {"point_light", icon::lightbulb},    {"dir_light", icon::sun},
-    {"camera", icon::camera},            {"collider", icon::shield},
-    {"rigidbody", icon::atom},           {"character", icon::person_standing},
-    {"nav_agent", icon::footprints},     {"behavior", icon::workflow},
-    {"patrol", icon::route},             {"terrain", icon::mountain},
-    {"grass", icon::sprout},             {"net_replicated", icon::network},
-    {"audio_source", icon::volume_2},    {"audio_listener", icon::ear},
-    {"animator", icon::clapperboard},    {"mesh", icon::box},
-    {"material", icon::palette},         {"foot_ik", icon::footprints},
-    {"particle_emitter", icon::sparkles}, {"script", icon::file_code},
-    {"joint", icon::link},
-    {"world_clock", icon::clock_3},
-    {"camera_rig", icon::orbit},         {"camera_rig_input", icon::orbit},
-};
 
 [[nodiscard]] std::optional<nlohmann::json> encode_one(const entt::registry& r, entt::entity e,
                                                      std::string_view codec) {
@@ -191,10 +170,9 @@ std::vector<std::string_view> addable_components(const entt::registry& r, entt::
 }
 
 const char* component_icon(std::string_view codec) {
-    for (const CodecIcon& c : k_codec_icons) {
-        if (c.codec == codec) return c.icon;
-    }
-    return icon::box;
+    // Declared next to each component's Inspector section (inspectors/*.cpp).
+    const char* glyph = inspector_registry().icon_for(codec);
+    return glyph != nullptr ? glyph : icon::box;
 }
 
 std::string component_title(std::string_view codec) {
