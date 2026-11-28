@@ -2,6 +2,7 @@
 // an outset, yawed boxes, spheres, terrain paint, and the include / exclude
 // combination rule; and masks applied by a domain.
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <vector>

@@ -5,9 +5,11 @@
 // generation on all of it. See include/engine/scene/scatter.hpp.
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <entt/entity/registry.hpp>
 

@@ -1,6 +1,8 @@
 // scatter.* world commands (ROADMAP R9.5): strokes in world coordinates,
 // undo, info, and their parameter errors.
 
+#include <string>
+
 #include "engine/scene/scatter.hpp"
 #include "world_fixture.hpp"
 

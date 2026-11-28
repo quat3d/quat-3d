@@ -6,6 +6,7 @@
 // docs/scatter.md.
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include <nlohmann/json.hpp>
