@@ -19,6 +19,7 @@ struct ComponentInspector<scene::SeasonState> {
 void register_season_inspector(InspectorRegistry& registry) {
     registry.add({.name = "season",
                   .order = 1510,
+                  .after = {"world_clock"},
                   .icon = icon::leaf,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::SeasonState>(state, r, e, true);

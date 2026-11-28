@@ -20,6 +20,8 @@ struct ComponentInspector<scene::Joint> {
 void register_joint_inspector(InspectorRegistry& registry) {
     registry.add({.name = "joint",
                   .order = 2400,
+                  .after = {"rigidbody"},
+                  .icon = icon::link,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::Joint>(state, r, e, true);
         }});

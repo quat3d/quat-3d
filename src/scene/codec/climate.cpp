@@ -27,7 +27,9 @@ std::expected<void, core::Error> register_climate(ComponentRegistry& registry) {
                                     "diurnal range, precipitation chance, clouds, wind",
                          .addable = true,
                          .writable = true,
-                         .order = 2120};
+                         .order = 2120,
+                         // Read on the season's entity.
+                         .after = {"season"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         return json(encode_climate(r.get<weather::Climate>(e)));
     };

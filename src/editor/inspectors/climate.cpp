@@ -19,6 +19,7 @@ struct ComponentInspector<weather::Climate> {
 void register_climate_inspector(InspectorRegistry& registry) {
     registry.add({.name = "climate",
                   .order = 1520,
+                  .after = {"season"},
                   .icon = icon::cloud,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<weather::Climate>(state, r, e, true);

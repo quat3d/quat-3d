@@ -20,6 +20,7 @@ struct ComponentInspector<scene::Primitive> {
 void register_primitive_inspector(InspectorRegistry& registry) {
     registry.add({.name = "primitive",
                   .order = 200,
+                  .icon = icon::shapes,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::Primitive>(state, r, e, true);
         }});
