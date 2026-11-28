@@ -26,7 +26,8 @@ std::expected<void, core::Error> register_camera_rig_input(ComponentRegistry& re
                          .summary = "Input actions that drive the entity's camera_rig (pan, orbit, zoom to cursor, grab-the-world drag)",
                          .addable = true,
                          .writable = true,
-                         .order = 2800};
+                         .order = 2800,
+                         .after = {"camera_rig"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const CameraRigInput& c = r.get<CameraRigInput>(e);
         return json(detail::encode_camera_rig_input(c));

@@ -8,6 +8,7 @@ add_library(engine_renderer STATIC
     render_settings.cpp
     grass.cpp
     grass_pass.cpp
+    grass_params.cpp
     gtao_pass.cpp
     hiz_pass.cpp
     instance_buffer.cpp

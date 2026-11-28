@@ -17,6 +17,10 @@
 #include <cstdint>
 #include <vector>
 
+#include <array>
+#include <memory>
+#include <span>
+#include <utility>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
@@ -25,6 +29,8 @@
 #include "engine/renderer/csm.hpp"
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/renderer/instance_cull.hpp"
+#include "engine/renderer/instance_lod.hpp"
+#include "engine/renderer/instance_lod_history.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/shadow_pass.hpp"
 #include "engine/rhi/render_graph.hpp"
@@ -205,4 +211,149 @@ TEST(GpuR94Timing, DISABLED_ShadowCullingOnThisDevice) {
     std::printf("  ... + projected size >= 1 texel (default) %8.2f\n", culled_sized - gbuffer);
     std::printf("  ... + projected size >= 4 texels          %8.2f\n", culled_sized4 - gbuffer);
     EXPECT_LT(culled, unculled);
+}
+
+namespace {
+
+// One mesh holding a chain of spheres of falling resolution as its levels of
+// detail (each level its own vertices and index range, as cooked LODs that
+// do not share vertices).
+std::expected<asset::MeshAsset, engine::core::Error>
+sphere_lods(quat::test::GpuContext& g, std::span<const std::pair<int, int>> levels) {
+    std::vector<asset::Vertex> verts;
+    std::vector<std::uint32_t> indices;
+    std::vector<asset::SubMeshLod> ranges;
+    for (const auto [rings, segments] : levels) {
+        const auto base = static_cast<std::uint32_t>(verts.size());
+        const auto first = static_cast<std::uint32_t>(indices.size());
+        for (int i = 0; i <= rings; ++i) {
+            const float phi = static_cast<float>(i) / static_cast<float>(rings) * 3.14159265F;
+            for (int j = 0; j <= segments; ++j) {
+                const float theta =
+                    static_cast<float>(j) / static_cast<float>(segments) * 6.2831853F;
+                const glm::vec3 n(std::sin(phi) * std::cos(theta), std::cos(phi),
+                                  std::sin(phi) * std::sin(theta));
+                asset::Vertex v;
+                v.position = 0.5F * n;
+                v.normal = n;
+                verts.push_back(v);
+            }
+        }
+        const auto stride = static_cast<std::uint32_t>(segments + 1);
+        for (int i = 0; i < rings; ++i) {
+            for (int j = 0; j < segments; ++j) {
+                const std::uint32_t a =
+                    base + static_cast<std::uint32_t>(i) * stride + static_cast<std::uint32_t>(j);
+                for (std::uint32_t k : {a, a + stride, a + 1, a + 1, a + stride, a + stride + 1}) {
+                    indices.push_back(k);
+                }
+            }
+        }
+        ranges.push_back({first, static_cast<std::uint32_t>(indices.size()) - first});
+    }
+    auto mesh = quat::test::upload_mesh(g, verts, indices);
+    if (!mesh) return mesh;
+    mesh->bounds = {glm::vec3(-0.5F), glm::vec3(0.5F)};
+    mesh->submeshes = {asset::SubMesh{ranges[0].index_offset, ranges[0].index_count, 0}};
+    mesh->lod_count = static_cast<std::uint32_t>(ranges.size());
+    mesh->lods.assign(ranges.begin() + 1, ranges.end());
+    return mesh;
+}
+
+} // namespace
+
+// R9.4.2: heavy hero foliage near the camera (the cinematic_forest case):
+// GBuffer + four cascades of a field of dense spheres, full detail against
+// LODs (default thresholds; then a coarser shadow bias).
+TEST(GpuR94Timing, DISABLED_InstanceLodOnThisDevice) {
+    QUAT_REQUIRE_GPU(g);
+    const std::array<std::pair<int, int>, 4> levels{
+        {{64, 128}, {32, 64}, {16, 32}, {8, 16}}}; // 16k, 4k, 1k, 256 triangles
+    auto bush = sphere_lods(*g, levels);
+    ASSERT_OK(bush);
+    auto floor = occ::upload_box(*g, {-200.0F, -0.5F, -300.0F}, {200.0F, 0.0F, 20.0F});
+    ASSERT_OK(floor);
+    auto grey = occ::upload_grey(*g);
+    ASSERT_OK(grey);
+    const occ::Camera cam = occ::look_at({0.0F, 1.6F, 0.0F}, {0.0F, 0.8F, -20.0F}, 60.0F,
+                                         16.0F / 9.0F, 0.1F, 500.0F);
+    const r::CsmView view{cam.view, cam.proj, glm::normalize(glm::vec3(-0.7F, 0.35F, 0.2F))};
+
+    std::uint32_t seed = 99U;
+    const auto rnd = [&seed]() {
+        seed = seed * 1664525U + 1013904223U;
+        return static_cast<float>(seed >> 8) / 16777216.0F;
+    };
+    r::InstancedDrawList list;
+    r::InstancedDraw floor_draw;
+    floor_draw.mesh = &*floor;
+    floor_draw.material = &*grey;
+    floor_draw.instance_count = 1;
+    list.instances.push_back(r::make_instance_data(glm::mat4(1.0F)));
+    list.draws.push_back(floor_draw);
+    r::InstancedDraw d;
+    d.mesh = &*bush;
+    d.material = &*grey;
+    d.first_instance = 1;
+    for (int i = 0; i < 1500; ++i) {
+        // Denser near the camera, like scattered undergrowth.
+        const float z = -2.0F - 120.0F * rnd() * rnd();
+        const glm::vec3 p(rnd() * 60.0F - 30.0F, 0.6F, z);
+        const float s = 0.8F + rnd() * 1.2F;
+        r::InstanceData inst = r::make_instance_data(
+            glm::scale(glm::translate(glm::mat4(1.0F), p), glm::vec3(s, 1.2F * s, s)));
+        r::set_lod_key(inst, static_cast<std::uint32_t>(i), 1);
+        list.instances.push_back(inst);
+    }
+    d.instance_count = 1500;
+    list.draws.push_back(d);
+
+    auto mesh = r::MeshPass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir,
+                                    std::make_shared<r::InstanceLodHistory>(g->device.handle(),
+                                                                            g->allocator));
+    ASSERT_OK(mesh);
+    auto shadow = r::ShadowPass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(shadow);
+    rhi::TransientImagePool pool(g->device, g->allocator);
+    const auto time_ms = [&](const r::LodSettings& lod, float shadow_bias, bool with_shadows) {
+        mesh->set_lod(lod, 1500);
+        shadow->set_lod(lod, 1500, static_cast<float>(k_extent.height));
+        r::CsmSettings csm;
+        csm.gpu_depth_bounds = false;
+        csm.lod_bias = shadow_bias;
+        std::vector<double> samples;
+        for (int run = 0; run <= k_runs; ++run) {
+            pool.reset();
+            rhi::RenderGraph graph(pool);
+            EXPECT_TRUE(mesh->add_to_graph(graph, k_extent, cam.view_proj, list).has_value());
+            if (with_shadows) {
+                EXPECT_TRUE(shadow->add_to_graph(graph, view, csm, nullptr, list).has_value());
+            }
+            EXPECT_TRUE(graph.compile().has_value());
+            const auto start = std::chrono::steady_clock::now();
+            EXPECT_TRUE(quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
+                            graph.execute(cmd);
+                        }).has_value());
+            const auto end = std::chrono::steady_clock::now();
+            if (run > 0) samples.push_back(std::chrono::duration<double, std::milli>(end - start).count());
+        }
+        std::sort(samples.begin(), samples.end());
+        return samples[samples.size() / 2];
+    };
+    r::LodSettings off;
+    off.enabled = false;
+    const r::LodSettings on{};
+    const double gb_off = time_ms(off, 0.0F, false);
+    const double all_off = time_ms(off, 0.0F, true);
+    const double gb_on = time_ms(on, 0.0F, false);
+    const double all_on = time_ms(on, 0.0F, true);
+    const double all_bias = time_ms(on, 1.0F, true);
+    std::printf("[r9.4.2 timing] %ux%u, 1500 instances of a 16k / 4k / 1k / 256-triangle mesh, "
+                "median of %d runs (ms)\n", k_extent.width, k_extent.height, k_runs);
+    std::printf("  gbuffer, full detail                %8.2f\n", gb_off);
+    std::printf("  gbuffer, LOD                        %8.2f\n", gb_on);
+    std::printf("  4 cascades, full detail             %8.2f\n", all_off - gb_off);
+    std::printf("  4 cascades, LOD                     %8.2f\n", all_on - gb_on);
+    std::printf("  4 cascades, LOD + shadows.lod_bias 1 %7.2f\n", all_bias - gb_on);
+    EXPECT_LT(all_on, all_off);
 }

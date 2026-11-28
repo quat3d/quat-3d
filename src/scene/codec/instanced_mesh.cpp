@@ -77,7 +77,8 @@ std::expected<void, core::Error> register_instanced_mesh(ComponentRegistry& regi
                          .summary = "Many placements of one model (glTF or primitive shape), drawn instanced",
                          .addable = true,
                          .writable = true,
-                         .order = 400};
+                         .order = 400,
+                         .after = {"transform"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const InstancedMesh& m = r.get<InstancedMesh>(e);
         json j = primitive_fields_json(m.primitive);

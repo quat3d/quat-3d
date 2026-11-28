@@ -56,7 +56,8 @@ struct DrawItem {
 // scale, stays finite for singular (flattened) transforms, and keeps normals
 // pointing outward under mirroring. normal[0].w carries sign(det M): the
 // tangent's bitangent sign is multiplied by it so normal-mapped surfaces keep
-// their handedness when mirrored. normal[1].w / normal[2].w are zero.
+// their handedness when mirrored. normal[1].w / normal[2].w carry the LOD
+// history key (instance_lod.hpp set_lod_key), 0 when the instance has none.
 struct InstanceData {
     glm::mat4                model{1.0F};
     std::array<glm::vec4, 3> normal{glm::vec4(1.0F, 0.0F, 0.0F, 1.0F),

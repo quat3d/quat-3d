@@ -161,7 +161,8 @@ Details the contract leaves open, as implemented:
   `hdri.{intensity, rotation_deg, sun}` and `sky` are the render settings'
   `environment` group (`hdri_intensity`, `hdri_rotation_deg`, `hdri_sun`,
   `source`). With `sun` on, the panorama's sun drives the shadowed
-  directional light instead of the scene's `dir_light`. Scene files save the
+  directional light instead of the scene's `dir_light` (and instead of the
+  world clock's sun: see "Who owns the sun" below). Scene files save the
   path under `"environment": {"hdri": ...}`. `environment.get` reports
   `hdri: {path, loaded, width, height, sun_found, error?, intensity,
   rotation_deg, sun}` and `sky`.
@@ -319,7 +320,11 @@ while the scene has weather), `wind_frequency` Hz 0..10, `slope`
 [min,max] degrees, `height` [min,max] ground height m, `terrain_only` (false:
 also flat ground at `ground_y` where no terrain is loaded), `lod_start`
 0..1 × radius where blades start thinning, `far_density` 0..1 kept at the
-radius),
+radius, `min_blade_px` 0..8 projected width below which blades thin out and
+widen (0 = off); grass v2 look: `clump_size` m 0..8 (0 = no clumps),
+`clump_strength` 0..0.9, `color_variation` 0..1, `dry_color`, `dry_fraction`
+0..1, `root_tint` 0..1, `ground_cover_color`, `ground_cover` 0..1 near the
+camera and `far_ground_cover` 0..1 from the thinning start outwards),
 `weather` (the scene's weather, one entity at most — see "Weather" below),
 `point_light`, `dir_light`, `camera`, `collider`, `rigidbody`, `character`,
 `nav_agent`, `behavior`, `patrol`, `terrain` (only an edit that changes the
@@ -355,7 +360,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scene.set_parent` | `{entity, parent, keep_world?=true}` | `{id}` |
 | `scene.clear` | `{keep_lights?=true}` | `{destroyed: n}` |
 | `scene.batch` | `{commands:[{method, params}], stop_on_error?=true}` | `{results:[{ok:true, result} \| {ok:false, error:{code,message}}]}` — a string `"@N"` in an `entity`/`parent` field means the `id` returned by command N of this batch. Deferred methods cannot be batched. |
-| `environment.get` | — | `{sun:{azimuth_deg, elevation_deg, intensity, color, driven_by_clock}, clouds:{enabled, coverage, density, bottom_km, thickness_km, size_km, detail, wind_speed, wind_dir_deg, shadows}, sky, hdri:{path, loaded, width, height, sun_found, error?, intensity, rotation_deg, sun}}` |
+| `environment.get` | — | `{sun:{azimuth_deg, elevation_deg, intensity, color, source, driven_by_clock}, clouds:{enabled, coverage, density, bottom_km, thickness_km, size_km, detail, wind_speed, wind_dir_deg, shadows}, sky, hdri:{path, loaded, width, height, sun_found, error?, intensity, rotation_deg, sun}}` |
 | `environment.set` | same shape, every field optional; `sky: "procedural" \| "hdri"`, `hdri.path` loads a file | `environment.get` result |
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
 | `terrain.status` | — | `{present, entity, streaming, generating, tiles_loaded, tiles_wanted, anchor, tile_size, bounds:{min,max} \| null}` (`{present:false}` without terrain) |
@@ -366,6 +371,14 @@ values. Unknown fields are errors (they name the known fields).
 | `camera.rig.get` | `{entity?}` (the active camera's rig, or the only one) | `{entity, camera_rig:{...targets, limits, bounds, current:{focus, yaw_deg, pitch_deg, distance, eye}}, camera_rig_input?}` — see [`camera-rig.md`](camera-rig.md) |
 | `camera.rig.set` | `{entity?, immediate?=false, ...camera_rig fields}` | `camera.rig.get` result; `immediate` snaps the damped pose and places the entity |
 | `camera.rig.frame` | `{entity?, target?, margin?=0.1, immediate?=false}` | `camera.rig.get` result: focus at the content's centre, distance (and pitch) fitted at the rig's yaw |
+| `spline.get` | `{entity}` | `{entity, spline:{kind, closed, follow_ground, ground_offset, network, id, points}, valid, length, segments, bounds:{min,max}}` (`error` instead when invalid) — see [`splines.md`](splines.md) |
+| `spline.set` | `{entity, kind?, points?, closed?, follow_ground?, ground_offset?, network?, id?}` (adds the spline when absent; `points` replaces all; validated whole) | `spline.get` result |
+| `spline.sample` | `{entity, spacing?=1, phase?=0, fit_to_ends?=false, frames?: "up_locked" \| "rotation_minimising", ground?}` (at most 4096 samples) | `{entity, length, samples:[{position, tangent, width, height, tags, distance, up?, right?}], missing_ground}`; `unavailable` when draping without terrain |
+| `spline.closest` | `{entity, point:[x,y,z], xz?=false}` | `{param, distance, position, tangent, width, gap, length}` |
+| `spline.crossings` | `{entity, other?}` (self-crossings without `other`) | `{crossings:[{param_a, param_b, position_a, position_b}]}` (XZ) |
+| `spline.offset` | `{entity, distance?, width_factor?, spacing?=0.25, trim?=true}` | `{closed, points:[[x,y,z]]}` |
+| `spline.network` | `{network, snap_radius?=0.25, straight_deg?=15}` | `{network, nodes:[{id, kind, position, ends:[{edge, at_start, direction:[x,z]}]}], edges:[{id, entity, spline_id, t0, t1, length, from, to}]}`; ids are 16 hex digits |
+| `spline.fit` | `{points:[[x,y,z] \| {position, straight?}], entity?, output?: "catmull_rom" \| "cubic_bezier", fit_tolerance?=0.1, jitter_tolerance?=0.05, sample_spacing?=0.25, corner_cos?=0.5, close_radius?=0.75, min_length?=0.25, width?=1, ground?=false}` | `{spline, closed, pieces}`, or with `entity` (written there, entity-local; network / id kept) the `spline.get` result plus `pieces` |
 | `input.actions` | `{action?}` | `{contexts:[{name, on_stack, exclusive, consume}], stack:[names], actions:[{name, type, context, trigger, bindings, value:[x,y], active, actuated, held_s}]}` — see [`input.md`](input.md) |
 | `input.inject` | `{action, value: bool \| number \| [x,y], frames?=1}` or `{action, clear:true}` | `{action, value, frames}`; the value replaces the bindings' for those frames and goes through the trigger |
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |
@@ -384,8 +397,26 @@ compass bearing: a scene has no compass until it has a world clock.
 `time.get`'s `sun.azimuth_deg` is the compass bearing (0 = north = −Z by
 default, 90 = east = +X), so the same light reads differently in the two
 (e.g. the Sun due south at noon: `time.get` 180, `environment.get` −90).
-`driven_by_clock` is true while the world clock positions the sun (then
-`environment.set` refuses angles and intensity).
+
+**Who owns the sun.** Exactly one thing positions the light the frame is lit
+with, and `sun.source` names it (`engine/scene/sun_source.hpp`; the renderer,
+`environment.*` and the editor share the decision):
+
+| `source` | When | `environment.set` sun edits |
+|---|---|---|
+| `"hdri"` | `sky` is `"hdri"`, a panorama is loaded and `hdri.sun` is on | all refused (angles, intensity, colour): turn it with `hdri.rotation_deg`, scale it with `hdri.intensity`, or set `hdri.sun` false |
+| `"clock"` | otherwise, while a world clock is `enabled` with `drive_sun` | angles and intensity refused (use `time.set` / `time.skip`, `sun_intensity`); colour allowed |
+| `"manual"` | otherwise | all allowed |
+
+`environment.get`'s `sun` is the lit one: under `"hdri"` the panorama's sun
+as the environment's rotation and intensity place it (intensity 0 when the
+panorama has no sun), whether or not the scene has a `dir_light`. A request
+is judged by the owner it leaves: `{hdri: {sun: false}, sun: {...}}` is
+checked against the clock or the scene, not the HDRI. `driven_by_clock` is
+`source == "clock"`. Under an HDRI the world clock keeps running — its sky
+(Sun and Moon positions, stars) advances and it keeps the `dir_light`
+current — but that light does not reach the frame, so turning the HDRI or
+its sun off hands the sun back to the clock without a jump.
 
 Methods that need something only the full application has (camera,
 screenshot, clouds, glTF spawn, play/stop, save/load, nav bake, and the
@@ -1072,7 +1103,9 @@ while `enabled` and `drive_sun` it writes the scene's first `dir_light`:
 direction toward the apparent Sun, intensity `sun_intensity` × the fraction
 of the solar disc above the horizon. Disabled, nothing is touched.
 `environment.set` refuses sun angles / intensity while the clock drives the
-sun.
+sun. An HDRI with its own sun outranks the clock (`environment.get`
+`sun.source` is then `"hdri"`): the clock keeps advancing but its light is
+not the one rendered.
 
 Clock fields (also the `world_clock` component of the scene codec):
 `enabled`, `datetime` (ISO-8601 `YYYY-MM-DDThh:mm[:ss[.fff]][Z|±hh:mm]`,
