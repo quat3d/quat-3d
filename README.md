@@ -67,7 +67,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   (ROADMAP R22.2)
 - Image-based lighting that keeps up with the sky in real time
 - HDRI environments: light and backdrop a scene with a Radiance `.hdr`
-  panorama (rotation, intensity). Its sun becomes a shadow-casting sun light.
+  panorama (rotation, intensity). Its sun becomes a shadow-casting sun light,
+  taking over from the world clock's sun while it is on.
 - Energy-conserving specular: rough metals keep their brightness
   (multiple-scattering GGX), and normal-mapped surfaces stop reflecting the
   sky below their horizon
@@ -327,7 +328,8 @@ command palette and F1 lists every shortcut. The layout and editor
 preferences are saved to `.quat/editor.ini` in the project root (View >
 Reset Layout restores the default).
 
-Environment variables switch on extra modes:
+Environment variables switch on extra modes. On/off switches read `1`,
+`true`, `yes`, `on` as on and `0`, `false`, `no`, `off` (or empty) as off:
 
 | Variable | Effect |
 |---|---|
