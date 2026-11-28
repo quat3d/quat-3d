@@ -43,7 +43,8 @@ TEST(InspectorSections, KeepTheirOrder) {
     const std::vector<std::string_view> expected{
         "transform", "primitive", "mesh_renderer", "material", "dir_light", "point_light",
         "camera", "camera_rig", "camera_rig_input", "animator", "foot_ik", "terrain", "grass",
-        "particle_emitter", "world_clock", "instanced_mesh", "scatter", "nav_agent", "behavior",
+        "particle_emitter", "world_clock", "fog_volume", "instanced_mesh", "scatter", "nav_agent",
+        "behavior",
         "patrol", "script", "collider", "rigidbody", "joint", "audio_source", "audio_listener"};
     EXPECT_EQ(order, expected);
 }

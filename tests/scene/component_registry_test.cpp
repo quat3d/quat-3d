@@ -175,7 +175,7 @@ TEST(EngineComponents, KeepTheCanonicalOrder) {
     const std::vector<std::string_view> expected{
         "transform", "primitive", "material", "instanced_mesh", "scatter", "point_light",
         "dir_light", "camera", "collider", "rigidbody", "character", "joint", "nav_agent",
-        "behavior", "patrol", "script", "terrain", "grass", "weather", "particle_emitter",
+        "behavior", "patrol", "script", "terrain", "grass", "weather", "fog_volume", "particle_emitter",
         "world_clock", "net_replicated", "audio_source", "audio_listener", "animator", "foot_ik",
         "camera_rig", "camera_rig_input", "mesh"};
     EXPECT_EQ(order, expected);
