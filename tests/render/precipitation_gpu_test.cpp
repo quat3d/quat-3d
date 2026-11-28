@@ -1,0 +1,273 @@
+// GPU precipitation (R13.2): the simulation against its CPU reference, the
+// rain-occlusion map keeping a roof's footprint dry, and the draw pass.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <gtest/gtest.h>
+
+#include "engine/asset/mesh_asset.hpp"
+#include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/lighting_pass.hpp"
+#include "engine/renderer/mesh_pass.hpp"
+#include "engine/renderer/precipitation_pass.hpp"
+#include "engine/renderer/rain_occlusion_pass.hpp"
+#include "engine/rhi/render_graph.hpp"
+#include "engine/weather/precipitation.hpp"
+#include "support/expect_ok.hpp"
+#include "support/gpu_context.hpp"
+#include "support/gpu_submit.hpp"
+#include "support/render_readback.hpp"
+
+namespace {
+
+namespace r = engine::renderer;
+namespace rhi = engine::rhi;
+namespace w = engine::weather;
+using engine::core::Error;
+
+constexpr VkExtent2D kExtent{96, 64};
+
+[[nodiscard]] r::PrecipitationFrame rain_frame(float dt, float intensity) {
+    r::PrecipitationFrame f;
+    f.camera = {0.0F, 1.7F, 0.0F};
+    f.camera_forward = {0.0F, 0.0F, -1.0F};
+    f.view = glm::lookAt(f.camera, glm::vec3(0.0F, 1.2F, -10.0F), glm::vec3(0.0F, 1.0F, 0.0F));
+    f.proj = glm::perspective(glm::radians(60.0F), 1.5F, 0.1F, 500.0F);
+    f.proj[1][1] *= -1.0F;
+    f.extent = kExtent;
+    f.dt = dt;
+    f.time_s = 3.0;
+    f.intensity = intensity;
+    f.snow_share = 0.0F;
+    f.temperature_c = 12.0F;
+    f.wind_mean = {2.0F, 0.0F, 1.0F};
+    f.occlusion = w::rain_occlusion_frame(f.camera, {0.0F, -1.0F, 0.0F});
+    f.sun.direction = glm::vec4(glm::normalize(glm::vec3(0.3F, 0.8F, 0.2F)), 0.0F);
+    f.sun.color = glm::vec4(1.0F, 1.0F, 1.0F, 3.0F);
+    return f;
+}
+
+// Runs `declare` in one graph and reads the particle buffer back.
+template <typename Declare>
+[[nodiscard]] std::expected<std::vector<w::PrecipitationParticle>, Error>
+run(quat::test::GpuContext& g, Declare&& declare) {
+    rhi::TransientImagePool pool(g.device, g.allocator);
+    rhi::RenderGraph graph(pool);
+    auto out = declare(graph);
+    if (!out) return std::unexpected(out.error());
+    constexpr VkDeviceSize bytes =
+        VkDeviceSize{w::k_precipitation_capacity} * sizeof(w::PrecipitationParticle);
+    auto host = quat::test::host_readback_buffer(g.allocator, bytes);
+    if (!host) return std::unexpected(host.error());
+    const VkBuffer dst = host->handle();
+    const rhi::ResourceHandle src = out->particles;
+    (void)graph.add_pass("readback", rhi::PassType::transfer)
+        .reads(src, rhi::ResourceUsage::transfer_src)
+        .execute([=](rhi::PassContext& ctx) {
+            const VkBufferCopy copy{0, 0, bytes};
+            vkCmdCopyBuffer(ctx.cmd(), ctx.resolve(src).buffer, dst, 1, &copy);
+        });
+    if (auto c = graph.compile(); !c) return std::unexpected(c.error());
+    auto done = quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
+        graph.execute(cmd);
+        quat::test::transfer_to_host_barrier(cmd);
+    });
+    if (!done) return std::unexpected(done.error());
+    (void)host->invalidate_mapped();
+    std::vector<w::PrecipitationParticle> ps(w::k_precipitation_capacity);
+    std::memcpy(ps.data(), host->mapped(), bytes);
+    return ps;
+}
+
+TEST(GpuPrecipitation, SimulationMatchesTheCpuReference) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    // Fill, then three steps of sleet in the mean wind.
+    std::vector<w::PrecipitationParticle> gpu;
+    for (int frame = 0; frame < 4; ++frame) {
+        r::PrecipitationFrame f = rain_frame(frame == 0 ? 0.0F : 1.0F / 30.0F, 1.0F);
+        f.snow_share = 0.4F;
+        f.temperature_c = 1.0F;
+        f.reset = frame == 0;
+        auto ps = run(*g, [&](rhi::RenderGraph& graph) {
+            return pass->add_to_graph(graph, 0, f, r::PrecipitationTargets{});
+        });
+        ASSERT_OK(ps);
+        gpu = std::move(*ps);
+    }
+    std::size_t compared = 0;
+    std::size_t mismatched = 0;
+    float worst = 0.0F;
+    for (std::uint32_t layer = 0; layer < 2; ++layer) {
+        r::PrecipitationFrame f = rain_frame(0.0F, 1.0F);
+        f.snow_share = 0.4F;
+        f.temperature_c = 1.0F;
+        const std::uint32_t base = layer == 0 ? 0U : w::k_near_layer.capacity;
+        const std::uint32_t count = layer == 0 ? w::k_near_layer.capacity : w::k_mid_layer.capacity;
+        w::PrecipitationStepParams prm = r::precipitation_step_params(f, layer);
+        for (std::uint32_t i = 0; i < count; i += 7) {
+            w::PrecipitationParticle cpu = w::respawn_particle(prm, i, 0, true);
+            for (int step = 1; step < 4; ++step) {
+                r::PrecipitationFrame fs = f;
+                fs.dt = 1.0F / 30.0F;
+                const w::PrecipitationStepParams sp = r::precipitation_step_params(fs, layer);
+                w::precipitation_step(cpu, i, sp, f.wind_mean, nullptr);
+            }
+            const w::PrecipitationParticle& p = gpu[base + i];
+            ++compared;
+            if (p.state != cpu.state) {
+                ++mismatched; // a respawn decided the other way at the boundary
+                continue;
+            }
+            worst = std::max(worst, glm::length(p.position - cpu.position));
+            EXPECT_NEAR(p.diameter_mm, cpu.diameter_mm, 1e-3F * cpu.diameter_mm + 1e-4F);
+        }
+    }
+    EXPECT_GT(compared, 7000U);
+    EXPECT_LT(mismatched, compared / 200) << "particles whose respawn differed";
+    EXPECT_LT(worst, 2e-3F) << "metres";
+}
+
+TEST(GpuPrecipitation, PausedFramesDoNotMoveParticles) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    std::vector<std::vector<w::PrecipitationParticle>> snaps;
+    for (float dt : {0.0F, 0.0F}) {
+        r::PrecipitationFrame f = rain_frame(dt, 1.0F);
+        auto ps = run(*g, [&](rhi::RenderGraph& graph) {
+            return pass->add_to_graph(graph, 0, f, r::PrecipitationTargets{});
+        });
+        ASSERT_OK(ps);
+        snaps.push_back(std::move(*ps));
+    }
+    EXPECT_EQ(std::memcmp(snaps[0].data(), snaps[1].data(),
+                          snaps[0].size() * sizeof(w::PrecipitationParticle)),
+              0);
+}
+
+// A 6 x 0.3 x 6 m box (a roof) centred above the camera, top at y = 3.
+[[nodiscard]] std::vector<engine::asset::Vertex> box_vertices(glm::vec3 lo, glm::vec3 hi,
+                                                              std::vector<std::uint32_t>& indices) {
+    std::vector<engine::asset::Vertex> v(8);
+    for (int i = 0; i < 8; ++i) {
+        v[static_cast<std::size_t>(i)].position = {(i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y,
+                                                   (i & 4) ? hi.z : lo.z};
+    }
+    indices = {0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1,
+               2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3};
+    return v;
+}
+
+TEST(GpuPrecipitation, NothingFallsUnderTheRoof) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    auto occlusion = r::RainOcclusionPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(occlusion);
+    std::vector<std::uint32_t> indices;
+    const auto verts = box_vertices({-3.0F, 2.7F, -3.0F}, {3.0F, 3.0F, 3.0F}, indices);
+    auto roof = quat::test::upload_mesh(*g, verts, indices);
+    ASSERT_OK(roof);
+    r::InstancedDrawList casters;
+    casters.instances.push_back(r::make_instance_data(glm::mat4(1.0F)));
+    r::InstancedDraw d;
+    d.mesh = &*roof;
+    d.instance_count = 1;
+    casters.draws.push_back(d);
+
+    std::vector<w::PrecipitationParticle> ps;
+    for (int frame = 0; frame < 90; ++frame) {
+        r::PrecipitationFrame f = rain_frame(frame == 0 ? 0.0F : 1.0F / 20.0F, 1.0F);
+        f.wind_mean = glm::vec3(0.0F);
+        auto out = run(*g, [&](rhi::RenderGraph& graph) -> std::expected<r::PrecipitationOutput, Error> {
+            auto map = occlusion->add_to_graph(graph, 0, f.occlusion, casters);
+            if (!map) return std::unexpected(map.error());
+            r::PrecipitationTargets t;
+            t.occlusion = map->depth;
+            return pass->add_to_graph(graph, 0, f, t);
+        });
+        ASSERT_OK(out);
+        ps = std::move(*out);
+    }
+    int under = 0;
+    int beside = 0;
+    for (std::uint32_t i = 0; i < w::k_near_layer.capacity; ++i) {
+        const glm::vec3 p = ps[i].position;
+        if (std::abs(p.x) < 2.8F && std::abs(p.z) < 2.8F && p.y < 2.7F) ++under; // the underside
+        if (std::abs(p.x) > 4.0F && std::abs(p.x) < 10.0F && std::abs(p.z) < 2.8F && p.y < 2.7F) ++beside;
+    }
+    EXPECT_EQ(under, 0) << "drops below the roof";
+    // The same footprint area beside the roof (2 x 6 x 5.6 m) at the box's
+    // density (32768 / 28 x 18 x 28 m^3 ~ 2.3 /m^3) over the ~11.6 m below
+    // 2.7 m: thousands.
+    EXPECT_GT(beside, 300);
+}
+
+TEST(GpuPrecipitation, DrawsLitStreaksIntoTheHdr) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    const auto render = [&](float intensity) -> std::expected<quat::test::HostImage, Error> {
+        rhi::TransientImagePool pool(g->device, g->allocator);
+        rhi::RenderGraph graph(pool);
+        const rhi::ResourceHandle hdr = graph.create_transient_image(
+            "hdr", r::hdr_color_format, kExtent,
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        const rhi::ResourceHandle depth = graph.create_transient_image(
+            "depth", r::gbuffer_depth_format, kExtent,
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        (void)graph.add_pass("clear", rhi::PassType::transfer)
+            .writes(hdr, rhi::ResourceUsage::transfer_dst)
+            .writes(depth, rhi::ResourceUsage::transfer_dst)
+            .execute([=](rhi::PassContext& ctx) {
+                const VkClearColorValue black{};
+                const VkImageSubresourceRange cr{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                vkCmdClearColorImage(ctx.cmd(), ctx.resolve(hdr).image,
+                                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &cr);
+                const VkClearDepthStencilValue far{1.0F, 0};
+                const VkImageSubresourceRange dr{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+                vkCmdClearDepthStencilImage(ctx.cmd(), ctx.resolve(depth).image,
+                                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1, &dr);
+            });
+        r::PrecipitationFrame f = rain_frame(0.0F, intensity);
+        f.far_layer = false;
+        r::PrecipitationTargets t;
+        t.hdr = hdr;
+        t.depth = depth;
+        auto out = pass->add_to_graph(graph, 0, f, t);
+        if (!out) return std::unexpected(out.error());
+        return quat::test::render_to_host(*g, graph, hdr, kExtent, 8);
+    };
+    auto dry = render(0.0F);
+    ASSERT_OK(dry);
+    auto wet = render(1.0F);
+    ASSERT_OK(wet);
+    int lit_dry = 0;
+    int lit_wet = 0;
+    float brightest = 0.0F;
+    for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+        for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+            const glm::vec4 a = dry->rgba16f(x, y);
+            const glm::vec4 b = wet->rgba16f(x, y);
+            ASSERT_TRUE(std::isfinite(b.r) && std::isfinite(b.g) && std::isfinite(b.b));
+            lit_dry += a.r + a.g + a.b > 1e-4F;
+            lit_wet += b.r + b.g + b.b > 1e-4F;
+            brightest = std::max(brightest, b.r + b.g + b.b);
+        }
+    }
+    EXPECT_EQ(lit_dry, 0) << "no precipitation draws nothing";
+    EXPECT_GT(lit_wet, static_cast<int>(kExtent.width * kExtent.height / 20));
+    EXPECT_GT(brightest, 0.01F);
+}
+
+} // namespace

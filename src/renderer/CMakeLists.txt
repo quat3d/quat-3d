@@ -21,6 +21,8 @@ add_library(engine_renderer STATIC
     particles.cpp
     particle_emitters.cpp
     particle_pass.cpp
+    precipitation_draw.cpp
+    precipitation_pass.cpp
     particle_sort.cpp
     particle_draw.cpp
     tonemap_pass.cpp
@@ -53,6 +55,7 @@ add_library(engine_renderer STATIC
     terrain_gpu_tiles.cpp
     terrain_synth_pass.cpp
     terrain_shadow.cpp
+    rain_occlusion_pass.cpp
     wind_field_pass.cpp
     cloud_shadow_pass.cpp
     cloud_shadow_reference.cpp)

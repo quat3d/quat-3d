@@ -72,7 +72,8 @@ struct RainOcclusionFrame {
                                                       const glm::vec3& fall);
 
 // Depth bias (map depth units) below which a point still counts as exposed:
-// two texels' worth of slope plus 5 cm.
+// half a texel plus 5 cm (~14 cm), so nothing shows under a thin roof.
+// Receivers on slopes add their own normal offset (the lighting pass).
 [[nodiscard]] float rain_occlusion_bias(const RainOcclusionFrame& frame);
 
 // A point is under cover when it lies inside the map and deeper along the
@@ -113,6 +114,10 @@ struct Splash {
 
 // The splash of world cell `cell` this cycle.
 [[nodiscard]] Splash splash_of(glm::ivec2 cell, const SplashParams& params);
+
+// Whether world cell `cell`'s splashes are snow puffs at a falling mix of
+// `snow_share` (a hash of the cell alone, so a cell keeps its kind).
+[[nodiscard]] bool splash_is_puff(glm::ivec2 cell, std::uint32_t seed, float snow_share);
 
 // Where a splash at lattice point `point_xz` lands: the map coordinates of
 // the ray through (x, 0, z) along the fall (the caller reads the depth there

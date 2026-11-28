@@ -104,7 +104,7 @@ RainOcclusionFrame rain_occlusion_frame(const glm::vec3& camera, const glm::vec3
 }
 
 float rain_occlusion_bias(const RainOcclusionFrame& frame) {
-    return (2.0F * frame.texel_m() + 0.05F) / frame.depth_m;
+    return (0.5F * frame.texel_m() + 0.05F) / frame.depth_m;
 }
 
 bool rain_occluded(const RainOcclusionFrame& frame, const glm::vec3& world, float map_depth) {
@@ -137,6 +137,10 @@ Splash splash_of(glm::ivec2 cell, const SplashParams& p) {
     s.point_xz = (glm::vec2(cell) + jitter) * k_splash_cell_m;
     s.random = cell_random(cell, cycle, p.seed, 4U);
     return s;
+}
+
+bool splash_is_puff(glm::ivec2 cell, std::uint32_t seed, float snow_share) {
+    return cell_random(cell, 0U, seed, 5U) < snow_share;
 }
 
 glm::vec2 splash_map_uv(const RainOcclusionFrame& frame, glm::vec2 point_xz) {
