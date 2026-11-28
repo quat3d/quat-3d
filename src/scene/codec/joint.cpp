@@ -170,7 +170,8 @@ std::expected<void, core::Error> register_joint(ComponentRegistry& registry) {
                          .summary = "Physics joint to another body or the world: fixed, point, hinge, slider, distance",
                          .addable = true,
                          .writable = true,
-                         .order = 1200};
+                         .order = 1200,
+                         .after = {"rigidbody"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const Joint& j = r.get<Joint>(e);
         return json(encode_joint(j));
