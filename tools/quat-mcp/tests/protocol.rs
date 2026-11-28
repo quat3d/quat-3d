@@ -29,11 +29,13 @@ fn handler(method: &str, params: &Value) -> Action {
             json!({"engine":"quat-3d","frame":9,"entities":2,"playing":false,"paused":false,"editor":true}),
         ),
         "scene.create" => Action::Reply(json!({"id": 42, "name": params["name"]})),
-        "scene.list" => Action::Reply(json!({"total": 2, "entities": [
+        "scene.list" => Action::Reply(json!({"total": 3, "entities": [
             {"id": 1, "name": "Tower", "parent": null, "components": ["transform"],
              "world_position": [0.0, 1.0, 2.0], "world_bounds": null},
             {"id": 2, "name": "Tower_Roof", "parent": 1, "components": ["transform"],
              "world_position": [0.0, 5.0, 2.0], "world_bounds": {"min":[0,0,0],"max":[1,1,1]}},
+            {"id": 5, "name": "Tower_Roof", "parent": null, "components": ["transform"],
+             "world_position": [0.0, 0.0, 0.0], "world_bounds": null},
         ]})),
         "scene.get" => match &params["entity"] {
             v if v == &json!(1) || v == &json!("Tower") => {
@@ -42,7 +44,7 @@ fn handler(method: &str, params: &Value) -> Action {
             _ => Action::Error(-32004, "entity: no entity 'Nope'".into()),
         },
         "scene.clear" => Action::Reply(json!({"destroyed": 7})),
-        "scene.load" => Action::Reply(json!({"path": params["path"]})),
+        "scene.load" | "scene.save" => Action::Reply(json!({"path": params["path"]})),
         "script.list" => Action::Reply(json!({"running": false, "scripts": [
             {"path": "ai/patrol.lua", "bytes": 10, "entities": []},
             {"path": "coin.lua", "bytes": 5, "entities": [3]},
@@ -60,6 +62,22 @@ fn handler(method: &str, params: &Value) -> Action {
         "shader.get" => {
             Action::Reply(json!({"name": params["name"], "source": "import material;"}))
         }
+        "scene.destroy" => Action::Reply(json!({"destroyed": 3})),
+        "world.ground_height" => {
+            Action::Reply(json!({"heights": [1.5, null], "generating": false}))
+        }
+        "terrain.status" => Action::Reply(json!({"present": true, "entity": 4, "streaming": true,
+            "generating": false, "tiles_loaded": 9, "tiles_wanted": 9, "anchor": [0.0, 0.0],
+            "tile_size": 64.0, "bounds": {"min": [-96, 0, -96], "max": [96, 40, 96]}})),
+        "physics.set_gravity" => {
+            Action::Reply(json!({"gravity": [0.0, -9.81, 0.0], "magnitude": 9.81}))
+        }
+        "events.poll" => Action::Reply(json!({"events": [{"seq": 1, "kind": "contact_added"}],
+            "cursor": 1, "more": false, "dropped": 0, "oldest_seq": 1, "last_seq": 1,
+            "capacity": 8192})),
+        "project.build_status" => Action::Reply(json!({"job": 1, "state": "running",
+            "progress": 0.5, "step": 2, "steps": 4, "step_name": "cook", "elapsed_s": 3.5,
+            "log": ["cooking"]})),
         // A reply that breaks `physics_get_gravity`'s output schema.
         "physics.get_gravity" => Action::Reply(json!({"gravity": "down"})),
         _ => Action::Error(-32601, format!("no method {method}")),
@@ -106,14 +124,25 @@ impl ClientHandler for Asker {
     }
 }
 
+fn server(engine: &MockEngine) -> QuatServer {
+    let mut cfg = EngineConfig::new(engine.addr_string());
+    cfg.timeout = Duration::from_secs(5);
+    QuatServer::new(Arc::new(EngineClient::new(cfg)), Duration::from_secs(10))
+}
+
 async fn connect<S: Service<RoleClient>>(
     engine: &MockEngine,
     client: S,
     version: &ProtocolVersion,
 ) -> RunningService<RoleClient, S> {
-    let mut cfg = EngineConfig::new(engine.addr_string());
-    cfg.timeout = Duration::from_secs(5);
-    let server = QuatServer::new(Arc::new(EngineClient::new(cfg)), Duration::from_secs(10));
+    connect_server(server(engine), client, version).await
+}
+
+async fn connect_server<S: Service<RoleClient>>(
+    server: QuatServer,
+    client: S,
+    version: &ProtocolVersion,
+) -> RunningService<RoleClient, S> {
     let (server_io, client_io) = tokio::io::duplex(1 << 20);
     tokio::spawn(async move {
         let running = server.serve(server_io).await.expect("server starts");
@@ -229,7 +258,7 @@ async fn stable_tools_return_structured_content() {
         assert!(text(&r).contains("\"frame\":9"), "{v}: text content stays");
 
         let r = call(&client, "scene_list", json!({})).await;
-        assert_eq!(r.structured_content.as_ref().unwrap()["total"], 2, "{v}");
+        assert_eq!(r.structured_content.as_ref().unwrap()["total"], 3, "{v}");
 
         // Tools without a schema return no structured content.
         let r = call(&client, "scene_get", json!({"entity": 1})).await;
@@ -331,7 +360,7 @@ async fn templates_read_and_complete() {
             .complete_resource_simple(ENTITY_TEMPLATE, "entity", "Tow")
             .await
             .expect("complete entity");
-        assert_eq!(c, ["Tower", "Tower_Roof"], "{v}");
+        assert_eq!(c, ["Tower"], "{v}: only unique names resolve");
         let c = client
             .complete_resource_simple(SCRIPT_TEMPLATE, "path", "ai/")
             .await
@@ -517,5 +546,122 @@ async fn legacy_peers_never_get_input_required() {
         .expect("call");
     assert!(matches!(r, CallToolResponse::Complete(_)), "{r:?}");
     assert_eq!(questions.lock().unwrap().len(), 1);
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn structured_content_matches_the_declared_schemas() {
+    let engine = MockEngine::start(None, handler).await;
+    let calls = [
+        ("engine_info", json!({})),
+        ("scene_list", json!({})),
+        ("scene_create", json!({"name": "Box"})),
+        ("scene_destroy", json!({"entity": 1})),
+        ("scene_clear", json!({"confirm": true})),
+        ("scene_save", json!({"path": "levels/a.json"})),
+        (
+            "scene_load",
+            json!({"path": "levels/a.json", "confirm": true}),
+        ),
+        (
+            "world_ground_height",
+            json!({"points": [[0.0, 0.0], [5.0, 5.0]]}),
+        ),
+        ("terrain_status", json!({})),
+        ("physics_set_gravity", json!({"gravity": [0.0, -9.81, 0.0]})),
+        ("script_list", json!({})),
+        ("shader_list", json!({})),
+        ("events_poll", json!({})),
+        ("project_build_status", json!({})),
+    ];
+    for v in &VERSIONS {
+        let client = connect(&engine, (), v).await;
+        let tools = client.list_all_tools().await.expect("tools/list");
+        let with_schema: Vec<&str> = tools
+            .iter()
+            .filter(|t| t.output_schema.is_some())
+            .map(|t| t.name.as_ref())
+            .collect();
+        // Every tool with a schema is exercised (physics_get_gravity's
+        // mismatch is covered by stable_tools_return_structured_content).
+        for name in &with_schema {
+            assert!(
+                *name == "physics_get_gravity" || calls.iter().any(|(t, _)| t == name),
+                "{v}: {name} has an outputSchema but no case here"
+            );
+        }
+        for (tool, args) in &calls {
+            let def = tools.iter().find(|t| t.name == *tool).expect(tool);
+            let schema = Value::Object(def.output_schema.as_deref().expect("schema").clone());
+            let validator = jsonschema::validator_for(&schema)
+                .unwrap_or_else(|e| panic!("{v} {tool}: invalid outputSchema: {e}"));
+            let r = call(&client, tool, args.clone()).await;
+            assert_ne!(r.is_error, Some(true), "{v} {tool}: {}", text(&r));
+            let content = r.structured_content.as_ref().expect("structuredContent");
+            let errors: Vec<String> = validator
+                .iter_errors(content)
+                .map(|e| e.to_string())
+                .collect();
+            assert!(errors.is_empty(), "{v} {tool}: {errors:?} for {content}");
+        }
+        client.cancel().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn clients_that_can_ask_always_ask() {
+    // `confirm: true` must not skip the question where the client can ask.
+    let engine = MockEngine::start(None, handler).await;
+    for v in &VERSIONS {
+        let asker = Asker::default(); // declines
+        let questions = Arc::clone(&asker.questions);
+        let client = connect(&engine, asker, v).await;
+        let before = count(&engine, "scene.clear");
+        let r = call(&client, "scene_clear", json!({"confirm": true})).await;
+        assert_eq!(r.is_error, Some(true), "{v}");
+        assert!(text(&r).contains("did not confirm"), "{v}: {}", text(&r));
+        assert_eq!(
+            questions.lock().unwrap().len(),
+            1,
+            "{v}: the user was asked"
+        );
+        assert_eq!(count(&engine, "scene.clear"), before, "{v}");
+        client.cancel().await.unwrap();
+    }
+}
+
+/// An elicitation-capable client whose user never answers.
+#[derive(Clone)]
+struct Silent;
+
+impl ClientHandler for Silent {
+    fn get_info(&self) -> ClientConfig {
+        ClientHandler::get_info(&Asker::default())
+    }
+
+    async fn create_elicitation(
+        &self,
+        _request: ElicitRequestParams,
+        _context: RequestContext<RoleClient>,
+    ) -> Result<ElicitResult, ErrorData> {
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        Ok(ElicitResult::new(ElicitationAction::Accept).with_content(json!({"confirm": true})))
+    }
+}
+
+#[tokio::test]
+async fn an_unanswered_question_times_out_and_changes_nothing() {
+    let engine = MockEngine::start(None, handler).await;
+    let server = server(&engine).with_confirm_timeout(Duration::from_millis(200));
+    let client = connect_server(server, Silent, &ProtocolVersion::V_2025_11_25).await;
+    let r = tokio::time::timeout(
+        Duration::from_secs(5),
+        call(&client, "shader_delete", json!({"name": "lava"})),
+    )
+    .await
+    .expect("the call returns once the question times out");
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("did not answer"), "{}", text(&r));
+    assert_eq!(count(&engine, "shader.delete"), 0);
     client.cancel().await.unwrap();
 }

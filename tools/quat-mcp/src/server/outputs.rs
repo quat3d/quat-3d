@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
-use rmcp::handler::server::tool::schema_for_output;
+use rmcp::handler::server::tool::schema_for_type;
 use rmcp::model::JsonObject;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -239,8 +239,13 @@ fn check<T: DeserializeOwned>(v: &Value) -> Result<(), String> {
 }
 
 fn output<T: JsonSchema + DeserializeOwned + 'static>() -> Output {
+    // The deserialize contract: these types describe what the engine sends
+    // (fields with `#[serde(default)]` are optional), not what they write.
+    let mut schema = schema_for_type::<T>().as_ref().clone();
+    schema.remove("title");
+    schema.remove("description");
     Output {
-        schema: schema_for_output::<T>(),
+        schema: Arc::new(schema),
         check: check::<T>,
     }
 }

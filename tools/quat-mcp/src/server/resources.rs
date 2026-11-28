@@ -258,13 +258,23 @@ impl QuatServer {
         let prefix = request.argument.value.as_str();
         let values = match (&request.r#ref, request.argument.name.as_str()) {
             (Reference::Resource(r), "entity") if r.uri == ENTITY_TEMPLATE => {
-                self.names(
-                    "scene.list",
-                    json!({"name_contains": prefix, "limit": 200}),
-                    "entities",
-                    "name",
-                )
-                .await
+                // Only unique names resolve as `{entity}`.
+                let names = self
+                    .names(
+                        "scene.list",
+                        json!({"name_contains": prefix, "limit": 200}),
+                        "entities",
+                        "name",
+                    )
+                    .await;
+                let mut seen = std::collections::BTreeMap::<String, usize>::new();
+                for n in &names {
+                    *seen.entry(n.clone()).or_default() += 1;
+                }
+                seen.into_iter()
+                    .filter(|(_, count)| *count == 1)
+                    .map(|(n, _)| n)
+                    .collect()
             }
             (Reference::Resource(r), "path") if r.uri == SCRIPT_TEMPLATE => {
                 self.names("script.list", json!({}), "scripts", "path")

@@ -8,7 +8,8 @@
 //! - Older protocols: the server sends `elicitation/create` and waits.
 //! - Clients without elicitation: the call is refused until it is repeated
 //!   with `confirm: true`, which the model passes only after asking the user
-//!   itself (the refusal says so).
+//!   itself (the refusal says so). A client that can elicit always asks the
+//!   user: `confirm` is ignored there, so a model cannot skip the question.
 //!
 //! The question shown to the user is `content/confirm/<tool>.md`, a
 //! `MiniJinja` template over the call's arguments.
@@ -23,8 +24,8 @@ use std::time::{Duration, Instant};
 use rmcp::RoleServer;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ElicitRequest,
-    ElicitRequestParams, ElicitationAction, ElicitationSchema, InputRequest, InputRequests,
-    InputRequiredResult, JsonObject, ProtocolVersion,
+    ElicitRequestParams, ElicitResult, ElicitationAction, ElicitationSchema, InputRequest,
+    InputRequests, InputRequiredResult, JsonObject, ProtocolVersion,
 };
 use rmcp::service::RequestContext;
 use serde_json::Value;
@@ -38,6 +39,8 @@ pub const INPUT_KEY: &str = "confirm";
 const PENDING_TTL: Duration = Duration::from_secs(600);
 /// Pending confirmations kept at once (oldest dropped first).
 const MAX_PENDING: usize = 64;
+/// How long a legacy `elicitation/create` waits for the user by default.
+pub const DEFAULT_ASK_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// What to do with a call that needs confirmation.
 #[derive(Debug)]
@@ -56,14 +59,32 @@ struct Pending {
 }
 
 /// Pending MRTR confirmations, keyed by the opaque `requestState`.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Confirmations {
     pending: Mutex<HashMap<String, Pending>>,
     counter: AtomicU64,
     seed: RandomState,
+    ask_timeout: Duration,
+}
+
+impl Default for Confirmations {
+    fn default() -> Self {
+        Self::new(DEFAULT_ASK_TIMEOUT)
+    }
 }
 
 impl Confirmations {
+    /// Confirmations whose legacy questions wait at most `ask_timeout`.
+    #[must_use]
+    pub fn new(ask_timeout: Duration) -> Self {
+        Self {
+            pending: Mutex::default(),
+            counter: AtomicU64::default(),
+            seed: RandomState::default(),
+            ask_timeout,
+        }
+    }
+
     /// Decide whether `request` for the tool of `policy` may run now.
     pub async fn gate(
         &self,
@@ -85,7 +106,10 @@ impl Confirmations {
                 ));
             }
         };
-        if confirmed {
+        // `confirm` stands in for the question only where the client cannot
+        // ask it; a client that can always asks, whatever the model passed.
+        let can_elicit = client_can_elicit(context);
+        if confirmed && !can_elicit {
             return Gate::Proceed(request);
         }
         let arguments = canonical(request.arguments.as_ref());
@@ -107,14 +131,14 @@ impl Confirmations {
                 .input_responses
                 .take()
                 .and_then(|mut r| r.remove(INPUT_KEY));
-            return match answer.as_ref().map(accepted) {
-                Some(true) => Gate::Proceed(request),
+            return match answer.and_then(|a| serde_json::from_value::<ElicitResult>(a).ok()) {
+                Some(result) if accepted(&result) => Gate::Proceed(request),
                 _ => declined(policy),
             };
         }
 
         let question = question(policy, request.arguments.as_ref());
-        if !client_can_elicit(context) {
+        if !can_elicit {
             return respond(format!(
                 "{name} needs the user's confirmation and this client cannot ask them \
                  (no elicitation support). Ask the user: \"{question}\" Call {name} again \
@@ -139,19 +163,23 @@ impl Confirmations {
             );
             return Gate::Respond(InputRequiredResult::new(Some(requests), Some(state)).into());
         }
-        match context.peer.create_elicitation(params).await {
-            Ok(result) if result.action == ElicitationAction::Accept => {
-                let answer = result.content.unwrap_or(Value::Null);
-                if answer.get(INPUT_KEY) == Some(&Value::Bool(true)) {
-                    Gate::Proceed(request)
-                } else {
-                    declined(policy)
-                }
+        // Bounded, and abandoned with the call: a late "accept" must not run
+        // a destructive call the client has already given up on.
+        let asked = context
+            .peer
+            .create_elicitation_with_timeout(params, Some(self.ask_timeout));
+        let answer = tokio::select! {
+            answer = asked => answer,
+            () = context.ct.cancelled() => {
+                return respond(format!("{}: cancelled before the user answered.", policy.name));
             }
+        };
+        match answer {
+            Ok(result) if accepted(&result) => Gate::Proceed(request),
             Ok(_) => declined(policy),
             Err(e) => respond(format!(
-                "{name}: could not ask the user for confirmation ({e}). Ask them yourself and \
-                 call {name} again with `confirm: true` only if they agree.",
+                "{name}: the user was not asked or did not answer ({e}), so nothing was \
+                 changed. Call {name} again to ask them again.",
                 name = policy.name
             )),
         }
@@ -209,10 +237,10 @@ fn declined(policy: &Policy) -> Gate {
     ))
 }
 
-/// Whether an `ElicitResult` (as JSON) accepted with `confirm: true`.
-fn accepted(result: &Value) -> bool {
-    result.get("action").and_then(Value::as_str) == Some("accept")
-        && result.pointer("/content/confirm") == Some(&Value::Bool(true))
+/// Whether the user accepted with `confirm: true`.
+fn accepted(result: &ElicitResult) -> bool {
+    result.action == ElicitationAction::Accept
+        && result.content.as_ref().and_then(|c| c.get(INPUT_KEY)) == Some(&Value::Bool(true))
 }
 
 fn client_can_elicit(context: &RequestContext<RoleServer>) -> bool {
@@ -299,13 +327,14 @@ mod tests {
 
     #[test]
     fn only_accept_with_true_confirms() {
-        assert!(accepted(
-            &json!({"action":"accept","content":{"confirm":true}})
-        ));
-        assert!(!accepted(
-            &json!({"action":"accept","content":{"confirm":false}})
-        ));
-        assert!(!accepted(&json!({"action":"decline"})));
-        assert!(!accepted(&json!({"action":"accept"})));
+        let parse = |v: Value| serde_json::from_value::<ElicitResult>(v).unwrap();
+        assert!(accepted(&parse(
+            json!({"action":"accept","content":{"confirm":true}})
+        )));
+        assert!(!accepted(&parse(
+            json!({"action":"accept","content":{"confirm":false}})
+        )));
+        assert!(!accepted(&parse(json!({"action":"decline"}))));
+        assert!(!accepted(&parse(json!({"action":"accept"}))));
     }
 }
