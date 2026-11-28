@@ -106,3 +106,20 @@ impl QuatServer {
         CallToolResult::success(vec![ContentBlock::text(format_status(&reply, &names))])
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Behavior;
+use super::policy::{Policy, destroy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("bt_leaves", "Behaviour-tree leaves", Behavior).large(),
+    read("bt_get", "Read behaviour tree", Behavior).large(),
+    destroy("bt_set", "Replace behaviour tree", Behavior, true),
+    write("bt_add_node", "Add tree node", Behavior, false),
+    destroy("bt_remove_node", "Remove tree node", Behavior, false),
+    write("bt_move_node", "Move tree node", Behavior, false),
+    write("bt_set_params", "Set node parameters", Behavior, true),
+    read("bt_status", "Behaviour-tree status", Behavior).large(),
+];

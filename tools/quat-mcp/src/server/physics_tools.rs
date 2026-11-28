@@ -124,3 +124,26 @@ impl QuatServer {
         self.run("character.move", Some(to_params(p))).await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Physics;
+use super::outputs;
+use super::policy::{Policy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("events_poll", "Engine events", Physics).large()
+        .output(outputs::contract::<outputs::EventsPage>()),
+    read("physics_get", "Read body", Physics),
+    write("physics_set", "Set body state", Physics, true),
+    write("physics_apply", "Apply impulse / force", Physics, false),
+    read("physics_get_gravity", "Read gravity", Physics)
+        .output(outputs::contract::<outputs::Gravity>()),
+    write("physics_set_gravity", "Set gravity", Physics, true)
+        .output(outputs::contract::<outputs::Gravity>()),
+    read("physics_raycast_all", "Raycast (all hits)", Physics),
+    read("physics_overlap", "Overlap query", Physics),
+    read("physics_shape_cast", "Shape cast", Physics),
+    write("character_move", "Move character", Physics, false),
+];

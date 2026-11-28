@@ -165,6 +165,24 @@ impl QuatServer {
     }
 }
 
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Debug;
+use super::policy::{Policy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("debug_log", "Engine log", Debug).large(),
+    read("debug_stats", "Engine stats", Debug),
+    write("debug_pause", "Pause simulation", Debug, true),
+    write("debug_resume", "Resume simulation", Debug, true),
+    write("debug_step", "Step simulation", Debug, false),
+    write("debug_time_scale", "Time scale", Debug, true),
+    read("debug_watch", "Watch entities", Debug).large(),
+    read("debug_raycast", "Debug raycast", Debug),
+    read("debug_nav_path", "Navmesh path", Debug),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -40,3 +40,17 @@ impl QuatServer {
             .await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Project;
+use super::outputs;
+use super::policy::{Policy, destroy, read};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("project_info", "Project info", Project),
+    destroy("project_build", "Build game package", Project, false),
+    read("project_build_status", "Build status", Project).large()
+        .output(outputs::contract::<outputs::BuildStatus>()),
+];

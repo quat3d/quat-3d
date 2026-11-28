@@ -1,9 +1,12 @@
 //! Per-tool policy: one row per tool holding everything the protocol says
 //! about a tool besides its description and input schema — the title, the
 //! behaviour hints (read-only / destructive / idempotent / open-world), the
-//! icon group, whether results can be large, and whether a call needs the
-//! user's confirmation. [`apply`] writes it onto the router's tool
-//! definitions; the rule tests below keep the table complete and coherent.
+//! icon group, whether results can be large, its output contract, the
+//! resource it links to, and whether a call needs the user's confirmation.
+//! Each tool group declares its rows next to its tools (`POLICIES` in
+//! `<area>_tools.rs`, collected by `tool_groups!`), so adding a tool touches
+//! no central list (S9). [`apply`] writes them onto the router's tool
+//! definitions; the rule tests below keep them complete and coherent.
 //!
 //! Every hint is set explicitly: the MCP defaults for an absent hint are the
 //! pessimistic ones (`destructiveHint: true`, `openWorldHint: true`), so a
@@ -18,7 +21,7 @@ use rmcp::model::{JsonObject, MetaObject, ToolAnnotations};
 use serde_json::{Value, json};
 
 use super::icons::{self, Group};
-use super::outputs;
+use super::{QuatServer, outputs};
 
 /// `_meta` key Claude clients read on a tool definition: the largest result,
 /// in characters, they keep inline instead of truncating or spilling to a
@@ -63,8 +66,25 @@ pub struct Policy {
     pub open_world: bool,
     /// How large results can get.
     pub results: Results,
-    /// Asks the user before running (elicitation, or `confirm: true`).
-    pub confirm: bool,
+    /// Asks the user before running (elicitation, or `confirm: true`):
+    /// the question, a `MiniJinja` template over the call's arguments
+    /// (`content/confirm/<tool>.md`).
+    pub confirm: Option<&'static str>,
+    /// Typed result: the `outputSchema` and the check of each reply.
+    pub output: Option<outputs::Contract>,
+    /// The resource a successful result links to.
+    pub link: Option<Link>,
+}
+
+/// The kind of resource a tool's result links to (`resources::links`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    /// `quat://entity/<id>` from the reply's `id`.
+    Entity,
+    /// `quat://script/<path>` from the reply's `path`.
+    Script,
+    /// `quat://shader/<name>` from the reply's `name`.
+    Shader,
 }
 
 const fn row(
@@ -82,38 +102,59 @@ const fn row(
         idempotent,
         open_world: false,
         results: Results::Small,
-        confirm: false,
+        confirm: None,
+        output: None,
+        link: None,
     }
 }
 
 /// A read-only tool: never destructive, always idempotent.
-const fn read(name: &'static str, title: &'static str, group: Group) -> Policy {
+#[must_use]
+pub const fn read(name: &'static str, title: &'static str, group: Group) -> Policy {
     row(name, title, group, Effect::Read, true)
 }
 
 /// A tool that changes state without deleting or overwriting anything.
-const fn write(name: &'static str, title: &'static str, group: Group, idem: bool) -> Policy {
+#[must_use]
+pub const fn write(name: &'static str, title: &'static str, group: Group, idem: bool) -> Policy {
     row(name, title, group, Effect::Write, idem)
 }
 
 /// A tool that may delete or overwrite.
-const fn destroy(name: &'static str, title: &'static str, group: Group, idem: bool) -> Policy {
+#[must_use]
+pub const fn destroy(name: &'static str, title: &'static str, group: Group, idem: bool) -> Policy {
     row(name, title, group, Effect::Destructive, idem)
 }
 
 impl Policy {
-    const fn large(mut self) -> Self {
+    #[must_use]
+    pub const fn large(mut self) -> Self {
         self.results = Results::Large;
         self
     }
 
-    const fn open_world(mut self) -> Self {
+    #[must_use]
+    pub const fn open_world(mut self) -> Self {
         self.open_world = true;
         self
     }
 
-    const fn confirm(mut self) -> Self {
-        self.confirm = true;
+    /// Ask the user `question` (a template over the arguments) first.
+    #[must_use]
+    pub const fn confirm(mut self, question: &'static str) -> Self {
+        self.confirm = Some(question);
+        self
+    }
+
+    #[must_use]
+    pub const fn output(mut self, contract: outputs::Contract) -> Self {
+        self.output = Some(contract);
+        self
+    }
+
+    #[must_use]
+    pub const fn link(mut self, link: Link) -> Self {
+        self.link = Some(link);
         self
     }
 
@@ -128,130 +169,8 @@ impl Policy {
     }
 }
 
-use Group::{
-    Asset, Behavior, Camera, Code, Debug, Engine, Physics, Project, Render, Scene, Sim, World,
-};
-
-/// Every tool's policy. A tool missing here, or a row for a tool that does
-/// not exist, fails `every_tool_has_exactly_one_policy`.
-pub const POLICIES: &[Policy] = &[
-    // engine
-    read("engine_info", "Engine status", Engine),
-    read("engine_methods", "Engine methods", Engine).large(),
-    destroy("engine_call", "Raw engine call", Engine, false).large(),
-    // scene
-    read("scene_components", "Component types", Scene).large(),
-    read("scene_list", "List entities", Scene).large(),
-    read("scene_get", "Inspect entity", Scene).large(),
-    write("scene_create", "Create entity", Scene, false),
-    write("scene_update", "Update entity", Scene, true),
-    destroy("scene_remove_components", "Remove components", Scene, true),
-    destroy("scene_destroy", "Destroy entity", Scene, true),
-    write("scene_set_parent", "Re-parent entity", Scene, true),
-    destroy("scene_clear", "Clear scene", Scene, true).confirm(),
-    destroy("scene_batch", "Batch scene edits", Scene, false).large(),
-    destroy("scene_save", "Save scene file", Scene, true),
-    destroy("scene_load", "Load scene file", Scene, true).confirm(),
-    // world: sky, weather, clock, terrain
-    read("environment_get", "Read sky", World),
-    write("environment_set", "Set sky", World, true),
-    read("weather_get", "Read weather", World),
-    write("weather_set", "Set weather", World, true),
-    read("time_get", "Read world clock", World),
-    write("time_set", "Set world clock", World, true),
-    write("time_skip", "Skip world time", World, false),
-    read("world_ground_height", "Ground height", World),
-    write("world_place_on_ground", "Place on ground", World, true),
-    read("terrain_status", "Terrain status", World),
-    // camera and views
-    read("camera_get", "Read camera", Camera),
-    write("camera_set", "Move camera", Camera, true),
-    write("camera_frame", "Frame entities", Camera, true),
-    read("camera_rig_get", "Read camera rig", Camera),
-    write("camera_rig_set", "Drive camera rig", Camera, true),
-    write("camera_rig_frame", "Frame with camera rig", Camera, true),
-    read("screenshot", "Screenshot", Camera),
-    // play mode, input, navigation
-    write("sim_play", "Play", Sim, true),
-    write("sim_stop", "Stop", Sim, true),
-    write("nav_bake", "Bake navmesh", Sim, true),
-    read("input_actions", "Input actions", Sim),
-    write("input_inject", "Inject input", Sim, false),
-    // Persists the player's rebinding file, replacing the action's bindings.
-    destroy("input_bind", "Bind input", Sim, true),
-    write("input_context", "Push/pop input context", Sim, false),
-    // debugging and profiling
-    read("debug_log", "Engine log", Debug).large(),
-    read("debug_stats", "Engine stats", Debug),
-    write("debug_pause", "Pause simulation", Debug, true),
-    write("debug_resume", "Resume simulation", Debug, true),
-    write("debug_step", "Step simulation", Debug, false),
-    write("debug_time_scale", "Time scale", Debug, true),
-    read("debug_watch", "Watch entities", Debug).large(),
-    read("debug_raycast", "Debug raycast", Debug),
-    read("debug_nav_path", "Navmesh path", Debug),
-    read("profile_frame", "Frame profile", Debug).large(),
-    write("profile_capture", "Capture profile", Debug, false).large(),
-    read("profile_counters", "Profile counters", Debug),
-    // behaviour trees
-    read("bt_leaves", "Behaviour-tree leaves", Behavior).large(),
-    read("bt_get", "Read behaviour tree", Behavior).large(),
-    destroy("bt_set", "Replace behaviour tree", Behavior, true),
-    write("bt_add_node", "Add tree node", Behavior, false),
-    destroy("bt_remove_node", "Remove tree node", Behavior, false),
-    write("bt_move_node", "Move tree node", Behavior, false),
-    write("bt_set_params", "Set node parameters", Behavior, true),
-    read("bt_status", "Behaviour-tree status", Behavior).large(),
-    // physics
-    read("events_poll", "Engine events", Physics).large(),
-    read("physics_get", "Read body", Physics),
-    write("physics_set", "Set body state", Physics, true),
-    write("physics_apply", "Apply impulse / force", Physics, false),
-    read("physics_get_gravity", "Read gravity", Physics),
-    write("physics_set_gravity", "Set gravity", Physics, true),
-    read("physics_raycast_all", "Raycast (all hits)", Physics),
-    read("physics_overlap", "Overlap query", Physics),
-    read("physics_shape_cast", "Shape cast", Physics),
-    write("character_move", "Move character", Physics, false),
-    // scripts and shaders
-    read("script_list", "List scripts", Code),
-    read("script_get", "Read script", Code).large(),
-    write("script_create", "Create script", Code, false),
-    destroy("script_update", "Update script", Code, true),
-    destroy("script_delete", "Delete script", Code, true).confirm(),
-    read("script_check", "Check script", Code),
-    read("shader_list", "List material shaders", Code),
-    read("shader_get", "Read material shader", Code).large(),
-    read("shader_template", "Material shader template", Code).large(),
-    write("shader_create", "Create material shader", Code, false),
-    destroy("shader_update", "Update material shader", Code, true),
-    destroy("shader_delete", "Delete material shader", Code, true).confirm(),
-    // look: renderer settings and materials
-    read("render_settings_get", "Read render settings", Render),
-    write("render_settings_set", "Set render settings", Render, true),
-    destroy(
-        "render_settings_reset",
-        "Reset render settings",
-        Render,
-        true,
-    ),
-    read("render_settings_schema", "Render settings schema", Render).large(),
-    read("material_get", "Read material", Render),
-    write("material_set", "Set material", Render, true),
-    // assets
-    read("asset_list_models", "List models", Asset),
-    write("asset_spawn_model", "Spawn model", Asset, false),
-    read("asset_search", "Search Poly Haven", Asset).open_world(),
-    // `overwrite: true` replaces a downloaded model's files.
-    destroy("asset_fetch", "Download from Poly Haven", Asset, true).open_world(),
-    // project
-    read("project_info", "Project info", Project),
-    destroy("project_build", "Build game package", Project, false),
-    read("project_build_status", "Build status", Project).large(),
-];
-
 static BY_NAME: LazyLock<BTreeMap<&'static str, &'static Policy>> =
-    LazyLock::new(|| POLICIES.iter().map(|p| (p.name, p)).collect());
+    LazyLock::new(|| QuatServer::policy_rows().map(|p| (p.name, p)).collect());
 
 /// The policy of tool `name`.
 #[must_use]
@@ -278,10 +197,10 @@ pub fn apply<S>(router: &mut ToolRouter<S>) {
             meta.insert(MAX_RESULT_SIZE_KEY.to_owned(), json!(LARGE_RESULT_CHARS));
             tool.meta = Some(meta);
         }
-        if let Some(schema) = outputs::schema(policy.name) {
-            tool.output_schema = Some(schema);
+        if let Some(contract) = &policy.output {
+            tool.output_schema = Some(contract.schema());
         }
-        if policy.confirm {
+        if policy.confirm.is_some() {
             tool.input_schema = with_confirm_arg(&tool.input_schema);
         }
     }
@@ -317,7 +236,6 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::server::QuatServer;
 
     #[test]
     fn every_tool_has_exactly_one_policy() {
@@ -326,8 +244,14 @@ mod tests {
             .into_iter()
             .map(|t| t.name.to_string())
             .collect();
-        let rows: BTreeSet<String> = POLICIES.iter().map(|p| p.name.to_owned()).collect();
-        assert_eq!(rows.len(), POLICIES.len(), "duplicate policy rows");
+        let rows: BTreeSet<String> = QuatServer::policy_rows()
+            .map(|p| p.name.to_owned())
+            .collect();
+        assert_eq!(
+            rows.len(),
+            QuatServer::policy_rows().count(),
+            "duplicate policy rows"
+        );
         assert_eq!(tools, rows, "tools vs policy rows");
     }
 
@@ -376,12 +300,11 @@ mod tests {
 
     #[test]
     fn only_destructive_tools_ask_for_confirmation() {
-        let confirm: BTreeSet<&str> = POLICIES
-            .iter()
-            .filter(|p| p.confirm)
+        let confirm: BTreeSet<&str> = QuatServer::policy_rows()
+            .filter(|p| p.confirm.is_some())
             .map(|p| p.name)
             .collect();
-        for p in POLICIES.iter().filter(|p| p.confirm) {
+        for p in QuatServer::policy_rows().filter(|p| p.confirm.is_some()) {
             assert_eq!(p.effect, Effect::Destructive, "{}", p.name);
         }
         // Whole-scene and file deletions ask; per-entity edits do not.
@@ -405,6 +328,22 @@ mod tests {
                 confirm.contains(tool.name.as_ref()),
                 "{}",
                 tool.name
+            );
+        }
+    }
+
+    #[test]
+    fn every_confirmation_question_file_is_used() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/content/confirm");
+        for entry in std::fs::read_dir(dir).expect("content/confirm exists") {
+            let path = entry.expect("entry").path();
+            let stem = path.file_stem().and_then(|s| s.to_str()).expect("name");
+            let text = std::fs::read_to_string(&path).expect("readable");
+            let row = get(stem).unwrap_or_else(|| panic!("{stem}.md names no tool"));
+            assert_eq!(
+                row.confirm,
+                Some(text.as_str()),
+                "{stem}.md is not its question"
             );
         }
     }

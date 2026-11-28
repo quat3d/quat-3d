@@ -161,3 +161,28 @@ impl QuatServer {
             .await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::{Asset, Camera, World};
+use super::outputs;
+use super::policy::{Link, Policy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    // world: sky, weather, clock, terrain
+    read("environment_get", "Read sky", World),
+    write("environment_set", "Set sky", World, true),
+    read("world_ground_height", "Ground height", World)
+        .output(outputs::contract::<outputs::GroundHeights>()),
+    write("world_place_on_ground", "Place on ground", World, true),
+    read("terrain_status", "Terrain status", World)
+        .output(outputs::contract::<outputs::TerrainStatus>()),
+    read("camera_get", "Read camera", Camera),
+    write("camera_set", "Move camera", Camera, true),
+    write("camera_frame", "Frame entities", Camera, true),
+    read("screenshot", "Screenshot", Camera),
+    read("asset_list_models", "List models", Asset),
+    write("asset_spawn_model", "Spawn model", Asset, false)
+        .link(Link::Entity),
+];

@@ -4,8 +4,7 @@
 //! fields the engine may add later are allowed, so only a removed or
 //! retyped field breaks the contract (and `reply_matches` reports it).
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use rmcp::handler::server::tool::schema_for_type;
 use rmcp::model::JsonObject;
@@ -228,71 +227,56 @@ pub struct BuildStatus {
     pub log: Vec<String>,
 }
 
-/// A stable tool's output contract.
-struct Output {
-    schema: Arc<JsonObject>,
+/// A stable tool's output contract: its `outputSchema` and the check that
+/// a reply honours it. Built with [`contract`] in the tool's policy row.
+#[derive(Clone, Copy)]
+pub struct Contract {
+    schema: fn() -> Arc<JsonObject>,
     check: fn(&Value) -> Result<(), String>,
+}
+
+impl std::fmt::Debug for Contract {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Contract").finish_non_exhaustive()
+    }
+}
+
+impl Contract {
+    /// The tool's `outputSchema`.
+    #[must_use]
+    pub fn schema(&self) -> Arc<JsonObject> {
+        (self.schema)()
+    }
+
+    /// Check an engine reply against the contract.
+    ///
+    /// # Errors
+    /// The reply lacks a field of the contract or has one of the wrong type.
+    pub fn check(&self, reply: &Value) -> Result<(), String> {
+        (self.check)(reply)
+    }
+}
+
+/// The contract of result type `T`.
+#[must_use]
+pub const fn contract<T: JsonSchema + DeserializeOwned + 'static>() -> Contract {
+    Contract {
+        schema: schema_of::<T>,
+        check: check::<T>,
+    }
 }
 
 fn check<T: DeserializeOwned>(v: &Value) -> Result<(), String> {
     T::deserialize(v).map(|_| ()).map_err(|e| e.to_string())
 }
 
-fn output<T: JsonSchema + DeserializeOwned + 'static>() -> Output {
+fn schema_of<T: JsonSchema + 'static>() -> Arc<JsonObject> {
     // The deserialize contract: these types describe what the engine sends
     // (fields with `#[serde(default)]` are optional), not what they write.
     let mut schema = schema_for_type::<T>().as_ref().clone();
     schema.remove("title");
     schema.remove("description");
-    Output {
-        schema: Arc::new(schema),
-        check: check::<T>,
-    }
-}
-
-static OUTPUTS: LazyLock<BTreeMap<&'static str, Output>> = LazyLock::new(|| {
-    BTreeMap::from([
-        ("engine_info", output::<EngineInfo>()),
-        ("scene_list", output::<SceneList>()),
-        ("scene_create", output::<Created>()),
-        ("scene_destroy", output::<Destroyed>()),
-        ("scene_clear", output::<Destroyed>()),
-        ("scene_save", output::<SceneFile>()),
-        ("scene_load", output::<SceneFile>()),
-        ("world_ground_height", output::<GroundHeights>()),
-        ("terrain_status", output::<TerrainStatus>()),
-        ("physics_get_gravity", output::<Gravity>()),
-        ("physics_set_gravity", output::<Gravity>()),
-        ("script_list", output::<ScriptList>()),
-        ("shader_list", output::<ShaderList>()),
-        ("events_poll", output::<EventsPage>()),
-        ("project_build_status", output::<BuildStatus>()),
-    ])
-});
-
-/// The `outputSchema` of tool `name`, if it has a stable result.
-#[must_use]
-pub fn schema(name: &str) -> Option<Arc<JsonObject>> {
-    OUTPUTS.get(name).map(|o| Arc::clone(&o.schema))
-}
-
-/// Whether tool `name` declares an output schema.
-#[must_use]
-pub fn has_schema(name: &str) -> bool {
-    OUTPUTS.contains_key(name)
-}
-
-/// Check an engine reply against tool `name`'s contract.
-///
-/// # Errors
-/// The reply lacks a field of the contract or has one of the wrong type.
-pub fn reply_matches(name: &str, reply: &Value) -> Result<(), String> {
-    OUTPUTS.get(name).map_or(Ok(()), |o| (o.check)(reply))
-}
-
-/// Tools with an output schema.
-pub fn names() -> impl Iterator<Item = &'static str> {
-    OUTPUTS.keys().copied()
+    Arc::new(schema)
 }
 
 #[cfg(test)]
@@ -303,22 +287,31 @@ mod tests {
 
     #[test]
     fn schemas_are_objects() {
-        for name in names() {
-            let schema = schema(name).expect("schema");
-            assert_eq!(schema.get("type"), Some(&json!("object")), "{name}");
-            assert!(schema.get("properties").is_some(), "{name}");
+        for c in [
+            contract::<EngineInfo>(),
+            contract::<TerrainStatus>(),
+            contract::<BuildStatus>(),
+        ] {
+            let schema = c.schema();
+            assert_eq!(schema.get("type"), Some(&json!("object")));
+            assert!(schema.get("properties").is_some());
         }
     }
 
     #[test]
     fn replies_are_checked_but_extra_fields_pass() {
-        let info = json!({"engine":"quat-3d","frame":1,"entities":2,"playing":false,
-                          "editor":true,"future_field":1});
-        assert!(reply_matches("engine_info", &info).is_ok());
-        let missing = json!({"engine":"quat-3d","frame":1});
-        let e = reply_matches("engine_info", &missing).unwrap_err();
+        let info = contract::<EngineInfo>();
+        let ok = json!({"engine":"quat-3d","frame":1,"entities":2,"playing":false,
+                        "editor":true,"future_field":1});
+        assert!(info.check(&ok).is_ok());
+        let e = info
+            .check(&json!({"engine":"quat-3d","frame":1}))
+            .unwrap_err();
         assert!(e.contains("entities"), "{e}");
-        assert!(reply_matches("terrain_status", &json!({"present": false})).is_ok());
-        assert!(reply_matches("no_such_tool", &json!(null)).is_ok());
+        assert!(
+            contract::<TerrainStatus>()
+                .check(&json!({"present": false}))
+                .is_ok()
+        );
     }
 }

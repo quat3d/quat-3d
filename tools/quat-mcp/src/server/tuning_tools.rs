@@ -72,3 +72,19 @@ impl QuatServer {
         self.run("material.set", Some(engine_params)).await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Render;
+use super::policy::{Policy, destroy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    // look: renderer settings and materials
+    read("render_settings_get", "Read render settings", Render),
+    write("render_settings_set", "Set render settings", Render, true),
+    destroy("render_settings_reset", "Reset render settings", Render, true),
+    read("render_settings_schema", "Render settings schema", Render).large(),
+    read("material_get", "Read material", Render),
+    write("material_set", "Set material", Render, true),
+];

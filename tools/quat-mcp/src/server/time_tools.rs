@@ -30,3 +30,15 @@ impl QuatServer {
         self.run("time.skip", Some(to_params(&params.0))).await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::World;
+use super::policy::{Policy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("time_get", "Read world clock", World),
+    write("time_set", "Set world clock", World, true),
+    write("time_skip", "Skip world time", World, false),
+];

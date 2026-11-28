@@ -267,7 +267,7 @@ fn confirm_schema(policy: &Policy) -> ElicitationSchema {
 #[must_use]
 pub fn question(policy: &Policy, arguments: Option<&JsonObject>) -> String {
     let args = arguments.cloned().unwrap_or_default();
-    content::render_document(&format!("confirm/{}", policy.name), &args).map_or_else(
+    content::render_str(policy.confirm.unwrap_or_default(), &args).map_or_else(
         |e| {
             tracing::error!(
                 "confirmation template for {} does not render: {e}",
@@ -284,12 +284,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::server::policy::{POLICIES, get};
+    use crate::server::QuatServer;
+    use crate::server::policy::get;
 
     #[test]
     fn every_confirming_tool_has_a_question() {
         let args = json!({"path": "levels/a.json", "name": "lava"});
-        for p in POLICIES.iter().filter(|p| p.confirm) {
+        for p in QuatServer::policy_rows().filter(|p| p.confirm.is_some()) {
             let q = question(p, args.as_object());
             assert!(q.contains('?') && q.len() > 30, "{}: {q}", p.name);
             assert!(!q.starts_with("Confirm:"), "{}: template missing", p.name);
