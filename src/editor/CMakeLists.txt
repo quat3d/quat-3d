@@ -46,6 +46,7 @@ if(ENGINE_EDITOR)
         shell/status_bar.cpp
         shell/toolbar.cpp
         shell/viewport.cpp
+        spline_gizmo.cpp
         ui/appearance.cpp
         ui/fonts.cpp
         ui/theme.cpp

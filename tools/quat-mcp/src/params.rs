@@ -28,6 +28,7 @@ param_groups! {
     script,
     season,
     shader,
+    spline,
     time,
     tuning,
     weather,
