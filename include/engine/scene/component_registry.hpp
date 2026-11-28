@@ -43,9 +43,13 @@ struct ComponentCodec {
     // Canonical position (ascending; ties keep registration order). Scene
     // files, scripts and listings visit components in this order, so a
     // component that refers to another one sorts after it. Engine components
-    // use 100..9999 (src/scene/codec/README.md); game components default
-    // after every engine one.
+    // use 100..9999, each its own value (src/scene/codec/README.md); game
+    // components default after every engine one.
     std::int32_t order = k_default_order;
+    // Components this one must come after: those its apply reads or refers
+    // to. Declared here, next to the order, rather than in a central list;
+    // the registry refuses an order that contradicts it (either way round).
+    std::vector<std::string> after{};
 
     // Whether the entity carries the component (as the codec sees it: an
     // empty material override counts as absent). Required.
@@ -76,8 +80,10 @@ public:
     ComponentRegistry(const ComponentRegistry&) = delete;
     ComponentRegistry& operator=(const ComponentRegistry&) = delete;
 
-    // Registers `codec`. Refuses an invalid or duplicate name and a codec
-    // missing a required function, with a message naming the problem.
+    // Registers `codec`. Refuses an invalid or duplicate name, a codec
+    // missing a required function, and an order that puts it before a
+    // component it lists in `after` (or after one that lists it), with a
+    // message naming the problem.
     [[nodiscard]] std::expected<void, core::Error> add(ComponentCodec codec);
     // Unregisters `name` (tests, and modules that registered it); false when unknown.
     bool remove(std::string_view name);

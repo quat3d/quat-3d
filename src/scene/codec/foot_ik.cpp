@@ -26,7 +26,8 @@ std::expected<void, core::Error> register_foot_ik(ComponentRegistry& registry) {
                          .summary = "Foot placement on uneven ground for an animated character (leg IK + pelvis)",
                          .addable = true,
                          .writable = true,
-                         .order = 2600};
+                         .order = 2600,
+                         .after = {"animator"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const FootIK& k = r.get<FootIK>(e);
         return json(detail::encode_foot_ik(k));
