@@ -233,7 +233,7 @@ Volumes bake_cpu(std::uint32_t base_only_slices) {
 }
 
 glm::vec4 sample3d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, glm::vec3 uvw,
-                   std::uint32_t sub_texel_bits) {
+                   std::uint32_t sub_texel_bits, float bias) {
     const glm::vec3 t = uvw * static_cast<float>(size) - 0.5F;
     const glm::vec3 fl = glm::floor(t);
     const glm::vec3 f = quantise_weights(t - fl, sub_texel_bits);
@@ -247,11 +247,12 @@ glm::vec4 sample3d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, g
     const glm::vec4 x10 = glm::mix(at(0, 1, 0), at(1, 1, 0), f.x);
     const glm::vec4 x01 = glm::mix(at(0, 0, 1), at(1, 0, 1), f.x);
     const glm::vec4 x11 = glm::mix(at(0, 1, 1), at(1, 1, 1), f.x);
-    return glm::mix(glm::mix(x00, x10, f.y), glm::mix(x01, x11, f.y), f.z);
+    const glm::vec4 v = glm::mix(glm::mix(x00, x10, f.y), glm::mix(x01, x11, f.y), f.z);
+    return bias == 0.0F ? v : glm::clamp(v + bias, 0.0F, 1.0F);
 }
 
 glm::vec4 sample2d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, glm::vec2 uv,
-                   std::uint32_t sub_texel_bits) {
+                   std::uint32_t sub_texel_bits, float bias) {
     const glm::vec2 t = uv * static_cast<float>(size) - 0.5F;
     const glm::vec2 fl = glm::floor(t);
     const glm::vec2 f = quantise_weights(t - fl, sub_texel_bits);
@@ -261,7 +262,9 @@ glm::vec4 sample2d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, g
         const glm::ivec2 c = ((i0 + glm::ivec2(x, y)) % s + s) % s;
         return texel(texels, static_cast<std::size_t>(c.y) * size + static_cast<std::size_t>(c.x));
     };
-    return glm::mix(glm::mix(at(0, 0), at(1, 0), f.x), glm::mix(at(0, 1), at(1, 1), f.x), f.y);
+    const glm::vec4 v =
+        glm::mix(glm::mix(at(0, 0), at(1, 0), f.x), glm::mix(at(0, 1), at(1, 1), f.x), f.y);
+    return bias == 0.0F ? v : glm::clamp(v + bias, 0.0F, 1.0F);
 }
 
 } // namespace engine::renderer::cloud_noise

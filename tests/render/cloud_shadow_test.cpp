@@ -134,6 +134,10 @@ TEST(GpuCloudShadow, MapMatchesTheCpuReference) {
     r::cloud_noise::Volumes& filtered = *device_noise;
     filtered.sub_texel_bits = g->device.properties().limits.subTexelPrecisionBits;
     std::vector<float> errors;
+    std::vector<float> outside;
+    // See the comment before the checks below.
+    constexpr float k_filter_precision = 1.5F / 255.0F;
+    constexpr float k_half_precision = 0.002F;
     float lo = 1.0F;
     float hi = 0.0F;
     for (std::uint32_t y = 3; y < extent.height; y += 16) {
@@ -145,25 +149,46 @@ TEST(GpuCloudShadow, MapMatchesTheCpuReference) {
                 layer, filtered, rel_km(f.texel_point(x, y), camera), f.sun,
                 r::cloud_shadow_steps);
             errors.push_back(std::abs(gpu - ref));
+            {
+                float env = 0.0F;
+                for (const float b : {k_filter_precision, -k_filter_precision}) {
+                    r::cloud_noise::Volumes& v = filtered;
+                    v.filter_bias = b;
+                    const float alt = r::cloud_reference::shadow_transmittance(
+                        layer, v, rel_km(f.texel_point(x, y), camera), f.sun, r::cloud_shadow_steps);
+                    v.filter_bias = 0.0F;
+                    env = std::max(env, std::abs(alt - ref));
+                }
+                outside.push_back(std::abs(gpu - ref) - (env + k_half_precision));
+            }
             lo = std::min(lo, ref);
             hi = std::max(hi, ref);
         }
     }
-    // The density amplifies small differences enormously: the shape stretch
-    // (~4.3), the coverage renormalisation (up to 1 / CLOUD_MIN_RENORM = 5)
-    // and the optical depth of a step (~6) multiply a filtered-noise
-    // difference by ~130. The reference already marches the device's own
-    // texels with its sub-texel weight precision, and moving a texel's
-    // point by 1 m changes it by < 0.012, yet ~1 % of the texels (partly lit
-    // edges) still differ by up to ~0.2 on lavapipe; the cause of that tail
-    // is not yet identified (PR #145, "Open"). Measured on lavapipe: median
-    // 1e-5, p99 0.092, max 0.21. The median and mean bound the agreement of
-    // the map as a whole; the 99th percentile bounds the tail.
+    // Precision. Vulkan does not require filtered UNORM8 texels to keep more
+    // precision than the format, and lavapipe filters them at 8 bits: its
+    // trilinear result is three cascaded lerps, each rounded to 1/255, so it
+    // can lie up to 1.5 / 255 from the exact interpolation. (Instrumented on
+    // a bad texel: the GPU returned b.r = 203/255 where the exact value is
+    // 0.7926.) The density amplifies that step: base remap ~0.65, shape
+    // stretch 1 / (HI - LO) ~4.35, coverage renormalisation up to
+    // 1 / CLOUD_MIN_RENORM = 5, erosion ~1.35, so one 1/255 step moves the
+    // density by up to ~0.04, and a step's optical depth (sigma dt ~8.6 per
+    // unit density here) turns that into ~0.3 of tau: near-threshold texels
+    // differ by up to ~0.2 in transmittance (measured max 0.21). So each
+    // texel is checked against its own sensitivity: the reference re-run
+    // with every filtered sample moved by +-1.5 / 255 bounds how far that
+    // precision can move it, plus the R16F map's precision. Across the map,
+    // the median and mean bound the agreement as a whole.
     std::sort(errors.begin(), errors.end());
     std::printf("[cloud shadow] |gpu-cpu| median %.5f, p99 %.5f, max %.5f (%u sub-texel bits)\n",
                 errors[errors.size() / 2], errors[errors.size() * 99 / 100], errors.back(),
                 filtered.sub_texel_bits);
-    EXPECT_LT(errors[errors.size() * 99 / 100], 0.10F) << "99th percentile";
+    std::sort(outside.begin(), outside.end());
+    std::size_t n_out = 0;
+    for (const float o : outside) n_out += o > 0.0F ? 1U : 0U;
+    EXPECT_EQ(n_out, 0U) << "texels outside the filter-precision envelope; worst excess "
+                         << outside.back();
     EXPECT_LT(errors[errors.size() / 2], 0.002F) << "median";
     double mean = 0.0;
     for (const float e : errors) mean += e;

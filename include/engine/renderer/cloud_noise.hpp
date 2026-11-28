@@ -68,6 +68,10 @@ struct Volumes {
     // subTexelPrecisionBits (at least 4; 8 on lavapipe); a GPU comparison
     // sets it so the reference filters as the device does.
     std::uint32_t sub_texel_bits = 0;
+    // Added to every filtered sample (then clamped to [0, 1]); 0 normally.
+    // Precision tests evaluate the reference at +-1 UNORM8 step to bound
+    // what a device that filters UNORM8 at 8-bit precision may return.
+    float filter_bias = 0.0F;
 };
 
 // Bakes every texture on the CPU (multi-threaded; ~1 s in release). With
@@ -78,10 +82,13 @@ struct Volumes {
 // Trilinear / bilinear REPEAT sampling of a baked texture at normalised
 // coordinates, as a Vulkan linear sampler with REPEAT addressing filters it
 // (texel centres at (i + 0.5) / size). Returns values in [0, 1]. With
-// `sub_texel_bits` > 0 the weights are rounded to that many fractional bits.
+// `sub_texel_bits` > 0 the weights are rounded to that many fractional bits;
+// `bias` is added to the result (clamped to [0, 1]).
 [[nodiscard]] glm::vec4 sample3d(const std::vector<glm::u8vec4>& texels, std::uint32_t size,
-                                 glm::vec3 uvw, std::uint32_t sub_texel_bits = 0);
+                                 glm::vec3 uvw, std::uint32_t sub_texel_bits = 0,
+                                 float bias = 0.0F);
 [[nodiscard]] glm::vec4 sample2d(const std::vector<glm::u8vec4>& texels, std::uint32_t size,
-                                 glm::vec2 uv, std::uint32_t sub_texel_bits = 0);
+                                 glm::vec2 uv, std::uint32_t sub_texel_bits = 0,
+                                 float bias = 0.0F);
 
 } // namespace engine::renderer::cloud_noise
