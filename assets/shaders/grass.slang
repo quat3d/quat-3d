@@ -215,9 +215,17 @@ GBufferOut fragment_main(VsOut input) {
     n = normalize(lerp(n, float3(0.0, 1.0, 0.0), 0.35));
 
     const float t = saturate(input.coord.y);
-    const float3 albedo =
-        lerp(g_params.base_color.rgb, g_params.tip_color.rgb, smoothstep(0.0, 1.0, t)) *
-        input.variation;
+    const float s = smoothstep(0.0, 1.0, t);
+    // Seasons (R25.2): spring growth is a lighter, yellower green; the field
+    // dries toward straw through autumn and winter, blade by blade (the
+    // blade's variation spreads its dryness). Both terms are exactly 0
+    // without a season in the scene.
+    float3 green = lerp(g_params.base_color.rgb, g_params.tip_color.rgb, s);
+    green *= 1.0 + g_params.season.y * float3(0.55, 0.9, 0.25);
+    const float dry =
+        saturate(g_params.season.x + (input.variation - 1.0) / 0.36 * g_params.season.z);
+    const float3 straw = lerp(g_params.straw_base.rgb, g_params.straw_tip.rgb, s);
+    const float3 albedo = lerp(green, straw, dry) * input.variation;
     // Cheap self-occlusion: the bottom of the field sits in the blades' shade.
     const float occlusion = lerp(0.3, 1.0, sqrt(t));
 

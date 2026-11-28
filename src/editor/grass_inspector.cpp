@@ -63,6 +63,14 @@ void draw_grass(scene::Grass& grass) {
         ImGui::SetItemTooltip("Flat ground height where no terrain is loaded");
     }
 
+    ImGui::SeparatorText("Seasons");
+    ImGui::SliderFloat4("dryness", g.season_dryness.data(), 0.0F, 1.0F, "%.2f");
+    ImGui::SetItemTooltip("How dry the blades are at mid-spring, summer, autumn and winter (0 green, 1 straw)");
+    color_srgb("straw base", g.straw_base);
+    color_srgb("straw tip", g.straw_tip);
+    ImGui::SliderFloat("spring freshness", &g.spring_freshness, 0.0F, 1.0F);
+    ImGui::SetItemTooltip("How much lighter and fresher the green of spring growth is");
+
     ImGui::SeparatorText("Level of detail");
     ImGui::SliderFloat("lod start", &g.lod_start, 0.0F, 1.0F, "%.2f x radius");
     ImGui::SetItemTooltip("Distance where blades start thinning out and lose segments");

@@ -92,9 +92,11 @@ struct GBufferTargets {
 
 // How a material is drawn into the GBuffer. `module` names its material
 // shader module (empty = the built-in gbuffer.slang program; an authored
-// material shader, ROADMAP A6, otherwise); `alpha` picks the opaque or the
-// alpha-tested (glTF MASK) entry point of the built-in program.
-enum class GBufferAlphaMode : std::uint8_t { opaque, masked };
+// material shader, ROADMAP A6, otherwise); `alpha` picks the opaque, the
+// alpha-tested (glTF MASK) or the seasonal-foliage (alpha test + leaf drop and
+// colour ramp, R25.2) entry point of the built-in program. The two cut-out
+// modes draw after the opaque one.
+enum class GBufferAlphaMode : std::uint8_t { opaque, masked, seasonal };
 struct GBufferVariant {
     std::string      module;
     GBufferAlphaMode alpha = GBufferAlphaMode::opaque;
@@ -119,7 +121,7 @@ struct GBufferPushConstants {
     std::uint32_t   has_motion = 0;
     std::uint32_t   has_prev_positions = 0; // per draw
     float           time = 0.0F; // material clock, seconds
-    float           pad = 0.0F;
+    float           season_phase = -1.0F; // year phase (seasonal materials); < 0: no season
     VkDeviceAddress prev_positions = 0; // per draw
     // xyz = camera position, w = 1; orthographic: xyz = unit direction toward
     // the camera, w = 0.
@@ -130,6 +132,8 @@ static_assert(offsetof(GBufferPushConstants, instances) == 128, "must match gbuf
 static_assert(offsetof(GBufferPushConstants, has_prev_positions) == 156,
               "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, time) == 160, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, season_phase) == 164,
+              "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, prev_positions) == 168,
               "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, camera) == 176, "must match gbuffer_common.slang");
@@ -179,6 +183,10 @@ public:
     // created, or a fixed value (deterministic captures, tests); nullopt
     // returns to the running clock.
     void set_material_time(std::optional<float> seconds) { fixed_time_ = seconds; }
+    // The scene's year phase for seasonal materials (R25.2); nullopt when the
+    // scene has no season: seasonal materials then draw their base colour in
+    // full foliage.
+    void set_season_phase(std::optional<float> phase) { season_phase_ = phase; }
     [[nodiscard]] float material_time() const;
 
     // Pipelines of authored material shaders (ROADMAP A6).
@@ -216,6 +224,7 @@ private:
 
     std::chrono::steady_clock::time_point epoch_{};
     std::optional<float>                  fixed_time_;
+    std::optional<float>                  season_phase_;
 
     rhi::Sampler         sampler_;            // shared sampler (binding 6)
     float                lod_bias_ = 0.0F;    // the sampler's mipLodBias

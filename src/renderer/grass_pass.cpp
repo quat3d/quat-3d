@@ -20,7 +20,7 @@ namespace {
     return std::unexpected(core::Error{std::move(what)});
 }
 
-// Mirrors GrassParams in lib/grass_common.slang (std140, 592 bytes).
+// Mirrors GrassParams in lib/grass_common.slang (std140, 640 bytes).
 struct GrassParamsGpu {
     glm::mat4  view_proj{1.0F};
     glm::vec4  planes[6]{};
@@ -42,8 +42,12 @@ struct GrassParamsGpu {
     glm::vec4  wind_flow{0.0F}; // mean heading XZ (flutter phase), field bound (1) or R9.3 sway (0)
     glm::mat4  prev_view_proj{1.0F};
     glm::vec4  motion{0.0F}; // x previous wind time, yz jitter (NDC)
+    // Seasons (R25.2): x dryness, y spring freshness, z per-blade dryness spread.
+    glm::vec4  season{0.0F};
+    glm::vec4  straw_base{0.0F};
+    glm::vec4  straw_tip{0.0F};
 };
-static_assert(sizeof(GrassParamsGpu) == 592, "must match grass_common.slang GrassParams");
+static_assert(sizeof(GrassParamsGpu) == 640, "must match grass_common.slang GrassParams");
 
 // Mirrors PushConstants in grass.slang.
 struct GrassDrawPush {
@@ -150,6 +154,12 @@ void append_strip(std::vector<std::uint32_t>& out, std::uint32_t segments) {
     p.wind_flow = frame.wind.valid() ? glm::vec4(frame.wind.heading, 1.0F, 0.0F) : glm::vec4(0.0F);
     p.prev_view_proj = motion.prev_view_proj;
     p.motion = glm::vec4(frame.prev_time_s.value_or(frame.time_s), motion.jitter_ndc, 0.0F);
+    if (frame.season_weights) {
+        const GrassSeasonLook look = grass_season_look(s, *frame.season_weights);
+        p.season = glm::vec4(look.dryness, look.freshness, grass_dryness_spread, 0.0F);
+    }
+    p.straw_base = glm::vec4(s.straw_base, 0.0F);
+    p.straw_tip = glm::vec4(s.straw_tip, 0.0F);
     return p;
 }
 

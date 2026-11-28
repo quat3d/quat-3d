@@ -72,6 +72,7 @@
 #include "engine/rhi/gpu_profiler.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/scene/material_override.hpp"
+#include "engine/scene/season.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/weather/wind_field.hpp"
 #ifdef ENGINE_EDITOR
@@ -205,6 +206,8 @@ struct FrameScene {
     // (wind heading from the grass, when it has some) without one.
     engine::weather::WeatherState weather{};
     bool                          has_weather = false;
+    // The season seasonal materials and grass draw with (R25.2).
+    std::optional<engine::scene::FrameSeason> season;
 };
 
 // Everything record() draws besides the gathered scene.

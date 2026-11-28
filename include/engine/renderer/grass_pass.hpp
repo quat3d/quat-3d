@@ -29,6 +29,7 @@
 // the caller passes the slot index and must have waited for that slot's
 // previous frame (the frame loop's fence wait) before add_to_graph.
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -71,6 +72,9 @@ struct GrassFrame {
     std::span<const TerrainHeightTile> terrain{}; // nearest first; the first 4 are used
     // The global wind field the blades bend in (R13.1). Invalid: no wind.
     WindFieldOutput wind{};
+    // The scene's season weights (R25.2: dry, straw-coloured autumn blades,
+    // fresh spring growth); none: the field's own colours.
+    std::optional<std::array<float, 4>> season_weights{};
 };
 
 // GPU-side records, for read-back.

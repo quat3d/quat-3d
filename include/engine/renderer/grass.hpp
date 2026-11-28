@@ -46,7 +46,28 @@ struct GrassSettings {
     float         ground_y = 0.0F;
     float         lod_start = 0.3F;   // fraction of radius where thinning begins
     float         far_density = 0.2F; // fraction of candidates kept at the radius
+    // Seasons (R25.2, SeasonalGrass): how far the blades have dried toward
+    // straw at the middle of spring, summer, autumn and winter (0 green, 1
+    // straw), blended by the scene's season weights; the straw colours they
+    // dry to (root, tip); and how much fresher spring growth is (a lighter,
+    // yellower green). Without a season in the scene none of this applies.
+    std::array<float, 4> season_dryness{0.0F, 0.12F, 0.7F, 0.85F};
+    glm::vec3            straw_base{0.16F, 0.12F, 0.05F};
+    glm::vec3            straw_tip{0.46F, 0.38F, 0.17F};
+    float                spring_freshness = 0.3F;
 };
+
+// The season's look of a field: its dryness (0..1) and spring freshness at
+// the scene's season weights (spring, summer, autumn, winter).
+struct GrassSeasonLook {
+    float dryness = 0.0F;
+    float freshness = 0.0F;
+};
+[[nodiscard]] GrassSeasonLook grass_season_look(const GrassSettings& settings,
+                                                const std::array<float, 4>& weights);
+// Per-blade dryness spread around the field's (fraction, full width): some
+// blades brown before others.
+inline constexpr float grass_dryness_spread = 0.35F;
 
 inline constexpr std::uint32_t grass_tile_cells = 8; // compute workgroup: 8x8 cells
 inline constexpr std::uint32_t grass_near_segments = 7;

@@ -4,6 +4,8 @@
 // hash / LOD helpers mirror the CPU reference in engine/renderer/grass.hpp
 // bit for bit where tests compare them.
 
+__exported import pcg;
+
 // One frame's grass constants (uniform buffer, std140: float4-aligned only).
 public struct GrassParams {
     public float4x4 view_proj;     // draw (TAA-jittered)
@@ -26,6 +28,9 @@ public struct GrassParams {
     public float4   wind_flow;     // R13.1: xy mean heading (flutter phase), z 1 = wind field bound (else the R9.3 sway)
     public float4x4 prev_view_proj; // velocity (R11): last frame, unjittered
     public float4   motion;         // x previous wind time (s), yz this frame's jitter (NDC)
+    public float4   season;         // R25.2: x dryness, y spring freshness, z per-blade dryness spread
+    public float4   straw_base;     // rgb linear: the root colour fully dry blades fade to
+    public float4   straw_tip;      // rgb linear: the tip colour fully dry blades fade to
 }
 
 // A visible blade: world root + packed variation (bits 0-15 shape hash,
@@ -46,23 +51,6 @@ public static const uint ARGS_PLACED = 12;     // passed ground + LOD tests
 public static const uint ARGS_CANDIDATES = 13; // cells within the radius
 
 public static const float FADE_BAND = 0.15;
-
-// pcg3d (Jarzynski & Olano 2020).
-public uint3 pcg3d(uint3 v) {
-    v = v * 1664525u + 1013904223u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v ^= v >> 16u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return v;
-}
-
-public float3 unit_floats(uint3 h) {
-    return float3(h >> 8u) * (1.0 / 16777216.0);
-}
 
 // Kept fraction at `distance` (grass_thinning / grass_keep_fraction).
 public float grass_thinning(GrassParams p, float distance) {

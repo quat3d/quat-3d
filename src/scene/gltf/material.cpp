@@ -27,6 +27,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
 
+#include "engine/asset/material_season.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/animation/clip.hpp"
 #include "engine/animation/skeleton.hpp"
@@ -82,7 +83,8 @@ void apply_uv_transform(asset::PbrMaterialParams& p, std::size_t slot,
 }
 } // namespace
 
-[[nodiscard]] std::vector<MaterialData> extract_materials(const fastgltf::Asset& asset) {
+[[nodiscard]] std::vector<MaterialData> extract_materials(const fastgltf::Asset& asset,
+                                                          const GltfExtras* extras) {
     std::vector<MaterialData> out;
     out.reserve(asset.materials.size());
     for (const fastgltf::Material& mat : asset.materials) {
@@ -156,6 +158,15 @@ void apply_uv_transform(asset::PbrMaterialParams& p, std::size_t slot,
         }
         p.flags = flags;
 
+        // R25.2: seasonal foliage authored in the material's extras.
+        const std::size_t index = out.size();
+        if (extras != nullptr && index < extras->materials.size()) {
+            if (auto seasonal = asset::apply_season_extras(extras->materials[index], p); !seasonal) {
+                std::fprintf(stderr, "[gltf] material %zu ('%s'): %s; ignored\n", index,
+                             std::string(mat.name).c_str(), seasonal.error().message.c_str());
+            }
+        }
+
         out.push_back(md);
     }
     return out;
@@ -164,9 +175,10 @@ void apply_uv_transform(asset::PbrMaterialParams& p, std::size_t slot,
 [[nodiscard]] std::expected<std::vector<MaterialData>, core::Error>
 parse_and_extract_materials(fastgltf::GltfDataBuffer& data,
                             const std::filesystem::path& base_dir) {
-    auto asset = parse_gltf(data, base_dir);
+    GltfExtras extras;
+    auto asset = parse_gltf(data, base_dir, &extras);
     if (!asset) return std::unexpected(asset.error());
-    return extract_materials(*asset);
+    return extract_materials(*asset, &extras);
 }
 
 

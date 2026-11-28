@@ -9,6 +9,7 @@
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/season.hpp"
 
 namespace quat::app {
 
@@ -57,6 +58,8 @@ void GrassRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
     frame.time_s = static_cast<float>(wind_time_s_);
     frame.prev_time_s = static_cast<float>(prev_wind_time_s); // velocity of the wind motion
     frame.wind = wind;
+    // R25.2: autumn blades dry toward straw, spring growth is fresher.
+    if (const auto season = engine::scene::frame_season(registry)) frame.season_weights = season->weights;
     std::vector<engine::renderer::TerrainHeightTile> tiles;
     if (terrain != nullptr) {
         tiles = terrain->height_tiles(glm::vec2(camera.position.x, camera.position.z),

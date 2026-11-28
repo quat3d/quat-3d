@@ -2,11 +2,13 @@
 // Registered by the generated engine_components.cpp (ROADMAP S9); see
 // include/engine/scene/component_registry.hpp and src/scene/codec/README.md.
 
+#include <algorithm>
 #include <cmath>
 #include <expected>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/component_registry.hpp"
@@ -36,7 +38,12 @@ using core::JsonFields;
             {"terrain_only", g.terrain_only},
             {"ground_y", g.ground_y},
             {"lod_start", g.lod_start},
-            {"far_density", g.far_density}};
+            {"far_density", g.far_density},
+            {"season_dryness",
+             {g.season_dryness[0], g.season_dryness[1], g.season_dryness[2], g.season_dryness[3]}},
+            {"straw_base", vec3_json(g.straw_base)},
+            {"straw_tip", vec3_json(g.straw_tip)},
+            {"spring_freshness", g.spring_freshness}};
 }
 
 void decode_grass(JsonFields& f, renderer::GrassSettings& g) {
@@ -64,6 +71,14 @@ void decode_grass(JsonFields& f, renderer::GrassSettings& g) {
     f.boolean("terrain_only", g.terrain_only);
     f.number("ground_y", g.ground_y, -100000.0F, 100000.0F);
     f.number("lod_start", g.lod_start, 0.0F, 1.0F).number("far_density", g.far_density, 0.0F, 1.0F);
+    // Seasons (R25.2): dryness at the middle of spring, summer, autumn, winter.
+    std::vector<float> dryness(g.season_dryness.begin(), g.season_dryness.end());
+    f.numbers("season_dryness", dryness, 4, 4, 0.0, 1.0,
+              "expected 4 numbers in [0, 1]: dryness at mid-spring, summer, autumn, winter");
+    if (dryness.size() == 4) std::copy(dryness.begin(), dryness.end(), g.season_dryness.begin());
+    read_color3(f, "straw_base", g.straw_base);
+    read_color3(f, "straw_tip", g.straw_tip);
+    f.number("spring_freshness", g.spring_freshness, 0.0F, 1.0F);
 }
 
 } // namespace

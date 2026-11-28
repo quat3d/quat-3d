@@ -316,7 +316,10 @@ while the scene has weather), `wind_frequency` Hz 0..10, `slope`
 [min,max] degrees, `height` [min,max] ground height m, `terrain_only` (false:
 also flat ground at `ground_y` where no terrain is loaded), `lod_start`
 0..1 × radius where blades start thinning, `far_density` 0..1 kept at the
-radius),
+radius; seasons (R25.2, while the scene has a `season`): `season_dryness`
+[spring, summer, autumn, winter] 0..1 (how far the blades have dried toward
+straw at the middle of each season), `straw_base` / `straw_tip` (the straw
+colours), `spring_freshness` 0..1 (lighter, fresher spring growth)),
 `weather` (the scene's weather, one entity at most — see "Weather" below),
 `point_light`, `dir_light`, `camera`, `collider`, `rigidbody`, `character`,
 `nav_agent`, `behavior`, `patrol`, `terrain` (only an edit that changes the

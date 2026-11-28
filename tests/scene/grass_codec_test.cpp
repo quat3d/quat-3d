@@ -1,7 +1,9 @@
 // Grass component codec (R9.3): scene files + remote API.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <string>
 #include <string_view>
 
 #include <entt/entity/registry.hpp>
@@ -47,7 +49,11 @@ TEST_F(GrassCodec, RoundTripsEveryField) {
                            {"terrain_only", false},
                            {"ground_y", 1.25},
                            {"lod_start", 0.4},
-                           {"far_density", 0.1}};
+                           {"far_density", 0.1},
+                           {"season_dryness", {0.0, 0.25, 0.75, 1.0}},
+                           {"straw_base", {0.125, 0.0625, 0.03125}},
+                           {"straw_tip", {0.5, 0.375, 0.25}},
+                           {"spring_freshness", 0.5}};
     ASSERT_OK(apply(authored));
     EXPECT_EQ(grass().seed, 99U);
     EXPECT_FLOAT_EQ(grass().density, 55.5F);
@@ -55,6 +61,8 @@ TEST_F(GrassCodec, RoundTripsEveryField) {
     EXPECT_EQ(grass().wind_direction, glm::vec2(0.0F, 1.0F));
     EXPECT_FALSE(grass().terrain_only);
     EXPECT_FLOAT_EQ(grass().ground_y, 1.25F);
+    EXPECT_EQ(grass().season_dryness, (std::array<float, 4>{0.0F, 0.25F, 0.75F, 1.0F}));
+    EXPECT_EQ(grass().straw_tip, glm::vec3(0.5F, 0.375F, 0.25F));
 
     const json encoded = s::encode_components(r, e).at("grass");
     EXPECT_EQ(encoded.size(), authored.size());
@@ -63,6 +71,20 @@ TEST_F(GrassCodec, RoundTripsEveryField) {
     EXPECT_EQ(s::encode_components(r, copy).at("grass"), encoded);
     const auto names = s::component_names(r, e);
     EXPECT_NE(std::ranges::find(names, std::string_view("grass")), names.end());
+}
+
+// Seasons (R25.2): exactly four dryness keys in [0, 1]; nothing changes on error.
+TEST_F(GrassCodec, SeasonDrynessIsFourKeysInRange) {
+    const auto before = grass().season_dryness;
+    for (const json& bad : {json::array({0.1, 0.2}), json::array({0, 0.5, 2, 1}),
+                            json::array({0, 0.5, "x", 1}), json("dry")}) {
+        auto r = apply({{"season_dryness", bad}});
+        ASSERT_FALSE(r) << bad.dump();
+        EXPECT_NE(r.error().message.find("season_dryness"), std::string::npos) << r.error().message;
+        EXPECT_EQ(grass().season_dryness, before) << bad.dump();
+    }
+    auto r = apply({{"spring_freshness", 3}});
+    EXPECT_FALSE(r);
 }
 
 TEST_F(GrassCodec, ColoursAcceptSrgbHexAndStoreLinear) {

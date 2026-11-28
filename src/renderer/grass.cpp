@@ -4,6 +4,8 @@
 #include <cmath>
 #include <numbers>
 
+#include "engine/core/pcg.hpp"
+
 namespace engine::renderer {
 
 namespace {
@@ -46,7 +48,24 @@ GrassSettings sanitize(const GrassSettings& in) {
     s.height_m = ordered(s.height_m, -100000.0F, 100000.0F);
     s.lod_start = std::clamp(s.lod_start, 0.0F, 1.0F);
     s.far_density = std::clamp(s.far_density, 0.0F, 1.0F);
+    for (float& d : s.season_dryness) d = std::clamp(std::isfinite(d) ? d : 0.0F, 0.0F, 1.0F);
+    s.straw_base = glm::clamp(s.straw_base, glm::vec3(0.0F), glm::vec3(1.0F));
+    s.straw_tip = glm::clamp(s.straw_tip, glm::vec3(0.0F), glm::vec3(1.0F));
+    s.spring_freshness =
+        std::clamp(std::isfinite(s.spring_freshness) ? s.spring_freshness : 0.0F, 0.0F, 1.0F);
     return s;
+}
+
+GrassSeasonLook grass_season_look(const GrassSettings& settings, const std::array<float, 4>& weights) {
+    GrassSeasonLook look;
+    for (std::size_t i = 0; i < weights.size(); ++i) {
+        const float w = std::isfinite(weights[i]) ? std::clamp(weights[i], 0.0F, 1.0F) : 0.0F;
+        look.dryness += w * std::clamp(settings.season_dryness[i], 0.0F, 1.0F);
+    }
+    look.dryness = std::clamp(look.dryness, 0.0F, 1.0F);
+    const float spring = std::isfinite(weights[0]) ? std::clamp(weights[0], 0.0F, 1.0F) : 0.0F;
+    look.freshness = spring * std::clamp(settings.spring_freshness, 0.0F, 1.0F);
+    return look;
 }
 
 float grass_cell_size(const GrassSettings& settings) {
@@ -115,17 +134,7 @@ GrassCapacity grass_capacity(const GrassSettings& settings) {
     return c;
 }
 
-glm::uvec3 grass_pcg3d(glm::uvec3 v) {
-    v = v * 1664525U + 1013904223U;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v ^= v >> 16U;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return v;
-}
+glm::uvec3 grass_pcg3d(glm::uvec3 v) { return core::pcg3d(v); }
 
 GrassCandidate grass_candidate(const GrassSettings& settings, float cell_size, glm::ivec2 cell) {
     const glm::uvec3 h = grass_pcg3d(

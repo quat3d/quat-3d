@@ -43,7 +43,7 @@ constexpr VkPipelineStageFlags2 kTranslucentPrevStages =
     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 constexpr VkAccessFlags2 kTranslucentPrevAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
 
-enum class CasterKind : std::uint8_t { opaque, masked, translucent };
+enum class CasterKind : std::uint8_t { opaque, masked, seasonal, translucent };
 
 [[nodiscard]] CasterKind caster_kind(const asset::MaterialAsset* material) {
     if (material == nullptr || !material->valid()) return CasterKind::opaque;
@@ -51,6 +51,7 @@ enum class CasterKind : std::uint8_t { opaque, masked, translucent };
     if ((flags & (asset::material_blend | asset::material_transmission)) != 0) {
         return CasterKind::translucent;
     }
+    if ((flags & asset::material_seasonal) != 0) return CasterKind::seasonal;
     return (flags & asset::material_alpha_mask) != 0 ? CasterKind::masked : CasterKind::opaque;
 }
 
@@ -129,6 +130,13 @@ ShadowPass::create_material_casters(rhi::PipelineCache& cache,
     if (!masked) return std::unexpected(masked.error());
     masked_pipeline_ = std::move(*masked);
 
+    // Seasonal foliage casters (R25.2): the same state, with the leaf drop.
+    info.vertex_entry = "vertex_seasonal";
+    info.fragment_entry = "fragment_seasonal";
+    auto seasonal = cache.create_graphics_pipeline(info);
+    if (!seasonal) return std::unexpected(seasonal.error());
+    seasonal_pipeline_ = std::move(*seasonal);
+
     // Translucent casters: colour only, transmittance blending; depth clamp
     // pancakes them like the depth casters (no near-plane clipping).
     const VkFormat color = translucent_shadow_format;
@@ -192,12 +200,20 @@ std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d) 
         frame_descriptors_.push_back(std::move(*db));
     }
     fd.descriptor = slot->second;
-    (kind == CasterKind::masked ? frame_masked_ : frame_translucent_).push_back(fd);
+    switch (kind) {
+    case CasterKind::masked: frame_masked_.push_back(fd); break;
+    case CasterKind::seasonal: frame_seasonal_.push_back(fd); break;
+    case CasterKind::translucent: frame_translucent_.push_back(fd); break;
+    case CasterKind::opaque: break; // drawn above
+    }
     return {};
 }
 
 rhi::ResourceHandle ShadowPass::add_fallback_clear(rhi::RenderGraph& graph) {
-    if (fallback_ready_ || (frame_masked_.empty() && frame_translucent_.empty())) return {};
+    if (fallback_ready_ ||
+        (frame_masked_.empty() && frame_seasonal_.empty() && frame_translucent_.empty())) {
+        return {};
+    }
     fallback_ready_ = true;
     const rhi::ResourceHandle fallback = graph.import_image(
         "shadow_material_fallback", fallback_texture_.handle(), fallback_view_.handle(),
@@ -244,6 +260,7 @@ void ShadowPass::draw_material_casters(VkCommandBuffer cmd, const rhi::ManagedPi
     push.instances = frame_instances_;
     push.to_light = frame_to_light_;
     push.cascade = cascade;
+    push.season_phase = season_phase_.value_or(-1.0F);
     vkCmdPushConstants(cmd, pipeline.layout(), kPushStages, 0, sizeof(push), &push);
     std::uint32_t bound = std::numeric_limits<std::uint32_t>::max();
     for (const FrameDraw& fd : draws) {

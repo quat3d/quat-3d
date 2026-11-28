@@ -24,6 +24,7 @@
     "nlohmann-json",
     "glm",
     "fastgltf",
+    "simdjson",
     "ktx",
     "meshoptimizer",
     "stb",
