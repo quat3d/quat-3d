@@ -14,44 +14,44 @@ use crate::params::{
 #[tool_router(router = spline_tools, vis = "pub(super)")]
 impl QuatServer {
     #[doc = include_str!("../../content/tools/spline_get.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn spline_get(&self, params: Parameters<SplineEntityParams>) -> CallToolResult {
         self.run("spline.get", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/spline_set.md")]
-    #[tool(annotations(idempotent_hint = true))]
+    #[tool]
     async fn spline_set(&self, params: Parameters<SplineSetParams>) -> CallToolResult {
         self.run("spline.set", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/spline_sample.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn spline_sample(&self, params: Parameters<SplineSampleParams>) -> CallToolResult {
         self.run("spline.sample", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/spline_closest.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn spline_closest(&self, params: Parameters<SplineClosestParams>) -> CallToolResult {
         self.run("spline.closest", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/spline_crossings.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn spline_crossings(&self, params: Parameters<SplineCrossingsParams>) -> CallToolResult {
         self.run("spline.crossings", Some(to_params(&params.0)))
             .await
     }
 
     #[doc = include_str!("../../content/tools/spline_offset.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn spline_offset(&self, params: Parameters<SplineOffsetParams>) -> CallToolResult {
         self.run("spline.offset", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/spline_network.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn spline_network(&self, params: Parameters<SplineNetworkParams>) -> CallToolResult {
         self.run("spline.network", Some(to_params(&params.0))).await
     }
@@ -62,6 +62,25 @@ impl QuatServer {
         self.run("spline.fit", Some(to_params(&params.0))).await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::World;
+use super::policy::{Policy, destroy, read};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("spline_get", "Read spline", World),
+    // Replaces the entity's spline fields (`points` replaces every point).
+    destroy("spline_set", "Set spline", World, true),
+    read("spline_sample", "Sample spline", World).large(),
+    read("spline_closest", "Closest point on spline", World),
+    read("spline_crossings", "Spline crossings", World),
+    read("spline_offset", "Offset spline", World).large(),
+    read("spline_network", "Spline network", World).large(),
+    // With `entity`, replaces that entity's spline.
+    destroy("spline_fit", "Fit spline to stroke", World, true),
+];
 
 #[cfg(test)]
 mod tests {
