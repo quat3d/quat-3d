@@ -40,6 +40,7 @@ struct ComponentInspector<scene::DirectionalLight> {
 void register_dir_light_inspector(InspectorRegistry& registry) {
     registry.add({.name = "dir_light",
                   .order = 500,
+                  .icon = icon::sun,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::DirectionalLight>(state, r, e, true);
         }});

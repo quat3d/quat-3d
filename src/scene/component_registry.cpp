@@ -3,6 +3,7 @@
 #include "engine/scene/component_registry.hpp"
 
 #include <algorithm>
+#include <string>
 #include <utility>
 
 #include "engine/core/log.hpp"
@@ -35,6 +36,21 @@ std::expected<void, core::Error> ComponentRegistry::add(ComponentCodec codec) {
     if (!codec.has || !codec.encode) return fail("a codec needs `has` and `encode`");
     if (codec.writable && !codec.apply) return fail("a writable codec needs `apply`");
     if (!codec.writable && codec.addable) return fail("a read-only component cannot be addable");
+    // `after` constraints, checked against what is already registered in
+    // both directions, so the registration order does not matter.
+    for (const std::string& dep : codec.after) {
+        if (dep == codec.name) return fail("lists itself in `after`");
+        if (const ComponentCodec* d = find(dep); d != nullptr && d->order >= codec.order) {
+            return fail("order " + std::to_string(codec.order) + " must be greater than '" + dep +
+                        "' (" + std::to_string(d->order) + "), which it lists in `after`");
+        }
+    }
+    for (const auto& c : codecs_) {
+        if (std::ranges::find(c->after, codec.name) != c->after.end() && c->order <= codec.order) {
+            return fail("order " + std::to_string(codec.order) + " must be less than '" + c->name +
+                        "' (" + std::to_string(c->order) + "), which lists it in `after`");
+        }
+    }
     // Stable: equal orders keep registration order.
     const auto at = std::ranges::upper_bound(codecs_, codec.order, {},
                                              [](const auto& c) { return c->order; });
