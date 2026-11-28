@@ -13,6 +13,7 @@
 #include <imgui_stdlib.h>
 #include <nlohmann/json.hpp>
 
+#include "../inspectors/inspect.hpp"
 #include "../scene_hierarchy.hpp"
 #include "../ui/fonts.hpp"
 #include "../ui/icons.hpp"
@@ -46,8 +47,6 @@ constexpr CodecIcon k_codec_icons[] = {
     {"particle_emitter", icon::sparkles}, {"script", icon::file_code},
     {"joint", icon::link},
     {"world_clock", icon::clock_3},
-    {"season", icon::leaf},
-    {"climate", icon::cloud},
     {"camera_rig", icon::orbit},         {"camera_rig_input", icon::orbit},
 };
 
@@ -192,6 +191,9 @@ std::vector<std::string_view> addable_components(const entt::registry& r, entt::
 }
 
 const char* component_icon(std::string_view codec) {
+    for (const InspectorEntry& entry : inspector_registry().entries()) {
+        if (entry.name == codec && entry.icon != nullptr) return entry.icon;
+    }
     for (const CodecIcon& c : k_codec_icons) {
         if (c.codec == codec) return c.icon;
     }
