@@ -124,6 +124,17 @@ TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
     ASSERT_OK(weather);
     // The lattices are integer-identical; float rounding (fused multiply-adds)
     // may move a value across a quantisation step, never two.
+    if (mismatches(*base, cpu.base, 1) != 0U) {
+        // What the device holds tells an unwritten texture (all zero) from
+        // a misplaced or mislaid write.
+        const auto zero = std::count(base->begin(), base->end(), glm::u8vec4(0));
+        ADD_FAILURE() << "base volume: " << zero << " of " << base->size()
+                      << " texels zero; texel 0 gpu (" << int((*base)[0].x) << ", "
+                      << int((*base)[0].y) << ", " << int((*base)[0].z) << ", "
+                      << int((*base)[0].w) << ") cpu (" << int(cpu.base[0].x) << ", "
+                      << int(cpu.base[0].y) << ", " << int(cpu.base[0].z) << ", "
+                      << int(cpu.base[0].w) << ")";
+    }
     EXPECT_EQ(mismatches(*base, cpu.base, 1), 0U);
     EXPECT_LT(mismatches(*base, cpu.base, 0), base->size() / 100);
     EXPECT_EQ(mismatches(*detail, cpu.detail, 1), 0U);
