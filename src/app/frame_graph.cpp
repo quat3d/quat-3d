@@ -329,7 +329,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // R13.1: with weather, the global wind field around the camera (grass
     // samples it), advanced by simulated time so pausing freezes the wind
     // with the world. Without weather nothing runs: grass keeps its R9.3 sway.
-    wind_clock_.advance(engine::weather::sanitized(fs.weather).wind_speed, in.sim_dt);
+    wind_clock_.advance(fs.weather, in.sim_dt);
     // Last frame's field is evaluated too, so grass motion vectors (R11)
     // carry the gusts sweeping through, not only the flutter.
     engine::renderer::WindFieldOutput wind{};

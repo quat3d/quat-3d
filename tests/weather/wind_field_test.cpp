@@ -1,5 +1,6 @@
 // Global wind field CPU reference (R13.1).
 
+#include <algorithm>
 #include <cmath>
 
 #include <glm/glm.hpp>
@@ -77,15 +78,19 @@ TEST(WindField, GustFrontsTravelDownwindWithTheMeanWind) {
 }
 
 TEST(WindField, AdvectionWrapIsSeamless) {
-    // The lattice is periodic: advancing the clock by whole lattice periods
-    // of both layers (lcm of the periods in metres) leaves the field unchanged.
-    w::WeatherState s = breeze(9.0F, 0.7F, 0.0F);
+    // The lattices are periodic: displacing the air by whole lattice periods
+    // of every layer leaves the field unchanged. Along the X axis with the
+    // wind blowing along +X, the gust lattice's along period and the swirl's
+    // period are both multiples of their cell sizes.
+    w::WeatherState s = breeze(9.0F, 0.7F, 0.8F);
+    s.wind_dir_deg = 0.0F;
     const double period_m =
         static_cast<double>(w::k_wind_lattice_period) * w::k_gust_along_m * w::k_turbulence_m;
     w::WindAdvection a;
-    a.distance_m = 1234.5;
+    a.advance(s, 0.0F);
+    a.displacement_m = {1234.5, -321.25};
     w::WindAdvection b = a;
-    b.distance_m += period_m;
+    b.displacement_m.x += period_m;
     const w::WindFieldParams pa = w::wind_field_params(s, a);
     const w::WindFieldParams pb = w::wind_field_params(s, b);
     for (float x = -200.0F; x < 200.0F; x += 23.0F) {
@@ -93,6 +98,96 @@ TEST(WindField, AdvectionWrapIsSeamless) {
         const w::WindSample sb = w::sample_wind(pb, {x, 2.0F * x});
         EXPECT_NEAR(glm::length(sa.velocity - sb.velocity), 0.0F, 1e-3F);
     }
+}
+
+TEST(WindField, AdvanceIntegratesTheWindVector) {
+    w::WeatherState s = breeze(10.0F, 0.0F, 0.0F);
+    w::WindAdvection clock;
+    s.wind_dir_deg = 0.0F;
+    clock.advance(s, 2.0F);
+    s.wind_dir_deg = 90.0F;
+    clock.advance(s, 3.0F);
+    EXPECT_NEAR(clock.displacement_m.x, 20.0, 1e-4);
+    EXPECT_NEAR(clock.displacement_m.y, 30.0, 1e-4);
+    EXPECT_NEAR(clock.time_s, 5.0, 1e-9);
+}
+
+// ROADMAP R13.2: a heading change must not sweep the gust fronts sideways far
+// from the origin. Before the fix the lattice rotated about the world origin,
+// so 3 km away a 5 degree turn moved the fronts by ~260 m within one frame.
+TEST(WindField, HeadingChangeDoesNotSweepFarFronts) {
+    w::WeatherState s = breeze(8.0F, 1.0F, 0.0F);
+    s.wind_dir_deg = 10.0F;
+    w::WindAdvection clock;
+    for (int i = 0; i < 600; ++i) clock.advance(s, 1.0F / 60.0F);
+    const w::WindFieldParams before = w::wind_field_params(s, clock);
+    s.wind_dir_deg = 15.0F; // within the reorientation threshold: same lattice
+    clock.advance(s, 1.0F / 60.0F);
+    const w::WindFieldParams after = w::wind_field_params(s, clock);
+    float worst = 0.0F;
+    for (float x = 2900.0F; x < 3100.0F; x += 7.0F) {
+        const glm::vec2 p(x, -0.8F * x);
+        worst = std::max(worst, std::abs(w::sample_wind(before, p).gust -
+                                         w::sample_wind(after, p).gust));
+    }
+    // One frame of advection (8 m/s / 60) moves the 48 m fronts very little.
+    EXPECT_LT(worst, 0.06F);
+}
+
+TEST(WindField, LargeTurnCrossFadesToANewLattice) {
+    w::WeatherState s = breeze(8.0F, 1.0F, 0.0F);
+    s.wind_dir_deg = 0.0F;
+    w::WindAdvection clock;
+    clock.advance(s, 1.0F);
+    s.wind_dir_deg = 60.0F;
+    clock.advance(s, 1.0F / 60.0F);
+    EXPECT_LT(clock.blend, 0.01F) << "a new lattice starts fading in";
+    EXPECT_NEAR(glm::dot(clock.lattice_b, glm::vec2(0.5F, 0.8660254F)), 1.0F, 1e-5F);
+    // The field is continuous through the fade: every frame changes it a little.
+    w::WindFieldParams prev = w::wind_field_params(s, clock);
+    float worst = 0.0F;
+    for (int i = 0; i < static_cast<int>(w::k_lattice_fade_s * 60.0F) + 10; ++i) {
+        clock.advance(s, 1.0F / 60.0F);
+        const w::WindFieldParams now = w::wind_field_params(s, clock);
+        for (float x = -500.0F; x < 500.0F; x += 41.0F) {
+            const glm::vec2 p(x, 0.3F * x + 2000.0F);
+            worst = std::max(worst,
+                             std::abs(w::sample_wind(prev, p).gust - w::sample_wind(now, p).gust));
+        }
+        prev = now;
+    }
+    EXPECT_LT(worst, 0.08F);
+    EXPECT_EQ(clock.blend, 1.0F) << "the fade completes";
+    // Settled on the new heading: fronts lie across the new wind.
+    EXPECT_NEAR(prev.lattice_blend, 1.0F, 0.0F);
+}
+
+TEST(WindField, BlendKeepsTheGustContrast) {
+    // Mid-fade, a plain average of two lattices would halve the gusts'
+    // spread; the variance-preserving blend keeps it.
+    w::WeatherState s = breeze(8.0F, 1.0F, 0.0F);
+    w::WindAdvection settled;
+    settled.advance(s, 1.0F);
+    w::WindAdvection fading = settled;
+    fading.lattice_a = {0.0F, 1.0F};
+    fading.blend = 0.5F;
+    const auto spread = [&](const w::WindAdvection& c) {
+        const w::WindFieldParams p = w::wind_field_params(s, c);
+        double sum = 0.0;
+        double sq = 0.0;
+        int n = 0;
+        for (int i = 0; i < 150; ++i) {
+            for (int j = 0; j < 150; ++j) {
+                const double g = w::sample_wind(p, {i * 9.7F, j * 13.1F}).gust;
+                sum += g;
+                sq += g * g;
+                ++n;
+            }
+        }
+        const double mean = sum / n;
+        return std::sqrt(sq / n - mean * mean);
+    };
+    EXPECT_GT(spread(fading), 0.75 * spread(settled));
 }
 
 TEST(WindField, IsContinuousInSpace) {
