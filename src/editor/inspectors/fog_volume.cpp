@@ -45,6 +45,7 @@ struct ComponentInspector<scene::FogVolume> {
 void register_fog_volume_inspector(InspectorRegistry& registry) {
     registry.add({.name = "fog_volume",
                   .order = 1550,
+                  .icon = icon::cloud,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::FogVolume>(state, r, e, true);
         }});
