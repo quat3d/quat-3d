@@ -51,11 +51,11 @@ set(_QUAT3D_GAME_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 # Material shaders are linked against the engine's pass-variant driver modules
 # exactly as cmake/CompileShaders.cmake cooks the engine's own materials (keep
 # the flags in sync with it and with ShaderCompiler::arguments).
-function(_quat_cook_materials target dir)
+function(_quat_cook_materials owner dir out_var)
     file(GLOB sources CONFIGURE_DEPENDS ${dir}/*.slang)
     set(lib_dir ${QUAT3D_DATA_DIR}/assets/shaders/lib)
     set(module_dir ${QUAT3D_DATA_DIR}/cooked/shaders)
-    set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/${target}-materials)
+    set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/${owner}-materials)
     set(outputs)
     foreach(src IN LISTS sources)
         get_filename_component(name ${src} NAME_WE)
@@ -75,15 +75,11 @@ function(_quat_cook_materials target dir)
             list(APPEND outputs ${spv} ${json})
         endforeach()
     endforeach()
-    add_custom_target(${target}_materials DEPENDS ${outputs})
+    add_custom_target(${owner}_materials DEPENDS ${outputs})
     if(TARGET shaders) # engine source checkout: the driver modules are cooked there
-        add_dependencies(${target}_materials shaders)
+        add_dependencies(${owner}_materials shaders)
     endif()
-    add_dependencies(${target} ${target}_materials)
-    add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${out_dir}
-                $<TARGET_FILE_DIR:${target}>/cooked/shaders/materials
-        VERBATIM)
+    set(${out_var} ${out_dir} PARENT_SCOPE)
 endfunction()
 
 function(quat_add_game_module target)
@@ -143,27 +139,69 @@ function(_quat_game_main target run modules project_dir out)
     configure_file("${_QUAT3D_GAME_CMAKE_DIR}/quat_game_main.cpp.in" "${out}" @ONLY)
 endfunction()
 
-# The data root next to an executable (see the header), and its DLLs.
-function(_quat_game_data target assets materials)
-    if(TARGET shaders)
-        add_dependencies(${target} shaders)
+# The directory a game's executables are built into: where CMake would put
+# them anyway (CMAKE_RUNTIME_OUTPUT_DIRECTORY, else the current binary dir,
+# per configuration under multi-config generators), set explicitly so the data
+# target can name it without referring to the executables (which depend on it).
+function(_quat_game_output_dir out_var)
+    set(base "${CMAKE_CURRENT_BINARY_DIR}")
+    if(CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+        set(base "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
     endif()
-    set(data $<TARGET_FILE_DIR:${target}>)
-    add_custom_command(TARGET ${target} POST_BUILD
+    get_property(multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(multi)
+        set(base "${base}/$<CONFIG>")
+    endif()
+    set(${out_var} "${base}" PARENT_SCOPE)
+endfunction()
+
+# The data root next to a game's executables (see the header), and its DLLs:
+# one <owner>_data target fills `data` (_quat_game_output_dir), and every
+# executable of the game depends on it. A generated game's players share that
+# directory, and per-executable POST_BUILD copies into it raced when Ninja
+# linked them in parallel. Sets <owner>_DLLS_COPIED in the caller's scope when
+# the target copies the Windows DLLs too (else each executable copies them).
+function(_quat_game_data owner data assets materials)
+    set(commands
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${QUAT3D_DATA_DIR}/cooked/shaders ${data}/cooked/shaders
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${QUAT3D_DATA_DIR}/assets/fonts ${data}/assets/fonts
-        VERBATIM)
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${QUAT3D_DATA_DIR}/assets/fonts ${data}/assets/fonts)
     if(assets)
         get_filename_component(abs_assets "${assets}" ABSOLUTE)
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory ${abs_assets} ${data}/assets
-            VERBATIM)
+        list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_directory ${abs_assets} ${data}/assets)
     endif()
+    set(materials_dir "")
     if(materials)
         get_filename_component(abs_materials "${materials}" ABSOLUTE)
-        _quat_cook_materials(${target} ${abs_materials})
+        _quat_cook_materials(${owner} ${abs_materials} materials_dir)
+        list(APPEND commands
+            COMMAND ${CMAKE_COMMAND} -E copy_directory ${materials_dir} ${data}/cooked/shaders/materials)
     endif()
-    quat_copy_runtime_dlls(${target})
+    set(dlls_copied OFF)
+    if(WIN32)
+        set(dlls)
+        if(QUAT3D_SDK_ROOT)
+            file(GLOB dlls "${QUAT3D_SDK_ROOT}/deps/bin/*.dll")
+        endif()
+        if(dlls)
+            list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_if_different ${dlls} ${data})
+            set(dlls_copied ON)
+        elseif(TARGET quat-player)
+            # Engine source tree: the stock player links the same engine
+            # libraries, so it needs the same dependency DLLs. (The game's
+            # own executables cannot be named: they depend on this target.)
+            list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                 $<TARGET_RUNTIME_DLLS:quat-player> ${data})
+            set(dlls_copied ON)
+        endif()
+    endif()
+    set(${owner}_DLLS_COPIED ${dlls_copied} PARENT_SCOPE)
+    add_custom_target(${owner}_data ${commands} COMMAND_EXPAND_LISTS VERBATIM)
+    if(TARGET shaders)
+        add_dependencies(${owner}_data shaders)
+    endif()
+    if(materials_dir)
+        add_dependencies(${owner}_data ${owner}_materials)
+    endif()
 endfunction()
 
 function(quat_add_game target)
@@ -195,7 +233,13 @@ function(quat_add_game target)
             endif()
             target_link_libraries(${target} PRIVATE quat3d::editor)
         endif()
-        _quat_game_data(${target} "${arg_ASSETS}" "${arg_MATERIALS}")
+        _quat_game_output_dir(out_dir)
+        set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${out_dir}")
+        _quat_game_data(${target} "${out_dir}" "${arg_ASSETS}" "${arg_MATERIALS}")
+        add_dependencies(${target} ${target}_data)
+        if(NOT ${target}_DLLS_COPIED)
+            quat_copy_runtime_dlls(${target})
+        endif()
         return()
     endif()
 
@@ -227,8 +271,19 @@ function(quat_add_game target)
         _quat_game_main(${exe} ${run} "${arg_MODULES}" "${baked_project_dir}" "${main}")
         add_executable(${exe} ${main} ${arg_SOURCES})
         target_link_libraries(${exe} PRIVATE ${player} ${arg_MODULES} ${arg_LIBRARIES})
-        _quat_game_data(${exe} "${arg_ASSETS}" "${arg_MATERIALS}")
     endwhile()
+    # All variants share one directory; its data is copied once.
+    _quat_game_output_dir(out_dir)
+    _quat_game_data(${target} "${out_dir}" "${arg_ASSETS}" "${arg_MATERIALS}")
+    foreach(exe ${target} ${target}-shipping ${target}-editor)
+        if(TARGET ${exe})
+            set_target_properties(${exe} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${out_dir}")
+            add_dependencies(${exe} ${target}_data)
+            if(NOT ${target}_DLLS_COPIED)
+                quat_copy_runtime_dlls(${exe})
+            endif()
+        endif()
+    endforeach()
 endfunction()
 
 # Windows: copies the DLLs an executable needs next to it (the SDK's
