@@ -12,6 +12,7 @@
 #include "engine/core/event_ring.hpp"
 #include "engine/physics/physics_world.hpp"
 #include "engine/scene/physics_settings.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/scene.hpp"
 #include "remote/world_fixture.hpp"
 #include "support/expect_ok.hpp"
@@ -99,6 +100,31 @@ TEST_F(PhysicsCommands, EventsPollReportsDroppedEvents) {
     EXPECT_EQ(r["dropped"], 7) << "4 overwritten + 3 never recorded";
     EXPECT_EQ(r["cursor"], 15);
     EXPECT_EQ(r["oldest_seq"], 5);
+}
+
+// A11.2: scene changes share the ring; component_changed names its
+// components and scene_changed carries the count.
+TEST_F(PhysicsCommands, EventsPollReportsSceneChanges) {
+    core::Event changed;
+    changed.kind = core::EventKind::component_changed;
+    changed.entity_a = 3;
+    changed.components = engine::scene::SceneChangeLog::component_bit("point_light") |
+                         engine::scene::SceneChangeLog::component_bit("transform");
+    ring.push(changed);
+    core::Event many;
+    many.kind = core::EventKind::scene_changed;
+    many.components = 900;
+    ring.push(many);
+    push(core::EventKind::contact_added, 1, 2);
+
+    Json r = ok("events.poll", {{"kinds", {"component_changed", "scene_changed"}}});
+    ASSERT_EQ(r["events"].size(), 2U);
+    EXPECT_EQ(r["events"][0]["kind"], "component_changed");
+    EXPECT_EQ(r["events"][0]["components"], Json::array({"transform", "point_light"}));
+    EXPECT_FALSE(r["events"][0].contains("count"));
+    EXPECT_EQ(r["events"][1]["kind"], "scene_changed");
+    EXPECT_EQ(r["events"][1]["count"], 900);
+    EXPECT_EQ(r["cursor"], 3) << "the contact was examined";
 }
 
 TEST_F(PhysicsCommands, EventsPollValidatesItsParameters) {

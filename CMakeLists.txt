@@ -414,6 +414,7 @@ add_library(engine_scene STATIC
     src/scene/gltf/texture.cpp
     src/scene/components.cpp
     src/scene/scene.cpp
+    src/scene/scene_changes.cpp
     src/scene/animation_system.cpp
     src/scene/physics_system.cpp
     src/scene/joint_system.cpp

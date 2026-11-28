@@ -3,6 +3,7 @@
 // shared by the physics_*_commands.cpp files.
 // The contract is docs/remote-control.md ("Physics control").
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -17,9 +18,11 @@
 
 #include "engine/core/event_ring.hpp"
 #include "engine/physics/physics_world.hpp"
+#include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/physics_settings.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -98,9 +101,27 @@ namespace {
 
 constexpr int k_max_poll = 2000;
 
-constexpr std::array<core::EventKind, 4> k_event_kinds = {
-    core::EventKind::contact_added, core::EventKind::contact_removed,
-    core::EventKind::trigger_enter, core::EventKind::trigger_exit};
+// Every kind, in enum order (events.poll filters by index).
+constexpr std::array<core::EventKind, core::k_event_kind_count> k_event_kinds = {
+    core::EventKind::contact_added,     core::EventKind::contact_removed,
+    core::EventKind::trigger_enter,     core::EventKind::trigger_exit,
+    core::EventKind::entity_created,    core::EventKind::entity_destroyed,
+    core::EventKind::component_changed, core::EventKind::scene_changed,
+    core::EventKind::scene_loaded,      core::EventKind::selection_changed,
+    core::EventKind::script_changed,    core::EventKind::shader_changed};
+static_assert(static_cast<std::size_t>(core::EventKind::shader_changed) + 1 ==
+              core::k_event_kind_count);
+
+// Codec names of the components a component_changed event names.
+[[nodiscard]] Json component_names_json(std::uint64_t bits) {
+    Json names = Json::array();
+    const auto infos = scene::component_infos();
+    for (std::size_t i = 0; i < infos.size(); ++i) {
+        const auto bit = std::min<std::size_t>(i, scene::SceneChangeLog::other_component_bit);
+        if ((bits & (std::uint64_t{1} << bit)) != 0) names.push_back(std::string(infos[i].name));
+    }
+    return names;
+}
 
 [[nodiscard]] Json event_entity(std::uint32_t id) {
     if (id == core::Event::no_entity) return nullptr;
@@ -127,6 +148,10 @@ constexpr std::array<core::EventKind, 4> k_event_kinds = {
         out["normal"] = Json::array({e.normal[0], e.normal[1], e.normal[2]});
         out["impulse"] = e.impulse;
     }
+    if (e.kind == core::EventKind::component_changed) {
+        out["components"] = component_names_json(e.components);
+    }
+    if (e.kind == core::EventKind::scene_changed) out["count"] = e.components;
     return out;
 }
 
@@ -360,10 +385,12 @@ void register_physics_commands(RpcServer& server, const ContextPtr& ctx) {
                       "{gravity:[x,y,z]} -> {gravity, magnitude}.",
                       [ctx](const Json& p) { return physics_set_gravity(*ctx, p); });
     server.add_method("events.poll",
-                      "Gameplay events after a cursor: {since?=0, max?=200, kinds?:[contact_added|"
-                      "contact_removed|trigger_enter|trigger_exit], entity?} -> {events:[{seq, kind, "
-                      "time_s, entity_a, entity_b, point?, normal?, impulse?}], cursor, more, "
-                      "dropped, oldest_seq, last_seq}.",
+                      "Engine events after a cursor: {since?=0, max?=200, kinds?:[contact_added|"
+                      "contact_removed|trigger_enter|trigger_exit|entity_created|entity_destroyed|"
+                      "component_changed|scene_changed|scene_loaded|selection_changed|"
+                      "script_changed|shader_changed], entity?} -> {events:[{seq, kind, time_s, "
+                      "entity_a, entity_b, point?, normal?, impulse?, components?, count?}], "
+                      "cursor, more, dropped, oldest_seq, last_seq}.",
                       [ctx](const Json& p) { return events_poll(*ctx, p); });
 }
 

@@ -162,6 +162,7 @@ private:
     void dispatch_shortcuts();
     void draw_dockspace();
     void draw_panels();
+    void report_selection();
 
     ui::Appearance appearance_;
     std::string    pending_focus_;
@@ -172,6 +173,8 @@ private:
     bool           use_saved_layout_ = true;
     ThemePreference theme_pref_;
     float          last_dt_ = 0.0F;
+    // Selection last reported to the scene change log (A11.2).
+    entt::entity   reported_selected_ = entt::null;
 };
 
 // ---- Shell parts (one file each) -------------------------------------------

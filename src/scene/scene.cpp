@@ -1,6 +1,7 @@
 // Scene + system scheduler (Phase 4, Slice 4.2).
 
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/scene/world_clock.hpp"
 
@@ -35,7 +36,11 @@ void propagate(entt::registry& reg, entt::entity e, const glm::mat4& parent_worl
 
 } // namespace
 
-Scene::Scene()                           = default;
+Scene::Scene() {
+    // A new scene replaces whatever readers knew (A11.2).
+    attach_change_log(registry_);
+    change_log(registry_)->scene_loaded();
+}
 Scene::~Scene()                          = default;
 Scene::Scene(Scene&&) noexcept           = default;
 Scene& Scene::operator=(Scene&&) noexcept = default;

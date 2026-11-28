@@ -959,7 +959,7 @@ hint to call `sim.play`. Entities are ids or unique names.
 
 | Method | Params | Result |
 |---|---|---|
-| `events.poll` | `{since?=0, max?=200 (1..2000), kinds?:[contact_added\|contact_removed\|trigger_enter\|trigger_exit], entity?}` | `{events:[{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?}], cursor, more, dropped, oldest_seq, last_seq, capacity}` |
+| `events.poll` | `{since?=0, max?=200 (1..2000), kinds?:[<kind>, ...], entity?}`; kinds: physics `contact_added\|contact_removed\|trigger_enter\|trigger_exit`, scene (A11.2) `entity_created\|entity_destroyed\|component_changed\|scene_changed\|scene_loaded\|selection_changed\|script_changed\|shader_changed` | `{events:[{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?}], cursor, more, dropped, oldest_seq, last_seq, capacity}` |
 | `physics.get` | `{entity}` | body: `{entity, name, kind:"body", motion_type, layer, sensor, sleeping, mass, linear_velocity, angular_velocity (deg/s), speed, position, friction, restitution, gravity_factor, linear_damping, angular_damping}`; character: `{kind:"character", position, velocity, on_ground, move, speed, layer}` |
 | `physics.set` | `{entity, linear_velocity?, angular_velocity? (deg/s), motion_type?, gravity_factor? [-10,10], friction? [0,10], restitution? [0,1], linear_damping? [0,100], angular_damping? [0,100], wake?}` | the body as `physics.get`, or `{entity, rebuilt:true, motion_type}` when the change rebuilds it |
 | `physics.apply` | `{entity, impulse \| force \| angular_impulse \| torque, at_point?, duration_s? (force/torque, 0.0001..10, default 1/60)}` | the body as `physics.get` plus `applied` (and `duration_s`) |
@@ -987,6 +987,23 @@ hint to call `sim.play`. Entities are ids or unique names.
   can no longer be read: overwritten by the ring, or lost because a step
   produced more than 4096 callbacks. Filters apply before `max`, and the
   cursor stops after the last event returned when `more` is true.
+- **Scene changes (A11.2).** The scene's change log
+  (`engine/scene/scene_changes.hpp`) records what changed during a frame
+  and flushes it into the same ring once per frame, before the remote
+  poll. Entity creation and removal come from entt signals on `Transform`,
+  component writes from the codec (`apply_component` / `remove_component`:
+  scene files, remote requests, batches) and from the editor inspector,
+  where an edit names no component. Events are coalesced: at most one per
+  entity and frame (`entity_created` wins over edits, an entity created and
+  destroyed in the same frame is not reported), `component_changed` lists
+  the codec names it knows in `components`, and a frame that touches more
+  than 256 entities pushes one `scene_changed` with the `count` instead.
+  `scene_loaded` (a scene file loaded, a new scene, Stop restoring the
+  edit scene) replaces the frame's entity events. `selection_changed` has
+  the editor selection as `entity_a` (null: none). `script_changed` and
+  `shader_changed` follow `script.*` / `shader.*` writes and deletions.
+  `time_s` of scene events is engine run time. quat-mcp turns these events
+  into MCP resource updates.
 - **Bodies.** `physics.*` resolve the entity's `RigidBody`. An entity
   with only a `character` is pointed to `character.move` (`physics.get`
   reads characters). One without a body is told to add `collider` +

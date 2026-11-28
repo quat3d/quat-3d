@@ -16,6 +16,22 @@ std::string_view to_string(EventKind kind) {
         return "trigger_enter";
     case EventKind::trigger_exit:
         return "trigger_exit";
+    case EventKind::entity_created:
+        return "entity_created";
+    case EventKind::entity_destroyed:
+        return "entity_destroyed";
+    case EventKind::component_changed:
+        return "component_changed";
+    case EventKind::scene_changed:
+        return "scene_changed";
+    case EventKind::scene_loaded:
+        return "scene_loaded";
+    case EventKind::selection_changed:
+        return "selection_changed";
+    case EventKind::script_changed:
+        return "script_changed";
+    case EventKind::shader_changed:
+        return "shader_changed";
     }
     return "unknown";
 }

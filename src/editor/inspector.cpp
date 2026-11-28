@@ -30,6 +30,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/scatter.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/world_clock.hpp"
 #include "inspector_world.hpp"
 #include "panels/inspector_parts.hpp"
@@ -533,11 +534,19 @@ bool inspect(panels::InspectorState& state, entt::registry& registry, entt::enti
             I::draw(registry, entity, *component);
         }
     };
+    // In-place widget edits bypass the codec, so report them to the scene
+    // change log here (A11.2): any widget of the section edited this frame
+    // marks the group edited.
+    ImGui::BeginGroup();
     if (grid && ui::begin_property_grid("##grid")) {
         draw_fields();
         ui::end_property_grid();
     } else if (!grid) {
         draw_fields();
+    }
+    ImGui::EndGroup();
+    if (ImGui::IsItemEdited()) {
+        scene::mark_component_changed(registry, entity, codec_name != nullptr ? codec_name : "");
     }
     ImGui::Unindent(ui::scaled(ui::Spacing::xxs));
     ImGui::Dummy(ImVec2(0.0F, ui::scaled(ui::Spacing::xxs)));

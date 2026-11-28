@@ -24,6 +24,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/lens_json.hpp"
 #include "engine/scene/material_override.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/script_component.hpp"
 #include "component_json_internal.hpp"
 #include "component_json_physics.hpp"
@@ -711,9 +712,11 @@ std::vector<std::string_view> component_names(const entt::registry& r, entt::ent
     return out;
 }
 
-std::expected<void, core::Error> apply_component(entt::registry& r, entt::entity e,
-                                                 std::string_view name, const json& v,
-                                                 bool strict) {
+namespace {
+
+std::expected<void, core::Error> apply_component_impl(entt::registry& r, entt::entity e,
+                                                      std::string_view name, const json& v,
+                                                      bool strict) {
     if (!r.valid(e)) return std::unexpected(core::Error{"entity does not exist"});
     const ComponentInfo* info = find_component_info(name);
     if (info == nullptr) {
@@ -1035,7 +1038,7 @@ std::expected<void, core::Error> apply_component(entt::registry& r, entt::entity
     return std::unexpected(core::Error{"component '" + std::string(name) + "' has no decoder"});
 }
 
-bool remove_component(entt::registry& r, entt::entity e, std::string_view name) {
+bool remove_component_impl(entt::registry& r, entt::entity e, std::string_view name) {
     if (!r.valid(e)) return false;
     if (name == "primitive") {
         const bool had = r.remove<Primitive>(e) > 0;
@@ -1076,6 +1079,25 @@ bool remove_component(entt::registry& r, entt::entity e, std::string_view name) 
     if (name == "camera_rig") return r.remove<CameraRig>(e) > 0;
     if (name == "camera_rig_input") return r.remove<CameraRigInput>(e) > 0;
     return false; // transform (not removable) or unknown
+}
+
+} // namespace
+
+// The codec is the funnel for component writes from scene files, remote
+// requests and batches: each successful write is reported to the scene's
+// change log (A11.2, scene_changes.hpp).
+std::expected<void, core::Error> apply_component(entt::registry& r, entt::entity e,
+                                                 std::string_view name, const json& v,
+                                                 bool strict) {
+    auto result = apply_component_impl(r, e, name, v, strict);
+    if (result) mark_component_changed(r, e, name);
+    return result;
+}
+
+bool remove_component(entt::registry& r, entt::entity e, std::string_view name) {
+    const bool removed = remove_component_impl(r, e, name);
+    if (removed) mark_component_changed(r, e, name);
+    return removed;
 }
 
 } // namespace engine::scene

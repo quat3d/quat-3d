@@ -11,12 +11,13 @@
 // every gap: `dropped` counts the sequence numbers after its cursor that it
 // can no longer read, whatever the reason.
 //
-// Physics contacts and trigger overlaps are the first producers: the physics
-// world collects them lock-free on its worker threads and the frame loop
-// pushes them here after each simulation update (main thread). Main thread
-// only: its one producer (publish_physics_events) and its one consumer
-// (events.poll, served from the remote poll) both run there, so it takes no
-// lock (CLAUDE.md: no engine-level mutexes on hot paths).
+// Producers: physics contacts and trigger overlaps (the physics world
+// collects them lock-free on its worker threads and the frame loop pushes
+// them here after each simulation update), and scene changes (A11.2: the
+// scene's SceneChangeLog, coalesced per frame and flushed once per frame,
+// engine/scene/scene_changes.hpp). Main thread only: the producers and the
+// one consumer (events.poll, served from the remote poll) all run there, so
+// it takes no lock (CLAUDE.md: no engine-level mutexes on hot paths).
 
 #include <array>
 #include <cstddef>
@@ -28,7 +29,26 @@
 
 namespace engine::core {
 
-enum class EventKind : std::uint8_t { contact_added, contact_removed, trigger_enter, trigger_exit };
+enum class EventKind : std::uint8_t {
+    // Physics (A10.1).
+    contact_added,
+    contact_removed,
+    trigger_enter,
+    trigger_exit,
+    // Scene changes (A11.2), at most one per entity and frame.
+    entity_created,
+    entity_destroyed,
+    component_changed, // `components` says which, 0 = not known (editor edits)
+    scene_changed,     // too many entity changes in one frame: re-read everything
+    scene_loaded,      // a scene file was loaded or Play / Stop swapped worlds
+    selection_changed, // entity_a = the editor selection (no_entity: none)
+    // Project files (A11.2), changed through the engine.
+    script_changed,
+    shader_changed,
+};
+
+// Number of EventKind values (keep in step with the enum).
+inline constexpr std::size_t k_event_kind_count = 12;
 
 [[nodiscard]] std::string_view to_string(EventKind kind);
 
@@ -43,6 +63,9 @@ struct Event {
     std::array<float, 3> point{};  // world space (contact_added, trigger_enter)
     std::array<float, 3> normal{}; // from a towards b (contact_added)
     float                impulse = 0.0F; // estimated impact impulse, N*s (contact_added)
+    // component_changed: bit i = scene::component_infos()[i] (bit 63 also
+    // stands for every component past 62); scene_changed: entities changed.
+    std::uint64_t        components = 0;
 };
 
 struct EventQueryResult {
