@@ -443,7 +443,7 @@ bool Application::run_frame() {
         // coalesced into at most one event per entity (A11.2).
         QUAT_ZONE_N("scene_changes");
         if (auto* log = engine::scene::change_log(scene_.registry()); log != nullptr) {
-            (void)log->flush(engine::core::event_ring(), frame_time_sum_);
+            (void)log->flush(engine::core::scene_event_ring(), frame_time_sum_);
         }
     }
     remote_->poll();

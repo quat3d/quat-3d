@@ -11,11 +11,14 @@
 // every gap: `dropped` counts the sequence numbers after its cursor that it
 // can no longer read, whatever the reason.
 //
-// Producers: physics contacts and trigger overlaps (the physics world
-// collects them lock-free on its worker threads and the frame loop pushes
-// them here after each simulation update), and scene changes (A11.2: the
-// scene's SceneChangeLog, coalesced per frame and flushed once per frame,
-// engine/scene/scene_changes.hpp). Main thread only: the producers and the
+// Two rings, so one family's traffic never evicts the other's events or
+// counts as the other's `dropped` (A11.2): event_ring() holds physics
+// contacts and trigger overlaps (the physics world collects them lock-free
+// on its worker threads and the frame loop pushes them after each
+// simulation update); scene_event_ring() holds scene changes (the scene's
+// SceneChangeLog, coalesced and flushed once per frame,
+// engine/scene/scene_changes.hpp). Each ring has a random run id, so a
+// reader can tell an engine restart from a quiet ring. Main thread only: the producers and the
 // one consumer (events.poll, served from the remote poll) all run there, so
 // it takes no lock (CLAUDE.md: no engine-level mutexes on hot paths).
 
@@ -103,14 +106,23 @@ public:
     [[nodiscard]] std::uint64_t last_seq() const;
     [[nodiscard]] std::size_t   size() const;
     [[nodiscard]] std::size_t   capacity() const { return capacity_; }
+    // Random per ring instance (so per engine run): a reader whose cursor
+    // came from another run must start again.
+    [[nodiscard]] std::uint64_t run_id() const { return run_id_; }
 
 private:
     const std::size_t  capacity_;
+    const std::uint64_t run_id_;
     std::deque<Event>  events_;
     std::uint64_t      next_seq_ = 1;
 };
 
-// The process-wide ring (created on first use; main thread only).
+// The process-wide physics ring (created on first use; main thread only).
 [[nodiscard]] EventRing& event_ring();
+// The process-wide scene-change ring (created on first use; main thread only).
+[[nodiscard]] EventRing& scene_event_ring();
+
+// Whether `kind` is a scene event (scene_event_ring()) rather than physics.
+[[nodiscard]] bool is_scene_event(EventKind kind);
 
 } // namespace engine::core

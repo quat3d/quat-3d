@@ -23,6 +23,12 @@ void on_transform_destroyed(entt::registry& registry, entt::entity entity) {
     if (auto* log = change_log(registry)) log->entity_destroyed(entity);
 }
 
+// Renames through replace / emplace_or_replace (remote scene.update, scene
+// files). Name is not a codec component, so the event names none.
+void on_name_updated(entt::registry& registry, entt::entity entity) {
+    if (auto* log = change_log(registry)) log->component_changed(entity, {});
+}
+
 } // namespace
 
 SceneChangeLog::EntityChange& SceneChangeLog::touch(entt::entity entity) {
@@ -130,6 +136,7 @@ void attach_change_log(entt::registry& registry) {
     registry.ctx().emplace<SceneChangeLog>();
     registry.on_construct<Transform>().connect<&on_transform_constructed>();
     registry.on_destroy<Transform>().connect<&on_transform_destroyed>();
+    registry.on_update<Name>().connect<&on_name_updated>();
 }
 
 SceneChangeLog* change_log(entt::registry& registry) {

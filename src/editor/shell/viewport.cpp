@@ -23,6 +23,7 @@
 #include "engine/renderer/imgui_pass.hpp" // viewport_texture_id
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 
 namespace engine::editor::shell {
 
@@ -89,6 +90,8 @@ void gizmo(EditorShell& shell, const ImVec2& min, const ImVec2& max) {
         }
         transform->local = glm::inverse(parent_world) * world;
         transform->world = world; // keep overlays in sync until the next tick
+        // An in-place write: report it (A11.2, scene_changes.hpp).
+        scene::mark_component_changed(r, shell.selected, "transform");
     }
 }
 

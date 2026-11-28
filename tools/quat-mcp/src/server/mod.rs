@@ -454,7 +454,9 @@ impl ServerHandler for QuatServer {
         request: SubscribeRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<(), ErrorData> {
-        self.subscriptions.subscribe(&request.uri, context.peer)
+        self.subscriptions
+            .subscribe(&request.uri, context.peer)
+            .await
     }
 
     #[allow(deprecated)] // legacy resources/unsubscribe

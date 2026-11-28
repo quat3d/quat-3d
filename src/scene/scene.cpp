@@ -66,6 +66,16 @@ bool Scene::set_parent(entt::entity child, entt::entity parent) {
         }
     }
 
+    // The child and both parents' Children change (A11.2: reported to the
+    // change log, as the hierarchy is not a codec component).
+    entt::entity old_parent = entt::null;
+    if (const auto* cur = registry_.try_get<Parent>(child)) old_parent = cur->entity;
+    mark_component_changed(registry_, child);
+    if (old_parent != entt::null && registry_.valid(old_parent)) {
+        mark_component_changed(registry_, old_parent);
+    }
+    if (parent != entt::null) mark_component_changed(registry_, parent);
+
     // Detach from the current parent's child list, if any.
     if (auto* cur = registry_.try_get<Parent>(child);
         cur != nullptr && cur->entity != entt::null) {

@@ -19,17 +19,20 @@
 #include <cstdint>
 #include <functional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <nlohmann/json.hpp>
 
 #include "../panels/inspector_parts.hpp"
 #include "../ui/icons.hpp"
 #include "../ui/metrics.hpp"
 #include "../ui/widgets.hpp"
+#include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene_changes.hpp"
 
@@ -87,8 +90,21 @@ bool inspect(panels::InspectorState& state, entt::registry& registry, entt::enti
         }
     };
     // In-place widget edits bypass the codec, so report them to the scene
-    // change log here (A11.2): any widget of the section edited this frame
-    // marks the group edited.
+    // change log here (A11.2). A group is marked edited only while an edited
+    // widget holds the active id; checkboxes and combo selections finish
+    // their edit after it is cleared (or in a popup), so on frames with
+    // click or key input the component's codec encoding is compared too.
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool input_frame = codec_name != nullptr &&
+                             (io.MouseReleased[ImGuiMouseButton_Left] ||
+                              ImGui::IsKeyPressed(ImGuiKey_Space, false) ||
+                              ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                              ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+    const std::string only[] = {codec_name != nullptr ? codec_name : ""};
+    const auto encoded = [&] {
+        return scene::encode_components(registry, entity, {.only = only});
+    };
+    const nlohmann::json before = input_frame ? encoded() : nlohmann::json();
     ImGui::BeginGroup();
     if (grid && ui::begin_property_grid("##grid")) {
         draw_fields();
@@ -97,7 +113,7 @@ bool inspect(panels::InspectorState& state, entt::registry& registry, entt::enti
         draw_fields();
     }
     ImGui::EndGroup();
-    if (ImGui::IsItemEdited()) {
+    if (ImGui::IsItemEdited() || (input_frame && encoded() != before)) {
         scene::mark_component_changed(registry, entity, codec_name != nullptr ? codec_name : "");
     }
     ImGui::Unindent(ui::scaled(ui::Spacing::xxs));

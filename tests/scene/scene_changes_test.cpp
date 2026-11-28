@@ -7,6 +7,7 @@
 
 #include "engine/core/event_ring.hpp"
 #include "engine/scene/component_json.hpp"
+#include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_changes.hpp"
 
@@ -147,6 +148,35 @@ TEST(SceneChanges, MovedScenesKeepReporting) {
     const auto events = drain(scene, ring);
     ASSERT_EQ(events.size(), 1U);
     EXPECT_EQ(events[0].entity_a, id(e));
+}
+
+TEST(SceneChanges, ReparentsAndRenamesAreReported) {
+    Scene scene;
+    EventRing ring(64);
+    const entt::entity a = scene.create_entity("A");
+    const entt::entity b = scene.create_entity("B");
+    const entt::entity child = scene.create_entity("Child");
+    ASSERT_TRUE(scene.set_parent(child, a));
+    (void)drain(scene, ring);
+
+    // Moving the child touches it and both parents' child lists.
+    ASSERT_TRUE(scene.set_parent(child, b));
+    auto events = drain(scene, ring);
+    ASSERT_EQ(events.size(), 3U);
+    for (const Event& e : events) EXPECT_EQ(e.kind, EventKind::component_changed);
+    EXPECT_EQ(events[0].entity_a, id(a));
+    EXPECT_EQ(events[1].entity_a, id(b));
+    EXPECT_EQ(events[2].entity_a, id(child));
+
+    // A refused re-parent (a cycle) reports nothing.
+    EXPECT_FALSE(scene.set_parent(b, child));
+    EXPECT_TRUE(drain(scene, ring).empty());
+
+    // Renames through the registry (remote scene.update, scene files).
+    scene.registry().emplace_or_replace<engine::scene::Name>(a, "Renamed");
+    events = drain(scene, ring);
+    ASSERT_EQ(events.size(), 1U);
+    EXPECT_EQ(events[0].entity_a, id(a));
 }
 
 TEST(SceneChanges, EventKindsHaveNames) {

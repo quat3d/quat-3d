@@ -23,9 +23,9 @@ use serde_json::{Value, json};
 
 const POLL: Duration = Duration::from_millis(20);
 
-/// The engine's event ring, as the mock serves it.
+/// The engine's scene event ring, as the mock serves it, with its run id.
 #[derive(Clone, Default)]
-struct Ring(Arc<Mutex<Vec<Value>>>);
+struct Ring(Arc<Mutex<Vec<Value>>>, Arc<Mutex<String>>);
 
 impl Ring {
     fn push(&self, kind: &str, entity: Option<u64>, name: Option<&str>) {
@@ -39,7 +39,12 @@ impl Ring {
         let ring = self.clone();
         move |method, params| match method {
             "events.poll" => {
+                assert_eq!(
+                    params["stream"], "scene",
+                    "subscriptions read the scene stream"
+                );
                 let events = ring.0.lock().unwrap();
+                let run = ring.1.lock().unwrap().clone();
                 let since = params["since"].as_u64().unwrap_or(0);
                 let wanted: Vec<String> = params["kinds"]
                     .as_array()
@@ -62,7 +67,7 @@ impl Ring {
                     .collect();
                 Action::Reply(json!({"events": page, "cursor": last, "more": false,
                                      "dropped": 0, "oldest_seq": 1, "last_seq": last,
-                                     "capacity": 8192}))
+                                     "capacity": 8192, "stream": "scene", "run": run}))
             }
             "script.list" => Action::Reply(json!({"running": false, "scripts": []})),
             "shader.list" => Action::Reply(json!({"can_compile": true, "shaders": []})),
@@ -200,6 +205,20 @@ async fn legacy_subscribe_notifies_and_rate_limits() {
     client.cancel().await.unwrap();
 }
 
+/// The next notification of a listen stream, as a URI (or "list").
+async fn next_uri(sub: &mut rmcp::service::Subscription) -> String {
+    let n = tokio::time::timeout(Duration::from_secs(3), sub.next())
+        .await
+        .expect("a notification in time")
+        .expect("stream open")
+        .expect("notification");
+    match n {
+        ServerNotification::ResourceUpdatedNotification(n) => n.params.uri,
+        ServerNotification::ResourceListChangedNotification(_) => "list".to_owned(),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn listen_streams_updates_and_list_changes() {
     let ring = Ring::default();
@@ -217,23 +236,19 @@ async fn listen_streams_updates_and_list_changes() {
             "quat://script/coin.lua".to_owned()
         ])
     );
-    settle().await;
+    // The stream starts with one update per subscribed URI.
+    let mut initial = vec![next_uri(&mut sub).await, next_uri(&mut sub).await];
+    initial.sort();
+    assert_eq!(initial, ["quat://entity/7", "quat://script/coin.lua"]);
+    tokio::time::sleep(Duration::from_millis(600)).await; // past the rate limit
 
     ring.push("component_changed", Some(7), Some("Lamp"));
     ring.push("script_changed", None, None);
-    let mut got = Vec::new();
-    while got.len() < 3 {
-        let next = tokio::time::timeout(Duration::from_secs(3), sub.next())
-            .await
-            .expect("a notification in time")
-            .expect("stream open")
-            .expect("notification");
-        got.push(match next {
-            ServerNotification::ResourceUpdatedNotification(n) => n.params.uri,
-            ServerNotification::ResourceListChangedNotification(_) => "list".into(),
-            other => panic!("unexpected {other:?}"),
-        });
-    }
+    let mut got = vec![
+        next_uri(&mut sub).await,
+        next_uri(&mut sub).await,
+        next_uri(&mut sub).await,
+    ];
     got.sort();
     assert_eq!(got, ["list", "quat://entity/7", "quat://script/coin.lua"]);
     drop(sub);
@@ -254,11 +269,63 @@ async fn an_engine_restart_refreshes_everything() {
         .await
         .expect("subscribe");
     settle().await;
-    // A new engine run: its sequence numbers start again below the cursor.
-    ring.0.lock().unwrap().clear();
-    ring.push("entity_created", Some(1), None);
+    // A new engine run with more events than the old cursor: only its run
+    // id gives the restart away.
+    *ring.1.lock().unwrap() = "second-run".into();
+    for i in 0..12 {
+        ring.push("entity_created", Some(i), None);
+    }
     let seen = watcher.wait_for(2).await;
     assert!(seen.contains(&"quat://shader/lava".to_owned()), "{seen:?}");
     assert!(seen.contains(&"list".to_owned()), "{seen:?}");
     client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_change_right_after_subscribing_is_reported() {
+    // No settle: the stream position is taken before subscribe returns.
+    for v in [ProtocolVersion::V_2025_11_25, ProtocolVersion::V_2026_07_28] {
+        let ring = Ring::default();
+        ring.push("component_changed", Some(1), Some("Old"));
+        let engine = MockEngine::start(None, ring.handler()).await;
+        if v.has_initialize() {
+            let watcher = Watcher::default();
+            let client = connect(&engine, watcher.clone(), v.clone()).await;
+            client
+                .subscribe(SubscribeRequestParams::new("quat://entity/My Tower"))
+                .await
+                .expect("subscribe");
+            ring.push("component_changed", Some(4), Some("My Tower"));
+            let seen = watcher.wait_for(1).await;
+            assert_eq!(
+                seen,
+                ["quat://entity/My Tower"],
+                "{v}: as the client wrote it"
+            );
+            client.cancel().await.unwrap();
+        } else {
+            let client = connect(&engine, (), v.clone()).await;
+            let filter = SubscriptionFilter::builder()
+                .resource_subscription("quat://entity/4")
+                .build();
+            let mut sub = client.listen(filter).await.expect("listen");
+            // A change racing the acknowledgment is covered by the stream's
+            // initial update; a later one gets its own.
+            ring.push("component_changed", Some(4), Some("Lamp"));
+            for round in 0..2 {
+                let next = tokio::time::timeout(Duration::from_secs(3), sub.next())
+                    .await
+                    .expect("a notification in time")
+                    .expect("stream open")
+                    .expect("notification");
+                let ServerNotification::ResourceUpdatedNotification(n) = next else {
+                    panic!("unexpected {next:?}");
+                };
+                assert_eq!(n.params.uri, "quat://entity/4", "{v} round {round}");
+                ring.push("component_changed", Some(4), Some("Lamp"));
+            }
+            drop(sub);
+            client.cancel().await.unwrap();
+        }
+    }
 }

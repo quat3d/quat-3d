@@ -59,8 +59,18 @@ enum Sink {
 #[derive(Debug)]
 struct Subscriber {
     sink: Sink,
-    uris: BTreeSet<String>,
+    /// Normalised URI (see `resources::normalize_uri`) -> the URI as the
+    /// client wrote it, which its notifications must carry.
+    uris: BTreeMap<String, String>,
     list_changed: bool,
+}
+
+/// Where the scene stream was read up to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Cursor {
+    seq: u64,
+    /// The ring's run id: a different one means the engine restarted.
+    run: Option<String>,
 }
 
 /// Which subscriber an id names.
@@ -77,8 +87,9 @@ struct State {
     subscribers: BTreeMap<Key, Subscriber>,
     next_listen: u64,
     task: Option<JoinHandle<()>>,
-    /// Last event sequence number read; `None` before the first read.
-    cursor: Option<u64>,
+    /// Where the scene stream was read up to; `None` until the engine
+    /// answered once.
+    cursor: Option<Cursor>,
     pending: BTreeSet<String>,
     last_sent: BTreeMap<String, Instant>,
 }
@@ -101,6 +112,8 @@ struct Page {
     #[serde(default)]
     dropped: u64,
     last_seq: u64,
+    #[serde(default)]
+    run: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -135,20 +148,29 @@ impl Subscriptions {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Legacy `resources/subscribe`.
+    /// Legacy `resources/subscribe`. Returns once the stream position is
+    /// taken, so a change made right after it is reported. (While the engine
+    /// is not reachable the position is taken on its first answer.)
     ///
     /// # Errors
     /// `uri` names nothing that changes.
-    pub fn subscribe(self: &Arc<Self>, uri: &str, peer: Peer<RoleServer>) -> Result<(), ErrorData> {
+    pub async fn subscribe(
+        self: &Arc<Self>,
+        uri: &str,
+        peer: Peer<RoleServer>,
+    ) -> Result<(), ErrorData> {
         check(uri)?;
+        self.take_cursor().await;
         let mut state = self.lock();
         let entry = state.subscribers.entry(Key::Legacy).or_insert(Subscriber {
             sink: Sink::Peer(peer.clone()),
-            uris: BTreeSet::new(),
+            uris: BTreeMap::new(),
             list_changed: true,
         });
         entry.sink = Sink::Peer(peer);
-        entry.uris.insert(uri.to_owned());
+        entry
+            .uris
+            .insert(resources::normalize_uri(uri), uri.to_owned());
         self.ensure_task(&mut state);
         Ok(())
     }
@@ -157,10 +179,28 @@ impl Subscriptions {
     pub fn unsubscribe(&self, uri: &str) {
         let mut state = self.lock();
         if let Some(s) = state.subscribers.get_mut(&Key::Legacy) {
-            s.uris.remove(uri);
+            s.uris.remove(&resources::normalize_uri(uri));
             if s.uris.is_empty() {
                 state.subscribers.remove(&Key::Legacy);
             }
+        }
+    }
+
+    /// Take the scene stream's position now, unless one is held.
+    async fn take_cursor(&self) {
+        if self.lock().cursor.is_some() {
+            return;
+        }
+        let params = json!({"stream": "scene", "since": 0, "max": 1, "kinds": EventKind::SCENE});
+        let Ok(reply) = self.engine.call("events.poll", Some(params)).await else {
+            return;
+        };
+        if let Ok(page) = serde_json::from_value::<Page>(reply) {
+            let mut state = self.lock();
+            state.cursor.get_or_insert(Cursor {
+                seq: page.last_seq,
+                run: page.run,
+            });
         }
     }
 
@@ -183,10 +223,23 @@ impl Subscriptions {
     }
 
     /// Register a listen stream; returns the key to drop it with.
+    ///
+    /// rmcp acknowledges a `subscriptions/listen` before this runs, so a
+    /// change can land between the acknowledgment and the registration. The
+    /// stream therefore starts with one update for each subscribed URI
+    /// (rate limited like the rest): a spurious update costs the client one
+    /// re-read, a lost one would leave it stale.
     fn listen(self: &Arc<Self>, accepted: &SubscriptionFilter, sink: SubscriptionSink) -> Key {
         let mut state = self.lock();
         let key = Key::Listen(state.next_listen);
         state.next_listen += 1;
+        let initial: Vec<String> = accepted
+            .resource_subscriptions
+            .iter()
+            .flatten()
+            .map(|u| resources::normalize_uri(u))
+            .collect();
+        state.pending.extend(initial);
         state.subscribers.insert(
             key,
             Subscriber {
@@ -195,7 +248,7 @@ impl Subscriptions {
                     .resource_subscriptions
                     .iter()
                     .flatten()
-                    .cloned()
+                    .map(|u| (resources::normalize_uri(u), u.clone()))
                     .collect(),
                 list_changed: accepted.resources_list_changed == Some(true),
             },
@@ -206,6 +259,7 @@ impl Subscriptions {
 
     /// Serve one `subscriptions/listen` stream until the client cancels it.
     pub async fn serve_listen(self: &Arc<Self>, context: rmcp::service::SubscriptionContext) {
+        self.take_cursor().await;
         let key = self.listen(context.accepted(), context.sink().clone());
         context.cancelled().await;
         self.lock().subscribers.remove(&key);
@@ -240,9 +294,10 @@ impl Subscriptions {
     /// Read every new scene event into `pending`.
     async fn read_events(&self) {
         loop {
-            let since = self.lock().cursor;
+            let since = self.lock().cursor.clone();
             let params = json!({
-                "since": since.unwrap_or(0),
+                "stream": "scene",
+                "since": since.as_ref().map_or(0, |c| c.seq),
                 "max": POLL_MAX,
                 "kinds": EventKind::SCENE,
             });
@@ -257,15 +312,26 @@ impl Subscriptions {
             match since {
                 // First read: start after what happened before anyone asked.
                 None => {
-                    state.cursor = Some(page.last_seq);
+                    state.cursor = Some(Cursor {
+                        seq: page.last_seq,
+                        run: page.run,
+                    });
                     return;
                 }
-                // The engine restarted (its sequence numbers start over) or
-                // events were lost: anything may have changed.
-                Some(c) if c > page.last_seq || page.dropped > 0 => {
+                // The engine restarted (another ring run; or, from an engine
+                // without run ids, sequence numbers that start over) or events
+                // were lost: anything may have changed.
+                Some(c)
+                    if c.run.is_some() && page.run.is_some() && c.run != page.run
+                        || c.seq > page.last_seq
+                        || page.dropped > 0 =>
+                {
                     let all = everything(&state);
                     state.pending.extend(all);
-                    state.cursor = Some(page.last_seq);
+                    state.cursor = Some(Cursor {
+                        seq: page.last_seq,
+                        run: page.run,
+                    });
                     return;
                 }
                 Some(_) => {}
@@ -274,7 +340,10 @@ impl Subscriptions {
             for event in &page.events {
                 state.pending.extend(affected(&subscribed, event));
             }
-            state.cursor = Some(page.cursor);
+            state.cursor = Some(Cursor {
+                seq: page.cursor,
+                run: page.run,
+            });
             if !page.more {
                 return;
             }
@@ -297,7 +366,7 @@ impl Subscriptions {
                 state.last_sent.insert(uri.clone(), now);
             }
             state.last_sent.retain(|_, t| now - *t < MIN_GAP * 4);
-            let targets: Vec<(Key, Sink, BTreeSet<String>, bool)> = state
+            let targets: Vec<(Key, Sink, BTreeMap<String, String>, bool)> = state
                 .subscribers
                 .iter()
                 .map(|(k, s)| (*k, s.sink.clone(), s.uris.clone(), s.list_changed))
@@ -313,7 +382,11 @@ impl Subscriptions {
                 let ok = if uri == LIST_KEY {
                     !list_changed || notify_list_changed(&sink).await
                 } else {
-                    !uris.contains(uri) || notify_updated(&sink, uri).await
+                    // Notified with the URI as the client wrote it.
+                    match uris.get(uri) {
+                        Some(original) => notify_updated(&sink, original).await,
+                        None => true,
+                    }
                 };
                 if !ok {
                     gone.push(key);
@@ -353,7 +426,7 @@ fn subscribed(state: &State) -> BTreeSet<String> {
     state
         .subscribers
         .values()
-        .flat_map(|s| s.uris.iter().cloned())
+        .flat_map(|s| s.uris.keys().cloned())
         .collect()
 }
 

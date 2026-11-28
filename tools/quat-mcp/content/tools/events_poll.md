@@ -1,6 +1,6 @@
 Read the engine's event feed: what collided with what, and what changed in the scene. Each event is `{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?}`.
 
-Physics events:
+Physics events (the default `stream`, `"physics"`):
 
 - `contact_added`: two bodies started touching. It carries the world `point`, the `normal` (from a towards b) and `impulse`, the estimated impact in N·s (mass × speed change); a hard hit is large, a gentle touch near 0.
 - `contact_removed`: they stopped touching, or one was removed. A body falling asleep does not end its contacts.
@@ -8,7 +8,7 @@ Physics events:
 
 `entity_a` / `entity_b` are null for bodies no entity owns (terrain). Physics events come only from a running simulation (`sim_play`).
 
-Scene events (at most one per entity and frame, also outside Play):
+Scene events, read with `stream: "scene"` (a feed of their own, with its own `cursor`, so heavy scene editing never pushes contacts out; at most one per entity and frame, also outside Play):
 
 - `entity_created` / `entity_destroyed`: `entity_a` was added or removed.
 - `component_changed`: `entity_a`'s `components` (codec names) were written or removed; an editor inspector edit lists none.
@@ -17,7 +17,7 @@ Scene events (at most one per entity and frame, also outside Play):
 - `selection_changed`: the editor selection is now `entity_a` (null: nothing).
 - `script_changed` / `shader_changed`: a Lua script or material shader was written or deleted.
 
-To be told about changes instead of polling, subscribe to the `quat://` resources.
+Kinds of the other stream are refused. Each reply names its `stream` and `run`, an id that changes when the engine restarts (start again from cursor 0 then). To be told about scene changes instead of polling, subscribe to the `quat://` resources.
 
 Read it incrementally. Pass the `cursor` from the previous reply as `since` to get only new events. `more: true` means call again from `cursor`. `dropped` counts events you can no longer read because the ring (`capacity` events) overwrote them or the physics step had too many to record. Filter with `kinds` and with `entity` (id or name, matching either side).
 

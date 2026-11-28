@@ -321,8 +321,14 @@ with `server/discover`, and 2025-11-25 clients (and older) with the
 - **Subscriptions.** `quat://scene/summary`, `quat://entity/…`,
   `quat://script/…` and `quat://shader/…` can be subscribed to, with
   `resources/subscribe` (2025-11-25) or a `subscriptions/listen` stream
-  (2026-07-28). While anyone is subscribed, quat-mcp tails the engine's
-  scene events (`events.poll`, see
+  (2026-07-28). The stream position is taken before `resources/subscribe`
+  returns, so a change right after it is reported; a listen stream starts
+  with one update per subscribed URI (its acknowledgment precedes the
+  registration, and that update covers changes in between). URIs match
+  however they are escaped (`quat://entity/My Tower` and
+  `quat://entity/My%20Tower` are one subscription) and notifications carry
+  the URI as the client wrote it. While anyone is subscribed, quat-mcp
+  tails the engine's scene events (`events.poll` `stream: "scene"`, see
   [Scene changes](../../docs/remote-control.md#physics-control-roadmap-a101))
   every 250 ms and sends `notifications/resources/updated` for the URIs they
   touch: an entity by id or name when it is created, destroyed or edited,
@@ -331,8 +337,8 @@ with `server/discover`, and 2025-11-25 clients (and older) with the
   500 ms, with the changes in between coalesced. The resource list names
   the project's scripts and authored shaders while quat-mcp is connected to
   the engine; `notifications/resources/list_changed` follows their changes.
-  After an engine restart or lost events, every subscribed URI is
-  notified.
+  After an engine restart (the ring's `run` id changes) or lost events,
+  every subscribed URI is notified.
 - **Icons.** The server and every tool group have an SVG icon (`icons/`),
   served as data URIs in a light- and a dark-theme colour.
 

@@ -9,8 +9,10 @@ use rmcp::model::{
     CompleteRequestParams, CompleteResult, CompletionInfo, ContentBlock, ReadResourceResult,
     Reference, Resource, ResourceContents, ResourceTemplate,
 };
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::outputs;
 use super::policy::Link;
 use super::{QuatServer, SCENE_SUMMARY_URI, SCRIPTING_REFERENCE_URI};
 use crate::client::EngineError;
@@ -80,6 +82,26 @@ pub fn entity_uri(id: u64) -> String {
 #[must_use]
 pub fn entity_name_uri(name: &str) -> String {
     format!("{ENTITY_PREFIX}{}", utf8_percent_encode(name, SEGMENT))
+}
+
+/// `uri` in the encoding this server produces (decoded, then re-encoded),
+/// so subscriptions match however a client escaped it. Other URIs, and
+/// ones that do not decode, are returned unchanged.
+#[must_use]
+pub fn normalize_uri(uri: &str) -> String {
+    let decoded = |rest: &str| decode(rest).ok().filter(|d| !d.is_empty());
+    if let Some(name) = uri.strip_prefix(ENTITY_PREFIX).and_then(decoded) {
+        return name
+            .parse::<u64>()
+            .map_or_else(|_| entity_name_uri(&name), entity_uri);
+    }
+    if let Some(path) = uri.strip_prefix(SCRIPT_PREFIX).and_then(decoded) {
+        return script_uri(&path);
+    }
+    if let Some(name) = uri.strip_prefix(SHADER_PREFIX).and_then(decoded) {
+        return shader_uri(&name);
+    }
+    uri.to_owned()
 }
 
 /// `quat://script/<path>`.
@@ -233,19 +255,17 @@ impl QuatServer {
             return Vec::new();
         }
         let mut out: Vec<Resource> = self
-            .names("script.list", json!({}), "scripts", "path")
+            .script_paths()
             .await
             .into_iter()
             .map(|p| Resource::new(script_uri(&p), p).with_mime_type("text/x-lua"))
             .collect();
-        if let Ok(reply) = self.engine.call("shader.list", None).await {
-            let shaders = reply.get("shaders").and_then(Value::as_array);
-            out.extend(shaders.into_iter().flatten().filter_map(|s| {
-                let builtin = s.get("builtin").and_then(Value::as_bool).unwrap_or(false);
-                let name = s.get("name").and_then(Value::as_str).filter(|_| !builtin)?;
-                Some(Resource::new(shader_uri(name), name).with_mime_type("text/x-slang"))
-            }));
-        }
+        out.extend(
+            self.shader_names(true)
+                .await
+                .into_iter()
+                .map(|n| Resource::new(shader_uri(&n), n).with_mime_type("text/x-slang")),
+        );
         out
     }
 
@@ -260,14 +280,7 @@ impl QuatServer {
         let values = match (&request.r#ref, request.argument.name.as_str()) {
             (Reference::Resource(r), "entity") if r.uri == ENTITY_TEMPLATE => {
                 // Only unique names resolve as `{entity}`.
-                let names = self
-                    .names(
-                        "scene.list",
-                        json!({"name_contains": prefix, "limit": 200}),
-                        "entities",
-                        "name",
-                    )
-                    .await;
+                let names = self.entity_names(prefix).await;
                 let mut seen = std::collections::BTreeMap::<String, usize>::new();
                 for n in &names {
                     *seen.entry(n.clone()).or_default() += 1;
@@ -278,12 +291,10 @@ impl QuatServer {
                     .collect()
             }
             (Reference::Resource(r), "path") if r.uri == SCRIPT_TEMPLATE => {
-                self.names("script.list", json!({}), "scripts", "path")
-                    .await
+                self.script_paths().await
             }
             (Reference::Resource(r), "name") if r.uri == SHADER_TEMPLATE => {
-                self.names("shader.list", json!({}), "shaders", "name")
-                    .await
+                self.shader_names(false).await
             }
             (Reference::Resource(r), arg) => {
                 return Err(ErrorData::invalid_params(
@@ -311,20 +322,45 @@ impl QuatServer {
         Ok(CompleteResult::new(completion))
     }
 
-    /// The string field `field` of every element of `list` in `method`'s reply.
-    async fn names(&self, method: &str, params: Value, list: &str, field: &str) -> Vec<String> {
-        let Ok(reply) = self.engine.call(method, Some(params)).await else {
-            return Vec::new();
-        };
-        reply
-            .get(list)
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|i| i.get(field).and_then(Value::as_str))
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
+    /// `method`'s reply as the typed result `T`, if the engine answers with one.
+    async fn fetch<T: DeserializeOwned>(&self, method: &str, params: Value) -> Option<T> {
+        let reply = self.engine.call(method, Some(params)).await.ok()?;
+        serde_json::from_value(reply).ok()
+    }
+
+    /// Names of up to 200 entities whose name contains `fragment`.
+    async fn entity_names(&self, fragment: &str) -> Vec<String> {
+        let params = json!({"name_contains": fragment, "limit": 200});
+        self.fetch::<outputs::SceneList>("scene.list", params)
+            .await
+            .map(|l| {
+                l.entities
+                    .into_iter()
+                    .map(|e| e.name)
+                    .filter(|n| !n.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Every script's path.
+    async fn script_paths(&self) -> Vec<String> {
+        self.fetch::<outputs::ScriptList>("script.list", json!({}))
+            .await
+            .map(|l| l.scripts.into_iter().map(|s| s.path).collect())
+            .unwrap_or_default()
+    }
+
+    /// Every material shader's name (only the authored ones when
+    /// `authored_only`).
+    async fn shader_names(&self, authored_only: bool) -> Vec<String> {
+        self.fetch::<outputs::ShaderList>("shader.list", json!({}))
+            .await
+            .map(|l| {
+                l.shaders
+                    .into_iter()
+                    .filter(|s| !(authored_only && s.builtin))
+                    .map(|s| s.name)
                     .collect()
             })
             .unwrap_or_default()
@@ -349,6 +385,28 @@ mod tests {
         assert_eq!(shader_uri("lava"), "quat://shader/lava");
         assert_eq!(entity_ref("12"), json!(12));
         assert_eq!(entity_ref("Tower"), json!("Tower"));
+    }
+
+    #[test]
+    fn uris_normalize_to_one_spelling() {
+        assert_eq!(
+            normalize_uri("quat://entity/My Tower"),
+            "quat://entity/My%20Tower"
+        );
+        assert_eq!(
+            normalize_uri("quat://entity/My%20Tower"),
+            "quat://entity/My%20Tower"
+        );
+        assert_eq!(normalize_uri("quat://entity/My%2a"), "quat://entity/My%2A");
+        assert_eq!(normalize_uri("quat://entity/7"), "quat://entity/7");
+        assert_eq!(
+            normalize_uri("quat://script/ai/a b.lua"),
+            "quat://script/ai/a%20b.lua"
+        );
+        assert_eq!(
+            normalize_uri("quat://scene/summary"),
+            "quat://scene/summary"
+        );
     }
 
     #[test]

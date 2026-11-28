@@ -20,10 +20,14 @@
 // functions that write components (the codec's apply_component /
 // remove_component) reach it without a Scene; Scene's constructor attaches
 // it. Entity creation and destruction are seen through entt signals on
-// Transform (every scene node has one), connected as free functions so a
-// moved registry keeps working. Writes that bypass the codec (editor
-// widgets, which edit components in place) report themselves with
-// mark_component_changed. Main thread only, like the registry.
+// Transform (every scene node has one), renames through Name updates, all
+// connected as free functions so a moved registry keeps working.
+// Scene::set_parent reports the child and both parents. Writes that bypass
+// the codec (editor widgets, the viewport gizmo, in-place renames) report
+// themselves with mark_component_changed. Not reported, by design: the
+// simulation's own writes (physics and animation syncing Transform, script
+// set_position / velocity) — they change every frame of Play and are read
+// with debug_watch / physics_get. Main thread only, like the registry.
 
 #include <cstddef>
 #include <cstdint>

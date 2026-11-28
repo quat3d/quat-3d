@@ -22,6 +22,7 @@
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 
 namespace engine::editor::panels {
 
@@ -261,7 +262,9 @@ void entity_header(scene::Scene& scene, entt::entity entity) {
     if (name != nullptr) {
         ui::FontScope heading(ui::FontRole::heading);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - id_w);
-        ImGui::InputTextWithHint("##entity_name", "Entity name", &name->value);
+        if (ImGui::InputTextWithHint("##entity_name", "Entity name", &name->value)) {
+            scene::mark_component_changed(scene.registry(), entity); // in-place rename (A11.2)
+        }
         ui::item_tooltip("Entity name (F2 renames it in the Hierarchy too)");
     }
     ImGui::SameLine();
