@@ -28,7 +28,9 @@ std::expected<void, core::Error> register_season(ComponentRegistry& registry) {
                                     "year or held; drives the weather from the climate",
                          .addable = true,
                          .writable = true,
-                         .order = 2110};
+                         .order = 2110,
+                         // Derived from the clock's Sun: listed after it.
+                         .after = {"world_clock"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         return json(encode_season(r.get<SeasonState>(e)));
     };
