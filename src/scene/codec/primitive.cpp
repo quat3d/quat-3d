@@ -27,7 +27,8 @@ std::expected<void, core::Error> register_primitive(ComponentRegistry& registry)
                          .summary = "Procedural shape (cube, sphere, plane, cylinder, cone, capsule) with a PBR colour or a material shader",
                          .addable = true,
                          .writable = true,
-                         .order = 200};
+                         .order = 200,
+                         .after = {"transform"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const Primitive& p = r.get<Primitive>(e);
         return json(primitive_fields_json(p));

@@ -90,15 +90,16 @@ void decode(JsonFields& f, DynamicMesh& m) {
 } // namespace
 
 std::expected<void, core::Error> register_dynamic_mesh(ComponentRegistry& registry) {
-    // After primitive (200), before material (300): both build the MeshRenderer
-    // that the material overrides.
+    // Between primitive (200) and material (300): like a primitive it builds
+    // the MeshRenderer that a material overrides (material lists it in after).
     ComponentCodec codec{.name = "dynamic_mesh",
                          .summary = "Runtime-generated mesh: an id in the dynamic mesh store, an optional "
                                     "generator spec (roof, sweep, extrude, stone), a flat material and an "
                                     "optional static mesh collider",
                          .addable = true,
                          .writable = true,
-                         .order = 250};
+                         .order = 250,
+                         .after = {"transform"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         return encode(r.get<DynamicMesh>(e));
     };

@@ -1,4 +1,5 @@
 #include <cmath>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -84,6 +85,43 @@ TEST(GeometryPolygon, OffsetGrowsAndShrinks) {
     auto split = offset(*d, -0.75);
     ASSERT_OK(split);
     EXPECT_EQ(split->size(), 2U);
+}
+
+// Work is bounded: a fine arc tolerance on a large delta, or too many input
+// points, is refused with a precise error instead of allocating without end.
+TEST(GeometryPolygon, RefusesUnboundedWork) {
+    const PolygonSet square{Polygon{rect(0, 0, 10, 10), {}}};
+    OffsetOptions round;
+    round.join = JoinType::round;
+    round.arc_tolerance = 1e-12;
+    auto fine = offset(square, 1000.0, round);
+    ASSERT_ERR(fine);
+    EXPECT_NE(fine.error().message.find("too fine"), std::string::npos) << fine.error().message;
+    // The suggested tolerance is accepted.
+    round.arc_tolerance = 1000.0 * (1.0 - std::cos(3.14159265358979323846 / kPolygonMaxArcSteps)) * 1.01;
+    EXPECT_OK(offset(square, 1000.0, round));
+    // The default tolerance on a building-sized offset is fine, and miter
+    // joins never subdivide.
+    EXPECT_OK(offset(square, 2.0, OffsetOptions{.join = JoinType::round}));
+    EXPECT_OK(offset(square, 1000.0, OffsetOptions{.join = JoinType::miter, .arc_tolerance = 1e-12}));
+    // Many corners at the finest allowed tolerance: the estimated output is
+    // over the limit.
+    Polygon zigzag;
+    for (int i = 0; i < 20000; ++i) {
+        zigzag.outer.push_back({i * 0.01, (i % 2) * 0.01});
+    }
+    zigzag.outer.push_back({200.0, -5.0});
+    zigzag.outer.push_back({0.0, -5.0});
+    round.arc_tolerance = 50.0 * (1.0 - std::cos(3.14159265358979323846 / kPolygonMaxArcSteps)) * 1.01;
+    auto many = offset(PolygonSet{zigzag}, 50.0, round);
+    ASSERT_ERR(many);
+    EXPECT_NE(many.error().message.find("points"), std::string::npos) << many.error().message;
+    // Point count.
+    std::vector<Ring> huge{Ring(kPolygonMaxPoints + 1, glm::dvec2(0.0))};
+    auto refused = repair(huge);
+    ASSERT_ERR(refused);
+    EXPECT_NE(refused.error().message.find("limit"), std::string::npos);
+    EXPECT_ERR(boolean(BooleanOp::unite, PolygonSet{Polygon{huge[0], {}}}, square));
 }
 
 TEST(GeometryPolygon, Booleans) {

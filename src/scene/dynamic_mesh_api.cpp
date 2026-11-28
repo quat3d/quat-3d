@@ -16,6 +16,7 @@ using Json = nlohmann::json;
 
 constexpr std::size_t k_max_polygons = 256;
 constexpr std::size_t k_max_ring_points = 4096;
+constexpr std::size_t k_max_total_points = std::size_t{1} << 18; // subject + clip, under kPolygonMaxPoints
 constexpr std::size_t k_max_raw_vertices = std::size_t{1} << 18;
 
 std::unexpected<core::Error> fail(std::string message) { return std::unexpected(core::make_error(std::move(message))); }
@@ -34,7 +35,10 @@ Json ring_json(const geometry::Ring& ring) {
     return out;
 }
 
-std::expected<geometry::PolygonSet, core::Error> read_polygons(const Json* v, std::string_view key) {
+// `total` counts the points read so far across the call's polygon lists, so
+// subject and clip share the kernel's per-call limit.
+std::expected<geometry::PolygonSet, core::Error> read_polygons(const Json* v, std::string_view key,
+                                                               std::size_t& total) {
     geometry::PolygonSet set;
     if (v == nullptr || v->is_null()) {
         return set;
@@ -59,6 +63,13 @@ std::expected<geometry::PolygonSet, core::Error> read_polygons(const Json* v, st
         }
         if (auto done = f.finish(); !done) {
             return std::unexpected(done.error());
+        }
+        total += p.outer.size();
+        for (const geometry::Ring& hole : p.holes) {
+            total += hole.size();
+        }
+        if (total > k_max_total_points) {
+            return fail(std::format("{}: the polygons hold more than {} points together", key, k_max_total_points));
         }
         set.push_back(std::move(p));
     }
@@ -174,8 +185,9 @@ std::expected<Json, core::Error> geometry_polygon(const Json& params) {
         .number("miter_limit", options.miter_limit, 1.0, 100.0)
         .number("arc_tolerance", options.arc_tolerance, 1.0e-4, 10.0)
         .enumeration("fill", fill, k_fills);
-    auto subject = read_polygons(f.raw("subject"), "subject");
-    auto clip = read_polygons(f.raw("clip"), "clip");
+    std::size_t points = 0;
+    auto subject = read_polygons(f.raw("subject"), "subject", points);
+    auto clip = read_polygons(f.raw("clip"), "clip", points);
     if (auto done = f.finish(); !done) {
         return std::unexpected(done.error());
     }

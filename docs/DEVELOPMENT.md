@@ -27,9 +27,9 @@ conflict on shared tables (`cmake/QuatRegistration.cmake`, and the
 | To add | Add a file | Registered by |
 |---|---|---|
 | A source file of a module | `src/<module>/…` and one line in `src/<module>/CMakeLists.txt` | the module's own CMake file (the root `CMakeLists.txt` only adds module directories) |
-| A scene-codec component (scene files, remote API, Lua) | `src/scene/codec/<name>.cpp` defining `engine::scene::codec::register_<name>(ComponentRegistry&)` | generated from the directory; see `src/scene/codec/README.md` for the canonical `order` |
+| A scene-codec component (scene files, remote API, Lua) | `src/scene/codec/<name>.cpp` defining `engine::scene::codec::register_<name>(ComponentRegistry&)` | generated from the directory; its `order` and `after` (what it must follow) are in the same file, see `src/scene/codec/README.md` |
 | A remote command module | `src/remote/world/<name>_commands.cpp` defining `register_<file stem>(RpcServer&, const ContextPtr&)` (`*_command*.cpp` names are reserved for modules) | generated from the directory; a method name registered twice fails `CommandModules` tests |
-| An Inspector section | `src/editor/inspectors/<name>.cpp` specialising `ComponentInspector<T>` and defining `register_<name>_inspector(InspectorRegistry&)` | generated from the directory |
+| An Inspector section, or a component's icon | `src/editor/inspectors/<name>.cpp` specialising `ComponentInspector<T>` and defining `register_<name>_inspector(InspectorRegistry&)`, whose entry declares its `order`, `after` and the component's Add Component `icon` (an entry without `draw` only declares the icon) | generated from the directory |
 | A quat-mcp tool group | `tools/quat-mcp/src/server/<area>_tools.rs` with `#[tool_router(router = <area>_tools)]` | one line in `tool_groups!` (`server/mod.rs`); parameters in `params/<area>.rs` with one line in `param_groups!` |
 
 The registered name is the file's stem. Tests check that each generated
@@ -41,6 +41,12 @@ file. Games do not use these directories: they register components and
 methods at boot (`ComponentRegistry::add`, or G17.1's game-module Registrar).
 The quat-mcp lists are kept alphabetical, so parallel additions land on
 different lines.
+
+No test pins a whole order. The order tests check what the order is for:
+each entry comes after what it lists in `after`, order values are distinct,
+and `transform` comes first. A new component edits only its own files. Two
+branches that pick the same order value fail CI; they don't conflict in a
+file.
 
 ## Build presets
 
@@ -609,8 +615,7 @@ git clone --depth 1 --branch v1.92.8-docking https://github.com/ocornut/imgui.gi
 git clone --depth 1 --branch v0.9.3 https://github.com/thedmd/imgui-node-editor.git
 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch v4.4.2 https://github.com/KhronosGroup/KTX-Software.git ktx
 git clone --depth 1 --branch v1.1.1 https://github.com/zeux/meshoptimizer.git
-# engine_geometry (R23.1): polygon clipping and triangulation
-git clone --depth 1 --branch Clipper2_2.0.1 https://github.com/AngusJohnson/Clipper2.git clipper2
+# engine_geometry (R23.1): triangulation (Clipper2 is vendored in src/geometry/vendor)
 git clone --depth 1 --branch v2.2.4 https://github.com/mapbox/earcut.hpp.git earcut
 for p in fix-vec2-math-operators remove-getkeyindex fix-imgui-v1.92.5; do
   patch -d imgui-node-editor -p1 < ~/vcpkg/ports/imgui-node-editor/$p.patch; done

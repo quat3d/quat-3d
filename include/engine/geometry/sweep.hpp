@@ -5,8 +5,10 @@
 // Paths are polylines of 3D points with rotation-minimising frames (Wang,
 // Jüttler, Zheng & Liu, "Computation of rotation minimizing frames", ACM
 // TOG 2008: the double reflection method), so profiles do not twist along a
-// curve. TODO(G18): take engine_spline curves (and their frames) once G18
-// (#131) lands; until then callers sample their curve into a polyline.
+// curve. Curves from engine_spline (G18) are sampled into a polyline by the
+// caller (spline::sample_by_spacing, then the sample positions).
+// TODO(G18 follow-up, ROADMAP R23.1): a direct spline adapter, once
+// engine_spline's float sampling is checked for cross-platform determinism.
 //
 // Profiles are 2D in the frame's (normal, binormal) plane: x along the
 // frame normal (sideways, horizontal for a horizontal path), y along the

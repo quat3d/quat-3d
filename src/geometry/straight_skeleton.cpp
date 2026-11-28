@@ -123,6 +123,35 @@ std::expected<void, core::Error> check_simple(const std::vector<CleanRing>& ring
 }
 
 // Chains the arcs of each face into a counter-clockwise node loop.
+// Drops zero-area spikes ("antennas", x -> y -> x) from a closed face walk.
+// Near-simultaneous events (closer in time than the batching tolerance, e.g.
+// after jittering a rectilinear footprint) leave a cluster of nodes joined by
+// tiny arcs, some with the same face on both sides; the walk runs out along
+// such an arc and back. The spike has no area, so the face keeps its shape.
+void remove_antennas(std::vector<std::uint32_t>& nodes) {
+    bool changed = true;
+    while (changed && nodes.size() >= 3) {
+        changed = false;
+        const std::size_t n = nodes.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            // Never remove the edge's own start and end (positions 0 and 1).
+            const std::size_t mid = (i + 1) % n;
+            if (mid < 2 || nodes[i] != nodes[(i + 2) % n]) {
+                continue;
+            }
+            // x, y, x -> x: erase y and the second x.
+            const std::size_t second = (i + 2) % n;
+            if (second < 2) {
+                continue;
+            }
+            nodes.erase(nodes.begin() + static_cast<std::ptrdiff_t>(std::max(mid, second)));
+            nodes.erase(nodes.begin() + static_cast<std::ptrdiff_t>(std::min(mid, second)));
+            changed = true;
+            break;
+        }
+    }
+}
+
 std::expected<void, core::Error> build_faces(StraightSkeleton& sk, const std::vector<CleanRing>& rings) {
     const auto edges = static_cast<std::uint32_t>(sk.edge_weights.size());
     std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> half(edges);
@@ -159,6 +188,7 @@ std::expected<void, core::Error> build_faces(StraightSkeleton& sk, const std::ve
                 }
                 at = to;
             }
+            remove_antennas(face.nodes);
             sk.faces.push_back(std::move(face));
         }
     }
@@ -189,6 +219,11 @@ std::expected<StraightSkeleton, core::Error> straight_skeleton(const Polygon& po
             }
         }
         edge_count += input[r]->size();
+    }
+    if (edge_count > kSkeletonMaxVertices) {
+        return std::unexpected(core::make_error(std::format(
+            "straight skeleton: the polygon has {} vertices; the limit is {} (simplify the footprint first)",
+            edge_count, kSkeletonMaxVertices)));
     }
     if (!weights.empty() && weights.size() != edge_count) {
         return std::unexpected(core::make_error(std::format(

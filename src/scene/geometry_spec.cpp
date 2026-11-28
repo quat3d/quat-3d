@@ -15,7 +15,8 @@ namespace {
 using core::JsonFields;
 using Json = nlohmann::json;
 
-constexpr std::size_t k_max_polygon_points = 4096;
+// All rings of a footprint together: the straight skeleton's own limit.
+constexpr std::size_t k_max_polygon_points = geometry::kSkeletonMaxVertices;
 constexpr std::size_t k_max_holes = 256;
 constexpr std::size_t k_max_profile_points = 1024;
 
@@ -36,6 +37,14 @@ void read_polygon(JsonFields& f, geometry::Polygon& polygon) {
         if (!ok) {
             f.fail("holes", std::format("expected at most {} rings of [x, y] points", k_max_holes));
         }
+    }
+    std::size_t total = polygon.outer.size();
+    for (const geometry::Ring& hole : polygon.holes) {
+        total += hole.size();
+    }
+    if (total > k_max_polygon_points) {
+        f.fail("holes", std::format("the polygon and its holes hold {} points; the limit is {} together", total,
+                                    k_max_polygon_points));
     }
 }
 

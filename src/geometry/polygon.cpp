@@ -8,6 +8,8 @@
 
 #include <clipper2/clipper.h>
 
+#include "geometry/det_math.hpp"
+
 // Clipper2 (Angus Johnson, https://github.com/AngusJohnson/Clipper2; Vatti
 // 1992 sweep-line clipping on integer coordinates) does the polygon work.
 // This file converts to and from its int64 grid, validates input and makes
@@ -56,7 +58,25 @@ std::expected<void, core::Error> append_ring(Paths64& out, std::span<const glm::
     return {};
 }
 
+std::expected<void, core::Error> check_point_count(std::size_t points) {
+    if (points > kPolygonMaxPoints) {
+        return std::unexpected(core::make_error(
+            std::format("polygon input has {} points; the limit is {}", points, kPolygonMaxPoints)));
+    }
+    return {};
+}
+
 std::expected<Paths64, core::Error> to_paths(const PolygonSet& polygons) {
+    std::size_t points = 0;
+    for (const Polygon& polygon : polygons) {
+        points += polygon.outer.size();
+        for (const Ring& hole : polygon.holes) {
+            points += hole.size();
+        }
+    }
+    if (auto ok = check_point_count(points); !ok) {
+        return std::unexpected(ok.error());
+    }
     Paths64 paths;
     std::size_t ring_index = 0;
     for (const Polygon& polygon : polygons) {
@@ -134,6 +154,50 @@ Clipper2Lib::FillRule to_clipper(FillRule rule) {
     return rule == FillRule::even_odd ? Clipper2Lib::FillRule::EvenOdd : Clipper2Lib::FillRule::NonZero;
 }
 
+// Round joins: Clipper2 spends pi / acos(1 - tol / |delta|) segments per
+// full turn (capped at |delta| pi, in grid units; ClipperOffset::DoGroupOffset)
+// and ceil(steps / 2pi * |angle|) at each corner. Both are bounded here, the
+// same way, so a fine tolerance on a large delta cannot ask for millions of
+// vertices.
+std::expected<void, core::Error> check_round_joins(const Paths64& paths, double delta, double arc_tolerance) {
+    const double abs_delta = std::fabs(delta) * kPolygonScale;
+    if (abs_delta <= 1e-12) {
+        return {}; // no offset: no joins
+    }
+    const double tol = std::min(abs_delta, arc_tolerance * kPolygonScale);
+    const double steps = std::min(det::pi / det::acos(1.0 - tol / abs_delta), abs_delta * det::pi);
+    if (steps > kPolygonMaxArcSteps) {
+        const double finest = std::fabs(delta) * (1.0 - det::cos(det::pi / kPolygonMaxArcSteps));
+        return std::unexpected(core::make_error(std::format(
+            "offset arc_tolerance {} m is too fine for delta {} m: round joins would use {:.0f} segments per "
+            "turn (limit {:.0f}); use arc_tolerance >= {:.3g} m",
+            arc_tolerance, delta, steps, kPolygonMaxArcSteps, finest)));
+    }
+    const double steps_per_rad = steps / (2.0 * det::pi);
+    double estimate = 0.0;
+    for (const Path64& path : paths) {
+        const std::size_t n = path.size();
+        for (std::size_t j = 0; j < n; ++j) {
+            const Point64& a = path[(j + n - 1) % n];
+            const Point64& b = path[j];
+            const Point64& c = path[(j + 1) % n];
+            const double ux = static_cast<double>(b.x - a.x);
+            const double uy = static_cast<double>(b.y - a.y);
+            const double vx = static_cast<double>(c.x - b.x);
+            const double vy = static_cast<double>(c.y - b.y);
+            const double angle = std::fabs(det::atan2(ux * vy - uy * vx, ux * vx + uy * vy));
+            estimate += std::ceil(steps_per_rad * angle) + 1.0;
+        }
+    }
+    if (estimate > static_cast<double>(kPolygonMaxOffsetPoints)) {
+        return std::unexpected(core::make_error(std::format(
+            "offset with round joins would produce about {:.0f} points (limit {}); use a coarser "
+            "arc_tolerance than {} m or fewer corners",
+            estimate, kPolygonMaxOffsetPoints, arc_tolerance)));
+    }
+    return {};
+}
+
 } // namespace
 
 double signed_area(std::span<const glm::dvec2> ring) {
@@ -187,6 +251,13 @@ bool contains(const Polygon& polygon, glm::dvec2 point) {
 }
 
 std::expected<PolygonSet, core::Error> repair(std::span<const Ring> rings, FillRule rule) {
+    std::size_t points = 0;
+    for (const Ring& ring : rings) {
+        points += ring.size();
+    }
+    if (auto ok = check_point_count(points); !ok) {
+        return std::unexpected(ok.error());
+    }
     Paths64 paths;
     for (std::size_t i = 0; i < rings.size(); ++i) {
         if (auto r = append_ring(paths, rings[i], i); !r) {
@@ -213,6 +284,12 @@ std::expected<PolygonSet, core::Error> offset(const PolygonSet& polygons, double
     auto paths = to_paths(polygons);
     if (!paths) {
         return std::unexpected(paths.error());
+    }
+    // Bounded on the input, before any work: normalising only removes points.
+    if (options.join == JoinType::round) {
+        if (auto ok = check_round_joins(*paths, delta, options.arc_tolerance); !ok) {
+            return std::unexpected(ok.error());
+        }
     }
     // Normalise first so orientation (outer CCW, holes CW) is what Clipper2
     // expects: a positive delta grows outers and shrinks holes.

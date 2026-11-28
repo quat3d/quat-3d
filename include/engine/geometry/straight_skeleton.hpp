@@ -24,6 +24,7 @@
 // — two adjacent parallel wavefront edges with different weights — are
 // refused with an error rather than guessed.
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <span>
@@ -74,7 +75,10 @@ struct StraightSkeleton {
 // `weights` has one entry per edge (outer ring edges first, then each hole's)
 // or is empty for all 1. Weights must be finite and >= 0, and not all zero
 // on any ring. Collinear consecutive vertices with equal weights are merged
-// first; nodes then refer to the merged polygon's vertices.
+// first; nodes then refer to the merged polygon's vertices. At most
+// kSkeletonMaxVertices input vertices (all rings): the event simulation is
+// super-quadratic in the worst case, so larger input is refused up front.
+inline constexpr std::size_t kSkeletonMaxVertices = 4096;
 [[nodiscard]] std::expected<StraightSkeleton, core::Error>
 straight_skeleton(const Polygon& polygon, std::span<const double> weights = {});
 

@@ -1,3 +1,4 @@
+#include <cmath>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -43,6 +44,19 @@ TEST(DynamicMeshApi, PolygonOperations) {
     EXPECT_NEAR((*fixed)["area"].get<double>(), 4.0, 1e-9);
     EXPECT_ERR(s::geometry_polygon(json{{"op", "explode"}, {"subject", square}}));
     EXPECT_ERR(s::geometry_polygon(json{{"op", "offset"}, {"subject", {{{"outer", "x"}}}}}));
+    // Subject and clip share one point budget.
+    json ring = json::array();
+    for (int i = 0; i < 4000; ++i) ring.push_back({std::cos(i * 0.001), std::sin(i * 0.001)});
+    json many = json::array();
+    for (int k = 0; k < 40; ++k) many.push_back({{"outer", ring}});
+    auto big = s::geometry_polygon(json{{"op", "union"}, {"subject", many}, {"clip", many}});
+    ASSERT_ERR(big);
+    EXPECT_NE(big.error().message.find("points together"), std::string::npos) << big.error().message;
+    // A round-join tolerance too fine for the delta is refused by the kernel.
+    auto fine = s::geometry_polygon(
+        json{{"op", "offset"}, {"subject", square}, {"delta", 900.0}, {"join", "round"}, {"arc_tolerance", 1e-4}});
+    ASSERT_ERR(fine);
+    EXPECT_NE(fine.error().message.find("too fine"), std::string::npos) << fine.error().message;
 }
 
 TEST(DynamicMeshApi, RawMeshesAndRegionUpdates) {

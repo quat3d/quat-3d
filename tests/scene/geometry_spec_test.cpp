@@ -1,3 +1,4 @@
+#include <cmath>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -57,4 +58,13 @@ TEST(GeometrySpec, ErrorsNameTheField) {
     json profile = json::array();
     for (int i = 0; i < 300; ++i) profile.push_back({std::cos(i * 0.02), std::sin(i * 0.02)});
     expect_error({{"type", "sweep"}, {"path", path}, {"profile", profile}}, "vertex limit");
+    // A footprint's rings together stay under the skeleton's vertex limit.
+    json holes = json::array();
+    for (int h = 0; h < 40; ++h) {
+        json ring = json::array();
+        for (int i = 0; i < 110; ++i) ring.push_back({h + 0.5 + 0.2 * std::cos(-i * 0.05), 0.5 + 0.2 * std::sin(-i * 0.05)});
+        holes.push_back(ring);
+    }
+    expect_error({{"type", "roof"}, {"polygon", {{0, 0}, {50, 0}, {50, 1}, {0, 1}}}, {"holes", holes}},
+                 "together");
 }

@@ -26,7 +26,8 @@ std::expected<void, core::Error> register_material(ComponentRegistry& registry) 
                          .summary = "Per-entity overrides of the drawn material's PBR factors (null clears one)",
                          .addable = true,
                          .writable = true,
-                         .order = 300};
+                         .order = 300,
+                         .after = {"primitive", "dynamic_mesh"}};
     codec.has = [](const entt::registry& r, entt::entity e) {
         const auto* m = r.try_get<MaterialOverride>(e);
         return m != nullptr && m->mask != 0;

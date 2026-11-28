@@ -31,7 +31,8 @@ std::expected<void, core::Error> register_rigidbody(ComponentRegistry& registry)
                          .summary = "Physics body: static, kinematic or dynamic",
                          .addable = true,
                          .writable = true,
-                         .order = 1000};
+                         .order = 1000,
+                         .after = {"collider", "transform"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const RigidBody& b = r.get<RigidBody>(e);
         return json({{"motion", enum_name(k_motions, b.motion)},

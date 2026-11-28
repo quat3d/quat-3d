@@ -257,6 +257,23 @@ JSON-RPC over loopback TCP to the engine.
     the camera (the standard approach for dense ground cover).
   - **R9.4 Instance culling + LOD.** GPU frustum/occlusion culling per
     instance (with R6) and distance fade / LOD selection.
+    - [x] R9.4.1 Per-view GPU instance culling: a compute pass culls the
+      frame's instanced draw lists per view (camera; each sun cascade
+      against its light-space volume extruded toward the sun by the caster
+      reach, and to the casters whose shadow can reach the camera slice the
+      cascade shades) into compacted visible lists + indexed indirect commands
+      (draw-indirect-count where offered, direct fallback without
+      drawIndirectFirstInstance); the GBuffer and shadow passes draw from
+      them. Shadow savings: a projected-size cull for casters
+      (`shadows.caster_min_texels`) and a per-model caster distance
+      (`instanced_mesh.shadow_distance`). CPU reference + GPU tests.
+    - [ ] R9.4.2 Instance LOD: distance / screen-size selection with a
+      hysteresis band and a dithered crossfade, from R17.1's mesh LODs
+      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters.
+    - [ ] R9.4.3 Two-pass Hi-Z occlusion culling for the main view (Haar &
+      Aaltonen 2015) on R12's pyramid (shared with R6).
+    - [ ] R9.4.4 Far-cascade caching / staggered updates, if correct with
+      moving casters.
   - **R9.5 Placement along curves, on surfaces, masks and brushes**
     (design: [`docs/design/cozy-builder.md` §4.5](docs/design/cozy-builder.md#45-placement-along-curves-on-surfaces-and-brushes-r95)).
     Scatter domains beyond rect / circle: along a G18 spline or curve
@@ -461,7 +478,8 @@ JSON-RPC over loopback TCP to the engine.
   Generic: any game that builds meshes at runtime (builders, roads, rivers,
   destruction debris).
   - [x] **R23.1 Geometry kernel** (`engine_geometry`, CPU, deterministic,
-    no graphics dependency): Clipper2 polygon offset / booleans / repair,
+    no graphics dependency): Clipper2 polygon offset / booleans / repair
+    (vendored, so its round joins use the deterministic trig),
     earcut triangulation with holes, a weighted straight skeleton (own
     implementation; CGAL's is GPL) per Aichholzer et al. 1995, Felkel &
     Obdržálek 1998 with Eder / Held / Palfrader 2020's robustness lessons and
@@ -469,7 +487,8 @@ JSON-RPC over loopback TCP to the engine.
     tapered extrusion; a `MeshData` builder (welding, crease normals,
     MikkTSpace tangents, box / planar / along-curve UVs, meshopt); seeded
     procedural stone meshes. Fixture + fuzz property tests. Bit-identical
-    across OSes (no FP contraction, deterministic trig, golden hashes;
+    across OSes, Clipper2 included (no FP contraction, deterministic trig,
+    golden hashes for meshes and polygon operations; bounded work per call;
     [`docs/geometry.md`](docs/geometry.md)). R23 ships as two PRs: R23.1
     first, then R23.2. Sweeps take polylines with rotation-minimising
     frames until G18 (#131) lands; the `engine_spline` adapter is a G18
@@ -755,17 +774,17 @@ the engine.
     game skills from `<project>/mcp/skills/` served beside A12's. The game
     repository's `.mcp.json` runs the SDK's matching `quat-mcp`. *(needs
     G17.1, A12 #83)*
-- [ ] **G18 — Splines and curve networks.**
-  - [ ] **G18.1 `Spline` component + curve library**: centripetal
+- [x] **G18 — Splines and curve networks.** ([`docs/splines.md`](docs/splines.md))
+  - [x] **G18.1 `Spline` component + curve library**: centripetal
     Catmull-Rom (Yuksel et al. 2011), cubic Bézier and polylines with
     per-point width / height / tags; arc-length tables and even-spacing
     sampling; up-locked and rotation-minimising frames (Wang et al. 2008);
     closest point, XZ intersections, offsets, bounds; ground projection via
     `GroundHeightFn`; codec, remote `spline.*`, MCP, Lua.
-  - [ ] **G18.2 Curve networks**: endpoint snapping, splits at crossings,
+  - [x] **G18.2 Curve networks**: endpoint snapping, splits at crossings,
     node classification (end / bend / T / X / n-way), ids stable under
     local edits. *(needs G18.1)*
-  - [ ] **G18.3 Stroke capture**: pointer drag → ground hits → resample,
+  - [x] **G18.3 Stroke capture**: pointer drag → ground hits → resample,
     Ramer–Douglas–Peucker, Schneider (1990) cubic fit → spline; loop
     closing, straight segments; shared by games and the editor's spline
     gizmo. *(needs G18.1, G5.1)*

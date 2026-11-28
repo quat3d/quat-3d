@@ -48,9 +48,12 @@ add_library(engine_scene STATIC
     camera_rig.cpp
     camera_rig_system.cpp
     component_json_camera_rig.cpp
+    component_json_spline.cpp
+    spline_system.cpp
     world_clock.cpp
     world_clock_json.cpp
     world_clock_api.cpp
+    sun_source.cpp
     bounds.cpp
     view_clip.cpp
     dynamic_mesh_store.cpp
@@ -66,7 +69,7 @@ add_library(engine_scene STATIC
 # handle and the glTF loader extracts skins.
 target_link_libraries(engine_scene PUBLIC
     engine_flags engine_input engine_asset engine_rhi engine_renderer engine_animation engine_physics
-    engine_terrain engine_nav engine_audio engine_weather engine_astro engine_geometry EnTT::EnTT)
+    engine_terrain engine_nav engine_audio engine_weather engine_astro engine_spline engine_geometry EnTT::EnTT)
 # fastgltf and stb (image decode) are implementation details of the loader.
 # nlohmann_json is PUBLIC: component_json.hpp exposes JSON values (the codec
 # shared by scene files and the remote-control API).
