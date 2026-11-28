@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-11-27 16:10 UTC (factory running; CI blocked by billing)._
+_Last updated: 2026-11-28 20:30 UTC (v0.1.0 prepared; the tag waits for the owner)._
 
 ## How work runs
 
@@ -14,6 +14,8 @@ Visual QA sessions open issues; one Reviewer session per PR; the live
 orchestrator session fans issues and ROADMAP items out to worktree agents,
 one `feat/<id>` branch + PR each) on top of the cycle mechanics in
 [`CYCLE.md`](CYCLE.md) and the lessons in [`LEARNINGS.md`](LEARNINGS.md).
+Feature PRs never edit `LEARNINGS.md` or this file; their lessons go in the
+PR body under "Lessons for LEARNINGS" and the orchestrator carries them over.
 
 ## Current focus
 
@@ -32,74 +34,68 @@ Decisions already made (do not re-litigate without the owner):
 - Steam: Steamworks behind an engine interface; the owner must add the SDK
   manually (Valve partner download).
 
-## Claimed by the live session (do not pick up)
+## Release v0.1.0
 
-Item PRs target `master` directly; `claude/nifty-hopper-nb68qe` carries only
-orchestrator docs between merges.
+- **Prepared at master `b6741a5`** (#152's notes on top of #138's merge
+  `19d37a8`). The release dry run passed on Linux, Windows and macOS:
+  run 46178505819 (`workflow_dispatch` on `19d37a8`; `b6741a5` only adds
+  lines to `docs/releases/v0.1.0.md`).
+- **The tag waits for the owner.** Cloud sessions cannot push tags, so the
+  owner creates `v0.1.0` on `b6741a5` ([`RELEASING.md`](RELEASING.md)).
+- Master has since moved to `b050696` (#147, then the leftover deltas of
+  #126 and #132); those commits are not in `b6741a5`.
 
-Merged on 2026-11-27 after cycle 2:
-- #18 (S1 RHI)
-- #17 (A8 live tuning)
-- #28 (G8 animation)
-- #25 (R12 shadows + AO, fixes #16 #36)
-- #57 (CI skips docs-only changes)
-- docs PRs #33, #44, #50 (A10–A12 design), #51 (S9, G11–G15, R18, R19)
+## Merged since the last update
 
-| PR | Item | Branch | State |
-|---|---|---|---|
-| #19 | A6 shader authoring | `feat/a6-shader-authoring` | review clear; R12 re-merge in progress (lighting.slang / lighting_pass.cpp) |
-| #20 | CI screenshots + D2/D7, fixes #7 #8 #21 #45 #46 | `feat/ci-screenshots` | worker fixing 8 review items + master merge; blocker: a clean CI render of every scene |
-| #22 | G7 Lua scripting | `feat/g7-scripting` | worker merging master (registration-list conflicts) |
-| #24 | S4/P1 Win + macOS CI, P6 release | `feat/s4-platform-ci` | review clear; `b6e81b2` waits on CI (billing); tag `v0.1.0` after merge |
-| #26 | R10.3 GPU particles | `feat/r10-particles` | review clear; R12 re-merge in progress |
-| #34 | R11 velocity + TAAU | `feat/r11-velocity-upscale` | review clear; R12 re-merged `1f14ad6`; CI blocked (billing) |
-| #43 | R17 KTX2/Basis + meshopt cooker (fixes #31) | `feat/r17-cooker` | review clear; CI on `cee5d48` |
-| #49 | R14 mountain forest showcase | `feat/mountain-scene` | worker moving shadows onto R12's CSM + master merge |
-| #52 | E8 editor UI/UX redesign | `feat/e8-editor-ux` | draft; worker running |
-| #53 | A9 world-building (fixes #37–#42) | `feat/a9-worldbuilding` | draft; worker running |
-| #54 | A10.1 physics control (fixes #47 #48) | `feat/a10-physics-control` | draft; worker running |
-| #55 | P4 game packaging + E7 export | `feat/p4-game-packaging` | draft; worker running |
-| #83 | A12.1 skills (MCP skills extension, prompts, Claude Code plugin) | `feat/a12-skills` | train #93 merged in (A6 shader + G7 script tools used by the skills; plugin works with the release-bundled quat-mcp); A12.2 waits on #54, A10.4, R4 |
-| #106 | P1 macOS GBuffer pipelines (fixes #103) | `feat/macos-pipeline-diag` | draft, master merged; macOS GPU 186/194 (was 108/192); 8 left are not #103 (KTX2 picks ASTC over BC, fast-math bit-identity, TAA/TAAU/particle/contact-shadow tolerances; separate issue) |
+Earlier on 2026-11-28: trains #93 and #120, then #96 (release notes,
+licences), #102 (E8.5), #111 (G5.1/G15.1), #114 (P8 SDK) and #124. Since
+then:
 
-Queued for the next free agents, in order:
-1. R13 weather.
-2. **#35 + #23**: alpha MASK and transmission in the depth/shadow passes.
-3. Settings polish:
-   - sharpness 0 when TAA is off;
-   - lenient unknown choice names;
-   - strict `render.settings.set` rejects retired keys;
-   - transmission on a shader primitive.
-4. G5 input, then G15 camera.
-5. Then:
-   - #10 + #11;
-   - #14;
-   - #13 (aerial perspective, goes with R13);
-   - #15 + #27 (R14 look);
-   - #30;
-   - #29 (after #20).
+- #138 — macOS: no UNORM views of the swapchain on MoltenVK before 1.4.3;
+  stacked on a preview branch, it also landed #126 and #132 (release
+  blockers).
+- #152 — v0.1.0 notes for the MoltenVK and packaged-build fixes.
+- #147 — CI: per-PR screenshot publish group; authenticated Vulkan SDK
+  action.
+- #126 — packaged-player crashes found by the release smoke tests
+  (leftover delta after #138).
+- #132 — MoltenVK: no atomics through buffer-device-address pointers
+  (leftover delta after #138).
 
-### A2 design notes (agreed, not yet implemented)
+## In flight (open PRs)
 
-- One JSON codec for components (`engine/scene/component_json.hpp`) used by both
-  scene files and remote commands; scene file format bumps to version 2 (enums
-  as strings, legacy integer enums still read). All reads go through
-  `core::JsonFields` (strict for remote requests, lenient for files).
-- Component names: `transform` (position / rotation in degrees / scale),
-  `primitive`, `point_light`, `dir_light`, `camera`, `collider`, `rigidbody`,
-  `character`, `nav_agent`, `behavior`, `patrol`, `terrain`,
-  `net_replicated`, `animator` (edit only), `mesh` (read only).
-- `Primitive` → `resolve_primitives()` builds the `MeshRenderer` from shared
-  AssetManager keys (`primitive/mesh/<shape>`, `primitive/material/<hash>`);
-  move the cube/sphere generators out of `main.cpp` into
-  `src/scene/primitives.cpp`.
-- Commands: `scene.list/get/create/update/remove_components/destroy/
-  set_parent/clear/batch` (batch supports `"@N"` back-references to earlier
-  results), `environment.get/set` (sun azimuth/elevation — same convention as
-  the editor's Renderer panel — and clouds), `world.ground_height`.
-- A3 adds frame-loop services via a `WorldServices` struct of callbacks:
-  screenshot (non-stalling readback, PNG), camera, glTF spawn, play/stop,
-  save/load (paths confined to the project root), navmesh bake.
+| PR | Item | State |
+|---|---|---|
+| #154 | A11.2 scene-change events + MCP resource subscriptions | draft |
+| #151 | R9.4.1 GPU per-view instance culling (GBuffer, shadow cascades) | draft |
+| #150 | R26 terrain material layers + foliage alpha quality (fixes #15) | draft |
+| #149 | HiDPI rendering: pixel-density window, editor viewport, auto render scale | draft |
+| #148 | R23.2.1 dynamic meshes, generator specs, village scene | draft |
+| #145 | R13.4 / R13.3 volumetric clouds v2, aerial perspective, froxel fog | draft |
+| #144 | R23.1 geometry kernel (`engine_geometry`) | draft |
+| #143 | R9.3 grass v2 (fixes #119) | ready |
+| #141 | #136 fix: Slang 2025.12 + cook-time spirv-val gate | draft |
+| #140 | G17.1 native game modules | draft |
+| #139 | R21 one sun owner per mode: HDRI vs world clock (fixes #121) | ready |
+| #137 | R20.x closest-depth footprint for DoF / motion blur after TAAU (fixes #115) | ready |
+| #135 | G19.1 terrain edit layers | ready |
+| #134 | R25.1 season state + climate | draft |
+| #133 | A11.1 MCP tool surface: annotations, structured output, resources | ready |
+| #131 | G18.1–G18.3 splines, curve networks, stroke capture | ready |
+| #129 | S9 conflict-resistant registration | ready |
+| #127 | R22.2.1 night sky slice 1 (owns the #142 exposure fix) | draft |
+| #125 | S CI hardening: warnings as errors, supply chain, validation layer | draft |
+| #123 | #110 GPU fault handling: device-lost path with recovery save | ready |
+
+## Known issues
+
+- **#109** — the macOS GPU test step is informational, not blocking.
+- **#136** — cooked SPIR-V is invalid under current spirv-val (Slang
+  explicit layouts); fix in #141.
+- **#142** — #127's auto-exposure washes out daylight scenes and crushes the
+  back-lit cinematic; fix in #127.
+- **Mac flicker** — the owner's report; #138's fix is pending the owner's
+  confirmation on their Mac (ask for the `[rhi] driver:` line).
 
 ## Standing instructions from the owner
 
@@ -115,27 +111,24 @@ Queued for the next free agents, in order:
 
 ## Blockers
 
-- **GitHub Actions spending limit (since 2026-11-27 15:52 UTC).** The repo is
-  private and hit its Actions spending limit. GitHub now refuses every new
-  job ("recent account payments have failed or your spending limit needs to
-  be increased"), so no PR can go green. Only the owner can fix this: raise
-  the limit or fix the payment method under GitHub Settings → Billing &
-  plans, or make the repo public. Usage cuts are in "Next steps" below and in
-  LEARNINGS.md.
+- **Release tag:** only the owner can push `v0.1.0` (see above).
+- **CI runner saturation:** with ~15 parallel workers, jobs queue for 40+
+  minutes. During a release window, feature pushes are frozen and no extra
+  runs are dispatched (LEARNINGS.md).
 - **Local builds in cloud sessions:** vcpkg needs `codeload.github.com`, and
-  the cloud proxy has refused it. Until local builds work, CI is the source of
-  truth for linking and tests. Single files can still be compile-checked
-  locally against header-only dependency clones; see "Compile-checking
-  without vcpkg" in [`DEVELOPMENT.md`](DEVELOPMENT.md).
+  the cloud proxy has refused it. CI is the source of truth for linking and
+  tests. Single files can still be compile-checked locally against
+  header-only dependency clones; see "Compile-checking without vcpkg" in
+  [`DEVELOPMENT.md`](DEVELOPMENT.md) and the no-vcpkg lessons in
+  LEARNINGS.md.
 
 ## Next steps
 
-1. When Actions runs again, merge one PR at a time as each goes green:
-   #43, #24 (then tag `v0.1.0`), #34, #26, #19. Re-merge `master` into a PR
-   only when GitHub reports a conflict.
-2. After #24 merges, cut CI usage:
-   - cancel superseded PR runs;
-   - with the owner's OK, run Windows/macOS on `master`, releases and
-     manual runs only, not on every PR push.
-3. Tick R10.3 in `ROADMAP.md` when #26 merges.
-4. Start the queued items above as agents free up (8 at most).
+1. Owner: tag `v0.1.0` on `b6741a5`, and confirm the Mac flicker is gone
+   with #138.
+2. Land #141 (#136) and #127 with its #142 fix; land the ready PRs one at a
+   time as each goes green, merging `master` into a PR only when GitHub
+   reports a conflict.
+3. Run `release.yml` as a dry run on the merge result before any later
+   release train, and before the next tag.
+4. Start ROADMAP items in priority order as agents free up (8 at most).
