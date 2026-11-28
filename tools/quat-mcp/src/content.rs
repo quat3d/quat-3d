@@ -27,23 +27,6 @@ const DOCUMENTS: &[(&str, &str)] = &[
         "asset_license",
         include_str!("../content/assets/license.md"),
     ),
-    // The questions destructive tools ask (`server::confirm`), one per tool.
-    (
-        "confirm/scene_clear",
-        include_str!("../content/confirm/scene_clear.md"),
-    ),
-    (
-        "confirm/scene_load",
-        include_str!("../content/confirm/scene_load.md"),
-    ),
-    (
-        "confirm/script_delete",
-        include_str!("../content/confirm/script_delete.md"),
-    ),
-    (
-        "confirm/shader_delete",
-        include_str!("../content/confirm/shader_delete.md"),
-    ),
 ];
 
 static TEMPLATES: LazyLock<Environment<'static>> = LazyLock::new(|| {
@@ -66,6 +49,17 @@ static TEMPLATES: LazyLock<Environment<'static>> = LazyLock::new(|| {
 /// The template does not exist or refers to an argument `args` lacks.
 pub fn render_document<S: Serialize>(name: &str, args: S) -> Result<String, minijinja::Error> {
     TEMPLATES.get_template(name)?.render(args)
+}
+
+/// Render the `MiniJinja` template `source` with `args` (undefined
+/// variables are errors, as for the documents).
+///
+/// # Errors
+/// The template does not parse or refers to an argument `args` lacks.
+pub fn render_str<S: Serialize>(source: &str, args: S) -> Result<String, minijinja::Error> {
+    let mut env = Environment::new();
+    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    env.render_str(source, args)
 }
 
 /// The server instructions, listing the workflow `skills` and how this
@@ -120,17 +114,6 @@ mod tests {
                 assert_eq!(text.contains(skill.uri()), s, "{text}");
             }
             assert_eq!(text.contains("prompts of the same name"), p, "{text}");
-        }
-    }
-
-    #[test]
-    fn every_confirm_file_is_a_document() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/content/confirm");
-        for entry in std::fs::read_dir(dir).expect("content/confirm exists") {
-            let path = entry.expect("entry").path();
-            let stem = path.file_stem().and_then(|s| s.to_str()).expect("name");
-            let name = format!("confirm/{stem}");
-            assert!(DOCUMENTS.iter().any(|(n, _)| *n == name), "{name}");
         }
     }
 

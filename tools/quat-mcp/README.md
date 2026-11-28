@@ -287,8 +287,10 @@ with `server/discover`, and 2025-11-25 clients (and older) with the
 - **Annotations.** Every tool has a title and all four hints
   (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) set
   explicitly — the MCP defaults for a missing hint are "destructive" and
-  "open world". They come from one table, `src/server/policy.rs`, which a
-  rule test keeps complete and coherent (getters and lists are read-only,
+  "open world". They come from a policy row per tool, declared next to the
+  tool in its group's `POLICIES` (`src/server/<area>_tools.rs`, types in
+  `src/server/policy.rs`), which rule tests keep complete and coherent
+  (getters and lists are read-only,
   deleting tools are destructive, only the Poly Haven tools are open-world).
   Tools whose results grow with the scene (lists, logs, sources, schemas,
   profiles) carry `_meta["anthropic/maxResultSizeChars"] = 400000`, so
@@ -356,7 +358,7 @@ Layout:
 |---|---|
 | `content/` | **Everything the model reads**, as Markdown: server instructions, one file per tool description, the component reference, the workflow skills and their prompt templates ([MiniJinja](https://docs.rs/minijinja)). See `content/README.md`. |
 | `src/client/` | Engine JSON-RPC client: `mod.rs` (calls, reconnects, handshake), `connection.rs` (socket, reader task, in-flight calls), `error.rs` (error codes, `EngineError`), `token_file.rs` (the engine's session token file) |
-| `src/server/` | MCP server: `mod.rs` (handler, resource), tools grouped by area (`scene_tools.rs`, `world_tools.rs`, `sim_tools.rs`, `debug_tools.rs`, `behavior_tools.rs`, `tuning_tools.rs`, `script_tools.rs`, `shader_tools.rs`, `project_tools.rs`, each its own rmcp router), `bt_outline.rs` (behaviour-tree outlines), `results.rs`; `policy.rs` (per-tool title, hints, icon group, result size, confirmation), `outputs.rs` (typed results of the stable tools), `confirm.rs` (confirmations), `resources.rs` (resources, templates, completions, links), `icons.rs` |
+| `src/server/` | MCP server: `mod.rs` (handler, resource), tools grouped by area (`scene_tools.rs`, `world_tools.rs`, `sim_tools.rs`, `debug_tools.rs`, `behavior_tools.rs`, `tuning_tools.rs`, `script_tools.rs`, `shader_tools.rs`, `project_tools.rs`, each its own rmcp router), `bt_outline.rs` (behaviour-tree outlines), `results.rs`; `policy.rs` (the policy row type and its rule tests: title, hints, icon group, result size, output contract, link, confirmation; each group's rows are its `POLICIES`), `outputs.rs` (typed results of the stable tools), `confirm.rs` (confirmations), `resources.rs` (resources, templates, completions, links), `icons.rs` |
 | `icons/` | SVG icons of the server and the tool groups |
 | `src/skills/` | The workflows: `mod.rs` (skill catalog: `skills/list`, `skills/get`, `skill://` resources), `frontmatter.rs` (Agent Skills rules), `prompts.rs` (prompts generated from the skills), `embedded.rs` (the compiled-in files), `tests.rs` (sync tests) |
 | `plugin/` | The Claude Code plugin: `.claude-plugin/plugin.json`, `.mcp.json`, and `skills/`, a copy of `content/skills/` |
@@ -367,7 +369,7 @@ Layout:
 To change what the model is told, edit the Markdown — no prose lives in Rust
 string literals (error messages excepted). A new tool is a function with
 `#[doc = include_str!("../../content/tools/<name>.md")]` + `#[tool]` and a
-row in `src/server/policy.rs`; tests fail if a tool and its Markdown file
+row in its group's `POLICIES`; tests fail if a tool and its Markdown file
 or its policy row don't match one-to-one.
 
 A new workflow is a directory `content/skills/<name>/` with a `SKILL.md`

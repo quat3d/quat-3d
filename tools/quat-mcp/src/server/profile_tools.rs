@@ -131,6 +131,18 @@ impl QuatServer {
     }
 }
 
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Debug;
+use super::policy::{Policy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("profile_frame", "Frame profile", Debug).large(),
+    write("profile_capture", "Capture profile", Debug, false).large(),
+    read("profile_counters", "Profile counters", Debug),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

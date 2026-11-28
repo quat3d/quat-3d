@@ -43,3 +43,20 @@ impl QuatServer {
         self.run_long("nav.bake", None).await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::{Scene, Sim};
+use super::outputs;
+use super::policy::{Policy, destroy, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    destroy("scene_save", "Save scene file", Scene, true)
+        .output(outputs::contract::<outputs::SceneFile>()),
+    destroy("scene_load", "Load scene file", Scene, true).confirm(include_str!("../../content/confirm/scene_load.md"))
+        .output(outputs::contract::<outputs::SceneFile>()),
+    write("sim_play", "Play", Sim, true),
+    write("sim_stop", "Stop", Sim, true),
+    write("nav_bake", "Bake navmesh", Sim, true),
+];

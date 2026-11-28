@@ -124,3 +124,15 @@ impl QuatServer {
         }
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Asset;
+use super::policy::{Policy, destroy, read};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("asset_search", "Search Poly Haven", Asset).open_world(),
+    // `overwrite: true` replaces a downloaded model's files.
+    destroy("asset_fetch", "Download from Poly Haven", Asset, true).open_world(),
+];

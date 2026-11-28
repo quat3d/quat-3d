@@ -40,3 +40,14 @@ impl QuatServer {
         self.run("weather.set", Some(to_params(&params.0))).await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::World;
+use super::policy::{Policy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("weather_get", "Read weather", World),
+    write("weather_set", "Set weather", World, true),
+];

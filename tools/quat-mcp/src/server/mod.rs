@@ -3,46 +3,15 @@
 //! (`crate::skills`), and the scene-summary and scripting resources.
 //! Everything the model reads is Markdown under `content/`.
 
-// Tool modules attach `content/tools/*.md` as doc attributes, so clippy's
-// rustdoc lints would police that Markdown. It is text for the model, not API
-// documentation: `doc_markdown` (backticks around identifiers) is off there.
-#[allow(clippy::doc_markdown)]
-mod asset_tools;
-#[allow(clippy::doc_markdown)]
-mod behavior_tools;
 mod bt_outline;
 mod confirm;
-#[allow(clippy::doc_markdown)]
-mod debug_tools;
+#[cfg(test)]
+mod group_tests;
 mod icons;
-#[allow(clippy::doc_markdown)]
-mod input_tools;
 pub mod outputs;
-#[allow(clippy::doc_markdown)]
-mod physics;
 pub mod policy;
-#[allow(clippy::doc_markdown)]
-mod profile_tools;
-#[allow(clippy::doc_markdown)]
-mod project_tools;
 mod resources;
 mod results;
-#[allow(clippy::doc_markdown)]
-mod scene_tools;
-#[allow(clippy::doc_markdown)]
-mod script_tools;
-#[allow(clippy::doc_markdown)]
-mod shader_tools;
-#[allow(clippy::doc_markdown)]
-mod sim_tools;
-#[allow(clippy::doc_markdown)]
-mod time_tools;
-#[allow(clippy::doc_markdown)]
-mod tuning_tools;
-#[allow(clippy::doc_markdown)]
-mod weather_tools;
-#[allow(clippy::doc_markdown)]
-mod world_tools;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -69,6 +38,72 @@ pub use asset_tools::AssetConfig;
 pub use resources::{ENTITY_TEMPLATE, SCRIPT_TEMPLATE, SHADER_TEMPLATE};
 pub use results::{error_result, normalize_method};
 pub use world_tools::MAX_GROUND_POINTS;
+
+/// Declares the tool groups (one `<area>_tools.rs` module each, whose
+/// `#[tool_router(router = <area>_tools)]` impl block holds its tools) and
+/// merges their routers into [`QuatServer::tools`]. A new group is one new
+/// file and one line in the [`tool_groups!`] list below, never an edit to
+/// shared code (ROADMAP S9). Keep the list alphabetical, so parallel
+/// additions land on different lines.
+macro_rules! tool_groups {
+    ($($group:ident),+ $(,)?) => {
+        // Tool modules attach `content/tools/*.md` as doc attributes, so
+        // clippy's rustdoc lints would police that Markdown. It is text for
+        // the model, not API documentation: `doc_markdown` (backticks around
+        // identifiers) is off there.
+        $(
+            #[allow(clippy::doc_markdown)]
+            mod $group;
+        )+
+
+        impl QuatServer {
+            /// Every tool this server offers, across all tool groups, with
+            /// each group's policy rows (`<group>::POLICIES`: annotations,
+            /// icons, output schemas, confirmation) applied.
+            #[must_use]
+            pub fn tools() -> ToolRouter<Self> {
+                let mut router = ToolRouter::new() $(+ Self::$group())+;
+                policy::apply(&mut router);
+                router
+            }
+
+            /// Every tool's policy row, from each group's `POLICIES`.
+            fn policy_rows() -> impl Iterator<Item = &'static policy::Policy> {
+                std::iter::empty() $(.chain($group::POLICIES.iter()))+
+            }
+
+            /// Each group's name and router, in declaration order.
+            #[cfg(test)]
+            fn tool_groups() -> Vec<(&'static str, ToolRouter<Self>)> {
+                vec![$((stringify!($group), Self::$group())),+]
+            }
+
+            /// Each group's name and policy rows, in declaration order.
+            #[cfg(test)]
+            fn group_policies() -> Vec<(&'static str, &'static [policy::Policy])> {
+                vec![$((stringify!($group), $group::POLICIES)),+]
+            }
+        }
+    };
+}
+
+tool_groups! {
+    asset_tools,
+    behavior_tools,
+    debug_tools,
+    input_tools,
+    physics_tools,
+    profile_tools,
+    project_tools,
+    scene_tools,
+    script_tools,
+    shader_tools,
+    sim_tools,
+    time_tools,
+    tuning_tools,
+    weather_tools,
+    world_tools,
+}
 
 /// URI of the scene-summary resource.
 pub const SCENE_SUMMARY_URI: &str = "quat://scene/summary";
@@ -155,33 +190,6 @@ impl QuatServer {
         self
     }
 
-    /// Every tool this server offers, across all tool groups, with the
-    /// per-tool policy (annotations, icons, output schemas) applied.
-    #[must_use]
-    pub fn tools() -> ToolRouter<Self> {
-        let mut router = Self::tool_groups();
-        policy::apply(&mut router);
-        router
-    }
-
-    fn tool_groups() -> ToolRouter<Self> {
-        Self::scene_tools()
-            + Self::world_tools()
-            + Self::sim_tools()
-            + Self::debug_tools()
-            + Self::profile_tools()
-            + Self::tuning_tools()
-            + Self::behavior_tools()
-            + Self::physics_tools()
-            + Self::weather_tools()
-            + Self::script_tools()
-            + Self::asset_tools()
-            + Self::shader_tools()
-            + Self::project_tools()
-            + Self::time_tools()
-            + Self::input_tools()
-    }
-
     /// Run a tool call through the router, asking for confirmation first
     /// when its policy says so, then add structured content and resource
     /// links to the result.
@@ -192,7 +200,7 @@ impl QuatServer {
     ) -> Result<CallToolResponse, ErrorData> {
         let name = request.name.to_string();
         let policy = policy::get(&name);
-        let request = match policy.filter(|p| p.confirm) {
+        let request = match policy.filter(|p| p.confirm.is_some()) {
             Some(p) => match self.confirmations.gate(p, request, &context).await {
                 confirm::Gate::Proceed(request) => request,
                 confirm::Gate::Respond(response) => return Ok(response),
@@ -263,11 +271,12 @@ fn finish(name: &str, mut result: CallToolResult) -> CallToolResult {
         .first()
         .and_then(|c| c.as_text())
         .and_then(|t| serde_json::from_str::<Value>(&t.text).ok());
-    if outputs::has_schema(name) {
+    let policy = policy::get(name);
+    if let Some(contract) = policy.and_then(|p| p.output.as_ref()) {
         let checked = reply
             .as_ref()
             .ok_or_else(|| "the reply is not JSON".to_owned())
-            .and_then(|r| outputs::reply_matches(name, r).map(|()| r));
+            .and_then(|r| contract.check(r).map(|()| r));
         match checked {
             Ok(reply) => result.structured_content = Some(reply.clone()),
             Err(e) => {
@@ -278,8 +287,8 @@ fn finish(name: &str, mut result: CallToolResult) -> CallToolResult {
             }
         }
     }
-    if let Some(reply) = &reply {
-        result.content.extend(resources::links(name, reply));
+    if let (Some(reply), Some(link)) = (&reply, policy.and_then(|p| p.link)) {
+        result.content.extend(resources::link(link, reply));
     }
     result
 }

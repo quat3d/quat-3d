@@ -193,6 +193,25 @@ impl QuatServer {
     }
 }
 
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Code;
+use super::outputs;
+use super::policy::{Link, Policy, destroy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("shader_list", "List material shaders", Code)
+        .output(outputs::contract::<outputs::ShaderList>()),
+    read("shader_get", "Read material shader", Code).large(),
+    read("shader_template", "Material shader template", Code).large(),
+    write("shader_create", "Create material shader", Code, false)
+        .link(Link::Shader),
+    destroy("shader_update", "Update material shader", Code, true)
+        .link(Link::Shader),
+    destroy("shader_delete", "Delete material shader", Code, true).confirm(include_str!("../../content/confirm/shader_delete.md")),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

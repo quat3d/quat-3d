@@ -139,3 +139,32 @@ impl QuatServer {
         }
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::{Engine, Scene};
+use super::outputs;
+use super::policy::{Link, Policy, destroy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("engine_info", "Engine status", Engine)
+        .output(outputs::contract::<outputs::EngineInfo>()),
+    read("engine_methods", "Engine methods", Engine).large(),
+    destroy("engine_call", "Raw engine call", Engine, false).large(),
+    read("scene_components", "Component types", Scene).large(),
+    read("scene_list", "List entities", Scene).large()
+        .output(outputs::contract::<outputs::SceneList>()),
+    read("scene_get", "Inspect entity", Scene).large(),
+    write("scene_create", "Create entity", Scene, false)
+        .output(outputs::contract::<outputs::Created>())
+        .link(Link::Entity),
+    write("scene_update", "Update entity", Scene, true),
+    destroy("scene_remove_components", "Remove components", Scene, true),
+    destroy("scene_destroy", "Destroy entity", Scene, true)
+        .output(outputs::contract::<outputs::Destroyed>()),
+    write("scene_set_parent", "Re-parent entity", Scene, true),
+    destroy("scene_clear", "Clear scene", Scene, true).confirm(include_str!("../../content/confirm/scene_clear.md"))
+        .output(outputs::contract::<outputs::Destroyed>()),
+    destroy("scene_batch", "Batch scene edits", Scene, false).large(),
+];

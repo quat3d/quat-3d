@@ -11,6 +11,7 @@ use rmcp::model::{
 };
 use serde_json::{Value, json};
 
+use super::policy::Link;
 use super::{QuatServer, SCENE_SUMMARY_URI, SCRIPTING_REFERENCE_URI};
 use crate::client::EngineError;
 use crate::content;
@@ -87,25 +88,25 @@ pub fn shader_uri(name: &str) -> String {
     format!("{SHADER_PREFIX}{}", utf8_percent_encode(name, SEGMENT))
 }
 
-/// Resource links for what tool `name` created or changed, from its reply.
+/// The resource link of kind `link` for a tool's reply (what it created or
+/// changed), if the reply names one.
 #[must_use]
-pub fn links(name: &str, reply: &Value) -> Vec<ContentBlock> {
-    let link = match name {
-        "scene_create" | "asset_spawn_model" => reply
+pub fn link(link: Link, reply: &Value) -> Option<ContentBlock> {
+    let resource = match link {
+        Link::Entity => reply
             .get("id")
             .and_then(Value::as_u64)
             .map(|id| entity_link(id, reply.get("name").and_then(Value::as_str))),
-        "script_create" | "script_update" => reply
+        Link::Script => reply
             .get("path")
             .and_then(Value::as_str)
             .map(|p| Resource::new(script_uri(p), p).with_mime_type("text/x-lua")),
-        "shader_create" | "shader_update" => reply
+        Link::Shader => reply
             .get("name")
             .and_then(Value::as_str)
             .map(|n| Resource::new(shader_uri(n), n).with_mime_type("text/x-slang")),
-        _ => None,
     };
-    link.map(ContentBlock::resource_link).into_iter().collect()
+    resource.map(ContentBlock::resource_link)
 }
 
 fn entity_link(id: u64, name: Option<&str>) -> Resource {
@@ -320,17 +321,13 @@ mod tests {
 
     #[test]
     fn links_point_at_what_was_made() {
-        let l = links("scene_create", &json!({"id": 3, "name": "Box"}));
-        let r = l[0].as_resource_link().expect("link");
+        let l = link(Link::Entity, &json!({"id": 3, "name": "Box"})).expect("link");
+        let r = l.as_resource_link().expect("resource link");
         assert_eq!(r.uri, "quat://entity/3");
         assert_eq!(r.name, "Box");
-        assert!(links("scene_create", &json!({"error": 1})).is_empty());
-        assert!(links("scene_list", &json!({"id": 3})).is_empty());
-        let l = links("script_create", &json!({"path": "coin.lua"}));
-        assert_eq!(
-            l[0].as_resource_link().unwrap().uri,
-            "quat://script/coin.lua"
-        );
+        assert!(link(Link::Entity, &json!({"error": 1})).is_none());
+        let l = link(Link::Script, &json!({"path": "coin.lua"})).expect("link");
+        assert_eq!(l.as_resource_link().unwrap().uri, "quat://script/coin.lua");
     }
 
     #[test]
