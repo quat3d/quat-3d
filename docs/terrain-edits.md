@@ -157,5 +157,11 @@ per stamp, `radius + falloff` ≤ 4096 m, a whole stamp at most 8192 m across,
   lattice (its base heights when loaded, or the generator's padded output).
 - Tiled navmesh rebuilds (Recast tile cache) instead of invalidating the
   whole bake when an edit touches it.
+- Paint resolution: paint is stored one texel per height texel (about 2 m in
+  `terrain_edits.json`, 513 texels over 1000 m), so a paint edge cannot be
+  sharper than that and small stamps read as soft discs. Hand-painted layers
+  want a finer paint texture than the heightmap, with a noise- or
+  height-broken blend at the edge (as in layered terrain materials, PR #150),
+  instead of the bilinear ramp.
 - A `snow_clear` channel for swept paths (R25.3).
 - Editor brushes over the same service (E-track).
