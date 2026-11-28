@@ -92,7 +92,10 @@ clouds at their transmittance-weighted depth. The sky already holds its own.
   `fog.base_height_m`, thinning by `fog.height_falloff` /m above) plus every
   `FogVolume` entity — a box or ellipsoid placed by its Transform (the unit
   volume scaled into the world) with its own extinction, albedo, soft edges
-  and height falloff.
+  and height falloff. In scene files, `scene.*` remote calls, Lua and the
+  editor it is the `fog_volume` component: `shape` (`box` / `ellipsoid`),
+  `density` (0..1 /m), `albedo` (rgb), `edge_fade` (0..1) and
+  `height_falloff` (0..20).
 - **Light**: the directional light through the cascaded shadow map and the
   cloud shadow map (light shafts), the clustered point and spot lights of
   R10.1 (each froxel reads its cluster's list), the sky's ambient (the IBL
@@ -158,8 +161,6 @@ Set `QUAT_TEST_DUMP_DIR=<dir>` to write the tests' images as PPM.
 
 - Transparents and particles are drawn after the composite, so they are
   not fogged yet.
-- `FogVolume` has no scene-file codec / editor / remote yet (it lands with
-  S9's per-module component registration).
 - Clouds are a 2.5D layer seen from below; flying through them works
   (density is volumetric) but the march starts at the camera height of the
   sky model (200 m).
