@@ -88,6 +88,11 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   crates) are drawn together in one instanced draw, culled per instance on
   the GPU for the camera and for each shadow cascade (tiny casters skip the
   coarse far cascades; a per-model shadow distance stops far foliage casting)
+- Mesh levels of detail: models cooked with `quat-cook --lods` switch to
+  coarser levels as they shrink on screen (shadow casters by the texels they
+  cover), on the GPU, with a hysteresis band so nothing flickers between two
+  levels and a dithered crossfade instead of a pop; tunable live
+  (`lod.*`, `shadows.lod_bias`, per model `instanced_mesh.lod_bias`)
 - GPU particles for sparks, fire, smoke and dust: simulated in compute
   shaders (collisions with what the camera sees), soft edges, flipbook
   animation, lit by the sun and point lights, order-independent transparency
