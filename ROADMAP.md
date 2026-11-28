@@ -454,6 +454,13 @@ JSON-RPC over loopback TCP to the engine.
     16 000 cd/m² (the sky-view LUT's ×8 stands for the ≈128 klux
     extra-atmospheric Sun), so sky, stars, Moon and ground share one scale.
     - [x] **R22.2.1 Exposure, ground and bright stars.**
+      - *Lights and emitters in photometric units (#166):* point lights in
+        lumens (`point_light.lumens`, I = Φ / 4π cd), primitive / material
+        emission in cd/m² (`emissive_nits`), on the same scale as the sun
+        and sky; the IBL maps carry the sky-view LUT's exponent so the
+        night sky lights opaque surfaces. Acceptance: the `night` capture's
+        ground mean luma > 2 and the `twilight` capture under 2 % clipped
+        (`scripts/check_capture.py`). Breaking: see CHANGELOG.md.
       - *Wide-range auto-exposure:* pre-exposed HDR (Lagarde & de Rousiers
         2014; the frame's exposure is applied where light is written so
         RGBA16F holds 10⁻⁴ lux nights and 10⁵ lux noons), a 256-bin

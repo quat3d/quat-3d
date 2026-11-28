@@ -12,6 +12,22 @@ are cut.
 
 ## Breaking changes
 
+### Unreleased
+
+Lights and emitters are in photometric units (R22.2.1, #166), converted with
+the same constant as the sun and sky (one HDR unit = 16 000 cd/m², or lux).
+
+| Was | Now | Migration |
+|---|---|---|
+| `point_light.intensity` (unitless) | `point_light.lumens`, luminous power | Real lamps: ~800 lm for a 60 W-equivalent bulb, ~1600 lm for 100 W. The old value `i` looked like `i * 16000 * 4 pi` lm (`14` was ~2.8 Mlm, a stadium floodlight) |
+| `primitive.emissive`, `instanced_mesh.emissive` and the material field `emissive` (HDR units) | `emissive_nits`, linear `[r, g, b]` in cd/m² | Multiply the old value by 16 000 to keep the look; ~100 cd/m² is a lit sign, ~1000 a lamp shade |
+| Lua `light.intensity` | `light.lumens` | As `point_light` |
+
+Scene files, MCP calls and scripts that still use `intensity` on a point light
+or `emissive` on a primitive or material fail with a message naming the
+replacement. glTF emission is unitless and keeps its look (1.0 reads as
+16 000 cd/m²). `dir_light.intensity` is unchanged.
+
 ### v0.1.0
 
 The quat-mcp MCP prompts were renamed to match the workflow skills (#83). The

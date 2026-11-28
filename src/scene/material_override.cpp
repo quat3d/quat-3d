@@ -1,5 +1,6 @@
 // Material tuning — see include/engine/scene/material_override.hpp.
 
+#include "engine/renderer/photometry.hpp"
 #include "engine/scene/material_override.hpp"
 
 #include <algorithm>
@@ -48,8 +49,8 @@ constexpr std::uint32_t bit(Field f) { return 1U << f; }
 constexpr std::array k_fields = {
     MaterialFieldInfo{"base_color", "base colour", K::color4, 0.0F, 1.0F,
                       "Linear base colour and alpha", bit(f_base_color), true},
-    MaterialFieldInfo{"emissive", "emissive", K::color3, 0.0F, 1000.0F,
-                      "Emitted linear radiance (HDR, may exceed 1)", bit(f_emissive), true},
+    MaterialFieldInfo{"emissive_nits", "emissive (cd/m²)", K::color3, 0.0F, 1.0e6F,
+                      "Emitted luminance in cd/m², linear RGB", bit(f_emissive), true},
     MaterialFieldInfo{"metallic", "metallic", K::scalar, 0.0F, 1.0F,
                       "0 = dielectric, 1 = metal", bit(f_metallic), true},
     MaterialFieldInfo{"roughness", "roughness", K::scalar, 0.0F, 1.0F,
@@ -145,7 +146,8 @@ const MaterialFieldInfo* find_material_field(std::string_view name) {
 glm::vec4 material_field_value(const asset::PbrMaterialParams& p, const MaterialFieldInfo& field) {
     switch (field_index(field)) {
     case f_base_color: return p.base_color_factor;
-    case f_emissive: return {glm::vec3(p.emissive_factor), 0.0F};
+    case f_emissive: // stored in HDR units, authored in cd/m²
+        return {glm::vec3(p.emissive_factor) * renderer::photometry::k_nits_per_unit, 0.0F};
     case f_metallic: return {p.metallic_factor, 0.0F, 0.0F, 0.0F};
     case f_roughness: return {p.roughness_factor, 0.0F, 0.0F, 0.0F};
     case f_occlusion_strength: return {p.occlusion_strength, 0.0F, 0.0F, 0.0F};
@@ -167,7 +169,10 @@ void set_material_field_value(asset::PbrMaterialParams& p, const MaterialFieldIn
     const glm::vec4 v = clamp_value(field, value);
     switch (field_index(field)) {
     case f_base_color: p.base_color_factor = v; break;
-    case f_emissive: p.emissive_factor = glm::vec4(glm::vec3(v), p.emissive_factor.w); break;
+    case f_emissive:
+        p.emissive_factor = glm::vec4(glm::vec3(v) / renderer::photometry::k_nits_per_unit,
+                                      p.emissive_factor.w);
+        break;
     case f_metallic: p.metallic_factor = v.x; break;
     case f_roughness: p.roughness_factor = v.x; break;
     case f_occlusion_strength: p.occlusion_strength = v.x; break;
@@ -222,7 +227,7 @@ void set_entity_material_field(entt::registry& r, entt::entity e, const Material
     if (auto* p = r.try_get<Primitive>(e); p != nullptr && field.primitive_owned) {
         switch (field_index(field)) {
         case f_base_color: p->color = v; break;
-        case f_emissive: p->emissive = glm::vec3(v); break;
+        case f_emissive: p->emissive_nits = glm::vec3(v); break;
         case f_metallic: p->metallic = v.x; break;
         case f_roughness: p->roughness = v.x; break;
         default: break;
@@ -320,6 +325,7 @@ std::expected<glm::vec4, core::Error> decode_material_field(const json& value,
 std::expected<void, core::Error> decode_material_override(const json& value, MaterialOverride& o,
                                                           bool strict) {
     core::JsonFields fields(value, "material", strict);
+    if (fields.has("emissive")) fields.fail("emissive", std::string(k_emissive_renamed));
     std::uint32_t mask = o.mask;
     asset::PbrMaterialParams values = o.values;
     for (const MaterialFieldInfo& f : k_fields) {

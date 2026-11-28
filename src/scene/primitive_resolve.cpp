@@ -8,6 +8,7 @@
 
 #include <entt/entity/registry.hpp>
 
+#include "engine/renderer/photometry.hpp"
 #include "engine/asset/asset_manager.hpp"
 #include "engine/asset/material_asset.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -57,7 +58,8 @@ namespace {
 asset::PbrMaterialParams primitive_material_params(const Primitive& primitive) {
     asset::PbrMaterialParams p;
     p.base_color_factor = primitive.color;
-    p.emissive_factor = glm::vec4(primitive.emissive, 0.0F);
+    // PbrMaterialParams carries emission in HDR units (the photometric scale).
+    p.emissive_factor = glm::vec4(primitive.emissive_nits / renderer::photometry::k_nits_per_unit, 0.0F);
     p.metallic_factor = primitive.metallic;
     p.roughness_factor = primitive.roughness;
     p.flags = 0;

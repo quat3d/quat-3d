@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 #include "engine/renderer/physical_camera.hpp"
 
@@ -14,6 +15,16 @@ constexpr float k_log_range = k_histogram_max_log2 - k_histogram_min_log2;
 constexpr float k_bin_width = k_log_range / static_cast<float>(k_histogram_bins - 1);
 
 } // namespace
+
+float units_from_nits(float nits) { return std::max(nits, 0.0F) / k_nits_per_unit; }
+
+float units_from_candela(float candela) { return std::max(candela, 0.0F) / k_nits_per_unit; }
+
+float point_light_candela(float lumens) {
+    return std::max(lumens, 0.0F) / (4.0F * std::numbers::pi_v<float>);
+}
+
+float point_light_units(float lumens) { return units_from_candela(point_light_candela(lumens)); }
 
 float ev100_from_luminance(float nits) {
     return std::log2(std::max(nits, 1e-30F) * 100.0F / k_meter_calibration);

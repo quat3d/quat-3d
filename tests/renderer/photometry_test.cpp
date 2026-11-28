@@ -147,3 +147,16 @@ TEST(Photometry, AutoExposureIsClampedToTheEv100Range) {
     const float b = ph::auto_exposure(1e6F, 0.18F, false, -6.0F, 20.0F);
     EXPECT_NEAR(b, ph::exposure_from_ev100_units(20.0F), b * 1e-5F);
 }
+
+// R22.2.1 light units: an 800 lm isotropic bulb is 800 / 4 pi = 63.7 cd and
+// lights a surface 2 m away with 15.9 lux; on the HDR scale (16 000 cd/m² or
+// lux per unit) that is the renderer intensity over d². Luminance converts
+// with the same constant.
+TEST(Photometry, LightsAndEmittersUseThePhotometricScale) {
+    EXPECT_NEAR(ph::point_light_candela(800.0F), 63.662F, 1e-3F);
+    const float units = ph::point_light_units(800.0F);
+    EXPECT_NEAR(units / (2.0F * 2.0F) * ph::k_nits_per_unit, 15.915F, 1e-2F);
+    EXPECT_FLOAT_EQ(ph::units_from_nits(ph::k_nits_per_unit), 1.0F);
+    EXPECT_FLOAT_EQ(ph::units_from_candela(1600.0F), 0.1F);
+    EXPECT_EQ(ph::point_light_units(-5.0F), 0.0F);
+}

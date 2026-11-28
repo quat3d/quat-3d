@@ -181,7 +181,7 @@ and values are exactly those of the remote API / MCP component reference
 | `e:remove(name)` | Remove it (`transform` cannot be removed); returns whether it was there. |
 
 ```lua
-e:set("point_light", { color = vec3(1, 0.6, 0.2), radius = 6, intensity = 4 })
+e:set("point_light", { color = vec3(1, 0.6, 0.2), radius = 6, lumens = 800 })
 e:set("primitive", { color = "#ff0000" })        -- recolour
 local body = e:get("rigidbody")                   -- { motion = "dynamic", mass = 1.0 }
 ```

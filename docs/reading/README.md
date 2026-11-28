@@ -32,6 +32,11 @@ If you read only a few things, read these. They underpin most of the engine.
    physical exposure: `src/renderer/physical_camera.cpp`; R22.2.1 adds its
    pre-exposure and a photometric calibration so auto exposure spans a
    10⁻⁴ lux night to a 10⁵ lux noon (`include/engine/renderer/photometry.hpp`).
+   Its light-units section (4.1: lumens, candela, nits, I = Φ / 4π for a
+   point light) is how point lights (`point_light.lumens`) and emitters
+   (`emissive_nits`) are authored since #166, with Unreal Engine's
+   unit-aware light intensities as the model.
+   [Unreal: physical lighting units](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-physical-lighting-units-in-unreal-engine)
 4. **Physically Based Rendering: From Theory to Implementation, 4th ed.** —
    Pharr, Jakob, Humphreys. Free online; the theory behind microfacets,
    sampling and volumes. [pbr-book.org](https://pbr-book.org/4ed/contents)

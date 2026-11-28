@@ -420,7 +420,7 @@ impl RenderSettingsSetParams {
 #[serde(rename_all = "snake_case")]
 pub enum MaterialField {
     BaseColor,
-    Emissive,
+    EmissiveNits,
     Metallic,
     Roughness,
     OcclusionStrength,
@@ -442,9 +442,9 @@ pub struct MaterialValues {
     /// Base colour: "#rrggbb" / "#rrggbbaa" (sRGB) or linear [r, g, b(, a)] in 0..1; alpha < 1 on a primitive makes it translucent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_color: Option<Color>,
-    /// Emitted light: linear [r, g, b] >= 0 (HDR, may exceed 1) or "#rrggbb".
+    /// Emitted luminance in cd/m² (nits), linear [r, g, b]: ~100 a lit sign, ~1000 a lamp shade, ~10000 a fluorescent tube.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub emissive: Option<Color>,
+    pub emissive_nits: Option<Color>,
     /// 0 = dielectric (plastic, wood, stone), 1 = metal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metallic: Option<f64>,

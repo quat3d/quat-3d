@@ -288,13 +288,13 @@ name, which must match exactly one entity (otherwise `not_found` or
 codec (`engine/scene/component_json.hpp`): `transform` (`position`,
 `rotation` in Euler degrees YXZ, `scale` number or `[x,y,z]`, `look_at`),
 `primitive` (`shape`: cube/sphere/plane/cylinder/cone/capsule, `color`
-`"#rrggbb"` or linear `[r,g,b,a]`, `metallic`, `roughness`, `emissive`,
-`shader`: a material shader name or `"standard"`, `shader_params`: up to 8
+`"#rrggbb"` or linear `[r,g,b,a]`, `metallic`, `roughness`, `emissive_nits`
+(emitted luminance, linear `[r,g,b]` in cd/m²), `shader`: a material shader name or `"standard"`, `shader_params`: up to 8
 numbers — see [Material shaders](#material-shaders-roadmap-a6)),
 `instanced_mesh` (many copies of one model in one entity, drawn instanced:
 `gltf` path relative to the project root + optional `node`, or — with `gltf`
 empty — the `primitive` fields `shape` / `color` / `metallic` / `roughness` /
-`emissive`; `cast_shadows`; `shadow_distance` (metres from the camera
+`emissive_nits`; `cast_shadows`; `shadow_distance` (metres from the camera
 beyond which placements cast no sun shadow, 0 = no limit); `instances`: `[{position, rotation (Euler degrees
 YXZ), scale (number or [x,y,z])}, ...]` or bare `[x,y,z]` positions, at most
 100000, entity-local; read-only `instance_count`. `instances` is omitted —
@@ -324,7 +324,9 @@ widen (0 = off); grass v2 look: `clump_size` m 0..8 (0 = no clumps),
 0..1, `root_tint` 0..1, `ground_cover_color`, `ground_cover` 0..1 near the
 camera and `far_ground_cover` 0..1 from the thinning start outwards),
 `weather` (the scene's weather, one entity at most — see "Weather" below),
-`point_light`, `dir_light`, `camera`, `collider`, `rigidbody`, `character`,
+`point_light` (`color` tint, `radius` m, `lumens`: luminous power, ~800 for a
+60 W-equivalent bulb; it replaced the unitless `intensity` in R22.2.1),
+`dir_light`, `camera`, `collider`, `rigidbody`, `character`,
 `nav_agent`, `behavior`, `patrol`, `terrain` (only an edit that changes the
 generated heights — `seed`, `resolution`, `tile_size`, `height`, `octaves`,
 `warp`, `erosion`, `droplets`, `erosion_steps`, `erosion_relax` — regenerates it; `snowline` is
@@ -560,12 +562,12 @@ scene data: `environment.*`. Field types in the schema: `boolean`, `number`,
   Without the renderer's settings (tests, headless tools) get / set / reset
   are `unavailable`; the schema is static and always available.
 - **Materials.** Fields: `base_color` (linear `[r, g, b(, a)]` in [0, 1] or
-  `"#rrggbb"` / `"#rrggbbaa"` sRGB), `emissive` (linear `[r, g, b]` in
-  [0, 1000] or `"#rrggbb"`), `metallic`, `roughness`, `occlusion_strength`,
+  `"#rrggbb"` / `"#rrggbbaa"` sRGB), `emissive_nits` (emitted luminance in cd/m², linear `[r, g, b]` in
+  [0, 1e6] or `"#rrggbb"`; replaced `emissive` in R22.2.1), `metallic`, `roughness`, `occlusion_strength`,
   `alpha_cutoff`, `transmission`, `clearcoat`, `clearcoat_roughness` [0, 1],
   `normal_scale` [0, 4], `ior` [1, 3], `attenuation_color` [0, 1] RGB,
   `attenuation_distance` and `thickness` [0, 10000]. On a primitive,
-  `base_color`, `metallic`, `roughness` and `emissive` write the `primitive`
+  `base_color`, `metallic`, `roughness` and `emissive_nits` write the `primitive`
   component itself (and drop a `material` override of that field); every
   other field — and every field of a glTF / code-created material — is stored
   in the entity's `material` component, an override applied on top of the

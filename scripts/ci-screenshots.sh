@@ -164,6 +164,13 @@ for row in "${SCENE_TABLE[@]}"; do
     # drawn (not blank, uniform or a 3D view without ImGui).
     check_args=()
     [[ "$name" == *editor* ]] && check_args=(--editor)
+    # Exposure guards (issue #166): the night row's ground is lit by the
+    # night sky (not exact black), and the dusk row is not blown out by its
+    # lamps and emitters.
+    case "$name" in
+      night) check_args+=(--min-ground-luma 2) ;;
+      twilight) check_args+=(--max-clipped 0.02) ;;
+    esac
     if ! python3 "$ROOT/scripts/check_capture.py" "${check_args[@]}" "$ppm" >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"
     fi

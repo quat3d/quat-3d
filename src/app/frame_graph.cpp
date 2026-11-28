@@ -24,6 +24,7 @@
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/core/profile.hpp"
+#include "engine/renderer/photometry.hpp"
 #include "engine/renderer/ibl_pass.hpp"
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/rhi/device.hpp"
@@ -179,7 +180,8 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
              .view<const engine::scene::Transform, const engine::scene::PointLight>()
              .each()) {
         out.point_lights.push_back(engine::renderer::make_point_light(
-            glm::vec3(t.world[3]), pl.radius, pl.color, pl.intensity));
+            glm::vec3(t.world[3]), pl.radius, pl.color,
+            engine::renderer::photometry::point_light_units(pl.lumens)));
     }
 
     // Build the draw list, collecting per-skinned-entity skinning work. A
