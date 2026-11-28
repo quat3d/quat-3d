@@ -67,7 +67,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   (ROADMAP R22.2)
 - Image-based lighting that keeps up with the sky in real time
 - HDRI environments: light and backdrop a scene with a Radiance `.hdr`
-  panorama (rotation, intensity). Its sun becomes a shadow-casting sun light.
+  panorama (rotation, intensity). Its sun becomes a shadow-casting sun light,
+  taking over from the world clock's sun while it is on.
 - Energy-conserving specular: rough metals keep their brightness
   (multiple-scattering GGX), and normal-mapped surfaces stop reflecting the
   sky below their horizon
@@ -85,7 +86,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   and chromatic aberration
 - Bloom and auto-exposure
 - Automatic instancing: objects sharing a mesh and material (trees, rocks,
-  crates) are drawn together in one instanced draw
+  crates) are drawn together in one instanced draw, culled per instance on
+  the GPU for the camera and for each shadow cascade (tiny casters skip the
+  coarse far cascades; a per-model shadow distance stops far foliage casting)
 - GPU particles for sparks, fire, smoke and dust: simulated in compute
   shaders (collisions with what the camera sees), soft edges, flipbook
   animation, lit by the sun and point lights, order-independent transparency
@@ -138,6 +141,11 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)
+- Splines and curve networks: centripetal Catmull-Rom / Bézier / polyline
+  curves with per-point width, height and tags, arc-length sampling,
+  rotation-minimising frames, closest point, crossings, offsets, junction
+  graphs with stable ids, and freehand stroke capture (Schneider fit) —
+  see [`docs/splines.md`](docs/splines.md)
 - NPC navigation (Recast/Detour navmesh), path following, patrol routes
 - Data-driven behaviour trees (JSON)
 - Multiplayer foundations: client/server transport, state replication,
@@ -315,7 +323,8 @@ command palette and F1 lists every shortcut. The layout and editor
 preferences are saved to `.quat/editor.ini` in the project root (View >
 Reset Layout restores the default).
 
-Environment variables switch on extra modes:
+Environment variables switch on extra modes. On/off switches read `1`,
+`true`, `yes`, `on` as on and `0`, `false`, `no`, `off` (or empty) as off:
 
 | Variable | Effect |
 |---|---|
@@ -732,6 +741,7 @@ The plan lives in [`ROADMAP.md`](ROADMAP.md), grouped into tracks:
 | [`docs/scripting.md`](docs/scripting.md) | Lua gameplay scripting: callbacks, the engine API, limits, hot reload |
 | [`docs/input.md`](docs/input.md) | Input actions: action-map format, triggers, modifiers, contexts, rebinding |
 | [`docs/camera-rig.md`](docs/camera-rig.md) | The orbit / strategy camera rig and its input |
+| [`docs/splines.md`](docs/splines.md) | Splines, curve networks and stroke capture (library, component, editor, remote, Lua) |
 | [`docs/cinematic-showcase.md`](docs/cinematic-showcase.md) | The CC0 cinematic forest scene: assets and credits, fetching, renders, the MCP recipe |
 | [`docs/reading/README.md`](docs/reading/README.md) | Reading list: the papers and talks behind the engine's techniques, with where each lives in the code |
 | [`docs/remote-control.md`](docs/remote-control.md) | The remote-control protocol AI tools use to drive the engine |
