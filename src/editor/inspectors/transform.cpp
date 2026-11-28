@@ -46,7 +46,6 @@ struct ComponentInspector<scene::Transform> {
 void register_transform_inspector(InspectorRegistry& registry) {
     registry.add({.name = "transform",
                   .order = 100,
-                  .codec = "transform",
                   .icon = icon::move,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             if (clock_only_entity(r, e)) return; // a clock-only entity has no place in the world

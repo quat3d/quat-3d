@@ -22,7 +22,6 @@ void register_foot_ik_inspector(InspectorRegistry& registry) {
     registry.add({.name = "foot_ik",
                   .order = 1100,
                   .after = {"animator"},
-                  .codec = "foot_ik",
                   .icon = icon::footprints,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::FootIK>(state, r, e, true);

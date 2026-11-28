@@ -50,7 +50,6 @@ struct ComponentInspector<scene::NavAgent> {
 void register_nav_agent_inspector(InspectorRegistry& registry) {
     registry.add({.name = "nav_agent",
                   .order = 1800,
-                  .codec = "nav_agent",
                   .icon = icon::footprints,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::NavAgent>(state, r, e, true);

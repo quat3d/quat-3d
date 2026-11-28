@@ -8,7 +8,7 @@
 namespace engine::editor {
 
 void register_character_inspector(InspectorRegistry& registry) {
-    registry.add({.name = "character", .order = 2700, .codec = "character", .icon = icon::person_standing});
+    registry.add({.name = "character", .order = 2700, .icon = icon::person_standing});
 }
 
 } // namespace engine::editor

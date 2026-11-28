@@ -20,7 +20,6 @@ void register_camera_rig_inspector(InspectorRegistry& registry) {
     registry.add({.name = "camera_rig",
                   .order = 800,
                   .after = {"camera"},
-                  .codec = "camera_rig",
                   .icon = icon::orbit,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::CameraRig>(state, r, e, true);

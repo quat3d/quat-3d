@@ -18,7 +18,6 @@ void register_grass_inspector(InspectorRegistry& registry) {
     registry.add({.name = "grass",
                   .order = 1300,
                   .after = {"terrain"},
-                  .codec = "grass",
                   .icon = icon::sprout,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::Grass>(state, r, e, true);

@@ -22,7 +22,6 @@ struct ComponentInspector<scene::Script> {
 void register_script_inspector(InspectorRegistry& registry) {
     registry.add({.name = "script",
                   .order = 2100,
-                  .codec = "script",
                   .icon = icon::file_code,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::Script>(state, r, e, true);

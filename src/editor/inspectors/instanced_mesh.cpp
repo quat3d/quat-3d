@@ -21,7 +21,6 @@ struct ComponentInspector<scene::InstancedMesh> {
 void register_instanced_mesh_inspector(InspectorRegistry& registry) {
     registry.add({.name = "instanced_mesh",
                   .order = 1600,
-                  .codec = "instanced_mesh",
                   .icon = icon::boxes,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::InstancedMesh>(state, r, e, true);

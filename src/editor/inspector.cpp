@@ -40,7 +40,7 @@ void InspectorRegistry::add(InspectorEntry entry) {
 
 const char* InspectorRegistry::icon_for(std::string_view codec) const {
     for (const InspectorEntry& e : entries_) {
-        if (!codec.empty() && e.codec == codec && e.icon != nullptr) return e.icon;
+        if (e.name == codec && e.icon != nullptr) return e.icon;
     }
     return nullptr;
 }

@@ -103,15 +103,14 @@ bool inspect(panels::InspectorState& state, entt::registry& registry, entt::enti
 // One Inspector section, drawn for the selected entity in ascending `order`
 // (ties keep registration order). `draw` draws nothing when the entity lacks
 // the component. Everything about a section is declared in its own file:
-// sections it must follow (`after`), and the codec component it presents
-// with that component's icon (the Add Component list shows it). An entry
-// without `draw` only declares an icon, for a component the Inspector shows
-// no section for.
+// the sections it must follow (`after`) and, when `name` is a codec
+// component, that component's icon in the Add Component list (null falls back
+// to a generic one). An entry without `draw` only declares an icon, for a
+// component the Inspector shows no section for.
 struct InspectorEntry {
     std::string_view              name{}; // the section's file stem (logs, tests)
     std::int32_t                  order = 0;
     std::vector<std::string_view> after{}; // sections drawn above this one
-    std::string_view              codec{}; // the scene-codec component it presents, if any
     const char*                   icon = nullptr;
     std::function<void(panels::InspectorState&, entt::registry&, entt::entity)> draw{};
 };
@@ -124,7 +123,7 @@ public:
     void add(InspectorEntry entry);
     [[nodiscard]] std::span<const InspectorEntry> entries() const { return entries_; }
     [[nodiscard]] std::span<const std::string> violations() const { return violations_; }
-    // The icon declared for a codec component, or nullptr.
+    // The icon the entry named `codec` declares, or nullptr.
     [[nodiscard]] const char* icon_for(std::string_view codec) const;
 
 private:

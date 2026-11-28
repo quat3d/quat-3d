@@ -14,6 +14,8 @@
 #include <gtest/gtest.h>
 
 #include "editor/inspectors/inspect.hpp"
+#include "editor/panels/inspector_parts.hpp"
+#include "editor/ui/icons.hpp"
 #include "engine/scene/component_json.hpp"
 
 namespace {
@@ -65,6 +67,14 @@ TEST(InspectorSections, EveryAddableComponentHasAnIcon) {
         if (!c.addable) continue;
         EXPECT_NE(ed::inspector_registry().icon_for(c.name), nullptr) << c.name;
     }
+}
+
+// The Add Component icon comes from the section's own file; an unknown
+// component gets the generic one.
+TEST(InspectorSections, AddComponentIconComesFromTheSection) {
+    EXPECT_STREQ(ed::panels::component_icon("world_clock"), ed::icon::clock_3);
+    EXPECT_STREQ(ed::panels::component_icon("character"), ed::icon::person_standing);
+    EXPECT_STREQ(ed::panels::component_icon("no_such_component"), ed::icon::box);
 }
 
 // A wrong order is recorded, whichever of the two sections registers first.

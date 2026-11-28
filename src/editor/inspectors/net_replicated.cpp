@@ -8,7 +8,7 @@
 namespace engine::editor {
 
 void register_net_replicated_inspector(InspectorRegistry& registry) {
-    registry.add({.name = "net_replicated", .order = 2800, .codec = "net_replicated", .icon = icon::network});
+    registry.add({.name = "net_replicated", .order = 2800, .icon = icon::network});
 }
 
 } // namespace engine::editor
