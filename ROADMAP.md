@@ -269,7 +269,9 @@ JSON-RPC over loopback TCP to the engine.
       (`instanced_mesh.shadow_distance`). CPU reference + GPU tests.
     - [ ] R9.4.2 Instance LOD: distance / screen-size selection with a
       hysteresis band and a dithered crossfade, from R17.1's mesh LODs
-      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters.
+      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters; the
+      same dithered fade over the last metres of `shadow_distance`, which
+      cuts shadows off abruptly until then.
     - [ ] R9.4.3 Two-pass Hi-Z occlusion culling for the main view (Haar &
       Aaltonen 2015) on R12's pyramid (shared with R6).
     - [ ] R9.4.4 Far-cascade caching / staggered updates, if correct with

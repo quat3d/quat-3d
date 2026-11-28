@@ -295,7 +295,9 @@ numbers — see [Material shaders](#material-shaders-roadmap-a6)),
 `gltf` path relative to the project root + optional `node`, or — with `gltf`
 empty — the `primitive` fields `shape` / `color` / `metallic` / `roughness` /
 `emissive`; `cast_shadows`; `shadow_distance` (metres from the camera
-beyond which placements cast no sun shadow, 0 = no limit); `instances`: `[{position, rotation (Euler degrees
+beyond which placements cast no sun shadow, 0 = no limit; a hard cut for
+now, so a placement's shadow switches off in one frame as the camera
+crosses it — set it where that is out of sight); `instances`: `[{position, rotation (Euler degrees
 YXZ), scale (number or [x,y,z])}, ...]` or bare `[x,y,z]` positions, at most
 100000, entity-local; read-only `instance_count`. `instances` is omitted —
 and cannot be written — while a `scatter` generates them),
