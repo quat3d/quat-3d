@@ -202,7 +202,7 @@ pub const POLICIES: &[Policy] = &[
     write("bt_set_params", "Set node parameters", Behavior, true),
     read("bt_status", "Behaviour-tree status", Behavior).large(),
     // physics
-    read("events_poll", "Physics events", Physics).large(),
+    read("events_poll", "Engine events", Physics).large(),
     read("physics_get", "Read body", Physics),
     write("physics_set", "Set body state", Physics, true),
     write("physics_apply", "Apply impulse / force", Physics, false),

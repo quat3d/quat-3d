@@ -10,14 +10,38 @@ use super::EntityRef;
 /// A world-space vector `[x, y, z]` (Y is up).
 pub type Vec3 = [f64; 3];
 
-/// A kind of gameplay event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// A kind of engine event: physics contacts and triggers, scene changes,
+/// project file changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
     ContactAdded,
     ContactRemoved,
     TriggerEnter,
     TriggerExit,
+    EntityCreated,
+    EntityDestroyed,
+    ComponentChanged,
+    SceneChanged,
+    SceneLoaded,
+    SelectionChanged,
+    ScriptChanged,
+    ShaderChanged,
+}
+
+impl EventKind {
+    /// The scene and project-file kinds (A11.2), which resource
+    /// subscriptions follow.
+    pub const SCENE: [Self; 8] = [
+        Self::EntityCreated,
+        Self::EntityDestroyed,
+        Self::ComponentChanged,
+        Self::SceneChanged,
+        Self::SceneLoaded,
+        Self::SelectionChanged,
+        Self::ScriptChanged,
+        Self::ShaderChanged,
+    ];
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]

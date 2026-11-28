@@ -23,9 +23,9 @@ pub const SCRIPT_TEMPLATE: &str = "quat://script/{+path}";
 /// Template of one material shader's source.
 pub const SHADER_TEMPLATE: &str = "quat://shader/{name}";
 
-const ENTITY_PREFIX: &str = "quat://entity/";
-const SCRIPT_PREFIX: &str = "quat://script/";
-const SHADER_PREFIX: &str = "quat://shader/";
+pub const ENTITY_PREFIX: &str = "quat://entity/";
+pub const SCRIPT_PREFIX: &str = "quat://script/";
+pub const SHADER_PREFIX: &str = "quat://shader/";
 
 /// Characters escaped in a URI path segment (script paths keep their `/`).
 const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
@@ -73,6 +73,12 @@ pub fn templates() -> Vec<ResourceTemplate> {
 #[must_use]
 pub fn entity_uri(id: u64) -> String {
     format!("{ENTITY_PREFIX}{id}")
+}
+
+/// `quat://entity/<name>`.
+#[must_use]
+pub fn entity_name_uri(name: &str) -> String {
+    format!("{ENTITY_PREFIX}{}", utf8_percent_encode(name, SEGMENT))
 }
 
 /// `quat://script/<path>`.
@@ -214,6 +220,32 @@ impl QuatServer {
         Ok(ReadResourceResult::new(vec![
             ResourceContents::text(source, uri).with_mime_type(mime),
         ]))
+    }
+
+    /// The project's scripts and authored material shaders as resources.
+    /// Listed only while quat-mcp is connected to the engine: listing never
+    /// opens a connection (the engine may not be running yet). They change
+    /// through `script_*` / `shader_*`, which sends `list_changed` to
+    /// subscribers.
+    pub(super) async fn file_resources(&self) -> Vec<Resource> {
+        if !self.engine.is_connected().await {
+            return Vec::new();
+        }
+        let mut out: Vec<Resource> = self
+            .names("script.list", json!({}), "scripts", "path")
+            .await
+            .into_iter()
+            .map(|p| Resource::new(script_uri(&p), p).with_mime_type("text/x-lua"))
+            .collect();
+        if let Ok(reply) = self.engine.call("shader.list", None).await {
+            let shaders = reply.get("shaders").and_then(Value::as_array);
+            out.extend(shaders.into_iter().flatten().filter_map(|s| {
+                let builtin = s.get("builtin").and_then(Value::as_bool).unwrap_or(false);
+                let name = s.get("name").and_then(Value::as_str).filter(|_| !builtin)?;
+                Some(Resource::new(shader_uri(name), name).with_mime_type("text/x-slang"))
+            }));
+        }
+        out
     }
 
     /// `completion/complete` for the template arguments. Prompt arguments

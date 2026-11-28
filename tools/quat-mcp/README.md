@@ -306,6 +306,21 @@ with `server/discover`, and 2025-11-25 clients (and older) with the
   `elicitation/create`. A client without elicitation gets the question back
   as a tool error, and the model calls again with `confirm: true` once the
   user agreed. A declined confirmation changes nothing.
+- **Subscriptions.** `quat://scene/summary`, `quat://entity/…`,
+  `quat://script/…` and `quat://shader/…` can be subscribed to, with
+  `resources/subscribe` (2025-11-25) or a `subscriptions/listen` stream
+  (2026-07-28). While anyone is subscribed, quat-mcp tails the engine's
+  scene events (`events.poll`, see
+  [Scene changes](../../docs/remote-control.md#physics-control-roadmap-a101))
+  every 250 ms and sends `notifications/resources/updated` for the URIs they
+  touch: an entity by id or name when it is created, destroyed or edited,
+  the summary on any entity change, every entity on a scene load, scripts
+  and shaders when they are written. Each URI is notified at most once per
+  500 ms, with the changes in between coalesced. The resource list names
+  the project's scripts and authored shaders while quat-mcp is connected to
+  the engine; `notifications/resources/list_changed` follows their changes.
+  After an engine restart or lost events, every subscribed URI is
+  notified.
 - **Icons.** The server and every tool group have an SVG icon (`icons/`),
   served as data URIs in a light- and a dark-theme colour.
 
@@ -346,7 +361,7 @@ Layout:
 |---|---|
 | `content/` | **Everything the model reads**, as Markdown: server instructions, one file per tool description, the component reference, the workflow skills and their prompt templates ([MiniJinja](https://docs.rs/minijinja)). See `content/README.md`. |
 | `src/client/` | Engine JSON-RPC client: `mod.rs` (calls, reconnects, handshake), `connection.rs` (socket, reader task, in-flight calls), `error.rs` (error codes, `EngineError`), `token_file.rs` (the engine's session token file) |
-| `src/server/` | MCP server: `mod.rs` (handler, resource), tools grouped by area (`scene_tools.rs`, `world_tools.rs`, `sim_tools.rs`, `debug_tools.rs`, `behavior_tools.rs`, `tuning_tools.rs`, `script_tools.rs`, `shader_tools.rs`, `project_tools.rs`, each its own rmcp router), `bt_outline.rs` (behaviour-tree outlines), `results.rs`; `policy.rs` (per-tool title, hints, icon group, result size, confirmation), `outputs.rs` (typed results of the stable tools), `confirm.rs` (confirmations), `resources.rs` (resources, templates, completions, links), `icons.rs` |
+| `src/server/` | MCP server: `mod.rs` (handler, resource), tools grouped by area (`scene_tools.rs`, `world_tools.rs`, `sim_tools.rs`, `debug_tools.rs`, `behavior_tools.rs`, `tuning_tools.rs`, `script_tools.rs`, `shader_tools.rs`, `project_tools.rs`, each its own rmcp router), `bt_outline.rs` (behaviour-tree outlines), `results.rs`; `policy.rs` (per-tool title, hints, icon group, result size, confirmation), `outputs.rs` (typed results of the stable tools), `confirm.rs` (confirmations), `resources.rs` (resources, templates, completions, links), `subscriptions.rs` (resource subscriptions over the engine events), `icons.rs` |
 | `icons/` | SVG icons of the server and the tool groups |
 | `src/skills/` | The workflows: `mod.rs` (skill catalog: `skills/list`, `skills/get`, `skill://` resources), `frontmatter.rs` (Agent Skills rules), `prompts.rs` (prompts generated from the skills), `embedded.rs` (the compiled-in files), `tests.rs` (sync tests) |
 | `plugin/` | The Claude Code plugin: `.claude-plugin/plugin.json`, `.mcp.json`, and `skills/`, a copy of `content/skills/` |
