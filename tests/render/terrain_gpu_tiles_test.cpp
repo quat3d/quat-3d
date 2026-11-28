@@ -23,6 +23,7 @@
 #include "engine/renderer/terrain_gpu_tiles.hpp"
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/rhi/device.hpp"
+#include "engine/rhi/driver_info.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/terrain/edits.hpp"
@@ -39,20 +40,28 @@ namespace engine::renderer {
 // (the GPU job stops, the tile is regenerated on a CPU worker), through the
 // source's own fallback, without a fault-injection switch in the engine.
 struct GpuTileSourceTestAccess {
-    // Collects finished jobs and delivers them with one edited texel changed
-    // by 1 mm, as a driver that does not reproduce the CPU reference would.
-    static void deliver_tampered(GpuTileSource& src) {
+    // Collects finished jobs and delivers them; the first `tamper` edited
+    // ones with one edited texel changed by 1 mm, as a driver that does not
+    // reproduce the CPU reference would. Returns how many were delivered.
+    static int deliver(GpuTileSource& src, int& tamper) {
+        int delivered = 0;
         for (TerrainSynthPass::Result& r : src.synth_.collect()) {
             terrain::Heightmap& m = r.heights;
-            for (std::size_t i = 0; i < m.heights.size() && !m.base_heights.empty(); ++i) {
+            for (std::size_t i = 0; tamper > 0 && i < m.heights.size() && !m.base_heights.empty();
+                 ++i) {
                 if (m.heights[i] != m.base_heights[i]) {
                     m.heights[i] += 0.001F;
+                    --tamper;
                     break;
                 }
             }
             src.deliver(std::move(r));
+            ++delivered;
         }
+        return delivered;
     }
+    // The guard's logic on a device that starts with GPU edits off (MoltenVK).
+    static void enable_gpu_edits(GpuTileSource& src) { src.gpu_edits_enabled_ = true; }
     static void fail_pending(GpuTileSource& src) {
         std::vector<std::uint64_t> ids;
         for (const auto& [id, pending] : src.pending_) ids.push_back(id);
@@ -219,6 +228,8 @@ TEST(GpuTerrainTiles, EditedTileArrivesPaintedAndFlattened) {
     dirt.channel = t::PaintChannel::dirt;
     ASSERT_TRUE(list.add(dirt));
     terrain->tile_generator()->set_edits(list.stamps(), list.revision());
+    const bool gpu_edits = rhi::query_driver_info(g->device.physical_device()).driver_id !=
+                           VK_DRIVER_ID_MOLTENVK;
 
     t::TerrainStreamer streamer(tile_params(), 0);
     streamer.set_generator(terrain->tile_generator());
@@ -226,9 +237,16 @@ TEST(GpuTerrainTiles, EditedTileArrivesPaintedAndFlattened) {
     bool adopted = false;
     for (int frames = 0; frames < 50 && !adopted; ++frames) {
         for (const glm::ivec2& c : streamer.update(glm::vec2(0.0F)).ready) {
-            const t::Heightmap& map = streamer.maps().at(c);
+            t::Heightmap& map = *streamer.find_map(c);
             EXPECT_NE(map.gpu_tile, 0U);
-            EXPECT_EQ(map.edit_revision, list.revision());
+            if (gpu_edits) {
+                EXPECT_EQ(map.edit_revision, list.revision());
+            } else { // MoltenVK: the tile arrives unedited and the CPU edits it
+                EXPECT_EQ(map.edit_revision, 0U);
+                (void)t::apply_edits(map, t::TileFrame{c, map.resolution, map.tile_size_m},
+                                     list.stamps());
+                map.gpu_tile = 0;
+            }
             EXPECT_EQ(map.paint.size(), map.heights.size());
             EXPECT_EQ(map.heights[64U * 129U + 64U], 7.5F); // centre texel flattened
             ASSERT_OK(terrain->set_tile(c, map, g->transfer));
@@ -288,45 +306,59 @@ TEST(GpuTerrainTiles, EditGuardFallsBackToTheCpu) {
     auto created = r::GpuTileSource::create(g->device, g->allocator, g->cache, g->shader_dir);
     ASSERT_OK(created);
     r::GpuTileSource& src = **created;
+    r::GpuTileSourceTestAccess::enable_gpu_edits(src);
     t::TerrainEditList list;
     t::TerrainStamp level;
-    level.points = {{0.0F, 0.0F}};
-    level.radius = 30.0F;
-    level.falloff = 10.0F;
+    level.points = {{128.0F, 0.0F}}; // on the edge of tiles (0,0) and (1,0)
+    level.radius = 200.0F;
+    level.falloff = 60.0F;
     level.op = t::StampOp::flatten;
     level.height = 6.0F;
     ASSERT_TRUE(list.add(level));
     src.set_edits(list.stamps(), list.revision());
     t::TerrainParams params = tile_params();
     params.grid.iterations = 0;
-    auto tile = src.generate(params, {});
-    for (int frame = 0; frame < 50 && tile.wait_for(0s) != std::future_status::ready; ++frame) {
+    // Three jobs in flight when the first one trips the guard.
+    std::vector<std::future<t::Heightmap>> tiles;
+    for (const int x : {0, 1, 2}) {
+        params.world_tile = {x, 0};
+        tiles.push_back(src.generate(params, {}));
+    }
+    int tamper = 1;
+    int delivered = 0;
+    for (int frame = 0; frame < 100 && delivered < 3; ++frame) {
         rhi::RenderGraph graph;
         src.add_to_graph(graph);
         ASSERT_OK(graph.compile());
         ASSERT_OK(quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
             graph.execute(cmd);
         }));
-        r::GpuTileSourceTestAccess::deliver_tampered(src);
+        delivered += r::GpuTileSourceTestAccess::deliver(src, tamper);
     }
-    ASSERT_EQ(tile.wait_for(0s), std::future_status::ready);
-    const t::Heightmap map = tile.get();
-    ASSERT_TRUE(map.valid());
+    ASSERT_EQ(delivered, 3);
     EXPECT_FALSE(src.gpu_edits_enabled());
-    EXPECT_EQ(map.gpu_tile, 0U) << "the GPU's images must not be adopted";
-    EXPECT_EQ(map.edit_revision, list.revision());
-    // The heights are the CPU reference's on the GPU's generated field.
-    t::Heightmap cpu;
-    cpu.resolution = map.resolution;
-    cpu.tile_size_m = map.tile_size_m;
-    cpu.heights = map.base_heights;
-    (void)t::apply_edits(cpu, t::TileFrame{{0, 0}, map.resolution, map.tile_size_m},
-                         list.stamps());
-    EXPECT_EQ(map.heights, cpu.heights);
-    EXPECT_EQ(map.paint, cpu.paint);
+    for (int x = 0; x < 3; ++x) {
+        SCOPED_TRACE(x);
+        ASSERT_EQ(tiles[static_cast<std::size_t>(x)].wait_for(0s), std::future_status::ready);
+        const t::Heightmap map = tiles[static_cast<std::size_t>(x)].get();
+        ASSERT_TRUE(map.valid());
+        EXPECT_EQ(map.edit_revision, list.revision());
+        if (map.base_heights.empty()) continue; // the stamp does not reach tile (2,0)
+        // Every edited tile, also those delivered after the trip, takes the
+        // CPU result: the GPU's images are never adopted.
+        EXPECT_EQ(map.gpu_tile, 0U);
+        t::Heightmap cpu;
+        cpu.resolution = map.resolution;
+        cpu.tile_size_m = map.tile_size_m;
+        cpu.heights = map.base_heights;
+        (void)t::apply_edits(cpu, t::TileFrame{{x, 0}, map.resolution, map.tile_size_m},
+                             list.stamps());
+        EXPECT_EQ(map.heights, cpu.heights);
+        EXPECT_EQ(map.paint, cpu.paint);
+    }
     // Later tiles arrive unedited, for the CPU to edit.
     src.set_edits(list.stamps(), list.revision());
-    params.world_tile = {1, 0};
+    params.world_tile = {0, 1};
     auto next = src.generate(params, {});
     for (int frame = 0; frame < 50 && next.wait_for(0s) != std::future_status::ready; ++frame) {
         source_frame(*g, src);
@@ -335,6 +367,16 @@ TEST(GpuTerrainTiles, EditGuardFallsBackToTheCpu) {
     const t::Heightmap plain = next.get();
     EXPECT_EQ(plain.edit_revision, 0U);
     EXPECT_TRUE(plain.base_heights.empty());
+}
+
+// Review of #135: MoltenVK starts with GPU edits off (Metal fast-math).
+TEST(GpuTerrainTiles, MoltenVkKeepsTerrainEditsOnTheCpu) {
+    QUAT_REQUIRE_GPU(g);
+    auto created = r::GpuTileSource::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(created);
+    const bool moltenvk = rhi::query_driver_info(g->device.physical_device()).driver_id ==
+                          VK_DRIVER_ID_MOLTENVK;
+    EXPECT_EQ((*created)->gpu_edits_enabled(), !moltenvk);
 }
 
 // PR #3 review (1): a dropped request must not keep the one-at-a-time

@@ -122,13 +122,16 @@ a corner shared by four tiles). The GPU kernels reproduce the CPU reference
 The GPU test compares with tolerance 0, including the shared edge of two
 GPU tiles.
 
-A driver may still not honour these rules: MoltenVK compiles Metal with
-fast-math by default, which may reassociate the exact sums. So
-`GpuTileSource` checks its first four GPU-edited tiles against the CPU
-reference (recomputed from the GPU's own generated heights). On any
-difference it uses the CPU result for that tile, switches GPU edits off for
-the session and logs why; tiles then arrive unedited and the CPU edits them.
-Either way, GPU- and CPU-edited texels never meet with a seam.
+A driver may still not honour these rules. MoltenVK compiles Metal with
+fast-math by default, which may reassociate the exact sums, so
+`GpuTileSource` keeps edits on the CPU there from the start (tiles arrive
+unedited and the CPU edits them). On every other driver it checks GPU-edited
+tiles against the CPU reference (recomputed from the GPU's own generated
+heights) until 100 000 edited texels have matched. On any difference it uses
+the CPU result for that tile, switches GPU edits off for the session and logs
+why; every edited result still in flight then takes the CPU result too, and
+later tiles arrive unedited. Either way, GPU- and CPU-edited texels never meet
+with a seam.
 
 ## API
 

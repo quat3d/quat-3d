@@ -137,6 +137,12 @@ TEST(GpuTerrainEdits, MatchTheCpuReference) {
     pass.set_cell_budget(0);
     ASSERT_TRUE(pass.edits_supported());
 
+    if (rhi::query_driver_info(g->device.physical_device()).driver_id == VK_DRIVER_ID_MOLTENVK) {
+        // Metal fast-math does not reproduce the reference: production keeps
+        // edits on the CPU there (GpuTerrainTiles.MoltenVkKeepsTerrainEditsOnTheCpu),
+        // so the kernels' exactness is not a contract on this driver.
+        GTEST_SKIP() << "MoltenVK: terrain edits run on the CPU (Metal fast-math)";
+    }
     const std::vector<t::TerrainStamp> list = stamps();
     std::vector<t::Heightmap> tiles;
     for (const glm::ivec2 tile : {glm::ivec2(0, 0), glm::ivec2(1, 0)}) {
@@ -179,15 +185,6 @@ TEST(GpuTerrainEdits, MatchTheCpuReference) {
                     "paint %d step(s)\n",
                     tile.x, tile.y, edited, static_cast<double>(max_dh), max_dpaint);
         EXPECT_GT(edited, 100U);
-        if (differing > 0 &&
-            rhi::query_driver_info(g->device.physical_device()).driver_id ==
-                VK_DRIVER_ID_MOLTENVK) {
-            // Metal compiles with fast-math by default and may reassociate
-            // the exact sums: GpuTileSource detects it at runtime and keeps
-            // edits on the CPU (GpuTerrainTiles.EditGuardFallsBackToTheCpu).
-            GTEST_SKIP() << "MoltenVK fast-math: " << differing
-                         << " texels differ; this device runs terrain edits on the CPU";
-        }
         EXPECT_EQ(differing, 0U) << "GPU edits differ from the CPU reference";
         EXPECT_EQ(max_dpaint, 0);
     }

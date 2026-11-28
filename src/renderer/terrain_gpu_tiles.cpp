@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "engine/core/log.hpp"
+#include "engine/rhi/device.hpp"
+#include "engine/rhi/driver_info.hpp"
 #include "engine/terrain/edits.hpp"
 #include "engine/terrain/generator.hpp"
 
@@ -19,6 +21,12 @@ GpuTileSource::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!synth) return std::unexpected(synth.error());
     auto out = std::make_unique<GpuTileSource>(Key{});
     out->synth_ = std::move(*synth);
+    if (rhi::query_driver_info(device.physical_device()).driver_id == VK_DRIVER_ID_MOLTENVK) {
+        out->gpu_edits_enabled_ = false;
+        core::log(core::LogLevel::info, "terrain",
+                  "terrain edits run on the CPU: MoltenVK compiles Metal with fast-math, which "
+                  "does not reproduce the CPU reference exactly");
+    }
     return out;
 }
 
@@ -127,26 +135,41 @@ void GpuTileSource::deliver(TerrainSynthPass::Result result) {
 
 bool GpuTileSource::verify_edits(TerrainSynthPass::Result& result, const Pending& pending) {
     terrain::Heightmap& gpu = result.heights;
-    if (gpu.base_heights.empty() || edit_checks_left_ <= 0) return true;
+    if (gpu.base_heights.empty()) return true; // no stamps reached the tile
+    if (gpu_edits_enabled_ && verified_texels_ >= edit_check_texels) return true;
     terrain::Heightmap cpu;
     cpu.resolution = gpu.resolution;
     cpu.tile_size_m = gpu.tile_size_m;
     cpu.heights = gpu.base_heights;
     const terrain::TileFrame frame{result.tile, gpu.resolution, gpu.tile_size_m};
     (void)terrain::apply_edits(cpu, frame, pending.stamps);
-    const bool same =
-        cpu.heights.size() == gpu.heights.size() && cpu.paint == gpu.paint &&
-        std::memcmp(cpu.heights.data(), gpu.heights.data(), cpu.heights.size() * sizeof(float)) == 0;
-    if (same) {
-        --edit_checks_left_;
-        return true;
-    }
+    const auto take_cpu = [&] {
+        gpu.heights = std::move(cpu.heights);
+        gpu.paint = std::move(cpu.paint);
+        gpu.edit_cells = std::move(cpu.edit_cells);
+        gpu.min_height = cpu.min_height;
+        gpu.max_height = cpu.max_height;
+        return false; // the GPU's images are not adopted
+    };
+    // Already shown inexact: whatever was in flight takes the CPU result.
+    if (!gpu_edits_enabled_) return take_cpu();
+
     std::size_t differing = 0;
-    for (std::size_t i = 0; i < cpu.heights.size(); ++i) {
+    std::size_t edited = 0;
+    const bool comparable =
+        cpu.heights.size() == gpu.heights.size() && cpu.paint.size() == gpu.paint.size();
+    for (std::size_t i = 0; comparable && i < cpu.heights.size(); ++i) {
         if (std::memcmp(&cpu.heights[i], &gpu.heights[i], sizeof(float)) != 0 ||
             cpu.paint[i] != gpu.paint[i]) {
             ++differing;
         }
+        if (cpu.heights[i] != gpu.base_heights[i] || cpu.paint[i] != terrain::paint_default_texel) {
+            ++edited;
+        }
+    }
+    if (comparable && differing == 0) {
+        verified_texels_ += edited;
+        return true;
     }
     core::log(core::LogLevel::warn, "terrain",
               "GPU terrain edits differ from the CPU reference on this device ({} texels of tile "
@@ -155,12 +178,7 @@ bool GpuTileSource::verify_edits(TerrainSynthPass::Result& result, const Pending
     gpu_edits_enabled_ = false;
     edits_.clear();
     edit_revision_ = 0;
-    gpu.heights = std::move(cpu.heights);
-    gpu.paint = std::move(cpu.paint);
-    gpu.edit_cells = std::move(cpu.edit_cells);
-    gpu.min_height = cpu.min_height;
-    gpu.max_height = cpu.max_height;
-    return false;
+    return take_cpu();
 }
 
 void GpuTileSource::fall_back_to_cpu(std::uint64_t id) {
