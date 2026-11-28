@@ -14,63 +14,16 @@
 
 #include "engine/terrain/heightmap.hpp"
 #include "fnv_hash.hpp"
+#include "scatter_hash.hpp"
+#include "scatter_random.hpp"
 
 namespace engine::scene {
 
 namespace {
 
-// PCG32 (O'Neill, pcg32_random_r): a small, fast generator with a fixed,
-// platform-independent sequence per (seed, stream) — unlike the standard
-// distributions, whose output is implementation-defined.
-class Pcg32 {
-public:
-    Pcg32(std::uint64_t seed, std::uint64_t stream) : inc_((stream << 1U) | 1U) {
-        (void)next();
-        state_ += seed;
-        (void)next();
-    }
-
-    std::uint32_t next() {
-        const std::uint64_t old = state_;
-        state_ = old * 6364136223846793005ULL + inc_;
-        const auto xorshifted = static_cast<std::uint32_t>(((old >> 18U) ^ old) >> 27U);
-        const auto rot = static_cast<std::uint32_t>(old >> 59U);
-        return (xorshifted >> rot) | (xorshifted << ((32U - rot) & 31U));
-    }
-
-    // Uniform in [0, 1) with 24 bits of precision (exact in a float).
-    float unit() { return static_cast<float>(next() >> 8U) * (1.0F / 16777216.0F); }
-
-    // Uniform integer in [0, bound), unbiased (Lemire's multiply-shift with
-    // rejection). bound > 0.
-    std::uint32_t below(std::uint32_t bound) {
-        std::uint64_t m = static_cast<std::uint64_t>(next()) * bound;
-        auto low = static_cast<std::uint32_t>(m);
-        if (low < bound) {
-            const std::uint32_t threshold = (0U - bound) % bound;
-            while (low < threshold) {
-                m = static_cast<std::uint64_t>(next()) * bound;
-                low = static_cast<std::uint32_t>(m);
-            }
-        }
-        return static_cast<std::uint32_t>(m >> 32U);
-    }
-
-private:
-    std::uint64_t state_ = 0;
-    std::uint64_t inc_;
-};
-
-[[nodiscard]] std::uint64_t splitmix64(std::uint64_t x) {
-    x += 0x9E3779B97F4A7C15ULL;
-    x = (x ^ (x >> 30U)) * 0xBF58476D1CE4E5B9ULL;
-    x = (x ^ (x >> 27U)) * 0x94D049BB133111EBULL;
-    return x ^ (x >> 31U);
-}
-
-[[nodiscard]] float unit_from_bits(std::uint64_t bits) {
-    return static_cast<float>(bits >> 40U) * (1.0F / 16777216.0F);
-}
+using scatter_detail::Pcg32;
+using scatter_detail::splitmix64;
+using scatter_detail::unit_from_bits;
 
 // Independent PCG streams for the stages that consume randomness.
 constexpr std::uint64_t k_stream_points = 0x5CA77E50001ULL;
@@ -244,6 +197,8 @@ void hash_scatter(Fnv64& h, const Scatter& s) {
     h.f32(s.height_m.x);
     h.f32(s.height_m.y);
     h.u32(s.max_instances);
+    if (s.area == ScatterArea::curve) hash_scatter_curve(h, s.curve);
+    if (s.area == ScatterArea::surface) hash_scatter_surface(h, s.surface);
 }
 
 } // namespace
@@ -305,21 +260,12 @@ std::vector<glm::vec2> scatter_candidates(const Scatter& s) {
     return points;
 }
 
-std::vector<InstanceTransform> generate_scatter(const Scatter& s, const glm::mat4& entity_world,
-                                                const ScatterGround& ground) {
-    std::vector<InstanceTransform> out;
-    // The entity frame the placements are expressed in. A singular or
-    // non-finite transform has no inverse: nothing can be placed.
+std::vector<ScatterPlacement> scatter_area_placements(const Scatter& s, const glm::mat4& entity_world,
+                                                      const ScatterGround& ground, const ScatterMaskSet& masks) {
+    std::vector<ScatterPlacement> out;
+    if (s.area != ScatterArea::rect && s.area != ScatterArea::circle) return out;
     const float det = glm::determinant(glm::mat3(entity_world));
     if (!std::isfinite(det) || std::abs(det) < 1e-12F) return out;
-    const glm::mat4 to_local = glm::inverse(entity_world);
-    const glm::vec3 axis_scale(glm::length(glm::vec3(entity_world[0])),
-                               glm::length(glm::vec3(entity_world[1])),
-                               glm::length(glm::vec3(entity_world[2])));
-    const glm::mat3 entity_rot(glm::vec3(entity_world[0]) / axis_scale.x,
-                               glm::vec3(entity_world[1]) / axis_scale.y,
-                               glm::vec3(entity_world[2]) / axis_scale.z);
-    const glm::quat to_local_rot = glm::conjugate(glm::normalize(glm::quat_cast(entity_rot)));
     const glm::vec3 centre(entity_world[3]);
 
     const std::vector<glm::vec2> candidates = scatter_candidates(s);
@@ -344,6 +290,7 @@ std::vector<InstanceTransform> generate_scatter(const Scatter& s, const glm::mat
         const float slope = glm::degrees(std::acos(glm::clamp(n.y, -1.0F, 1.0F)));
         if (slope < s.slope_deg.x - slope_eps || slope > s.slope_deg.y + slope_eps) continue;
         if (g.height < s.height_m.x || g.height > s.height_m.y) continue;
+        if (!masks.empty() && !masks_accept(masks, glm::vec3(x, g.height, z), ground)) continue;
 
         // Per-candidate randomness from (seed, index): independent of which
         // other candidates survived the ground tests.
@@ -358,17 +305,46 @@ std::vector<InstanceTransform> generate_scatter(const Scatter& s, const glm::mat
         const glm::vec3 blended = glm::mix(up_axis, n, align);
         const glm::vec3 up = glm::length(blended) > 1e-6F ? glm::normalize(blended) : up_axis;
         const glm::quat tilt(up_axis, up); // shortest arc +Y -> up
-        const glm::quat world_rot = tilt * glm::angleAxis(yaw, up_axis);
-        const glm::vec3 world_pos = glm::vec3(x, g.height, z) + up * (s.base_offset * scale);
+        ScatterPlacement p;
+        p.rotation = tilt * glm::angleAxis(yaw, up_axis);
+        p.position = glm::vec3(x, g.height, z) + up * (s.base_offset * scale);
+        p.scale = scale;
+        p.mirrored = mirrored;
+        out.push_back(p);
+    }
+    return out;
+}
 
+std::vector<InstanceTransform> to_instances(std::span<const ScatterPlacement> placements,
+                                            const glm::mat4& entity_world) {
+    std::vector<InstanceTransform> out;
+    // The entity frame the placements are expressed in. A singular or
+    // non-finite transform has no inverse: nothing can be placed.
+    const float det = glm::determinant(glm::mat3(entity_world));
+    if (!std::isfinite(det) || std::abs(det) < 1e-12F) return out;
+    const glm::mat4 to_local = glm::inverse(entity_world);
+    const glm::vec3 axis_scale(glm::length(glm::vec3(entity_world[0])),
+                               glm::length(glm::vec3(entity_world[1])),
+                               glm::length(glm::vec3(entity_world[2])));
+    const glm::mat3 entity_rot(glm::vec3(entity_world[0]) / axis_scale.x,
+                               glm::vec3(entity_world[1]) / axis_scale.y,
+                               glm::vec3(entity_world[2]) / axis_scale.z);
+    const glm::quat to_local_rot = glm::conjugate(glm::normalize(glm::quat_cast(entity_rot)));
+    out.reserve(placements.size());
+    for (const ScatterPlacement& p : placements) {
         InstanceTransform t;
-        t.position = glm::vec3(to_local * glm::vec4(world_pos, 1.0F));
-        t.rotation = glm::normalize(to_local_rot * world_rot);
-        t.scale = glm::vec3(scale) / axis_scale;
-        if (mirrored) t.scale.x = -t.scale.x;
+        t.position = glm::vec3(to_local * glm::vec4(p.position, 1.0F));
+        t.rotation = glm::normalize(to_local_rot * p.rotation);
+        t.scale = glm::vec3(p.scale) / axis_scale;
+        if (p.mirrored) t.scale.x = -t.scale.x;
         out.push_back(t);
     }
     return out;
+}
+
+std::vector<InstanceTransform> generate_scatter(const Scatter& s, const glm::mat4& entity_world,
+                                                const ScatterGround& ground) {
+    return to_instances(scatter_area_placements(s, entity_world, ground), entity_world);
 }
 
 std::uint64_t scatter_key(const Scatter& scatter, const glm::mat4& entity_world,
@@ -421,23 +397,6 @@ ScatterGround make_tile_ground(std::vector<GroundTile> tiles) {
         return h.value();
     };
     return ground;
-}
-
-std::size_t scatter_system(entt::registry& registry, const ScatterGround& ground) {
-    std::size_t regenerated = 0;
-    for (auto [e, scatter, transform] : registry.view<Scatter, const Transform>().each()) {
-        const glm::vec3 centre(transform.world[3]);
-        const ScatterRect rect = scatter_rect(scatter, centre);
-        const std::uint64_t revision = ground.revision ? ground.revision(rect.min, rect.max) : 0;
-        const std::uint64_t key = scatter_key(scatter, transform.world, revision);
-        if (key == scatter.generated) continue;
-        auto& mesh = registry.get_or_emplace<InstancedMesh>(e);
-        mesh.instances = generate_scatter(scatter, transform.world, ground);
-        scatter.generated = key;
-        ++scatter.generation;
-        ++regenerated;
-    }
-    return regenerated;
 }
 
 } // namespace engine::scene
