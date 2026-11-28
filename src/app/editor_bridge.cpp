@@ -14,6 +14,7 @@
 #include "app/build_service.hpp"
 #include "app/load_transfer.hpp"
 #include "app/remote_bridge.hpp"
+#include "engine/core/env.hpp"
 #include "engine/core/frame_profiler.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/project/game_project.hpp"
@@ -33,7 +34,7 @@ void EditorBridge::create(SDL_Window* window, bool enabled) {
     // QUAT_GAME_CAMERA=1: Play looks through the scene's active Camera entity
     // (the menu-bar "Game camera" box) from the start, with or without the
     // UI, so a QUAT_PLAY capture shows the scene's own framing.
-    play_use_scene_camera_ = std::getenv("QUAT_GAME_CAMERA") != nullptr;
+    play_use_scene_camera_ = engine::core::env_flag("QUAT_GAME_CAMERA");
     if (!enabled) return;
     if (auto e = engine::editor::EditorLayer::create(
             window, engine::core::path_to_utf8(project_root()), // UTF-8 (#24)
@@ -299,8 +300,9 @@ const ImDrawData* EditorBridge::build_ui(float dt, int draw_count,
             ui_ctx.hdri_status = "failed: " + hdri.error;
         } else if (hdri.loaded) {
             ui_ctx.hdri_status = std::to_string(hdri.width) + "x" + std::to_string(hdri.height) +
-                                 (hdri.sun_found ? ", sun found" : ", no sun");
+                                 (hdri.sun.found ? ", sun found" : ", no sun");
         }
+        if (hdri.loaded) ui_ctx.hdri_sun = hdri.sun;
         ui_ctx.hdri_request = &pending_hdri_;
     }
     ui_ctx.project_root = engine::core::path_to_utf8(project_root()); // UTF-8 for ImGui
