@@ -8,9 +8,36 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{
-    CloudParams, Color, DofParams, EntityRef, FilmParams, FogParams, GradingParams,
+    CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams,
     MotionBlurParams, SkySource, TonemapParams,
 };
+
+/// The `fog` group: froxel volumetric fog (ROADMAP R13.3).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FogParams {
+    /// Volumetric fog on or off: fog volumes and the height fog (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Height fog extinction at its base, per metre, 0..0.2 (default 0 = none). Visibility is about 3.9 / density.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub density: Option<f64>,
+    /// How fast the height fog thins above its base, per metre, 0..1 (default 0.02).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_falloff: Option<f64>,
+    /// World height below which the height fog is uniformly dense, metres (default 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_height_m: Option<f64>,
+    /// Fraction of the extinction that scatters, 0..1 (default 0.9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub albedo: Option<f64>,
+    /// Forward (> 0) or backward (< 0) scattering, -0.9..0.9 (default 0.6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anisotropy: Option<f64>,
+    /// Range of the froxel fog volume, metres, 50..20000 (default 1000); analytic fog beyond.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_distance_m: Option<f64>,
+}
 
 /// A render-settings group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
