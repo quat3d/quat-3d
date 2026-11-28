@@ -48,6 +48,7 @@ TerrainMaterialGpu pack_terrain_material(const terrain::TerrainMaterial& m,
         const int slice = i < layer_slices.size() ? layer_slices[i] : -1;
         o.surface = {l.normal_strength, l.roughness, l.height_offset, static_cast<float>(slice)};
         o.fallback = terrain_set_fallback(l.texture_set);
+        o.slope_rise = {r.slope_rise_deg, 1.0F / std::max(r.slope_rise_m, 1.0F), 0.0F, 0.0F};
     }
     return g;
 }

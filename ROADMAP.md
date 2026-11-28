@@ -533,13 +533,17 @@ JSON-RPC over loopback TCP to the engine.
     rock, cliff, forest floor, sand, snow) fetched with pinned hashes by
     `scripts/fetch-polyhaven.py` and cooked by `quat-cook --terrain-layer`
     to KTX2 / UASTC (BC7 / BC5 / ASTC at load) with mips; untextured layers
-    fall back to tinted procedural detail.
+    fall back to tinted procedural detail. The cook calibrates photographed
+    albedo to measured reflectance (mean luminance, saturation cap; Lagarde
+    2014): neutral grey rock, white snow (#156).
   - [x] **R26.3 Foliage alpha quality.** Hashed alpha testing (Wyman &
     McGuire 2017) on the coverage-preserving mips (R12.11), resolved by TAA,
     with the same coverage in the GBuffer and shadow passes.
   - [ ] **R26.4 Tests and renders.** CPU tests of the blend rules, a GPU test
-    that layer selection follows slope and altitude, the `terrain-materials`
-    CI screenshot scene.
+    that layer selection follows slope and altitude (and issue #59's
+    altitude-aware snow slope limit), the `terrain-materials` CI screenshot
+    scene, a snow-cap check on `mountain-forest` and the cooked sets'
+    albedo calibration (#156).
 
 ## P — Platforms & shipping
 

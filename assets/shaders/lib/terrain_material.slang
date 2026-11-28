@@ -27,7 +27,7 @@
 
 public static const uint TERRAIN_MAX_LAYERS = 8;
 
-// Mirrors engine::renderer::TerrainLayerGpu (96 bytes).
+// Mirrors engine::renderer::TerrainLayerGpu (112 bytes).
 public struct TerrainLayerGpu {
     public float4 tint_uv;   // rgb tint, w = 1 / uv_scale_m
     public float4 slope;     // lo, hi, softness (degrees), noise
@@ -35,9 +35,10 @@ public struct TerrainLayerGpu {
     public float4 affinity;  // concavity, flow, strength, paint channel (-1 none, 0 r, 1 g, 2 b)
     public float4 surface;   // normal strength, roughness scale, height offset, array slice (-1: untextured)
     public float4 fallback;  // untextured colour (linear), roughness
+    public float4 slope_rise; // rise (deg), 1 / rise height (m), unused, unused
 }
 
-// Mirrors engine::renderer::TerrainMaterialGpu (816 bytes).
+// Mirrors engine::renderer::TerrainMaterialGpu (944 bytes).
 public struct TerrainMaterialParams {
     public float4 global0;   // layer count, blend depth, triplanar start (deg), triplanar sharpness
     public float4 global1;   // macro strength, 1 / macro scale m, far start m, 1 / far range m
@@ -160,7 +161,12 @@ public float terrain_rule_coverage(TerrainLayerGpu l, TerrainSurfaceInput s, flo
     float height_ref = l.altitude.w > 0.5 ? snowline : 0.0;
     float altitude = s.world_pos.y - height_ref + jitter * 2.0 * l.altitude.z;
 
-    float c = band(slope, l.slope.x, l.slope.y, l.slope.z, l.slope.x <= 0.0, l.slope.y >= 90.0);
+    // Altitude-aware upper slope limit (issue #59; LayerRule::slope_rise_deg).
+    float slope_hi = l.slope.y;
+    if (l.slope_rise.x > 0.0 && l.altitude.x > OPEN_LOW_ALTITUDE) {
+        slope_hi += l.slope_rise.x * saturate((altitude - l.altitude.x) * l.slope_rise.y);
+    }
+    float c = band(slope, l.slope.x, slope_hi, l.slope.z, l.slope.x <= 0.0, slope_hi >= 90.0);
     c *= band(altitude, l.altitude.x, l.altitude.y, l.altitude.z,
               l.altitude.x <= OPEN_LOW_ALTITUDE, l.altitude.y >= OPEN_HIGH_ALTITUDE);
     float shape = smoothstep(0.0, 0.5, l.affinity.x >= 0.0 ? s.concavity : -s.concavity);

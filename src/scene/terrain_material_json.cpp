@@ -76,6 +76,8 @@ template <typename E, std::size_t N>
             {"altitude", json::array({r.altitude_m.x, r.altitude_m.y})},
             {"altitude_softness", r.altitude_softness_m},
             {"altitude_ref", name_of(k_altitude_refs, r.altitude_ref)},
+            {"slope_rise", r.slope_rise_deg},
+            {"slope_rise_height", r.slope_rise_m},
             {"concavity", r.concavity},
             {"flow", r.flow},
             {"noise", r.noise},
@@ -108,6 +110,8 @@ template <typename E, std::size_t N>
     read_range(f, "altitude", r.altitude_m, -k_altitude_limit, k_altitude_limit);
     f.number("altitude_softness", r.altitude_softness_m, 0.0F, 10000.0F);
     f.enumeration("altitude_ref", r.altitude_ref, k_altitude_refs);
+    f.number("slope_rise", r.slope_rise_deg, 0.0F, 40.0F);
+    f.number("slope_rise_height", r.slope_rise_m, 1.0F, 10000.0F);
     f.number("concavity", r.concavity, -1.0F, 1.0F);
     f.number("flow", r.flow, -1.0F, 1.0F);
     f.number("noise", r.noise, 0.0F, 1.0F);

@@ -1,6 +1,6 @@
 {
   "name": "Terrain layer texture sets",
-  "description": "CC0 PBR texture sets of the layered terrain material (ROADMAP R26.2): each becomes assets/terrain/sets/<set>/{albedo,normal,packed}.ktx2 through quat-cook --terrain-layer. Every asset is from Poly Haven and CC0; attribution is recorded although the licence does not require it.",
+  "description": "CC0 PBR texture sets of the layered terrain material (ROADMAP R26.2): each becomes assets/terrain/sets/<set>/{albedo,normal,packed}.ktx2 through quat-cook --terrain-layer. albedo_luminance / max_saturation calibrate a photographed albedo to measured reflectance (mean linear luminance; DONTNOD PBR chart, Lagarde 2014: fresh snow 0.80-0.90; weathered rock 0.22, darker than fresh granite's 0.30-0.35) and neutralise the colour cast of the light it was shot in. Every asset is from Poly Haven and CC0; attribution is recorded although the licence does not require it.",
   "license": "CC0-1.0",
   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
   "fetch": "python3 scripts/fetch-polyhaven.py assets/terrain/layers.json --cook-with build/release/quat-cook",
@@ -67,7 +67,9 @@
       "use": "Terrain layer set \"rock\": Stony ground and scree on steep slopes (2 m).",
       "terrain_layer": {
         "set": "rock",
-        "size": 1024
+        "size": 1024,
+        "albedo_luminance": 0.22,
+        "max_saturation": 0.15
       },
       "content_sha256": "ad86a9b4ef3ee8c9ff5c8adb5577d92e014b518c48f65f1283a42d8d9be6e7a1"
     },
@@ -90,7 +92,9 @@
       "use": "Terrain layer set \"cliff\": Rock faces of cliffs, triplanar (2.7 m).",
       "terrain_layer": {
         "set": "cliff",
-        "size": 1024
+        "size": 1024,
+        "albedo_luminance": 0.22,
+        "max_saturation": 0.2
       },
       "content_sha256": "abe02f726d6b4f5e5cf4e07d24b1c184a0b7e3f8b80af70c1a69c47240042f84"
     },
@@ -156,7 +160,9 @@
       "use": "Terrain layer set \"snow\": Wind-packed snow above the snowline (2 m).",
       "terrain_layer": {
         "set": "snow",
-        "size": 1024
+        "size": 1024,
+        "albedo_luminance": 0.8,
+        "max_saturation": 0.05
       },
       "content_sha256": "6e592c0a613eadb953b2a898a70bd76011a69ac2f60457e89c862b68d38c7744"
     }

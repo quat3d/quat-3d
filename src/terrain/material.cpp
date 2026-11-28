@@ -84,11 +84,15 @@ constexpr glm::vec3 k_alpine_tint{0.6F, 0.85F, 0.45F};
     return r;
 }
 
-[[nodiscard]] LayerRule snow_rule(float max_slope) {
-    LayerRule r = slope_rule(0.0F, max_slope, 6.0F, 0.6F);
+// Snow above the snowline, holding on slopes up to `max_slope` there and
+// `max_slope + rise` 200 m higher (issue #59's altitude-aware limit).
+[[nodiscard]] LayerRule snow_rule(float max_slope, float rise) {
+    LayerRule r = slope_rule(0.0F, max_slope, 4.0F, 0.6F);
     r.altitude_m = {0.0F, 100000.0F};
     r.altitude_softness_m = 12.0F;
     r.altitude_ref = AltitudeRef::snowline;
+    r.slope_rise_deg = rise;
+    r.slope_rise_m = 200.0F;
     return r;
 }
 
@@ -103,7 +107,7 @@ constexpr glm::vec3 k_alpine_tint{0.6F, 0.85F, 0.45F};
         layer("meadow", "grass", k_meadow_tint, 2.5F),
         layer("dirt", "dirt", {1.0F, 1.0F, 1.0F}, 2.5F, dirt),
         layer("rock", "rock", {1.0F, 1.0F, 1.0F}, 3.0F, rock),
-        layer("snow", "snow", {1.0F, 1.0F, 1.0F}, 3.0F, snow_rule(52.0F)),
+        layer("snow", "snow", {1.0F, 1.0F, 1.0F}, 3.0F, snow_rule(50.0F, 10.0F)),
     };
     m.layers[2].height_offset = 0.1F; // rock pokes through the grass edge
     return m;
@@ -123,7 +127,7 @@ constexpr glm::vec3 k_alpine_tint{0.6F, 0.85F, 0.45F};
         layer("dirt", "dirt", {1.0F, 1.0F, 1.0F}, 2.5F, dirt),
         layer("scree", "rock", {1.0F, 1.0F, 1.0F}, 3.0F, scree),
         layer("cliff", "cliff", {1.0F, 1.0F, 1.0F}, 6.0F, slope_rule(44.0F, 90.0F, 5.0F, 0.4F)),
-        layer("snow", "snow", {1.0F, 1.0F, 1.0F}, 3.0F, snow_rule(58.0F)),
+        layer("snow", "snow", {1.0F, 1.0F, 1.0F}, 3.0F, snow_rule(54.0F, 8.0F)),
     };
     m.layers[3].height_offset = 0.15F;
     return m;
@@ -223,8 +227,14 @@ float rule_coverage(const LayerRule& rule, const SurfacePoint& p) {
     const float altitude =
         p.height_m - height_ref + jitter * 2.0F * rule.altitude_softness_m;
 
-    float c = band(slope, rule.slope_deg.x, rule.slope_deg.y, rule.slope_softness_deg,
-                   rule.slope_deg.x <= 0.0F, rule.slope_deg.y >= 90.0F);
+    // Altitude-aware upper slope limit (see LayerRule::slope_rise_deg).
+    float slope_hi = rule.slope_deg.y;
+    if (rule.slope_rise_deg > 0.0F && rule.altitude_m.x > k_open_low_altitude) {
+        const float above = (altitude - rule.altitude_m.x) / std::max(rule.slope_rise_m, 1.0F);
+        slope_hi += rule.slope_rise_deg * std::clamp(above, 0.0F, 1.0F);
+    }
+    float c = band(slope, rule.slope_deg.x, slope_hi, rule.slope_softness_deg,
+                   rule.slope_deg.x <= 0.0F, slope_hi >= 90.0F);
     c *= band(altitude, rule.altitude_m.x, rule.altitude_m.y, rule.altitude_softness_m,
               rule.altitude_m.x <= k_open_low_altitude, rule.altitude_m.y >= k_open_high_altitude);
     // Concavity: strength of the hollow (k > 0) or of the crest (k < 0).

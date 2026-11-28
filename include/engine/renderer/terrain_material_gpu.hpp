@@ -24,8 +24,9 @@ struct TerrainLayerGpu {
     glm::vec4 affinity{0.0F};  // concavity, flow, strength, paint channel (-1 none, 0..2 rgb)
     glm::vec4 surface{0.0F};   // normal strength, roughness scale, height offset, slice (-1 none)
     glm::vec4 fallback{0.0F};  // untextured colour (linear), roughness
+    glm::vec4 slope_rise{0.0F}; // rise (deg), 1 / rise height (m), unused, unused
 };
-static_assert(sizeof(TerrainLayerGpu) == 96, "must match terrain_material.slang");
+static_assert(sizeof(TerrainLayerGpu) == 112, "must match terrain_material.slang");
 
 struct TerrainMaterialGpu {
     glm::vec4 global0{0.0F}; // layer count, blend depth, triplanar start deg, sharpness
@@ -33,7 +34,7 @@ struct TerrainMaterialGpu {
     glm::vec4 global2{0.0F}; // stochastic (0/1), snowline (set per frame), mean-colour mip
     std::array<TerrainLayerGpu, terrain::max_material_layers> layers{};
 };
-static_assert(sizeof(TerrainMaterialGpu) == 816, "must match terrain_material.slang");
+static_assert(sizeof(TerrainMaterialGpu) == 944, "must match terrain_material.slang");
 
 // Linear colour and roughness an untextured layer of `texture_set` falls back
 // to (a plausible mean of the set's photographs).

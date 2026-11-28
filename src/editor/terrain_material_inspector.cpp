@@ -63,6 +63,13 @@ void draw_rule(terrain::LayerRule& r) {
                          {.tooltip = "Beyond +-99999 m an edge is open"});
     (void)ui::prop_float("Altitude softness", r.altitude_softness_m,
                          {.speed = 0.5F, .min = 0.0F, .max = 10000.0F, .format = "%.1f m"});
+    (void)ui::prop_float("Slope rise", r.slope_rise_deg,
+                         {.speed = 0.2F, .min = 0.0F, .max = 40.0F, .format = "%.1f°"},
+                         {.reset = 0.0F,
+                          .tooltip = "The max slope grows by this much with altitude (snow on steeper faces up high)"});
+    (void)ui::prop_float("Rise height", r.slope_rise_m,
+                         {.speed = 1.0F, .min = 1.0F, .max = 10000.0F, .format = "%.0f m"},
+                         {.tooltip = "Height above the altitude band's bottom where the full rise applies"});
     (void)ui::prop_float("Concavity", r.concavity,
                          {.min = -1.0F, .max = 1.0F, .format = "%.2f", .slider = true},
                          {.reset = 0.0F, .tooltip = "> 0 hollows and gullies, < 0 ridges"});

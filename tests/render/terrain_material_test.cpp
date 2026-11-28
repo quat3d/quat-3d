@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <expected>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -85,12 +86,13 @@ struct Render {
 const glm::vec3 k_eye(128.0F, 320.0F, 128.0F);
 constexpr VkExtent2D k_extent{160, 160};
 
-std::expected<Render, Error> render(quat::test::GpuContext& g) {
+std::expected<Render, Error> render(quat::test::GpuContext& g, const t::TerrainMaterial& material,
+                                    float snowline) {
     auto mesh_pass = r::MeshPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir);
     if (!mesh_pass) return std::unexpected(mesh_pass.error());
     auto pass = r::TerrainPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir);
     if (!pass) return std::unexpected(pass.error());
-    pass->set_material(test_material());
+    pass->set_material(material);
     pass->wait_for_textures(); // none cooked here: every layer is untextured
     if (auto set = pass->set_tile(glm::ivec2(0, 0), ramp_map(), g.transfer); !set) {
         return std::unexpected(set.error());
@@ -106,7 +108,7 @@ std::expected<Render, Error> render(quat::test::GpuContext& g) {
     auto targets = mesh_pass->add_to_graph(graph, k_extent, out.view_proj, r::InstancedDrawList{});
     if (!targets) return std::unexpected(targets.error());
     pass->add_to_graph(graph, *targets, k_extent, out.view_proj, k_eye,
-                       glm::vec3(128.0F, 0.0F, 128.0F), k_snowline);
+                       glm::vec3(128.0F, 0.0F, 128.0F), snowline);
     auto albedo = quat::test::render_to_host(g, graph, targets->albedo, k_extent, 4);
     if (!albedo) return std::unexpected(albedo.error());
     out.albedo = std::move(*albedo);
@@ -114,7 +116,7 @@ std::expected<Render, Error> render(quat::test::GpuContext& g) {
 }
 
 const std::expected<Render, Error>& rendered(quat::test::GpuContext& g) {
-    static const std::expected<Render, Error> image = render(g);
+    static const std::expected<Render, Error> image = render(g, test_material(), k_snowline);
     return image;
 }
 
@@ -175,6 +177,25 @@ TEST(GpuTerrainMaterial, LayerSelectionFollowsSlopeAndAltitude) {
         const glm::vec3 c = albedo_at(*rd, p.x01); // linear (UNORM target)
         EXPECT_EQ(nearest_layer(m, c), p.layer)
             << "x " << p.x01 << " albedo " << c.r << " " << c.g << " " << c.b;
+    }
+}
+
+// Issue #59's altitude-aware snow limit on the GPU (issue #156): the 63
+// degree ramp sheds snow just above the snowline but holds it 400 m higher,
+// where the limit has risen from 50 to 70 degrees.
+TEST(GpuTerrainMaterial, SnowSlopeLimitRisesWithAltitude) {
+    QUAT_REQUIRE_GPU(g);
+    t::TerrainMaterial m = test_material();
+    m.layers[2].rule.slope_deg = {0.0F, 50.0F};
+    m.layers[2].rule.slope_rise_deg = 20.0F;
+    m.layers[2].rule.slope_rise_m = 200.0F;
+    for (const auto& [snowline, ramp_layer] : {std::pair{-2.0F, 1}, std::pair{-400.0F, 2}}) {
+        const auto rd = render(*g, m, snowline);
+        ASSERT_OK(rd);
+        const glm::vec3 ramp = albedo_at(*rd, 0.5F);
+        EXPECT_EQ(nearest_layer(m, ramp), ramp_layer)
+            << "snowline " << snowline << " ramp albedo " << ramp.r << " " << ramp.g << " " << ramp.b;
+        EXPECT_EQ(nearest_layer(m, albedo_at(*rd, 0.8F)), 2) << "snowline " << snowline; // plateau
     }
 }
 

@@ -64,6 +64,13 @@ SCENE_TABLE=(
   "terrain-materials|40|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_materials.json|Terrain materials (R26.1): meadow hill, rock ridges, dirt in gullies, GPU grass"
   "terrain-forest|30|SCENE_TIMEOUT=900 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_WINDOW_SIZE=960x540 QUAT_SCENE=assets/scenes/terrain_forest.json|Fir forest on forest-floor terrain (R26.1 + hashed alpha foliage R26.3)|assets/showcase/cinematic/assets.json"
 )
+# Extra scripts/check_capture.py checks per scene: a render that runs but is
+# wrong fails the job (Capture checks step).
+declare -A CAPTURE_CHECKS=(
+  # The peaks keep their snow caps (issue #156): master's procedural splat
+  # shows ~3.5% snow-white pixels here, the regression 0.7%.
+  [mountain-forest]="--near-white 0.35,0.33,0.66,0.52,0.015"
+)
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")
 
@@ -163,6 +170,8 @@ for row in "${SCENE_TABLE[@]}"; do
     # drawn (not blank, uniform or a 3D view without ImGui).
     check_args=()
     [[ "$name" == *editor* ]] && check_args=(--editor)
+    # shellcheck disable=SC2206 # the checks are option words
+    [ -n "${CAPTURE_CHECKS[$name]:-}" ] && check_args+=(${CAPTURE_CHECKS[$name]})
     if ! python3 "$ROOT/scripts/check_capture.py" "${check_args[@]}" "$ppm" >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"
     fi

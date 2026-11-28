@@ -57,6 +57,13 @@ struct LayerRule {
     glm::vec2   altitude_m{-100000.0F, 100000.0F};
     float       altitude_softness_m = 8.0F;
     AltitudeRef altitude_ref = AltitudeRef::world;
+    // Altitude-aware slope limit (issue #59): the slope band's upper edge
+    // rises by slope_rise_deg from the bottom of the altitude band to
+    // slope_rise_m above it. Snow holds on ~50 degree slopes at the snowline
+    // but plasters ~60 degree faces higher up, where colder, wind-packed
+    // snow and rime stick to steeper rock. Needs a closed lower altitude edge.
+    float slope_rise_deg = 0.0F; // 0..40
+    float slope_rise_m = 200.0F; // > 0
     // -1..1: > 0 prefers concave ground (gullies, hollows), < 0 convex
     // (ridges, crests); 0 ignores curvature.
     float concavity = 0.0F;

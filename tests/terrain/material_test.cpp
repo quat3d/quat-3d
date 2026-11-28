@@ -211,4 +211,41 @@ TEST(TerrainMaterial, MeadowPutsRockOnCliffsAndSnowUpHigh) {
     EXPECT_GT(engine::terrain::layer_weights(m, p)[1], 0.6F); // bare dirt in the gully
 }
 
+// Issue #59's altitude-aware limit: snow holds on steeper slopes higher above
+// the snowline (issue #156: the meadow preset's peaks lost their snow).
+TEST(TerrainMaterial, SnowSlopeLimitRisesWithAltitude) {
+    LayerRule snow;
+    snow.slope_deg = {0.0F, 50.0F};
+    snow.slope_softness_deg = 2.0F;
+    snow.altitude_m = {0.0F, 100000.0F};
+    snow.altitude_ref = AltitudeRef::snowline;
+    snow.altitude_softness_m = 1.0F;
+    snow.slope_rise_deg = 10.0F;
+    snow.slope_rise_m = 200.0F;
+    SurfacePoint p = flat_point(110.0F); // 10 m above the snowline at 100
+    p.slope_deg = 56.0F;
+    EXPECT_FLOAT_EQ(engine::terrain::rule_coverage(snow, p), 0.0F); // limit ~50.5
+    p.height_m = 400.0F;                                            // 300 m above: limit 60
+    EXPECT_FLOAT_EQ(engine::terrain::rule_coverage(snow, p), 1.0F);
+    p.slope_deg = 65.0F; // past the raised limit: bare rock
+    EXPECT_FLOAT_EQ(engine::terrain::rule_coverage(snow, p), 0.0F);
+    snow.slope_rise_deg = 0.0F; // no rise: the plain band
+    p.slope_deg = 56.0F;
+    EXPECT_FLOAT_EQ(engine::terrain::rule_coverage(snow, p), 0.0F);
+}
+
+TEST(TerrainMaterial, MeadowPeaksKeepTheirSnow) {
+    const TerrainMaterial m = engine::terrain::default_terrain_material();
+    SurfacePoint p = flat_point();
+    p.snowline_m = 500.0F;
+    p.slope_deg = 55.0F; // limit 50 +- 4 at the snowline, 60 +- 4 200 m up
+    p.height_m = 750.0F; // a steep face 250 m above the snowline
+    EXPECT_GT(engine::terrain::layer_weights(m, p)[3], 0.99F);
+    p.height_m = 505.0F; // the same face just above the snowline sheds it
+    EXPECT_LT(engine::terrain::layer_weights(m, p)[3], 0.01F);
+    p.slope_deg = 70.0F; // sheer faces stay rock at any height
+    p.height_m = 900.0F;
+    EXPECT_GT(engine::terrain::layer_weights(m, p)[2], 0.99F);
+}
+
 } // namespace

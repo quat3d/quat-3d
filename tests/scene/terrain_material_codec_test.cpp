@@ -56,7 +56,8 @@ TEST_F(TerrainMaterialCodec, LayersMergeByIndexAndReplaceTheStack) {
                       {{"layers",
                         {json::object(),
                          {{"texture", "rock"}, {"slope", {30, 90}}, {"paint", "g"}},
-                         {{"texture", "sand"}, {"altitude", {-5, 2}}, {"altitude_ref", "world"}}}}}}}));
+                         {{"texture", "sand"}, {"altitude", {-5, 2}}, {"altitude_ref", "world"},
+                          {"slope_rise", 12}, {"slope_rise_height", 150}}}}}}}));
     ASSERT_EQ(material().layers.size(), 3U);
     EXPECT_EQ(material().layers[0].name, first_name); // empty entry keeps layer 0
     EXPECT_EQ(material().layers[1].texture_set, "rock");
@@ -64,6 +65,8 @@ TEST_F(TerrainMaterialCodec, LayersMergeByIndexAndReplaceTheStack) {
     EXPECT_EQ(material().layers[1].rule.paint, t::PaintChannel::g);
     EXPECT_EQ(material().layers[2].texture_set, "sand");
     EXPECT_FLOAT_EQ(material().layers[2].rule.altitude_m.y, 2.0F);
+    EXPECT_FLOAT_EQ(material().layers[2].rule.slope_rise_deg, 12.0F);
+    EXPECT_FLOAT_EQ(material().layers[2].rule.slope_rise_m, 150.0F);
 }
 
 TEST_F(TerrainMaterialCodec, RoundTrips) {
@@ -95,6 +98,10 @@ TEST_F(TerrainMaterialCodec, RejectsBadInputPrecisely) {
     bad = apply({{"material", {{"layers", {{{"slope", {60, 10}}}}}}}});
     ASSERT_FALSE(bad);
     EXPECT_NE(bad.error().message.find("slope"), std::string::npos) << bad.error().message;
+
+    bad = apply({{"material", {{"layers", {{{"slope_rise", 60}}}}}}});
+    ASSERT_FALSE(bad);
+    EXPECT_NE(bad.error().message.find("slope_rise"), std::string::npos) << bad.error().message;
 
     bad = apply({{"material", {{"layers", json::array()}}}});
     EXPECT_FALSE(bad);

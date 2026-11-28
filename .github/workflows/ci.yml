@@ -165,6 +165,15 @@ jobs:
             python3 scripts/fetch-polyhaven.py "$manifest" --cook-with build/release/quat-cook
           done
 
+      # The cooked terrain sets meet their albedo calibration (issue #156;
+      # tests/scene/terrain_layer_sets_test.cpp skips without the sets, so it
+      # runs again here, after the fetch, with the sets required).
+      - name: Terrain set calibration
+        if: ${{ !cancelled() && steps.showcase-fetch.outcome == 'success' }}
+        run: |
+          tests="$(find build/release -name engine_tests -type f -perm -u+x | head -n1)"
+          QUAT_REQUIRE_TERRAIN_SETS=1 "$tests" --gtest_filter='TerrainLayerSets.*'
+
       - name: Save showcase downloads
         if: ${{ !cancelled() && steps.showcase-fetch.outcome == 'success' && steps.showcase-downloads.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4

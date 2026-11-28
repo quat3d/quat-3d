@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <span>
+#include <cstdlib>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -123,6 +125,47 @@ TEST_F(TerrainLayerCook, WritesThreeMippedSetsOfOneSize) {
     // tilt became -Y (+Y now points along +v, down the image).
     const glm::ivec4 n = texel(normal, 16, 16);
     EXPECT_LT(n.a, 110) << "Y not flipped (G " << n.g << ", A " << n.a << ")";
+}
+
+// Albedo calibration (issue #156): an orange-cast, dark photo becomes a
+// neutral albedo of the measured mean luminance, keeping its detail.
+TEST_F(TerrainLayerCook, CalibratesAlbedoLuminanceAndSaturation) {
+    std::vector<std::uint8_t> px = solid(0, 0, 0);
+    for (int y = 0; y < k_src; ++y) {
+        for (int x = 0; x < k_src; ++x) {
+            const std::size_t i = (static_cast<std::size_t>(y) * k_src + x) * 4;
+            const int v = (x + y) % 2 == 0 ? 0 : 40; // checker detail
+            px[i] = static_cast<std::uint8_t>(130 + v);
+            px[i + 1] = static_cast<std::uint8_t>(90 + v);
+            px[i + 2] = static_cast<std::uint8_t>(60 + v);
+        }
+    }
+    write_png(dir / "src/albedo.png", px);
+    engine::cook::TerrainLayerSources src;
+    src.albedo = dir / "src/albedo.png";
+    src.normal = dir / "src/normal.png";
+    engine::cook::TerrainLayerCookOptions o;
+    o.size = 64; // the source size: no resampling of the checker
+    o.textures.uastc_rdo = 0.0F;
+    o.albedo = {.luminance = 0.22F, .max_saturation = 0.15F};
+    ASSERT_OK(engine::cook::cook_terrain_layer(src, dir / "out", o));
+    const a::TextureData albedo = decode("albedo.ktx2", a::TextureRole::color, a::TextureColorSpace::srgb);
+    ASSERT_FALSE(albedo.levels.empty());
+    const std::span<const std::byte> top(albedo.pixels.data() + albedo.levels[0].offset,
+                                         static_cast<std::size_t>(albedo.width) * albedo.height * 4);
+    const auto stats = engine::cook::albedo_stats(top);
+    EXPECT_NEAR(stats.luminance, 0.22F, 0.01F);
+    EXPECT_LE(stats.saturation, 0.17F);
+    EXPECT_GE(stats.saturation, 0.10F) << "the cast is reduced, not removed";
+    const auto texel_sum = [&](std::uint32_t x) {
+        const std::byte* p = top.data() + x * 4;
+        return std::to_integer<int>(p[0]) + std::to_integer<int>(p[1]) + std::to_integer<int>(p[2]);
+    };
+    EXPECT_GT(std::abs(texel_sum(0) - texel_sum(1)), 30) << "detail lost";
+
+    // Out-of-range calibration is rejected.
+    o.albedo.luminance = 1.5F;
+    EXPECT_FALSE(engine::cook::cook_terrain_layer(src, dir / "out", o));
 }
 
 TEST_F(TerrainLayerCook, RejectsBadInput) {

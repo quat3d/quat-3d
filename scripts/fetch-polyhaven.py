@@ -27,10 +27,11 @@ cap and a wall-clock deadline, and every path from the API is confined to the
 asset's folder.
 
 --cook-with runs the engine's cooker (quat-cook) for each texture whose
-manifest entry has a `terrain_layer` ({"set": "grass", "size": 1024}): the
-terrain material's texture set assets/terrain/sets/<set>/{albedo,normal,
-packed}.ktx2 (`quat-cook --terrain-layer`, from the Diffuse, nor_gl, arm and
-Displacement maps), and for each model whose manifest
+manifest entry has a `terrain_layer` ({"set": "grass", "size": 1024}, and
+optionally "albedo_luminance" / "max_saturation", the cook's albedo
+calibration): the terrain material's texture set
+assets/terrain/sets/<set>/{albedo,normal,packed}.ktx2 (`quat-cook
+--terrain-layer`, from the Diffuse, nor_gl, arm and Displacement maps), and for each model whose manifest
 entry has a `cook` list: one GLB per entry (KTX2 textures, meshopt meshes,
 `--simplify` levels of detail), <id>.glb unless the entry names its
 `output`; the scene files reference those. A cooked file is rebuilt only
@@ -394,7 +395,7 @@ def cook_outputs(asset):
 
 
 def terrain_layer_spec(asset):
-    """(set name, size) of a texture's `terrain_layer`, or None."""
+    """(set name, size, calibration args) of a texture's `terrain_layer`, or None."""
     spec = asset.get("terrain_layer")
     if spec is None:
         return None
@@ -408,23 +409,32 @@ def terrain_layer_spec(asset):
     missing = [m for m in TERRAIN_LAYER_MAPS if m not in asset["maps"]]
     if missing:
         raise FetchError(f"{asset['id']}: a terrain layer needs the maps {missing}")
-    return name, size
+    calibration = []
+    for key, flag in (("albedo_luminance", "--albedo-luminance"),
+                      ("max_saturation", "--max-saturation")):
+        if key in spec:
+            value = spec[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+                raise FetchError(f"{asset['id']}: terrain_layer.{key} must be a number in 0..1")
+            calibration += [flag, repr(float(value))]
+    return name, size, calibration
 
 
 def cook_terrain_layer(asset, plan, folder, cooker, force):
     """Cooks a texture's terrain layer set unless it is current; True if it ran."""
-    name, size = terrain_layer_spec(asset)
+    name, size, calibration = terrain_layer_spec(asset)
     files = {m: folder / p for m, (p, _) in zip(asset["maps"], plan)}
     out = ROOT / TERRAIN_SETS_DIR / name
     stamp = out / "cook-stamp"
-    want = json.dumps({"size": size, "inputs": {m: md5_of(files[m]) for m in TERRAIN_LAYER_MAPS}})
+    want = json.dumps({"size": size, "calibration": calibration,
+                       "inputs": {m: md5_of(files[m]) for m in TERRAIN_LAYER_MAPS}})
     if (not force and stamp.is_file() and stamp.read_text() == want
             and all((out / f).is_file() for f in TERRAIN_LAYER_FILES)):
         return False
     log(f"{asset['id']}: cooking terrain layer set '{name}' ({size}x{size})")
     args = [str(cooker), "--terrain-layer", str(out), "--albedo", str(files["Diffuse"]),
             "--normal", str(files["nor_gl"]), "--arm", str(files["arm"]),
-            "--height", str(files["Displacement"]), "--size", str(size)]
+            "--height", str(files["Displacement"]), "--size", str(size), *calibration]
     r = subprocess.run(args, capture_output=True, text=True, timeout=1800, check=False)
     if r.returncode != 0:
         raise FetchError(f"{asset['id']}: quat-cook --terrain-layer failed ({r.returncode}): "

@@ -12,6 +12,8 @@
 #include <system_error>
 #include <vector>
 
+#include <glm/glm.hpp>
+
 #include "engine/asset/image_decode.hpp"
 #include "engine/core/utf8_path.hpp"
 
@@ -129,6 +131,72 @@ read_file(const std::filesystem::path& path, std::uint64_t& total) {
     return {};
 }
 
+[[nodiscard]] float to_linear(float c) {
+    return c <= 0.04045F ? c / 12.92F : std::pow((c + 0.055F) / 1.055F, 2.4F);
+}
+
+[[nodiscard]] float to_srgb(float c) {
+    c = std::clamp(c, 0.0F, 1.0F);
+    return c <= 0.0031308F ? c * 12.92F : 1.055F * std::pow(c, 1.0F / 2.4F) - 0.055F;
+}
+
+[[nodiscard]] float luminance(glm::vec3 c) { return glm::dot(c, glm::vec3(0.2126F, 0.7152F, 0.0722F)); }
+
+[[nodiscard]] float saturation(glm::vec3 c) {
+    const float hi = std::max({c.r, c.g, c.b});
+    return hi > 0.0F ? (hi - std::min({c.r, c.g, c.b})) / hi : 0.0F;
+}
+
+[[nodiscard]] glm::vec3 mean_rgb(const std::vector<glm::vec3>& px) {
+    glm::dvec3 sum(0.0);
+    for (const glm::vec3& c : px) sum += glm::dvec3(c);
+    return glm::vec3(sum / static_cast<double>(std::max<std::size_t>(px.size(), 1)));
+}
+
+// AlbedoCalibration applied to an sRGB-encoded plane (see the header).
+void calibrate_albedo(Plane& albedo, const AlbedoCalibration& cal) {
+    std::vector<glm::vec3> lin(albedo.px.size() / 4);
+    for (std::size_t i = 0; i < lin.size(); ++i) {
+        for (int c = 0; c < 3; ++c) lin[i][c] = to_linear(albedo.px[i * 4 + c]);
+    }
+    // Saturation: one pull factor k for every texel (c' = Y + k (c - Y)),
+    // found by bisection on the mean colour's saturation.
+    const float max_sat = std::clamp(cal.max_saturation, 0.0F, 1.0F);
+    const auto pulled = [&](float k) {
+        std::vector<glm::vec3> out(lin.size());
+        for (std::size_t i = 0; i < lin.size(); ++i) {
+            const float y = luminance(lin[i]);
+            out[i] = glm::max(glm::vec3(y) + k * (lin[i] - glm::vec3(y)), glm::vec3(0.0F));
+        }
+        return out;
+    };
+    if (saturation(mean_rgb(lin)) > max_sat) {
+        float lo = 0.0F;
+        float hi = 1.0F;
+        for (int it = 0; it < 24; ++it) {
+            const float k = 0.5F * (lo + hi);
+            (saturation(mean_rgb(pulled(k))) > max_sat ? hi : lo) = k;
+        }
+        lin = pulled(lo);
+    }
+    // Luminance: scale, clip to 1, re-solve (clipped texels lower the mean).
+    if (cal.luminance > 0.0F) {
+        const float target = std::min(cal.luminance, 1.0F);
+        float scale = 1.0F;
+        for (int it = 0; it < 8; ++it) {
+            double sum = 0.0;
+            for (const glm::vec3& c : lin) sum += luminance(glm::min(c * scale, glm::vec3(1.0F)));
+            const float mean = static_cast<float>(sum / static_cast<double>(std::max<std::size_t>(lin.size(), 1)));
+            if (mean <= 0.0F || std::abs(mean - target) < 1e-4F) break;
+            scale *= target / mean;
+        }
+        for (glm::vec3& c : lin) c = glm::min(c * scale, glm::vec3(1.0F));
+    }
+    for (std::size_t i = 0; i < lin.size(); ++i) {
+        for (int c = 0; c < 3; ++c) albedo.px[i * 4 + c] = to_srgb(lin[i][c]);
+    }
+}
+
 [[nodiscard]] std::expected<std::optional<Plane>, core::Error>
 load_optional(const std::filesystem::path& path, std::uint32_t size, std::uint64_t& total) {
     if (path.empty()) return std::optional<Plane>{};
@@ -139,6 +207,20 @@ load_optional(const std::filesystem::path& path, std::uint32_t size, std::uint64
 
 } // namespace
 
+AlbedoStats albedo_stats(std::span<const std::byte> srgb_rgba8) {
+    std::vector<glm::vec3> lin(srgb_rgba8.size() / 4);
+    for (std::size_t i = 0; i < lin.size(); ++i) {
+        for (int c = 0; c < 3; ++c) {
+            lin[i][c] = to_linear(static_cast<float>(std::to_integer<std::uint8_t>(srgb_rgba8[i * 4 + c])) / 255.0F);
+        }
+    }
+    AlbedoStats s;
+    s.mean_linear = mean_rgb(lin);
+    s.luminance = luminance(s.mean_linear);
+    s.saturation = saturation(s.mean_linear);
+    return s;
+}
+
 std::expected<TerrainLayerCookStats, core::Error>
 cook_terrain_layer(const TerrainLayerSources& src, const std::filesystem::path& out_dir,
                    const TerrainLayerCookOptions& options) {
@@ -147,6 +229,10 @@ cook_terrain_layer(const TerrainLayerSources& src, const std::filesystem::path& 
         return fail("size must be a power of two in 4..8192");
     }
     if (src.albedo.empty() || src.normal.empty()) return fail("albedo and normal maps are required");
+    if (!(options.albedo.luminance >= 0.0F && options.albedo.luminance <= 1.0F) ||
+        !(options.albedo.max_saturation >= 0.0F && options.albedo.max_saturation <= 1.0F)) {
+        return fail("albedo luminance and saturation must be in 0..1");
+    }
     TerrainLayerCookStats stats;
     auto albedo = load_optional(src.albedo, size, stats.input_bytes);
     if (!albedo) return std::unexpected(albedo.error());
@@ -204,6 +290,7 @@ cook_terrain_layer(const TerrainLayerSources& src, const std::filesystem::path& 
         packed.px[i + 2] = h;
         packed.px[i + 3] = 1.0F;
     }
+    calibrate_albedo(**albedo, options.albedo);
     // Albedo is opaque.
     for (std::size_t i = 3; i < (*albedo)->px.size(); i += 4) (*albedo)->px[i] = 1.0F;
 

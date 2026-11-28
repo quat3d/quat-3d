@@ -35,8 +35,11 @@ constexpr std::string_view k_usage =
     "usage: quat-cook --terrain-layer <output-dir> --albedo <img> --normal <img>\n"
     "                 [--arm <img> | --roughness <img> --ao <img>] [--height <img>]\n"
     "                 [--normal-dx] [--size N] [--threads N]\n"
+    "                 [--albedo-luminance Y] [--max-saturation S]\n"
     "  terrain layer texture set: albedo.ktx2, normal.ktx2, packed.ktx2 (N x N,\n"
-    "  power of two, default 1024); --normal-dx for DirectX-convention normal maps\n";
+    "  power of two, default 1024); --normal-dx for DirectX-convention normal maps;\n"
+    "  --albedo-luminance scales the albedo to mean linear luminance Y (0..1),\n"
+    "  --max-saturation caps its mean colour's saturation (0..1)\n";
 
 [[nodiscard]] bool parse_codec(std::string_view s, engine::cook::BasisCodec& out) {
     if (s == "etc1s") out = engine::cook::BasisCodec::etc1s;
@@ -80,6 +83,8 @@ constexpr std::string_view k_usage =
         else if (!parse_number(value, n) || n < 0) return usage_error("bad number for " + std::string(arg));
         else if (arg == "--size") o.size = static_cast<std::uint32_t>(n);
         else if (arg == "--threads") o.textures.threads = static_cast<std::uint32_t>(n);
+        else if (arg == "--albedo-luminance") o.albedo.luminance = static_cast<float>(n);
+        else if (arg == "--max-saturation") o.albedo.max_saturation = static_cast<float>(n);
         else return usage_error("unknown option: " + std::string(arg));
     }
     const auto start = std::chrono::steady_clock::now();
