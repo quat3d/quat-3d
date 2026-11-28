@@ -71,6 +71,10 @@ inline constexpr std::uint32_t paint_channel_count = 4;
 inline constexpr std::size_t   max_stamp_points = 256;
 inline constexpr std::size_t   max_stamps = 4096;
 inline constexpr float         max_stamp_extent_m = 4096.0F; // radius + falloff
+// Widest a stamp's whole footprint may be (points, radius and falloff): an
+// edit costs its footprint in texels on every tile it touches, so one stamp
+// cannot stall a frame (untrusted remote / MCP / Lua input).
+inline constexpr float         max_stamp_span_m = 8192.0F;
 inline constexpr float         max_stamp_coordinate_m = 1.0e6F;
 inline constexpr float         max_stamp_amount_m = 1000.0F;
 inline constexpr std::uint32_t max_smooth_iterations = 16;
@@ -176,6 +180,8 @@ private:
 // moved in the order. Overlapping rectangles are merged.
 [[nodiscard]] std::vector<EditRect> changed_regions(std::span<const TerrainStamp> before,
                                                     std::span<const TerrainStamp> after);
+// Unites overlapping rectangles until none overlap (sort-and-sweep).
+[[nodiscard]] std::vector<EditRect> merge_overlapping(std::vector<EditRect> rects);
 
 // ---------------------------------------------------------------------------
 // Per-tile application
@@ -217,7 +223,19 @@ struct TexelRect {
 
 // Revision fingerprints of a tile's edited ground, a grid of
 // edit_cells_per_side² cells (scatters regenerate only where theirs change).
+// Cell c covers texels [edit_cell_first_texel(c), edit_cell_first_texel(c + 1))
+// along each axis; consumers map texels to cells with these two helpers only.
 inline constexpr std::uint32_t edit_cells_per_side = 16;
+[[nodiscard]] constexpr std::uint32_t edit_cell_first_texel(std::uint32_t cell,
+                                                            std::uint32_t resolution) {
+    return cell * resolution / edit_cells_per_side;
+}
+[[nodiscard]] constexpr std::uint32_t edit_cell_of_texel(std::uint32_t texel,
+                                                         std::uint32_t resolution) {
+    // The cell c with first(c) <= texel < first(c + 1).
+    const std::uint32_t c = (edit_cells_per_side * (texel + 1) + resolution - 1) / resolution;
+    return c == 0 ? 0 : (c - 1 < edit_cells_per_side ? c - 1 : edit_cells_per_side - 1);
+}
 
 // Recomputes the texels of `dirty` (and whatever smoothing spreads them to)
 // from `map.base_heights`, applying every stamp of `stamps` in order, and

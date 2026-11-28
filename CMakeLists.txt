@@ -276,6 +276,7 @@ add_library(engine_rhi STATIC
     src/rhi/vma_impl.cpp
     src/rhi/shader_reflection.cpp
     src/rhi/pipeline_cache.cpp
+    src/rhi/spirv_strict_float.cpp
     src/rhi/descriptor_buffer.cpp
     src/rhi/render_graph.cpp
     src/rhi/gpu_profiler.cpp
@@ -559,6 +560,12 @@ add_library(engine_terrain STATIC
 target_link_libraries(engine_terrain PUBLIC engine_flags glm::glm)
 target_link_libraries(engine_terrain PRIVATE engine_core) # profiler zones + thread names (R4)
 target_include_directories(engine_terrain PUBLIC ${ENGINE_PUBLIC_INCLUDE})
+# Terrain edits (G19.1) must round exactly like their GPU mirror
+# (terrain_edit.slang, NoContraction) on every platform: no fused
+# multiply-adds (clang contracts by default on arm64, GCC with -mfma; MSVC
+# only under /fp:contract or /fp:fast).
+set_source_files_properties(src/terrain/edits.cpp src/terrain/edits_apply.cpp PROPERTIES
+    COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")
 
 # ---------------------------------------------------------------------------
 # engine_weather — the scene's weather (R13.1): the WeatherState singleton
@@ -746,6 +753,7 @@ add_library(engine_renderer STATIC
     src/renderer/terrain_gpu_tiles.cpp
     src/renderer/terrain_synth_pass.cpp
     src/renderer/terrain_edit_pass.cpp
+    src/renderer/terrain_synth_edits.cpp
     src/renderer/terrain_shadow.cpp
     src/renderer/wind_field_pass.cpp
     src/renderer/cloud_shadow_pass.cpp

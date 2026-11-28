@@ -91,7 +91,8 @@ TerrainEditPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     s.fns = rhi::DescriptorBufferFunctions::load(device.handle());
     if (!s.fns.valid()) return fail("terrain edit: descriptor buffer functions unavailable");
 
-    auto shader = cache.load(cooked_shader_dir + "/terrain_edit.spv");
+    // Strict float: the kernels must round exactly like the CPU reference.
+    auto shader = cache.load(cooked_shader_dir + "/terrain_edit.spv", {.strict_float = true});
     if (!shader) return std::unexpected(shader.error());
     auto bindings = rhi::reflected_bindings((*shader)->reflection, kResources, kCompute);
     if (!bindings) return fail("terrain edit: " + bindings.error().message);

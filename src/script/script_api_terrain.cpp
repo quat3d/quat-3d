@@ -31,6 +31,17 @@ namespace {
     return {};
 }
 
+// The registry, when the scene has a terrain; otherwise the error every
+// terrain.edit call raises (docs/scripting.md).
+[[nodiscard]] Result<entt::registry*> terrain_registry(ApiContext& ctx, std::string_view what) {
+    auto r = scene_registry(ctx);
+    if (!r.value) return std::unexpected(r.value.error());
+    if (!scene::find_terrain_anchor(**r.value)) {
+        return fail(std::string(what) + ": the scene has no terrain");
+    }
+    return *r.value;
+}
+
 } // namespace
 
 void register_terrain(LuaVm& vm, ApiContext& c) {
@@ -54,7 +65,7 @@ void register_terrain(LuaVm& vm, ApiContext& c) {
                  return *id;
              }));
     edit.set("update", bind(L, [ctx](std::uint64_t id, const sol::object& table) -> Result<void> {
-                 auto r = scene_registry(*ctx);
+                 auto r = terrain_registry(*ctx, "terrain.edit.update");
                  if (!r.value) return std::unexpected(r.value.error());
                  scene::TerrainEdits edits(**r.value);
                  std::optional<terrain::TerrainStamp> stamp = edits.get(id);
@@ -72,17 +83,18 @@ void register_terrain(LuaVm& vm, ApiContext& c) {
                  return {};
              }));
     edit.set("remove", bind(L, [ctx](std::uint64_t id) -> Result<bool> {
-                 auto r = scene_registry(*ctx);
+                 auto r = terrain_registry(*ctx, "terrain.edit.remove");
                  if (!r.value) return std::unexpected(r.value.error());
+                 // false only for an unknown id; no terrain is an error.
                  return scene::TerrainEdits(**r.value).remove(id).has_value();
              }));
     edit.set("clear", bind(L, [ctx]() -> Result<std::size_t> {
-                 auto r = scene_registry(*ctx);
+                 auto r = terrain_registry(*ctx, "terrain.edit.clear");
                  if (!r.value) return std::unexpected(r.value.error());
                  return scene::TerrainEdits(**r.value).clear();
              }));
     edit.set("list", bind(L, [ctx](sol::this_state s) -> Result<sol::object> {
-                 auto r = scene_registry(*ctx);
+                 auto r = terrain_registry(*ctx, "terrain.edit.list");
                  if (!r.value) return std::unexpected(r.value.error());
                  nlohmann::json out = nlohmann::json::array();
                  for (const terrain::TerrainStamp& st : scene::TerrainEdits(**r.value).list()) {

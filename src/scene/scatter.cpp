@@ -428,16 +428,24 @@ ScatterGround make_tile_ground(std::vector<GroundTile> tiles) {
             // so an edit regenerates the scatters it touches, not the tile's.
             if (t.map->edit_cells.size() ==
                 terrain::edit_cells_per_side * terrain::edit_cells_per_side) {
-                const float cell = size / static_cast<float>(terrain::edit_cells_per_side);
-                const auto first = [&](float v, float o) {
-                    return static_cast<std::uint32_t>(std::clamp(
-                        std::floor((v - o) / cell), 0.0F,
-                        static_cast<float>(terrain::edit_cells_per_side - 1)));
+                // The texels the rectangle's samples read: bilinear reads the
+                // next texel, and the central-difference normal one texel more
+                // on each side (Heightmap::sample / normal).
+                const std::uint32_t res = t.map->resolution;
+                const float inv_texel = 1.0F / t.map->metres_per_texel();
+                constexpr float k_halo_texels = 2.0F;
+                const auto texel = [&](float v, float o, float pad) {
+                    const float f = std::floor((v - o) * inv_texel) + pad;
+                    return static_cast<std::uint32_t>(
+                        std::clamp(f, 0.0F, static_cast<float>(res - 1)));
                 };
-                const std::uint32_t cx0 = first(min_xz.x, t.origin.x);
-                const std::uint32_t cx1 = first(max_xz.x, t.origin.x);
-                const std::uint32_t cz0 = first(min_xz.y, t.origin.z);
-                const std::uint32_t cz1 = first(max_xz.y, t.origin.z);
+                const auto cell = [res](std::uint32_t tx) {
+                    return terrain::edit_cell_of_texel(tx, res);
+                };
+                const std::uint32_t cx0 = cell(texel(min_xz.x, t.origin.x, -k_halo_texels));
+                const std::uint32_t cx1 = cell(texel(max_xz.x, t.origin.x, 1.0F + k_halo_texels));
+                const std::uint32_t cz0 = cell(texel(min_xz.y, t.origin.z, -k_halo_texels));
+                const std::uint32_t cz1 = cell(texel(max_xz.y, t.origin.z, 1.0F + k_halo_texels));
                 for (std::uint32_t cz = cz0; cz <= cz1; ++cz) {
                     for (std::uint32_t cx = cx0; cx <= cx1; ++cx) {
                         h.u64(t.map->edit_cells[cz * terrain::edit_cells_per_side + cx]);

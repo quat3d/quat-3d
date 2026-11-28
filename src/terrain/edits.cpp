@@ -3,8 +3,11 @@
 
 #include "engine/terrain/edits.hpp"
 
+#include "engine/terrain/edit_math.hpp"
+
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -38,6 +41,15 @@ std::optional<E> parse(std::string_view name, const std::array<const char*, N>& 
 }
 
 [[nodiscard]] float lerp(float x, float y, float a) { return x * (1.0F - a) + y * a; }
+
+// Explicit products and sums: the GPU mirror evaluates the same operations
+// in the same order (terrain_edit.slang), and this file is compiled without
+// floating-point contraction (CMakeLists.txt), so both round alike.
+[[nodiscard]] float dot2(glm::vec2 a, glm::vec2 b) { return a.x * b.x + a.y * b.y; }
+
+[[nodiscard]] float exact_sqrt(float x) {
+    return edit_math::correctly_rounded_sqrt(x, std::sqrt(x));
+}
 
 } // namespace
 
@@ -82,6 +94,13 @@ std::expected<void, std::string> validate_stamp(const TerrainStamp& s) {
     if (s.radius + s.falloff > max_stamp_extent_m) {
         return bad("radius + falloff: at most " +
                    std::to_string(static_cast<int>(max_stamp_extent_m)) + " m");
+    }
+    const EditRect b = stamp_bounds(s);
+    const float span = std::max(b.max.x - b.min.x, b.max.y - b.min.y);
+    if (!(span <= max_stamp_span_m)) {
+        return bad("points: the stamp spans " + std::to_string(static_cast<long long>(span)) +
+                   " m; at most " + std::to_string(static_cast<int>(max_stamp_span_m)) +
+                   " m across (radius and falloff included): split it into several stamps");
     }
     if (s.shape == StampShape::circle && !(s.radius + s.falloff > 0.0F)) {
         return bad("radius: a circle needs radius + falloff > 0");
@@ -187,7 +206,7 @@ PackedStamps pack_stamps(std::span<const TerrainStamp> stamps) {
             } else if (i + 1 < n_pts) {
                 e = s.points[i + 1] - s.points[i];
             }
-            const float ee = glm::dot(e, e);
+            const float ee = dot2(e, e);
             out.edges.emplace_back(e, ee > 0.0F ? 1.0F / ee : 0.0F, 0.0F);
         }
         out.stamps.push_back(p);
@@ -199,36 +218,37 @@ float packed_coverage(const PackedStamps& packed, const PackedStamp& s, glm::vec
     float d = 0.0F; // signed distance to the shape before the radius outset
     const glm::vec2* pts = packed.points.data() + s.first;
     const glm::vec4* edges = packed.edges.data() + s.first;
+    const glm::vec2 w0 = p - pts[0];
     if (s.shape == static_cast<std::uint32_t>(StampShape::circle)) {
-        d = glm::length(p - pts[0]);
+        d = exact_sqrt(dot2(w0, w0));
     } else if (s.shape == static_cast<std::uint32_t>(StampShape::capsule)) {
-        float best = glm::dot(p - pts[0], p - pts[0]);
+        float best = dot2(w0, w0);
         for (std::uint32_t i = 0; i + 1 < s.count; ++i) {
             const glm::vec2 e(edges[i].x, edges[i].y);
             const glm::vec2 w = p - pts[i];
-            const float h = glm::clamp(glm::dot(w, e) * edges[i].z, 0.0F, 1.0F);
+            const float h = std::clamp(dot2(w, e) * edges[i].z, 0.0F, 1.0F);
             const glm::vec2 b = w - e * h;
-            best = std::min(best, glm::dot(b, b));
+            best = std::min(best, dot2(b, b));
         }
-        d = std::sqrt(best);
+        d = exact_sqrt(best);
     } else {
         // sdPolygon (Quilez): squared distance to the nearest edge, sign from
         // a crossing-number test written without division.
-        float best = glm::dot(p - pts[0], p - pts[0]);
+        float best = dot2(w0, w0);
         float sign = 1.0F;
         for (std::uint32_t i = 0; i < s.count; ++i) {
             const glm::vec2 e(edges[i].x, edges[i].y); // v[i - 1] - v[i]
             const glm::vec2 w = p - pts[i];
-            const float h = glm::clamp(glm::dot(w, e) * edges[i].z, 0.0F, 1.0F);
+            const float h = std::clamp(dot2(w, e) * edges[i].z, 0.0F, 1.0F);
             const glm::vec2 b = w - e * h;
-            best = std::min(best, glm::dot(b, b));
+            best = std::min(best, dot2(b, b));
             const glm::vec2 prev = pts[i] + e;
             const bool c0 = p.y >= pts[i].y;
             const bool c1 = p.y < prev.y;
             const bool c2 = e.x * w.y > e.y * w.x;
             if ((c0 && c1 && c2) || (!c0 && !c1 && !c2)) sign = -sign;
         }
-        d = sign * std::sqrt(best);
+        d = sign * exact_sqrt(best);
     }
     d -= s.radius;
     if (d <= 0.0F) return 1.0F;
@@ -256,7 +276,8 @@ void apply_pointwise(const PackedStamps& packed, const PackedStamp& s, glm::vec2
         break;
     case StampOp::paint: {
         const std::uint32_t shift = 8U * s.channel;
-        const float current = static_cast<float>((paint >> shift) & 0xFFU) * (1.0F / 255.0F);
+        const float current =
+            static_cast<float>((paint >> shift) & 0xFFU) * std::bit_cast<float>(0x3B808081U); // 1/255
         const float v = lerp(current, s.value, a);
         const auto byte =
             static_cast<std::uint32_t>(std::clamp(v * 255.0F + 0.5F, 0.0F, 255.0F));
@@ -388,19 +409,52 @@ std::vector<EditRect> changed_regions(std::span<const TerrainStamp> before,
         }
     }
 
-    // Merge overlapping rectangles until none overlap.
-    for (bool merged = true; merged;) {
+    return merge_overlapping(std::move(rects));
+}
+
+std::vector<EditRect> merge_overlapping(std::vector<EditRect> rects) {
+    // Sort-and-sweep along x finds the overlapping pairs; union-find groups
+    // them; groups are replaced by their bounds. United bounds can overlap
+    // new rectangles, so repeat until a pass merges nothing (usually 1-2
+    // passes; each is O(n log n + overlapping pairs)).
+    for (bool merged = true; merged && rects.size() > 1;) {
         merged = false;
-        for (std::size_t i = 0; i < rects.size() && !merged; ++i) {
-            for (std::size_t j = i + 1; j < rects.size(); ++j) {
-                if (rects[i].overlaps(rects[j])) {
-                    rects[i] = rects[i].united(rects[j]);
-                    rects.erase(rects.begin() + static_cast<std::ptrdiff_t>(j));
-                    merged = true;
-                    break;
+        std::ranges::sort(rects, {}, [](const EditRect& r) { return r.min.x; });
+        std::vector<std::size_t> parent(rects.size());
+        for (std::size_t i = 0; i < parent.size(); ++i) parent[i] = i;
+        const auto root = [&parent](std::size_t i) {
+            while (parent[i] != i) i = parent[i] = parent[parent[i]];
+            return i;
+        };
+        std::vector<std::size_t> active;
+        for (std::size_t i = 0; i < rects.size(); ++i) {
+            std::erase_if(active, [&](std::size_t j) { return rects[j].max.x < rects[i].min.x; });
+            for (const std::size_t j : active) {
+                if (rects[j].min.y <= rects[i].max.y && rects[i].min.y <= rects[j].max.y) {
+                    const std::size_t a = root(i);
+                    const std::size_t b = root(j);
+                    if (a != b) {
+                        parent[a] = b;
+                        merged = true;
+                    }
                 }
             }
+            active.push_back(i);
         }
+        if (!merged) break;
+        std::vector<EditRect> grouped;
+        std::vector<std::ptrdiff_t> slot(rects.size(), -1);
+        for (std::size_t i = 0; i < rects.size(); ++i) {
+            const std::size_t r = root(i);
+            if (slot[r] < 0) {
+                slot[r] = static_cast<std::ptrdiff_t>(grouped.size());
+                grouped.push_back(rects[i]);
+            } else {
+                EditRect& g = grouped[static_cast<std::size_t>(slot[r])];
+                g = g.united(rects[i]);
+            }
+        }
+        rects = std::move(grouped);
     }
     return rects;
 }

@@ -1109,7 +1109,7 @@ Stamp fields:
 | `shape` | `circle` (one point: the centre), `capsule` (a polyline of 1+ points swept by a disc), `polygon` (a closed ring of 3+ points) |
 | `points` | `[[x, z], ...]`, metres, at most 256 |
 | `radius` | circle radius / capsule half-width / polygon outset, metres |
-| `falloff` | metres beyond the shape over which the effect fades to 0 (smoothstep); `radius + falloff` ≤ 4096 |
+| `falloff` | metres beyond the shape over which the effect fades to 0 (smoothstep); `radius + falloff` ≤ 4096, the whole stamp ≤ 8192 m across |
 | `op` | `flatten`, `raise`, `lower`, `smooth`, `paint` |
 | `strength` | 0..1 blend toward the op's target (default 1) |
 | `height`, `pivot`, `normal` | flatten: target height (world Y) at `pivot` `[x, z]`; with an upward `normal` `[x, y, z]` the target is that plane, else level |

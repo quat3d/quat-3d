@@ -1,14 +1,17 @@
 // Terrain edits on the GPU (G19.1): an R10.2 synthesis job with stamps
 // against the CPU reference (terrain::apply_edits) on the very heights the
 // GPU edited — its read-back generated field — so only the edit arithmetic
-// is compared. GPU sqrt and fused multiply-adds differ by an ULP or two from
-// the CPU, so heights agree within k_height_tolerance_m and paint channels
-// within one 8-bit step; the paint image and the tile tags are checked too.
+// is compared, and it must agree bit for bit: the shader is loaded strict
+// float (NoContraction), its square roots are corrected to the correctly
+// rounded result (edit_math.hpp), and the CPU side is compiled without
+// contraction. Two GPU tiles must also agree exactly on their shared edge;
+// the paint image and the tile tags are checked too.
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <vector>
 
@@ -31,7 +34,6 @@ namespace r = engine::renderer;
 namespace rhi = engine::rhi;
 namespace t = engine::terrain;
 
-constexpr float k_height_tolerance_m = 2e-3F;
 
 [[nodiscard]] t::TerrainParams tile_params(glm::ivec2 tile) {
     t::TerrainParams p;
@@ -135,9 +137,11 @@ TEST(GpuTerrainEdits, MatchTheCpuReference) {
     ASSERT_TRUE(pass.edits_supported());
 
     const std::vector<t::TerrainStamp> list = stamps();
+    std::vector<t::Heightmap> tiles;
     for (const glm::ivec2 tile : {glm::ivec2(0, 0), glm::ivec2(1, 0)}) {
         const t::TerrainParams params = tile_params(tile);
         r::TerrainSynthPass::Result res = synthesize(*g, pass, params, list, 42);
+        tiles.push_back(res.heights);
         const t::Heightmap& gpu = res.heights;
         ASSERT_TRUE(gpu.valid());
         EXPECT_EQ(gpu.edit_revision, 42U);
@@ -156,8 +160,13 @@ TEST(GpuTerrainEdits, MatchTheCpuReference) {
         float max_dh = 0.0F;
         int max_dpaint = 0;
         std::size_t edited = 0;
+        std::size_t differing = 0;
         for (std::size_t i = 0; i < gpu.heights.size(); ++i) {
             max_dh = std::max(max_dh, std::abs(gpu.heights[i] - cpu.heights[i]));
+            if (std::memcmp(&gpu.heights[i], &cpu.heights[i], sizeof(float)) != 0 ||
+                gpu.paint[i] != cpu.paint[i]) {
+                ++differing;
+            }
             if (gpu.heights[i] != gpu.base_heights[i]) ++edited;
             for (std::uint32_t c = 0; c < t::paint_channel_count; ++c) {
                 const int a = static_cast<int>((gpu.paint[i] >> (8 * c)) & 0xFF);
@@ -169,8 +178,19 @@ TEST(GpuTerrainEdits, MatchTheCpuReference) {
                     "paint %d step(s)\n",
                     tile.x, tile.y, edited, static_cast<double>(max_dh), max_dpaint);
         EXPECT_GT(edited, 100U);
-        EXPECT_LE(max_dh, k_height_tolerance_m);
-        EXPECT_LE(max_dpaint, 1);
+        EXPECT_EQ(differing, 0U) << "GPU edits differ from the CPU reference";
+        EXPECT_EQ(max_dpaint, 0);
+    }
+    // The shared column of tiles (0,0) and (1,0), edited on the GPU: the path
+    // and its smoothing cross it.
+    ASSERT_EQ(tiles.size(), 2U);
+    const std::uint32_t res = tiles[0].resolution;
+    for (std::uint32_t z = 0; z < res; ++z) {
+        const std::size_t a = static_cast<std::size_t>(z) * res + (res - 1);
+        const std::size_t b = static_cast<std::size_t>(z) * res;
+        ASSERT_EQ(std::memcmp(&tiles[0].heights[a], &tiles[1].heights[b], sizeof(float)), 0)
+            << "row " << z;
+        ASSERT_EQ(tiles[0].paint[a], tiles[1].paint[b]) << "row " << z;
     }
 }
 

@@ -50,10 +50,10 @@ namespace {
 [[nodiscard]] std::uint64_t cell_fingerprint(const Heightmap& map, std::uint32_t cx,
                                              std::uint32_t cz) {
     const std::uint32_t res = map.resolution;
-    const std::uint32_t x0 = cx * res / edit_cells_per_side;
-    const std::uint32_t x1 = (cx + 1) * res / edit_cells_per_side;
-    const std::uint32_t z0 = cz * res / edit_cells_per_side;
-    const std::uint32_t z1 = (cz + 1) * res / edit_cells_per_side;
+    const std::uint32_t x0 = edit_cell_first_texel(cx, res);
+    const std::uint32_t x1 = edit_cell_first_texel(cx + 1, res);
+    const std::uint32_t z0 = edit_cell_first_texel(cz, res);
+    const std::uint32_t z1 = edit_cell_first_texel(cz + 1, res);
     std::uint64_t h = 0xcbf29ce484222325ULL;
     const auto mix = [&h](std::uint32_t v) {
         for (int b = 0; b < 4; ++b) {
@@ -78,11 +78,11 @@ void refresh_cells(Heightmap& map, const TexelRect& rect) {
     const bool all = map.edit_cells.size() != edit_cells_per_side * edit_cells_per_side;
     if (all) map.edit_cells.assign(edit_cells_per_side * edit_cells_per_side, 0);
     for (std::uint32_t cz = 0; cz < edit_cells_per_side; ++cz) {
-        const std::uint32_t z0 = cz * res / edit_cells_per_side;
-        const std::uint32_t z1 = (cz + 1) * res / edit_cells_per_side;
+        const std::uint32_t z0 = edit_cell_first_texel(cz, res);
+        const std::uint32_t z1 = edit_cell_first_texel(cz + 1, res);
         for (std::uint32_t cx = 0; cx < edit_cells_per_side; ++cx) {
-            const std::uint32_t x0 = cx * res / edit_cells_per_side;
-            const std::uint32_t x1 = (cx + 1) * res / edit_cells_per_side;
+            const std::uint32_t x0 = edit_cell_first_texel(cx, res);
+            const std::uint32_t x1 = edit_cell_first_texel(cx + 1, res);
             const bool touched = x0 < rect.x1 && rect.x0 < x1 && z0 < rect.z1 && rect.z0 < z1;
             if (all || touched) {
                 map.edit_cells[cz * edit_cells_per_side + cx] = cell_fingerprint(map, cx, cz);

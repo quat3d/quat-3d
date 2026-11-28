@@ -6,7 +6,7 @@ Shapes (`shape` + `points` + `radius`):
 - `circle`: one point, the centre; `radius` is the circle's radius.
 - `capsule`: a polyline of 1+ points swept by a disc; `radius` is the half-width (paths, roads, ditches).
 - `polygon`: a closed ring of 3+ points (do not repeat the first point); `radius` grows it outward (plinths, yards, fields).
-- `falloff`: metres beyond the shape over which the effect fades to 0 with a smoothstep. Use 1-4 m so the edit blends into the ground; 0 leaves a hard edge. `radius + falloff` is at most 4096.
+- `falloff`: metres beyond the shape over which the effect fades to 0 with a smoothstep. Use 1-4 m so the edit blends into the ground; 0 leaves a hard edge. `radius + falloff` is at most 4096, and a whole stamp (points, radius and falloff) at most 8192 m across; split longer paths into several stamps.
 
 Operations (`op`), each blended by `strength` 0..1 (default 1):
 - `flatten`: pull the ground to `height` (world Y). Level by default; with a tilted upward `normal` `[x, y, z]` the target is the plane through (`pivot`, `height`), for ramps and sloped yards.

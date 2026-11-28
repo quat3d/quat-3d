@@ -4,11 +4,14 @@
 
 #include <gtest/gtest.h>
 
+#include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <random>
 #include <vector>
 
+#include "engine/terrain/edit_math.hpp"
 #include "engine/terrain/edits.hpp"
 #include "engine/terrain/heightmap.hpp"
 
@@ -129,6 +132,59 @@ TEST(TerrainEdits, ValidationNamesTheField) {
     EXPECT_FALSE(validate_stamp(s));
     s.points[0].x = 0.0F;
     EXPECT_TRUE(validate_stamp(s));
+}
+
+TEST(TerrainEdits, FootprintIsBounded) {
+    // Review of #135: points anywhere within 1e6 m made 2000 km stamps.
+    TerrainStamp huge = capsule({{-1.0e6F, 0.0F}, {1.0e6F, 0.0F}}, 4096.0F, 0.0F, StampOp::raise);
+    huge.amount = 1.0F;
+    auto r = validate_stamp(huge);
+    ASSERT_FALSE(r);
+    EXPECT_NE(r.error().find("points: the stamp spans"), std::string::npos) << r.error();
+    TerrainStamp wide = capsule({{0.0F, 0.0F}, {8000.0F, 0.0F}}, 100.0F, 0.0F, StampOp::raise);
+    EXPECT_FALSE(validate_stamp(wide)); // 8200 m with the outset
+    wide.radius = 90.0F;
+    EXPECT_TRUE(validate_stamp(wide)); // 8180 m
+    TerrainEditList list;
+    EXPECT_FALSE(list.add(huge));
+}
+
+TEST(TerrainEdits, CorrectlyRoundedSqrtFromAnyNearbyEstimate) {
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<float> lg(-12.0F, 8.0F);
+    for (int i = 0; i < 20000; ++i) {
+        const float x = std::pow(10.0F, lg(rng));
+        const float ref = std::sqrt(x); // IEEE: correctly rounded
+        for (int d = -4; d <= 4; ++d) {
+            const float est = std::bit_cast<float>(std::bit_cast<std::uint32_t>(ref) + d);
+            ASSERT_EQ(edit_math::correctly_rounded_sqrt(x, est), ref) << x << " off " << d;
+        }
+    }
+    EXPECT_EQ(edit_math::correctly_rounded_sqrt(0.0F, 0.0F), 0.0F);
+}
+
+TEST(TerrainEdits, MergingManyRegionsStaysFast) {
+    // A full list cleared at once: 4096 stamps in a long overlapping chain
+    // plus scattered islands.
+    std::vector<TerrainStamp> before;
+    for (int i = 0; i < 4096; ++i) {
+        TerrainStamp s = circle({static_cast<float>((i % 64) * 3), static_cast<float>(i / 64) * 50.0F},
+                                2.0F, 0.0F, StampOp::raise);
+        s.id = static_cast<std::uint64_t>(i + 1);
+        s.amount = 1.0F;
+        before.push_back(s);
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::vector<EditRect> rects = changed_regions(before, {});
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    EXPECT_EQ(rects.size(), 64U); // one merged band per row
+    EXPECT_LT(ms, 2000.0);
+    for (std::size_t i = 0; i < rects.size(); ++i) {
+        for (std::size_t j = i + 1; j < rects.size(); ++j) {
+            ASSERT_FALSE(rects[i].overlaps(rects[j]));
+        }
+    }
 }
 
 TEST(TerrainEdits, CoverageOfEachShape) {
@@ -339,6 +395,49 @@ TEST(TerrainEdits, NeighbouringTilesAgreeOnTheirSharedEdge) {
     for (std::uint32_t z = 0; z < 65; ++z) {
         ASSERT_EQ(a.heights[z * 65 + 64], b.heights[z * 65]) << "row " << z;
         ASSERT_EQ(a.paint[z * 65 + 64], b.paint[z * 65]) << "row " << z;
+    }
+}
+
+// Review of #135: four tiles sharing a corner agree on every shared texel.
+TEST(TerrainEdits, FourTilesAgreeAroundASharedCorner) {
+    constexpr std::uint32_t res = 65;
+    constexpr float size = 80.0F;
+    TerrainStamp level = circle({40, 40}, 10.0F, 8.0F, StampOp::flatten);
+    level.height = 2.0F;
+    level.strength = 0.8F;
+    TerrainStamp blur = circle({38, 42}, 12.0F, 5.0F, StampOp::smooth);
+    blur.iterations = 3;
+    TerrainStamp path = capsule({{20, 25}, {60, 55}}, 2.0F, 3.0F, StampOp::paint);
+    path.channel = PaintChannel::soil;
+    const std::vector<TerrainStamp> stamps{level, blur, path};
+    Heightmap tiles[2][2];
+    for (int tz = 0; tz < 2; ++tz) {
+        for (int tx = 0; tx < 2; ++tx) {
+            const TileFrame f{{tx, tz}, res, size};
+            tiles[tz][tx] = bumpy_tile(f);
+            (void)apply_edits(tiles[tz][tx], f, stamps);
+        }
+    }
+    const auto at = [](const Heightmap& /*map*/, std::uint32_t x, std::uint32_t z) {
+        return static_cast<std::size_t>(z) * res + x;
+    };
+    // The corner texel, in all four tiles.
+    const std::size_t c00 = at(tiles[0][0], res - 1, res - 1);
+    const std::size_t c10 = at(tiles[0][1], 0, res - 1);
+    const std::size_t c01 = at(tiles[1][0], res - 1, 0);
+    const std::size_t c11 = at(tiles[1][1], 0, 0);
+    EXPECT_EQ(tiles[0][0].heights[c00], tiles[0][1].heights[c10]);
+    EXPECT_EQ(tiles[0][0].heights[c00], tiles[1][0].heights[c01]);
+    EXPECT_EQ(tiles[0][0].heights[c00], tiles[1][1].heights[c11]);
+    EXPECT_EQ(tiles[0][0].paint[c00], tiles[1][1].paint[c11]);
+    // Every shared edge texel.
+    for (std::uint32_t k = 0; k < res; ++k) {
+        ASSERT_EQ(tiles[0][0].heights[at(tiles[0][0], res - 1, k)], tiles[0][1].heights[at(tiles[0][1], 0, k)]);
+        ASSERT_EQ(tiles[1][0].heights[at(tiles[1][0], res - 1, k)], tiles[1][1].heights[at(tiles[1][1], 0, k)]);
+        ASSERT_EQ(tiles[0][0].heights[at(tiles[0][0], k, res - 1)], tiles[1][0].heights[at(tiles[1][0], k, 0)]);
+        ASSERT_EQ(tiles[0][1].heights[at(tiles[0][1], k, res - 1)], tiles[1][1].heights[at(tiles[1][1], k, 0)]);
+        ASSERT_EQ(tiles[0][0].paint[at(tiles[0][0], res - 1, k)], tiles[0][1].paint[at(tiles[0][1], 0, k)]);
+        ASSERT_EQ(tiles[0][0].paint[at(tiles[0][0], k, res - 1)], tiles[1][0].paint[at(tiles[1][0], k, 0)]);
     }
 }
 

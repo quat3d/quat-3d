@@ -2,8 +2,10 @@
 // exactly under the rendered tile, so a sphere dropped through the ECS
 // physics system rests on the sampled surface height.
 
+#include <algorithm>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include <entt/entity/registry.hpp>
 #include <glm/glm.hpp>
@@ -140,6 +142,116 @@ TEST(TerrainPhysicsEdits, RegionUpdateMovesTheGroundInPlace) {
     const t::TexelRect again = t::apply_edits(map, frame, std::vector<t::TerrainStamp>{tower});
     EXPECT_FALSE(s::update_height_field_body(world, body, map, again));
     EXPECT_NEAR(ground_at(0.5F, 0.5F).value_or(-1e9F), 20.0F, 0.05F);
+}
+
+} // namespace
+
+namespace {
+
+// Review of #135: a body asleep on the terrain wakes when an edit moves the
+// ground under it and settles on the new surface, neither tunnelling nor
+// being launched; also when it rests on the seam between two tiles' fields.
+[[nodiscard]] t::Heightmap flat_map(std::uint32_t res, float size, float h) {
+    t::Heightmap m;
+    m.resolution = res;
+    m.tile_size_m = size;
+    m.heights.assign(static_cast<std::size_t>(res) * res, h);
+    m.min_height = h;
+    m.max_height = h;
+    return m;
+}
+
+// Steps until the body sleeps (or `max_s` of simulated time); true if asleep.
+bool settle(PhysicsWorld& world, std::uint32_t body, float max_s = 10.0F) {
+    for (float t = 0.0F; t < max_s; t += PhysicsWorld::max_update_dt) {
+        world.update(PhysicsWorld::max_update_dt);
+        const auto st = world.body_state(body);
+        if (st && !st->awake) return true;
+    }
+    return false;
+}
+
+std::uint32_t drop_box(PhysicsWorld& world, glm::vec3 at) {
+    PhysicsWorld::BodyParams p;
+    p.shape = world.create_box(glm::vec3(0.5F));
+    p.position = at;
+    p.motion = engine::physics::Motion::dynamic;
+    p.layer = engine::physics::Layer::dynamic;
+    p.friction = 0.8F;
+    return world.add_body(p);
+}
+
+TEST(TerrainPhysicsEdits, RestingBodyWakesAndSettlesOnTheEditedGround) {
+    auto w = PhysicsWorld::create();
+    ASSERT_OK(w);
+    PhysicsWorld world = std::move(*w);
+    t::Heightmap map = flat_map(65, 64.0F, 10.0F);
+    const t::TileFrame frame{{0, 0}, map.resolution, map.tile_size_m};
+    const std::uint32_t ground = s::add_height_field_body(world, map, glm::vec3(-32, 0, -32));
+    ASSERT_NE(ground, PhysicsWorld::invalid_body);
+    const std::uint32_t box = drop_box(world, glm::vec3(0.3F, 11.0F, 0.3F));
+    ASSERT_TRUE(settle(world, box)) << "box never slept";
+    const float rest_y = world.body_state(box)->position.y;
+    EXPECT_NEAR(rest_y, 10.5F, 0.05F);
+
+    // Lower the ground 0.5 m under it: the sleeping box must wake and drop.
+    t::TerrainStamp dig;
+    dig.points = {{0.0F, 0.0F}};
+    dig.radius = 6.0F;
+    dig.falloff = 3.0F;
+    dig.op = t::StampOp::lower;
+    dig.amount = 0.5F;
+    t::TexelRect rect = t::apply_edits(map, frame, std::vector<t::TerrainStamp>{dig});
+    ASSERT_TRUE(s::update_height_field_body(world, ground, map, rect));
+    EXPECT_TRUE(world.body_state(box)->awake) << "edit did not wake the resting body";
+    ASSERT_TRUE(settle(world, box));
+    EXPECT_NEAR(world.body_state(box)->position.y, rest_y - 0.5F, 0.05F);
+
+    // Raise it 4 cm back under the box: it ends on top, not launched.
+    t::TerrainStamp bump = dig;
+    bump.op = t::StampOp::raise;
+    bump.amount = 0.04F;
+    rect = t::apply_edits(map, frame, std::vector<t::TerrainStamp>{dig, bump});
+    ASSERT_TRUE(s::update_height_field_body(world, ground, map, rect));
+    float max_up = 0.0F;
+    for (int i = 0; i < 240; ++i) {
+        world.update(1.0F / 120.0F);
+        max_up = std::max(max_up, world.body_state(box)->linear_velocity.y);
+    }
+    EXPECT_LT(max_up, 1.0F) << "the box was launched";
+    EXPECT_NEAR(world.body_state(box)->position.y, rest_y - 0.46F, 0.05F);
+}
+
+TEST(TerrainPhysicsEdits, BodyOnATileSeamSettlesOnBothEditedFields) {
+    auto w = PhysicsWorld::create();
+    ASSERT_OK(w);
+    PhysicsWorld world = std::move(*w);
+    // Tiles (0,0) and (1,0) of 64 m: their shared edge is x = 32.
+    t::Heightmap left = flat_map(65, 64.0F, 5.0F);
+    t::Heightmap right = flat_map(65, 64.0F, 5.0F);
+    const t::TileFrame lf{{0, 0}, 65, 64.0F};
+    const t::TileFrame rf{{1, 0}, 65, 64.0F};
+    const std::uint32_t lb = s::add_height_field_body(world, left, glm::vec3(-32, 0, -32));
+    const std::uint32_t rb = s::add_height_field_body(world, right, glm::vec3(32, 0, -32));
+    ASSERT_NE(lb, PhysicsWorld::invalid_body);
+    ASSERT_NE(rb, PhysicsWorld::invalid_body);
+    const std::uint32_t box = drop_box(world, glm::vec3(32.0F, 6.0F, 0.2F));
+    ASSERT_TRUE(settle(world, box));
+    const float rest_y = world.body_state(box)->position.y;
+
+    t::TerrainStamp level;
+    level.points = {{32.0F, 0.0F}};
+    level.radius = 5.0F;
+    level.falloff = 4.0F;
+    level.op = t::StampOp::flatten;
+    level.height = 4.4F;
+    const std::vector<t::TerrainStamp> stamps{level};
+    ASSERT_TRUE(s::update_height_field_body(world, lb, left, t::apply_edits(left, lf, stamps)));
+    ASSERT_TRUE(s::update_height_field_body(world, rb, right, t::apply_edits(right, rf, stamps)));
+    EXPECT_TRUE(world.body_state(box)->awake);
+    ASSERT_TRUE(settle(world, box));
+    EXPECT_NEAR(world.body_state(box)->position.y, rest_y - 0.6F, 0.05F);
+    EXPECT_NEAR(world.body_state(box)->position.x, 32.0F, 0.3F); // no slide off the seam
 }
 
 } // namespace

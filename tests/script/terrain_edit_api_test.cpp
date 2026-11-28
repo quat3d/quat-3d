@@ -12,6 +12,34 @@ namespace {
 
 using namespace engine::scene;
 
+TEST_F(ScriptTest, TerrainEditsWithoutTerrainError) {
+    write("noterrain.lua", R"(
+        function on_start(self)
+            for _, call in ipairs({
+                function() return terrain.edit.remove(1) end,
+                function() return terrain.edit.clear() end,
+                function() return terrain.edit.update(1, { height = 2 }) end,
+                function() return terrain.edit.list() end,
+                function() return terrain.edit.add({ points = { {0, 0} }, radius = 2 }) end,
+            }) do
+                local ok, err = pcall(call)
+                print("call", ok, err)
+            end
+        end
+    )");
+    (void)scripted("noterrain", "noterrain.lua");
+    start();
+    frames();
+    int errors = 0;
+    for (const std::string& line : script_log()) {
+        if (line.find("call\tfalse") != std::string::npos &&
+            line.find("no terrain") != std::string::npos) {
+            ++errors;
+        }
+    }
+    EXPECT_EQ(errors, 5);
+}
+
 TEST_F(ScriptTest, TerrainEditsFromLua) {
     const entt::entity t = scene.create_entity("terrain");
     scene.registry().emplace<Terrain>(t);

@@ -92,7 +92,7 @@ recompute bit for bit (tested). Then:
 | Terrain pass | the tile's height and paint images are rebuilt from the CPU tile (a fresh image; frames still reading the old one are unaffected) |
 | Grass | reads the paint image's alpha as its mask — nothing else to do |
 | Jolt | `HeightFieldShape::SetHeights` on the touched blocks, in place, waking bodies resting there; height fields reserve ±128 m of headroom at creation, beyond which the body is rebuilt |
-| Scatters | the ground revision hashes each tile's 16×16 **edit cells** under a scatter, so only scatters over changed cells regenerate |
+| Scatters | the ground revision hashes each tile's 16×16 **edit cells** under a scatter (its rectangle in texels, grown by the bilinear + normal sampling footprint), so only scatters over changed cells regenerate |
 | Navmesh | invalidated (and auto-rebaked for agents) only when a changed region touches its bounds |
 
 Tiles that load later (streaming, regeneration) get the whole list applied
@@ -104,10 +104,23 @@ recomputes it on arrival.
 
 **Determinism.** A texel's position comes from its integer world texel index,
 so tiles sharing an edge evaluate identical inputs; smoothing is pinned to 0
-on tile-border texels so shared edges stay identical. The GPU kernels mirror
-the CPU reference op for op with the same precomputed reciprocals and plane
-slopes; GPU `sqrt` and fused multiply-adds may differ by an ULP, so the tests
-allow 2 mm and one 8-bit paint step (lavapipe matches bit for bit).
+on tile-border texels so shared edges stay identical (tested for an edge and
+a corner shared by four tiles). The GPU kernels reproduce the CPU reference
+**bit for bit**, so GPU- and CPU-edited texels never meet with a seam:
+
+- no fused multiply-adds anywhere: the CPU sources build with
+  `-ffp-contract=off` (MSVC `/fp:precise`), and the shader is loaded
+  *strict float* (`PipelineCache::load(..., {.strict_float = true})`
+  decorates every float arithmetic result `NoContraction`, since slangc
+  drops `precise` on its direct SPIR-V path), so every `+ - *` is correctly
+  rounded on both sides;
+- no division on the GPU (reciprocals and plane slopes are precomputed);
+- square roots are corrected to the IEEE result from the driver's estimate
+  (`edit_math.hpp`: Dekker products and Shewchuk expansions decide which
+  side of each midpoint the true root lies).
+
+The GPU test compares with tolerance 0, including the shared edge of two
+GPU tiles.
 
 ## API
 
@@ -120,11 +133,17 @@ allow 2 mm and one 8-bit paint step (lavapipe matches bit for bit).
   `terrain.edit.clear()` → count ([`scripting.md`](scripting.md#terrain)).
 - C++: `scene::TerrainEdits(registry).add(stamp)` and friends.
 
-Limits: 4096 stamps, 256 points per stamp, `radius + falloff` ≤ 4096 m,
+Limits (untrusted input; every API and the codec): 4096 stamps, 256 points
+per stamp, `radius + falloff` ≤ 4096 m, a whole stamp at most 8192 m across,
 `amount` ≤ 1000 m.
 
 ## Follow-ups
 
+- Smoothing across tile borders: border texels are pinned (no smoothing) so
+  shared edges stay identical, which leaves a one-texel unsmoothed line where
+  a smoothed path crosses a tile edge. The proper fix is a halo: smooth on a
+  window padded by the blur reach with the neighbour's texels from the world
+  lattice (its base heights when loaded, or the generator's padded output).
 - Tiled navmesh rebuilds (Recast tile cache) instead of invalidating the
   whole bake when an edit touches it.
 - A `snow_clear` channel for swept paths (R25.3).
