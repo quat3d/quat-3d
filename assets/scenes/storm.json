@@ -12,7 +12,7 @@
     {"name": "porch_roof", "parent": -1, "transform": {"position": [4.6, 2.86, -2.4], "scale": [5.8, 0.16, 4.8]}, "primitive": {"shape": "cube", "color": "#463831", "roughness": 0.8}},
     {"name": "porch_wall", "parent": -1, "transform": {"position": [4.6, 1.45, -4.55], "scale": [5.0, 2.6, 0.2]}, "primitive": {"shape": "cube", "color": "#8d8475", "roughness": 0.9}},
     {"name": "crate", "parent": -1, "transform": {"position": [3.4, 0.6, -3.6], "scale": [0.7, 0.7, 0.7]}, "primitive": {"shape": "cube", "color": "#a07a4c", "roughness": 0.8}},
-    {"name": "porch_lamp", "parent": -1, "transform": {"position": [4.6, 2.55, -1.2]}, "point_light": {"color": [1.0, 0.78, 0.5], "radius": 9.0, "intensity": 14.0}},
+    {"name": "porch_lamp", "parent": -1, "transform": {"position": [4.6, 2.55, -1.2]}, "point_light": {"color": [1.0, 0.78, 0.5], "radius": 9.0, "lumens": 1200.0}},
     {"name": "character", "parent": -1, "transform": {"position": [0.1, 0.9, 0.6], "scale": [0.6, 0.9, 0.6]}, "primitive": {"shape": "capsule", "color": "#3d7fd9", "roughness": 0.45}},
     {"name": "tree_0_trunk", "parent": -1, "transform": {"position": [-5.5, 1.6, -9.0], "scale": [0.35, 3.2, 0.35]}, "primitive": {"shape": "cube", "color": "#4b3826", "roughness": 0.9}},
     {"name": "tree_0_canopy", "parent": -1, "transform": {"position": [-5.5, 4.0, -9.0], "scale": [3.2, 2.6, 3.2]}, "primitive": {"shape": "sphere", "color": "#2f4a22", "roughness": 0.9}},
