@@ -56,6 +56,7 @@ class Scene;
 }
 
 namespace engine::game {
+class DynamicMeshes;
 
 class ModuleSet;
 
@@ -72,8 +73,7 @@ inline constexpr std::size_t k_phase_count = 5;
 
 // What the application owns that modules may use. Each is null when the
 // running configuration lacks it (no physics world outside play mode, ...).
-// The job pool, command stack (E1) and dynamic meshes (R23.2) join as their
-// items land. The world clock, weather and season are scene components
+// The job pool and command stack (E1) join as their items land. The world clock, weather and season are scene components
 // (engine/scene/world_clock.hpp, engine/weather/weather_state.hpp,
 // engine/scene/season.hpp), read through the registry. Terrain edits (G19.1)
 // go through engine::scene::TerrainEdits(context.registry())
@@ -84,6 +84,10 @@ struct Services {
     input::Actions*         actions = nullptr; // G5 actions, evaluated this frame
     std::filesystem::path   project_root{};    // the game project (holds game.json)
     asset::AssetManager*    assets = nullptr;  // the game's meshes, materials, textures
+    // R23.2: runtime meshes a `dynamic_mesh` component shows; null without a
+    // renderer. Include engine/game/dynamic_meshes.hpp to use it (main thread
+    // only, valid for the call, Play-mode writes undone at Stop).
+    DynamicMeshes*          dynamic_meshes = nullptr;
 };
 
 // Handed to systems and method handlers: the world they act on.
