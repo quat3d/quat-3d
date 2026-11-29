@@ -97,7 +97,7 @@ add_library(engine_gltf_io STATIC
     gltf/meshopt_decode.cpp
     gltf/gltf_source.cpp)
 target_link_libraries(engine_gltf_io PUBLIC engine_flags engine_image fastgltf::fastgltf)
-target_link_libraries(engine_gltf_io PRIVATE meshoptimizer::meshoptimizer)
+target_link_libraries(engine_gltf_io PRIVATE meshoptimizer::meshoptimizer simdjson::simdjson)
 target_include_directories(engine_gltf_io PUBLIC
     ${ENGINE_PUBLIC_INCLUDE} $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>)
 

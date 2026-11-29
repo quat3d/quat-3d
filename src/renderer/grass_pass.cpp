@@ -329,7 +329,11 @@ GrassPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_index,
     // device — no graph barrier needed for the params.
     const ViewMotion motion =
         gbuffer != nullptr ? gbuffer->motion : ViewMotion::still(frame.draw_view_proj);
-    const GrassParamsGpu params = grass_detail::make_params(frame, settings, grid, capacity, tiles,
+    // R25.2: the season's look of the field (drier clumps, fresher spring).
+    const GrassSettings look = frame.season_weights
+                                   ? grass_seasonal_settings(settings, *frame.season_weights)
+                                   : settings;
+    const GrassParamsGpu params = grass_detail::make_params(frame, look, grid, capacity, tiles,
                                                             motion, extent, gbuffer != nullptr);
     std::memcpy(slot.params.mapped(), &params, sizeof(params));
     if (auto f = slot.params.flush(0, kParamsBytes); !f) return std::unexpected(f.error());

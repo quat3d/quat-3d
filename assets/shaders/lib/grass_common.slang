@@ -4,6 +4,8 @@
 // hash / LOD helpers mirror the CPU reference in engine/renderer/grass.hpp
 // bit for bit where tests compare them.
 
+__exported import pcg; // pcg3d, unit_floats (bit-identical to engine::core::pcg3d)
+
 // One frame's grass constants (uniform buffer, std140: float4-aligned only).
 public struct GrassParams {
     public float4x4 view_proj;     // draw (TAA-jittered)
@@ -64,23 +66,6 @@ public static const uint ARGS_PLACED = 12;     // passed ground + LOD tests
 public static const uint ARGS_CANDIDATES = 13; // cells within the radius
 
 public static const float FADE_BAND = 0.15;
-
-// pcg3d (Jarzynski & Olano 2020).
-public uint3 pcg3d(uint3 v) {
-    v = v * 1664525u + 1013904223u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v ^= v >> 16u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return v;
-}
-
-public float3 unit_floats(uint3 h) {
-    return float3(h >> 8u) * (1.0 / 16777216.0);
-}
 
 // Kept fraction at `distance` (grass_thinning / grass_keep_fraction).
 public float grass_thinning(GrassParams p, float distance) {

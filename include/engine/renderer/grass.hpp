@@ -75,7 +75,31 @@ struct GrassSettings {
     float         ground_cover = 0.35F;     // tint strength near the camera
     float         far_ground_cover = 0.6F;  // tint strength at and beyond the radius
     float         min_blade_px = 1.0F;      // projected width below which blades thin out
+    // Seasons (R25.2, SeasonalGrass): how far the field has dried at the
+    // middle of spring, summer, autumn and winter (0 = as authored, 1 = every
+    // clump dry), blended by the scene's season weights; and how much fresher
+    // spring growth is (a lighter, yellower green). Without a season in the
+    // scene neither applies.
+    std::array<float, 4> season_dryness{0.0F, 0.0F, 0.7F, 0.85F};
+    float                spring_freshness = 0.3F;
 };
+
+// The season's look of a field: its dryness (0..1) and spring freshness at
+// the scene's season weights (spring, summer, autumn, winter).
+struct GrassSeasonLook {
+    float dryness = 0.0F;
+    float freshness = 0.0F;
+};
+[[nodiscard]] GrassSeasonLook grass_season_look(const GrassSettings& settings,
+                                                const std::array<float, 4>& weights);
+
+// The settings the field draws with in that season: the dry share of clumps
+// raised toward 1 by the dryness (grass v2 dries whole clumps toward
+// dry_color, blade by blade), and the green ramp lightened by the freshness.
+// The ground cover's mean colour follows from them.
+inline constexpr glm::vec3 grass_spring_tint{0.55F, 0.9F, 0.25F}; // per unit freshness
+[[nodiscard]] GrassSettings grass_seasonal_settings(const GrassSettings& settings,
+                                                    const std::array<float, 4>& weights);
 
 inline constexpr std::uint32_t grass_tile_cells = 8; // compute workgroup: 8x8 cells
 inline constexpr std::uint32_t grass_near_segments = 7;
