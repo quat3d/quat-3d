@@ -5,6 +5,40 @@ Xvfb, `scripts/ci-screenshots.sh`) for pushes and same-repository pull
 requests, and committed here by `scripts/ci-publish-screenshots.sh`.
 Newest first. Images live under `runs/<pr-N or branch>/<commit>/`.
 
+## master @ `1b5927d9` — 2026-11-29 23:14 UTC
+
+[CI run](https://github.com/quat3d/quat-3d/actions/runs/46316313880) · ref `master` · commit [`1b5927d9`](https://github.com/quat3d/quat-3d/commit/1b5927d90c42c41a3ae5e480d1181a1ce84b4812)
+
+| Scene | Result | Image |
+|---|---|---|
+| `showcase-editor` — Showcase scene with the editor UI (1600x900) | ok (13 s) | <a href="runs/master/1b5927d9/showcase-editor.png"><img src="runs/master/1b5927d9/showcase-editor.png" width="320" alt="showcase-editor"></a> |
+| `editor-inspector` — Editor with an entity selected (Inspector) | ok (11 s) | <a href="runs/master/1b5927d9/editor-inspector.png"><img src="runs/master/1b5927d9/editor-inspector.png" width="320" alt="editor-inspector"></a> |
+| `showcase` — Showcase scene, no UI | ok (15 s) | <a href="runs/master/1b5927d9/showcase.png"><img src="runs/master/1b5927d9/showcase.png" width="320" alt="showcase"></a> |
+| `terrain` — Showcase + GPU-generated terrain tile | ok (131 s) | <a href="runs/master/1b5927d9/terrain.png"><img src="runs/master/1b5927d9/terrain.png" width="320" alt="terrain"></a> |
+| `physics` — Physics demo (Jolt) after 6 simulated seconds (90 frames) | ok (43 s) | <a href="runs/master/1b5927d9/physics.png"><img src="runs/master/1b5927d9/physics.png" width="320" alt="physics"></a> |
+| `cinematic` — Cinematic forest clearing at golden hour (CC0 Poly Haven assets), hero camera | ok (183 s) | <a href="runs/master/1b5927d9/cinematic.png"><img src="runs/master/1b5927d9/cinematic.png" width="320" alt="cinematic"></a> |
+| `sunrise` — World clock: Paris, June solstice, 06:10 (sun 2.5° up, north-east) | ok (15 s) | <a href="runs/master/1b5927d9/sunrise.png"><img src="runs/master/1b5927d9/sunrise.png" width="320" alt="sunrise"></a> |
+| `noon` — World clock: Paris, June solstice, solar noon (sun 64.6° up, south) | ok (14 s) | <a href="runs/master/1b5927d9/noon.png"><img src="runs/master/1b5927d9/noon.png" width="320" alt="noon"></a> |
+| `sunset` — World clock: Paris, June solstice, 21:35 (sun 2.5° up, north-west) | ok (15 s) | <a href="runs/master/1b5927d9/sunset.png"><img src="runs/master/1b5927d9/sunset.png" width="320" alt="sunset"></a> |
+| `twilight` — World clock: Paris, June solstice, 22:30 (civil twilight, sun 4.8° down; half moon 27° up) | ok (14 s) | <a href="runs/master/1b5927d9/twilight.png"><img src="runs/master/1b5927d9/twilight.png" width="320" alt="twilight"></a> |
+| `night` — World clock: Paris, 2026-12-09 23:00, moonless night (new moon below the horizon) over the mountain scene: stars, night-sky ground | ok (57 s) | <a href="runs/master/1b5927d9/night.png"><img src="runs/master/1b5927d9/night.png" width="320" alt="night"></a> |
+| `editor-time-of-day` — Editor: the world clock in the Inspector at sunset | ok (11 s) | <a href="runs/master/1b5927d9/editor-time-of-day.png"><img src="runs/master/1b5927d9/editor-time-of-day.png" width="320" alt="editor-time-of-day"></a> |
+| `showcase-hdri` — Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR) | ok (20 s) | <a href="runs/master/1b5927d9/showcase-hdri.png"><img src="runs/master/1b5927d9/showcase-hdri.png" width="320" alt="showcase-hdri"></a> |
+| `mountain-forest` — Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass | ok (59 s) | <a href="runs/master/1b5927d9/mountain-forest.png"><img src="runs/master/1b5927d9/mountain-forest.png" width="320" alt="mountain-forest"></a> |
+| `terrain-materials` — Terrain materials (R26.1): meadow valley floor, scree and rock flanks, snow above the snowline, dirt in wet gullies, side-lit to show the normal detail; GPU grass | ok (99 s) | <a href="runs/master/1b5927d9/terrain-materials.png"><img src="runs/master/1b5927d9/terrain-materials.png" width="320" alt="terrain-materials"></a> |
+| `terrain-forest` — Fir forest on forest-floor terrain (R26.1 + hashed alpha foliage R26.3) | ok (196 s) | <a href="runs/master/1b5927d9/terrain-forest.png"><img src="runs/master/1b5927d9/terrain-forest.png" width="320" alt="terrain-forest"></a> |
+| `rain-third-person` — Rain (R13.2): streaks, splashes and rippling puddles on the path; the roofed porch stays dry (rain-occlusion map) | ok (19 s) | <a href="runs/master/1b5927d9/rain-third-person.png"><img src="runs/master/1b5927d9/rain-third-person.png" width="320" alt="rain-third-person"></a> |
+| `snowfall` — Snowfall (R13.2): tumbling flakes and snow puffs; no snow under the porch roof | ok (19 s) | <a href="runs/master/1b5927d9/snowfall.png"><img src="runs/master/1b5927d9/snowfall.png" width="320" alt="snowfall"></a> |
+| `storm-lightning` — Storm (R13.2): downpour in a gale, haze and far rain sheets, a lightning bolt and its flash (seed 3, frame 30) | ok (19 s) | <a href="runs/master/1b5927d9/storm-lightning.png"><img src="runs/master/1b5927d9/storm-lightning.png" width="320" alt="storm-lightning"></a> |
+| `procedural-village` — Runtime geometry (R23.2): swept garden wall, straight-skeleton gable / hip / spire roofs, extruded walls, seeded stones | ok (11 s) | <a href="runs/master/1b5927d9/procedural-village.png"><img src="runs/master/1b5927d9/procedural-village.png" width="320" alt="procedural-village"></a> |
+| `horizon` — Streamed terrain with the CDLOD far field to the geometric horizon on a curved planet, from 1.7 km up (R27.2) | ok (123 s) | <a href="runs/master/1b5927d9/horizon.png"><img src="runs/master/1b5927d9/horizon.png" width="320" alt="horizon"></a> |
+| `terrain-edits` — Terrain edits: flattened plinth, painted path and garden, grass mask over the slope fade | ok (111 s) | <a href="runs/master/1b5927d9/terrain-edits.png"><img src="runs/master/1b5927d9/terrain-edits.png" width="320" alt="terrain-edits"></a> |
+| `season-spring` — Seasons: mid-spring (5 May; sun 43° up, south-east): fresh green grass and leaves, wet ground and puddles after rain | ok (44 s) | <a href="runs/master/1b5927d9/season-spring.png"><img src="runs/master/1b5927d9/season-spring.png" width="320" alt="season-spring"></a> |
+| `season-summer` — Seasons: midsummer (7 August; sun 42° up, south-east): full green canopies, dry ground | ok (43 s) | <a href="runs/master/1b5927d9/season-summer.png"><img src="runs/master/1b5927d9/season-summer.png" width="320" alt="season-summer"></a> |
+| `season-autumn` — Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, a shower falling (R13.2) on wet ground and puddles | ok (45 s) | <a href="runs/master/1b5927d9/season-autumn.png"><img src="runs/master/1b5927d9/season-autumn.png" width="320" alt="season-autumn"></a> |
+| `season-winter` — Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, light snow falling (R13.2) on lying snow | ok (46 s) | <a href="runs/master/1b5927d9/season-winter.png"><img src="runs/master/1b5927d9/season-winter.png" width="320" alt="season-winter"></a> |
+| `scatter-curves` — Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5) | ok (29 s) | <a href="runs/master/1b5927d9/scatter-curves.png"><img src="runs/master/1b5927d9/scatter-curves.png" width="320" alt="scatter-curves"></a> |
+
 ## pr-240 @ `23b6b230` — 2026-11-29 23:12 UTC
 
 [CI run](https://github.com/quat3d/quat-3d/actions/runs/46316561828) · ref `dependabot/github_actions/github-actions-c4772ddb69` · commit [`23b6b230`](https://github.com/quat3d/quat-3d/commit/23b6b2303d0bbe4e8d85ad7b411198add55c0200)
@@ -4562,25 +4596,6 @@ Newest first. Images live under `runs/<pr-N or branch>/<commit>/`.
 | `editor-time-of-day` — Editor: the world clock in the Inspector at sunset | ok (9 s) | <a href="runs/pr-131/9a963cd2/editor-time-of-day.png"><img src="runs/pr-131/9a963cd2/editor-time-of-day.png" width="320" alt="editor-time-of-day"></a> |
 | `showcase-hdri` — Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR) | ok (17 s) | <a href="runs/pr-131/9a963cd2/showcase-hdri.png"><img src="runs/pr-131/9a963cd2/showcase-hdri.png" width="320" alt="showcase-hdri"></a> |
 | `mountain-forest` — Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass | ok (28 s) | <a href="runs/pr-131/9a963cd2/mountain-forest.png"><img src="runs/pr-131/9a963cd2/mountain-forest.png" width="320" alt="mountain-forest"></a> |
-
-## master @ `a4ee7e3b` — 2026-11-28 21:54 UTC
-
-[CI run](https://github.com/tomerab1/quat-3d/actions/runs/46183590555) · ref `master` · commit [`a4ee7e3b`](https://github.com/tomerab1/quat-3d/commit/a4ee7e3b090beaed4c70c61a461c19d8fd2daabe)
-
-| Scene | Result | Image |
-|---|---|---|
-| `showcase-editor` — Showcase scene with the editor UI (1600x900) | ok (15 s) | <a href="runs/master/a4ee7e3b/showcase-editor.png"><img src="runs/master/a4ee7e3b/showcase-editor.png" width="320" alt="showcase-editor"></a> |
-| `editor-inspector` — Editor with an entity selected (Inspector) | ok (13 s) | <a href="runs/master/a4ee7e3b/editor-inspector.png"><img src="runs/master/a4ee7e3b/editor-inspector.png" width="320" alt="editor-inspector"></a> |
-| `showcase` — Showcase scene, no UI | ok (19 s) | <a href="runs/master/a4ee7e3b/showcase.png"><img src="runs/master/a4ee7e3b/showcase.png" width="320" alt="showcase"></a> |
-| `terrain` — Showcase + GPU-generated terrain tile | ok (79 s) | <a href="runs/master/a4ee7e3b/terrain.png"><img src="runs/master/a4ee7e3b/terrain.png" width="320" alt="terrain"></a> |
-| `physics` — Physics demo (Jolt) after 90 frames | ok (60 s) | <a href="runs/master/a4ee7e3b/physics.png"><img src="runs/master/a4ee7e3b/physics.png" width="320" alt="physics"></a> |
-| `cinematic` — Cinematic forest clearing at golden hour (CC0 Poly Haven assets), hero camera | ok (300 s) | <a href="runs/master/a4ee7e3b/cinematic.png"><img src="runs/master/a4ee7e3b/cinematic.png" width="320" alt="cinematic"></a> |
-| `sunrise` — World clock: Paris, June solstice, 06:10 (sun 2.5° up, north-east) | ok (20 s) | <a href="runs/master/a4ee7e3b/sunrise.png"><img src="runs/master/a4ee7e3b/sunrise.png" width="320" alt="sunrise"></a> |
-| `noon` — World clock: Paris, June solstice, solar noon (sun 64.6° up, south) | ok (19 s) | <a href="runs/master/a4ee7e3b/noon.png"><img src="runs/master/a4ee7e3b/noon.png" width="320" alt="noon"></a> |
-| `sunset` — World clock: Paris, June solstice, 21:35 (sun 2.5° up, north-west) | ok (19 s) | <a href="runs/master/a4ee7e3b/sunset.png"><img src="runs/master/a4ee7e3b/sunset.png" width="320" alt="sunset"></a> |
-| `editor-time-of-day` — Editor: the world clock in the Inspector at sunset | ok (13 s) | <a href="runs/master/a4ee7e3b/editor-time-of-day.png"><img src="runs/master/a4ee7e3b/editor-time-of-day.png" width="320" alt="editor-time-of-day"></a> |
-| `showcase-hdri` — Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR) | ok (26 s) | <a href="runs/master/a4ee7e3b/showcase-hdri.png"><img src="runs/master/a4ee7e3b/showcase-hdri.png" width="320" alt="showcase-hdri"></a> |
-| `mountain-forest` — Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass | ok (46 s) | <a href="runs/master/a4ee7e3b/mountain-forest.png"><img src="runs/master/a4ee7e3b/mountain-forest.png" width="320" alt="mountain-forest"></a> |
 
 ## pr-154 @ `679269c0` — 2026-11-28 21:52 UTC
 
