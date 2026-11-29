@@ -42,8 +42,8 @@ TEST(InspectorSections, GeneratedFromTheInspectorsDirectory) {
 
 // The section order is pinned by what it is for, not as one list: a section
 // comes after the ones it lists in `after` (the registry records any
-// contradiction), transform comes first, and order values are distinct. A new
-// section edits only its own file.
+// contradiction), transform comes first, game-module sections come last, and
+// order values are distinct. A new section edits only its own file.
 TEST(InspectorSections, OrderMeetsEveryConstraint) {
     const ed::InspectorRegistry& registry = ed::inspector_registry();
     for (const std::string& v : registry.violations()) ADD_FAILURE() << v;
@@ -58,6 +58,8 @@ TEST(InspectorSections, OrderMeetsEveryConstraint) {
     }
     ASSERT_FALSE(registry.entries().empty());
     EXPECT_EQ(registry.entries().front().name, "transform");
+    // Game-module components (G17.1) draw after every engine section.
+    EXPECT_EQ(registry.entries().back().name, "field_table");
 }
 
 // Every codec component the Add Component list offers has its own icon,

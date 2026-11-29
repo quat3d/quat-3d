@@ -399,4 +399,26 @@ TEST(SeasonStale, DisabledOrRemovedSeasonDropsItsSample) {
     EXPECT_FALSE(world.r.all_of<s::SeasonSample>(world.season));
 }
 
+// What the renderer reads each frame (R25.2): the enabled season's phase and
+// weights; nothing without one, with it disabled, or before it is derived.
+TEST(SeasonFrame, RendererSeesTheEnabledSeason) {
+    entt::registry empty;
+    EXPECT_FALSE(s::frame_season(empty).has_value());
+    s::SeasonState st;
+    st.mode = s::SeasonMode::manual;
+    st.year_phase = 0.6;
+    SeasonWorld world(st, nullptr);
+    const auto f = s::frame_season(world.r);
+    ASSERT_TRUE(f.has_value());
+    EXPECT_FLOAT_EQ(f->year_phase, 0.6F);
+    EXPECT_EQ(f->weights, world.sample().weights);
+    world.state().enabled = false;
+    s::apply_season(world.r);
+    EXPECT_FALSE(s::frame_season(world.r).has_value());
+    entt::registry fresh;
+    const entt::entity e = fresh.create();
+    fresh.emplace<s::SeasonState>(e, st);
+    EXPECT_FALSE(s::frame_season(fresh).has_value()) << "not derived yet";
+}
+
 } // namespace

@@ -127,7 +127,7 @@ wired into the game by `src/app/remote_bridge.cpp`), plus:
 | Method | Params | Result |
 |---|---|---|
 | `session.hello` | `{token}` — required first call on every connection | `{protocol, server, methods}` |
-| `rpc.methods` | — | `[{name, summary, deferred}]` |
+| `rpc.methods` | — | `[{name, summary, deferred, params_schema?, result_schema?}]` (schemas: game-module methods, G17.1) |
 | `engine.info` | — | `{engine, frame, entities, playing, paused, editor}` |
 
 `rpc.methods` lists every registered method with a one-line summary.
@@ -337,7 +337,11 @@ radius, `min_blade_px` 0..8 projected width below which blades thin out and
 widen (0 = off); grass v2 look: `clump_size` m 0..8 (0 = no clumps),
 `clump_strength` 0..0.9, `color_variation` 0..1, `dry_color`, `dry_fraction`
 0..1, `root_tint` 0..1, `ground_cover_color`, `ground_cover` 0..1 near the
-camera and `far_ground_cover` 0..1 from the thinning start outwards),
+camera and `far_ground_cover` 0..1 from the thinning start outwards; seasons
+(R25.2, while the scene has a `season`): `season_dryness` [spring, summer,
+autumn, winter] 0..1 (how far the field has dried at the middle of each
+season: the dry share of clumps rises toward 1), `spring_freshness` 0..1
+(lighter, fresher spring growth)),
 `weather` (the scene's weather, one entity at most — see "Weather" below),
 `point_light` (`color` tint, `radius` m, `lumens`: luminous power, ~800 for a
 60 W-equivalent bulb; it replaced the unitless `intensity` in R22.2.1),
@@ -367,7 +371,7 @@ values. Unknown fields are errors (they name the known fields).
 
 | Method | Params | Result |
 |---|---|---|
-| `scene.components` | — | `[{name, summary, addable, writable}]` |
+| `scene.components` | — | `[{name, summary, addable, writable, schema?}]` (`schema`: the JSON Schema of field-table components, e.g. game modules', G17.1) |
 | `scene.list` | `{name_contains?, component?, limit?=100, offset?=0}` | `{total, entities:[{id, name, parent, components:[names], world_position, world_bounds}]}` |
 | `scene.get` | `{entity}` | `{id, name, parent, children:[ids], world_bounds, local_bounds, components:{...}}` |
 | `scene.create` | `{name?, parent?, components?:{...}}` | `{id, name}` |
@@ -1057,7 +1061,11 @@ hint to call `sim.play`. Entities are ids or unique names.
   Clock / Season / Climate inspectors and Sun / Time of Day / Weather
   sections) can move the world clock, its sun light, the season and the
   weather together, so they report all of them; `environment.set` reports
-  the sun it sets. Not reported, by design: the simulation's own writes
+  the sun it sets. The season system reports its discrete transitions:
+  a new season (the dominant weight), season year or local day marks the
+  season entity, and a new weather period (`weather_auto`: say clear to
+  rain) marks the weather entity and the season. That is a few events per
+  in-game day. Not reported, by design: the simulation's continuous writes
   (physics and animation syncing `Transform`, script `set_position` /
   velocities, the world clock, season and weather systems advancing time),
   which change every frame and are read with `debug_watch` /
@@ -1179,6 +1187,52 @@ apparent (refracted), topocentric. Event times are local ISO-8601 strings
 `"night"` when the Sun stays up / down). Illuminances are outside the
 atmosphere, at normal incidence (Sun: 133 334 lx / R²; Moon: Krisciunas &
 Schaefer 1991).
+
+## Terrain edits (ROADMAP G19.1)
+
+The terrain's ordered edit stamps (`terrain_edits` component on the Terrain
+entity, `engine/terrain/edits.hpp`; guide: [`terrain-edits.md`](terrain-edits.md)).
+They apply after generation, per tile, in order, on the next frame; ground
+queries (`world.ground_height`, scatters, physics, the navmesh) see the
+edited ground from then on. Coordinates here are **world space** (the
+component stores them relative to the terrain's position).
+
+Stamp fields:
+
+| Field | Meaning |
+|---|---|
+| `shape` | `circle` (one point: the centre), `capsule` (a polyline of 1+ points swept by a disc), `polygon` (a closed ring of 3+ points) |
+| `points` | `[[x, z], ...]`, metres, at most 256 |
+| `radius` | circle radius / capsule half-width / polygon outset, metres |
+| `falloff` | metres beyond the shape over which the effect fades to 0 (smoothstep); `radius + falloff` ≤ 4096, the whole stamp ≤ 8192 m across |
+| `op` | `flatten`, `raise`, `lower`, `smooth`, `paint` |
+| `strength` | 0..1 blend toward the op's target (default 1) |
+| `height`, `pivot`, `normal` | flatten: target height (world Y) at `pivot` `[x, z]`; with an upward `normal` `[x, y, z]` the target is that plane, else level |
+| `amount` | raise / lower: metres (0..1000) |
+| `iterations` | smooth: 3×3 binomial passes, 1..16 |
+| `channel`, `value` | paint: `dirt`, `gravel`, `soil` or `grass` (the grass-density mask; 0 clears grass) toward `value` 0..1 |
+
+| Method | Params | Result |
+|---|---|---|
+| `terrain.edit.add` | stamp fields, `before?` (id: insert before that stamp, else append) | `{id, revision, count}` |
+| `terrain.edit.update` | `{id, <stamp fields to change>}` (others kept) | `{id, revision, count}` |
+| `terrain.edit.remove` | `{id}` or `{ids:[...]}` | `{removed:[ids], missing:[ids], revision, count}` |
+| `terrain.edit.list` | — | `{stamps:[stamp + id, in order], revision, count}` |
+| `terrain.edit.clear` | — | `{removed: n, revision, count}` |
+
+Ids are stable and never reused, so a client (or undo) can refer to a
+stamp. Every method is `not_found` without a Terrain entity; a bad field is
+`invalid_params` naming it (`op: expected one of flatten, raise, lower,
+smooth, paint`). Examples:
+
+```json
+{"method": "terrain.edit.add", "params": {"shape": "polygon",
+  "points": [[10, 4], [18, 4], [18, 10], [10, 10]], "radius": 1, "falloff": 2,
+  "op": "flatten", "height": 22.5}}
+{"method": "terrain.edit.add", "params": {"shape": "capsule",
+  "points": [[0, 0], [12, 3], [25, 2]], "radius": 1.2, "falloff": 0.8,
+  "op": "paint", "channel": "grass", "value": 0}}
+```
 
 ## Seasons (ROADMAP R25.1)
 
