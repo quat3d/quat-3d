@@ -302,7 +302,9 @@ numbers — see [Material shaders](#material-shaders-roadmap-a6)),
 `gltf` path relative to the project root + optional `node`, or — with `gltf`
 empty — the `primitive` fields `shape` / `color` / `metallic` / `roughness` /
 `emissive`; `cast_shadows`; `shadow_distance` (metres from the camera
-beyond which placements cast no sun shadow, 0 = no limit); `instances`: `[{position, rotation (Euler degrees
+beyond which placements cast no sun shadow, 0 = no limit; a hard cut for
+now, so a placement's shadow switches off in one frame as the camera
+crosses it — set it where that is out of sight); `instances`: `[{position, rotation (Euler degrees
 YXZ), scale (number or [x,y,z])}, ...]` or bare `[x,y,z]` positions, at most
 100000, entity-local; read-only `instance_count`. `instances` is omitted —
 and cannot be written — while a `scatter` generates them),
@@ -437,7 +439,7 @@ engine (`src/remote/world/debug_*.cpp`, services wired by
 | Method | Params | Result |
 |---|---|---|
 | `debug.log` | `{since_seq?, level?, category?, contains?, limit?=100}` (limit 1..1000) | `{lines:[{seq, t, level, category, message}], cursor, more, missed, oldest_seq, capacity}` |
-| `debug.stats` | — | `{frame, frame_time_ms:{last, avg, worst, samples}, fps, draws, memory:{resident_bytes}, entities, physics:{bodies, active_bodies, characters}, nav:{agents, moving, failed, navmesh_polygons}, sim:<clock>, log:{last_seq, warnings, errors, last_error_seq}}` |
+| `debug.stats` | — | `{frame, frame_time_ms:{last, avg, worst, samples}, fps, draws, memory:{resident_bytes}, resolution:{render:[w,h], output:[w,h], render_scale}, entities, physics:{bodies, active_bodies, characters}, nav:{agents, moving, failed, navmesh_polygons}, sim:<clock>, log:{last_seq, warnings, errors, last_error_seq}}` |
 | `debug.pause` / `debug.resume` | — | `<clock>` |
 | `debug.step` *(deferred)* | `{frames?=1, dt?=1/60}` (frames 1..10000, dt in [0.0001, 1/15] s) | `<clock>` once the steps have run |
 | `debug.time_scale` | `{scale}` in [0.01, 10] | `<clock>` |
@@ -541,7 +543,7 @@ Settings groups (the renderer implements exactly these):
 | `exposure` | `auto` (histogram auto exposure; off = fixed exposure 2^EV), `compensation_ev` [-10, 10] EV (applies in every mode), `key` [0.01, 1], `min_exposure` / `max_exposure` [0.001, 64] (auto multiplier clamps), `adaptation_s` [0.05, 10] s, `physical` (exposure from the active camera's aperture / shutter / ISO: 1 / (1.2 · 2^EV100); overrides `auto`) |
 | `bloom` | `enabled`, `threshold` [0, 8], `knee` [0, 1], `intensity` [0, 1], `radius` [0.2, 2] |
 | `taa` | `enabled` (off: no jitter, no history — the frame passes through — and native resolution), `feedback` [0, 0.98] (history weight; the resolve caps a pixel's accumulated sample weight at 1 / (1 − feedback)) |
-| `upscaler` | `mode` `"native_aa"` \| `"quality"` \| `"balanced"` \| `"performance"` (render scale 1, 1/1.5, 1/1.7, 1/2 per axis; needs TAA on), `render_scale` [0, 1] (overrides the mode when > 0, min 0.25), `sharpness` [0, 1], `backend` `"taau"` \| `"fsr2"` (FSR 2 is not built yet: falls back to `taau`) |
+| `upscaler` | `mode` `"auto"` \| `"native_aa"` \| `"quality"` \| `"balanced"` \| `"performance"` (render scale 1, 1/1.5, 1/1.7, 1/2 per axis; needs TAA on; the default `auto` is `quality` when the window's pixel density is 1.5 or more — Retina, scaled Wayland — else `native_aa`; Windows / X11 report density 1 at any scaling), `render_scale` [0, 1] (overrides the mode when > 0, min 0.25), `sharpness` [0, 1], `backend` `"taau"` \| `"fsr2"` (FSR 2 is not built yet: falls back to `taau`) |
 | `shadows` | cascaded sun shadows: `enabled` (off: no shadow passes), `max_distance` [5, 5000] m (where shadows end), `cascades` integer [1, 4], `split_lambda` [0, 1] (0 linear, 1 logarithmic splits), `fit_to_depth` (fit the cascades to the frame's depth range on the GPU), `blend_band` [0, 0.5], `pcf_radius` [0, 8] texels, `sun_size_deg` [0, 10] (PCSS penumbra; 0 = fixed filter), `normal_bias_texels` / `depth_bias_texels` [0, 8], `caster_distance` [1, 10000] m, `gpu_culling` (cull casters per cascade on the GPU), `caster_min_texels` [0, 16] (casters narrower than this many texels of a cascade skip it; 0 = off), `debug_cascades`. Deprecated (accepted, ignored): `extent_m`, `depth_bias`, `slope_bias` |
 | `ao` | GTAO: `enabled`, `radius` [0.05, 10] m, `strength` [0.5, 5], `falloff_range` [0, 1], `sample_distribution_power` [1, 4], `thin_occluder_compensation` [0, 0.7], `depth_mip_offset` [0, 8], `slices` integer [1, 9], `steps_per_slice` integer [1, 8], `denoise_passes` integer [0, 3], `denoise_blur_beta` [0.1, 10], `bent_normals`, `specular_occlusion`, `multi_bounce` |
 | `contact_shadows` | `enabled`, `length` [0.01, 4] m, `steps` integer [2, 64], `thickness` [0.01, 4] m, `intensity` [0, 1] |
@@ -603,7 +605,7 @@ these methods, the quat-mcp `weather_*` tools and the editor's Renderer panel.
 | Method | Params | Result |
 |---|---|---|
 | `weather.get` | `{schema?: bool, wind_at?: [[x, y, z], ...]}` (≤ 1024 points) | `{present, entity, weather: {<field>: value}, schema?: [{name, group, label, type, min?, max?, default, unit?, hint, values?}], wind_at?: [[vx, vy, vz], ...]}` |
-| `weather.set` | `{reset?: bool, <field>: value, ...}` | `weather.get` result |
+| `weather.set` | `{reset?: bool, <field>: value, ...}` | `weather.get` result; turns the season's `weather_auto` off (R25.1) |
 
 Fields:
 
@@ -1133,6 +1135,63 @@ apparent (refracted), topocentric. Event times are local ISO-8601 strings
 `"night"` when the Sun stays up / down). Illuminances are outside the
 atmosphere, at normal incidence (Sun: 133 334 lx / R²; Moon: Krisciunas &
 Schaefer 1991).
+
+## Seasons (ROADMAP R25.1)
+
+The scene's season: one `season` component per scene
+(`engine/scene/season.hpp`), with an optional `climate` component on the
+same entity (`engine/weather/climate.hpp`; the default is a stylised cool
+temperate profile). `year_phase` runs 0..1 from the local spring equinox
+(0.25 summer solstice, 0.5 autumn equinox, 0.75 winter solstice); south of
+the equator it is shifted by half a year.
+
+- `mode` `"clock"`: the phase is the world clock's apparent solar ecliptic
+  longitude / 360 (R22.1's Sun), so the seasons fall on their real dates for
+  its latitude. Without an enabled clock the phase holds.
+- `"independent"`: the phase advances by `phase_rate` years per simulated
+  second (`year_minutes` = 1 / (60 × phase_rate)); whole years count up
+  `year`. With `drive_clock_date` the clock's date becomes the day whose Sun
+  is at the phase, keeping its time of day.
+- `"manual"`: the phase holds (it still drives the date with
+  `drive_clock_date`).
+
+While `weather_auto` is on, a seeded weather sequence (one kind per
+`weather_period_days` of the season year: clear, fair, overcast, showers,
+rain, storm, snow, with a temperature anomaly) writes the scene's weather
+wind, clouds, precipitation and temperature, creating the weather when the
+scene has none; `step_weather` accumulates wetness and snow from them. With
+`weather_clock_time` (default) the accumulation runs in world-clock time
+(simulation dt × the clock's `time_scale`), in sub-steps of at most 600
+world seconds, each forced by the weather re-sampled at its middle, so a
+fast clock keeps its diurnal and synoptic course (up to 64 sub-steps a frame;
+beyond, about 1.15 million × real time at 30 Hz, the sub-steps lengthen).
+The air temperature follows Parton & Logan's (1981) diurnal course: coldest
+just before sunrise, warmest about 1.7 h after solar noon, cooling through
+the night, shaped by the day length. The sequence is a pure function of
+(climate, seed, period): bit-identical for a given build; a period on the
+knife edge between two outcomes may differ under another compiler or C
+library. `weather.set` turns `weather_auto` off.
+
+Season fields (also the `season` component of the scene codec): `enabled`,
+`mode`, `year_phase` (0..1), `year` (1800..2199), `phase_rate` (0..1),
+`drive_clock_date`, `weather_auto`, `weather_seed` (0..2³²−1),
+`weather_clock_time`. Climate fields (the `climate` component):
+`temperature_c` (−60..50), `diurnal_range_c` (0..30),
+`precipitation_chance` (0..1), `cloud_cover` (0..1), `wind_speed` (0..40):
+arrays of 1..48 numbers, key i at year phase i / n; plus
+`temperature_variability_c` (0..15), `weather_period_days` (0.25..60),
+`transition` (0..1).
+
+| Method | Params | Result |
+|---|---|---|
+| `season.get` | `{climate?: bool}` | season fields + `in_scene`, `entity`, `year_minutes`, `day_minutes`, `has_clock`, `season`, `weights:{spring, summer, autumn, winter}`, `southern`, `day_length_h`, `polar`, `climate:{custom, mean_temperature_c, diurnal_range_c, temperature_c, precipitation_chance, cloud_cover, wind_speed, snow_fraction}`, `weather?:{kind, precipitation_type, temperature_anomaly_c, period, blend_to_next}`, `climate_curves?` |
+| `season.set` | any season field, plus `season` (`"spring"` … `"winter"`: the middle of it; not with `year_phase`), `year_minutes` (0 stops the year, else 1/60..1e6: phase_rate is at most a year per second; not with `phase_rate`), `day_minutes` (the clock's `time_scale` = 1440 / minutes; needs a clock), `real_calendar` (clock mode on today's date at real speed; creates the clock), `climate` (object merged into the climate, or `null` for the default), `weather_preset` (a kind applied now in this season's climate; turns `weather_auto` off), `spin_up_s` (0..3600: simulate up to the new state so surfaces show it) | `season.get` result; creates the season |
+
+In clock mode `season` / `year_phase` move the clock's date (keeping its
+time of day). Weather presets follow the season: `showers` and `storm` fall
+as snow when Dai's (2008) snow fraction at the current temperature is at
+least one half; `rain` raises the temperature to at least +2 °C and `snow`
+lowers it to at most −1 °C.
 
 ## Errors
 

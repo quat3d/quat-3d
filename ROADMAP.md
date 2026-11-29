@@ -279,7 +279,9 @@ JSON-RPC over loopback TCP to the engine.
       (`instanced_mesh.shadow_distance`). CPU reference + GPU tests.
     - [ ] R9.4.2 Instance LOD: distance / screen-size selection with a
       hysteresis band and a dithered crossfade, from R17.1's mesh LODs
-      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters.
+      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters; the
+      same dithered fade over the last metres of `shadow_distance`, which
+      cuts shadows off abruptly until then.
     - [ ] R9.4.3 Two-pass Hi-Z occlusion culling for the main view (Haar &
       Aaltonen 2015) on R12's pyramid (shared with R6).
     - [ ] R9.4.4 Far-cascade caching / staggered updates, if correct with
@@ -487,15 +489,25 @@ JSON-RPC over loopback TCP to the engine.
   [`docs/design/cozy-builder.md` §4.4](docs/design/cozy-builder.md#44-runtime-procedural-geometry-r23)).
   Generic: any game that builds meshes at runtime (builders, roads, rivers,
   destruction debris).
-  - [ ] **R23.1 Geometry kernel** (`engine_geometry`, CPU, deterministic,
-    no graphics dependency): Clipper2 polygon offset / booleans / repair,
+  - [x] **R23.1 Geometry kernel** (`engine_geometry`, CPU, deterministic,
+    no graphics dependency): Clipper2 polygon offset / booleans / repair
+    (vendored, so its round joins use the deterministic trig),
     earcut triangulation with holes, a weighted straight skeleton (own
     implementation; CGAL's is GPL) per Aichholzer et al. 1995, Felkel &
     Obdržálek 1998 with Eder / Held / Palfrader 2020's robustness lessons and
     Kelly & Wonka 2011 weights; profile sweeps along G18 frames, lofts,
     tapered extrusion; a `MeshData` builder (welding, crease normals,
     MikkTSpace tangents, box / planar / along-curve UVs, meshopt); seeded
-    procedural stone meshes. Fixture + fuzz property tests.
+    procedural stone meshes. Fixture + fuzz property tests. Bit-identical
+    across OSes, Clipper2 included (no FP contraction, deterministic trig,
+    golden hashes for meshes and polygon operations; bounded work per call;
+    [`docs/geometry.md`](docs/geometry.md)). R23 ships as two PRs: R23.1
+    first, then R23.2. Sweeps take polylines with rotation-minimising
+    frames until G18 (#131) lands; the `engine_spline` adapter is a G18
+    follow-up (TODO in `sweep.hpp`). The optional simplified LOD is left to
+    R23.2's upload path. Follow-up: a real work budget in the skeleton (a
+    cap on total vertex scans, so a non-converging input fails in fixed
+    milliseconds rather than at the `64·V` event guard).
   - [ ] **R23.2 Dynamic meshes.** `DynamicMesh` component + a
     `DynamicMeshStore` service: CPU `MeshData` uploaded through a staging
     ring with a per-frame byte budget, swapped at a frame boundary (old mesh
@@ -520,7 +532,7 @@ JSON-RPC over loopback TCP to the engine.
 - [ ] **R25 — Seasons** (design:
   [`docs/design/cozy-builder.md` §4.14](docs/design/cozy-builder.md#414-seasons-r25)).
   Generic season machinery; games supply per-asset content.
-  - [ ] **R25.1 Season state + climate.** A `SeasonState` singleton:
+  - [x] **R25.1 Season state + climate.** A `SeasonState` singleton:
     `year_phase` from the R22.1 Sun's ecliptic longitude (by hemisphere), or
     an independent phase rate, or manual. Season weights, and an option to
     drive the `WorldClock` date from the season (day length follows it while
@@ -528,14 +540,24 @@ JSON-RPC over loopback TCP to the engine.
     precipitation and cloud curves over the year) drives `WeatherState`
     through a seeded daily sequence, so R13's accumulation brings and melts
     snow. `season.*` remote / MCP / Lua. *(needs R22.1 #87, R13.1 #64)*
-  - [ ] **R25.2 Seasonal materials and variants.** A Slang `ISeasonal`
-    interface (no `#ifdef`): `ColourRamp` (1D ramp at phase + per-instance
+    Done: clock / independent / manual modes with `year_minutes` /
+    `day_minutes` (the cozy 40-minute year and 12-minute day) and a
+    `real_calendar` switch; climate curves with Dai's (2008) rain / snow
+    split and a Parton & Logan (1981) diurnal course; season-aware weather
+    presets; wetness and snow accumulate in world-clock time
+    (`weather_clock_time`), so a fast day snows and thaws at its sun's pace;
+    `season` / `climate` codec components, inspector sections, and the
+    `season-*` CI screenshot strip (`QUAT_SEASON`). Moved to R25.2: the
+    per-frame season constant block for shaders (its first consumer).
+  - [ ] **R25.2 Seasonal materials and variants** *(next, with R25.3)*.
+    The per-frame season constant block (phase, weights, snow) every pass
+    reads, then a Slang `ISeasonal` interface (no `#ifdef`): `ColourRamp` (1D ramp at phase + per-instance
     spread), `LeafDrop` (hashed alpha over a phase interval, applied in
     depth / shadow / velocity passes too), `Blossom`, and `SeasonalGrass` for
     R9.3. A material JSON `season` block. `SeasonalVariants` mesh sets per
     phase interval, chosen per instance. A particle-rate hook over the phase
     (falling leaves). *(needs R25.1, A6 #19, R12.11, R9.3)*
-  - [ ] **R25.3 Snow accumulation masks.** A top-down precipitation
+  - [ ] **R25.3 Snow accumulation masks** *(next, with R25.2)*. A top-down precipitation
     occlusion map shared with R13's rain occlusion (Ohlsson & Seipel 2004;
     Reynolds, Laycock & Day 2015), re-rendered on geometry change. Coverage
     from accumulation × exposure × slope × material `snow_affinity` with
