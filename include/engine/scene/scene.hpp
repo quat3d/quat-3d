@@ -80,8 +80,10 @@ public:
     //                            (engine/weather/weather_state.hpp).
     //   4. WorldClockSystem    — advance the scene's WorldClock, derive the
     //                            sky, drive the sun (world_clock.hpp).
-    //   5. RenderCollectSystem — gather drawable entities into draw_list().
-    // `hooks` run between them: post_transform after 1, pre_render before 5.
+    //   5. SeasonSystem        — advance / derive the year phase, drive the
+    //                            clock's date and the weather (season.hpp).
+    //   6. RenderCollectSystem — gather drawable entities into draw_list().
+    // `hooks` run between them: post_transform after 1, pre_render before 6.
     void tick(float dt = 0.0F, const FootGroundProbe& ground = {},
               const SceneTickHooks& hooks = {});
 

@@ -72,6 +72,27 @@ TEST(GameProject, DefaultsForOptionalFields) {
     EXPECT_TRUE(p->content.empty());
 }
 
+TEST(GameProject, DebugFreeCameraIsOffUnlessAsked) {
+    // A game owns its camera: the engine's free-fly camera takes the view
+    // only when the project says so (app/view_owner.hpp).
+    auto p = project::parse_game_project(valid());
+    ASSERT_OK(p);
+    EXPECT_FALSE(p->debug_free_camera);
+    EXPECT_EQ(project::game_project_json(*p)["debug_free_camera"], false);
+
+    json doc = valid();
+    doc["debug_free_camera"] = true;
+    p = project::parse_game_project(doc);
+    ASSERT_OK(p);
+    EXPECT_TRUE(p->debug_free_camera);
+    auto again = project::parse_game_project(project::game_project_json(*p));
+    ASSERT_OK(again);
+    EXPECT_TRUE(again->debug_free_camera) << "round trips";
+
+    doc["debug_free_camera"] = "yes";
+    EXPECT_TRUE(contains(error_of(doc), "debug_free_camera")) << error_of(doc);
+}
+
 TEST(GameProject, FormatIsVersionChecked) {
     json doc = valid();
     doc["format"] = 3;

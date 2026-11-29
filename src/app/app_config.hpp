@@ -52,6 +52,12 @@ struct AppConfig {
     bool shader_hot_reload = true;
     // False: QUAT_REMOTE is ignored (shipping game packages).
     bool remote_allowed = true;
+    // Builds without the editor: the free-fly camera renders the view even
+    // when the scene authors a camera (QUAT_FREE_CAMERA=1, or game.json's
+    // debug_free_camera; a shipping package never). Off: an authored camera
+    // the game moves is the view and the free camera leaves it alone
+    // (app/view_owner.hpp).
+    bool debug_free_camera = false;
 
     std::optional<OpenGame> game;
     // The game's native modules (G17.1), registered before the start scene
@@ -59,7 +65,8 @@ struct AppConfig {
     std::shared_ptr<const engine::game::ModuleSet> modules;
 };
 
-// QUAT_MAX_FRAMES, QUAT_SCREENSHOT, QUAT_NO_UI and QUAT_WINDOW_SIZE.
+// QUAT_MAX_FRAMES, QUAT_SCREENSHOT, QUAT_NO_UI, QUAT_WINDOW_SIZE and
+// QUAT_FREE_CAMERA.
 [[nodiscard]] AppConfig app_config_from_environment();
 
 } // namespace quat::app

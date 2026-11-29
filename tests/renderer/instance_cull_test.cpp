@@ -4,6 +4,10 @@
 
 #include <array>
 #include <cstdint>
+#include <fstream>
+#include <iterator>
+#include <regex>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -181,7 +185,8 @@ TEST(InstanceCull, ReceiverSlicesDropCastersWhoseShadowCannotReachThem) {
                                        glm::vec3(0.0F, 1.0F, 0.0F));
     glm::mat4 proj = glm::perspective(glm::radians(60.0F), 1.0F, 0.1F, 100.0F);
     proj[1][1] *= -1.0F;
-    const r::CullReceiver receiver = r::cull_receiver(view, proj);
+    const r::CullReceiver receiver =
+        r::cull_receiver(view, proj, r::cull_receiver_margin_texels(2.0F));
     // The receiver depth plane measures distance ahead of the camera.
     EXPECT_NEAR(glm::dot(glm::vec3(receiver.depth), glm::vec3(0.0F, 0.0F, -7.0F)) +
                     receiver.depth.w, 7.0F, 1e-5F);
@@ -205,4 +210,31 @@ TEST(InstanceCull, ReceiverSlicesDropCastersWhoseShadowCannotReachThem) {
     const r::ResolvedCullView slice0 =
         r::resolve_cull_view(r::cascade_cull_view(0, 0.0F), cs, &receiver);
     EXPECT_FALSE(r::cull_accepts(slice0, d, {0.0F, 0.0F, 30.0F, 0.5F}, glm::vec3(0.0F)));
+}
+
+// The receiver-slice margin covers the shadow filter's widest footprint,
+// derived from the filter limits rather than picked by hand.
+TEST(InstanceCull, ReceiverMarginCoversTheShadowFilterFootprint) {
+    // PCSS / PCF kernel + largest normal offset + bilinear tap + one
+    // translucency texel (2048 / 1024 main texels).
+    EXPECT_FLOAT_EQ(r::cull_receiver_margin_texels(2.0F),
+                    r::csm_max_filter_texels + r::CsmSettings::k_normal_bias.max + 1.0F + 2.0F);
+    // The C++ kernel limit mirrors the shader's.
+    std::ifstream csm(std::string(QUAT_SHADER_SOURCE_DIR) + "/lib/csm.slang");
+    ASSERT_TRUE(csm.is_open());
+    const std::string text((std::istreambuf_iterator<char>(csm)), std::istreambuf_iterator<char>());
+    const std::regex decl(R"(static const float CSM_MAX_FILTER_TEXELS\s*=\s*([0-9.]+)\s*;)");
+    std::smatch m;
+    ASSERT_TRUE(std::regex_search(text, m, decl));
+    EXPECT_FLOAT_EQ(std::stof(m[1].str()), r::csm_max_filter_texels);
+
+    // The resolved cascade carries the margin in world units.
+    const r::GpuCascades cs = overhead_cascades();
+    const glm::mat4 view = glm::lookAt(glm::vec3(0.0F), glm::vec3(0.0F, 0.0F, -1.0F),
+                                       glm::vec3(0.0F, 1.0F, 0.0F));
+    const glm::mat4 proj = glm::perspective(glm::radians(60.0F), 1.0F, 0.1F, 100.0F);
+    const r::CullReceiver receiver = r::cull_receiver(view, proj, 35.0F);
+    const r::ResolvedCullView v =
+        r::resolve_cull_view(r::cascade_cull_view(2, 0.0F), cs, &receiver);
+    EXPECT_FLOAT_EQ(v.margin, 35.0F * cs.texel_world[2]);
 }

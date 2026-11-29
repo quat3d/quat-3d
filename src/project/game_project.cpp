@@ -332,7 +332,8 @@ std::expected<GameProject, core::Error> parse_game_project(const json& doc) {
         .string("id", p.id, k_max_id)
         .string("version", p.version, k_max_version)
         .string("start_scene", p.start_scene, k_max_path)
-        .string("icon", p.icon, k_max_path);
+        .string("icon", p.icon, k_max_path)
+        .boolean("debug_free_camera", p.debug_free_camera);
     for (const char* required : {"name", "id", "version", "start_scene"}) {
         if (f.ok() && !f.has(required)) f.fail(required, "required");
     }
@@ -423,6 +424,7 @@ json game_project_json(const GameProject& p) {
                      {"fullscreen", p.window.fullscreen}};
     if (!p.icon.empty()) out["icon"] = p.icon;
     out["content"] = p.content;
+    out["debug_free_camera"] = p.debug_free_camera;
     if (!p.modules.empty()) out["modules"] = p.modules;
     if (!p.mcp.empty()) out["mcp"] = p.mcp;
     if (!p.engine.empty()) out["engine"] = p.engine;

@@ -119,6 +119,19 @@ scale (content scale, snapped to 1/8) and the font rasteriser density (pixel
 density). Fonts are rebuilt and re-uploaded when either changes (moving the
 window to another monitor); every size goes through `ui::scaled()`.
 
+The window is created with `SDL_WINDOW_HIGH_PIXEL_DENSITY`, so on a Retina
+Mac (and a scaled Wayland output) the layout is in points and the framebuffer
+in pixels (ImGui's `DisplayFramebufferScale` = 2); on Windows the window is
+in pixels and only the content scale (150 %) scales the UI. The Viewport
+panel renders the scene at its size in **pixels** (points x
+`DisplayFramebufferScale`, `core::points_to_pixel_extent`), so the image is
+drawn 1:1 (its corners snapped to the pixel grid, so fractional densities
+such as Wayland's 125 % do not filter it across texels; the extent is also
+held under the device's `maxImageDimension2D`); mouse, picking, gizmo and
+overlay coordinates stay in points relative to the image rect. The viewport stats overlay shows the scene's
+`render` size (before the upscaler) and `output` size; the Stats panel,
+Profiler and Renderer > Upscaling show both as "render -> output (scale)".
+
 ## Fonts
 
 Vendored under `assets/fonts/` with their licences, loaded from the project
@@ -273,7 +286,7 @@ there, Shift+click adds a patrol waypoint.
   (`codec`, `icon`, `enabled()`, `property_grid`) opt them into the new
   header and grid, so specialisations added by other branches still compile
   and draw as before until migrated (E8.4). Procedural primitives have their
-  own section now (shape, base colour, metallic, roughness, emissive).
+  own section now (shape, base colour, metallic, roughness, emissive in cd/m²).
 - **Asset browser**: breadcrumbs, grid (tiles with tinted type icons and
   two-line names) and list (name / type / size) views, recursive search, drag
   any file (glTF onto the viewport places it), double-click to open a folder

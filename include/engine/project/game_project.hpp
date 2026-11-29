@@ -50,6 +50,10 @@ struct GameProject {
     std::string              icon; // empty: none
     std::vector<std::string> content;
     WindowSettings           window;
+    // Development aid: let the engine's free-fly camera take over the view
+    // in the player even when the game authors its own camera. Off by
+    // default (a packaged game owns its camera); shipping packages ignore it.
+    bool debug_free_camera = false;
     // Format 2 (ROADMAP G17.1).
     // Native game modules the game needs (quat_add_game_module names); a
     // player that was not built with every one of them refuses the game.

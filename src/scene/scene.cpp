@@ -3,6 +3,7 @@
 #include "engine/scene/scene.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/scene/world_clock.hpp"
+#include "engine/scene/season.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -94,11 +95,17 @@ void Scene::tick(float dt, const FootGroundProbe& ground, const SceneTickHooks& 
     }
     {
         QUAT_ZONE_C("weather_system", core::ProfileCategory::system);
-        weather::weather_system(registry_, dt); // wetness / snow accumulation (R13.1)
+        // Wetness / snow accumulation (R13.1), in world-clock time while a
+        // season runs (R25.1).
+        season_weather_system(registry_, dt);
     }
     {
         QUAT_ZONE_C("world_clock_system", core::ProfileCategory::system);
         world_clock_system(registry_, dt); // date / time, sun and sky (R22.1)
+    }
+    {
+        QUAT_ZONE_C("season_system", core::ProfileCategory::system);
+        season_system(registry_, dt); // year phase, climate-driven weather (R25.1)
     }
     if (hooks.pre_render) hooks.pre_render(dt);
     QUAT_ZONE_C("render_collect_system", core::ProfileCategory::system);

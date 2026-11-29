@@ -87,6 +87,7 @@ void register_modules(LuaVm& vm, ApiContext& ctx, std::span<const LuaModuleDesc>
 // The `spline` table (G18): queries on an entity's spline.
 void register_spline(LuaVm& vm, ApiContext& ctx);
 void register_input(LuaVm& vm, ApiContext& ctx);
+void register_season(LuaVm& vm, ApiContext& ctx);
 
 // Transform helpers shared by the entity and scene bindings.
 void refresh_world(entt::registry& registry, entt::entity e);
