@@ -7,14 +7,18 @@
 #   scripts/ci-full-rerun.sh --self-test
 #
 # The tier is decided once per run, by ci.yml's `changes` job, which reads
-# the PR's labels from the API and logs "labelled ci:full: full tier" when it
-# picks the full tier. The script works on the PR's current head (read from
+# the PR's labels from the API and records its choice as a check-run
+# annotation titled "CI tier" (message `full` or `pull_request`). This script
+# reads that annotation through the API; it never searches the job's log,
+# whose echoed step source contains the very strings the step prints. The
+# script works on the PR's current head (read from
 # the API, not the event: a push after the label makes the event's head
 # stale, and that push's own run reads the label anyway), and on that head's
 # ci.yml run for this PR:
 #   - no run yet: nothing to do, the run will read the label;
 #   - its Changes job still running: wait for it, then decide;
-#   - Changes chose the full tier already: nothing to do;
+#   - Changes chose the full tier already: nothing to do (when its tier
+#     cannot be read, the script says so and treats the run as not full);
 #   - the run has finished: re-run all of it (a re-run replays the original
 #     event, so it is still a pull_request run with the same required check
 #     names, and `changes` reads the labels again);
@@ -26,10 +30,20 @@
 # check names, and could hide the real run's failure.
 set -euo pipefail
 
+# Whether a Changes job chose the full tier: yes | no | unknown, from
+# whether reading its annotations worked and the messages of those titled
+# "CI tier" (one per line). Only an exact `full` counts.
+tier_full() { # <fetch ok: 0|1> <messages>
+    [ "$1" = 0 ] || { echo unknown; return; }
+    if grep -qx 'full' <<<"$2"; then echo yes; return; fi
+    if grep -qx 'pull_request' <<<"$2"; then echo no; return; fi
+    echo unknown
+}
+
 # What to do: none | wait | already-full | rerun | cancel-then-rerun.
 #   <run status>      the run's status; empty when there is no run
 #   <changes status>  its Changes job's status; empty when it has none yet
-#   <changes full>    yes when that Changes job chose the full tier
+#   <changes full>    tier_full's answer for that Changes job
 decide() { # <run status> <changes status> <changes full>
     local run=$1 changes=$2 full=$3
     if [ -z "$run" ]; then echo none; return; fi
@@ -56,6 +70,21 @@ if [ "${1:-}" = --self-test ]; then
     expect already-full completed completed yes
     expect rerun completed completed no
     expect rerun completed "" no # finished without classifying (cancelled early)
+    expect cancel-then-rerun in_progress completed unknown # tier unreadable
+    expect rerun completed completed unknown
+    tier() { # <want> <fetch ok> <messages>
+        local got
+        got=$(tier_full "$2" "$3")
+        [ "$got" = "$1" ] || { echo "self-test: tier_full '$2' '$3': got $got, want $1" >&2; fail=1; }
+    }
+    tier yes 0 "full"
+    tier no 0 "pull_request"
+    tier unknown 0 ""              # no annotation (a run from before this check)
+    tier unknown 1 "full"          # the fetch failed: never "already full"
+    # The step's echoed source, had it reached the messages: no exact match.
+    tier unknown 0 'echo "labelled ci:full: full tier"'
+    # shellcheck disable=SC2016 # the literal source text, unexpanded
+    tier unknown 0 'echo "::notice title=CI tier::$tier"'
     [ "$fail" = 0 ] && echo "ci-full-rerun self-test: ok" >&2
     exit "$fail"
 fi
@@ -72,7 +101,7 @@ if [ "$head" != "$HEAD_SHA" ]; then
     exit 0
 fi
 
-run_id="" run_status="" changes_id="" changes_status="" changes_full=no
+run_id="" run_status="" changes_id="" changes_status="" changes_full=unknown
 lookup() {
     local latest
     latest=$(gh api "$api/workflows/ci.yml/runs?event=pull_request&head_sha=$head&per_page=20" \
@@ -80,15 +109,20 @@ lookup() {
               | \"\(.id // \"\") \(.status // \"\")\"")
     run_id="" run_status=""
     read -r run_id run_status <<<"$latest" || true
-    changes_id="" changes_status="" changes_full=no
+    changes_id="" changes_status="" changes_full=unknown
     [ -n "$run_id" ] || return 0
     local job
     job=$(gh api "$api/runs/$run_id/jobs?per_page=100" \
         --jq '[.jobs[] | select(.name == "Changes")][0] // {} | "\(.id // "") \(.status // "")"')
     read -r changes_id changes_status <<<"$job" || true
-    if [ "$changes_status" = completed ] &&
-        gh api "$api/jobs/$changes_id/logs" 2>/dev/null | grep -qF 'labelled ci:full: full tier'; then
-        changes_full=yes
+    [ "$changes_status" = completed ] || return 0
+    # A job's id is its check run's id.
+    local messages ok=0
+    messages=$(gh api "$repo/check-runs/$changes_id/annotations" \
+        --jq '.[] | select(.title == "CI tier") | .message') || ok=1
+    changes_full=$(tier_full "$ok" "$messages")
+    if [ "$changes_full" = unknown ]; then
+        echo "Could not read the tier of Changes job $changes_id (no \"CI tier\" annotation, or the API failed): treating the run as not full."
     fi
 }
 
@@ -133,5 +167,10 @@ case "$action" in
         fi
         ;;
 esac
+# A push while this waited makes the run stale: leave it to that push's run.
+if [ "$(gh api "$repo/pulls/$PR_NUMBER" --jq .head.sha)" != "$head" ]; then
+    echo "The PR's head moved while this ran: that push's run reads the label itself."
+    exit 0
+fi
 gh api -X POST "$api/runs/$run_id/rerun" >/dev/null
 echo "Re-running $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id at the full tier."

@@ -386,7 +386,8 @@ tests)`) always keep their names; the tiers are step conditions inside them.
   label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
   CI run for the PR's current head, read from the API
   (`scripts/ci-full-rerun.sh`). If that run's `changes` job is still
-  deciding, the script waits for it. If it already chose the full tier, or
+  deciding, the script waits for it. If it already chose the full tier
+  (its `CI tier` check-run annotation, read through the API), or
   a newer push has moved the head (that push's run reads the label), nothing
   happens. If the run is still building, it is cancelled first. The
   `changes` job reads the labels from the API, so the re-run sees the label. It re-runs the same run

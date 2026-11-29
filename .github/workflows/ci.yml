@@ -118,12 +118,17 @@ jobs:
           scripts/ci-changes.sh < "$RUNNER_TEMP/changed-files.txt" >> "$GITHUB_OUTPUT"
           labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name')
           if grep -qxF 'ci:full' <<<"$labels"; then
-            echo full=true >> "$GITHUB_OUTPUT"
+            full=true tier=full
             echo "labelled ci:full: full tier"
           else
-            echo full=false >> "$GITHUB_OUTPUT"
+            full=false tier=pull_request
             echo "pull request tier (label the PR ci:full for the full suite)"
           fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          # The tier as a check-run annotation: scripts/ci-full-rerun.sh reads
+          # it through the API (a log search would also match this script's
+          # echoed source).
+          echo "::notice title=CI tier::$tier"
 
   linux:
     name: Linux (clang + libc++, lavapipe)

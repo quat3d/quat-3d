@@ -31,8 +31,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      actions: write
+      actions: write        # cancel and re-run the CI run
+      checks: read          # the Changes job's "CI tier" annotation
       contents: read
+      pull-requests: read   # the PR's current head
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
