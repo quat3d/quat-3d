@@ -192,6 +192,14 @@ for row in "${SCENE_TABLE[@]}"; do
       # #142 / #211: the back-lit cinematic hero shot stays readable (master
       # 114.7; an EV-driven dusk curve crushed it to 90.3).
       cinematic) check_args+=(--min-mean-luma 100) ;;
+      # #211: daylight rows keep master's brightness whatever their
+      # reflectance (dark forest and foliage under a high sun): mean luma
+      # within 5 % of master dfcdaf61 (928f4a23 darkened them 15-25 %).
+      mountain-forest) check_args+=(--min-mean-luma 125.7 --max-mean-luma 138.9) ;;
+      season-spring) check_args+=(--min-mean-luma 132.7 --max-mean-luma 146.7) ;;
+      season-summer) check_args+=(--min-mean-luma 125.6 --max-mean-luma 138.8) ;;
+      season-autumn) check_args+=(--min-mean-luma 129.0 --max-mean-luma 142.6) ;;
+      season-winter) check_args+=(--min-mean-luma 133.1 --max-mean-luma 147.1) ;;
     esac
     if ! python3 "$ROOT/scripts/check_capture.py" --print-mean "${check_args[@]}" "$ppm" \
         >>"$log" 2>&1; then

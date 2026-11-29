@@ -24,9 +24,11 @@
 // Krawczyk, Myszkowski & Seidel, "Lightness Perception in Tone Reproduction
 // for High Dynamic Range Images" (Eurographics 2005), eq. 11:
 //   key(L) = 1.03 - 2 / (2 + log10(L + 1)),  L in cd/m²,
-// normalised to the user key at k_adaptive_key_reference_nits (middle grey
-// under a clear-sky noon) so a sunlit scene keeps the configured key and
-// every dimmer one is shown dimmer (a night stays a night).
+// normalised to the user key at k_adaptive_key_reference_nits so daylight
+// scenes keep the configured key and dim scenes are shown dimmer (a night
+// stays a night). The cap keeps lightness constancy by day: a forest or
+// dark foliage under full sun meters at a few hundred cd/m² but is dark
+// material under bright light, not a dim scene (#211).
 //
 // On top of it, an exposure compensation for golden hour and dusk, as
 // Unreal's auto exposure biases exposure by a curve (the "Exposure
@@ -48,7 +50,6 @@
 
 #include <array>
 #include <cstdint>
-#include <numbers>
 #include <span>
 
 #include "engine/core/photometric_units.hpp"
@@ -133,10 +134,7 @@ inline constexpr float k_underexposed_step_ev = 4.0F;
 
 // Krawczyk et al. 2005's key value at a luminance in cd/m².
 [[nodiscard]] float krawczyk_key(float nits);
-// Middle grey (albedo 0.18) under a clear-sky noon's ~100 klux: the scene
-// level the user key is defined at (~5 730 cd/m², EV100 ~15.5).
-inline constexpr float k_adaptive_key_reference_nits =
-    0.18F * 100000.0F / std::numbers::pi_v<float>;
+inline constexpr float k_adaptive_key_reference_nits = 1000.0F;
 // The key the adapted luminance maps to: `user_key` scaled by
 // key(L) / key(reference), never above `user_key`; `user_key` itself when
 // `adaptive` is off.

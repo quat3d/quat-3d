@@ -16,7 +16,8 @@ X0,Y0,X1,Y1 (fractions of the frame) the brightest object in that box must
 peak at --min-glow-peak luma and light a halo (--min-halo: its near ring
 over a further ring); an emitter swamped by the exposure is flat (#211).
 --print-mean prints the frame's mean luma for scripts/check_capture_order.py;
---min-mean-luma N requires it to reach N (an underexposed hero shot).
+--min-mean-luma N / --max-mean-luma N bound it (a daylight row must keep its
+brightness whatever its reflectance).
 With --max-clipped F,
 at most a fraction F of the pixels are clipped to white (every channel
 >= 250).
@@ -30,7 +31,8 @@ image is caught by its colour count.
 
 Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
                         [--glow-box X0,Y0,X1,Y1 --min-glow-peak N --min-halo R]
-                        [--print-mean] [--min-mean-luma N] [--max-clipped F] INPUT.ppm
+                        [--print-mean] [--min-mean-luma N] [--max-mean-luma N]
+                        [--max-clipped F] INPUT.ppm
 Exit 0 = passed, 1 = failed (reason on stderr), 2 = unreadable input.
 """
 
@@ -160,7 +162,7 @@ def glow(width, height, data, box):
 
 def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
           max_ground_luma=None, glow_box=None, min_glow_peak=None, min_halo=None,
-          min_mean_luma=None):
+          min_mean_luma=None, max_mean_luma=None):
     area, box = largest_black_rectangle(width, height, data)
     if area > MAX_BLACK_SHARE * width * height:
         x0, y0, x1, y1 = box
@@ -181,6 +183,10 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
         luma = mean_luma(width, height, data)
         if luma < min_mean_luma:
             return f"mean luma {luma:.1f} < {min_mean_luma:g}: underexposed"
+    if max_mean_luma is not None:
+        luma = mean_luma(width, height, data)
+        if luma > max_mean_luma:
+            return f"mean luma {luma:.1f} > {max_mean_luma:g}: overexposed"
     if glow_box is not None:
         peak, halo = glow(width, height, data, glow_box)
         if min_glow_peak is not None and peak < min_glow_peak:
@@ -205,6 +211,8 @@ def main():
                         help="mean luma of the bottom 40%% of the rows must not exceed this")
     parser.add_argument("--min-mean-luma", type=float, default=None,
                         help="the frame's mean luma must reach this")
+    parser.add_argument("--max-mean-luma", type=float, default=None,
+                        help="the frame's mean luma must not exceed this")
     parser.add_argument("--glow-box", default=None,
                         help="x0,y0,x1,y1 (fractions of the frame) around an emitter to check")
     parser.add_argument("--min-glow-peak", type=float, default=None,
@@ -237,7 +245,7 @@ def main():
         print(f"mean_luma {mean_luma(width, height, data):.2f}")
     reason = check(width, height, data, args.editor, args.min_ground_luma, args.max_clipped,
                    args.max_ground_luma, glow_box, args.min_glow_peak, args.min_halo,
-                   args.min_mean_luma)
+                   args.min_mean_luma, args.max_mean_luma)
     if reason is not None:
         print(f"check_capture: {args.input}: {reason}", file=sys.stderr)
         return 1

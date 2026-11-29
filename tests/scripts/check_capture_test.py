@@ -139,6 +139,40 @@ class CinematicExposureGuard(unittest.TestCase):
         self.assertIsNone(self.cinematic(frame(sky=170, ground=50, spread=20)))
 
 
+class DaylightBrightnessGuard(unittest.TestCase):
+    # ci-screenshots.sh: master dfcdaf61 mean luma +-5 % per daylight row.
+    BANDS = {"mountain-forest": (125.7, 138.9, 132.3, 99.1),
+             "season-spring": (132.7, 146.7, 139.7, 110.8),
+             "season-summer": (125.6, 138.8, 132.2, 116.9),
+             "season-autumn": (129.0, 142.6, 135.8, 108.5),
+             "season-winter": (133.1, 147.1, 140.1, 117.1)}
+
+    def test_ci_script_uses_these_bands(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                              "scripts", "ci-screenshots.sh")
+        with open(script, encoding="utf-8") as f:
+            text = f.read()
+        for row, (lo, hi, _, _) in self.BANDS.items():
+            self.assertIn(f"{row}) check_args+=(--min-mean-luma {lo} --max-mean-luma {hi})",
+                          text, msg=row)
+
+    def test_bands_hold_master_and_reject_928f4a23(self):
+        for row, (lo, hi, master, bad) in self.BANDS.items():
+            self.assertAlmostEqual(lo, master * 0.95, delta=0.1, msg=row)
+            self.assertAlmostEqual(hi, master * 1.05, delta=0.1, msg=row)
+            self.assertLess(bad, lo, msg=row)  # #214's first head fails
+
+    def test_mean_band_checks_both_sides(self):
+        data = frame(sky=150, ground=120, spread=10)  # mean ~134
+        mean = check_capture.mean_luma(WIDTH, HEIGHT, data)
+        self.assertIsNone(check_capture.check(WIDTH, HEIGHT, data, False,
+                                              min_mean_luma=mean - 5, max_mean_luma=mean + 5))
+        self.assertIn("overexposed", check_capture.check(WIDTH, HEIGHT, data, False,
+                                                         max_mean_luma=mean - 5))
+        self.assertIn("underexposed", check_capture.check(WIDTH, HEIGHT, data, False,
+                                                          min_mean_luma=mean + 5))
+
+
 class TimeOfDayOrder(unittest.TestCase):
     def test_rejects_the_noon_bright_sunset_of_dca5a19b(self):
         reason = check_capture_order.check_order(

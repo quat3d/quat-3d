@@ -126,13 +126,11 @@ TEST(Photometry, AdaptationIsExponentialInTheLogDomain) {
 
 TEST(Photometry, AdaptiveKeyDimsNightsAndKeepsDaylight) {
     const float key = 0.18F;
-    // A clear-sky noon (middle grey under 100 klux, ~5 730 cd/m²) and anything
-    // brighter keep the user key; a night is shown dimmer.
-    EXPECT_NEAR(ph::k_adaptive_key_reference_nits, 5730.0F, 1.0F);
-    EXPECT_FLOAT_EQ(ph::adaptive_key(ph::k_adaptive_key_reference_nits / ph::k_nits_per_unit,
-                                     key, true),
-                    key);
-    EXPECT_FLOAT_EQ(ph::adaptive_key(2e4F / ph::k_nits_per_unit, key, true), key);
+    // Daylight (4000 cd/m²) keeps the user key; a night is shown dimmer.
+    EXPECT_FLOAT_EQ(ph::adaptive_key(4000.0F / ph::k_nits_per_unit, key, true), key);
+    // #211: so does a sunlit forest metering a few hundred cd/m² above the
+    // 1000 cd/m² cap (lightness constancy), within Krawczyk's ~0.1 EV below.
+    EXPECT_GT(ph::adaptive_key(400.0F / ph::k_nits_per_unit, key, true), key * 0.93F);
     const float night = ph::adaptive_key(1e-3F / ph::k_nits_per_unit, key, true);
     EXPECT_LT(night, key * 0.1F);
     EXPECT_GT(night, 0.0F);
@@ -201,12 +199,12 @@ TEST(Photometry, DisplayedKeyDarkensMonotonicallyAsTheSunSets) {
     const float sunset = shown(2.5F);
     const float twilight = shown(-4.8F);
     const float night = shown(-18.0F);
-    // Sunset ~0.9 EV under noon: Krawczyk's ~0.17 EV plus the -0.75 EV dusk.
-    EXPECT_NEAR(std::log2(sunset / noon), -0.92F, 0.05F);
+    // Sunset ~0.8 EV under noon: Krawczyk's ~0.06 EV plus the -0.75 EV dusk.
+    EXPECT_NEAR(std::log2(sunset / noon), -0.81F, 0.05F);
     EXPECT_LT(twilight, sunset);
     EXPECT_LT(night, twilight);
-    // The moonless night keeps its #166 level (~4.5 EV under noon).
-    EXPECT_NEAR(std::log2(night / noon), -4.5F, 0.2F);
+    // The moonless night keeps its #166 level (~4.4 EV under noon).
+    EXPECT_NEAR(std::log2(night / noon), -4.4F, 0.2F);
 }
 
 // The meter converges on a 10⁻³ lux night and a 10⁵ lux noon to the
