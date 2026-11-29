@@ -431,7 +431,7 @@ run_scene_io_self_test(rhi::GpuAllocator& allocator, const rhi::TransferContext&
     r.emplace<RigidBody>(parent, BodyMotion::kinematic, 4.0F);
     const entt::entity child = scene.create_entity("child");
     scene.set_parent(child, parent);
-    r.emplace<PointLight>(child, glm::vec3(1.0F, 0.2F, 0.1F), 6.0F, 2.0F);
+    r.emplace<PointLight>(child, glm::vec3(1.0F, 0.2F, 0.1F), 6.0F, 400.0F);
 
     const std::filesystem::path file =
         std::filesystem::temp_directory_path() / "quat3d_scene_io_test.json";

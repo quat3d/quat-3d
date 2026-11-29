@@ -189,6 +189,13 @@ Details the contract leaves open, as implemented:
   turns more than 30° or changes its field of view by more than 30°.
   `camera.frame` is always a cut. The flag reaches the frame loop as
   `FrameInputs::camera_cut`, which invalidates the TAA history.
+- **A game that owns its camera** (issue #179, `src/app/view_owner.hpp`): in
+  builds without the editor, while a game's own camera is the view (a game
+  project, or a camera with a script, camera rig or parent), `camera.set` and
+  `camera.frame` fail with `unavailable` and change nothing, and `camera.get`
+  reports that camera (its pose, lens and authored clip planes). Run with
+  `QUAT_FREE_CAMERA=1` (or `"debug_free_camera": true` in `game.json`) to fly
+  a debug view, or pass a `camera` to `render.screenshot`.
 - **Camera lens** (R20): the view's physical lens — `aperture_f` [0.7, 64],
   `shutter_s` [1/16000, 30] s, `iso` [25, 409600], `sensor_height_mm`
   [1, 100], `focal_length_mm` 0 or [1, 2000] (0 = `fov_deg` applies; otherwise it
@@ -295,13 +302,13 @@ name, which must match exactly one entity (otherwise `not_found` or
 codec (`engine/scene/component_json.hpp`): `transform` (`position`,
 `rotation` in Euler degrees YXZ, `scale` number or `[x,y,z]`, `look_at`),
 `primitive` (`shape`: cube/sphere/plane/cylinder/cone/capsule, `color`
-`"#rrggbb"` or linear `[r,g,b,a]`, `metallic`, `roughness`, `emissive`,
-`shader`: a material shader name or `"standard"`, `shader_params`: up to 8
+`"#rrggbb"` or linear `[r,g,b,a]`, `metallic`, `roughness`, `emissive_nits`
+(emitted luminance, linear `[r,g,b]` in cd/m²), `shader`: a material shader name or `"standard"`, `shader_params`: up to 8
 numbers — see [Material shaders](#material-shaders-roadmap-a6)),
 `instanced_mesh` (many copies of one model in one entity, drawn instanced:
 `gltf` path relative to the project root + optional `node`, or — with `gltf`
 empty — the `primitive` fields `shape` / `color` / `metallic` / `roughness` /
-`emissive`; `cast_shadows`; `shadow_distance` (metres from the camera
+`emissive_nits`; `cast_shadows`; `shadow_distance` (metres from the camera
 beyond which placements cast no sun shadow, 0 = no limit; a hard cut for
 now, so a placement's shadow switches off in one frame as the camera
 crosses it — set it where that is out of sight); `instances`: `[{position, rotation (Euler degrees
@@ -333,7 +340,9 @@ widen (0 = off); grass v2 look: `clump_size` m 0..8 (0 = no clumps),
 0..1, `root_tint` 0..1, `ground_cover_color`, `ground_cover` 0..1 near the
 camera and `far_ground_cover` 0..1 from the thinning start outwards),
 `weather` (the scene's weather, one entity at most — see "Weather" below),
-`point_light`, `dir_light`, `camera`, `collider`, `rigidbody`, `character`,
+`point_light` (`color` tint, `radius` m, `lumens`: luminous power, ~800 for a
+60 W-equivalent bulb; it replaced the unitless `intensity` in R22.2.1),
+`dir_light`, `camera`, `collider`, `rigidbody`, `character`,
 `nav_agent`, `behavior`, `patrol`, `terrain` (only an edit that changes the
 generated heights — `seed`, `resolution`, `tile_size`, `height`, `octaves`,
 `warp`, `erosion`, `droplets`, `erosion_steps`, `erosion_relax` — regenerates it; `snowline` is
@@ -540,7 +549,7 @@ Settings groups (the renderer implements exactly these):
 
 | Group | Fields |
 |---|---|
-| `exposure` | `auto` (histogram auto exposure; off = fixed exposure 2^EV), `compensation_ev` [-10, 10] EV (applies in every mode), `key` [0.01, 1], `min_exposure` / `max_exposure` [0.001, 64] (auto multiplier clamps), `adaptation_s` [0.05, 10] s, `physical` (exposure from the active camera's aperture / shutter / ISO: 1 / (1.2 · 2^EV100); overrides `auto`) |
+| `exposure` | `auto` (histogram auto exposure; off = fixed exposure 2^EV), `compensation_ev` [-10, 10] EV (applies in every mode), `key` [0.01, 1], `min_ev100` / `max_ev100` [-20, 30] (the scene brightness range auto exposure follows, default -14 .. 20: a moonless night is ~-11, sunlit snow ~16), `adaptive_key` (dim scenes are shown dimmer, Krawczyk et al. 2005; default on), `center_weight` [0, 1] (centre-weighted metering, default 0.75; 0 = even), a camera cut or scene load restarts the meter from the new shot, `adaptation_s` [0.05, 10] s, `physical` (exposure from the active camera's aperture / shutter / ISO: 1 / (1.2 · 2^EV100) in cd/m², one HDR unit being 16 000 cd/m²; overrides `auto`). `min_exposure` / `max_exposure` were replaced by `min_ev100` / `max_ev100` and are rejected with a message naming the replacement |
 | `bloom` | `enabled`, `threshold` [0, 8], `knee` [0, 1], `intensity` [0, 1], `radius` [0.2, 2] |
 | `taa` | `enabled` (off: no jitter, no history — the frame passes through — and native resolution), `feedback` [0, 0.98] (history weight; the resolve caps a pixel's accumulated sample weight at 1 / (1 − feedback)) |
 | `upscaler` | `mode` `"auto"` \| `"native_aa"` \| `"quality"` \| `"balanced"` \| `"performance"` (render scale 1, 1/1.5, 1/1.7, 1/2 per axis; needs TAA on; the default `auto` is `quality` when the window's pixel density is 1.5 or more — Retina, scaled Wayland — else `native_aa`; Windows / X11 report density 1 at any scaling), `render_scale` [0, 1] (overrides the mode when > 0, min 0.25), `sharpness` [0, 1], `backend` `"taau"` \| `"fsr2"` (FSR 2 is not built yet: falls back to `taau`) |
@@ -549,6 +558,7 @@ Settings groups (the renderer implements exactly these):
 | `contact_shadows` | `enabled`, `length` [0.01, 4] m, `steps` integer [2, 64], `thickness` [0.01, 4] m, `intensity` [0, 1] |
 | `ibl` | `intensity` [0, 4] — scales image-based ambient light and reflections |
 | `clouds` | as `environment.*`: `enabled`, `coverage` [0, 1], `density` [0, 128] /km, `bottom_km` [0.2, 15], `thickness_km` [0.2, 10], `size_km` [1, 80], `detail` [0, 1], `wind_speed` [0, 100] m/s, `wind_dir_deg` [-180, 180], `shadows` (with weather: clouds shadow the sun on the ground). While the scene has a weather, its `cloud_cover` replaces `coverage` and its wind drives the drift |
+| `night_sky` | `stars` (the bright star catalogue over the world clock's sky; needs an enabled world clock and the atmosphere sky), `scintillation` [0, 4] (twinkle strength, growing toward the horizon; 0 = steady) |
 | `dof` | depth of field from the active camera's lens (`camera` component: `aperture_f`, `focal_length_mm`, `focus_distance_m`, `sensor_height_mm`): `enabled` (default off), `max_radius_px` [4, 64], `rings` integer [2, 6] |
 | `motion_blur` | `enabled` (default off), `max_radius_px` [8, 64] (also the tile size), `samples` integer [4, 32], `scale` [0, 2] × the camera's shutter fraction (`shutter_s` / frame time, at most 1) |
 | `tonemap` | `operator` `"aces"` \| `"agx"` \| `"pbr_neutral"` |
@@ -568,12 +578,12 @@ scene data: `environment.*`. Field types in the schema: `boolean`, `number`,
   Without the renderer's settings (tests, headless tools) get / set / reset
   are `unavailable`; the schema is static and always available.
 - **Materials.** Fields: `base_color` (linear `[r, g, b(, a)]` in [0, 1] or
-  `"#rrggbb"` / `"#rrggbbaa"` sRGB), `emissive` (linear `[r, g, b]` in
-  [0, 1000] or `"#rrggbb"`), `metallic`, `roughness`, `occlusion_strength`,
+  `"#rrggbb"` / `"#rrggbbaa"` sRGB), `emissive_nits` (emitted luminance in cd/m², linear `[r, g, b]` in
+  [0, 1e6] or `"#rrggbb"`; replaced `emissive` in R22.2.1), `metallic`, `roughness`, `occlusion_strength`,
   `alpha_cutoff`, `transmission`, `clearcoat`, `clearcoat_roughness` [0, 1],
   `normal_scale` [0, 4], `ior` [1, 3], `attenuation_color` [0, 1] RGB,
   `attenuation_distance` and `thickness` [0, 10000]. On a primitive,
-  `base_color`, `metallic`, `roughness` and `emissive` write the `primitive`
+  `base_color`, `metallic`, `roughness` and `emissive_nits` write the `primitive`
   component itself (and drop a `material` override of that field); every
   other field — and every field of a glTF / code-created material — is stored
   in the entity's `material` component, an override applied on top of the

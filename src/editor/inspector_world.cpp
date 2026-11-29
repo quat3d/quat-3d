@@ -104,7 +104,7 @@ void draw_primitive(scene::Primitive& p) {
                          {.reset = 0.0F});
     (void)ui::prop_float("Roughness", p.roughness, {.min = 0.0F, .max = 1.0F, .slider = true},
                          {.reset = 0.5F});
-    (void)ui::prop_color3("Emissive", p.emissive, {.reset = glm::vec3(0.0F)}, /*hdr=*/true);
+    (void)ui::prop_color3("Emissive (cd/m²)", p.emissive_nits, {.reset = glm::vec3(0.0F)}, /*hdr=*/true);
 
     // Material shader (A6): assets/shaders/materials/<name>.slang; the name
     // commits on Enter (every edit re-resolves the material).

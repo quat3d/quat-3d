@@ -60,10 +60,13 @@ Units are metres, seconds and degrees; Y is up.
 4. **Set the mood.** `environment_set` for the sun (`elevation_deg` 5..10 for
    golden hour, 45..70 for daylight) and clouds. Lamps, fires and windows are
    entities with a `point_light` (warm linear colours such as
-   [1.0, 0.6, 0.3]).
+   [1.0, 0.6, 0.3]) in real lamp outputs: `lumens` ~800 for a room lamp or
+   street lantern, ~200 for a candle-lit lantern, 2000+ for a floodlight.
+   Like real lamps they vanish in daylight and pool light at dusk and night.
    - VFX (fire, sparks, smoke, steam, dust, falling leaves) are one entity
      each with a `particle_emitter`, placed where the effect starts:
-     `blend` additive with `emissive` > 1 for anything that glows; `blend`
+     `blend` additive with `emissive` > 1 (HDR units, 1 = 16 000 cd/m²)
+     for anything that glows; `blend`
      alpha, `lighting` lit and a slight upward `gravity` for smoke. Pair a
      fire with a warm point light. Keep `max_particles` to hundreds.
 
