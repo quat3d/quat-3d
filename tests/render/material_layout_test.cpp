@@ -79,7 +79,7 @@ void expect_params_layout(const char* shader) {
         {"thickness", offsetof(a::PbrMaterialParams, thickness)},
         {"clearcoat_factor", offsetof(a::PbrMaterialParams, clearcoat_factor)},
         {"clearcoat_roughness", offsetof(a::PbrMaterialParams, clearcoat_roughness)},
-        {"pad", offsetof(a::PbrMaterialParams, pad)},
+        {"diffuse_transmission", offsetof(a::PbrMaterialParams, diffuse_transmission)},
         {"uv_mat", offsetof(a::PbrMaterialParams, uv_mat)},
         {"uv_offset", offsetof(a::PbrMaterialParams, uv_offset)},
         {"shader_params", offsetof(a::PbrMaterialParams, shader_params)},

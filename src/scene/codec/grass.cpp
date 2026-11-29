@@ -45,6 +45,7 @@ using core::JsonFields;
             {"dry_color", vec3_json(g.dry_color)},
             {"dry_fraction", g.dry_fraction},
             {"root_tint", g.root_tint},
+            {"translucency", g.translucency},
             {"ground_cover_color", vec3_json(g.ground_cover_color)},
             {"ground_cover", g.ground_cover},
             {"far_ground_cover", g.far_ground_cover},
@@ -84,6 +85,7 @@ void decode_grass(JsonFields& f, renderer::GrassSettings& g) {
         .number("color_variation", g.color_variation, 0.0F, 1.0F);
     read_color3(f, "dry_color", g.dry_color);
     f.number("dry_fraction", g.dry_fraction, 0.0F, 1.0F).number("root_tint", g.root_tint, 0.0F, 1.0F);
+    f.number("translucency", g.translucency, 0.0F, 1.0F);
     read_color3(f, "ground_cover_color", g.ground_cover_color);
     f.number("ground_cover", g.ground_cover, 0.0F, 1.0F)
         .number("far_ground_cover", g.far_ground_cover, 0.0F, 1.0F)
