@@ -7,6 +7,63 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Agents and orchestration
 
+- **"[skip ci]" in a worker's commit is refused as undermining oversight.**
+  Workers were told to mark WIP pushes `[skip ci]` to protect a queued run;
+  the permission classifier refused the #150 push, and heads pushed that way
+  carried no CI. → Never use `[skip ci]`. To avoid replacing a queued run,
+  batch commits locally and push them together; if a head has no run,
+  dispatch `ci.yml` on the branch (its checks attach to the same SHA).
+- **Give workers branch names their own brief allows.** The orchestrator
+  asked a worker briefed "push only to feat/ branches" to use
+  `fix/sdk-stable-headers-189`; the classifier refused the push. → Name new
+  branches inside the worker's allowed prefix (`feat/*`).
+- **Stale green runs hid two more POLICIES breaks.** After #170, #134
+  (season tools) and #135 (terrain tools) both lacked #133's `POLICIES`
+  rows; each was green on a run that predated #133. Both were caught only
+  because their workers merged master before merge. → A PR's merge run must
+  include every master merge that touched its files or a shared contract
+  (`overlap.sh`-style check: master merges since the run started vs the
+  PR's files plus registration/policy files); otherwise merge master and
+  re-run.
+- **A reviewer's suggested fix can break a project rule.** cozy-builder#4's
+  reviewer suggested rebuilding `ci-screenshots` as an orphan commit with
+  `--force-with-lease`; the worker opened #5 doing so, which would have
+  force-pushed a shared branch from CI. It was cancelled before its publish
+  job ran. → Reviewers check their suggestions against CLAUDE.md; workers
+  treat a suggestion that contradicts a rule as a question for the
+  orchestrator, not a task.
+- **Sessions cannot download Actions artifacts** (the blob host is blocked),
+  so renders that live only in artifacts are invisible to reviewers and
+  Visual QA. → Every repository the factory reviews publishes CI screenshots
+  to a `ci-screenshots` branch (`runs/<pr-N or branch>/<sha>/`).
+- **ROADMAP IDs collided across PRs.** The orchestrator added "R26 vista
+  terrain" while #150 (open) already used R26 for terrain materials; it was
+  renumbered to R27 (#182). → Before adding a ROADMAP ID, grep open PRs'
+  diffs of ROADMAP.md (`git fetch origin pull/<N>/head`) as well as master.
+- **Briefs must carry the docs rule.** The R27 briefs told workers to edit
+  STATUS.md and LEARNINGS.md, contradicting the rule below; corrected by
+  message. → Worker briefs say "lessons go in the PR body under Lessons for
+  LEARNINGS; never edit STATUS.md or LEARNINGS.md".
+- **Semantic merge conflicts between green PRs.** #133 made every quat-mcp
+  tool group declare `POLICIES`; #131 added a spline group without one. Both
+  PRs were green on their own, and after both merged master's quat-mcp no
+  longer compiled (`cannot find value POLICIES in module spline_tools`;
+  fixed by #170). → Before merging a PR that changes a shared contract (a
+  trait or registration requirement, a schema, a central rule), make sure
+  its CI ran against the current master (merge master or re-run CI), not
+  the master it branched from.
+- **Pinned "canonical order" tests are themselves central lists.** S9 (#129)
+  removed the central registration lists but left the `EngineComponents` /
+  `InspectorSections` order tests, which every component PR edited, so they
+  conflicted again. S9.1 (#158) replaced them with per-file `order` /
+  `after` constraints. → When removing central lists, also look for tests
+  and docs that enumerate the same set.
+- **A PR merged minutes before its worker's review-fix push strands the
+  fixes.** #151 merged while its worker was still writing the review fixes,
+  so they missed the merge and were cherry-picked onto master as #168.
+  → Before merging, check that the PR's head is the worker's final commit, or ask. If
+  fixes are stranded, cherry-pick them onto a fresh branch from master and
+  open a follow-up PR.
 - **CI runner saturation stalls a release.** With ~15 parallel workers
   pushing, GitHub's runners queued jobs for 40+ minutes, and the release PRs
   waited behind feature runs (v0.1.0, 2026-11-28). → Freeze feature pushes
