@@ -20,6 +20,8 @@ add_library(engine_core STATIC
     profile_stats.cpp
     profile_capture.cpp
     frame_profiler.cpp
+    durable_file.cpp
+    xxhash64.cpp
     version.cpp)
 # glm + nlohmann_json are PUBLIC: engine/core/json_fields.hpp (header-only,
 # part of the SDK's stable API) reads JSON into glm types.

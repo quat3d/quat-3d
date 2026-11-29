@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "engine/core/env.hpp"
+#include "engine/core/utf8_path.hpp"
 
 namespace quat::app {
 
@@ -61,6 +62,19 @@ AppConfig app_config_from_environment() {
             config.window_width = w;
             config.window_height = h;
         }
+    }
+    config.pipeline_cache_persist = engine::core::env_flag("QUAT_PIPELINE_CACHE", true);
+    config.pipeline_cache_dir = engine::core::env_path("QUAT_PIPELINE_CACHE_DIR");
+    if (config.pipeline_cache_dir && !config.pipeline_cache_dir->is_absolute()) {
+        // A relative directory would follow the working directory from run
+        // to run: refuse it rather than scatter caches (or write into a
+        // project tree).
+        std::fprintf(stderr,
+                     "[app] QUAT_PIPELINE_CACHE_DIR='%s': expected an absolute directory; "
+                     "the pipeline cache is not kept on disk this run\n",
+                     engine::core::path_to_utf8(*config.pipeline_cache_dir).c_str());
+        config.pipeline_cache_dir.reset();
+        config.pipeline_cache_persist = false;
     }
     if (const char* env = std::getenv("QUAT_GPU_TIMEOUT_MS"); env != nullptr) {
         config.gpu_timeout_ns = parse_gpu_timeout_ms(env);

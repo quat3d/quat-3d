@@ -74,6 +74,12 @@ struct AppConfig {
     // Shader hot reload (R2) as the environment asks; the player never
     // watches shader sources.
     bool shader_hot_reload = true;
+    // The VkPipelineCache is kept on disk between runs (issue #76;
+    // engine/rhi/pipeline_cache_store.hpp); QUAT_PIPELINE_CACHE=0 turns it
+    // off. QUAT_PIPELINE_CACHE_DIR replaces the per-user directory (CI shares
+    // one across its screenshot scenes).
+    bool                                 pipeline_cache_persist = true;
+    std::optional<std::filesystem::path> pipeline_cache_dir;
     // False: QUAT_REMOTE is ignored (shipping game packages).
     bool remote_allowed = true;
     // Builds without the editor: the free-fly camera renders the view even
