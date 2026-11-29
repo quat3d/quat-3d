@@ -45,7 +45,10 @@ foreach(required
         # quat-pack's engine root (P4).
         share/quat3d/scripts/package-release.sh
         share/quat3d/scripts/smoke-test-package.sh
-        share/quat3d/packaging/game)
+        share/quat3d/scripts/make-icns.sh
+        share/quat3d/packaging/game
+        # The quat-3d icon set games' bundles default to (#236).
+        share/quat3d/assets/branding/png/quat-3d-1024.png)
     if(NOT EXISTS "${PREFIX}/${required}")
         message(FATAL_ERROR "the installed SDK lacks ${required}")
     endif()

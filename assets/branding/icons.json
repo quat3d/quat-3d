@@ -1,0 +1,27 @@
+{
+  "source": "quat-3d.svg",
+  "source_sha256": "2d41d6f6ae5278e7e3e774bd25280b0de9fe448b96372e8e175c8308281590c6",
+  "renderer": "rsvg-convert version 2.58.0",
+  "png": {
+    "16": "2f84a9b7d40b7a35c160d78cc814b6b7262f2bfc7f2913d6e8fd105f1392adc4",
+    "24": "51bfe529aaea29bca47b60a87764086b5641b9d31cb20a8d401b0a49c378d697",
+    "32": "d3fab6dafcb3eea4f9ee7c25edec5d1526b3973695f7cef2cb27a0c9bc6675ff",
+    "48": "8daca40480ba05794f94efaeacbf194f74043d1103d92f04142d1632d3fdc25e",
+    "64": "71293cb8ff97036aecef1d6406eeb65e6f5b509942fe17a715ebca35de70bfc0",
+    "128": "ef3f7124aae8c815a8675dd0b817ed4d8bfe71c2aead8c2e604da35a8c5a3038",
+    "256": "bf6f17429f0d483fa866aa2617ff116fb838f123337c3b2f01dc1a843181b280",
+    "512": "264f287ec6e976c8fac863b6dcea50ff4fd64ddad17f0b882273ef7627ecc189",
+    "1024": "f7810cdaf7579e008b8f8f049ecb87a49560590429398f36856eac321ca909ea"
+  },
+  "ico": {
+    "sizes": [
+      16,
+      24,
+      32,
+      48,
+      64,
+      256
+    ],
+    "sha256": "8b34ac21599aa7d7864dfac610a23c1a86f4f67e26ed4af4a5aa5c575000160c"
+  }
+}

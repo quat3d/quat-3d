@@ -18,6 +18,7 @@ if(ENGINE_EDITOR)
         asset_browser.cpp
         animation_preview.cpp
         physics_debug.cpp
+        mouse_look.cpp
         picking.cpp
         audio_inspector.cpp
         script_inspector.cpp

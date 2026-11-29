@@ -259,10 +259,17 @@ the sample game, `coin-collector-<version>-<os>`, packaged with `quat-pack`
 |---|---|
 | `quat-3d-<version>-linux-x64.tar.gz` | `tar xzf quat-3d-*-linux-x64.tar.gz && ./quat-3d-*/game`. Needs the system Vulkan loader and a Vulkan 1.3 driver (Mesa or NVIDIA; `sudo apt install libvulkan1 mesa-vulkan-drivers`); the C++ runtime ships in `lib/`. Built on Ubuntu 24.04: needs glibc 2.39+ (Ubuntu 24.04, Debian 13, Fedora 40 or newer). |
 | `quat-3d-<version>-windows-x64.zip` | Unzip, run `game.exe`. Needs a current GPU driver (it provides `vulkan-1.dll`); the libraries and MSVC runtime are in the folder. The build is not code-signed: SmartScreen → *More info* → *Run anyway*. |
-| `quat-3d-<version>-macos-arm64.zip` | Unzip and double-click `Quat3D.app`. The app is ad-hoc signed but not notarized (signing is ROADMAP P7), so Gatekeeper blocks the first launch: dismiss the dialog, then **System Settings → Privacy & Security → *Open Anyway*** (macOS 15+; on macOS 14 right-click → Open also works) — or run `xattr -dr com.apple.quarantine Quat3D.app` once. MoltenVK and the Vulkan loader are inside the app. Apple Silicon, macOS 15 or later today (the bundled Vulkan libraries come from Homebrew; the engine itself targets macOS 14). |
+| `quat-3d-<version>-macos-arm64.zip` | Unzip and double-click `quat-3d.app`. The app is ad-hoc signed but not notarized (signing is ROADMAP P7), so Gatekeeper blocks the first launch: dismiss the dialog, then **System Settings → Privacy & Security → *Open Anyway*** (macOS 15+; on macOS 14 right-click → Open also works) — or run `xattr -dr com.apple.quarantine quat-3d.app` once. MoltenVK and the Vulkan loader are inside the app. Apple Silicon, macOS 15 or later today (the bundled Vulkan libraries come from Homebrew; the engine itself targets macOS 14). |
+
+Every build carries the quat-3d icon (one source,
+[`assets/branding/quat-3d.svg`](assets/branding/quat-3d.svg)): the macOS app
+has it in the Dock, Finder and Launchpad, the Windows executables in
+Explorer, the taskbar and Alt-Tab, and the window shows it at runtime. On
+Linux, `./install-desktop-entry.sh` in the unpacked folder adds quat-3d with
+its icon to your application menu.
 
 Environment variables (see [Running](#running)) work with the packaged game
-too; on macOS launch `Quat3D.app/Contents/MacOS/game` from Terminal to set
+too; on macOS launch `quat-3d.app/Contents/MacOS/game` from Terminal to set
 them. The game looks for its data (`assets/`, `cooked/shaders/`) next to the
 executable — or in `QUAT_ASSET_ROOT` — so keep the unpacked folder together.
 
@@ -298,6 +305,15 @@ CMake options:
 | `ENGINE_PROFILE` | `ON` for Debug / RelWithDebInfo and the `release` preset, else `OFF` | Compile in the [Tracy](https://github.com/wolfpld/tracy) profiler client (on demand: no cost until a viewer connects) — see [Profiling](#profiling) |
 | `ENGINE_PACKAGE_BUILD` | `OFF` | Release archives: no source-tree paths compiled in |
 | `ENGINE_WERROR` | `OFF` (CI: `ON`) | Treat compiler warnings in the engine's own code as errors |
+
+`cmake --install build/<preset> --prefix <dir> --component desktop` installs
+an editor build as a desktop application (a plain `cmake --install`, which
+makes an SDK prefix, leaves it out):
+`quat-3d.app` with its icon on macOS, `bin/quat-3d` plus
+`share/applications/quat-3d.desktop` and hicolor icons on Linux,
+`bin/quat-3d.exe` on Windows. The icon PNGs and `.ico` are generated from the
+SVG with `python3 -I scripts/gen-branding-icons.py` (needs `rsvg-convert`);
+the `branding_icons` test fails when they no longer match it.
 
 ### Linux
 
@@ -656,15 +672,15 @@ enough to drive the engine from Claude Code; no Rust toolchain is needed.
 
 1. Unpack the archive. `quat-mcp` is next to the game on Linux
    (`quat-mcp`) and Windows (`quat-mcp.exe`). On macOS it is inside the app,
-   at `Quat3D.app/Contents/MacOS/quat-mcp`; run
-   `xattr -dr com.apple.quarantine Quat3D.app` once so it may start.
+   at `quat-3d.app/Contents/MacOS/quat-mcp`; run
+   `xattr -dr com.apple.quarantine quat-3d.app` once so it may start.
 2. Start the game with the remote-control endpoint on port 7878:
 
    | OS | Command |
    |---|---|
    | Linux | `QUAT_REMOTE=1 ./game` |
    | Windows (PowerShell) | `$env:QUAT_REMOTE=1; .\game.exe` |
-   | macOS | `QUAT_REMOTE=1 ./Quat3D.app/Contents/MacOS/game` |
+   | macOS | `QUAT_REMOTE=1 ./quat-3d.app/Contents/MacOS/game` |
 
 3. Connect Claude Code to the bundled server, in one of two ways:
 
@@ -680,7 +696,7 @@ enough to drive the engine from Claude Code; no Rust toolchain is needed.
      - `quat_mcp_command`: the absolute path of the bundled `quat-mcp`;
      - `engine_port`: `7878`;
      - `project_root`: the game's data folder. That is the unpacked folder,
-       or `Quat3D.app/Contents/Resources` on macOS. `asset_fetch` saves the
+       or `quat-3d.app/Contents/Resources` on macOS. `asset_fetch` saves the
        models it downloads there, so the game can load them.
 
      The skills appear as `/quat-3d:build-level`, `/quat-3d:tune-look` and

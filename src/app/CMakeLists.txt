@@ -175,3 +175,6 @@ if(NOT ENGINE_PACKAGE_BUILD)
         QUAT_BUILD_TREE_ROOT="${PROJECT_SOURCE_DIR}"
         QUAT_BUILD_TREE_SHADER_DIR="${PROJECT_SOURCE_DIR}/cooked/shaders")
 endif()
+
+# The executables' icon and the editor's desktop install (#236).
+include(${PROJECT_SOURCE_DIR}/cmake/QuatDesktop.cmake)

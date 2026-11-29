@@ -18,9 +18,13 @@ add_executable(engine_tests
     support/alloc_probe.cpp
     support/gpu_context.cpp
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${ENGINE_TEST_SOURCES})
+# SDL3: the fly-look tests (#235) build SDL events and run the camera's event
+# handling, without SDL_Init (calls on a null window fail harmlessly).
+target_link_libraries(engine_tests PRIVATE SDL3::SDL3)
 target_link_libraries(engine_tests PRIVATE
     engine_flags engine_editor_build engine_core engine_input engine_rhi engine_asset engine_scene
     engine_renderer engine_physics engine_animation engine_terrain engine_nav engine_net
@@ -188,6 +192,29 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capture_test.py)
 else()
     message(WARNING "check_capture_guards: no Python 3 interpreter; not registered")
+endif()
+
+# The quat-3d icon set (#236): every generated size exists and matches the SVG
+# it was rendered from (scripts/gen-branding-icons.py --check).
+if(Python3_Interpreter_FOUND)
+    add_test(NAME branding_icons
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/gen-branding-icons.py --check)
+    # Windows: the executables embed the icon (packaging/windows/quat-3d.rc.in).
+    if(WIN32)
+        add_test(NAME exe_icon_resource
+            COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-exe-icon.py
+                    $<TARGET_FILE:game> $<TARGET_FILE:quat-player>
+                    $<TARGET_FILE:quat-player-shipping>)
+    endif()
+endif()
+# The editor's desktop install (#236, cmake/QuatDesktop.cmake): the .app with
+# AppIcon.icns, the .desktop entry and hicolor icons, or the .exe with its icon.
+if(ENGINE_EDITOR AND NOT ENGINE_PACKAGE_BUILD)
+    add_test(NAME desktop_install
+        COMMAND ${CMAKE_COMMAND} -DBUILD=${CMAKE_BINARY_DIR}
+                -DPREFIX=${CMAKE_CURRENT_BINARY_DIR}/desktop_install -DCONFIG=$<CONFIG>
+                -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DPYTHON=${Python3_EXECUTABLE}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/desktop_install_test.cmake)
 endif()
 
 # Game packages carry the engine's LICENSE and THIRD_PARTY_NOTICES.md (#122):

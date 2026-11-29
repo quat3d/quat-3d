@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- quat-3d logo: an isometric cube with a "Q" tail (a rotation's orbit).
+     Source of every icon size: scripts/gen-branding-icons.py renders it. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#26357a"/>
+      <stop offset="1" stop-color="#0e1438"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/>
+  <g stroke-linejoin="round">
+    <polygon points="500,184 774,342 500,500 226,342" fill="#ffffff"/>
+    <polygon points="226,342 500,500 500,816 226,658" fill="#8fd3ff"/>
+    <polygon points="500,500 774,342 774,658 500,816" fill="#3b8cf0"/>
+  </g>
+  <line x1="676" y1="700" x2="846" y2="870" stroke="#ff8a2a" stroke-width="124"
+        stroke-linecap="round"/>
+</svg>

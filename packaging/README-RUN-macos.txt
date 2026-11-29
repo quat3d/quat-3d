@@ -7,14 +7,14 @@ The app is ad-hoc signed but not notarized, so the first launch of a
 downloaded copy is blocked by Gatekeeper ("Apple could not verify ..." /
 "cannot be opened"). Allow it once, either way:
 
-  - Double-click Quat3D.app, dismiss the dialog, then open
+  - Double-click quat-3d.app, dismiss the dialog, then open
     System Settings -> Privacy & Security, scroll to Security and click
-    "Open Anyway" next to Quat3D, and confirm (macOS 15 and later; on
+    "Open Anyway" next to quat-3d, and confirm (macOS 15 and later; on
     macOS 14, right-click the app -> Open -> Open also works).
   - Or, in Terminal, remove the download quarantine flag (also fixes an
     "is damaged and can't be opened" message):
 
-        xattr -dr com.apple.quarantine Quat3D.app
+        xattr -dr com.apple.quarantine quat-3d.app
 
 After that it opens normally with a double-click.
 
@@ -33,7 +33,7 @@ Options (environment variables)
 Launch the executable inside the bundle from Terminal to use them (and to
 see the log):
 
-    QUAT_TERRAIN=1 ./Quat3D.app/Contents/MacOS/game
+    QUAT_TERRAIN=1 ./quat-3d.app/Contents/MacOS/game
 
     QUAT_DEMO=mountain                    the mountain-forest showcase
     QUAT_TIME=2026-06-21T21:30+02:00      a world clock at that date and time
@@ -42,7 +42,7 @@ see the log):
                                           QUAT_TIME_SCALE=<n> its speed (0 = frozen)
     QUAT_HDRI=hdri/sky.hdr                light the scene with a Radiance .hdr
                                           panorama (path relative to
-                                          Quat3D.app/Contents/Resources)
+                                          quat-3d.app/Contents/Resources)
     QUAT_TERRAIN=1                        add a procedural terrain tile
     QUAT_PHYSICS=1                        physics demo scene
     QUAT_CHARACTER=1                      character-controller demo
@@ -53,18 +53,18 @@ see the log):
     QUAT_NO_VSYNC=1                       uncapped frame rate
     QUAT_NO_AUDIO=1                       mute (no playback device)
     QUAT_ASSET_ROOT=<dir>                 data directory (assets/ + cooked/shaders/);
-                                          default: Quat3D.app/Contents/Resources
+                                          default: quat-3d.app/Contents/Resources
 
 AI assistants (Claude Code)
 ---------------------------
-Quat3D.app/Contents/MacOS/quat-mcp is the MCP server that lets Claude Code
-drive the running game. Run `xattr -dr com.apple.quarantine Quat3D.app`
+quat-3d.app/Contents/MacOS/quat-mcp is the MCP server that lets Claude Code
+drive the running game. Run `xattr -dr com.apple.quarantine quat-3d.app`
 once so it may start. Then start the game with the endpoint, and register
 the server by its absolute path (the token needs no setup):
 
-    QUAT_REMOTE=1 ./Quat3D.app/Contents/MacOS/game
-    claude mcp add quat-3d -- "$PWD/Quat3D.app/Contents/MacOS/quat-mcp" \
-      --project-root "$PWD/Quat3D.app/Contents/Resources"
+    QUAT_REMOTE=1 ./quat-3d.app/Contents/MacOS/game
+    claude mcp add quat-3d -- "$PWD/quat-3d.app/Contents/MacOS/quat-mcp" \
+      --project-root "$PWD/quat-3d.app/Contents/Resources"
 
 --project-root is where asset_fetch saves downloaded models.
 
@@ -77,7 +77,7 @@ value.
 Troubleshooting
 ---------------
 - Gatekeeper refuses to open the app: see "Run" above.
-- Nothing happens on launch: run Quat3D.app/Contents/MacOS/game from
+- Nothing happens on launch: run quat-3d.app/Contents/MacOS/game from
   Terminal to read the error. The "[rhi] driver:" line at startup names the
   Vulkan driver that loaded and its version (VK_LOADER_DEBUG=driver shows
   how the loader chose it).
@@ -91,5 +91,5 @@ Troubleshooting
 
       env -u VK_DRIVER_FILES -u VK_ICD_FILENAMES -u VK_ADD_DRIVER_FILES \
           -u VK_LOADER_DRIVERS_SELECT -u VK_LOADER_DRIVERS_DISABLE \
-          ./Quat3D.app/Contents/MacOS/game
+          ./quat-3d.app/Contents/MacOS/game
 - "no data directory ... found": the bundle was modified; extract it again.
