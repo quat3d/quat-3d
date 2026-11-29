@@ -5,6 +5,10 @@
 #
 #   QUAT3D_SDK_STABLE_HEADERS   the stable API, covered by the versioning
 #                               policy in docs/sdk.md.
+#   QUAT3D_SDK_GENERATED_STABLE_HEADERS
+#                               stable API generated at configure time into
+#                               ENGINE_GENERATED_INCLUDE (engine/version.hpp,
+#                               from cmake/version.hpp.in), installed from there.
 #   QUAT3D_SDK_SUPPORT_HEADERS  headers the stable ones include (their types
 #                               appear in stable signatures and components).
 #                               Installed and versioned like the stable set;
@@ -17,7 +21,8 @@
 # Graphics-API headers (engine/rhi/*, engine/renderer/*_pass.hpp,
 # vulkan/vulkan.h, vk_mem_alloc.h) are never installed: a game that needs
 # rendering access gets a minimal Vulkan-free interface promoted into this set.
-# engine/version.hpp is generated (cmake/version.hpp.in) and installed too.
+# docs/sdk.md's "What is stable" table lists the same sets (sdk_docs_check,
+# cmake/CheckSdkDocs.cmake).
 set(QUAT3D_SDK_STABLE_HEADERS
     engine/core/error.hpp
     engine/core/json_fields.hpp
@@ -69,4 +74,8 @@ set(QUAT3D_SDK_SUPPORT_HEADERS
     engine/scene/animation_system.hpp
     engine/terrain/generator.hpp)
 
+set(QUAT3D_SDK_GENERATED_STABLE_HEADERS
+    engine/version.hpp)
+
+# The headers under include/ (the generated ones are installed separately).
 set(QUAT3D_SDK_HEADERS ${QUAT3D_SDK_STABLE_HEADERS} ${QUAT3D_SDK_SUPPORT_HEADERS})

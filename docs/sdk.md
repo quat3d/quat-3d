@@ -169,11 +169,13 @@ defaults to OFF there). Game CI never uses this mode.
 
 ## What is stable
 
-Installed headers (`cmake/Quat3dSdkHeaders.cmake`):
+Installed headers (`cmake/Quat3dSdkHeaders.cmake`, the source of truth: the
+`sdk_docs_check` test fails when this table, or the §3.4 table of
+`docs/design/cozy-builder.md`, disagrees with it):
 
 | Set | Headers |
 |---|---|
-| **Stable API** | `engine/core/{error, json_fields, log, path_confine, sim_clock, spring, utf8_path}.hpp` · `engine/input/{actions, action_map, device_state}.hpp` · `engine/scene/{components, scene, scene_io, component_json, scatter, ground_placement, camera_framing, camera_rig, navigation}.hpp` · `engine/physics/physics_world.hpp` · `engine/project/game_project.hpp` · `engine/terrain/heightmap.hpp` · `engine/remote/rpc_server.hpp` · `engine/version.hpp` |
+| **Stable API** | `engine/core/{error, json_fields, log, path_confine, sim_clock, spring, utf8_path}.hpp` · `engine/input/{actions, action_map, device_state}.hpp` · `engine/scene/{components, scene, scene_io, component_json, component_registry, scatter, ground_placement, camera_framing, camera_rig, navigation, spline}.hpp` · `engine/spline/{curve, frames, ground, network, queries, spline, stroke}.hpp` · `engine/physics/physics_world.hpp` · `engine/project/game_project.hpp` · `engine/terrain/heightmap.hpp` · `engine/remote/rpc_server.hpp` · `engine/version.hpp` (generated: version macros and `quat3d::version()`) |
 | **Support** (the stable headers include them; same versioning) | `engine/animation/{animator, clip, foot_placement, inertialization, skeleton, two_bone_ik}.hpp` · `engine/asset/{asset_manager, material_params}.hpp` · `engine/audio/audio_types.hpp` · `engine/nav/navmesh.hpp` · `engine/renderer/{grass, particles, physical_camera}.hpp` (settings structs) · `engine/scene/animation_system.hpp` · `engine/terrain/generator.hpp` |
 
 Not installed, and not API:
