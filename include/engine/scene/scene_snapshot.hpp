@@ -25,7 +25,8 @@ class Scene;
 // component (engine and game-module codecs) through its codec's `snapshot`
 // / `duplicate` hooks (component_registry.hpp), so a new component is
 // covered with no list to edit, plus the hierarchy and the derived render
-// binding no codec owns: Name, Parent, Children and MeshRenderer.
+// bindings no codec owns: Name, Parent, Children, MeshRenderer and
+// SkinnedMesh.
 // Runtime-only tags (NetDriven) and caches the systems rebuild (SplineCache)
 // are not copied.
 struct SceneSnapshot {

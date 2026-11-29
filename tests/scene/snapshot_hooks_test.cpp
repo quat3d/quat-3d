@@ -41,8 +41,9 @@ EveryComponent add_every_component(s::Scene& scene) {
         const entt::entity e = scene.create_entity(codec.name);
         const auto added = codec.apply(scene.registry(), e, json::object(), /*strict=*/false);
         EXPECT_TRUE(added.has_value()) << codec.name << ": " << (added ? "" : added.error().message);
-        EXPECT_TRUE(codec.has(scene.registry(), e)) << codec.name;
-        all.entities.emplace_back(&codec, e);
+        // A component whose defaults count as absent (an empty material
+        // override) is not added from `{}`: nothing to copy.
+        if (codec.has(scene.registry(), e)) all.entities.emplace_back(&codec, e);
     }
     return all;
 }
@@ -159,6 +160,26 @@ TEST(SnapshotHooks, WeatherRoundTrips) {
     EXPECT_FLOAT_EQ(back.temperature_c, -3.0F);
 }
 
+// The bindings no codec owns: the resolved MeshRenderer and SkinnedMesh.
+TEST(SnapshotHooks, ResolvedMeshBindingsSurvivePlayStopAndDuplicate) {
+    s::Scene scene;
+    entt::registry& r = scene.registry();
+    const entt::entity e = scene.create_entity("hero");
+    r.emplace<s::MeshRenderer>(e);
+    r.emplace<s::SkinnedMesh>(e).joint_matrices.resize(3, glm::mat4(2.0F));
+
+    const s::SceneSnapshot snapshot = s::capture_scene(scene);
+    r.remove<s::MeshRenderer, s::SkinnedMesh>(e);
+    s::restore_scene(scene, snapshot);
+    ASSERT_TRUE(r.all_of<s::MeshRenderer>(e));
+    ASSERT_TRUE(r.all_of<s::SkinnedMesh>(e));
+    EXPECT_EQ(r.get<s::SkinnedMesh>(e).joint_matrices.size(), 3U);
+
+    const entt::entity copy = s::duplicate_entity(scene, e);
+    ASSERT_TRUE((r.all_of<s::MeshRenderer, s::SkinnedMesh>(copy)));
+    EXPECT_EQ(r.get<s::SkinnedMesh>(copy).joint_matrices.size(), 3U);
+}
+
 // The dynamic mesh's resolved runtime goes with it through Play/Stop, but a
 // duplicate resolves its own (it must not share the source's collider body).
 TEST(SnapshotHooks, DuplicateResolvesItsOwnDynamicMesh) {
@@ -179,7 +200,7 @@ TEST(SnapshotHooks, DuplicateResolvesItsOwnDynamicMesh) {
     EXPECT_EQ(r.get<s::DynamicMeshRuntime>(e).resolved_version, 4U);
 
     const entt::entity copy = s::duplicate_entity(scene, e);
-    ASSERT_TRUE(r.all_of<s::DynamicMesh, s::DynamicMeshRuntime>(copy));
+    ASSERT_TRUE((r.all_of<s::DynamicMesh, s::DynamicMeshRuntime>(copy)));
     EXPECT_EQ(r.get<s::DynamicMeshRuntime>(copy).body, s::DynamicMeshRuntime{}.body);
     EXPECT_EQ(r.get<s::DynamicMeshRuntime>(copy).resolved_version, 0U);
     EXPECT_EQ(r.get<s::DynamicMeshRuntime>(e).body, 12U); // the source keeps its body
@@ -228,7 +249,7 @@ TEST(SnapshotHooks, GameModuleComponentsAreCovered) {
 
     r.get<Lantern>(e).light_handle = 9U;
     const entt::entity copy = s::duplicate_entity(scene, e);
-    ASSERT_TRUE(r.all_of<Lantern, LanternLit>(copy));
+    ASSERT_TRUE((r.all_of<Lantern, LanternLit>(copy)));
     EXPECT_FLOAT_EQ(r.get<Lantern>(copy).brightness, 3.5F);
     EXPECT_EQ(r.get<Lantern>(copy).light_handle, 0U);
     EXPECT_EQ(r.get<Lantern>(e).light_handle, 9U) << "the source is untouched";

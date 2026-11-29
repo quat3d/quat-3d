@@ -131,7 +131,11 @@ TEST(ComponentRegistry, RefusesInvalidRegistrations) {
     for (const bool keep_snapshot : {false, true}) {
         s::ComponentCodec no_copy = beacon_codec();
         no_copy.name = "no_copy";
-        (keep_snapshot ? no_copy.duplicate : no_copy.snapshot) = nullptr;
+        if (keep_snapshot) {
+            no_copy.duplicate = nullptr;
+        } else {
+            no_copy.snapshot = nullptr;
+        }
         const auto refused = registry.add(std::move(no_copy));
         ASSERT_FALSE(refused);
         EXPECT_NE(refused.error().message.find("`snapshot` and `duplicate`"), std::string::npos)

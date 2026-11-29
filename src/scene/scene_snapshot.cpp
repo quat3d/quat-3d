@@ -21,8 +21,9 @@ namespace {
 }
 
 // The scene structure no codec owns: the hierarchy (Name is set and
-// Parent / Children rebuilt by Duplicate itself) and the MeshRenderer that
-// the mesh, primitive and dynamic-mesh components resolve to.
+// Parent / Children rebuilt by Duplicate itself), and the bindings the mesh,
+// primitive and dynamic-mesh components resolve to (MeshRenderer, and
+// SkinnedMesh for a skinned glTF mesh).
 template <typename T>
 void copy_all(const entt::registry& from, entt::registry& to) {
     for (const auto [e, component] : from.view<const T>().each()) to.emplace<T>(e, component);
@@ -33,6 +34,15 @@ void copy_structure(const entt::registry& from, entt::registry& to) {
     copy_all<scene::Parent>(from, to);
     copy_all<scene::Children>(from, to);
     copy_all<scene::MeshRenderer>(from, to);
+    copy_all<scene::SkinnedMesh>(from, to);
+}
+
+template <typename T>
+void duplicate_one(entt::registry& r, entt::entity source, entt::entity copy) {
+    if (const T* c = r.try_get<T>(source)) {
+        const T value = *c; // copy first: emplacing may move the pool
+        r.emplace_or_replace<T>(copy, value);
+    }
 }
 
 // Every registered component, through its codec's snapshot hook.
@@ -87,10 +97,8 @@ entt::entity duplicate_entity(scene::Scene& scene, entt::entity source) {
     }
     const entt::entity copy = scene.create_entity(label + " copy");
 
-    if (const auto* mr = r.try_get<scene::MeshRenderer>(source)) {
-        const scene::MeshRenderer value = *mr; // copy first: emplacing may move the pool
-        r.emplace_or_replace<scene::MeshRenderer>(copy, value);
-    }
+    duplicate_one<scene::MeshRenderer>(r, source, copy);
+    duplicate_one<scene::SkinnedMesh>(r, source, copy);
     // Every registered component; each codec resets what the copy must not
     // share with its source.
     const ComponentRegistry& components = component_registry();
