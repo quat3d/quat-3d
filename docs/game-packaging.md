@@ -194,7 +194,9 @@ the target and the build id.
 
 ## How CI and MCP trigger it
 
-- **CI**: the release workflow's `game` job builds `quat-player` and
+- **CI**: the release workflow's `game` job builds coin-collector's own
+  players (`coin-collector` and the `coin-collector-shipping` that
+  `--config shipping`, the default, packages; G17.1 `quat_add_game`) and
   `quat-pack`, packages `games/coin-collector` on Linux, Windows and macOS,
   smoke-tests each package (unpacked under a non-ASCII path, launched
   headless for 30 frames, start scene loaded, screenshot written) and uploads
