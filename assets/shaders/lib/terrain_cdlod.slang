@@ -292,6 +292,34 @@ public CdlodVertex cdlod_vertex<D : ICdlodData>(D d, CdlodHeader h, CdlodPatch p
     return v;
 }
 
+// Horizon apron (far field only): the outer CDLOD_APRON_START of the view
+// distance is stretched radially, smoothly from 1x to CDLOD_APRON_STRETCH x
+// at the horizon cut, so the terrain's outer edge sits almost on the true
+// horizon instead of ending in a silhouette with sky-view ground below it.
+// A function of the eye-relative position only, so shared vertices stay
+// shared (no cracks). Draws keep the unstretched depth (cdlod_apron_clip):
+// ordering, the far plane and near-plane precision are unchanged.
+public static const float CDLOD_APRON_START = 0.85;
+public static const float CDLOD_APRON_STRETCH = 64.0;
+
+public float3 cdlod_apron(CdlodHeader h, float3 rel) {
+    if ((h.flags & CDLOD_FLAG_FAR_FIELD) == 0 || h.far_count == 0) return rel;
+    const float r = length(rel.xz);
+    const float r0 = CDLOD_APRON_START * h.view_distance;
+    if (r <= r0) return rel;
+    const float t = saturate((r - r0) / max(h.view_distance - r0, 1.0));
+    const float stretched = r + (r - r0) * (CDLOD_APRON_STRETCH - 1.0) * t * t;
+    return float3(rel.x * (stretched / r), rel.y, rel.z * (stretched / r));
+}
+
+// Clip position of an apron vertex: x, y (and w) of the stretched position,
+// depth of the unstretched one.
+public float4 cdlod_apron_clip(float4x4 view_proj, float3 rel, float3 apron) {
+    const float4 c = mul(view_proj, float4(apron, 1.0));
+    const float4 o = mul(view_proj, float4(rel, 1.0));
+    return float4(c.xy, o.z / max(o.w, 1e-6) * c.w, c.w);
+}
+
 // Patch grid vertex of a vertex id (17 x 17, row-major).
 public uint2 cdlod_grid_vertex(uint id) {
     const uint n = CDLOD_PATCH_QUADS + 1;
