@@ -189,6 +189,9 @@ for row in "${SCENE_TABLE[@]}"; do
       # cd/m²) still glows; the box is around it in the showcase camera.
       sunset) check_args+=(--glow-box 0.156,0.361,0.375,0.694 --min-glow-peak 235
                            --min-halo 1.03) ;;
+      # #142 / #211: the back-lit cinematic hero shot stays readable (master
+      # 114.7; an EV-driven dusk curve crushed it to 90.3).
+      cinematic) check_args+=(--min-mean-luma 100) ;;
     esac
     if ! python3 "$ROOT/scripts/check_capture.py" --print-mean "${check_args[@]}" "$ppm" \
         >>"$log" 2>&1; then

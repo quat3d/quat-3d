@@ -65,7 +65,7 @@ constexpr std::array k_core_fields = {
                       &field_ref<&S::exposure, &ExposureSettings::adaptive_key>},
     RenderSettingDesc{"exposure", "dusk_compensation_ev", "dusk compensation", T::number, -3.0F,
                       0.0F, -0.75F, "EV",
-                      "Expose golden hour and dusk darker than noon, as photographers do; 0 = off",
+                      "Expose golden hour and dusk (sun +6 to -6 deg) darker than noon; 0 = off",
                       &field_ref<&S::exposure, &ExposureSettings::dusk_compensation_ev>},
     RenderSettingDesc{"exposure", "center_weight", "centre weighting", T::number, 0.0F, 1.0F,
                       0.75F, "", "Meter the centre of the frame more than its edges; 0 = even",

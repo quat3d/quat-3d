@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -81,7 +82,10 @@ struct ExposureMetering {
     float adaptation_tau = 1.1F;    // seconds
     float key            = 0.18F;
     bool  adaptive_key   = true;
-    float dusk_compensation_ev = -0.75F; // photometry::dusk_compensation_ev
+    float dusk_compensation_ev = -0.75F; // weighted by photometry::dusk_weight
+    // The sun's elevation (degrees) this frame; NaN without a sun (no dusk
+    // compensation).
+    float sun_elevation_deg = std::numeric_limits<float>::quiet_NaN();
     float min_ev100      = -14.0F;
     float max_ev100      = 20.0F;
     float low_percent    = 0.10F;

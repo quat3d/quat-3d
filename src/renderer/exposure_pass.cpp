@@ -57,7 +57,7 @@ struct AverageParams {
     float log_inv_pre_exposure;
     float reset;
     float weight_one; // photometry::metering_weight_one
-    float dusk_ev;    // photometry::dusk_compensation_ev
+    float dusk_ev;    // dusk compensation x photometry::dusk_weight
 };
 static_assert(sizeof(AverageParams) == 64);
 
@@ -268,7 +268,8 @@ ExposurePass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr, VkE
                      -std::log2(std::max(pre, 1e-30F)),
                      metering.reset ? 1.0F : 0.0F,
                      hp.weight_one,
-                     std::clamp(finite_or(metering.dusk_compensation_ev, 0.0F), -3.0F, 0.0F)};
+                     std::clamp(finite_or(metering.dusk_compensation_ev, 0.0F), -3.0F, 0.0F) *
+                         photometry::dusk_weight(metering.sun_elevation_deg)};
 
     graph.add_pass("exposure", rhi::PassType::compute)
         .reads(hdr, rhi::ResourceUsage::sampled_compute)

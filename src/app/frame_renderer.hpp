@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -194,6 +195,9 @@ struct FrameScene {
     glm::mat4 jittered_vp{1.0F};     // jittered view-projection
     glm::mat4 jittered_inv_vp{1.0F};
     engine::renderer::DirectionalLightParams       light;
+    // The sun's elevation in degrees (the HDRI's, world clock's or scene's
+    // sun); NaN without one. Drives the dusk exposure compensation (#211).
+    float sun_elevation_deg = std::numeric_limits<float>::quiet_NaN();
     std::vector<engine::renderer::GpuLight>        point_lights;
     std::vector<engine::renderer::DrawItem>        draws;             // opaque
     std::vector<engine::renderer::DrawItem>        transparent_draws; // back-to-front

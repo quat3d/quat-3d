@@ -10,6 +10,8 @@ they exist to reject:
   - sunset dca5a19b (#211): the emissive cube a flat yellow hexagon (peak
     luma 215, halo ratio 1.00) and the frame brighter than noon (145.6 vs
     141.5);
+  - cinematic 928f4a23 (#214's first head): crushed to mean 90.3 (master
+    114.7) by a dusk curve that read the shaded forest as a sunset;
 and against plausible good frames (a starlit ground a few luma above black;
 a dusk ground darker than noon's ~134). ci-screenshots.sh passes the same
 thresholds; keep them in sync.
@@ -31,6 +33,7 @@ TWILIGHT_MAX_GROUND = 120.0  # ci-screenshots.sh twilight) --max-ground-luma
 SUNSET_GLOW_BOX = (0.156, 0.361, 0.375, 0.694)  # ci-screenshots.sh sunset) --glow-box
 SUNSET_MIN_PEAK = 235.0  # ...--min-glow-peak
 SUNSET_MIN_HALO = 1.03   # ...--min-halo
+CINEMATIC_MIN_MEAN = 100.0  # ci-screenshots.sh cinematic) --min-mean-luma
 
 
 def frame(sky, ground, spread, seed=1):
@@ -119,6 +122,21 @@ class SunsetGlowGuard(unittest.TestCase):
     def test_accepts_the_glowing_cube_of_725a4fb1(self):
         # Pre-#127 sunset: peak 254, halo ratio 1.06.
         self.assertIsNone(sunset_glow(cube_frame(peak=254, halo_gain=1.06)))
+
+
+class CinematicExposureGuard(unittest.TestCase):
+    def cinematic(self, data):
+        return check_capture.check(WIDTH, HEIGHT, data, False, min_mean_luma=CINEMATIC_MIN_MEAN)
+
+    def test_rejects_the_crushed_cinematic_of_928f4a23(self):
+        # #214's first head: sky ~150 over a dark forest, mean 90.3.
+        reason = self.cinematic(frame(sky=150, ground=21, spread=10))
+        self.assertIsNotNone(reason)
+        self.assertIn("underexposed", reason)
+
+    def test_accepts_the_cinematic_of_master(self):
+        # Master (16f1d593): mean 114.7.
+        self.assertIsNone(self.cinematic(frame(sky=170, ground=50, spread=20)))
 
 
 class TimeOfDayOrder(unittest.TestCase):

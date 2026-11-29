@@ -28,17 +28,23 @@
 // under a clear-sky noon) so a sunlit scene keeps the configured key and
 // every dimmer one is shown dimmer (a night stays a night).
 //
-// On top of it, an exposure compensation curve over the metered EV100, as
-// Unreal's auto exposure has (the "Exposure Compensation Curve" of its
-// post-process settings): Krawczyk's lightness model treats a 3 klux sunset
-// as daylight (~0.2 EV under noon), but photographers expose golden hour
-// and dusk under their average so the sky keeps its colour and lights
-// glow; the ANSI exposure guide (ANSI PH2.7-1986) lists "sunsets and
-// skylines" at EV100 12-14 against 15 for a sunlit scene. The curve applies
-// `dusk_compensation_ev` between EV100 6 and 12.5 (the low sun to civil
-// twilight), fading to 0 at 14.5 (daylight) and at 2 (deeper dusk, where
-// Krawczyk's key darkens faster than the curve recedes, so the total still
-// darkens monotonically with the scene).
+// On top of it, an exposure compensation for golden hour and dusk, as
+// Unreal's auto exposure biases exposure by a curve (the "Exposure
+// Compensation Curve" of its post-process settings): Krawczyk's lightness
+// model treats a 3 klux sunset as daylight (~0.2 EV under noon), but
+// photographers expose the low sun under its average so the sky keeps its
+// colour and lights glow; the ANSI exposure guide (ANSI PH2.7-1986) lists
+// "sunsets and skylines" at EV100 12-14 against 15 for a sunlit scene. The
+// curve runs over the sun's elevation, which defines those periods (golden
+// hour from ~6 deg above the horizon, blue hour to -6 deg), not over the
+// metered EV: a forest in shade under a high sun meters like a sunset but is
+// lit like noon (#211's cinematic). `dusk_compensation_ev` applies in full
+// from +6 to -6 deg, fading to 0 at +10 deg (day) and at -9 deg (early
+// nautical twilight, the sky down to ~0.04 cd/m²): there Krawczyk's key
+// still darkens by more than 0.5 EV a degree while the curve recedes by
+// 0.25, so the total darkens monotonically as the sun sets (below ~-10 deg
+// Krawczyk's key flattens toward its floor and a slower fade would brighten
+// the night).
 
 #include <array>
 #include <cstdint>
@@ -136,19 +142,19 @@ inline constexpr float k_adaptive_key_reference_nits =
 // `adaptive` is off.
 [[nodiscard]] float adaptive_key(float adapted_units, float user_key, bool adaptive);
 
-// The dusk exposure compensation curve (see the header comment): EV100
-// knots where the compensation starts, reaches `dusk_ev`, leaves it and
-// ends, from dark to bright.
-inline constexpr std::array<float, 4> k_dusk_curve_ev100 = {2.0F, 6.0F, 12.5F, 14.5F};
+// The dusk compensation curve (see the header comment): sun elevations in
+// degrees where it starts, reaches full weight, leaves it and ends, from
+// below the horizon up.
+inline constexpr std::array<float, 4> k_dusk_sun_elevation_deg = {-9.0F, -6.0F, 6.0F, 10.0F};
 inline constexpr float k_default_dusk_compensation_ev = -0.75F;
-// The compensation (EV, <= 0 for dusk_ev <= 0) for an adapted luminance.
-[[nodiscard]] float dusk_compensation_ev(float adapted_units, float dusk_ev);
+// The curve's weight (0..1) at a sun elevation; 0 without a sun (NaN).
+[[nodiscard]] float dusk_weight(float sun_elevation_deg);
 
 // The auto exposure (HDR units, before compensation_ev) of an adapted
-// luminance: the adaptive key times the dusk curve over the luminance,
-// clamped to the EV100 range [min_ev100, max_ev100].
+// luminance: the adaptive key times 2^dusk_ev (the dusk compensation
+// already weighted by dusk_weight), clamped to the EV100 range
+// [min_ev100, max_ev100].
 [[nodiscard]] float auto_exposure(float adapted_units, float user_key, bool adaptive,
-                                  float min_ev100, float max_ev100,
-                                  float dusk_ev = k_default_dusk_compensation_ev);
+                                  float min_ev100, float max_ev100, float dusk_ev = 0.0F);
 
 } // namespace engine::renderer::photometry
