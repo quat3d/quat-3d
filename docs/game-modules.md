@@ -208,6 +208,16 @@ module's map may not redefine an action or context: a clash is an error.
   Tests and headless tools can use `make_headless_dynamic_meshes()`: a store
   that keeps and versions meshes but never draws them.
 
+  The `dynamic_mesh` component's header is not installed, so a module puts
+  the component on an entity by name through the codec
+  (`engine/scene/component_json.hpp`), with the same fields scene files use:
+
+  ```cpp
+  (void)meshes->submit("wall.12", std::move(mesh));
+  (void)engine::scene::apply_component(context.registry(), wall, "dynamic_mesh",
+                                       {{"mesh", "wall.12"}, {"collider", "mesh"}}, true);
+  ```
+
 The world clock, the weather and the season are scene components, read
 through the registry. Terrain edits (G19.1, [`terrain-edits.md`](terrain-edits.md))
 go through `engine::scene::TerrainEdits(context.registry())`: a stamp added

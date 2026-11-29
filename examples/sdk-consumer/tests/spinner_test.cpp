@@ -136,10 +136,13 @@ std::expected<void, engine::core::Error> mesh_module(engine::game::Registrar& re
                           if (!v2) return std::unexpected(v2.error());
                           const auto info = meshes->info("consumer.rock");
                           const bool removed = meshes->remove("consumer.rock");
+                          // A removed id is refused, not dangling.
+                          const bool stale_update = meshes->update_vertices("consumer.rock", 0, moved).has_value();
                           return nlohmann::json{{"versions", {*v1, *v2}},
                                                 {"vertices", info ? info->vertices : 0},
                                                 {"removed", removed},
-                                                {"left", meshes->contains("consumer.rock")}};
+                                                {"left", meshes->contains("consumer.rock")},
+                                                {"stale_update", stale_update}};
                       }});
     return {};
 }
@@ -163,6 +166,7 @@ TEST(SdkConsumer, DynamicMeshesThroughTheSdk) {
     EXPECT_GT((*out)["vertices"].get<std::size_t>(), 3U);
     EXPECT_EQ((*out)["removed"], true);
     EXPECT_EQ((*out)["left"], false);
+    EXPECT_EQ((*out)["stale_update"], false);
 }
 
 } // namespace

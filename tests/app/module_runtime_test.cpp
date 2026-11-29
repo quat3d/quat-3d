@@ -72,8 +72,11 @@ TEST(DynamicMeshes, HeadlessStoreKeepsAndVersionsMeshes) {
     EXPECT_EQ(*v2, 2U);
     EXPECT_FALSE(meshes->submit("bad id", engine::geometry::MeshData{}).has_value());
     EXPECT_TRUE(meshes->remove("rock"));
+    // A removed id: every call refuses or reports it absent, nothing dangles.
     EXPECT_FALSE(meshes->remove("rock"));
+    EXPECT_FALSE(meshes->contains("rock"));
     EXPECT_FALSE(meshes->info("rock").has_value());
+    EXPECT_FALSE(meshes->update_vertices("rock", 0, first).has_value());
 }
 
 } // namespace

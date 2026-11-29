@@ -47,6 +47,9 @@ struct DynamicMeshInfo {
     std::uint64_t hash = 0;             // geometry::mesh_hash of the latest version
 };
 
+// Only the engine implements it; games call it. ABI: new virtual functions
+// are appended after the existing ones, never inserted or reordered, so the
+// vtable layout games were built against stays valid within a minor release.
 class DynamicMeshes {
 public:
     DynamicMeshes() = default;
