@@ -130,7 +130,7 @@ notes. A prerelease without a notes file gets the generated notes only.
    4. Validates the tag.
    5. Packages the build with `scripts/package-release.sh`:
       - `quat-mcp` goes next to the game, or into
-        `Quat3D.app/Contents/MacOS/` on macOS;
+        `quat-3d.app/Contents/MacOS/` on macOS;
       - `LICENSE` goes in every archive;
       - so does a `THIRD_PARTY_NOTICES.md`, written by
         `scripts/third-party-notices.sh`. It is the repository's summary,

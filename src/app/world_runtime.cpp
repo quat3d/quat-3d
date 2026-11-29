@@ -103,6 +103,7 @@ std::optional<float> WorldRuntime::local_ground_height(float lx, float lz) const
 
 engine::remote::TerrainStatus WorldRuntime::terrain_status() const {
     engine::remote::TerrainStatus s;
+    if (terrain_pass_.cdlod().valid()) s.patches = terrain_pass_.cdlod().patch_count().value_or(0);
     const auto grow = [&s](const glm::vec3& lo, const glm::vec3& hi) {
         s.bounds_min = s.has_bounds ? glm::min(s.bounds_min, lo) : lo;
         s.bounds_max = s.has_bounds ? glm::max(s.bounds_max, hi) : hi;
@@ -118,6 +119,13 @@ engine::remote::TerrainStatus WorldRuntime::terrain_status() const {
             const glm::vec3 org = terrain_streamer_->tile_origin(coord, glm::vec3(0.0F));
             grow(glm::vec3(org.x, map.min_height, org.z),
                  glm::vec3(org.x + t, map.max_height, org.z + t));
+        }
+        if (terrain_far_) { // R27.2
+            s.far_levels_wanted = terrain_far_->level_count();
+            for (const auto& level : terrain_far_->levels()) {
+                s.far_levels_loaded += level.map.valid() ? 1U : 0U;
+            }
+            s.horizon_m = terrain_far_reach_;
         }
         return s;
     }
@@ -418,14 +426,15 @@ void WorldRuntime::update_audio(engine::scene::Scene& scene, const glm::mat4& vi
     audio_->update(scene.registry(), view, live, dt);
 }
 
-void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& camera_pos) {
+void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& camera_pos,
+                                  float dt) {
     QUAT_ZONE_N("terrain_update");
     // Terrain upkeep: single-tile mode generates async on demand; streaming
     // mode keeps a seamless tile window centred on the camera (12.4). Both
     // upload before this frame's graph builds, without pipeline stalls.
     // The pass's upkeep runs every frame, terrain or not: it frees retired
     // tiles and finished GPU jobs, and stops GPU work nobody wants any more.
-    terrain_pass_.tick();
+    terrain_pass_.tick(dt);
     terrain_anchor_ = glm::vec3(0.0F);
     terrain_snowline_ = 110.0F;
     terrain_present_ = false;
@@ -436,6 +445,7 @@ void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& 
         const auto* tf = scene.registry().try_get<engine::scene::Transform>(te);
         terrain_anchor_ = tf != nullptr ? glm::vec3(tf->world[3]) : glm::vec3(0.0F);
         terrain_snowline_ = tcomp.snowline_m;
+        terrain_pass_.set_material(tcomp.material);
 
         // #67: a configuration over the memory / droplet budget is not
         // generated (the codec rejects it; editor edits bypass the codec).
@@ -533,6 +543,7 @@ void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& 
             }
         }
     }
+    update_terrain_far(scene, camera_pos); // R27.2
     // The Terrain entity went away mid-generation: nothing wants the tile,
     // and a GPU job would not progress without the terrain pass (audit D1).
     if (!terrain_present_ && terrain_job_.valid()) abandon_terrain_job();
@@ -619,8 +630,19 @@ std::optional<engine::asset::Aabb> WorldRuntime::terrain_view_bounds(const glm::
                 hi = std::max(hi, map.max_height);
             }
         }
-        return engine::scene::streaming_window_bounds(eye, terrain_anchor_, base.tile_size_m,
-                                                      terrain_streamer_->radius(), lo, hi);
+        engine::asset::Aabb box = engine::scene::streaming_window_bounds(
+            eye, terrain_anchor_, base.tile_size_m, terrain_streamer_->radius(), lo, hi);
+        if (terrain_far_reach_ > 0.0F) {
+            // R27.2: the far field reaches the horizon. derive_clip_range takes
+            // the farthest corner, so a square of half-side reach/sqrt(2) puts
+            // the far plane just past the horizon distance.
+            const float r = terrain_far_reach_ * 0.70711F;
+            box.min = glm::min(box.min, glm::vec3(eye.x - r, box.min.y,
+                                                  eye.z - r));
+            box.max = glm::max(box.max, glm::vec3(eye.x + r, box.max.y,
+                                                  eye.z + r));
+        }
+        return box;
     }
     if (!terrain_heightmap_.valid()) return std::nullopt;
     const float half = terrain_heightmap_.tile_size_m * 0.5F;

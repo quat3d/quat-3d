@@ -112,6 +112,16 @@ JSON-RPC over loopback TCP to the engine.
   `component_json.cpp` is a dispatcher over `ComponentRegistry` (#112);
   quat-mcp `tool_groups!` / `param_groups!`. See docs/DEVELOPMENT.md,
   "Adding features without central lists".
+  - [x] **S9.7 — The last two central lists.**
+    - [x] S9.7.1: the Lua API registers its groups from `src/script/api/`
+      (one file per global table, a generated group table); `script_runtime.cpp`
+      no longer lists them. Groups are independent and expose distinct
+      names (`ScriptApiGroups` tests).
+    - [x] S9.7.2: Play / Stop snapshots through copy hooks on the component
+      codec, replacing the hand-kept `SnapshotComponents` list
+      (`engine/scene/scene_snapshot.hpp`); CameraRig, CameraRigInput and the
+      weather context round-trip, and the registry refuses a codec without
+      the hooks (`SnapshotHooks` tests).
 - [ ] **A5 — Debugging tools.** Log tail + filters (S6), Vulkan validation
   messages, frame/GPU timings, pause / single-step / time scale, entity watch,
   physics raycasts and contact queries, navmesh path queries.
@@ -619,8 +629,7 @@ JSON-RPC over loopback TCP to the engine.
       materials; generator-spec editing in the Inspector (its section shows
       the mesh id, material and collider today); a per-poll work budget for
       geometry requests (each is bounded, but many in one poll still add up
-      on the main thread); `SnapshotComponents` into the S9 registration
-      layout.
+      on the main thread).
   - [ ] **R23.3 GPU-generated meshes.** Generator-registered Slang compute
     modules (A6 interface rules) writing vertex / index / instance buffers
     and indirect args from pooled buffers in a render-graph compute pass,
@@ -693,6 +702,37 @@ JSON-RPC over loopback TCP to the engine.
     and grass flattened under snow. *(needs R25.1, R13.1 #64, G19.1)*
   - [ ] **R25.4 Frozen water**: ice and frost on water below 0 °C. *(needs
     R16)*
+- [ ] **R26 — Terrain materials and foliage alpha** *(owner report: "the
+  ground is one flat, glossy mint-green colour"; issues #15, #27, #60)*.
+  - [x] **R26.1 Layered terrain material.** A `terrain.material` of up to 8
+    PBR layers (albedo, normal, packed roughness / AO / height) placed by
+    slope, altitude (world or snowline-relative), curvature and flow
+    (GPU-computed per tile from the heightmap, with an apron gathered from
+    loaded neighbours so streamed tiles agree on their borders) and painted
+    weights (G19
+    paint channels), composited bottom to top and height-blended (Mittring
+    2007; Mishkinis 2013). Triplanar projection on steep slopes only,
+    hex-tiled stochastic texturing (Heitz & Neyret 2018; Mikkelsen 2022),
+    macro variation and a distance-dependent macro colour, at most four
+    layers sampled per pixel; evaluated in
+    terrain.slang through a Slang `ITerrainMaterial`. Presets
+    `temperate_meadow` (the default), `alpine`, `desert`, `forest_floor`;
+    codec, inspector, remote / MCP docs.
+  - [x] **R26.2 Terrain texture sets.** CC0 Poly Haven sets (grass, dirt,
+    rock, cliff, forest floor, sand, snow) fetched with pinned hashes by
+    `scripts/fetch-polyhaven.py` and cooked by `quat-cook --terrain-layer`
+    to KTX2 / UASTC (BC7 / BC5 / ASTC at load) with mips; untextured layers
+    fall back to tinted procedural detail. The cook calibrates photographed
+    albedo to measured reflectance (mean luminance, saturation cap; Lagarde
+    2014): neutral grey rock, white snow (#156).
+  - [x] **R26.3 Foliage alpha quality.** Hashed alpha testing (Wyman &
+    McGuire 2017) on the coverage-preserving mips (R12.11), resolved by TAA,
+    with the same coverage in the GBuffer and shadow passes.
+  - [ ] **R26.4 Tests and renders.** CPU tests of the blend rules, a GPU test
+    that layer selection follows slope and altitude (and issue #59's
+    altitude-aware snow slope limit), the `terrain-materials` CI screenshot
+    scene, a snow-cap check on `mountain-forest` and the cooked sets'
+    albedo calibration (#156).
 
 - [ ] **R27 — Vista terrain** *(owner request 2026-11-29: procedural terrain
   that reads like a real mountain range from the air: kilometre-scale
@@ -716,6 +756,34 @@ JSON-RPC over loopback TCP to the engine.
     selection and culling, camera-relative precision, and a coarse far-field
     ring out to ≥ 30 km fed by R27.1's whole-world pass. Near tiles keep
     full detail and physics height fields; far rings are render-only.
+    - [x] **R27.2.1** CDLOD core (#183): CPU reference (selection, morph,
+      composite height over near tiles + camera-centred far-field levels,
+      `terrain::FarFieldSource` for R27.1), GPU selection + per-page min/max
+      pyramids in compute, one instanced patch mesh drawn indirectly per
+      bucket, camera-relative positions, shadow casters at the camera's
+      LOD, streamed tiles fading in/out, `horizon` CI scene. Grass now
+      samples tiles with the texel convention physics and the terrain use.
+      Drawn to the geometric horizon from the eye's altitude over a curved
+      planet (four far levels, to 512 km with 2 km tiles).
+    - [ ] **R27.2.2** Hi-Z occlusion of terrain patches against the previous
+      frame's pyramid (two-phase, Haar & Aaltonen 2015); today patches are
+      frustum- and distance-culled only.
+    - [ ] **R27.2.3** Reversed-Z (infinite far, D32F) engine-wide: with the
+      terrain drawn to the geometric horizon the standard-Z near plane
+      (`view_clip.hpp`, far/50000) reaches its 2 m clamp from altitude, and
+      depth resolution at 100 km is about 300 m.
+    - [ ] **R27.2.4** Curvature view-wide: lower instances, impostors, grass
+      and decals standing on far terrain by the same drop
+      (`cdlod_curvature_drop`) the terrain applies, so objects beyond 1 km
+      stay on the drawn surface (0.5 m apart at 3 km today).
+    - [ ] **R27.2.5** Uniform-index fallback for devices without
+      `shaderSampledImageArrayNonUniformIndexing` (a page atlas, or one draw
+      per page), and the Metal backend's page binding (argument buffers;
+      tier-1 argument tables stop at 128 textures, exactly `max_pages`).
+    - [ ] **R27.2.6** Terrain cost on a discrete GPU: measure the CDLOD
+      passes at 1080p (target < 1.5 ms) and, if the fragment stage's 16-48
+      height fetches per pixel dominate, add a normal / derivative page per
+      height page built with its bounds (one sample per source).
   - [ ] **R27.3 Vista material rules on R26's layered material.** R26.1
     (#150) already provides the layered terrain material (slope, altitude,
     curvature, flow, height blending, triplanar, hex tiling, macro

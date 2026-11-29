@@ -85,15 +85,25 @@ public:
 
     void write_uniform_buffer(std::uint32_t binding, VkDeviceAddress address, VkDeviceSize range);
     void write_storage_buffer(std::uint32_t binding, VkDeviceAddress address, VkDeviceSize range);
-    void write_sampled_image(std::uint32_t binding, VkImageView view, VkImageLayout layout);
+    // `element` indexes an array binding (descriptorCount > 1).
+    void write_sampled_image(std::uint32_t binding, VkImageView view, VkImageLayout layout,
+                             std::uint32_t element = 0);
     void write_storage_image(std::uint32_t binding, VkImageView view, VkImageLayout layout);
     void write_sampler(std::uint32_t binding, VkSampler sampler);
 
     [[nodiscard]] VkDeviceAddress device_address() const { return address_; }
 
     // Binds this descriptor buffer and points descriptor set index `set` at it.
+    // Binding descriptor buffers replaces every previously bound one, so a
+    // pipeline with several sets binds them together with bind_sets.
     void bind(VkCommandBuffer cmd, VkPipelineBindPoint bind_point,
               VkPipelineLayout pipeline_layout, std::uint32_t set) const;
+
+    // Binds `sets` (non-null, created with the same functions) as descriptor
+    // sets first_set, first_set + 1, ... in one vkCmdBindDescriptorBuffersEXT.
+    static void bind_sets(VkCommandBuffer cmd, VkPipelineBindPoint bind_point,
+                          VkPipelineLayout pipeline_layout, std::uint32_t first_set,
+                          std::span<const DescriptorBuffer* const> sets);
 
 private:
     void destroy() noexcept;
@@ -101,7 +111,7 @@ private:
                                  VkDeviceAddress address, VkDeviceSize range);
     // Writes one descriptor at `binding`'s offset and flushes those bytes.
     void put_descriptor(std::uint32_t binding, const VkDescriptorGetInfoEXT& get,
-                        std::size_t size);
+                        std::size_t size, std::uint32_t element = 0);
 
     const Device*                    device_ = nullptr;
     const DescriptorBufferFunctions* fns_ = nullptr;

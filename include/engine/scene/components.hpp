@@ -25,7 +25,9 @@
 #include "engine/animation/inertialization.hpp"
 #include "engine/animation/skeleton.hpp"
 #include "engine/asset/asset_manager.hpp"
+#include "engine/terrain/cdlod_config.hpp"
 #include "engine/terrain/generator.hpp"
+#include "engine/terrain/material.hpp"
 #include "engine/asset/material_params.hpp"
 #include "engine/core/error.hpp"
 #include "engine/renderer/grass.hpp"
@@ -511,6 +513,10 @@ struct Terrain {
         return p;
     }();
     float snowline_m = 110.0F; // world height where snow takes over
+    // Layered PBR material (R26.1): texture-set layers placed by slope,
+    // altitude, curvature / flow and painted weights. Shading only — edits
+    // never regenerate the terrain.
+    terrain::TerrainMaterial material = terrain::default_terrain_material();
     bool  regenerate = true;   // consumed by the frame loop
     // Streaming (12.4): keep a (2*radius+1)² window of seamless tiles loaded
     // around the camera instead of one fixed tile.
@@ -520,6 +526,11 @@ struct Terrain {
     // noise and grid erosion; droplet erosion and oversized tiles fall back
     // to the CPU generator. Physics/navmesh use the read-back heights.
     bool gpu_generate = true;
+    // R27.2 far-field LOD: CDLOD quality and, for streamed worlds, coarse
+    // far-field levels out to lod.view_distance_m (render-only; physics and
+    // navigation keep the streamed tiles). A single tile is drawn bounded.
+    terrain::CdlodConfig lod{};
+    std::uint32_t        far_levels = 4; // 0: no far field
 };
 
 // Dense, wind-animated grass around the camera (R9.3), generated and drawn

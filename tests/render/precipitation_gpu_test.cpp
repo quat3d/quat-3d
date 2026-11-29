@@ -1,5 +1,6 @@
 // GPU precipitation (R13.2): the simulation against its CPU reference, the
-// rain-occlusion map keeping a roof's footprint dry, and the draw pass.
+// rain-occlusion map keeping a roof's footprint dry (a mesh roof, and a
+// terrain tile drawn with its CDLOD casters), and the draw pass.
 
 #include <algorithm>
 #include <array>
@@ -18,7 +19,10 @@
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/precipitation_pass.hpp"
 #include "engine/renderer/rain_occlusion_pass.hpp"
+#include "engine/renderer/shadow_pass.hpp"
+#include "engine/renderer/terrain_pass.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "engine/terrain/heightmap.hpp"
 #include "engine/weather/lightning.hpp"
 #include "engine/weather/precipitation.hpp"
 #include "support/expect_ok.hpp"
@@ -211,6 +215,79 @@ TEST(GpuPrecipitation, NothingFallsUnderTheRoof) {
     // density (32768 / 28 x 18 x 28 m^3 ~ 2.3 /m^3) over the ~11.6 m below
     // 2.7 m: thousands.
     EXPECT_GT(beside, 300);
+}
+
+// R27.2: the terrain draws into the rain-occlusion map with its CDLOD shadow
+// casters (the selection terrain_lod_select wrote this frame, declared as the
+// map pass's graph reads). A flat 32 m tile 3 m above the camera is a roof:
+// with its casters no drop falls under it in front of the camera; without
+// them the same volume fills with rain. (The casters are the sun-shadow
+// selection, culled against the cascades' caster volume, which holds the
+// on-screen part of the map: the count stays in front of the camera.)
+TEST(GpuPrecipitation, NothingFallsUnderATerrainRoof) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    auto occlusion = r::RainOcclusionPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(occlusion);
+    auto mesh = r::MeshPass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir);
+    ASSERT_OK(mesh);
+    auto terrain = r::TerrainPass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir);
+    ASSERT_OK(terrain);
+    engine::terrain::Heightmap roof;
+    roof.resolution = 65;
+    roof.tile_size_m = 32.0F;
+    roof.heights.assign(std::size_t{65} * 65, 0.0F);
+    const glm::vec3 anchor(0.0F, 3.0F, 0.0F); // the tile's surface, centred on the camera
+    ASSERT_OK(terrain->set_tile({0, 0}, roof, g->transfer));
+    terrain->tick(1.0F / 60.0F);
+
+    const auto under_roof = [&](bool with_terrain) -> std::expected<int, Error> {
+        std::vector<w::PrecipitationParticle> ps;
+        for (int frame = 0; frame < 90; ++frame) {
+            r::PrecipitationFrame f = rain_frame(frame == 0 ? 0.0F : 1.0F / 20.0F, 1.0F);
+            f.wind_mean = glm::vec3(0.0F);
+            const glm::mat4 view_proj = f.proj * f.view;
+            r::CsmSettings csm;
+            csm.gpu_depth_bounds = false;
+            csm.max_distance = 60.0F;
+            const r::CsmView view{f.view, f.proj, glm::normalize(glm::vec3(0.1F, 1.0F, 0.1F))};
+            const glm::mat4 cull = r::caster_cull_view_proj(view, csm, r::shadow_map_size);
+            auto out = run(*g, [&](rhi::RenderGraph& graph) -> std::expected<r::PrecipitationOutput, Error> {
+                const std::vector<r::DrawItem> none;
+                auto gbuffer = mesh->add_to_graph(graph, kExtent, view_proj, none);
+                if (!gbuffer) return std::unexpected(gbuffer.error());
+                terrain->add_to_graph(graph, *gbuffer, kExtent, view_proj, f.camera, anchor,
+                                      1000.0F, glm::radians(60.0F), &cull);
+                std::vector<r::ShadowCaster> extra;
+                if (with_terrain) {
+                    extra.push_back(terrain->shadow_casters(cull, f.camera, anchor));
+                    if (!extra.back()) return std::unexpected(Error{"terrain produced no casters"});
+                }
+                auto map = occlusion->add_to_graph(graph, 0, f.occlusion, r::InstancedDrawList{}, extra);
+                if (!map) return std::unexpected(map.error());
+                r::PrecipitationTargets t;
+                t.occlusion = map->depth;
+                return pass->add_to_graph(graph, 0, f, t);
+            });
+            if (!out) return std::unexpected(out.error());
+            ps = std::move(*out);
+            terrain->tick(1.0F / 20.0F);
+        }
+        int under = 0;
+        for (std::uint32_t i = 0; i < w::k_near_layer.capacity; ++i) {
+            const glm::vec3 p = ps[i].position;
+            if (std::abs(p.x) < 12.0F && p.z < -2.0F && p.z > -12.0F && p.y < 2.8F) ++under;
+        }
+        return under;
+    };
+    const auto with = under_roof(true);
+    ASSERT_OK(with);
+    const auto without = under_roof(false);
+    ASSERT_OK(without);
+    EXPECT_EQ(*with, 0) << "drops below the terrain roof";
+    // 24 x 10 m under the roof down to the layer's floor, ~2.3 drops / m^3.
+    EXPECT_GT(*without, 300) << "the control: without the terrain the volume fills";
 }
 
 // The draw pass at kExtent over a cleared (black) HDR and a depth buffer

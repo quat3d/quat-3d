@@ -396,6 +396,10 @@ bool FrameRenderer::record(const FrameInputs& in) {
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;
     const engine::renderer::InstancedDrawList& opaque_batches = batches.opaque;
     const engine::renderer::RenderSettings& settings = settings_;
+    // Hashed alpha (R26.3): the temporal resolve integrates the dither of
+    // MASK materials into smooth coverage; the shadow casters match it.
+    fr.mesh.set_alpha_hash(settings.taa.enabled, fs.frame_number);
+    fr.shadow.set_alpha_hash(settings.taa.enabled);
     // One dither sequence for the GBuffer crossfade and the cascades' caster
     // fade, stepped by the app's frame (not per frame slot).
     const auto dither_frame = static_cast<std::uint32_t>(fs.frame_number);
@@ -413,8 +417,12 @@ bool FrameRenderer::record(const FrameInputs& in) {
         return false;
     }
     if (in.terrain != nullptr) {
+        // R27.2: the terrain selects its shadow casters (camera LOD, caster
+        // volume) with its own patches; the cascades draw them below.
+        const float fov_y = 2.0F * std::atan(1.0F / std::max(std::abs(cam.projection[1][1]), 1e-6F));
         in.terrain->add_to_graph(graph, *gbuffer, render_extent, fs.jittered_vp, cam.position,
-                                 in.terrain_anchor, in.terrain_snowline);
+                                 in.terrain_anchor, in.terrain_snowline, fov_y,
+                                 current_csm().enabled ? &fs.shadow_cull_view_proj : nullptr);
     }
     if (in.grass != nullptr) {
         in.grass->add_to_graph(graph, frame_, *in.registry, *gbuffer, render_extent,
@@ -441,7 +449,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
             std::fprintf(stderr, "[warn] hi-z pass: %s\n", h.error().message.c_str());
         }
     }
-    std::vector<engine::renderer::ShadowCasterFn> extra_casters;
+    std::vector<engine::renderer::ShadowCaster> extra_casters;
     if (in.terrain != nullptr && csm.enabled) {
         if (auto fn = in.terrain->shadow_casters(fs.shadow_cull_view_proj, cam.position,
                                                  in.terrain_anchor)) {

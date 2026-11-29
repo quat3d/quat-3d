@@ -91,7 +91,9 @@ set(QUAT3D_SDK_SUPPORT_HEADERS
     engine/renderer/particles.hpp
     engine/renderer/physical_camera.hpp
     engine/scene/animation_system.hpp
-    engine/terrain/generator.hpp)
+    engine/terrain/cdlod_config.hpp
+    engine/terrain/generator.hpp
+    engine/terrain/material.hpp)
 
 set(QUAT3D_SDK_GENERATED_STABLE_HEADERS
     engine/version.hpp)

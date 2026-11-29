@@ -23,6 +23,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
@@ -63,6 +64,17 @@ struct ComponentCodec {
     // Remove it and what it implies; returns whether it was there. Null: the
     // component cannot be removed (transform).
     std::function<bool(entt::registry&, entt::entity)> remove{};
+
+    // How the editor copies the component (ROADMAP S9.7.2). Required: a
+    // registered component is part of Play/Stop and Duplicate with no list
+    // to edit. typed_codec<T> fills both by copying T; a codec that owns
+    // more types (a resolved runtime part) adds them with add_copy_hooks.
+    // Copies every instance in `from` onto the same entity in `to`: Play
+    // copies the scene into its snapshot, Stop copies the snapshot back.
+    std::function<void(const entt::registry& from, entt::registry& to)> snapshot{};
+    // Copies `source`'s component, when it has one, onto `copy` in the same
+    // registry (the editor's Duplicate).
+    std::function<void(entt::registry&, entt::entity source, entt::entity copy)> duplicate{};
 
     // Optional: the component's JSON Schema (scene.components reports it) and
     // its field table (the editor draws inspector rows from it). Components
@@ -115,19 +127,76 @@ private:
 // of what it found, for tests.
 [[nodiscard]] std::span<const std::string_view> engine_component_sources();
 
-// A codec for component type T whose presence is `all_of<T>` and whose
-// removal is `remove<T>`: fills `has` and `remove` when unset.
+// State a copy of T must not keep: each reset (when set) runs on the copy,
+// never on the live component.
 template <typename T>
-[[nodiscard]] ComponentCodec typed_codec(ComponentCodec codec);
+struct CopyResets {
+    // On the snapshot's copy: what belongs to the session that made it (a
+    // sound handle), so Stop brings back the component as authored.
+    void (*snapshot)(T&) = nullptr;
+    // On a duplicate: handles the copy must not share with its source (a
+    // physics body); the systems create the copy's own.
+    void (*duplicate)(T&) = nullptr;
+};
+
+// Adds copying T to `codec`'s snapshot and duplicate hooks, after whatever
+// they already copy.
+template <typename T>
+void add_copy_hooks(ComponentCodec& codec, CopyResets<T> resets = {});
+
+// A codec for component type T whose presence is `all_of<T>` and whose
+// removal is `remove<T>`: fills `has` and `remove` when unset, and adds T's
+// copy hooks (with `resets`).
+template <typename T>
+[[nodiscard]] ComponentCodec typed_codec(ComponentCodec codec, CopyResets<T> resets = {});
 
 template <typename T>
-ComponentCodec typed_codec(ComponentCodec codec) {
+void add_copy_hooks(ComponentCodec& codec, CopyResets<T> resets) {
+    // Copies one instance; empty (tag) types have no value to copy.
+    const auto put = [](entt::registry& to, entt::entity e, const T* value, void (*reset)(T&)) {
+        if constexpr (std::is_empty_v<T>) {
+            (void)value;
+            (void)reset;
+            to.emplace_or_replace<T>(e);
+        } else {
+            T copy = *value; // copied first: emplacing may move the pool's storage
+            if (reset != nullptr) reset(copy);
+            to.emplace_or_replace<T>(e, std::move(copy));
+        }
+    };
+    codec.snapshot = [prev = std::move(codec.snapshot), put, reset = resets.snapshot](
+                         const entt::registry& from, entt::registry& to) {
+        if (prev) prev(from, to);
+        const auto view = from.view<const T>();
+        for (const entt::entity e : view) {
+            if constexpr (std::is_empty_v<T>) {
+                put(to, e, nullptr, reset);
+            } else {
+                put(to, e, &view.template get<const T>(e), reset);
+            }
+        }
+    };
+    codec.duplicate = [prev = std::move(codec.duplicate), put, reset = resets.duplicate](
+                          entt::registry& r, entt::entity source, entt::entity copy) {
+        if (prev) prev(r, source, copy);
+        if (!r.all_of<T>(source)) return;
+        if constexpr (std::is_empty_v<T>) {
+            put(r, copy, nullptr, reset);
+        } else {
+            put(r, copy, &r.get<T>(source), reset);
+        }
+    };
+}
+
+template <typename T>
+ComponentCodec typed_codec(ComponentCodec codec, CopyResets<T> resets) {
     if (!codec.has) {
         codec.has = [](const entt::registry& r, entt::entity e) { return r.all_of<T>(e); };
     }
     if (!codec.remove) {
         codec.remove = [](entt::registry& r, entt::entity e) { return r.remove<T>(e) > 0; };
     }
+    add_copy_hooks<T>(codec, resets);
     return codec;
 }
 

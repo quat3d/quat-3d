@@ -76,6 +76,13 @@ SCENE_TABLE=(
   "editor-time-of-day|30|QUAT_WINDOW_SIZE=1600x900 QUAT_EDITOR_LAYOUT=default QUAT_EDITOR_SELECT=world_clock QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_TIME_SCALE=0|Editor: the world clock in the Inspector at sunset"
   "showcase-hdri|40|QUAT_NO_UI=1 QUAT_HDRI=hdri-cache/kloofendal_48d_partly_cloudy_2k.hdr|Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR)"
   "mountain-forest|30|QUAT_NO_UI=1 QUAT_DEMO=mountain|Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass"
+  # Layered terrain material (R26): a meadow valley under scree, rock and
+  # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,
+  # side-lit by a low sun; and a fir forest on forest-floor ground (hashed alpha
+  # foliage, R26.3). The texture sets come from assets/terrain/layers.json
+  # (untextured layers fall back to their tinted colour).
+  "terrain-materials|40|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_materials.json|Terrain materials (R26.1): meadow valley floor, scree and rock flanks, snow above the snowline, dirt in wet gullies, side-lit to show the normal detail; GPU grass"
+  "terrain-forest|30|SCENE_TIMEOUT=900 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_WINDOW_SIZE=960x540 QUAT_SCENE=assets/scenes/terrain_forest.json|Fir forest on forest-floor terrain (R26.1 + hashed alpha foliage R26.3)|assets/showcase/cinematic/assets.json"
   # Precipitation (R13.2), third-person camera behind a capsule character.
   # storm-lightning forces a strike on its last frame (QUAT_STRIKE=<frame>:<seed>)
   # so the capture shows the bolt and its flash.
@@ -83,6 +90,11 @@ SCENE_TABLE=(
   "snowfall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/snowfall.json|Snowfall (R13.2): tumbling flakes and snow puffs; no snow under the porch roof"
   "storm-lightning|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/storm.json QUAT_STRIKE=30:3|Storm (R13.2): downpour in a gale, haze and far rain sheets, a lightning bolt and its flash (seed 3, frame 30)"
   "procedural-village|24|QUAT_NO_UI=1 QUAT_DEMO=village|Runtime geometry (R23.2): swept garden wall, straight-skeleton gable / hip / spire roofs, extruded walls, seeded stones"
+  # R27.2: a streamed world from 1.7 km up — CDLOD near tiles blended into the
+  # far field out to the geometric horizon on a curved planet. Tiles
+  # synthesise on the GPU and the far levels on CPU workers, so it needs more
+  # frames than a single tile.
+  "horizon|60|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_horizon.json|Streamed terrain with the CDLOD far field to the geometric horizon on a curved planet, from 1.7 km up (R27.2)"
   # Terrain edits (G19.1): a plinth flattened into a hillside, a gravel apron,
   # a garden patch and a dirt path with the grass mask cleared and smoothed.
   "terrain-edits|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/terrain_edits.json|Terrain edits: flattened plinth, painted path and garden, grass mask over the slope fade"
@@ -104,6 +116,13 @@ SCENE_TABLE=(
   # gate, topiary, flower bands with a mask cut-out at the well), a brushed
   # wildflower patch kept off the path, moss on the wall top (surface).
   "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)"
+)
+# Extra scripts/check_capture.py checks per scene: a render that runs but is
+# wrong fails the job (Capture checks step).
+declare -A CAPTURE_CHECKS=(
+  # The peaks keep their snow caps (issue #156): master's procedural splat
+  # shows ~3.5% snow-white pixels here, the regression 0.7%.
+  [mountain-forest]="--near-white 0.35,0.33,0.66,0.52,0.015"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")
@@ -234,13 +253,17 @@ for row in "${SCENE_TABLE[@]}"; do
       cinematic) check_args+=(--min-mean-luma 100) ;;
       # #211: daylight rows keep master's brightness whatever their
       # reflectance (dark forest and foliage under a high sun): mean luma
-      # within 5 % of master dfcdaf61 (928f4a23 darkened them 15-25 %).
-      mountain-forest) check_args+=(--min-mean-luma 125.7 --max-mean-luma 138.9) ;;
-      season-spring) check_args+=(--min-mean-luma 132.7 --max-mean-luma 146.7) ;;
+      # within 5 % of master 1b5927d9 (measured on #150's ea28cb15 renders,
+      # the same render code; #169's precipitation moved season-autumn 136 ->
+      # 128 and season-winter 141 -> 137). 928f4a23 darkened them 15-25 %.
+      mountain-forest) check_args+=(--min-mean-luma 125.9 --max-mean-luma 139.1) ;;
+      season-spring) check_args+=(--min-mean-luma 131.8 --max-mean-luma 145.7) ;;
       season-summer) check_args+=(--min-mean-luma 125.6 --max-mean-luma 138.8) ;;
-      season-autumn) check_args+=(--min-mean-luma 129.0 --max-mean-luma 142.6) ;;
-      season-winter) check_args+=(--min-mean-luma 133.1 --max-mean-luma 147.1) ;;
+      season-autumn) check_args+=(--min-mean-luma 121.3 --max-mean-luma 134.1) ;;
+      season-winter) check_args+=(--min-mean-luma 130.3 --max-mean-luma 144.0) ;;
     esac
+    # shellcheck disable=SC2206 # the checks are option words
+    [ -n "${CAPTURE_CHECKS[$name]:-}" ] && check_args+=(${CAPTURE_CHECKS[$name]})
     if ! python3 "$ROOT/scripts/check_capture.py" --print-mean "${check_args[@]}" "$ppm" \
         >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"

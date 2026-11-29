@@ -119,6 +119,17 @@ A game never includes ImGui. The supported field types are `bool`,
 choices (`.choice()`). A field marked `read_only` is written to JSON but never
 read back from it. Prefix component names with the game's name (`cozy_wall`).
 
+A registered component is part of the editor's Play/Stop snapshot and its
+Duplicate with no further step: what Play changes comes back at Stop. A
+component holding session state, such as a handle a system created, resets
+it on the copy: pass a `scene::CopyResets<T>` as `component`'s last argument.
+`.snapshot` runs on the Play snapshot's copy, `.duplicate` on a duplicate's.
+
+```cpp
+r.component<Lamp>("cozy_lamp", "A lamp", fields,
+                  {.duplicate = [](Lamp& l) { l.light = 0; }}); // the copy makes its own light
+```
+
 ### Systems and phases
 
 A system is a stateless function. Its state lives in components. Systems run

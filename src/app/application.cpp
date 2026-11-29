@@ -3,6 +3,7 @@
 #include "engine/game/module_set.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include <SDL3/SDL.h>
@@ -61,6 +63,21 @@ std::optional<std::filesystem::path> user_input_file() {
     return out;
 }
 
+#ifdef ENGINE_EDITOR
+// The editor as route_look_event's UI side.
+class EditorLookUi final : public LookUi {
+public:
+    explicit EditorLookUi(EditorBridge& editor) : editor_(editor) {}
+    void set_mouse_look(bool active, float x, float y) override {
+        editor_.set_mouse_look(active, x, y);
+    }
+    void process_event(const SDL_Event& event) override { editor_.process_event(event); }
+
+private:
+    EditorBridge& editor_;
+};
+#endif
+
 } // namespace
 
 Application::Platform::~Platform() {
@@ -92,9 +109,13 @@ int Application::run() {
     engine::core::profiler().bind_current_thread();
     if (!init_platform() || !init_subsystems()) return 1;
     while (pump_events() && run_frame()) {
+        pipeline_cache_.autosave(std::chrono::steady_clock::now());
         QUAT_FRAME_MARK();
     }
     if (const std::optional<GpuFault>& fault = renderer_.gpu_fault()) {
+        // The driver's cache data after a device loss is not to be trusted:
+        // keep the file from the last good save.
+        pipeline_cache_.disable_persistence();
         const int status = handle_gpu_fault_exit(*fault);
         if (fault->kind == GpuFaultKind::hang) {
             // A hung GPU may never go idle: teardown would wait on it
@@ -120,6 +141,11 @@ int Application::handle_gpu_fault_exit(const GpuFault& fault) {
 }
 
 bool Application::init_platform() {
+    // Before SDL_Init: the window's Wayland app_id / X11 WM_CLASS come from
+    // it, and the desktop matches them to the .desktop entry for the icon.
+    if (!SDL_SetAppMetadata(config_.window_title.c_str(), nullptr, config_.app_id.c_str())) {
+        std::fprintf(stderr, "[warn] SDL_SetAppMetadata failed: %s\n", SDL_GetError());
+    }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return false;
@@ -142,6 +168,14 @@ bool Application::init_platform() {
     }
     if (config_.window_icon) {
         if (auto icon = set_window_icon(platform_.window, *config_.window_icon); !icon) {
+            std::fprintf(stderr, "[warn] %s\n", icon.error().message.c_str());
+        }
+    } else if (std::error_code ec;
+               std::filesystem::is_regular_file(default_window_icon(data_root()), ec)) {
+        // The quat-3d icon, as on the executable and the app bundle (#236). A
+        // game package without the engine's assets simply has none.
+        if (auto icon = set_window_icon(platform_.window, default_window_icon(data_root()));
+            !icon) {
             std::fprintf(stderr, "[warn] %s\n", icon.error().message.c_str());
         }
     }
@@ -219,7 +253,18 @@ bool Application::init_platform() {
 
 bool Application::init_subsystems() {
     // ---- Deferred renderer + demo scene ------------------------------------
-    auto pipeline_cache = engine::rhi::PipelineCache::create(device_);
+    engine::rhi::PipelineCacheOptions cache_options;
+    if (config_.pipeline_cache_persist) {
+        auto file = engine::rhi::pipeline_cache_file_for(
+            device_, config_.pipeline_cache_dir, engine::rhi::PipelineCacheDirEnv::from_process());
+        if (file) {
+            cache_options.file = std::move(*file);
+        } else {
+            std::fprintf(stderr, "[warn] pipeline cache not persisted: %s\n",
+                         file.error().message.c_str());
+        }
+    }
+    auto pipeline_cache = engine::rhi::PipelineCache::create(device_, std::move(cache_options));
     if (!pipeline_cache) {
         std::fprintf(stderr, "[fatal] %s: %s\n", "pipeline cache creation failed",
                      pipeline_cache.error().message.c_str());
@@ -292,6 +337,8 @@ bool Application::init_subsystems() {
     load_startup_hdri();
     // Terrain, networking (QUAT_HOST / QUAT_JOIN) and the QUAT_TERRAIN tile.
     world_.init(device_, allocator_, pipeline_cache_, shader_dir_, project_root(), scene_);
+    // Terrain layer texture sets are engine data (R26.2), whatever game is open.
+    world_.terrain_pass().set_texture_root(data_root());
     world_.set_dynamic_meshes(&renderer_.dynamic_meshes());
 
     // Free-fly view camera, seeded by framing the scene.
@@ -466,9 +513,17 @@ bool Application::pump_events() {
     bool running = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        // Mouse look first: the right-button press that starts a look over
+        // the viewport, and everything until its release, belong to the
+        // camera, not to the UI (#235; the order is route_look_event's).
+        bool    accept_clicks = true;
+        LookUi* look_ui = nullptr;
 #ifdef ENGINE_EDITOR
-        editor_.process_event(event);
+        accept_clicks = editor_.camera_accepts_clicks();
+        EditorLookUi editor_look_ui(editor_);
+        look_ui = &editor_look_ui;
 #endif
+        route_look_event(camera_, look_ui, event, platform_.window, accept_clicks);
         input_.process_event(event);
         switch (event.type) {
         case SDL_EVENT_QUIT:
@@ -487,16 +542,6 @@ bool Application::pump_events() {
         case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
             on_surface_event(event);
             break;
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        case SDL_EVENT_MOUSE_BUTTON_UP:
-        case SDL_EVENT_MOUSE_MOTION: {
-            bool accept_clicks = true;
-#ifdef ENGINE_EDITOR
-            accept_clicks = editor_.camera_accepts_clicks();
-#endif
-            camera_.handle_event(event, platform_.window, accept_clicks);
-            break;
-        }
         default:
             break;
         }
@@ -626,7 +671,7 @@ bool Application::run_frame() {
     if (remote_->take_camera_cut()) renderer_.reset_temporal();
     const FrameScene frame_scene = renderer_.gather(scene_, view, draw_extent, presented_);
 
-    world_.update_terrain(scene_, cam.position);
+    world_.update_terrain(scene_, cam.position, dt);
     camera_.pos.y += world_.take_demo_shift(); // the content moved onto the terrain (#7)
 #ifdef ENGINE_EDITOR
     editor_.handle_ground_click();

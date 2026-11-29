@@ -107,7 +107,7 @@ struct Frame {
         proj[1][1] *= -1.0F;
         const glm::mat4 vp = proj * view;
 
-        terrain.tick(); // per-frame upkeep: deliveries, cancellations, aging
+        terrain.tick(1.0F / 60.0F); // per-frame upkeep: deliveries, cancellations, aging
         rhi::TransientImagePool pool(g.device, g.allocator);
         rhi::RenderGraph graph(pool);
         auto targets = mesh.add_to_graph(graph, extent, vp, r::InstancedDrawList{});

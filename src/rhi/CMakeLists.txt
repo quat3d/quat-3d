@@ -12,6 +12,9 @@ add_library(engine_rhi STATIC
     vma_impl.cpp
     shader_reflection.cpp
     pipeline_cache.cpp
+    pipeline_cache_store.cpp
+    pipeline_cache_envelope.cpp
+    pipeline_cache_persist.cpp
     queue_submit.cpp
     spirv_strict_float.cpp
     descriptor_buffer.cpp

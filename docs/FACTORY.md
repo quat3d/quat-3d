@@ -240,6 +240,25 @@ the four required jobs skip, and a skipped job reports success. The queue
 itself builds them in full, since `merge_group` runs have no path filters, so
 batch docs changes rather than queueing many tiny PRs.
 
+**A PR merges `master` into its branch only when it conflicts.** The queue
+builds every entry on top of the current master and the PRs ahead of it,
+and a `pull_request` run already builds the PR merged with its base, so
+merging master into a clean PR only starts another full set of runs (and
+queues behind the 5 concurrent macOS jobs the plan allows). Merge master
+only when GitHub reports the PR unmergeable (`mergeable_state: dirty`), or
+when a failure in the queue needs a change on the branch that depends on
+what master gained.
+
+**What CI runs on a PR is a subset** (docs/DEVELOPMENT.md, "What runs
+when"): the build and CPU tests everywhere, a GPU smoke subset on Linux,
+screenshots only for render-affecting changes, quat-mcp only when it is
+affected. The queue runs the full suite, so a PR can be green and still drop
+out of the queue on a GPU, determinism or Windows-GPU failure. When a PR's
+risk is exactly there (a new GPU path outside the smoke suites, a
+platform-specific change, anything time-driven), label it `ci:full` and push
+or re-run the workflow before enqueueing. Render-affecting PRs still publish
+their screenshots on the PR, so diff them before merging as before.
+
 This is what keeps master green: a PR that was green against an older master
 can no longer break it (for example by adding a warning that `ENGINE_WERROR`
 then rejects on every other branch). Renaming a required job breaks branch

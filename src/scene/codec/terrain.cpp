@@ -11,6 +11,7 @@
 #include "engine/scene/component_registry.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/terrain/budget.hpp"
+#include "engine/terrain/cdlod.hpp"
 #include "engine/terrain/talus_relax.hpp"
 #include "scene/component_json_internal.hpp"
 
@@ -53,9 +54,15 @@ std::expected<void, core::Error> register_terrain(ComponentRegistry& registry) {
                      {"erosion_rate", t.params.grid.erode_rate},
                      {"erosion_thermal", t.params.grid.thermal_rate},
                      {"snowline", t.snowline_m},
+                     {"material", encode_terrain_material(t.material)},
                      {"streaming", t.streaming},
                      {"stream_radius", t.stream_radius},
-                     {"gpu", t.gpu_generate}});
+                     {"gpu", t.gpu_generate},
+                     {"far_field", t.lod.far_field},
+                     {"far_levels", t.far_levels},
+                     {"view_distance", t.lod.view_distance_m},
+                     {"lod_distance_ratio", t.lod.lod_distance_ratio},
+                     {"lod_morph_start", t.lod.morph_start}});
     };
     codec.apply = [](entt::registry& r, entt::entity e, const json& v, bool strict)
         -> std::expected<void, core::Error> {
@@ -81,9 +88,17 @@ std::expected<void, core::Error> register_terrain(ComponentRegistry& registry) {
             f.number("erosion_rate", p.grid.erode_rate, 0.0F, 10.0F);
             f.number("erosion_thermal", p.grid.thermal_rate, 0.0F, 1.0F);
             f.number("snowline", t.snowline_m);
+            decode_terrain_material(f, "material", t.material);
             f.boolean("streaming", t.streaming);
             f.integer("stream_radius", t.stream_radius, 0, 8);
             f.boolean("gpu", t.gpu_generate);
+            // R27.2 far-field LOD: rendering only, never a regeneration.
+            f.boolean("far_field", t.lod.far_field);
+            f.integer("far_levels", t.far_levels, 0, 4);
+            f.number("view_distance", t.lod.view_distance_m, 1000.0F, 150'000.0F);
+            f.number("lod_morph_start", t.lod.morph_start, 0.3F, 0.9F);
+            f.number("lod_distance_ratio", t.lod.lod_distance_ratio,
+                     terrain::cdlod_min_distance_ratio(t.lod.morph_start), 32.0F);
             // Grid erosion's cost grows with resolution² x steps and has no
             // droplet-style cap on its own: bound it (audit D3).
             if (!terrain::grid_erosion_within_limits(p)) {
@@ -108,10 +123,10 @@ std::expected<void, core::Error> register_terrain(ComponentRegistry& registry) {
                 }
                 f.fail(field, over->message);
             }
-            // Only a new shape regenerates (issue #38): `snowline` is
-            // shading, and the runtime applies `stream_radius` (resizing the
-            // window, keeping loaded tiles), `gpu` (the next tile's
-            // generator) and `streaming` (a mode switch) itself.
+            // Only a new shape regenerates (issue #38): `snowline` and
+            // `material` are shading, and the runtime applies `stream_radius`
+            // (resizing the window, keeping loaded tiles), `gpu` (the next
+            // tile's generator) and `streaming` (a mode switch) itself.
             if (!terrain::same_shape(before, p)) t.regenerate = true;
         });
     };
