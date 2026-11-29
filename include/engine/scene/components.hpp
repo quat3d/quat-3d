@@ -467,7 +467,7 @@ struct Terrain {
     // noise and grid erosion; droplet erosion and oversized tiles fall back
     // to the CPU generator. Physics/navmesh use the read-back heights.
     bool gpu_generate = true;
-    // R26.2 far-field LOD: CDLOD quality and, for streamed worlds, coarse
+    // R27.2 far-field LOD: CDLOD quality and, for streamed worlds, coarse
     // far-field levels out to lod.view_distance_m (render-only; physics and
     // navigation keep the streamed tiles). A single tile is drawn bounded.
     terrain::CdlodConfig lod{};

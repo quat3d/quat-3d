@@ -1,4 +1,4 @@
-// WorldRuntime: the far-field terrain of a streamed world (ROADMAP R26.2).
+// WorldRuntime: the far-field terrain of a streamed world (ROADMAP R27.2).
 //
 // A streamed world draws coarse far-field levels around the camera
 // (terrain::FarFieldStreamer, render-only) so the terrain reaches the

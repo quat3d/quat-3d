@@ -1,5 +1,5 @@
 // terrain_cdlod.slang — the CDLOD terrain's data contract, composite height
-// and vertex morph (ROADMAP R26.2), shared by the selection compute
+// and vertex morph (ROADMAP R27.2), shared by the selection compute
 // (terrain_lod_select.slang), the GBuffer draw (terrain.slang) and the shadow
 // draw (terrain_shadow.slang), so every pass builds identical geometry.
 //

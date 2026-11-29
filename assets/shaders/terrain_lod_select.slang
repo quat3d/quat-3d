@@ -1,4 +1,4 @@
-// terrain_lod_select.slang — GPU CDLOD quadtree selection (ROADMAP R26.2).
+// terrain_lod_select.slang — GPU CDLOD quadtree selection (ROADMAP R27.2).
 //
 // Strugar's LODSelect (F. Strugar, "Continuous Distance-Dependent Level of
 // Detail for Rendering Heightmaps", JGGGT 14(4), 2009), breadth-first: one

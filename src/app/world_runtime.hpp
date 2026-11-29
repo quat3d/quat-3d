@@ -163,7 +163,7 @@ public:
     // Terrain upkeep around the rendered camera; uploads before the frame's
     // graph is built.
     void update_terrain(engine::scene::Scene& scene, const glm::vec3& camera_pos);
-    // R26.2: the far-field levels and LOD settings of a streamed world
+    // R27.2: the far-field levels and LOD settings of a streamed world
     // (world_terrain_far.cpp); part of update_terrain.
     void update_terrain_far(engine::scene::Scene& scene, const glm::vec3& camera_pos);
     // Bakes the navmesh if requested (blocking, logged).
@@ -255,7 +255,7 @@ private:
     engine::terrain::CancelToken             terrain_cancel_; // stops terrain_job_ on the CPU
     engine::terrain::Heightmap               terrain_heightmap_; // CPU copy retained for physics (12.3)
     std::optional<engine::terrain::TerrainStreamer> terrain_streamer_; // 12.4
-    // R26.2 far field (render-only): coarse levels around the camera.
+    // R27.2 far field (render-only): coarse levels around the camera.
     engine::terrain::GeneratorFarField              terrain_far_source_;
     std::optional<engine::terrain::FarFieldStreamer> terrain_far_;
     engine::terrain::TerrainParams                  terrain_far_params_{};

@@ -1,6 +1,6 @@
 #pragma once
 
-// Height pages and the composite terrain height (ROADMAP R26.2).
+// Height pages and the composite terrain height (ROADMAP R27.2).
 //
 // The far-field LOD draws one continuous height function H over a pyramid of
 // height pages: the streamed near tiles (full resolution) and a few

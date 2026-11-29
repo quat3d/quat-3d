@@ -1,4 +1,4 @@
-// TerrainPass pipelines (R26.2): the GBuffer pipeline and the depth-only
+// TerrainPass pipelines (R27.2): the GBuffer pipeline and the depth-only
 // shadow-caster pipeline, both drawing TerrainCdlod's patches (set 1), and
 // the sun-shadow caster recorded by ShadowPass inside each cascade (R12).
 

@@ -142,7 +142,7 @@ struct TerrainParams {
 // extent_m / (resolution - 1), in metres relative to the terrain anchor
 // (tile (0,0) is centred on it, as TerrainStreamer places tiles). The noise
 // field is the one generate() samples, so a lattice point that is also a tile
-// texel gets that texel's pre-erosion height. R26.2's far field
+// texel gets that texel's pre-erosion height. R27.2's far field
 // (GeneratorFarField) renders the horizon from it. Its tile_size_m is
 // extent_m; `world_tile` and the erosion fields are ignored.
 [[nodiscard]] Heightmap generate_region(const TerrainParams& params, glm::vec2 origin_m,

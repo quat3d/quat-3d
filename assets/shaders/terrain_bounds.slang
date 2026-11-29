@@ -1,4 +1,4 @@
-// terrain_bounds.slang — min/max pyramid of one CDLOD height page (R26.2).
+// terrain_bounds.slang — min/max pyramid of one CDLOD height page (R27.2).
 //
 // One workgroup per page: level 0 is 64x64 cells, cell (i, j) the min / max
 // of the texels [i B, (i+1) B] x [j B, (j+1) B] (B = cell_texels, shared

@@ -451,7 +451,7 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     features12.bufferDeviceAddress = VK_TRUE;
     features12.drawIndirectCount = supported12.drawIndirectCount;
-    // R26.2 CDLOD terrain: one draw samples whichever height page a vertex
+    // R27.2 CDLOD terrain: one draw samples whichever height page a vertex
     // falls in (an array of sampled images indexed per vertex). Core 1.2,
     // offered by desktop drivers, lavapipe and MoltenVK (argument buffers).
     features12.shaderSampledImageArrayNonUniformIndexing =

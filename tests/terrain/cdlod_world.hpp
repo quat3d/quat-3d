@@ -1,6 +1,6 @@
 #pragma once
 
-// A small analytic CDLOD world for the R26.2 tests: 128 m tiles of 65²
+// A small analytic CDLOD world for the R27.2 tests: 128 m tiles of 65²
 // texels (lattice: 64 quads per tile, 2 m per quad), three far-field levels
 // (4, 16 and 64 tiles) and a loaded window of near tiles whose heights carry
 // detail the far field lacks, so the near/far blend is exercised.

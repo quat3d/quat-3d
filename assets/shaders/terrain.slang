@@ -1,5 +1,5 @@
 // terrain.slang — heightmap terrain into the deferred GBuffer (Phase 12,
-// R26.2 CDLOD).
+// R27.2 CDLOD).
 //
 // Geometry is CDLOD (F. Strugar, "Continuous Distance-Dependent Level of
 // Detail for Rendering Heightmaps", JGGGT 14(4), 2009): one instanced

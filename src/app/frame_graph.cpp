@@ -367,7 +367,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
         return false;
     }
     if (in.terrain != nullptr) {
-        // R26.2: the terrain selects its shadow casters (camera LOD, caster
+        // R27.2: the terrain selects its shadow casters (camera LOD, caster
         // volume) with its own patches; the cascades draw them below.
         const float fov_y = 2.0F * std::atan(1.0F / std::max(std::abs(cam.projection[1][1]), 1e-6F));
         in.terrain->add_to_graph(graph, *gbuffer, render_extent, fs.jittered_vp, cam.position,

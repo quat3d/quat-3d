@@ -1,4 +1,4 @@
-// terrain_cdlod_draw.slang — the CDLOD terrain's draw-time resources (R26.2):
+// terrain_cdlod_draw.slang — the CDLOD terrain's draw-time resources (R27.2):
 // descriptor set 1 of the GBuffer (terrain.slang) and shadow
 // (terrain_shadow.slang) pipelines, and the ICdlodData both read heights
 // through. Set 0 stays the per-tile material set (one per bucket).

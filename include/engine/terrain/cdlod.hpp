@@ -1,6 +1,6 @@
 #pragma once
 
-// CDLOD quadtree selection and vertex morphing — CPU reference (ROADMAP R26.2).
+// CDLOD quadtree selection and vertex morphing — CPU reference (ROADMAP R27.2).
 //
 // F. Strugar, "Continuous Distance-Dependent Level of Detail for Rendering
 // Heightmaps", Journal of Graphics, GPU, and Game Tools 14(4), 2009.

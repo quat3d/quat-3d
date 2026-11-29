@@ -1,4 +1,4 @@
-// The composite terrain height (R26.2): page sampling and min/max bounds,
+// The composite terrain height (R27.2): page sampling and min/max bounds,
 // the near window blending into the far field, and far-field streaming.
 
 #include <cmath>

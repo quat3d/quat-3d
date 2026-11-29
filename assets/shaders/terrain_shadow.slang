@@ -1,5 +1,5 @@
 // terrain_shadow.slang — CDLOD terrain patches into a sun shadow cascade
-// (R12, R26.2).
+// (R12, R27.2).
 //
 // The depth-only twin of terrain.slang's vertex stage: the same patch mesh,
 // morph and composite height (lib/terrain_cdlod.slang), with the patches the

@@ -1,4 +1,4 @@
-// GPU CDLOD terrain (R26.2): the quadtree selection terrain_lod_select.slang
+// GPU CDLOD terrain (R27.2): the quadtree selection terrain_lod_select.slang
 // runs equals the CPU reference (engine/terrain/cdlod.hpp) on the same
 // pages, the patches rasterise, and the shadow-caster view selects too.
 

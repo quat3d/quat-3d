@@ -118,7 +118,7 @@ pub struct TerrainStatus {
     /// Loaded bounds `{min, max}`, or null.
     #[serde(default)]
     pub bounds: Option<Value>,
-    /// Far-field levels `{levels_loaded, levels_wanted, horizon}` (R26.2).
+    /// Far-field levels `{levels_loaded, levels_wanted, horizon}` (R27.2).
     #[serde(default)]
     pub far_field: Option<Value>,
     /// Terrain patches drawn for the camera (CDLOD).

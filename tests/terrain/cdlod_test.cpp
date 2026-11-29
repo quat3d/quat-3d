@@ -1,4 +1,4 @@
-// CDLOD selection and morphing (R26.2): deterministic selection, a gap- and
+// CDLOD selection and morphing (R27.2): deterministic selection, a gap- and
 // overlap-free patch cover, neighbours at most one level apart, and crack-free
 // morphing (no T-junctions) between levels and between near and far sources.
 

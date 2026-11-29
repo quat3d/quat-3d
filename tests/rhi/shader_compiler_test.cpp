@@ -373,7 +373,7 @@ TEST(ShaderReflectionJson, ParsesPushConstantsAndIgnoresUnknownFields) {
 }
 
 // Slang reports `Texture2D pages[N]` as an array type: the element's
-// descriptor type, N descriptors (R26.2's height-page array).
+// descriptor type, N descriptors (R27.2's height-page array).
 TEST(ShaderReflectionJson, ParsesResourceArrays) {
     const auto r = parse_reflection_json(R"({"parameters": [
         {"name": "g_pages", "binding": {"kind": "descriptorTableSlot", "index": 1, "space": 1},

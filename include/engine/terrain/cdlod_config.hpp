@@ -1,6 +1,6 @@
 #pragma once
 
-// CDLOD terrain LOD settings (ROADMAP R26.2), on the Terrain component.
+// CDLOD terrain LOD settings (ROADMAP R27.2), on the Terrain component.
 // The algorithm itself is engine/terrain/cdlod.hpp.
 
 #include <cstdint>

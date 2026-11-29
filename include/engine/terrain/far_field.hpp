@@ -1,6 +1,6 @@
 #pragma once
 
-// Far-field heightmap levels for the horizon (ROADMAP R26.2).
+// Far-field heightmap levels for the horizon (ROADMAP R27.2).
 //
 // The far field is a few square levels of coarse heights centred on the
 // camera, each four times the extent of the previous (default 8, 32 and
@@ -12,7 +12,7 @@
 // (F. Losasso & H. Hoppe, "Geometry Clipmaps: Terrain Rendering Using Nested
 // Regular Grids", SIGGRAPH 2004), here as the height source of CDLOD.
 //
-// Where the heights come from is a FarFieldSource. R26.1's whole-world pass
+// Where the heights come from is a FarFieldSource. R27.1's whole-world pass
 // plugs in there; until it lands, GeneratorFarField evaluates the existing
 // noise generator (terrain::generate_region) on the coarse lattice, without
 // erosion — the near tiles' erosion fades to the pure noise field at their

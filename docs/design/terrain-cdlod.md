@@ -1,6 +1,6 @@
-# Far-field terrain LOD (R26.2) — design
+# Far-field terrain LOD (R27.2) — design
 
-Status: in progress on `feat/r26-2-terrain-cdlod`. Scope of record: ROADMAP R26.2.
+Status: in progress on `feat/r26-2-terrain-cdlod`. Scope of record: ROADMAP R27.2.
 
 ## Goal
 
@@ -21,7 +21,7 @@ sampled-image array (`descriptor indexing`, non-uniform index):
   image replaces its page, nothing is copied);
 - **far pages** — a few camera-centred levels of a coarse far-field heightmap
   (default 8 / 32 / 128 km at 1025², snapped to their texel lattice), produced
-  by a `terrain::FarFieldSource`. Until R26.1's whole-world pass lands, the
+  by a `terrain::FarFieldSource`. Until R27.1's whole-world pass lands, the
   source is `GeneratorFarField`: the existing noise generator evaluated on a
   coarse lattice (no erosion).
 

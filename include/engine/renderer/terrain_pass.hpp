@@ -1,7 +1,7 @@
 #pragma once
 
 // TerrainPass — heightmap terrain into the GBuffer and the sun's cascades
-// (Phase 12, R26.2 CDLOD).
+// (Phase 12, R27.2 CDLOD).
 //
 // Renders the terrain into the existing GBuffer right after the mesh pass
 // (same attachments, LOAD instead of CLEAR), so the deferred lighting/shadow/
@@ -96,7 +96,7 @@ public:
     // is drawn. No-op for unknown coordinates.
     void remove_tile(const glm::ivec2& coord);
 
-    // LOD configuration (R26.2). Cheap when unchanged; call before add_to_graph.
+    // LOD configuration (R27.2). Cheap when unchanged; call before add_to_graph.
     void set_lod(const terrain::CdlodConfig& config);
     [[nodiscard]] const terrain::CdlodConfig& lod() const { return lod_config_; }
     // Far-field level `index` (finest first, < cdlod_gpu::max_far_levels):

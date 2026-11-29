@@ -90,7 +90,7 @@ std::expected<void, core::Error> register_terrain(ComponentRegistry& registry) {
             f.boolean("streaming", t.streaming);
             f.integer("stream_radius", t.stream_radius, 0, 8);
             f.boolean("gpu", t.gpu_generate);
-            // R26.2 far-field LOD: rendering only, never a regeneration.
+            // R27.2 far-field LOD: rendering only, never a regeneration.
             f.boolean("far_field", t.lod.far_field);
             f.integer("far_levels", t.far_levels, 0, 4);
             f.number("view_distance", t.lod.view_distance_m, 1000.0F, 150'000.0F);

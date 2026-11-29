@@ -1,6 +1,6 @@
 #pragma once
 
-// TerrainCdlod — GPU-driven CDLOD terrain geometry (ROADMAP R26.2).
+// TerrainCdlod — GPU-driven CDLOD terrain geometry (ROADMAP R27.2).
 //
 // F. Strugar, "Continuous Distance-Dependent Level of Detail for Rendering
 // Heightmaps", JGGGT 14(4), 2009.

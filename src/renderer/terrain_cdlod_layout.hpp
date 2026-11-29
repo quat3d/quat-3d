@@ -1,6 +1,6 @@
 #pragma once
 
-// GPU data contract of the CDLOD terrain (R26.2): mirrors the structs in
+// GPU data contract of the CDLOD terrain (R27.2): mirrors the structs in
 // assets/shaders/lib/terrain_cdlod.slang byte for byte (std430). Renderer-
 // internal; the CPU reference is engine/terrain/cdlod.hpp + height_pages.hpp.
 

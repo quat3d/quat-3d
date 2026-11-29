@@ -78,7 +78,7 @@ std::expected<Pair, Error> render(quat::test::GpuContext& g) {
         rhi::RenderGraph graph(pool);
         auto gbuffer = mesh->add_to_graph(graph, k_extent, cam.view_proj, draws);
         if (!gbuffer) return std::unexpected(gbuffer.error());
-        // R26.2: the terrain selects its casters with the frame's selection,
+        // R27.2: the terrain selects its casters with the frame's selection,
         // so the caster volume goes to add_to_graph.
         const glm::mat4 cull = r::caster_cull_view_proj(view, csm, r::shadow_map_size);
         terrain->add_to_graph(graph, *gbuffer, k_extent, cam.view_proj, cam.position, k_anchor,
