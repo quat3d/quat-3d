@@ -11,7 +11,8 @@
 // sample (layering_check), so this test registers a stand-in with the same
 // surface through the public Registrar and loads it the way the player does
 // (ModuleSet, ScriptRuntime::Options::modules / module_call). The camera is
-// what is under test; the coins only need to exist.
+// what is under test; the coins only need to exist. #210 tracks an
+// end-to-end check against the real module.
 
 #include <cmath>
 #include <cstdint>
@@ -48,7 +49,15 @@ using namespace engine::scene;
 const fs::path k_game = fs::path(QUAT_PROJECT_ROOT) / "games" / "coin-collector";
 
 // The stand-in for Coin Collector's module: the fields game.lua writes and
-// the ring layout it reads (games/coin-collector/module/coin_module.cpp).
+// the ring layout it reads. The real one is
+// games/coin-collector/module/coin_module.cpp (which names this test back);
+// CoinCollectorCamera.StandInMatchesTheGameModule checks the names against
+// its source so the two cannot drift apart silently.
+constexpr const char* k_stand_in_component = "coin_spin";
+constexpr const char* k_stand_in_fields[] = {"spin_speed", "bob_height"};
+constexpr const char* k_stand_in_lua_module = "coin_collector";
+constexpr const char* k_stand_in_lua_function = "ring_position";
+
 struct CoinSpinStandIn {
     float spin_speed = 180.0F;
     float bob_height = 0.15F;
@@ -56,13 +65,13 @@ struct CoinSpinStandIn {
 
 std::expected<void, engine::core::Error> register_coin_stand_in(engine::game::Registrar& registrar) {
     registrar.component<CoinSpinStandIn>(
-        "coin_spin", "Coin Collector's coin (test stand-in)",
+        k_stand_in_component, "Coin Collector's coin (test stand-in)",
         engine::game::ComponentFields<CoinSpinStandIn>()
-            .field("spin_speed", &CoinSpinStandIn::spin_speed)
-            .field("bob_height", &CoinSpinStandIn::bob_height));
+            .field(k_stand_in_fields[0], &CoinSpinStandIn::spin_speed)
+            .field(k_stand_in_fields[1], &CoinSpinStandIn::bob_height));
     registrar.lua_module(
-        {.name = "coin_collector",
-         .functions = {{.name = "ring_position",
+        {.name = k_stand_in_lua_module,
+         .functions = {{.name = k_stand_in_lua_function,
                         .fn = [](engine::game::SystemContext&, const nlohmann::json& args)
                             -> std::expected<nlohmann::json, engine::core::Error> {
                             std::int64_t index = 0;
@@ -89,6 +98,27 @@ struct ModuleComponentsGuard {
         for (const std::string& name : set->components()) (void)component_registry().remove(name);
     }
 };
+
+// The stand-in registers only names the real module registers too: its
+// component, each of its fields, its Lua module and function, each as a
+// string literal in coin_module.cpp's registration (read as text: engine
+// tests may not link the sample).
+TEST(CoinCollectorCamera, StandInMatchesTheGameModule) {
+    std::ifstream in(k_game / "module" / "coin_module.cpp");
+    ASSERT_TRUE(in) << "games/coin-collector/module/coin_module.cpp";
+    const std::string source{std::istreambuf_iterator<char>(in), {}};
+    const auto quoted = [](const char* name) { return std::string("\"") + name + "\""; };
+    EXPECT_NE(source.find(quoted(k_stand_in_component)), std::string::npos)
+        << "the game's module no longer registers component " << k_stand_in_component;
+    for (const char* field : k_stand_in_fields) {
+        EXPECT_NE(source.find(".field(" + quoted(field)), std::string::npos)
+            << "the game's coin_spin no longer has field " << field;
+    }
+    EXPECT_NE(source.find(".name = " + quoted(k_stand_in_lua_module)), std::string::npos)
+        << "the game's Lua module is no longer " << k_stand_in_lua_module;
+    EXPECT_NE(source.find(".name = " + quoted(k_stand_in_lua_function)), std::string::npos)
+        << "the game's Lua module no longer has " << k_stand_in_lua_function;
+}
 
 TEST(CoinCollectorCamera, HoldingUpKeepsTheFollowCameraAboveTheGround) {
     std::ifstream in(k_game / "assets" / "scenes" / "coin_collector.json");

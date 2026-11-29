@@ -60,6 +60,11 @@ glm::vec3 ring_position(std::int32_t index, std::int32_t count, float radius) {
     return {std::cos(angle) * radius, 1.0F, std::sin(angle) * radius};
 }
 
+// The engine's tests/app/coin_collector_camera_test.cpp registers a stand-in
+// for part of this module (coin_spin's spin_speed / bob_height,
+// coin_collector.ring_position), since engine tests may not link a sample.
+// It checks those names against this file's text, so renaming one here fails
+// that test: update the stand-in with it.
 std::expected<void, engine::core::Error> register_module(engine::game::Registrar& registrar) {
     registrar.component<CoinSpin>(
         "coin_spin", "Spins and bobs a coin (Coin Collector)",
