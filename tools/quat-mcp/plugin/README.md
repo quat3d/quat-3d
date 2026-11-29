@@ -28,9 +28,9 @@ Drive a running quat-3d engine from Claude Code: the
      |---|---|---|
      | Linux | `quat-mcp` next to `game` | the folder that holds `game` |
      | Windows | `quat-mcp.exe` next to `game.exe` | the folder that holds `game.exe` |
-     | macOS | `Quat3D.app/Contents/MacOS/quat-mcp` | `Quat3D.app/Contents/Resources` |
+     | macOS | `quat-3d.app/Contents/MacOS/quat-mcp` | `quat-3d.app/Contents/Resources` |
 
-     On macOS run `xattr -dr com.apple.quarantine Quat3D.app` once so the
+     On macOS run `xattr -dr com.apple.quarantine quat-3d.app` once so the
      bundled binary may start (the release's `README-RUN` explains why).
    - **From source.** Build it and put it on your PATH:
 
@@ -51,7 +51,7 @@ Drive a running quat-3d engine from Claude Code: the
      give the **absolute path** of the bundled binary from the table, e.g.
      `/home/me/quat-3d-linux/quat-mcp`,
      `C:\Games\quat-3d\quat-mcp.exe` or
-     `/Applications/Quat3D.app/Contents/MacOS/quat-mcp`; for a source build
+     `/Applications/quat-3d.app/Contents/MacOS/quat-mcp`; for a source build
      not on your PATH, the absolute path of
      `tools/quat-mcp/target/release/quat-mcp`. A relative path resolves
      against the directory Claude Code was started in. The default

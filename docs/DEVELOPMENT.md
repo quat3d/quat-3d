@@ -367,7 +367,7 @@ the shader and the error:
 
 ### Which MoltenVK runs (macOS)
 
-`Quat3D.app` bundles the Vulkan loader and MoltenVK (`Frameworks/`, ICD
+`quat-3d.app` bundles the Vulkan loader and MoltenVK (`Frameworks/`, ICD
 manifest in `Resources/vulkan/icd.d`), but the loader honours the standard
 driver variables first, as it does for every Vulkan application, and the
 engine does not override them:
@@ -376,7 +376,7 @@ engine does not override them:
   SDK's `setup-env.sh` exports `VK_DRIVER_FILES` / `VK_ICD_FILENAMES` (and
   `VK_LAYER_PATH`) pointing at the SDK's own MoltenVK. The executable
   started from a shell that sourced it (directly or from a login profile),
-  e.g. `Quat3D.app/Contents/MacOS/<exe>` or the packaged smoke test, runs on
+  e.g. `quat-3d.app/Contents/MacOS/<exe>` or the packaged smoke test, runs on
   the SDK's MoltenVK. A Finder or `open` launch does not inherit the shell's
   environment, unless `launchctl setenv` or `open --env` passes the
   variables on.
@@ -416,7 +416,7 @@ engine does not override them:
 - To run on the bundled MoltenVK from an SDK shell, unset the variables
   first: `env -u VK_DRIVER_FILES -u VK_ICD_FILENAMES -u VK_ADD_DRIVER_FILES
   -u VK_LOADER_DRIVERS_SELECT -u VK_LOADER_DRIVERS_DISABLE
-  Quat3D.app/Contents/MacOS/game`.
+  quat-3d.app/Contents/MacOS/game`.
 
 ## Engine SDK
 
@@ -453,7 +453,7 @@ a clean exit, a screenshot, and data resolved next to the executable):
 |---|---|---|
 | `quat-3d-<v>-linux-x64.tar.gz` | `game` (RUNPATH `$ORIGIN/lib`), `quat-mcp`, `lib/` libc++ runtime, data | Xvfb + lavapipe |
 | `quat-3d-<v>-windows-x64.zip` | `game.exe`, `quat-mcp.exe`, vcpkg DLLs (applocal), MSVC runtime DLLs, data | lavapipe |
-| `quat-3d-<v>-macos-arm64.zip` | `Quat3D.app`: `game` and `quat-mcp` in `MacOS/` (both signed with the bundle), Vulkan loader + MoltenVK in `Frameworks/` (ICD manifest in `Resources/vulkan/icd.d`), data in `Resources/`, ad-hoc signed | MoltenVK, with Homebrew's Vulkan uninstalled first |
+| `quat-3d-<v>-macos-arm64.zip` | `quat-3d.app`: `game` and `quat-mcp` in `MacOS/` (both signed with the bundle), Vulkan loader + MoltenVK in `Frameworks/` (ICD manifest in `Resources/vulkan/icd.d`), data in `Resources/`, ad-hoc signed | MoltenVK, with Homebrew's Vulkan uninstalled first |
 | `coin-collector-<v>[-dev.<sha>]-<os>.{tar.gz,zip}` | The sample game through `quat-pack`: `coin-collector` / `coin-collector.exe` / `Coin Collector.app` (Info.plist and icon from `game.json`) next to `game.json`, `manifest.json` and only the data it uses | as above, plus the start scene must load |
 
 `quat-mcp` is built with `cargo build --release --locked` in

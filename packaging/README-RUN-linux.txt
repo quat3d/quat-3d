@@ -9,6 +9,12 @@ The editor opens with a showcase scene. Hold the right mouse button in the
 viewport and use WASD to fly; W/E/R switch the gizmo between move, rotate
 and scale. Run it from a terminal to see its log.
 
+To add quat-3d, with its icon, to your desktop's application menu:
+
+    ./install-desktop-entry.sh
+
+(it writes only under ~/.local/share; run it again after moving the folder).
+
 Requirements
 ------------
 - A Vulkan 1.3 driver with VK_EXT_descriptor_buffer - a current NVIDIA

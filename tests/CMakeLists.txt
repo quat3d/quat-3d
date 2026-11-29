@@ -140,6 +140,29 @@ else()
     message(WARNING "check_capture_guards: no Python 3 interpreter; not registered")
 endif()
 
+# The quat-3d icon set (#236): every generated size exists and matches the SVG
+# it was rendered from (scripts/gen-branding-icons.py --check).
+if(Python3_Interpreter_FOUND)
+    add_test(NAME branding_icons
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/gen-branding-icons.py --check)
+    # Windows: the executables embed the icon (packaging/windows/quat-3d.rc.in).
+    if(WIN32)
+        add_test(NAME exe_icon_resource
+            COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-exe-icon.py
+                    $<TARGET_FILE:game> $<TARGET_FILE:quat-player>
+                    $<TARGET_FILE:quat-player-shipping>)
+    endif()
+endif()
+# The editor's desktop install (#236, cmake/QuatDesktop.cmake): the .app with
+# AppIcon.icns, the .desktop entry and hicolor icons, or the .exe with its icon.
+if(ENGINE_EDITOR AND NOT ENGINE_PACKAGE_BUILD)
+    add_test(NAME desktop_install
+        COMMAND ${CMAKE_COMMAND} -DBUILD=${CMAKE_BINARY_DIR}
+                -DPREFIX=${CMAKE_CURRENT_BINARY_DIR}/desktop_install -DCONFIG=$<CONFIG>
+                -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DPYTHON=${Python3_EXECUTABLE}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/desktop_install_test.cmake)
+endif()
+
 # Game packages carry the engine's LICENSE and THIRD_PARTY_NOTICES.md (#122):
 # scripts/package-release.sh with a real player (Linux: the layout under test
 # runs ldd / patchelf on it). Skipped (77) without patchelf.

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include <SDL3/SDL.h>
@@ -140,6 +141,14 @@ bool Application::init_platform() {
     }
     if (config_.window_icon) {
         if (auto icon = set_window_icon(platform_.window, *config_.window_icon); !icon) {
+            std::fprintf(stderr, "[warn] %s\n", icon.error().message.c_str());
+        }
+    } else if (std::error_code ec;
+               std::filesystem::is_regular_file(default_window_icon(data_root()), ec)) {
+        // The quat-3d icon, as on the executable and the app bundle (#236). A
+        // game package without the engine's assets simply has none.
+        if (auto icon = set_window_icon(platform_.window, default_window_icon(data_root()));
+            !icon) {
             std::fprintf(stderr, "[warn] %s\n", icon.error().message.c_str());
         }
     }

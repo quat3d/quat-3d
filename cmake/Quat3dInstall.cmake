@@ -279,7 +279,13 @@ install(FILES ${PROJECT_SOURCE_DIR}/src/geometry/vendor/clipper2/LICENSE.txt
 install(PROGRAMS
     ${PROJECT_SOURCE_DIR}/scripts/package-release.sh
     ${PROJECT_SOURCE_DIR}/scripts/smoke-test-package.sh
+    ${PROJECT_SOURCE_DIR}/scripts/make-icns.sh
+    ${PROJECT_SOURCE_DIR}/scripts/check-exe-icon.py
     DESTINATION ${QUAT3D_SHARE_DIR}/scripts)
+# The quat-3d icon set (#236): a game's macOS bundle gets AppIcon.icns from
+# it when the game names no icon of its own.
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/assets/branding/
+    DESTINATION ${QUAT3D_SHARE_DIR}/assets/branding)
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/packaging/ DESTINATION ${QUAT3D_SHARE_DIR}/packaging)
 # The engine's LICENSE (#96), at the SDK root and in share/quat3d, the engine
 # root quat-pack copies it from into every game package (#122;

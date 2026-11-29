@@ -78,8 +78,8 @@ in the archives. They include `protobuf` (BSD-3-Clause), `abseil`
 |---|---|---|---|---|
 | `libcxx` | LLVM libc++ / libc++abi / libunwind | Apache-2.0 WITH LLVM-exception | https://libcxx.llvm.org | Linux: `lib/` |
 | `msvc-runtime` | Microsoft Visual C++ runtime DLLs | Microsoft Visual Studio redistributable terms | https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files | Windows: next to `game.exe` |
-| `moltenvk` | MoltenVK | Apache-2.0 | https://github.com/KhronosGroup/MoltenVK | macOS: `Quat3D.app/Contents/Frameworks/` |
-| `vulkan-loader` | Khronos Vulkan loader | Apache-2.0 | https://github.com/KhronosGroup/Vulkan-Loader | macOS: `Quat3D.app/Contents/Frameworks/` |
+| `moltenvk` | MoltenVK | Apache-2.0 | https://github.com/KhronosGroup/MoltenVK | macOS: `quat-3d.app/Contents/Frameworks/` |
+| `vulkan-loader` | Khronos Vulkan loader | Apache-2.0 | https://github.com/KhronosGroup/Vulkan-Loader | macOS: `quat-3d.app/Contents/Frameworks/` |
 
 On Linux and Windows, the Vulkan loader and driver come from the system.
 

@@ -12,10 +12,11 @@
 #     --data <dir>           data root to ship: assets/, cooked/shaders/, ...
 #                            (default: the engine's assets/ + cooked/shaders/)
 #     --name <name>          package base name (default: quat-3d)
-#     --app-name <name>      macOS bundle name, <name>.app (default: Quat3D)
+#     --app-name <name>      macOS bundle name, <name>.app (default: quat-3d)
 #     --display-name <name>  macOS display name (default: the app name)
 #     --bundle-id <id>       macOS CFBundleIdentifier (default: dev.quat3d.editor)
-#     --icon <png>           macOS app icon (converted to .icns)
+#     --icon <png>           macOS app icon (converted to .icns; default: the
+#                            quat-3d icon, assets/branding, when the engine root has it)
 #     --readme-dir <dir>     README-RUN-<os>.txt templates (default: packaging/)
 #     --notices <file>       games: the engine's THIRD_PARTY_NOTICES.md to ship
 #                            (default: found as below)
@@ -23,13 +24,18 @@
 # Layout (the executable finds its data next to itself - src/app/asset_root.hpp):
 #   linux:   <name>-<v>-linux-x64/{<exe>, lib/<libc++ runtime>, <data>, README-RUN.txt}
 #            -> .tar.gz; the executable's RUNPATH is $ORIGIN/lib. The Vulkan
-#            loader and driver come from the system.
+#            loader and driver come from the system. The engine's package also
+#            carries its desktop entry: share/applications/quat-3d.desktop,
+#            share/icons/hicolor/<size>/apps/quat-3d.png and
+#            install-desktop-entry.sh, which adds them to the user's menu (#236).
 #   windows: <name>-<v>-windows-x64/{<exe>.exe, vcpkg DLLs, MSVC runtime DLLs, <data>, README-RUN.txt}
-#            -> .zip. vulkan-1.dll comes with the GPU driver.
+#            -> .zip. vulkan-1.dll comes with the GPU driver. The executables
+#            embed the quat-3d icon at build time (packaging/windows).
 #   macos:   <name>-<v>-macos-arm64/{<App>.app, README-RUN.txt} -> .zip.
 #            The bundle carries the Vulkan loader + MoltenVK (Contents/Frameworks,
 #            ICD manifest in Contents/Resources/vulkan/icd.d) and the data in
-#            Contents/Resources; ad-hoc code-signed (P7 replaces the identity).
+#            Contents/Resources, and Contents/Resources/AppIcon.icns (--icon,
+#            else the quat-3d icon); ad-hoc code-signed (P7 replaces the identity).
 # Every package carries LICENSE (quat-3d, MIT) and THIRD_PARTY_NOTICES.md
 # (every bundled component's licence text) next to the executable; on macOS
 # also inside the app's Contents/Resources.
@@ -43,7 +49,7 @@
 # The engine's package also carries quat-mcp, the MCP server AI tools drive
 # the game through, built first with `cargo build --release --locked` in
 # tools/quat-mcp (or QUAT_MCP=<path>): next to the game on Linux and Windows;
-# on macOS in Quat3D.app/Contents/MacOS beside the game, so the bundle's
+# on macOS in quat-3d.app/Contents/MacOS beside the game, so the bundle's
 # signature and one quarantine removal cover it.
 #
 # Archives are reproducible where the platform tools allow it: files carry
@@ -68,7 +74,7 @@ exe=game
 package_exe=""
 data_dir=""
 name=quat-3d
-app_name=Quat3D
+app_name=quat-3d
 display_name=""
 bundle_id=dev.quat3d.editor
 icon=""
@@ -242,6 +248,21 @@ linux-x64)
   patchelf --set-rpath '$ORIGIN/lib' "$stage/$package_exe"
   for lib in "$stage"/lib/*; do patchelf --set-rpath '$ORIGIN' "$lib"; done
   readme linux "$stage/README-RUN.txt"
+  # The engine's desktop entry and icons (#236): install-desktop-entry.sh
+  # copies them into the user's menu with the unpacked path filled in.
+  if [ "$engine_pkg" = 1 ]; then
+    mkdir -p "$stage/share/applications"
+    sed "s|@EXEC@|$package_exe|" "$root/packaging/linux/quat-3d.desktop.in" \
+      > "$stage/share/applications/quat-3d.desktop"
+    for s in 16 24 32 48 64 128 256 512 1024; do
+      mkdir -p "$stage/share/icons/hicolor/${s}x${s}/apps"
+      cp "$root/assets/branding/png/quat-3d-$s.png" "$stage/share/icons/hicolor/${s}x${s}/apps/quat-3d.png"
+    done
+    mkdir -p "$stage/share/icons/hicolor/scalable/apps"
+    cp "$root/assets/branding/quat-3d.svg" "$stage/share/icons/hicolor/scalable/apps/quat-3d.svg"
+    cp "$root/packaging/linux/install-desktop-entry.sh" "$stage/install-desktop-entry.sh"
+    chmod +x "$stage/install-desktop-entry.sh"
+  fi
   copy_licences "$stage"
   normalize_times "$stage"
   archive="$out_dir/$pkg.tar.gz"
@@ -339,9 +360,13 @@ PY
           done | sort -V | tail -n1)
   echo "bundle minimum macOS: ${minos:?could not read minos}"
 
-  # App icon: an .icns built from the PNG with the system's image tools.
+  # App icon: an .icns built from the PNG with the system's image tools, or
+  # the quat-3d icon set (assets/branding, every size rendered from its SVG).
   icon_file=""
-  if [ -n "$icon" ]; then
+  if [ -z "$icon" ] && [ -d "$root/assets/branding/png" ]; then
+    bash "$root/scripts/make-icns.sh" "$root/assets/branding/png" "$contents/Resources/AppIcon.icns"
+    icon_file=AppIcon
+  elif [ -n "$icon" ]; then
     iconset="$(mktemp -d)/AppIcon.iconset"
     mkdir -p "$iconset"
     for s in 16 32 128 256 512; do
