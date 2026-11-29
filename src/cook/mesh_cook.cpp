@@ -1,6 +1,7 @@
 // Triangle mesh cooking: primitives that share one vertex stream set are
-// optionally simplified (mesh_simplify.cpp), optimised together (vertex
-// cache, overdraw, vertex fetch), then re-emitted quantised.
+// optionally simplified (mesh_simplify.cpp), given levels of detail
+// (mesh_lods.cpp), optimised together (vertex cache, overdraw, vertex fetch
+// over every level), then re-emitted quantised.
 
 #include <algorithm>
 #include <map>
@@ -169,31 +170,56 @@ cook_group(fastgltf::Asset& asset, const Group& g, const MeshCookOptions& o, Geo
     }
 
     for (const auto& idx : indices) out.triangles_after += idx.size() / 3;
-    for (auto& idx : indices) {
-        if (o.optimize && !idx.empty()) {
-            meshopt_optimizeVertexCache(idx.data(), idx.data(), idx.size(), vertex_count);
-            meshopt_optimizeOverdraw(idx.data(), idx.data(), idx.size(), positions.values.data(),
-                                     vertex_count, sizeof(float) * 3, o.overdraw_threshold);
+    out.lod_triangles[0] = out.triangles_after;
+    // Levels of detail 1.. (thinned foliage appends grown card copies to
+    // every stream, so the vertex count can grow).
+    std::vector<LodChain> lods = build_lods(indices, streams, o);
+    const std::size_t lod_vertex_count = positions.values.size() / 3;
+    for (const LodChain& chain : lods) {
+        for (std::size_t l = 0; l < chain.indices.size(); ++l) {
+            out.lod_triangles[l + 1] += chain.indices[l].size() / 3;
         }
     }
+    const auto optimize_triangles = [&](std::vector<std::uint32_t>& idx) {
+        if (!o.optimize || idx.empty()) return;
+        meshopt_optimizeVertexCache(idx.data(), idx.data(), idx.size(), lod_vertex_count);
+        meshopt_optimizeOverdraw(idx.data(), idx.data(), idx.size(), positions.values.data(),
+                                 lod_vertex_count, sizeof(float) * 3, o.overdraw_threshold);
+    };
+    for (auto& idx : indices) optimize_triangles(idx);
+    for (LodChain& chain : lods) {
+        for (auto& idx : chain.indices) optimize_triangles(idx);
+    }
 
-    // One vertex-fetch remap over every primitive sharing the streams (also
-    // drops vertices no triangle references).
-    std::size_t new_count = vertex_count;
+    // One vertex-fetch remap over every primitive sharing the streams and
+    // every level, LOD 0 first, so LOD 0's vertices come first (also drops
+    // vertices no triangle references).
+    std::size_t new_count = lod_vertex_count;
     if (o.optimize) {
         std::vector<std::uint32_t> all;
         for (const auto& idx : indices) all.insert(all.end(), idx.begin(), idx.end());
-        std::vector<std::uint32_t> remap(vertex_count);
+        for (std::size_t l = 0; l + 1 < o.lod_count; ++l) {
+            for (const LodChain& chain : lods) {
+                if (l < chain.indices.size()) {
+                    all.insert(all.end(), chain.indices[l].begin(), chain.indices[l].end());
+                }
+            }
+        }
+        std::vector<std::uint32_t> remap(lod_vertex_count);
         new_count = meshopt_optimizeVertexFetchRemap(remap.data(), all.data(), all.size(),
-                                                     vertex_count);
+                                                     lod_vertex_count);
         for (Stream& s : streams) {
             std::vector<float> moved(new_count * s.components);
-            meshopt_remapVertexBuffer(moved.data(), s.values.data(), vertex_count,
+            meshopt_remapVertexBuffer(moved.data(), s.values.data(), lod_vertex_count,
                                       s.components * sizeof(float), remap.data());
             s.values = std::move(moved);
         }
-        for (auto& idx : indices) {
+        const auto apply = [&](std::vector<std::uint32_t>& idx) {
             meshopt_remapIndexBuffer(idx.data(), idx.data(), idx.size(), remap.data());
+        };
+        for (auto& idx : indices) apply(idx);
+        for (LodChain& chain : lods) {
+            for (auto& idx : chain.indices) apply(idx);
         }
     }
 
@@ -204,7 +230,25 @@ cook_group(fastgltf::Asset& asset, const Group& g, const MeshCookOptions& o, Geo
         if (!prim.indicesAccessor) prim.indicesAccessor = add_index_accessor(asset);
         out.accessor_view.resize(asset.accessors.size());
         emit_indices(asset, *prim.indicesAccessor, indices[k], new_count, o, out);
-
+        if (!lods[k].indices.empty()) {
+            GeometryResult::PrimitiveLods record{g.mesh, g.primitives[k], {}};
+            for (std::size_t l = 0; l < lods[k].indices.size(); ++l) {
+                // A level the bound kept at its finer level's triangles
+                // shares that level's accessor.
+                const std::vector<std::uint32_t>& level = lods[k].indices[l];
+                const std::vector<std::uint32_t>& finer = l == 0 ? indices[k]
+                                                                 : lods[k].indices[l - 1];
+                std::size_t accessor = l == 0 ? *prim.indicesAccessor
+                                              : record.levels.back().accessor;
+                if (level != finer) {
+                    accessor = add_index_accessor(asset);
+                    out.accessor_view.resize(asset.accessors.size());
+                    emit_indices(asset, accessor, level, new_count, o, out);
+                }
+                record.levels.push_back({accessor, lods[k].error[l]});
+            }
+            out.lods.push_back(std::move(record));
+        }
         ++out.cooked;
     }
     return {};
@@ -214,6 +258,9 @@ cook_group(fastgltf::Asset& asset, const Group& g, const MeshCookOptions& o, Geo
 
 std::expected<GeometryResult, core::Error> cook_meshes(fastgltf::Asset& asset,
                                                        const MeshCookOptions& o) {
+    if (o.lod_count < 1 || o.lod_count > max_lod_levels) {
+        return fail("lod_count must be in [1, " + std::to_string(max_lod_levels) + "]");
+    }
     GeometryResult out;
     out.accessor_view.resize(asset.accessors.size());
     const std::vector<std::size_t> uses = accessor_uses(asset);

@@ -14,6 +14,7 @@
 
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
+#include "engine/renderer/instance_lod.hpp"
 #include "fnv_hash.hpp"
 
 namespace engine::scene {
@@ -55,22 +56,23 @@ using Planes = std::array<glm::vec4, 6>;
     return part.material.valid() ? &*part.material : nullptr;
 }
 
-// Calls emit(model, placement) for every placement of the entity whose world
-// bounding sphere intersects the frustum (model = world * placement).
+// Calls emit(model, placement, index) for every placement of the entity
+// whose world bounding sphere intersects the frustum (model = world *
+// placement, index = the placement's position in `mesh.instances`).
 template <typename Emit>
 void for_each_visible(const Planes& planes, const Transform& transform, const InstancedMesh& mesh,
                       const InstancedMeshParts& parts, Emit&& emit) {
     const glm::vec4 local_centre(glm::vec3(parts.bounds), 1.0F);
     const float radius = parts.bounds.w;
-    for (const InstanceTransform& instance : mesh.instances) {
-        const glm::mat4 placement = instance_matrix(instance);
+    for (std::size_t index = 0; index < mesh.instances.size(); ++index) {
+        const glm::mat4 placement = instance_matrix(mesh.instances[index]);
         const glm::mat4 model = transform.world * placement;
         const glm::vec3 centre(model * local_centre);
         const float max_scale2 = std::max({glm::dot(glm::vec3(model[0]), glm::vec3(model[0])),
                                            glm::dot(glm::vec3(model[1]), glm::vec3(model[1])),
                                            glm::dot(glm::vec3(model[2]), glm::vec3(model[2]))});
         if (!sphere_visible(planes, centre, radius * std::sqrt(max_scale2))) continue;
-        emit(model, placement);
+        emit(model, placement, index);
     }
 }
 
@@ -138,11 +140,13 @@ bool instanced_meshes_need_resolve(const entt::registry& registry) {
 std::size_t append_instanced_draws(const entt::registry& registry,
                                    const glm::mat4& cull_view_proj, InstancedPass pass,
                                    renderer::InstancedDrawList& out,
-                                   renderer::MotionHistory* motion) {
+                                   renderer::MotionHistory* motion,
+                                   renderer::LodSlots* lod_slots) {
     struct Bucket {
         const asset::MeshAsset*              mesh = nullptr;
         const asset::MaterialAsset*          material = nullptr;
         float                                shadow_distance = 0.0F; // shadow pass only
+        float                                lod_bias = 0.0F;
         std::vector<renderer::InstanceData>  instances;
         std::vector<renderer::InstanceMotion> motion;
     };
@@ -159,6 +163,8 @@ std::size_t append_instanced_draws(const entt::registry& registry,
         // (the GPU cull reads the distance per draw).
         const float shadow_distance =
             pass == InstancedPass::shadow ? std::max(mesh.shadow_distance, 0.0F) : 0.0F;
+        // Likewise for the level-of-detail bias (R9.4.2).
+        const float lod_bias = std::isfinite(mesh.lod_bias) ? mesh.lod_bias : 0.0F;
 
         // Map this entity's parts to shared (mesh, material) buckets once.
         part_bucket.assign(parts.parts.size(), -1);
@@ -168,10 +174,11 @@ std::size_t append_instanced_draws(const entt::registry& registry,
             const asset::MaterialAsset* mat = material_of(parts.parts[i]);
             if (m == nullptr || is_transparent(mat)) continue;
             auto it = std::find_if(buckets.begin(), buckets.end(), [&](const Bucket& b) {
-                return b.mesh == m && b.material == mat && b.shadow_distance == shadow_distance;
+                return b.mesh == m && b.material == mat && b.shadow_distance == shadow_distance &&
+                       b.lod_bias == lod_bias;
             });
             if (it == buckets.end()) {
-                buckets.push_back(Bucket{m, mat, shadow_distance, {}, {}});
+                buckets.push_back(Bucket{m, mat, shadow_distance, lod_bias, {}, {}});
                 it = buckets.end() - 1;
             }
             part_bucket[i] = static_cast<int>(it - buckets.begin());
@@ -185,12 +192,28 @@ std::size_t append_instanced_draws(const entt::registry& registry,
             motion != nullptr
                 ? motion->advance(static_cast<std::uint64_t>(entt::to_integral(e)), transform.world)
                 : transform.world;
+        // R9.4.2: one stable LOD history slot per (placement, part), whether
+        // or not the placement is visible this frame (both passes ask for the
+        // same range; the camera list and the casters' differ).
+        const std::size_t part_count = parts.parts.size();
+        const renderer::LodSlots::Range lod_range =
+            lod_slots != nullptr && mesh.instances.size() <= renderer::max_lod_slots / part_count
+                ? lod_slots->range(static_cast<std::uint64_t>(entt::to_integral(e)),
+                                   static_cast<std::uint32_t>(mesh.instances.size() * part_count))
+                : renderer::LodSlots::Range{};
         for_each_visible(planes, transform, mesh, parts, [&](const glm::mat4& model,
-                                                             const glm::mat4& placement) {
-            for (std::size_t i = 0; i < parts.parts.size(); ++i) {
+                                                             const glm::mat4& placement,
+                                                             std::size_t index) {
+            for (std::size_t i = 0; i < part_count; ++i) {
                 if (part_bucket[i] < 0) continue;
                 Bucket& b = buckets[static_cast<std::size_t>(part_bucket[i])];
-                b.instances.push_back(renderer::make_instance_data(model * parts.parts[i].local));
+                renderer::InstanceData data = renderer::make_instance_data(model * parts.parts[i].local);
+                if (lod_range.tag != 0) {
+                    renderer::set_lod_key(
+                        data, lod_range.base + static_cast<std::uint32_t>(index * part_count + i),
+                        lod_range.tag);
+                }
+                b.instances.push_back(data);
                 if (with_motion) {
                     b.motion.push_back(renderer::make_instance_motion(prev_world * placement *
                                                                       parts.parts[i].local));
@@ -206,6 +229,7 @@ std::size_t append_instanced_draws(const entt::registry& registry,
         draw.mesh = b.mesh;
         draw.material = b.material;
         draw.shadow_distance = b.shadow_distance;
+        draw.lod_bias = b.lod_bias;
         draw.first_instance = static_cast<std::uint32_t>(out.instances.size());
         draw.instance_count = static_cast<std::uint32_t>(b.instances.size());
         out.instances.insert(out.instances.end(), b.instances.begin(), b.instances.end());
@@ -227,8 +251,9 @@ std::size_t append_instanced_transparent_items(const entt::registry& registry,
             return mesh_of(p) != nullptr && is_transparent(material_of(p));
         });
         if (!any || mesh.instances.empty()) continue;
-        for_each_visible(planes, transform, mesh, parts, [&](const glm::mat4& model,
-                                                             const glm::mat4& /*placement*/) {
+        for_each_visible(planes, transform, mesh, parts,
+                         [&](const glm::mat4& model, const glm::mat4& /*placement*/,
+                             std::size_t /*index*/) {
             for (const InstancedMeshPart& part : parts.parts) {
                 const asset::MaterialAsset* mat = material_of(part);
                 if (mesh_of(part) == nullptr || !is_transparent(mat)) continue;
@@ -248,11 +273,13 @@ FrameDrawLists build_frame_draw_lists(const entt::registry& registry,
                                       std::span<const renderer::DrawItem> shadow_items,
                                       const glm::mat4& camera_view_proj,
                                       const glm::mat4& shadow_cull_view_proj,
-                                      renderer::MotionHistory* opaque_motion) {
+                                      renderer::MotionHistory* opaque_motion,
+                                      renderer::LodSlots* lod_slots) {
     FrameDrawLists lists{renderer::batch_draws(opaque_items), renderer::batch_draws(shadow_items)};
-    append_instanced_draws(registry, shadow_cull_view_proj, InstancedPass::shadow, lists.shadow);
+    append_instanced_draws(registry, shadow_cull_view_proj, InstancedPass::shadow, lists.shadow,
+                           nullptr, lod_slots);
     append_instanced_draws(registry, camera_view_proj, InstancedPass::opaque, lists.opaque,
-                           opaque_motion);
+                           opaque_motion, lod_slots);
     return lists;
 }
 
