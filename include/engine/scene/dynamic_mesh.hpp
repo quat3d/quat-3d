@@ -24,6 +24,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
@@ -60,6 +61,8 @@ struct DynamicMesh {
     std::uint64_t resolved_material = 0;
     std::uint64_t generated_hash = 0;
     std::uint64_t collider_version = 0;
+    std::uint64_t collider_seen = 0;  // newest key seen while the body is older
+    std::uint32_t collider_wait = 0;  // steps that key has held
     std::uint32_t body = 0xFFFFFFFFU; // physics body id, or none
 };
 
@@ -81,6 +84,7 @@ struct DynamicMeshStats {
     std::size_t pending_bytes = 0;
     std::size_t uploaded_bytes_last_frame = 0;
     std::size_t resident_bytes = 0;
+    std::size_t total_bytes = 0;        // latest versions of every mesh (Config::max_total_bytes)
 };
 
 class DynamicMeshStore {
@@ -92,6 +96,9 @@ public:
         std::size_t frame_byte_budget = std::size_t{8} << 20;
         std::uint32_t frames_in_flight = 2;
         std::size_t max_mesh_bytes = std::size_t{256} << 20;
+        // All meshes' latest versions together (GPU bytes; the CPU copies are
+        // the same size): a submit that would exceed it is refused.
+        std::size_t max_total_bytes = std::size_t{1} << 30;
     };
 
     DynamicMeshStore();
@@ -102,7 +109,10 @@ public:
 
     // Stores `mesh` under `id` (validated: geometry::validate) and queues its
     // upload. Returns the new version (1, 2, ...). Ids are 1-128 printable
-    // ASCII characters.
+    // ASCII characters. An upload that has started is never dropped: it
+    // finishes and is drawn, and the newest version queues behind it (one
+    // queued version per id, the latest), so submitting every frame still
+    // advances what is drawn, a frame or two behind.
     [[nodiscard]] std::expected<std::uint64_t, core::Error> submit(std::string_view id, geometry::MeshData mesh);
 
     // Replaces vertices [first, first + vertices.size()) of the latest
@@ -114,6 +124,17 @@ public:
 
     bool remove(std::string_view id);
     void clear();
+
+    // The meshes at one moment, sharing their data (no copies): play mode
+    // takes one at Play and restores it at Stop, so meshes a play session
+    // added, changed or removed (from scripts too) are back as they were.
+    struct Snapshot {
+        std::vector<std::pair<std::string, std::shared_ptr<const geometry::MeshData>>> meshes;
+    };
+    [[nodiscard]] Snapshot snapshot() const;
+    // Removes meshes the snapshot lacks and resubmits those that differ
+    // from it (a new version each, uploaded like any other).
+    void restore(const Snapshot& snapshot);
 
     [[nodiscard]] bool contains(std::string_view id) const;
     [[nodiscard]] const geometry::MeshData* mesh(std::string_view id) const; // latest version
@@ -128,14 +149,21 @@ public:
     [[nodiscard]] const Impl& impl() const { return *impl_; }
 
 private:
+    // Stores an already validated version (submit and restore).
+    std::uint64_t store_version(std::string_view id, std::shared_ptr<const geometry::MeshData> data);
+
     std::unique_ptr<Impl> impl_;
 };
 
 // Keeps the static mesh bodies of DynamicMesh components (collider = mesh)
 // in step with their meshes and transforms: built from the latest CPU
-// version (physics does not wait for the GPU upload), rebuilt when the mesh
-// or the entity's world transform changes, removed with the component or
-// when the collider is turned off. Run before physics_system each step.
+// version (physics does not wait for the GPU upload), removed with the
+// component or when the collider is turned off. The first body is built at
+// once; after a change of mesh or world transform the old body stays until
+// the new state has held for k_dynamic_collider_settle_steps, so a wall
+// regenerated every frame while dragged costs one BVH build when it settles,
+// not one per frame. Run before physics_system each step.
+inline constexpr std::uint32_t k_dynamic_collider_settle_steps = 6; // 50 ms at 120 Hz
 void dynamic_mesh_collider_system(entt::registry& registry, physics::PhysicsWorld& world,
                                   const DynamicMeshStore& store);
 

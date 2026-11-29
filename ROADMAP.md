@@ -515,8 +515,10 @@ JSON-RPC over loopback TCP to the engine.
     - [ ] **R23.2.2** Per-instance custom data (`vec4`) on `InstancedMesh`
       and `DynamicMesh` for the material interface; stable instance ranges
       per source key; box / convex collider modes and collider builds on
-      the job pool (mesh colliders build on the main thread today);
-      navmesh dirty regions; per-submesh materials; an Inspector panel.
+      the job pool (mesh colliders build on the main thread today,
+      debounced until a mesh settles); per-vertex motion vectors across
+      version swaps and region updates; navmesh dirty regions; per-submesh
+      materials; an Inspector panel.
   - [ ] **R23.3 GPU-generated meshes.** Generator-registered Slang compute
     modules (A6 interface rules) writing vertex / index / instance buffers
     and indirect args from pooled buffers in a render-graph compute pass,

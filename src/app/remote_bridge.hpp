@@ -33,6 +33,9 @@
 //                        to render this frame from, if one is pending
 //   record_capture()     after the frame's graph is recorded: copies the
 //                        final scene image for pending screenshots
+//   release_retired()    right after the frame slot's fence wait: frees the
+//                        material and dynamic-mesh buffers no frame in
+//                        flight reads any more
 //   on_frame_complete()  right after the frame slot's fence wait: hands the
 //                        slot's readback to a background PNG encoder
 //
@@ -202,6 +205,7 @@ public:
     ~RemoteBridge();
 
     void poll();
+    void release_retired();
     void record_capture(VkCommandBuffer cmd, std::uint32_t frame_slot, const CaptureSource& source);
     void on_frame_complete(std::uint32_t frame_slot);
 

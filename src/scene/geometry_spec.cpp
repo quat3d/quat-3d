@@ -15,9 +15,13 @@ namespace {
 using core::JsonFields;
 using Json = nlohmann::json;
 
-// All rings of a footprint together: the straight skeleton's own limit.
-constexpr std::size_t k_max_polygon_points = geometry::kSkeletonMaxVertices;
-constexpr std::size_t k_max_holes = 256;
+// All rings of a footprint together. Half the skeleton's own limit
+// (geometry::kSkeletonMaxVertices): a request runs on the main thread, and
+// the skeleton's worst case is super-quadratic (about 0.1 s here, 2 s at
+// 8k points), so a single spec stays well inside a frame budget's order.
+constexpr std::size_t k_max_polygon_points = 2048;
+constexpr std::size_t k_max_holes = 64;
+constexpr std::size_t k_max_path_points = 4096;
 constexpr std::size_t k_max_profile_points = 1024;
 
 std::expected<geometry::MeshData, core::Error> fail(std::string message) {
@@ -71,7 +75,7 @@ std::expected<geometry::MeshData, core::Error> roof(JsonFields& f, const std::st
 std::expected<geometry::MeshData, core::Error> sweep(JsonFields& f, const std::string& ctx) {
     std::vector<glm::dvec3> path;
     std::vector<glm::dvec2> profile;
-    f.dvec3_list("path", path, k_max_polygon_points).dvec2_list("profile", profile, k_max_profile_points);
+    f.dvec3_list("path", path, k_max_path_points).dvec2_list("profile", profile, k_max_profile_points);
     geometry::SweepOptions options;
     bool caps = true;
     double crease = options.crease_angle_degrees;

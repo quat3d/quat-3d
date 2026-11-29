@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cmath>
 #include <string>
 
@@ -67,4 +68,34 @@ TEST(GeometrySpec, ErrorsNameTheField) {
     }
     expect_error({{"type", "roof"}, {"polygon", {{0, 0}, {50, 0}, {50, 1}, {0, 1}}}, {"holes", holes}},
                  "together");
+}
+
+// The review's pathological specs (seconds to minutes in the skeleton when
+// only rings were bounded) are refused while reading, before any work.
+TEST(GeometrySpec, PathologicalSpecsAreRefusedFast) {
+    json outer = json::array();
+    for (int i = 0; i < 2048; ++i) {
+        const double a = 6.283185307179586 * i / 2048.0;
+        outer.push_back({100.0 * std::cos(a), 100.0 * std::sin(a)});
+    }
+    auto ring = [](double cx, double cy, int n) {
+        json r = json::array();
+        for (int i = 0; i < n; ++i) {
+            const double a = -6.283185307179586 * i / n;
+            r.push_back({cx + 0.3 * std::cos(a), cy + 0.3 * std::sin(a)});
+        }
+        return r;
+    };
+    json many_holes = json::array();
+    for (int h = 0; h < 256; ++h) many_holes.push_back(ring(-60.0 + (h % 16) * 8.0, -60.0 + (h / 16) * 8.0, 256));
+    json few_big = json::array();
+    for (int h = 0; h < 16; ++h) few_big.push_back(ring(-60.0 + h * 8.0, 0.0, 256));
+    for (const json& holes : {many_holes, few_big}) {
+        const auto start = std::chrono::steady_clock::now();
+        auto r = generate_from_spec({{"type", "roof"}, {"polygon", outer}, {"holes", holes}});
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        EXPECT_FALSE(r.has_value());
+        // Generous for unoptimised CI builds: parsing only, no skeleton.
+        EXPECT_LT(ms, 250.0) << (r ? "" : r.error().message);
+    }
 }

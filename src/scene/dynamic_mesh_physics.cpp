@@ -88,11 +88,25 @@ void dynamic_mesh_collider_system(entt::registry& registry, physics::PhysicsWorl
         }
         const std::uint64_t key = collider_key(store.info(d.mesh)->version, t.world);
         if (key == d.collider_version && d.body != k_no_body) {
+            d.collider_seen = 0;
             continue;
+        }
+        if (d.body != k_no_body) {
+            // Debounce: rebuild once the new mesh / transform has settled.
+            if (key != d.collider_seen) {
+                d.collider_seen = key;
+                d.collider_wait = 0;
+                continue;
+            }
+            if (++d.collider_wait < k_dynamic_collider_settle_steps) {
+                continue;
+            }
         }
         drop_body(world, d);
         build_body(world, e, d, *mesh, t.world);
         d.collider_version = key;
+        d.collider_seen = 0;
+        d.collider_wait = 0;
     }
 }
 

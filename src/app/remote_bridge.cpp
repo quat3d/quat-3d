@@ -521,7 +521,6 @@ struct RemoteBridge::Impl {
         if (t.material_overrides == nullptr) return;
         engine::scene::MaterialOverrideStore& store = *t.material_overrides;
         const std::uint64_t frame = *t.frame_counter;
-        store.collect(frame);
         if (!store.needs_resolve(t.scene->registry())) return;
         std::expected<std::size_t, Error> result = fail("not run");
         auto ctx = with_upload([&](const engine::rhi::TransferContext& transfer) {
@@ -536,12 +535,26 @@ struct RemoteBridge::Impl {
         }
     }
 
-    // R23.2: promote finished dynamic-mesh uploads, run generator specs and
-    // point DynamicMesh entities at their resident meshes (before gather).
+    // R23.2: the frame's dynamic-mesh state, before any request or script
+    // can submit or remove a mesh: retirements are tagged with this frame,
+    // and uploads recorded last frame become resident.
+    void begin_dynamic_meshes() {
+        if (t.dynamic_meshes != nullptr) engine::scene::dynamic_mesh_begin_frame(*t.dynamic_meshes, *t.frame_counter);
+    }
+
+    // Retired buffers are freed only after the fence wait of the slot this
+    // frame records into (core::DeferredReleaseQueue's contract).
+    void release_retired() {
+        const std::uint64_t frame = *t.frame_counter;
+        if (t.material_overrides != nullptr) t.material_overrides->collect(frame);
+        if (t.dynamic_meshes != nullptr) engine::scene::dynamic_mesh_collect(*t.dynamic_meshes, frame);
+    }
+
+    // R23.2: run generator specs and point DynamicMesh entities at their
+    // resident meshes (before gather).
     void resolve_dynamic_meshes() {
         if (t.dynamic_meshes == nullptr) return;
         engine::scene::DynamicMeshStore& store = *t.dynamic_meshes;
-        engine::scene::dynamic_mesh_begin_frame(store, *t.frame_counter);
         if (!engine::scene::dynamic_meshes_need_resolve(t.scene->registry(), store)) return;
         std::expected<std::size_t, Error> result = fail("not run");
         auto ctx = with_upload([&](const engine::rhi::TransferContext& transfer) {
@@ -627,6 +640,7 @@ RemoteBridge::~RemoteBridge() = default;
 
 void RemoteBridge::poll() {
     QUAT_ZONE_N("remote_poll");
+    impl_->begin_dynamic_meshes(); // before requests can submit or remove meshes
 #if !defined(QUAT_SHIPPING)
     impl_->finish_steps(); // steps run last frame: reply before new requests
     if (impl_->server) impl_->server->poll();
@@ -640,6 +654,8 @@ void RemoteBridge::poll() {
     impl_->shots.finish_encodings();
 #endif
 }
+
+void RemoteBridge::release_retired() { impl_->release_retired(); }
 
 float RemoteBridge::advance_sim(float real_dt) {
     Impl& m = *impl_;

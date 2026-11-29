@@ -9,9 +9,10 @@
 
 // Background uploads of DynamicMeshStore meshes (ROADMAP R23.2) through an
 // rhi::StagingRing: each frame copies at most the store's byte budget, in
-// submission order; a mesh is promoted (drawn) from the frame after its last
-// copy was recorded, and the version it replaces is freed once the frames in
-// flight that may still draw it have completed.
+// submission order (so at most one upload is part-way at a time); a mesh is
+// promoted (drawn) from the frame after its last copy was recorded, and the
+// version it replaces is freed once the frames in flight that may still draw
+// it have completed (dynamic_mesh_collect, after the frame fence wait).
 
 namespace engine::scene {
 
@@ -27,16 +28,16 @@ std::span<const std::byte> index_bytes(const geometry::MeshData& m) {
     return std::as_bytes(std::span(m.indices));
 }
 
-// Creates the destination buffers of `u` (sized for the latest data).
-std::expected<void, core::Error> create_destination(Impl::Upload& u, const Impl::Entry& e,
-                                                    rhi::GpuAllocator& allocator) {
+// Creates the destination buffers of `u` (sized for its version's data).
+std::expected<void, core::Error> create_destination(Impl::Upload& u, rhi::GpuAllocator& allocator) {
+    const geometry::MeshData& data = *u.data;
     const VkBufferUsageFlags copy = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    auto vb = allocator.create_buffer(vertex_bytes(e.data).size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | copy,
+    auto vb = allocator.create_buffer(vertex_bytes(data).size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | copy,
                                       VMA_MEMORY_USAGE_AUTO);
     if (!vb) {
         return std::unexpected(vb.error());
     }
-    auto ib = allocator.create_buffer(index_bytes(e.data).size(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | copy,
+    auto ib = allocator.create_buffer(index_bytes(data).size(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | copy,
                                       VMA_MEMORY_USAGE_AUTO);
     if (!ib) {
         return std::unexpected(ib.error());
@@ -46,10 +47,10 @@ std::expected<void, core::Error> create_destination(Impl::Upload& u, const Impl:
     asset::MeshAsset& mesh = u.slot->value;
     mesh.vertex_buffer = std::move(*vb);
     mesh.index_buffer = std::move(*ib);
-    mesh.vertex_count = static_cast<std::uint32_t>(e.data.vertices.size());
-    mesh.index_count = static_cast<std::uint32_t>(e.data.indices.size());
-    mesh.bounds = e.bounds;
-    mesh.submeshes = geometry::submeshes_or_default(e.data);
+    mesh.vertex_count = static_cast<std::uint32_t>(data.vertices.size());
+    mesh.index_count = static_cast<std::uint32_t>(data.indices.size());
+    mesh.bounds = u.bounds;
+    mesh.submeshes = geometry::submeshes_or_default(data);
     return {};
 }
 
@@ -63,16 +64,17 @@ struct Stream {
     [[nodiscard]] std::size_t size() const { return vertices.size() + indices.size(); }
 };
 
-Stream stream_of(const Impl::Upload& u, const Impl::Entry& e) {
+Stream stream_of(const Impl::Upload& u) {
+    const geometry::MeshData& data = *u.data;
     if (u.region) {
-        return Stream{vertex_bytes(e.data).subspan(u.dirty_begin, u.dirty_end - u.dirty_begin), u.dirty_begin, {}};
+        return Stream{vertex_bytes(data).subspan(u.dirty_begin, u.dirty_end - u.dirty_begin), u.dirty_begin, {}};
     }
-    return Stream{vertex_bytes(e.data), 0, index_bytes(e.data)};
+    return Stream{vertex_bytes(data), 0, index_bytes(data)};
 }
 
 // Stages as much of `u` as the ring has room for. False when the budget ran
 // out before the upload finished.
-bool stage(Impl::Upload& u, const Impl::Entry& e, rhi::StagingRing& ring, std::size_t& uploaded) {
+bool stage(Impl::Upload& u, rhi::StagingRing& ring, std::size_t& uploaded) {
     const asset::MeshAsset& dst = u.slot->value;
     if (u.region && !u.base_copied) {
         // The unchanged parts come from the resident version, on the GPU.
@@ -85,7 +87,7 @@ bool stage(Impl::Upload& u, const Impl::Entry& e, rhi::StagingRing& ring, std::s
         ring.copy(base.index_buffer, 0, dst.index_buffer, 0, dst.index_buffer.size());
         u.base_copied = true;
     }
-    const Stream s = stream_of(u, e);
+    const Stream s = stream_of(u);
     while (u.staged < s.size()) {
         const std::size_t room = static_cast<std::size_t>(ring.remaining());
         if (room == 0) {
@@ -111,7 +113,7 @@ bool stage(Impl::Upload& u, const Impl::Entry& e, rhi::StagingRing& ring, std::s
 void dynamic_mesh_begin_frame(DynamicMeshStore& store, std::uint64_t frame) {
     Impl& m = store.impl();
     m.frame = frame;
-    m.retired.collect(frame);
+    // In submission order, so an id's versions are drawn in order.
     for (auto it = m.uploads.begin(); it != m.uploads.end();) {
         if (!it->done || it->done_frame >= frame) {
             ++it;
@@ -120,11 +122,17 @@ void dynamic_mesh_begin_frame(DynamicMeshStore& store, std::uint64_t frame) {
         Impl::Entry& e = m.entries.at(it->id);
         m.retire(std::move(e.resident));
         m.retire(std::move(it->base));
-        it->slot->state.store(asset::AssetState::loaded, std::memory_order_release);
-        e.resident = std::move(it->slot);
+        if (it->slot) {
+            it->slot->state.store(asset::AssetState::loaded, std::memory_order_release);
+        }
+        e.resident = std::move(it->slot); // null for an empty mesh
         e.resident_version = it->version;
         it = m.uploads.erase(it);
     }
+}
+
+void dynamic_mesh_collect(DynamicMeshStore& store, std::uint64_t frame) {
+    (void)store.impl().retired.collect(frame);
 }
 
 std::expected<void, core::Error> record_dynamic_mesh_uploads(DynamicMeshStore& store, rhi::GpuAllocator& allocator,
@@ -150,22 +158,22 @@ std::expected<void, core::Error> record_dynamic_mesh_uploads(DynamicMeshStore& s
             continue;
         }
         Impl::Entry& e = m.entries.at(u.id);
-        if (e.data.indices.empty()) {
-            // Nothing to draw: the mesh becomes "resident" as empty.
-            m.retire(std::move(e.resident));
-            e.resident_version = u.version;
-            it = m.uploads.erase(it);
+        if (u.data->indices.empty()) {
+            // Nothing to draw: promoted (in order) as an empty resident.
+            u.done = true;
+            u.done_frame = frame;
+            ++it;
             continue;
         }
         if (!u.slot) {
-            if (auto created = create_destination(u, e, allocator); !created) {
+            if (auto created = create_destination(u, allocator); !created) {
                 e.error = created.error().message;
                 failures += (failures.empty() ? "" : "; ") + std::format("\"{}\": {}", u.id, e.error);
                 it = m.uploads.erase(it);
                 continue;
             }
         }
-        if (!stage(u, e, m.ring, m.uploaded_last_frame)) {
+        if (!stage(u, m.ring, m.uploaded_last_frame)) {
             break; // budget spent: the rest waits for the next frame
         }
         u.done = true;

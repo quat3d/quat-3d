@@ -71,7 +71,9 @@ std::expected<void, core::Error> StagingRing::add_to_graph(RenderGraph& graph) {
             for (const Copy& c : copies) {
                 vkCmdCopyBuffer(ctx.cmd(), c.src, c.dst, 1, &c.region);
             }
-            // Later frames draw from (and may copy out of) these buffers.
+            // Later frames draw from (and may copy out of) these buffers. If
+            // they ever feed ray-tracing BLAS builds, add
+            // ACCELERATION_STRUCTURE_BUILD_BIT_KHR / its read access here.
             VkMemoryBarrier2 barrier{};
             barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
             barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;

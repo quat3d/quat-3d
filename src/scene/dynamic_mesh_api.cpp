@@ -14,9 +14,12 @@ namespace {
 using core::JsonFields;
 using Json = nlohmann::json;
 
-constexpr std::size_t k_max_polygons = 256;
+constexpr std::size_t k_max_polygons = 64;
 constexpr std::size_t k_max_ring_points = 4096;
-constexpr std::size_t k_max_total_points = std::size_t{1} << 18; // subject + clip, under kPolygonMaxPoints
+// Subject + clip together. Clipper2 is O(n log n) on typical input but
+// quadratic when many edges are active at once (a comb: 20k points take
+// 1.4 s), and requests run on the main thread.
+constexpr std::size_t k_max_total_points = 16384;
 constexpr std::size_t k_max_raw_vertices = std::size_t{1} << 18;
 
 std::unexpected<core::Error> fail(std::string message) { return std::unexpected(core::make_error(std::move(message))); }
@@ -293,9 +296,11 @@ std::expected<Json, core::Error> dynamic_mesh_update(DynamicMeshStore& store, co
     std::uint32_t first = 0;
     std::vector<glm::vec3> positions;
     std::vector<glm::vec3> normals;
+    double crease = 40.0;
     f.integer("first", first, 0, 0xFFFFFFFFLL);
     read_points(f, "positions", positions);
     read_points(f, "normals", normals);
+    f.number("crease_angle", crease, 0.0, 180.0);
     if (auto done = f.finish(); !done) {
         return std::unexpected(done.error());
     }
@@ -310,15 +315,27 @@ std::expected<Json, core::Error> dynamic_mesh_update(DynamicMeshStore& store, co
         return fail(std::format("positions: vertices [{}, {}) are outside the mesh's {}", first,
                                 static_cast<std::size_t>(first) + positions.size(), current->vertices.size()));
     }
-    std::vector<asset::Vertex> vertices(current->vertices.begin() + first,
-                                        current->vertices.begin() + first + static_cast<std::ptrdiff_t>(positions.size()));
+    // Normals and tangents follow the move without changing the topology
+    // (so the GPU update stays a region): recomputed around the moved
+    // vertices when not given, tangents re-orthonormalised either way.
+    geometry::MeshData updated = *current;
     for (std::size_t i = 0; i < positions.size(); ++i) {
-        vertices[i].position = positions[i];
+        asset::Vertex& v = updated.vertices[first + i];
+        v.position = positions[i];
         if (!normals.empty()) {
-            vertices[i].normal = glm::length(normals[i]) > 0.0F ? glm::normalize(normals[i]) : normals[i];
+            v.normal = glm::length(normals[i]) > 0.0F ? glm::normalize(normals[i]) : normals[i];
+            const glm::vec3 t = glm::vec3(v.tangent) - v.normal * glm::dot(v.normal, glm::vec3(v.tangent));
+            if (glm::length(t) > 1e-6F) {
+                v.tangent = glm::vec4(glm::normalize(t), v.tangent.w);
+            }
         }
     }
-    if (auto version = store.update_vertices(*id, first, vertices); !version) {
+    geometry::VertexRange range{first, static_cast<std::uint32_t>(positions.size())};
+    if (normals.empty() && !positions.empty()) {
+        range = geometry::update_normals(*current, updated, range, geometry::NormalOptions{static_cast<float>(crease)});
+    }
+    const std::span<const asset::Vertex> vertices(updated.vertices.data() + range.first, range.count);
+    if (auto version = store.update_vertices(*id, range.first, vertices); !version) {
         return std::unexpected(version.error());
     }
     return info_of(store, *id);

@@ -12,6 +12,7 @@
 #include "engine/rhi/render_graph.hpp"
 #include "engine/scene/dynamic_mesh.hpp"
 #include "engine/scene/dynamic_mesh_gpu.hpp"
+#include "scene/dynamic_mesh_store_impl.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
 #include "support/gpu_submit.hpp"
@@ -23,13 +24,29 @@ namespace s = engine::scene;
 namespace geo = engine::geometry;
 using quat::test::GpuContext;
 
-// One frame of the loop: promote, record this frame's uploads, execute.
-void run_frame(GpuContext& g, s::DynamicMeshStore& store, std::uint64_t frame) {
-    s::dynamic_mesh_begin_frame(store, frame);
+// The rest of a frame after dynamic_mesh_begin_frame: free what no frame in
+// flight reads (the previous frames were waited for), record this frame's
+// uploads, execute.
+void finish_frame(GpuContext& g, s::DynamicMeshStore& store, std::uint64_t frame) {
+    s::dynamic_mesh_collect(store, frame);
     engine::rhi::RenderGraph graph;
     ASSERT_OK(s::record_dynamic_mesh_uploads(store, g.allocator, graph, frame));
     ASSERT_OK(graph.compile());
     ASSERT_OK(quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
+}
+
+// One frame of the loop: promote, then finish_frame.
+void run_frame(GpuContext& g, s::DynamicMeshStore& store, std::uint64_t frame) {
+    s::dynamic_mesh_begin_frame(store, frame);
+    finish_frame(g, store, frame);
+}
+
+engine::geometry::MeshData stone_of(std::uint64_t seed) {
+    engine::geometry::StoneOptions o;
+    o.seed = seed;
+    auto stone = engine::geometry::generate_stone(o);
+    EXPECT_TRUE(stone.has_value());
+    return stone ? *stone : engine::geometry::MeshData{};
 }
 
 // The bytes of a device buffer.
@@ -143,5 +160,81 @@ TEST(GpuDynamicMesh, ResolveBuildsTheMeshRendererFromAGenerator) {
     ASSERT_OK(s::resolve_dynamic_meshes(r, store, ctx->allocator, ctx->transfer, assets));
     EXPECT_FALSE(r.all_of<s::MeshRenderer>(e));
     r.clear();
+    store.clear();
+}
+
+// Regenerating every frame (a wall dragged in the builder) keeps advancing
+// what is drawn: an upload that has been recorded is never thrown away, the
+// newest version queues behind it. Submits land both before and after the
+// frame's promotion, as remote requests and scripts do.
+TEST(GpuDynamicMesh, ResubmittingEveryFrameStillAdvances) {
+    QUAT_REQUIRE_GPU(ctx);
+    s::DynamicMeshStore store;
+    std::uint64_t submitted = 0;
+    std::uint64_t resident = 0;
+    for (std::uint64_t frame = 1; frame <= 12; ++frame) {
+        if (frame % 2 == 0) {
+            auto v = store.submit("wall", stone_of(frame)); // before promotion
+            ASSERT_OK(v);
+            submitted = *v;
+        }
+        s::dynamic_mesh_begin_frame(store, frame);
+        if (frame % 2 == 1) {
+            auto v = store.submit("wall", stone_of(frame)); // after promotion
+            ASSERT_OK(v);
+            submitted = *v;
+        }
+        finish_frame(*ctx, store, frame);
+        (void)s::dynamic_mesh_resident(store, "wall", &resident);
+        if (frame >= 3) {
+            EXPECT_GE(resident + 2, submitted) << "frame " << frame;
+        }
+    }
+    EXPECT_GE(resident, 10U);
+    store.clear();
+}
+
+// A mesh over the per-frame budget, resubmitted every frame: the upload in
+// progress finishes instead of restarting, so a version becomes resident.
+TEST(GpuDynamicMesh, LargeMeshResubmittedEveryFrameBecomesResident) {
+    QUAT_REQUIRE_GPU(ctx);
+    s::DynamicMeshStore::Config config;
+    config.frame_byte_budget = 4096; // a stone takes about a dozen frames
+    s::DynamicMeshStore store(config);
+    std::uint64_t resident = 0;
+    std::uint64_t frame = 1;
+    for (; frame < 100 && resident == 0; ++frame) {
+        ASSERT_OK(store.submit("rock", stone_of(frame)));
+        run_frame(*ctx, store, frame);
+        (void)s::dynamic_mesh_resident(store, "rock", &resident);
+    }
+    EXPECT_GT(resident, 0U) << "never resident after " << frame << " frames";
+    EXPECT_LE(store.stats().pending_uploads, 2U); // the one in flight and the latest
+    store.clear();
+}
+
+// Buffers retired while frames are in flight are freed only once those
+// frames are done: retired at frame F, still held at F + 1, freed at F + 2
+// (two frames in flight).
+TEST(GpuDynamicMesh, RetiredBuffersOutliveTheFramesInFlight) {
+    QUAT_REQUIRE_GPU(ctx);
+    s::DynamicMeshStore store;
+    ASSERT_OK(store.submit("rock", stone_of(1)));
+    for (std::uint64_t frame = 1; frame <= 3; ++frame) run_frame(*ctx, store, frame);
+    ASSERT_TRUE(s::dynamic_mesh_resident(store, "rock").valid());
+    const auto& retired = store.impl().retired;
+    ASSERT_EQ(retired.size(), 0U);
+    // Frame 4 draws the mesh; a request removes it during frame 4.
+    s::dynamic_mesh_begin_frame(store, 4);
+    ASSERT_TRUE(store.remove("rock"));
+    ASSERT_EQ(retired.size(), 1U);
+    s::dynamic_mesh_collect(store, 4);
+    EXPECT_EQ(retired.size(), 1U) << "freed while frame 4 may still read it";
+    s::dynamic_mesh_begin_frame(store, 5);
+    s::dynamic_mesh_collect(store, 5);
+    EXPECT_EQ(retired.size(), 1U) << "freed while frame 4 may still read it";
+    s::dynamic_mesh_begin_frame(store, 6);
+    s::dynamic_mesh_collect(store, 6);
+    EXPECT_EQ(retired.size(), 0U) << "frame 4 is done by frame 6";
     store.clear();
 }

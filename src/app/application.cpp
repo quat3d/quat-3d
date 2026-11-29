@@ -465,6 +465,7 @@ bool Application::run_frame() {
     if (!renderer_.ensure_swapchain(pixel_extent)) return false;
 
     const std::uint32_t slot = renderer_.wait_for_slot();
+    remote_->release_retired(); // the slot's frame is done: free what it read
     if (shader_reload_) shader_reload_->update(presented_); // R2: swap rebuilt pipelines
     remote_->on_frame_complete(slot); // the slot's screenshot readback landed
     switch (renderer_.acquire_and_begin()) {

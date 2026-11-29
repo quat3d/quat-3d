@@ -264,7 +264,10 @@ pub struct DynamicMeshUpdateParams {
     pub first: u32,
     /// New positions of vertices `first..first + len`.
     pub positions: Vec<[f32; 3]>,
-    /// New normals for the same vertices (kept when omitted).
+    /// New normals for the same vertices; recomputed around the moved vertices when omitted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub normals: Vec<[f32; 3]>,
+    /// Recomputed normals: angle (degrees) above which edges stay hard (default 40).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crease_angle: Option<f64>,
 }

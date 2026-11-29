@@ -1155,7 +1155,7 @@ generator spec schema.
 | `mesh.dynamic.list` | — | `{meshes: [info], stats: {meshes, pending_uploads, pending_bytes, uploaded_bytes_last_frame, resident_bytes, frame_byte_budget}}` |
 | `mesh.dynamic.get` | `{id}` | info |
 | `mesh.dynamic.set` | `{id, positions, indices, normals?, uvs?, crease_angle?}` | info; normals (by crease angle, default 40°), box UVs and tangents are computed when absent |
-| `mesh.dynamic.update_vertices` | `{id, first, positions, normals?}` | info; a region update: only those vertices' bytes are uploaded |
+| `mesh.dynamic.update_vertices` | `{id, first, positions, normals?, crease_angle?=40}` | info; a region update: only the changed vertices' bytes are uploaded (without `normals`, they are recomputed around the moved vertices and tangents follow) |
 | `mesh.dynamic.remove` | `{id}` | `{removed}` |
 
 Info is `{id, version, resident_version, resident, vertices, triangles,
@@ -1167,7 +1167,8 @@ Its ops are `offset`, `union`, `intersect`, `subtract`, `xor`, `repair`
 (with `fill` `non_zero` or `even_odd`) and `simplify` (`epsilon` metres).
 `join` is `miter`, `round` or `square`. Results are canonical: outer rings
 counter-clockwise, holes clockwise, snapped to a 2^-16 m grid. Rings hold at
-most 4096 points, and `subject` and `clip` at most 262144 together; a round
+most 4096 points, lists at most 64 polygons, and `subject` and `clip` at most
+16384 points together; a round
 offset whose `arc_tolerance` is too fine for its `delta` (over 1024 segments
 per turn) is refused, and the error names the finest tolerance allowed.
 

@@ -6,6 +6,6 @@
 
 Polygons are `{outer, holes}` objects. The result is `{polygons, area}`: outer rings counter-clockwise and holes clockwise, as `geometry_generate` roofs and extrusions expect. Coordinates snap to a 15 µm grid. The tool is read-only and changes nothing in the scene.
 
-Limits: up to 4096 points per ring and 262144 across `subject` and `clip`. For round corners, keep `arc_tolerance` coarse enough for the offset: a large `delta` with a tiny tolerance is refused, and the error gives the finest tolerance allowed.
+Limits: up to 4096 points per ring, 64 polygons per list and 16384 points across `subject` and `clip`. For round corners, keep `arc_tolerance` coarse enough for the offset: a large `delta` with a tiny tolerance is refused, and the error gives the finest tolerance allowed.
 
 Example: a wall footprint 0.4 m inside a plot is `{"op": "offset", "subject": [{"outer": [[0,0],[10,0],[10,8],[0,8]]}], "delta": -0.4}`.

@@ -624,6 +624,7 @@ std::expected<void, engine::core::Error> WorldRuntime::begin_play(engine::scene:
     auto world = engine::physics::PhysicsWorld::create();
     if (!world) return std::unexpected(world.error());
     play_physics_ = std::move(*world);
+    if (dynamic_meshes_ != nullptr) play_meshes_ = dynamic_meshes_->snapshot(); // restored at Stop
     // Terrain joins the simulation as static Jolt height
     // fields matching the rendered surface (12.3/12.4).
     if (terrain_streamer_) {
@@ -678,6 +679,10 @@ void WorldRuntime::end_play() {
     }
     play_physics_.reset();
     terrain_bodies_.clear(); // died with the play world
+    // Meshes the session added, changed or removed (scripts, remote) go back
+    // to how they were, as the restored components expect.
+    if (dynamic_meshes_ != nullptr && play_meshes_) dynamic_meshes_->restore(*play_meshes_);
+    play_meshes_.reset();
 }
 
 void WorldRuntime::invalidate_navmesh(const char* why) {

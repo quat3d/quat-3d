@@ -276,6 +276,8 @@ private:
 
     engine::scene::GroundHeightFn  ground_height_at_;
     engine::scene::DynamicMeshStore* dynamic_meshes_ = nullptr;
+    // The store as it was at Play, restored at Stop (R23.2).
+    std::optional<engine::scene::DynamicMeshStore::Snapshot> play_meshes_;
     engine::scene::FootGroundProbe foot_probe_;
     std::vector<std::uint32_t>     probe_owners_; // foot_probe_ scratch: owners to skip
     std::optional<AudioRuntime>   audio_;

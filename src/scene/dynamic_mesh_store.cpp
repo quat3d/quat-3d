@@ -1,6 +1,7 @@
 #include "engine/scene/dynamic_mesh.hpp"
 
 #include <algorithm>
+#include <map>
 #include <format>
 
 #include "scene/dynamic_mesh_store_impl.hpp"
@@ -36,29 +37,50 @@ std::expected<std::uint64_t, core::Error> DynamicMeshStore::submit(std::string_v
     if (auto valid = geometry::validate(mesh); !valid) {
         return std::unexpected(core::make_error(std::format("dynamic mesh \"{}\": {}", id, valid.error().message)));
     }
-    if (gpu_bytes(mesh) > impl_->config.max_mesh_bytes) {
+    Impl& m = *impl_;
+    const std::size_t bytes = gpu_bytes(mesh);
+    if (bytes > m.config.max_mesh_bytes) {
         return std::unexpected(core::make_error(std::format("dynamic mesh \"{}\": {} bytes is over the {} byte limit",
-                                                            id, gpu_bytes(mesh), impl_->config.max_mesh_bytes)));
+                                                            id, bytes, m.config.max_mesh_bytes)));
     }
+    const auto existing = m.entries.find(id);
+    const std::size_t replaced = existing == m.entries.end() ? 0 : gpu_bytes(*existing->second.data);
+    if (m.total_bytes - replaced + bytes > m.config.max_total_bytes) {
+        return std::unexpected(core::make_error(std::format(
+            "dynamic mesh \"{}\": the store would hold {} bytes, over its {} byte budget (remove meshes first)", id,
+            m.total_bytes - replaced + bytes, m.config.max_total_bytes)));
+    }
+    return store_version(id, std::make_shared<const geometry::MeshData>(std::move(mesh)));
+}
+
+std::uint64_t DynamicMeshStore::store_version(std::string_view id, std::shared_ptr<const geometry::MeshData> data) {
     Impl& m = *impl_;
     auto [it, inserted] = m.entries.try_emplace(std::string(id));
     Impl::Entry& e = it->second;
-    e.data = std::move(mesh);
+    const std::size_t replaced = e.data ? gpu_bytes(*e.data) : 0;
+    m.total_bytes = m.total_bytes - replaced + gpu_bytes(*data);
+    e.data = std::move(data);
     e.version += 1;
-    e.hash = geometry::mesh_hash(e.data);
-    e.bounds = geometry::compute_bounds(e.data);
+    e.hash = geometry::mesh_hash(*e.data);
+    e.bounds = geometry::compute_bounds(*e.data);
     e.error.clear();
-    if (Impl::Upload* old = m.pending(id)) {
-        m.retire(std::move(old->slot)); // superseded; its copies may be in flight
-        m.retire(std::move(old->base));
-        *old = Impl::Upload{};
-        old->id = std::string(id);
-        old->version = e.version;
+
+    Impl::Upload next;
+    next.id = std::string(id);
+    next.version = e.version;
+    next.data = e.data;
+    next.bounds = e.bounds;
+    if (Impl::Upload* latest = m.latest_upload(id); latest != nullptr && !latest->started()) {
+        // Queued but not begun: the newer version takes its place. Its
+        // buffers (if any) were never written; they may still be in a frame
+        // in flight's resource list, so they are retired, not freed.
+        m.retire(std::move(latest->slot));
+        m.retire(std::move(latest->base));
+        *latest = std::move(next);
     } else {
-        Impl::Upload upload;
-        upload.id = std::string(id);
-        upload.version = e.version;
-        m.uploads.push_back(std::move(upload));
+        // An upload under way (or done, waiting to be drawn) finishes first;
+        // this version follows it.
+        m.uploads.push_back(std::move(next));
     }
     return e.version;
 }
@@ -71,26 +93,26 @@ DynamicMeshStore::update_vertices(std::string_view id, std::uint32_t first, std:
         return std::unexpected(core::make_error(std::format("dynamic mesh \"{}\" does not exist", id)));
     }
     Impl::Entry& e = it->second;
-    if (static_cast<std::size_t>(first) + vertices.size() > e.data.vertices.size()) {
+    if (static_cast<std::size_t>(first) + vertices.size() > e.data->vertices.size()) {
         return std::unexpected(core::make_error(std::format(
             "dynamic mesh \"{}\": vertices [{}, {}) are outside its {} vertices", id, first,
-            static_cast<std::size_t>(first) + vertices.size(), e.data.vertices.size())));
+            static_cast<std::size_t>(first) + vertices.size(), e.data->vertices.size())));
     }
-    geometry::MeshData updated = e.data;
+    geometry::MeshData updated = *e.data;
     std::copy(vertices.begin(), vertices.end(), updated.vertices.begin() + first);
     if (auto valid = geometry::validate(updated); !valid) {
         return std::unexpected(core::make_error(std::format("dynamic mesh \"{}\": {}", id, valid.error().message)));
     }
     // A region update needs the previous version resident and no other
-    // upload of this mesh in flight; otherwise it is a full upload.
-    const bool region = m.pending(id) == nullptr && e.resident && e.resident_version == e.version;
+    // upload of this mesh queued or in flight; otherwise it is a full upload.
+    const bool region = m.latest_upload(id) == nullptr && e.resident && e.resident_version == e.version;
     MeshSlot base = region ? e.resident : nullptr;
     auto version = submit(id, std::move(updated));
     if (!version) {
         return version;
     }
     if (region && !vertices.empty()) {
-        Impl::Upload* u = m.pending(id);
+        Impl::Upload* u = m.latest_upload(id);
         u->region = true;
         u->base = std::move(base);
         u->dirty_begin = static_cast<std::size_t>(first) * sizeof(asset::Vertex);
@@ -106,14 +128,16 @@ bool DynamicMeshStore::remove(std::string_view id) {
         return false;
     }
     m.retire(std::move(it->second.resident));
-    for (auto u = m.uploads.begin(); u != m.uploads.end(); ++u) {
+    for (auto u = m.uploads.begin(); u != m.uploads.end();) {
         if (u->id == id) {
             m.retire(std::move(u->slot));
             m.retire(std::move(u->base));
-            m.uploads.erase(u);
-            break;
+            u = m.uploads.erase(u);
+        } else {
+            ++u;
         }
     }
+    m.total_bytes -= gpu_bytes(*it->second.data);
     m.entries.erase(it);
     return true;
 }
@@ -121,14 +145,46 @@ bool DynamicMeshStore::remove(std::string_view id) {
 void DynamicMeshStore::clear() {
     impl_->uploads.clear();
     impl_->entries.clear();
+    impl_->total_bytes = 0;
     impl_->retired.flush(); // the caller guarantees an idle device
+}
+
+DynamicMeshStore::Snapshot DynamicMeshStore::snapshot() const {
+    Snapshot out;
+    out.meshes.reserve(impl_->entries.size());
+    for (const auto& [id, e] : impl_->entries) {
+        out.meshes.emplace_back(id, e.data);
+    }
+    return out;
+}
+
+void DynamicMeshStore::restore(const Snapshot& snapshot) {
+    std::map<std::string_view, const MeshVersion*> wanted;
+    for (const auto& [id, data] : snapshot.meshes) {
+        wanted.emplace(id, &data);
+    }
+    std::vector<std::string> gone;
+    for (const auto& [id, e] : impl_->entries) {
+        if (!wanted.contains(id)) {
+            gone.push_back(id);
+        }
+    }
+    for (const std::string& id : gone) {
+        (void)remove(id); // first, so the restored set fits the byte budget
+    }
+    for (const auto& [id, data] : snapshot.meshes) {
+        const auto it = impl_->entries.find(id);
+        if (data && (it == impl_->entries.end() || it->second.data != data)) {
+            (void)store_version(id, data);
+        }
+    }
 }
 
 bool DynamicMeshStore::contains(std::string_view id) const { return impl_->entries.contains(id); }
 
 const geometry::MeshData* DynamicMeshStore::mesh(std::string_view id) const {
     const auto it = impl_->entries.find(id);
-    return it == impl_->entries.end() ? nullptr : &it->second.data;
+    return it == impl_->entries.end() ? nullptr : it->second.data.get();
 }
 
 std::optional<DynamicMeshInfo> DynamicMeshStore::info(std::string_view id) const {
@@ -137,8 +193,8 @@ std::optional<DynamicMeshInfo> DynamicMeshStore::info(std::string_view id) const
         return std::nullopt;
     }
     const Impl::Entry& e = it->second;
-    return DynamicMeshInfo{it->first,           e.version, e.resident_version, e.data.vertices.size(),
-                           e.data.triangle_count(), gpu_bytes(e.data), e.bounds, e.hash};
+    return DynamicMeshInfo{it->first,           e.version, e.resident_version, e.data->vertices.size(),
+                           e.data->triangle_count(), gpu_bytes(*e.data), e.bounds, e.hash};
 }
 
 std::vector<DynamicMeshInfo> DynamicMeshStore::list() const {
@@ -154,17 +210,15 @@ DynamicMeshStats DynamicMeshStore::stats() const {
     s.meshes = impl_->entries.size();
     s.pending_uploads = impl_->uploads.size();
     for (const Impl::Upload& u : impl_->uploads) {
-        const auto it = impl_->entries.find(u.id);
-        if (it != impl_->entries.end()) {
-            s.pending_bytes += gpu_bytes(it->second.data);
-        }
+        s.pending_bytes += gpu_bytes(*u.data);
     }
     for (const auto& [id, e] : impl_->entries) {
         if (e.resident) {
-            s.resident_bytes += gpu_bytes(e.data);
+            s.resident_bytes += e.resident->value.vertex_buffer.size() + e.resident->value.index_buffer.size();
         }
     }
     s.uploaded_bytes_last_frame = impl_->uploaded_last_frame;
+    s.total_bytes = impl_->total_bytes;
     return s;
 }
 

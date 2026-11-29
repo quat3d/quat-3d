@@ -327,7 +327,7 @@ with generator specs as in [`geometry.md`](geometry.md#generator-specs).
 | `geometry.generate{spec = {...}, id = "name"}` | Runs a generator (`roof`, `sweep`, `extrude`, `stone`) and stores the mesh under `id` (info table); without `id` it only measures the result. |
 | `geometry.polygon{op = "offset", subject = {...}, delta = -0.5}` | 2D polygon operations: `{polygons, area}`. |
 | `geometry.set_mesh{id, positions, indices, normals?, uvs?}` | Stores raw triangles. |
-| `geometry.update_vertices{id, first, positions, normals?}` | Region update of a stored mesh. |
+| `geometry.update_vertices{id, first, positions, normals?, crease_angle?}` | Region update of a stored mesh (normals recomputed around the moved vertices when omitted). |
 | `geometry.mesh_info{id = "name"}` / `geometry.remove_mesh{id = "name"}` | Info / removal. |
 
 Show a stored mesh by giving an entity a `dynamic_mesh` component naming the

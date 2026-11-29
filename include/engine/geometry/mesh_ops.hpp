@@ -41,6 +41,25 @@ struct NormalOptions {
 // position but differ in UV (seams) still get the same normal.
 void compute_normals(MeshData& mesh, const NormalOptions& options = {});
 
+// A contiguous run of vertices.
+struct VertexRange {
+    std::uint32_t first = 0;
+    std::uint32_t count = 0;
+};
+
+// Refreshes normals after vertices `moved` of `mesh` changed position
+// (`before` is the mesh as it was, with the same topology), without
+// splitting or merging vertices, so a GPU region update stays valid. Every
+// vertex whose surroundings changed (on a triangle with a moved vertex, or
+// sharing a position, old or new, with one) gets the normal compute_normals
+// would give its corners (angle-weighted, grouped within the crease angle;
+// corners that would disagree are averaged), and its tangent is
+// re-orthonormalised against it (Gram-Schmidt, handedness kept; a full
+// MikkTSpace pass needs compute_tangents). Returns the range of vertices
+// whose attributes may have changed (it contains `moved`).
+[[nodiscard]] VertexRange update_normals(const MeshData& before, MeshData& mesh, VertexRange moved,
+                                         const NormalOptions& options = {});
+
 enum class UvProjection : std::uint8_t {
     box,    // per triangle, onto the plane of its dominant normal axis
     planar, // onto the plane through `origin` with normal `axis`

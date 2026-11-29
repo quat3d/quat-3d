@@ -4,7 +4,13 @@
 // the SDK: games use engine/scene/dynamic_mesh.hpp; the application layer
 // calls these once per frame, in this order:
 //
-//   dynamic_mesh_begin_frame(store, frame)      promote finished uploads,
+//   dynamic_mesh_begin_frame(store, frame)      before anything can submit or
+//                                               remove meshes this frame:
+//                                               set the frame, promote
+//                                               finished uploads
+//   ... remote requests, scripts ...            retire as of `frame`
+//   dynamic_mesh_collect(store, frame)          after waiting for the fence of
+//                                               the slot `frame` records into:
 //                                               free retired buffers
 //   resolve_dynamic_meshes(...)                 DynamicMesh -> MeshRenderer
 //   ... gather / draw ...
@@ -30,10 +36,17 @@ struct TransferContext;
 
 namespace engine::scene {
 
-// Frees buffers no frame in flight reads any more and makes uploads whose
-// copies were recorded in an earlier frame resident. `frame` increases by
-// one per presented frame.
+// Starts frame `frame` (increasing by one per presented frame): buffers
+// retired from now on are tagged with it, and uploads whose copies were
+// recorded in an earlier frame become resident. Call it before any request
+// or script can submit or remove a mesh this frame.
 void dynamic_mesh_begin_frame(DynamicMeshStore& store, std::uint64_t frame);
+
+// Frees retired buffers no frame in flight can read: those retired at frame
+// f with f + frames_in_flight <= frame. Only valid after waiting for the
+// fence of the frame slot `frame` is about to record into (core::
+// DeferredReleaseQueue's contract).
+void dynamic_mesh_collect(DynamicMeshStore& store, std::uint64_t frame);
 
 // Stages up to the store's per-frame byte budget of pending uploads (in
 // submission order; a mesh larger than the budget continues next frame) and

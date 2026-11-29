@@ -55,11 +55,14 @@ TEST(DynamicMeshPhysics, StaticMeshColliderOwnedByTheEntity) {
     EXPECT_EQ(hit->owner, static_cast<std::uint32_t>(entt::to_integral(e)));
     EXPECT_NEAR(hit->point.y, 1.0F, 1e-3F);
 
-    // A new mesh version rebuilds the body; turning the collider off removes it.
+    // A new mesh version rebuilds the body once it has settled; turning the
+    // collider off removes it at once.
     auto raised = floor_quad();
     for (auto& v : raised.vertices) v.position.y = 2.0F;
     ASSERT_OK(store.submit("floor", std::move(raised)));
-    s::dynamic_mesh_collider_system(r, *world, store);
+    for (std::uint32_t i = 0; i <= s::k_dynamic_collider_settle_steps; ++i) {
+        s::dynamic_mesh_collider_system(r, *world, store);
+    }
     hit = world->cast_ray({10.5F, 5.0F, 0.5F}, {0.0F, -1.0F, 0.0F}, 10.0F);
     ASSERT_TRUE(hit.has_value());
     EXPECT_NEAR(hit->point.y, 3.0F, 1e-3F);
@@ -67,4 +70,37 @@ TEST(DynamicMeshPhysics, StaticMeshColliderOwnedByTheEntity) {
     s::dynamic_mesh_collider_system(r, *world, store);
     EXPECT_EQ(r.get<s::DynamicMesh>(e).body, PhysicsWorld::invalid_body);
     EXPECT_FALSE(world->cast_ray({10.5F, 5.0F, 0.5F}, {0.0F, -1.0F, 0.0F}, 10.0F).has_value());
+}
+
+// A mesh regenerated every step (a wall being dragged) keeps its old body
+// instead of building a BVH per step, and gets the final shape once it
+// settles.
+TEST(DynamicMeshPhysics, RebuildsAreDebounced) {
+    auto world = PhysicsWorld::create();
+    ASSERT_OK(world);
+    s::DynamicMeshStore store;
+    ASSERT_OK(store.submit("floor", floor_quad()));
+    entt::registry r;
+    const entt::entity e = r.create();
+    r.emplace<s::Transform>(e, s::Transform{});
+    s::DynamicMesh d;
+    d.mesh = "floor";
+    d.collider = s::DynamicCollider::mesh;
+    r.emplace<s::DynamicMesh>(e, d);
+    s::dynamic_mesh_collider_system(r, *world, store);
+    const std::uint32_t first = r.get<s::DynamicMesh>(e).body;
+    ASSERT_NE(first, PhysicsWorld::invalid_body);
+    for (int step = 1; step <= 20; ++step) {
+        auto moved = floor_quad();
+        for (auto& v : moved.vertices) v.position.y = 0.1F * static_cast<float>(step);
+        ASSERT_OK(store.submit("floor", std::move(moved)));
+        s::dynamic_mesh_collider_system(r, *world, store);
+        EXPECT_EQ(r.get<s::DynamicMesh>(e).body, first) << "rebuilt while still changing, step " << step;
+    }
+    for (std::uint32_t i = 0; i <= s::k_dynamic_collider_settle_steps; ++i) {
+        s::dynamic_mesh_collider_system(r, *world, store);
+    }
+    auto hit = world->cast_ray({0.5F, 5.0F, 0.5F}, {0.0F, -1.0F, 0.0F}, 10.0F);
+    ASSERT_TRUE(hit.has_value());
+    EXPECT_NEAR(hit->point.y, 2.0F, 1e-3F); // the last version
 }
