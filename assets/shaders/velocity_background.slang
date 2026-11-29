@@ -8,6 +8,8 @@
 // projections whose far plane is at infinity. Same convention as
 // lib/velocity.slang (unjittered uv_current - uv_previous).
 
+import instancing; // vertex_index(): Vulkan VertexIndex (no DrawParameters)
+
 struct PushConstants {
     float4x4 inv_view_proj;  // this frame, unjittered
     float4x4 prev_view_proj; // last frame, unjittered
@@ -20,7 +22,8 @@ struct VsOut {
 }
 
 [shader("vertex")]
-VsOut vertex_main(uint id : SV_VertexID) {
+VsOut vertex_main() {
+    const uint id = vertex_index();
     const float2 p = float2(float((id << 1) & 2u), float(id & 2u)); // (0,0) (2,0) (0,2)
     VsOut o;
     o.clip = float4(p * 2.0 - 1.0, 1.0, 1.0);

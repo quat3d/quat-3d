@@ -14,6 +14,7 @@
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_snapshot.hpp"
 #include "engine/scene/world_clock.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "shell/scene_actions.hpp"
 #include "ui/fonts.hpp"
 #include "ui/icons.hpp"
@@ -243,6 +244,7 @@ std::string entity_label(const entt::registry& registry, entt::entity e) {
 void commit_rename(entt::registry& registry, entt::entity e, std::string_view text) {
     if (!registry.valid(e)) return;
     registry.get_or_emplace<scene::Name>(e).value = std::string(text);
+    scene::mark_component_changed(registry, e); // in-place rename (A11.2)
 }
 
 std::vector<entt::entity> filter_entities(const entt::registry& registry, std::string_view filter) {

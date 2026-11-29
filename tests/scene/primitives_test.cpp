@@ -149,7 +149,7 @@ TEST(Primitives, HashTracksShapeAndMaterial) {
     b.color.r = 0.5F;
     EXPECT_NE(s::primitive_hash(a), s::primitive_hash(b));
     b = a;
-    b.emissive = glm::vec3(-0.0F); // -0 hashes like +0
+    b.emissive_nits = glm::vec3(-0.0F); // -0 hashes like +0
     EXPECT_EQ(s::primitive_hash(a), s::primitive_hash(b));
 }
 
@@ -162,10 +162,12 @@ TEST(Primitives, MaterialFlags) {
     p.shape = PrimitiveShape::plane;
     EXPECT_NE(s::primitive_material_params(p).flags & engine::asset::material_double_sided, 0U);
     p.metallic = 0.75F;
-    p.emissive = {2.0F, 1.0F, 0.0F};
+    p.emissive_nits = {32000.0F, 16000.0F, 0.0F};
     const auto params = s::primitive_material_params(p);
     EXPECT_FLOAT_EQ(params.metallic_factor, 0.75F);
+    // cd/m² -> HDR units (renderer::photometry::k_nits_per_unit).
     EXPECT_FLOAT_EQ(params.emissive_factor.x, 2.0F);
+    EXPECT_FLOAT_EQ(params.emissive_factor.y, 1.0F);
 }
 
 TEST(Primitives, NeedResolveSeesStaleAndMissingRenderers) {

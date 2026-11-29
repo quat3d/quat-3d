@@ -8,6 +8,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 
 namespace engine::scene {
 
@@ -60,6 +61,8 @@ SceneSnapshot capture_scene(const scene::Scene& scene) {
 void restore_scene(scene::Scene& scene, const SceneSnapshot& snapshot) {
     entt::registry& r = scene.registry();
     r.clear();
+    // Stop reverts the whole scene: readers re-read it (A11.2).
+    if (auto* log = change_log(r)) log->scene_loaded();
 
     // create(hint) honours both id and version when the identifier is free —
     // guaranteed here because the registry was just cleared and re-created
@@ -129,7 +132,7 @@ std::expected<void, core::Error> run_scene_snapshot_self_test() {
     r.emplace<scene::Collider>(parent, scene::ColliderShape::sphere, glm::vec3(0.75F),
                                glm::vec3(0.0F));
     r.emplace<scene::RigidBody>(parent, scene::BodyMotion::dynamic, 2.5F);
-    r.emplace<scene::PointLight>(child, glm::vec3(1.0F, 0.5F, 0.25F), 7.0F, 3.0F);
+    r.emplace<scene::PointLight>(child, glm::vec3(1.0F, 0.5F, 0.25F), 7.0F, 1200.0F);
     {
         scene::Terrain terrain;
         terrain.params.seed = 99;

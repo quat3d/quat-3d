@@ -644,8 +644,8 @@ git -C ~/vcpkg checkout 10ceb139a610ebf3c6aa49cdc4a4b7f3db5d3f2b
 
 # slangc (GitHub release downloads are reachable), checked against the
 # SHA-256 that .github/actions/setup-build/action.yml pins
-curl -fsSL -o /tmp/slang.tgz https://github.com/shader-slang/slang/releases/download/v2025.6.1/slang-2025.6.1-linux-x86_64.tar.gz
-echo "836c8a23b5619dcfec13676c924ddadb46d8dd5e82cae2cad26d3a28da4d7538  /tmp/slang.tgz" | sha256sum -c -
+curl -fsSLo /tmp/slang.tgz https://github.com/shader-slang/slang/releases/download/v2025.12/slang-2025.12-linux-x86_64.tar.gz
+echo "8ff27feb4355bcdb5749e8c2156dd79e3756c452d9fe30836da111470568ed0f  /tmp/slang.tgz" | sha256sum -c -
 mkdir -p ~/slang && tar xzf /tmp/slang.tgz -C ~/slang
 export PATH="$HOME/slang/bin:$PATH"
 
@@ -679,6 +679,8 @@ git clone --depth 1 --branch v1.92.8-docking https://github.com/ocornut/imgui.gi
 git clone --depth 1 --branch v0.9.3 https://github.com/thedmd/imgui-node-editor.git
 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch v4.4.2 https://github.com/KhronosGroup/KTX-Software.git ktx
 git clone --depth 1 --branch v1.1.1 https://github.com/zeux/meshoptimizer.git
+# engine_geometry (R23.1): triangulation (Clipper2 is vendored in src/geometry/vendor)
+git clone --depth 1 --branch v2.2.4 https://github.com/mapbox/earcut.hpp.git earcut
 for p in fix-vec2-math-operators remove-getkeyindex fix-imgui-v1.92.5; do
   patch -d imgui-node-editor -p1 < ~/vcpkg/ports/imgui-node-editor/$p.patch; done
 # ACL + RTM (animation compression; not in vcpkg — cmake/FetchAcl.cmake pins them)

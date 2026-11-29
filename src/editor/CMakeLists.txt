@@ -11,8 +11,10 @@ if(ENGINE_EDITOR)
         scene_hierarchy.cpp
         inspector.cpp
         tuning_panels.cpp
+        edit_reporting.cpp
         weather_panel.cpp
         time_of_day_panel.cpp
+        season_panel.cpp
         asset_browser.cpp
         animation_preview.cpp
         physics_debug.cpp

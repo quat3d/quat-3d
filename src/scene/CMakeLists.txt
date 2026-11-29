@@ -13,6 +13,8 @@ add_library(engine_scene STATIC
     gltf/texture.cpp
     components.cpp
     scene.cpp
+    scene_changes.cpp
+    environment_changes.cpp
     animation_system.cpp
     physics_system.cpp
     joint_system.cpp
@@ -53,6 +55,9 @@ add_library(engine_scene STATIC
     world_clock.cpp
     world_clock_json.cpp
     world_clock_api.cpp
+    season.cpp
+    season_json.cpp
+    season_api.cpp
     sun_source.cpp
     bounds.cpp
     view_clip.cpp)

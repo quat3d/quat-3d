@@ -1,13 +1,15 @@
 // GPU instance culling (R6 / R9.4): the cull kernels match the CPU reference
 // (instance_cull.hpp) view by view, and culled rendering lights the same
-// pixels as unculled rendering — shadow culling on and off, and the GBuffer
-// and cascades on the direct-draw fallback.
+// pixels as unculled rendering — shadow culling on and off (with CPU- and
+// GPU-fitted cascades), and the GBuffer and cascades on every indirect-draw
+// fallback.
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -21,6 +23,7 @@
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/renderer/csm.hpp"
 #include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/hiz_pass.hpp"
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/instance_cull.hpp"
 #include "engine/renderer/instance_cull_pass.hpp"
@@ -145,6 +148,7 @@ struct Lit {
     asset::MeshAsset     b;
     asset::MaterialAsset grey;
     r::MeshPass          mesh;
+    r::HiZPass           hiz;
     r::ShadowPass        shadow;
     r::LightingPass      lighting;
 };
@@ -160,6 +164,8 @@ std::expected<void, Error> make_lit(quat::test::GpuContext& g, Lit& out) {
     if (!grey) return std::unexpected(grey.error());
     auto mesh = r::MeshPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir);
     if (!mesh) return std::unexpected(mesh.error());
+    auto hiz = r::HiZPass::create(g.device, g.allocator, g.cache, g.shader_dir);
+    if (!hiz) return std::unexpected(hiz.error());
     auto shadow = r::ShadowPass::create(g.device, g.allocator, g.cache, g.shader_dir);
     if (!shadow) return std::unexpected(shadow.error());
     auto lighting = r::LightingPass::create(g.device, g.allocator, g.cache, g.shader_dir);
@@ -169,15 +175,18 @@ std::expected<void, Error> make_lit(quat::test::GpuContext& g, Lit& out) {
     out.b = std::move(*b);
     out.grey = std::move(*grey);
     out.mesh = std::move(*mesh);
+    out.hiz = std::move(*hiz);
     out.shadow = std::move(*shadow);
     out.lighting = std::move(*lighting);
     return {};
 }
 
-// GBuffer -> cascades -> lighting of the field (plus the floor, which
-// casts too); returns the HDR image.
+// GBuffer -> (Hi-Z, when the cascades fit to its depth bounds) -> cascades
+// -> lighting of the field (plus the floor, which casts too); returns the
+// HDR image, and the frame's cascades in `cascades` when given.
 std::expected<quat::test::HostImage, Error> render_lit(quat::test::GpuContext& g, Lit& lit,
-                                                       const r::CsmSettings& csm) {
+                                                       const r::CsmSettings& csm,
+                                                       r::GpuCascades* cascades = nullptr) {
     constexpr VkExtent2D extent{320, 240};
     const occ::Camera cam = occ::look_at(k_eye, k_target, 60.0F, 4.0F / 3.0F, 0.1F, 150.0F);
     r::InstancedDrawList list = scatter(lit.a, lit.b, &lit.grey);
@@ -193,8 +202,17 @@ std::expected<quat::test::HostImage, Error> render_lit(quat::test::GpuContext& g
     rhi::RenderGraph graph(pool);
     auto gbuffer = lit.mesh.add_to_graph(graph, extent, cam.view_proj, list);
     if (!gbuffer) return std::unexpected(gbuffer.error());
-    auto shadows = lit.shadow.add_to_graph(graph, csm_view(cam), csm, nullptr, list);
+    std::expected<r::HiZTargets, Error> hiz = r::HiZTargets{};
+    if (csm.gpu_depth_bounds) hiz = lit.hiz.add_to_graph(graph, gbuffer->depth, extent);
+    if (!hiz) return std::unexpected(hiz.error());
+    auto shadows = lit.shadow.add_to_graph(graph, csm_view(cam), csm,
+                                           csm.gpu_depth_bounds ? &*hiz : nullptr, list);
     if (!shadows) return std::unexpected(shadows.error());
+    std::expected<rhi::GpuBuffer, Error> fitted = rhi::GpuBuffer{};
+    if (cascades != nullptr) {
+        fitted = read_back(g, graph, shadows->cascades, sizeof(r::GpuCascades), "read_cascades");
+        if (!fitted) return std::unexpected(fitted.error());
+    }
     r::DirectionalLightParams sun;
     sun.direction = glm::vec4(k_to_light, 0.0F);
     sun.color = {1.0F, 1.0F, 1.0F, 3.0F};
@@ -206,7 +224,12 @@ std::expected<quat::test::HostImage, Error> render_lit(quat::test::GpuContext& g
     auto hdr = lit.lighting.add_to_graph(graph, *gbuffer, extent, sun,
                                          glm::inverse(cam.view_proj), cam.position, occlusion);
     if (!hdr) return std::unexpected(hdr.error());
-    return quat::test::render_to_host(g, graph, *hdr, extent, 8);
+    auto image = quat::test::render_to_host(g, graph, *hdr, extent, 8);
+    if (image && cascades != nullptr) {
+        (void)fitted->invalidate_mapped();
+        std::memcpy(cascades, fitted->mapped(), sizeof(*cascades));
+    }
+    return image;
 }
 
 // Pixels lit at under half the brightest pixel's luminance (shadowed floor).
@@ -224,13 +247,27 @@ std::size_t shadowed_pixels(const quat::test::HostImage& img) {
         std::count_if(luma.begin(), luma.end(), [peak](float l) { return l < 0.5F * peak; }));
 }
 
-// Restores the device's indirect-draw features when a test ends.
-struct SimulateNoIndirect {
+// Offers only `caps` of the device's indirect-draw features until the scope
+// ends.
+struct SimulateIndirect {
     rhi::Device& device;
-    explicit SimulateNoIndirect(rhi::Device& d) : device(d) { device.simulate_missing_indirect(true); }
-    ~SimulateNoIndirect() { device.simulate_missing_indirect(false); }
-    SimulateNoIndirect(const SimulateNoIndirect&) = delete;
-    SimulateNoIndirect& operator=(const SimulateNoIndirect&) = delete;
+    SimulateIndirect(rhi::Device& d, const rhi::Device::IndirectCaps& caps) : device(d) {
+        device.simulate_indirect_caps(caps);
+    }
+    ~SimulateIndirect() { device.simulate_all_indirect(); }
+    SimulateIndirect(const SimulateIndirect&) = delete;
+    SimulateIndirect& operator=(const SimulateIndirect&) = delete;
+};
+
+// Without depth clamp (pancaking) until the scope ends.
+struct SimulateNoDepthClamp {
+    rhi::Device& device;
+    explicit SimulateNoDepthClamp(rhi::Device& d) : device(d) {
+        device.simulate_missing_depth_clamp(true);
+    }
+    ~SimulateNoDepthClamp() { device.simulate_missing_depth_clamp(false); }
+    SimulateNoDepthClamp(const SimulateNoDepthClamp&) = delete;
+    SimulateNoDepthClamp& operator=(const SimulateNoDepthClamp&) = delete;
 };
 
 } // namespace
@@ -279,7 +316,8 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
     in.camera = cam.position;
     in.cascades = graph.import_buffer("test_cascades", cascade_buffer->handle(), sizeof(cascades));
     in.cascades_address = rhi::buffer_device_address(g->device.handle(), *cascade_buffer);
-    const r::CullReceiver receiver = r::cull_receiver(cam.view, cam.proj);
+    const r::CullReceiver receiver =
+        r::cull_receiver(cam.view, cam.proj, r::cull_receiver_margin_texels(2.0F));
     in.receiver = &receiver;
     ASSERT_OK(culler->add_to_graph(graph, culled, in));
     const r::InstanceCuller::Outputs out = culler->outputs();
@@ -390,8 +428,51 @@ TEST(GpuInstanceCull, CulledShadowsLightTheSamePixels) {
     EXPECT_LT(differing(reference->bytes, small->bytes), reference->bytes.size() / 50);
 }
 
-TEST(GpuInstanceCull, DirectFallbackDrawsTheSameImages) {
+// The live path: cascades fitted on the GPU to this frame's Hi-Z depth
+// bounds (csm_setup.slang), which set the slice start and, with depth clamp,
+// the pancaked caster reach that the receiver and near-extrusion tests use.
+TEST(GpuInstanceCull, GpuFittedCascadesLightTheSamePixels) {
     QUAT_REQUIRE_GPU(g);
+    const bool can_pancake = g->device.depth_clamp();
+    for (const bool pancaked : {true, false}) {
+        if (pancaked && !can_pancake) continue;
+        SCOPED_TRACE(pancaked ? "depth clamp (pancaked casters)" : "no depth clamp");
+        std::optional<SimulateNoDepthClamp> no_clamp;
+        if (!pancaked) no_clamp.emplace(g->device);
+        Lit lit;
+        ASSERT_OK(make_lit(*g, lit));
+        r::CsmSettings off = cpu_fit_settings();
+        off.gpu_depth_bounds = true;
+        off.gpu_culling = false;
+        r::GpuCascades fitted;
+        auto reference = render_lit(*g, lit, off, &fitted);
+        ASSERT_OK(reference);
+        ASSERT_GT(shadowed_pixels(*reference), 500U);
+        // The fit really ran: the slice starts at the nearest visible depth
+        // (past the near plane), and pancaking reports the caster reach.
+        EXPECT_GT(fitted.params.y, 0.5F);
+        if (pancaked) {
+            EXPECT_GT(fitted.limits.y, 0.0F);
+        } else {
+            EXPECT_EQ(fitted.limits.y, 0.0F);
+        }
+
+        r::CsmSettings on = off;
+        on.gpu_culling = true;
+        on.caster_min_texels = 0.0F;
+        auto culled = render_lit(*g, lit, on);
+        ASSERT_OK(culled);
+        EXPECT_EQ(differing(reference->bytes, culled->bytes), 0U);
+    }
+}
+
+// Every fallback below the full indirect path (count + multi-draw): the
+// GPU-written commands one call each without drawIndirectCount, one call
+// per command without multiDrawIndirect, and direct unculled draws without
+// drawIndirectFirstInstance.
+TEST(GpuInstanceCull, IndirectFallbacksDrawTheSameImages) {
+    QUAT_REQUIRE_GPU(g);
+    const rhi::Device::IndirectCaps all = g->device.indirect_caps();
     Lit lit;
     ASSERT_OK(make_lit(*g, lit));
     r::CsmSettings csm = cpu_fit_settings();
@@ -400,10 +481,26 @@ TEST(GpuInstanceCull, DirectFallbackDrawsTheSameImages) {
     ASSERT_OK(culled);
     ASSERT_GT(shadowed_pixels(*culled), 500U);
 
-    const SimulateNoIndirect no_indirect(g->device);
-    Lit direct;
-    ASSERT_OK(make_lit(*g, direct));
-    auto fallback = render_lit(*g, direct, csm);
-    ASSERT_OK(fallback);
-    EXPECT_EQ(differing(culled->bytes, fallback->bytes), 0U);
+    struct Case {
+        const char*                 name;
+        rhi::Device::IndirectCaps   caps;
+    };
+    const std::array<Case, 3> cases{{
+        {"multi-draw without draw count", {true, true, false}},
+        {"single-command indirect", {true, false, false}},
+        {"direct draws", {false, false, false}},
+    }};
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        if ((c.caps.first_instance && !all.first_instance) ||
+            (c.caps.multi_draw && !all.multi_draw)) {
+            continue; // the device cannot offer this combination
+        }
+        const SimulateIndirect simulated(g->device, c.caps);
+        Lit fallback;
+        ASSERT_OK(make_lit(*g, fallback));
+        auto image = render_lit(*g, fallback, csm);
+        ASSERT_OK(image);
+        EXPECT_EQ(differing(culled->bytes, image->bytes), 0U);
+    }
 }

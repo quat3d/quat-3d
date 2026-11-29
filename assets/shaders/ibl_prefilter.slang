@@ -33,7 +33,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
 
     // Mip 0 (roughness 0) is a straight mirror copy — skip the integration.
     if (pc.roughness <= 0.0) {
-        g_out[tid] = float4(g_env.SampleLevel(g_samp, N, 0.0).rgb, 1.0);
+        g_out[tid] = g_env.SampleLevel(g_samp, N, 0.0);
         return;
     }
 
@@ -50,5 +50,6 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         }
     }
     color = total > 0.0 ? color / total : g_env.SampleLevel(g_samp, N, 0.0).rgb;
-    g_out[tid] = float4(color, 1.0);
+    // The env's exponent (constant over the cube) carries through (decode_ibl).
+    g_out[tid] = float4(color, g_env.SampleLevel(g_samp, N, 0.0).a);
 }

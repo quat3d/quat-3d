@@ -50,7 +50,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     for (uint k = 0; k < SH9_COUNT; ++k) {
         e += coeffs[k] * norm * (sh9_band_weight(k) * b[k]);
     }
-    g_out[tid] = float4(max(e, float3(0.0, 0.0, 0.0)), 1.0);
+    // Alpha 0: the IBL exponent (lib hdr.slang decode_ibl); stored unscaled.
+    g_out[tid] = float4(max(e, float3(0.0, 0.0, 0.0)), 0.0);
     if (all(tid == uint3(0u, 0u, 0u))) {
         for (uint k = 0; k < SH9_COUNT; ++k) {
             g_sh[SH_FINAL + k] = float4(coeffs[k] * norm, 0.0);
