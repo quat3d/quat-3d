@@ -103,6 +103,7 @@ tool_groups! {
     shader_tools,
     sim_tools,
     spline_tools,
+    terrain_tools,
     time_tools,
     tuning_tools,
     weather_tools,
