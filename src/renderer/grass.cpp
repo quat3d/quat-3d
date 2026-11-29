@@ -135,6 +135,10 @@ float grass_slope_keep(const GrassSettings& settings, float normal_y) {
     return smoothstep(limit, start, normal_y);
 }
 
+float grass_ground_keep(const GrassSettings& settings, float normal_y, float mask) {
+    return grass_slope_keep(settings, normal_y) * std::clamp(mask, 0.0F, 1.0F);
+}
+
 float grass_tile_coverage(std::span<const glm::vec3> rects, glm::vec2 centre,
                           float max_distance) {
     const auto covered = [&](glm::vec2 p) {

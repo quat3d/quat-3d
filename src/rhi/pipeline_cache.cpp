@@ -1,4 +1,5 @@
 #include "engine/rhi/pipeline_cache.hpp"
+#include "engine/rhi/spirv_strict_float.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -146,9 +147,15 @@ std::expected<PipelineCache, core::Error> PipelineCache::create(const Device& de
     return out;
 }
 
-std::expected<LoadedShader, core::Error> PipelineCache::read_shader(const std::string& key) const {
+std::expected<LoadedShader, core::Error>
+PipelineCache::read_shader(const std::string& key, ShaderLoadOptions options) const {
     auto words = read_spirv(key);
     if (!words) return std::unexpected(words.error());
+    if (options.strict_float) {
+        auto strict = spirv_forbid_contraction(*words);
+        if (!strict) return fail(strict.error().message + " (" + key + ")");
+        *words = std::move(*strict);
+    }
     const std::string reflection_path = reflection_path_for(key);
     auto reflection_text = read_text(reflection_path);
     if (!reflection_text) return std::unexpected(reflection_text.error());
@@ -170,16 +177,20 @@ std::expected<LoadedShader, core::Error> PipelineCache::read_shader(const std::s
     out.reflection = std::move(*reflection);
     out.storage_image_formats = spirv_storage_image_formats(*words);
     out.path = key;
+    out.strict_float = options.strict_float;
     return out;
 }
 
 std::expected<const LoadedShader*, core::Error>
-PipelineCache::load(const std::string& spv_path) {
+PipelineCache::load(const std::string& spv_path, ShaderLoadOptions options) {
     const std::string key = shader_key(spv_path);
     if (auto it = modules_.find(key); it != modules_.end()) {
+        if (it->second.strict_float != options.strict_float) {
+            return fail("PipelineCache: " + key + " is already loaded with other options");
+        }
         return &it->second;
     }
-    auto shader = read_shader(key);
+    auto shader = read_shader(key, options);
     if (!shader) return std::unexpected(shader.error());
     auto [it, inserted] = modules_.emplace(key, std::move(*shader));
     return &it->second;
@@ -338,7 +349,7 @@ PipelineCache::reload(const std::string& spv_path) {
     }
     report.shader_in_use = true;
 
-    auto fresh = read_shader(key);
+    auto fresh = read_shader(key, {.strict_float = entry->second.strict_float});
     if (!fresh) return std::unexpected(fresh.error());
 
     std::vector<std::shared_ptr<detail::PipelineSlot>> live;

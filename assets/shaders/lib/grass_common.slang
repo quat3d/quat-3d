@@ -100,6 +100,12 @@ public float grass_slope_keep(GrassParams p, float normal_y) {
     return smoothstep(p.limits.x, p.ground.z, normal_y);
 }
 
+// Slope fade times the terrain edits' grass mask (grass_ground_keep, G19.1):
+// a painted-out path thins the field as a steep slope does.
+public float grass_ground_keep(GrassParams p, float normal_y, float mask) {
+    return grass_slope_keep(p, normal_y) * saturate(mask);
+}
+
 // Pixel-footprint thinning (grass_footprint_keep): blades whose projected
 // width falls below the minimum thin out (survivors widen to keep coverage).
 public float grass_footprint_keep(GrassParams p, float distance) {
@@ -160,9 +166,24 @@ float sample_height_tile(Texture2D h0, Texture2D h1, Texture2D h2, Texture2D h3,
     }
 }
 
+// The terrain edits' grass-density mask (G19.1): the alpha of the tile's
+// RGBA8 edit paint, same uv convention as its heights.
+float sample_mask_tile(Texture2D m0, Texture2D m1, Texture2D m2, Texture2D m3, SamplerState s,
+                       uint tile, float2 uv) {
+    switch (tile) {
+    case 0: return m0.SampleLevel(s, uv, 0.0).a;
+    case 1: return m1.SampleLevel(s, uv, 0.0).a;
+    case 2: return m2.SampleLevel(s, uv, 0.0).a;
+    default: return m3.SampleLevel(s, uv, 0.0).a;
+    }
+}
+
+// Ground height, normal and edit grass mask (1 off the terrain) at world XZ.
+// False where there is no ground to grow on.
 public bool grass_ground_at(GrassParams p, Texture2D h0, Texture2D h1, Texture2D h2,
-                            Texture2D h3, SamplerState s, float2 xz, out float height,
-                            out float3 normal) {
+                            Texture2D h3, Texture2D m0, Texture2D m1, Texture2D m2,
+                            Texture2D m3, SamplerState s, float2 xz, out float height,
+                            out float3 normal, out float mask) {
     for (uint k = 0; k < p.counts.y; ++k) {
         const float4 rect = p.tile_rect[k];
         const float2 local = xz - rect.xy;
@@ -176,11 +197,13 @@ public bool grass_ground_at(GrassParams p, Texture2D h0, Texture2D h1, Texture2D
             const float hd = sample_height_tile(h0, h1, h2, h3, s, k, uv - float2(0.0, du));
             const float hu = sample_height_tile(h0, h1, h2, h3, s, k, uv + float2(0.0, du));
             normal = normalize(float3(hl - hr, 2.0 * mpt, hd - hu));
+            mask = sample_mask_tile(m0, m1, m2, m3, s, k, uv);
             return true;
         }
     }
     height = p.tip_color.w;
     normal = float3(0.0, 1.0, 0.0);
+    mask = 1.0;
     return p.base_color.w < 0.5;
 }
 

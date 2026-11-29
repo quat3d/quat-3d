@@ -145,6 +145,15 @@ struct GrassGrid {
 // Multiplies grass_keep_fraction; the hard slope limits still apply.
 [[nodiscard]] float grass_slope_keep(const GrassSettings& settings, float normal_y);
 
+// Ground keep of a blade on ground whose normal has this y and whose terrain
+// edit grass mask (G19.1, the RGBA8 paint's alpha) is `mask` in [0, 1]: the
+// slope fade times the mask. A painted-out path thins the field exactly as a
+// steep slope does (blades shrink, then drop, no hard edge), and ground a
+// flatten stamp levelled regains the density its old slope faded away. The
+// ground cover (grass_ground.slang) uses the same factor, so a path is not
+// tinted grass-green either.
+[[nodiscard]] float grass_ground_keep(const GrassSettings& settings, float normal_y, float mask);
+
 // Distance from `centre` (world XZ) to the nearest point outside the union of
 // the square tiles `rects` (x, z: minimum corner; z component of the vec3:
 // side length), capped at `max_distance`; 0 when `centre` itself is outside.

@@ -43,6 +43,7 @@ add_library(engine_scene STATIC
     primitives.cpp
     primitive_resolve.cpp
     scatter.cpp
+    terrain_edits.cpp
     instanced_mesh.cpp
     instanced_mesh_resolve.cpp
     ground_placement.cpp
