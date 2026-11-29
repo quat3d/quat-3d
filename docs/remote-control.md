@@ -1049,7 +1049,11 @@ hint to call `sim.play`. Entities are ids or unique names.
   Clock / Season / Climate inspectors and Sun / Time of Day / Weather
   sections) can move the world clock, its sun light, the season and the
   weather together, so they report all of them; `environment.set` reports
-  the sun it sets. Not reported, by design: the simulation's own writes
+  the sun it sets. A dynamic mesh store write that succeeds
+  (`geometry.generate` with an `id`, `mesh.dynamic.set` /
+  `update_vertices` / `remove`, and the Lua `geometry` calls) changes what
+  every entity showing that mesh draws, so it reports each of them as a
+  `dynamic_mesh` change; a refused write reports nothing. Not reported, by design: the simulation's own writes
   (physics and animation syncing `Transform`, script `set_position` /
   velocities, the world clock, season and weather systems advancing time),
   which change every frame and are read with `debug_watch` /

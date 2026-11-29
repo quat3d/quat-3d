@@ -1,11 +1,15 @@
 #include "engine/scene/dynamic_mesh_api.hpp"
 
 #include <format>
+#include <string>
+
+#include <entt/entity/registry.hpp>
 
 #include "engine/core/json_fields.hpp"
 #include "engine/geometry/mesh_ops.hpp"
 #include "engine/geometry/polygon.hpp"
 #include "engine/scene/geometry_spec.hpp"
+#include "engine/scene/scene_changes.hpp"
 
 namespace engine::scene {
 
@@ -383,6 +387,18 @@ std::expected<Json, core::Error> dynamic_mesh_remove(DynamicMeshStore& store, co
         return std::unexpected(done.error());
     }
     return Json{{"removed", store.remove(*id)}};
+}
+
+void mark_dynamic_mesh_users(entt::registry& registry, const nlohmann::json& params) {
+    if (!params.is_object()) return;
+    const auto it = params.find("id");
+    if (it == params.end()) return;
+    // get_ptr, not get: no throwing accessor on request data.
+    const auto* id = it->get_ptr<const std::string*>();
+    if (id == nullptr) return;
+    for (auto [e, d] : registry.view<const DynamicMesh>().each()) {
+        if (d.mesh == *id) mark_component_changed(registry, e, "dynamic_mesh");
+    }
 }
 
 } // namespace engine::scene

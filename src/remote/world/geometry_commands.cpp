@@ -3,9 +3,12 @@
 // (engine/scene/dynamic_mesh_api.hpp). docs/remote-control.md, "Runtime
 // geometry".
 
+#include <utility>
+
 #include <nlohmann/json.hpp>
 
 #include "engine/scene/dynamic_mesh_api.hpp"
+#include "engine/scene/scene.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -24,6 +27,15 @@ RpcResult with_store(Context& ctx, Fn&& fn) {
     return wrap(fn(*ctx.services.dynamic_meshes));
 }
 
+// A store write: on success, the entities showing the mesh are reported to
+// the scene change log (A11.2); a refused write reports nothing.
+template <typename Fn>
+RpcResult store_write(Context& ctx, const Json& p, Fn&& fn) {
+    RpcResult result = with_store(ctx, std::forward<Fn>(fn));
+    if (result && ctx.scene != nullptr) scene::mark_dynamic_mesh_users(ctx.scene->registry(), p);
+    return result;
+}
+
 } // namespace
 
 void register_geometry_commands(RpcServer& server, const ContextPtr& ctx) {
@@ -32,7 +44,11 @@ void register_geometry_commands(RpcServer& server, const ContextPtr& ctx) {
                       "With {id} the mesh is submitted to the dynamic mesh store (show it with a "
                       "dynamic_mesh component); without, only measured.",
                       [ctx](const Json& p) {
-                          return wrap(scene::geometry_generate(ctx->services.dynamic_meshes, p));
+                          RpcResult result = wrap(scene::geometry_generate(ctx->services.dynamic_meshes, p));
+                          if (result && ctx->scene != nullptr) {
+                              scene::mark_dynamic_mesh_users(ctx->scene->registry(), p);
+                          }
+                          return result;
                       });
     server.add_method("geometry.polygon",
                       "2D polygon operation {op: offset | union | intersect | subtract | xor | repair | "
@@ -51,19 +67,19 @@ void register_geometry_commands(RpcServer& server, const ContextPtr& ctx) {
                       "Submit raw triangles {id, positions, indices, normals?, uvs?, crease_angle?}; "
                       "normals (by crease angle) and tangents are computed when absent.",
                       [ctx](const Json& p) {
-                          return with_store(*ctx, [&](scene::DynamicMeshStore& s) { return scene::dynamic_mesh_set(s, p); });
+                          return store_write(*ctx, p, [&](scene::DynamicMeshStore& s) { return scene::dynamic_mesh_set(s, p); });
                       });
     server.add_method("mesh.dynamic.update_vertices",
                       "Region update {id, first, positions, normals?}: replaces vertices first.. of the "
                       "latest version; only the changed bytes are uploaded.",
                       [ctx](const Json& p) {
-                          return with_store(*ctx,
+                          return store_write(*ctx, p,
                                             [&](scene::DynamicMeshStore& s) { return scene::dynamic_mesh_update(s, p); });
                       });
     server.add_method("mesh.dynamic.remove",
                       "Remove {id} from the store; entities showing it stop drawing it.",
                       [ctx](const Json& p) {
-                          return with_store(*ctx,
+                          return store_write(*ctx, p,
                                             [&](scene::DynamicMeshStore& s) { return scene::dynamic_mesh_remove(s, p); });
                       });
 }
