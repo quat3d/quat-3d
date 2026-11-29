@@ -26,6 +26,24 @@ invalidation. Larger field codecs that other code also uses stay in their
 own files and are called from here, for example `particle_json.cpp`,
 `weather_json.cpp` and `world_clock_json.cpp`.
 
+## Play/Stop and Duplicate
+
+The editor's Play/Stop snapshot and its Duplicate copy every registered
+component through the codec's `snapshot` and `duplicate` hooks
+(`include/engine/scene/scene_snapshot.hpp`). There is no list of
+components to keep in step, and the registry refuses a codec without both.
+
+- `typed_codec<T>` (and `field_codec<T>`, which uses it) fills them by
+  copying `T`. Pass `CopyResets<T>` for state a copy must not keep:
+  `snapshot` for what belongs to the play session (an audio source's
+  sound), `duplicate` for handles a copy must not share (a rigid body's
+  body). Each reset runs on the copy, never on the live component.
+- A codec that owns more types than `T`, such as a resolved runtime part,
+  adds them with `add_copy_hooks<U>(codec, resets)`. Examples are
+  `instanced_mesh` (`InstancedMeshParts`) and `dynamic_mesh`
+  (`DynamicMeshRuntime`).
+- Caches that systems rebuild, such as `SplineCache`, are not copied.
+
 ## Canonical order
 
 `ComponentCodec::order` sets the order in which scene files, scripts and

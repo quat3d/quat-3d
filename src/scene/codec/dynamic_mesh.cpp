@@ -123,7 +123,12 @@ std::expected<void, core::Error> register_dynamic_mesh(ComponentRegistry& regist
         r.remove<DynamicMeshRuntime>(e);
         return true;
     };
-    return registry.add(typed_codec<DynamicMesh>(std::move(codec)));
+    ComponentCodec typed = typed_codec<DynamicMesh>(std::move(codec));
+    // The resolved mesh goes with it. A duplicate resolves its own: it must
+    // not share the source's collider body.
+    add_copy_hooks<DynamicMeshRuntime>(
+        typed, {.duplicate = [](DynamicMeshRuntime& rt) { rt = DynamicMeshRuntime{}; }});
+    return registry.add(std::move(typed));
 }
 
 } // namespace engine::scene::codec

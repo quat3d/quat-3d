@@ -3,81 +3,38 @@
 // Scene snapshot for play mode (Phase 9.9): the editor's Play/Stop and the
 // non-editor game's play sessions (app PlayMode), and the editor's Duplicate.
 //
-// capture() copies every entity and every engine component into plain vectors;
+// capture() copies every entity and every component into a registry of its own;
 // restore() clears the registry and rebuilds it with the EXACT same entity
 // identifiers (entt's create(hint) honours id + version on a fresh registry),
 // so stored entt::entity references — Parent/Children, the editor selection —
 // stay valid across a play/stop round trip.
 
 #include <expected>
-#include <tuple>
-#include <utility>
 #include <vector>
 
-#include <entt/entity/entity.hpp>
+#include <entt/entity/registry.hpp>
 
 #include "engine/core/error.hpp"
-#include "engine/scene/dynamic_mesh.hpp"
-#include "engine/scene/components.hpp"
 #include "engine/scene/physics_settings.hpp"
-#include "engine/scene/terrain_edits.hpp"
-#include "engine/scene/world_clock.hpp"
-#include "engine/scene/season.hpp"
-#include "engine/weather/climate.hpp"
 
 namespace engine::scene {
 
 class Scene;
 
-template <typename... Ts>
-struct ComponentList {};
-
-// Every engine component the editor copies as a whole: the play-mode snapshot
-// (capture/restore) and the hierarchy's Duplicate both walk this one list, so
-// a component added here is covered by both. Runtime-only tags (NetDriven)
-// are deliberately absent.
-using SnapshotComponents =
-    ComponentList<scene::Name, scene::Transform, scene::Parent, scene::Children,
-                  scene::MeshRenderer, scene::MaterialOverride, scene::MeshSource,
-                  scene::SkinnedMesh, scene::Animator, scene::FootIK, scene::Camera,
-                  scene::DirectionalLight, scene::PointLight, scene::Collider,
-                  scene::RigidBody, scene::Joint, scene::CharacterController, scene::Terrain,
-                  scene::TerrainEditLayer,
-                  scene::Grass, scene::ParticleEmitter, scene::WorldClock,
-                  scene::SeasonState, weather::Climate,
-                  scene::NavAgent, scene::BehaviorTree, scene::PatrolRoute, scene::Primitive, scene::DynamicMesh, scene::DynamicMeshRuntime,
-                  scene::InstancedMesh, scene::InstancedMeshParts, scene::Scatter,
-                  scene::NetReplicated, scene::AudioSource, scene::AudioListener,
-                  scene::Script>;
-
-namespace snapshot_detail {
-template <typename List>
-struct StoredTuple;
-template <typename... Ts>
-struct StoredTuple<ComponentList<Ts...>> {
-    using type = std::tuple<std::vector<std::pair<entt::entity, Ts>>...>;
-};
-} // namespace snapshot_detail
-
+// What Play/Stop and Duplicate copy (ROADMAP S9.7.2): every registered
+// component (engine and game-module codecs) through its codec's `snapshot`
+// / `duplicate` hooks (component_registry.hpp), so a new component is
+// covered with no list to edit, plus the hierarchy and the derived render
+// binding no codec owns: Name, Parent, Children and MeshRenderer.
+// Runtime-only tags (NetDriven) and caches the systems rebuild (SplineCache)
+// are not copied.
 struct SceneSnapshot {
+    // Every live entity, in creation order.
     std::vector<entt::entity> entities;
     // Scene-level settings kept in the registry context (A10.1 gravity).
-    scene::PhysicsSettings    physics_settings{};
-
-    template <typename T>
-    using Stored = std::vector<std::pair<entt::entity, T>>;
-
-    // One Stored<T> per SnapshotComponents type.
-    snapshot_detail::StoredTuple<SnapshotComponents>::type components;
-
-    template <typename T>
-    [[nodiscard]] Stored<T>& stored() {
-        return std::get<Stored<T>>(components);
-    }
-    template <typename T>
-    [[nodiscard]] const Stored<T>& stored() const {
-        return std::get<Stored<T>>(components);
-    }
+    scene::PhysicsSettings physics_settings{};
+    // The copied components, on the same entity identifiers.
+    entt::registry components;
 };
 
 // Copies the whole scene (all engine components) into a snapshot.
@@ -89,11 +46,11 @@ struct SceneSnapshot {
 void restore_scene(scene::Scene& scene, const SceneSnapshot& snapshot);
 
 // Clones `source` onto a new sibling entity (same parent, name + " copy"):
-// every SnapshotComponents component except the hierarchy links, with
-// runtime state the copy must not share reset — physics body / character
-// handles (the systems create its own), audio sound handles and playback
-// state, and the network id (reassigned on the next session start). Children
-// are not cloned. Returns the copy (entt::null if `source` is invalid).
+// every component the snapshot copies except the hierarchy links, with the
+// state a copy must not share reset by each codec's duplicate hook — physics
+// body / character / dynamic-mesh handles (the systems create its own),
+// audio sound handles and playback state, and the network id (reassigned on
+// the next session start). Children are not cloned. Returns the copy (entt::null if `source` is invalid).
 entt::entity duplicate_entity(scene::Scene& scene, entt::entity source);
 
 // Round-trip self-test: capture, mutate/destroy/create, restore, verify the

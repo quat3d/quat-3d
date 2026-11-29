@@ -44,6 +44,17 @@ constexpr std::size_t k_max_clip_path = 4096;
     return nullptr;
 }
 
+// Sounds belong to the session that made them: a restored or duplicated
+// source starts without one (the audio system's sweep frees the play
+// session's sounds) and play_on_start fires again on the next Play.
+void clear_playback(AudioSource& src) {
+    src.command = AudioCommand::none;
+    src.state = audio::Playback::stopped;
+    src.started = false;
+    src.sound = audio::invalid_sound;
+    src.resolved = 0;
+}
+
 } // namespace
 
 std::expected<void, core::Error> register_audio_source(ComponentRegistry& registry) {
@@ -85,7 +96,7 @@ std::expected<void, core::Error> register_audio_source(ComponentRegistry& regist
             if (a.max_distance < a.min_distance) f.fail("max_distance", "must be >= min_distance");
         });
     };
-    return registry.add(typed_codec<AudioSource>(std::move(codec)));
+    return registry.add(typed_codec<AudioSource>(std::move(codec), {.snapshot = clear_playback, .duplicate = clear_playback}));
 }
 
 } // namespace engine::scene::codec

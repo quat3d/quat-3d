@@ -38,7 +38,8 @@ std::expected<void, core::Error> register_net_replicated(ComponentRegistry& regi
             f.integer("net_id", n.net_id, 0, 0xFFFFFFFFLL);
         });
     };
-    return registry.add(typed_codec<NetReplicated>(std::move(codec)));
+    return registry.add(typed_codec<NetReplicated>(
+        std::move(codec), {.duplicate = [](NetReplicated& n) { n.net_id = 0; }}));
 }
 
 } // namespace engine::scene::codec
