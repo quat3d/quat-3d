@@ -65,4 +65,24 @@ using GetEnvFn = std::function<const char*(const char* name)>;
 // carries the fix in every build is 1.4.3.
 [[nodiscard]] bool swapchain_format_views_track_images(const DriverInfo& driver);
 
+// Whether a plain vkCmdDrawIndirect / vkCmdDrawIndexedIndirect recorded
+// after a vkCmdDraw*IndirectCount draws its own drawCount. Lavapipe (Mesa
+// llvmpipe, seen on 26.0.8) keeps the previous count buffer: the later plain
+// draw is clamped to that buffer's value, so after an indirect-count draw
+// whose GPU-written count was 0 (an empty LOD bucket, a draw with no
+// survivors) the grass and particle draws that follow vanish. On such a
+// driver the instance cull draws without the count buffer (zeroed commands,
+// multi-draw indirect), R9.4.2.
+//
+// The cause, in Mesa's src/gallium/frontends/lavapipe/lvp_execute.c:
+// handle_draw_indirect_count sets rendering_state.indirect_info's
+// indirect_draw_count (the count buffer) and handle_draw_indirect never
+// clears it, so the gallium draw that follows still reads the old count
+// buffer. Checked against Mesa 26.0.8 (CI's lavapipe) and 26.2.7 (both
+// affected). Keyed on VK_DRIVER_ID_MESA_LLVMPIPE alone.
+// TODO(R9.4.2): link the upstream Mesa issue once filed, and bound this by
+// driver_version once a fixed Mesa release exists (as
+// swapchain_format_views_track_images bounds MoltenVK 1.4.3).
+[[nodiscard]] bool indirect_count_state_is_per_draw(const DriverInfo& driver);
+
 } // namespace engine::rhi

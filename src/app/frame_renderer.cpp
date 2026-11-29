@@ -91,10 +91,13 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
                          csm.error().message.c_str());
         }
     }
+    mesh_lod_history_ =
+        std::make_shared<engine::renderer::InstanceLodHistory>(device.handle(), allocator);
     for (auto& f : frames_) {
         if (!frames_ok) break;
         auto mesh = engine::renderer::MeshPass::create(device, allocator, pipeline_cache,
-                                                       setup_transfer, shader_dir);
+                                                       setup_transfer, shader_dir,
+                                                       mesh_lod_history_);
         auto light = engine::renderer::LightingPass::create(device, allocator, pipeline_cache,
                                                             shader_dir);
         auto tone = engine::renderer::TonemapPass::create(device, allocator, pipeline_cache,

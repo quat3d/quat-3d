@@ -6,9 +6,14 @@
 // GPU by csm_setup.slang, or uploaded by the CPU fallback), read through a
 // buffer device address. Draws are instanced (R9.1), reading per-instance
 // transforms like the GBuffer pass, through
-// this cascade's visible list (GPU instance culling, R6 / R9.4).
+// this cascade's visible list (GPU instance culling, R6 / R9.4). The
+// casters fading out over the last metres of their caster distance (R9.4.2,
+// engine/renderer/instance_cull.hpp cull_shadow_fade) are drawn with the
+// dithered pair, which discards the texels the fade hides (the same
+// screen-door dither as the GBuffer's LOD crossfade, in shadow texels).
 
 import csm;
+import demote;
 import instancing;
 
 // Mirrors engine::renderer::ShadowPushConstants (32 bytes).
@@ -17,7 +22,7 @@ struct PushConstants {
     InstanceData*    instances; // indexed through the visible list
     VisibleInstance* visible;   // this cascade's culled list, indexed by instance_index()
     uint             cascade;
-    uint             pad;
+    uint             frame;     // frame counter: the fade dither
 }
 [[vk::push_constant]] PushConstants pc;
 
@@ -25,14 +30,36 @@ struct VsIn {
     float3 position : POSITION;
 }
 
-[shader("vertex")]
-float4 vertex_main(VsIn input) : SV_Position {
-    InstanceData inst = pc.instances[pc.visible[instance_index()].index];
-    float4 p = inst.world_position(input.position);
+float4 cascade_position(InstanceData inst, float3 position) {
+    float4 p = inst.world_position(position);
     uint b = pc.cascade * 4;
     return pc.cascades[0].view_proj[b] * p.x + pc.cascades[0].view_proj[b + 1] * p.y +
            pc.cascades[0].view_proj[b + 2] * p.z + pc.cascades[0].view_proj[b + 3] * p.w;
 }
 
+[shader("vertex")]
+float4 vertex_main(VsIn input) : SV_Position {
+    return cascade_position(pc.instances[pc.visible[instance_index()].index], input.position);
+}
+
 [shader("fragment")]
 void fragment_main() {}
+
+struct DitherVsOut {
+    float4 clip : SV_Position;
+    nointerpolation float fade : TEXCOORD0;
+}
+
+[shader("vertex")]
+DitherVsOut vertex_dithered(VsIn input) {
+    VisibleInstance visible = pc.visible[instance_index()];
+    DitherVsOut o;
+    o.clip = cascade_position(pc.instances[visible.index], input.position);
+    o.fade = visible.fade;
+    return o;
+}
+
+[shader("fragment")]
+void fragment_dithered(DitherVsOut input) {
+    if (!lod_dither_keep(input.fade, lod_dither_noise(floor(input.clip.xy), pc.frame))) demote_fragment();
+}
