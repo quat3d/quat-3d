@@ -55,7 +55,12 @@ std::expected<void, core::Error> register_terrain(ComponentRegistry& registry) {
                      {"snowline", t.snowline_m},
                      {"streaming", t.streaming},
                      {"stream_radius", t.stream_radius},
-                     {"gpu", t.gpu_generate}});
+                     {"gpu", t.gpu_generate},
+                     {"far_field", t.lod.far_field},
+                     {"far_levels", t.far_levels},
+                     {"view_distance", t.lod.view_distance_m},
+                     {"lod_distance_ratio", t.lod.lod_distance_ratio},
+                     {"lod_morph_start", t.lod.morph_start}});
     };
     codec.apply = [](entt::registry& r, entt::entity e, const json& v, bool strict)
         -> std::expected<void, core::Error> {
@@ -84,6 +89,13 @@ std::expected<void, core::Error> register_terrain(ComponentRegistry& registry) {
             f.boolean("streaming", t.streaming);
             f.integer("stream_radius", t.stream_radius, 0, 8);
             f.boolean("gpu", t.gpu_generate);
+            // R26.2 far-field LOD: rendering only, never a regeneration.
+            f.boolean("far_field", t.lod.far_field);
+            f.integer("far_levels", t.far_levels, 0, 4);
+            f.number("view_distance", t.lod.view_distance_m, 1000.0F, 150'000.0F);
+            f.number("lod_morph_start", t.lod.morph_start, 0.3F, 0.9F);
+            f.number("lod_distance_ratio", t.lod.lod_distance_ratio,
+                     terrain::cdlod_min_distance_ratio(t.lod.morph_start), 32.0F);
             // Grid erosion's cost grows with resolution² x steps and has no
             // droplet-style cap on its own: bound it (audit D3).
             if (!terrain::grid_erosion_within_limits(p)) {

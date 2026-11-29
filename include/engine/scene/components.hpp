@@ -25,6 +25,7 @@
 #include "engine/animation/inertialization.hpp"
 #include "engine/animation/skeleton.hpp"
 #include "engine/asset/asset_manager.hpp"
+#include "engine/terrain/cdlod.hpp"
 #include "engine/terrain/generator.hpp"
 #include "engine/asset/material_params.hpp"
 #include "engine/core/error.hpp"
@@ -466,6 +467,11 @@ struct Terrain {
     // noise and grid erosion; droplet erosion and oversized tiles fall back
     // to the CPU generator. Physics/navmesh use the read-back heights.
     bool gpu_generate = true;
+    // R26.2 far-field LOD: CDLOD quality and, for streamed worlds, coarse
+    // far-field levels out to lod.view_distance_m (render-only; physics and
+    // navigation keep the streamed tiles). A single tile is drawn bounded.
+    terrain::CdlodConfig lod{};
+    std::uint32_t        far_levels = 3; // 0: no far field
 };
 
 // Dense, wind-animated grass around the camera (R9.3), generated and drawn

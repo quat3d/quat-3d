@@ -1,5 +1,6 @@
-// TerrainPass as a sun-shadow caster (R12): the depth-only pipeline over the
-// same chunk geometry, recorded by ShadowPass inside each cascade.
+// TerrainPass pipelines (R26.2): the GBuffer pipeline and the depth-only
+// shadow-caster pipeline, both drawing TerrainCdlod's patches (set 1), and
+// the sun-shadow caster recorded by ShadowPass inside each cascade (R12).
 
 #include <array>
 #include <cstddef>
@@ -14,45 +15,80 @@ namespace engine::renderer {
 
 namespace {
 
-// Mirrors PushConstants in terrain_shadow.slang (64 bytes).
+// Mirrors PushConstants in terrain_shadow.slang (48 bytes).
 struct TerrainShadowPush {
     VkDeviceAddress cascades = 0;
     std::uint32_t   cascade = 0;
-    std::uint32_t   pad = 0;
-    glm::vec4       chunk{0.0F};  // origin xz, chunk size m, skirt depth m
-    glm::vec4       region{0.0F}; // uv offset, uv scale
-    glm::vec4       grid{0.0F};   // grid_n, tile origin y
+    std::uint32_t   view = cdlod_view_shadow;
+    glm::vec4       camera{0.0F}; // xyz camera world position
+    std::uint32_t   bucket = 0;
+    std::uint32_t   pad[3]{};
 };
-static_assert(sizeof(TerrainShadowPush) == 64, "must match terrain_shadow.slang PushConstants");
-static_assert(offsetof(TerrainShadowPush, chunk) == 16, "must match terrain_shadow.slang");
+static_assert(sizeof(TerrainShadowPush) == 48, "must match terrain_shadow.slang PushConstants");
+static_assert(offsetof(TerrainShadowPush, camera) == 16, "must match terrain_shadow.slang");
 
 constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+constexpr std::uint32_t k_draw_push_bytes = 192; // terrain.slang PushConstants
 
-// The heightmap set the GBuffer pipeline's layout was built with; the shadow
-// shader must declare the same slots (checked against its reflection).
-constexpr std::array<rhi::BindingRequest, 2> kShadowResources{{
-    {"g_heightmap", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-    {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+// Set 1 as lib/terrain_cdlod_draw.slang declares it; checked against the
+// shaders' reflection so a shader edit cannot silently move a slot.
+constexpr std::array<rhi::BindingRequest, 4> kCdlodResources{{
+    {"g_cdlod_frame", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_cdlod_pages", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_cdlod_patches", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_cdlod_offsets", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
 }};
 
+[[nodiscard]] std::expected<void, core::Error> check_set1(const rhi::LoadedShader& shader,
+                                                          const char* name) {
+    for (std::size_t i = 0; i < kCdlodResources.size(); ++i) {
+        const rhi::BindingRequest& want = kCdlodResources[i];
+        const rhi::DescriptorBinding* b = shader.reflection.find_binding(want.name);
+        if (b == nullptr) continue; // stripped (unused by this shader)
+        if (b->set != 1 || b->binding != i || b->type != want.type) {
+            return std::unexpected(core::Error{
+                std::string(name) + ": lib/terrain_cdlod_draw.slang must bind '" +
+                std::string(want.name) + "' at set 1, slot " + std::to_string(i)});
+        }
+    }
+    return {};
+}
+
 } // namespace
+
+std::expected<void, core::Error>
+TerrainPass::create_pipelines(rhi::PipelineCache& cache, const std::string& cooked_shader_dir) {
+    auto shader = cache.load(cooked_shader_dir + "/terrain.spv");
+    if (!shader) return std::unexpected(shader.error());
+    if (auto ok = check_set1(**shader, "terrain"); !ok) return ok;
+
+    const VkPushConstantRange pc{kStages, 0, k_draw_push_bytes};
+    const std::array<VkDescriptorSetLayout, 2> set_layouts{layout_.handle(),
+                                                           cdlod_.draw_layout().handle()};
+    rhi::GraphicsPipeline::CreateInfo info{};
+    info.vertex = *shader;
+    info.fragment = *shader;
+    info.color_formats = gbuffer_color_formats;
+    info.depth_format = gbuffer_depth_format;
+    info.depth_compare_op = VK_COMPARE_OP_LESS_OR_EQUAL; // standard [0,1] depth
+    info.cull_mode = VK_CULL_MODE_NONE;                  // patch winding is not fixed
+    info.set_layouts = set_layouts;
+    info.push_constants = {&pc, 1};
+    auto pipeline = cache.create_graphics_pipeline(info);
+    if (!pipeline) return std::unexpected(pipeline.error());
+    pipeline_ = std::move(*pipeline);
+    return {};
+}
 
 std::expected<void, core::Error>
 TerrainPass::create_shadow_pipeline(rhi::PipelineCache& cache,
                                     const std::string& cooked_shader_dir) {
     auto shader = cache.load(cooked_shader_dir + "/terrain_shadow.spv");
     if (!shader) return std::unexpected(shader.error());
-    auto bindings = rhi::reflected_bindings((*shader)->reflection, kShadowResources, kStages);
-    if (!bindings) {
-        return std::unexpected(core::Error{"terrain shadow: " + bindings.error().message});
-    }
-    if ((*bindings)[0].binding != 0 || (*bindings)[1].binding != 1) {
-        return std::unexpected(core::Error{
-            "terrain shadow: terrain_shadow.slang must bind the heightmap and sampler at "
-            "slots 0 and 1, like the terrain set layout"});
-    }
+    if (auto ok = check_set1(**shader, "terrain shadow"); !ok) return ok;
     const VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(TerrainShadowPush)};
-    const VkDescriptorSetLayout set_layout = layout_.handle();
+    const std::array<VkDescriptorSetLayout, 2> set_layouts{layout_.handle(),
+                                                           cdlod_.draw_layout().handle()};
     rhi::GraphicsPipeline::CreateInfo info{};
     info.vertex = *shader;
     info.fragment = *shader;
@@ -60,8 +96,8 @@ TerrainPass::create_shadow_pipeline(rhi::PipelineCache& cache,
     info.depth_format = shadow_map_format(*device_);
     info.depth_clamp = shadow_pancaking(*device_);
     info.depth_compare_op = VK_COMPARE_OP_LESS_OR_EQUAL;
-    info.cull_mode = VK_CULL_MODE_NONE; // top faces + skirts
-    info.set_layouts = {&set_layout, 1};
+    info.cull_mode = VK_CULL_MODE_NONE;
+    info.set_layouts = set_layouts;
     info.push_constants = {&pc, 1};
     auto pipeline = cache.create_graphics_pipeline(info);
     if (!pipeline) return std::unexpected(pipeline.error());
@@ -69,36 +105,30 @@ TerrainPass::create_shadow_pipeline(rhi::PipelineCache& cache,
     return {};
 }
 
-ShadowCasterFn TerrainPass::shadow_casters(const glm::mat4& cull_view_proj,
+ShadowCasterFn TerrainPass::shadow_casters(const glm::mat4& /*cull_view_proj*/,
                                            const glm::vec3& camera_pos,
-                                           const glm::vec3& anchor) {
-    collect_chunks(cull_view_proj, camera_pos, anchor, shadow_draws_);
-    if (shadow_draws_.empty()) return {};
-    const float origin_y = anchor.y;
-    return [this, origin_y](VkCommandBuffer cmd, std::uint32_t cascade,
-                            VkDeviceAddress cascades) {
-        record_shadow(cmd, cascade, cascades, origin_y);
+                                           const glm::vec3& /*anchor*/) {
+    if (!shadow_selected_) return {};
+    return [this, camera_pos](VkCommandBuffer cmd, std::uint32_t cascade,
+                              VkDeviceAddress cascades) {
+        record_shadow(cmd, cascade, cascades, camera_pos);
     };
 }
 
 void TerrainPass::record_shadow(VkCommandBuffer cmd, std::uint32_t cascade,
-                                VkDeviceAddress cascades, float origin_y) const {
+                                VkDeviceAddress cascades, const glm::vec3& camera) const {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_pipeline_.handle());
-    for (const TileDraws& draws : shadow_draws_) {
-        draws.tile->descriptor.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                    shadow_pipeline_.layout(), 0);
-        for (const ChunkDraw& draw : draws.chunks) {
-            TerrainShadowPush push{};
-            push.cascades = cascades;
-            push.cascade = cascade;
-            push.chunk = draw.chunk;
-            push.region = draw.region;
-            push.grid = glm::vec4(static_cast<float>(chunk_quads), origin_y, 0.0F, 0.0F);
-            vkCmdPushConstants(cmd, shadow_pipeline_.layout(), VK_SHADER_STAGE_VERTEX_BIT, 0,
-                               sizeof(push), &push);
-            vkCmdBindIndexBuffer(cmd, lods_[draw.lod].buffer.handle(), 0, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(cmd, lods_[draw.lod].count, 1, 0, 0, 0);
-        }
+    // The shadow shader reads no set-0 resource, but the layout has the slot.
+    cdlod_.bind(cmd, shadow_pipeline_.layout(), far_descriptor_);
+    for (const auto& [bucket, set] : buckets_) {
+        TerrainShadowPush push{};
+        push.cascades = cascades;
+        push.cascade = cascade;
+        push.camera = glm::vec4(camera, 0.0F);
+        push.bucket = bucket;
+        vkCmdPushConstants(cmd, shadow_pipeline_.layout(), VK_SHADER_STAGE_VERTEX_BIT, 0,
+                           sizeof(push), &push);
+        cdlod_.draw(cmd, cdlod_view_shadow, bucket);
     }
 }
 

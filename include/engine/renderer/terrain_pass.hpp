@@ -1,23 +1,22 @@
 #pragma once
 
-// TerrainPass — chunked LOD heightmap rendering (Phase 12, Slice 12.2).
+// TerrainPass — heightmap terrain into the GBuffer and the sun's cascades
+// (Phase 12, R26.2 CDLOD).
 //
-// Renders a terrain tile into the existing GBuffer right after the mesh pass
+// Renders the terrain into the existing GBuffer right after the mesh pass
 // (same attachments, LOAD instead of CLEAR), so the deferred lighting/shadow/
-// IBL stack shades terrain like any other geometry. Geometry is vertex-
-// texture-fetch: one R32F heightmap texture, no vertex buffers — each chunk
-// draws a shared index buffer whose vertex ids decode to a 64x64 grid (plus a
-// perimeter skirt ring) in the vertex shader. Five geomipmap LODs share the
-// full-resolution vertex ids, so positions are exact at every level and the
-// baked skirts hide cracks between neighbouring chunks of different LODs.
-// Per-frame CPU work: frustum-cull chunk AABBs and pick each chunk's LOD by
-// camera distance.
+// IBL stack shades terrain like any other geometry. Geometry is CDLOD
+// (TerrainCdlod, Strugar 2009): a GPU-selected quadtree of instanced patches
+// over the streamed tiles and, with a far field, camera-centred far-field
+// levels out to the horizon, morphed by distance so nothing pops or cracks.
+// One indexed indirect draw per bucket: each loaded tile (its set 0 carries
+// the tile's material resources) and the far field.
 //
-// One instance is shared by both frame slots: tile descriptors are persistent
-// and the per-frame draw list is consumed by the execute lambda in the same
-// frame it is built. Tiles stream in and out without pipeline stalls — uploads
-// create fresh images and unloads retire the old tile until in-flight frames
-// have finished with it.
+// One instance is shared by both frame slots: TerrainCdlod rings its
+// per-frame data, tile and far images are retired until in-flight frames are
+// done with them. Tiles stream without pops: a new tile's presence fades in
+// over a few frames and a removed one fades out before its image is retired
+// (only with a far field to blend with; a bounded world swaps at once).
 //
 // GPU synthesis (R10.2): tile_generator() generates tiles with the
 // TerrainSynthPass, recorded by add_to_graph; the GPU writes the very image
@@ -25,13 +24,14 @@
 // of uploading the read-back heights again.
 //
 // Terrain casts into the sun's cascaded shadow map through shadow_casters()
-// (R12): a ShadowCasterFn the ShadowPass records inside every cascade, drawing
-// the same chunk geometry at the same LODs with terrain_shadow.slang.
+// (R12): the patches selected for the shadow-caster volume at the camera's
+// LOD, drawn by terrain_shadow.slang inside every cascade.
 
 #include <cstdint>
 #include <expected>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -48,6 +48,9 @@
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "engine/renderer/terrain_cdlod.hpp"
+#include "engine/terrain/cdlod.hpp"
+#include "engine/terrain/far_field.hpp"
 #include "engine/terrain/heightmap.hpp"
 #include "engine/terrain/streamer.hpp"
 #include "engine/terrain/tile_generator.hpp"
@@ -59,10 +62,8 @@ class PipelineCache;
 
 namespace engine::renderer {
 
-// Quads per chunk side (the shared grid is (chunk_quads+1)² vertices).
-inline constexpr std::uint32_t chunk_quads = 64;
-// Geomipmap levels: steps 1, 2, 4, 8, 16.
-inline constexpr std::uint32_t lod_count = 5;
+// Frames a streamed tile takes to fade in (and out) against the far field.
+inline constexpr std::uint32_t terrain_fade_frames = 24;
 
 class TerrainPass {
 public:
@@ -91,8 +92,21 @@ public:
     // by add_to_graph, so their futures only progress while frames run.
     [[nodiscard]] terrain::TileGenerator* tile_generator() const { return gpu_tiles_.get(); }
 
-    // Retire a tile (streaming unload). No-op for unknown coordinates.
+    // Retire a tile (streaming unload): it fades out first when a far field
+    // is drawn. No-op for unknown coordinates.
     void remove_tile(const glm::ivec2& coord);
+
+    // LOD configuration (R26.2). Cheap when unchanged; call before add_to_graph.
+    void set_lod(const terrain::CdlodConfig& config);
+    [[nodiscard]] const terrain::CdlodConfig& lod() const { return lod_config_; }
+    // Far-field level `index` (finest first, < cdlod_gpu::max_far_levels):
+    // uploads its heights and swaps it in; the old level is retired.
+    [[nodiscard]] std::expected<void, core::Error>
+    set_far_level(std::uint32_t index, const terrain::FarFieldStreamer::Level& level,
+                  const rhi::TransferContext& transfer);
+    // Drops every far-field level (the world turns bounded).
+    void clear_far_levels();
+    [[nodiscard]] std::size_t far_level_count() const { return far_.size(); }
 
     // Per-frame upkeep, whether or not terrain draws this frame (call once
     // per frame, before add_to_graph): retires replaced / removed tiles once
@@ -120,23 +134,31 @@ public:
                                                               const glm::vec3& anchor,
                                                               std::size_t max_tiles) const;
 
-    // Record every loaded tile into the frame. `anchor` is the world position
+    // Select and draw the terrain this frame. `anchor` is the world position
     // tile (0,0) is centred on (anchor.y offsets all heights); `snowline_m` is
-    // the world height where snow takes over. Call at most once per frame,
-    // after tick() (it also records GPU tile synthesis), and declare AFTER
-    // the mesh pass — the chunks render into its GBuffer attachments.
+    // the world height where snow takes over; `fov_y` and the extent give the
+    // pixel footprint normals are filtered to. With `shadow_cull_view_proj`
+    // (ShadowPass's caster volume) the shadow casters are selected too (see
+    // shadow_casters). Call at most once per frame, after tick() (it also
+    // records GPU tile synthesis), and declare AFTER the mesh pass — the
+    // patches render into its GBuffer attachments.
     void add_to_graph(rhi::RenderGraph& graph, const renderer::GBufferTargets& gbuffer,
                       VkExtent2D extent, const glm::mat4& view_proj, const glm::vec3& camera_pos,
-                      const glm::vec3& anchor, float snowline_m);
+                      const glm::vec3& anchor, float snowline_m, float fov_y = 1.0F,
+                      const glm::mat4* shadow_cull_view_proj = nullptr);
 
-    // The loaded tiles as sun-shadow casters for this frame (R12): chunks
-    // inside `cull_view_proj` (ShadowPass's caster volume), at the LODs the
-    // camera at `camera_pos` sees. Hand the result to ShadowPass::add_to_graph
-    // as an extra caster; it is valid for this frame only (like the draw
-    // list, it is rebuilt by the next call). Empty when there are no tiles.
+    // This frame's sun-shadow casters (R12): the patches add_to_graph
+    // selected for the caster volume, at the camera's LOD (identical surfaces,
+    // no acne from a mismatch). Hand the result to ShadowPass::add_to_graph as
+    // an extra caster; valid this frame only. Empty when add_to_graph had no
+    // caster volume or nothing to draw. The arguments are kept for callers;
+    // the volume is the one add_to_graph was given.
     [[nodiscard]] ShadowCasterFn shadow_casters(const glm::mat4& cull_view_proj,
                                                 const glm::vec3& camera_pos,
                                                 const glm::vec3& anchor);
+
+    // Selection outputs and page table of this frame (tests).
+    [[nodiscard]] const TerrainCdlod& cdlod() const { return cdlod_; }
 
 private:
     const rhi::Device* device_    = nullptr;
@@ -147,15 +169,11 @@ private:
     rhi::ManagedPipeline           pipeline_;
     rhi::Sampler                   sampler_;
 
-    // Shared chunk index buffers, one per LOD (grid triangles + skirt ring).
-    struct LodIndices {
-        rhi::GpuBuffer buffer;
-        std::uint32_t  count = 0;
-    };
-    std::vector<LodIndices> lods_;
-
     // GPU tile synthesis; heap-held so tile_generator() stays valid on move.
     std::unique_ptr<GpuTileSource> gpu_tiles_;
+    TerrainCdlod                   cdlod_;
+    terrain::CdlodConfig           lod_config_{};
+    terrain::CdlodLevels           lod_levels_{};
 
     struct Tile {
         rhi::GpuImage         image;
@@ -165,33 +183,45 @@ private:
         float                 tile_size_m = 0.0F;
         float                 min_height = 0.0F;
         float                 max_height = 0.0F;
+        std::optional<std::uint32_t> page; // TerrainCdlod slot
+        float                 presence = 1.0F;
     };
     std::map<glm::ivec2, Tile, terrain::TileCoordLess> tiles_;
+    // Removed tiles fading out (far field only).
+    std::vector<std::pair<glm::ivec2, Tile>> fading_;
     // Unloaded/replaced tiles wait here until in-flight frames finish.
     std::vector<std::pair<int, Tile>> retired_;
 
-    struct ChunkDraw {
-        glm::vec4 chunk;  // origin xz, size, skirt depth
-        glm::vec4 region; // uv offset, uv scale, metres/texel
-        std::uint32_t lod = 0;
+    struct FarLevel {
+        rhi::GpuImage image;
+        rhi::ImageView view;
+        std::uint32_t page = 0;
     };
-    struct TileDraws {
-        const Tile*            tile = nullptr; // map nodes are pointer-stable
-        std::vector<ChunkDraw> chunks;
-    };
-    std::vector<TileDraws> frame_draws_; // rebuilt each add_to_graph, consumed same frame
+    std::vector<std::optional<FarLevel>> far_;
+    std::vector<std::pair<int, FarLevel>> retired_far_;
+    // Set 0 of the far bucket: a 1x1 heightmap (no tile material).
+    rhi::GpuImage         far_image_;
+    rhi::ImageView        far_view_;
+    rhi::DescriptorBuffer far_descriptor_;
+    bool                  far_descriptor_ready_ = false;
 
-    // Visible chunks of every tile (frustum `cull_view_proj`) with their LODs
-    // for a camera at `camera_pos`.
-    void collect_chunks(const glm::mat4& cull_view_proj, const glm::vec3& camera_pos,
-                        const glm::vec3& anchor, std::vector<TileDraws>& out) const;
+    // Buckets with something to draw this frame: page slot -> set 0.
+    std::vector<std::pair<std::uint32_t, const rhi::DescriptorBuffer*>> buckets_;
+    bool shadow_selected_ = false;
+
+    [[nodiscard]] std::expected<void, core::Error>
+    create_pipelines(rhi::PipelineCache& cache, const std::string& cooked_shader_dir);
     [[nodiscard]] std::expected<void, core::Error>
     create_shadow_pipeline(rhi::PipelineCache& cache, const std::string& cooked_shader_dir);
     void record_shadow(VkCommandBuffer cmd, std::uint32_t cascade, VkDeviceAddress cascades,
-                       float origin_y) const;
+                       const glm::vec3& camera) const;
+    void retire_tile(Tile&& tile);
+    [[nodiscard]] bool far_drawn() const;
+    // Builds this frame's page table input and buckets; false: nothing to draw.
+    [[nodiscard]] bool prepare_frame(const glm::mat4& view_proj, const glm::vec3& camera_pos,
+                                     const glm::vec3& anchor, const glm::mat4* shadow_cull);
 
     rhi::ManagedPipeline   shadow_pipeline_;     // terrain_shadow.slang, depth only
-    std::vector<TileDraws> shadow_draws_;        // rebuilt each shadow_casters call
 };
 
 } // namespace engine::renderer

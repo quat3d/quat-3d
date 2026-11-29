@@ -14,6 +14,7 @@
 #include "app/particle_runtime.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -366,8 +367,12 @@ bool FrameRenderer::record(const FrameInputs& in) {
         return false;
     }
     if (in.terrain != nullptr) {
+        // R26.2: the terrain selects its shadow casters (camera LOD, caster
+        // volume) with its own patches; the cascades draw them below.
+        const float fov_y = 2.0F * std::atan(1.0F / std::max(std::abs(cam.projection[1][1]), 1e-6F));
         in.terrain->add_to_graph(graph, *gbuffer, render_extent, fs.jittered_vp, cam.position,
-                                 in.terrain_anchor, in.terrain_snowline);
+                                 in.terrain_anchor, in.terrain_snowline, fov_y,
+                                 current_csm().enabled ? &fs.shadow_cull_view_proj : nullptr);
     }
     if (in.grass != nullptr) {
         in.grass->add_to_graph(graph, frame_, *in.registry, *gbuffer, render_extent,

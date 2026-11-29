@@ -118,6 +118,9 @@ pub struct TerrainStatus {
     /// Loaded bounds `{min, max}`, or null.
     #[serde(default)]
     pub bounds: Option<Value>,
+    /// Far-field levels `{levels_loaded, levels_wanted, horizon}` (R26.2).
+    #[serde(default)]
+    pub far_field: Option<Value>,
 }
 
 /// `physics_get_gravity` and `physics_set_gravity`.

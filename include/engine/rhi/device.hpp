@@ -96,6 +96,8 @@ public:
         bool multi_draw = false;
         bool count = false;
     };
+    // shaderSampledImageArrayNonUniformIndexing (enabled whenever offered).
+    [[nodiscard]] bool non_uniform_image_indexing() const { return non_uniform_image_indexing_; }
     [[nodiscard]] IndirectCaps indirect_caps() const {
         return simulate_no_indirect_ ? IndirectCaps{} : indirect_caps_;
     }
@@ -185,6 +187,7 @@ private:
     float                    max_sampler_anisotropy_ = 0.0F;
     bool                     independent_blend_ = false;
     IndirectCaps             indirect_caps_{};
+    bool                     non_uniform_image_indexing_ = false;
     bool                     simulate_no_indirect_ = false;
     TextureCaps              texture_caps_{};
     DescriptorBackend        descriptor_backend_ = DescriptorBackend::ext_descriptor_buffer;

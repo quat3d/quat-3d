@@ -451,6 +451,13 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     features12.bufferDeviceAddress = VK_TRUE;
     features12.drawIndirectCount = supported12.drawIndirectCount;
+    // R26.2 CDLOD terrain: one draw samples whichever height page a vertex
+    // falls in (an array of sampled images indexed per vertex). Core 1.2,
+    // offered by desktop drivers, lavapipe and MoltenVK (argument buffers).
+    features12.shaderSampledImageArrayNonUniformIndexing =
+        supported12.shaderSampledImageArrayNonUniformIndexing;
+    dev.non_uniform_image_indexing_ =
+        supported12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
     dev.indirect_caps_.count = supported12.drawIndirectCount == VK_TRUE;
     // Only chain the descriptor-buffer feature struct when the extension is
     // actually enabled; requesting it otherwise is a spec violation.
@@ -647,6 +654,7 @@ Device& Device::operator=(Device&& other) noexcept {
         max_sampler_anisotropy_  = other.max_sampler_anisotropy_;
         independent_blend_       = other.independent_blend_;
         indirect_caps_           = other.indirect_caps_;
+        non_uniform_image_indexing_ = other.non_uniform_image_indexing_;
         simulate_no_indirect_    = other.simulate_no_indirect_;
         texture_caps_            = other.texture_caps_;
         descriptor_backend_      = other.descriptor_backend_;

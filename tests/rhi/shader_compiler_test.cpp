@@ -372,6 +372,23 @@ TEST(ShaderReflectionJson, ParsesPushConstantsAndIgnoresUnknownFields) {
     EXPECT_EQ(r->descriptor_bindings[0].name, "g_tex");
 }
 
+// Slang reports `Texture2D pages[N]` as an array type: the element's
+// descriptor type, N descriptors (R26.2's height-page array).
+TEST(ShaderReflectionJson, ParsesResourceArrays) {
+    const auto r = parse_reflection_json(R"({"parameters": [
+        {"name": "g_pages", "binding": {"kind": "descriptorTableSlot", "index": 1, "space": 1},
+         "type": {"kind": "array", "elementCount": 128,
+                  "elementType": {"kind": "resource", "baseShape": "texture2D"}}}]})");
+    ASSERT_OK(r);
+    ASSERT_EQ(r->descriptor_bindings.size(), 1U);
+    EXPECT_EQ(r->descriptor_bindings[0].type, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+    EXPECT_EQ(r->descriptor_bindings[0].count, 128U);
+    EXPECT_EQ(r->descriptor_bindings[0].set, 1U);
+    EXPECT_ERR(parse_reflection_json(R"({"parameters": [
+        {"name": "g", "binding": {"kind": "descriptorTableSlot", "index": 0},
+         "type": {"kind": "array", "elementCount": 4}}]})"));
+}
+
 // --- bindings by name -----------------------------------------------------------
 
 TEST(ShaderReflectionBindings, ParsesNamesAndResolvesRequestsInOrder) {
