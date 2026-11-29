@@ -1,0 +1,317 @@
+//! Structured output for the stable tools: typed result shapes (their
+//! schemas are the tools' `outputSchema`) and the check that turns an engine
+//! reply into `structuredContent`. Shapes follow `docs/remote-control.md`;
+//! fields the engine may add later are allowed, so only a removed or
+//! retyped field breaks the contract (and `reply_matches` reports it).
+
+use std::sync::Arc;
+
+use rmcp::handler::server::tool::schema_for_type;
+use rmcp::model::JsonObject;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+/// `engine_info`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EngineInfo {
+    /// Always "quat-3d".
+    pub engine: String,
+    /// Frames rendered since start.
+    pub frame: u64,
+    /// Live entities.
+    pub entities: u64,
+    /// In play mode.
+    pub playing: bool,
+    /// Simulation paused (`debug_pause`).
+    #[serde(default)]
+    pub paused: Option<bool>,
+    /// Running with the editor.
+    pub editor: bool,
+}
+
+/// One entity in a `scene_list` page.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EntitySummary {
+    /// Entity id.
+    pub id: u64,
+    /// Entity name (unique names can be used instead of ids).
+    pub name: String,
+    /// Parent id, or null at the root.
+    pub parent: Option<u64>,
+    /// Component names.
+    pub components: Vec<String>,
+    /// World position [x, y, z] in metres.
+    pub world_position: [f64; 3],
+    /// World-space bounds of the subtree `{min, max}`, or null.
+    pub world_bounds: Option<Value>,
+}
+
+/// `scene_list`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SceneList {
+    /// Entities matching the filter (before `limit` / `offset`).
+    pub total: u64,
+    /// This page.
+    pub entities: Vec<EntitySummary>,
+}
+
+/// `scene_create`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct Created {
+    /// The new entity's id.
+    pub id: u64,
+    /// Its name.
+    pub name: String,
+}
+
+/// `scene_destroy` and `scene_clear`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct Destroyed {
+    /// Entities removed, children included.
+    pub destroyed: u64,
+}
+
+/// `scene_save` and `scene_load`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SceneFile {
+    /// Project-relative path of the scene file.
+    pub path: String,
+}
+
+/// `world_ground_height`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GroundHeights {
+    /// Height per point, null where no terrain tile is loaded.
+    pub heights: Vec<Option<f64>>,
+    /// Tiles are still generating; retry for the nulls.
+    pub generating: bool,
+}
+
+/// `terrain_status`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TerrainStatus {
+    /// The scene has terrain; the other fields come only when true.
+    pub present: bool,
+    /// Terrain entity id.
+    #[serde(default)]
+    pub entity: Option<u64>,
+    /// Tiles stream around the camera.
+    #[serde(default)]
+    pub streaming: Option<bool>,
+    /// Tiles are still generating.
+    #[serde(default)]
+    pub generating: Option<bool>,
+    /// Loaded tiles.
+    #[serde(default)]
+    pub tiles_loaded: Option<u64>,
+    /// Tiles wanted around the anchor.
+    #[serde(default)]
+    pub tiles_wanted: Option<u64>,
+    /// Streaming anchor [x, z].
+    #[serde(default)]
+    pub anchor: Option<Value>,
+    /// Tile edge in metres.
+    #[serde(default)]
+    pub tile_size: Option<f64>,
+    /// Loaded bounds `{min, max}`, or null.
+    #[serde(default)]
+    pub bounds: Option<Value>,
+}
+
+/// `physics_get_gravity` and `physics_set_gravity`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct Gravity {
+    /// Gravity [x, y, z] in m/s².
+    pub gravity: [f64; 3],
+    /// Its length in m/s².
+    pub magnitude: f64,
+}
+
+/// One script in `script_list`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ScriptEntry {
+    /// Path under assets/scripts/.
+    pub path: String,
+    /// Size in bytes.
+    pub bytes: u64,
+    /// Entities whose `script` component uses it.
+    pub entities: Value,
+    /// Load / runtime status, with errors as `file:line`.
+    #[serde(default)]
+    pub status: Option<Value>,
+}
+
+/// `script_list`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ScriptList {
+    /// Every script.
+    pub scripts: Vec<ScriptEntry>,
+    /// The script runtime is running (play mode).
+    pub running: bool,
+}
+
+/// One material shader in `shader_list`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ShaderEntry {
+    /// Shader name.
+    pub name: String,
+    /// Built-in (cannot be edited or deleted).
+    pub builtin: bool,
+    /// Source path.
+    pub path: String,
+    /// Compile state.
+    pub state: String,
+    /// Successful hot reloads.
+    pub reloads: u64,
+    /// Errors of the last compile.
+    pub errors: Value,
+}
+
+/// `shader_list`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ShaderList {
+    /// Every material shader.
+    pub shaders: Vec<ShaderEntry>,
+    /// The engine can compile shaders (slangc available).
+    pub can_compile: bool,
+}
+
+/// `events_poll`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EventsPage {
+    /// Events after `since`, oldest first: `{seq, kind, time_s, entity_a, entity_b, ...}`.
+    pub events: Vec<Value>,
+    /// Pass as `since` next time.
+    pub cursor: u64,
+    /// More events are waiting.
+    pub more: bool,
+    /// Events lost between `since` and `cursor`.
+    pub dropped: u64,
+    /// Oldest sequence number still readable.
+    pub oldest_seq: u64,
+    /// Newest sequence number.
+    pub last_seq: u64,
+    /// Ring size.
+    pub capacity: u64,
+}
+
+/// `project_build_status`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BuildStatus {
+    /// Build job id.
+    pub job: u64,
+    /// running, succeeded, failed.
+    pub state: String,
+    /// 0..1.
+    pub progress: f64,
+    /// Current step number.
+    pub step: u64,
+    /// Number of steps.
+    pub steps: u64,
+    /// Current step.
+    pub step_name: String,
+    /// Package archive (project-relative), when done.
+    #[serde(default)]
+    pub package: Option<String>,
+    /// Package folder (project-relative), when done.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// Why it failed.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// Seconds since the build started.
+    pub elapsed_s: f64,
+    /// Log tail.
+    pub log: Vec<String>,
+}
+
+/// A stable tool's output contract: its `outputSchema` and the check that
+/// a reply honours it. Built with [`contract`] in the tool's policy row.
+#[derive(Clone, Copy)]
+pub struct Contract {
+    schema: fn() -> Arc<JsonObject>,
+    check: fn(&Value) -> Result<(), String>,
+}
+
+impl std::fmt::Debug for Contract {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Contract").finish_non_exhaustive()
+    }
+}
+
+impl Contract {
+    /// The tool's `outputSchema`.
+    #[must_use]
+    pub fn schema(&self) -> Arc<JsonObject> {
+        (self.schema)()
+    }
+
+    /// Check an engine reply against the contract.
+    ///
+    /// # Errors
+    /// The reply lacks a field of the contract or has one of the wrong type.
+    pub fn check(&self, reply: &Value) -> Result<(), String> {
+        (self.check)(reply)
+    }
+}
+
+/// The contract of result type `T`.
+#[must_use]
+pub const fn contract<T: JsonSchema + DeserializeOwned + 'static>() -> Contract {
+    Contract {
+        schema: schema_of::<T>,
+        check: check::<T>,
+    }
+}
+
+fn check<T: DeserializeOwned>(v: &Value) -> Result<(), String> {
+    T::deserialize(v).map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn schema_of<T: JsonSchema + 'static>() -> Arc<JsonObject> {
+    // The deserialize contract: these types describe what the engine sends
+    // (fields with `#[serde(default)]` are optional), not what they write.
+    let mut schema = schema_for_type::<T>().as_ref().clone();
+    schema.remove("title");
+    schema.remove("description");
+    Arc::new(schema)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn schemas_are_objects() {
+        for c in [
+            contract::<EngineInfo>(),
+            contract::<TerrainStatus>(),
+            contract::<BuildStatus>(),
+        ] {
+            let schema = c.schema();
+            assert_eq!(schema.get("type"), Some(&json!("object")));
+            assert!(schema.get("properties").is_some());
+        }
+    }
+
+    #[test]
+    fn replies_are_checked_but_extra_fields_pass() {
+        let info = contract::<EngineInfo>();
+        let ok = json!({"engine":"quat-3d","frame":1,"entities":2,"playing":false,
+                        "editor":true,"future_field":1});
+        assert!(info.check(&ok).is_ok());
+        let e = info
+            .check(&json!({"engine":"quat-3d","frame":1}))
+            .unwrap_err();
+        assert!(e.contains("entities"), "{e}");
+        assert!(
+            contract::<TerrainStatus>()
+                .check(&json!({"present": false}))
+                .is_ok()
+        );
+    }
+}

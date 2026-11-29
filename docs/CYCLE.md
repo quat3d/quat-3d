@@ -8,10 +8,12 @@ changed, and records what it learned so the next cycle does better.
 It runs in two places:
 
 - **In a live session** (self-paced loop) while the owner is around.
-- **As a scheduled task every 2 hours that resumes the live session**
-  (`quat-3d improvement cycle (this session)`), so the loop survives the
-  container being reclaimed. Each cycle opens one pull request, which the
-  cycle merges once its CI is green. (A fresh-session-per-run variant was
+- **As an hourly scheduled task that resumes the live session**
+  (`quat-3d improvement cycle (this session)`, at minute 33), so the loop
+  survives the container being reclaimed. Its prompt, and how to recreate it
+  on a new account, are in [`FACTORY.md` "Scheduled
+  tasks"](FACTORY.md#scheduled-tasks). Each cycle opens one pull request,
+  which the cycle merges once its CI is green. (A fresh-session-per-run variant was
   tried first and disabled: fresh sessions had no repository access.)
 
 The surrounding issue → worker → PR → review → merge flow (hourly scanner,
@@ -26,7 +28,7 @@ Every cycle starts by reading, in order: [`STATUS.md`](STATUS.md),
 | Setting | Value |
 |---|---|
 | Parallel worker agents per cycle | up to **8** (aggressive) |
-| Scheduled cadence | every **2 hours** |
+| Scheduled cadence | **hourly** orchestrator check-in (was every 2 hours) |
 | How work lands | **one pull request per cycle**, merged into `master` by the cycle as soon as its CI is fully green (owner instruction) |
 
 ## The cycle

@@ -27,7 +27,7 @@ fn too_many_points(tool: &str, points: Option<&Vec<[f64; 2]>>) -> Option<CallToo
 #[tool_router(router = terrain_tools, vis = "pub(super)")]
 impl QuatServer {
     #[doc = include_str!("../../content/tools/terrain_edit_add.md")]
-    #[tool(annotations(destructive_hint = false, idempotent_hint = false))]
+    #[tool]
     async fn terrain_edit_add(&self, params: Parameters<TerrainEditAddParams>) -> CallToolResult {
         if let Some(err) = too_many_points("terrain_edit_add", Some(&params.0.points)) {
             return err;
@@ -37,7 +37,7 @@ impl QuatServer {
     }
 
     #[doc = include_str!("../../content/tools/terrain_edit_update.md")]
-    #[tool(annotations(idempotent_hint = true))]
+    #[tool]
     async fn terrain_edit_update(
         &self,
         params: Parameters<TerrainEditUpdateParams>,
@@ -57,7 +57,7 @@ impl QuatServer {
     }
 
     #[doc = include_str!("../../content/tools/terrain_edit_remove.md")]
-    #[tool(annotations(destructive_hint = true, idempotent_hint = true))]
+    #[tool]
     async fn terrain_edit_remove(
         &self,
         params: Parameters<TerrainEditRemoveParams>,
@@ -87,14 +87,28 @@ impl QuatServer {
     }
 
     #[doc = include_str!("../../content/tools/terrain_edit_list.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn terrain_edit_list(&self) -> CallToolResult {
         self.run("terrain.edit.list", None).await
     }
 
     #[doc = include_str!("../../content/tools/terrain_edit_clear.md")]
-    #[tool(annotations(destructive_hint = true, idempotent_hint = true))]
+    #[tool]
     async fn terrain_edit_clear(&self) -> CallToolResult {
         self.run("terrain.edit.clear", None).await
     }
 }
+
+use super::icons::Group::World;
+use super::policy::{Policy, destroy, read, write};
+
+/// Protocol facts of the terrain edit tools (`policy.rs`).
+pub(super) const POLICIES: &[Policy] = &[
+    write("terrain_edit_add", "Add terrain edit", World, false),
+    // Merges the given fields into one stamp.
+    write("terrain_edit_update", "Update terrain edit", World, true),
+    destroy("terrain_edit_remove", "Remove terrain edit", World, true),
+    // Up to 4096 stamps of up to 256 points each.
+    read("terrain_edit_list", "List terrain edits", World).large(),
+    destroy("terrain_edit_clear", "Clear terrain edits", World, true),
+];
