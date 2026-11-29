@@ -429,9 +429,11 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
   `scripts/check-compile.sh` (header-only clones in `~/deps`; plain
   `git clone` from GitHub works) and run CPU tests that link without the
   heavy dependencies.
-- **A push without `[skip ci]` cancels the in-progress CI run**
-  (`cancel-in-progress`). While a long run is in flight, push intermediate
-  commits with `[skip ci]`; let one deliberate push trigger the next run.
+- **A push replaces the branch's pending CI run.** While a long run is in
+  flight, keep intermediate commits local and push them together so one
+  deliberate push triggers the next run. *(Superseded advice: this entry
+  used to recommend `[skip ci]`; never use it — see "Agents and
+  orchestration".)*
 - **GitHub cache entries are immutable.** Save the vcpkg cache right after
   configure, with `if: always()`, under a per-run key restored by prefix —
   otherwise a failed run throws away the dependency build.

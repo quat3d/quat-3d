@@ -193,6 +193,9 @@ RpcResult material_set(Context& ctx, const Json& params) {
     std::vector<Change> plan;
     for (const auto& [key, value] : changes->items()) {
         const scene::MaterialFieldInfo* field = scene::find_material_field(key);
+        if (field == nullptr && key == "emissive") {
+            return bad_params("material.emissive: " + std::string(scene::k_emissive_renamed));
+        }
         if (field == nullptr) {
             std::string known;
             for (const scene::MaterialFieldInfo& m : scene::material_fields()) {

@@ -73,18 +73,21 @@ TEST(MaterialOverride, TransmissionTogglesTheGlassFlag) {
 TEST(MaterialOverride, CodecMergesClearsAndRejects) {
     s::MaterialOverride o;
     ASSERT_OK(s::decode_material_override(
-        json{{"roughness", 0.2}, {"base_color", "#ff0000"}, {"emissive", {5, 0, 0}}}, o, true));
-    EXPECT_EQ(o.mask, field("roughness").bit | field("base_color").bit | field("emissive").bit);
+        json{{"roughness", 0.2}, {"base_color", "#ff0000"}, {"emissive_nits", {8000, 0, 0}}}, o,
+        true));
+    EXPECT_EQ(o.mask,
+              field("roughness").bit | field("base_color").bit | field("emissive_nits").bit);
     EXPECT_FLOAT_EQ(o.values.roughness_factor, 0.2F);
     EXPECT_FLOAT_EQ(o.values.base_color_factor.r, 1.0F);
-    EXPECT_FLOAT_EQ(o.values.emissive_factor.x, 5.0F);
+    // cd/m² in, HDR units (16 000 cd/m² each) in the material.
+    EXPECT_FLOAT_EQ(o.values.emissive_factor.x, 0.5F);
 
     // null drops one override, absent fields stay.
     ASSERT_OK(s::decode_material_override(json{{"roughness", nullptr}}, o, true));
-    EXPECT_EQ(o.mask, field("base_color").bit | field("emissive").bit);
+    EXPECT_EQ(o.mask, field("base_color").bit | field("emissive_nits").bit);
     const json enc = s::encode_material_override(o);
     EXPECT_EQ(enc.size(), 2U);
-    EXPECT_EQ(enc["emissive"], json({5.0, 0.0, 0.0}));
+    EXPECT_EQ(enc["emissive_nits"], json({8000.0, 0.0, 0.0}));
 
     // Errors name the field and change nothing.
     const std::uint32_t before = o.mask;
@@ -97,7 +100,13 @@ TEST(MaterialOverride, CodecMergesClearsAndRejects) {
     ASSERT_FALSE(e);
     EXPECT_TRUE(contains(e.error().message, "material.shininess: unknown field")) << e.error().message;
     EXPECT_FALSE(s::decode_material_override(json{{"attenuation_color", {2, 0, 0}}}, o, true));
-    EXPECT_FALSE(s::decode_material_override(json{{"emissive", "#ff000080"}}, o, true));
+    EXPECT_FALSE(s::decode_material_override(json{{"emissive_nits", "#ff000080"}}, o, true));
+    // The pre-R22.2.1 field names its replacement, strict or not.
+    for (const bool strict : {true, false}) {
+        e = s::decode_material_override(json{{"emissive", {5, 0, 0}}}, o, strict);
+        ASSERT_FALSE(e);
+        EXPECT_TRUE(contains(e.error().message, "emissive_nits")) << e.error().message;
+    }
     // Lenient (scene files): unknown fields are ignored, out-of-range values
     // clamped; wrong types still fail.
     EXPECT_OK(s::decode_material_override(json{{"shininess", 1}}, o, false));
