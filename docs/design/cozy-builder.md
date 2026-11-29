@@ -308,7 +308,7 @@ changes. Game CI never uses this mode.
 | Splines | `engine/spline/{curve, frames, ground, network, queries, spline, stroke}.hpp` (G18) |
 | Geometry | `engine/geometry/*` (R23.1) |
 | Physics | `engine/physics/physics_world.hpp` (queries, bodies, characters) |
-| Terrain | `engine/terrain/{heightmap, edits}.hpp` |
+| Terrain | `engine/terrain/{heightmap, edits}.hpp` (support: `engine/terrain/material.hpp`, the layered ground material the `terrain` component's `material` field holds, R26.1) |
 | Time, sky, weather | `engine/astro/*`, `engine/scene/world_clock.hpp`, `engine/weather/*` |
 | Remote | `engine/remote/rpc_server.hpp` method registration types (through `Registrar`) |
 | Project | `engine/project/game_project.hpp` |
