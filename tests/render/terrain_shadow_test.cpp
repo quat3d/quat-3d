@@ -178,6 +178,23 @@ float red_at(const quat::test::HostImage& hdr, const occ::Camera& cam, const glm
     return hdr.rgba16f(px.x, px.y).r;
 }
 
+// The sunlit ground at `p` (beyond the shadow) against the same point
+// rendered without the terrain's casters: the unshadowed reference, with the
+// same albedo and light. The shadow assertions are ratios to it, so they hold
+// whatever the terrain material's albedo is (R26 layers, KTX textures or
+// their tinted fallback), unlike a floor on absolute luminance.
+::testing::AssertionResult lit_like_reference(const Pair& images, const occ::Camera& cam,
+                                              const glm::vec3& p) {
+    const float ref = red_at(images.without_terrain, cam, p);
+    const float lit = red_at(images.with_terrain, cam, p);
+    if (!(ref > 0.0F)) return ::testing::AssertionFailure() << "the unshadowed reference is black";
+    if (lit < 0.7F * ref) {
+        return ::testing::AssertionFailure()
+               << "the sunlit ground reads " << lit << ", under 0.7 of the reference " << ref;
+    }
+    return ::testing::AssertionSuccess();
+}
+
 // The roof: a flat 32 m tile 3 m above a mesh floor, sun nearly overhead.
 ShadowScene roof() {
     ShadowScene s;
@@ -267,7 +284,7 @@ TEST(GpuTerrainShadow, RidgeBeyondTheCascadeDepthStillShadows) {
     std::printf("[terrain shadow] far ridge: lit %.4f, shadowed %.4f (without casters %.4f)\n",
                 static_cast<double>(lit), static_cast<double>(dark),
                 static_cast<double>(red_at(images->without_terrain, setup.cam, in_shadow)));
-    EXPECT_GT(lit, 0.005F);
+    EXPECT_TRUE(lit_like_reference(*images, setup.cam, in_sun));
     EXPECT_LT(dark, 0.3F * lit) << "a caster beyond the cascade's depth range is lost";
 }
 
@@ -289,7 +306,7 @@ TEST(GpuTerrainShadow, RidgeStillShadowsAfterAnEmptiedCasterDraw) {
     const float dark = red_at(images->with_terrain, setup.cam, in_shadow);
     std::printf("[terrain shadow] after an emptied caster: lit %.4f, shadowed %.4f\n",
                 static_cast<double>(lit), static_cast<double>(dark));
-    EXPECT_GT(lit, 0.02F);
+    EXPECT_TRUE(lit_like_reference(*images, setup.cam, in_sun));
     EXPECT_LT(dark, 0.3F * lit) << "the terrain casters were dropped after a culled mesh caster";
 }
 
@@ -305,7 +322,7 @@ TEST(GpuTerrainShadow, LowSunRidgeShadowsAMeadowHundredsOfMetresAway) {
     std::printf("[terrain shadow] low sun: lit %.4f, shadowed %.4f (without casters %.4f)\n",
                 static_cast<double>(lit), static_cast<double>(dark),
                 static_cast<double>(red_at(images->without_terrain, setup.cam, in_shadow)));
-    EXPECT_GT(lit, 0.005F);
+    EXPECT_TRUE(lit_like_reference(*images, setup.cam, in_sun));
     EXPECT_GT(red_at(images->without_terrain, setup.cam, in_shadow), 0.8F * lit);
     EXPECT_LT(dark, 0.3F * lit) << "the ridge casts no shadow on the meadow";
 }
@@ -325,7 +342,7 @@ TEST(GpuTerrainShadow, HillOutsideTheViewShadowsTheGroundBehindIt) {
                 static_cast<double>(lit),
                 static_cast<double>(red_at(images->with_terrain, setup.cam, in_shadow)),
                 static_cast<double>(red_at(images->without_terrain, setup.cam, in_shadow)));
-    EXPECT_GT(lit, 0.02F); // grazing sun: cos 73 degrees of the overhead value
+    EXPECT_TRUE(lit_like_reference(*images, setup.cam, in_sun));
     EXPECT_GT(red_at(images->without_terrain, setup.cam, in_shadow), 0.8F * lit);
     EXPECT_LT(red_at(images->with_terrain, setup.cam, in_shadow), 0.3F * lit)
         << "the ridge behind the camera casts no shadow";
@@ -349,6 +366,6 @@ TEST(GpuTerrainShadow, ASecondCasterCollectionKeepsTheCsmsCasters) {
     const float dark = red_at(images->with_terrain, setup.cam, in_shadow);
     std::printf("[terrain shadow] after a second collection: lit %.4f, shadowed %.4f\n",
                 static_cast<double>(lit), static_cast<double>(dark));
-    EXPECT_GT(lit, 0.02F);
-    EXPECT_LT(dark, 0.3F * lit) << "a second shadow_casters call changed the CSM's casters";
+    EXPECT_TRUE(lit_like_reference(*images, setup.cam, in_sun));
+    EXPECT_LT(dark, 0.2F * lit) << "a second shadow_casters call changed the CSM's casters";
 }

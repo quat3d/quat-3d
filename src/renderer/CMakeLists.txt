@@ -57,8 +57,12 @@ add_library(engine_renderer STATIC
     motion_history.cpp
     upscaler.cpp
     atmosphere_pass.cpp
+    terrain_attributes.cpp
     terrain_cdlod.cpp
+    terrain_material_gpu.cpp
     terrain_pass.cpp
+    terrain_pass_material.cpp
+    terrain_textures.cpp
     terrain_gpu_tiles.cpp
     terrain_synth_pass.cpp
     terrain_edit_pass.cpp

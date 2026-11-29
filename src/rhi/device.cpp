@@ -1,4 +1,5 @@
 #include "engine/rhi/device.hpp"
+#include "engine/rhi/push_constants.hpp"
 
 #include <algorithm>
 #include <array>
@@ -213,6 +214,10 @@ constexpr std::uint32_t k_vendor_apple = 0x106B;
         }
         if (!features12.bufferDeviceAddress) {
             reject("no bufferDeviceAddress");
+            continue;
+        }
+        if (props.limits.maxPushConstantsSize < required_push_constant_bytes) {
+            reject("maxPushConstantsSize below 256 bytes");
             continue;
         }
 

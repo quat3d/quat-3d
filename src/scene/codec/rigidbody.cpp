@@ -57,7 +57,8 @@ std::expected<void, core::Error> register_rigidbody(ComponentRegistry& registry)
         if (ok) invalidate_physics(r, e, name);
         return ok;
     };
-    return registry.add(typed_codec<RigidBody>(std::move(codec)));
+    return registry.add(typed_codec<RigidBody>(
+        std::move(codec), {.duplicate = [](RigidBody& rb) { rb.body = RigidBody{}.body; }}));
 }
 
 } // namespace engine::scene::codec

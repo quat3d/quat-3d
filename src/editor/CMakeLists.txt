@@ -31,6 +31,7 @@ if(ENGINE_EDITOR)
         behavior_canvas.cpp
         inspector_world.cpp
         scatter_inspector.cpp
+        terrain_material_inspector.cpp
         panels/console.cpp
         panels/inspector_parts.cpp
         panels/profiler.cpp

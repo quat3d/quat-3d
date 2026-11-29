@@ -354,7 +354,6 @@ void LuaVm::build_sandbox() {
 }
 
 void LuaVm::expose(std::string_view name, const sol::object& value) {
-    exposed_.emplace_back(name);
     lua_State* L = state();
     sandbox_.push(L);
     value.push(L);

@@ -145,7 +145,9 @@ std::expected<void, core::Error> register_instanced_mesh(ComponentRegistry& regi
         if (had) r.remove<InstancedMeshParts, Scatter, ScatterBrush, ScatterMasks, ScatterStatus>(e);
         return had;
     };
-    return registry.add(typed_codec<InstancedMesh>(std::move(codec)));
+    ComponentCodec typed = typed_codec<InstancedMesh>(std::move(codec));
+    add_copy_hooks<InstancedMeshParts>(typed); // the resolved parts go with it
+    return registry.add(std::move(typed));
 }
 
 } // namespace engine::scene::codec

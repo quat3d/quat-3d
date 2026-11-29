@@ -27,7 +27,7 @@ conflict on shared tables (`cmake/QuatRegistration.cmake`, and the
 | To add | Add a file | Registered by |
 |---|---|---|
 | A source file of a module | `src/<module>/…` and one line in `src/<module>/CMakeLists.txt` | the module's own CMake file (the root `CMakeLists.txt` only adds module directories) |
-| A scene-codec component (scene files, remote API, Lua) | `src/scene/codec/<name>.cpp` defining `engine::scene::codec::register_<name>(ComponentRegistry&)` | generated from the directory; its `order` and `after` (what it must follow) are in the same file, see `src/scene/codec/README.md` |
+| A scene-codec component (scene files, remote API, Lua) | `src/scene/codec/<name>.cpp` defining `engine::scene::codec::register_<name>(ComponentRegistry&)` | generated from the directory; its `order` and `after` (what it must follow) are in the same file, see `src/scene/codec/README.md`; Play/Stop and Duplicate copy it through the codec's `snapshot` / `duplicate` hooks (`typed_codec<T>` fills them) |
 | A remote command module | `src/remote/world/<name>_commands.cpp` defining `register_<file stem>(RpcServer&, const ContextPtr&)` (`*_command*.cpp` names are reserved for modules) | generated from the directory; a method name registered twice fails `CommandModules` tests |
 | An Inspector section, or a component's icon | `src/editor/inspectors/<name>.cpp` specialising `ComponentInspector<T>` and defining `register_<name>_inspector(InspectorRegistry&)`, whose entry declares its `order`, `after` and the component's Add Component `icon` (an entry without `draw` only declares the icon) | generated from the directory |
 | A Lua API group (a global table scripts see) | `src/script/api/<name>.cpp` defining `engine::script::detail::register_<name>(LuaVm&, ApiContext&)`, which exposes its globals with `vm.expose` | generated from the directory; groups register independently, and two groups exposing one name fail `ScriptApiGroups` tests |
@@ -319,6 +319,25 @@ Cooked files target the engine: see the normal-map note below.
 | `--lods N` | 1 | levels of detail stored per primitive, LOD 0 included (1..4) |
 | `--lod-ratio R1,R2,R3` / `--lod-error E1,E2,E3` | 0.5,0.25,0.125 / 0.005,0.01,0.02 | triangle share and error bound of levels 1.. |
 | `--blend-to-mask C` | off | BLEND materials become MASK with alpha cutoff C |
+
+**Terrain layer texture sets** (R26.2): `quat-cook --terrain-layer <dir>
+--albedo <img> --normal <img> [--arm <img> | --roughness <img> --ao <img>]
+[--height <img>] [--normal-dx] [--size N]` cooks one PBR texture set into
+`<dir>/albedo.ktx2` (sRGB), `normal.ktx2` (X/Y layout, +Y along +v: OpenGL
+sources are flipped) and `packed.ktx2` (R roughness, G occlusion, B height
+normalised to 0..1), all `N` x `N` (power of two, default 1024) with full
+mips, UASTC + Zstd. The terrain material builds texture arrays from them,
+so every set must share one size. The engine's sets are CC0 Poly Haven
+textures listed in `assets/terrain/layers.json` (pinned like the showcase
+assets) and land in `assets/terrain/sets/<set>/` (gitignored):
+
+```sh
+python3 scripts/fetch-polyhaven.py assets/terrain/layers.json --cook-with build/release/quat-cook
+```
+
+Without them the terrain still renders: each layer falls back to its tinted
+mean colour with procedural detail. CI fetches and caches them with the
+showcase assets.
 
 At load the engine picks the transcode target from what the device samples
 (`rhi::TextureCaps`, enabled at device creation):

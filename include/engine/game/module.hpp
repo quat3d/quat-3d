@@ -160,8 +160,11 @@ public:
     // A component described by a field table (fields.hpp). Its name is the
     // JSON key in scene files and the remote API; prefix it with the game's
     // name ("cozy_wall") so it never collides with an engine component.
+    // Play/Stop and Duplicate copy it; `resets` clears what a copy must not
+    // keep (a handle a system created) on the copy, never on the live one.
     template <typename T>
-    void component(std::string_view name, std::string_view summary, const ComponentFields<T>& fields);
+    void component(std::string_view name, std::string_view summary,
+                   const ComponentFields<T>& fields, scene::CopyResets<T> resets = {});
     void system(const SystemDesc& desc);
     void method(MethodDesc desc);
     void lua_module(script::LuaModuleDesc desc);
@@ -196,7 +199,7 @@ struct ModuleEntry {
 
 template <typename T>
 void Registrar::component(std::string_view name, std::string_view summary,
-                          const ComponentFields<T>& fields) {
+                          const ComponentFields<T>& fields, scene::CopyResets<T> resets) {
     std::shared_ptr<const scene::FieldTable> table = fields.table();
     scene::ComponentCodec codec{.name = std::string(name), .summary = std::string(summary)};
     codec.encode = [table](const entt::registry& r, entt::entity e, const scene::EncodeOptions&) {
@@ -214,7 +217,7 @@ void Registrar::component(std::string_view name, std::string_view summary,
     };
     codec.schema = std::make_shared<const nlohmann::json>(scene::field_table_schema(*table, name));
     codec.fields = std::move(table);
-    add_component(scene::typed_codec<T>(std::move(codec)));
+    add_component(scene::typed_codec<T>(std::move(codec), resets));
 }
 
 } // namespace engine::game

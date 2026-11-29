@@ -54,6 +54,7 @@ std::expected<void, core::Error> register_terrain(ComponentRegistry& registry) {
                      {"erosion_rate", t.params.grid.erode_rate},
                      {"erosion_thermal", t.params.grid.thermal_rate},
                      {"snowline", t.snowline_m},
+                     {"material", encode_terrain_material(t.material)},
                      {"streaming", t.streaming},
                      {"stream_radius", t.stream_radius},
                      {"gpu", t.gpu_generate},
@@ -87,6 +88,7 @@ std::expected<void, core::Error> register_terrain(ComponentRegistry& registry) {
             f.number("erosion_rate", p.grid.erode_rate, 0.0F, 10.0F);
             f.number("erosion_thermal", p.grid.thermal_rate, 0.0F, 1.0F);
             f.number("snowline", t.snowline_m);
+            decode_terrain_material(f, "material", t.material);
             f.boolean("streaming", t.streaming);
             f.integer("stream_radius", t.stream_radius, 0, 8);
             f.boolean("gpu", t.gpu_generate);
@@ -121,10 +123,10 @@ std::expected<void, core::Error> register_terrain(ComponentRegistry& registry) {
                 }
                 f.fail(field, over->message);
             }
-            // Only a new shape regenerates (issue #38): `snowline` is
-            // shading, and the runtime applies `stream_radius` (resizing the
-            // window, keeping loaded tiles), `gpu` (the next tile's
-            // generator) and `streaming` (a mode switch) itself.
+            // Only a new shape regenerates (issue #38): `snowline` and
+            // `material` are shading, and the runtime applies `stream_radius`
+            // (resizing the window, keeping loaded tiles), `gpu` (the next
+            // tile's generator) and `streaming` (a mode switch) itself.
             if (!terrain::same_shape(before, p)) t.regenerate = true;
         });
     };

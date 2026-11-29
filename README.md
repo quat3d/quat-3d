@@ -135,6 +135,15 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   0.1 mm of the source animation
 
 **World**
+- Layered terrain material: up to eight photo-scanned CC0 PBR layers
+  (grass, dirt, rock, cliff, forest floor, sand, snow) placed by slope,
+  altitude, curvature, water flow and painted weights, height-blended, with
+  triplanar cliffs, hex-tiled stochastic texturing and distance colour;
+  presets `temperate_meadow` (default), `alpine`, `desert`, `forest_floor`.
+  Fetch the textures with `python3 scripts/fetch-polyhaven.py
+  assets/terrain/layers.json --cook-with build/release/quat-cook`.
+- Foliage: hashed alpha testing on coverage-preserving mips, resolved by TAA
+  (no single-pixel leaf speckle), with matching shadow coverage.
 - Procedural terrain: seeded generation with erosion, level of detail, and
   seamless streaming for kilometre-scale worlds; tiles (noise + hydraulic /
   thermal erosion, with steep faces relaxed to the talus angle by a multigrid
@@ -459,6 +468,8 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_FIXED_DT=<seconds>` | Advance every frame by this fixed time instead of the measured one (`0`: measured, also in `QUAT_MAX_FRAMES` runs). CI's captures use 1/15 s |
 | `QUAT_SETTLE_EXPOSURE=0\|1` | Auto exposure takes each frame's metered value at once instead of adapting over time (default: on in `QUAT_MAX_FRAMES` runs, so a short capture shows the settled exposure) |
 | `QUAT_GPU_TIMEOUT_MS=<ms>` | How long a frame may run on the GPU before it counts as a GPU hang (default 10000, range 100 to 3600000) |
+| `QUAT_PIPELINE_CACHE=0` | Don't keep compiled pipelines between runs. By default the driver's pipeline cache is saved per GPU and driver (`$XDG_CACHE_HOME/quat-3d/pipeline-cache/`, by default `~/.cache/quat-3d/pipeline-cache/`, on Linux, `~/Library/Caches/quat-3d/pipeline-cache/` on macOS, `%LOCALAPPDATA%\quat-3d\pipeline-cache\` on Windows) at exit and every minute while new pipelines appear, so later launches start faster. A file from another GPU, driver or build, or a damaged one (its contents are checksummed), is ignored rather than handed to the driver |
+| `QUAT_PIPELINE_CACHE_DIR=<dir>` | Keep the pipeline cache in this directory instead (an absolute path; a relative one is refused and the cache is not kept that run) |
 | `QUAT_ASSET_ROOT=<dir>` | Data directory holding `assets/` and `cooked/shaders/` (default: next to the executable — inside a macOS app, `Contents/Resources` — then, in development builds, the source tree) |
 | `TRACY_PORT=<port>` | `ENGINE_PROFILE` builds: the port the Tracy client listens on (default 8086, loopback only) |
 | `TRACY_NO_SYS_TRACE=1` | `ENGINE_PROFILE` builds run as root / administrator: do not start Tracy's kernel sampling and context-switch tracing |
