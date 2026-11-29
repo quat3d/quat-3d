@@ -65,7 +65,8 @@ load_star_catalogue(const std::string& path);
 
 // Illuminance (lux) at normal incidence above the atmosphere.
 [[nodiscard]] double star_illuminance_lux(double v_mag);
-// Effective temperature (K) of a B−V colour index.
+// Effective temperature (K) of a B−V colour index (Ballesteros 2012),
+// clamped to the fit's range [-0.4, 2.5]; a non-finite index reads as solar.
 [[nodiscard]] double star_temperature_k(double b_v);
 // Linear Rec.709 colour of a black body at `kelvin`, luminance Y = 1
 // (negative components clamped, then renormalised).

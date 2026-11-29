@@ -109,6 +109,21 @@ TEST(StarPhotometry, BvMapsToTemperatureAndColour) {
     EXPECT_NEAR(a::star_temperature_k(0.65), 5778.0, 60.0);
     EXPECT_GT(a::star_temperature_k(0.0), 9000.0);   // A0: Sirius, Vega
     EXPECT_LT(a::star_temperature_k(1.85), 3700.0);  // M2: Betelgeuse
+}
+
+TEST(StarPhotometry, BvOutsideTheFitClampsToItsRange) {
+    // The fit's pole at B-V = -0.674 would give an infinite or negative
+    // temperature; outliers clamp to the ends of [-0.4, 2.5].
+    EXPECT_DOUBLE_EQ(a::star_temperature_k(-0.674), a::star_temperature_k(-0.4));
+    EXPECT_DOUBLE_EQ(a::star_temperature_k(-5.0), a::star_temperature_k(-0.4));
+    EXPECT_DOUBLE_EQ(a::star_temperature_k(9.0), a::star_temperature_k(2.5));
+    EXPECT_GT(a::star_temperature_k(-0.4), 20000.0);
+    EXPECT_GT(a::star_temperature_k(2.5), 2000.0);
+    EXPECT_DOUBLE_EQ(a::star_temperature_k(std::nan("")), a::star_temperature_k(0.65));
+    EXPECT_TRUE(std::isfinite(luminance(a::star_rgb(-0.674))));
+}
+
+TEST(StarPhotometry, BvColoursCarryUnitLuminance) {
     // Colours carry unit luminance (they multiply the photometric value).
     for (const double bv : {-0.3, 0.0, 0.65, 1.2, 1.85}) {
         EXPECT_NEAR(luminance(a::star_rgb(bv)), 1.0F, 1e-4F) << "B-V " << bv;

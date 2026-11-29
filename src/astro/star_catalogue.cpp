@@ -167,6 +167,10 @@ double star_illuminance_lux(double v_mag) {
 }
 
 double star_temperature_k(double b_v) {
+    // Ballesteros' fit has a pole at B-V = -0.674 and is calibrated on
+    // roughly -0.4..2.5; catalogue outliers (and bad records) clamp to it,
+    // a missing value reads as solar.
+    b_v = std::isfinite(b_v) ? std::clamp(b_v, -0.4, 2.5) : 0.65;
     return 4600.0 * (1.0 / (0.92 * b_v + 1.7) + 1.0 / (0.92 * b_v + 0.62));
 }
 
