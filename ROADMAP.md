@@ -112,15 +112,16 @@ JSON-RPC over loopback TCP to the engine.
   `component_json.cpp` is a dispatcher over `ComponentRegistry` (#112);
   quat-mcp `tool_groups!` / `param_groups!`. See docs/DEVELOPMENT.md,
   "Adding features without central lists".
-  - [ ] **S9.7 — The last two central lists.**
+  - [x] **S9.7 — The last two central lists.**
     - [x] S9.7.1: the Lua API registers its groups from `src/script/api/`
       (one file per global table, a generated group table); `script_runtime.cpp`
       no longer lists them. Groups are independent and expose distinct
       names (`ScriptApiGroups` tests).
-    - [ ] S9.7.2: Play / Stop snapshots through copy hooks on the component
+    - [x] S9.7.2: Play / Stop snapshots through copy hooks on the component
       codec, replacing the hand-kept `SnapshotComponents` list
       (`engine/scene/scene_snapshot.hpp`); CameraRig, CameraRigInput and the
-      weather context round-trip.
+      weather context round-trip, and the registry refuses a codec without
+      the hooks (`SnapshotHooks` tests).
 - [ ] **A5 — Debugging tools.** Log tail + filters (S6), Vulkan validation
   messages, frame/GPU timings, pause / single-step / time scale, entity watch,
   physics raycasts and contact queries, navmesh path queries.
