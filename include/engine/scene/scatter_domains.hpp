@@ -19,7 +19,9 @@
 // placement functions, which work in world space and know nothing of the
 // ECS; scatter.hpp's scatter_system gathers their inputs from the registry.
 //
-// Determinism: everything here is bit-identical on every platform. It uses
+// Determinism: everything here is bit-identical on every platform (a brush
+// over an R9.2 rect / circle scatter erases by position bits that come from
+// libm there, so that combination is per-platform only). It uses
 // only + - * / and sqrt (correctly rounded under IEEE 754), integer hashing,
 // and its own polynomial sine / cosine (turn_sincos) instead of libm, and is
 // compiled without floating-point contraction (src/scene/CMakeLists.txt), as
@@ -280,10 +282,12 @@ inline constexpr float       k_scatter_max_stroke_radius = 1000.0F;
 // Distances along [a, b] (arc length) the curve domain places at, before tag
 // and ground tests, for one band with spacing `spacing` and phase `phase`.
 // `closed_loop`: the range is a whole closed curve (b is a; no duplicate).
-// Exposed for tests (spacing / jitter bounds).
+// `pin_a` / `pin_b`: a sample exactly at a / b is not jittered (it sits on a
+// network node shared with other edges). A zero-length range gives one
+// distance (none when closed). Exposed for tests (spacing / jitter bounds).
 [[nodiscard]] std::vector<float> curve_distances(const ScatterCurve& c, float a, float b, float spacing,
                                                  float phase, bool closed_loop, std::uint64_t stream,
-                                                 std::size_t limit);
+                                                 std::size_t limit, bool pin_a = false, bool pin_b = false);
 
 // Placements along the given curve ranges. A draped range takes its heights
 // and normals from ground.sample (a candidate without ground is skipped);

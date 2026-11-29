@@ -31,7 +31,10 @@ the hashes. Each candidate draws its randomness from a hash of (seed,
 source, band, index), so a candidate's fate depends only on its own samples:
 extending a curve at its end, or streaming terrain in, does not move the
 placements that already exist. (The R9.2 rect / circle area uses libm's
-`cos` / `sin` in its Poisson-disc sampler; it is deterministic per platform.)
+`cos` / `sin` in its Poisson-disc sampler; it is deterministic per platform.
+A brush layered over a rect / circle scatter inherits that: its erase strokes
+pick placements by their position bits, so they are deterministic per
+platform too.)
 
 ## Along curves (`area: "curve"`)
 
@@ -129,6 +132,12 @@ probability `strength`. `centre` is an XZ offset from the entity, so the
 layer moves with it. Because the replay is exact, undo is removing the last
 stroke (remote `scatter.undo`, Lua `scatter.undo`, the Inspector's *Undo
 stroke*).
+
+Removing a generator: removing the `scatter` or the `scatter_brush` of an
+entity that has only that one keeps its placements (baked). When the entity
+has both, removing one regenerates the other without it — the brush strokes
+replay on nothing, or the scatter places without the strokes. Remove both to
+bake the combined layer.
 
 ## APIs
 

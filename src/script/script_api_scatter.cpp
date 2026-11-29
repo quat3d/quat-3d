@@ -13,6 +13,7 @@
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scatter.hpp"
+#include "engine/scene/scatter_edit.hpp"
 #include "lua_vm.hpp"
 #include "script_api.hpp"
 
@@ -45,16 +46,9 @@ void register_scatter(LuaVm& vm, ApiContext& c) {
               if (!(std::abs(centre.x) <= 1.0e6F) || !(std::abs(centre.z) <= 1.0e6F)) {
                   return fail("scatter.stroke: centre must be finite and within 1e6");
               }
-              auto& brush = reg.get_or_emplace<scene::ScatterBrush>(e.id);
-              if (brush.strokes.size() >= scene::k_scatter_max_strokes) {
-                  return fail("scatter.stroke: the brush of " + describe_entity(reg, e.id) + " is full");
-              }
-              if (!has_seed) stroke.seed = scene::next_stroke_seed(brush);
-              const auto* tr = reg.try_get<scene::Transform>(e.id);
-              const glm::vec3 origin = tr != nullptr ? glm::vec3(tr->world[3]) : glm::vec3(0.0F);
-              stroke.centre = glm::vec2(centre.x - origin.x, centre.z - origin.z);
-              brush.strokes.push_back(stroke);
-              return stroke.seed;
+              auto seed = scene::append_stroke(reg, e.id, glm::vec2(centre.x, centre.z), stroke, has_seed);
+              if (!seed) return fail("scatter.stroke: " + seed.error().message);
+              return *seed;
           }));
 
     // scatter.undo(e, count = 1) -> strokes removed.

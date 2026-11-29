@@ -270,7 +270,8 @@ void draw_scatter(entt::registry& r, entt::entity e, scene::Scatter& s) {
                   mesh != nullptr ? mesh->instances.size() : 0, s.generation);
     ui::prop_value("Placements", buf,
                    "Regenerates when these settings, the entity's position or the terrain "
-                   "change. Removing the Scatter keeps the placements.");
+                   "change. Removing the Scatter keeps the placements, unless a Scatter brush "
+                   "remains (it then regenerates without them).");
     draw_scatter_status(r, e);
 }
 

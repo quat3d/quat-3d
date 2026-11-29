@@ -14,6 +14,7 @@
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scatter.hpp"
+#include "engine/scene/scatter_edit.hpp"
 #include "engine/scene/scene.hpp"
 #include "internal.hpp"
 
@@ -43,17 +44,11 @@ RpcResult scatter_stroke(Context& ctx, const Json& params) {
         f.fail("centre", "expected [x, z] in world space (finite, within 1e6)");
     }
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
-    auto& brush = r.get_or_emplace<scene::ScatterBrush>(*e);
-    if (brush.strokes.size() >= scene::k_scatter_max_strokes) {
-        return bad_params("entity: the brush already holds " + std::to_string(scene::k_scatter_max_strokes) +
-                          " strokes (bake or clear it)");
-    }
-    if (!has_seed) stroke.seed = scene::next_stroke_seed(brush);
-    // Strokes are stored relative to the entity, so the layer moves with it.
-    const glm::vec3 origin(world_matrix(r, *e)[3]);
-    stroke.centre = centre - glm::vec2(origin.x, origin.z);
-    brush.strokes.push_back(stroke);
-    return Json{{"entity", entity_json(*e)}, {"strokes", brush.strokes.size()}, {"seed", stroke.seed}};
+    auto seed = scene::append_stroke(r, *e, centre, stroke, has_seed);
+    if (!seed) return bad_params("entity: " + seed.error().message);
+    return Json{{"entity", entity_json(*e)},
+                {"strokes", r.get<scene::ScatterBrush>(*e).strokes.size()},
+                {"seed", *seed}};
 }
 
 // {entity, count?=1}: removes the last `count` strokes (undo).

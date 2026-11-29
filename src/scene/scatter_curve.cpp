@@ -34,13 +34,17 @@ namespace {
     return std::clamp(r, 0.0F, spacing);
 }
 
+// Moves each regular sample by up to +-jitter/2 spacings. Pinned samples stay:
+// both ends of a fitted range (fence posts), and a sample exactly on a network
+// node (pin_a / pin_b), so the node de-dupe in curve_placements still sees it.
 void jitter_regular(std::vector<float>& ds, const ScatterCurve& c, float a, float b, float spacing,
-                    bool closed_loop, bool pinned_ends, std::uint64_t stream) {
+                    bool closed_loop, bool pinned_ends, bool pin_a, bool pin_b, std::uint64_t stream) {
     const float j = std::isfinite(c.jitter) ? std::clamp(c.jitter, 0.0F, 1.0F) : 0.0F;
     if (j <= 0.0F) return;
     const float span = b - a;
     for (std::size_t k = 0; k < ds.size(); ++k) {
         if (pinned_ends && (k == 0 || k + 1 == ds.size())) continue;
+        if ((pin_a && ds[k] == a) || (pin_b && ds[k] == b)) continue;
         const float u = unit_from_bits(splitmix64(mix(stream, k) ^ 0x7177E5ULL));
         float d = ds[k] + j * (u - 0.5F) * spacing;
         if (closed_loop) {
@@ -57,13 +61,21 @@ void jitter_regular(std::vector<float>& ds, const ScatterCurve& c, float a, floa
 } // namespace
 
 std::vector<float> curve_distances(const ScatterCurve& c, float a, float b, float spacing, float phase,
-                                   bool closed_loop, std::uint64_t stream, std::size_t limit) {
+                                   bool closed_loop, std::uint64_t stream, std::size_t limit, bool pin_a,
+                                   bool pin_b) {
     std::vector<float> ds;
     if (!(spacing > 0.0F) || !std::isfinite(spacing) || !std::isfinite(a) || !std::isfinite(b) || b < a ||
         limit == 0) {
         return ds;
     }
     const float span = b - a;
+    // A zero-length range (coincident points, or margins that leave a single
+    // point) holds one placement; a zero-length closed loop holds none. Both
+    // ends of it are the same point, so the patterns below would stack two.
+    if (!(span > 0.0F)) {
+        if (!closed_loop) ds.push_back(a);
+        return ds;
+    }
     if (c.pattern == ScatterCurvePattern::regular) {
         if (c.fit_to_ends) {
             auto n = static_cast<std::size_t>(std::max(1.0F, std::round(span / spacing)));
@@ -76,7 +88,7 @@ std::vector<float> curve_distances(const ScatterCurve& c, float a, float b, floa
                 ds.push_back(a + span * (static_cast<float>(k) / static_cast<float>(n)));
             }
             if (!closed_loop) ds.back() = b; // exactly on the end node
-            jitter_regular(ds, c, a, b, spacing, closed_loop, true, stream);
+            jitter_regular(ds, c, a, b, spacing, closed_loop, true, pin_a, pin_b, stream);
             return ds;
         }
         const float start = (closed_loop || phase < 0.0F) ? wrap_phase(phase, spacing) : phase;
@@ -85,7 +97,7 @@ std::vector<float> curve_distances(const ScatterCurve& c, float a, float b, floa
             if (closed_loop ? d >= b : d > b) break;
             ds.push_back(d);
         }
-        jitter_regular(ds, c, a, b, spacing, closed_loop, false, stream);
+        jitter_regular(ds, c, a, b, spacing, closed_loop, false, pin_a, pin_b, stream);
         return ds;
     }
 
@@ -162,7 +174,12 @@ std::vector<ScatterPlacement> curve_placements(const ScatterCurve& c, std::span<
             const float phase = c.phase + (std::isfinite(band.phase) ? band.phase : 0.0F);
             const std::uint64_t stream =
                 mix(mix(mix(static_cast<std::uint64_t>(seed), k_stream_curve), r.key), bi);
-            const std::vector<float> ds = curve_distances(c, a, b, spacing, phase, closed_loop, stream, limit);
+            // Samples exactly on a network node keep their place, so the node
+            // de-dupe below sees them (an unmargined end of a network edge).
+            const bool pin_a = r.node_a != k_no_node && a == d0;
+            const bool pin_b = r.node_b != k_no_node && b == d1;
+            const std::vector<float> ds =
+                curve_distances(c, a, b, spacing, phase, closed_loop, stream, limit, pin_a, pin_b);
 
             // Samples that survive the node and tag tests, with their index.
             std::vector<spline::CurveSample> samples;

@@ -55,7 +55,9 @@ std::expected<void, core::Error> register_scatter_brush(ComponentRegistry& regis
         });
     };
     codec.remove = [](entt::registry& r, entt::entity e) {
-        return r.remove<ScatterBrush>(e) > 0; // keeps the placements (baked)
+        // The placements stay (baked) when no scatter remains; with one, the
+        // scatter regenerates without the painted strokes.
+        return r.remove<ScatterBrush>(e) > 0;
     };
     return registry.add(typed_codec<ScatterBrush>(std::move(codec)));
 }

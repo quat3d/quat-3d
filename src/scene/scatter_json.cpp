@@ -2,7 +2,7 @@
 
 #include "scatter_json.hpp"
 
-#include "engine/scene/scatter.hpp"
+#include "engine/scene/scatter_edit.hpp"
 
 #include <cmath>
 #include <string>

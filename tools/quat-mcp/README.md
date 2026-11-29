@@ -303,7 +303,8 @@ with `server/discover`, and 2025-11-25 clients (and older) with the
   `scene_create`, `scene_destroy`, `scene_clear`, `scene_save`,
   `scene_load`, `world_ground_height`, `terrain_status`,
   `physics_get_gravity`, `physics_set_gravity`, `script_list`,
-  `shader_list`, `events_poll`, `project_build_status`. A reply that no
+  `shader_list`, `events_poll`, `project_build_status`, `scatter_stroke`,
+  `scatter_undo`, `scatter_info`. A reply that no
   longer matches its schema (an engine of another version) is a tool error
   that says so.
 - **Resource links.** `scene_create` and `asset_spawn_model` link to the new

@@ -176,7 +176,10 @@ struct InstancedMeshParts {
 // scatter_system (scatter.hpp) regenerates whenever the parameters, the
 // entity's transform or the terrain under the area change; `generated` (key
 // of the last generation) and `generation` (count) are system-managed.
-// Removing the Scatter keeps the current instances (baked).
+// Removing the Scatter keeps the current instances (baked), unless the
+// entity also has a ScatterBrush: that layer then regenerates without the
+// Scatter's placements (and removing the brush likewise regenerates the
+// Scatter alone). Remove both to bake the combined layer.
 //
 // R9.5 domains (scatter_domains.hpp): `area` curve places along G18 splines
 // or a curve network per `curve` (spacing, bands across the curve, tangent /

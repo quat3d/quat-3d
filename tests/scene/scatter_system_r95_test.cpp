@@ -179,6 +179,48 @@ TEST(ScatterSystemR95, MasksAndBrushUndo) {
     EXPECT_NE(s::next_stroke_seed(r.get<s::ScatterBrush>(e)), 0U);
 }
 
+// Removing one generator of an entity with both regenerates the other
+// without it; removing the last one bakes. Both orders.
+TEST(ScatterSystemR95, RemovingOneGeneratorRegeneratesTheOther) {
+    const auto setup = [](entt::registry& r) {
+        const entt::entity e = make(r);
+        r.emplace<s::Spline>(e, line({0, 0, 0}, {20, 0, 0}));
+        s::Scatter sc;
+        sc.area = s::ScatterArea::curve;
+        sc.curve.spacing = 2.0F; // 11 along the line
+        r.emplace<s::Scatter>(e, sc);
+        s::ScatterBrush b;
+        b.min_spacing = 0.5F;
+        b.strokes.push_back({.op = s::ScatterStrokeOp::add, .centre = {10, 8}, .radius = 2.0F, .density = 2.0F, .seed = 3});
+        r.emplace<s::ScatterBrush>(e, b);
+        s::scatter_system(r, {});
+        return e;
+    };
+    {
+        entt::registry r;
+        const entt::entity e = setup(r);
+        const std::size_t both = count(r, e);
+        ASSERT_GT(both, 11U + 10U);
+        ASSERT_TRUE(s::remove_component(r, e, "scatter_brush"));
+        EXPECT_EQ(s::scatter_system(r, {}), 1U);
+        EXPECT_EQ(count(r, e), 11U); // the scatter alone
+        ASSERT_TRUE(s::remove_component(r, e, "scatter"));
+        EXPECT_EQ(s::scatter_system(r, {}), 0U);
+        EXPECT_EQ(count(r, e), 11U); // baked
+    }
+    {
+        entt::registry r;
+        const entt::entity e = setup(r);
+        const std::size_t both = count(r, e);
+        ASSERT_TRUE(s::remove_component(r, e, "scatter"));
+        EXPECT_EQ(s::scatter_system(r, {}), 1U);
+        EXPECT_EQ(count(r, e), both - 11U); // the strokes alone
+        ASSERT_TRUE(s::remove_component(r, e, "scatter_brush"));
+        EXPECT_EQ(s::scatter_system(r, {}), 0U);
+        EXPECT_EQ(count(r, e), both - 11U); // baked
+    }
+}
+
 TEST(ScatterSystemR95, CodecRoundTrip) {
     entt::registry r;
     const entt::entity e = make(r);

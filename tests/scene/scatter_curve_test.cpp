@@ -239,6 +239,70 @@ TEST(ScatterCurve, SharedNetworkNodesGetOnePlacement) {
     EXPECT_EQ(at_corner, 1);
 }
 
+TEST(ScatterCurve, SharedNodesStayDedupedUnderJitter) {
+    // A T-junction: three edges leave node 5. Full jitter must not move the
+    // node's sample off it (it would escape the de-dupe and stack posts).
+    const sp::Curve a = polyline({{0, 0, 0}, {10, 0, 0}});
+    const sp::Curve b = polyline({{10, 0, 0}, {20, 0, 0}});
+    const sp::Curve c = polyline({{10, 0, 0}, {10, 0, 10}});
+    for (std::uint32_t seed = 1; seed <= 16; ++seed) {
+        s::ScatterCurve cv;
+        cv.spacing = 2.5F;
+        cv.jitter = 1.0F;
+        const s::ScatterCurveRange ranges[] = {
+            {.curve = &a, .t0 = 0.0F, .t1 = 1.0F, .key = 1, .node_a = 4, .node_b = 5},
+            {.curve = &b, .t0 = 0.0F, .t1 = 1.0F, .key = 2, .node_a = 5, .node_b = 6},
+            {.curve = &c, .t0 = 0.0F, .t1 = 1.0F, .key = 3, .node_a = 5, .node_b = 7},
+        };
+        const auto out = s::curve_placements(cv, ranges, upright(), seed, {}, {}, 1000);
+        int near_node = 0;
+        for (const auto& p : out) near_node += glm::distance(p.position, glm::vec3(10, 0, 0)) < 1.0F ? 1 : 0;
+        EXPECT_EQ(near_node, 1) << "seed " << seed;
+    }
+}
+
+TEST(ScatterCurve, DegenerateCurves) {
+    s::ScatterCurve c;
+    c.spacing = 1.0F;
+    // Coincident control points: a valid curve of length 0 holds one
+    // placement, with any pattern, fitted or not.
+    const sp::Curve dot = polyline({{3, 0, 4}, {3, 0, 4}});
+    ASSERT_EQ(dot.length(), 0.0F);
+    for (const auto pattern : {s::ScatterCurvePattern::regular, s::ScatterCurvePattern::poisson}) {
+        for (const bool fit : {false, true}) {
+            c.pattern = pattern;
+            c.fit_to_ends = fit;
+            c.jitter = 0.5F;
+            const auto out = place(c, dot, upright());
+            ASSERT_EQ(out.size(), 1U) << static_cast<int>(pattern) << " " << fit;
+            EXPECT_TRUE(std::isfinite(out[0].position.x) && std::isfinite(out[0].rotation.w));
+            EXPECT_NEAR(out[0].position.x, 3.0F, 1e-6F);
+        }
+    }
+    // A zero-length closed loop holds none.
+    EXPECT_TRUE(s::curve_distances(c, 2.0F, 2.0F, 1.0F, 0.0F, true, 1, 100).empty());
+    // Margins that add up to more than the length leave nothing.
+    const sp::Curve line = polyline({{0, 0, 0}, {5, 0, 0}});
+    c = s::ScatterCurve{};
+    c.spacing = 1.0F;
+    c.start_margin = 3.0F;
+    c.end_margin = 3.0F;
+    EXPECT_TRUE(place(c, line, upright()).empty());
+    // A mask on a zero-length curve is a disc of `distance` around its point.
+    s::ScatterMask m;
+    m.kind = s::ScatterMaskKind::curve;
+    m.distance = 1.0F;
+    s::ScatterMaskSet set;
+    set.entries.push_back({&m, {dot}});
+    EXPECT_TRUE(s::mask_contains(set.entries[0], {3.5F, 0, 4}, {}));
+    EXPECT_FALSE(s::mask_contains(set.entries[0], {4.5F, 0, 4}, {}));
+    // An include mask whose curves all failed to build includes nothing.
+    m.mode = s::ScatterMaskMode::include;
+    s::ScatterMaskSet empty_curves;
+    empty_curves.entries.push_back({&m, {}});
+    EXPECT_FALSE(s::masks_accept(empty_curves, {3, 0, 4}, {}));
+}
+
 TEST(ScatterCurve, DrapesOnTheGroundAndRespectsTheSlope) {
     const sp::Curve line = polyline({{0, 5, 0}, {20, 5, 0}});
     s::ScatterGround ground;

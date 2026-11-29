@@ -78,6 +78,11 @@ fn handler(method: &str, params: &Value) -> Action {
         "project.build_status" => Action::Reply(json!({"job": 1, "state": "running",
             "progress": 0.5, "step": 2, "steps": 4, "step_name": "cook", "elapsed_s": 3.5,
             "log": ["cooking"]})),
+        "scatter.stroke" => Action::Reply(json!({"entity": 3, "strokes": 1, "seed": 17})),
+        "scatter.undo" => Action::Reply(json!({"entity": 3, "removed": 1, "strokes": 0})),
+        "scatter.info" => Action::Reply(json!({"entity": 3, "instances": 12, "generation": 2,
+            "from_scatter": 10, "after_brush": 12, "masks": 1, "strokes": 1,
+            "recent_strokes": [{"op": "add", "centre": [0.0, 0.0], "radius": 2.0, "seed": 17}]})),
         // A reply that breaks `physics_get_gravity`'s output schema.
         "physics.get_gravity" => Action::Reply(json!({"gravity": "down"})),
         _ => Action::Error(-32601, format!("no method {method}")),
@@ -553,6 +558,9 @@ async fn structured_content_matches_the_declared_schemas() {
         ("shader_list", json!({})),
         ("events_poll", json!({})),
         ("project_build_status", json!({})),
+        ("scatter_stroke", json!({"entity": 3, "centre": [1.0, 2.0]})),
+        ("scatter_undo", json!({"entity": 3})),
+        ("scatter_info", json!({"entity": 3})),
     ];
     for v in &VERSIONS {
         let client = connect(&engine, (), v).await;

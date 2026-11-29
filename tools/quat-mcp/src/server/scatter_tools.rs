@@ -32,13 +32,16 @@ impl QuatServer {
 // ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
 
 use super::icons::Group::World;
+use super::outputs;
 use super::policy::{Policy, destroy, read, write};
 
 /// The policy row of every tool in this group.
 pub(super) const POLICIES: &[Policy] = &[
-    write("scatter_stroke", "Paint scatter stroke", World, false),
-    destroy("scatter_undo", "Undo scatter strokes", World, false),
-    read("scatter_info", "Scatter result", World),
+    write("scatter_stroke", "Paint scatter stroke", World, false)
+        .output(outputs::contract::<outputs::ScatterStroke>()),
+    destroy("scatter_undo", "Undo scatter strokes", World, false)
+        .output(outputs::contract::<outputs::ScatterUndo>()),
+    read("scatter_info", "Scatter result", World).output(outputs::contract::<outputs::ScatterInfo>()),
 ];
 
 #[cfg(test)]
@@ -61,6 +64,25 @@ mod tests {
             .map(String::from)
             .collect();
         assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn replies_match_the_output_contracts() {
+        use crate::server::outputs;
+        let stroke = outputs::contract::<outputs::ScatterStroke>();
+        assert!(stroke.check(&json!({"entity": 7, "strokes": 2, "seed": 9})).is_ok());
+        assert!(stroke.check(&json!({"entity": 7, "strokes": 2})).is_err());
+        let undo = outputs::contract::<outputs::ScatterUndo>();
+        assert!(undo.check(&json!({"entity": 7, "removed": 1, "strokes": 1})).is_ok());
+        let info = outputs::contract::<outputs::ScatterInfo>();
+        let reply = json!({"entity": 7, "instances": 40, "generation": 3, "from_scatter": 30,
+                           "after_brush": 40, "masks": 1, "strokes": 2,
+                           "recent_strokes": [{"op": "add", "centre": [0, 0], "radius": 2, "seed": 1}]});
+        assert!(info.check(&reply).is_ok());
+        assert!(info.check(&json!({"entity": 7, "instances": 0, "generation": 1, "from_scatter": 0,
+                                   "after_brush": 0, "masks": 0, "strokes": 0,
+                                   "warning": "curve: no spline matches"})).is_ok());
+        assert!(info.check(&json!({"entity": 7})).is_err());
     }
 
     #[test]

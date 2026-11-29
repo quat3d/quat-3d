@@ -16,6 +16,7 @@
 #include "engine/core/profile.hpp"
 #include "engine/scene/primitives.hpp"
 #include "engine/scene/scatter.hpp"
+#include "engine/scene/scatter_edit.hpp"
 #include "engine/scene/spline.hpp"
 #include "scatter_hash.hpp"
 
@@ -314,6 +315,20 @@ std::uint32_t next_stroke_seed(const ScatterBrush& brush) {
     h.u32(brush.strokes.empty() ? 0U : brush.strokes.back().seed);
     const auto seed = static_cast<std::uint32_t>(h.value() ^ (h.value() >> 32U));
     return seed == 0 ? 1U : seed;
+}
+
+std::expected<std::uint32_t, core::Error> append_stroke(entt::registry& registry, entt::entity e,
+                                                        glm::vec2 centre_world, ScatterStroke stroke, bool has_seed) {
+    auto& brush = registry.get_or_emplace<ScatterBrush>(e);
+    if (brush.strokes.size() >= k_scatter_max_strokes) {
+        return std::unexpected(core::Error{"the brush already holds " + std::to_string(k_scatter_max_strokes) +
+                                           " strokes (bake or clear it)"});
+    }
+    if (!has_seed) stroke.seed = next_stroke_seed(brush);
+    const glm::vec3 origin(world_of(registry, e)[3]);
+    stroke.centre = centre_world - glm::vec2(origin.x, origin.z);
+    brush.strokes.push_back(stroke);
+    return stroke.seed;
 }
 
 std::size_t undo_strokes(ScatterBrush& brush, std::size_t count) {
