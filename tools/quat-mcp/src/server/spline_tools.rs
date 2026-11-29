@@ -65,19 +65,21 @@ impl QuatServer {
 
 // ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
 
-use super::icons::Group::Scene;
-use super::policy::{Policy, read, write};
+use super::icons::Group::World;
+use super::policy::{Policy, destroy, read};
 
 /// The policy row of every tool in this group.
 pub(super) const POLICIES: &[Policy] = &[
-    read("spline_get", "Read spline", Scene),
-    write("spline_set", "Set spline", Scene, true),
-    read("spline_sample", "Sample spline", Scene),
-    read("spline_closest", "Closest point on spline", Scene),
-    read("spline_crossings", "Spline crossings", Scene),
-    read("spline_offset", "Offset spline", Scene),
-    read("spline_network", "Read spline network", Scene),
-    write("spline_fit", "Fit spline to stroke", Scene, true),
+    read("spline_get", "Read spline", World),
+    // Replaces the entity's spline fields (`points` replaces every point).
+    destroy("spline_set", "Set spline", World, true),
+    read("spline_sample", "Sample spline", World).large(),
+    read("spline_closest", "Closest point on spline", World),
+    read("spline_crossings", "Spline crossings", World),
+    read("spline_offset", "Offset spline", World).large(),
+    read("spline_network", "Spline network", World).large(),
+    // With `entity`, replaces that entity's spline.
+    destroy("spline_fit", "Fit spline to stroke", World, true),
 ];
 
 #[cfg(test)]
