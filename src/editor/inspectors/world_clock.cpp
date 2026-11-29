@@ -21,6 +21,7 @@ struct ComponentInspector<scene::WorldClock> {
 void register_world_clock_inspector(InspectorRegistry& registry) {
     registry.add({.name = "world_clock",
                   .order = 1500,
+                  .icon = icon::clock_3,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::WorldClock>(state, r, e, true);
         }});

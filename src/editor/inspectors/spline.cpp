@@ -19,6 +19,7 @@ struct ComponentInspector<scene::Spline> {
 void register_spline_inspector(InspectorRegistry& registry) {
     registry.add({.name = "spline",
                   .order = 950,
+                  .icon = icon::route,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::Spline>(state, r, e, true);
         }});

@@ -44,6 +44,8 @@ struct ComponentInspector<scene::MeshRenderer> {
 void register_mesh_renderer_inspector(InspectorRegistry& registry) {
     registry.add({.name = "mesh_renderer",
                   .order = 300,
+                  .after = {"primitive"},
+                  .icon = icon::box,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             if (r.all_of<scene::Primitive>(e)) return; // the primitive section covers it
             inspect<scene::MeshRenderer>(state, r, e);
