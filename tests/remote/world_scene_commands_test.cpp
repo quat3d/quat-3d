@@ -122,7 +122,7 @@ TEST_F(SceneCommands, StrictUnknownFieldsAndAtomicEdits) {
                                {"point_light", {{"radius", 3}, {"brightness", 2}}}}}},
               code::invalid_params);
     EXPECT_TRUE(contains(msg, "components.point_light.brightness: unknown field")) << msg;
-    EXPECT_TRUE(contains(msg, "intensity")) << msg;
+    EXPECT_TRUE(contains(msg, "lumens")) << msg;
     EXPECT_EQ(reg().view<s::Transform>().size(), before);
 
     msg = err("scene.create", {{"components", {{"sparkles", Json::object()}}}}, code::invalid_params);

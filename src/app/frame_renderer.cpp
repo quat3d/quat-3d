@@ -3,6 +3,8 @@
 
 #include "app/frame_renderer.hpp"
 
+#include "app/asset_root.hpp"
+
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -272,7 +274,10 @@ void FrameRenderer::create_environment(engine::scene::Scene& scene,
                                                                   pipeline_cache, shader_dir);
             atmos) {
             atmosphere_ = std::move(*atmos);
-            if (auto r = atmosphere_->ensure_skyview(sun_to); !r) {
+            // With the night-sky floor from the start, so the probe's blocking
+            // first bake below already holds a night sky (R22.2.1); the Moon
+            // joins on the first frame's update.
+            if (auto r = atmosphere_->ensure_skyview(sun_to, sky_lights(FrameScene{})); !r) {
                 std::fprintf(stderr, "[warn] sky-view LUT failed: %s\n",
                              r.error().message.c_str());
                 atmosphere_.reset();
@@ -312,6 +317,11 @@ void FrameRenderer::create_environment(engine::scene::Scene& scene,
             std::fprintf(stderr, "[warn] dynamic IBL create failed: %s\n",
                          dyn.error().message.c_str());
         }
+    }
+    // R22.2.1: the bright star catalogue (engine data, not the project's).
+    if (atmosphere_) {
+        create_star_field(pipeline_cache, shader_dir,
+                          data_root() / "assets" / "sky" / "bright_stars.qsc");
     }
 }
 

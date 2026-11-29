@@ -26,7 +26,7 @@ function Game:on_start()
                 color = "#ffc832",
                 metallic = 1,
                 roughness = 0.3,
-                emissive = vec3(0.6, 0.45, 0.05),
+                emissive_nits = vec3(9600, 7200, 800), -- cd/m², a softly glowing gold
             },
             -- A generous pickup radius: 1.5 x the coin's 0.6 scale = 0.9 m.
             collider = { shape = "sphere", half_extents = vec3(1.5), sensor = true },

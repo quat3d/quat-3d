@@ -129,7 +129,7 @@ std::expected<void, core::Error> run_scene_snapshot_self_test() {
     r.emplace<scene::Collider>(parent, scene::ColliderShape::sphere, glm::vec3(0.75F),
                                glm::vec3(0.0F));
     r.emplace<scene::RigidBody>(parent, scene::BodyMotion::dynamic, 2.5F);
-    r.emplace<scene::PointLight>(child, glm::vec3(1.0F, 0.5F, 0.25F), 7.0F, 3.0F);
+    r.emplace<scene::PointLight>(child, glm::vec3(1.0F, 0.5F, 0.25F), 7.0F, 1200.0F);
     {
         scene::Terrain terrain;
         terrain.params.seed = 99;
