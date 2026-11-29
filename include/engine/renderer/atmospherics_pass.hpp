@@ -84,6 +84,11 @@ private:
     rhi::ManagedPipeline           pipeline_;
     std::vector<std::uint32_t>     slots_;
     rhi::DescriptorBuffer          frame_descriptor_;
+    // sky_fog_main (R27.4, #222): the sky's analytic fog at a quarter resolution.
+    rhi::DescriptorSetLayout       sky_layout_;
+    rhi::ManagedPipeline           sky_pipeline_;
+    std::vector<std::uint32_t>     sky_slots_;
+    rhi::DescriptorBuffer          sky_descriptor_;
     rhi::GpuBuffer                 constants_;
     rhi::Sampler                   sampler_;
     std::unique_ptr<Fallbacks>     fallbacks_;

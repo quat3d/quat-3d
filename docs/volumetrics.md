@@ -134,11 +134,19 @@ ground or from a camera kilometres up:
   the ray's height on the curved planet: a ray that leaves a high camera
   below level bottoms out at its tangent point and climbs out of the layer.
   On a flat world it ran ever deeper into the fog, which drew an opaque band
-  between level and the true horizon. Long rays are split into segments of
-  at most 6.25 km, each integrated exactly between its ends' heights and lit
-  where it lies: the sun's transmittance at the segment's radius and its own
-  sun zenith (Henyey-Greenstein phase, the fog's anisotropy). The fog's
-  onset, where the air in front of it is sampled, comes from the same march.
+  between level and the true horizon. Only the part of a ray inside the
+  layer is marched (its curved height below base + 12 / falloff). It is
+  split into segments as long as the arc's sag allows (falloff L^2 / 8R <=
+  2 %: ~20 km for a 400 m scale height), each integrated exactly along the
+  chord between its ends' heights and lit where it lies: the sun's
+  transmittance at the segment's radius and its own sun zenith
+  (Henyey-Greenstein phase, the fog's anisotropy). The fog's onset, where
+  the air in front of it is sampled, comes from the same march. On sky
+  pixels the result is a function of the view direction alone and linear in
+  the sky behind it (`sky T + F`), so `sky_fog_main` evaluates it once per
+  4x4 pixels into an RGBA16F image that the composite samples bilinearly.
+  Opaque pixels without the aerial perspective, the transparents and the
+  particles march per pixel (their spans end at a nearby surface).
   CI guards the horizon: `scripts/check_capture.py --max-horizon-step` on the
   vista rows (the sky just above the land's far edge brightens smoothly; a
   band composited over it is a step).
@@ -257,7 +265,13 @@ a **1920x1080** render extent, one frame, submission included (median of 4):
 | Clouds: march + temporal (960x540) | ~26 ms | ~0.8-1.5 ms | Schneider 2015: 2 ms on PS4 (1/16 res/frame); Hillaire 2016: ~1-2 ms on console at ¼ res |
 | Froxel fog: scatter + integrate (160x90x64) | ~16 ms | ~0.3-0.6 ms | Wronski 2014: ~1.1 ms on Xbox One (160x90x64); Hillaire 2015 similar |
 | Composite (full res) | ~11 ms | ~0.1-0.2 ms | 6 texture fetches per pixel |
+| Sky fog (R27.4, 1/16 res; fog in the AP, sky pixels) | ~6 ms with the AP fog (vista horizon view, 1080p) | ~0.05 ms | ~20 closed-form segments per texel, one LUT fetch each |
 | Noise bake (startup, once) | ~1 s | a few ms | |
+
+The sky fog row is `GpuR274Timing.DISABLED_SkyFogMarchOnThisDevice`
+(tests/render/volumetric_fog_timing_test.cpp): the frame with the fog minus
+without it, so it includes the AP volume's fog. Marched per pixel at full
+resolution (64 segments of 6.25 km) the same frame cost ~93 ms.
 
 Lavapipe runs these compute passes 50-200x slower than a desktop GPU; the
 ratios between passes are the useful part. The cloud march scales with

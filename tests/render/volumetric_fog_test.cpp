@@ -176,11 +176,14 @@ TEST(GpuVolumetricFog, SkyFogSitsBehindTheAirInFrontOfIt) {
         EXPECT_TRUE(out.has_value());
         return out ? centre(out->composite) : glm::vec3(0.0F);
     };
-    // Inside the fog, looking level: the same as fog in front.
-    const glm::vec3 in_front =
-        render(scene({0.0F, 2.0F, 0.0F}, {0.0F, 2.0F, -10.0F}, 1000.0F, false));
-    const glm::vec3 at_depth =
-        render(scene({0.0F, 2.0F, 0.0F}, {0.0F, 2.0F, -10.0F}, 1000.0F, true));
+    // Inside the fog, looking 2 deg up: the same as fog in front. (Not
+    // level: 2 m up the true horizon is 0.05 deg below level, where rays
+    // switch from 250 km of fog to the ground ~5 km away — a real step that
+    // the sky fog's quarter-resolution image softens over a few pixels.)
+    const glm::vec3 eye_low(0.0F, 2.0F, 0.0F);
+    const glm::vec3 up2 = eye_low + glm::vec3(0.0F, std::tan(glm::radians(2.0F)), -1.0F) * 10.0F;
+    const glm::vec3 in_front = render(scene(eye_low, up2, 1000.0F, false));
+    const glm::vec3 at_depth = render(scene(eye_low, up2, 1000.0F, true));
     EXPECT_LT(glm::length(at_depth - in_front), 0.02F * glm::length(in_front))
         << at_depth.r << "," << at_depth.g << "," << at_depth.b << " vs " << in_front.r << ","
         << in_front.g << "," << in_front.b;
