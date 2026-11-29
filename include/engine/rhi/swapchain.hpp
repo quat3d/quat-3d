@@ -30,6 +30,21 @@ class Device;
     return requested.width != window_pixels.width || requested.height != window_pixels.height;
 }
 
+// What a swapchain (re)build produced.
+enum class SwapchainStatus : std::uint8_t {
+    ready,        // a swapchain exists at extent()
+    zero_extent,  // the surface is 0x0 (minimised, or mid-move between displays):
+                  // no swapchain; rebuild again once the extent is non-zero
+    surface_lost, // VK_ERROR_SURFACE_LOST_KHR: no swapchain; recreate the
+                  // surface (Device::recreate_surface), set_surface, rebuild
+};
+
+// True when a surface with capabilities `caps` and a window of `window_pixels`
+// has no area to present to: the surface reports a 0x0 current extent, or
+// leaves the size to the swapchain and the window has no pixels.
+[[nodiscard]] bool surface_extent_is_zero(const VkSurfaceCapabilitiesKHR& caps,
+                                          VkExtent2D window_pixels);
+
 // Owns the VkSwapchainKHR and its image views. The surface is owned elsewhere
 // (normally the Device, via CreateInfo::create_surface); the swapchain only
 // references it, and creation fails clearly when the device's present queue
@@ -42,6 +57,9 @@ class Device;
 // in gamma space.
 class Swapchain {
 public:
+    // Builds the first swapchain. A zero-extent or lost surface is not an
+    // error: the swapchain is returned without images (ready() false) and
+    // the frame loop rebuilds it.
     [[nodiscard]] static std::expected<Swapchain, core::Error>
     create(const Device& device, VkSurfaceKHR surface, VkExtent2D window_extent);
 
@@ -53,9 +71,24 @@ public:
     Swapchain(const Swapchain&) = delete;
     Swapchain& operator=(const Swapchain&) = delete;
 
-    // Tears down and rebuilds the swapchain at a new size (e.g. after resize or
-    // an out-of-date acquire/present). Waits for the device to be idle first.
-    [[nodiscard]] std::expected<void, core::Error> recreate(VkExtent2D window_extent);
+    // Rebuilds the swapchain against the surface's current capabilities (a
+    // resize, a display or scale change, an out-of-date acquire / present).
+    // The old swapchain is handed over as oldSwapchain and destroyed after.
+    // Does not idle the device: the caller has waited for every frame that
+    // used the old images with a bounded wait (FrameFences::wait_all), so a
+    // hung GPU is reported as a hang instead of blocking here (#110, #184).
+    [[nodiscard]] std::expected<SwapchainStatus, core::Error> recreate(VkExtent2D window_extent);
+    // Destroys the swapchain and its views, keeping the device and surface
+    // references: a lost surface may only be destroyed once no swapchain
+    // refers to it (VUID-vkDestroySurfaceKHR-surface-01266). Same
+    // precondition as recreate().
+    void release() noexcept;
+    // Points the next recreate() at `surface` (after Device::recreate_surface).
+    // Call after release().
+    void set_surface(VkSurfaceKHR surface) { surface_ = surface; }
+    // Whether a swapchain exists (false while paused on a 0x0 surface, or
+    // after release()).
+    [[nodiscard]] bool ready() const { return swapchain_ != VK_NULL_HANDLE; }
 
     [[nodiscard]] VkSwapchainKHR handle() const { return swapchain_; }
     [[nodiscard]] VkFormat format() const { return format_; }
@@ -77,7 +110,9 @@ public:
     }
 
 private:
-    [[nodiscard]] std::expected<void, core::Error> build(VkExtent2D window_extent);
+    [[nodiscard]] std::expected<SwapchainStatus, core::Error> build(VkExtent2D window_extent,
+                                                                   VkSwapchainKHR old);
+    void destroy_views() noexcept;
     void destroy_resources() noexcept;
     void destroy() noexcept;
 

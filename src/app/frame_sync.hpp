@@ -54,6 +54,7 @@ struct GpuFault {
 enum class AcquireVerdict : std::uint8_t {
     ok,       // an image was acquired (VK_SUCCESS / VK_SUBOPTIMAL_KHR)
     recreate, // VK_ERROR_OUT_OF_DATE_KHR: rebuild the swapchain, skip the frame
+    rebuild_surface, // VK_ERROR_SURFACE_LOST_KHR: new surface, then swapchain (#234)
     retry,    // timed out while the GPU is idle: presentation is blocked, try again
     fault,    // a GPU fault (fault() holds it): stop rendering
 };
@@ -105,8 +106,9 @@ public:
     [[nodiscard]] std::expected<void, GpuFault> wait(std::uint32_t slot);
     // Waits for every slot (each with the finite timeout): all submitted frames
     // are done. Call before an operation that idles the device without a
-    // timeout (vkDeviceWaitIdle in a swapchain recreate), so a hung GPU is
-    // reported as a hang instead of blocking there.
+    // timeout, or that needs every frame done without one (a swapchain or
+    // surface rebuild, #234), so a hung GPU is reported as a hang instead of
+    // blocking there.
     [[nodiscard]] std::expected<void, GpuFault> wait_all();
     // Unsignals `slot`'s fence before recording into it.
     [[nodiscard]] std::expected<void, GpuFault> reset(std::uint32_t slot);

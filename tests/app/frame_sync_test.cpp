@@ -286,6 +286,9 @@ TEST(FrameFences, AcquireResultsMapToTheirVerdicts) {
     EXPECT_EQ(fences.after_acquire(VK_SUCCESS, 1), AcquireVerdict::ok);
     EXPECT_EQ(fences.after_acquire(VK_SUBOPTIMAL_KHR, 1), AcquireVerdict::ok);
     EXPECT_EQ(fences.after_acquire(VK_ERROR_OUT_OF_DATE_KHR, 1), AcquireVerdict::recreate);
+    // A lost surface (a window moved to a display MoltenVK cannot keep the
+    // layer on, #234) is rebuilt, not a GPU fault.
+    EXPECT_EQ(fences.after_acquire(VK_ERROR_SURFACE_LOST_KHR, 1), AcquireVerdict::rebuild_surface);
     EXPECT_FALSE(fences.fault().has_value());
     EXPECT_EQ(fences.after_acquire(VK_ERROR_DEVICE_LOST, 1), AcquireVerdict::fault);
     ASSERT_TRUE(fences.fault().has_value());

@@ -138,6 +138,7 @@ AcquireVerdict FrameFences::after_acquire(VkResult result, std::uint32_t last_sl
         return AcquireVerdict::ok;
     }
     if (result == VK_ERROR_OUT_OF_DATE_KHR) return AcquireVerdict::recreate;
+    if (result == VK_ERROR_SURFACE_LOST_KHR) return AcquireVerdict::rebuild_surface;
     if (result == VK_TIMEOUT || result == VK_NOT_READY) {
         // Is the GPU still working on the last frame? wait() reports a hang
         // (or a device loss) itself when it is.

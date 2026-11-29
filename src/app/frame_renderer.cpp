@@ -382,42 +382,15 @@ void FrameRenderer::destroy_frame_sync() {
 }
 
 void FrameRenderer::recreate_render_finished() {
+    // One render-finished semaphore per swapchain image. Existing ones are
+    // kept across a rebuild: a present still waiting on one may not have
+    // run yet (the frame fences only cover the queue submits), so destroying
+    // it would race the presentation engine. A rebuild with more images adds
+    // semaphores; fewer images leave the extra ones unused until teardown.
     const VkDevice vk_device = device_->handle();
-    for (VkSemaphore s : render_finished_) {
-        vkDestroySemaphore(vk_device, s, nullptr);
+    while (render_finished_.size() < swapchain_->image_count()) {
+        render_finished_.push_back(make_semaphore(vk_device));
     }
-    render_finished_.assign(swapchain_->image_count(), VK_NULL_HANDLE);
-    for (VkSemaphore& s : render_finished_) {
-        s = make_semaphore(vk_device);
-    }
-}
-
-bool FrameRenderer::ensure_swapchain(VkExtent2D pixel_extent) {
-    // Also rebuild when the window's pixel size moved without an event the
-    // loop saw (a density change can arrive before or without one).
-    if (engine::rhi::swapchain_is_stale(swapchain_->requested_extent(), pixel_extent)) {
-        needs_recreate_ = true;
-    }
-    if (!needs_recreate_) return true;
-    // recreate() idles the device with vkDeviceWaitIdle, which has no
-    // timeout: wait out the frames in flight with the fence timeout first,
-    // so a GPU that hangs while the window is resized (or moves to a display
-    // of another density) is reported as a hang, not a frozen loop (#110).
-    if (auto idle = fences_.wait_all(); !idle) {
-        std::fprintf(stderr, "[fatal] %s\n", describe_gpu_fault(idle.error()).c_str());
-        return false; // run() takes the device-loss path
-    }
-    if (auto r = swapchain_->recreate(pixel_extent); !r) {
-        std::fprintf(stderr, "[fatal] swapchain recreate failed: %s\n",
-                     r.error().message.c_str());
-        return false;
-    }
-    recreate_render_finished();
-    needs_recreate_ = false;
-    std::fprintf(stderr, "[app] swapchain recreated: %ux%u px (window %ux%u px)\n",
-                 swapchain_->extent().width, swapchain_->extent().height, pixel_extent.width,
-                 pixel_extent.height);
-    return true;
 }
 
 std::expected<std::uint32_t, GpuFault> FrameRenderer::wait_for_slot() {
@@ -464,7 +437,11 @@ FrameRenderer::Acquire FrameRenderer::acquire_and_begin() {
     const std::uint32_t last_slot = (frame_ + k_frames_in_flight - 1) % k_frames_in_flight;
     switch (fences_.after_acquire(acquire, last_slot)) {
     case AcquireVerdict::ok: break;
-    case AcquireVerdict::recreate: needs_recreate_ = true; return Acquire::retry;
+    case AcquireVerdict::recreate: surface_health_.request_swapchain(); return Acquire::retry;
+    case AcquireVerdict::rebuild_surface:
+        std::fprintf(stderr, "[rhi] vkAcquireNextImageKHR: surface lost; recreating it\n");
+        surface_health_.request_surface();
+        return Acquire::retry;
     case AcquireVerdict::retry: return Acquire::retry;
     case AcquireVerdict::fault:
         std::fprintf(stderr, "[fatal] %s\n", describe_gpu_fault(*fences_.fault()).c_str());
@@ -567,13 +544,21 @@ bool FrameRenderer::submit_and_present(bool screenshot_frame) {
         QUAT_ZONE_C("present", engine::core::ProfileCategory::wait);
         present_result = vkQueuePresentKHR(device_->present_queue(), &present);
     }
-    if (present_result == VK_ERROR_OUT_OF_DATE_KHR || present_result == VK_SUBOPTIMAL_KHR) {
-        needs_recreate_ = true;
-    } else if (present_result != VK_SUCCESS) {
+    switch (classify_present_result(present_result)) {
+    case PresentVerdict::ok: surface_health_.presented(); break;
+    case PresentVerdict::rebuild_swapchain: surface_health_.request_swapchain(); break;
+    case PresentVerdict::rebuild_surface:
+        // The present's semaphore wait still runs (only device loss and
+        // out-of-memory leave it unexecuted), so the frame slot is reusable.
+        std::fprintf(stderr, "[rhi] vkQueuePresentKHR: surface lost; recreating it\n");
+        surface_health_.request_surface();
+        break;
+    case PresentVerdict::fault: {
         const GpuFault fault =
             fences_.report(classify_gpu_fault(present_result, "vkQueuePresentKHR")).error();
         std::fprintf(stderr, "[fatal] %s\n", describe_gpu_fault(fault).c_str());
         return false;
+    }
     }
 
     if (screenshot_recorded) {

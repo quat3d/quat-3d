@@ -90,7 +90,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - HiDPI: the window gets every physical pixel on Retina Macs and scaled
   Wayland / Windows displays; the scene, the editor viewport and the UI render
   at the framebuffer's pixel size (the viewport's stats overlay shows the
-  render and output resolutions)
+  render and output resolutions). Moving the window to another display
+  (another density, a DisplayLink screen, a lost Metal surface) rebuilds the
+  surface and swapchain; the log's `[rhi]` lines name the display and scale
 - Cinematic camera and post: a physical lens on every camera (aperture,
   shutter, ISO, focal length, focus distance) driving exposure (EV100),
   bokeh depth of field and motion blur (both off by default); AgX, ACES and

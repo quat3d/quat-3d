@@ -76,6 +76,14 @@ public:
     // The surface created through CreateInfo::create_surface (owned by the
     // device), or null.
     [[nodiscard]] VkSurfaceKHR surface() const { return surface_; }
+    // Replaces a lost surface (VK_ERROR_SURFACE_LOST_KHR, issue #234) with a
+    // new one from CreateInfo::create_surface: destroys the old surface, makes
+    // the new one, and checks the present queue family can still present to
+    // it. The caller has released every swapchain on the old surface
+    // (Swapchain::release). Fails on a surface-less device, when the window
+    // cannot make a surface, or when the selected GPU cannot present to the
+    // new one (the window moved to a display only another GPU drives).
+    [[nodiscard]] std::expected<VkSurfaceKHR, core::Error> recreate_surface();
     [[nodiscard]] const VkPhysicalDeviceProperties& properties() const { return properties_; }
     // The driver behind the selected device (logged at creation; driver_info.hpp).
     [[nodiscard]] const DriverInfo& driver() const { return driver_; }
@@ -184,6 +192,7 @@ private:
     VkInstance               instance_         = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT debug_messenger_  = VK_NULL_HANDLE;
     VkSurfaceKHR             surface_          = VK_NULL_HANDLE;
+    CreateSurfaceFn          create_surface_{}; // recreate_surface
     VkPhysicalDevice         physical_device_  = VK_NULL_HANDLE;
     VkDevice                 device_           = VK_NULL_HANDLE;
     QueueFamilies            queue_families_{};

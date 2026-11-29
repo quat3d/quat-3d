@@ -9,7 +9,9 @@
 // and frame synchronisation, and the QUAT_SCREENSHOT capture.
 //
 // A frame, in order (main thread):
-//   ensure_swapchain()     recreate after a resize / out-of-date present
+//   ensure_swapchain()     rebuild after a resize, a display / scale change,
+//                          an out-of-date present or a lost surface
+//                          (frame_swapchain.cpp, #234)
 //   wait_for_slot()        the slot's fence — its resources are free again
 //   acquire_and_begin()    acquire the swapchain image, begin the command buffer
 //   gather()               light, point lights, draw lists, skinning work and
@@ -37,6 +39,7 @@
 #include <vulkan/vulkan.h>
 
 #include "app/frame_sync.hpp"
+#include "app/surface_health.hpp"
 #include "app/screenshot_capture.hpp" // CaptureSource
 #include "engine/astro/sky_state.hpp"
 #include "engine/renderer/atmosphere_pass.hpp"
@@ -248,6 +251,11 @@ struct FrameInputs {
 class FrameRenderer {
 public:
     enum class Acquire { ok, retry, failed };
+    // ensure_swapchain's outcome: draw, skip the frame (0x0 surface), or stop.
+    enum class SwapchainState { ready, paused, failed };
+    // Makes a new window surface after VK_ERROR_SURFACE_LOST_KHR
+    // (Device::recreate_surface; the device is the application's).
+    using SurfaceRecreateFn = std::function<std::expected<VkSurfaceKHR, engine::core::Error>()>;
 
     FrameRenderer() = default;
     ~FrameRenderer();
@@ -326,9 +334,14 @@ public:
     void destroy_frame_sync();
 
     // ---- Per frame ---------------------------------------------------------
-    void request_swapchain_recreate() { needs_recreate_ = true; }
-    // Recreates the swapchain if requested. False on failure (logged).
-    [[nodiscard]] bool ensure_swapchain(VkExtent2D pixel_extent);
+    void request_swapchain_recreate() { surface_health_.request_swapchain(); }
+    void set_surface_recreate(SurfaceRecreateFn fn) { recreate_surface_ = std::move(fn); }
+    // Rebuilds the surface and / or swapchain when due (requested, stale
+    // against `pixel_extent`, lost, or paused on a 0x0 surface), after a
+    // bounded wait for the frames in flight. `paused` while the surface has
+    // no area: skip the frame. `failed` (logged) stops the loop; a GPU fault
+    // found while waiting is in gpu_fault().
+    [[nodiscard]] SwapchainState ensure_swapchain(VkExtent2D pixel_extent);
     // Waits for the next slot's previous submission; returns the slot index,
     // or the GPU fault that ended the wait (device lost, hang: see
     // gpu_fault()). With NaN/Inf counting on (debug builds, or
@@ -522,7 +535,8 @@ private:
     std::array<VkSemaphore, k_frames_in_flight>     image_available_{};
     FrameFences                                     fences_; // in-flight fence per slot
     std::vector<VkSemaphore>                        render_finished_;
-    bool                                            needs_recreate_ = false;
+    SurfaceHealth                                   surface_health_;
+    SurfaceRecreateFn                               recreate_surface_;
 
     std::uint32_t frame_ = 0;       // current frame-in-flight slot
     std::uint32_t image_index_ = 0; // acquired swapchain image

@@ -337,6 +337,7 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
         if (!surface) return std::unexpected(surface.error());
         if (*surface == VK_NULL_HANDLE) return fail("create_surface returned a null surface");
         dev.surface_ = *surface;
+        dev.create_surface_ = info.create_surface;
     }
 
     // ---- Physical device ------------------------------------------------
@@ -659,6 +660,7 @@ Device& Device::operator=(Device&& other) noexcept {
         instance_        = std::exchange(other.instance_, VK_NULL_HANDLE);
         debug_messenger_ = std::exchange(other.debug_messenger_, VK_NULL_HANDLE);
         surface_         = std::exchange(other.surface_, VK_NULL_HANDLE);
+        create_surface_  = std::exchange(other.create_surface_, CreateSurfaceFn{});
         physical_device_ = std::exchange(other.physical_device_, VK_NULL_HANDLE);
         device_          = std::exchange(other.device_, VK_NULL_HANDLE);
         queue_families_  = other.queue_families_;

@@ -94,13 +94,22 @@ Swapchain::create(const Device& device, VkSurfaceKHR surface, VkExtent2D window_
     Swapchain sc;
     sc.device_  = &device;
     sc.surface_ = surface;
-    if (auto r = sc.build(window_extent); !r) {
+    if (auto r = sc.build(window_extent, VK_NULL_HANDLE); !r) {
         return std::unexpected(r.error());
     }
     return sc;
 }
 
-std::expected<void, core::Error> Swapchain::build(VkExtent2D window_extent) {
+bool surface_extent_is_zero(const VkSurfaceCapabilitiesKHR& caps, VkExtent2D window_pixels) {
+    if (caps.currentExtent.width != UINT32_MAX) {
+        return caps.currentExtent.width == 0 || caps.currentExtent.height == 0;
+    }
+    return window_pixels.width == 0 || window_pixels.height == 0 ||
+           caps.maxImageExtent.width == 0 || caps.maxImageExtent.height == 0;
+}
+
+std::expected<SwapchainStatus, core::Error> Swapchain::build(VkExtent2D window_extent,
+                                                              VkSwapchainKHR old) {
     VkPhysicalDevice gpu = device_->physical_device();
     const QueueFamilies& families = device_->queue_families();
 
@@ -112,10 +121,12 @@ std::expected<void, core::Error> Swapchain::build(VkExtent2D window_extent) {
         return fail("swapchain: the device was created without a surface "
                     "(pass Device::CreateInfo::create_surface)");
     }
+    requested_extent_ = window_extent;
     VkBool32 supported = VK_FALSE;
-    if (vkGetPhysicalDeviceSurfaceSupportKHR(gpu, families.present, surface_, &supported) !=
-            VK_SUCCESS ||
-        supported != VK_TRUE) {
+    const VkResult support =
+        vkGetPhysicalDeviceSurfaceSupportKHR(gpu, families.present, surface_, &supported);
+    if (support == VK_ERROR_SURFACE_LOST_KHR) return SwapchainStatus::surface_lost;
+    if (support != VK_SUCCESS || supported != VK_TRUE) {
         return fail(std::format("swapchain: queue family {} of the selected GPU cannot present "
                                 "to this surface",
                                 families.present));
@@ -124,10 +135,20 @@ std::expected<void, core::Error> Swapchain::build(VkExtent2D window_extent) {
     VkSurfaceCapabilitiesKHR caps{};
     if (VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, surface_, &caps);
         r != VK_SUCCESS) {
-        return fail("vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed");
+        if (r == VK_ERROR_SURFACE_LOST_KHR) return SwapchainStatus::surface_lost;
+        return fail(queue_error_message("swapchain", "vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
+                                        r));
     }
 
     const VkSurfaceFormatKHR surface_format = choose_format(gpu, surface_);
+    format_ = surface_format.format;
+    // 0x0 (a minimised window, or a window between displays): a swapchain of
+    // that size is invalid (VUID-VkSwapchainCreateInfoKHR-imageExtent-01689),
+    // so there is none until the surface has an area again.
+    if (surface_extent_is_zero(caps, window_extent)) {
+        extent_ = {};
+        return SwapchainStatus::zero_extent;
+    }
     const VkExtent2D extent = choose_swapchain_extent(caps, window_extent);
 
     std::uint32_t image_count = caps.minImageCount + 1;
@@ -193,16 +214,18 @@ std::expected<void, core::Error> Swapchain::build(VkExtent2D window_extent) {
         }
     }
     info.clipped = VK_TRUE;
-    info.oldSwapchain = VK_NULL_HANDLE;
+    // The retired swapchain lets the presentation engine hand its resources
+    // over (no black frame between the two on a resize or display move).
+    info.oldSwapchain = old;
 
     if (VkResult r = vkCreateSwapchainKHR(device_->handle(), &info, nullptr, &swapchain_);
         r != VK_SUCCESS) {
-        return fail(std::format("vkCreateSwapchainKHR failed ({})", static_cast<int>(r)));
+        swapchain_ = VK_NULL_HANDLE;
+        if (r == VK_ERROR_SURFACE_LOST_KHR) return SwapchainStatus::surface_lost;
+        return fail(queue_error_message("swapchain", "vkCreateSwapchainKHR", r));
     }
 
-    format_ = surface_format.format;
     extent_ = extent;
-    requested_extent_ = window_extent;
 
     std::uint32_t actual_count = 0;
     vkGetSwapchainImagesKHR(device_->handle(), swapchain_, &actual_count, nullptr);
@@ -225,19 +248,27 @@ std::expected<void, core::Error> Swapchain::build(VkExtent2D window_extent) {
             }
         }
     }
-    return {};
+    return SwapchainStatus::ready;
 }
 
-std::expected<void, core::Error> Swapchain::recreate(VkExtent2D window_extent) {
-    // A lost device is reported, not rebuilt against (issue #110).
-    if (const VkResult r = vkDeviceWaitIdle(device_->handle()); r != VK_SUCCESS) {
-        return fail(queue_error_message("swapchain recreate", "vkDeviceWaitIdle", r));
-    }
+std::expected<SwapchainStatus, core::Error> Swapchain::recreate(VkExtent2D window_extent) {
+    if (device_ == nullptr) return fail("swapchain recreate: no device");
+    // The old images' views go first; the old swapchain itself is retired by
+    // the create (oldSwapchain) and destroyed after it, whatever the outcome.
+    destroy_views();
+    const VkSwapchainKHR old = std::exchange(swapchain_, VK_NULL_HANDLE);
+    auto built = build(window_extent, old);
+    if (old != VK_NULL_HANDLE) vkDestroySwapchainKHR(device_->handle(), old, nullptr);
+    if (built && *built != SwapchainStatus::ready) destroy_resources();
+    return built;
+}
+
+void Swapchain::release() noexcept {
     destroy_resources();
-    return build(window_extent);
+    extent_ = {};
 }
 
-void Swapchain::destroy_resources() noexcept {
+void Swapchain::destroy_views() noexcept {
     if (device_ == nullptr) {
         return;
     }
@@ -254,7 +285,11 @@ void Swapchain::destroy_resources() noexcept {
     }
     unorm_image_views_.clear();
     images_.clear();
-    if (swapchain_ != VK_NULL_HANDLE) {
+}
+
+void Swapchain::destroy_resources() noexcept {
+    destroy_views();
+    if (device_ != nullptr && swapchain_ != VK_NULL_HANDLE) {
         vkDestroySwapchainKHR(device_->handle(), swapchain_, nullptr);
         swapchain_ = VK_NULL_HANDLE;
     }

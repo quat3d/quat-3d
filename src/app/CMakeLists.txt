@@ -26,6 +26,7 @@ set(GAME_WORLD_SOURCES
     audio_runtime.cpp
     play_mode.cpp
     frame_sync.cpp
+    surface_health.cpp
     device_loss.cpp
     grass_runtime.cpp
     particle_runtime.cpp
@@ -67,6 +68,7 @@ set(QUAT_APP_SOURCES
     frame_environment.cpp
     frame_renderer.cpp
     frame_screenshot.cpp
+    frame_swapchain.cpp
     frame_profiling.cpp
     game_boot.cpp
     game_startup.cpp
@@ -75,6 +77,7 @@ set(QUAT_APP_SOURCES
     remote_bridge.cpp
     run_game.cpp
     screenshot_capture.cpp
+    window_display.cpp
     window_icon.cpp
     asset_root.cpp)
 set(QUAT_APP_LIBRARIES
