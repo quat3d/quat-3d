@@ -1,7 +1,8 @@
 #pragma once
 
-// Blocking read-back of a whole image (2D or 3D, mip 0, layer 0) that a pass
-// left idle in SHADER_READ_ONLY_OPTIMAL; the layout is restored afterwards.
+// Blocking read-back of a whole image level (2D or 3D, layer 0; `extent` is
+// that level's) that a pass left idle in SHADER_READ_ONLY_OPTIMAL; the
+// layout is restored afterwards.
 // For volumes (cloud noise, the aerial perspective and fog froxels) that
 // render_readback.hpp's layered 2D reader cannot copy.
 
@@ -24,7 +25,8 @@
 namespace quat::test {
 
 [[nodiscard]] inline std::expected<std::vector<std::byte>, engine::core::Error>
-read_image_bytes(GpuContext& g, VkImage image, VkExtent3D extent, std::uint32_t texel_bytes) {
+read_image_bytes(GpuContext& g, VkImage image, VkExtent3D extent, std::uint32_t texel_bytes,
+                 std::uint32_t mip = 0) {
     const VkDeviceSize size = static_cast<VkDeviceSize>(extent.width) * extent.height *
                               extent.depth * texel_bytes;
     auto rb = host_readback_buffer(g.allocator, size);
@@ -42,14 +44,14 @@ read_image_bytes(GpuContext& g, VkImage image, VkExtent3D extent, std::uint32_t 
         b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         b.image = image;
-        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, 0, 1};
         VkDependencyInfo dep{};
         dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         dep.imageMemoryBarrierCount = 1;
         dep.pImageMemoryBarriers = &b;
         vkCmdPipelineBarrier2(cmd, &dep);
         VkBufferImageCopy region{};
-        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1};
         region.imageExtent = extent;
         vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &region);
         std::swap(b.oldLayout, b.newLayout);

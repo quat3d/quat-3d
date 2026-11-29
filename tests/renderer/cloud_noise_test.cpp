@@ -1,7 +1,7 @@
 // The clouds' baked noise (R13.4, lib/cloud_noise.slang + its CPU mirror):
 // every texture tiles, stays in range, keeps the measured ranges the shader
 // stretches to [0, 1], and the GPU bake (CloudNoisePass) matches the CPU
-// bake texel for texel.
+// bake texel for texel, its detail mip chain included.
 
 #include <algorithm>
 #include <cstdint>
@@ -154,6 +154,56 @@ TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
     EXPECT_EQ(mismatches(*weather, cpu.weather, 1), 0U);
     // The curl is a difference quotient (rounding is amplified 1 / 2h).
     EXPECT_LT(mismatches(*curl, cpu.curl, 2), curl->size() / 200);
+}
+
+// The detail's mip chain (cloud_noise_mip.slang): every level is the 2x2x2
+// box mean of the device's own level above, as cloud_noise::downsample_volume
+// computes it (the mean of eight UNORM8 values rounds to the same step, but
+// a mean exactly on a half step may round either way), and the chain ends in
+// a single texel.
+TEST(GpuCloudNoise, DetailMipsAreBoxMeansOfTheLevelAbove) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::CloudNoisePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(pass);
+    auto noise = quat::test::read_back_noise(*g, *pass);
+    ASSERT_OK(noise);
+    ASSERT_EQ(noise->detail_mips.size(), cn::k_detail_mips - 1U);
+    const std::vector<glm::u8vec4>* above = &noise->detail;
+    for (std::uint32_t m = 1; m < cn::k_detail_mips; ++m) {
+        const std::vector<glm::u8vec4>& level = noise->detail_mips[m - 1];
+        const std::vector<glm::u8vec4> want =
+            cn::downsample_volume(*above, cn::k_detail_size >> (m - 1));
+        ASSERT_EQ(level.size(), want.size()) << "level " << m;
+        // Exact but where the eight texels' sum lies on a half step (sum % 8
+        // == 4: the device may round that tie either way).
+        const std::uint32_t e = cn::k_detail_size >> m;
+        const std::uint32_t src = e * 2;
+        std::size_t off_tie = 0;
+        for (std::uint32_t z = 0; z < e; ++z) {
+            for (std::uint32_t y = 0; y < e; ++y) {
+                for (std::uint32_t x = 0; x < e; ++x) {
+                    glm::ivec4 sum(0);
+                    for (std::uint32_t i = 0; i < 8; ++i) {
+                        const std::uint32_t sx = 2 * x + (i & 1U);
+                        const std::uint32_t sy = 2 * y + ((i >> 1U) & 1U);
+                        const std::uint32_t sz = 2 * z + ((i >> 2U) & 1U);
+                        sum += glm::ivec4((*above)[(static_cast<std::size_t>(sz) * src + sy) * src + sx]);
+                    }
+                    const std::size_t k = (static_cast<std::size_t>(z) * e + y) * e + x;
+                    for (int c = 0; c < 4; ++c) {
+                        if (sum[c] % 8 != 4 && level[k][c] != want[k][c]) ++off_tie;
+                    }
+                }
+            }
+        }
+        EXPECT_EQ(off_tie, 0U) << "level " << m;
+        EXPECT_EQ(mismatches(level, want, 1), 0U)
+            << "level " << m << ": texel 0 gpu (" << int(level[0].x) << ", " << int(level[0].y)
+            << ", " << int(level[0].z) << ", " << int(level[0].w) << ") want (" << int(want[0].x)
+            << ", " << int(want[0].y) << ", " << int(want[0].z) << ", " << int(want[0].w) << ")";
+        above = &level;
+    }
+    EXPECT_EQ(noise->detail_mips.back().size(), 1U);
 }
 
 } // namespace

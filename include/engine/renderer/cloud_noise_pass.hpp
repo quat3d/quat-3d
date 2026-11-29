@@ -8,9 +8,16 @@
 // the 512² weather-noise texture, all RGBA8 UNORM, baked once by compute at
 // creation (blocking) and immutable afterwards (SHADER_READ_ONLY_OPTIMAL),
 // so one instance serves every frame in flight. Sampled with sampler()
-// (trilinear, REPEAT). No mip chains: at the footprint of a cloud ray step
-// (tens to hundreds of metres) the base texels (tile / 128) are never
-// minified, and the temporal accumulation filters the detail.
+// (trilinear, REPEAT, linear mip mode).
+//
+// The detail volume carries a full mip chain (cloud_noise::k_detail_mips,
+// each level the 2x2x2 box mean of the one above: cloud_noise_mip.slang).
+// Its features (tile / 32, a few tens of metres) are far smaller than a
+// distant sample's footprint, so the march reads the level that footprint
+// covers (lib/clouds.slang cloud_detail_lod): point-sampling level 0 there
+// aliases, and the temporal accumulation then averages the erosion away
+// instead of filtering it. The base texels (tile / 128 of a ~25 km tile)
+// are never minified at cloud distances, so the base has no chain.
 //
 // The CPU mirror (cloud_noise.hpp) is the reference the bake is tested
 // against.

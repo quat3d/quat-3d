@@ -32,7 +32,7 @@
 import atmosphere;
 import cloud_noise;
 
-// The cloud layer of one frame (std140, 160 bytes; engine::renderer::CloudLayerGpu).
+// The cloud layer of one frame (std140, 176 bytes; engine::renderer::CloudLayerGpu).
 public struct CloudLayer {
     public float4 shell;       // x base altitude km, y thickness km, z coverage 0..1, w type 0..1
     public float4 medium;      // x extinction /km at density 1, y albedo, z detail erosion, w precipitation
@@ -44,6 +44,7 @@ public struct CloudLayer {
     public float4 phase;       // x forward g, y backward g, z backward weight, w ambient scale
     public float4 sun;         // xyz unit toward the sun, w extra-atmospheric irradiance (rel.)
     public float4 moon;        // xyz unit toward the moon, w extra-atmospheric irradiance (rel.)
+    public float4 ground;      // rgb diffuse albedo of the ground below (bounce light), w unused
 }
 
 public static const int CLOUD_MAX_OCTAVES = 4;
@@ -101,9 +102,11 @@ public float3 cloud_weather(CloudLayer L, Texture2D weather, SamplerState samp, 
 // Cloud density (0..~1, scaled by the medium's extinction later) at
 // camera-relative position `p` (xz km, y = altitude above ground km).
 // `cheap` skips the detail erosion (empty-space stepping and light marches
-// far from the sample).
+// far from the sample). `detail_lod` is the detail volume's mip level for
+// the sample's footprint (cloud_detail_lod).
 public float cloud_density(CloudLayer L, Texture3D base, Texture3D detail, Texture2D curl,
-                           Texture2D weather, SamplerState samp, float3 p, bool cheap) {
+                           Texture2D weather, SamplerState samp, float3 p, bool cheap,
+                           float detail_lod) {
     float h = (p.y - L.shell.x) / L.shell.y;
     if (h <= 0.0 || h >= 1.0) return 0.0;
     float3 w = cloud_weather(L, weather, samp, p.xz);
@@ -131,12 +134,24 @@ public float cloud_density(CloudLayer L, Texture3D base, Texture3D detail, Textu
     float2 c = curl.SampleLevel(samp, anchored.xz * L.scale.x * 4.0, 0.0).rg * 2.0 - 1.0;
     float3 q = float3(anchored.x + L.offset.z, p.y, anchored.z + L.offset.w);
     q.xz += c * L.scale.w * (1.0 - h);
-    float4 dn = detail.SampleLevel(samp, q * L.scale.y, 0.0);
+    float4 dn = detail.SampleLevel(samp, q * L.scale.y, detail_lod);
     float high_fbm = dn.r * 0.625 + dn.g * 0.25 + dn.b * 0.125;
     float erode = lerp(high_fbm, 1.0 - high_fbm, saturate(h * 6.0));
     d = saturate(remap(d, erode * L.medium.z, 1.0, 0.0, 1.0));
     // Rain clouds are optically thicker (larger droplets, more water).
     return d * (1.0 + 2.0 * w.z);
+}
+
+// The detail volume's mip level for a sample whose footprint (the width of
+// the cone or step it stands for) is `footprint_km`: level 0 while a texel
+// (detail tile / CLOUD_DETAIL_SIZE) covers it, one level per doubling
+// beyond, up to the 1-texel mean. The filtered erosion replaces the aliased
+// point sample a distant footprint would otherwise take, and the mean it
+// tends to is the expected erosion of the features it covers. CPU twin:
+// cloud_reference::detail_lod.
+public float cloud_detail_lod(CloudLayer L, float footprint_km) {
+    float texel_km = 1.0 / (L.scale.y * CLOUD_DETAIL_SIZE);
+    return clamp(log2(max(footprint_km, 1e-6) / texel_km), 0.0, CLOUD_DETAIL_MIPS - 1.0);
 }
 
 // Extra-atmospheric irradiance of a light reaching altitude `alt_km` through
@@ -184,23 +199,26 @@ public float3 integrate_step(float3 s, float sigma_t, float dt, inout float tran
 // at doubling distances inside the shell (Schneider 2015's cone, without the
 // lateral offsets — the temporal accumulation supplies the jitter), the last
 // two cheap, plus one long-range cheap sample for the shadow of distant
-// towers. `jitter` (0..1) shifts the samples within their steps.
+// towers. `jitter` (0..1) shifts the samples within their steps; each
+// sample's footprint is its step or the view sample's `footprint_km`,
+// whichever is wider.
 public static const int CLOUD_LIGHT_SAMPLES = 6;
 
 public float cloud_light_depth(CloudLayer L, Texture3D base, Texture3D detail, Texture2D curl,
                                Texture2D weather, SamplerState samp, float3 p, float3 to_light,
-                               float jitter) {
+                               float jitter, float footprint_km) {
     float tau = 0.0;
     float t = 0.0;
     float ds = 0.04 * L.shell.y; // first step: 4 % of the shell
     for (int i = 0; i < CLOUD_LIGHT_SAMPLES; ++i) {
         float3 q = p + to_light * (t + ds * (0.5 + 0.5 * (jitter - 0.5)));
-        tau += cloud_density(L, base, detail, curl, weather, samp, q, i >= 4) * ds;
+        float lod = cloud_detail_lod(L, max(ds, footprint_km));
+        tau += cloud_density(L, base, detail, curl, weather, samp, q, i >= 4, lod) * ds;
         t += ds;
         ds *= 2.0;
     }
     float3 far_q = p + to_light * (t + 0.5 * L.shell.y);
-    tau += cloud_density(L, base, detail, curl, weather, samp, far_q, true) * 0.5 * L.shell.y;
+    tau += cloud_density(L, base, detail, curl, weather, samp, far_q, true, 0.0) * 0.5 * L.shell.y;
     return tau * L.medium.x;
 }
 
@@ -217,66 +235,58 @@ public float3 cloud_sky_ambient(Texture2D skyview, SamplerState samp, float3 sun
     return a * 0.25;
 }
 
-// Isotropic ambient radiance at height fraction h from the sky above (top)
-// fading toward the darker light under the layer (bottom).
-public float3 cloud_ambient(CloudLayer L, float3 ambient_top, float h) {
-    return ambient_top * (L.phase.w * lerp(0.4, 1.0, saturate(h)));
+// ---------------------------------------------------------------------------
+// Ambient light inside the layer: the isotropic radiance from the sky above
+// (`sky`, cloud_sky_ambient) and from the sunlit ground below (`ground`,
+// cloud_ground_radiance), each reaching the sample through the cloud
+// between it and the layer's top or base.
+//
+// Diffuse light crossing a slab of vertical optical depth tau is attenuated
+// as a beam along the diffusivity factor's slant, exp(-1.66 tau) (Elsasser
+// 1942; the two-stream approximation's mean secant). Multiple scattering
+// keeps much more of it than that (the light scattered forward goes on):
+// the octaves that already soften the sun (Wrenninge et al. 2013, Hillaire
+// 2016 sec. 5.4) apply to the ambient too, normalised so that a thin edge
+// (tau -> 0) is lit by exactly the sky's radiance. This is the physical
+// form of the vertical darkening that Schneider's Nubis in-scatter
+// probability (2015 / 2017) models with a height-fraction curve: dark, flat
+// bases under a column of cloud, bright tops, and a base that sees the
+// ground beneath it instead of a dimmed copy of the sky.
+// CPU twin: cloud_reference::ambient_transmittance / ambient_scattering.
+// ---------------------------------------------------------------------------
+public static const float CLOUD_DIFFUSIVITY = 1.66;
+
+public float cloud_ambient_transmittance(CloudLayer L, float tau) {
+    float t = 0.0;
+    float a = 1.0;
+    float b = 1.0;
+    float norm = 0.0;
+    int octaves = int(L.octaves.w);
+    for (int i = 0; i < CLOUD_MAX_OCTAVES; ++i) {
+        if (i >= octaves) break;
+        t += a * exp(-CLOUD_DIFFUSIVITY * tau * b);
+        norm += a;
+        a *= L.octaves.x;
+        b *= L.octaves.y;
+    }
+    return t / max(norm, 1e-6);
 }
 
-// Single scattering transmitted through a plane-parallel slab of optical
-// depth tau, lit from above at cosine mu_s and seen from below at cosine
-// mu_v, per unit of E w p (Chandrasekhar, "Radiative Transfer" (1960), the
-// diffuse transmission of a slab):
-//   mu_s / (mu_s - mu_v) (exp(-tau / mu_s) - exp(-tau / mu_v)),
-// whose limit at mu_s = mu_v = mu is (tau / mu) exp(-tau / mu); for a thin
-// slab both tend to tau / mu_v. CPU twin: cloud_reference::cirrus_transmitted.
-public float cirrus_transmitted(float tau, float mu_s, float mu_v) {
-    float d = mu_s - mu_v;
-    if (abs(d) < 1e-3 * mu_v) {
-        float mu = 0.5 * (mu_s + mu_v);
-        return tau / mu * exp(-tau / mu);
-    }
-    return mu_s / d * (exp(-tau / mu_s) - exp(-tau / mu_v));
+// The ambient radiance a sample scatters (isotropically; per unit sigma_s),
+// with optical depths tau_up to the layer's top and tau_down to its base.
+public float3 cloud_ambient(CloudLayer L, float3 sky, float3 ground, float tau_up, float tau_down) {
+    return L.phase.w * (sky * cloud_ambient_transmittance(L, tau_up) +
+                        ground * cloud_ambient_transmittance(L, tau_down));
 }
 
-// ---------------------------------------------------------------------------
-// Cirrus (high, thin ice cloud). A 2D layer at L.cirrus.y km: optical depth
-// from the weather noise stretched along the wind and curl-distorted into
-// streaks, lit by single scattering transmitted through the slab (the
-// viewer is below it and the light above: cirrus_transmitted), plus the
-// ambient sky. Returns rgb luminance and its transmittance in a.
-// ---------------------------------------------------------------------------
-public float4 cirrus_layer(CloudLayer L, Texture2D weather, Texture2D curl, SamplerState samp,
-                           Texture2D transmittance_lut, SamplerState lut_samp, float3 dir,
-                           float3 ambient_top) {
-    if (L.cirrus.x <= 0.001 || dir.y <= 0.01) return float4(0.0, 0.0, 0.0, 1.0);
-    float r = ATMOS_VIEW_HEIGHT;
-    float shell = ATMOS_GROUND_RADIUS + L.cirrus.y;
-    float disc = r * r * (dir.y * dir.y - 1.0) + shell * shell;
-    float t = -r * dir.y + sqrt(max(disc, 0.0));
-    float2 xz = dir.xz * t + L.cirrus_offset.xy;
-    float2 c = curl.SampleLevel(samp, xz * L.cirrus.w * 0.5, 0.0).rg * 2.0 - 1.0;
-    // Streaks: stretch across the drift direction.
-    float2 uv = float2(xz.x * L.cirrus.w, xz.y * L.cirrus.w * 4.0) + c * 0.08;
-    float4 w = weather.SampleLevel(samp, uv, 0.0);
-    float4 w2 = weather.SampleLevel(samp, uv * 3.1 + L.cirrus_offset.z * L.cirrus.w, 0.0);
-    float field = saturate(remap(w.b * 0.7 + w2.g * 0.3, 1.0 - L.cirrus.x, 1.0, 0.0, 1.0));
-    float tau = field * L.cirrus.z;
-    if (tau <= 1e-4) return float4(0.0, 0.0, 0.0, 1.0);
-    float mu_v = max(sqrt(max(disc, 0.0)) / shell, 0.02); // cosine at the layer
-    float3 lum = float3(0.0, 0.0, 0.0);
-    float4 lights[2] = { L.sun, L.moon };
-    for (int i = 0; i < 2; ++i) {
-        float3 e = cloud_light_irradiance(transmittance_lut, lut_samp, lights[i], L.cirrus.y);
-        float mu_s = max(lights[i].y, 0.02);
-        if (all(e <= 0.0)) continue;
-        // Ice crystals: strongly forward-scattering (halo lobes not modelled).
-        float p = lerp(hg_phase(dot(dir, lights[i].xyz), 0.75), hg_phase(dot(dir, lights[i].xyz), -0.2), 0.2);
-        lum += e * (p * cirrus_transmitted(tau, mu_s, mu_v));
-    }
-    float trans = exp(-tau / mu_v);
-    lum += ambient_top * L.phase.w * (1.0 - trans);
-    return float4(lum, trans);
+// Radiance of the Lambertian ground below the layer (albedo L.ground.rgb):
+// lit by the sky (radiance `sky` over the upper hemisphere: irradiance
+// pi sky) through the layer (`sky_trans`) and by the sun at irradiance
+// `e_sun` and cosine `mu_sun` through the layer's shadow (`sun_trans`),
+// each the area mean the base sees.
+public float3 cloud_ground_radiance(CloudLayer L, float3 sky, float sky_trans, float3 e_sun,
+                                    float mu_sun, float sun_trans) {
+    return L.ground.rgb * (sky * sky_trans + e_sun * (max(mu_sun, 0.0) * sun_trans / ATMOS_PI));
 }
 
 // ---------------------------------------------------------------------------
@@ -354,7 +364,7 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
                                   SamplerState g_noise_sampler, Texture2D g_transmittance,
                                   SamplerState g_lut_sampler, float3 dir, float limit,
                                   float jitter, float3 ambient_top, float steps,
-                                  float view_alt_km) {
+                                  float view_alt_km, float pixel_angle) {
     CloudRay out;
     out.lum = float3(0.0, 0.0, 0.0);
     out.trans = 1.0;
@@ -381,6 +391,30 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
     float fine = coarse * 0.25;
     float cos_sun = dot(dir, L.sun.xyz);
     float cos_moon = dot(dir, L.moon.xyz);
+    float bottom = L.shell.x;
+    float top = bottom + L.shell.y;
+    // The ground light the layer's base sees: the ground under where the ray
+    // enters the layer, lit by the sun through the layer's shadow there and
+    // by the sky through the column above it (diffusely), each spread by the
+    // coverage to the area mean of a broken field (the base sees kilometres
+    // of ground; an overcast deck shades all of it).
+    float3 ground;
+    {
+        float3 below = float3(dir.x * t_in, 0.0, dir.z * t_in);
+        float3 e_ground = cloud_light_irradiance(g_transmittance, g_lut_sampler, L.sun, 0.0);
+        float tau_sky = cloud_path_depth(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
+                                         below, float3(0.0, 1.0, 0.0),
+                                         CLOUD_GROUND_SHADOW_STEPS, L.shell.y);
+        float sky_trans = lerp(1.0, cloud_ambient_transmittance(L, tau_sky), L.shell.z);
+        float sun_trans = 1.0;
+        if (any(e_ground > 0.0)) {
+            float tau_sun = cloud_path_depth(L, g_base, g_detail, g_curl, g_weather,
+                                             g_noise_sampler, below, L.sun.xyz,
+                                             CLOUD_GROUND_SHADOW_STEPS, L.shell.y);
+            sun_trans = lerp(1.0, cloud_octave_transmittance(L, tau_sun), L.shell.z);
+        }
+        ground = cloud_ground_radiance(L, ambient_top, sky_trans, e_ground, L.sun.y, sun_trans);
+    }
     float t = t_in + jitter * coarse;
     bool in_cloud = false;
     bool left_fine = false; // the last coarse step left a cloud: do not step back into it
@@ -391,8 +425,8 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
         float alt = sqrt(r * r + t * t + 2.0 * r * t * mu) - ATMOS_GROUND_RADIUS;
         float3 p = float3(dir.x * t, alt, dir.z * t);
         if (!in_cloud) {
-            if (cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler, p, true) >
-                0.0) {
+            if (cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler, p, true,
+                              0.0) > 0.0) {
                 // Step back to where the cloud may begin, unless the march
                 // just left fine mode: the samples behind were already
                 // marched (empty), and stepping back would re-march them.
@@ -405,7 +439,9 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
             }
             continue;
         }
-        float d = cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler, p, false);
+        float footprint = t * pixel_angle;
+        float d = cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler, p, false,
+                                cloud_detail_lod(L, footprint));
         if (d <= 0.0) {
             if (++empty >= CLOUD_EMPTY_FINE) {
                 in_cloud = false;
@@ -417,12 +453,21 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
         empty = 0;
         float sigma_t = d * L.medium.x;
         float sigma_s = sigma_t * L.medium.y;
-        float h = saturate((alt - L.shell.x) / L.shell.y);
-        float3 s = sigma_s * cloud_ambient(L, ambient_top, h);
+        // Optical depth to the layer's top and base: one cheap probe each,
+        // jittered along the column (the temporal accumulation averages it).
+        float up = max(top - alt, 0.0);
+        float down = max(alt - bottom, 0.0);
+        float f = 0.25 + 0.5 * jitter;
+        float d_up = cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
+                                   p + float3(0.0, up * f, 0.0), true, 0.0);
+        float d_down = cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
+                                     p - float3(0.0, down * f, 0.0), true, 0.0);
+        float3 s = sigma_s * cloud_ambient(L, ambient_top, ground, d_up * L.medium.x * up,
+                                           d_down * L.medium.x * down);
         float3 e_sun = cloud_light_irradiance(g_transmittance, g_lut_sampler, L.sun, alt);
         if (any(e_sun > 0.0)) {
             float tau = cloud_light_depth(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
-                                          p, L.sun.xyz, jitter);
+                                          p, L.sun.xyz, jitter, footprint);
             s += cloud_light_scattering(L, e_sun, sigma_s, tau, cos_sun);
         }
         // The moon's own light march only where it is not negligible next to
@@ -430,7 +475,7 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
         float3 e_moon = cloud_light_irradiance(g_transmittance, g_lut_sampler, L.moon, alt);
         if (any(e_moon > 0.0) && max3(e_moon) > CLOUD_MOON_MIN_RATIO * max3(e_sun)) {
             float tau = cloud_light_depth(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
-                                          p, L.moon.xyz, jitter);
+                                          p, L.moon.xyz, jitter, footprint);
             s += cloud_light_scattering(L, e_moon, sigma_s, tau, cos_moon);
         }
         float step_len = min(dt, t_out - t);
@@ -457,28 +502,47 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
 // with.
 // ---------------------------------------------------------------------------
 public static const float CLOUD_SHADOW_PATH_KM = 80.0;
+// Steps of the ground-light shadow lookup (march_cloud_layer, once per ray).
+public static const int CLOUD_GROUND_SHADOW_STEPS = 8;
 
-public float cloud_shadow_transmittance(CloudLayer L, Texture3D base, Texture3D detail,
-                                        Texture2D curl, Texture2D weather, SamplerState samp,
-                                        float3 offset_km, float3 sun_dir, int steps) {
-    if (L.shell.z <= 0.001) return 1.0;
+// The optical depth along the line from `offset_km` toward `dir_up`
+// (pointing up) through the shell. `footprint_km` is the width each sample
+// stands for (the shadow map's texel; the detail is filtered to it or to the
+// step, whichever is wider).
+public float cloud_path_depth(CloudLayer L, Texture3D base, Texture3D detail, Texture2D curl,
+                              Texture2D weather, SamplerState samp, float3 offset_km,
+                              float3 dir_up, int steps, float footprint_km) {
+    if (L.shell.z <= 0.001 || dir_up.y <= 1e-3) return 0.0;
     float y0 = offset_km.y;
     float bottom = L.shell.x;
     float top = bottom + L.shell.y;
-    if (sun_dir.y <= 1e-3) return 1.0;
-    float t_in = max((bottom - y0) / sun_dir.y, 0.0);
-    float t_out = (top - y0) / sun_dir.y;
+    float t_in = max((bottom - y0) / dir_up.y, 0.0);
+    float t_out = (top - y0) / dir_up.y;
     float len = min(t_out - t_in, CLOUD_SHADOW_PATH_KM);
-    if (len <= 0.0) return 1.0;
+    if (len <= 0.0) return 0.0;
     float dt = len / float(steps);
+    float lod = cloud_detail_lod(L, max(footprint_km, dt));
     float depth = 0.0;
     for (int i = 0; i < steps; ++i) {
-        float3 p = offset_km + sun_dir * (t_in + (float(i) + 0.5) * dt);
-        depth += cloud_density(L, base, detail, curl, weather, samp, p, false) * dt;
+        float3 p = offset_km + dir_up * (t_in + (float(i) + 0.5) * dt);
+        depth += cloud_density(L, base, detail, curl, weather, samp, p, false, lod) * dt;
     }
-    // Octave 0 transmittance plus the forward-scattered octaves that still
-    // reach the ground (diffuse light under the cloud).
-    float tau = depth * L.medium.x;
+    return depth * L.medium.x;
+}
+
+public float cloud_shadow_transmittance(CloudLayer L, Texture3D base, Texture3D detail,
+                                        Texture2D curl, Texture2D weather, SamplerState samp,
+                                        float3 offset_km, float3 sun_dir, int steps,
+                                        float footprint_km) {
+    if (L.shell.z <= 0.001 || sun_dir.y <= 1e-3) return 1.0;
+    return cloud_octave_transmittance(L, cloud_path_depth(L, base, detail, curl, weather, samp,
+                                                          offset_km, sun_dir, steps,
+                                                          footprint_km));
+}
+
+// Octave 0 transmittance through optical depth tau plus the forward-scattered
+// octaves that still get through (diffuse light under the cloud), normalised.
+public float cloud_octave_transmittance(CloudLayer L, float tau) {
     float t = 0.0;
     float a = 1.0;
     float b = 1.0;

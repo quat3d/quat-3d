@@ -38,6 +38,8 @@ struct VolumetricsScene {
     float     fov_deg = 70.0F;
     glm::vec3 sun_to = glm::normalize(glm::vec3(0.4F, 0.5F, -0.6F));
     engine::renderer::CloudSettings clouds{};
+    // The ground under the clouds (the bounce light their bases see).
+    glm::vec3  ground_albedo = engine::renderer::k_cloud_ground_albedo;
     VkExtent2D extent{320, 180};
     float      scene_depth = 1.0F; // depth-buffer value everywhere (1 = sky)
     bool       atmosphere = true;  // aerial perspective + clouds
@@ -118,7 +120,9 @@ public:
         r::CloudSettings c = scene.clouds;
         c.time_s = time_s;
         const r::CloudLayerGpu layer =
-            r::make_cloud_layer(c, false, scene.camera, r::CloudLights{.sun_to = scene.sun_to});
+            r::make_cloud_layer(c, false, scene.camera,
+                                r::CloudLights{.sun_to = scene.sun_to,
+                                               .ground_albedo = scene.ground_albedo});
 
         engine::rhi::TransientImagePool pool(g.device, g.allocator);
         engine::rhi::RenderGraph graph(pool);

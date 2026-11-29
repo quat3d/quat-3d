@@ -12,6 +12,8 @@
 #include "engine/renderer/photometry.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/fog_volume.hpp"
+#include "engine/scene/weather_frame.hpp"
+#include "engine/weather/weather_state.hpp"
 
 namespace quat::app {
 
@@ -94,6 +96,12 @@ void VolumetricsRuntime::begin_frame(const engine::renderer::CloudSettings& clou
                 lights.sun_irradiance = sky.sun_illuminance_lux / k_sun_reference_lux;
             }
             break;
+        }
+        // The ground the bases see: snow-covered under the weather's snow.
+        engine::weather::WeatherState weather;
+        if (engine::scene::frame_weather(*registry, weather)) {
+            lights.ground_albedo =
+                engine::renderer::cloud_ground_albedo(engine::weather::sanitized(weather).snow);
         }
     }
     lights_ = lights;

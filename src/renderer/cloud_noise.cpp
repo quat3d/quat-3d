@@ -212,6 +212,12 @@ Volumes bake_cpu(std::uint32_t base_only_slices) {
             }
         }
     });
+    out.detail_mips.clear();
+    const std::vector<glm::u8vec4>* level = &out.detail;
+    for (std::uint32_t i = 1; i < k_detail_mips; ++i) {
+        out.detail_mips.push_back(downsample_volume(*level, k_detail_size >> (i - 1)));
+        level = &out.detail_mips.back();
+    }
     const std::uint32_t c = k_curl_size;
     out.curl.assign(static_cast<std::size_t>(c) * c, glm::u8vec4(0));
     parallel_slices(c, [&](std::uint32_t y) {
@@ -267,4 +273,39 @@ glm::vec4 sample2d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, g
     return bias == 0.0F ? v : glm::clamp(v + bias, 0.0F, 1.0F);
 }
 
+std::vector<glm::u8vec4> downsample_volume(const std::vector<glm::u8vec4>& texels,
+                                           std::uint32_t size) {
+    const std::uint32_t n = std::max(size / 2U, 1U);
+    std::vector<glm::u8vec4> out(static_cast<std::size_t>(n) * n * n);
+    const auto at = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) {
+        return glm::vec4(texels[(static_cast<std::size_t>(z) * size + y) * size + x]) / 255.0F;
+    };
+    for (std::uint32_t z = 0; z < n; ++z) {
+        for (std::uint32_t y = 0; y < n; ++y) {
+            for (std::uint32_t x = 0; x < n; ++x) {
+                glm::vec4 sum(0.0F);
+                for (std::uint32_t i = 0; i < 8; ++i) {
+                    sum += at(2 * x + (i & 1U), 2 * y + ((i >> 1U) & 1U), 2 * z + ((i >> 2U) & 1U));
+                }
+                out[(static_cast<std::size_t>(z) * n + y) * n + x] = quantise(sum * 0.125F);
+            }
+        }
+    }
+    return out;
+}
+
+glm::vec4 sample_detail(const Volumes& v, glm::vec3 uvw, float lod) {
+    const float max_lod = static_cast<float>(v.detail_mips.size());
+    const float l = std::clamp(std::isfinite(lod) ? lod : 0.0F, 0.0F, max_lod);
+    const auto level = [&](std::uint32_t i) {
+        const std::vector<glm::u8vec4>& t = i == 0 ? v.detail : v.detail_mips[i - 1];
+        return sample3d(t, k_detail_size >> i, uvw, v.sub_texel_bits, v.filter_bias);
+    };
+    const auto lo = static_cast<std::uint32_t>(std::floor(l));
+    const float f = l - static_cast<float>(lo);
+    if (f <= 0.0F || lo >= v.detail_mips.size()) return level(lo);
+    return glm::mix(level(lo), level(lo + 1), f);
+}
+
 } // namespace engine::renderer::cloud_noise
+

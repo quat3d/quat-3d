@@ -57,7 +57,10 @@ constexpr float kDriftRefreshKm = 0.15F;
     return p.noise != nullptr && p.noise->valid() && p.clouds.enabled;
 }
 
-// The layers differ in anything but their field offsets.
+// The layers differ in anything but their field offsets. The ground albedo
+// is not an edit either: it follows the weather's snow continuously, so
+// restarting on it would keep the probe from finishing a cycle; the next
+// cycle bakes it.
 [[nodiscard]] bool layer_edited(const CloudLayerGpu& a, const CloudLayerGpu& b) {
     return a.shell != b.shell || a.medium != b.medium || a.scale != b.scale ||
            glm::vec3(a.cirrus) != glm::vec3(b.cirrus) || a.octaves != b.octaves ||

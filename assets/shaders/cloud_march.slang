@@ -21,6 +21,7 @@ import atmosphere;
 import aerial_perspective;
 import cloud_noise;
 import clouds;
+import cirrus;
 
 static const float CLOUD_NO_DEPTH = 1.0e4;
 
@@ -86,6 +87,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 near_p = world_at(uv, 0.0);
     float3 far_p = world_at(uv, 1.0);
     float3 dir = normalize(far_p - near_p);
+    // The angle between this texel's ray and the next row's: a sample at
+    // distance t stands for a cone t * pixel_angle wide (the detail's LOD).
+    float2 uv_next = uv + float2(0.0, 1.0 / float(size.y));
+    float3 dir_next = normalize(world_at(uv_next, 1.0) - world_at(uv_next, 0.0));
+    float pixel_angle = length(cross(dir, dir_next));
     CloudLayer L = g_layer;
     float3 ambient_top = cloud_sky_ambient(g_skyview, g_lut_sampler, L.sun.xyz);
 
@@ -98,7 +104,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float limit = scene_limit_km(tid.xy, dir);
     CloudRay ray = march_cloud_layer(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
                                      g_transmittance, g_lut_sampler, dir, limit, jitter,
-                                     ambient_top, g_march.frame.y, g_march.camera.w);
+                                     ambient_top, g_march.frame.y, g_march.camera.w,
+                                     pixel_angle);
     float r = ATMOS_VIEW_HEIGHT;
     float mu = dir.y;
     float3 lum = ray.lum;

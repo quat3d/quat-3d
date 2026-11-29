@@ -71,10 +71,10 @@ SCENE_TABLE=(
   "clouds-cumulus|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=cumulus|Clouds v2: a cumulus field"
   "clouds-overcast|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=overcast|Clouds v2: overcast stratocumulus deck"
   "clouds-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=cumulus QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|Clouds v2: cumulus at sunset (world clock)"
-  # The camera at cloud-base height (1.65 km, the layer spans 1.5-4 km): the
-  # march starts at the camera's altitude, so cloud lies around and below
-  # it (#223).
-  "clouds-inside-layer|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds_inside.json QUAT_WEATHER=cumulus|Clouds v2: camera at cloud-base height, inside the cumulus layer"
+  # The camera at 2.3 km in an overcast stratocumulus deck (1.5 km base,
+  # tops near 2.6 km): the march starts at the camera's altitude, so cloud
+  # lies around and below it and the deck's thinning top just above (#223).
+  "clouds-inside-layer|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds_inside.json QUAT_WEATHER=overcast|Clouds v2: inside the top of an overcast stratocumulus deck (camera at 2.3 km)"
   # R13.3: radiation fog filling the valley of the mountain scene at sunrise.
   "foggy-valley|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WEATHER=valley_fog QUAT_TIME=2026-06-21T07:10:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|Volumetric fog: a foggy valley in the mountain scene at sunrise"
   # Terrain edits (G19.1): a plinth flattened into a hillside, a gravel apron,

@@ -23,6 +23,9 @@ namespace engine::renderer::cloud_noise {
 
 inline constexpr std::uint32_t k_base_size = 128;   // base volume edge (texels)
 inline constexpr std::uint32_t k_detail_size = 32;  // detail volume edge
+// Mip levels of the detail volume (32, 16, 8, 4, 2, 1): the march samples
+// the level its footprint covers (lib/clouds.slang cloud_detail_lod).
+inline constexpr std::uint32_t k_detail_mips = 6;
 inline constexpr std::uint32_t k_curl_size = 128;   // curl texture edge
 inline constexpr std::uint32_t k_weather_size = 512; // weather texture edge
 
@@ -61,6 +64,9 @@ inline constexpr float k_shape_hi = 0.93F;
 struct Volumes {
     std::vector<glm::u8vec4> base;    // k_base_size³, x fastest
     std::vector<glm::u8vec4> detail;  // k_detail_size³
+    // Detail levels 1 .. k_detail_mips - 1 (level i is (k_detail_size >> i)³),
+    // each the 2x2x2 box mean of the level above (downsample_volume).
+    std::vector<std::vector<glm::u8vec4>> detail_mips;
     std::vector<glm::u8vec4> curl;    // k_curl_size²
     std::vector<glm::u8vec4> weather; // k_weather_size²
     // Fractional bits of the filter weights when sampled (0 = exact). Vulkan
@@ -87,6 +93,17 @@ struct Volumes {
 [[nodiscard]] glm::vec4 sample3d(const std::vector<glm::u8vec4>& texels, std::uint32_t size,
                                  glm::vec3 uvw, std::uint32_t sub_texel_bits = 0,
                                  float bias = 0.0F);
+// The next mip level of a power-of-two volume of edge `size`: each texel is
+// the mean of the 2x2x2 texels it covers, quantised back to UNORM8 (what
+// cloud_noise_mip.slang writes).
+[[nodiscard]] std::vector<glm::u8vec4> downsample_volume(const std::vector<glm::u8vec4>& texels,
+                                                         std::uint32_t size);
+
+// The detail volume sampled at a fractional mip level `lod` (0 = full
+// resolution; clamped to the chain): trilinear within the two nearest
+// levels, linear between them, as a sampler with a linear mip mode filters.
+[[nodiscard]] glm::vec4 sample_detail(const Volumes& v, glm::vec3 uvw, float lod);
+
 [[nodiscard]] glm::vec4 sample2d(const std::vector<glm::u8vec4>& texels, std::uint32_t size,
                                  glm::vec2 uv, std::uint32_t sub_texel_bits = 0,
                                  float bias = 0.0F);

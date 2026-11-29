@@ -29,6 +29,10 @@ namespace {
 namespace r = engine::renderer;
 namespace rhi = engine::rhi;
 
+// The cloud shadow map's texel (km): the footprint its samples stand for.
+constexpr float k_texel_km =
+    r::cloud_shadow_extent_m / static_cast<float>(r::cloud_shadow_resolution) * 0.001F;
+
 [[nodiscard]] r::CloudSettings overcast() {
     r::CloudSettings c;
     c.coverage = 0.6F;
@@ -97,11 +101,12 @@ TEST(CloudShadowFrame, SnapsToTexelsAndHoldsAtLowSun) {
     full.coverage = 1.0F;
     const glm::vec3 ground(0.0F, 0.2F, 0.0F);
     EXPECT_LT(r::cloud_reference::shadow_transmittance(layer_of(full, dusk.sun), noise(), ground,
-                                                       dusk.sun, r::cloud_shadow_steps),
+                                                       dusk.sun, r::cloud_shadow_steps,
+                                                       k_texel_km),
               0.2F);
     EXPECT_EQ(r::cloud_reference::shadow_transmittance(
                   layer_of(r::CloudSettings{.coverage = 0.0F}, dusk.sun), noise(), ground,
-                  dusk.sun, r::cloud_shadow_steps),
+                  dusk.sun, r::cloud_shadow_steps, k_texel_km),
               1.0F);
 }
 
@@ -147,7 +152,7 @@ TEST(GpuCloudShadow, MapMatchesTheCpuReference) {
             const float gpu = glm::unpackHalf1x16(h);
             const float ref = r::cloud_reference::shadow_transmittance(
                 layer, filtered, rel_km(f.texel_point(x, y), camera), f.sun,
-                r::cloud_shadow_steps);
+                r::cloud_shadow_steps, f.texel_m * 0.001F);
             errors.push_back(std::abs(gpu - ref));
             {
                 float env = 0.0F;
@@ -155,7 +160,8 @@ TEST(GpuCloudShadow, MapMatchesTheCpuReference) {
                     r::cloud_noise::Volumes& v = filtered;
                     v.filter_bias = b;
                     const float alt = r::cloud_reference::shadow_transmittance(
-                        layer, v, rel_km(f.texel_point(x, y), camera), f.sun, r::cloud_shadow_steps);
+                        layer, v, rel_km(f.texel_point(x, y), camera), f.sun, r::cloud_shadow_steps,
+                        f.texel_m * 0.001F);
                     v.filter_bias = 0.0F;
                     env = std::max(env, std::abs(alt - ref));
                 }

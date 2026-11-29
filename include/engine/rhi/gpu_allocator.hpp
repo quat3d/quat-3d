@@ -177,10 +177,12 @@ public:
     // once per frame; reusing `out` makes it allocation-free.
     void heap_stats(std::vector<GpuHeapStats>& out) const;
 
-    // A single-level VK_IMAGE_TYPE_3D image (e.g. a colour-grading LUT).
+    // A VK_IMAGE_TYPE_3D image (e.g. a colour-grading LUT), single-level
+    // unless `mip_levels` > 1 (each level halves all three dimensions).
     // Vulkan guarantees maxImageDimension3D >= 256.
     [[nodiscard]] std::expected<GpuImage, core::Error>
-    create_image_3d(VkFormat format, VkExtent3D extent, VkImageUsageFlags usage);
+    create_image_3d(VkFormat format, VkExtent3D extent, VkImageUsageFlags usage,
+                    std::uint32_t mip_levels = 1);
 
 private:
     VmaAllocator allocator_ = nullptr;
