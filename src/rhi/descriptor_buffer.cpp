@@ -1,5 +1,7 @@
 #include "engine/rhi/descriptor_buffer.hpp"
 
+#include <array>
+
 #include <algorithm>
 #include <cstdio>
 #include <utility>
@@ -245,8 +247,9 @@ DescriptorBuffer& DescriptorBuffer::operator=(DescriptorBuffer&& other) noexcept
 }
 
 void DescriptorBuffer::put_descriptor(std::uint32_t binding, const VkDescriptorGetInfoEXT& get,
-                                      std::size_t size) {
-    const VkDeviceSize offset = layout_->binding_offset(binding);
+                                      std::size_t size, std::uint32_t element) {
+    // Array elements are consecutive descriptors of the binding's type.
+    const VkDeviceSize offset = layout_->binding_offset(binding) + VkDeviceSize{element} * size;
     fns_->get_descriptor(device_->handle(), &get, size,
                          static_cast<char*>(buffer_.mapped()) + offset);
     // The buffer is host-random-access memory VMA may place in a
@@ -326,11 +329,13 @@ namespace {
 
 // Classic-path helper shared by the image/sampler writes.
 void write_classic_image_descriptor(VkDevice device, VkDescriptorSet set, std::uint32_t binding,
-                                    VkDescriptorType type, const VkDescriptorImageInfo& image) {
+                                    VkDescriptorType type, const VkDescriptorImageInfo& image,
+                                    std::uint32_t element = 0) {
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = set;
     write.dstBinding = binding;
+    write.dstArrayElement = element;
     write.descriptorCount = 1;
     write.descriptorType = type;
     write.pImageInfo = &image;
@@ -341,7 +346,7 @@ void write_classic_image_descriptor(VkDevice device, VkDescriptorSet set, std::u
 #endif
 
 void DescriptorBuffer::write_sampled_image(std::uint32_t binding, VkImageView view,
-                                           VkImageLayout layout) {
+                                           VkImageLayout layout, std::uint32_t element) {
     VkDescriptorImageInfo image{};
     image.sampler = VK_NULL_HANDLE;
     image.imageView = view;
@@ -350,7 +355,7 @@ void DescriptorBuffer::write_sampled_image(std::uint32_t binding, VkImageView vi
 #ifdef ENGINE_DESCRIPTOR_SETS_FALLBACK
     if (set_ != VK_NULL_HANDLE) {
         write_classic_image_descriptor(device_->handle(), set_, binding,
-                                       VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, image);
+                                       VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, image, element);
         return;
     }
 #endif
@@ -361,7 +366,7 @@ void DescriptorBuffer::write_sampled_image(std::uint32_t binding, VkImageView vi
     get.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
     get.data.pSampledImage = &image;
 
-    put_descriptor(binding, get, props.sampledImageDescriptorSize);
+    put_descriptor(binding, get, props.sampledImageDescriptorSize, element);
 }
 
 void DescriptorBuffer::write_storage_image(std::uint32_t binding, VkImageView view,
@@ -427,6 +432,37 @@ void DescriptorBuffer::bind(VkCommandBuffer cmd, VkPipelineBindPoint bind_point,
     const std::uint32_t buffer_index = 0;
     const VkDeviceSize offset = 0;
     fns_->cmd_set_offsets(cmd, bind_point, pipeline_layout, set, 1, &buffer_index, &offset);
+}
+
+void DescriptorBuffer::bind_sets(VkCommandBuffer cmd, VkPipelineBindPoint bind_point,
+                                 VkPipelineLayout pipeline_layout, std::uint32_t first_set,
+                                 std::span<const DescriptorBuffer* const> sets) {
+    if (sets.empty()) return;
+#ifdef ENGINE_DESCRIPTOR_SETS_FALLBACK
+    if (sets.front()->set_ != VK_NULL_HANDLE) {
+        for (std::size_t i = 0; i < sets.size(); ++i) {
+            sets[i]->bind(cmd, bind_point, pipeline_layout,
+                          first_set + static_cast<std::uint32_t>(i));
+        }
+        return;
+    }
+#endif
+    constexpr std::size_t k_max = 8;
+    std::array<VkDescriptorBufferBindingInfoEXT, k_max> infos{};
+    std::array<std::uint32_t, k_max> indices{};
+    std::array<VkDeviceSize, k_max> offsets{};
+    const std::size_t n = std::min(sets.size(), k_max);
+    for (std::size_t i = 0; i < n; ++i) {
+        infos[i].sType = VK_STRUCTURE_TYPE_DESCRIPTOR_BUFFER_BINDING_INFO_EXT;
+        infos[i].address = sets[i]->address_;
+        infos[i].usage = VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT |
+                         VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT;
+        indices[i] = static_cast<std::uint32_t>(i);
+    }
+    const DescriptorBufferFunctions& fns = *sets.front()->fns_;
+    fns.cmd_bind_buffers(cmd, static_cast<std::uint32_t>(n), infos.data());
+    fns.cmd_set_offsets(cmd, bind_point, pipeline_layout, first_set,
+                        static_cast<std::uint32_t>(n), indices.data(), offsets.data());
 }
 
 } // namespace engine::rhi

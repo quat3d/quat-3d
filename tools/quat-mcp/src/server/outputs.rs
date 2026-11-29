@@ -89,6 +89,18 @@ pub struct GroundHeights {
     pub generating: bool,
 }
 
+/// `terrain_status.far_field`: the coarse levels drawn out to the horizon.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FarFieldStatus {
+    /// Levels generated and drawn.
+    pub levels_loaded: u64,
+    /// Levels configured (`far_levels`).
+    pub levels_wanted: u64,
+    /// Distance drawn this frame, metres: the geometric horizon, capped by
+    /// `view_distance` and the far field's coverage.
+    pub horizon: f64,
+}
+
 /// `terrain_status`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct TerrainStatus {
@@ -118,6 +130,15 @@ pub struct TerrainStatus {
     /// Loaded bounds `{min, max}`, or null.
     #[serde(default)]
     pub bounds: Option<Value>,
+    /// The far field (R27.2): streamed worlds only.
+    #[serde(default)]
+    pub far_field: Option<FarFieldStatus>,
+    /// Terrain patches drawn for the camera (CDLOD).
+    #[serde(default)]
+    pub patches: Option<u64>,
+    /// Terrain triangles drawn for the camera.
+    #[serde(default)]
+    pub triangles: Option<u64>,
 }
 
 /// `physics_get_gravity` and `physics_set_gravity`.

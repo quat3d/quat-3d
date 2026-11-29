@@ -23,6 +23,7 @@
 // fly_camera_events.cpp with the app's SDL code; keys come from the frame's
 // sampled engine::input::DeviceState, so tests hold keys without SDL.
 
+#include <array>
 #include <optional>
 
 #include <entt/entity/entity.hpp>
@@ -48,6 +49,21 @@ struct FlyInputGate {
     bool wasd = true;
     bool arrows = true;
 };
+
+// Editor builds: which fly keys work this frame. WASD flies only during a
+// right-drag look (W/E/R switch the gizmo otherwise) or in character mode;
+// the arrows fly whenever the cursor is over the viewport. Text input freezes
+// both, except during a look: the look owns the keyboard, and the focused
+// field does not get its keys (#235).
+[[nodiscard]] FlyInputGate editor_fly_gate(bool editor_active, bool text_input, bool looking,
+                                           bool character_mode, bool viewport_hovered);
+// Editor builds: camera clicks belong to the Viewport panel; during a look
+// the camera keeps the mouse wherever the hidden cursor is.
+[[nodiscard]] bool editor_camera_accepts_clicks(bool editor_active, bool looking,
+                                                bool viewport_hovered);
+// Editor builds: a UI text field owns the keyboard (scripts read keys as
+// released), except during a look.
+[[nodiscard]] bool editor_keyboard_captured(bool text_input, bool looking);
 
 // This frame's movement keys as axes in [-1, 1] (+forward, +right, +up) and
 // whether Shift is held. Keys outside the gate read as released.
@@ -94,8 +110,11 @@ public:
 
     // Per frame, before the event pump: clears the accumulated mouse look.
     void begin_input();
-    // Mouse-look events (right button + motion). `accept_clicks` is false
-    // while the pointer is over editor UI rather than the viewport.
+    // Mouse-look events (right button + motion; a lost focus ends the look).
+    // `accept_clicks` is false while the pointer is over editor UI rather
+    // than the viewport. A look that ends on the button's release puts the
+    // cursor back where it began; one ended by focus loss does not (another
+    // application is in front).
     void handle_event(const SDL_Event& event, SDL_Window* window, bool accept_clicks);
     // Applies the accumulated mouse look to yaw / pitch.
     void apply_look();
@@ -135,6 +154,9 @@ public:
     [[nodiscard]] engine::scene::CameraMatrices matrices(float aspect) const;
 
     [[nodiscard]] bool looking() const { return looking_; }
+    // Where the cursor was (window coordinates) when the current or last
+    // look began; the cursor is put back there when the look ends (#235).
+    [[nodiscard]] std::array<float, 2> look_anchor() const { return look_anchor_; }
 
     glm::vec3 pos{0.0F};
     float     yaw = 0.0F;
@@ -150,13 +172,39 @@ public:
     float     speed_scale = 1.0F; // editor toolbar's camera speed multiplier
 
 private:
+    // Leaves relative mouse mode; with `restore_cursor`, warps the cursor
+    // back to look_anchor_.
+    void end_look(SDL_Window* window, bool restore_cursor);
+
     engine::scene::ClipRange auto_clip_{};
     float move_speed_ = 3.0F;
     bool  looking_ = false; // right mouse button held -> mouse-look active
     float look_dx_ = 0.0F;  // per-frame accumulated mouse-look delta
     float look_dy_ = 0.0F;
+    std::array<float, 2> look_anchor_{0.0F, 0.0F};
     ViewOwner    owner_ = ViewOwner::free_camera;
     entt::entity camera_entity_ = entt::null; // written by fly / follow / clip
 };
+
+// The UI side of a mouse look (the editor): its mouse / keyboard capture
+// follows the camera's look (#235).
+class LookUi {
+public:
+    LookUi() = default;
+    LookUi(const LookUi&) = delete;
+    LookUi& operator=(const LookUi&) = delete;
+    virtual ~LookUi() = default;
+    virtual void set_mouse_look(bool active, float x, float y) = 0;
+    virtual void process_event(const SDL_Event& event) = 0;
+};
+
+// One SDL event through the camera and the UI (`ui` null: no editor), in the
+// order that keeps a look's own events off the UI: the camera sees mouse and
+// focus events first; when it is looking after the event, the UI's capture is
+// set before the UI sees the event (so the press that starts a look is not a
+// UI click); when the event ended the look, the capture is cleared only after
+// the UI filtered it (so the release is not a context-menu click either).
+void route_look_event(FlyCamera& camera, LookUi* ui, const SDL_Event& event, SDL_Window* window,
+                      bool accept_clicks);
 
 } // namespace quat::app

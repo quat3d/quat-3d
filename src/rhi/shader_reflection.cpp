@@ -63,6 +63,16 @@ descriptor_type_from_type(const json& type, const std::string& context) {
     std::string access = "read";
     f.string("kind", kind).string("baseShape", shape).string("access", access);
     if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
+    // An array of resources (`Texture2D pages[N]`): the element's type.
+    if (kind == "array") {
+        JsonFields a(type, context, /*strict=*/false);
+        const json* element = a.raw("elementType");
+        if (auto ok = a.finish(); !ok) return std::unexpected(ok.error());
+        if (element == nullptr) {
+            return std::unexpected(core::Error{context + ": array without elementType"});
+        }
+        return descriptor_type_from_type(*element, context + ".elementType");
+    }
     if (kind == "constantBuffer") return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     if (kind == "samplerState")   return VK_DESCRIPTOR_TYPE_SAMPLER;
     if (kind == "resource") {
@@ -254,6 +264,13 @@ parse_reflection_json(std::string_view json_text) {
                     auto t = descriptor_type_from_type(*type, context + ".type");
                     if (!t) return std::unexpected(t.error());
                     db.type = *t;
+                    // Slang reports a resource array's size on its type.
+                    JsonFields ty(*type, context + ".type", /*strict=*/false);
+                    std::string type_kind;
+                    std::uint32_t elements = 0;
+                    ty.string("kind", type_kind).integer("elementCount", elements, 0, k_max_count);
+                    if (auto ok = ty.finish(); !ok) return std::unexpected(ok.error());
+                    if (type_kind == "array" && elements > 0) db.count = elements;
                 }
                 if (auto ok = p.finish(); !ok) return std::unexpected(ok.error());
                 refl.descriptor_bindings.push_back(std::move(db));

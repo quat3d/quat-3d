@@ -421,6 +421,36 @@ Heightmap generate(const TerrainParams& params, const std::atomic<bool>* cancel)
     return map;
 }
 
+Heightmap generate_region(const TerrainParams& params, glm::vec2 origin_m, float extent_m,
+                          std::uint32_t resolution, const std::atomic<bool>* cancel) {
+    if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) return {};
+    Heightmap map;
+    map.resolution = glm::max(resolution, 2U);
+    map.tile_size_m = extent_m;
+    map.heights.resize(static_cast<std::size_t>(map.resolution) * map.resolution);
+    const GradientNoise noise(noise_permutation(params.seed));
+    // Noise position of a point: base_frequency periods per tile, measured
+    // from tile (0,0)'s minimum corner (half a tile off the anchor).
+    const float per_m = params.base_frequency / glm::max(params.tile_size_m, 1e-3F);
+    const float half_tile = 0.5F * params.tile_size_m;
+    const float spacing = extent_m / static_cast<float>(map.resolution - 1);
+    const std::uint32_t res = map.resolution;
+    detail::parallel_rows(res, [&](std::uint32_t z) {
+        if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) return;
+        for (std::uint32_t x = 0; x < res; ++x) {
+            const glm::vec2 m(origin_m.x + static_cast<float>(x) * spacing + half_tile,
+                              origin_m.y + static_cast<float>(z) * spacing + half_tile);
+            map.heights[static_cast<std::size_t>(z) * res + x] =
+                compose_height(noise, m * per_m, params) * params.height_m;
+        }
+    });
+    if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) return {};
+    const auto [lo, hi] = std::ranges::minmax(map.heights);
+    map.min_height = lo;
+    map.max_height = hi;
+    return map;
+}
+
 std::future<Heightmap> generate_async(TerrainParams params, CancelToken cancel) {
     return std::async(std::launch::async, [params, cancel = std::move(cancel)] {
         QUAT_THREAD_NAME("terrain generator");

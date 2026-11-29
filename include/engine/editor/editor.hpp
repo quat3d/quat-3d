@@ -56,6 +56,7 @@ class ScriptRuntime;
 namespace engine::editor {
 
 class BehaviorPanel;
+class LookInputFilter;
 namespace shell {
 class EditorShell;
 }
@@ -236,7 +237,15 @@ public:
 
     // Forward an SDL event to ImGui. Call for every event, before the engine's
     // own handling; use wants_mouse()/wants_keyboard() to suppress game input.
+    // During a fly-look (set_mouse_look) mouse and keyboard events are kept
+    // from ImGui (issue #235).
     void process_event(const SDL_Event& event);
+    // The viewport camera's right-drag look owns the mouse (`active`): ImGui
+    // gets no mouse position, buttons or hover, and no keys, until it ends;
+    // then the mouse is handed back at (`x`, `y`), window coordinates, where
+    // the app warps the cursor back to. Idempotent.
+    void set_mouse_look(bool active, float x, float y);
+    [[nodiscard]] bool mouse_look() const;
     [[nodiscard]] bool wants_mouse() const;
     [[nodiscard]] bool wants_keyboard() const;
     // True only while a text field is being edited — gates game movement keys
@@ -292,6 +301,8 @@ private:
 
     bool initialized_ = false;
     bool font_atlas_changed_ = false;
+    int  mouse_look_saved_flags_ = 0; // ImGui config flags before the look
+    std::unique_ptr<LookInputFilter> look_filter_; // set_mouse_look, process_event
     bool frame_open_ = false; // begin_frame() ran, end_frame() / abandon_frame() not yet
     // Everything the UI keeps between frames (src/editor/shell/editor_shell.hpp).
     std::unique_ptr<shell::EditorShell> shell_;

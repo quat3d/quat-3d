@@ -86,7 +86,7 @@ std::expected<RainOcclusionMap, core::Error>
 RainOcclusionPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_index,
                                 const weather::RainOcclusionFrame& frame,
                                 const InstancedDrawList& casters,
-                                std::span<const ShadowCasterFn> extra_casters) {
+                                std::span<const ShadowCaster> extra_casters) {
     if (!valid()) return fail("not created");
     if (slot_index >= slots_.size()) return fail("frame slot out of range");
     Slot& slot = slots_[slot_index];
@@ -143,9 +143,14 @@ RainOcclusionPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_inde
     const rhi::ResourceHandle depth = out.depth;
     const VkDeviceAddress cascades_address =
         rhi::buffer_device_address(device_->handle(), slot.cascades);
-    (void)graph.add_pass("rain_occlusion", rhi::PassType::graphics)
-        .writes(depth, rhi::ResourceUsage::depth_attachment)
-        .execute([this, &slot, depth, extent, cascades_address,
+    rhi::RenderGraph::PassBuilder pass = graph.add_pass("rain_occlusion", rhi::PassType::graphics);
+    pass.writes(depth, rhi::ResourceUsage::depth_attachment);
+    // Extra casters (the terrain) draw GPU-written data: their reads order the
+    // map after the pass that writes it and make its writes visible.
+    for (const ShadowCaster& extra : extra_casters) {
+        for (const auto& [resource, usage] : extra.reads) pass.reads(resource, usage);
+    }
+    (void)pass.execute([this, &slot, depth, extent, cascades_address,
                   visible_address](rhi::PassContext& ctx) {
             const VkCommandBuffer cmd = ctx.cmd();
             VkRenderingAttachmentInfo att{};
@@ -187,8 +192,8 @@ RainOcclusionPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_inde
                     }
                 }
             }
-            for (const ShadowCasterFn& extra : slot.extra) {
-                if (extra) extra(cmd, 0, cascades_address);
+            for (const ShadowCaster& extra : slot.extra) {
+                if (extra) extra.record(cmd, 0, cascades_address);
             }
             vkCmdEndRendering(cmd);
         });

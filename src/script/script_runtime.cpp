@@ -56,14 +56,7 @@ Instance* Session::find(entt::entity e) {
 }
 
 void register_api(LuaVm& vm, ApiContext& ctx) {
-    register_math(vm);
-    register_entity(vm, ctx);
-    register_scene(vm, ctx);
-    register_services(vm, ctx);
-    register_input(vm, ctx);
-    register_spline(vm, ctx);
-    register_scatter(vm, ctx);
-    register_terrain(vm, ctx);
+    for (const ApiGroup& group : api_groups()) group.register_fn(vm, ctx);
 }
 
 } // namespace detail

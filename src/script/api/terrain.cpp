@@ -9,8 +9,8 @@
 
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/terrain_edits.hpp"
-#include "lua_vm.hpp"
-#include "script_api.hpp"
+#include "script/lua_vm.hpp"
+#include "script/script_api.hpp"
 
 namespace engine::script::detail {
 

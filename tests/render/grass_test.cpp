@@ -575,19 +575,11 @@ TEST(GpuGrass, GrowsOnTheTerrainPassSurface) {
     ASSERT_OK(gen);
     ASSERT_GT(gen->blades.size(), 1000U);
 
-    // Bilinear over texel centres at uv = local / size (clamped), as sampled.
+    // The terrain surface: texel i at i * metres-per-texel, bilinear between
+    // (Heightmap::sample — the same surface physics and the CDLOD terrain use).
     const auto rendered_height = [&](glm::vec2 xz) {
-        const glm::vec2 uv = (xz - tiles[0].origin_xz) / tiles[0].size_m;
-        const glm::vec2 t = glm::clamp(uv * static_cast<float>(map.resolution) - 0.5F,
-                                       glm::vec2(0.0F),
-                                       glm::vec2(static_cast<float>(map.resolution - 1)));
-        const glm::ivec2 i0(t);
-        const glm::vec2 f = t - glm::vec2(i0);
-        const float h00 = map.at(i0.x, i0.y);
-        const float h10 = map.at(i0.x + 1, i0.y);
-        const float h01 = map.at(i0.x, i0.y + 1);
-        const float h11 = map.at(i0.x + 1, i0.y + 1);
-        return anchor.y + glm::mix(glm::mix(h00, h10, f.x), glm::mix(h01, h11, f.x), f.y);
+        const glm::vec2 local = xz - tiles[0].origin_xz;
+        return anchor.y + map.sample(local.x, local.y);
     };
     for (const auto& bl : gen->blades) {
         const glm::vec2 local = glm::vec2(bl.root.x, bl.root.z) - tiles[0].origin_xz;

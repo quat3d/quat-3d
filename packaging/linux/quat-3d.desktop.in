@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=quat-3d
+GenericName=Game Engine Editor
+Comment=Edit and run quat-3d scenes
+Exec=@EXEC@
+Icon=quat-3d
+Terminal=false
+Categories=Development;Graphics;3DGraphics;
+StartupWMClass=quat-3d

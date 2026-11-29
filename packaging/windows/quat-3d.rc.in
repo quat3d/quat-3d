@@ -1,0 +1,5 @@
+// quat-3d's executable icon (#236), shown by Explorer, the taskbar and
+// Alt-Tab. Configured by cmake/QuatDesktop.cmake; the .ico is generated from
+// assets/branding/quat-3d.svg (scripts/gen-branding-icons.py). The first icon
+// group in an executable is the one Windows shows for it.
+1 ICON "@QUAT_ICON_ICO@"

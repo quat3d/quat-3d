@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include <SDL3/SDL.h>
@@ -60,6 +61,21 @@ std::optional<std::filesystem::path> user_input_file() {
     SDL_free(pref);
     return out;
 }
+
+#ifdef ENGINE_EDITOR
+// The editor as route_look_event's UI side.
+class EditorLookUi final : public LookUi {
+public:
+    explicit EditorLookUi(EditorBridge& editor) : editor_(editor) {}
+    void set_mouse_look(bool active, float x, float y) override {
+        editor_.set_mouse_look(active, x, y);
+    }
+    void process_event(const SDL_Event& event) override { editor_.process_event(event); }
+
+private:
+    EditorBridge& editor_;
+};
+#endif
 
 } // namespace
 
@@ -120,6 +136,11 @@ int Application::handle_gpu_fault_exit(const GpuFault& fault) {
 }
 
 bool Application::init_platform() {
+    // Before SDL_Init: the window's Wayland app_id / X11 WM_CLASS come from
+    // it, and the desktop matches them to the .desktop entry for the icon.
+    if (!SDL_SetAppMetadata(config_.window_title.c_str(), nullptr, config_.app_id.c_str())) {
+        std::fprintf(stderr, "[warn] SDL_SetAppMetadata failed: %s\n", SDL_GetError());
+    }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return false;
@@ -142,6 +163,14 @@ bool Application::init_platform() {
     }
     if (config_.window_icon) {
         if (auto icon = set_window_icon(platform_.window, *config_.window_icon); !icon) {
+            std::fprintf(stderr, "[warn] %s\n", icon.error().message.c_str());
+        }
+    } else if (std::error_code ec;
+               std::filesystem::is_regular_file(default_window_icon(data_root()), ec)) {
+        // The quat-3d icon, as on the executable and the app bundle (#236). A
+        // game package without the engine's assets simply has none.
+        if (auto icon = set_window_icon(platform_.window, default_window_icon(data_root()));
+            !icon) {
             std::fprintf(stderr, "[warn] %s\n", icon.error().message.c_str());
         }
     }
@@ -467,9 +496,17 @@ bool Application::pump_events() {
     bool running = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        // Mouse look first: the right-button press that starts a look over
+        // the viewport, and everything until its release, belong to the
+        // camera, not to the UI (#235; the order is route_look_event's).
+        bool    accept_clicks = true;
+        LookUi* look_ui = nullptr;
 #ifdef ENGINE_EDITOR
-        editor_.process_event(event);
+        accept_clicks = editor_.camera_accepts_clicks();
+        EditorLookUi editor_look_ui(editor_);
+        look_ui = &editor_look_ui;
 #endif
+        route_look_event(camera_, look_ui, event, platform_.window, accept_clicks);
         input_.process_event(event);
         switch (event.type) {
         case SDL_EVENT_QUIT:
@@ -488,16 +525,6 @@ bool Application::pump_events() {
         case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
             on_surface_event(event);
             break;
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        case SDL_EVENT_MOUSE_BUTTON_UP:
-        case SDL_EVENT_MOUSE_MOTION: {
-            bool accept_clicks = true;
-#ifdef ENGINE_EDITOR
-            accept_clicks = editor_.camera_accepts_clicks();
-#endif
-            camera_.handle_event(event, platform_.window, accept_clicks);
-            break;
-        }
         default:
             break;
         }
@@ -627,7 +654,7 @@ bool Application::run_frame() {
     if (remote_->take_camera_cut()) renderer_.reset_temporal();
     const FrameScene frame_scene = renderer_.gather(scene_, view, draw_extent, presented_);
 
-    world_.update_terrain(scene_, cam.position);
+    world_.update_terrain(scene_, cam.position, dt);
     camera_.pos.y += world_.take_demo_shift(); // the content moved onto the terrain (#7)
 #ifdef ENGINE_EDITOR
     editor_.handle_ground_click();

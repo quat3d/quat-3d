@@ -163,6 +163,12 @@ struct TerrainStatus {
     bool          has_bounds = false;  // some tile is loaded
     glm::vec3     bounds_min{0.0F};    // loaded tiles, anchor-relative
     glm::vec3     bounds_max{0.0F};
+    // R27.2 far field (streamed worlds): levels loaded / configured, and the
+    // distance the terrain is drawn to (0 without a far field).
+    std::uint32_t far_levels_loaded = 0;
+    std::uint32_t far_levels_wanted = 0;
+    float         horizon_m = 0.0F;
+    std::uint32_t patches = 0; // CDLOD patches drawn for the camera (512 triangles each)
 };
 
 // A render.screenshot request. With `camera`, the application renders one
