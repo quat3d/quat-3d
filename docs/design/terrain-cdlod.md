@@ -117,8 +117,9 @@ units, so a float position is good to about 1.5 cm.
 
 Depth stays the engine's standard Z (D32F, `view_clip.hpp`): the far plane
 follows the horizon (clamped to 200 km) and the near plane is far / 50000,
-clamped to [0.1, 2] m. A streamed world at altitude therefore has a 2 m near
-plane, and depth resolution at distance z is about z² · 2⁻²⁴ / near (300 m at
+clamped to [0.1, 2] m. A streamed world therefore has a 2 m near plane, from
+altitude and on the ground alike (the peak term alone is about 160 km for
+2 km of relief), and depth resolution at distance z is about z² · 2⁻²⁴ / near (300 m at
 100 km). Back-face culling hides most of what that could fight over. Reversed
 Z with an infinite far plane (R27.2.3) removes both limits.
 

@@ -217,7 +217,9 @@ sampled-image arrays, which every current desktop driver and MoltenVK provide
 Streamed worlds draw their terrain to the geometric horizon (up to about
 190 km from altitude) with standard depth, so the near clip plane grows with
 the far one: about 0.8 m with a 40 km far plane and up to 2 m beyond 100 km.
-Very close objects then clip; reversed-Z (ROADMAP R27.2.3) removes that.
+That includes cameras standing on the ground, since distant peaks stay
+visible from a valley floor (about 160 km for 2 km of relief). Very close
+objects then clip; reversed-Z (ROADMAP R27.2.3) removes that.
 
 ## Download a build
 
