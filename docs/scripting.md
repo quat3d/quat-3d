@@ -169,7 +169,8 @@ Children follow their parent immediately.
 ### Components
 
 Every component of the engine's codec can be read and written as a Lua
-table: `transform`, `primitive`, `instanced_mesh`, `scatter`, `point_light`,
+table: `transform`, `primitive`, `instanced_mesh`, `scatter`, `scatter_masks`,
+`scatter_brush`, `point_light`,
 `dir_light`, `camera`, `collider`, `rigidbody`, `character`, `nav_agent`,
 `behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `audio_source`,
 `audio_listener`, `animator` (edit only) and `mesh` (read only). Field names
@@ -324,6 +325,28 @@ for _, s in ipairs(spline.sample(self.entity, 6, { fit_to_ends = true })) do
     local lamp = scene.spawn({ name = "lamp", point_light = { radius = 8 } })
     lamp:set_position(s.position + s.right * (s.width * 0.5 + 0.3) + vec3(0, 2.5, 0))
 end
+```
+
+## `scatter`
+
+Paint scatter-brush layers (R9.5, [`scatter.md`](scatter.md)). The
+`scatter`, `scatter_masks` and `scatter_brush` components are edited through
+the codec like any other (`e:set("scatter", { area = "curve", curve = {...} })`).
+
+| Call | Notes |
+|---|---|
+| `scatter.stroke(e, centre, opts?)` | Appends a stroke to `e`'s `scatter_brush` (added when missing); `centre` is a world `vec3` (its y is ignored). `opts`: `op` (`"add"` or `"erase"`), `radius`, `density`, `strength`, `seed` (default: derived from the strokes so far). Returns the seed. Placements regenerate next frame. |
+| `scatter.undo(e, count?)` | Removes the last `count` (1) strokes; returns how many. The layer regenerates exactly as before them. |
+| `scatter.info(e)` | `{ instances, strokes, generation, warning? }`, or `nil` without a scatter or brush. |
+
+```lua
+-- A ring of flower clumps around this entity, then thin the middle one.
+local p = self.entity:position()
+for i = 0, 7 do
+    local a = i * math.pi / 4
+    scatter.stroke(self.entity, p + vec3(math.cos(a) * 6, 0, math.sin(a) * 6), { radius = 1.5, density = 2 })
+end
+scatter.stroke(self.entity, p, { op = "erase", radius = 3, strength = 0.5 })
 ```
 
 ## `time`, `log`, `print`

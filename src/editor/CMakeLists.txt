@@ -30,6 +30,7 @@ if(ENGINE_EDITOR)
         behavior_panel.cpp
         behavior_canvas.cpp
         inspector_world.cpp
+        scatter_inspector.cpp
         panels/console.cpp
         panels/inspector_parts.cpp
         panels/profiler.cpp
