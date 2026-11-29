@@ -144,8 +144,7 @@ public float height_fog_optical_depth(float4 height_fog, float y0, float dir_y, 
 // its fog, so the three meet without a step at any camera altitude.
 public float3 fog_sun_transmittance(Texture2D lut, SamplerState samp, float mu, float r) {
     float rr = r > 0.0 ? clamp(r, ATMOS_GROUND_RADIUS + 1e-4, ATMOS_TOP_RADIUS) : ATMOS_VIEW_HEIGHT;
-    return intersects_ground(rr, mu) ? float3(0.0, 0.0, 0.0)
-                                     : sample_transmittance(lut, samp, rr, mu);
+    return sun_transmittance_above_ground(lut, samp, rr, mu);
 }
 
 // Radius (km) of world height `y` (m) for a camera at radius `camera_r` and

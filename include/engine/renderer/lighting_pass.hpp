@@ -97,6 +97,15 @@ struct LightingTuning {
     // directional light; the background draws it back as an analytic disc
     // (angular diameter = the shadows' sun size) carrying the light's energy.
     bool hdri_sun_disc = false;
+    // R22.2.1: the HDR target's pre-exposure (photometry.hpp); every value
+    // the pass writes is multiplied by it.
+    float pre_exposure = 1.0F;
+    // The pre-exposure of the HDR the reflections were traced in (the
+    // previous frame's); divided out when they are sampled.
+    float reflection_pre_exposure = 1.0F;
+    // R27.4: the view radius (km) the sky-view LUT was computed from
+    // (AtmospherePass::skyview_radius_km; 0 = the reference height).
+    float skyview_radius_km = 0.0F;
 };
 
 class LightingPass {

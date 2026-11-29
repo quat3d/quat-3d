@@ -145,8 +145,7 @@ public float3 cloud_light_irradiance(Texture2D transmittance_lut, SamplerState l
                                      float4 light, float alt_km) {
     if (light.w <= 0.0) return float3(0.0, 0.0, 0.0);
     float r = clamp(ATMOS_GROUND_RADIUS + alt_km, ATMOS_GROUND_RADIUS, ATMOS_TOP_RADIUS);
-    if (intersects_ground(r, light.y)) return float3(0.0, 0.0, 0.0);
-    return light.w * sample_transmittance(transmittance_lut, lut_samp, r, light.y);
+    return light.w * sun_transmittance_above_ground(transmittance_lut, lut_samp, r, light.y);
 }
 
 // In-scattered radiance (per unit length, before the step integration) of
@@ -207,14 +206,15 @@ public float cloud_light_depth(CloudLayer L, Texture3D base, Texture3D detail, T
 
 // The sky's mean radiance over the upper hemisphere: four sky-view LUT
 // samples (zenith, and 30 degrees up toward, away from and across the sun).
-public float3 cloud_sky_ambient(Texture2D skyview, SamplerState samp, float3 sun) {
+// `view_r`: the LUT's view radius (km; AtmospherePass::skyview_radius_km).
+public float3 cloud_sky_ambient(Texture2D skyview, SamplerState samp, float3 sun, float view_r) {
     float3 h = normalize(float3(sun.x, 0.0, sun.z) + float3(1e-4, 0.0, 0.0));
     float3 side = float3(-h.z, 0.0, h.x);
     const float c30 = 0.8660254;
-    float3 a = sample_skyview(skyview, samp, float3(0.0, 1.0, 0.0), sun).rgb;
-    a += sample_skyview(skyview, samp, h * c30 + float3(0.0, 0.5, 0.0), sun).rgb;
-    a += sample_skyview(skyview, samp, -h * c30 + float3(0.0, 0.5, 0.0), sun).rgb;
-    a += sample_skyview(skyview, samp, side * c30 + float3(0.0, 0.5, 0.0), sun).rgb;
+    float3 a = sample_skyview(skyview, samp, float3(0.0, 1.0, 0.0), sun, view_r).rgb;
+    a += sample_skyview(skyview, samp, h * c30 + float3(0.0, 0.5, 0.0), sun, view_r).rgb;
+    a += sample_skyview(skyview, samp, -h * c30 + float3(0.0, 0.5, 0.0), sun, view_r).rgb;
+    a += sample_skyview(skyview, samp, side * c30 + float3(0.0, 0.5, 0.0), sun, view_r).rgb;
     return a * 0.25;
 }
 

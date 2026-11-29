@@ -38,6 +38,7 @@ constexpr std::array k_groups = {
     RenderSettingGroup{"fog", "Fog", "Volumetric height fog and fog volumes"},
     RenderSettingGroup{"atmosphere", "Atmosphere",
                        "The air's density and haze: sky colour and aerial perspective"},
+    RenderSettingGroup{"night_sky", "Night sky", "Stars of the world clock's sky"},
     RenderSettingGroup{"dof", "Depth of field", "Bokeh blur from the camera's lens and focus"},
     RenderSettingGroup{"motion_blur", "Motion blur", "Blur along motion over the camera's shutter"},
     RenderSettingGroup{"tonemap", "Tonemapping", "HDR to display mapping"},
@@ -57,12 +58,18 @@ constexpr std::array k_core_fields = {
     RenderSettingDesc{"exposure", "key", "key (mid-grey)", T::number, 0.01F, 1.0F, 0.18F, "",
                       "Brightness the average scene luminance is mapped to",
                       &field_ref<&S::exposure, &ExposureSettings::key>},
-    RenderSettingDesc{"exposure", "min_exposure", "min exposure", T::number, 0.001F, 64.0F, 0.05F,
-                      "x", "Lowest auto exposure multiplier (how far bright scenes darken)",
-                      &field_ref<&S::exposure, &ExposureSettings::min_exposure>},
-    RenderSettingDesc{"exposure", "max_exposure", "max exposure", T::number, 0.001F, 64.0F, 16.0F,
-                      "x", "Highest auto exposure multiplier (how far dark scenes brighten)",
-                      &field_ref<&S::exposure, &ExposureSettings::max_exposure>},
+    RenderSettingDesc{"exposure", "min_ev100", "min EV100", T::number, -20.0F, 30.0F, -14.0F,
+                      "EV", "Darkest scene auto exposure adapts to (a moonless night is ~-11)",
+                      &field_ref<&S::exposure, &ExposureSettings::min_ev100>},
+    RenderSettingDesc{"exposure", "max_ev100", "max EV100", T::number, -20.0F, 30.0F, 20.0F,
+                      "EV", "Brightest scene auto exposure adapts to (sunlit snow is ~16)",
+                      &field_ref<&S::exposure, &ExposureSettings::max_ev100>},
+    RenderSettingDesc{"exposure", "adaptive_key", "adaptive key", T::boolean, 0.0F, 1.0F, 1.0F,
+                      "", "Show dim scenes dimmer, as the eye sees them (Krawczyk et al. 2005)",
+                      &field_ref<&S::exposure, &ExposureSettings::adaptive_key>},
+    RenderSettingDesc{"exposure", "center_weight", "centre weighting", T::number, 0.0F, 1.0F,
+                      0.75F, "", "Meter the centre of the frame more than its edges; 0 = even",
+                      &field_ref<&S::exposure, &ExposureSettings::center_weight>},
     RenderSettingDesc{"exposure", "adaptation_s", "adaptation time", T::number, 0.05F, 10.0F, 1.1F,
                       "s", "Time constant of the eye adaptation",
                       &field_ref<&S::exposure, &ExposureSettings::adaptation_s>},
@@ -74,7 +81,7 @@ constexpr std::array k_core_fields = {
                       "Run the bloom pass",
                       &field_ref<&S::bloom, &BloomSettings::enabled>},
     RenderSettingDesc{"bloom", "threshold", "threshold", T::number, 0.0F, 8.0F, 1.0F, "",
-                      "HDR luminance above which highlights bloom",
+                      "pre-exposed luminance above which highlights bloom (1 = display white)",
                       &field_ref<&S::bloom, &BloomSettings::threshold>},
     RenderSettingDesc{"bloom", "knee", "knee", T::number, 0.0F, 1.0F, 0.6F, "",
                       "Soft transition width around the threshold",
@@ -95,8 +102,8 @@ constexpr std::array k_core_fields = {
     // ---- upscaler ----
     RenderSettingDesc{"upscaler", "mode", "mode", T::choice, 0.0F,
                       static_cast<float>(upscaler_mode_names.size() - 1), 0.0F, "",
-                      "Render scale per axis: native_aa 1, quality 1/1.5, balanced 1/1.7, "
-                      "performance 1/2 (needs TAA on)",
+                      "Render scale per axis: auto (quality at pixel density >= 1.5, else native), "
+                      "native_aa 1, quality 1/1.5, balanced 1/1.7, performance 1/2 (needs TAA)",
                       &field_ref<&S::upscaler, &UpscalerSettings::mode>, upscaler_mode_names},
     RenderSettingDesc{"upscaler", "render_scale", "scale override", T::number, 0.0F, 1.0F, 0.0F,
                       "x", "Overrides the mode's render scale per axis when above 0 (min 0.25)",
@@ -374,19 +381,37 @@ constexpr std::array k_core_fields = {
                       FogSettings{}.max_distance_m, "m",
                       "Range of the froxel volume; analytic fog beyond",
                       &field_ref<&S::fog, &FogSettings::max_distance_m>},
+    // ---- night sky (R22.2.1) ----
+    RenderSettingDesc{"night_sky", "stars", "stars", T::boolean, 0.0F, 1.0F, 1.0F, "",
+                      "Draw the bright star catalogue (needs the world clock)",
+                      &field_ref<&S::night_sky, &NightSkySettings::stars>},
+    RenderSettingDesc{"night_sky", "scintillation", "twinkle", T::number, 0.0F, 4.0F, 1.0F, "",
+                      "Strength of star twinkling (grows toward the horizon); 0 = steady",
+                      &field_ref<&S::night_sky, &NightSkySettings::scintillation>},
 };
 
 constexpr auto k_fields =
     concat_fields(concat_fields(k_core_fields, k_atmosphere_fields), k_post_fields);
 
-// Keys of the pre-R12 single shadow map (one orthographic box), still
-// accepted from older scene files and clients.
+// Retired keys still accepted from older scene files and clients: the
+// pre-R12 single shadow map (one orthographic box) and the pre-R22.2.1
+// auto-exposure multiplier clamps.
 constexpr std::array k_deprecated = {
     DeprecatedRenderSetting{"shadows", "extent_m",
                             "replaced by max_distance (the cascades follow the camera)"},
     DeprecatedRenderSetting{"shadows", "depth_bias", "replaced by depth_bias_texels"},
     DeprecatedRenderSetting{"shadows", "slope_bias",
                             "replaced by the per-tap receiver-plane bias and normal_bias_texels"},
+    // R22.2.1: the old exposure-multiplier clamps were relative to the
+    // pre-photometric scale, so no value converts; reject them by name.
+    DeprecatedRenderSetting{"exposure", "min_exposure",
+                            "was replaced by max_ev100 in R22.2.1 (the brightest scene auto "
+                            "exposure follows, in EV100, default 20; sunlit snow is ~16)",
+                            true},
+    DeprecatedRenderSetting{"exposure", "max_exposure",
+                            "was replaced by min_ev100 in R22.2.1 (the darkest scene auto "
+                            "exposure follows, in EV100, default -14; a moonless night is ~-11)",
+                            true},
 };
 
 } // namespace

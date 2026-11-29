@@ -25,6 +25,7 @@
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/core/profile.hpp"
+#include "engine/renderer/photometry.hpp"
 #include "engine/renderer/ibl_pass.hpp"
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/rhi/device.hpp"
@@ -180,7 +181,8 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
              .view<const engine::scene::Transform, const engine::scene::PointLight>()
              .each()) {
         out.point_lights.push_back(engine::renderer::make_point_light(
-            glm::vec3(t.world[3]), pl.radius, pl.color, pl.intensity));
+            glm::vec3(t.world[3]), pl.radius, pl.color,
+            engine::renderer::photometry::point_light_units(pl.lumens)));
     }
 
     // Build the draw list, collecting per-skinned-entity skinning work. A
@@ -280,6 +282,11 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
 
     // R13.1: the weather this frame renders.
     out.has_weather = engine::scene::frame_weather(scene.registry(), out.weather);
+    // R22.1: the world clock's sky (stars, Moon, the night ground).
+    for (const entt::entity e : scene.registry().view<const engine::astro::SkyState>()) {
+        out.sky = scene.registry().get<const engine::astro::SkyState>(e);
+        break;
+    }
     weather_ = out.weather;
     has_weather_ = out.has_weather;
     camera_pos_ = cam.position;
@@ -302,7 +309,12 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // R11: the scene renders at render_extent; the upscaler resolves to
     // draw_extent, where post-processing and the UI run.
     const VkExtent2D render_extent = fs.render_extent;
+    render_extent_ = render_extent;
     apply_texture_lod_bias(fr, render_extent, draw_extent);
+    // R22.2.1: every light this frame writes into the HDR is pre-exposed.
+    // SSR reads the previous frame's HDR, pre-exposed with the previous value.
+    previous_pre_exposure_ = pre_exposure_;
+    pre_exposure_ = choose_pre_exposure(in, fr);
     const auto atmos_skyview = [&]() {
         return atmosphere_ ? atmosphere_->skyview_view() : VK_NULL_HANDLE;
     };
@@ -325,7 +337,8 @@ bool FrameRenderer::record(const FrameInputs& in) {
         const engine::renderer::AtmosphereView atmos_view{
             engine::renderer::make_atmosphere_medium(settings_.atmosphere),
             engine::renderer::atmosphere_camera_radius_km(settings_.atmosphere, cam.position.y)};
-        if (auto r = atmosphere_->add_skyview_update_to_graph(graph, sun_to, atmos_view); !r) {
+        if (auto r = atmosphere_->add_skyview_update_to_graph(graph, sun_to, sky_lights(fs),
+                                                                atmos_view); !r) {
             std::fprintf(stderr, "[warn] sky-view update: %s\n", r.error().message.c_str());
         }
     }
@@ -468,6 +481,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
         fs.weather,
         in.terrain != nullptr ? in.terrain_snowline : engine::renderer::k_no_snowline_m);
     tuning.cloud_shadow = cloud_shadow;
+    tuning.pre_exposure = pre_exposure_;
+    tuning.reflection_pre_exposure = previous_pre_exposure_;
+    tuning.skyview_radius_km = atmosphere_ ? atmosphere_->skyview_radius_km() : 0.0F;
     auto hdr = fr.lighting.add_to_graph(graph, *gbuffer, render_extent, fs.light,
                                         fs.jittered_inv_vp, cam.position, occlusion, clustered,
                                         /*enable_sky=*/true, ibl_views, atmos_skyview(),
@@ -476,6 +492,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
         std::fprintf(stderr, "[fatal] lighting pass: %s\n", hdr.error().message.c_str());
         return false;
     }
+    // R22.2.1: the stars over the sky, before anything blends over it (the
+    // volumetrics composite below covers them with the clouds).
+    add_star_field(graph, in, *gbuffer, *hdr);
     // R13.3 / R13.4: aerial perspective, volumetric clouds and fog over the
     // lit image (frame_volumetrics.cpp), before the transparents.
     add_volumetrics(graph, fs, cam, *gbuffer, *hdr, occlusion.shadows, cloud_shadow, clustered,
@@ -483,6 +502,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // Forward-blend transparent geometry over the lit HDR, depth-tested
     // against the opaque GBuffer depth.
     if (!fs.transparent_draws.empty()) {
+        fr.transparent.set_pre_exposure(pre_exposure_);
         if (auto r = fr.transparent.add_to_graph(graph, *hdr, gbuffer->depth, render_extent,
                                                  fs.jittered_vp, fs.light, cam.position,
                                                  fs.transparent_draws, ibl_views, clustered,
@@ -498,7 +518,8 @@ bool FrameRenderer::record(const FrameInputs& in) {
     if (in.particles != nullptr) {
         in.particles->add_to_graph(graph, *in.registry,
                                    {frame_, &*gbuffer, *hdr, &clustered, &cam, fs.jittered_vp,
-                                    fs.light, render_extent, in.sim_dt, frame_media()});
+                                    fs.light, render_extent, in.sim_dt, pre_exposure_,
+                                    frame_media()});
     }
     // R21: this frame's lit HDR is what next frame's reflections show.
     add_reflection_color(graph, *hdr);
@@ -527,8 +548,12 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // Auto-exposure: measure the (post-bloom) HDR luminance and adapt over
     // time. It keeps measuring in manual mode, so switching back to auto
     // starts from the current scene instead of a stale value.
-    if (auto r = fr.exposure.add_to_graph(graph, *hdr, draw_extent, in.dt,
-                                          settings.exposure.adaptation_s);
+    // A camera cut / new scene meters afresh instead of adapting from the
+    // previous shot.
+    engine::renderer::ExposureMetering metering =
+        engine::renderer::ExposureMetering::from(settings.exposure, pre_exposure_);
+    metering.reset = fs.reset_history;
+    if (auto r = fr.exposure.add_to_graph(graph, *hdr, draw_extent, in.dt, metering);
         !r) {
         std::fprintf(stderr, "[fatal] exposure pass: %s\n", r.error().message.c_str());
         return false;

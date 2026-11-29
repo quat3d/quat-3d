@@ -1,6 +1,7 @@
 // Physically based atmosphere LUTs, read back after ensure_skyview with a high
 // sun: the transmittance LUT reddens long horizon paths relative to the
-// zenith, and the sky-view LUT is blue above the horizon and darker below.
+// zenith, and the sky-view LUT is blue above the horizon and ground-coloured
+// below.
 
 #include <cstddef>
 #include <cstdint>
@@ -94,10 +95,10 @@ TEST(GpuAtmosphere, SkyAboveTheHorizonIsBlue) {
     EXPECT_GT(up.b, up.r);
 }
 
-// Below the horizon is the ground, not the sky: with the horizon mapped from
-// the view height (R27.4, as #127; the old 179.5 deg mapping put the sky
-// row checked here near the horizon), a sunlit ground can outshine the high
-// sky in blue, but it is far less blue than the sky. Same test as #127's.
+// Below the horizon is the lit ground, not more sky: under a high sun it is
+// far less blue than the sky. (Not dimmer: sunlit ground of albedo 0.24 is
+// as bright as a clear zenith sky, ~7000 cd/m²; R22.2.1 fixed the sky-view
+// mapping that had every ground ray read the nadir row.)
 TEST(GpuAtmosphere, BelowTheHorizonIsTheGroundNotTheSky) {
     QUAT_REQUIRE_GPU(g);
     const auto& l = luts(*g);

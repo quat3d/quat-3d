@@ -11,6 +11,7 @@
 import atmosphere;
 import cloud_noise;
 import clouds;
+import hdr;        // hdr_store
 import ibl_common;
 import sky;
 
@@ -19,7 +20,8 @@ static const float SKY_LUT_BRIGHTNESS = 8.0;
 
 struct BakeParams {
     float4 sun_dir;  // xyz = direction to the sun, w = 1 to use the LUT sky
-    float4 cloud_a;  // x = cloud march steps (0 = no clouds), yzw unused
+    float4 cloud_a;  // x = cloud march steps (0 = no clouds), y = the sky-view LUT's view
+                     // radius (km; 0 = the reference height, R27.4), zw unused
     float4 cloud_b;  // unused
     uint   face_size;   // pixels per cube face edge
     uint   face_offset; // first cube face this dispatch covers (dynamic IBL
@@ -54,16 +56,28 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 dir = cube_dir(face, uv);
     float3 sun = normalize(pc.sun_dir.xyz);
 
+    // The maps hold radiance * 2^-e with e in alpha (decode_ibl, lib
+    // hdr), e the sky-view LUT's own exponent: a moonless night
+    // (~1e-8 HDR units) and noon both sit near 1 in RGBA16F (R22.2.1). The
+    // first dispatch of a bake (face 0, tile 0) reads e from the LUT; the
+    // dynamic probe's later steps read it back from that dispatch's texel,
+    // so one cycle never mixes exponents while the LUT updates.
+    float e = 0.0;
+    if (pc.sun_dir.w > 0.5) {
+        bool first = pc.face_offset == 0 && pc.tile_x == 0 && pc.tile_y == 0;
+        e = first ? g_skyview.Load(int3(0, 0, 0)).a : g_out[uint3(0, 0, 0)].a;
+    }
+
     float3 radiance;
     if (pc.sun_dir.w > 0.5) {
         // Atmosphere from the LUT + the volumetric clouds marched per texel
         // (no temporal accumulation here: the convolutions that follow
         // integrate the per-texel jitter away).
-        float3 sky_rgb = sample_skyview(g_skyview, g_samp, dir, sun).rgb;
+        float3 sky_rgb = sample_skyview(g_skyview, g_samp, dir, sun, pc.cloud_a.y).rgb;
         float4 clouds = float4(0.0, 0.0, 0.0, 1.0);
         if (pc.cloud_a.x > 0.5) {
             CloudLayer L = g_layer;
-            float3 ambient_top = cloud_sky_ambient(g_skyview, g_samp, sun);
+            float3 ambient_top = cloud_sky_ambient(g_skyview, g_samp, sun, pc.cloud_a.y);
             float jitter = interleaved_gradient_noise(float2(px.x + face * pc.face_size, px.y));
             CloudRay ray = march_cloud_layer(L, g_base, g_detail, g_curl, g_weather,
                                              g_noise_sampler, g_transmittance, g_samp, dir, 1.0e9,
@@ -91,11 +105,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float cos_sun = dot(dir, sun);
         if (cos_sun > 0.9998) {
             float3 sun_trans =
-                sample_transmittance(g_transmittance, g_samp, ATMOS_VIEW_HEIGHT, sun.y);
+                sun_transmittance_above_ground(g_transmittance, g_samp, ATMOS_VIEW_HEIGHT, sun.y);
             radiance += sun_trans * clouds.a * 80.0 * smoothstep(0.9998, 0.99995, cos_sun);
         }
     } else {
         radiance = sky(dir, sun);
     }
-    g_out[uint3(px, face)] = float4(radiance, 1.0);
+    // The sun disc and bright emitters can exceed half range even scaled.
+    g_out[uint3(px, face)] = float4(hdr_store(radiance * exp2(-e)), e);
 }

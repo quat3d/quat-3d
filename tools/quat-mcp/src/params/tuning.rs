@@ -57,6 +57,8 @@ pub enum SettingsGroup {
     Clouds,
     Fog,
     Atmosphere,
+    #[serde(rename = "night_sky")]
+    NightSky,
     Dof,
     #[serde(rename = "motion_blur")]
     MotionBlur,
@@ -85,12 +87,18 @@ pub struct ExposureParams {
     /// Mid-grey the average scene luminance maps to, 0.01..1 (default 0.18).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<f64>,
-    /// Lowest auto exposure multiplier, 0.001..64 (default 0.05).
+    /// Darkest scene auto exposure adapts to, in EV100, -20..30 (default -14; a moonless night is about -11).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_exposure: Option<f64>,
-    /// Highest auto exposure multiplier, 0.001..64 (default 16).
+    pub min_ev100: Option<f64>,
+    /// Brightest scene auto exposure adapts to, in EV100, -20..30 (default 20; sunlit snow is about 16).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_exposure: Option<f64>,
+    pub max_ev100: Option<f64>,
+    /// Show dim scenes dimmer, as the eye sees them (default true); false = always `key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptive_key: Option<bool>,
+    /// Meter the centre of the frame more than its edges, 0..1 (default 0.75; 0 = even metering).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center_weight: Option<f64>,
     /// Eye adaptation time constant in seconds, 0.05..10 (default 1.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adaptation_s: Option<f64>,
@@ -101,11 +109,23 @@ pub struct ExposureParams {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct NightSkyParams {
+    /// Draw the bright star catalogue (needs the world clock).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stars: Option<bool>,
+    /// Star twinkling strength, 0..4 (default 1; 0 = steady).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scintillation: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BloomParams {
     /// Run the bloom pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
-    /// HDR luminance above which highlights glow, 0..8 (default 1).
+    /// Pre-exposed luminance above which highlights glow, 0..8 (default 1;
+    /// 1 is display white at the current exposure).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold: Option<f64>,
     /// Softness of the threshold, 0..1 (default 0.6).
@@ -134,6 +154,8 @@ pub struct TaaParams {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UpscalerMode {
+    /// `quality` when the window's pixel density is >= 1.5 (Retina, scaled Wayland), else `native_aa`.
+    Auto,
     /// Full resolution, anti-aliasing only.
     NativeAa,
     /// Render scale 1/1.5 per axis.
@@ -157,7 +179,7 @@ pub enum UpscalerBackend {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpscalerParams {
-    /// Render resolution (needs `taa.enabled`): `native_aa` (default), `quality`, `balanced` or `performance`.
+    /// Render resolution (needs `taa.enabled`): `auto` (default), `native_aa`, `quality`, `balanced` or `performance`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<UpscalerMode>,
     /// Render scale per axis overriding the mode when above 0, 0..1 (min effective 0.25; default 0 = off).
@@ -348,7 +370,7 @@ pub struct SsrParams {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenderSettingsSetParams {
-    /// Exposure: auto / manual, compensation in EV, auto-exposure limits.
+    /// Exposure: auto / manual, compensation in EV, auto-exposure range in EV100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exposure: Option<ExposureParams>,
     /// Bloom (glow around bright highlights).
@@ -387,6 +409,9 @@ pub struct RenderSettingsSetParams {
     /// The air's medium: sky colour and aerial perspective (R27.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atmosphere: Option<AtmosphereParams>,
+    /// Stars of the world clock's night sky.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub night_sky: Option<NightSkyParams>,
     /// Depth of field from the active camera's lens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dof: Option<DofParams>,
@@ -421,6 +446,7 @@ impl RenderSettingsSetParams {
             && self.clouds.is_none()
             && self.fog.is_none()
             && self.atmosphere.is_none()
+            && self.night_sky.is_none()
             && self.dof.is_none()
             && self.motion_blur.is_none()
             && self.tonemap.is_none()
@@ -434,7 +460,7 @@ impl RenderSettingsSetParams {
 #[serde(rename_all = "snake_case")]
 pub enum MaterialField {
     BaseColor,
-    Emissive,
+    EmissiveNits,
     Metallic,
     Roughness,
     OcclusionStrength,
@@ -456,9 +482,9 @@ pub struct MaterialValues {
     /// Base colour: "#rrggbb" / "#rrggbbaa" (sRGB) or linear [r, g, b(, a)] in 0..1; alpha < 1 on a primitive makes it translucent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_color: Option<Color>,
-    /// Emitted light: linear [r, g, b] >= 0 (HDR, may exceed 1) or "#rrggbb".
+    /// Emitted luminance in cd/m² (nits), linear [r, g, b]: ~100 a lit sign, ~1000 a lamp shade, ~10000 a fluorescent tube.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub emissive: Option<Color>,
+    pub emissive_nits: Option<Color>,
     /// 0 = dielectric (plastic, wood, stone), 1 = metal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metallic: Option<f64>,

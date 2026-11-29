@@ -136,7 +136,9 @@ VsOut vertex_main(uint vertex_id : SV_VertexID) {
     } else {
         rgb *= e.render.y;
     }
-    o.color = float4(rgb, color.a);
+    // Pre-exposed like every light written into the HDR (R22.2.1); the
+    // media are stored pre-exposed too.
+    o.color = float4(rgb * g_frame.sun_color.w, color.a);
     float2 screen_uv = saturate(o.position.xy / max(o.position.w, 1e-4) * 0.5 + 0.5);
     o.media = media_in_front(g_media, g_media_ap, g_media_fog, g_media_irradiance,
                              g_media_transmittance, g_sampler, screen_uv, world_pos);

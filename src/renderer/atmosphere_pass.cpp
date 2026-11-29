@@ -1,5 +1,6 @@
 #include "engine/renderer/atmosphere_pass.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <string>
@@ -25,15 +26,21 @@ constexpr std::uint32_t kMultiScatterSize = 32;
 constexpr std::uint32_t kSkyViewW = AtmospherePass::skyview_extent.width;
 constexpr std::uint32_t kSkyViewH = AtmospherePass::skyview_extent.height;
 
-// Mirrors PushConstants in atmos_skyview.slang (96 bytes).
+constexpr VkFormat kIrradianceFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+// lib/atmosphere.slang SKY_IRRADIANCE_TEXELS.
+constexpr std::uint32_t kIrradianceW = AtmospherePass::sky_irradiance_extent.width;
+
+// Mirrors PushConstants in atmos_skyview.slang (112 bytes).
 struct SkyViewPush {
-    glm::vec4           sun_direction{0.0F}; // xyz toward the sun
-    glm::vec4           view{0.0F};          // x camera radius (km)
+    glm::vec4           sun_direction{0.0F};  // xyz toward the sun, w relative irradiance
+    glm::vec4           moon_direction{0.0F}; // xyz toward the Moon, w relative irradiance
+    glm::vec4           night{0.0F};          // x night-sky floor (relative), y view radius (km)
     AtmosphereMediumGpu medium{};
 };
-static_assert(sizeof(SkyViewPush) == 96, "must match atmos_skyview.slang");
+static_assert(sizeof(SkyViewPush) == 112, "must match atmos_skyview.slang");
 
-// Mirrors MediumPush in atmos_transmittance / atmos_multiscatter.slang.
+// Mirrors the medium push of atmos_transmittance / atmos_multiscatter /
+// atmos_sky_irradiance.slang.
 struct MediumPush {
     AtmosphereMediumGpu medium{};
 };
@@ -54,6 +61,22 @@ constexpr VkPipelineStageFlags2 k_sample_stages = VK_PIPELINE_STAGE_2_VERTEX_SHA
 [[nodiscard]] bool same_static_medium(const AtmosphereMediumGpu& a, const AtmosphereMediumGpu& b) {
     return a.rayleigh == b.rayleigh && glm::vec3(a.mie) == glm::vec3(b.mie) && a.ozone == b.ozone &&
            a.ground == b.ground; // the multiple-scattering LUT's ground bounce
+}
+
+[[nodiscard]] float finite_nonneg(float v) { return std::isfinite(v) ? std::max(v, 0.0F) : 0.0F; }
+
+[[nodiscard]] SkyViewPush make_push(const glm::vec3& sun, const SkyLights& lights,
+                                    const AtmosphereView& view) {
+    SkyViewPush push{};
+    push.sun_direction = glm::vec4(sun, finite_nonneg(lights.sun_irradiance));
+    glm::vec3 moon = lights.moon_direction;
+    const float len = glm::length(moon);
+    moon = std::isfinite(len) && len > 1e-6F ? moon / len : glm::vec3(0.0F, -1.0F, 0.0F);
+    push.moon_direction = glm::vec4(moon, finite_nonneg(lights.moon_irradiance));
+    push.night = glm::vec4(finite_nonneg(lights.night_irradiance), view.camera_radius_km, 0.0F,
+                           0.0F);
+    push.medium = view.medium;
+    return push;
 }
 
 [[nodiscard]] std::expected<rhi::ManagedPipeline, core::Error>
@@ -155,17 +178,28 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         {0, 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kComputeStage},
         {0, 2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kComputeStage},
     }};
-    const std::array<DescriptorBinding, 4> sky_b{{
+    // Sky irradiance: transmittance, multiple scattering, sampler, output.
+    const std::array<DescriptorBinding, 4> irr_b{{
         {0, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
         {0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
         {0, 2, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kComputeStage},
         {0, 3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kComputeStage},
+    }};
+    // Sky view: the same, plus the sky irradiance LUT (ground lighting).
+    const std::array<DescriptorBinding, 5> sky_b{{
+        {0, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
+        {0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
+        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kComputeStage},
+        {0, 3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kComputeStage},
+        {0, 4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
     }};
 
     auto trans_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, lut_b);
     if (!trans_layout) return std::unexpected(trans_layout.error());
     auto ms_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, ms_b);
     if (!ms_layout) return std::unexpected(ms_layout.error());
+    auto irr_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, irr_b);
+    if (!irr_layout) return std::unexpected(irr_layout.error());
     auto sky_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, sky_b);
     if (!sky_layout) return std::unexpected(sky_layout.error());
 
@@ -175,6 +209,9 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto ms_pipe = make_pipeline(cache, cooked_shader_dir + "/atmos_multiscatter.spv",
                                  *ms_layout, sizeof(MediumPush));
     if (!ms_pipe) return std::unexpected(ms_pipe.error());
+    auto irr_pipe = make_pipeline(cache, cooked_shader_dir + "/atmos_sky_irradiance.spv",
+                                  *irr_layout, sizeof(MediumPush));
+    if (!irr_pipe) return std::unexpected(irr_pipe.error());
     auto sky_pipe = make_pipeline(cache, cooked_shader_dir + "/atmos_skyview.spv",
                                   *sky_layout, sizeof(SkyViewPush));
     if (!sky_pipe) return std::unexpected(sky_pipe.error());
@@ -190,6 +227,9 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!ms_img) return std::unexpected(ms_img.error());
     auto sky_img = allocator.create_image(kLutFormat, {kSkyViewW, kSkyViewH}, lut_usage);
     if (!sky_img) return std::unexpected(sky_img.error());
+    auto irr_img = allocator.create_image(kIrradianceFormat, {kIrradianceW, 1}, lut_usage);
+    if (!irr_img) return std::unexpected(irr_img.error());
+    out.sky_irradiance_ = std::move(*irr_img);
     out.transmittance_ = std::move(*trans_img);
     out.multiscatter_ = std::move(*ms_img);
     out.skyview_ = std::move(*sky_img);
@@ -201,6 +241,9 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto mv = rhi::create_image_view(dev, out.multiscatter_.handle(), kLutFormat);
     if (!mv) return std::unexpected(mv.error());
     out.multiscatter_view_ = std::move(*mv);
+    auto iv = rhi::create_image_view(dev, out.sky_irradiance_.handle(), kIrradianceFormat);
+    if (!iv) return std::unexpected(iv.error());
+    out.sky_irradiance_view_ = std::move(*iv);
     auto sv = rhi::create_image_view(dev, out.skyview_.handle(), kLutFormat);
     if (!sv) return std::unexpected(sv.error());
     out.skyview_view_ = std::move(*sv);
@@ -215,8 +258,11 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.multiscatter_pipeline_ = std::move(*ms_pipe);
     out.skyview_layout_ = std::move(*sky_layout);
     out.skyview_pipeline_ = std::move(*sky_pipe);
+    out.sky_irradiance_layout_ = std::move(*irr_layout);
+    out.sky_irradiance_pipeline_ = std::move(*irr_pipe);
 
-    // Static LUTs: transmittance, then multiple scattering (reads it). The
+    // Static LUTs: transmittance, then multiple scattering (reads it), then
+    // the sky irradiance (reads both). The
     // descriptor buffers live only inside this scope — written, used in one
     // blocking submit, discarded — so the buffers never dangle when `out`
     // moves (DescriptorBuffer keeps pointers into its creator). Rebakes
@@ -227,16 +273,23 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto ms_db =
         rhi::DescriptorBuffer::create(device, allocator, out.db_fns_, out.multiscatter_layout_);
     if (!ms_db) return std::unexpected(ms_db.error());
+    auto irr_db =
+        rhi::DescriptorBuffer::create(device, allocator, out.db_fns_, out.sky_irradiance_layout_);
+    if (!irr_db) return std::unexpected(irr_db.error());
     constexpr VkImageLayout gen = VK_IMAGE_LAYOUT_GENERAL;
     constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     trans_db->write_storage_image(0, out.transmittance_view_.handle(), gen);
     ms_db->write_sampled_image(0, out.transmittance_view_.handle(), ro);
     ms_db->write_sampler(1, out.sampler_.handle());
     ms_db->write_storage_image(2, out.multiscatter_view_.handle(), gen);
+    irr_db->write_sampled_image(0, out.transmittance_view_.handle(), ro);
+    irr_db->write_sampled_image(1, out.multiscatter_view_.handle(), ro);
+    irr_db->write_sampler(2, out.sampler_.handle());
+    irr_db->write_storage_image(3, out.sky_irradiance_view_.handle(), gen);
 
     const VkImage sky_image = out.skyview_.handle();
     auto baked = submit_blocking(device, [&](VkCommandBuffer cmd) {
-        out.record_static_bake(cmd, *trans_db, *ms_db, medium, VK_IMAGE_LAYOUT_UNDEFINED);
+        out.record_static_bake(cmd, *trans_db, *ms_db, *irr_db, medium, VK_IMAGE_LAYOUT_UNDEFINED);
         // The sky-view image starts in SHADER_READ_ONLY (black is fine until
         // the first ensure_skyview) so the lighting pass can always bind it.
         transition(cmd, sky_image, VK_IMAGE_LAYOUT_UNDEFINED, ro,
@@ -250,6 +303,7 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
 
 void AtmospherePass::record_static_bake(VkCommandBuffer cmd, const rhi::DescriptorBuffer& trans_db,
                                         const rhi::DescriptorBuffer& ms_db,
+                                        const rhi::DescriptorBuffer& irr_db,
                                         const AtmosphereMediumGpu& medium,
                                         VkImageLayout from) const {
     constexpr VkImageLayout gen = VK_IMAGE_LAYOUT_GENERAL;
@@ -281,6 +335,18 @@ void AtmospherePass::record_static_bake(VkCommandBuffer cmd, const rhi::Descript
     transition(cmd, multiscatter_.handle(), gen, ro, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, k_sample_stages,
                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+    // Sky irradiance (R22.2.1; reads both LUTs above).
+    transition(cmd, sky_irradiance_.handle(), from, gen, src_stage, src_access,
+               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sky_irradiance_pipeline_.handle());
+    irr_db.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sky_irradiance_pipeline_.layout(), 0);
+    vkCmdPushConstants(cmd, sky_irradiance_pipeline_.layout(), kComputeStage, 0, sizeof(push),
+                       &push);
+    vkCmdDispatch(cmd, (kIrradianceW + 63) / 64, 1, 1);
+    transition(cmd, sky_irradiance_.handle(), gen, ro, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+               VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, k_sample_stages,
+               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
 void AtmospherePass::record_skyview(VkCommandBuffer cmd, const rhi::DescriptorBuffer& db,
@@ -303,8 +369,9 @@ void AtmospherePass::record_skyview(VkCommandBuffer cmd, const rhi::DescriptorBu
                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
-bool AtmospherePass::skyview_current(const glm::vec3& sun, const AtmosphereView& view) const {
-    return skyview_valid_ && glm::dot(sun, skyview_sun_) > 0.99999F &&
+bool AtmospherePass::skyview_current(const glm::vec3& sun, const SkyLights& lights,
+                                     const AtmosphereView& view) const {
+    return skyview_valid_ && glm::dot(sun, skyview_sun_) > 0.99999F && lights == skyview_lights_ &&
            std::abs(view.camera_radius_km - skyview_radius_km_) < k_skyview_radius_epsilon_km &&
            view.medium == baked_medium_;
 }
@@ -321,28 +388,27 @@ std::expected<void, core::Error> AtmospherePass::ensure_static_descriptors() {
                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     ms_db->write_sampler(1, sampler_.handle());
     ms_db->write_storage_image(2, multiscatter_view_.handle(), VK_IMAGE_LAYOUT_GENERAL);
+    auto irr_db =
+        rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, sky_irradiance_layout_);
+    if (!irr_db) return std::unexpected(irr_db.error());
+    irr_db->write_sampled_image(0, transmittance_view_.handle(),
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    irr_db->write_sampled_image(1, multiscatter_view_.handle(),
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    irr_db->write_sampler(2, sampler_.handle());
+    irr_db->write_storage_image(3, sky_irradiance_view_.handle(), VK_IMAGE_LAYOUT_GENERAL);
     transmittance_db_ = std::move(*trans_db);
     multiscatter_db_ = std::move(*ms_db);
+    sky_irradiance_db_ = std::move(*irr_db);
     static_descriptors_ = true;
     return {};
 }
 
-namespace {
-
-[[nodiscard]] SkyViewPush make_skyview_push(const glm::vec3& sun, const AtmosphereView& view) {
-    SkyViewPush push;
-    push.sun_direction = glm::vec4(sun, 0.0F);
-    push.view = glm::vec4(view.camera_radius_km, 0.0F, 0.0F, 0.0F);
-    push.medium = view.medium;
-    return push;
-}
-
-} // namespace
-
 std::expected<void, core::Error> AtmospherePass::ensure_skyview(const glm::vec3& sun_to,
+                                                                const SkyLights& lights,
                                                                 const AtmosphereView& view) {
     const glm::vec3 sun = glm::normalize(sun_to);
-    if (skyview_current(sun, view)) return {};
+    if (skyview_current(sun, lights, view)) return {};
     const bool rebake = !same_static_medium(view.medium, baked_medium_);
     if (rebake) {
         if (auto d = ensure_static_descriptors(); !d) return std::unexpected(d.error());
@@ -358,10 +424,13 @@ std::expected<void, core::Error> AtmospherePass::ensure_skyview(const glm::vec3&
     db->write_sampled_image(1, multiscatter_view_.handle(), ro);
     db->write_sampler(2, sampler_.handle());
     db->write_storage_image(3, skyview_view_.handle(), gen);
-
-    const SkyViewPush push = make_skyview_push(sun, view);
+    db->write_sampled_image(4, sky_irradiance_view_.handle(), ro);
+    const SkyViewPush push = make_push(sun, lights, view);
     auto submitted = submit_blocking(*device_, [&](VkCommandBuffer cmd) {
-        if (rebake) record_static_bake(cmd, transmittance_db_, multiscatter_db_, view.medium, ro);
+        if (rebake) {
+            record_static_bake(cmd, transmittance_db_, multiscatter_db_, sky_irradiance_db_,
+                               view.medium, ro);
+        }
         record_skyview(cmd, *db, &push);
     });
     if (!submitted) return std::unexpected(submitted.error());
@@ -369,15 +438,17 @@ std::expected<void, core::Error> AtmospherePass::ensure_skyview(const glm::vec3&
     baked_medium_ = view.medium;
     skyview_sun_ = sun;
     skyview_radius_km_ = view.camera_radius_km;
+    skyview_lights_ = lights;
     skyview_valid_ = true;
     return {};
 }
 
 std::expected<void, core::Error>
 AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::vec3& sun_to,
+                                            const SkyLights& lights,
                                             const AtmosphereView& view) {
     const glm::vec3 sun = glm::normalize(sun_to);
-    if (skyview_current(sun, view)) return {};
+    if (skyview_current(sun, lights, view)) return {};
     const bool rebake = !same_static_medium(view.medium, baked_medium_);
     if (rebake) {
         if (auto d = ensure_static_descriptors(); !d) return std::unexpected(d.error());
@@ -391,10 +462,11 @@ AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::
     db->write_sampled_image(1, multiscatter_view_.handle(), ro);
     db->write_sampler(2, sampler_.handle());
     db->write_storage_image(3, skyview_view_.handle(), gen);
+    db->write_sampled_image(4, sky_irradiance_view_.handle(), ro);
     ring_ = (ring_ + 1) % db_ring_.size();
     db_ring_[ring_] = std::move(*db);
 
-    const SkyViewPush push = make_skyview_push(sun, view);
+    const SkyViewPush push = make_push(sun, lights, view);
     const AtmosphereMediumGpu medium = view.medium;
     auto pass = graph.add_pass(rebake ? "atmosphere_rebake" : "skyview_update",
                                rhi::PassType::compute);
@@ -403,8 +475,8 @@ AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::
         // the LUTs earlier on the same queue; the bake's leading barrier
         // orders its writes after those reads.
         if (rebake) {
-            record_static_bake(ctx.cmd(), transmittance_db_, multiscatter_db_, medium,
-                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            record_static_bake(ctx.cmd(), transmittance_db_, multiscatter_db_, sky_irradiance_db_,
+                               medium, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
         record_skyview(ctx.cmd(), db_ring_[slot], &push);
     });
@@ -412,6 +484,7 @@ AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::
     baked_medium_ = view.medium;
     skyview_sun_ = sun;
     skyview_radius_km_ = view.camera_radius_km;
+    skyview_lights_ = lights;
     skyview_valid_ = true;
     return {};
 }

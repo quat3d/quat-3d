@@ -36,6 +36,8 @@ void FrameRenderer::add_volumetrics(engine::rhi::RenderGraph& graph, const Frame
     v.ambient = glm::vec3(fs.light.ambient);
     v.irradiance = ibl.irradiance;
     v.ibl_intensity = ibl.valid() ? settings_.ibl.intensity : 0.0F;
+    v.pre_exposure = pre_exposure_;
+    v.previous_pre_exposure = previous_pre_exposure_;
     v.shadows = &shadows;
     v.cloud_shadow = &cloud_shadow;
     v.lights = &lights;

@@ -31,9 +31,6 @@ static const uint MAX_VIEWS = 5;
 static const uint KIND_PLANES = 0;
 static const uint KIND_CASCADE = 1;
 static const uint NEVER_CULL = 1;
-// Receiver-slice filter margin in shadow texels (instance_cull.hpp
-// cull_receiver_margin_texels).
-static const float RECEIVER_MARGIN_TEXELS = 32.0;
 
 // Mirrors engine::renderer::CullDrawGpu (48 bytes).
 struct CullDraw {
@@ -67,7 +64,7 @@ struct CullParams {
     uint     instance_count; // per view (visible list stride)
     uint     groups_x;
     uint     has_receiver;   // 1: cascade views test the receiver slices
-    uint     pad1;
+    float    receiver_margin_texels; // filter footprint (instance_cull.hpp)
     float4   receiver_sides[4]; // receiver camera side planes, inward
     float4   receiver_depth;    // view depth as a plane: dot(xyz, x) + w
     CullView views[MAX_VIEWS];
@@ -123,7 +120,7 @@ bool accepts(CullView view, CullDraw draw, float3 centre, float radius) {
             float start = c == 0 ? d.params.y : d.split_far[c - 1];
             if (c > 0) start -= d.params.z * (start - prev_start);
             float3 b = centre + planes[4].xyz * (d.depth_range[c] + near_extrude);
-            float slack = radius + RECEIVER_MARGIN_TEXELS * d.texel_world[c];
+            float slack = radius + g_params.receiver_margin_texels * d.texel_world[c];
             for (uint i = 0; i < 4; ++i) {
                 float4 p = g_params.receiver_sides[i];
                 float da = dot(p.xyz, centre) + p.w;

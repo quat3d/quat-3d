@@ -161,6 +161,7 @@ FrameRenderer::EnvironmentMaps FrameRenderer::add_environment(engine::rhi::Rende
         cycle.sun_to = sun_to;
         cycle.skyview = atmosphere_ ? atmosphere_->skyview_view() : VK_NULL_HANDLE;
         cycle.transmittance = atmosphere_ ? atmosphere_->transmittance_view() : VK_NULL_HANDLE;
+        cycle.skyview_radius_km = atmosphere_ ? atmosphere_->skyview_radius_km() : 0.0F;
         cycle.clouds = current_clouds();
         if (volumetrics_) {
             cycle.layer = volumetrics_->cloud_layer();

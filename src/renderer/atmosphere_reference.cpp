@@ -221,9 +221,10 @@ glm::vec3 integrate_sky_ray(const AtmosphereMediumGpu& a, float r, const glm::ve
     }
     if (ground) {
         const float mu_sun = sun_to.y; // the shader lights the ground at the camera's sun zenith
-        const glm::vec3 beam =
-            mu_sun > 0.0F ? light.transmittance(k_rg + 1e-3F, mu_sun) : glm::vec3(0.0F);
-        lum += trans * glm::dvec3(beam * std::max(mu_sun, 0.0F) * glm::vec3(a.ground) / k_pi);
+        glm::vec3 e = mu_sun > 0.0F ? light.transmittance(k_rg + 1e-3F, mu_sun) * mu_sun
+                                    : glm::vec3(0.0F);
+        if (light.sky_irradiance) e += light.sky_irradiance(mu_sun);
+        lum += trans * glm::dvec3(e * glm::vec3(a.ground) / k_pi);
     }
     return glm::vec3(lum);
 }

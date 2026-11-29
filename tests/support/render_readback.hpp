@@ -133,13 +133,13 @@ render_to_host(GpuContext& g, engine::rhi::RenderGraph& graph, engine::rhi::Reso
     return render_to_host(g, graph, image, extent, bytes_per_pixel, [](VkCommandBuffer) {});
 }
 
-// Blocking copy of one (mip, layer) of an RGBA16F image that is idle in
+// Blocking copy of one (mip, layer) of an image that is idle in
 // SHADER_READ_ONLY_OPTIMAL (a baked LUT or probe); the layout is restored.
-// Returns w * h texels, row-major.
-[[nodiscard]] inline std::expected<std::vector<glm::vec4>, engine::core::Error>
-read_rgba16f(GpuContext& g, VkImage image, std::uint32_t mip, std::uint32_t layer,
-             std::uint32_t w, std::uint32_t h) {
-    const VkDeviceSize size = static_cast<VkDeviceSize>(w) * h * 8;
+// Returns the w * h texels' bytes, row-major.
+[[nodiscard]] inline std::expected<std::vector<std::byte>, engine::core::Error>
+read_idle_image(GpuContext& g, VkImage image, std::uint32_t mip, std::uint32_t layer,
+                std::uint32_t w, std::uint32_t h, std::uint32_t bytes_per_pixel) {
+    const VkDeviceSize size = static_cast<VkDeviceSize>(w) * h * bytes_per_pixel;
     auto readback = host_readback_buffer(g.allocator, size);
     if (!readback) return std::unexpected(readback.error());
     const VkBuffer dst = readback->handle();
@@ -178,12 +178,35 @@ read_rgba16f(GpuContext& g, VkImage image, std::uint32_t mip, std::uint32_t laye
     if (!done) return std::unexpected(done.error());
     if (auto inv = readback->invalidate_mapped(); !inv) return std::unexpected(inv.error());
 
-    const auto* halfs = static_cast<const std::uint16_t*>(readback->mapped());
+    std::vector<std::byte> out(static_cast<std::size_t>(size));
+    std::memcpy(out.data(), readback->mapped(), out.size());
+    return out;
+}
+
+// An RGBA16F image (read_idle_image), as w * h texels.
+[[nodiscard]] inline std::expected<std::vector<glm::vec4>, engine::core::Error>
+read_rgba16f(GpuContext& g, VkImage image, std::uint32_t mip, std::uint32_t layer,
+             std::uint32_t w, std::uint32_t h) {
+    auto bytes = read_idle_image(g, image, mip, layer, w, h, 8);
+    if (!bytes) return std::unexpected(bytes.error());
     std::vector<glm::vec4> out(static_cast<std::size_t>(w) * h);
     for (std::size_t i = 0; i < out.size(); ++i) {
-        out[i] = {glm::unpackHalf1x16(halfs[i * 4]), glm::unpackHalf1x16(halfs[i * 4 + 1]),
-                  glm::unpackHalf1x16(halfs[i * 4 + 2]), glm::unpackHalf1x16(halfs[i * 4 + 3])};
+        std::uint16_t halfs[4];
+        std::memcpy(halfs, bytes->data() + i * sizeof(halfs), sizeof(halfs));
+        out[i] = {glm::unpackHalf1x16(halfs[0]), glm::unpackHalf1x16(halfs[1]),
+                  glm::unpackHalf1x16(halfs[2]), glm::unpackHalf1x16(halfs[3])};
     }
+    return out;
+}
+
+// An RGBA32F image (read_idle_image), as w * h texels.
+[[nodiscard]] inline std::expected<std::vector<glm::vec4>, engine::core::Error>
+read_rgba32f(GpuContext& g, VkImage image, std::uint32_t mip, std::uint32_t layer,
+             std::uint32_t w, std::uint32_t h) {
+    auto bytes = read_idle_image(g, image, mip, layer, w, h, 16);
+    if (!bytes) return std::unexpected(bytes.error());
+    std::vector<glm::vec4> out(static_cast<std::size_t>(w) * h);
+    std::memcpy(out.data(), bytes->data(), bytes->size());
     return out;
 }
 

@@ -53,10 +53,13 @@ struct Medium {
 
 // The light arriving at a point: transmittance toward a light from radius r
 // at zenith cosine mu (to the top; 0 behind the planet is applied by the
-// integrator), and the multiple-scattering term at (r, mu).
+// integrator), the multiple-scattering term at (r, mu), and (optional, 0
+// when empty) the sky irradiance on the ground for a light at zenith cosine
+// mu (R22.2.1's sky irradiance LUT).
 struct LightField {
     std::function<glm::vec3(float r, float mu)> transmittance;
     std::function<glm::vec3(float r, float mu)> multiscatter;
+    std::function<glm::vec3(float mu)>          sky_irradiance;
 };
 
 // The analytic light field: transmittance by quadrature through `a`, no
@@ -79,9 +82,10 @@ struct ApValue {
 // irradiance seen from radius `r` along `dir` (planet frame, y up) to the
 // top of the atmosphere or to the ground, single scattering with the real
 // phase functions plus the multiple-scattering term, each sample seeing the
-// sun at its own zenith; ground rays add the medium's lit ground albedo
-// (lit at the camera's sun zenith, as the shader does). `steps` midpoint
-// steps (the LUT uses 32).
+// sun at its own zenith; ground rays add the medium's ground albedo lit by
+// the transmitted sun and the sky irradiance (at the camera's sun zenith, as
+// the shader does), per unit sun irradiance, before the LUT's storage scale.
+// `steps` midpoint steps (the LUT uses 32).
 [[nodiscard]] glm::vec3 integrate_sky_ray(const AtmosphereMediumGpu& a, float r, const glm::vec3& dir,
                                           const glm::vec3& sun_to, const LightField& light,
                                           int steps);

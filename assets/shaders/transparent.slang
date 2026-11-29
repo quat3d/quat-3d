@@ -33,7 +33,7 @@ struct PushConstants {
     InstanceData* instances;  // indexed by instance_index() (includes firstInstance)
     uint2         pad;
     float4   camera_pos;      // xyz, w = IBL intensity
-    float4   light_direction; // xyz = to light, w = screen width (unused)
+    float4   light_direction; // xyz = to light, w = the HDR pre-exposure (R22.2.1)
     float4   light_color;     // rgb, w intensity
     float4   ambient;         // rgb, w = screen height (unused)
 }
@@ -242,7 +242,7 @@ float4 fragment_main(VsOut input) : SV_Target0 {
         // Environment reflection: split-sum IBL, same as the deferred pass.
         float3 R = reflect(-V, world_n);
         float3 prefiltered =
-            g_prefiltered.SampleLevel(g_ibl_sampler, R, roughness * PREFILTER_MAX_LOD).rgb;
+            decode_ibl(g_prefiltered.SampleLevel(g_ibl_sampler, R, roughness * PREFILTER_MAX_LOD));
         float2 brdf = g_brdf_lut.SampleLevel(g_ibl_sampler, float2(ndotv, roughness), 0.0).rg;
         float3 spec_ibl = prefiltered * (F * brdf.x + brdf.y) * pc.camera_pos.w;
 
@@ -257,19 +257,21 @@ float4 fragment_main(VsOut input) : SV_Target0 {
 
         // The non-transmitted fraction shades as regular dielectric diffuse.
         float3 irradiance =
-            g_irradiance.SampleLevel(g_ibl_sampler, world_n, 0.0).rgb * pc.camera_pos.w;
+            decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, world_n, 0.0)) * pc.camera_pos.w;
         float3 diffuse = irradiance * albedo * occ;
 
         float3 point_spec = clustered_lighting(input.world_pos, world_n, V, albedo, metallic,
                                                roughness, f0, true);
 
-        // The refracted background already holds the media in front of it;
-        // the light the glass itself sends (reflection, diffuse, emission)
-        // takes them now, and the in-scattering covers what the transmitted
+        // Light is pre-exposed (R22.2.1); the transmitted scene colour
+        // already is, and holds the media in front of it. The light the
+        // glass itself sends (reflection, diffuse, emission) takes the media
+        // now (R27.4), and the in-scattering covers what the transmitted
         // part does not already carry.
+        const float pre = pc.light_direction.w;
         float3 through = (1.0 - F) * g_params.transmission_factor * transmitted;
-        float3 own = (1.0 - F) * diffuse * (1.0 - g_params.transmission_factor) +
-                     spec_ibl + sun_spec + point_spec + emissive;
+        float3 own = ((1.0 - F) * diffuse * (1.0 - g_params.transmission_factor) +
+                      spec_ibl + sun_spec + point_spec + emissive) * pre;
         float4 m = media_at(input);
         float cover = 1.0 - saturate((1.0 - max(F.r, max(F.g, F.b))) * g_params.transmission_factor);
         float3 color = through + own * m.a + m.rgb * cover;
@@ -281,6 +283,7 @@ float4 fragment_main(VsOut input) : SV_Target0 {
     lit += clustered_lighting(input.world_pos, world_n, V, albedo, metallic, roughness,
                               float3(0.04, 0.04, 0.04), false);
     float3 ambient = pc.ambient.rgb * albedo * occ;
-    float4 m = media_at(input);
-    return float4(hdr_store((lit + ambient + emissive) * m.a + m.rgb), alpha);
+    float4 m = media_at(input); // pre-exposed, as the light
+    return float4(hdr_store((lit + ambient + emissive) * pc.light_direction.w * m.a + m.rgb),
+                  alpha);
 }

@@ -72,8 +72,7 @@ LightAt light_at(float3 pos, float4 light) {
     if (light.w <= 0.0) return l;
     float r = length(pos);
     float mu = dot(pos, light.xyz) / r;
-    l.beam = intersects_ground(r, mu) ? float3(0.0, 0.0, 0.0)
-                                      : sample_transmittance(g_transmittance, g_sampler, r, mu) * light.w;
+    l.beam = sun_transmittance_above_ground(g_transmittance, g_sampler, r, mu) * light.w;
     l.multi = sample_multiscatter(g_multiscatter, g_sampler, r, mu) * light.w;
     return l;
 }

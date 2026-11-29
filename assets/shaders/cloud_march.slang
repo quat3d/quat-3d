@@ -27,7 +27,7 @@ static const float CLOUD_NO_DEPTH = 1.0e4;
 // Per-frame march values (std140; engine::renderer::CloudMarchGpu).
 struct CloudMarch {
     float4 inv_view_proj[4]; // clip -> world (render jitter removed), glm columns
-    float4 camera;           // xyz world position (m), w unused
+    float4 camera;           // xyz world position (m), w sky-view LUT view radius (km; R27.4)
     float4 extent;           // xy cloud extent, zw full render extent
     float4 frame;            // x frame index, y base step count, z output scale, w unused
 }
@@ -87,7 +87,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 far_p = world_at(uv, 1.0);
     float3 dir = normalize(far_p - near_p);
     CloudLayer L = g_layer;
-    float3 ambient_top = cloud_sky_ambient(g_skyview, g_lut_sampler, L.sun.xyz);
+    float3 ambient_top = cloud_sky_ambient(g_skyview, g_lut_sampler, L.sun.xyz, g_march.camera.w);
 
     // Per-frame jitter: interleaved gradient noise shifted along a
     // low-discrepancy (golden ratio) sequence.

@@ -465,7 +465,7 @@ void DynamicIbl::record_step(VkCommandBuffer cmd, std::uint32_t step, std::uint3
         bp.cloud_a = glm::vec4(probe_clouds(params) && atmos
                                    ? static_cast<float>(std::clamp(params.clouds.march_steps, 8, 96))
                                    : 0.0F,
-                               0.0F, 0.0F, 0.0F);
+                               params.skyview_radius_km, 0.0F, 0.0F);
         bp.face_size = kEnvSize;
         bp.face_offset = step / kTilesFace;
         bp.tile_x = (tile % kTilesEdge) * kEnvTile;

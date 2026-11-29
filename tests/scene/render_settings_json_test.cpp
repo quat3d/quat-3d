@@ -129,6 +129,29 @@ TEST(RenderSettingsJson, StrictErrorsArePreciseAndAtomic) {
     EXPECT_FLOAT_EQ(st.bloom.intensity, r::BloomSettings{}.intensity);
 }
 
+// R22.2.1: the exposure-multiplier clamps have no EV100 equivalent, so an
+// old scene file or client naming them fails with the replacement instead of
+// silently rendering with different exposure limits.
+TEST(RenderSettingsJson, ReplacedExposureClampsAreRejectedByName) {
+    for (const bool strict : {true, false}) {
+        r::RenderSettings st;
+        auto e = s::apply_render_settings_json(
+            st, json{{"exposure", {{"min_exposure", 0.05}}}}, strict);
+        ASSERT_FALSE(e) << "strict " << strict;
+        EXPECT_TRUE(contains(e.error().message,
+                             "exposure.min_exposure was replaced by max_ev100 in R22.2.1"))
+            << e.error().message;
+        e = s::apply_render_settings_json(st, json{{"exposure", {{"max_exposure", 16}}}}, strict);
+        ASSERT_FALSE(e) << "strict " << strict;
+        EXPECT_TRUE(contains(e.error().message,
+                             "exposure.max_exposure was replaced by min_ev100 in R22.2.1"))
+            << e.error().message;
+    }
+    // Other retired keys are still accepted and ignored.
+    r::RenderSettings st;
+    EXPECT_OK(s::apply_render_settings_json(st, json{{"shadows", {{"extent_m", 40}}}}, true));
+}
+
 TEST(RenderSettingsJson, LenientDecodingToleratesNewerFiles) {
     r::RenderSettings st;
     ASSERT_OK(s::apply_render_settings_json(
@@ -212,6 +235,13 @@ TEST(RenderSettingsJson, ChoiceFieldsUseNames) {
         EXPECT_TRUE(contains(result.error().message, "\"balanced\"")) << result.error().message;
         EXPECT_EQ(untouched.upscaler.mode, settings.upscaler.mode);
     }
+    // The default mode is stored by name as "auto" (resolved per display at
+    // render time), so scenes stay portable between HiDPI and standard machines.
+    EXPECT_EQ(s::encode_render_settings(r::RenderSettings{}, "upscaler")["upscaler"]["mode"],
+              "auto");
+    ASSERT_OK(s::apply_render_settings_json(settings, json{{"upscaler", {{"mode", "auto"}}}},
+                                            true));
+    EXPECT_EQ(r::upscaler_mode(settings.upscaler), r::UpscalerMode::automatic);
 }
 
 } // namespace

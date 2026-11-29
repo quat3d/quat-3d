@@ -195,7 +195,7 @@ VolumetricCloudPass::add_to_graph(rhi::RenderGraph& graph, const VolumetricCloud
     // Constants.
     CloudMarchGpu march;
     march.inv_view_proj = in.inv_view_proj;
-    march.camera = glm::vec4(in.camera, 0.0F);
+    march.camera = glm::vec4(in.camera, in.skyview_radius_km);
     march.extent = {static_cast<float>(extent.width), static_cast<float>(extent.height),
                     static_cast<float>(in.render_extent.width),
                     static_cast<float>(in.render_extent.height)};

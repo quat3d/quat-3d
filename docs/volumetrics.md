@@ -109,12 +109,17 @@ ground or from a camera kilometres up:
   where the sky was evaluated before). Each sample sees the sun and the moon
   at its own zenith angle (Hillaire 2020's `IntegrateScatteredLuminance`), so
   long rays from altitude stay correct. The sky-view LUT maps its horizon
-  from that height too (Hillaire's `ZenithHorizonAngle`). It stores the
-  altitude in alpha, so every consumer samples it with the same mapping.
-  The mapping used to sit at 179.5°, where every ground ray read the nadir
-  row; from a camera kilometres up that showed as a flat tan band past the
-  terrain's edge. Below the horizon, the land is the medium's
-  `ground_albedo`, lit and seen through the haze to it.
+  from that height too (Hillaire's `ZenithHorizonAngle`), and every
+  consumer (lighting, clouds, the IBL probe, the stars' horizon) samples it
+  with the radius it was computed from (`AtmospherePass::skyview_radius_km`;
+  the LUT's alpha holds #127's storage scale). The mapping used to sit at
+  179.5°, where every ground ray read the nadir row; from a camera
+  kilometres up that showed as a flat tan band past the terrain's edge.
+  Below the horizon, the land is the medium's `ground_albedo`, lit by the
+  sun and the sky irradiance LUT (#127) and seen through the haze to it.
+  The sky irradiance LUT is rebaked with the medium. In twilight the
+  horizon glows above the ground (the air far along the ray still sees the
+  sun).
 - **The medium is a setting.** The `atmosphere` render-settings group scales
   Earth's Rayleigh, Mie and ozone coefficients and sets the scale heights and
   the Mie anisotropy (table below). Every LUT and the volume take it as an
