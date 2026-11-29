@@ -41,7 +41,7 @@ Drive a running quat-3d engine from Claude Code: the
 2. In Claude Code:
 
    ```
-   /plugin marketplace add tomerab1/quat-3d
+   /plugin marketplace add quat3d/quat-3d
    /plugin install quat-3d@quat-3d
    ```
 
