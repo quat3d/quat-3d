@@ -128,7 +128,7 @@ std::expected<HostImage, Error> render_floor(quat::test::GpuContext& g, const Fl
     auto hdr = lighting->add_to_graph(
         graph, *targets, k_extent, light, glm::inverse(vp), f.camera, {}, {}, f.sky, {},
         atmosphere ? atmosphere->skyview_view() : VK_NULL_HANDLE,
-        atmosphere ? atmosphere->transmittance_view() : VK_NULL_HANDLE, f.clouds, tuning);
+        atmosphere ? atmosphere->transmittance_view() : VK_NULL_HANDLE, tuning);
     if (!hdr) return std::unexpected(hdr.error());
     return quat::test::render_to_host(g, graph, *hdr, k_extent, 8);
 }

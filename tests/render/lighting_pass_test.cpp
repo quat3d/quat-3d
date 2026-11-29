@@ -85,7 +85,7 @@ std::expected<HostImage, Error> render_lit(quat::test::GpuContext& g, const Scen
     if (!targets) return std::unexpected(targets.error());
     auto hdr = lighting->add_to_graph(graph, *targets, k_extent, scene.light, glm::mat4(1.0F),
                                       glm::vec3(0.0F, 0.0F, 1.0F), {}, {}, scene.sky, scene.ibl,
-                                      VK_NULL_HANDLE, VK_NULL_HANDLE, {}, scene.tuning);
+                                      VK_NULL_HANDLE, VK_NULL_HANDLE, scene.tuning);
     if (!hdr) return std::unexpected(hdr.error());
     return quat::test::render_to_host(g, graph, *hdr, k_extent, 8);
 }
