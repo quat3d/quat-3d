@@ -17,7 +17,9 @@ namespace {
 
 constexpr std::uint32_t kScheduleSeed = 0x7C1B5E03U;
 constexpr const char*   kThunderClip = "assets/audio/weather/thunder.wav";
-constexpr float         kForcedDistanceM = 1400.0F;
+// QUAT_STRIKE's strike: inside a downpour's ~1 km visibility, so the channel
+// itself (not only its scattered glow) shows.
+constexpr float         kForcedDistanceM = 700.0F;
 
 } // namespace
 

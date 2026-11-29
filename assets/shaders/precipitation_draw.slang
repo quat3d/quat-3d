@@ -246,9 +246,18 @@ DrawOut fragment_far(FarOut input) {
 
 struct BoltOut {
     float4 position : SV_Position;
-    float4 uv : TEXCOORD0;  // x across -1..1, z core / halo width
-    float3 color : COLOR0;  // emitted radiance
+    float4 uv : TEXCOORD0;  // x across -1..1, y along, z core half-width (uv), w halo / core radiance
+    float3 color : COLOR0;  // the core's emitted radiance
 }
+
+// The channel is a light source seen through rain: Allard's law, E = I T / d^2
+// (CIE S 017 ILV; Middleton, Vision through the Atmosphere, 1952). Its direct
+// light is attenuated by the full extinction T = exp(-sigma d); a light stays
+// visible far beyond the Koschmieder range (defined for dark objects) because
+// it is so much brighter than the background. The light the rain scatters out
+// of the beam, 1 - T, reappears as a dim, wide halo around the channel.
+static const float BOLT_RADIANCE = 3000.0;  // core, at full flash (HDR units, ~4000x a storm sky)
+static const float BOLT_HALO = 0.004;       // halo peak per unit scattered light, relative to the core
 
 [shader("vertex")]
 BoltOut vertex_bolt(uint vid : SV_VertexID) {
@@ -262,18 +271,24 @@ BoltOut vertex_bolt(uint vid : SV_VertexID) {
     float3 side = cross(axis, view_dir);
     side = length(side) > 1e-5 ? normalize(side) : float3(1.0, 0.0, 0.0);
     float d = length(p - g_frame.camera.xyz);
-    float halo = max(a.w * 10.0, pixel_size_m(d) * 6.0); // glow half-width
+    float px = pixel_size_m(d);
+    // Phone-wire AA (as for the rain streaks): a channel thinner than a
+    // pixel is drawn one pixel wide with its radiance scaled by its coverage,
+    // so its energy, and its bloom, do not depend on the resolution.
+    float core_w = max(a.w, px);
+    float coverage = a.w / core_w;
+    float halo = max(core_w * 4.0, px * 6.0); // the quad's half-width
     float3 world = p + side * ((c.x * 2.0 - 1.0) * halo);
     BoltOut o;
     float4 clip = to_clip(world);
     // Beyond the far plane: drawn on the sky (depth just inside it).
     clip.z = min(clip.z, clip.w * 0.999999);
     o.position = clip;
-    o.uv = float4(c.x * 2.0 - 1.0, c.y, a.w / halo, 0.0);
-    // The channel outshines the haze's visibility limit (defined for dark
-    // objects): only part of the extinction applies to it.
-    float glow = pc.flash * b.w * exp(-0.3 * g_frame.far.x * d);
-    o.color = float3(0.78, 0.84, 1.0) * glow * 3000.0;
+    float t = exp(-g_frame.far.x * d);
+    float core = pc.flash * b.w * BOLT_RADIANCE * coverage;
+    o.uv = float4(c.x * 2.0 - 1.0, c.y, 0.5 * core_w / halo,
+                  BOLT_HALO * (1.0 - t) / max(t, 1e-6));
+    o.color = float3(0.78, 0.84, 1.0) * core * t;
     return o;
 }
 
@@ -281,8 +296,10 @@ BoltOut vertex_bolt(uint vid : SV_VertexID) {
 DrawOut fragment_bolt(BoltOut input) {
     float x = abs(input.uv.x);
     float core = input.uv.z;
-    float profile = exp(-(x * x) / max(core * core, 1e-6)) + 0.08 * exp(-x * 6.0);
-    return draw_out(float4(input.color.rgb * profile, 0.0), profile * 4.0); // additive (alpha 0)
+    float profile = exp(-(x * x) / max(core * core, 1e-6));
+    float glow = input.uv.w * exp(-3.0 * x * x);
+    float3 radiance = input.color.rgb * (profile + glow);
+    return draw_out(float4(radiance, 0.0), profile * 4.0 + min(glow, 0.25)); // additive (alpha 0)
 }
 
 // ---- Particles --------------------------------------------------------------------

@@ -318,14 +318,28 @@ TEST(GpuPrecipitation, MarksItsPixelsReactiveForTaa) {
     }
 }
 
+// A strike 1.2 km ahead of the camera (rain_frame looks down -Z).
+[[nodiscard]] std::vector<w::BoltSegment> test_bolt() {
+    const w::LightningStrike strike = w::make_strike(3, 0, 0.0, {0.0F, 1.7F, 0.0F}, 0.0F, 1200.0F,
+                                                     glm::vec2(0.0F, -1.0F));
+    return w::build_bolt(strike);
+}
+
+[[nodiscard]] float brightest_pixel(const quat::test::HostImage& img) {
+    float brightest = 0.0F;
+    for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+        for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+            brightest = std::max(brightest, brightness(img.rgba16f(x, y)));
+        }
+    }
+    return brightest;
+}
+
 TEST(GpuPrecipitation, DrawsTheLightningBolt) {
     QUAT_REQUIRE_GPU(g);
     auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
     ASSERT_OK(pass);
-    // A strike 1.2 km ahead of the camera (rain_frame looks down -Z).
-    const w::LightningStrike strike = w::make_strike(3, 0, 0.0, {0.0F, 1.7F, 0.0F}, 0.0F, 1200.0F,
-                                                     glm::vec2(0.0F, -1.0F));
-    std::vector<w::BoltSegment> bolt = w::build_bolt(strike);
+    std::vector<w::BoltSegment> bolt = test_bolt();
     ASSERT_FALSE(bolt.empty());
     auto img = render_precipitation(*g, *pass, 0.0F, bolt, false);
     ASSERT_OK(img);
@@ -341,6 +355,64 @@ TEST(GpuPrecipitation, DrawsTheLightningBolt) {
     }
     EXPECT_GT(brightest, 10.0F) << "an emissive channel, far brighter than the sky";
     EXPECT_GT(glowing, 3);
+}
+
+// In clear air the bolt's light is in its channel, a line about a pixel wide:
+// no wide glow around it (which blooms into a white column).
+TEST(GpuPrecipitation, TheBoltIsAThinChannelInClearAir) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    // One straight vertical channel 1.2 km ahead (a branched bolt puts other
+    // channels within a few pixels).
+    const std::vector<w::BoltSegment> bolt{{.a = {0.0F, 600.0F, -1200.0F},
+                                            .b = {0.0F, 0.0F, -1200.0F},
+                                            .width_m = 2.0F}};
+    auto img = render_precipitation(*g, *pass, 0.0F, bolt, false);
+    ASSERT_OK(img);
+    int rows = 0;
+    double core = 0.0; // within a pixel of each row's peak
+    double wide = 0.0; // 3 to 8 pixels from it
+    for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+        int peak_x = 0;
+        float peak = 0.0F;
+        for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+            const float v = brightness(img->rgba16f(x, y));
+            if (v > peak) {
+                peak = v;
+                peak_x = static_cast<int>(x);
+            }
+        }
+        if (peak < 10.0F) continue;
+        ++rows;
+        for (int dx = -8; dx <= 8; ++dx) {
+            const int x = peak_x + dx;
+            if (x < 0 || x >= static_cast<int>(kExtent.width)) continue;
+            const double v = brightness(img->rgba16f(static_cast<std::uint32_t>(x), y));
+            if (std::abs(dx) <= 1) core += v;
+            if (std::abs(dx) >= 3) wide += v;
+        }
+    }
+    ASSERT_GT(rows, 3) << "the channel crosses the view";
+    EXPECT_LT(wide, 0.02 * core) << "light around the channel, relative to the channel";
+}
+
+// Allard's law: through a downpour the channel's direct light is attenuated by
+// the full extinction (the scattered part becomes a dim halo, not more core).
+TEST(GpuPrecipitation, RainDimsTheBoltChannel) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    const std::vector<w::BoltSegment> bolt = test_bolt();
+    auto clear = render_precipitation(*g, *pass, 0.0F, bolt, false);
+    ASSERT_OK(clear);
+    auto downpour = render_precipitation(*g, *pass, 1.0F, bolt, false);
+    ASSERT_OK(downpour);
+    const float in_clear = brightest_pixel(*clear);
+    const float in_rain = brightest_pixel(*downpour);
+    // 1.2 km through a 1 km-visibility downpour: T = exp(-3.912 * 1.2) < 1 %.
+    EXPECT_LT(in_rain, 2.0F * std::exp(-3.912F * 1.2F) * in_clear);
+    EXPECT_GT(in_rain, 1.0F) << "still brighter than the sky";
 }
 
 } // namespace
