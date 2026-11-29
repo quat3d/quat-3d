@@ -493,7 +493,9 @@ JSON-RPC over loopback TCP to the engine.
     first, then R23.2. Sweeps take polylines with rotation-minimising
     frames until G18 (#131) lands; the `engine_spline` adapter is a G18
     follow-up (TODO in `sweep.hpp`). The optional simplified LOD is left to
-    R23.2's upload path.
+    R23.2's upload path. Follow-up: a real work budget in the skeleton (a
+    cap on total vertex scans, so a non-converging input fails in fixed
+    milliseconds rather than at the `64·V` event guard).
   - [ ] **R23.2 Dynamic meshes.** `DynamicMesh` component + a
     `DynamicMeshStore` service: CPU `MeshData` uploaded through a staging
     ring with a per-frame byte budget, swapped at a frame boundary (old mesh
