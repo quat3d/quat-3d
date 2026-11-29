@@ -4,9 +4,12 @@
 # ---------------------------------------------------------------------------
 add_library(engine_terrain STATIC
     budget.cpp
+    cdlod.cpp
     cpu_tile_jobs.cpp
+    far_field.cpp
     generator.cpp
     grid_erosion.cpp
+    height_pages.cpp
     streamer.cpp
     talus_relax.cpp)
 target_link_libraries(engine_terrain PUBLIC engine_flags glm::glm)
