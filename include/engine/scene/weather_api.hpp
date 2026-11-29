@@ -2,7 +2,7 @@
 
 // The weather's control surface (ROADMAP R13.1 / R13.2), shared by the remote
 // weather.* commands (src/remote/world/weather_commands.cpp) and the Lua
-// `weather` table (src/script/script_api_weather.cpp), so both validate and
+// `weather` table (src/script/api/weather.cpp), so both validate and
 // report alike. The reply shape is docs/remote-control.md "Weather".
 
 #include <cstdint>
