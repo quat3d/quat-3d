@@ -27,20 +27,20 @@ impl QuatServer {
     }
 
     #[doc = include_str!("../../content/tools/geometry_polygon.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn geometry_polygon(&self, params: Parameters<GeometryPolygonParams>) -> CallToolResult {
         self.run("geometry.polygon", Some(to_params(&params.0)))
             .await
     }
 
     #[doc = include_str!("../../content/tools/mesh_dynamic_list.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn mesh_dynamic_list(&self) -> CallToolResult {
         self.run("mesh.dynamic.list", None).await
     }
 
     #[doc = include_str!("../../content/tools/mesh_dynamic_get.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn mesh_dynamic_get(&self, params: Parameters<DynamicMeshIdParams>) -> CallToolResult {
         self.run("mesh.dynamic.get", Some(to_params(&params.0)))
             .await
@@ -64,9 +64,27 @@ impl QuatServer {
     }
 
     #[doc = include_str!("../../content/tools/mesh_dynamic_remove.md")]
-    #[tool(annotations(destructive_hint = true))]
+    #[tool]
     async fn mesh_dynamic_remove(&self, params: Parameters<DynamicMeshIdParams>) -> CallToolResult {
         self.run("mesh.dynamic.remove", Some(to_params(&params.0)))
             .await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Scene;
+use super::policy::{Policy, destroy, read, write};
+
+/// The policy row of every tool in this group. Storing under an id
+/// (`geometry_generate` with `id`, `mesh_dynamic_set`) replaces the mesh
+/// there, so those overwrite; the same input stores the same mesh.
+pub(super) const POLICIES: &[Policy] = &[
+    destroy("geometry_generate", "Generate geometry", Scene, true),
+    read("geometry_polygon", "Polygon operation", Scene),
+    read("mesh_dynamic_list", "List dynamic meshes", Scene).large(),
+    read("mesh_dynamic_get", "Read dynamic mesh", Scene),
+    destroy("mesh_dynamic_set", "Store dynamic mesh", Scene, true),
+    write("mesh_dynamic_update_vertices", "Move mesh vertices", Scene, true),
+    destroy("mesh_dynamic_remove", "Remove dynamic mesh", Scene, true),
+];
