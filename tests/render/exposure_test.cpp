@@ -162,6 +162,36 @@ TEST(GpuExposure, SharedStateAdaptsWithConfiguredTimeConstant) {
     }
 }
 
+// R22.2.1 review: the frame's pre-exposure must not depend on which slot
+// the GPU finished last. Each slot's completed_exposure() is the exposure
+// its own last frame computed, even after the other slot has moved the
+// shared state on.
+TEST(GpuExposure, EachSlotSnapshotsItsOwnFramesExposure) {
+    QUAT_REQUIRE_GPU(g);
+    auto hdr = HdrImage::create(*g);
+    ASSERT_OK(hdr);
+    auto state = r::ExposureState::create(g->device, g->allocator);
+    ASSERT_OK(state);
+    auto slot_a =
+        r::ExposurePass::create(g->device, g->allocator, g->cache, g->shader_dir, *state);
+    auto slot_b =
+        r::ExposurePass::create(g->device, g->allocator, g->cache, g->shader_dir, *state);
+    ASSERT_OK(slot_a);
+    ASSERT_OK(slot_b);
+    EXPECT_EQ(slot_a->completed_exposure(), 1.0F); // nothing recorded yet
+
+    ASSERT_OK(hdr->frame(*slot_a, 0.25F, 1000.0F));
+    const float dim = slot_a->exposure();
+    EXPECT_FLOAT_EQ(slot_a->completed_exposure(), dim);
+    ASSERT_OK(hdr->frame(*slot_b, 2.0F, 1000.0F));
+    const float bright = slot_b->exposure();
+    ASSERT_GT(dim, bright * 2.0F) << "the scenes do not separate";
+    // The shared state follows the latest frame; each snapshot keeps its own.
+    EXPECT_FLOAT_EQ(slot_a->exposure(), bright);
+    EXPECT_FLOAT_EQ(slot_a->completed_exposure(), dim);
+    EXPECT_FLOAT_EQ(slot_b->completed_exposure(), bright);
+}
+
 // A uniform grey 0.25 scene (luminance 0.25), fully adapted in one frame: the
 // histogram measures it and the adapted luminance tracks it.
 TEST(GpuExposure, AdaptsToADimScenesLuminance) {

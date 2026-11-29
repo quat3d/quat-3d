@@ -409,7 +409,7 @@ private:
     // R22.2.1 night sky (frame_night_sky.cpp): the exposure this frame's
     // HDR is pre-exposed with, the sky-view LUT's extra lights, and the star
     // field over the lit HDR.
-    [[nodiscard]] float choose_pre_exposure(const FrameInputs& in) const;
+    [[nodiscard]] float choose_pre_exposure(const FrameInputs& in, const DeferredFrame& fr) const;
     [[nodiscard]] engine::renderer::SkyLights sky_lights(const FrameScene& scene) const;
     void add_star_field(engine::rhi::RenderGraph& graph, const FrameInputs& in,
                         const engine::renderer::GBufferTargets& gbuffer,

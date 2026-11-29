@@ -98,6 +98,13 @@ void buffer_barrier(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize size,
     vkCmdPipelineBarrier2(cmd, &dep);
 }
 
+// Not seeded; exposure 1 until the first frame is measured.
+[[nodiscard]] std::expected<void, core::Error> write_initial_state(rhi::GpuBuffer& buffer) {
+    const std::array<float, ExposureState::k_floats> init{0.0F, 1.0F, 0.0F, 0.18F};
+    std::memcpy(buffer.mapped(), init.data(), sizeof(init));
+    return buffer.flush();
+}
+
 } // namespace
 
 std::expected<std::shared_ptr<ExposureState>, core::Error>
@@ -106,14 +113,12 @@ ExposureState::create(const rhi::Device& device, rhi::GpuAllocator& allocator) {
     // measured luminance when prev <= 0) and can be read back for inspection.
     auto buffer = allocator.create_buffer(
         kStateBytes,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
         VMA_MEMORY_USAGE_AUTO,
         VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
     if (!buffer) return std::unexpected(buffer.error());
-    // Not seeded; exposure 1 until the first frame is measured.
-    const std::array<float, ExposureState::k_floats> init{0.0F, 1.0F, 0.0F, 0.18F};
-    std::memcpy(buffer->mapped(), init.data(), sizeof(init));
-    if (auto flushed = buffer->flush(); !flushed) return std::unexpected(flushed.error());
+    if (auto init = write_initial_state(*buffer); !init) return std::unexpected(init.error());
     auto state = std::make_shared<ExposureState>(Key{});
     state->buffer_ = std::move(*buffer);
     state->address_ = rhi::buffer_device_address(device.handle(), state->buffer_);
@@ -141,6 +146,11 @@ float ExposureState::exposure() const {
 }
 
 float ExposureState::key() const { return read_state(buffer_, 3, 0.18F); }
+
+float ExposurePass::completed_exposure() const {
+    const float e = read_state(snapshot_, 1, 1.0F);
+    return std::isfinite(e) && e > 0.0F ? e : 1.0F;
+}
 
 ExposureMetering ExposureMetering::from(const ExposureSettings& settings, float pre_exposure) {
     ExposureMetering m;
@@ -199,6 +209,16 @@ ExposurePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.histogram_buffer_ = std::move(*histb);
     out.histogram_address_ = rhi::buffer_device_address(device.handle(), out.histogram_buffer_);
 
+    // This slot's copy of the shared state, taken right after its meter ran:
+    // the host reads it once the slot's fence has signalled, so the value is
+    // that frame's, whatever the other slot is doing.
+    auto snap = allocator.create_buffer(
+        kStateBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO,
+        VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
+    if (!snap) return std::unexpected(snap.error());
+    if (auto init = write_initial_state(*snap); !init) return std::unexpected(init.error());
+    out.snapshot_ = std::move(*snap);
+
     if (!state) {
         auto own = ExposureState::create(device, allocator);
         if (!own) return std::unexpected(own.error());
@@ -222,6 +242,7 @@ ExposurePass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr, VkE
     const VkDeviceAddress hist_addr = histogram_address_;
     const VkBuffer exp_buf = state_->buffer();
     const VkDeviceAddress exp_addr = state_->address();
+    const VkBuffer snap_buf = snapshot_.handle();
 
     const float pre = finite_or(metering.pre_exposure, 1.0F);
     HistogramParams hp{kMinLogLum, 1.0F / kLogLumRange, extent.width, extent.height,
@@ -250,7 +271,7 @@ ExposurePass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr, VkE
 
     graph.add_pass("exposure", rhi::PassType::compute)
         .reads(hdr, rhi::ResourceUsage::sampled_compute)
-        .execute([this, hdr, hist_buf, hist_addr, exp_buf, exp_addr, extent, hp,
+        .execute([this, hdr, hist_buf, hist_addr, exp_buf, exp_addr, snap_buf, extent, hp,
                   ap](rhi::PassContext& ctx) {
             const VkCommandBuffer cmd = ctx.cmd();
             // The adapted luminance is shared with the other frame in flight:
@@ -293,13 +314,20 @@ ExposurePass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr, VkE
             vkCmdPushConstants(cmd, average_pipeline_.layout(), kComputeStage, 0, sizeof(ap), &ap);
             vkCmdDispatch(cmd, 1, 1, 1);
 
-            // Make the adapted luminance visible to the tonemap fragment shader
-            // and to host reads (adapted_luminance()) once the frame's fence
-            // has signalled.
+            // Make the adapted luminance visible to the tonemap fragment shader,
+            // the snapshot copy and host reads (adapted_luminance()) once the
+            // frame's fence has signalled.
             buffer_barrier(cmd, exp_buf, kStateBytes, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
-                           VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_HOST_READ_BIT);
+                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT |
+                               VK_PIPELINE_STAGE_2_HOST_BIT,
+                           VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT |
+                               VK_ACCESS_2_HOST_READ_BIT);
+            const VkBufferCopy copy{0, 0, kStateBytes};
+            vkCmdCopyBuffer(cmd, exp_buf, snap_buf, 1, &copy);
+            buffer_barrier(cmd, snap_buf, kStateBytes, VK_PIPELINE_STAGE_2_COPY_BIT,
+                           VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                           VK_ACCESS_2_HOST_READ_BIT);
         });
     return {};
 }

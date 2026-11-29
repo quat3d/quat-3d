@@ -127,6 +127,12 @@ public:
     // Current adapted average luminance (the exposure buffer is host-visible).
     [[nodiscard]] float adapted_luminance() const { return state_->adapted_luminance(); }
     [[nodiscard]] float exposure() const { return state_->exposure(); }
+    // The exposure this slot's last recorded frame computed, from a per-slot
+    // copy of the state taken right after its meter ran. Read it after the
+    // slot's fence has signalled: it is then exactly that frame's value
+    // (deterministic), where exposure() returns whichever slot the GPU
+    // finished last. 1 before the slot's first frame.
+    [[nodiscard]] float completed_exposure() const;
 
     [[nodiscard]] ExposureState& state() { return *state_; }
 
@@ -143,6 +149,7 @@ private:
     rhi::GpuBuffer  histogram_buffer_;  // 256 uint bins (per slot, cleared each frame)
     VkDeviceAddress histogram_address_ = 0;
     std::shared_ptr<ExposureState> state_; // adapted luminance (shared, persists)
+    rhi::GpuBuffer                 snapshot_; // host-visible copy after this slot's meter
 
     rhi::DescriptorBuffer histogram_descriptor_;
     rhi::DescriptorBuffer average_descriptor_;

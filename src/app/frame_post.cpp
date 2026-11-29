@@ -167,19 +167,20 @@ engine::renderer::TonemapLook FrameRenderer::tonemap_look(const FrameInputs& in,
     return look;
 }
 
-float FrameRenderer::choose_pre_exposure(const FrameInputs& in) const {
+float FrameRenderer::choose_pre_exposure(const FrameInputs& in, const DeferredFrame& fr) const {
     // The exposure this frame will most likely be shown with: the previous
-    // frame's auto exposure (read back from the host-visible state; one or
-    // two frames old, which only matters as a scale shared by every pass of
-    // this frame), the physical camera's, or the manual one, times the
+    // auto exposure this slot computed two frames ago (its snapshot, complete
+    // since the slot's fence was waited: deterministic, and only a scale
+    // shared by every pass of this frame), the physical camera's, or the
+    // manual one, times the
     // compensation. Pre-exposed HDR then holds display-scale values whatever
     // the scene's light level (Lagarde & de Rousiers 2014).
     const r::ExposureSettings& e = settings_.exposure;
     float exposure = 1.0F;
     if (e.physical) {
         exposure = r::photometry::exposure_from_ev100_units(r::ev100(active_lens(in).camera));
-    } else if (e.auto_exposure && exposure_state_) {
-        exposure = exposure_state_->exposure();
+    } else if (e.auto_exposure) {
+        exposure = fr.exposure.completed_exposure();
     }
     exposure *= std::exp2(std::isfinite(e.compensation_ev) ? e.compensation_ev : 0.0F);
     // Keep the HDR's dynamic range usable even for absurd settings.

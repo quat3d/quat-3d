@@ -312,7 +312,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // R22.2.1: every light this frame writes into the HDR is pre-exposed.
     // SSR reads the previous frame's HDR, pre-exposed with the previous value.
     previous_pre_exposure_ = pre_exposure_;
-    pre_exposure_ = choose_pre_exposure(in);
+    pre_exposure_ = choose_pre_exposure(in, fr);
     const auto atmos_skyview = [&]() {
         return atmosphere_ ? atmosphere_->skyview_view() : VK_NULL_HANDLE;
     };
