@@ -292,8 +292,9 @@ CMake options:
 | `ENGINE_PACKAGE_BUILD` | `OFF` | Release archives: no source-tree paths compiled in |
 | `ENGINE_WERROR` | `OFF` (CI: `ON`) | Treat compiler warnings in the engine's own code as errors |
 
-`cmake --install build/<preset> --prefix <dir>` of an editor build also
-installs the editor as a desktop application (install component `desktop`):
+`cmake --install build/<preset> --prefix <dir> --component desktop` installs
+an editor build as a desktop application (a plain `cmake --install`, which
+makes an SDK prefix, leaves it out):
 `quat-3d.app` with its icon on macOS, `bin/quat-3d` plus
 `share/applications/quat-3d.desktop` and hicolor icons on Linux,
 `bin/quat-3d.exe` on Windows. The icon PNGs and `.ico` are generated from the
