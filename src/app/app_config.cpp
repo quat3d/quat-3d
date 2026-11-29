@@ -62,6 +62,8 @@ AppConfig app_config_from_environment() {
             config.window_height = h;
         }
     }
+    config.pipeline_cache_persist = engine::core::env_flag("QUAT_PIPELINE_CACHE", true);
+    config.pipeline_cache_dir = engine::core::env_path("QUAT_PIPELINE_CACHE_DIR");
     if (const char* env = std::getenv("QUAT_GPU_TIMEOUT_MS"); env != nullptr) {
         config.gpu_timeout_ns = parse_gpu_timeout_ms(env);
         if (!config.gpu_timeout_ns) {

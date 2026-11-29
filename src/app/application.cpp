@@ -3,6 +3,7 @@
 #include "engine/game/module_set.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -90,9 +91,13 @@ int Application::run() {
     engine::core::profiler().bind_current_thread();
     if (!init_platform() || !init_subsystems()) return 1;
     while (pump_events() && run_frame()) {
+        pipeline_cache_.autosave(std::chrono::steady_clock::now());
         QUAT_FRAME_MARK();
     }
     if (const std::optional<GpuFault>& fault = renderer_.gpu_fault()) {
+        // The driver's cache data after a device loss is not to be trusted:
+        // keep the file from the last good save.
+        pipeline_cache_.disable_persistence();
         const int status = handle_gpu_fault_exit(*fault);
         if (fault->kind == GpuFaultKind::hang) {
             // A hung GPU may never go idle: teardown would wait on it
@@ -217,7 +222,18 @@ bool Application::init_platform() {
 
 bool Application::init_subsystems() {
     // ---- Deferred renderer + demo scene ------------------------------------
-    auto pipeline_cache = engine::rhi::PipelineCache::create(device_);
+    engine::rhi::PipelineCacheOptions cache_options;
+    if (config_.pipeline_cache_persist) {
+        auto file = engine::rhi::pipeline_cache_file_for(
+            device_, config_.pipeline_cache_dir, engine::rhi::PipelineCacheDirEnv::from_process());
+        if (file) {
+            cache_options.file = std::move(*file);
+        } else {
+            std::fprintf(stderr, "[warn] pipeline cache not persisted: %s\n",
+                         file.error().message.c_str());
+        }
+    }
+    auto pipeline_cache = engine::rhi::PipelineCache::create(device_, std::move(cache_options));
     if (!pipeline_cache) {
         std::fprintf(stderr, "[fatal] %s: %s\n", "pipeline cache creation failed",
                      pipeline_cache.error().message.c_str());

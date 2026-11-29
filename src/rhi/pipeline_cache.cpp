@@ -3,14 +3,17 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <utility>
 #include <vector>
 
+#include "engine/core/log.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/rhi/device.hpp"
+#include "engine/rhi/pipeline_cache_store.hpp"
 
 namespace engine::rhi {
 
@@ -139,18 +142,116 @@ std::uint32_t ManagedPipeline::generation() const { return slot_ ? slot_->genera
 // PipelineCache
 // ---------------------------------------------------------------------------
 
-std::expected<PipelineCache, core::Error> PipelineCache::create(const Device& device) {
+PipelineCacheIdentity pipeline_cache_identity(const Device& device) {
+    const VkPhysicalDeviceProperties& props = device.properties();
+    PipelineCacheIdentity id;
+    id.vendor_id = props.vendorID;
+    id.device_id = props.deviceID;
+    std::memcpy(id.uuid.data(), props.pipelineCacheUUID, id.uuid.size());
+    return id;
+}
+
+std::expected<std::filesystem::path, core::Error>
+pipeline_cache_file_for(const Device& device,
+                        const std::optional<std::filesystem::path>& dir_override,
+                        const PipelineCacheDirEnv& env) {
+    std::filesystem::path dir;
+    if (dir_override && !dir_override->empty()) {
+        dir = *dir_override;
+    } else {
+        auto def = default_pipeline_cache_dir(env);
+        if (!def) return std::unexpected(def.error());
+        dir = std::move(*def);
+    }
+    return dir / pipeline_cache_file_name(pipeline_cache_identity(device));
+}
+
+std::expected<PipelineCache, core::Error> PipelineCache::create(const Device& device,
+                                                               PipelineCacheOptions options) {
     PipelineCache out;
     out.device_ptr_ = &device;
     out.device_ = device.handle();
+    out.options_ = std::move(options);
+    out.persist_ = !out.options_.file.empty();
+
+    std::vector<std::byte> blob;
+    if (out.persist_) {
+        auto read = read_pipeline_cache_file(out.options_.file, pipeline_cache_identity(device));
+        if (read) {
+            blob = std::move(*read);
+        } else {
+            out.load_.ignored_because = read.error().message;
+        }
+    }
 
     VkPipelineCacheCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-    if (VkResult r = vkCreatePipelineCache(out.device_, &info, nullptr, &out.cache_);
-        r != VK_SUCCESS) {
-        return fail("vkCreatePipelineCache failed");
+    info.initialDataSize = blob.size();
+    info.pInitialData = blob.empty() ? nullptr : blob.data();
+    VkResult r = vkCreatePipelineCache(out.device_, &info, nullptr, &out.cache_);
+    if (r != VK_SUCCESS && !blob.empty()) {
+        // A driver may still refuse a blob whose header matched: start empty.
+        out.load_.ignored_because = "the driver refused the cache data (VkResult " +
+                                    std::to_string(static_cast<int>(r)) + ")";
+        blob.clear();
+        info.initialDataSize = 0;
+        info.pInitialData = nullptr;
+        r = vkCreatePipelineCache(out.device_, &info, nullptr, &out.cache_);
+    }
+    if (r != VK_SUCCESS) {
+        return fail("vkCreatePipelineCache failed (VkResult " +
+                    std::to_string(static_cast<int>(r)) + ")");
+    }
+    out.load_.loaded = !blob.empty();
+    out.load_.bytes = blob.size();
+    out.last_save_ = std::chrono::steady_clock::now();
+    if (out.persist_) {
+        const std::string file = core::path_to_utf8(out.options_.file);
+        if (out.load_.loaded) {
+            core::log(core::LogLevel::info, "rhi", "pipeline cache: loaded {} bytes from {}",
+                      out.load_.bytes, file);
+        } else {
+            core::log(core::LogLevel::info, "rhi", "pipeline cache: starting empty ({})",
+                      out.load_.ignored_because);
+        }
     }
     return out;
+}
+
+std::expected<bool, core::Error> PipelineCache::save() {
+    if (!persist_ || !dirty_ || cache_ == VK_NULL_HANDLE) return false;
+    std::size_t size = 0;
+    if (VkResult r = vkGetPipelineCacheData(device_, cache_, &size, nullptr); r != VK_SUCCESS) {
+        return fail("vkGetPipelineCacheData failed (VkResult " +
+                    std::to_string(static_cast<int>(r)) + ")");
+    }
+    std::vector<std::byte> blob(size);
+    // VK_INCOMPLETE: the cache grew between the calls (not on this thread,
+    // but a driver may add internal entries); what fits is still valid.
+    if (VkResult r = vkGetPipelineCacheData(device_, cache_, &size, blob.data());
+        r != VK_SUCCESS && r != VK_INCOMPLETE) {
+        return fail("vkGetPipelineCacheData failed (VkResult " +
+                    std::to_string(static_cast<int>(r)) + ")");
+    }
+    blob.resize(size);
+    // Never write what the next run would refuse.
+    if (auto ok = validate_pipeline_cache_blob(blob, pipeline_cache_identity(*device_ptr_)); !ok) {
+        return fail("not saving the pipeline cache: " + ok.error().message);
+    }
+    if (auto written = write_pipeline_cache_file(options_.file, blob); !written) {
+        return std::unexpected(written.error());
+    }
+    dirty_ = false;
+    last_save_ = std::chrono::steady_clock::now();
+    return true;
+}
+
+void PipelineCache::autosave(std::chrono::steady_clock::time_point now) {
+    if (!persist_ || !dirty_ || now - last_save_ < options_.autosave_interval) return;
+    last_save_ = now; // a failing save is retried an interval later, not every frame
+    if (auto saved = save(); !saved) {
+        core::log(core::LogLevel::warn, "rhi", "pipeline cache: {}", saved.error().message);
+    }
 }
 
 std::expected<LoadedShader, core::Error>
@@ -238,6 +339,7 @@ PipelineCache::create_compute_pipeline(const ComputePipeline::CreateInfo& info) 
     }
     last_change_ = PipelineChange{"created compute pipeline from " + shader_label(*info.shader),
                                   frame_};
+    dirty_ = true;
     return ManagedPipeline(std::move(slot));
 }
 
@@ -299,6 +401,7 @@ PipelineCache::create_graphics_pipeline(const GraphicsPipeline::CreateInfo& info
     std::string from = shader_label(*info.vertex);
     if (info.fragment != info.vertex) from += " + " + shader_label(*info.fragment);
     last_change_ = PipelineChange{"created graphics pipeline from " + from, frame_};
+    dirty_ = true;
     return ManagedPipeline(std::move(slot));
 }
 
@@ -347,6 +450,7 @@ std::expected<void, core::Error> PipelineCache::rebuild(detail::PipelineSlot& sl
         slot.graphics = std::move(*pipeline);
     }
     ++slot.generation;
+    dirty_ = true;
     return {};
 }
 
@@ -439,6 +543,12 @@ void PipelineCache::destroy() noexcept {
     if (device_ == VK_NULL_HANDLE) {
         return;
     }
+    if (auto saved = save(); !saved) {
+        core::log(core::LogLevel::warn, "rhi", "pipeline cache: {}", saved.error().message);
+    } else if (*saved) {
+        core::log(core::LogLevel::info, "rhi", "pipeline cache: saved to {}",
+                  core::path_to_utf8(options_.file));
+    }
     for (auto& [key, shader] : modules_) {
         if (shader.module != VK_NULL_HANDLE) {
             vkDestroyShaderModule(device_, shader.module, nullptr);
@@ -470,6 +580,11 @@ PipelineCache& PipelineCache::operator=(PipelineCache&& other) noexcept {
         retired_    = std::move(other.retired_);
         frame_      = std::exchange(other.frame_, 0);
         last_change_ = std::exchange(other.last_change_, std::nullopt);
+        options_    = std::exchange(other.options_, {});
+        load_       = std::exchange(other.load_, {});
+        persist_    = std::exchange(other.persist_, false);
+        dirty_      = std::exchange(other.dirty_, false);
+        last_save_  = other.last_save_;
     }
     return *this;
 }

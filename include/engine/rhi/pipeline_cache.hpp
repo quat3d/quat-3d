@@ -1,8 +1,10 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,6 +18,7 @@
 #include "engine/rhi/compute_pipeline.hpp"
 #include "engine/rhi/graphics_pipeline.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
+#include "engine/rhi/pipeline_cache_store.hpp"
 #include "engine/rhi/shader_reflection.hpp"
 
 namespace engine::rhi {
@@ -57,6 +60,32 @@ struct PipelineChange {
     std::uint64_t frame = 0; // begin_frame()'s frame number at the time
 };
 
+// Where a PipelineCache keeps its VkPipelineCache between runs (issue #76).
+struct PipelineCacheOptions {
+    // The cache file (pipeline_cache_store.hpp names the per-device default).
+    // Empty: the cache lives in memory only, as in tests.
+    std::filesystem::path file;
+    // autosave() writes a changed cache at most this often.
+    std::chrono::seconds autosave_interval{60};
+};
+
+// How create() used the cache file.
+struct PipelineCacheLoad {
+    bool          loaded = false; // the driver was given the file's contents
+    std::size_t   bytes = 0;      // size of the loaded blob
+    std::string   ignored_because; // why the file was not used (empty: loaded, or no file)
+};
+
+// The identity a saved blob must carry for `device`.
+[[nodiscard]] PipelineCacheIdentity pipeline_cache_identity(const Device& device);
+
+// The cache file for `device`: pipeline_cache_file_name() in `dir_override`
+// when set (QUAT_PIPELINE_CACHE_DIR), else in default_pipeline_cache_dir(env).
+[[nodiscard]] std::expected<std::filesystem::path, core::Error>
+pipeline_cache_file_for(const Device& device,
+                        const std::optional<std::filesystem::path>& dir_override,
+                        const PipelineCacheDirEnv& env);
+
 // Loads and caches SPIR-V shader modules by source path, owns the Vulkan
 // VkPipelineCache used when pipelines are created (Slice 2.5), and keeps the
 // registry of ManagedPipelines by shader path so a recompiled shader can
@@ -64,7 +93,12 @@ struct PipelineChange {
 // VkShaderModules. Main thread only.
 class PipelineCache {
 public:
-    [[nodiscard]] static std::expected<PipelineCache, core::Error> create(const Device& device);
+    // With options.file set, the file's blob seeds the VkPipelineCache when
+    // validate_pipeline_cache_blob accepts it for this device (otherwise the
+    // cache starts empty, with the reason in load_status()), and the cache is
+    // written back there by save(), autosave() and destruction.
+    [[nodiscard]] static std::expected<PipelineCache, core::Error>
+    create(const Device& device, PipelineCacheOptions options = {});
 
     PipelineCache() = default;
     ~PipelineCache();
@@ -74,6 +108,20 @@ public:
     PipelineCache& operator=(const PipelineCache&) = delete;
 
     [[nodiscard]] VkPipelineCache handle() const { return cache_; }
+
+    [[nodiscard]] const PipelineCacheLoad& load_status() const { return load_; }
+    [[nodiscard]] const std::filesystem::path& file() const { return options_.file; }
+
+    // Writes the VkPipelineCache to the cache file (atomically) if a pipeline
+    // was created or rebuilt since the last save. Returns whether it wrote.
+    // No-op without a file or after disable_persistence().
+    [[nodiscard]] std::expected<bool, core::Error> save();
+    // save() at most once per autosave_interval; failures are logged. Call
+    // once per frame.
+    void autosave(std::chrono::steady_clock::time_point now);
+    // Stops every later save, including the one at destruction: after a
+    // device loss the driver's cache data is not to be trusted.
+    void disable_persistence() { persist_ = false; }
 
     // Loads `spv_path` (and its sibling reflection .json), creating and caching
     // the shader module. Repeated calls for the same path return the cached
@@ -131,6 +179,11 @@ private:
     const Device*   device_ptr_ = nullptr;
     VkDevice        device_ = VK_NULL_HANDLE;
     VkPipelineCache cache_  = VK_NULL_HANDLE;
+    PipelineCacheOptions options_;
+    PipelineCacheLoad    load_;
+    bool                 persist_ = false; // a file is set and saving is allowed
+    bool                 dirty_ = false;   // pipelines built since the last save
+    std::chrono::steady_clock::time_point last_save_{};
     std::unordered_map<std::string, LoadedShader> modules_;
     // Shader path -> pipelines built from it (expired entries are pruned lazily).
     std::unordered_map<std::string, std::vector<std::weak_ptr<detail::PipelineSlot>>> slots_;
