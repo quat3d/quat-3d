@@ -13,6 +13,8 @@ add_library(engine_scene STATIC
     gltf/texture.cpp
     components.cpp
     scene.cpp
+    scene_changes.cpp
+    environment_changes.cpp
     animation_system.cpp
     physics_system.cpp
     joint_system.cpp
