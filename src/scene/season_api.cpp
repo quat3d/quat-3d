@@ -56,11 +56,7 @@ constexpr std::size_t k_max_name_length = 32;
 }
 
 [[nodiscard]] std::string_view dominant(const std::array<float, 4>& w) {
-    std::size_t best = 0;
-    for (std::size_t i = 1; i < w.size(); ++i) {
-        if (w[i] > w[best]) best = i;
-    }
-    return k_season_names[best];
+    return k_season_names[static_cast<std::size_t>(dominant_season(w))];
 }
 
 // Everything a request asks for beyond the codec fields, validated before

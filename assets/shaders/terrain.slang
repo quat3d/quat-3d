@@ -14,10 +14,11 @@
 //
 // Shading is fully procedural: slope/height splat between grass, rock and
 // snow, broken up by triplanar FBM detail (sin-free hash — NVIDIA fast-trig
-// collapses frac(sin()) lattices). Normals come from H at the finest source's
-// spacing (or the pixel footprint, whichever is larger), independent of the
-// patch's LOD. Writes the same GBuffer layout as gbuffer.slang; the deferred
-// lighting pass shades terrain like any mesh.
+// collapses frac(sin()) lattices). Painted edit channels (paths, gravel,
+// garden soil) replace the grass / rock splat under the snow. Normals come
+// from H at the finest source's spacing (or the pixel footprint, whichever is
+// larger), independent of the patch's LOD. Writes the same GBuffer layout as
+// gbuffer.slang; the deferred lighting pass shades terrain like any mesh.
 
 import velocity;
 import terrain_cdlod;
@@ -39,6 +40,9 @@ struct PushConstants {
 // the tile's own page; per-tile material layers bind here too.
 [[vk::binding(0)]] Texture2D    g_heightmap; // R32F, metres
 [[vk::binding(1)]] SamplerState g_sampler;   // linear clamp
+// Edit paint (G19.1, engine/terrain/edits.hpp): r dirt, g gravel, b garden
+// soil weights, a grass-density mask (read by the grass pass, not here).
+[[vk::binding(2)]] Texture2D    g_paint;
 
 struct VsOut {
     float4 clip      : SV_Position;
@@ -65,8 +69,13 @@ VsOut vertex_main() {
     const float q = float(h.quads_per_tile);
     o.uv = frac(v.lattice / q); // O is tile-aligned
     if (patch.bucket != CDLOD_FAR_BUCKET) {
+        // The tile's texel convention (Heightmap::sample, physics, grass):
+        // texel i at uv (i + 0.5) / res, so per-texel data such as the edit
+        // paint lines up with the heights it was painted on.
         const int2 tile = cdlod_tile_of(h, float2(patch.corner - h.origin) + 0.5);
-        o.uv = (v.lattice - float2(tile * h.quads_per_tile - h.origin)) / q;
+        const float res = float(d.page(patch.bucket).resolution);
+        const float2 local = (v.lattice - float2(tile * h.quads_per_tile - h.origin)) / q;
+        o.uv = local * (1.0 - 1.0 / res) + 0.5 / res;
     }
     o.clip = mul(pc.view_proj, float4(rel, 1.0));
     o.cur_clip = o.clip;
@@ -168,10 +177,29 @@ GBufferOut fragment_main(VsOut input) {
                                     n.y + (detail - 0.5) * 0.08);
 
     float3 albedo = lerp(grass, rock, rock_w);
+    float roughness = lerp(0.95, 0.90, rock_w);
+
+    // Painted materials, normalised when they overlap, with their own
+    // metre-scale break-up (packed dirt, speckled gravel, dark loam).
+    const float4 paint = g_paint.SampleLevel(g_sampler, input.uv, 0.0);
+    const float painted = paint.r + paint.g + paint.b;
+    if (painted > 1.0 / 255.0) {
+        const float fine = triplanar_fbm(input.world, n, 0.9); // ~1 m grit
+        const float3 dirt = lerp(float3(0.20, 0.14, 0.085), float3(0.30, 0.22, 0.14), detail);
+        const float3 gravel = lerp(float3(0.28, 0.27, 0.25), float3(0.46, 0.44, 0.41), fine);
+        const float3 soil = lerp(float3(0.085, 0.060, 0.040), float3(0.13, 0.09, 0.06), detail);
+        const float3 paint_albedo =
+            (dirt * paint.r + gravel * paint.g + soil * paint.b) / max(painted, 1e-4);
+        const float paint_rough =
+            (0.92 * paint.r + 0.80 * paint.g + 0.97 * paint.b) / max(painted, 1e-4);
+        const float w = min(painted, 1.0);
+        albedo = lerp(albedo, paint_albedo, w);
+        roughness = lerp(roughness, paint_rough, w);
+    }
+
     albedo = lerp(albedo, snow, snow_w);
     albedo *= 0.85 + 0.3 * detail; // break up tiling
-
-    float roughness = lerp(lerp(0.95, 0.90, rock_w), 0.55, snow_w);
+    roughness = lerp(roughness, 0.55, snow_w);
 
     GBufferOut o;
     o.albedo = float4(albedo, 1.0);

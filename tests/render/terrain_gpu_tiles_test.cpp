@@ -4,10 +4,12 @@
 // GPU wrote, and the tile renders; unsupported params and blocking updates
 // fall back to the CPU.
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <future>
 #include <optional>
 #include <vector>
@@ -21,8 +23,10 @@
 #include "engine/renderer/terrain_gpu_tiles.hpp"
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/rhi/device.hpp"
+#include "engine/rhi/driver_info.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "engine/terrain/edits.hpp"
 #include "engine/terrain/generator.hpp"
 #include "engine/terrain/streamer.hpp"
 #include "engine/terrain/tile_generator.hpp"
@@ -36,6 +40,28 @@ namespace engine::renderer {
 // (the GPU job stops, the tile is regenerated on a CPU worker), through the
 // source's own fallback, without a fault-injection switch in the engine.
 struct GpuTileSourceTestAccess {
+    // Collects finished jobs and delivers them; the first `tamper` edited
+    // ones with one edited texel changed by 1 mm, as a driver that does not
+    // reproduce the CPU reference would. Returns how many were delivered.
+    static int deliver(GpuTileSource& src, int& tamper) {
+        int delivered = 0;
+        for (TerrainSynthPass::Result& r : src.synth_.collect()) {
+            terrain::Heightmap& m = r.heights;
+            for (std::size_t i = 0; tamper > 0 && i < m.heights.size() && !m.base_heights.empty();
+                 ++i) {
+                if (m.heights[i] != m.base_heights[i]) {
+                    m.heights[i] += 0.001F;
+                    --tamper;
+                    break;
+                }
+            }
+            src.deliver(std::move(r));
+            ++delivered;
+        }
+        return delivered;
+    }
+    // The guard's logic on a device that starts with GPU edits off (MoltenVK).
+    static void enable_gpu_edits(GpuTileSource& src) { src.gpu_edits_enabled_ = true; }
     static void fail_pending(GpuTileSource& src) {
         std::vector<std::uint64_t> ids;
         for (const auto& [id, pending] : src.pending_) ids.push_back(id);
@@ -70,6 +96,7 @@ namespace t = engine::terrain;
 struct Frame {
     r::MeshPass&    mesh;
     r::TerrainPass& terrain;
+    std::array<std::uint8_t, 4> rgba{}; // the centre albedo texel of the last run
 
     [[nodiscard]] std::optional<std::uint8_t> run(quat::test::GpuContext& g, rhi::GpuBuffer& px) {
         constexpr VkExtent2D extent{64, 64};
@@ -120,7 +147,8 @@ struct Frame {
         });
         if (!done) return std::nullopt;
         if (!px.invalidate_mapped()) return std::nullopt;
-        return static_cast<const std::uint8_t*>(px.mapped())[3]; // albedo alpha
+        std::memcpy(rgba.data(), px.mapped(), rgba.size());
+        return rgba[3]; // albedo alpha
     }
 };
 
@@ -171,6 +199,66 @@ TEST(GpuTerrainTiles, StreamedTileIsSynthesisedAdoptedAndRendered) {
     EXPECT_LT(worst, 0.01F) << "read-back heights drifted from the CPU reference";
 }
 
+// G19.1: with edits set, a streamed GPU tile arrives edited on the GPU —
+// tagged with the edit revision, carrying base heights and paint — and its
+// paint image is adopted with it: the painted dirt shows in the GBuffer.
+TEST(GpuTerrainTiles, EditedTileArrivesPaintedAndFlattened) {
+    QUAT_REQUIRE_GPU(g);
+    auto mesh = r::MeshPass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir);
+    ASSERT_OK(mesh);
+    auto terrain =
+        r::TerrainPass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir);
+    ASSERT_OK(terrain);
+    ASSERT_NE(terrain->tile_generator(), nullptr) << "GPU synthesis unavailable";
+    auto px = g->allocator.create_buffer(
+        4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO,
+        VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
+    ASSERT_OK(px);
+
+    t::TerrainEditList list;
+    t::TerrainStamp level;
+    level.points = {{0.0F, 0.0F}};
+    level.radius = 40.0F;
+    level.falloff = 10.0F;
+    level.op = t::StampOp::flatten;
+    level.height = 7.5F;
+    ASSERT_TRUE(list.add(level));
+    t::TerrainStamp dirt = level;
+    dirt.op = t::StampOp::paint;
+    dirt.channel = t::PaintChannel::dirt;
+    ASSERT_TRUE(list.add(dirt));
+    terrain->tile_generator()->set_edits(list.stamps(), list.revision());
+    const bool gpu_edits = rhi::query_driver_info(g->device.physical_device()).driver_id !=
+                           VK_DRIVER_ID_MOLTENVK;
+
+    t::TerrainStreamer streamer(tile_params(), 0);
+    streamer.set_generator(terrain->tile_generator());
+    Frame frame{*mesh, *terrain};
+    bool adopted = false;
+    for (int frames = 0; frames < 50 && !adopted; ++frames) {
+        for (const glm::ivec2& c : streamer.update(glm::vec2(0.0F)).ready) {
+            t::Heightmap& map = *streamer.find_map(c);
+            EXPECT_NE(map.gpu_tile, 0U);
+            if (gpu_edits) {
+                EXPECT_EQ(map.edit_revision, list.revision());
+            } else { // MoltenVK: the tile arrives unedited and the CPU edits it
+                EXPECT_EQ(map.edit_revision, 0U);
+                (void)t::apply_edits(map, t::TileFrame{c, map.resolution, map.tile_size_m},
+                                     list.stamps());
+                map.gpu_tile = 0;
+            }
+            EXPECT_EQ(map.paint.size(), map.heights.size());
+            EXPECT_EQ(map.heights[64U * 129U + 64U], 7.5F); // centre texel flattened
+            ASSERT_OK(terrain->set_tile(c, map, g->transfer));
+            adopted = true;
+        }
+        ASSERT_TRUE(frame.run(*g, *px).has_value());
+    }
+    ASSERT_TRUE(adopted);
+    // Packed dirt is red-brown; the procedural meadow it replaced is green.
+    EXPECT_GT(frame.rgba[0], frame.rgba[1]) << "painted dirt not in the GBuffer albedo";
+}
+
 TEST(GpuTerrainTiles, DropletTilesAndBlockingUpdatesFallBackToTheCpu) {
     QUAT_REQUIRE_GPU(g);
     auto terrain =
@@ -207,6 +295,88 @@ void source_frame(quat::test::GpuContext& g, r::GpuTileSource& source) {
     ASSERT_OK(quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
         graph.execute(cmd);
     }));
+}
+
+// Review of #135: a GPU-edited tile that differs from the CPU reference (a
+// fast-math driver) is replaced by the CPU's result and GPU edits stop, so
+// GPU and CPU edits never meet with a seam.
+TEST(GpuTerrainTiles, EditGuardFallsBackToTheCpu) {
+    using namespace std::chrono_literals;
+    QUAT_REQUIRE_GPU(g);
+    auto created = r::GpuTileSource::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(created);
+    r::GpuTileSource& src = **created;
+    r::GpuTileSourceTestAccess::enable_gpu_edits(src);
+    t::TerrainEditList list;
+    t::TerrainStamp level;
+    level.points = {{128.0F, 0.0F}}; // on the edge of tiles (0,0) and (1,0)
+    level.radius = 200.0F;
+    level.falloff = 60.0F;
+    level.op = t::StampOp::flatten;
+    level.height = 6.0F;
+    ASSERT_TRUE(list.add(level));
+    src.set_edits(list.stamps(), list.revision());
+    t::TerrainParams params = tile_params();
+    params.grid.iterations = 0;
+    // Three jobs in flight when the first one trips the guard.
+    std::vector<std::future<t::Heightmap>> tiles;
+    for (const int x : {0, 1, 2}) {
+        params.world_tile = {x, 0};
+        tiles.push_back(src.generate(params, {}));
+    }
+    int tamper = 1;
+    int delivered = 0;
+    for (int frame = 0; frame < 100 && delivered < 3; ++frame) {
+        rhi::RenderGraph graph;
+        src.add_to_graph(graph);
+        ASSERT_OK(graph.compile());
+        ASSERT_OK(quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
+            graph.execute(cmd);
+        }));
+        delivered += r::GpuTileSourceTestAccess::deliver(src, tamper);
+    }
+    ASSERT_EQ(delivered, 3);
+    EXPECT_FALSE(src.gpu_edits_enabled());
+    for (int x = 0; x < 3; ++x) {
+        SCOPED_TRACE(x);
+        ASSERT_EQ(tiles[static_cast<std::size_t>(x)].wait_for(0s), std::future_status::ready);
+        const t::Heightmap map = tiles[static_cast<std::size_t>(x)].get();
+        ASSERT_TRUE(map.valid());
+        EXPECT_EQ(map.edit_revision, list.revision());
+        if (map.base_heights.empty()) continue; // the stamp does not reach tile (2,0)
+        // Every edited tile, also those delivered after the trip, takes the
+        // CPU result: the GPU's images are never adopted.
+        EXPECT_EQ(map.gpu_tile, 0U);
+        t::Heightmap cpu;
+        cpu.resolution = map.resolution;
+        cpu.tile_size_m = map.tile_size_m;
+        cpu.heights = map.base_heights;
+        (void)t::apply_edits(cpu, t::TileFrame{{x, 0}, map.resolution, map.tile_size_m},
+                             list.stamps());
+        EXPECT_EQ(map.heights, cpu.heights);
+        EXPECT_EQ(map.paint, cpu.paint);
+    }
+    // Later tiles arrive unedited, for the CPU to edit.
+    src.set_edits(list.stamps(), list.revision());
+    params.world_tile = {0, 1};
+    auto next = src.generate(params, {});
+    for (int frame = 0; frame < 50 && next.wait_for(0s) != std::future_status::ready; ++frame) {
+        source_frame(*g, src);
+    }
+    ASSERT_EQ(next.wait_for(0s), std::future_status::ready);
+    const t::Heightmap plain = next.get();
+    EXPECT_EQ(plain.edit_revision, 0U);
+    EXPECT_TRUE(plain.base_heights.empty());
+}
+
+// Review of #135: MoltenVK starts with GPU edits off (Metal fast-math).
+TEST(GpuTerrainTiles, MoltenVkKeepsTerrainEditsOnTheCpu) {
+    QUAT_REQUIRE_GPU(g);
+    auto created = r::GpuTileSource::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(created);
+    const bool moltenvk = rhi::query_driver_info(g->device.physical_device()).driver_id ==
+                          VK_DRIVER_ID_MOLTENVK;
+    EXPECT_EQ((*created)->gpu_edits_enabled(), !moltenvk);
 }
 
 // PR #3 review (1): a dropped request must not keep the one-at-a-time

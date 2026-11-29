@@ -23,6 +23,11 @@
 // this pass samples, and set_tile() adopts it (Heightmap::gpu_tile) instead
 // of uploading the read-back heights again.
 //
+// Terrain edits (G19.1) reach the pass through the tiles: set_tile uploads a
+// map's edited heights and its RGBA8 paint (material weights + grass mask,
+// binding 2), which terrain.slang blends over the procedural splat and the
+// grass pass reads as a density mask (TerrainHeightTile::paint).
+//
 // Terrain casts into the sun's cascaded shadow map through shadow_casters()
 // (R12): the patches selected for the shadow-caster volume at the camera's
 // LOD, drawn by terrain_shadow.slang inside every cascade.
@@ -172,6 +177,9 @@ private:
     rhi::DescriptorSetLayout       layout_;
     rhi::ManagedPipeline           pipeline_;
     rhi::Sampler                   sampler_;
+    // 1x1 RGBA8 "no paint, full grass" for tiles without edits.
+    rhi::GpuImage                  default_paint_;
+    rhi::ImageView                 default_paint_view_;
 
     // GPU tile synthesis; heap-held so tile_generator() stays valid on move.
     std::unique_ptr<GpuTileSource> gpu_tiles_;
@@ -182,6 +190,10 @@ private:
     struct Tile {
         rhi::GpuImage         image;
         rhi::ImageView        view;
+        // Edit paint (G19.1): RGBA8 dirt / gravel / soil / grass mask; null
+        // for an unpainted tile, which samples default_paint_ instead.
+        rhi::GpuImage         paint;
+        rhi::ImageView        paint_view;
         rhi::DescriptorBuffer descriptor;
         std::uint32_t         resolution = 0;
         float                 tile_size_m = 0.0F;
@@ -215,6 +227,10 @@ private:
     rhi::DescriptorBuffer far_descriptor_;
     bool                  far_descriptor_ready_ = false;
 
+    [[nodiscard]] VkImageView tile_paint_view(const Tile& tile) const {
+        return tile.paint_view.handle() != VK_NULL_HANDLE ? tile.paint_view.handle()
+                                                          : default_paint_view_.handle();
+    }
     // Buckets with something to draw this frame: page slot -> set 0.
     std::vector<std::pair<std::uint32_t, const rhi::DescriptorBuffer*>> buckets_;
     bool shadow_selected_ = false;

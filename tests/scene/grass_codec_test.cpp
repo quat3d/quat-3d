@@ -1,7 +1,9 @@
 // Grass component codec (R9.3): scene files + remote API.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <string>
 #include <string_view>
 
 #include <entt/entity/registry.hpp>
@@ -57,7 +59,10 @@ TEST_F(GrassCodec, RoundTripsEveryField) {
                            {"ground_cover_color", {0.04, 0.05, 0.01}},
                            {"ground_cover", 0.2},
                            {"far_ground_cover", 0.9},
-                           {"min_blade_px", 1.5}};
+                           {"min_blade_px", 1.5},
+                           {"translucency", 0.6},
+                           {"season_dryness", {0.0, 0.25, 0.75, 1.0}},
+                           {"spring_freshness", 0.5}};
     ASSERT_OK(apply(authored));
     EXPECT_EQ(grass().seed, 99U);
     EXPECT_FLOAT_EQ(grass().density, 55.5F);
@@ -72,6 +77,9 @@ TEST_F(GrassCodec, RoundTripsEveryField) {
     EXPECT_EQ(grass().ground_cover_color, glm::vec3(0.04F, 0.05F, 0.01F));
     EXPECT_FLOAT_EQ(grass().far_ground_cover, 0.9F);
     EXPECT_FLOAT_EQ(grass().min_blade_px, 1.5F);
+    EXPECT_FLOAT_EQ(grass().translucency, 0.6F);
+    EXPECT_EQ(grass().season_dryness, (std::array<float, 4>{0.0F, 0.25F, 0.75F, 1.0F}));
+    EXPECT_FLOAT_EQ(grass().spring_freshness, 0.5F);
 
     const json encoded = s::encode_components(r, e).at("grass");
     EXPECT_EQ(encoded.size(), authored.size());
@@ -80,6 +88,24 @@ TEST_F(GrassCodec, RoundTripsEveryField) {
     EXPECT_EQ(s::encode_components(r, copy).at("grass"), encoded);
     const auto names = s::component_names(r, e);
     EXPECT_NE(std::ranges::find(names, std::string_view("grass")), names.end());
+}
+
+// Seasons (R25.2): exactly four dryness keys in [0, 1]; nothing changes on error.
+TEST_F(GrassCodec, SeasonDrynessIsFourKeysInRange) {
+    // Author the component first: a rejected update must leave it as it was.
+    ASSERT_OK(apply({{"season_dryness", {0.0, 0.25, 0.5, 0.75}}}));
+    const auto before = grass().season_dryness;
+    for (const json& bad : {json::array({0.1, 0.2}), json::array({0, 0.5, 2, 1}),
+                            json::array({0, 0.5, "x", 1}), json("dry")}) {
+        const auto result = apply({{"season_dryness", bad}});
+        ASSERT_FALSE(result) << bad.dump();
+        EXPECT_NE(result.error().message.find("season_dryness"), std::string::npos) << result.error().message;
+        ASSERT_TRUE(r.all_of<s::Grass>(e)) << "a rejected update removed the component: " << bad.dump();
+        EXPECT_EQ(grass().season_dryness, before) << bad.dump();
+    }
+    EXPECT_FALSE(apply({{"spring_freshness", 3}}));
+    ASSERT_TRUE(r.all_of<s::Grass>(e));
+    EXPECT_FLOAT_EQ(grass().spring_freshness, engine::renderer::GrassSettings{}.spring_freshness);
 }
 
 TEST_F(GrassCodec, ColoursAcceptSrgbHexAndStoreLinear) {

@@ -4,6 +4,8 @@
 // hash / LOD helpers mirror the CPU reference in engine/renderer/grass.hpp
 // bit for bit where tests compare them.
 
+__exported import pcg; // pcg3d, unit_floats (bit-identical to engine::core::pcg3d)
+
 // One frame's grass constants (uniform buffer, std140: float4-aligned only).
 public struct GrassParams {
     public float4x4 view_proj;     // draw (TAA-jittered)
@@ -31,7 +33,7 @@ public struct GrassParams {
     public float4   look;           // x colour variation, y dry fraction, z root tint, w 1 = GBuffer bound (root tint)
     public float4   dry_color;      // rgb dry tip colour, w min blade width (px)
     public float4   footprint;      // x pixels per metre at 1 m (0 = off), y mean blade width, z ground cover near, w far
-    public float4   cover_color;    // rgb thatch colour (ground cover near the camera)
+    public float4   cover_color;    // rgb thatch colour (ground cover near the camera), w blade translucency
     public float4   far_color;      // rgb the blades' mean colour (ground cover at the radius)
     public float4x4 inv_view_proj;  // inverse of view_proj (GBuffer depth -> world)
     public float4   screen;         // xy render extent (px), zw 1 / extent
@@ -65,23 +67,6 @@ public static const uint ARGS_CANDIDATES = 13; // cells within the radius
 
 public static const float FADE_BAND = 0.15;
 
-// pcg3d (Jarzynski & Olano 2020).
-public uint3 pcg3d(uint3 v) {
-    v = v * 1664525u + 1013904223u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v ^= v >> 16u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return v;
-}
-
-public float3 unit_floats(uint3 h) {
-    return float3(h >> 8u) * (1.0 / 16777216.0);
-}
-
 // Kept fraction at `distance` (grass_thinning / grass_keep_fraction).
 public float grass_thinning(GrassParams p, float distance) {
     return lerp(1.0, p.lod.x, smoothstep(p.cell.w, p.cell.y, distance));
@@ -98,6 +83,12 @@ public float grass_slope_keep(GrassParams p, float normal_y) {
     if (p.ground.z <= -1.5) return 1.0;
     if (p.ground.z <= p.limits.x) return normal_y >= p.limits.x ? 1.0 : 0.0;
     return smoothstep(p.limits.x, p.ground.z, normal_y);
+}
+
+// Slope fade times the terrain edits' grass mask (grass_ground_keep, G19.1):
+// a painted-out path thins the field as a steep slope does.
+public float grass_ground_keep(GrassParams p, float normal_y, float mask) {
+    return grass_slope_keep(p, normal_y) * saturate(mask);
 }
 
 // Pixel-footprint thinning (grass_footprint_keep): blades whose projected
@@ -161,9 +152,24 @@ float sample_height_tile(Texture2D h0, Texture2D h1, Texture2D h2, Texture2D h3,
     }
 }
 
+// The terrain edits' grass-density mask (G19.1): the alpha of the tile's
+// RGBA8 edit paint, same uv convention as its heights.
+float sample_mask_tile(Texture2D m0, Texture2D m1, Texture2D m2, Texture2D m3, SamplerState s,
+                       uint tile, float2 uv) {
+    switch (tile) {
+    case 0: return m0.SampleLevel(s, uv, 0.0).a;
+    case 1: return m1.SampleLevel(s, uv, 0.0).a;
+    case 2: return m2.SampleLevel(s, uv, 0.0).a;
+    default: return m3.SampleLevel(s, uv, 0.0).a;
+    }
+}
+
+// Ground height, normal and edit grass mask (1 off the terrain) at world XZ.
+// False where there is no ground to grow on.
 public bool grass_ground_at(GrassParams p, Texture2D h0, Texture2D h1, Texture2D h2,
-                            Texture2D h3, SamplerState s, float2 xz, out float height,
-                            out float3 normal) {
+                            Texture2D h3, Texture2D m0, Texture2D m1, Texture2D m2,
+                            Texture2D m3, SamplerState s, float2 xz, out float height,
+                            out float3 normal, out float mask) {
     for (uint k = 0; k < p.counts.y; ++k) {
         const float4 rect = p.tile_rect[k];
         const float2 local = xz - rect.xy;
@@ -178,11 +184,13 @@ public bool grass_ground_at(GrassParams p, Texture2D h0, Texture2D h1, Texture2D
             const float hd = sample_height_tile(h0, h1, h2, h3, s, k, uv - float2(0.0, du));
             const float hu = sample_height_tile(h0, h1, h2, h3, s, k, uv + float2(0.0, du));
             normal = normalize(float3(hl - hr, 2.0 * mpt, hd - hu));
+            mask = sample_mask_tile(m0, m1, m2, m3, s, k, uv);
             return true;
         }
     }
     height = p.tip_color.w;
     normal = float3(0.0, 1.0, 0.0);
+    mask = 1.0;
     return p.base_color.w < 0.5;
 }
 

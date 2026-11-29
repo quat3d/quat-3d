@@ -18,6 +18,7 @@
 // layout serves every material.
 
 __exported import material;
+__exported import seasonal;
 import instancing;
 import pbr;
 import velocity;
@@ -51,7 +52,9 @@ public struct GBufferPushConstants {
     // flag rather than a null test, which would need shaderInt64).
     public uint            has_prev_positions;
     public float           time;           // material clock, seconds
-    public float           pad;
+    // The scene's year phase for seasonal materials (lib/seasonal.slang);
+    // negative when the scene has no season.
+    public float           season_phase;
     public PrevPosition*   prev_positions; // per draw: one per vertex (skinned draws)
     public uint            pad2a;          // camera is 16-byte aligned
     public uint            pad2b;
@@ -82,6 +85,10 @@ public struct GBufferVsOut {
     public float4 prev_clip : PREV_CLIP; // last frame's clip position (unjittered)
     // 1 when the instance transform mirrors (det < 0): its winding is reversed.
     public nointerpolation float mirrored : TEXCOORD1;
+    // Seasonal foliage (lib/seasonal.slang): the object-space position (leaf
+    // cells) and the instance's hash (its phase spread and leaf salt).
+    public float3 object_pos : TEXCOORD2;
+    public nointerpolation float instance_hash : TEXCOORD3;
 }
 
 public struct GBufferOut {
@@ -89,7 +96,7 @@ public struct GBufferOut {
     public float2 normal    : SV_Target1;   // oct-encoded world normal
     public float4 material  : SV_Target2;   // r metallic, g roughness, b occlusion
     public float2 clearcoat : SV_Target3;   // r coat strength, g coat perceptual roughness
-    public float4 emissive  : SV_Target4;   // rgb emitted radiance (linear HDR)
+    public float4 emissive  : SV_Target4;   // rgb emitted radiance (linear HDR), a diffuse transmission
     public float2 velocity  : SV_Target5;   // uv motion (lib/velocity.slang)
 }
 
@@ -116,6 +123,8 @@ public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
     o.world_t = float4(normalize(t.xyz), t.w);
     o.uv = input.uv;
     o.mirrored = inst.normal_c0.w < 0.0 ? 1.0 : 0.0; // sign(det M), see InstanceData
+    o.object_pos = input.position;
+    o.instance_hash = seasonal_instance_hash(inst.world_position(float3(0.0, 0.0, 0.0)).xyz);
     return o;
 }
 
@@ -147,6 +156,15 @@ public MaterialInput gbuffer_material_input(GBufferVsOut input) {
     m.params = g_material.params;
     m.standard = g_material.evaluate(input.uv);
     return m;
+}
+
+// The seasonal inputs at this fragment.
+public SeasonInput gbuffer_season_input(GBufferVsOut input) {
+    SeasonInput s;
+    s.phase = pc.season_phase;
+    s.object_pos = input.object_pos;
+    s.instance_hash = input.instance_hash;
+    return s;
 }
 
 // Evaluates material M at this fragment.
@@ -181,7 +199,7 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
     o.normal    = oct_encode(world_n);
     o.material  = float4(saturate(s.metallic), roughness, saturate(s.occlusion), 1.0);
     o.clearcoat = float2(saturate(s.clearcoat), coat_roughness);
-    o.emissive  = float4(max(s.emissive, float3(0.0)), 0.0);
+    o.emissive  = float4(max(s.emissive, float3(0.0)), saturate(s.transmission));
     o.velocity  = surface_velocity(input.cur_clip, input.prev_clip, pc.jitter_ndc);
     return o;
 }

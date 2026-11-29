@@ -29,6 +29,10 @@ enum MaterialTextureFlags : std::uint32_t {
     // glTF alphaMode MASK: base-colour alpha x factor is tested against
     // alpha_cutoff (discard below) in every pass that draws the surface.
     material_alpha_mask             = 1u << 9,
+    // Seasonal foliage (ROADMAP R25.2): the season_ramp below tints the base
+    // colour and thins the surface by the year phase (material_season.hpp).
+    // Drawn with the alpha-tested pipelines, since leaves drop.
+    material_seasonal               = 1u << 10,
 };
 
 // Texture slot indices for the per-slot KHR_texture_transform arrays below.
@@ -43,7 +47,7 @@ enum MaterialTextureSlot : std::size_t {
     material_slot_count,
 };
 
-// GPU uniform-buffer layout, std140-compatible (272 bytes). Field order and
+// GPU uniform-buffer layout, std140-compatible (352 bytes). Field order and
 // padding mirror PbrMaterialParams in material.slang exactly.
 struct PbrMaterialParams {
     glm::vec4     base_color_factor{1.0F, 1.0F, 1.0F, 1.0F};
@@ -60,13 +64,15 @@ struct PbrMaterialParams {
     // (0 = no attenuation; the spec default of +inf is stored as 0).
     glm::vec4     attenuation{1.0F, 1.0F, 1.0F, 0.0F};
     float         thickness = 0.0F;           // KHR_materials_volume thicknessFactor
-    // KHR_materials_clearcoat (factors only; coat textures are a later slice).
-    // Together with pad they fill bytes 84..96 as three scalar floats — the
-    // shader must mirror them as scalars (a slang float3 would be std140-aligned
-    // to offset 96 and shift the arrays below).
-    float         clearcoat_factor    = 0.0F;
-    float         clearcoat_roughness = 0.0F;
-    float         pad                 = 0.0F;
+    // KHR_materials_clearcoat (factors only; coat textures are a later slice)
+    // and KHR_materials_diffuse_transmission (the factor: the share of the
+    // diffuse lobe that leaves through the back face; thin foliage). The three
+    // fill bytes 84..96 as scalar floats — the shader must mirror them as
+    // scalars (a slang float3 would be std140-aligned to offset 96 and shift
+    // the arrays below).
+    float         clearcoat_factor     = 0.0F;
+    float         clearcoat_roughness  = 0.0F;
+    float         diffuse_transmission = 0.0F;
     // KHR_texture_transform, one affine UV transform per texture slot (indexed
     // by MaterialTextureSlot): uv' = M * uv + offset. Each uv_mat entry packs
     // the 2x2 rotation*scale matrix rows as (m00, m01, m10, m11); offsets are
@@ -79,9 +85,18 @@ struct PbrMaterialParams {
     // Free parameters for an authored material shader (ROADMAP A6,
     // MaterialInput::params.shader_params); the built-in material ignores them.
     std::array<glm::vec4, 2> shader_params{};
+    // Seasonal foliage (material_seasonal; R25.2, material_season.hpp): one key
+    // per season (spring, summer, autumn, winter, at the middle of each), rgb =
+    // base-colour multiplier, a = foliage density (1 full, 0 bare), blended by
+    // the year phase with the season weights.
+    std::array<glm::vec4, 4> season_ramp{glm::vec4{1.0F}, glm::vec4{1.0F}, glm::vec4{1.0F},
+                                         glm::vec4{1.0F}};
+    // x = per-instance spread of the phase (years, full width): neighbouring
+    // trees turn and drop days apart; yzw spare.
+    glm::vec4 season{0.0F};
 };
-static_assert(sizeof(PbrMaterialParams) == 272,
-              "PbrMaterialParams must stay 272 bytes and std140-compatible to "
+static_assert(sizeof(PbrMaterialParams) == 352,
+              "PbrMaterialParams must stay 352 bytes and std140-compatible to "
               "match material.slang");
 
 } // namespace engine::asset

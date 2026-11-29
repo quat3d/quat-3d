@@ -116,14 +116,25 @@ std::vector<std::byte> write_glb(const Model& model) {
 
     nlohmann::json materials = nlohmann::json::array();
     for (const Material& m : model.materials) {
-        materials.push_back(
-            {{"name", m.name},
-             {"pbrMetallicRoughness",
-              {{"baseColorFactor",
-                {static_cast<double>(m.base_color.r), static_cast<double>(m.base_color.g),
-                 static_cast<double>(m.base_color.b), static_cast<double>(m.base_color.a)}},
-               {"metallicFactor", static_cast<double>(m.metallic)},
-               {"roughnessFactor", static_cast<double>(m.roughness)}}}});
+        nlohmann::json mat = {
+            {"name", m.name},
+            {"pbrMetallicRoughness",
+             {{"baseColorFactor",
+               {static_cast<double>(m.base_color.r), static_cast<double>(m.base_color.g),
+                static_cast<double>(m.base_color.b), static_cast<double>(m.base_color.a)}},
+              {"metallicFactor", static_cast<double>(m.metallic)},
+              {"roughnessFactor", static_cast<double>(m.roughness)}}}};
+        if (m.season) {
+            nlohmann::json ramp = nlohmann::json::array();
+            for (const glm::vec4& k : m.season->keys) {
+                ramp.push_back({static_cast<double>(k.r), static_cast<double>(k.g),
+                                static_cast<double>(k.b), static_cast<double>(k.a)});
+            }
+            mat["extras"] = {{"quat_seasonal",
+                              {{"ramp", ramp},
+                               {"spread_years", static_cast<double>(m.season->spread_years)}}}};
+        }
+        materials.push_back(std::move(mat));
     }
 
     nlohmann::json doc;

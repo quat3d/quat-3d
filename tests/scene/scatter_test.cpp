@@ -18,6 +18,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/instanced_mesh.hpp"
 #include "engine/scene/scatter.hpp"
+#include "engine/terrain/edits.hpp"
 #include "engine/terrain/heightmap.hpp"
 
 namespace {
@@ -319,6 +320,85 @@ TEST(Scatter, TileGroundSamplesAndRevisions) {
     map.max_height = 4.0F;
     EXPECT_NE(ground.revision({104.0F, 104.0F}, {106.0F, 106.0F}), over);
     EXPECT_EQ(ground.revision({0.0F, 0.0F}, {10.0F, 10.0F}), away);
+}
+
+// G19.1: a terrain edit changes the ground revision only for rectangles
+// over the edited cells, not for every scatter on the tile.
+TEST(Scatter, TerrainEditsChangeOnlyNearbyRevisions) {
+    namespace t = engine::terrain;
+    Heightmap map = make_map(100.0F, [](float x, float z) { return 0.1F * x + 0.05F * z; });
+    const t::TileFrame frame{{0, 0}, map.resolution, map.tile_size_m};
+    // The tile spans terrain-local [-size/2, size/2]; place it there in the world.
+    const glm::vec3 origin(-0.5F * map.tile_size_m, 0.0F, -0.5F * map.tile_size_m);
+    const s::ScatterGround ground = s::make_tile_ground({{&map, origin}});
+    t::TerrainStamp bump;
+    bump.points = {{-0.4F * map.tile_size_m, -0.4F * map.tile_size_m}};
+    bump.radius = 0.05F * map.tile_size_m;
+    bump.amount = 1.0F;
+    (void)t::apply_edits(map, frame, std::vector<t::TerrainStamp>{bump});
+    const glm::vec2 near_lo(-0.45F * map.tile_size_m), near_hi(-0.35F * map.tile_size_m);
+    const glm::vec2 far_lo(0.3F * map.tile_size_m), far_hi(0.4F * map.tile_size_m);
+    const std::uint64_t near = ground.revision(near_lo, near_hi);
+    const std::uint64_t far = ground.revision(far_lo, far_hi);
+
+    bump.amount = 2.0F;
+    const t::TexelRect dirty = t::texel_rect(frame, t::stamp_bounds(bump));
+    (void)t::apply_edits(map, frame, std::vector<t::TerrainStamp>{bump}, dirty);
+    EXPECT_NE(ground.revision(near_lo, near_hi), near);
+    EXPECT_EQ(ground.revision(far_lo, far_hi), far);
+    ASSERT_TRUE(ground.sample(bump.points[0].x, bump.points[0].y).has_value());
+    EXPECT_NEAR(ground.sample(bump.points[0].x, bump.points[0].y)->height,
+                0.1F * (bump.points[0].x - origin.x) + 0.05F * (bump.points[0].y - origin.z) + 2.0F,
+                0.05F);
+}
+
+// Review of #135: a scatter's revision covers every texel its samples read
+// (bilinear + central-difference normal), with cells split exactly as the
+// edit cells are, also when (resolution - 1) is not a multiple of 16.
+TEST(Scatter, EditRevisionCoversTheSamplingHalo) {
+    namespace t = engine::terrain;
+    for (const float size : {100.0F, 256.0F}) { // res 101 and 257
+        Heightmap map = make_map(size, [](float x, float z) { return 0.02F * x + 0.01F * z; });
+        const std::uint32_t res = map.resolution;
+        const glm::vec3 origin(0.0F);
+        const s::ScatterGround ground = s::make_tile_ground({{&map, origin}});
+        // Give the tile edit state (base heights, cells) with a far-away edit.
+        const t::TileFrame frame{{0, 0}, res, map.tile_size_m};
+        (void)t::apply_edits(map, frame, std::vector<t::TerrainStamp>{});
+        map.base_heights = map.heights;
+        map.paint.assign(map.heights.size(), t::paint_default_texel);
+        t::fingerprint_edit_cells(map);
+        for (std::uint32_t edge = 10; edge < res - 4; edge += 7) {
+            // A scatter rectangle whose max x sits inside texel `edge`.
+            const glm::vec2 lo(1.0F, 1.0F);
+            const glm::vec2 hi(static_cast<float>(edge) + 0.5F, 20.0F);
+            const std::uint64_t before = ground.revision(lo, hi);
+            // Edit only texel edge + 1 (read by the bilinear sample at hi.x).
+            for (const std::uint32_t dx : {1U, 2U}) {
+                const std::size_t i = 5U * res + edge + dx;
+                const float old = map.heights[i];
+                map.heights[i] += 1.0F;
+                t::fingerprint_edit_cells(map);
+                EXPECT_NE(ground.revision(lo, hi), before)
+                    << "size " << size << " edge " << edge << " +" << dx;
+                map.heights[i] = old;
+                t::fingerprint_edit_cells(map);
+            }
+            EXPECT_EQ(ground.revision(lo, hi), before);
+        }
+    }
+}
+
+TEST(Scatter, EditCellHelpersInvertEachOther) {
+    namespace t = engine::terrain;
+    for (const std::uint32_t res : {17U, 33U, 100U, 101U, 129U, 257U, 513U, 1025U}) {
+        for (std::uint32_t c = 0; c < t::edit_cells_per_side; ++c) {
+            for (std::uint32_t x = t::edit_cell_first_texel(c, res);
+                 x < t::edit_cell_first_texel(c + 1, res); ++x) {
+                ASSERT_EQ(t::edit_cell_of_texel(x, res), c) << "res " << res << " texel " << x;
+            }
+        }
+    }
 }
 
 TEST(Scatter, SystemRegeneratesOnlyOnChange) {

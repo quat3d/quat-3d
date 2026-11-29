@@ -29,6 +29,12 @@ import grass_common;
 [[vk::binding(5)]] Texture2D                   g_height3;
 [[vk::binding(6)]] Texture2D                   g_depth;  // GBuffer depth
 [[vk::binding(7)]] [format("rgba8")] RWTexture2D<float4> g_albedo; // GBuffer albedo, in place
+// The height tiles' edit paint (G19.1): alpha is the grass-density mask, so
+// a painted-out path gets no grass cover either.
+[[vk::binding(8)]] Texture2D                   g_paint0;
+[[vk::binding(9)]] Texture2D                   g_paint1;
+[[vk::binding(10)]] Texture2D                  g_paint2;
+[[vk::binding(11)]] Texture2D                  g_paint3;
 
 float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
@@ -44,8 +50,9 @@ void compute_main(uint3 id : SV_DispatchThreadID) {
 
     float ground_y;
     float3 n;
-    if (!grass_ground_at(g_params, g_height0, g_height1, g_height2, g_height3, g_sampler,
-                         world.xz, ground_y, n)) {
+    float mask;
+    if (!grass_ground_at(g_params, g_height0, g_height1, g_height2, g_height3, g_paint0,
+                         g_paint1, g_paint2, g_paint3, g_sampler, world.xz, ground_y, n, mask)) {
         return;
     }
     if (!grass_ground_allowed(g_params, ground_y, n)) return;
@@ -57,7 +64,7 @@ void compute_main(uint3 id : SV_DispatchThreadID) {
     // 0 near the camera, 1 from the thinning start to the radius and beyond.
     const float far = smoothstep(g_params.cell.w, g_params.cell.y, dist);
     float cover = lerp(g_params.footprint.z, g_params.footprint.w, far) *
-                  grass_slope_keep(g_params, n.y);
+                  grass_ground_keep(g_params, n.y, mask);
     // Near the camera the cover follows the clumps: densest at their centres.
     if (g_params.clump.x > 0.0) {
         const Clump clump = grass_clump(g_params, world.xz);

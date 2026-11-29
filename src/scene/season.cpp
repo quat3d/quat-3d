@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
@@ -12,6 +14,7 @@
 #include "engine/astro/events.hpp"
 #include "engine/astro/sky_state.hpp"
 #include "engine/astro/sun.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/world_clock.hpp"
 #include "engine/weather/weather_state.hpp"
 
@@ -100,10 +103,51 @@ void refresh_almanac(SeasonSample& smp, const WorldClock& clock) {
     return year;
 }
 
+// The season's discrete state: what subscribers to the season and weather
+// entities are told about when it changes (A11.2, #206). The continuous
+// state (the phase, the weights, the weather easing towards its period's
+// target) changes every frame and stays unreported, like physics.
+struct Milestones {
+    Season              season = Season::spring;
+    std::int32_t        year = 0;
+    astro::UtcTime      local_day{-1}; // the clock's local midnight (-1: no clock)
+    bool                weather_auto = false;
+    std::int64_t        weather_period = 0;
+    weather::WeatherDay weather_day;
+};
+
+[[nodiscard]] Milestones milestones_of(const SeasonState& s, const SeasonSample& smp) {
+    return {.season = dominant_season(smp.weights),
+            .year = smp.year,
+            .local_day = smp.almanac_day,
+            .weather_auto = s.weather_auto,
+            .weather_period = smp.weather_period,
+            .weather_day = smp.weather_day};
+}
+
+// Report the transitions between `before` and `after`: a new season, year
+// or local day to the season entity; a new weather period (or its weather)
+// to the weather entity, and to the season entity, whose sample reports it.
+void report_transitions(entt::registry& r, entt::entity e, const Milestones& before,
+                        const Milestones& after) {
+    const bool weather = after.weather_auto && (after.weather_period != before.weather_period ||
+                                                after.weather_day != before.weather_day);
+    if (weather) {
+        if (const entt::entity we = weather::find_weather(r); we != entt::null) {
+            mark_component_changed(r, we, "weather");
+        }
+    }
+    if (weather || after.season != before.season || after.year != before.year ||
+        after.local_day != before.local_day) {
+        mark_component_changed(r, e, "season");
+    }
+}
+
 void derive_sample(entt::registry& r, entt::entity e, SeasonState& s, const WorldClock* clock,
                    entt::entity clock_entity) {
     SeasonSample& smp = r.get_or_emplace<SeasonSample>(e);
     smp.year_phase = s.year_phase;
+    smp.year = s.year;
     smp.weights = season_weights(s.year_phase);
     smp.has_clock = clock != nullptr;
     smp.southern = clock != nullptr && clock->latitude_deg < 0.0;
@@ -145,6 +189,14 @@ double phase_rate_for_year_minutes(double minutes) {
 }
 
 double season_centre(Season season) { return 0.125 + 0.25 * static_cast<double>(season); }
+
+Season dominant_season(const std::array<float, 4>& weights) {
+    std::size_t best = 0;
+    for (std::size_t i = 1; i < weights.size(); ++i) {
+        if (weights[i] > weights[best]) best = i;
+    }
+    return static_cast<Season>(best);
+}
 
 bool parse_season(std::string_view name, Season& out) {
     for (std::size_t i = 0; i < k_season_names.size(); ++i) {
@@ -235,6 +287,14 @@ entt::entity find_season(const entt::registry& registry) {
     return entt::null;
 }
 
+std::optional<FrameSeason> frame_season(const entt::registry& r) {
+    const entt::entity e = find_season(r);
+    if (e == entt::null || !r.get<SeasonState>(e).enabled) return std::nullopt;
+    const SeasonSample* smp = r.try_get<SeasonSample>(e);
+    if (smp == nullptr) return std::nullopt;
+    return FrameSeason{.year_phase = static_cast<float>(smp->year_phase), .weights = smp->weights};
+}
+
 void season_system(entt::registry& r, float dt) {
     const entt::entity e = find_season(r);
     // Samples without an enabled season are stale (collected first: no
@@ -252,6 +312,12 @@ void season_system(entt::registry& r, float dt) {
     const entt::entity ce = find_world_clock(r);
     WorldClock*        clock = ce != entt::null ? &r.get<WorldClock>(ce) : nullptr;
     if (clock != nullptr && !clock->enabled) clock = nullptr;
+
+    // The previous frame's sample: what subscribers last saw. A season's
+    // first sample is reported by whatever enabled it.
+    const SeasonSample*             prev = r.try_get<SeasonSample>(e);
+    const std::optional<Milestones> before =
+        prev != nullptr ? std::optional(milestones_of(s, *prev)) : std::nullopt;
 
     s.year_phase = wrap01(s.year_phase);
     s.year = clamp_year(s.year);
@@ -278,6 +344,7 @@ void season_system(entt::registry& r, float dt) {
         }
     }
     derive_sample(r, e, s, clock, ce);
+    if (before) report_transitions(r, e, *before, milestones_of(s, r.get<SeasonSample>(e)));
 }
 
 void apply_season(entt::registry& registry) { season_system(registry, 0.0F); }
