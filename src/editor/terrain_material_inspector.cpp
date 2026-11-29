@@ -153,6 +153,14 @@ void draw_terrain_material(terrain::TerrainMaterial& m) {
                          {.min = 1.0F, .max = 16.0F, .format = "%.1f", .slider = true});
     (void)ui::prop_bool("Stochastic tiling", m.stochastic_tiling,
                         {.tooltip = "Hex-tiled texturing hides the texture repeat"});
+    (void)ui::prop_float("Hex tiling distance", m.hex_distance_m,
+                         {.speed = 1.0F, .min = 0.0F, .max = 10000.0F, .format = "%.0f m"},
+                         {.tooltip = "Hex tiling (3 samples a layer) within this distance"});
+    int sampled = static_cast<int>(m.sampled_layers);
+    if (ui::prop_int("Layers per pixel", sampled, {.min = 1, .max = 4},
+                     {.tooltip = "Per-pixel texture budget: the strongest layers are sampled"})) {
+        m.sampled_layers = static_cast<std::uint32_t>(sampled);
+    }
     (void)ui::prop_float("Macro variation", m.macro_strength,
                          {.min = 0.0F, .max = 1.0F, .format = "%.2f", .slider = true});
     (void)ui::prop_float("Macro scale", m.macro_scale_m,

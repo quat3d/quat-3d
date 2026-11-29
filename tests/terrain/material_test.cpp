@@ -279,6 +279,12 @@ TEST(TerrainMaterial, LayerWeightsKeepTheStrongestFour) {
     const LayerWeights lw = engine::terrain::layer_weights(m, flat_point());
     EXPECT_LE(std::count_if(lw.begin(), lw.end(), [](float v) { return v > 0.0F; }), 4);
     EXPECT_NEAR(sum(lw), 1.0F, 1e-5F);
+
+    // A lower budget (low-end setting) samples fewer.
+    m.sampled_layers = 2;
+    const LayerWeights two = engine::terrain::layer_weights(m, flat_point());
+    EXPECT_LE(std::count_if(two.begin(), two.end(), [](float v) { return v > 0.0F; }), 2);
+    EXPECT_NEAR(sum(two), 1.0F, 1e-5F);
 }
 
 } // namespace

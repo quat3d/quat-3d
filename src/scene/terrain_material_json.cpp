@@ -130,6 +130,8 @@ json encode_terrain_material(const TerrainMaterial& m) {
             {"triplanar_slope", m.triplanar_slope_deg},
             {"triplanar_sharpness", m.triplanar_sharpness},
             {"stochastic", m.stochastic_tiling},
+            {"hex_distance", m.hex_distance_m},
+            {"sampled_layers", m.sampled_layers},
             {"macro_strength", m.macro_strength},
             {"macro_scale", m.macro_scale_m},
             {"far_start", m.far_start_m},
@@ -173,6 +175,8 @@ void decode_terrain_material(JsonFields& parent, std::string_view key, TerrainMa
     f.number("triplanar_slope", m.triplanar_slope_deg, 0.0F, 90.0F);
     f.number("triplanar_sharpness", m.triplanar_sharpness, 1.0F, 16.0F);
     f.boolean("stochastic", m.stochastic_tiling);
+    f.number("hex_distance", m.hex_distance_m, 0.0F, 100000.0F);
+    f.integer("sampled_layers", m.sampled_layers, 1, static_cast<std::int64_t>(terrain::max_sampled_layers));
     f.number("macro_strength", m.macro_strength, 0.0F, 1.0F);
     f.number("macro_scale", m.macro_scale_m, 1.0F, 10000.0F);
     f.number("far_start", m.far_start_m, 0.0F, 100000.0F);

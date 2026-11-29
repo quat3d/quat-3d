@@ -30,7 +30,10 @@ TerrainMaterialGpu pack_terrain_material(const terrain::TerrainMaterial& m,
                  m.triplanar_sharpness};
     g.global1 = {m.macro_strength, 1.0F / std::max(m.macro_scale_m, 1e-3F), m.far_start_m,
                  1.0F / std::max(m.far_range_m, 1e-3F)};
-    g.global2 = {m.stochastic_tiling ? 1.0F : 0.0F, 0.0F, mean_mip, 0.0F};
+    // x: hex-tiling distance (0 = off), w: layers sampled per pixel.
+    g.global2 = {m.stochastic_tiling ? std::max(m.hex_distance_m, 0.0F) : 0.0F, 0.0F, mean_mip,
+                 static_cast<float>(std::clamp<std::uint32_t>(m.sampled_layers, 1,
+                                                              terrain::max_sampled_layers))};
     for (std::size_t i = 0; i < n; ++i) {
         const terrain::MaterialLayer& l = m.layers[i];
         const terrain::LayerRule& r = l.rule;

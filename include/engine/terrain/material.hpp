@@ -99,6 +99,13 @@ struct TerrainMaterial {
     // Tiling break-up: hex-tiled stochastic texturing (Heitz & Neyret 2018;
     // Mikkelsen 2022) of the top-down projection.
     bool  stochastic_tiling = true;
+    // Hex tiling costs three samples a layer: it runs within this distance
+    // (m) of the camera, where the repeat is visible at full detail, with a
+    // dithered switch to plain sampling over the next 15% (resolved by TAA).
+    float hex_distance_m = 120.0F;
+    // Layers one pixel samples at most (1..max_sampled_layers): the
+    // per-pixel texture budget; 2 for low-end GPUs.
+    std::uint32_t sampled_layers = 4;
     // Large-scale albedo variation (0..1) and its feature size in metres.
     float macro_strength = 0.25F;
     float macro_scale_m = 120.0F;

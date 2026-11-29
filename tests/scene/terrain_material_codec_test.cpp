@@ -43,7 +43,11 @@ TEST_F(TerrainMaterialCodec, NewTerrainUsesTheDefaultPreset) {
 TEST_F(TerrainMaterialCodec, PresetByNameOrInsideAnObject) {
     ASSERT_OK(apply({{"material", "alpine"}}));
     EXPECT_EQ(material().preset, "alpine");
-    ASSERT_OK(apply({{"material", {{"preset", "desert"}, {"macro_strength", 0.5}}}}));
+    ASSERT_OK(apply({{"material",
+                      {{"preset", "desert"}, {"macro_strength", 0.5}, {"sampled_layers", 2},
+                       {"hex_distance", 60}}}}));
+    EXPECT_EQ(material().sampled_layers, 2U);
+    EXPECT_FLOAT_EQ(material().hex_distance_m, 60.0F);
     EXPECT_EQ(material().preset, "desert");
     EXPECT_FLOAT_EQ(material().macro_strength, 0.5F);
     EXPECT_EQ(material().layers[0].texture_set, "sand");
@@ -109,6 +113,8 @@ TEST_F(TerrainMaterialCodec, RejectsBadInputPrecisely) {
     for (int i = 0; i < 9; ++i) nine.push_back(json::object());
     EXPECT_FALSE(apply({{"material", {{"layers", nine}}}}));
     EXPECT_FALSE(apply({{"material", {{"blend_depth", 5}}}}));
+    EXPECT_FALSE(apply({{"material", {{"sampled_layers", 5}}}}));
+    EXPECT_FALSE(apply({{"material", {{"hex_distance", -1}}}}));
     EXPECT_FALSE(apply({{"material", {{"colour", 1}}}})); // unknown field (strict)
     // A failed edit leaves the material as it was.
     EXPECT_EQ(material().preset, "temperate_meadow");

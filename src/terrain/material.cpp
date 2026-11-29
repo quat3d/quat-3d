@@ -276,7 +276,7 @@ LayerWeights layer_weights(const TerrainMaterial& material, const SurfacePoint& 
         const float norm = 1.0F / std::max(paint_sum, 1.0F);
         for (std::size_t i = 0; i < n; ++i) w[i] = w[i] * (1.0F - cover) + painted[i] * norm;
     }
-    cap_layer_weights(w, max_sampled_layers);
+    cap_layer_weights(w, std::clamp<std::size_t>(material.sampled_layers, 1, max_sampled_layers));
     return w;
 }
 

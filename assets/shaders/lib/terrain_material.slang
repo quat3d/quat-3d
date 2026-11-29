@@ -46,7 +46,7 @@ public struct TerrainLayerGpu {
 public struct TerrainMaterialParams {
     public float4 global0;   // layer count, blend depth, triplanar start (deg), triplanar sharpness
     public float4 global1;   // macro strength, 1 / macro scale m, far start m, 1 / far range m
-    public float4 global2;   // stochastic tiling (0/1), snowline m, mean-colour mip, unused
+    public float4 global2;   // hex-tiling distance m (0 = off), snowline m, mean-colour mip, layers sampled
     public TerrainLayerGpu layers[TERRAIN_MAX_LAYERS];
 }
 
@@ -219,15 +219,15 @@ public void terrain_layer_weights<S : ITerrainLayerSource>(S src, TerrainSurface
             w[i] = w[i] * (1.0 - cover) + painted[i] * norm;
         }
     }
-    terrain_cap_layers(w);
+    terrain_cap_layers(w, clamp(uint(src.global(2).w), 1u, TERRAIN_SAMPLED_LAYERS));
 }
 
-// Mirrors engine::terrain::cap_layer_weights(w, max_sampled_layers): the
-// per-pixel texture budget keeps the strongest TERRAIN_SAMPLED_LAYERS.
-public void terrain_cap_layers(inout float w[TERRAIN_MAX_LAYERS]) {
+// Mirrors engine::terrain::cap_layer_weights(w, keep): the per-pixel
+// texture budget keeps the strongest `keep` layers (<= TERRAIN_SAMPLED_LAYERS).
+public void terrain_cap_layers(inout float w[TERRAIN_MAX_LAYERS], uint keep) {
     bool dropped = false;
     [unroll]
-    for (uint round = 0; round < TERRAIN_MAX_LAYERS - TERRAIN_SAMPLED_LAYERS; ++round) {
+    for (uint round = 0; round < TERRAIN_MAX_LAYERS - 1; ++round) {
         uint count = 0;
         uint weakest = TERRAIN_MAX_LAYERS;
         [unroll]
@@ -236,7 +236,7 @@ public void terrain_cap_layers(inout float w[TERRAIN_MAX_LAYERS]) {
             ++count;
             if (weakest == TERRAIN_MAX_LAYERS || w[i] < w[weakest]) weakest = i;
         }
-        if (count > TERRAIN_SAMPLED_LAYERS) {
+        if (count > keep) {
             [unroll]
             for (uint i = 0; i < TERRAIN_MAX_LAYERS; ++i) {
                 if (i == weakest) w[i] = 0.0;
@@ -427,7 +427,13 @@ public struct LayeredTerrainMaterial<S : ITerrainLayerSource> : ITerrainMaterial
         pw /= max(pw.x + pw.y + pw.z, 1e-5);
         Projection proj;
         proj.plane_w = pw;
-        proj.hex = g2.x;
+        // Hex tiling within g2.x metres; over the next 15% a hash per 12.5 cm
+        // world cell picks hex or plain, so no switch line shows. The cells
+        // are well below a pixel at that range: TAA's jitter averages them.
+        float hex_end = g2.x * 1.15;
+        float hex_dither = terrain_hash2(floor(s.world_pos.xz * 8.0)).x;
+        proj.hex = g2.x > 0.0 && s.view_distance <
+                                     lerp(g2.x, hex_end, hex_dither) ? 1.0 : 0.0;
 
         // Far field: the layers' mean texel instead of the detail.
         float far = saturate((s.view_distance - g1.z) * g1.w);
