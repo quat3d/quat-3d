@@ -191,7 +191,8 @@ std::expected<void, core::Error> register_joint(ComponentRegistry& registry) {
         if (ok) invalidate_physics(r, e, name);
         return ok;
     };
-    return registry.add(typed_codec<Joint>(std::move(codec)));
+    return registry.add(typed_codec<Joint>(
+        std::move(codec), {.duplicate = [](Joint& j) { j.constraint = Joint{}.constraint; }}));
 }
 
 } // namespace engine::scene::codec

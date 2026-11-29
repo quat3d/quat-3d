@@ -1,7 +1,6 @@
 // Play-mode snapshot (capture on Play, restore on Stop).
 
 #include <algorithm>
-#include <type_traits>
 
 #include <entt/entity/registry.hpp>
 #include <glm/glm.hpp>
@@ -132,32 +131,36 @@ TEST(PlayModeSnapshot, RestoresParticleEmitter) {
               "assets/textures/spark.png");
 }
 
-template <typename... Ts, typename F>
-void for_each_listed(engine::scene::ComponentList<Ts...> /*list*/, F&& f) {
-    (f.template operator()<Ts>(), ...);
-}
-
 // Audit C11: the hierarchy's Duplicate copied only MeshRenderer, lights and
-// Camera. It now copies every component the snapshot covers, minus the
-// runtime state a copy must not share.
-TEST(EditorDuplicate, CopiesEverySnapshotComponent) {
+// Camera. It now copies every registered component (S9.7.2: through each
+// codec's duplicate hook; snapshot_hooks_test.cpp checks every codec), minus
+// the runtime state a copy must not share.
+TEST(EditorDuplicate, CopiesComponentsAndResetsSessionState) {
     s::Scene scene;
     entt::registry& r = scene.registry();
     const entt::entity parent = scene.create_entity("group");
     const entt::entity e = scene.create_entity("crate");
     ASSERT_TRUE(scene.set_parent(e, parent));
-    // Every listed component (hierarchy links aside) with its defaults...
-    for_each_listed(engine::scene::SnapshotComponents{}, [&]<typename T>() {
-        if constexpr (!std::is_same_v<T, s::Parent> && !std::is_same_v<T, s::Children>) {
-            (void)r.get_or_emplace<T>(e);
-        }
-    });
-    // ...plus authored values and session state to tell copied from reset.
+    // Components with authored values and session state, to tell copied from reset.
+    (void)r.get_or_emplace<s::Collider>(e);
+    (void)r.get_or_emplace<s::RigidBody>(e);
+    (void)r.get_or_emplace<s::CharacterController>(e);
+    (void)r.get_or_emplace<s::Joint>(e);
+    (void)r.get_or_emplace<s::AudioSource>(e);
+    (void)r.get_or_emplace<s::NetReplicated>(e);
+    (void)r.get_or_emplace<s::PatrolRoute>(e);
+    (void)r.get_or_emplace<s::BehaviorTree>(e);
+    (void)r.get_or_emplace<s::MeshSource>(e);
     r.get<s::Transform>(e).local[3] = glm::vec4(1.0F, 2.0F, 3.0F, 1.0F);
     r.get<s::Collider>(e).half_extents = glm::vec3(2.0F);
     r.get<s::RigidBody>(e) = {s::BodyMotion::kinematic, 3.0F, 17U};
     r.get<s::CharacterController>(e).speed = 9.0F;
     r.get<s::CharacterController>(e).character = 5U;
+    r.get<s::CharacterController>(e).velocity = glm::vec3(0.0F, -4.0F, 1.0F);
+    r.get<s::CharacterController>(e).on_ground = true;
+    r.get<s::Joint>(e).target = parent;
+    r.get<s::Joint>(e).motor_target = 30.0F;
+    r.get<s::Joint>(e).constraint = 11U;
     r.get<s::AudioSource>(e).clip = "assets/audio/hum.wav";
     r.get<s::AudioSource>(e).sound = 42;
     r.get<s::AudioSource>(e).started = true;
@@ -170,11 +173,6 @@ TEST(EditorDuplicate, CopiesEverySnapshotComponent) {
     ASSERT_TRUE(r.valid(copy));
     ASSERT_NE(copy, e);
 
-    for_each_listed(engine::scene::SnapshotComponents{}, [&]<typename T>() {
-        if constexpr (!std::is_same_v<T, s::Children>) {
-            EXPECT_TRUE(r.all_of<T>(copy)) << "component not duplicated";
-        }
-    });
     EXPECT_EQ(r.get<s::Name>(copy).value, "crate copy");
     EXPECT_EQ(r.get<s::Transform>(copy).local[3], glm::vec4(1.0F, 2.0F, 3.0F, 1.0F));
     EXPECT_EQ(r.get<s::Collider>(copy).half_extents, glm::vec3(2.0F));
@@ -189,6 +187,12 @@ TEST(EditorDuplicate, CopiesEverySnapshotComponent) {
     // Session state is the copy's own.
     EXPECT_EQ(r.get<s::RigidBody>(copy).body, s::RigidBody{}.body);
     EXPECT_EQ(r.get<s::CharacterController>(copy).character, s::CharacterController{}.character);
+    EXPECT_EQ(r.get<s::CharacterController>(copy).velocity, glm::vec3(0.0F));
+    EXPECT_FALSE(r.get<s::CharacterController>(copy).on_ground);
+    EXPECT_EQ(r.get<s::Joint>(copy).target, parent); // authored
+    EXPECT_FLOAT_EQ(r.get<s::Joint>(copy).motor_target, 30.0F);
+    EXPECT_EQ(r.get<s::Joint>(copy).constraint, s::Joint{}.constraint);
+    EXPECT_EQ(r.get<s::Joint>(e).constraint, 11U);
     EXPECT_EQ(r.get<s::AudioSource>(copy).sound, engine::audio::invalid_sound);
     EXPECT_FALSE(r.get<s::AudioSource>(copy).started);
     EXPECT_EQ(r.get<s::NetReplicated>(copy).net_id, 0U);

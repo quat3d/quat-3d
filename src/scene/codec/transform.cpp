@@ -140,6 +140,7 @@ std::expected<void, core::Error> register_transform(ComponentRegistry& registry)
         return {};
     };
     codec.has = [](const entt::registry& r, entt::entity e) { return r.all_of<Transform>(e); };
+    add_copy_hooks<Transform>(codec);
     return registry.add(std::move(codec)); // not removable: no `remove`
 }
 

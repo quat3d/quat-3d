@@ -44,7 +44,14 @@ std::expected<void, core::Error> register_character(ComponentRegistry& registry)
         if (ok) invalidate_physics(r, e, name);
         return ok;
     };
-    return registry.add(typed_codec<CharacterController>(std::move(codec)));
+    // A duplicate gets its own character from the system, at rest.
+    const auto fresh = [](CharacterController& cc) {
+        const CharacterController initial;
+        cc.character = initial.character;
+        cc.velocity = initial.velocity;
+        cc.on_ground = initial.on_ground;
+    };
+    return registry.add(typed_codec<CharacterController>(std::move(codec), {.duplicate = fresh}));
 }
 
 } // namespace engine::scene::codec
