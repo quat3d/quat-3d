@@ -30,6 +30,7 @@ conflict on shared tables (`cmake/QuatRegistration.cmake`, and the
 | A scene-codec component (scene files, remote API, Lua) | `src/scene/codec/<name>.cpp` defining `engine::scene::codec::register_<name>(ComponentRegistry&)` | generated from the directory; its `order` and `after` (what it must follow) are in the same file, see `src/scene/codec/README.md` |
 | A remote command module | `src/remote/world/<name>_commands.cpp` defining `register_<file stem>(RpcServer&, const ContextPtr&)` (`*_command*.cpp` names are reserved for modules) | generated from the directory; a method name registered twice fails `CommandModules` tests |
 | An Inspector section, or a component's icon | `src/editor/inspectors/<name>.cpp` specialising `ComponentInspector<T>` and defining `register_<name>_inspector(InspectorRegistry&)`, whose entry declares its `order`, `after` and the component's Add Component `icon` (an entry without `draw` only declares the icon) | generated from the directory |
+| A Lua API group (a global table scripts see) | `src/script/api/<name>.cpp` defining `engine::script::detail::register_<name>(LuaVm&, ApiContext&)`, which exposes its globals with `vm.expose` | generated from the directory; groups register independently, and two groups exposing one name fail `ScriptApiGroups` tests |
 | A quat-mcp tool group | `tools/quat-mcp/src/server/<area>_tools.rs` with `#[tool_router(router = <area>_tools)]` | one line in `tool_groups!` (`server/mod.rs`); parameters in `params/<area>.rs` with one line in `param_groups!` |
 
 The registered name is the file's stem. Tests check that each generated
@@ -90,7 +91,22 @@ ctest --test-dir build/release --output-on-failure
 ./build/release/engine_tests --gtest_filter='Nav.*:Ai.*'
 ./build/release/engine_tests --validation              # GPU tests under the validation layer
 ./build/release/engine_tests --require-gpu             # fail (not skip) GPU tests without a device
+ctest --test-dir build/release -L '^gpu-smoke$'        # the GPU smoke subset pull-request CI runs
 ```
+
+**GPU smoke subset (label `gpu-smoke`).** `engine_tests_gpu_smoke` runs a
+few `Gpu*` suites per area (device creation, memory, descriptor buffers, the
+validation message path, the render graph, and one or two suites per pass
+family: skinning, shadows, GBuffer, lighting, sky, particles, bloom,
+tonemapping, ImGui, terrain, instance culling, a material shader, the whole
+deferred scene). Pull-request CI runs it on lavapipe instead of the whole GPU
+suite (see "CI"). The list is `ENGINE_GPU_SMOKE_SUITES` in
+`tests/CMakeLists.txt`; configure fails if it names a suite no `TEST` /
+`TEST_F` defines (a `TEST_P` suite's names carry an instantiation prefix),
+and `engine_tests_gpu_smoke_matches` fails if any suite selects no test of
+the built binary (e.g. compiled out).
+Add a suite there when a new pass family has no smoke coverage, and keep it
+cheap: the whole GPU suite still runs in the merge queue and on master.
 
 **Validation (`--validation` / `QUAT_VALIDATION=1`).** The shared GPU
 device runs under `VK_LAYER_KHRONOS_validation`, and every error-severity
@@ -335,15 +351,102 @@ demand (`workflow_dispatch`):
 
 | Job | Runner | Preset | Tests |
 |---|---|---|---|
-| `linux` | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; then `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree) |
-| `windows` | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (Windows build, from `jakoch/install-vulkan-sdk-action`) under the SDK's validation layer |
+| `linux` | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; then `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree); screenshots, capture checks, determinism render |
+| `windows` | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer |
 | `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate |
 | `rust` | ubuntu-24.04 | — | `tools/quat-mcp` fmt, clippy, tests |
 
+### What runs when
+
+Not every run does all of that. The `changes` job decides, and the four
+required jobs (`Linux (clang + libc++, lavapipe)`, `Windows (MSVC,
+lavapipe)`, `macOS (Apple clang, MoltenVK)`, `quat-mcp (Rust fmt, clippy,
+tests)`) always keep their names; the tiers are step conditions inside them.
+
+| | Pull request | Merge queue, push to master, manual run, PR labelled `ci:full` |
+|---|---|---|
+| Linux | build; every test without a GPU label; the GPU smoke subset (`gpu-smoke`); the no-editor build; screenshots + capture checks **only if the PR can change a frame** | build; every test, including the whole GPU suite; the no-editor build; screenshots, capture checks, determinism render |
+| Windows | build; CPU tests; SDK | + GPU tests on lavapipe |
+| macOS | build; CPU tests; SDK; MSL check | + the informational MoltenVK GPU runs |
+| quat-mcp | **only if the PR changes something quat-mcp reads** | always |
+| Publish screenshots | when the Linux job rendered (same-repository PRs only) | pushes only |
+
+- **`ci:full`:** a PR labelled `ci:full` runs the full tier. Labelling does
+  not start a run: add the label, then push or re-run the workflow (the
+  `changes` job reads the labels from the API, so a re-run sees a label
+  added after the push). Use it for changes whose risk lives in what the PR
+  tier leaves out: Windows or MoltenVK GPU behaviour, determinism, or a GPU
+  suite outside the smoke subset.
+- **Render-affecting PRs** (the `render` output of
+  `scripts/ci-changes.sh`): everything except a short list of paths no CI
+  scene can reach (the remote endpoint and quat-mcp, networking, audio,
+  packaging and the player executables, samples, `examples/`, `tests/`,
+  docs, CMake's `Check*.cmake` scripts and scripts no capture runs). Unknown
+  paths count as render-affecting. They still publish their screenshots, so
+  their renders can be diffed before merging.
+- **quat-mcp PRs** (`rust`): `tools/quat-mcp/**`, the remote protocol
+  (`src/remote/**`, `include/engine/remote/**`), what quat-mcp reads from
+  outside its crate (`docs/scripting.md`, `.claude-plugin/**`),
+  `scripts/rust-notices.py` and CI's own files.
+- `scripts/ci-changes.sh --self-test` runs first in every `changes` job;
+  extend its cases with the rules. Every output fails open: an empty file
+  list, the API's 3000-file cap or a failed `changes` job runs everything.
+
+### Compiler cache (sccache)
+
+Every first-party C/C++ compile (Linux clang, Windows MSVC, macOS Apple
+clang) and every quat-mcp `rustc` goes through sccache, set up by
+`.github/actions/setup-sccache`: the pinned sccache release, whose binary is
+checked against a pinned SHA-256 per OS before anything runs it, on the
+GitHub Actions cache backend. CMake gets it as
+`-DCMAKE_<LANG>_COMPILER_LAUNCHER=sccache` on CI's configure line only, so
+local builds and vcpkg's port builds (cached by vcpkg itself) are unchanged;
+the Rust job sets `RUSTC_WRAPPER=sccache` and `CARGO_INCREMENTAL=0`.
+
+- **Who writes:** pushes to `master` and manual runs
+  (`SCCACHE_GHA_RW_MODE=READ_WRITE`). Pull request and merge-queue caches
+  are scoped to their own ref, which no other run can read, so those runs
+  only read master's entries. A manual run on `master` warms the cache for
+  every PR (e.g. after a cache eviction); one on a branch warms only that
+  branch's later manual runs. A PR's
+  first run therefore compiles what it changed (and what includes it); a
+  `master` that has not been pushed since a widely included header changed
+  gives every PR misses until it is.
+- **MSVC:** sccache cannot cache a compile that writes a shared PDB (`/Zi`).
+  CI's Windows configure sets CMP0141 and puts any debug info in the
+  objects (`/Z7`) for Debug / RelWithDebInfo; the release preset it builds
+  has none. Local Windows builds keep CMake's defaults.
+- **Reading the stats:** each job prints `sccache --show-stats` after its
+  builds (the `sccache stats` step; one server per job, so Linux's line
+  covers both builds) and the action adds a summary at the end. "Cache
+  hits" against "Compile requests executed" is the hit rate; "Cache misses"
+  are compiles that ran; "Non-cacheable calls" are links, configure probes
+  and the like. A PR that touches only a few files should show most of the
+  engine as hits. A hit rate near zero on a PR means master's cache is
+  missing or was evicted (see below); near zero on a master push means its
+  writes failed (look for "cache write errors", e.g. rate limiting by the
+  cache service, which sccache survives by compiling). The step
+  (`scripts/ci-sccache-stats.sh`) then also prints the tail of sccache's
+  server log (`SCCACHE_ERROR_LOG`, warnings and errors only), which names
+  the failing request.
+- **Rate limiting:** the cache service answers bursts with HTTP 429. sccache
+  then compiles and counts a write (or read) error; it keeps going. Its
+  start-up probe is skipped (`SCCACHE_SKIP_CACHE_CHECK`): a rate-limited
+  probe used to turn a whole job read-only, so nothing it compiled was
+  stored (seen on the first CI runs, all 941 Windows objects).
+- **The 10 GB budget:** the repository's caches share 10 GB and GitHub
+  evicts the least recently used. Master's sccache entries (one per
+  object, per OS) compete with the vcpkg binary caches, the showcase assets,
+  the SPIRV-Cross builds and the Cargo cache. To leave room, the vcpkg cache
+  is now saved only when configure built new archives (before, every run
+  saved a full copy under a new key), and the Cargo cache is saved by
+  master pushes only.
+
 Each C++ job pins vcpkg to the manifest baseline and Slang to the same
-release. The vcpkg binary cache (one per OS) is saved right after configure,
-so only the first run (or a dependency change) pays for the full dependency
-build (cold: ~17 min macOS, ~28 min Windows). Logs are uploaded as an artifact when
+release. The vcpkg binary cache (one per OS) is saved right after configure
+whenever configure built new archives, so only the first run (or a
+dependency change) pays for the full dependency build (cold: ~17 min macOS,
+~28 min Windows). Logs are uploaded as an artifact when
 a run fails. The Windows and macOS test steps print GoogleTest's brief summary
 (`GTEST_BRIEF=1`), so skipped GPU tests are visible in the log.
 
@@ -383,7 +486,13 @@ Gates and policies:
   protection and the merge queue wait for them). Its `changes` job
   classifies the PR's files with `scripts/ci-changes.sh` (the same rules as
   the push filter); when none is code, the four required jobs skip, which
-  counts as success. If `changes` itself fails, everything builds.
+  counts as success. If `changes` itself fails, everything builds. A
+  renamed file counts at both its old and its new path. Markdown that the
+  build or quat-mcp reads counts as code: everything under
+  `tools/quat-mcp/` (its `content/` is compiled in, and its tests read the
+  plugin's `skills/*/SKILL.md`), `docs/scripting.md` (compiled into
+  quat-mcp), `docs/sdk.md` and `docs/design/cozy-builder.md` (the
+  `sdk_docs_check` test).
 - **Cancelling superseded runs:** runs share a concurrency group per pull
   request (`ci-pr-<N>`) or per ref. A new push to a PR cancels its running
   build (only `pull_request` runs are ever cancelled). Pushes to `master`,
@@ -395,7 +504,15 @@ Gates and policies:
   merges it only when the required checks pass: `Linux (clang + libc++,
   lavapipe)`, `Windows (MSVC, lavapipe)`, `macOS (Apple clang, MoltenVK)` and
   `quat-mcp (Rust fmt, clippy, tests)`. Renaming one of those jobs breaks
-  branch protection. `publish-screenshots` skips queue runs.
+  branch protection. Queue runs are always the full tier.
+  `publish-screenshots` skips queue runs. A queued PR is built on top of
+  master, so a PR merges `master` into its branch only when GitHub reports
+  a conflict (docs/FACTORY.md).
+- **`publish-screenshots` publishes same-repository PRs only**, compared by
+  repository id (`head.repo.id == repository.id`, also checked in
+  `scripts/ci-publish-screenshots.sh`), not by name: after the repository
+  moved to `quat3d/quat-3d`, a re-run of a PR event recorded before the
+  move still named `tomerab1/quat-3d` and silently skipped publishing.
 - **`publish-screenshots` has one concurrency group per PR or branch**
   (`ci-screenshots-<N|ref>`, never cancelling a running job). A shared
   group dropped other PRs' queued publishes; per PR, only a superseded head's
@@ -420,6 +537,10 @@ Gates and policies:
     never "latest") and `lavapipe-sha256`.
   - MoltenVK release tarballs (macOS): the tag table in
     `scripts/fetch-moltenvk-release.sh`; unpinned tags are refused.
+  - sccache (every OS): `sccache-sha256-*` next to `sccache-version` in
+    `.github/actions/setup-sccache/action.yml`, the digests of the
+    executables inside the release archives (the action itself only checks
+    the archives against the release's own `.sha256` files).
   - The verified Windows downloads are cached by digest and re-checked after
     every restore, so a cache entry cannot swap a file.
 
