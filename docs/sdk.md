@@ -22,9 +22,9 @@ You can also build one from a checkout:
 cmake --preset release -DENGINE_PACKAGE_BUILD=ON
 cmake --build --preset release
 (cd tools/quat-mcp && cargo build --release --locked)   # optional: bin/quat-mcp
-cmake --install build/release --prefix ~/sdk/quat3d-0.1
+cmake --install build/release --prefix ~/sdk/quat3d-0.2
 # or, archived exactly as the release workflow does:
-scripts/package-sdk.sh build/release dist v0.1.0
+scripts/package-sdk.sh build/release dist v0.2.0
 ```
 
 `package-sdk.sh` also writes the generated licence notices
@@ -68,7 +68,7 @@ cmake_minimum_required(VERSION 3.22)
 project(my_game LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 
-find_package(quat3d 0.1 CONFIG REQUIRED)
+find_package(quat3d 0.2 CONFIG REQUIRED)
 
 quat_add_game(my_game
     SOURCES src/main.cpp src/my_systems.cpp
@@ -184,7 +184,7 @@ Installed headers (`cmake/Quat3dSdkHeaders.cmake`, the source of truth: the
 
 | Set | Headers |
 |---|---|
-| **Stable API** | `engine/core/{error, json_fields, log, path_confine, sim_clock, spring, utf8_path}.hpp` · `engine/game/{fields, json_schema, module, module_set, player}.hpp` (G17.1) · `engine/geometry/{mesh_data, mesh_ops, polygon, stone, straight_skeleton, sweep, triangulate}.hpp` (R23) · `engine/input/{action_map, actions, device_state}.hpp` · `engine/physics/physics_world.hpp` · `engine/project/game_project.hpp` · `engine/remote/rpc_server.hpp` · `engine/scene/{camera_framing, camera_rig, component_json, component_registry, field_table, components, ground_placement, navigation, scatter, scatter_domains, scene, scene_io, spline, terrain_edits}.hpp` · `engine/script/module_bind.hpp` · `engine/spline/{curve, frames, ground, network, queries, spline, stroke}.hpp` (G18) · `engine/terrain/{edits, heightmap}.hpp` · `engine/version.hpp` (generated: version macros and `quat3d::version()`) |
+| **Stable API** | `engine/core/{error, json_fields, log, path_confine, sim_clock, spring, utf8_path}.hpp` · `engine/game/{dynamic_meshes, fields, json_schema, module, module_set, player}.hpp` (G17.1) · `engine/geometry/{mesh_data, mesh_ops, polygon, stone, straight_skeleton, sweep, triangulate}.hpp` (R23) · `engine/input/{action_map, actions, device_state}.hpp` · `engine/physics/physics_world.hpp` · `engine/project/game_project.hpp` · `engine/remote/rpc_server.hpp` · `engine/scene/{camera_framing, camera_rig, component_json, component_registry, field_table, components, ground_placement, navigation, scatter, scatter_domains, scene, scene_io, spline, terrain_edits}.hpp` · `engine/script/module_bind.hpp` · `engine/spline/{curve, frames, ground, network, queries, spline, stroke}.hpp` (G18) · `engine/terrain/{edits, heightmap}.hpp` · `engine/version.hpp` (generated: version macros and `quat3d::version()`) |
 | **Support** (the stable headers include them; same versioning) | `engine/animation/{animator, clip, foot_placement, inertialization, skeleton, two_bone_ik}.hpp` · `engine/asset/{asset_manager, material_params, mesh_types}.hpp` · `engine/audio/audio_types.hpp` · `engine/nav/navmesh.hpp` · `engine/renderer/{grass, particles, physical_camera}.hpp` (settings structs) · `engine/scene/animation_system.hpp` · `engine/terrain/generator.hpp` |
 
 Not installed, and not API:

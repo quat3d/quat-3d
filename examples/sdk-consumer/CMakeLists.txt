@@ -18,7 +18,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # The SDK version this game is written against; 0.x accepts only 0.1.y.
-find_package(quat3d 0.1 CONFIG REQUIRED)
+find_package(quat3d 0.2 CONFIG REQUIRED)
 find_package(GTest CONFIG REQUIRED) # from the SDK's bundled deps/
 
 # The game's native code, as a static library the game and its tests share.

@@ -33,6 +33,7 @@
 #include "app/input_sampler.hpp"
 #include "app/play_mode.hpp"
 #include "app/remote_bridge.hpp"
+#include "app/surface_health.hpp"
 #include "app/world_runtime.hpp"
 #include "engine/asset/asset_manager.hpp"
 #include "engine/project/build_job.hpp"
@@ -48,6 +49,7 @@
 #endif
 
 struct SDL_Window;
+union SDL_Event;
 
 namespace quat::app {
 
@@ -91,6 +93,9 @@ private:
     void init_scripts();
     // Polls SDL events; false when the app should quit.
     [[nodiscard]] bool pump_events();
+    // A resize / display / scale event: logs a display or scale change and
+    // asks for a swapchain rebuild (#234).
+    void on_surface_event(const SDL_Event& event);
     // One frame; false when the loop ends (fatal error or QUAT_MAX_FRAMES).
     [[nodiscard]] bool run_frame();
     // Camera input, simulation, follow camera, then the view matrices. `dt`
@@ -134,6 +139,7 @@ private:
     EditorBridge editor_;
 #endif
     FrameRenderer renderer_;
+    DisplayWatch  display_watch_; // the window's display and scale (#234)
     // Scene assets live in an AssetManager so MeshRenderer handles keep them
     // alive.
     engine::asset::AssetManager assets_;

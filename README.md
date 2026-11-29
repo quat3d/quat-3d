@@ -1,6 +1,6 @@
 # quat-3d
 
-[![CI](https://github.com/tomerab1/quat-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/tomerab1/quat-3d/actions/workflows/ci.yml)
+[![CI](https://github.com/quat3d/quat-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/quat3d/quat-3d/actions/workflows/ci.yml)
 
 quat-3d is a game engine and editor written in modern C++ (C++23). It renders
 with Vulkan, loads standard glTF 2.0 models, simulates physics with Jolt, and
@@ -8,11 +8,11 @@ ships with an editor for building scenes. The long-term goal is an engine you
 can ship real games with — including on Steam — and that AI assistants can
 drive directly to build and debug worlds from a prompt.
 
-> **Project status:** v0.1.0 is the first release. The core engine
+> **Project status:** v0.2.0 is the latest release. The core engine
 > (rendering, animation, physics, terrain, NPCs, basic multiplayer, audio,
 > Lua scripting, editor) works on Linux, Windows and macOS, AI assistants can
 > drive it over the Model Context Protocol, and games made with it can be
-> packaged. See [Roadmap](#roadmap) and [`docs/STATUS.md`](docs/STATUS.md)
+> packaged. v0.2.0 adds a night sky, seasons, splines and a geometry kernel. See [Roadmap](#roadmap) and [`docs/STATUS.md`](docs/STATUS.md)
 > for what is in progress right now.
 
 ## Screenshots
@@ -90,7 +90,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - HiDPI: the window gets every physical pixel on Retina Macs and scaled
   Wayland / Windows displays; the scene, the editor viewport and the UI render
   at the framebuffer's pixel size (the viewport's stats overlay shows the
-  render and output resolutions)
+  render and output resolutions). Moving the window to another display
+  (another density, a DisplayLink screen, a lost Metal surface) rebuilds the
+  surface and swapchain; the log's `[rhi]` lines name the display and scale
 - Cinematic camera and post: a physical lens on every camera (aperture,
   shutter, ISO, focal length, focus distance) driving exposure (EV100),
   bokeh depth of field and motion blur (both off by default); AgX, ACES and
@@ -153,7 +155,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   gable, shed, flat-topped), wall sweeps along paths with mitred corners,
   lofts, tapered extrusions and seeded stones, with crease normals, UVs and
   MikkTSpace tangents. Output is bit-identical on every OS, so a hash can key
-  caches — see [`docs/geometry.md`](docs/geometry.md)
+  caches — see [`docs/geometry.md`](docs/geometry.md); dynamic meshes stream to the GPU in
+  the background (per-frame budget, no pops), with static mesh colliders and
+  generator specs saved in scene files (`QUAT_DEMO=village`)
 
 **Audio**
 - miniaudio-based mixer with music / sfx / ui / ambience buses, 3D positional
@@ -385,6 +389,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | Variable | Effect |
 |---|---|
 | `QUAT_DEMO=mountain` | Open the mountain-forest showcase (`assets/scenes/mountain_forest.json`) instead of the material showcase |
+| `QUAT_DEMO=village` | Open the procedural village (`assets/scenes/procedural_village.json`): walls, roofs and stones generated at load time |
 | `QUAT_SCENE=<file>` | Load a scene file (project-relative) instead of the showcase scene |
 | `QUAT_INPUT_USER_FILE=<path>` | The player's input rebinding file (default `input.json` in the per-user preferences directory; empty = none) — see [`docs/input.md`](docs/input.md) |
 | `QUAT_HDRI=<file>` | Light the scene with a Radiance `.hdr` panorama (project-relative). `scripts/fetch-hdri.sh <id>` downloads a CC0 one from Poly Haven into `hdri-cache/` |
@@ -625,7 +630,7 @@ Start the engine with `QUAT_REMOTE=7878` and install the server:
   ```
 
   ```
-  /plugin marketplace add tomerab1/quat-3d
+  /plugin marketplace add quat3d/quat-3d
   /plugin install quat-3d@quat-3d
   ```
 
@@ -672,7 +677,7 @@ enough to drive the engine from Claude Code; no Rust toolchain is needed.
      installs the workflow skills. In Claude Code:
 
      ```
-     /plugin marketplace add tomerab1/quat-3d
+     /plugin marketplace add quat3d/quat-3d
      /plugin install quat-3d@quat-3d
      ```
 
@@ -753,7 +758,7 @@ or you can install one from a build with
 `cmake --install build/release --prefix <sdk>`. Then:
 
 ```cmake
-find_package(quat3d 0.1 CONFIG REQUIRED)
+find_package(quat3d 0.2 CONFIG REQUIRED)
 quat_add_game(my_game SOURCES src/main.cpp ASSETS assets)
 ```
 
@@ -782,7 +787,7 @@ GPU tests run on any Vulkan device; without a GPU, Mesa's software driver
 (lavapipe) works — that is what CI uses. Every push is built and tested on
 Linux by [GitHub Actions](.github/workflows/ci.yml), which also renders a few
 scenes headlessly and publishes the screenshots on the run page and on the
-[`ci-screenshots`](https://github.com/tomerab1/quat-3d/blob/ci-screenshots/index.md)
+[`ci-screenshots`](https://github.com/quat3d/quat-3d/blob/ci-screenshots/index.md)
 branch. `scripts/ci-screenshots.sh build/release/game` renders the same set
 locally (needs `xvfb`).
 

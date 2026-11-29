@@ -23,10 +23,12 @@
 // Transform (every scene node has one), renames through Name updates, all
 // connected as free functions so a moved registry keeps working.
 // Scene::set_parent reports the child and both parents. Writes that bypass
-// the codec (editor widgets, the viewport gizmo, in-place renames) report
-// themselves with mark_component_changed. Not reported, by design: the
+// the codec (editor widgets, the viewport gizmo, in-place renames, dynamic
+// mesh store writes from the remote methods: mark_dynamic_mesh_users)
+// report themselves with mark_component_changed. Not reported, by design: the
 // simulation's own continuous writes (physics and animation syncing
-// Transform, script set_position / velocity, the world clock, season and
+// Transform, script set_position / velocity, script and game-module dynamic
+// mesh store writes, the world clock, season and
 // weather systems advancing time): they change every frame and are read with
 // debug_watch / physics_get / time.get / season.get. The season system does
 // report its discrete transitions (a new season, year, local day or weather

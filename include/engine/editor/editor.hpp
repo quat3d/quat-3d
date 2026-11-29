@@ -290,6 +290,11 @@ public:
     void begin_frame();
     void build_ui(const EditorContext& ctx);
     [[nodiscard]] const ImDrawData* end_frame();
+    // Closes a UI frame begin_frame() opened that will not be drawn (the
+    // window is minimised or its surface is paused, or the swapchain image
+    // was not acquired): ImGui requires Render() or EndFrame() before the
+    // next NewFrame(). No-op when no frame is open.
+    void abandon_frame();
 
 private:
     void destroy() noexcept;
@@ -298,6 +303,7 @@ private:
     bool font_atlas_changed_ = false;
     int  mouse_look_saved_flags_ = 0; // ImGui config flags before the look
     std::unique_ptr<LookInputFilter> look_filter_; // set_mouse_look, process_event
+    bool frame_open_ = false; // begin_frame() ran, end_frame() / abandon_frame() not yet
     // Everything the UI keeps between frames (src/editor/shell/editor_shell.hpp).
     std::unique_ptr<shell::EditorShell> shell_;
 };
