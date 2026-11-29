@@ -28,6 +28,13 @@
 
 namespace engine::cook {
 
+// Version of the cooked output: bumped with any change to what the cook
+// writes (algorithms, calibration maths, layouts), so a fetch stamp that
+// records it re-cooks stale sets (scripts/fetch-polyhaven.py reads it from
+// `quat-cook --terrain-layer-version`).
+// 2: albedo calibration; colour resampled and calibrated in linear light.
+inline constexpr int terrain_layer_cook_version = 2;
+
 struct TerrainLayerSources {
     std::filesystem::path albedo;    // required (sRGB)
     std::filesystem::path normal;    // required

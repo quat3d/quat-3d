@@ -153,11 +153,11 @@ read_file(const std::filesystem::path& path, std::uint64_t& total) {
     return glm::vec3(sum / static_cast<double>(std::max<std::size_t>(px.size(), 1)));
 }
 
-// AlbedoCalibration applied to an sRGB-encoded plane (see the header).
+// AlbedoCalibration applied to a linear plane (see the header).
 void calibrate_albedo(Plane& albedo, const AlbedoCalibration& cal) {
     std::vector<glm::vec3> lin(albedo.px.size() / 4);
     for (std::size_t i = 0; i < lin.size(); ++i) {
-        for (int c = 0; c < 3; ++c) lin[i][c] = to_linear(albedo.px[i * 4 + c]);
+        for (int c = 0; c < 3; ++c) lin[i][c] = albedo.px[i * 4 + c];
     }
     // Saturation: one pull factor k for every texel (c' = Y + k (c - Y)),
     // found by bisection on the mean colour's saturation.
@@ -193,15 +193,31 @@ void calibrate_albedo(Plane& albedo, const AlbedoCalibration& cal) {
         for (glm::vec3& c : lin) c = glm::min(c * scale, glm::vec3(1.0F));
     }
     for (std::size_t i = 0; i < lin.size(); ++i) {
-        for (int c = 0; c < 3; ++c) albedo.px[i * 4 + c] = to_srgb(lin[i][c]);
+        for (int c = 0; c < 3; ++c) albedo.px[i * 4 + c] = lin[i][c];
     }
 }
 
+// The colour channels of an sRGB-encoded plane, to or from linear light.
+void srgb_to_linear(Plane& p) {
+    for (std::size_t i = 0; i < p.px.size(); i += 4) {
+        for (int c = 0; c < 3; ++c) p.px[i + c] = to_linear(p.px[i + c]);
+    }
+}
+void linear_to_srgb(Plane& p) {
+    for (std::size_t i = 0; i < p.px.size(); i += 4) {
+        for (int c = 0; c < 3; ++c) p.px[i + c] = to_srgb(p.px[i + c]);
+    }
+}
+
+// Loads and fits a map. Colour (`srgb`) is resampled in linear light, so
+// averaging does not darken high-contrast detail, and stays linear.
 [[nodiscard]] std::expected<std::optional<Plane>, core::Error>
-load_optional(const std::filesystem::path& path, std::uint32_t size, std::uint64_t& total) {
+load_optional(const std::filesystem::path& path, std::uint32_t size, std::uint64_t& total,
+              bool srgb = false) {
     if (path.empty()) return std::optional<Plane>{};
     auto p = load(path, total);
     if (!p) return std::unexpected(p.error());
+    if (srgb) srgb_to_linear(*p);
     return std::optional<Plane>{fit(std::move(*p), size)};
 }
 
@@ -235,7 +251,7 @@ cook_terrain_layer(const TerrainLayerSources& src, const std::filesystem::path& 
         return fail("albedo luminance and saturation must be in 0..1");
     }
     TerrainLayerCookStats stats;
-    auto albedo = load_optional(src.albedo, size, stats.input_bytes);
+    auto albedo = load_optional(src.albedo, size, stats.input_bytes, true); // linear
     if (!albedo) return std::unexpected(albedo.error());
     auto normal = load_optional(src.normal, size, stats.input_bytes);
     if (!normal) return std::unexpected(normal.error());
@@ -292,6 +308,7 @@ cook_terrain_layer(const TerrainLayerSources& src, const std::filesystem::path& 
         packed.px[i + 3] = 1.0F;
     }
     calibrate_albedo(**albedo, options.albedo);
+    linear_to_srgb(**albedo); // the encoder takes sRGB-encoded colour
     // Albedo is opaque.
     for (std::size_t i = 3; i < (*albedo)->px.size(); i += 4) (*albedo)->px[i] = 1.0F;
 

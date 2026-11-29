@@ -150,7 +150,7 @@ void decode_terrain_material(JsonFields& parent, std::string_view key, TerrainMa
         return false;
     };
     if (v->is_string()) {
-        (void)preset_named(v->get<std::string>());
+        (void)preset_named(v->get_ref<const std::string&>()); // type checked above
         return;
     }
     TerrainMaterial m = out;
@@ -160,11 +160,12 @@ void decode_terrain_material(JsonFields& parent, std::string_view key, TerrainMa
             parent.fail(key, "preset: expected a preset name (" + preset_list() + ")");
             return;
         }
-        if (auto preset = terrain::material_preset(p->get<std::string>())) {
+        const std::string& name = p->get_ref<const std::string&>(); // type checked above
+        if (auto preset = terrain::material_preset(name)) {
             m = std::move(*preset);
-        } else if (!p->get<std::string>().empty()) {
-            parent.fail(key, "preset: unknown preset \"" + p->get<std::string>() +
-                                 "\" (expected one of " + preset_list() + ")");
+        } else if (!name.empty()) {
+            parent.fail(key, "preset: unknown preset \"" + name + "\" (expected one of " +
+                                 preset_list() + ")");
             return;
         }
     }

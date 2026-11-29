@@ -39,7 +39,8 @@ constexpr std::string_view k_usage =
     "  terrain layer texture set: albedo.ktx2, normal.ktx2, packed.ktx2 (N x N,\n"
     "  power of two, default 1024); --normal-dx for DirectX-convention normal maps;\n"
     "  --albedo-luminance scales the albedo to mean linear luminance Y (0..1),\n"
-    "  --max-saturation caps its mean colour's saturation (0..1)\n";
+    "  --max-saturation caps its mean colour's saturation (0..1)\n"
+    "usage: quat-cook --terrain-layer-version   prints the terrain layer cook version\n";
 
 [[nodiscard]] bool parse_codec(std::string_view s, engine::cook::BasisCodec& out) {
     if (s == "etc1s") out = engine::cook::BasisCodec::etc1s;
@@ -104,6 +105,10 @@ constexpr std::string_view k_usage =
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--terrain-layer-version") {
+        std::printf("%d\n", engine::cook::terrain_layer_cook_version);
+        return 0;
+    }
     if (argc >= 2 && std::string_view(argv[1]) == "--terrain-layer") {
         return cook_terrain_layer_cli(argc, argv);
     }

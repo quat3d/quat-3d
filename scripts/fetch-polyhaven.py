@@ -441,13 +441,25 @@ def terrain_layer_spec(asset):
     return name, size, calibration
 
 
+def terrain_layer_cook_version(cooker):
+    """The cooker's terrain layer output version (re-cook when it changes)."""
+    r = subprocess.run([str(cooker), "--terrain-layer-version"], capture_output=True,
+                       text=True, timeout=60, check=False)
+    version = r.stdout.strip()
+    if r.returncode != 0 or not version.isdigit():
+        raise FetchError(f"{cooker}: --terrain-layer-version failed ({r.returncode}): "
+                         f"{(r.stderr or r.stdout).strip()[-500:]}")
+    return int(version)
+
+
 def cook_terrain_layer(asset, plan, folder, cooker, force):
     """Cooks a texture's terrain layer set unless it is current; True if it ran."""
     name, size, calibration = terrain_layer_spec(asset)
     files = {m: folder / p for m, (p, _) in zip(asset["maps"], plan)}
     out = ROOT / TERRAIN_SETS_DIR / name
     stamp = out / "cook-stamp"
-    want = json.dumps({"size": size, "calibration": calibration,
+    want = json.dumps({"cook_version": terrain_layer_cook_version(cooker), "size": size,
+                       "calibration": calibration,
                        "inputs": {m: md5_of(files[m]) for m in TERRAIN_LAYER_MAPS}})
     if (not force and stamp.is_file() and stamp.read_text() == want
             and all((out / f).is_file() for f in TERRAIN_LAYER_FILES)):
