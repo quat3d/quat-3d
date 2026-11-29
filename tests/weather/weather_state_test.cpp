@@ -32,8 +32,8 @@ TEST(WeatherTable, EveryFieldIsListedOnceWithItsStructDefault) {
         if (r.b != nullptr) EXPECT_EQ(*r.b ? 1.0F : 0.0F, d.default_value) << d.name;
         EXPECT_FALSE(d.hint.empty()) << d.name;
     }
-    // Every WeatherState member: 11 fields.
-    EXPECT_EQ(names.size(), 11U);
+    // Every WeatherState member: 12 fields.
+    EXPECT_EQ(names.size(), 12U);
     EXPECT_NE(w::find_weather_field("wind_speed"), nullptr);
     EXPECT_EQ(w::find_weather_field("windspeed"), nullptr);
 }

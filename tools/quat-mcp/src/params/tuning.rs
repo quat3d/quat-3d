@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use super::{
     CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams, LodParams,
-    MotionBlurParams, SkySource, TonemapParams,
+    MotionBlurParams, PrecipitationParams, SkySource, TonemapParams,
 };
 
 /// A render-settings group.
@@ -29,6 +29,7 @@ pub enum SettingsGroup {
     Environment,
     Ssr,
     Clouds,
+    Precipitation,
     #[serde(rename = "night_sky")]
     NightSky,
     Dof,
@@ -384,6 +385,9 @@ pub struct RenderSettingsSetParams {
     /// Volumetric clouds (same fields as `environment_set`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clouds: Option<CloudParams>,
+    /// Falling rain / snow, splashes, sheets and lightning (the weather decides what falls).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precipitation: Option<PrecipitationParams>,
     /// Stars of the world clock's night sky.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub night_sky: Option<NightSkyParams>,
@@ -413,12 +417,14 @@ impl RenderSettingsSetParams {
             && self.taa.is_none()
             && self.upscaler.is_none()
             && self.shadows.is_none()
+            && self.lod.is_none()
             && self.ao.is_none()
             && self.contact_shadows.is_none()
             && self.ibl.is_none()
             && self.environment.is_none()
             && self.ssr.is_none()
             && self.clouds.is_none()
+            && self.precipitation.is_none()
             && self.night_sky.is_none()
             && self.dof.is_none()
             && self.motion_blur.is_none()

@@ -19,6 +19,7 @@
 
 #include "engine/renderer/cloud_settings.hpp"
 #include "engine/renderer/post_settings.hpp"
+#include "engine/renderer/precipitation_settings.hpp"
 #include "engine/renderer/reflection_settings.hpp"
 #include "engine/renderer/lod_settings.hpp"
 #include "engine/renderer/photometry.hpp"
@@ -101,6 +102,7 @@ struct RenderSettings {
     // overwrites it each frame and the table does not list it.
     CloudSettings    clouds;
     NightSkySettings night_sky; // R22.2.1
+    PrecipitationSettings precipitation; // R13.2: rain, snow, splashes, lightning
     // R20: the cinematic post stack (post_settings.hpp).
     DofSettings        dof;
     MotionBlurSettings motion_blur;

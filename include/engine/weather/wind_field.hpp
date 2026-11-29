@@ -9,7 +9,10 @@
 //
 //   gust fronts  two octaves of value noise on a lattice stretched across the
 //                wind (k_gust_along_m x k_gust_across_m cells), so the strong
-//                bands lie perpendicular to the flow and sweep downwind;
+//                bands lie perpendicular to the flow and sweep downwind (the
+//                lattice keeps its heading while the wind turns a little and
+//                is cross-faded to a new one when it turns more; see
+//                WindAdvection);
 //   turbulence   a 3D value-noise vector (two horizontal components and a
 //                vertical one) on a k_turbulence_m lattice whose third axis is
 //                time, so the swirl evolves while it drifts.
@@ -24,7 +27,8 @@
 // The renderer's wind_field.slang evaluates exactly this function on the GPU
 // (WindFieldPass writes it into a texture around the camera that grass
 // samples); tests compare the two. To keep float precision independent of how
-// long the wind has blown, the advection offsets are wrapped on the CPU to the
+// long the wind has blown, the advection offsets (the air's 2D displacement,
+// projected onto each lattice's axes) are wrapped on the CPU to the
 // noise lattice's period (k_wind_lattice_period cells — the lattice hashes are
 // periodic, so wrapping is seamless) and both sides evaluate the same float
 // operations from the same constants (no division on the GPU).
@@ -47,17 +51,40 @@ inline constexpr float k_turbulence_m = 14.0F;   // swirl lattice cell
 inline constexpr float k_turbulence_evolve_s = 6.0F; // swirl decorrelation time
 inline constexpr std::uint32_t k_wind_lattice_period = 1024; // cells (power of two)
 
+// Gust-lattice reorientation (R13.2): the gust fronts' lattice is frozen in
+// the advected air at a fixed heading. When the mean heading turns more than
+// k_lattice_reorient_deg away from it, a second lattice at the new heading
+// fades in over k_lattice_fade_s (flow-map style dual-phase blending,
+// Vlachos 2010), so a heading change never rotates existing fronts about a
+// pivot (which, far from the pivot, swept them sideways).
+inline constexpr float k_lattice_reorient_deg = 8.0F;
+inline constexpr float k_lattice_fade_s = 6.0F;
+
 // How far the air has travelled and for how long: the wind field's clock.
 // The frame loop integrates it (advance()) so that changing the wind speed
-// does not jump the field; the reference wind_at() uses speed * time.
+// or heading does not jump the field: the lattices are anchored to the air,
+// which moved by `displacement_m` (the integral of the mean wind vector).
+// The reference wind_at() uses a steady wind (direction x speed x time).
 struct WindAdvection {
-    double distance_m = 0.0; // integral of the mean wind speed over time
-    double time_s = 0.0;
+    glm::dvec2 displacement_m{0.0}; // integral of the mean wind velocity (world XZ)
+    double     time_s = 0.0;
+    // Gust lattices: `lattice_a` fading out, `lattice_b` fading in with
+    // weight `blend` (1 = b alone). Unit headings in XZ; `oriented` false
+    // until the first advance() (then both take the weather's heading).
+    glm::vec2 lattice_a{1.0F, 0.0F};
+    glm::vec2 lattice_b{1.0F, 0.0F};
+    float     blend = 1.0F;
+    bool      oriented = false;
 
-    void advance(float speed_m_s, float dt) {
-        distance_m += static_cast<double>(speed_m_s) * static_cast<double>(dt);
-        time_s += static_cast<double>(dt);
-    }
+    // Advances the clock by `dt` seconds of `state`'s mean wind.
+    void advance(const WeatherState& state, float dt);
+};
+
+// One gust lattice of a frame: its heading and its (wrapped) offset in
+// lattice cells along / across that heading.
+struct GustLattice {
+    glm::vec2 direction{1.0F, 0.0F};
+    glm::vec2 offset{0.0F};
 };
 
 // One frame's field constants: the weather and its clock folded into what the
@@ -67,8 +94,10 @@ struct WindFieldParams {
     float     speed = 0.0F;          // mean m/s at the reference height
     float     gustiness = 0.0F;
     float     turbulence = 0.0F;
-    float     gust_offset = 0.0F;    // gust lattice offset along the wind (wrapped)
-    float     swirl_offset = 0.0F;   // swirl lattice offset along the wind (wrapped)
+    GustLattice lattice[2]{};        // a (fading out), b (fading in)
+    float     lattice_blend = 1.0F;  // weight of lattice b
+    float     lattice_norm = 1.0F;   // 1 / sqrt((1 - w)^2 + w^2): variance-preserving blend
+    glm::vec2 swirl_offset{0.0F};    // swirl lattice offset in cells (world X, Z; wrapped)
     float     swirl_phase = 0.0F;    // swirl lattice time coordinate (wrapped)
 };
 

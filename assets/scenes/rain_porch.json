@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "entities": [
+    {"name": "sun", "parent": -1, "dir_light": {"direction": [0.35, -0.85, 0.4], "color": [0.85, 0.9, 1.0], "intensity": 2.5}},
+    {"name": "ground", "parent": -1, "transform": {"position": [0, -0.5, 0], "scale": [80, 1, 80]}, "primitive": {"shape": "cube", "color": "#3e5a2c", "roughness": 0.95}},
+    {"name": "path", "parent": -1, "transform": {"position": [0, 0.015, -6], "scale": [2.4, 0.03, 44]}, "primitive": {"shape": "cube", "color": "#6e5c46", "roughness": 0.85}},
+    {"name": "porch_floor", "parent": -1, "transform": {"position": [4.6, 0.12, -2.5], "scale": [5.0, 0.24, 4.0]}, "primitive": {"shape": "cube", "color": "#7a5636", "roughness": 0.75}},
+    {"name": "porch_post_0", "parent": -1, "transform": {"position": [2.3, 1.45, -0.7], "scale": [0.16, 2.6, 0.16]}, "primitive": {"shape": "cube", "color": "#5b4030", "roughness": 0.7}},
+    {"name": "porch_post_1", "parent": -1, "transform": {"position": [6.9, 1.45, -0.7], "scale": [0.16, 2.6, 0.16]}, "primitive": {"shape": "cube", "color": "#5b4030", "roughness": 0.7}},
+    {"name": "porch_post_2", "parent": -1, "transform": {"position": [2.3, 1.45, -4.3], "scale": [0.16, 2.6, 0.16]}, "primitive": {"shape": "cube", "color": "#5b4030", "roughness": 0.7}},
+    {"name": "porch_post_3", "parent": -1, "transform": {"position": [6.9, 1.45, -4.3], "scale": [0.16, 2.6, 0.16]}, "primitive": {"shape": "cube", "color": "#5b4030", "roughness": 0.7}},
+    {"name": "porch_roof", "parent": -1, "transform": {"position": [4.6, 2.86, -2.4], "scale": [5.8, 0.16, 4.8]}, "primitive": {"shape": "cube", "color": "#463831", "roughness": 0.8}},
+    {"name": "porch_wall", "parent": -1, "transform": {"position": [4.6, 1.45, -4.55], "scale": [5.0, 2.6, 0.2]}, "primitive": {"shape": "cube", "color": "#8d8475", "roughness": 0.9}},
+    {"name": "crate", "parent": -1, "transform": {"position": [3.4, 0.6, -3.6], "scale": [0.7, 0.7, 0.7]}, "primitive": {"shape": "cube", "color": "#a07a4c", "roughness": 0.8}},
+    {"name": "porch_lamp", "parent": -1, "transform": {"position": [4.6, 2.55, -1.2]}, "point_light": {"color": [1.0, 0.78, 0.5], "radius": 9.0, "lumens": 1200.0}},
+    {"name": "character", "parent": -1, "transform": {"position": [0.1, 0.9, 0.6], "scale": [0.6, 0.9, 0.6]}, "primitive": {"shape": "capsule", "color": "#3d7fd9", "roughness": 0.45}},
+    {"name": "tree_0_trunk", "parent": -1, "transform": {"position": [-5.5, 1.6, -9.0], "scale": [0.35, 3.2, 0.35]}, "primitive": {"shape": "cube", "color": "#4b3826", "roughness": 0.9}},
+    {"name": "tree_0_canopy", "parent": -1, "transform": {"position": [-5.5, 4.0, -9.0], "scale": [3.2, 2.6, 3.2]}, "primitive": {"shape": "sphere", "color": "#2f4a22", "roughness": 0.9}},
+    {"name": "tree_1_trunk", "parent": -1, "transform": {"position": [5.0, 1.6, -14.0], "scale": [0.35, 3.2, 0.35]}, "primitive": {"shape": "cube", "color": "#4b3826", "roughness": 0.9}},
+    {"name": "tree_1_canopy", "parent": -1, "transform": {"position": [5.0, 4.0, -14.0], "scale": [3.2, 2.6, 3.2]}, "primitive": {"shape": "sphere", "color": "#2f4a22", "roughness": 0.9}},
+    {"name": "tree_2_trunk", "parent": -1, "transform": {"position": [-4.0, 1.6, -20.0], "scale": [0.35, 3.2, 0.35]}, "primitive": {"shape": "cube", "color": "#4b3826", "roughness": 0.9}},
+    {"name": "tree_2_canopy", "parent": -1, "transform": {"position": [-4.0, 4.0, -20.0], "scale": [3.2, 2.6, 3.2]}, "primitive": {"shape": "sphere", "color": "#2f4a22", "roughness": 0.9}},
+    {"name": "camera", "parent": -1, "transform": {"position": [-1.8, 3.1, 6.6], "look_at": [1.6, 1.0, -1.6]}, "camera": {"fov_deg": 60, "near": 0.1, "far": 2000, "active": true}},
+    {"name": "weather", "parent": -1, "weather": {"precipitation": 0.8, "precipitation_type": "rain", "temperature_c": 11, "wetness": 0.9, "snow": 0, "cloud_cover": 0.92, "wind_speed": 5, "wind_dir_deg": 20, "gustiness": 0.4, "turbulence": 0.3, "accumulate": false}}
+  ]
+}
