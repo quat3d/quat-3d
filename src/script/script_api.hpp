@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,8 @@
 #include <entt/entity/fwd.hpp>
 #include <glm/glm.hpp>
 #include <nlohmann/json_fwd.hpp>
+
+#include "engine/script/module_bind.hpp"
 
 #include "engine/input/actions.hpp"
 #include "engine/script/script_runtime.hpp"
@@ -79,6 +82,9 @@ void register_entity(LuaVm& vm, ApiContext& ctx);
 void register_scene(LuaVm& vm, ApiContext& ctx);
 void register_services(LuaVm& vm, ApiContext& ctx);
 void register_weather(LuaVm& vm, ApiContext& ctx); // R13.2 (script_api_weather.cpp)
+// Native Lua modules of game modules (G17.1), reached with require(name).
+void register_modules(LuaVm& vm, ApiContext& ctx, std::span<const LuaModuleDesc> modules,
+                      const LuaModuleCall& call);
 // The `spline` table (G18): queries on an entity's spline.
 void register_spline(LuaVm& vm, ApiContext& ctx);
 void register_input(LuaVm& vm, ApiContext& ctx);
