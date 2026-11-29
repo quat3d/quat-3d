@@ -15,6 +15,7 @@
 //   [1] auto exposure (HDR units, before compensation)
 //   [2] adapted log2 luminance (the smoothed state)
 //   [3] key the adapted luminance maps to
+//   [4] dusk compensation applied (EV), adapted like the luminance
 
 [[vk::binding(0)]] RWStructuredBuffer<uint>  g_hist;
 [[vk::binding(1)]] RWStructuredBuffer<float> g_exposure;
@@ -35,7 +36,7 @@ struct Params {
     float log_inv_pre_exposure; // log2(1 / the frame's pre-exposure)
     float reset;                // > 0.5: seed from this frame's metering (a cut)
     float weight_one;           // a full-weight pixel's histogram weight
-    float pad0;
+    float dusk_ev;              // dusk compensation x photometry::dusk_weight (<= 0)
 };
 
 static const float UNDEREXPOSED_STEP_EV = 4.0;
@@ -120,8 +121,9 @@ void compute_main(uint gi : SV_GroupIndex) {
         }
         // Never adapt far beyond the EV100 range (the exposure clamps there
         // anyway; this keeps the state from drifting off while a frame stays
-        // black). The margin covers the adaptive key, which is at most
-        // 4.4 EV below the user key.
+        // black). The margin covers the adaptive key, at most ~4.5 EV below
+        // the user key, with the dusk compensation (at most 3 EV, applied
+        // where Krawczyk's key is within ~1.5 EV of the user key).
         state = clamp(state, log2(pc.key / pc.max_exposure) - 6.0,
                       log2(pc.key / pc.min_exposure) + 1.0);
         const float adapted = exp2(state);
@@ -129,6 +131,16 @@ void compute_main(uint gi : SV_GroupIndex) {
         if (pc.adaptive_key > 0.5) {
             key *= saturate(krawczyk_key(adapted * pc.nits_per_unit) / pc.key_reference);
         }
+        // Golden hour / dusk (photometry::dusk_weight). The eye adapts to it
+        // like to the luminance: a time-of-day jump (time_set) eases in
+        // with the same time constant instead of stepping the exposure; a
+        // cut or a settled capture (reset) applies it at once.
+        float dusk = pc.dusk_ev;
+        if (seeded && isfinite(g_exposure[4])) {
+            const float dusk_rate = 1.0 - exp(-pc.dt / max(pc.tau, 1e-3));
+            dusk = g_exposure[4] + (pc.dusk_ev - g_exposure[4]) * dusk_rate;
+        }
+        key *= exp2(dusk);
         // Still unseeded after a black frame: stay so (adapted 0), so the
         // first frame with something measurable seeds directly instead of
         // adapting slowly from the underexposure guess.
@@ -136,5 +148,6 @@ void compute_main(uint gi : SV_GroupIndex) {
         g_exposure[1] = clamp(key / adapted, pc.min_exposure, pc.max_exposure);
         g_exposure[2] = state;
         g_exposure[3] = key;
+        g_exposure[4] = dusk;
     }
 }

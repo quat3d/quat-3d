@@ -4,14 +4,17 @@
 // the meter converges to the right exposure from a 10⁻³ lux night to a
 // 10⁵ lux noon.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <utility>
 
 #include <gtest/gtest.h>
 
+#include "engine/renderer/ambient_illuminance.hpp"
 #include "engine/renderer/photometry.hpp"
 #include "engine/renderer/physical_camera.hpp"
 #include "engine/renderer/render_settings.hpp"
@@ -126,6 +129,9 @@ TEST(Photometry, AdaptiveKeyDimsNightsAndKeepsDaylight) {
     const float key = 0.18F;
     // Daylight (4000 cd/m²) keeps the user key; a night is shown dimmer.
     EXPECT_FLOAT_EQ(ph::adaptive_key(4000.0F / ph::k_nits_per_unit, key, true), key);
+    // #211: so does a sunlit forest metering a few hundred cd/m² above the
+    // 1000 cd/m² cap (lightness constancy), within Krawczyk's ~0.1 EV below.
+    EXPECT_GT(ph::adaptive_key(400.0F / ph::k_nits_per_unit, key, true), key * 0.93F);
     const float night = ph::adaptive_key(1e-3F / ph::k_nits_per_unit, key, true);
     EXPECT_LT(night, key * 0.1F);
     EXPECT_GT(night, 0.0F);
@@ -137,6 +143,85 @@ TEST(Photometry, AdaptiveKeyDimsNightsAndKeepsDaylight) {
         prev = k;
     }
     EXPECT_FLOAT_EQ(ph::adaptive_key(1e-9F, key, false), key);
+}
+
+// #211: the dusk compensation follows the light: the ambient illuminance
+// on open ground (ambient_illuminance.hpp), full from the reference sun's
+// sunset through civil twilight, 0 by day, at night and without a sun. A
+// world-clock sunset (sun_intensity 3, sun 2.5 deg: ~2.4 klux) gets most of
+// it; a world-clock golden hour less; an authored low sun stronger than the
+// reference one, or one not dimmed by an atmosphere, is lit like a day and
+// gets none; nor does a shaded forest under a high sun (the cinematic).
+TEST(Photometry, DuskWeightFollowsTheAmbientLight) {
+    const auto weight = [](float elevation, float intensity, bool atmosphere = true) {
+        return ph::dusk_weight(
+            ph::estimate_ambient_illuminance_lux({elevation, intensity, atmosphere}));
+    };
+    EXPECT_FLOAT_EQ(weight(64.6F, 3.0F), 0.0F);  // world-clock noon
+    EXPECT_GT(weight(2.5F, 3.0F), 0.5F);         // world-clock sunrise / sunset
+    EXPECT_LT(weight(2.5F, 3.0F), 0.7F);
+    EXPECT_GT(weight(5.0F, 3.0F), 0.2F);         // a world-clock golden hour, partly
+    EXPECT_LT(weight(5.0F, 3.0F), weight(2.5F, 3.0F));
+    EXPECT_FLOAT_EQ(weight(-0.5F, 8.0F), 1.0F);  // the reference sun just set
+    EXPECT_FLOAT_EQ(weight(-4.8F, 3.0F), 1.0F);  // civil twilight
+    EXPECT_FLOAT_EQ(weight(-12.0F, 3.0F), 0.0F); // night
+    EXPECT_FLOAT_EQ(weight(13.0F, 6.0F), 0.0F);  // the cinematic forest
+    // Authored bright low suns: twice the reference, or with no atmosphere
+    // (an HDRI sky) at mountain_forest's intensity and elevation.
+    EXPECT_FLOAT_EQ(weight(5.5F, 16.0F), 0.0F);
+    EXPECT_FLOAT_EQ(weight(5.5F, 7.0F, false), 0.0F);
+    EXPECT_FLOAT_EQ(ph::dusk_weight(std::numeric_limits<float>::quiet_NaN()), 0.0F);
+    EXPECT_FLOAT_EQ(ph::dusk_weight(ph::estimate_ambient_illuminance_lux({})), 0.0F); // no sun
+}
+
+// The atmosphere's scene luminance (cd/m², log-average of sky and ground in
+// the sky-view LUT) at a sun elevation, measured on lavapipe for #211 and
+// interpolated in log space.
+[[nodiscard]] static float sky_scene_nits(float elevation_deg) {
+    constexpr std::array<std::pair<float, float>, 11> k_measured{{
+        {-18.0F, 1.52e-4F}, {-12.0F, 8.02e-4F}, {-8.0F, 0.131F}, {-4.8F, 5.39F},
+        {-2.0F, 57.4F}, {0.0F, 198.0F}, {2.5F, 521.0F}, {5.0F, 921.0F},
+        {10.0F, 1679.0F}, {30.0F, 3755.0F}, {64.6F, 5695.0F}}};
+    const float e = std::clamp(elevation_deg, k_measured.front().first, k_measured.back().first);
+    for (std::size_t i = 1; i < k_measured.size(); ++i) {
+        const auto [e1, l1] = k_measured[i];
+        if (e <= e1) {
+            const auto [e0, l0] = k_measured[i - 1];
+            const float t = (e - e0) / (e1 - e0);
+            return std::exp2(std::log2(l0) + t * (std::log2(l1) - std::log2(l0)));
+        }
+    }
+    return k_measured.back().second;
+}
+
+// #211: as the sun sets, the displayed grey (adaptive key x dusk
+// compensation, relative to the scene) never brightens, and the CI rows order
+// noon > sunset > twilight > night.
+TEST(Photometry, DisplayedKeyDarkensMonotonicallyAsTheSunSets) {
+    // A world-clock sun (sun_intensity 3) through the atmosphere.
+    const auto shown = [](float elevation_deg) {
+        const float units = sky_scene_nits(elevation_deg) / ph::k_nits_per_unit;
+        const float lux = ph::estimate_ambient_illuminance_lux({elevation_deg, 3.0F, true});
+        const float dusk = ph::k_default_dusk_compensation_ev * ph::dusk_weight(lux);
+        return ph::auto_exposure(units, 0.18F, true, -14.0F, 20.0F, dusk) * units;
+    };
+    float higher = shown(64.6F);
+    for (float e = 64.6F; e >= -18.0F; e -= 0.1F) {
+        const float s = shown(e);
+        EXPECT_LE(s, higher * 1.0001F) << "sun " << e << " deg";
+        higher = s;
+    }
+    const float noon = shown(64.6F);
+    const float sunset = shown(2.5F);
+    const float twilight = shown(-4.8F);
+    const float night = shown(-18.0F);
+    // Sunset ~0.5 EV under noon: Krawczyk's ~0.06 EV plus the -0.75 EV dusk
+    // at the world-clock sunset's weight (~0.58: ~2.4 klux).
+    EXPECT_NEAR(std::log2(sunset / noon), -0.49F, 0.05F);
+    EXPECT_LT(twilight, sunset);
+    EXPECT_LT(night, twilight);
+    // The moonless night keeps its #166 level (~4.4 EV under noon).
+    EXPECT_NEAR(std::log2(night / noon), -4.4F, 0.2F);
 }
 
 // The meter converges on a 10⁻³ lux night and a 10⁵ lux noon to the

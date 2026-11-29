@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <string>
 #include <span>
 #include <utility>
 #include <vector>
@@ -133,13 +134,18 @@ render_to_host(GpuContext& g, engine::rhi::RenderGraph& graph, engine::rhi::Reso
     return render_to_host(g, graph, image, extent, bytes_per_pixel, [](VkCommandBuffer) {});
 }
 
-// Blocking copy of one (mip, layer) of an RGBA16F image that is idle in
-// SHADER_READ_ONLY_OPTIMAL (a baked LUT or probe); the layout is restored.
-// Returns w * h texels, row-major.
+// Blocking copy of one (mip, layer) of an RGBA16F or RGBA32F image (`texel_bytes`
+// 8 or 16) that is idle in SHADER_READ_ONLY_OPTIMAL (a baked LUT or probe);
+// the layout is restored. Returns w * h texels, row-major.
 [[nodiscard]] inline std::expected<std::vector<glm::vec4>, engine::core::Error>
-read_rgba16f(GpuContext& g, VkImage image, std::uint32_t mip, std::uint32_t layer,
-             std::uint32_t w, std::uint32_t h) {
-    const VkDeviceSize size = static_cast<VkDeviceSize>(w) * h * 8;
+read_rgba(GpuContext& g, VkImage image, std::uint32_t mip, std::uint32_t layer, std::uint32_t w,
+          std::uint32_t h, std::uint32_t texel_bytes) {
+    if (texel_bytes != 8 && texel_bytes != 16) {
+        return std::unexpected(engine::core::Error{
+            "read_rgba: texel_bytes must be 8 (RGBA16F) or 16 (RGBA32F), got " +
+            std::to_string(texel_bytes)});
+    }
+    const VkDeviceSize size = static_cast<VkDeviceSize>(w) * h * texel_bytes;
     auto readback = host_readback_buffer(g.allocator, size);
     if (!readback) return std::unexpected(readback.error());
     const VkBuffer dst = readback->handle();
@@ -178,13 +184,28 @@ read_rgba16f(GpuContext& g, VkImage image, std::uint32_t mip, std::uint32_t laye
     if (!done) return std::unexpected(done.error());
     if (auto inv = readback->invalidate_mapped(); !inv) return std::unexpected(inv.error());
 
-    const auto* halfs = static_cast<const std::uint16_t*>(readback->mapped());
     std::vector<glm::vec4> out(static_cast<std::size_t>(w) * h);
+    if (texel_bytes == 16) {
+        std::memcpy(out.data(), readback->mapped(), out.size() * sizeof(glm::vec4));
+        return out;
+    }
+    const auto* halfs = static_cast<const std::uint16_t*>(readback->mapped());
     for (std::size_t i = 0; i < out.size(); ++i) {
         out[i] = {glm::unpackHalf1x16(halfs[i * 4]), glm::unpackHalf1x16(halfs[i * 4 + 1]),
                   glm::unpackHalf1x16(halfs[i * 4 + 2]), glm::unpackHalf1x16(halfs[i * 4 + 3])};
     }
     return out;
+}
+
+[[nodiscard]] inline std::expected<std::vector<glm::vec4>, engine::core::Error>
+read_rgba16f(GpuContext& g, VkImage image, std::uint32_t mip, std::uint32_t layer,
+             std::uint32_t w, std::uint32_t h) {
+    return read_rgba(g, image, mip, layer, w, h, 8);
+}
+
+[[nodiscard]] inline std::expected<std::vector<glm::vec4>, engine::core::Error>
+read_rgba32f(GpuContext& g, VkImage image, std::uint32_t w, std::uint32_t h) {
+    return read_rgba(g, image, 0, 0, w, h, 16);
 }
 
 } // namespace quat::test

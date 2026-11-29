@@ -9,6 +9,12 @@ they exist to reject:
   - night 6dfeb146: ground exact black (mean 0.00): the ambient was lost;
   - twilight 67d9876c: ground mean 183 (p90 225), washed out by lights of
     ~2.8 Mlm;
+  - sunset dca5a19b (#211): the frame brighter than noon (145.6 vs 141.5);
+  - twilight 928f4a23 (#214's first head): a 10 800 cd/m² sign flooding the
+    frame with glare (63 % of the glow box at luma >= 200; master's lightbox
+    glows with halo 1.18 over 26 %);
+  - cinematic 928f4a23 (#214's first head): crushed to mean 90.3 (master
+    114.7) by a dusk curve that read the shaded forest as a sunset;
 and against plausible good frames (a starlit ground a few luma above black;
 a dusk ground darker than noon's ~134). ci-screenshots.sh passes the same
 thresholds; keep them in sync.
@@ -22,10 +28,16 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
                                 "scripts"))
 import check_capture  # noqa: E402
+import check_capture_order  # noqa: E402
 
 WIDTH, HEIGHT = 640, 360
 NIGHT_MIN_GROUND = 2.0      # ci-screenshots.sh night) --min-ground-luma
 TWILIGHT_MAX_GROUND = 120.0  # ci-screenshots.sh twilight) --max-ground-luma
+TWILIGHT_GLOW_BOX = (0.156, 0.361, 0.375, 0.694)  # ci-screenshots.sh twilight) --glow-box
+TWILIGHT_MIN_PEAK = 245.0  # ...--min-glow-peak
+TWILIGHT_MIN_HALO = 1.10   # ...--min-halo
+TWILIGHT_MAX_GLARE = 0.40  # ...--max-glare
+CINEMATIC_MIN_MEAN = 100.0  # ci-screenshots.sh cinematic) --min-mean-luma
 
 
 def frame(sky, ground, spread, seed=1):
@@ -73,6 +85,143 @@ class TwilightGuard(unittest.TestCase):
 
     def test_accepts_a_dusk_ground_darker_than_noon(self):
         self.assertIsNone(twilight(frame(sky=60, ground=70, spread=30)))
+
+
+def cube_frame(peak, halo_gain, floor=140, flood=0, seed=2):
+    """A showcase-like frame: a floor of luma `floor` with an emitter blob of
+    luma `peak` at the showcase cube's place and the floor within 10 px of
+    it lifted by `halo_gain` (bloom): the measured halo ratio is `halo_gain`.
+    `flood` > 0 adds glare (luma 235) out to that many px from the emitter."""
+    rng = random.Random(seed)
+    cx, cy, r = 0.27 * WIDTH, 0.53 * HEIGHT, 0.035 * WIDTH
+    data = bytearray()
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            # Chebyshev distance: a square emitter, so the ring check (around
+            # the emitter's bounds) measures exactly `halo_gain`.
+            d = max(abs(x - cx), abs(y - cy))
+            if d <= r:
+                v = peak - rng.uniform(0, 8)
+            elif d - r < flood:
+                v = 235 + rng.uniform(-3, 3)
+            else:
+                v = floor * (halo_gain if d - r < 10 else 1.0)
+                v += rng.uniform(-3, 3)
+            v = int(round(min(max(v, 0), 255)))
+            data += bytes((v, v, v))
+    return bytes(data)
+
+
+def twilight_glow(data):
+    return check_capture.check(WIDTH, HEIGHT, data, False, glow_box=TWILIGHT_GLOW_BOX,
+                               min_glow_peak=TWILIGHT_MIN_PEAK, min_halo=TWILIGHT_MIN_HALO,
+                               max_glare=TWILIGHT_MAX_GLARE)
+
+
+class TwilightGlowGuard(unittest.TestCase):
+    def test_accepts_the_glowing_lightbox_of_master(self):
+        # dfcdaf61 twilight: peak 255, halo 1.18, 26 % of the box glare.
+        data = cube_frame(peak=255, halo_gain=1.18, floor=170)
+        share = check_capture.glare_share(WIDTH, HEIGHT, data, TWILIGHT_GLOW_BOX)
+        self.assertLess(share, TWILIGHT_MAX_GLARE)
+        self.assertIsNone(twilight_glow(data))
+
+    def test_rejects_an_emitter_that_does_not_glow(self):
+        self.assertIsNotNone(twilight_glow(cube_frame(peak=215, halo_gain=1.0, floor=120)))
+        self.assertIn("no bloom", twilight_glow(cube_frame(peak=250, halo_gain=1.0, floor=120)))
+
+    def test_rejects_the_glare_flood_of_928f4a23(self):
+        # 928f4a23 twilight: 63 % of the box glare around a 10 800 cd/m² sign.
+        data = cube_frame(peak=255, halo_gain=1.18, floor=170, flood=45)
+        share = check_capture.glare_share(WIDTH, HEIGHT, data, TWILIGHT_GLOW_BOX)
+        self.assertGreater(share, 0.55)
+        self.assertIn("floods the frame", twilight_glow(data))
+
+
+class CinematicExposureGuard(unittest.TestCase):
+    def cinematic(self, data):
+        return check_capture.check(WIDTH, HEIGHT, data, False, min_mean_luma=CINEMATIC_MIN_MEAN)
+
+    def test_rejects_the_crushed_cinematic_of_928f4a23(self):
+        # #214's first head: sky ~150 over a dark forest, mean 90.3.
+        reason = self.cinematic(frame(sky=150, ground=21, spread=10))
+        self.assertIsNotNone(reason)
+        self.assertIn("underexposed", reason)
+
+    def test_accepts_the_cinematic_of_master(self):
+        # Master (16f1d593): mean 114.7.
+        self.assertIsNone(self.cinematic(frame(sky=170, ground=50, spread=20)))
+
+
+class DaylightBrightnessGuard(unittest.TestCase):
+    # ci-screenshots.sh: master 1b5927d9 mean luma +-5 % per daylight row
+    # (measured on #150's ea28cb15 renders, the same render code); the last
+    # column is #214's first head 928f4a23, which darkened them 15-25 %.
+    BANDS = {"mountain-forest": (125.9, 139.1, 132.5, 99.1),
+             "season-spring": (131.8, 145.7, 138.7, 110.8),
+             "season-summer": (125.6, 138.8, 132.2, 116.9),
+             "season-autumn": (121.3, 134.1, 127.7, 108.5),
+             "season-winter": (130.3, 144.0, 137.2, 117.1)}
+
+    def test_ci_script_uses_these_bands(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                              "scripts", "ci-screenshots.sh")
+        with open(script, encoding="utf-8") as f:
+            text = f.read()
+        for row, (lo, hi, _, _) in self.BANDS.items():
+            self.assertIn(f"{row}) check_args+=(--min-mean-luma {lo} --max-mean-luma {hi})",
+                          text, msg=row)
+
+    def test_bands_hold_master_and_reject_928f4a23(self):
+        for row, (lo, hi, master, bad) in self.BANDS.items():
+            self.assertAlmostEqual(lo, master * 0.95, delta=0.1, msg=row)
+            self.assertAlmostEqual(hi, master * 1.05, delta=0.1, msg=row)
+            self.assertLess(bad, lo, msg=row)  # #214's first head fails
+
+    def test_mean_band_checks_both_sides(self):
+        data = frame(sky=150, ground=120, spread=10)  # mean ~134
+        mean = check_capture.mean_luma(WIDTH, HEIGHT, data)
+        self.assertIsNone(check_capture.check(WIDTH, HEIGHT, data, False,
+                                              min_mean_luma=mean - 5, max_mean_luma=mean + 5))
+        self.assertIn("overexposed", check_capture.check(WIDTH, HEIGHT, data, False,
+                                                         max_mean_luma=mean - 5))
+        self.assertIn("underexposed", check_capture.check(WIDTH, HEIGHT, data, False,
+                                                          min_mean_luma=mean + 5))
+
+
+class TimeOfDayOrder(unittest.TestCase):
+    def test_rejects_the_noon_bright_sunset_of_dca5a19b(self):
+        reason = check_capture_order.check_order(
+            {"noon": 141.5, "sunset": 145.6, "twilight": 96.4})
+        self.assertIsNotNone(reason)
+        self.assertIn("reads as midday", reason)
+
+    def test_rejects_a_sunset_darker_than_twilight(self):
+        self.assertIsNotNone(check_capture_order.check_order(
+            {"noon": 141.0, "sunset": 80.0, "twilight": 96.0}))
+
+    def test_rejects_the_noon_bright_sunrise_of_dca5a19b(self):
+        reason = check_capture_order.check_order(
+            {"noon": 141.5, "sunrise": 145.0, "sunset": 104.0, "twilight": 68.0})
+        self.assertIsNotNone(reason)
+        self.assertIn("sunrise", reason)
+
+    def test_rejects_a_night_as_bright_as_twilight(self):
+        reason = check_capture_order.check_order(
+            {"noon": 141.5, "sunset": 104.0, "twilight": 68.0, "night": 70.0})
+        self.assertIsNotNone(reason)
+        self.assertIn("night", reason)
+
+    def test_accepts_master_night_under_twilight(self):
+        # fcdc005f: twilight 96.5, night 17.8.
+        self.assertIsNone(check_capture_order.check_order(
+            {"noon": 141.5, "sunrise": 120.0, "sunset": 120.0, "twilight": 96.5,
+             "night": 17.8}))
+
+    def test_accepts_a_darkening_day_and_missing_rows(self):
+        self.assertIsNone(check_capture_order.check_order(
+            {"noon": 141.5, "sunset": 104.0, "twilight": 68.0}))
+        self.assertIsNone(check_capture_order.check_order({"noon": 141.5}))
 
 
 # The mountain-forest snow-cap guard (#156): ci-screenshots.sh's CAPTURE_CHECKS

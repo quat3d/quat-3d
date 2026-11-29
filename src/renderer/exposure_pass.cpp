@@ -57,7 +57,7 @@ struct AverageParams {
     float log_inv_pre_exposure;
     float reset;
     float weight_one; // photometry::metering_weight_one
-    float pad0;
+    float dusk_ev;    // dusk compensation x photometry::dusk_weight
 };
 static_assert(sizeof(AverageParams) == 64);
 
@@ -100,7 +100,7 @@ void buffer_barrier(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize size,
 
 // Not seeded; exposure 1 until the first frame is measured.
 [[nodiscard]] std::expected<void, core::Error> write_initial_state(rhi::GpuBuffer& buffer) {
-    const std::array<float, ExposureState::k_floats> init{0.0F, 1.0F, 0.0F, 0.18F};
+    const std::array<float, ExposureState::k_floats> init{0.0F, 1.0F, 0.0F, 0.18F, 0.0F};
     std::memcpy(buffer.mapped(), init.data(), sizeof(init));
     return buffer.flush();
 }
@@ -140,6 +140,11 @@ namespace {
 
 float ExposureState::adapted_luminance() const { return read_state(buffer_, 0, 0.0F); }
 
+float ExposureState::dusk_ev() const {
+    const float d = read_state(buffer_, 4, 0.0F);
+    return std::isfinite(d) ? d : 0.0F;
+}
+
 float ExposureState::exposure() const {
     const float e = read_state(buffer_, 1, 1.0F);
     return std::isfinite(e) && e > 0.0F ? e : 1.0F;
@@ -157,6 +162,7 @@ ExposureMetering ExposureMetering::from(const ExposureSettings& settings, float 
     m.adaptation_tau = settings.adaptation_s;
     m.key = settings.key;
     m.adaptive_key = settings.adaptive_key;
+    m.dusk_compensation_ev = settings.dusk_compensation_ev;
     m.min_ev100 = settings.min_ev100;
     m.max_ev100 = settings.max_ev100;
     m.center_weight = settings.center_weight;
@@ -267,7 +273,9 @@ ExposurePass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr, VkE
                      -std::log2(std::max(pre, 1e-30F)),
                      metering.reset ? 1.0F : 0.0F,
                      hp.weight_one,
-                     0.0F};
+                     std::clamp(finite_or(metering.dusk_compensation_ev, 0.0F), -3.0F, 0.0F) *
+                         photometry::dusk_weight(
+                         photometry::estimate_ambient_illuminance_lux(metering.sun))};
 
     graph.add_pass("exposure", rhi::PassType::compute)
         .reads(hdr, rhi::ResourceUsage::sampled_compute)
