@@ -31,6 +31,14 @@ struct LoadedShader {
     // check_storage_image_formats).
     std::vector<VkFormat> storage_image_formats;
     std::string           path; // normalised .spv path (the cache key); empty if not cached
+    bool                  strict_float = false; // loaded with ShaderLoadOptions::strict_float
+};
+
+struct ShaderLoadOptions {
+    // Decorate every float arithmetic result NoContraction before creating
+    // the module (spirv_strict_float.hpp): for shaders that must match a CPU
+    // reference bit for bit. Kept across hot reloads.
+    bool strict_float = false;
 };
 
 // Outcome of PipelineCache::reload for one shader.
@@ -72,7 +80,7 @@ public:
     // entry. The returned pointer is stable for the cache's lifetime (a reload
     // updates the entry in place).
     [[nodiscard]] std::expected<const LoadedShader*, core::Error>
-    load(const std::string& spv_path);
+    load(const std::string& spv_path, ShaderLoadOptions options = {});
 
     // Create a pipeline registered for hot reload under its shaders' paths.
     // Same inputs as ComputePipeline/GraphicsPipeline::create; the spans are
@@ -110,7 +118,8 @@ public:
 
 private:
     void destroy() noexcept;
-    [[nodiscard]] std::expected<LoadedShader, core::Error> read_shader(const std::string& key) const;
+    [[nodiscard]] std::expected<LoadedShader, core::Error>
+    read_shader(const std::string& key, ShaderLoadOptions options) const;
     void register_slot(const std::shared_ptr<detail::PipelineSlot>& slot);
     // Whether `slot`'s layout fits its shaders with `key` replaced by `updated`.
     [[nodiscard]] std::expected<void, core::Error>

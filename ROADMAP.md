@@ -599,13 +599,39 @@ JSON-RPC over loopback TCP to the engine.
     `season-*` CI screenshot strip (`QUAT_SEASON`). Moved to R25.2: the
     per-frame season constant block for shaders (its first consumer).
   - [ ] **R25.2 Seasonal materials and variants** *(next, with R25.3)*.
-    The per-frame season constant block (phase, weights, snow) every pass
-    reads, then a Slang `ISeasonal` interface (no `#ifdef`): `ColourRamp` (1D ramp at phase + per-instance
-    spread), `LeafDrop` (hashed alpha over a phase interval, applied in
-    depth / shadow / velocity passes too), `Blossom`, and `SeasonalGrass` for
-    R9.3. A material JSON `season` block. `SeasonalVariants` mesh sets per
-    phase interval, chosen per instance. A particle-rate hook over the phase
-    (falling leaves). *(needs R25.1, A6 #19, R12.11, R9.3)*
+    - [x] **R25.2.1 Seasonal foliage and grass.** The season reaches the
+      passes (`frame_season`: the year phase in the GBuffer and shadow
+      push constants, the weights in the grass constants) and a Slang
+      `ISeasonal` interface (no `#ifdef`, `lib/seasonal.slang`):
+      `SeasonalFoliage` = a four-key colour ramp (tint + foliage density per
+      season, Hann-blended) at the instance's phase (per-tree spread) and a
+      leaf drop that thins leaf-cluster cells by hash, in the GBuffer and the
+      shadow casters alike (no depth prepass exists; velocity is written by
+      the GBuffer). Authored in glTF material extras (`quat_seasonal`, read
+      through fastgltf's extras callback, kept by the cooker); the generated
+      oak, birch and bush carry ramps (russet, golden, red; bare in winter).
+      Only materials on the built-in program are seasonal
+      (`material_is_seasonal`, shared by both passes); authored A6 material
+      shaders draw by their alpha mode until R25.2.2. Seasonal materials keep
+      their glTF alpha mode (OPAQUE ignores alpha, MASK cuts) in both passes.
+      `SeasonalGrass` for R9.3 / grass v2 is **not** an `ISeasonal`
+      implementation: grass takes the season through its parameters
+      (`grass_seasonal_settings`, a CPU remap of `GrassSettings` uploaded in
+      the grass constants): per-season dryness raising the share of dry
+      clumps (grass v2's dry ramp, clump by clump), and fresher spring
+      growth. The planned material JSON `season` block became glTF material
+      extras; the per-entity override is R25.2.2. CPU reference
+      (`engine/asset/material_season.hpp`) tested against the GPU; the
+      `season-*` CI rows show bare winter trees, autumn straw and colour,
+      fresh spring.
+    - [ ] **R25.2.2 Blossom, variants and leaf litter.** `Blossom` (an
+      emissive-free petal tint over a spring interval), `SeasonalVariants`
+      mesh sets per phase interval chosen per instance, a particle-rate hook
+      over the phase (falling leaves), and a per-entity `season` override on
+      the `material` component (MaterialOverride, incl. instanced meshes).
+      Seasons for authored A6 material shaders (`lib/material_pass_gbuffer`
+      applying `SeasonalFoliage`, with the shadow casters following).
+    *(needs R25.1, A6 #19, R12.11, R9.3)*
   - [ ] **R25.3 Snow accumulation masks** *(next, with R25.2)*. A top-down precipitation
     occlusion map shared with R13's rain occlusion (Ohlsson & Seipel 2004;
     Reynolds, Laycock & Day 2015), re-rendered on geometry change. Coverage
@@ -896,7 +922,7 @@ the engine.
     closing, straight segments; shared by games and the editor's spline
     gizmo. *(needs G18.1, G5.1)*
 - [ ] **G19 — Terrain editing.**
-  - [ ] **G19.1 Edit layers**: an ordered, serialised list of stamps
+  - [x] **G19.1 Edit layers**: an ordered, serialised list of stamps
     (polygon / curve capsule / circle with falloff): flatten to a height or
     plane, raise / lower, smooth, paint material channels and a grass mask;
     applied after generation per tile, deterministic (CPU reference + GPU

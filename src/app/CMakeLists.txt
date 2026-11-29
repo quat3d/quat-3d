@@ -19,6 +19,7 @@
 # with ENGINE_EDITOR for `game`, game_world_runtime without it for the players.
 set(GAME_WORLD_SOURCES
     world_runtime.cpp
+    world_terrain_edits.cpp
     demo_scenes.cpp
     demo_season_env.cpp
     audio_runtime.cpp

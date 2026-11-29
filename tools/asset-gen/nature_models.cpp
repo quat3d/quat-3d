@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <string>
 
 namespace quat::asset_gen {
@@ -12,8 +13,21 @@ constexpr float k_tau = 6.28318530718F;
 // Trunks start this far below the origin so a slope never shows their foot.
 constexpr float k_trunk_sink = 0.5F;
 
-Material make_material(std::string name, const glm::vec3& color, float roughness) {
-    return Material{std::move(name), glm::vec4(color, 1.0F), 0.0F, roughness};
+Material make_material(std::string name, const glm::vec3& color, float roughness,
+                       std::optional<SeasonRamp> season = std::nullopt) {
+    return Material{std::move(name), glm::vec4(color, 1.0F), 0.0F, roughness, std::move(season)};
+}
+
+// Deciduous ramps (R25.2): base-colour multipliers on the summer green and the
+// foliage density at the middle of spring, summer, autumn and winter. Spring
+// is a lighter, fresher green; the canopy has thinned by mid-autumn and is
+// bare in mid-winter. Neighbouring trees turn up to ~11 days apart.
+constexpr float k_leaf_spread_years = 0.03F;
+
+SeasonRamp ramp(glm::vec3 autumn, glm::vec3 spring = {1.4F, 1.38F, 1.12F}) {
+    return SeasonRamp{.keys = {glm::vec4(spring, 0.95F), glm::vec4(1.0F),
+                               glm::vec4(autumn, 0.7F), glm::vec4(3.0F, 0.9F, 0.75F, 0.0F)},
+                      .spread_years = k_leaf_spread_years};
 }
 
 // Pushes each ring point radially (from the ring centre) by up to `amount`
@@ -89,8 +103,8 @@ Model build_broadleaf(std::string_view name, const BroadleafParams& params, std:
     Model m;
     m.name = std::string(name);
     m.materials = {make_material("bark", params.bark, 0.9F),
-                   make_material("leaves_a", params.leaves_a, 0.75F),
-                   make_material("leaves_b", params.leaves_b, 0.75F)};
+                   make_material("leaves_a", params.leaves_a, 0.75F, params.leaves_season),
+                   make_material("leaves_b", params.leaves_b, 0.75F, params.leaves_season)};
 
     const float h = params.height;
     const float cr = params.crown_radius;
@@ -160,8 +174,8 @@ Model build_bush(std::string_view name, const BushParams& params, std::uint32_t 
     Rng rng(seed);
     Model m;
     m.name = std::string(name);
-    m.materials = {make_material("leaves_a", params.leaves_a, 0.8F),
-                   make_material("leaves_b", params.leaves_b, 0.8F)};
+    m.materials = {make_material("leaves_a", params.leaves_a, 0.8F, params.leaves_season),
+                   make_material("leaves_b", params.leaves_b, 0.8F, params.leaves_season)};
     const int blobs = std::max(params.blobs, 1);
     for (int i = 0; i < blobs; ++i) {
         const float a = k_tau * static_cast<float>(i) / static_cast<float>(blobs) +
@@ -251,6 +265,7 @@ Model pine_far(std::uint32_t seed) {
 
 Model oak(std::uint32_t seed) {
     BroadleafParams p;
+    p.leaves_season = ramp({4.4F, 1.05F, 0.8F}); // russet
     return build_broadleaf("broadleaf_oak", p, seed);
 }
 
@@ -263,8 +278,9 @@ Model birch(std::uint32_t seed) {
     p.trunk_radius = 0.2F;
     p.squash = 0.95F;
     p.bark = {0.62F, 0.60F, 0.55F};
-    p.leaves_a = {0.2F, 0.15F, 0.025F}; // turning: golden autumn foliage
-    p.leaves_b = {0.13F, 0.14F, 0.03F};
+    p.leaves_a = {0.07F, 0.12F, 0.03F};
+    p.leaves_b = {0.09F, 0.135F, 0.035F};
+    p.leaves_season = ramp({3.9F, 1.75F, 0.9F}); // golden
     return build_broadleaf("broadleaf_birch", p, seed);
 }
 
@@ -296,6 +312,7 @@ Model spire(std::uint32_t seed) {
 
 Model bush(std::uint32_t seed) {
     BushParams p;
+    p.leaves_season = ramp({5.0F, 0.9F, 1.0F}); // red
     return build_bush("bush", p, seed);
 }
 

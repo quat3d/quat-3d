@@ -36,6 +36,7 @@
 // the caller passes the slot index and must have waited for that slot's
 // previous frame (the frame loop's fence wait) before add_to_graph.
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -78,6 +79,10 @@ struct GrassFrame {
     std::span<const TerrainHeightTile> terrain{}; // nearest first; the first 4 are used
     // The global wind field the blades bend in (R13.1). Invalid: no wind.
     WindFieldOutput wind{};
+    // The scene's season weights (R25.2: autumn and winter fields dry toward
+    // straw, spring growth is fresher; grass_seasonal_settings); none: the
+    // field's own look.
+    std::optional<std::array<float, 4>> season_weights{};
     // Projection scale for the pixel-footprint LOD: render height / (2 tan(fov_y / 2)),
     // i.e. pixels per metre at 1 m. 0 disables it (orthographic views, tests).
     float pixels_per_metre = 0.0F;
@@ -169,6 +174,8 @@ private:
         rhi::GpuBuffer                 indices; // near strip, then far strip
         rhi::GpuImage                  flat_height; // 1x1 R32F stand-in for unused tile slots (and depth)
         rhi::ImageView                 flat_height_view;
+        rhi::GpuImage                  unpainted; // 1x1 RGBA8 full grass mask (G19.1)
+        rhi::ImageView                 unpainted_view;
         rhi::GpuImage                  calm_wind; // 1x1 zero wind for frames without a field
         rhi::ImageView                 calm_wind_view;
         rhi::GpuImage                  no_albedo; // 1x1 RGBA8 stand-in without a GBuffer
