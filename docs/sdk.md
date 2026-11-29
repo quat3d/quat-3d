@@ -178,12 +178,14 @@ defaults to OFF there). Game CI never uses this mode.
 
 ## What is stable
 
-Installed headers (`cmake/Quat3dSdkHeaders.cmake`):
+Installed headers (`cmake/Quat3dSdkHeaders.cmake`, the source of truth: the
+`sdk_docs_check` test fails when this table, or the §3.4 table of
+`docs/design/cozy-builder.md`, disagrees with it):
 
 | Set | Headers |
 |---|---|
-| **Stable API** | `engine/core/{error, json_fields, log, path_confine, sim_clock, spring, utf8_path}.hpp` · `engine/game/{module, fields, module_set, json_schema, player}.hpp` (G17.1) · `engine/input/{actions, action_map, device_state}.hpp` · `engine/scene/{components, scene, scene_io, component_json, component_registry, field_table, scatter, ground_placement, camera_framing, camera_rig, navigation}.hpp` · `engine/script/module_bind.hpp` · `engine/physics/physics_world.hpp` · `engine/project/game_project.hpp` · `engine/terrain/{heightmap, edits}.hpp` · `engine/scene/terrain_edits.hpp` · `engine/remote/rpc_server.hpp` · `engine/version.hpp` |
-| **Support** (the stable headers include them; same versioning) | `engine/animation/{animator, clip, foot_placement, inertialization, skeleton, two_bone_ik}.hpp` · `engine/asset/{asset_manager, material_params}.hpp` · `engine/audio/audio_types.hpp` · `engine/nav/navmesh.hpp` · `engine/renderer/{grass, particles, physical_camera}.hpp` (settings structs) · `engine/scene/animation_system.hpp` · `engine/terrain/generator.hpp` |
+| **Stable API** | `engine/core/{error, json_fields, log, path_confine, sim_clock, spring, utf8_path}.hpp` · `engine/game/{fields, json_schema, module, module_set, player}.hpp` (G17.1) · `engine/geometry/{mesh_data, mesh_ops, polygon, stone, straight_skeleton, sweep, triangulate}.hpp` (R23) · `engine/input/{action_map, actions, device_state}.hpp` · `engine/physics/physics_world.hpp` · `engine/project/game_project.hpp` · `engine/remote/rpc_server.hpp` · `engine/scene/{camera_framing, camera_rig, component_json, component_registry, field_table, components, ground_placement, navigation, scatter, scene, scene_io, spline, terrain_edits}.hpp` · `engine/script/module_bind.hpp` · `engine/spline/{curve, frames, ground, network, queries, spline, stroke}.hpp` (G18) · `engine/terrain/{edits, heightmap}.hpp` · `engine/version.hpp` (generated: version macros and `quat3d::version()`) |
+| **Support** (the stable headers include them; same versioning) | `engine/animation/{animator, clip, foot_placement, inertialization, skeleton, two_bone_ik}.hpp` · `engine/asset/{asset_manager, material_params, mesh_types}.hpp` · `engine/audio/audio_types.hpp` · `engine/nav/navmesh.hpp` · `engine/renderer/{grass, particles, physical_camera}.hpp` (settings structs) · `engine/scene/animation_system.hpp` · `engine/terrain/generator.hpp` |
 
 Not installed, and not API:
 - `engine/rhi/*` and the renderer passes;

@@ -156,16 +156,25 @@ TEST(InstanceCull, NeverCullDrawsAndKeepAllViewsKeepEverything) {
 
 TEST(InstanceCull, ReferenceListsEachViewsSurvivorsPerDrawInOrder) {
     // Two draws over one instance array: a row of instances along -z.
-    std::vector<glm::mat4> models;
+    std::vector<r::InstanceData> instances;
     for (int i = 0; i < 10; ++i) {
-        models.push_back(glm::translate(glm::mat4(1.0F),
-                                        glm::vec3(0.0F, 0.0F, -16.0F * static_cast<float>(i) + 5.0F)));
+        instances.push_back(r::make_instance_data(glm::translate(
+            glm::mat4(1.0F), glm::vec3(0.0F, 0.0F, -16.0F * static_cast<float>(i) + 5.0F))));
     }
     std::array<r::CullDrawGpu, 2> draws{unit_draw(6), unit_draw(4)};
     draws[1].first_instance = 6;
     const std::array<r::CullViewGpu, 2> views{r::camera_cull_view(camera_view_proj()),
                                               r::keep_all_cull_view()};
-    const auto out = r::reference_cull(views, r::GpuCascades{}, draws, models, glm::vec3(0.0F));
+    const auto buckets =
+        r::reference_cull(views, r::GpuCascades{}, draws, instances, glm::vec3(0.0F));
+    // Single-level draws: every survivor is solid at LOD 0.
+    for (const auto& view : buckets) {
+        for (const r::CullBuckets& b : view) {
+            for (std::uint32_t k = 1; k < r::lod_bucket_count; ++k) EXPECT_TRUE(b[k].empty());
+            for (const r::CullEntry& e : b[0]) EXPECT_EQ(e.fade, 1.0F);
+        }
+    }
+    const auto out = r::reference_visible(buckets);
     ASSERT_EQ(out.size(), 2U);
     // z = 5 (behind) and z <= -107 (past far 100 by more than the radius)
     // are culled.

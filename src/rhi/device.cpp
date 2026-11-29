@@ -189,8 +189,11 @@ constexpr std::uint32_t k_vendor_apple = 0x106B;
             reject("Vulkan 1.3 not supported");
             continue;
         }
-        if (!features13.dynamicRendering || !features13.synchronization2) {
-            reject("no dynamicRendering / synchronization2");
+        // shaderDemoteToHelperInvocation is required by Vulkan 1.3; every
+        // shader discards by demote (assets/shaders/lib/demote.slang).
+        if (!features13.dynamicRendering || !features13.synchronization2 ||
+            !features13.shaderDemoteToHelperInvocation) {
+            reject("no dynamicRendering / synchronization2 / shaderDemoteToHelperInvocation");
             continue;
         }
         if (!features12.bufferDeviceAddress) {
@@ -458,7 +461,10 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
         supported12.shaderSampledImageArrayNonUniformIndexing;
     dev.non_uniform_image_indexing_ =
         supported12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
-    dev.indirect_caps_.count = supported12.drawIndirectCount == VK_TRUE;
+    // The feature stays enabled; only its use is withheld on a driver whose
+    // count state leaks into later plain indirect draws (driver_info.hpp).
+    dev.indirect_caps_.count =
+        supported12.drawIndirectCount == VK_TRUE && indirect_count_state_is_per_draw(dev.driver_);
     // Only chain the descriptor-buffer feature struct when the extension is
     // actually enabled; requesting it otherwise is a spec violation.
     features12.pNext = candidate.has_descriptor_buffer ? &db_features : nullptr;
@@ -467,6 +473,8 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     features13.dynamicRendering = VK_TRUE;
     features13.synchronization2 = VK_TRUE;
+    // Discards demote to helper invocations (assets/shaders/lib/demote.slang).
+    features13.shaderDemoteToHelperInvocation = VK_TRUE;
     features13.pNext = &features12;
 
     // VK_KHR_swapchain requires the instance's VK_KHR_surface, so a

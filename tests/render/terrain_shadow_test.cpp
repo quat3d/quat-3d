@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
@@ -55,9 +56,12 @@ struct ShadowScene {
     float                      max_distance = 60.0F;
     float                      caster_distance = -1.0F; // < 0: the default
     bool                       floor = false;
-    // An extra caster recorded just before the terrain's: a count draw with a
-    // count of 0 (what a mesh caster the GPU culler emptied records).
-    bool                       empty_count_draw_first = false;
+    // Before the terrain casters, in every cascade: a mesh caster (the floor,
+    // 5 m under the terrain, so the mesh shadow pipeline is bound) and an
+    // indirect draw the GPU culler emptied, in the form this device's culler
+    // records (a count draw with count 0 where drawIndirectCount is offered,
+    // else a plain indirect draw of 0 commands).
+    bool                       emptied_draw_first = false;
 };
 
 // Renders the setup lit by the sun, with and without the terrain's casters.
@@ -82,6 +86,10 @@ std::expected<Pair, Error> render(quat::test::GpuContext& g, const ShadowScene& 
     const occ::Camera& cam = setup.cam;
     std::vector<r::DrawItem> draws;
     if (setup.floor) draws.push_back({&*floor, &*grey, glm::mat4(1.0F)});
+    if (setup.emptied_draw_first) {
+        draws.push_back({&*floor, &*grey,
+                         glm::translate(glm::mat4(1.0F), glm::vec3(0.0F, -5.0F, 0.0F))});
+    }
     // Buffers for the empty count draw: zero commands, a zero count, and
     // index / vertex buffers so the bound shadow pipeline's inputs are set.
     const std::array<std::uint32_t, 16> zeros{};
@@ -108,13 +116,18 @@ std::expected<Pair, Error> render(quat::test::GpuContext& g, const ShadowScene& 
         terrain->add_to_graph(graph, *gbuffer, k_extent, cam.view_proj, cam.position,
                               setup.anchor, 1000.0F, glm::radians(60.0F), &cull);
         std::vector<r::ShadowCaster> extra;
-        if (with == 1 && setup.empty_count_draw_first && g.device.indirect_caps().count) {
+        if (with == 1 && setup.emptied_draw_first) {
             r::ShadowCaster first;
-            first.record = [empty](VkCommandBuffer cmd, std::uint32_t, VkDeviceAddress) {
+            const bool count = g.device.indirect_caps().count;
+            first.record = [empty, count](VkCommandBuffer cmd, std::uint32_t, VkDeviceAddress) {
                 const VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(cmd, 0, 1, &empty, &offset);
                 vkCmdBindIndexBuffer(cmd, empty, 0, VK_INDEX_TYPE_UINT32);
-                vkCmdDrawIndexedIndirectCount(cmd, empty, 0, empty, 0, 1, 20);
+                if (count) {
+                    vkCmdDrawIndexedIndirectCount(cmd, empty, 0, empty, 0, 1, 20);
+                } else {
+                    vkCmdDrawIndexedIndirect(cmd, empty, 0, 0, 20);
+                }
             };
             extra.push_back(std::move(first));
         }
@@ -242,14 +255,15 @@ TEST(GpuTerrainShadow, RidgeBeyondTheCascadeDepthStillShadows) {
 }
 
 // mountain-forest regression: the terrain casters still reach every cascade
-// after a count draw with count 0 in the same cascade (a mesh caster the GPU
-// culler emptied). Lavapipe applied that count to the terrain's following
-// plain indirect draws, which then drew nothing.
-TEST(GpuTerrainShadow, RidgeStillShadowsAfterAnEmptiedCountDraw) {
+// after mesh casters and an indirect draw the GPU culler emptied, recorded as
+// this device's culler records it. Lavapipe applies an earlier count draw's
+// count to later plain indirect draws; with that count 0 the terrain drew
+// nothing. drawIndirectCount is withheld there (driver_info.hpp); this test
+// fails if that gate goes.
+TEST(GpuTerrainShadow, RidgeStillShadowsAfterAnEmptiedCasterDraw) {
     QUAT_REQUIRE_GPU(g);
-    if (!g->device.indirect_caps().count) GTEST_SKIP() << "no drawIndirectCount";
     ShadowScene setup = ridge();
-    setup.empty_count_draw_first = true;
+    setup.emptied_draw_first = true;
     const auto images = render(*g, setup);
     ASSERT_OK(images);
     const glm::vec3 in_shadow(-10.0F, 0.0F, 0.0F);

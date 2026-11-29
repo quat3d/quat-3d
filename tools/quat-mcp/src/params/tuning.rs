@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{
-    CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams, MotionBlurParams,
-    SkySource, TonemapParams,
+    CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams, LodParams,
+    MotionBlurParams, SkySource, TonemapParams,
 };
 
 /// A render-settings group.
@@ -21,6 +21,7 @@ pub enum SettingsGroup {
     Taa,
     Upscaler,
     Shadows,
+    Lod,
     Ao,
     #[serde(rename = "contact_shadows")]
     ContactShadows,
@@ -206,6 +207,9 @@ pub struct ShadowParams {
     /// Casters narrower than this many shadow texels of a cascade skip it, 0..16 (default 1; 0 = off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caster_min_texels: Option<f64>,
+    /// Coarser caster levels of detail: each unit halves the size their selection sees, -2..4 (default 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lod_bias: Option<f64>,
     /// Tint each pixel by its cascade (debug view).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub debug_cascades: Option<bool>,
@@ -356,6 +360,9 @@ pub struct RenderSettingsSetParams {
     /// Cascaded sun shadows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadows: Option<ShadowParams>,
+    /// Mesh levels of detail by screen size (hysteresis, dithered crossfade).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lod: Option<LodParams>,
     /// Ambient occlusion (GTAO).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ao: Option<AoParams>,

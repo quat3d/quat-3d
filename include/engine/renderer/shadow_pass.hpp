@@ -57,6 +57,8 @@
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/instance_cull_pass.hpp"
+#include "engine/renderer/instance_lod_history.hpp"
+#include "engine/renderer/lod_settings.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -98,7 +100,7 @@ struct ShadowPushConstants {
     VkDeviceAddress instances = 0;
     VkDeviceAddress visible = 0; // the cascade's culled list (InstanceCuller)
     std::uint32_t   cascade = 0;
-    std::uint32_t   pad = 0;
+    std::uint32_t   frame = 0; // the caster-distance fade dither (R9.4.2)
 };
 static_assert(sizeof(ShadowPushConstants) == 32, "must match shadow.slang PushConstants");
 
@@ -112,7 +114,8 @@ struct ShadowMaterialPushConstants {
     glm::vec4                    to_light{0.0F}; // xyz = unit direction toward the sun
     std::uint32_t                cascade = 0;
     float                        season_phase = -1.0F; // seasonal casters (R25.2); < 0: none
-    std::array<std::uint32_t, 2> pad{};
+    std::uint32_t                frame = 0; // the caster-distance fade dither (R9.4.2)
+    std::uint32_t                pad = 0;
 };
 static_assert(sizeof(ShadowMaterialPushConstants) == 64,
               "must match shadow_material.slang PushConstants");
@@ -169,6 +172,8 @@ public:
     [[nodiscard]] const rhi::GpuBuffer& range_state() const { return range_state_; }
     // The translucency map (null until a frame had translucent casters).
     [[nodiscard]] VkImage translucent_map() const { return translucent_map_.handle(); }
+    // The casters' LOD history (R9.4.2), one row per cascade.
+    [[nodiscard]] InstanceLodHistory& lod_history() { return *lod_history_; }
 
 private:
     friend class ShadowPass;
@@ -187,6 +192,7 @@ private:
     rhi::GpuImage               translucent_map_;
     rhi::ImageView              translucent_array_view_;
     std::vector<rhi::ImageView> translucent_layer_views_;
+    std::unique_ptr<InstanceLodHistory> lod_history_;
 };
 
 
@@ -222,6 +228,20 @@ public:
     [[nodiscard]] std::expected<CascadedShadows, core::Error>
     add_to_graph(rhi::RenderGraph& graph, const CsmView& view, const CsmSettings& settings,
                  const HiZTargets* hiz, std::span<const DrawItem> draws);
+
+    // Instance levels of detail of the casters (R9.4.2, instance_lod.hpp):
+    // the settings (shadow views add CsmSettings::lod_bias and never
+    // crossfade), the history slots the instance keys use (0 = none) and the
+    // camera's render height, against which a caster's texels pick a level,
+    // and the app's frame number, which steps the shadow_distance fade's
+    // dither (the sequence MeshPass::set_lod takes).
+    void set_lod(const LodSettings& settings, std::uint32_t slots, float reference_height,
+                 std::uint32_t frame) {
+        lod_settings_ = settings;
+        lod_slots_ = slots;
+        lod_reference_height_ = reference_height;
+        frame_dither_ = frame;
+    }
 
     // The cascade buffer (host-visible: tests read what the GPU fitted).
     [[nodiscard]] const rhi::GpuBuffer& cascade_buffer() const { return cascades_; }
@@ -264,7 +284,8 @@ private:
     add_translucent_pass(rhi::RenderGraph& graph, CascadedShadows& out, std::uint32_t count,
                          rhi::ResourceHandle fallback);
     void draw_material_casters(VkCommandBuffer cmd, const rhi::ManagedPipeline& pipeline,
-                               std::span<const FrameDraw> draws, std::uint32_t cascade) const;
+                               std::span<const FrameDraw> draws, std::uint32_t cascade,
+                               CullHalf half = CullHalf::solid) const;
     void record_translucent(VkCommandBuffer cmd, std::uint32_t count) const;
 
     const rhi::Device*     device_    = nullptr; // non-owning
@@ -274,10 +295,17 @@ private:
     // it may draw after passes that bound descriptor buffers.
     rhi::DescriptorSetLayout empty_layout_;
     rhi::ManagedPipeline   pipeline_;
+    // R9.4.2: the casters fading out over the last metres of their caster
+    // distance, dithered (shadow.slang vertex_dithered / fragment_dithered).
+    rhi::ManagedPipeline   dithered_pipeline_;
+    std::uint32_t          frame_dither_ = 0; // set_lod: this frame's dither sequence index
     InstanceBuffer         instances_;
     VkDeviceAddress        frame_instances_ = 0;
     // Per-cascade GPU culling of the casters (one view per cascade).
     InstanceCuller         culler_;
+    LodSettings            lod_settings_{};
+    std::uint32_t          lod_slots_ = 0;
+    float                  lod_reference_height_ = 1080.0F;
     std::vector<FrameDraw> frame_draws_;
     std::vector<ShadowCaster> frame_extra_;
 
@@ -287,7 +315,9 @@ private:
     rhi::DescriptorSetLayout           material_layout_;
     std::array<std::uint32_t, 3>       material_slots_{};
     rhi::ManagedPipeline               masked_pipeline_;
+    rhi::ManagedPipeline               masked_dithered_pipeline_; // caster-distance fade
     rhi::ManagedPipeline               seasonal_pipeline_; // seasonal foliage (R25.2)
+    rhi::ManagedPipeline               seasonal_dithered_pipeline_; // seasonal, fading out
     rhi::ManagedPipeline               translucent_pipeline_;
     rhi::Sampler                       material_sampler_;
     // 1x1 white bound for a material without a base-colour texture (never
