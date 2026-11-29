@@ -8,7 +8,7 @@
 #
 # DEPS (default ~/deps) must hold: entt, vma, jolt, fastgltf, stb, sdl,
 # googletest, miniaudio, imgui, imgui-node-editor, ktx (KTX-Software),
-# meshoptimizer and earcut (earcut.hpp) (cloned at the
+# meshoptimizer, earcut (earcut.hpp) and simdjson (cloned at the
 # vcpkg-pinned versions), acl and rtm (the tags cmake/FetchAcl.cmake pins).
 set -u
 D="${DEPS:-$HOME/deps}"
@@ -31,7 +31,7 @@ check_one() {
     -Iinclude -Isrc -Isrc/remote -Itests \
     -isystem "$D/entt/src" -isystem "$D/vma/include" -isystem "$D/jolt" \
     -isystem "$D/fastgltf/include" -isystem "$D/stb" -isystem "$D/sdl/include" \
-    -isystem "$D/miniaudio" -isystem "$D/imgui" -isystem "$D/imgui/backends" -isystem "$D/imgui/misc/cpp" -isystem "$D/imgui-node-editor" -isystem "$D/recast-inc" -isystem "$D/googletest/googletest/include" -isystem "$D/acl/includes" -isystem "$D/rtm/includes" -isystem "$D/ktx/include" -isystem "$D/meshoptimizer/src" -isystem src/geometry/vendor/clipper2/include -isystem src/geometry/vendor/clipper2/src -isystem "$D/earcut/include" -isystem src/geometry/vendor/mikktspace ${EXTRA_FLAGS:-} \
+    -isystem "$D/miniaudio" -isystem "$D/imgui" -isystem "$D/imgui/backends" -isystem "$D/imgui/misc/cpp" -isystem "$D/imgui-node-editor" -isystem "$D/recast-inc" -isystem "$D/googletest/googletest/include" -isystem "$D/acl/includes" -isystem "$D/rtm/includes" -isystem "$D/ktx/include" -isystem "$D/meshoptimizer/src" -isystem src/geometry/vendor/clipper2/include -isystem src/geometry/vendor/clipper2/src -isystem "$D/earcut/include" -isystem src/geometry/vendor/mikktspace -isystem "$D/simdjson/include" ${EXTRA_FLAGS:-} \
     "$f" 2>&1)
   local what="$f"
   [ $# -gt 0 ] && what="$f ($*)"

@@ -289,6 +289,8 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
     }
     weather_ = out.weather;
     has_weather_ = out.has_weather;
+    // R25.2: the season seasonal materials and grass draw with.
+    out.season = engine::scene::frame_season(scene.registry());
     camera_pos_ = cam.position;
     return out;
 }
@@ -380,6 +382,10 @@ bool FrameRenderer::record(const FrameInputs& in) {
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;
     const engine::renderer::InstancedDrawList& opaque_batches = batches.opaque;
     const engine::renderer::RenderSettings& settings = settings_;
+    const std::optional<float> season_phase =
+        fs.season ? std::optional<float>(fs.season->year_phase) : std::nullopt;
+    fr.mesh.set_season_phase(season_phase);
+    fr.shadow.set_season_phase(season_phase);
     auto gbuffer = fr.mesh.add_to_graph(graph, render_extent, fs.jittered_vp, opaque_batches,
                                         fs.motion);
     if (!gbuffer) {

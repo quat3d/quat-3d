@@ -27,15 +27,20 @@ import grass_common;
 [[vk::binding(7)]] Texture2D                    g_height3;
 [[vk::binding(8)]] Texture2D                    g_albedo;  // GBuffer albedo (root tint)
 [[vk::binding(9)]] Texture2D                    g_depth;   // GBuffer depth
+// The height tiles' edit paint (G19.1): alpha is the grass-density mask.
+[[vk::binding(10)]] Texture2D                   g_paint0;
+[[vk::binding(11)]] Texture2D                   g_paint1;
+[[vk::binding(12)]] Texture2D                   g_paint2;
+[[vk::binding(13)]] Texture2D                   g_paint3;
 
 static const uint TILE = 8;
 
 groupshared uint s_count[4]; // near, far, placed, candidates
 groupshared uint s_base[2];
 
-bool ground_at(float2 xz, out float height, out float3 normal) {
-    return grass_ground_at(g_params, g_height0, g_height1, g_height2, g_height3, g_sampler, xz,
-                           height, normal);
+bool ground_at(float2 xz, out float height, out float3 normal, out float mask) {
+    return grass_ground_at(g_params, g_height0, g_height1, g_height2, g_height3, g_paint0,
+                           g_paint1, g_paint2, g_paint3, g_sampler, xz, height, normal, mask);
 }
 
 // The ground's albedo under a blade's root, from the GBuffer the opaque
@@ -142,12 +147,14 @@ void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID,
     if (candidate) {
         float ground_y;
         float3 n;
-        if (ground_at(root_xz, ground_y, n) && grass_ground_allowed(g_params, ground_y, n)) {
+        float mask;
+        if (ground_at(root_xz, ground_y, n, mask) &&
+            grass_ground_allowed(g_params, ground_y, n)) {
             blade.root.y = ground_y;
             dist = length(blade.root - cam);
             const float footprint = grass_footprint_keep(g_params, dist);
             const float fade = grass_blade_fade(
-                grass_keep(g_params, dist) * grass_slope_keep(g_params, n.y) * footprint,
+                grass_keep(g_params, dist) * grass_ground_keep(g_params, n.y, mask) * footprint,
                 threshold);
             if (fade > 0.0) {
                 placed = true;

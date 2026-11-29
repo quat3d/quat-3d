@@ -26,9 +26,12 @@
 // the codec (editor widgets, the viewport gizmo, in-place renames, dynamic
 // mesh store writes, from Lua in Play too: mark_dynamic_mesh_users) report
 // themselves with mark_component_changed. Not reported, by design: the
-// simulation's own writes (physics and animation syncing Transform, script
-// set_position / velocity, the world clock / season / weather systems) — they change every frame of Play and are read
-// with debug_watch / physics_get. Main thread only, like the registry.
+// simulation's own continuous writes (physics and animation syncing
+// Transform, script set_position / velocity, the world clock, season and
+// weather systems advancing time): they change every frame and are read with
+// debug_watch / physics_get / time.get / season.get. The season system does
+// report its discrete transitions (a new season, year, local day or weather
+// period: a few per in-game day). Main thread only, like the registry.
 
 #include <cstddef>
 #include <cstdint>
@@ -115,7 +118,8 @@ struct EnvironmentPart {
 // weather.set, the Lua tables sharing their control surface and the editor's
 // environment panels write directly and can move every environment part, so
 // all of them are reported. The clock, season and weather systems advancing
-// time are simulation and stay unreported, like physics.
+// time are simulation: only the season system's discrete transitions are
+// reported (season_system).
 void mark_environment_changed(entt::registry& registry);
 
 } // namespace engine::scene
