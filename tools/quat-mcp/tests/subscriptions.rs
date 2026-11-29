@@ -329,3 +329,28 @@ async fn a_change_right_after_subscribing_is_reported() {
         }
     }
 }
+
+#[tokio::test]
+async fn resubscribing_after_the_poll_task_stopped_loses_nothing() {
+    let ring = Ring::default();
+    let engine = MockEngine::start(None, ring.handler()).await;
+    let watcher = Watcher::default();
+    let client = connect(&engine, watcher.clone(), ProtocolVersion::V_2025_11_25).await;
+    for round in 0..3 {
+        client
+            .subscribe(SubscribeRequestParams::new("quat://entity/5"))
+            .await
+            .expect("subscribe");
+        ring.push("component_changed", Some(5), None);
+        let seen = watcher.wait_for(round + 1).await;
+        assert_eq!(seen.len(), round + 1, "round {round}: {seen:?}");
+        client
+            .unsubscribe(UnsubscribeRequestParams::new("quat://entity/5"))
+            .await
+            .expect("unsubscribe");
+        // Long enough for the task to see no subscribers and stop, and for
+        // the rate limit to pass.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+    }
+    client.cancel().await.unwrap();
+}
