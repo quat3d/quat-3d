@@ -192,16 +192,20 @@ module's map may not redefine an action or context: a clash is an error.
 - `actions`: the G5 actions, evaluated this frame;
 - `project_root`;
 - `assets`: the application's `AssetManager` (meshes, materials,
-  textures).
+  textures);
+- `dynamic_meshes`: the renderer's `DynamicMeshStore` (R23.2,
+  [`geometry.md`](geometry.md)), null without a renderer. A module submits
+  meshes a `dynamic_mesh` component shows. Its writes are gameplay, so they
+  are not reported to the scene change log; `scene::mark_dynamic_mesh_users`
+  reports them when wanted.
 
 The world clock, the weather and the season are scene components, read
 through the registry. Terrain edits (G19.1, [`terrain-edits.md`](terrain-edits.md))
 go through `engine::scene::TerrainEdits(context.registry())`: a stamp added
 in any phase is applied by the application's terrain runtime later in the
 same frame, after every module phase and before rendering, so the height
-field, physics and scatter see it from the next frame on. The job pool,
-command stack (E1) and dynamic meshes (R23.2) join `Services` when those
-items land.
+field, physics and scatter see it from the next frame on. The job pool and
+command stack (E1) join `Services` when those items land.
 
 ### Not yet
 

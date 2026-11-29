@@ -24,6 +24,9 @@ class Actions;
 namespace engine::physics {
 class PhysicsWorld;
 }
+namespace engine::scene {
+class DynamicMeshStore;
+}
 
 namespace quat::app {
 
@@ -33,6 +36,9 @@ public:
     // actions, `assets` the application's asset manager.
     void bind(const engine::game::ModuleSet* modules, engine::input::Actions* actions,
               engine::asset::AssetManager* assets, std::filesystem::path project_root);
+    // The renderer's dynamic mesh store (R23.2; null: none), handed to
+    // systems in Services::dynamic_meshes.
+    void set_dynamic_meshes(engine::scene::DynamicMeshStore* store) { dynamic_meshes_ = store; }
     [[nodiscard]] const engine::game::ModuleSet* modules() const { return modules_; }
     [[nodiscard]] bool active() const { return modules_ != nullptr && !modules_->empty(); }
 
@@ -55,6 +61,7 @@ private:
     const engine::game::ModuleSet* modules_ = nullptr;
     engine::input::Actions*        actions_ = nullptr;
     engine::asset::AssetManager*   assets_ = nullptr;
+    engine::scene::DynamicMeshStore* dynamic_meshes_ = nullptr;
     std::filesystem::path          project_root_;
 };
 

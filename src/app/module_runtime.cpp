@@ -18,7 +18,11 @@ void ModuleRuntime::bind(const engine::game::ModuleSet* modules, engine::input::
 
 engine::game::Services ModuleRuntime::services(engine::physics::PhysicsWorld* physics) const {
     return engine::game::Services{
-        .physics = physics, .actions = actions_, .project_root = project_root_, .assets = assets_};
+        .physics = physics,
+        .actions = actions_,
+        .project_root = project_root_,
+        .assets = assets_,
+        .dynamic_meshes = dynamic_meshes_};
 }
 
 std::expected<nlohmann::json, engine::core::Error> ModuleRuntime::call_lua(

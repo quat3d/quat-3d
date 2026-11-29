@@ -195,7 +195,10 @@ public:
 
     // Runtime-generated meshes whose static colliders the physics steps keep
     // in sync (R23.2). May be null (no dynamic mesh colliders).
-    void set_dynamic_meshes(engine::scene::DynamicMeshStore* store) { dynamic_meshes_ = store; }
+    void set_dynamic_meshes(engine::scene::DynamicMeshStore* store) {
+        dynamic_meshes_ = store;
+        modules_.set_dynamic_meshes(store); // G17.1 modules' Services
+    }
 
     // ---- Navmesh / terrain -------------------------------------------------
     // A navmesh describes the geometry it was baked from: drop it when that
