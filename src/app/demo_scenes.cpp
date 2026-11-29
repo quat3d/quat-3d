@@ -435,11 +435,11 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
                                                      "show/diel" + std::to_string(i), "");
             }
 
-            // A warm emissive cube that glows from golden hour on: ~10 800 cd/m²,
-            // a daylight-readable LED sign (outdoor displays are rated about
-            // 5 000-10 000 cd/m²). It reads as a bright panel at noon and
-            // blooms at sunset and dusk (#211); a 1 500 cd/m² lamp shade is
-            // only ~3x a sunset's metered ~500 cd/m² and cannot bloom.
+            // A warm emissive cube, a ~1 500 cd/m² lightbox (R22.2.1). It glows
+            // from civil twilight on; against a ~500 cd/m² sunset it is only ~3x
+            // the scene and does not bloom, as a real lightbox would not (#211).
+            // A daylight-bright sign would flood twilight with glare instead:
+            // signs that do both dim with the ambient light (#215).
             const entt::entity glow = add("glow_cube");
             scene.registry().get<Transform>(glow).local =
                 glm::translate(glm::mat4(1.0F), glm::vec3(-5.5F, 0.5F, 4.0F)) *
@@ -447,7 +447,7 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
             scene.registry().emplace<MeshRenderer>(
                 glow, cube_mesh,
                 make_mat("show/glow_mat", {0.0F, 0.0F, 0.0F, 1.0F}, 0.0F, 1.0F,
-                         glm::vec3(16000.0F, 10000.0F, 4000.0F)));
+                         glm::vec3(3000.0F, 1200.0F, 300.0F)));
             scene.registry().emplace<MeshSource>(glow, "show/cube", "show/glow_mat", "");
 
             // A clear glass sphere up front that refracts the spheres behind it.

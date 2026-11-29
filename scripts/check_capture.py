@@ -15,6 +15,8 @@ by uncalibrated lights (#166's twilight, ground 183). With --glow-box
 X0,Y0,X1,Y1 (fractions of the frame) the brightest object in that box must
 peak at --min-glow-peak luma and light a halo (--min-halo: its near ring
 over a further ring); an emitter swamped by the exposure is flat (#211).
+--max-glare F bounds the share of the box at luma >= 200: an emitter far
+too bright for the scene floods it with bloom (#214's twilight).
 --print-mean prints the frame's mean luma for scripts/check_capture_order.py;
 --min-mean-luma N / --max-mean-luma N bound it (a daylight row must keep its
 brightness whatever its reflectance).
@@ -30,7 +32,8 @@ panel). A rendered 3D scene, a gradient or noise has no such runs; a uniform
 image is caught by its colour count.
 
 Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
-                        [--glow-box X0,Y0,X1,Y1 --min-glow-peak N --min-halo R]
+                        [--glow-box X0,Y0,X1,Y1 --min-glow-peak N --min-halo R
+                         --max-glare F]
                         [--print-mean] [--min-mean-luma N] [--max-mean-luma N]
                         [--max-clipped F] INPUT.ppm
 Exit 0 = passed, 1 = failed (reason on stderr), 2 = unreadable input.
@@ -53,6 +56,7 @@ GROUND_SHARE = 0.4        # --min/max-ground-luma: the bottom share of the rows
 CLIP_LEVEL = 250          # --max-clipped: a pixel with every channel >= this
 GLOW_CORE_DROP = 25       # --glow-box: the emitter is the pixels this close to the peak
 REFERENCE_WIDTH = 640.0   # --glow-box ring radii are in pixels at this width
+GLARE_LEVEL = 200         # --max-glare: a glow-box pixel at least this bright is glare
 
 
 def largest_black_rectangle(width, height, data):
@@ -160,9 +164,23 @@ def glow(width, height, data, box):
     return peak, ring(4, 10) / max(ring(10, 22), 1e-6)
 
 
+def glare_share(width, height, data, box):
+    """Share of the pixels in `box` (fractions of the frame) at least
+    GLARE_LEVEL bright: an emitter flooding its surroundings with bloom."""
+    x0, x1 = (int(round(f * width)) for f in (box[0], box[2]))
+    y0, y1 = (int(round(f * height)) for f in (box[1], box[3]))
+    bright = 0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            i = (y * width + x) * 3
+            if 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2] >= GLARE_LEVEL:
+                bright += 1
+    return bright / max((x1 - x0) * (y1 - y0), 1)
+
+
 def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
           max_ground_luma=None, glow_box=None, min_glow_peak=None, min_halo=None,
-          min_mean_luma=None, max_mean_luma=None):
+          min_mean_luma=None, max_mean_luma=None, max_glare=None):
     area, box = largest_black_rectangle(width, height, data)
     if area > MAX_BLACK_SHARE * width * height:
         x0, y0, x1, y1 = box
@@ -194,6 +212,11 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
                     "it does not glow")
         if min_halo is not None and halo < min_halo:
             return (f"emitter halo ratio {halo:.3f} < {min_halo:g}: no bloom around it")
+        if max_glare is not None:
+            share = glare_share(width, height, data, glow_box)
+            if share > max_glare:
+                return (f"{100.0 * share:.0f}% of the glow box is glare (> "
+                        f"{100.0 * max_glare:g}%): the emitter floods the frame")
     if max_clipped is not None:
         share = clipped_share(width, height, data)
         if share > max_clipped:
@@ -219,6 +242,8 @@ def main():
                         help="the emitter's brightest pixel must reach this luma")
     parser.add_argument("--min-halo", type=float, default=None,
                         help="the emitter's near ring must be this much brighter than further out")
+    parser.add_argument("--max-glare", type=float, default=None,
+                        help="at most this share of the glow box may be glare (luma >= 200)")
     parser.add_argument("--print-mean", action="store_true",
                         help="print the frame's mean luma as 'mean_luma N' on stdout")
     parser.add_argument("--max-clipped", type=float, default=None,
@@ -245,7 +270,7 @@ def main():
         print(f"mean_luma {mean_luma(width, height, data):.2f}")
     reason = check(width, height, data, args.editor, args.min_ground_luma, args.max_clipped,
                    args.max_ground_luma, glow_box, args.min_glow_peak, args.min_halo,
-                   args.min_mean_luma, args.max_mean_luma)
+                   args.min_mean_luma, args.max_mean_luma, args.max_glare)
     if reason is not None:
         print(f"check_capture: {args.input}: {reason}", file=sys.stderr)
         return 1

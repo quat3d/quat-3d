@@ -184,11 +184,13 @@ for row in "${SCENE_TABLE[@]}"; do
       night) check_args+=(--min-ground-luma 2) ;;
       # Thresholds calibrated in tests/scripts/check_capture_test.py against
       # the frames #166 reported (keep in sync).
-      twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02) ;;
-      # #211: at sunset the showcase's emissive cube (an LED sign, ~10 800
-      # cd/m²) still glows; the box is around it in the showcase camera.
-      sunset) check_args+=(--glow-box 0.156,0.361,0.375,0.694 --min-glow-peak 235
-                           --min-halo 1.03) ;;
+      # #211 / #214: at twilight the showcase's emissive cube (a ~1 500 cd/m²
+      # lightbox; the box is around it in the showcase camera) glows as on
+      # master (halo 1.18, 26 % glare) without flooding the frame (a 10 800
+      # cd/m² sign: 63 % glare).
+      twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02
+                             --glow-box 0.156,0.361,0.375,0.694 --min-glow-peak 245
+                             --min-halo 1.10 --max-glare 0.40) ;;
       # #142 / #211: the back-lit cinematic hero shot stays readable (master
       # 114.7; an EV-driven dusk curve crushed it to 90.3).
       cinematic) check_args+=(--min-mean-luma 100) ;;

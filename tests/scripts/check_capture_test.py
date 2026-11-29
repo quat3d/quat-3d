@@ -7,9 +7,10 @@ they exist to reject:
   - night 6dfeb146: ground exact black (mean 0.00): the ambient was lost;
   - twilight 67d9876c: ground mean 183 (p90 225), washed out by lights of
     ~2.8 Mlm;
-  - sunset dca5a19b (#211): the emissive cube a flat yellow hexagon (peak
-    luma 215, halo ratio 1.00) and the frame brighter than noon (145.6 vs
-    141.5);
+  - sunset dca5a19b (#211): the frame brighter than noon (145.6 vs 141.5);
+  - twilight 928f4a23 (#214's first head): a 10 800 cd/m² sign flooding the
+    frame with glare (63 % of the glow box at luma >= 200; master's lightbox
+    glows with halo 1.18 over 26 %);
   - cinematic 928f4a23 (#214's first head): crushed to mean 90.3 (master
     114.7) by a dusk curve that read the shaded forest as a sunset;
 and against plausible good frames (a starlit ground a few luma above black;
@@ -30,9 +31,10 @@ import check_capture_order  # noqa: E402
 WIDTH, HEIGHT = 640, 360
 NIGHT_MIN_GROUND = 2.0      # ci-screenshots.sh night) --min-ground-luma
 TWILIGHT_MAX_GROUND = 120.0  # ci-screenshots.sh twilight) --max-ground-luma
-SUNSET_GLOW_BOX = (0.156, 0.361, 0.375, 0.694)  # ci-screenshots.sh sunset) --glow-box
-SUNSET_MIN_PEAK = 235.0  # ...--min-glow-peak
-SUNSET_MIN_HALO = 1.03   # ...--min-halo
+TWILIGHT_GLOW_BOX = (0.156, 0.361, 0.375, 0.694)  # ci-screenshots.sh twilight) --glow-box
+TWILIGHT_MIN_PEAK = 245.0  # ...--min-glow-peak
+TWILIGHT_MIN_HALO = 1.10   # ...--min-halo
+TWILIGHT_MAX_GLARE = 0.40  # ...--max-glare
 CINEMATIC_MIN_MEAN = 100.0  # ci-screenshots.sh cinematic) --min-mean-luma
 
 
@@ -83,10 +85,11 @@ class TwilightGuard(unittest.TestCase):
         self.assertIsNone(twilight(frame(sky=60, ground=70, spread=30)))
 
 
-def cube_frame(peak, halo_gain, floor=140, seed=2):
-    """A sunset-like frame: a floor of luma `floor` with an emitter blob of
+def cube_frame(peak, halo_gain, floor=140, flood=0, seed=2):
+    """A showcase-like frame: a floor of luma `floor` with an emitter blob of
     luma `peak` at the showcase cube's place and the floor within 10 px of
-    it lifted by `halo_gain` (bloom): the measured halo ratio is `halo_gain`."""
+    it lifted by `halo_gain` (bloom): the measured halo ratio is `halo_gain`.
+    `flood` > 0 adds glare (luma 235) out to that many px from the emitter."""
     rng = random.Random(seed)
     cx, cy, r = 0.27 * WIDTH, 0.53 * HEIGHT, 0.035 * WIDTH
     data = bytearray()
@@ -97,6 +100,8 @@ def cube_frame(peak, halo_gain, floor=140, seed=2):
             d = max(abs(x - cx), abs(y - cy))
             if d <= r:
                 v = peak - rng.uniform(0, 8)
+            elif d - r < flood:
+                v = 235 + rng.uniform(-3, 3)
             else:
                 v = floor * (halo_gain if d - r < 10 else 1.0)
                 v += rng.uniform(-3, 3)
@@ -105,23 +110,30 @@ def cube_frame(peak, halo_gain, floor=140, seed=2):
     return bytes(data)
 
 
-def sunset_glow(data):
-    return check_capture.check(WIDTH, HEIGHT, data, False, glow_box=SUNSET_GLOW_BOX,
-                               min_glow_peak=SUNSET_MIN_PEAK, min_halo=SUNSET_MIN_HALO)
+def twilight_glow(data):
+    return check_capture.check(WIDTH, HEIGHT, data, False, glow_box=TWILIGHT_GLOW_BOX,
+                               min_glow_peak=TWILIGHT_MIN_PEAK, min_halo=TWILIGHT_MIN_HALO,
+                               max_glare=TWILIGHT_MAX_GLARE)
 
 
-class SunsetGlowGuard(unittest.TestCase):
-    def test_rejects_the_flat_cube_of_dca5a19b(self):
-        reason = sunset_glow(cube_frame(peak=215, halo_gain=1.0))
-        self.assertIsNotNone(reason)
-        self.assertIn("does not glow", reason)
+class TwilightGlowGuard(unittest.TestCase):
+    def test_accepts_the_glowing_lightbox_of_master(self):
+        # dfcdaf61 twilight: peak 255, halo 1.18, 26 % of the box glare.
+        data = cube_frame(peak=255, halo_gain=1.18, floor=170)
+        share = check_capture.glare_share(WIDTH, HEIGHT, data, TWILIGHT_GLOW_BOX)
+        self.assertLess(share, TWILIGHT_MAX_GLARE)
+        self.assertIsNone(twilight_glow(data))
 
-    def test_rejects_a_bright_cube_without_bloom(self):
-        self.assertIn("no bloom", sunset_glow(cube_frame(peak=250, halo_gain=1.0)))
+    def test_rejects_an_emitter_that_does_not_glow(self):
+        self.assertIsNotNone(twilight_glow(cube_frame(peak=215, halo_gain=1.0, floor=120)))
+        self.assertIn("no bloom", twilight_glow(cube_frame(peak=250, halo_gain=1.0, floor=120)))
 
-    def test_accepts_the_glowing_cube_of_725a4fb1(self):
-        # Pre-#127 sunset: peak 254, halo ratio 1.06.
-        self.assertIsNone(sunset_glow(cube_frame(peak=254, halo_gain=1.06)))
+    def test_rejects_the_glare_flood_of_928f4a23(self):
+        # 928f4a23 twilight: 63 % of the box glare around a 10 800 cd/m² sign.
+        data = cube_frame(peak=255, halo_gain=1.18, floor=170, flood=45)
+        share = check_capture.glare_share(WIDTH, HEIGHT, data, TWILIGHT_GLOW_BOX)
+        self.assertGreater(share, 0.55)
+        self.assertIn("floods the frame", twilight_glow(data))
 
 
 class CinematicExposureGuard(unittest.TestCase):
