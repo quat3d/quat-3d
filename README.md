@@ -291,6 +291,7 @@ CMake options:
 | `ENGINE_VALIDATE_SHADERS` | `OFF` (CI: `ON`) | Run `spirv-val --target-env vulkan1.3` on every cooked shader and fail the build on invalid SPIR-V; spirv-val comes from vcpkg (manifest feature `shader-validation`) |
 | `ENGINE_PROFILE` | `ON` for Debug / RelWithDebInfo and the `release` preset, else `OFF` | Compile in the [Tracy](https://github.com/wolfpld/tracy) profiler client (on demand: no cost until a viewer connects) — see [Profiling](#profiling) |
 | `ENGINE_PACKAGE_BUILD` | `OFF` | Release archives: no source-tree paths compiled in |
+| `ENGINE_WERROR` | `OFF` (CI: `ON`) | Treat compiler warnings in the engine's own code as errors |
 
 ### Linux
 
@@ -408,7 +409,9 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NO_MUTABLE_SWAPCHAIN=1` | Act as a driver without `VK_KHR_swapchain_mutable_format`: the editor UI composites through a scratch image and a copy instead of a UNORM view of the swapchain (same pixels; for checking that fallback, which MoltenVK older than 1.4.3 always uses) |
 | `QUAT_NO_AUDIO=1` | Mute: run audio without opening a playback device |
 | `QUAT_NON_FINITE_CHECK=1` | Count NaN/Inf values the bloom / TAA guards replace and log them per frame (always on in debug builds) |
-| `QUAT_MAX_FRAMES=<n>` + `QUAT_SCREENSHOT=<file.ppm>` | Render n frames, save the last one, exit (headless checks) |
+| `QUAT_MAX_FRAMES=<n>` + `QUAT_SCREENSHOT=<file.ppm>` | Render n frames, save the last one, exit (headless checks). Frames then advance by a fixed 1/60 s, so the capture is the same on every machine |
+| `QUAT_FIXED_DT=<seconds>` | Advance every frame by this fixed time instead of the measured one (`0`: measured, also in `QUAT_MAX_FRAMES` runs). CI's captures use 1/15 s |
+| `QUAT_SETTLE_EXPOSURE=0\|1` | Auto exposure takes each frame's metered value at once instead of adapting over time (default: on in `QUAT_MAX_FRAMES` runs, so a short capture shows the settled exposure) |
 | `QUAT_GPU_TIMEOUT_MS=<ms>` | How long a frame may run on the GPU before it counts as a GPU hang (default 10000, range 100 to 3600000) |
 | `QUAT_ASSET_ROOT=<dir>` | Data directory holding `assets/` and `cooked/shaders/` (default: next to the executable — inside a macOS app, `Contents/Resources` — then, in development builds, the source tree) |
 | `TRACY_PORT=<port>` | `ENGINE_PROFILE` builds: the port the Tracy client listens on (default 8086, loopback only) |
