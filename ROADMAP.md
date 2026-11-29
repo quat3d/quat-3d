@@ -725,6 +725,34 @@ JSON-RPC over loopback TCP to the engine.
     selection and culling, camera-relative precision, and a coarse far-field
     ring out to ≥ 30 km fed by R27.1's whole-world pass. Near tiles keep
     full detail and physics height fields; far rings are render-only.
+    - [x] **R27.2.1** CDLOD core (#183): CPU reference (selection, morph,
+      composite height over near tiles + camera-centred far-field levels,
+      `terrain::FarFieldSource` for R27.1), GPU selection + per-page min/max
+      pyramids in compute, one instanced patch mesh drawn indirectly per
+      bucket, camera-relative positions, shadow casters at the camera's
+      LOD, streamed tiles fading in/out, `horizon` CI scene. Grass now
+      samples tiles with the texel convention physics and the terrain use.
+      Drawn to the geometric horizon from the eye's altitude over a curved
+      planet (four far levels, to 512 km with 2 km tiles).
+    - [ ] **R27.2.2** Hi-Z occlusion of terrain patches against the previous
+      frame's pyramid (two-phase, Haar & Aaltonen 2015); today patches are
+      frustum- and distance-culled only.
+    - [ ] **R27.2.3** Reversed-Z (infinite far, D32F) engine-wide: with the
+      terrain drawn to the geometric horizon the standard-Z near plane
+      (`view_clip.hpp`, far/50000) reaches its 2 m clamp from altitude, and
+      depth resolution at 100 km is about 300 m.
+    - [ ] **R27.2.4** Curvature view-wide: lower instances, impostors, grass
+      and decals standing on far terrain by the same drop
+      (`cdlod_curvature_drop`) the terrain applies, so objects beyond 1 km
+      stay on the drawn surface (0.5 m apart at 3 km today).
+    - [ ] **R27.2.5** Uniform-index fallback for devices without
+      `shaderSampledImageArrayNonUniformIndexing` (a page atlas, or one draw
+      per page), and the Metal backend's page binding (argument buffers;
+      tier-1 argument tables stop at 128 textures, exactly `max_pages`).
+    - [ ] **R27.2.6** Terrain cost on a discrete GPU: measure the CDLOD
+      passes at 1080p (target < 1.5 ms) and, if the fragment stage's 16-48
+      height fetches per pixel dominate, add a normal / derivative page per
+      height page built with its bounds (one sample per source).
   - [ ] **R27.3 Vista material rules on R26's layered material.** R26.1
     (#150) already provides the layered terrain material (slope, altitude,
     curvature, flow, height blending, triplanar, hex tiling, macro

@@ -136,8 +136,11 @@ r::PrecipitationLighting PrecipitationRuntime::prepare(engine::rhi::RenderGraph&
     r::InstancedDrawList casters = r::batch_draws(in.casters);
     (void)engine::scene::append_instanced_draws(*in.registry, occ_vp, engine::scene::InstancedPass::shadow,
                                                 casters);
-    std::vector<r::ShadowCasterFn> extra;
+    std::vector<r::ShadowCaster> extra;
     if (in.terrain != nullptr) {
+        // The terrain draws its sun-shadow selection (camera LOD, culled
+        // against the cascades' caster volume, which holds the on-screen
+        // part of the map; terrain off screen is not in it).
         if (auto fn = in.terrain->shadow_casters(occ_vp, camera, in.terrain_anchor)) {
             extra.push_back(std::move(fn));
         }

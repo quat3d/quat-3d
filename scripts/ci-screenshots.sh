@@ -83,6 +83,11 @@ SCENE_TABLE=(
   "snowfall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/snowfall.json|Snowfall (R13.2): tumbling flakes and snow puffs; no snow under the porch roof"
   "storm-lightning|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/storm.json QUAT_STRIKE=30:3|Storm (R13.2): downpour in a gale, haze and far rain sheets, a lightning bolt and its flash (seed 3, frame 30)"
   "procedural-village|24|QUAT_NO_UI=1 QUAT_DEMO=village|Runtime geometry (R23.2): swept garden wall, straight-skeleton gable / hip / spire roofs, extruded walls, seeded stones"
+  # R27.2: a streamed world from 1.7 km up — CDLOD near tiles blended into the
+  # far field out to the geometric horizon on a curved planet. Tiles
+  # synthesise on the GPU and the far levels on CPU workers, so it needs more
+  # frames than a single tile.
+  "horizon|60|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_horizon.json|Streamed terrain with the CDLOD far field to the geometric horizon on a curved planet, from 1.7 km up (R27.2)"
   # Terrain edits (G19.1): a plinth flattened into a hillside, a gravel apron,
   # a garden patch and a dirt path with the grass mask cleared and smoothed.
   "terrain-edits|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/terrain_edits.json|Terrain edits: flattened plinth, painted path and garden, grass mask over the slope fade"

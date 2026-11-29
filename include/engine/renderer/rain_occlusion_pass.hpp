@@ -16,8 +16,9 @@
 //
 // Casters are the scene's shadow casters culled against the map's volume
 // (every material as opaque: glass keeps rain out too) plus extra casters
-// such as terrain (ShadowCasterFn, called with cascade 0 and this pass's
-// one-cascade buffer, so the casters' own shadow pipelines draw here). It
+// such as terrain (ShadowCaster: recorded with cascade 0 and this pass's
+// one-cascade buffer, so the casters' own shadow pipelines draw here, and
+// its graph reads declared on this pass). It
 // reuses shadow.slang and the shadow map's depth format for that reason; its
 // casters are culled on the CPU against the map, so the visible list
 // shadow.slang reads (R9.4) is the identity.
@@ -81,7 +82,7 @@ public:
     [[nodiscard]] std::expected<RainOcclusionMap, core::Error>
     add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot,
                  const weather::RainOcclusionFrame& frame, const InstancedDrawList& casters,
-                 std::span<const ShadowCasterFn> extra_casters = {});
+                 std::span<const ShadowCaster> extra_casters = {});
 
 private:
     struct Draw {
@@ -98,7 +99,7 @@ private:
         std::uint32_t               visible_capacity = 0;
         VkDeviceAddress             instance_address = 0;
         std::vector<Draw>           draws;
-        std::vector<ShadowCasterFn> extra;
+        std::vector<ShadowCaster>   extra;
     };
 
     const rhi::Device*       device_ = nullptr;    // non-owning

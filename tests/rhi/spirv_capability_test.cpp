@@ -44,6 +44,11 @@ constexpr Allowed k_allowed[] = {
          "pipelines needing it are refused without it"},
     {50, "ImageQuery: core"},
     {5347, "PhysicalStorageBufferAddresses: bufferDeviceAddress (required)"},
+    // R27.2 CDLOD terrain: NonUniformResourceIndex into the height-page array.
+    // The capability is core in 1.2; indexing sampled-image arrays with it
+    // needs shaderSampledImageArrayNonUniformIndexing, enabled when offered
+    // (TerrainCdlod::create refuses a device without it).
+    {5301, "ShaderNonUniform: core; shaderSampledImageArrayNonUniformIndexing when offered"},
     {5379, "DemoteToHelperInvocation: shaderDemoteToHelperInvocation (required by Vulkan 1.3; "
            "every discard demotes, lib/demote.slang)"},
 };

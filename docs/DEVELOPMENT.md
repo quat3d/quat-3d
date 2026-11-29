@@ -82,6 +82,17 @@ one editor build produces both executables from the same application sources
 (`game_world` / `game_world_runtime` are the two builds of the window-free
 world layer).
 
+## GPU requirements
+
+Vulkan 1.3 with dynamic rendering and synchronization2, plus
+`VK_EXT_descriptor_buffer` (or the `ENGINE_DESCRIPTOR_SETS_FALLBACK` build).
+The CDLOD terrain (R27.2) also needs `shaderSampledImageArrayNonUniformIndexing`:
+its height pages are one sampled-image array indexed per patch. NVIDIA, AMD,
+Intel, Mesa (lavapipe included) and MoltenVK have it; without it the terrain
+pass fails to create and no terrain is drawn (the GPU terrain tests skip). A
+uniform-index fallback is ROADMAP R27.2.5. Startup logs the device and driver
+(`[rhi] selected GPU:` / `[rhi] driver:`), the lines to quote in a GPU bug report.
+
 ## Testing
 
 ```sh
