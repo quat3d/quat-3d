@@ -53,6 +53,7 @@ TEST(MaterialContract, FlagBitsMatchTheCppEnum) {
         {"DOUBLE_SIDED", a::material_double_sided},
         {"HAS_THICKNESS", a::material_has_thickness},
         {"ALPHA_MASK", a::material_alpha_mask},
+        {"SEASONAL", a::material_seasonal},
     };
     EXPECT_EQ(shader, cpp);
 }
@@ -82,6 +83,8 @@ void expect_params_layout(const char* shader) {
         {"uv_mat", offsetof(a::PbrMaterialParams, uv_mat)},
         {"uv_offset", offsetof(a::PbrMaterialParams, uv_offset)},
         {"shader_params", offsetof(a::PbrMaterialParams, shader_params)},
+        {"season_ramp", offsetof(a::PbrMaterialParams, season_ramp)},
+        {"season", offsetof(a::PbrMaterialParams, season)},
     };
     // A path of object keys into `j`, or null where it is not there.
     const auto at = [](const json* j, std::initializer_list<const char*> keys) -> const json* {

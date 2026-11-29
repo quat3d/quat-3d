@@ -148,6 +148,15 @@ struct SeasonSample {
 
 [[nodiscard]] entt::entity find_season(const entt::registry& registry);
 
+// What the renderer reads of the season each frame (R25.2: seasonal
+// materials and grass): the enabled season's phase and weights, or nullopt
+// when the scene has none (or it is disabled or not derived yet).
+struct FrameSeason {
+    float                year_phase = 0.0F;
+    std::array<float, 4> weights{};
+};
+[[nodiscard]] std::optional<FrameSeason> frame_season(const entt::registry& registry);
+
 // Advances / derives the season (see the header comment). Called from
 // Scene::tick after world_clock_system with the simulation dt.
 void season_system(entt::registry& registry, float dt);

@@ -18,6 +18,7 @@
 // layout serves every material.
 
 __exported import material;
+__exported import seasonal;
 import instancing;
 import pbr;
 import velocity;
@@ -51,7 +52,9 @@ public struct GBufferPushConstants {
     // flag rather than a null test, which would need shaderInt64).
     public uint            has_prev_positions;
     public float           time;           // material clock, seconds
-    public float           pad;
+    // The scene's year phase for seasonal materials (lib/seasonal.slang);
+    // negative when the scene has no season.
+    public float           season_phase;
     public PrevPosition*   prev_positions; // per draw: one per vertex (skinned draws)
     public uint            pad2a;          // camera is 16-byte aligned
     public uint            pad2b;
@@ -82,6 +85,10 @@ public struct GBufferVsOut {
     public float4 prev_clip : PREV_CLIP; // last frame's clip position (unjittered)
     // 1 when the instance transform mirrors (det < 0): its winding is reversed.
     public nointerpolation float mirrored : TEXCOORD1;
+    // Seasonal foliage (lib/seasonal.slang): the object-space position (leaf
+    // cells) and the instance's hash (its phase spread and leaf salt).
+    public float3 object_pos : TEXCOORD2;
+    public nointerpolation float instance_hash : TEXCOORD3;
 }
 
 public struct GBufferOut {
@@ -116,6 +123,8 @@ public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
     o.world_t = float4(normalize(t.xyz), t.w);
     o.uv = input.uv;
     o.mirrored = inst.normal_c0.w < 0.0 ? 1.0 : 0.0; // sign(det M), see InstanceData
+    o.object_pos = input.position;
+    o.instance_hash = seasonal_instance_hash(inst.world_position(float3(0.0, 0.0, 0.0)).xyz);
     return o;
 }
 
@@ -147,6 +156,15 @@ public MaterialInput gbuffer_material_input(GBufferVsOut input) {
     m.params = g_material.params;
     m.standard = g_material.evaluate(input.uv);
     return m;
+}
+
+// The seasonal inputs at this fragment.
+public SeasonInput gbuffer_season_input(GBufferVsOut input) {
+    SeasonInput s;
+    s.phase = pc.season_phase;
+    s.object_pos = input.object_pos;
+    s.instance_hash = input.instance_hash;
+    return s;
 }
 
 // Evaluates material M at this fragment.

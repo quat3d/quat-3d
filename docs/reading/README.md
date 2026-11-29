@@ -131,7 +131,7 @@ If you read only a few things, read these. They underpin most of the engine.
 | ✅ | **Practical Realtime Strategies for Accurate Indirect Occlusion** (GTAO) — Jimenez, Wu, Pesce, Jarabo, SIGGRAPH 2016. [PDF](https://www.activision.com/cdn/research/Practical_Real_Time_Strategies_for_Accurate_Indirect_Occlusion_NEW%20VERSION_COLOR.pdf) | `assets/shaders/gtao.slang`, `lib/occlusion.slang` (multi-bounce, eq. 10) |
 | ✅ | **XeGTAO** — Strugar & McCalla (Intel), MIT-licensed reference implementation we port. [GitHub](https://github.com/GameTechDev/XeGTAO) | `gtao.slang`, `gtao_denoise.slang` |
 | ✅ | **Accurate Normal Reconstruction from Depth Buffer** — Yuwen Wu, 2021. [blog](https://atyuwen.github.io/posts/normal-reconstruction) | `lib/occlusion.slang` contact shadows: `depth_slope` picks each axis's neighbour on the texel's own surface by second difference (#86) |
-| 🔧 | **Hashed Alpha Testing** — Wyman & McGuire, I3D 2017. [NVIDIA Research](https://research.nvidia.com/labs/rtr/publication/wyman2017hashed) | Alpha MASK cut-outs (#70); planned: R25.2 seasonal leaf drop |
+| 🔧 | **Hashed Alpha Testing** — Wyman & McGuire, I3D 2017. [NVIDIA Research](https://research.nvidia.com/labs/rtr/publication/wyman2017hashed) | Alpha MASK cut-outs (#70). R25.2's leaf drop thins whole leaf-cluster cells by a hash against the season's density instead (`lib/seasonal.slang`): stable leaves, not per-pixel noise |
 | 🔧 | **Anti-aliased Alpha Test: The Esoteric Alpha To Coverage** — Golus, 2017 (coverage-preserving mips). [Medium](https://bgolus.medium.com/anti-aliased-alpha-test-the-esoteric-alpha-to-coverage-8b177335ae4f) | #70 |
 
 ## Sky, atmosphere, clouds & fog
@@ -178,7 +178,7 @@ The world clock and ephemerides of R22.1 (`src/astro/`, `src/scene/world_clock.c
 
 ## Seasons & climate
 
-The season state and climate of R25.1 (`src/scene/season.cpp`, `src/weather/climate*.cpp`). The seasonal materials and snow masks planned for R25.2 / R25.3 are listed under their rendering topics.
+The season state and climate of R25.1 (`src/scene/season.cpp`, `src/weather/climate*.cpp`). Seasonal materials (R25.2) and the snow masks planned for R25.3 are listed under their rendering topics.
 
 | | Reading | In quat-3d |
 |---|---|---|
@@ -235,8 +235,11 @@ The season state and climate of R25.1 (`src/scene/season.cpp`, `src/weather/clim
 | | Reading | In quat-3d |
 |---|---|---|
 | ✅ | **Fast Hydraulic Erosion Simulation and Visualization on GPU** — Mei, Decaudin, Hu, Pacific Graphics 2007 (virtual pipes). [HAL](https://hal.archives-ouvertes.fr/inria-00402079) | `src/terrain/grid_erosion.cpp`, `include/engine/terrain/generator.hpp` |
+| ✅ | **A floating-point technique for extending the available precision** — Dekker, Numerische Mathematik 18, 1971 (exact products by Veltkamp splitting) and **Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates** — Shewchuk, Discrete & Computational Geometry 18, 1997 (TwoSum expansions, exact signs). [Shewchuk PDF](https://people.eecs.berkeley.edu/~jrs/papers/robustr.pdf) | Correctly rounded square roots shared by the terrain edit CPU reference and GPU kernels: `include/engine/terrain/edit_math.hpp`, `assets/shaders/terrain_edit.slang` |
+| ✅ | **2D distance functions** — Quilez (circle, segment, sdPolygon with its division-free winding test). [iquilezles.org](https://iquilezles.org/articles/distfunctions2d/) | Terrain edit stamp coverage (G19.1): `src/terrain/edits.cpp`, `assets/shaders/terrain_edit.slang` |
+| ✅ | **HeightFieldShape::SetHeights** — Jolt Physics documentation: in-place height-field updates with reserved min/max height range. [jrouwe.github.io](https://jrouwe.github.io/JoltPhysics/class_height_field_shape.html) | Region-limited terrain edit refresh of the play world: `src/physics/physics_world.cpp` (`update_height_field`) |
 | ✅ | **Fast Poisson Disk Sampling in Arbitrary Dimensions** — Bridson, SIGGRAPH 2007 sketch. [PDF](https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph07-poissondisk.pdf) | `src/scene/scatter.cpp` |
-| ✅ | **Hash Functions for GPU Rendering** — Jarzynski & Olano, JCGT 2020 (pcg3d). [JCGT](https://jcgt.org/published/0009/03/02/) | `lib/grass_common.slang`, `include/engine/renderer/grass.hpp` |
+| ✅ | **Hash Functions for GPU Rendering** — Jarzynski & Olano, JCGT 2020 (pcg3d). [JCGT](https://jcgt.org/published/0009/03/02/) | `lib/pcg.slang` / `include/engine/core/pcg.hpp` (bit-identical): grass placement, R25.2 seasonal tree spread and leaf drop (`lib/seasonal.slang`) |
 | 🔧 | **Vegetation Procedural Animation and Shading in Crysis** — Sousa, GPU Gems 3 ch. 16 (2007). [online](https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-16-vegetation-procedural-animation-and-shading-crysis) | Foliage wind (R14, #49; R13 wind field, #64) |
 | 🗺 | **GPU-Based Procedural Placement in Horizon Zero Dawn** — van Muijden, GDC 2017. [Guerrilla](https://www.guerrilla-games.com/read/gpu-based-procedural-placement-in-horizon-zero-dawn) | R14 biome placement |
 | 🔧 | **Stochastic Simplification of Aggregate Detail** — Cook, Halstead, Planck & Ryu, SIGGRAPH 2007 (Pixar): keep a random subset of the elements of foliage / fur and scale the survivors to preserve area. [Pixar](https://graphics.pixar.com/library/StochasticSimplification) | `quat-cook --simplify` card thinning, `src/cook/mesh_simplify.cpp` (#91); grass distance + pixel-footprint thinning with width compensation (`grass_footprint_keep`, #119) |
@@ -292,7 +295,7 @@ Design: [`docs/design/cozy-builder.md` §4.14](../design/cozy-builder.md#414-sea
 | 🗺 | **Real-time Rendering of Accumulated Snow** — Ohlsson & Seipel, SIGRAD 2004. Exposure from a top-down depth map plus slope-based coverage. [PDF](https://ep.liu.se/ecp/013/007/ecp01307.pdf) | R25.3 precipitation occlusion map and snow coverage |
 | 🗺 | **Real-time accumulation of occlusion-based snow** — Reynolds, Laycock & Day, The Visual Computer 2015. [DOI](https://doi.org/10.1007/s00371-014-0995-5) | R25.3 |
 | 🗺 | **Computer Modelling of Fallen Snow** — Fearing, SIGGRAPH 2000 (offline accumulation and stability; the physical reference). [SIGGRAPH history](https://history.siggraph.org/?p=118252) | R25.3 coverage rules |
-| 🗺 | **Real-Time Rendering of Seasonal Influenced Trees** — Braitmaier, Diepstraten & Ertl, Theory and Practice of Computer Graphics 2004 (leaf pigments in shaders). | R25.2 `ColourRamp` |
+| 🗺 | **Real-Time Rendering of Seasonal Influenced Trees** — Braitmaier, Diepstraten & Ertl, Theory and Practice of Computer Graphics 2004 (leaf pigments in shaders). | R25.2 `SeasonalFoliage` colour ramp (four per-season tint keys today; a pigment model is a possible refinement) |
 | 🗺 | **Realistic Simulation of Seasonal Variant Maples** — Zhou, Dong & Mei (chlorophyll / carotenoid / anthocyanin over time). [HAL](https://hal.archives-ouvertes.fr/inria-00521833) | R25.2 ramp authoring |
 | 🗺 | **Flocks, Herds, and Schools: A Distributed Behavioral Model** — Reynolds, SIGGRAPH 1987 (boids). [DOI](https://doi.org/10.1145/37401.37406) | G16.9 birds |
 

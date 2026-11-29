@@ -5,6 +5,8 @@
 #include <limits>
 #include <numbers>
 
+#include "engine/core/pcg.hpp"
+
 namespace engine::renderer {
 
 namespace {
@@ -65,6 +67,29 @@ GrassSettings sanitize(const GrassSettings& in) {
     s.ground_cover = unit(s.ground_cover);
     s.far_ground_cover = unit(s.far_ground_cover);
     s.min_blade_px = std::isfinite(s.min_blade_px) ? std::clamp(s.min_blade_px, 0.0F, 8.0F) : 0.0F;
+    for (float& d : s.season_dryness) d = unit(d);
+    s.spring_freshness = unit(s.spring_freshness);
+    return s;
+}
+
+GrassSeasonLook grass_season_look(const GrassSettings& settings, const std::array<float, 4>& weights) {
+    const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0F, 1.0F) : 0.0F; };
+    GrassSeasonLook look;
+    for (std::size_t i = 0; i < weights.size(); ++i) {
+        look.dryness += unit(weights[i]) * unit(settings.season_dryness[i]);
+    }
+    look.dryness = unit(look.dryness);
+    look.freshness = unit(weights[0]) * unit(settings.spring_freshness);
+    return look;
+}
+
+GrassSettings grass_seasonal_settings(const GrassSettings& settings, const std::array<float, 4>& weights) {
+    const GrassSeasonLook look = grass_season_look(settings, weights);
+    GrassSettings s = settings;
+    s.dry_fraction = std::clamp(s.dry_fraction + (1.0F - s.dry_fraction) * look.dryness, 0.0F, 1.0F);
+    const glm::vec3 fresh = glm::vec3(1.0F) + look.freshness * grass_spring_tint;
+    s.base_color = glm::clamp(s.base_color * fresh, glm::vec3(0.0F), glm::vec3(1.0F));
+    s.tip_color = glm::clamp(s.tip_color * fresh, glm::vec3(0.0F), glm::vec3(1.0F));
     return s;
 }
 
@@ -136,6 +161,10 @@ float grass_slope_keep(const GrassSettings& settings, float normal_y) {
     return smoothstep(limit, start, normal_y);
 }
 
+float grass_ground_keep(const GrassSettings& settings, float normal_y, float mask) {
+    return grass_slope_keep(settings, normal_y) * std::clamp(mask, 0.0F, 1.0F);
+}
+
 float grass_tile_coverage(std::span<const glm::vec3> rects, glm::vec2 centre,
                           float max_distance) {
     const auto covered = [&](glm::vec2 p) {
@@ -183,17 +212,7 @@ GrassCapacity grass_capacity(const GrassSettings& settings) {
     return c;
 }
 
-glm::uvec3 grass_pcg3d(glm::uvec3 v) {
-    v = v * 1664525U + 1013904223U;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v ^= v >> 16U;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return v;
-}
+glm::uvec3 grass_pcg3d(glm::uvec3 v) { return core::pcg3d(v); }
 
 // The nearest feature point of a jittered grid over the 3x3 neighbouring
 // cells (Worley, "A Cellular Texture Basis Function", SIGGRAPH 1996).
