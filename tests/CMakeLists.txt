@@ -112,6 +112,17 @@ add_test(NAME registration_generator
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/registration_generator
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/registration_generator_test.cmake)
 
+# The CI capture guards (#166) reject the frames they were written for:
+# scripts/check_capture.py against synthetic copies of the reported night
+# and twilight renders.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME check_capture_guards
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capture_test.py)
+else()
+    message(WARNING "check_capture_guards: no Python 3 interpreter; not registered")
+endif()
+
 # Game packages carry the engine's LICENSE and THIRD_PARTY_NOTICES.md (#122):
 # scripts/package-release.sh with a real player (Linux: the layout under test
 # runs ldd / patchelf on it). Skipped (77) without patchelf.

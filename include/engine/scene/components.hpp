@@ -103,7 +103,9 @@ struct Primitive {
     glm::vec4      color{0.8F, 0.8F, 0.8F, 1.0F}; // linear base colour; alpha < 1 blends
     float          metallic = 0.0F;
     float          roughness = 0.5F;
-    glm::vec3      emissive{0.0F};                // linear emitted radiance (HDR)
+    // Emitted luminance, linear RGB in cd/m² (nits; R22.2.1): ~100 a lit screen
+    // or sign, ~1000 a lamp shade, ~10 000 a fluorescent tube.
+    glm::vec3      emissive_nits{0.0F};
     std::string    shader;                        // material shader name; empty = built-in
     std::array<glm::vec4, 2> shader_params{};     // the shader's free parameters
     std::uint64_t  resolved = 0;                  // hash the MeshRenderer was built from
@@ -436,10 +438,15 @@ struct DirectionalLight {
 };
 
 // Point light at the entity's world position; falls off to nothing at `radius`.
+// Its output is luminous power in lumens (R22.2.1, a breaking change from the
+// former unitless `intensity`): a 60 W-equivalent household bulb gives ~800
+// lm, a 100 W one ~1600 lm. The renderer converts it to luminous intensity
+// (lm / 4 pi cd) on the engine's photometric scale
+// (renderer::photometry::point_light_units).
 struct PointLight {
     glm::vec3 color{1.0F};
     float     radius = 10.0F;
-    float     intensity = 1.0F;
+    float     lumens = 800.0F;
 };
 
 // Procedural terrain tile anchored at the entity's world position (the tile's
