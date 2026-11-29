@@ -20,6 +20,7 @@
 set(GAME_WORLD_SOURCES
     world_runtime.cpp
     demo_scenes.cpp
+    demo_season_env.cpp
     audio_runtime.cpp
     play_mode.cpp
     grass_runtime.cpp
@@ -53,6 +54,7 @@ set(QUAT_APP_SOURCES
     frame_graph.cpp
     frame_temporal.cpp
     frame_post.cpp
+    frame_night_sky.cpp
     frame_environment.cpp
     frame_renderer.cpp
     frame_profiling.cpp

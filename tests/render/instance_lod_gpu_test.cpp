@@ -321,9 +321,10 @@ TEST(GpuInstanceLod, CrossfadeCoversEveryPixelOnce) {
     constexpr VkExtent2D extent{320, 240};
     const occ::Camera cam = occ::look_at(k_eye, k_target, 60.0F, 4.0F / 3.0F, 0.1F, 150.0F);
 
+    std::uint32_t frame_number = 0; // the app's frame: steps the dither
     const auto render = [&](r::MeshPass& pass, const r::LodSettings& settings,
                             std::uint32_t* fading) -> std::expected<quat::test::HostImage, Error> {
-        pass.set_lod(settings, static_cast<std::uint32_t>(list.instances.size()));
+        pass.set_lod(settings, static_cast<std::uint32_t>(list.instances.size()), frame_number++);
         rhi::TransientImagePool pool(g->device, g->allocator);
         rhi::RenderGraph graph(pool);
         auto targets = pass.add_to_graph(graph, extent, cam.view_proj, list);
@@ -417,7 +418,7 @@ TEST(GpuInstanceLod, GrassAfterAnEmptyFadingBucketStillDraws) {
             g->device, g->allocator, g->cache, g->transfer, g->shader_dir,
             std::make_shared<r::InstanceLodHistory>(g->device.handle(), g->allocator));
         if (!mesh) return std::unexpected(mesh.error());
-        mesh->set_lod(lod, 1);
+        mesh->set_lod(lod, 1, 0);
         rhi::TransientImagePool pool(g->device, g->allocator);
         rhi::RenderGraph graph(pool);
         auto gbuffer = mesh->add_to_graph(graph, extent, frame.draw_view_proj, list);

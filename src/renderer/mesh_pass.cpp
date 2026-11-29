@@ -274,7 +274,7 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     frame_push_.motion = frame_motion_;
     frame_push_.jitter_ndc = motion.jitter_ndc;
     frame_push_.has_motion = frame_motion_ != 0 ? 1U : 0U;
-    frame_push_.frame = frame_counter_++;
+    frame_push_.frame = dither_frame_;
 
     // R6 / R9.4: cull the instances against the camera on the GPU, and pick
     // their levels of detail (R9.4.2); the draws below read the survivors

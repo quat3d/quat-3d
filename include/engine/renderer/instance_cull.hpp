@@ -139,7 +139,8 @@ struct CullParamsGpu {
     std::array<glm::vec4, 4> receiver_sides{};
     glm::vec4     receiver_depth{0.0F};
     // Levels (instance_lod.hpp): xyz the screen thresholds; params x
-    // hysteresis, y shadow-view bias; info x history slots per view (0 =
+    // hysteresis, y shadow-view bias, z 1 when the draws read every command
+    // of a half (no draw count: finalize zeroes the unused ones); info x history slots per view (0 =
     // none), y frame counter, z fade step (of lod_fade_full) in planes views, w 1 when
     // levels are enabled (lod.enabled).
     glm::vec4     lod_thresholds{0.0F};

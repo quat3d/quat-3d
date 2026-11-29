@@ -217,6 +217,8 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
     CullLodInput lod = in.lod;
     if (history_frame_ != 0) lod.frame = history_frame_;
     set_cull_lod_params(p, lod, history_slots_);
+    // With a draw count the commands past it are never read: skip zeroing.
+    p.lod_params.z = draw_count_ ? 0.0F : 1.0F;
     if (auto r = put(params_, &p, sizeof(p), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT); !r) return r;
 
     // GPU-written outputs, one block per view.

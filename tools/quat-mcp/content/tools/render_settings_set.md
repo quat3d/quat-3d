@@ -7,12 +7,13 @@ Examples:
 - softer shadow edges and no acne: `{"shadows": {"pcf_radius": 2.5, "normal_bias_texels": 1.5}}`
 - shadows further out, coarser near the camera: `{"shadows": {"max_distance": 400, "split_lambda": 0.6}}`
 - cheaper shadows in dense foliage (small casters stop casting into the coarse far cascades): `{"shadows": {"caster_min_texels": 3}}`; per model, `instanced_mesh.shadow_distance` stops far placements casting at all. `{"shadows": {"gpu_culling": false}}` draws every caster into every cascade (compare with `profile_frame`)
-- cheaper dense foliage with mesh levels of detail (models cooked with `--lods`): coarser levels sooner with `{"lod": {"screen_threshold_1": 0.4, "screen_threshold_2": 0.2, "screen_threshold_3": 0.08}}`, coarser shadow casters with `{"shadows": {"lod_bias": 1}}`, and per model `instanced_mesh.lod_bias`. A visible pop at a level change wants a longer `lod.crossfade_frames`; levels changing back and forth want a wider `lod.hysteresis`. `{"lod": {"enabled": false}}` draws full detail everywhere (compare with `profile_frame`)
+- cheaper dense foliage with mesh levels of detail (models cooked with `--lods`): coarser levels sooner with `{"lod": {"screen_threshold_1": 0.4, "screen_threshold_2": 0.2, "screen_threshold_3": 0.08}}`, coarser shadow casters with `{"shadows": {"lod_bias": 1}}` (shadow levels switch in one frame, without the crossfade, so a positive bias brings that switch closer to the camera), and per model `instanced_mesh.lod_bias`. A visible pop at a level change wants a longer `lod.crossfade_frames`; levels changing back and forth want a wider `lod.hysteresis`. `{"lod": {"enabled": false}}` draws full detail everywhere (compare with `profile_frame`)
 - stronger, wider ambient occlusion: `{"ao": {"radius": 1.5, "strength": 3}}`
 - dimmer sky light: `{"ibl": {"intensity": 0.6}}`
 - sharper, longer reflections on glossy floors: `{"ssr": {"quality": "high", "max_roughness": 0.7}}`
 - compare the old single-scattering metals: `{"ibl": {"multiscatter": false}}`
 - render at half resolution per axis and upscale (needs TAA on): `{"upscaler": {"mode": "performance"}}`
+- render every pixel even on a Retina / scaled Wayland window (the default `auto` renders at 2/3 per axis at pixel density 1.5 or more): `{"upscaler": {"mode": "native_aa"}}`
 - filmic highlights: `{"tonemap": {"operator": "agx"}}`
 - shallow depth of field (the active camera's lens and focus decide the blur): `{"dof": {"enabled": true}}`
 - warm golden-hour grade: `{"grading": {"temperature_k": 5200, "contrast": 1.1, "gain_r": 1.04, "lift_b": 0.02}}`

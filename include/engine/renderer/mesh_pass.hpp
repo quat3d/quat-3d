@@ -188,11 +188,14 @@ public:
 
     // Instance levels of detail (R9.4.2, instance_lod.hpp): the settings and
     // the history slots the instance records' keys use (LodSlots::capacity();
-    // 0 = no hysteresis or crossfade). The history is the one given to
-    // create() (shared by the frame slots), if any.
-    void set_lod(const LodSettings& settings, std::uint32_t slots) {
+    // 0 = no hysteresis or crossfade) and the app's frame number, which
+    // steps the crossfade dither (one sequence across the frame slots, so
+    // consecutive frames never repeat a mask). The history is the one given
+    // to create() (shared by the frame slots), if any.
+    void set_lod(const LodSettings& settings, std::uint32_t slots, std::uint32_t frame) {
         lod_settings_ = settings;
         lod_slots_ = slots;
+        dither_frame_ = frame;
     }
 
     // The material clock (MaterialInput::time): seconds since the pass was
@@ -259,7 +262,7 @@ private:
     std::shared_ptr<InstanceLodHistory> lod_history_;
     LodSettings                        lod_settings_{};
     std::uint32_t                      lod_slots_ = 0;
-    std::uint32_t                      frame_counter_ = 0; // crossfade dither sequence
+    std::uint32_t                      dither_frame_ = 0; // set_lod: crossfade dither sequence
     VkDeviceAddress                    frame_instances_ = 0;
     VkDeviceAddress                    frame_motion_ = 0;
     GBufferPushConstants               frame_push_{};

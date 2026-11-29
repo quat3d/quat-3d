@@ -316,8 +316,8 @@ TEST(GpuR94Timing, DISABLED_InstanceLodOnThisDevice) {
     ASSERT_OK(shadow);
     rhi::TransientImagePool pool(g->device, g->allocator);
     const auto time_ms = [&](const r::LodSettings& lod, float shadow_bias, bool with_shadows) {
-        mesh->set_lod(lod, 1500);
-        shadow->set_lod(lod, 1500, static_cast<float>(k_extent.height));
+        mesh->set_lod(lod, 1500, 0);
+        shadow->set_lod(lod, 1500, static_cast<float>(k_extent.height), 0);
         r::CsmSettings csm;
         csm.gpu_depth_bounds = false;
         csm.lod_bias = shadow_bias;

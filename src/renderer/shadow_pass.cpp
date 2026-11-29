@@ -335,7 +335,6 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
         static_cast<float>(shadow_map_size) / static_cast<float>(translucent_shadow_map_size));
     const CullReceiver receiver = cull_receiver(view.view, view.projection, margin_texels);
     cull.receiver = &receiver;
-    frame_dither_ = frame_counter_++;
     // R9.4.2: casters pick their levels from the texels they cover, with
     // the shadow bias and the hysteresis band, switching without a fade.
     cull.lod.settings = lod_settings_;

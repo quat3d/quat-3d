@@ -218,11 +218,15 @@ public:
     // Instance levels of detail of the casters (R9.4.2, instance_lod.hpp):
     // the settings (shadow views add CsmSettings::lod_bias and never
     // crossfade), the history slots the instance keys use (0 = none) and the
-    // camera's render height, against which a caster's texels pick a level.
-    void set_lod(const LodSettings& settings, std::uint32_t slots, float reference_height) {
+    // camera's render height, against which a caster's texels pick a level,
+    // and the app's frame number, which steps the shadow_distance fade's
+    // dither (the sequence MeshPass::set_lod takes).
+    void set_lod(const LodSettings& settings, std::uint32_t slots, float reference_height,
+                 std::uint32_t frame) {
         lod_settings_ = settings;
         lod_slots_ = slots;
         lod_reference_height_ = reference_height;
+        frame_dither_ = frame;
     }
 
     // The cascade buffer (host-visible: tests read what the GPU fitted).
@@ -280,8 +284,7 @@ private:
     // R9.4.2: the casters fading out over the last metres of their caster
     // distance, dithered (shadow.slang vertex_dithered / fragment_dithered).
     rhi::ManagedPipeline   dithered_pipeline_;
-    std::uint32_t          frame_counter_ = 0;
-    std::uint32_t          frame_dither_ = 0; // this frame's dither sequence index
+    std::uint32_t          frame_dither_ = 0; // set_lod: this frame's dither sequence index
     InstanceBuffer         instances_;
     VkDeviceAddress        frame_instances_ = 0;
     // Per-cascade GPU culling of the casters (one view per cascade).

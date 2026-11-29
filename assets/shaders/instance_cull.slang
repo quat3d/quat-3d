@@ -81,7 +81,7 @@ struct CullParams {
     float4   receiver_sides[4]; // receiver camera side planes, inward
     float4   receiver_depth;    // view depth as a plane: dot(xyz, x) + w
     float4   lod_thresholds;    // xyz screen thresholds
-    float4   lod_params;        // x hysteresis, y shadow-view bias
+    float4   lod_params;        // x hysteresis, y shadow-view bias, z 1: zero unused commands (no draw count)
     uint4    lod_info;          // x history slots per view, y frame, z planes fade step, w enabled
     CullView views[MAX_VIEWS];
 }
@@ -346,7 +346,9 @@ void finalize_main(uint3 id : SV_DispatchThreadID) {
             }
         }
         g_draw_counts[id.x * 2 + half] = written;
-        // The draws without a draw count read every command of the half.
+        // The draws without a draw count read every command of the half
+        // (lod_params.z); with one, the commands past it are never read.
+        if (g_params.lod_params.z == 0.0) continue;
         for (uint k = written; k < per_half; ++k) {
             uint cmd = (first + k) * 5;
             for (uint w = 0; w < 5; ++w) g_commands[cmd + w] = 0;

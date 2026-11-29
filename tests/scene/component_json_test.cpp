@@ -41,8 +41,8 @@ TEST_F(ComponentJson, RoundTripsEveryWritableComponent) {
     const json authored = {
         {"transform", {{"position", {1, 2, 3}}, {"rotation", {10, 20, 30}}, {"scale", {1, 2, 3}}}},
         {"primitive", {{"shape", "cylinder"}, {"color", {0.1, 0.2, 0.3, 0.5}}, {"metallic", 1.0},
-                       {"roughness", 0.25}, {"emissive", {2, 0, 0}}}},
-        {"point_light", {{"color", {1, 0.5, 0}}, {"radius", 7}, {"intensity", 3}}},
+                       {"roughness", 0.25}, {"emissive_nits", {2000, 0, 0}}}},
+        {"point_light", {{"color", {1, 0.5, 0}}, {"radius", 7}, {"lumens", 800}}},
         {"dir_light", {{"direction", {0, -1, 0}}, {"color", {1, 1, 1}}, {"intensity", 2}}},
         {"camera", {{"fov_deg", 70}, {"near", 0.2}, {"far", 500}, {"active", false},
                     {"aperture_f", 1.4}, {"shutter_s", 0.004}, {"iso", 400},
@@ -234,12 +234,22 @@ TEST_F(ComponentJson, TerrainCombinedBudgetIsBounded) {
 }
 
 TEST_F(ComponentJson, MergeKeepsFieldsNotMentioned) {
-    ASSERT_OK(apply("point_light", {{"color", {1, 0, 0}}, {"radius", 3}, {"intensity", 9}}));
+    ASSERT_OK(apply("point_light", {{"color", {1, 0, 0}}, {"radius", 3}, {"lumens", 1600}}));
     ASSERT_OK(apply("point_light", {{"radius", 12}}));
     const auto& l = r.get<s::PointLight>(e);
     EXPECT_FLOAT_EQ(l.radius, 12.0F);
-    EXPECT_FLOAT_EQ(l.intensity, 9.0F);
+    EXPECT_FLOAT_EQ(l.lumens, 1600.0F);
     expect_vec3_near(l.color, {1, 0, 0});
+}
+
+// R22.2.1 replaced the unitless point_light.intensity by lumens; a scene or
+// request still using it gets a migration message, not a silent default.
+TEST_F(ComponentJson, PointLightIntensityNamesItsReplacement) {
+    for (const bool strict : {true, false}) {
+        auto old = apply_component(r, e, "point_light", {{"intensity", 12}}, strict);
+        ASSERT_FALSE(old);
+        EXPECT_NE(old.error().message.find("lumens"), std::string::npos) << old.error().message;
+    }
 }
 
 TEST_F(ComponentJson, StrictModeRejectsUnknownFieldsAndNamesKnownOnes) {
