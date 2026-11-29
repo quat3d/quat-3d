@@ -26,7 +26,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 #include "engine/core/error.hpp"
 #include "engine/renderer/terrain_synth_pass.hpp"
@@ -58,6 +60,20 @@ public:
     [[nodiscard]] bool supports(const terrain::TerrainParams& params) const override;
     [[nodiscard]] std::future<terrain::Heightmap>
     generate(const terrain::TerrainParams& params, terrain::CancelToken cancel) override;
+    // Terrain edits (G19.1) applied, on the GPU, to the tiles generated from
+    // now on (those already queued keep theirs; the CPU fixes them up).
+    //
+    // Exactness guard: GPU-edited tiles are recomputed on the CPU from the
+    // GPU's own generated heights and compared bit for bit until
+    // edit_check_texels edited texels have matched. A driver that does not
+    // reproduce the reference gets that tile's CPU result instead, and GPU
+    // edits are switched off for the rest of the session (logged); every
+    // edited result still in flight then takes the CPU result too, so GPU-
+    // and CPU-edited texels never meet with a seam. MoltenVK starts with GPU
+    // edits off: it compiles Metal with fast-math by default, which may
+    // reassociate the exact sums the kernels rely on (until the engine asks
+    // MoltenVK for fast-math on demand, docs/terrain-edits.md).
+    void set_edits(std::span<const terrain::TerrainStamp> stamps, std::uint64_t revision) override;
 
     // Per-frame upkeep, whether or not terrain draws this frame: applies
     // cancelled requests (their futures resolve invalid and their GPU jobs
@@ -71,6 +87,9 @@ public:
     // Hands over the image of a delivered tile (R32F metres,
     // SHADER_READ_ONLY_OPTIMAL); nullopt when unknown or expired.
     [[nodiscard]] std::optional<rhi::GpuImage> take_image(std::uint64_t gpu_tile);
+    // The tile's edit paint image (RGBA8, SHADER_READ_ONLY_OPTIMAL) when the
+    // GPU applied edits; take it right after take_image.
+    [[nodiscard]] std::optional<rhi::GpuImage> take_paint_image(std::uint64_t gpu_tile);
 
     // Gives up every tile not yet delivered: queued jobs are dropped and
     // each pending future becomes ready with an empty (invalid) Heightmap,
@@ -80,6 +99,10 @@ public:
     // it before blocking on a future once frames stop running (teardown), or
     // when nothing wants the tiles any more (the Terrain entity is gone).
     void abandon();
+
+    static constexpr std::uint64_t edit_check_texels = 100'000;
+    // False once a GPU-edited tile differed from the CPU reference.
+    [[nodiscard]] bool gpu_edits_enabled() const { return gpu_edits_enabled_; }
 
     // Tiles queued or in flight (frames must keep calling add_to_graph).
     [[nodiscard]] bool busy() const { return !pending_.empty() || !synth_.idle(); }
@@ -112,9 +135,11 @@ private:
         std::promise<terrain::Heightmap> promise;
         terrain::TerrainParams           params;
         terrain::CancelToken             cancel; // may be null
+        std::vector<terrain::TerrainStamp> stamps; // edits sent with the job (G19.1)
     };
     struct Parked {
         rhi::GpuImage image;
+        rhi::GpuImage paint; // null without edits
         int           frames_left = unclaimed_frames;
     };
 
@@ -122,6 +147,13 @@ private:
     std::map<std::uint64_t, Pending> pending_; // by job id
     std::map<std::uint64_t, Parked>  parked_;  // delivered, awaiting adoption
     terrain::CpuTileJobs             cpu_fallbacks_; // GPU jobs regenerating on the CPU
+    std::vector<terrain::TerrainStamp> edits_;        // set_edits
+    std::uint64_t                      edit_revision_ = 0;
+    bool                               gpu_edits_enabled_ = true;
+    std::uint64_t                      verified_texels_ = 0;
+
+    // The exactness guard above; true when `result` may be used as is.
+    bool verify_edits(TerrainSynthPass::Result& result, const Pending& pending);
 };
 
 } // namespace engine::renderer

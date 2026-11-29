@@ -43,8 +43,9 @@ constexpr VkDeviceSize kArgsBytes = sizeof(GrassArgsGpu);
 constexpr VkDeviceSize kBladeBytes = sizeof(GrassBladeGpu);
 
 // grass_generate.slang set 0: params, blades, args, sampler, four height
-// tiles, the GBuffer albedo + depth (root tint).
-[[nodiscard]] std::array<rhi::DescriptorBinding, 10> generate_bindings() {
+// tiles, the GBuffer albedo + depth (root tint), the tiles' edit paint
+// (G19.1 grass mask).
+[[nodiscard]] std::array<rhi::DescriptorBinding, 14> generate_bindings() {
     return {{
         {0, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kCompute},
         {0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kCompute},
@@ -56,12 +57,16 @@ constexpr VkDeviceSize kBladeBytes = sizeof(GrassBladeGpu);
         {0, 7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
         {0, 8, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
         {0, 9, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
+        {0, 10, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
+        {0, 11, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
+        {0, 12, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
+        {0, 13, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
     }};
 }
 
 // grass_ground.slang set 0: params, sampler, four height tiles, GBuffer
-// depth, GBuffer albedo (storage, read-modify-write).
-[[nodiscard]] std::array<rhi::DescriptorBinding, 8> ground_bindings() {
+// depth, GBuffer albedo (storage, read-modify-write), the tiles' edit paint.
+[[nodiscard]] std::array<rhi::DescriptorBinding, 12> ground_bindings() {
     return {{
         {0, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kCompute},
         {0, 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kCompute},
@@ -71,6 +76,10 @@ constexpr VkDeviceSize kBladeBytes = sizeof(GrassBladeGpu);
         {0, 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
         {0, 6, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
         {0, 7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kCompute},
+        {0, 8, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
+        {0, 9, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
+        {0, 10, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
+        {0, 11, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
     }};
 }
 
@@ -134,6 +143,16 @@ GrassPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                                             VK_FORMAT_R32_SFLOAT);
     if (!flat_view) return std::unexpected(flat_view.error());
     s.flat_height_view = std::move(*flat_view);
+    const std::uint32_t k_unpainted = 0xFF000000U; // no material, full grass (G19.1)
+    auto unpainted = rhi::upload_device_image(allocator, transfer, &k_unpainted,
+                                              sizeof(k_unpainted), {1, 1},
+                                              VK_FORMAT_R8G8B8A8_UNORM);
+    if (!unpainted) return std::unexpected(unpainted.error());
+    s.unpainted = std::move(*unpainted);
+    auto unpainted_view = rhi::create_image_view(device.handle(), s.unpainted.handle(),
+                                                 VK_FORMAT_R8G8B8A8_UNORM);
+    if (!unpainted_view) return std::unexpected(unpainted_view.error());
+    s.unpainted_view = std::move(*unpainted_view);
     const std::uint16_t k_calm[4] = {0, 0, 0, 0x3C00}; // rgba16f (0, 0, 0, gust 1)
     auto calm = rhi::upload_device_image(allocator, transfer, k_calm, sizeof(k_calm), {1, 1},
                                          wind_field_format);
@@ -310,7 +329,11 @@ GrassPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_index,
     // device — no graph barrier needed for the params.
     const ViewMotion motion =
         gbuffer != nullptr ? gbuffer->motion : ViewMotion::still(frame.draw_view_proj);
-    const GrassParamsGpu params = grass_detail::make_params(frame, settings, grid, capacity, tiles,
+    // R25.2: the season's look of the field (drier clumps, fresher spring).
+    const GrassSettings look = frame.season_weights
+                                   ? grass_seasonal_settings(settings, *frame.season_weights)
+                                   : settings;
+    const GrassParamsGpu params = grass_detail::make_params(frame, look, grid, capacity, tiles,
                                                             motion, extent, gbuffer != nullptr);
     std::memcpy(slot.params.mapped(), &params, sizeof(params));
     if (auto f = slot.params.flush(0, kParamsBytes); !f) return std::unexpected(f.error());
@@ -332,6 +355,11 @@ GrassPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_index,
         const VkImageView view = k < tiles.size() ? tiles[k].view : s.flat_height_view.handle();
         slot.generate_set.write_sampled_image(4 + k, view, k_read);
         slot.ground_set.write_sampled_image(2 + k, view, k_read);
+        const VkImageView paint = k < tiles.size() && tiles[k].paint != VK_NULL_HANDLE
+                                      ? tiles[k].paint
+                                      : s.unpainted_view.handle();
+        slot.generate_set.write_sampled_image(10 + k, paint, k_read);
+        slot.ground_set.write_sampled_image(8 + k, paint, k_read);
     }
     if (gbuffer == nullptr) { // no root tint (look.w = 0): stand-ins
         slot.generate_set.write_sampled_image(8, s.no_albedo_view.handle(), k_read);

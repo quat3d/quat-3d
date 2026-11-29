@@ -41,6 +41,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -111,7 +112,8 @@ struct ShadowMaterialPushConstants {
     glm::vec4                    to_light{0.0F}; // xyz = unit direction toward the sun
     std::uint32_t                cascade = 0;
     std::uint32_t                alpha_hash = 0; // 1: hashed alpha test (R26.3)
-    std::array<std::uint32_t, 2> pad{};
+    float                        season_phase = -1.0F; // seasonal casters (R25.2); < 0: none
+    std::uint32_t                pad = 0;
 };
 static_assert(sizeof(ShadowMaterialPushConstants) == 64,
               "must match shadow_material.slang PushConstants");
@@ -198,6 +200,9 @@ public:
     // Alpha-tested casters use the GBuffer's hashed coverage when it hashes
     // (R26.3, MeshPass::set_alpha_hash), with a fixed seed.
     void set_alpha_hash(bool hashed) { alpha_hash_ = hashed; }
+    // The scene's year phase for seasonal foliage casters (R25.2), the same
+    // the GBuffer draws with; nullopt: no season (full foliage).
+    void set_season_phase(std::optional<float> phase) { season_phase_ = phase; }
 
     // Declares cascade fitting and the cascade rendering into `graph`.
     // `hiz` (may be null) supplies the depth bounds for GPU fitting. Returns
@@ -278,6 +283,7 @@ private:
     rhi::DescriptorSetLayout           material_layout_;
     std::array<std::uint32_t, 3>       material_slots_{};
     rhi::ManagedPipeline               masked_pipeline_;
+    rhi::ManagedPipeline               seasonal_pipeline_; // seasonal foliage (R25.2)
     rhi::ManagedPipeline               translucent_pipeline_;
     rhi::Sampler                       material_sampler_;
     // 1x1 white bound for a material without a base-colour texture (never
@@ -288,9 +294,11 @@ private:
     std::vector<rhi::DescriptorBuffer> frame_descriptors_;
     std::unordered_map<const asset::MaterialAsset*, std::uint32_t> frame_descriptor_of_;
     std::vector<FrameDraw>             frame_masked_;
+    std::vector<FrameDraw>             frame_seasonal_;
     std::vector<FrameDraw>             frame_translucent_;
     glm::vec4                          frame_to_light_{0.0F};
     bool                               alpha_hash_ = false;
+    std::optional<float>               season_phase_;
 
     // Cascade fitting (csm_setup.slang).
     rhi::DescriptorSetLayout       setup_layout_;

@@ -186,7 +186,8 @@ float paint_of(float channel, float4 paint) {
     return saturate(paint.b);
 }
 
-// Composited rule coverages (bottom to top) with painted weights over them.
+// Composited rule coverages (bottom to top) with painted weights laid in
+// under the layers above the topmost painted one.
 public void terrain_layer_weights<S : ITerrainLayerSource>(S src, TerrainSurfaceInput s,
                                                           float noise,
                                                           out float w[TERRAIN_MAX_LAYERS]) {
@@ -204,19 +205,29 @@ public void terrain_layer_weights<S : ITerrainLayerSource>(S src, TerrainSurface
     }
     w[0] = n > 0 ? remaining : 0.0;
 
+    // Paint replaces the stack up to the topmost painted layer; the layers
+    // above it (snow) still cover painted ground.
     float painted[TERRAIN_MAX_LAYERS];
     float paint_sum = 0.0;
+    float below = 0.0;
+    int top = -1;
     [unroll]
     for (uint i = 0; i < TERRAIN_MAX_LAYERS; ++i) {
-        painted[i] = i < n ? paint_of(src.layer(i).affinity.w, s.paint) : 0.0;
+        const float channel = i < n ? src.layer(i).affinity.w : -1.0;
+        painted[i] = channel > -0.5 ? paint_of(channel, s.paint) : 0.0;
         paint_sum += painted[i];
+        if (channel > -0.5) top = int(i);
+    }
+    [unroll]
+    for (uint i = 0; i < TERRAIN_MAX_LAYERS; ++i) {
+        if (int(i) <= top) below += w[i];
     }
     if (paint_sum > 0.0) {
         float cover = min(paint_sum, 1.0);
-        float norm = 1.0 / max(paint_sum, 1.0);
+        float norm = below / max(paint_sum, 1.0);
         [unroll]
         for (uint i = 0; i < TERRAIN_MAX_LAYERS; ++i) {
-            w[i] = w[i] * (1.0 - cover) + painted[i] * norm;
+            if (int(i) <= top) w[i] = w[i] * (1.0 - cover) + painted[i] * norm;
         }
     }
     terrain_cap_layers(w, clamp(uint(src.global(2).w), 1u, TERRAIN_SAMPLED_LAYERS));

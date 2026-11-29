@@ -17,8 +17,6 @@ namespace {
 
 constexpr int k_retire_frames = 3; // outlive every frame in flight
 
-// G19 terrain edits: no paint, full grass (r g b = 0, a = 255).
-constexpr std::uint32_t k_unpainted = 0xFF000000U;
 // Flat (concavity 0 -> 128) and dry (flow 0).
 constexpr std::uint32_t k_flat_dry = 0xFF000080U;
 
@@ -37,7 +35,6 @@ TerrainPass::create_material_resources(const rhi::TransferContext& transfer) {
         view = std::move(*v);
         return {};
     };
-    if (auto r = texel(k_unpainted, default_paint_, default_paint_view_); !r) return r;
     if (auto r = texel(k_flat_dry, default_attributes_, default_attributes_view_); !r) return r;
 
     auto textures = TerrainTextures::create(*allocator_, transfer);
@@ -107,7 +104,7 @@ TerrainPass::make_tile_descriptor(const Tile& tile) const {
     constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     db->write_sampled_image(0, tile.view.handle(), ro);
     db->write_sampler(1, sampler_.handle());
-    db->write_sampled_image(2, default_paint_view_.handle(), ro);
+    db->write_sampled_image(2, tile_paint_view(tile), ro);
     db->write_sampled_image(3,
                             tile.attributes_view.handle() != VK_NULL_HANDLE
                                 ? tile.attributes_view.handle()
@@ -164,6 +161,14 @@ TerrainPass::neighbourhood(const glm::ivec2& coord, VkImageView centre, std::uin
         }
     }
     return out;
+}
+
+std::optional<TerrainPass::TileAttributes>
+TerrainPass::tile_attributes(const glm::ivec2& coord) const {
+    const auto it = tiles_.find(coord);
+    if (it == tiles_.end() || it->second.attributes.handle() == VK_NULL_HANDLE) return std::nullopt;
+    return TileAttributes{&it->second.attributes, &it->second.attributes_view,
+                          it->second.resolution};
 }
 
 void TerrainPass::rebake_neighbours(const glm::ivec2& coord) {

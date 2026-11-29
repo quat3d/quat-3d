@@ -18,6 +18,7 @@
 // layout serves every material.
 
 __exported import material;
+__exported import seasonal;
 import instancing;
 import pbr;
 import velocity;
@@ -51,12 +52,14 @@ public struct GBufferPushConstants {
     // flag rather than a null test, which would need shaderInt64).
     public uint            has_prev_positions;
     public float           time;           // material clock, seconds
+    // The scene's year phase for seasonal materials (lib/seasonal.slang);
+    // negative when the scene has no season.
+    public float           season_phase;
+    public PrevPosition*   prev_positions; // per draw: one per vertex (skinned draws)
     // Hashed alpha test seed (lib/alpha_test.slang): < 0 plain cutoff test,
     // >= 0 hashed with this per-frame seed (a temporal resolve is on).
     public float           alpha_hash;
-    public PrevPosition*   prev_positions; // per draw: one per vertex (skinned draws)
-    public uint            pad2a;          // camera is 16-byte aligned
-    public uint            pad2b;
+    public uint            pad2;           // camera is 16-byte aligned
     // xyz = camera position, w = 1; for an orthographic view w = 0 and xyz is
     // the unit direction toward the camera.
     public float4          camera;
@@ -77,7 +80,6 @@ public struct GBufferVsIn {
 public struct GBufferVsOut {
     public float4 clip      : SV_Position;
     public float3 world_pos : POSITION0;
-    public float3 object_pos : POSITION1; // hashed alpha test domain
     public float3 world_n   : NORMAL;
     public float4 world_t   : TANGENT;
     public float2 uv        : TEXCOORD0;
@@ -85,6 +87,12 @@ public struct GBufferVsOut {
     public float4 prev_clip : PREV_CLIP; // last frame's clip position (unjittered)
     // 1 when the instance transform mirrors (det < 0): its winding is reversed.
     public nointerpolation float mirrored : TEXCOORD1;
+    // The object-space position: the hashed alpha test's domain
+    // (lib/alpha_test.slang) and seasonal foliage's leaf cells
+    // (lib/seasonal.slang); and the instance's hash (its phase spread and
+    // leaf salt).
+    public float3 object_pos : TEXCOORD2;
+    public nointerpolation float instance_hash : TEXCOORD3;
 }
 
 public struct GBufferOut {
@@ -103,7 +111,6 @@ public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
     float4 world = inst.world_position(input.position);
     o.clip = mul(pc.view_proj, world);
     o.world_pos = world.xyz;
-    o.object_pos = input.position;
 
     float4x4 prev_model = inst.model;
     float3 prev_position = input.position;
@@ -120,6 +127,8 @@ public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
     o.world_t = float4(normalize(t.xyz), t.w);
     o.uv = input.uv;
     o.mirrored = inst.normal_c0.w < 0.0 ? 1.0 : 0.0; // sign(det M), see InstanceData
+    o.object_pos = input.position;
+    o.instance_hash = seasonal_instance_hash(inst.world_position(float3(0.0, 0.0, 0.0)).xyz);
     return o;
 }
 
@@ -151,6 +160,15 @@ public MaterialInput gbuffer_material_input(GBufferVsOut input) {
     m.params = g_material.params;
     m.standard = g_material.evaluate(input.uv);
     return m;
+}
+
+// The seasonal inputs at this fragment.
+public SeasonInput gbuffer_season_input(GBufferVsOut input) {
+    SeasonInput s;
+    s.phase = pc.season_phase;
+    s.object_pos = input.object_pos;
+    s.instance_hash = input.instance_hash;
+    return s;
 }
 
 // Evaluates material M at this fragment.

@@ -27,10 +27,10 @@ constexpr ui::EnumItem k_altitude_refs[] = {
 };
 
 constexpr ui::EnumItem k_paint_channels[] = {
-    {static_cast<int>(terrain::PaintChannel::none), "None", nullptr},
-    {static_cast<int>(terrain::PaintChannel::r), "Dirt (R)", "Terrain edit paint channel R"},
-    {static_cast<int>(terrain::PaintChannel::g), "Gravel (G)", "Terrain edit paint channel G"},
-    {static_cast<int>(terrain::PaintChannel::b), "Soil (B)", "Terrain edit paint channel B"},
+    {static_cast<int>(terrain::LayerPaint::none), "None", nullptr},
+    {static_cast<int>(terrain::LayerPaint::r), "Dirt (R)", "Terrain edit paint channel R"},
+    {static_cast<int>(terrain::LayerPaint::g), "Gravel (G)", "Terrain edit paint channel G"},
+    {static_cast<int>(terrain::LayerPaint::b), "Soil (B)", "Terrain edit paint channel B"},
 };
 
 // Combo over the built-in texture sets; true when changed.

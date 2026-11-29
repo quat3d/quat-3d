@@ -15,6 +15,7 @@
 
 #include "asset-gen/glb_writer.hpp"
 #include "asset-gen/nature_models.hpp"
+#include "engine/asset/material_params.hpp"
 #include "engine/scene/gltf_loader.hpp"
 #include "support/expect_ok.hpp"
 
@@ -91,8 +92,20 @@ TEST(AssetGen, ModelsPassTheEngineLoader) {
         ASSERT_OK(materials);
         ASSERT_EQ(materials->size(), model.materials.size());
         for (std::size_t m = 0; m < materials->size(); ++m) {
-            EXPECT_EQ((*materials)[m].params.base_color_factor, model.materials[m].base_color);
-            EXPECT_EQ((*materials)[m].params.roughness_factor, model.materials[m].roughness);
+            const engine::asset::PbrMaterialParams& p = (*materials)[m].params;
+            EXPECT_EQ(p.base_color_factor, model.materials[m].base_color);
+            EXPECT_EQ(p.roughness_factor, model.materials[m].roughness);
+            // Deciduous leaves carry their seasonal ramp (R25.2) through the
+            // glTF extras; nothing else is seasonal.
+            const auto& season = model.materials[m].season;
+            EXPECT_EQ((p.flags & engine::asset::material_seasonal) != 0, season.has_value())
+                << model.materials[m].name;
+            if (season) {
+                for (std::size_t k = 0; k < 4; ++k) {
+                    EXPECT_EQ(p.season_ramp[k], season->keys[k]) << model.materials[m].name;
+                }
+                EXPECT_EQ(p.season.x, season->spread_years);
+            }
         }
     }
 }
@@ -133,6 +146,20 @@ TEST(AssetGen, CommittedAssetsAreCurrent) {
         for (std::size_t v = 0; v < want->vertices.size(); ++v) {
             ASSERT_LT(glm::distance(have->vertices[v].position, want->vertices[v].position), 1e-3F)
                 << "vertex " << v;
+        }
+        // And the materials, seasonal ramps included.
+        const auto want_mats = GltfLoader::load_material_data_from_memory(generate(i, 1), ".");
+        const auto have_mats = GltfLoader::load_material_data_from_memory(committed, ".");
+        ASSERT_OK(want_mats);
+        ASSERT_OK(have_mats);
+        ASSERT_EQ(have_mats->size(), want_mats->size());
+        for (std::size_t m = 0; m < want_mats->size(); ++m) {
+            const auto& w = (*want_mats)[m].params;
+            const auto& h = (*have_mats)[m].params;
+            EXPECT_EQ(h.base_color_factor, w.base_color_factor) << "material " << m;
+            EXPECT_EQ(h.flags, w.flags) << "material " << m;
+            EXPECT_EQ(h.season_ramp, w.season_ramp) << "material " << m;
+            EXPECT_EQ(h.season, w.season) << "material " << m;
         }
     }
 }

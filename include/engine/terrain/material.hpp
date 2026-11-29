@@ -42,7 +42,7 @@ inline constexpr std::array<std::string_view, 7> texture_set_names = {
 
 // Which edit paint channel (G19 terrain edits: RGBA8 per tile, r dirt,
 // g gravel, b garden soil) adds painted weight to a layer.
-enum class PaintChannel : std::uint8_t { none, r, g, b };
+enum class LayerPaint : std::uint8_t { none, r, g, b };
 
 // Altitude ranges are world heights, or heights relative to the terrain's
 // snowline (so a snow layer follows the `snowline` field).
@@ -72,7 +72,7 @@ struct LayerRule {
     float flow = 0.0F;
     float noise = 0.35F;    // 0..1: jitter of the band edges (noise break-up)
     float strength = 1.0F;  // 0..1: overall coverage multiplier
-    PaintChannel paint = PaintChannel::none;
+    LayerPaint paint = LayerPaint::none;
 };
 
 struct MaterialLayer {

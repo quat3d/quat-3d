@@ -66,7 +66,7 @@ TEST_F(TerrainMaterialCodec, LayersMergeByIndexAndReplaceTheStack) {
     EXPECT_EQ(material().layers[0].name, first_name); // empty entry keeps layer 0
     EXPECT_EQ(material().layers[1].texture_set, "rock");
     EXPECT_FLOAT_EQ(material().layers[1].rule.slope_deg.x, 30.0F);
-    EXPECT_EQ(material().layers[1].rule.paint, t::PaintChannel::g);
+    EXPECT_EQ(material().layers[1].rule.paint, t::LayerPaint::g);
     EXPECT_EQ(material().layers[2].texture_set, "sand");
     EXPECT_FLOAT_EQ(material().layers[2].rule.altitude_m.y, 2.0F);
     EXPECT_FLOAT_EQ(material().layers[2].rule.slope_rise_deg, 12.0F);

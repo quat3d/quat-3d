@@ -51,10 +51,22 @@ inline constexpr auto kParserExtensions = fastgltf::Extensions::KHR_materials_tr
 
 // validate.cpp
 [[nodiscard]] std::expected<void, core::Error> validate_asset(const fastgltf::Asset& asset);
+// The `extras` of a glTF's materials, as minified JSON text ("" when a
+// material has none), indexed like Asset::materials. fastgltf parses extras
+// only through a callback; the engine reads its own keys from them
+// (quat_seasonal, R25.2) and the cooker writes them back.
+struct GltfExtras {
+    std::vector<std::string> materials;
+};
+inline constexpr std::size_t k_max_extras_bytes = std::size_t{1} << 16; // per object
+
 // Parse with kParserExtensions / kLoadOptions, decode EXT_meshopt_compression
 // views, then validate_asset(): the one entry every loader path goes through.
+// With `extras`, the materials' extras are collected too (an object's extras
+// larger than k_max_extras_bytes are dropped).
 [[nodiscard]] std::expected<fastgltf::Asset, core::Error>
-parse_gltf(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir);
+parse_gltf(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir,
+           GltfExtras* extras = nullptr);
 
 // meshopt_decode.cpp — replaces every compressed bufferView with a decoded
 // buffer (fallback buffers are left unreferenced). The decoded bytes of all

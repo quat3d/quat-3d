@@ -26,6 +26,7 @@ metadata at the manifest's `builtin-baseline`.
 | `nlohmann-json` | JSON for Modern C++ | MIT | https://github.com/nlohmann/json | linked |
 | `glm` | OpenGL Mathematics | MIT | https://github.com/g-truc/glm | linked |
 | `fastgltf` | fastgltf | MIT | https://github.com/spnda/fastgltf | linked |
+| `simdjson` | simdjson (fastgltf's JSON parser; glTF `extras`) | Apache-2.0 | https://github.com/simdjson/simdjson | linked |
 | `ktx` | KTX-Software (libktx, with the Basis Universal transcoder) | Apache-2.0, with component licences in its `LICENSES/` | https://github.com/KhronosGroup/KTX-Software | linked (the overlay port builds it without the non-open-source ETC decoder) |
 | `meshoptimizer` | meshoptimizer | MIT | https://github.com/zeux/meshoptimizer | linked |
 | `earcut-hpp` | earcut.hpp | ISC | https://github.com/mapbox/earcut.hpp | linked (header-only) |

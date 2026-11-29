@@ -27,14 +27,14 @@ using core::EnumName;
 using core::JsonFields;
 using terrain::AltitudeRef;
 using terrain::MaterialLayer;
-using terrain::PaintChannel;
+using terrain::LayerPaint;
 using terrain::TerrainMaterial;
 
 constexpr EnumName<AltitudeRef> k_altitude_refs[] = {{"world", AltitudeRef::world},
                                                      {"snowline", AltitudeRef::snowline}};
-constexpr EnumName<PaintChannel> k_paint_channels[] = {
-    {"none", PaintChannel::none}, {"r", PaintChannel::r}, {"g", PaintChannel::g},
-    {"b", PaintChannel::b}};
+constexpr EnumName<LayerPaint> k_paint_channels[] = {
+    {"none", LayerPaint::none}, {"r", LayerPaint::r}, {"g", LayerPaint::g},
+    {"b", LayerPaint::b}};
 
 constexpr float k_altitude_limit = 100000.0F;
 

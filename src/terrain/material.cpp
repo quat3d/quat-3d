@@ -96,17 +96,40 @@ constexpr glm::vec3 k_alpine_tint{0.6F, 0.85F, 0.45F};
     return r;
 }
 
+// A layer that only the terrain edit paint places (G19.1 channels: r dirt,
+// g gravel, b garden soil; docs/terrain-edits.md).
+[[nodiscard]] LayerRule painted_rule(LayerPaint channel) {
+    LayerRule r = slope_rule(0.0F, 90.0F, 5.0F, 0.0F);
+    r.strength = 0.0F;
+    r.paint = channel;
+    return r;
+}
+
+// Gravel: the rock set at pebble scale, lighter (crushed stone, albedo
+// about 0.35), and slightly smoother than the bedrock it came from.
+[[nodiscard]] MaterialLayer gravel_layer() {
+    MaterialLayer l = layer("gravel", "rock", {1.6F, 1.58F, 1.52F}, 0.8F,
+                            painted_rule(LayerPaint::g));
+    l.roughness = 0.9F;
+    return l;
+}
+
+// Garden soil: dark, loose loam.
+[[nodiscard]] MaterialLayer soil_layer() {
+    return layer("soil", "dirt", {0.6F, 0.55F, 0.5F}, 3.0F, painted_rule(LayerPaint::b));
+}
+
 [[nodiscard]] TerrainMaterial temperate_meadow() {
     TerrainMaterial m;
     m.preset = "temperate_meadow";
     LayerRule dirt = gully_rule(32.0F, 0.7F);
-    dirt.paint = PaintChannel::r;
-    LayerRule rock = slope_rule(33.0F, 90.0F, 5.0F, 0.5F);
-    rock.paint = PaintChannel::g;
+    dirt.paint = LayerPaint::r;
     m.layers = {
         layer("meadow", "grass", k_meadow_tint, 2.5F),
         layer("dirt", "dirt", {1.0F, 1.0F, 1.0F}, 2.5F, dirt),
-        layer("rock", "rock", {1.0F, 1.0F, 1.0F}, 3.0F, rock),
+        layer("rock", "rock", {1.0F, 1.0F, 1.0F}, 3.0F, slope_rule(33.0F, 90.0F, 5.0F, 0.5F)),
+        gravel_layer(),
+        soil_layer(),
         layer("snow", "snow", {1.0F, 1.0F, 1.0F}, 3.0F, snow_rule(50.0F, 10.0F)),
     };
     m.layers[2].height_offset = 0.1F; // rock pokes through the grass edge
@@ -119,14 +142,14 @@ constexpr glm::vec3 k_alpine_tint{0.6F, 0.85F, 0.45F};
     m.blend_depth = 0.12F;
     m.triplanar_slope_deg = 34.0F;
     LayerRule dirt = gully_rule(30.0F, 0.85F);
-    dirt.paint = PaintChannel::r;
-    LayerRule scree = slope_rule(26.0F, 90.0F, 5.0F, 0.6F);
-    scree.paint = PaintChannel::g;
+    dirt.paint = LayerPaint::r;
     m.layers = {
         layer("alpine grass", "grass", k_alpine_tint, 2.5F),
         layer("dirt", "dirt", {1.0F, 1.0F, 1.0F}, 2.5F, dirt),
-        layer("scree", "rock", {1.0F, 1.0F, 1.0F}, 3.0F, scree),
+        layer("scree", "rock", {1.0F, 1.0F, 1.0F}, 3.0F, slope_rule(26.0F, 90.0F, 5.0F, 0.6F)),
         layer("cliff", "cliff", {1.0F, 1.0F, 1.0F}, 6.0F, slope_rule(44.0F, 90.0F, 5.0F, 0.4F)),
+        gravel_layer(),
+        soil_layer(),
         layer("snow", "snow", {1.0F, 1.0F, 1.0F}, 3.0F, snow_rule(54.0F, 8.0F)),
     };
     m.layers[3].height_offset = 0.15F;
@@ -139,14 +162,14 @@ constexpr glm::vec3 k_alpine_tint{0.6F, 0.85F, 0.45F};
     m.blend_depth = 0.2F;
     m.macro_strength = 0.3F;
     LayerRule hardpan = gully_rule(25.0F, 0.75F);
-    hardpan.paint = PaintChannel::r;
-    LayerRule rock = slope_rule(24.0F, 90.0F, 5.0F, 0.5F);
-    rock.paint = PaintChannel::g;
+    hardpan.paint = LayerPaint::r;
     m.layers = {
         layer("sand", "sand", {1.0F, 1.0F, 1.0F}, 2.0F),
         layer("hardpan", "dirt", {1.05F, 0.95F, 0.85F}, 2.5F, hardpan),
-        layer("rock", "rock", {1.1F, 0.95F, 0.82F}, 3.0F, rock),
+        layer("rock", "rock", {1.1F, 0.95F, 0.82F}, 3.0F, slope_rule(24.0F, 90.0F, 5.0F, 0.5F)),
         layer("cliff", "cliff", {1.1F, 0.93F, 0.8F}, 6.0F, slope_rule(42.0F, 90.0F, 5.0F, 0.4F)),
+        gravel_layer(),
+        soil_layer(),
     };
     return m;
 }
@@ -160,18 +183,14 @@ constexpr glm::vec3 k_alpine_tint{0.6F, 0.85F, 0.45F};
     clearing.flow = -0.4F;
     clearing.strength = 0.65F;
     LayerRule dirt = gully_rule(32.0F, 0.85F);
-    dirt.paint = PaintChannel::r;
-    LayerRule rock = slope_rule(36.0F, 90.0F, 5.0F, 0.5F);
-    rock.paint = PaintChannel::g;
-    LayerRule soil = slope_rule(0.0F, 90.0F, 5.0F, 0.0F);
-    soil.strength = 0.0F; // painted only (garden soil)
-    soil.paint = PaintChannel::b;
+    dirt.paint = LayerPaint::r;
     m.layers = {
         layer("forest floor", "forest_floor", {1.0F, 1.0F, 1.0F}, 2.5F),
         layer("clearing", "grass", k_meadow_tint, 2.5F, clearing),
         layer("dirt", "dirt", {0.85F, 0.85F, 0.85F}, 2.5F, dirt),
-        layer("rock", "rock", {1.0F, 1.0F, 1.0F}, 3.0F, rock),
-        layer("soil", "dirt", {0.6F, 0.55F, 0.5F}, 3.0F, soil),
+        layer("rock", "rock", {1.0F, 1.0F, 1.0F}, 3.0F, slope_rule(36.0F, 90.0F, 5.0F, 0.5F)),
+        gravel_layer(),
+        soil_layer(),
     };
     return m;
 }
@@ -258,23 +277,28 @@ LayerWeights layer_weights(const TerrainMaterial& material, const SurfacePoint& 
     }
     w[0] = remaining;
 
-    // Painted weights override the procedural stack.
+    // Painted weights replace the stack up to the topmost painted layer; the
+    // layers above it (snow) still cover painted ground.
     LayerWeights painted{};
     float paint_sum = 0.0F;
+    std::size_t end = 0; // one past the topmost painted layer
     for (std::size_t i = 0; i < n; ++i) {
         switch (material.layers[i].rule.paint) {
-            case PaintChannel::r: painted[i] = p.paint.r; break;
-            case PaintChannel::g: painted[i] = p.paint.g; break;
-            case PaintChannel::b: painted[i] = p.paint.b; break;
-            case PaintChannel::none: break;
+            case LayerPaint::r: painted[i] = p.paint.r; break;
+            case LayerPaint::g: painted[i] = p.paint.g; break;
+            case LayerPaint::b: painted[i] = p.paint.b; break;
+            case LayerPaint::none: continue;
         }
         painted[i] = std::clamp(painted[i], 0.0F, 1.0F);
         paint_sum += painted[i];
+        end = i + 1;
     }
+    float below = 0.0F;
+    for (std::size_t i = 0; i < end; ++i) below += w[i];
     if (paint_sum > 0.0F) {
         const float cover = std::min(paint_sum, 1.0F);
-        const float norm = 1.0F / std::max(paint_sum, 1.0F);
-        for (std::size_t i = 0; i < n; ++i) w[i] = w[i] * (1.0F - cover) + painted[i] * norm;
+        const float norm = below / std::max(paint_sum, 1.0F);
+        for (std::size_t i = 0; i < end; ++i) w[i] = w[i] * (1.0F - cover) + painted[i] * norm;
     }
     cap_layer_weights(w, std::clamp<std::size_t>(material.sampled_layers, 1, max_sampled_layers));
     return w;

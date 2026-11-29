@@ -24,6 +24,11 @@
 // this pass samples, and set_tile() adopts it (Heightmap::gpu_tile) instead
 // of uploading the read-back heights again.
 //
+// Terrain edits (G19.1) reach the pass through the tiles: set_tile uploads a
+// map's edited heights and its RGBA8 paint (material weights + grass mask,
+// binding 2), which terrain.slang blends over the procedural splat and the
+// grass pass reads as a density mask (TerrainHeightTile::paint).
+//
 // Terrain casts into the sun's cascaded shadow map through shadow_casters()
 // (R12): a ShadowCasterFn the ShadowPass records inside every cascade, drawing
 // the same chunk geometry at the same LODs with terrain_shadow.slang.
@@ -141,6 +146,17 @@ public:
                                                               const glm::vec3& anchor,
                                                               std::size_t max_tiles) const;
 
+    // A loaded tile's baked curvature / flow (RGBA8: r = concavity * 0.5 +
+    // 0.5, g = flow), shader-readable once the frame that bakes it has run;
+    // nullopt for an unknown tile or one too large to bake. For tests and
+    // tools.
+    struct TileAttributes {
+        const rhi::GpuImage*  image = nullptr;
+        const rhi::ImageView* view = nullptr;
+        std::uint32_t         resolution = 0;
+    };
+    [[nodiscard]] std::optional<TileAttributes> tile_attributes(const glm::ivec2& coord) const;
+
     // Record every loaded tile into the frame. `anchor` is the world position
     // tile (0,0) is centred on (anchor.y offsets all heights); `snowline_m` is
     // the world height where snow takes over. Call at most once per frame,
@@ -167,6 +183,9 @@ private:
     rhi::DescriptorSetLayout       layout_;
     rhi::ManagedPipeline           pipeline_;
     rhi::Sampler                   sampler_;
+    // 1x1 RGBA8 "no paint, full grass" for tiles without edits.
+    rhi::GpuImage                  default_paint_;
+    rhi::ImageView                 default_paint_view_;
 
     // Shared chunk index buffers, one per LOD (grid triangles + skirt ring).
     struct LodIndices {
@@ -184,6 +203,10 @@ private:
         // Curvature / flow (TerrainAttributeBaker); null: default_attributes_.
         rhi::GpuImage         attributes;
         rhi::ImageView        attributes_view;
+        // Edit paint (G19.1): RGBA8 dirt / gravel / soil / grass mask; null
+        // for an unpainted tile, which samples default_paint_ instead.
+        rhi::GpuImage         paint;
+        rhi::ImageView        paint_view;
         rhi::DescriptorBuffer descriptor;
         std::uint32_t         resolution = 0;
         float                 tile_size_m = 0.0F;
@@ -205,6 +228,10 @@ private:
     };
     std::vector<TileDraws> frame_draws_; // rebuilt each add_to_graph, consumed same frame
 
+    [[nodiscard]] VkImageView tile_paint_view(const Tile& tile) const {
+        return tile.paint_view.handle() != VK_NULL_HANDLE ? tile.paint_view.handle()
+                                                          : default_paint_view_.handle();
+    }
     // Visible chunks of every tile (frustum `cull_view_proj`) with their LODs
     // for a camera at `camera_pos`.
     void collect_chunks(const glm::mat4& cull_view_proj, const glm::vec3& camera_pos,
@@ -226,9 +253,7 @@ private:
     rhi::GpuBuffer                 material_buffer_; // host-visible uniform
     std::vector<std::pair<int, rhi::GpuBuffer>>        retired_buffers_;
     std::vector<std::pair<int, rhi::DescriptorBuffer>> retired_descriptors_;
-    // 1x1 defaults: unpainted (G19 paint) and flat, dry attributes.
-    rhi::GpuImage                  default_paint_;
-    rhi::ImageView                 default_paint_view_;
+    // 1x1 default: flat, dry attributes (the unpainted default is above).
     rhi::GpuImage                  default_attributes_;
     rhi::ImageView                 default_attributes_view_;
 

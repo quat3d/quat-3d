@@ -44,10 +44,10 @@ TerrainMaterialGpu pack_terrain_material(const terrain::TerrainMaterial& m,
                       r.altitude_ref == terrain::AltitudeRef::snowline ? 1.0F : 0.0F};
         float paint = -1.0F;
         switch (r.paint) {
-            case terrain::PaintChannel::r: paint = 0.0F; break;
-            case terrain::PaintChannel::g: paint = 1.0F; break;
-            case terrain::PaintChannel::b: paint = 2.0F; break;
-            case terrain::PaintChannel::none: break;
+            case terrain::LayerPaint::r: paint = 0.0F; break;
+            case terrain::LayerPaint::g: paint = 1.0F; break;
+            case terrain::LayerPaint::b: paint = 2.0F; break;
+            case terrain::LayerPaint::none: break;
         }
         o.affinity = {r.concavity, r.flow, r.strength, paint};
         const int slice = i < layer_slices.size() ? layer_slices[i] : -1;
