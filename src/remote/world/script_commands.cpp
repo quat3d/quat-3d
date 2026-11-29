@@ -23,6 +23,7 @@
 #include "engine/scene/script_component.hpp"
 #include "engine/script/script_runtime.hpp"
 #include "engine/script/script_source.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -148,6 +149,12 @@ namespace fs = std::filesystem;
     return {};
 }
 
+// Scripts and shaders written through the engine are reported to the scene's
+// change log, which flushes them into the event ring (A11.2).
+void note_file_changed(Context& ctx, core::EventKind kind) {
+    if (auto* log = scene::change_log(ctx.scene->registry())) log->file_changed(kind);
+}
+
 RpcResult script_list(Context& ctx, const Json& params) {
     core::JsonFields f(params, "");
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
@@ -245,13 +252,25 @@ void register_script_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_method("script.create",
                       "Create a script (compiled first; syntax errors name the line): {path, "
                       "source} -> {path, bytes, entities}.",
-                      [ctx](const Json& p) { return script_write(*ctx, p, true); });
+                      [ctx](const Json& p) {
+                          auto r = script_write(*ctx, p, true);
+                          if (r) note_file_changed(*ctx, core::EventKind::script_changed);
+                          return r;
+                      });
     server.add_method("script.update",
                       "Replace a script and hot-reload it: {path, source} -> {path, bytes, "
                       "entities, running?, status?}.",
-                      [ctx](const Json& p) { return script_write(*ctx, p, false); });
+                      [ctx](const Json& p) {
+                          auto r = script_write(*ctx, p, false);
+                          if (r) note_file_changed(*ctx, core::EventKind::script_changed);
+                          return r;
+                      });
     server.add_method("script.delete", "Delete a script: {path} -> {path, deleted, entities_still_using}.",
-                      [ctx](const Json& p) { return script_delete(*ctx, p); });
+                      [ctx](const Json& p) {
+                          auto r = script_delete(*ctx, p);
+                          if (r) note_file_changed(*ctx, core::EventKind::script_changed);
+                          return r;
+                      });
     server.add_method("script.check",
                       "Compile Lua without saving it: {source, path?} -> {ok, line?, message?}.",
                       [ctx](const Json& p) { return script_check(*ctx, p); });

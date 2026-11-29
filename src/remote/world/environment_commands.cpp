@@ -15,6 +15,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/render_settings_json.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/sun_source.hpp"
 #include "internal.hpp"
 
@@ -289,6 +290,7 @@ RpcResult environment_set(Context& ctx, const Json& params) {
         entt::entity sun = existing;
         if (sun == entt::null) sun = ctx.scene->create_entity("sun");
         r.emplace_or_replace<scene::DirectionalLight>(sun, light);
+        scene::mark_component_changed(r, sun, "dir_light"); // a direct write (A11.2)
     }
     if (settings) *ctx.services.render_settings = *settings;
     return environment_get(ctx, Json::object());

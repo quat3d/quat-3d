@@ -3,6 +3,7 @@
 // shared by the physics_*_commands.cpp files.
 // The contract is docs/remote-control.md ("Physics control").
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -17,9 +18,11 @@
 
 #include "engine/core/event_ring.hpp"
 #include "engine/physics/physics_world.hpp"
+#include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/physics_settings.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -98,9 +101,27 @@ namespace {
 
 constexpr int k_max_poll = 2000;
 
-constexpr std::array<core::EventKind, 4> k_event_kinds = {
-    core::EventKind::contact_added, core::EventKind::contact_removed,
-    core::EventKind::trigger_enter, core::EventKind::trigger_exit};
+// Every kind, in enum order (events.poll filters by index).
+constexpr std::array<core::EventKind, core::k_event_kind_count> k_event_kinds = {
+    core::EventKind::contact_added,     core::EventKind::contact_removed,
+    core::EventKind::trigger_enter,     core::EventKind::trigger_exit,
+    core::EventKind::entity_created,    core::EventKind::entity_destroyed,
+    core::EventKind::component_changed, core::EventKind::scene_changed,
+    core::EventKind::scene_loaded,      core::EventKind::selection_changed,
+    core::EventKind::script_changed,    core::EventKind::shader_changed};
+static_assert(static_cast<std::size_t>(core::EventKind::shader_changed) + 1 ==
+              core::k_event_kind_count);
+
+// Codec names of the components a component_changed event names.
+[[nodiscard]] Json component_names_json(std::uint64_t bits) {
+    Json names = Json::array();
+    const auto infos = scene::component_infos();
+    for (std::size_t i = 0; i < infos.size(); ++i) {
+        const auto bit = std::min<std::size_t>(i, scene::SceneChangeLog::other_component_bit);
+        if ((bits & (std::uint64_t{1} << bit)) != 0) names.push_back(std::string(infos[i].name));
+    }
+    return names;
+}
 
 [[nodiscard]] Json event_entity(std::uint32_t id) {
     if (id == core::Event::no_entity) return nullptr;
@@ -127,6 +148,17 @@ constexpr std::array<core::EventKind, 4> k_event_kinds = {
         out["normal"] = Json::array({e.normal[0], e.normal[1], e.normal[2]});
         out["impulse"] = e.impulse;
     }
+    if (e.kind == core::EventKind::component_changed) {
+        out["components"] = component_names_json(e.components);
+    }
+    if (e.kind == core::EventKind::scene_changed) out["count"] = e.components;
+    return out;
+}
+
+[[nodiscard]] std::string run_hex(std::uint64_t id) {
+    static constexpr char k_digits[] = "0123456789abcdef";
+    std::string out(16, '0');
+    for (int i = 15; i >= 0; --i, id >>= 4U) out[static_cast<std::size_t>(i)] = k_digits[id & 0xFU];
     return out;
 }
 
@@ -137,16 +169,30 @@ RpcResult events_poll(Context& ctx, const Json& params) {
     int max = 200;
     f.integer("since", since, 0, std::numeric_limits<std::int64_t>::max())
         .integer("max", max, 1, k_max_poll);
+    std::string stream = "physics";
+    f.string("stream", stream, 16);
     const Json* kinds = f.raw("kinds");
     const Json* entity_ref = f.raw("entity");
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
-    if (ctx.services.event_ring == nullptr) return unavailable("the engine event ring");
+    if (stream != "physics" && stream != "scene") {
+        return bad_params("stream: expected \"physics\" (contacts, triggers) or \"scene\" "
+                          "(scene changes), got \"" + stream + "\"");
+    }
+    // Two rings (A11.2): scene traffic never evicts physics events, and each
+    // stream's `dropped` counts only its own losses.
+    const bool scene_stream = stream == "scene";
+    const core::EventRing* ring_ptr =
+        scene_stream ? ctx.services.scene_event_ring : ctx.services.event_ring;
+    if (ring_ptr == nullptr) return unavailable("the engine " + stream + " event ring");
 
     std::array<bool, k_event_kinds.size()> want{};
-    want.fill(true);
+    for (std::size_t i = 0; i < k_event_kinds.size(); ++i) {
+        want[i] = core::is_scene_event(k_event_kinds[i]) == scene_stream;
+    }
     if (kinds != nullptr && !kinds->is_null()) {
         std::string known;
         for (const core::EventKind k : k_event_kinds) {
+            if (core::is_scene_event(k) != scene_stream) continue;
             known += (known.empty() ? "" : ", ") + std::string(core::to_string(k));
         }
         if (!kinds->is_array() || kinds->empty() || kinds->size() > k_event_kinds.size()) {
@@ -158,6 +204,12 @@ RpcResult events_poll(Context& ctx, const Json& params) {
             for (std::size_t i = 0; i < k_event_kinds.size(); ++i) {
                 if (k.is_string() && k.get_ref<const std::string&>() ==
                                          core::to_string(k_event_kinds[i])) {
+                    if (core::is_scene_event(k_event_kinds[i]) != scene_stream) {
+                        return bad_params("kinds: " + k.get_ref<const std::string&>() +
+                                          " is a " + (scene_stream ? "physics" : "scene") +
+                                          " event; pass stream \"" +
+                                          (scene_stream ? "physics" : "scene") + "\" for it");
+                    }
                     want[i] = matched = true;
                 }
             }
@@ -177,7 +229,7 @@ RpcResult events_poll(Context& ctx, const Json& params) {
 
     // Read the whole retained window and filter here, so `max` counts the
     // matching events and the cursor stops right after the last one returned.
-    const core::EventRing& ring = *ctx.services.event_ring;
+    const core::EventRing& ring = *ring_ptr;
     const auto since_seq = static_cast<std::uint64_t>(since);
     const core::EventQueryResult q = ring.query(since_seq, ring.capacity());
     Json events = Json::array();
@@ -209,7 +261,11 @@ RpcResult events_poll(Context& ctx, const Json& params) {
                 {"dropped", cursor - base - readable},
                 {"oldest_seq", q.oldest_seq},
                 {"last_seq", q.last_seq},
-                {"capacity", ring.capacity()}};
+                {"capacity", ring.capacity()},
+                {"stream", stream},
+                // Hex: the id is 64-bit; a JSON number would lose bits in
+                // JavaScript clients.
+                {"run", run_hex(ring.run_id())}};
 }
 
 [[nodiscard]] Json gravity_json(const glm::vec3& g) {
@@ -360,10 +416,13 @@ void register_physics_commands(RpcServer& server, const ContextPtr& ctx) {
                       "{gravity:[x,y,z]} -> {gravity, magnitude}.",
                       [ctx](const Json& p) { return physics_set_gravity(*ctx, p); });
     server.add_method("events.poll",
-                      "Gameplay events after a cursor: {since?=0, max?=200, kinds?:[contact_added|"
-                      "contact_removed|trigger_enter|trigger_exit], entity?} -> {events:[{seq, kind, "
-                      "time_s, entity_a, entity_b, point?, normal?, impulse?}], cursor, more, "
-                      "dropped, oldest_seq, last_seq}.",
+                      "Engine events after a cursor: {stream?=physics|scene, since?=0, max?=200, "
+                      "kinds?:[physics: contact_added|contact_removed|trigger_enter|trigger_exit; "
+                      "scene: entity_created|entity_destroyed|component_changed|scene_changed|"
+                      "scene_loaded|selection_changed|script_changed|shader_changed], entity?} -> "
+                      "{events:[{seq, kind, time_s, entity_a, entity_b, point?, normal?, impulse?, "
+                      "components?, count?}], cursor, more, dropped, oldest_seq, last_seq, "
+                      "capacity, stream, run}.",
                       [ctx](const Json& p) { return events_poll(*ctx, p); });
 }
 

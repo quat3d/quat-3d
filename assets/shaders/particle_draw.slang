@@ -24,7 +24,7 @@
 
 import particle_common;
 import clustered_lights;
-import instancing; // instance_index(): Vulkan InstanceIndex (no DrawParameters)
+import instancing; // instance_index() / vertex_index(): Vulkan builtins (no DrawParameters)
 import media;
 
 ConstantBuffer<ParticleFrame> g_frame;
@@ -89,7 +89,8 @@ float2 flipbook_cell(Emitter e, uint frame) {
 }
 
 [shader("vertex")]
-VsOut vertex_main(uint vertex_id : SV_VertexID) {
+VsOut vertex_main() {
+    const uint vertex_id = vertex_index();
     Emitter e = g_emitters[pc.emitter];
     uint list = particle_live_list(g_counters, e.ids.z);
     uint slot = g_alive[list * g_frame.misc.y + e.range.x + instance_index()];
