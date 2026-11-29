@@ -204,6 +204,12 @@ pub struct EventsPage {
     pub last_seq: u64,
     /// Ring size.
     pub capacity: u64,
+    /// The feed read: "physics" or "scene".
+    #[serde(default)]
+    pub stream: Option<String>,
+    /// The ring's run id; it changes when the engine restarts.
+    #[serde(default)]
+    pub run: Option<String>,
 }
 
 /// `project_build_status`.

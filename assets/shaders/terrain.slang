@@ -22,6 +22,7 @@
 import velocity;
 import terrain_cdlod;
 import terrain_cdlod_draw;
+import instancing; // vertex_index(): Vulkan VertexIndex (no DrawParameters)
 
 // Mirrors TerrainDrawPush in terrain_cdlod.cpp (192 bytes).
 struct PushConstants {
@@ -49,7 +50,8 @@ struct VsOut {
 }
 
 [shader("vertex")]
-VsOut vertex_main(uint id : SV_VertexID) {
+VsOut vertex_main() {
+    const uint id = vertex_index();
     DrawData d;
     const CdlodHeader h = d.header();
     const CdlodPatch patch = cdlod_draw_patch(pc.draw.x, pc.draw.y);

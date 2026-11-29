@@ -195,8 +195,10 @@ struct WorldServices {
     // asset.spawn_model paths are confined to.
     std::function<std::filesystem::path()> project_root;
 
-    std::function<CameraPose()>                  camera_get;
-    std::function<void(const CameraPose& pose)>  camera_set;
+    std::function<CameraPose()> camera_get;
+    // Fails (camera.set / camera.frame answer `unavailable` with the message)
+    // when the view cannot be moved: a packaged game owns its camera.
+    std::function<std::expected<void, core::Error>(const CameraPose& pose)> camera_set;
 
     // The renderer's settings (non-owning): render.settings.* and the clouds
     // of environment.* read and write them; the next frame renders with them.
@@ -264,6 +266,9 @@ struct WorldServices {
     // Gameplay events events.poll reads (non-owning; normally
     // core::event_ring(), fed by the frame loop after each physics update).
     core::EventRing* event_ring = nullptr;
+    // Scene changes events.poll reads with stream "scene" (A11.2; normally
+    // core::scene_event_ring(), fed by the frame loop once per frame).
+    core::EventRing* scene_event_ring = nullptr;
 
     // The current navmesh, or null / invalid when none is baked.
     std::function<const nav::NavMesh*()> navmesh;

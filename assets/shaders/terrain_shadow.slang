@@ -11,6 +11,7 @@
 import csm;
 import terrain_cdlod;
 import terrain_cdlod_draw;
+import instancing; // vertex_index(): Vulkan VertexIndex (no DrawParameters)
 
 // Mirrors TerrainShadowPush in terrain_cdlod.cpp (48 bytes).
 struct PushConstants {
@@ -26,7 +27,8 @@ struct PushConstants {
 [[vk::push_constant]] PushConstants pc;
 
 [shader("vertex")]
-float4 vertex_main(uint id : SV_VertexID) : SV_Position {
+float4 vertex_main() : SV_Position {
+    const uint id = vertex_index();
     DrawData d;
     const CdlodHeader h = d.header();
     const CdlodPatch patch = cdlod_draw_patch(pc.view, pc.bucket);

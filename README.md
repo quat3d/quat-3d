@@ -240,12 +240,14 @@ executable — or in `QUAT_ASSET_ROOT` — so keep the unpacked folder together.
 
 ## Building
 
-You need CMake 3.22+, Ninja, a C++23 compiler, `slangc` (the
-[Slang](https://github.com/shader-slang/slang/releases) shader compiler — CI
-uses Slang 2025.6.1; the [Vulkan SDK](https://vulkan.lunarg.com/) also ships
-one), and [vcpkg](https://github.com/microsoft/vcpkg). vcpkg downloads and
-builds every C++ library the engine uses the first time you configure — expect
-that first configure to take a while (roughly 15–30 minutes); later ones are fast.
+You need CMake 3.22+, Ninja, a C++23 compiler, `slangc` and
+[vcpkg](https://github.com/microsoft/vcpkg). `slangc` is the
+[Slang](https://github.com/shader-slang/slang/releases) shader compiler,
+2025.12 or newer (CI uses 2025.12; the [Vulkan SDK](https://vulkan.lunarg.com/)
+also ships one). Older releases emit SPIR-V that the Vulkan validation layer
+rejects. vcpkg downloads and builds every C++ library the engine uses the first
+time you configure — expect that first configure to take a while (roughly
+15–30 minutes); later ones are fast.
 
 Set up vcpkg once (the build expects it at `~/vcpkg`, or `%USERPROFILE%\vcpkg`
 on Windows; CI pins it to the manifest's `builtin-baseline`):
@@ -264,6 +266,7 @@ CMake options:
 | Option | Default | Effect |
 |---|---|---|
 | `ENGINE_EDITOR` | `ON` | Build the editor layer |
+| `ENGINE_VALIDATE_SHADERS` | `OFF` (CI: `ON`) | Run `spirv-val --target-env vulkan1.3` on every cooked shader and fail the build on invalid SPIR-V; spirv-val comes from vcpkg (manifest feature `shader-validation`) |
 | `ENGINE_PROFILE` | `ON` for Debug / RelWithDebInfo and the `release` preset, else `OFF` | Compile in the [Tracy](https://github.com/wolfpld/tracy) profiler client (on demand: no cost until a viewer connects) — see [Profiling](#profiling) |
 | `ENGINE_PACKAGE_BUILD` | `OFF` | Release archives: no source-tree paths compiled in |
 
@@ -357,6 +360,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_GAME=<dir>` | Open a game project (a folder with a `game.json`, e.g. `games/coin-collector`): scene files, scripts and the asset browser use it — see [Make a game and ship it](#make-a-game-and-ship-it) |
 | `QUAT_PLAY=1` | Enter Play mode on the first frame (a non-editor build also plays a `QUAT_SCENE` game) |
 | `QUAT_GAME_CAMERA=1` | Editor builds: Play looks through the scene's active camera from the start ("Game camera"), e.g. for a scene's hero shot |
+| `QUAT_FREE_CAMERA=1` | Builds without the editor (`quat-player`): fly the engine's free camera (right-drag, WASD / arrows) over a game that has its own camera, for debugging; the game's camera keeps running. Off by default — a game owns its camera, and a camera with a script, a camera rig or a parent is never moved by the free camera. Same as `"debug_free_camera": true` in `game.json`; shipping packages ignore both |
 | `QUAT_SCRIPT_HOT_RELOAD=0` / `=1` | Turn script hot reload off (editor) / on (non-editor builds) |
 | `QUAT_GLTF=<file>` | Load a glTF/GLB model instead of the showcase scene |
 | `QUAT_TERRAIN=1` | Add a procedural terrain tile (with a grass field) |

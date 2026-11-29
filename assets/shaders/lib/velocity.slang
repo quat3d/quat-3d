@@ -28,12 +28,3 @@ public float2 surface_velocity(float4 clip_jittered, float4 prev_clip, float2 ji
     const float2 prev = prev_clip.xy / max(prev_clip.w, 1e-6);
     return (cur - prev) * 0.5;
 }
-
-// Vulkan VertexIndex (includes the draw's vertexOffset; the engine's indexed
-// draws use 0). Vertex stage only. Read directly, like instance_index(), so
-// no DrawParameters capability is needed.
-public uint vertex_index() {
-    return spirv_asm {
-        result:$$uint = OpLoad builtin(VertexIndex:uint);
-    };
-}
