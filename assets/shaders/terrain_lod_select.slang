@@ -112,6 +112,13 @@ bool node_box(CdlodHeader h, int2 corner, int size, out Box b) {
     const float2 mm = composite_bounds(h, lo, hi);
     b.lo = float3((lo.x - h.eye.x) * h.quad_m, mm.x - h.eye_height, (lo.y - h.eye.y) * h.quad_m);
     b.hi = float3((hi.x - h.eye.x) * h.quad_m, mm.y - h.eye_height, (hi.y - h.eye.y) * h.quad_m);
+    if (h.planet_radius > 0.0) {
+        // The curvature drop grows with horizontal distance (cdlod.cpp).
+        const float2 nearest = max(max(b.lo.xz, -b.hi.xz), float2(0.0));
+        const float2 farthest = max(abs(b.lo.xz), abs(b.hi.xz));
+        b.lo.y -= cdlod_curvature_drop(length(farthest), h.planet_radius);
+        b.hi.y -= cdlod_curvature_drop(length(nearest), h.planet_radius);
+    }
     return mm.x <= mm.y;
 }
 

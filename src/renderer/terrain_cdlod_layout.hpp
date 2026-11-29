@@ -53,7 +53,7 @@ struct HeaderGpu {
     float         view_distance = 0.0F;
     std::uint32_t root_count = 0;
     std::uint32_t force_roots = 0; // bounded world: roots always draw
-    std::uint32_t pad0 = 0;
+    float         planet_radius = 0.0F; // far-field curvature (m); 0 = flat
     std::uint32_t pad1 = 0;
 };
 static_assert(sizeof(HeaderGpu) == 80);

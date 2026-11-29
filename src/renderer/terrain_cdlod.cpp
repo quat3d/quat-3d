@@ -294,6 +294,8 @@ bool TerrainCdlod::prepare(const FrameDesc& desc) {
     h.flags = far ? gpu::flag_far_field : 0U;
     h.view_distance = levels.view_distance_m;
     h.force_roots = far ? 0U : 1U;
+    // R27.2: the far field curves with the atmosphere's planet (cdlod_curvature_drop).
+    h.planet_radius = far ? terrain::cdlod_planet_radius_m : 0.0F;
 
     std::fill(f->tile_page.begin(), f->tile_page.end(), -1);
     std::vector<glm::ivec2> tile_coords;
@@ -333,6 +335,7 @@ bool TerrainCdlod::prepare(const FrameDesc& desc) {
     terrain::CdlodView view;
     view.eye_lattice = glm::vec2(eye_lattice);
     view.eye_height = h.eye_height;
+    view.planet_radius_m = h.planet_radius;
     const std::vector<terrain::CdlodNode> roots = terrain::cdlod_roots(levels, view, tile_coords);
     h.root_count = static_cast<std::uint32_t>(std::min<std::size_t>(roots.size(), gpu::max_roots));
     for (std::uint32_t i = 0; i < h.root_count; ++i) {

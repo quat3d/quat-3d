@@ -27,10 +27,11 @@ using engine::terrain::cdlod_patch_quads;
     return static_cast<std::int32_t>(cdlod_patch_quads) << p.level;
 }
 
-[[nodiscard]] CdlodView eye_at(glm::vec2 lattice, float height) {
+[[nodiscard]] CdlodView eye_at(glm::vec2 lattice, float height, float planet_radius = 0.0F) {
     CdlodView v;
     v.eye_lattice = lattice;
     v.eye_height = height;
+    v.planet_radius_m = planet_radius;
     return v; // zero planes: no frustum culling
 }
 
@@ -202,6 +203,38 @@ TEST(TerrainCdlod, MorphIsCrackFreeFromAltitude) {
     const World world(glm::ivec2(32, 32), glm::ivec2(0, 0), 1, 1.0F);
     const CdlodLevels levels = engine::terrain::cdlod_levels(config());
     expect_crack_free(levels, eye_at(glm::vec2(30.0F, 20.0F), 2'500.0F), world);
+}
+
+// Curvature: a point d metres out sits d² / 2R below the eye's tangent plane
+// (to first order), and none of it within the flat near range.
+TEST(TerrainCdlod, CurvatureDropsFarPointsByDSquaredOverTwoR) {
+    const float r = engine::terrain::cdlod_planet_radius_m;
+    EXPECT_EQ(engine::terrain::cdlod_curvature_drop(500.0F, r), 0.0F);
+    EXPECT_EQ(engine::terrain::cdlod_curvature_drop(30'000.0F, 0.0F), 0.0F);
+    for (const float d : {5'000.0F, 10'000.0F, 40'000.0F, 120'000.0F}) {
+        const float expected = d * d / (2.0F * r);
+        EXPECT_NEAR(engine::terrain::cdlod_curvature_drop(d, r), expected, 2e-3F * expected) << d;
+    }
+    // The drawn vertex is the flat one lowered by exactly that drop.
+    const World world(glm::ivec2(32, 32), glm::ivec2(0, 0), 1, 1.0F);
+    const CdlodLevels levels = engine::terrain::cdlod_levels(config());
+    const engine::terrain::CdlodPatch patch{glm::ivec2(2560, 0), 4, false}; // 5 km out
+    const auto flat = engine::terrain::cdlod_vertex(levels, eye_at(glm::vec2(0.0F), 500.0F),
+                                                    world.composite, patch, 0, 0);
+    const auto round = engine::terrain::cdlod_vertex(
+        levels, eye_at(glm::vec2(0.0F), 500.0F, r), world.composite, patch, 0, 0);
+    const float d = glm::length(flat.lattice) * k_quad_m;
+    EXPECT_NEAR(flat.height - round.height, d * d / (2.0F * r), 1e-2F);
+}
+
+TEST(TerrainCdlod, MorphIsCrackFreeOnACurvedWorld) {
+    const World world(glm::ivec2(32, 32), glm::ivec2(0, 0), 1, 0.5F);
+    const CdlodLevels levels = engine::terrain::cdlod_levels(config());
+    // A small planet exaggerates the drop (tens of metres inside the view).
+    expect_crack_free(levels, eye_at(glm::vec2(30.0F, 20.0F), 300.0F, 200'000.0F), world);
+    expect_crack_free(levels, eye_at(glm::vec2(30.0F, 20.0F), 300.0F,
+                                     engine::terrain::cdlod_planet_radius_m),
+                      world);
 }
 
 TEST(TerrainCdlod, FrustumCullingKeepsOnlyVisiblePatches) {

@@ -56,10 +56,9 @@ VsOut vertex_main(uint id : SV_VertexID) {
     const uint2 g = cdlod_grid_vertex(id);
     const CdlodVertex v = cdlod_vertex(d, h, patch, g.x, g.y);
     const float3 rel = v.eye_relative(h);
-    const float3 apron = cdlod_apron(h, rel); // horizon apron (far field)
 
     VsOut o;
-    o.world = apron + pc.camera.xyz;
+    o.world = rel + pc.camera.xyz;
     o.lattice = v.lattice;
     const float q = float(h.quads_per_tile);
     o.uv = frac(v.lattice / q); // O is tile-aligned
@@ -67,9 +66,9 @@ VsOut vertex_main(uint id : SV_VertexID) {
         const int2 tile = cdlod_tile_of(h, float2(patch.corner - h.origin) + 0.5);
         o.uv = (v.lattice - float2(tile * h.quads_per_tile - h.origin)) / q;
     }
-    o.clip = cdlod_apron_clip(pc.view_proj, rel, apron);
+    o.clip = mul(pc.view_proj, float4(rel, 1.0));
     o.cur_clip = o.clip;
-    o.prev_clip = cdlod_apron_clip(pc.prev_view_proj, rel, apron);
+    o.prev_clip = mul(pc.prev_view_proj, float4(rel, 1.0));
     return o;
 }
 

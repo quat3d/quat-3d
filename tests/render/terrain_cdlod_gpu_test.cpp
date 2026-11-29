@@ -201,6 +201,7 @@ TEST(GpuTerrainCdlod, SelectionMatchesTheCpuReference) {
     t::CdlodView cv;
     cv.eye_lattice = eye_lattice;
     cv.eye_height = eye.y;
+    cv.planet_radius_m = t::cdlod_planet_radius_m; // the far field is drawn: curved
     cv.planes = t::cdlod_frustum_planes(r::TerrainCdlod::relative(vp, eye));
     std::vector<glm::ivec2> tiles;
     for (const auto& [c, p] : world.tiles) tiles.push_back(c);

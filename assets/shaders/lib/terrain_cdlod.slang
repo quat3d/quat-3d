@@ -56,7 +56,7 @@ public struct CdlodHeader {
     public float view_distance;
     public uint  root_count;
     public uint  force_roots;
-    public uint  pad0;
+    public float planet_radius; // far-field curvature (m); 0 = flat
     public uint  pad1;
 }
 
@@ -260,9 +260,34 @@ public float3 cdlod_normal<D : ICdlodData>(D d, CdlodHeader h, float2 p, float e
     return normalize(float3(g.x, 2.0 * e * h.quad_m, g.y));
 }
 
+// engine::terrain::cdlod_curvature_drop: how far a point d metres
+// (horizontally) from the eye sits below the eye's tangent plane on a planet
+// of radius R — R - sqrt(R² - d²) in its cancellation-free form d² / (R +
+// sqrt(R² - d²)) — faded in between 1 and 4 km so the near tiles (and the
+// flat physics under them) stay flat. Planetary terrain on a sphere tangent
+// to the viewer (Outerra, B. Kemen; Bruneton & Neyret 2008's ground model).
+public static const float CDLOD_CURVATURE_START = 1000.0;
+public static const float CDLOD_CURVATURE_FULL = 4000.0;
+
+public float cdlod_curvature_drop(float d, float radius) {
+    if (radius <= 0.0) return 0.0;
+    const float dd = min(d, radius);
+    const float drop = dd * dd / (radius + sqrt(radius * radius - dd * dd));
+    const float t = clamp((d - CDLOD_CURVATURE_START) /
+                              (CDLOD_CURVATURE_FULL - CDLOD_CURVATURE_START),
+                          0.0, 1.0);
+    return drop * (t * t * (3.0 - 2.0 * t));
+}
+
+// H at `p` lowered by the curvature drop (what every pass draws).
+public float cdlod_curved_height<D : ICdlodData>(D d, CdlodHeader h, float2 p) {
+    const float2 off = (p - h.eye) * h.quad_m;
+    return cdlod_height(d, h, p) - cdlod_curvature_drop(length(off), h.planet_radius);
+}
+
 public struct CdlodVertex {
     public float2 lattice; // morphed, relative to O
-    public float  height;  // metres, terrain-local
+    public float  height;  // metres, terrain-local, curvature drop applied
     public float  morph;
     // Eye-relative metres (the camera-relative position, y up).
     public float3 eye_relative(CdlodHeader h) {
@@ -277,7 +302,7 @@ public CdlodVertex cdlod_vertex<D : ICdlodData>(D d, CdlodHeader h, CdlodPatch p
                                                 uint gz) {
     const float spacing = float(1u << patch.level);
     float2 p = float2(patch.corner - h.origin) + float2(float(gx), float(gz)) * spacing;
-    const float h0 = cdlod_height(d, h, p);
+    const float h0 = cdlod_curved_height(d, h, p);
     const float3 rel = float3((p.x - h.eye.x) * h.quad_m, h0 - h.eye_height,
                               (p.y - h.eye.y) * h.quad_m);
     const float dist = length(rel);
@@ -287,37 +312,9 @@ public CdlodVertex cdlod_vertex<D : ICdlodData>(D d, CdlodHeader h, CdlodPatch p
     p.y -= float(gz & 1u) * spacing * k;
     CdlodVertex v;
     v.lattice = p;
-    v.height = cdlod_height(d, h, p);
+    v.height = cdlod_curved_height(d, h, p);
     v.morph = k;
     return v;
-}
-
-// Horizon apron (far field only): the outer CDLOD_APRON_START of the view
-// distance is stretched radially, smoothly from 1x to CDLOD_APRON_STRETCH x
-// at the horizon cut, so the terrain's outer edge sits almost on the true
-// horizon instead of ending in a silhouette with sky-view ground below it.
-// A function of the eye-relative position only, so shared vertices stay
-// shared (no cracks). Draws keep the unstretched depth (cdlod_apron_clip):
-// ordering, the far plane and near-plane precision are unchanged.
-public static const float CDLOD_APRON_START = 0.85;
-public static const float CDLOD_APRON_STRETCH = 64.0;
-
-public float3 cdlod_apron(CdlodHeader h, float3 rel) {
-    if ((h.flags & CDLOD_FLAG_FAR_FIELD) == 0 || h.far_count == 0) return rel;
-    const float r = length(rel.xz);
-    const float r0 = CDLOD_APRON_START * h.view_distance;
-    if (r <= r0) return rel;
-    const float t = saturate((r - r0) / max(h.view_distance - r0, 1.0));
-    const float stretched = r + (r - r0) * (CDLOD_APRON_STRETCH - 1.0) * t * t;
-    return float3(rel.x * (stretched / r), rel.y, rel.z * (stretched / r));
-}
-
-// Clip position of an apron vertex: x, y (and w) of the stretched position,
-// depth of the unstretched one.
-public float4 cdlod_apron_clip(float4x4 view_proj, float3 rel, float3 apron) {
-    const float4 c = mul(view_proj, float4(apron, 1.0));
-    const float4 o = mul(view_proj, float4(rel, 1.0));
-    return float4(c.xy, o.z / max(o.w, 1e-6) * c.w, c.w);
 }
 
 // Patch grid vertex of a vertex id (17 x 17, row-major).

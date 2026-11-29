@@ -46,6 +46,17 @@ public:
                            (lo.y - view_.eye_lattice.y) * q);
         out.hi = glm::vec3((hi.x - view_.eye_lattice.x) * q, mm.y - view_.eye_height,
                            (hi.y - view_.eye_lattice.y) * q);
+        if (view_.planet_radius_m > 0.0F) {
+            // The drop grows with horizontal distance: the farthest corner
+            // lowers the bottom, the nearest point the top.
+            const glm::vec2 nearest = glm::max(glm::max(glm::vec2(out.lo.x, out.lo.z),
+                                                        -glm::vec2(out.hi.x, out.hi.z)),
+                                               glm::vec2(0.0F));
+            const glm::vec2 farthest = glm::max(glm::abs(glm::vec2(out.lo.x, out.lo.z)),
+                                                glm::abs(glm::vec2(out.hi.x, out.hi.z)));
+            out.lo.y -= cdlod_curvature_drop(glm::length(farthest), view_.planet_radius_m);
+            out.hi.y -= cdlod_curvature_drop(glm::length(nearest), view_.planet_radius_m);
+        }
         return true;
     }
 
@@ -211,13 +222,27 @@ std::vector<CdlodPatch> cdlod_select(const CdlodLevels& levels, const CdlodView&
     return Selector(levels, view, heights).run(roots);
 }
 
+float cdlod_curvature_drop(float d, float radius) {
+    if (radius <= 0.0F) return 0.0F;
+    const float dd = std::min(d, radius);
+    const float drop = dd * dd / (radius + std::sqrt(radius * radius - dd * dd));
+    const float t = std::clamp((d - cdlod_curvature_start_m) /
+                                   (cdlod_curvature_full_m - cdlod_curvature_start_m),
+                               0.0F, 1.0F);
+    return drop * (t * t * (3.0F - 2.0F * t));
+}
+
 CdlodVertex cdlod_vertex(const CdlodLevels& levels, const CdlodView& view,
                          const HeightComposite& heights, const CdlodPatch& patch,
                          std::uint32_t gx, std::uint32_t gz) {
     const auto spacing = static_cast<float>(1U << patch.level);
     glm::vec2 p(static_cast<float>(patch.corner.x) + static_cast<float>(gx) * spacing,
                 static_cast<float>(patch.corner.y) + static_cast<float>(gz) * spacing);
-    const float h0 = heights.height(p);
+    const auto curved = [&](glm::vec2 at) {
+        const glm::vec2 off = (at - view.eye_lattice) * levels.quad_m;
+        return heights.height(at) - cdlod_curvature_drop(glm::length(off), view.planet_radius_m);
+    };
+    const float h0 = curved(p);
     const glm::vec3 rel((p.x - view.eye_lattice.x) * levels.quad_m, h0 - view.eye_height,
                         (p.y - view.eye_lattice.y) * levels.quad_m);
     const float d = glm::length(rel);
@@ -226,7 +251,7 @@ CdlodVertex cdlod_vertex(const CdlodLevels& levels, const CdlodView& view,
     // Odd grid coordinates slide onto their lower even neighbour.
     p.x -= static_cast<float>(gx & 1U) * spacing * k;
     p.y -= static_cast<float>(gz & 1U) * spacing * k;
-    return {p, heights.height(p), k};
+    return {p, curved(p), k};
 }
 
 } // namespace engine::terrain

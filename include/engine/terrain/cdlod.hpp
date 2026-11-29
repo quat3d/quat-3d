@@ -90,7 +90,29 @@ struct CdlodView {
     // Frustum planes in eye-relative metres (x, y, z = position - eye; inward,
     // w the distance term). All-zero planes cull nothing.
     std::array<glm::vec4, 6> planes{};
+    // Planet radius for the far field's curvature (cdlod_curvature_drop);
+    // 0 draws a flat world.
+    float planet_radius_m = 0.0F;
 };
+
+// The ground radius of the atmosphere model (lib/atmosphere.slang
+// ATMOS_GROUND_RADIUS, Hillaire 2020): the far field curves with the same
+// planet the sky is computed for.
+inline constexpr float cdlod_planet_radius_m = 6'360'000.0F;
+// Curvature fades in between these horizontal distances from the eye, so the
+// near tiles (and the flat physics height fields under them) stay flat.
+inline constexpr float cdlod_curvature_start_m = 1'000.0F;
+inline constexpr float cdlod_curvature_full_m = 4'000.0F;
+
+// How far a point `d` metres (horizontally) from the eye sits below the eye's
+// tangent plane on a sphere of `radius`: R - sqrt(R² - d²), written as
+// d² / (R + sqrt(R² - d²)) so it stays exact for d << R (no cancellation),
+// times the near fade above. ~d² / 2R: 7.9 m at 10 km, 126 m at 40 km. The
+// same function lowers every vertex (CDLOD morph distance included), so
+// patches still meet exactly. Planetary terrain rendering on a sphere
+// tangent to the viewer as in Outerra (B. Kemen, "Outerra" blog, 2009-2012)
+// and Bruneton & Neyret 2008's ground model.
+[[nodiscard]] float cdlod_curvature_drop(float d, float radius);
 
 // Gribb-Hartmann planes (Vulkan depth [0, 1]) of an eye-relative view-projection.
 [[nodiscard]] std::array<glm::vec4, 6> cdlod_frustum_planes(const glm::mat4& view_proj_rel);
@@ -110,7 +132,7 @@ struct CdlodView {
 // One morphed patch vertex: grid coordinate (gx, gz) in [0, cdlod_patch_quads].
 struct CdlodVertex {
     glm::vec2 lattice{0.0F}; // morphed lattice position
-    float     height = 0.0F; // H at the morphed position, metres
+    float     height = 0.0F; // H at the morphed position minus the curvature drop, metres
     float     morph = 0.0F;  // k
 };
 [[nodiscard]] CdlodVertex cdlod_vertex(const CdlodLevels& levels, const CdlodView& view,
