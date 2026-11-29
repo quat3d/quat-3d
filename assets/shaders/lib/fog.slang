@@ -22,6 +22,7 @@
 // along the view ray (m).
 
 import atmosphere;
+import hdr; // decode_ibl
 
 public static const uint FOG_X = 160;
 public static const uint FOG_Y = 90;
@@ -98,27 +99,45 @@ public float4 sample_fog(Texture3D volume, SamplerState samp, float2 uv, float d
 
 // The sky's isotropic ambient radiance from the diffuse irradiance cube
 // (which stores irradiance / pi, the radiance a white Lambertian surface
-// reflects): the mean of the upper and lower hemispheres.
+// reflects): the mean of the upper and lower hemispheres. The IBL maps keep
+// their exponent in alpha (R22.2.1), so a night probe stores ~1 for ~1e-8.
 public float3 fog_ambient(TextureCube irradiance, SamplerState samp, float3 flat, float intensity) {
     if (intensity <= 0.0) return flat;
-    float3 up = irradiance.SampleLevel(samp, float3(0.0, 1.0, 0.0), 0.0).rgb;
-    float3 down = irradiance.SampleLevel(samp, float3(0.0, -1.0, 0.0), 0.0).rgb;
+    float3 up = decode_ibl(irradiance.SampleLevel(samp, float3(0.0, 1.0, 0.0), 0.0));
+    float3 down = decode_ibl(irradiance.SampleLevel(samp, float3(0.0, -1.0, 0.0), 0.0));
     return flat + 0.5 * (up + down) * intensity;
 }
 
-// The exponential height fog's optical depth along a ray from `origin`
-// (height y0) in direction `dir` over [t0, t1] (m), in closed form (the
-// usual analytic height fog; heights below the base are taken at the base).
+// The exponential height fog's optical depth along a ray from height y0 in
+// direction `dir_y` (the ray's vertical cosine) over [t0, t1] (m), in closed
+// form. The medium is height_fog_extinction: constant at and below the base
+// height, exponential above it. A ray that crosses the base is split there,
+// and each part is integrated in its own regime.
+float height_fog_segment(float4 height_fog, float y0, float dir_y, float t0, float t1) {
+    float len = t1 - t0;
+    if (len <= 0.0) return 0.0;
+    float y_start = y0 + dir_y * t0;
+    float y_end = y0 + dir_y * t1;
+    // The caller splits at the base, so a segment is wholly at or below the
+    // base (constant density) or wholly above it (exponential).
+    if (max(y_start, y_end) <= height_fog.z) return height_fog.x * len;
+    float rho = height_fog_extinction(height_fog, y_start);
+    float slope = height_fog.y * dir_y;
+    if (abs(slope) * len < 1e-4) return rho * len * (1.0 - 0.5 * slope * len);
+    return rho * (1.0 - exp(-slope * len)) / slope;
+}
+
 public float height_fog_optical_depth(float4 height_fog, float y0, float dir_y, float t0, float t1) {
     if (height_fog.x <= 0.0 || t1 <= t0) return 0.0;
-    float k = height_fog.y;
-    float y_start = y0 + dir_y * t0;
-    float base = height_fog_extinction(height_fog, y_start);
-    float slope = k * dir_y;
-    float len = t1 - t0;
-    if (abs(slope) * len < 1e-4) return base * len;
-    if (y_start < height_fog.z && dir_y < 0.0) return base * len; // under the base, going down
-    return base * (1.0 - exp(-slope * len)) / slope;
+    // Where the ray crosses the base height, if inside [t0, t1].
+    if (abs(dir_y) > 1e-6) {
+        float tb = (height_fog.z - y0) / dir_y;
+        if (tb > t0 && tb < t1) {
+            return height_fog_segment(height_fog, y0, dir_y, t0, tb) +
+                   height_fog_segment(height_fog, y0, dir_y, tb, t1);
+        }
+    }
+    return height_fog_segment(height_fog, y0, dir_y, t0, t1);
 }
 
 // The sun's transmittance through the air down to the camera's view height

@@ -50,7 +50,20 @@ struct VolumetricsScene {
     // it (the clouds and the aerial perspective in LUT units times it) and
     // their histories are rescaled when it changes between frames.
     float      pre_exposure = 1.0F;
+    // IBL diffuse cube for the fog's ambient (with media.ibl_intensity).
+    VkImageView irradiance = VK_NULL_HANDLE;
 };
+
+// The scene camera's view-projection (Vulkan clip space, depth [0, 1]): the
+// harness renders with it, and CPU references reconstruct pixel rays from it.
+[[nodiscard]] inline glm::mat4 scene_view_proj(const VolumetricsScene& scene) {
+    const float aspect = static_cast<float>(scene.extent.width) /
+                         static_cast<float>(scene.extent.height);
+    glm::mat4 proj = glm::perspective(glm::radians(scene.fov_deg), aspect, 0.1F, 5000.0F);
+    proj[1][1] *= -1.0F; // Vulkan clip space, as the engine's cameras
+    const glm::mat4 view = glm::lookAt(scene.camera, scene.target, glm::vec3(0, 1, 0));
+    return proj * view;
+}
 
 // One frame's readbacks: the accumulated clouds (cloud extent) and the
 // composite over a constant background (render extent).
@@ -101,12 +114,7 @@ public:
         namespace r = engine::renderer;
         GpuContext& g = *g_;
         if (auto s = atmosphere_->ensure_skyview(scene.sun_to); !s) return std::unexpected(s.error());
-        const float aspect = static_cast<float>(scene.extent.width) /
-                             static_cast<float>(scene.extent.height);
-        glm::mat4 proj = glm::perspective(glm::radians(scene.fov_deg), aspect, 0.1F, 5000.0F);
-        proj[1][1] *= -1.0F; // Vulkan clip space, as the engine's cameras
-        const glm::mat4 view = glm::lookAt(scene.camera, scene.target, glm::vec3(0, 1, 0));
-        const glm::mat4 vp = proj * view;
+        const glm::mat4 vp = scene_view_proj(scene);
         r::CloudSettings c = scene.clouds;
         c.time_s = time_s;
         const r::CloudLayerGpu layer =
@@ -143,6 +151,7 @@ public:
         ai.inv_view_proj = glm::inverse(vp);
         ai.camera = scene.camera;
         ai.pre_exposure = scene.pre_exposure;
+        ai.irradiance = scene.irradiance;
         const float prev_pre = has_prev_ ? prev_pre_exposure_ : scene.pre_exposure;
         if (scene.atmosphere) {
             r::AerialPerspectiveInputs api;
@@ -187,6 +196,7 @@ public:
             fi.frame_index = frame;
             fi.reset = !has_prev_;
             fi.pre_exposure = scene.pre_exposure;
+            fi.irradiance = scene.irradiance;
             fi.previous_pre_exposure = prev_pre;
             auto fv = fog_.add_to_graph(graph, fi);
             if (!fv) return std::unexpected(fv.error());
