@@ -740,7 +740,7 @@ or you can install one from a build with
 `cmake --install build/release --prefix <sdk>`. Then:
 
 ```cmake
-find_package(quat3d 0.1 CONFIG REQUIRED)
+find_package(quat3d 0.2 CONFIG REQUIRED)
 quat_add_game(my_game SOURCES src/main.cpp ASSETS assets)
 ```
 

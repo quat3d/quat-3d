@@ -33,6 +33,10 @@ replacement. glTF emission is unitless and keeps its look (1.0 reads as
 16 000 cd/m²). `dir_light.intensity` keeps its value and is now documented
 in HDR units: 1 = 16 000 lux, and the default 3 is about 48 klux.
 
+SDK consumers: `find_package(quat3d 0.1)` no longer finds this SDK,
+because `quat3dConfigVersion.cmake` uses SameMinorVersion under 0.x. Request
+`find_package(quat3d 0.2 CONFIG REQUIRED)`.
+
 Shaders and the Slang compiler (#141): the minimum Slang is 2025.12.
 
 | Was | Now |
