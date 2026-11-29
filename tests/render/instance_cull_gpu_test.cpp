@@ -237,15 +237,26 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
         for (std::size_t d = 0; d < 2; ++d) {
             const r::CullDrawGpu& dr = draws[d];
             // The GPU's survivors of this draw, in its range of the list.
+            // Solid survivors, then (R9.4.2) the casters fading out over
+            // their caster distance's last metres, both at LOD 0.
+            const std::uint32_t submeshes = dr.command_count / 2;
             const std::uint32_t kept = cmd[(v * commands + dr.first_command) * 5 + 1];
-            ASSERT_LE(kept, dr.instance_count);
+            const std::uint32_t faded =
+                cmd[(v * commands + dr.first_command + submeshes) * 5 + 1];
+            ASSERT_LE(kept + faded, dr.instance_count);
+            if (dr.shadow_distance <= 0.0F || !rv.shadow) EXPECT_EQ(faded, 0U);
             std::vector<std::uint32_t> gpu;
-            for (std::uint32_t k = 0; k < kept; ++k) {
+            for (std::uint32_t k = 0; k < kept + faded; ++k) {
                 const std::size_t at = (v * 2 * n + 2 * dr.first_instance + k) * 2;
                 gpu.push_back(vis[at]);
                 float fade = 0.0F;
                 std::memcpy(&fade, &vis[at + 1], sizeof(fade));
-                EXPECT_EQ(fade, 1.0F); // single-level meshes are always solid
+                if (k < kept) {
+                    EXPECT_EQ(fade, 1.0F);
+                } else {
+                    EXPECT_GT(fade, 0.0F);
+                    EXPECT_LE(fade, 1.0F);
+                }
             }
             std::sort(gpu.begin(), gpu.end());
             ASSERT_EQ(std::adjacent_find(gpu.begin(), gpu.end()), gpu.end()) << "duplicate slot";
@@ -264,8 +275,7 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
             // Each submesh's solid command: its index range, the
             // survivors, the bucket start (twice the draw's first
             // instance); empty draws are zeroed and the draw count skips
-            // them; nothing fades.
-            const std::uint32_t submeshes = dr.command_count / 2;
+            // them. The fading half likewise, after the solid bucket.
             for (std::uint32_t c = 0; c < submeshes; ++c) {
                 const std::size_t at = (v * commands + dr.first_command + c) * 5;
                 const asset::SubMesh& sm = culled.draws[d].mesh->submeshes[c];
@@ -275,10 +285,11 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
                 EXPECT_EQ(cmd[at + 3], 0U);
                 EXPECT_EQ(cmd[at + 4], kept > 0 ? 2 * dr.first_instance : 0U);
                 const std::size_t fading = (v * commands + dr.first_command + submeshes + c) * 5;
-                EXPECT_EQ(cmd[fading + 1], 0U);
+                EXPECT_EQ(cmd[fading + 1], faded);
+                if (faded > 0) EXPECT_EQ(cmd[fading + 4], 2 * dr.first_instance + kept);
             }
             EXPECT_EQ(cnt[(v * 2 + d) * 2], kept > 0 ? submeshes : 0U);
-            EXPECT_EQ(cnt[(v * 2 + d) * 2 + 1], 0U);
+            EXPECT_EQ(cnt[(v * 2 + d) * 2 + 1], faded > 0 ? submeshes : 0U);
         }
     }
     EXPECT_GT(compared, views.size() * n * 9 / 10);

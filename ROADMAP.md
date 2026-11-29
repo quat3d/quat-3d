@@ -273,7 +273,9 @@ JSON-RPC over loopback TCP to the engine.
       (stable slots per InstancedMesh placement) and a dithered crossfade in
       the GBuffer (complementary IGN masks, solid / fading buckets drawn with
       plain / dithered pipelines), from R17.1's mesh LODs; `lod.*` render
-      settings, `shadows.lod_bias` and `instanced_mesh.lod_bias`.
+      settings, `shadows.lod_bias` and `instanced_mesh.lod_bias`; the same
+      dithered fade over the last metres of `shadow_distance` (10 %, at least
+      1 m), which used to cut shadows off abruptly.
     - [ ] R9.4.3 Two-pass Hi-Z occlusion culling for the main view (Haar &
       Aaltonen 2015) on R12's pyramid (shared with R6).
     - [ ] R9.4.4 Far-cascade caching / staggered updates, if correct with

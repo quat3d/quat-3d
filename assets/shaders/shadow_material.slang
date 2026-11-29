@@ -44,7 +44,7 @@ struct PushConstants {
     uint             pad_b;
     float4           to_light;  // xyz = unit direction toward the sun
     uint          cascade;
-    uint          pad0;
+    uint          frame; // frame counter: the caster-distance fade dither (R9.4.2)
     uint          pad1;
     uint          pad2;
 }
@@ -107,6 +107,32 @@ MaskedVsOut vertex_masked(MaskedVsIn input) {
 // Depth-only alpha-tested caster: nothing is written but depth.
 [shader("fragment")]
 void fragment_masked(MaskedVsOut input) {
+    float alpha = material_base_color(g_params, g_base_color, g_samp, input.uv).a;
+    AlphaMasked::test(alpha, g_params.alpha_cutoff);
+}
+
+// The same, fading out over the last metres of the caster distance (R9.4.2,
+// shadow.slang fragment_dithered).
+struct MaskedDitherVsOut {
+    float4 clip : SV_Position;
+    float2 uv   : TEXCOORD0;
+    nointerpolation float fade : TEXCOORD1;
+}
+
+[shader("vertex")]
+MaskedDitherVsOut vertex_masked_dithered(MaskedVsIn input) {
+    VisibleInstance visible = pc.visible[instance_index()];
+    InstanceData inst = pc.instances[visible.index];
+    MaskedDitherVsOut o;
+    o.clip = csm_mul(pc.cascades[0], pc.cascade, inst.world_position(input.position));
+    o.uv = input.uv;
+    o.fade = visible.fade;
+    return o;
+}
+
+[shader("fragment")]
+void fragment_masked_dithered(MaskedDitherVsOut input) {
+    if (!lod_dither_keep(input.fade, lod_dither_noise(floor(input.clip.xy), pc.frame))) discard;
     float alpha = material_base_color(g_params, g_base_color, g_samp, input.uv).a;
     AlphaMasked::test(alpha, g_params.alpha_cutoff);
 }

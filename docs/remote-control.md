@@ -295,7 +295,8 @@ numbers — see [Material shaders](#material-shaders-roadmap-a6)),
 `gltf` path relative to the project root + optional `node`, or — with `gltf`
 empty — the `primitive` fields `shape` / `color` / `metallic` / `roughness` /
 `emissive`; `cast_shadows`; `shadow_distance` (metres from the camera
-beyond which placements cast no sun shadow, 0 = no limit); `lod_bias` [-8, 8]
+beyond which placements cast no sun shadow, fading out with a dither over
+its last 10 %, at least 1 m; 0 = no limit); `lod_bias` [-8, 8]
 (level-of-detail bias: each unit halves the projected size the selection
 sees, positive = coarser sooner; render settings `lod`); `instances`: `[{position, rotation (Euler degrees
 YXZ), scale (number or [x,y,z])}, ...]` or bare `[x,y,z]` positions, at most

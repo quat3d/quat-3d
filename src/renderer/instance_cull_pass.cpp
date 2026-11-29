@@ -170,7 +170,8 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
             for (std::uint32_t k = 0; k < d.instance_count; k += cull_chunk_size) {
                 chunks.emplace_back(static_cast<std::uint32_t>(i), k);
             }
-            r = {g.first_command, g.command_count, g.first_instance, g.instance_count, levels};
+            r = {g.first_command, g.command_count, g.first_instance, g.instance_count, levels,
+                 levels > 1 || g.shadow_distance > 0.0F};
         }
         draws.push_back(g);
         records_.push_back(r);
@@ -381,7 +382,7 @@ VkDeviceAddress InstanceCuller::visible_address(std::uint32_t view) const {
 }
 
 bool InstanceCuller::may_fade(std::uint32_t draw) const {
-    return indirect_ && draw < records_.size() && records_[draw].lod_count > 1;
+    return indirect_ && draw < records_.size() && records_[draw].fades;
 }
 
 void InstanceCuller::draw(VkCommandBuffer cmd, std::uint32_t view, std::uint32_t draw,

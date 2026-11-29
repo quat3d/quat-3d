@@ -113,7 +113,8 @@ public:
     // direct fallback).
     void draw(VkCommandBuffer cmd, std::uint32_t view, std::uint32_t draw,
               CullHalf half = CullHalf::solid) const;
-    // Whether draw `draw` can have fading instances (several levels).
+    // Whether draw `draw` can have fading instances (several levels, or a
+    // caster distance to fade out over in shadow views).
     [[nodiscard]] bool may_fade(std::uint32_t draw) const;
 
     // True when draws are GPU-culled (indirect); false on the direct fallback.
@@ -161,6 +162,7 @@ private:
         std::uint32_t first_instance = 0;
         std::uint32_t instance_count = 0;
         std::uint32_t lod_count = 1;
+        bool          fades = false; // several levels, or a caster distance
     };
 
     [[nodiscard]] std::expected<void, core::Error>

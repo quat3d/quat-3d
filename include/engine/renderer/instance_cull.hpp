@@ -204,6 +204,18 @@ struct ResolvedCullView {
 [[nodiscard]] bool cull_accepts(const ResolvedCullView& view, const CullDrawGpu& draw,
                                 const glm::vec4& sphere, const glm::vec3& camera);
 
+// The caster-distance fade (R9.4.2): in shadow views, a caster of a draw
+// with a shadow_distance fades out over the last
+// shadow_fade_band(shadow_distance) metres before it stops casting, drawn
+// with the same complementary dither as the LOD crossfade (its entry goes to
+// its level's fading bucket). 1 = solid; the share is quantised as the
+// kernel's entries are (lod_fade_full steps).
+inline constexpr float shadow_fade_fraction = 0.1F; // of the distance
+inline constexpr float shadow_fade_min_band = 1.0F; // metres
+[[nodiscard]] float shadow_fade_band(float shadow_distance);
+[[nodiscard]] float cull_shadow_fade(const ResolvedCullView& view, const CullDrawGpu& draw,
+                                     const glm::vec4& sphere, const glm::vec3& camera);
+
 // The LOD size of an instance with world sphere `sphere` in `view` (before
 // the draw's bias), instance_lod.hpp; 0 when the view selects no levels.
 [[nodiscard]] float cull_lod_size(const ResolvedCullView& view, const glm::vec4& sphere,

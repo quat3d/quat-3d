@@ -1,6 +1,7 @@
 // Instance LOD on the GPU (R9.4.2): the cull kernels select the same levels,
 // buckets, fades and history words as the CPU reference (instance_cull.hpp,
-// instance_lod.hpp) over a moving camera, in a camera and a cascade view; the
+// instance_lod.hpp) over a moving camera, in a camera and two cascade views
+// (with a caster-distance fade); the
 // commands draw each non-empty level's ranges; and a crossfade between two
 // levels covers every pixel exactly once in the real GBuffer pipelines.
 
@@ -80,6 +81,14 @@ std::map<std::uint32_t, Entries> by_instance(const r::CullBuckets& buckets) {
     return out;
 }
 
+bool same_entries(const Entries& a, const Entries& b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t k = 0; k < a.size(); ++k) {
+        if (a[k].first != b[k].first || std::abs(a[k].second - b[k].second) > 1e-5F) return false;
+    }
+    return true;
+}
+
 TEST(GpuInstanceLod, MatchesTheCpuReferenceOverFrames) {
     QUAT_REQUIRE_GPU(g);
     if (!g->device.indirect_caps().first_instance) GTEST_SKIP() << "no drawIndirectFirstInstance";
@@ -92,6 +101,8 @@ TEST(GpuInstanceLod, MatchesTheCpuReferenceOverFrames) {
     r::InstancedDrawList list = scatter(*a, *b, nullptr);
     key_instances(list);
     list.draws[1].lod_bias = 0.5F;
+    // Draw 1's casters also fade out over the last 4 m of 40 m.
+    list.draws[1].shadow_distance = 40.0F;
     const std::size_t n = list.instances.size();
 
     r::InstanceBuffer instances;
@@ -121,6 +132,7 @@ TEST(GpuInstanceLod, MatchesTheCpuReferenceOverFrames) {
         draws[d].command_count = 2 * src.mesh->lod_count * subs;
         draws[d].lod_bias = src.lod_bias;
         draws[d].lod_count = src.mesh->lod_count;
+        draws[d].shadow_distance = src.shadow_distance;
         ranges += src.mesh->lod_count * subs;
     }
 
@@ -131,6 +143,7 @@ TEST(GpuInstanceLod, MatchesTheCpuReferenceOverFrames) {
     std::size_t compared = 0;
     std::size_t decided = 0;
     std::size_t fading_seen = 0;
+    std::size_t shadow_fades = 0;
     std::set<std::uint32_t> levels_seen;
     for (std::uint32_t f = 0; f < 7; ++f) {
         // The camera backs away (levels coarsen and crossfade), then holds
@@ -143,8 +156,9 @@ TEST(GpuInstanceLod, MatchesTheCpuReferenceOverFrames) {
                             r::shadow_map_size, g->device.depth_clamp());
         std::memcpy(cascade_buffer->mapped(), &cascades, sizeof(cascades));
         ASSERT_OK(cascade_buffer->flush());
-        const std::array<r::CullViewGpu, 2> views{r::camera_cull_view(cam.view_proj),
-                                                  r::cascade_cull_view(1, 0.0F, 720.0F)};
+        const std::array<r::CullViewGpu, 3> views{r::camera_cull_view(cam.view_proj),
+                                                  r::cascade_cull_view(1, 0.0F, 720.0F),
+                                                  r::cascade_cull_view(3, 0.0F, 720.0F)};
         const std::size_t nv = views.size();
 
         rhi::TransientImagePool pool(g->device, g->allocator);
@@ -215,11 +229,14 @@ TEST(GpuInstanceLod, MatchesTheCpuReferenceOverFrames) {
                 for (std::uint32_t bk = 0; bk < r::lod_bucket_count; ++bk) {
                     EXPECT_EQ(go[base + bk], expected_offset);
                     expected_offset += gc[base + bk];
-                    if (bk >= r::max_instance_lods && v == 1) {
-                        EXPECT_EQ(gc[base + bk], 0U) << "shadow views never fade";
+                    if (bk >= r::max_instance_lods && v >= 1) {
+                        // Shadow views never crossfade levels, but casters
+                        // fade out over their caster distance's last metres.
+                        if (dr.shadow_distance <= 0.0F) EXPECT_EQ(gc[base + bk], 0U);
+                        shadow_fades += gc[base + bk];
                     }
                     if (gc[base + bk] > 0) levels_seen.insert(bk % r::max_instance_lods);
-                    if (bk >= r::max_instance_lods) fading_seen += gc[base + bk];
+                    if (bk >= r::max_instance_lods && v == 0) fading_seen += gc[base + bk];
                     for (std::uint32_t k = 0; k < gc[base + bk]; ++k) {
                         const std::size_t at = (v * 2 * n + 2 * dr.first_instance +
                                                 go[base + bk] + k) * 2;
@@ -241,7 +258,9 @@ TEST(GpuInstanceLod, MatchesTheCpuReferenceOverFrames) {
                     if (wl != wh) continue;
                     ++decided;
                     const auto got = gpu.find(i);
-                    EXPECT_EQ(got == gpu.end() ? none : got->second, wl)
+                    // Same buckets; fades equal up to the shader's division
+                    // (an ulp or so of the quantised share).
+                    EXPECT_TRUE(same_entries(got == gpu.end() ? none : got->second, wl))
                         << "frame " << f << " view " << v << " draw " << d << " instance " << i;
                     EXPECT_EQ(gh[v * slots + i], lo_words[v * slots + i])
                         << "history, frame " << f << " view " << v << " instance " << i;
@@ -278,6 +297,7 @@ TEST(GpuInstanceLod, MatchesTheCpuReferenceOverFrames) {
     }
     EXPECT_GT(decided, compared * 9 / 10);
     EXPECT_GT(fading_seen, 0U);           // the camera's move crossfaded instances
+    EXPECT_GT(shadow_fades, 0U);          // and casters faded at their distance
     EXPECT_GE(levels_seen.size(), 3U);    // and spread them over the levels
 }
 

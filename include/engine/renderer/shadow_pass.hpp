@@ -99,7 +99,7 @@ struct ShadowPushConstants {
     VkDeviceAddress instances = 0;
     VkDeviceAddress visible = 0; // the cascade's culled list (InstanceCuller)
     std::uint32_t   cascade = 0;
-    std::uint32_t   pad = 0;
+    std::uint32_t   frame = 0; // the caster-distance fade dither (R9.4.2)
 };
 static_assert(sizeof(ShadowPushConstants) == 32, "must match shadow.slang PushConstants");
 
@@ -112,7 +112,8 @@ struct ShadowMaterialPushConstants {
     std::array<std::uint32_t, 2> pad_a{};
     glm::vec4                    to_light{0.0F}; // xyz = unit direction toward the sun
     std::uint32_t                cascade = 0;
-    std::array<std::uint32_t, 3> pad{};
+    std::uint32_t                frame = 0; // the caster-distance fade dither (R9.4.2)
+    std::array<std::uint32_t, 2> pad{};
 };
 static_assert(sizeof(ShadowMaterialPushConstants) == 64,
               "must match shadow_material.slang PushConstants");
@@ -265,7 +266,8 @@ private:
     add_translucent_pass(rhi::RenderGraph& graph, CascadedShadows& out, std::uint32_t count,
                          rhi::ResourceHandle fallback);
     void draw_material_casters(VkCommandBuffer cmd, const rhi::ManagedPipeline& pipeline,
-                               std::span<const FrameDraw> draws, std::uint32_t cascade) const;
+                               std::span<const FrameDraw> draws, std::uint32_t cascade,
+                               CullHalf half = CullHalf::solid) const;
     void record_translucent(VkCommandBuffer cmd, std::uint32_t count) const;
 
     const rhi::Device*     device_    = nullptr; // non-owning
@@ -275,6 +277,11 @@ private:
     // it may draw after passes that bound descriptor buffers.
     rhi::DescriptorSetLayout empty_layout_;
     rhi::ManagedPipeline   pipeline_;
+    // R9.4.2: the casters fading out over the last metres of their caster
+    // distance, dithered (shadow.slang vertex_dithered / fragment_dithered).
+    rhi::ManagedPipeline   dithered_pipeline_;
+    std::uint32_t          frame_counter_ = 0;
+    std::uint32_t          frame_dither_ = 0; // this frame's dither sequence index
     InstanceBuffer         instances_;
     VkDeviceAddress        frame_instances_ = 0;
     // Per-cascade GPU culling of the casters (one view per cascade).
@@ -291,6 +298,7 @@ private:
     rhi::DescriptorSetLayout           material_layout_;
     std::array<std::uint32_t, 3>       material_slots_{};
     rhi::ManagedPipeline               masked_pipeline_;
+    rhi::ManagedPipeline               masked_dithered_pipeline_; // caster-distance fade
     rhi::ManagedPipeline               translucent_pipeline_;
     rhi::Sampler                       material_sampler_;
     // 1x1 white bound for a material without a base-colour texture (never

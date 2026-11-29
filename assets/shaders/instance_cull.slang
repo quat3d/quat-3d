@@ -193,6 +193,21 @@ float lod_size(CullView view, float3 centre, float radius) {
     return radius * view.lod_scale / max(d, 1e-6);
 }
 
+// The caster-distance fade share of a sphere in a view
+// (instance_cull.hpp cull_shadow_fade, before quantisation): 1 = solid.
+static const float SHADOW_FADE_FRACTION = 0.1; // instance_cull.hpp shadow_fade_fraction
+static const float SHADOW_FADE_MIN_BAND = 1.0; // metres, shadow_fade_min_band
+float shadow_fade(CullView view, CullDraw draw, float3 centre, float radius) {
+    if (view.kind != KIND_CASCADE || draw.shadow_distance <= 0.0 ||
+        (draw.flags & NEVER_CULL) != 0) {
+        return 1.0;
+    }
+    float edge = length(centre - g_params.camera.xyz) - radius;
+    float band = min(draw.shadow_distance,
+                     max(SHADOW_FADE_MIN_BAND, SHADOW_FADE_FRACTION * draw.shadow_distance));
+    return saturate((draw.shadow_distance - edge) / band);
+}
+
 // A decision entry: bucket + 1 (0 = none), the fade progress, outgoing flag.
 uint pack_entry(uint bucket, float fade) {
     uint progress = fade >= 1.0 ? LOD_FULL : uint(round(abs(fade) * float(LOD_FULL)));
@@ -252,6 +267,13 @@ void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 step = lod_step(size, word, tag, g_params.lod_info.y, draw.lod_count,
                                 g_params.lod_thresholds.xyz, g_params.lod_params.x, fade_step);
                 if (keyed) g_history[at] = step.word;
+            }
+            // Past the start of the caster distance's fade band the solid
+            // entry fades instead (shadow views never crossfade levels).
+            float fade = shadow_fade(view, draw, centre, radius);
+            if (fade < 1.0 && step.count == 1) {
+                step.buckets.x = fading_bucket(step.buckets.x % MAX_LODS);
+                step.fades.x = fade;
             }
             uint base = (v * g_params.draw_count + work.x) * BUCKETS;
             for (uint e = 0; e < step.count; ++e) {

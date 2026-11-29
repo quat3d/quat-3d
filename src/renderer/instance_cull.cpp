@@ -167,6 +167,26 @@ float cull_lod_size(const ResolvedCullView& view, const glm::vec4& sphere,
     return r * view.lod_scale / std::max(d, 1e-6F);
 }
 
+float shadow_fade_band(float shadow_distance) {
+    return std::min(shadow_distance, std::max(shadow_fade_min_band,
+                                              shadow_fade_fraction * shadow_distance));
+}
+
+float cull_shadow_fade(const ResolvedCullView& view, const CullDrawGpu& draw,
+                       const glm::vec4& sphere, const glm::vec3& camera) {
+    if (!view.shadow || draw.shadow_distance <= 0.0F || (draw.flags & cull_draw_never_cull) != 0) {
+        return 1.0F;
+    }
+    const float edge = glm::length(glm::vec3(sphere) - camera) - sphere.w;
+    const float band = shadow_fade_band(draw.shadow_distance);
+    const float share = std::clamp((draw.shadow_distance - edge) / band, 0.0F, 1.0F);
+    if (share >= 1.0F) return 1.0F;
+    // As the kernel packs it (instance_cull.slang pack_entry / entry_fade).
+    const auto q = static_cast<std::uint32_t>(std::lround(share * static_cast<float>(lod_fade_full)));
+    return q >= lod_fade_full ? 1.0F
+                              : static_cast<float>(q) / static_cast<float>(lod_fade_full);
+}
+
 std::uint32_t cull_fade_step(const CullViewGpu& view, const LodSettings& settings) {
     return static_cast<CullViewKind>(view.kind) == CullViewKind::planes
                ? lod_fade_step(static_cast<std::uint32_t>(std::max(settings.crossfade_frames, 0)))
@@ -209,9 +229,19 @@ reference_cull(std::span<const CullViewGpu> views, const GpuCascades& cascades,
                 const InstanceData& inst = instances[i];
                 const glm::vec4 sphere = world_sphere(inst.model, draw.local_sphere);
                 if (!cull_accepts(view, draw, sphere, camera)) continue;
+                const float shadow_fade = cull_shadow_fade(view, draw, sphere, camera);
+                // A solid entry of `lod`, or a fading one past the caster
+                // distance's fade band start.
+                const auto put = [&](std::uint32_t lod) {
+                    if (shadow_fade < 1.0F) {
+                        buckets[fading_bucket(lod)].push_back({i, shadow_fade});
+                    } else {
+                        buckets[solid_bucket(lod)].push_back({i, 1.0F});
+                    }
+                };
                 if (view.keep_all || (draw.flags & cull_draw_never_cull) != 0 ||
                     draw.lod_count <= 1 || !settings.enabled) {
-                    buckets[solid_bucket(0)].push_back({i, 1.0F});
+                    put(0);
                     continue;
                 }
                 const float size = cull_lod_size(view, sphere, camera) *
@@ -227,6 +257,10 @@ reference_cull(std::span<const CullViewGpu> views, const GpuCascades& cascades,
                     lod_step(size, word, tag, lod.frame, draw.lod_count,
                              thresholds, settings.hysteresis, fade_step);
                 if (keyed && at < history.size()) history[at] = step.word;
+                if (shadow_fade < 1.0F && step.count == 1) {
+                    put(step.entries[0].bucket % max_instance_lods);
+                    continue;
+                }
                 for (std::uint32_t e = 0; e < step.count; ++e) {
                     buckets[step.entries[e].bucket].push_back({i, step.entries[e].fade});
                 }

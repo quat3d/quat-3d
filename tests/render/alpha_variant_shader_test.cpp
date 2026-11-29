@@ -155,10 +155,14 @@ TEST(AlphaVariantShaders, OpaqueEntryPointsNeverDiscard) {
     EXPECT_EQ(can_discard(gbuffer, "fragment_masked_dithered"), 1);
     const Module shadow = load("shadow.spv");
     EXPECT_EQ(can_discard(shadow, "fragment_main"), 0);
+    // The caster-distance fade (R9.4.2) discards by dither.
+    EXPECT_EQ(can_discard(shadow, "fragment_dithered"), 1);
     const Module material = load("shadow_material.spv");
     EXPECT_EQ(can_discard(material, "vertex_main"), 0);
     EXPECT_EQ(can_discard(material, "vertex_masked"), 0);
     EXPECT_EQ(can_discard(material, "fragment_masked"), 1);
+    EXPECT_EQ(can_discard(material, "vertex_masked_dithered"), 0);
+    EXPECT_EQ(can_discard(material, "fragment_masked_dithered"), 1);
     EXPECT_EQ(can_discard(material, "fragment_translucent"), 1);
 }
 

@@ -329,4 +329,60 @@ TEST(InstanceLod, ReferenceSplitsDrawsIntoLevelBucketsWithHistory) {
     EXPECT_EQ(fading % 2, 0U); // two entries per crossfading instance
 }
 
+TEST(InstanceLod, CasterDistanceFadesOverItsLastMetres) {
+    // R9.4.2: a 100 m caster distance fades over its last 10 m (10 %, at
+    // least 1 m), in shadow views only, quantised like the kernel's entries.
+    EXPECT_FLOAT_EQ(r::shadow_fade_band(100.0F), 10.0F);
+    EXPECT_FLOAT_EQ(r::shadow_fade_band(5.0F), 1.0F);
+    EXPECT_FLOAT_EQ(r::shadow_fade_band(0.5F), 0.5F);
+    r::GpuCascades cs{};
+    cs.texel_world = glm::vec4(0.1F);
+    const r::ResolvedCullView shadow = r::resolve_cull_view(r::cascade_cull_view(0, 0.0F), cs);
+    const r::ResolvedCullView camera =
+        r::resolve_cull_view(r::camera_cull_view(glm::mat4(1.0F)), cs);
+    r::CullDrawGpu d{};
+    d.shadow_distance = 100.0F;
+    const auto at = [](float edge) { return glm::vec4(0.0F, 0.0F, -(edge + 1.0F), 1.0F); };
+    EXPECT_EQ(r::cull_shadow_fade(shadow, d, at(80.0F), glm::vec3(0.0F)), 1.0F);
+    EXPECT_EQ(r::cull_shadow_fade(shadow, d, at(90.0F), glm::vec3(0.0F)), 1.0F);
+    EXPECT_NEAR(r::cull_shadow_fade(shadow, d, at(95.0F), glm::vec3(0.0F)), 0.5F, 1e-3F);
+    EXPECT_NEAR(r::cull_shadow_fade(shadow, d, at(99.0F), glm::vec3(0.0F)), 0.1F, 1e-3F);
+    const float q = r::cull_shadow_fade(shadow, d, at(93.3F), glm::vec3(0.0F));
+    EXPECT_FLOAT_EQ(q * static_cast<float>(r::lod_fade_full),
+                    std::round(q * static_cast<float>(r::lod_fade_full)));
+    // Camera views and unlimited draws never fade.
+    EXPECT_EQ(r::cull_shadow_fade(camera, d, at(95.0F), glm::vec3(0.0F)), 1.0F);
+    d.shadow_distance = 0.0F;
+    EXPECT_EQ(r::cull_shadow_fade(shadow, d, at(95.0F), glm::vec3(0.0F)), 1.0F);
+}
+
+TEST(InstanceLod, ReferencePutsFadingCastersInTheFadingBucket) {
+    std::vector<r::InstanceData> instances;
+    for (int i = 0; i < 12; ++i) {
+        instances.push_back(r::make_instance_data(glm::translate(
+            glm::mat4(1.0F), glm::vec3(0.0F, 0.0F, -1.0F - 2.0F * static_cast<float>(i)))));
+    }
+    r::CullDrawGpu draw{};
+    draw.local_sphere = {0.0F, 0.0F, 0.0F, 0.5F};
+    draw.instance_count = 12;
+    draw.command_count = 2;
+    draw.shadow_distance = 20.0F; // fades while the sphere edge is 18 .. 20 m away
+    r::GpuCascades cs{};
+    cs.texel_world = glm::vec4(0.1F);
+    cs.view_proj[0] = glm::ortho(-50.0F, 50.0F, -50.0F, 50.0F, -100.0F, 100.0F);
+    const std::array<r::CullViewGpu, 1> views{r::cascade_cull_view(0, 0.0F)};
+    const std::array<r::CullDrawGpu, 1> draws{draw};
+    const r::CullBuckets b =
+        r::reference_cull(views, cs, draws, instances, glm::vec3(0.0F))[0][0];
+    // Edges at 0.5 + 2i: solid below 18 m, fading 18..20 m, culled beyond.
+    std::size_t solid = b[r::solid_bucket(0)].size();
+    std::size_t fading = b[r::fading_bucket(0)].size();
+    EXPECT_EQ(solid, 9U);  // i = 0..8 (edge <= 16.5)
+    EXPECT_EQ(fading, 1U); // i = 9 (edge 18.5)
+    for (const r::CullEntry& e : b[r::fading_bucket(0)]) {
+        EXPECT_GT(e.fade, 0.0F);
+        EXPECT_LT(e.fade, 1.0F);
+    }
+}
+
 } // namespace

@@ -18,6 +18,9 @@ namespace engine::renderer {
 
 namespace {
 
+constexpr VkShaderStageFlags kShadowPushStages =
+    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{std::move(what)});
 }
@@ -143,7 +146,8 @@ ShadowPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                                                 VK_VERTEX_INPUT_RATE_VERTEX};
     const std::array<VkVertexInputAttributeDescription, 1> vattrs{
         {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(asset::Vertex, position)}}};
-    const VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(ShadowPushConstants)};
+    // The fragment stage too: the dithered variant reads the frame counter.
+    const VkPushConstantRange pc{kShadowPushStages, 0, sizeof(ShadowPushConstants)};
 
     rhi::GraphicsPipeline::CreateInfo info{};
     info.vertex = *shader;
@@ -160,6 +164,11 @@ ShadowPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto pipeline = cache.create_graphics_pipeline(info);
     if (!pipeline) return std::unexpected(pipeline.error());
     out.pipeline_ = std::move(*pipeline);
+    info.vertex_entry = "vertex_dithered";
+    info.fragment_entry = "fragment_dithered";
+    auto dithered = cache.create_graphics_pipeline(info);
+    if (!dithered) return std::unexpected(dithered.error());
+    out.dithered_pipeline_ = std::move(*dithered);
     if (auto r = out.create_material_casters(cache, cooked_shader_dir); !r) {
         return std::unexpected(r.error());
     }
@@ -321,6 +330,7 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
     cull.cascades_address = cascades_address_;
     const CullReceiver receiver = cull_receiver(view.view, view.projection);
     cull.receiver = &receiver;
+    frame_dither_ = frame_counter_++;
     // R9.4.2: casters pick their levels from the texels they cover, with
     // the shadow bias and the hysteresis band, switching without a fade.
     cull.lod.settings = lod_settings_;
@@ -370,26 +380,40 @@ void ShadowPass::record_cascades(VkCommandBuffer cmd, std::uint32_t count) const
         const VkRect2D scissor{{0, 0}, extent};
         vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_.handle());
         ShadowPushConstants push{};
         push.cascades = cascades_address_;
         push.instances = frame_instances_;
         push.visible = culler_.visible_address(c);
         push.cascade = c;
-        vkCmdPushConstants(cmd, pipeline_.layout(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push),
-                           &push);
-        for (const FrameDraw& fd : frame_draws_) {
-            const VkDeviceSize offset = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &fd.vertex_buffer, &offset);
-            vkCmdBindIndexBuffer(cmd, fd.index_buffer, 0, VK_INDEX_TYPE_UINT32);
-            // The cascade's surviving instances, one indirect command per submesh.
-            culler_.draw(cmd, c, fd.draw);
-        }
+        push.frame = frame_dither_;
+        const auto draw_opaque = [&](const rhi::ManagedPipeline& pipeline, CullHalf half) {
+            bool bound = false;
+            for (const FrameDraw& fd : frame_draws_) {
+                if (half == CullHalf::fading && !culler_.may_fade(fd.draw)) continue;
+                if (!bound) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
+                    vkCmdPushConstants(cmd, pipeline.layout(), kShadowPushStages, 0,
+                                       sizeof(push), &push);
+                    bound = true;
+                }
+                const VkDeviceSize offset = 0;
+                vkCmdBindVertexBuffers(cmd, 0, 1, &fd.vertex_buffer, &offset);
+                vkCmdBindIndexBuffer(cmd, fd.index_buffer, 0, VK_INDEX_TYPE_UINT32);
+                // The cascade's surviving instances: indirect commands per
+                // level and submesh.
+                culler_.draw(cmd, c, fd.draw, half);
+            }
+        };
+        draw_opaque(pipeline_, CullHalf::solid);
         for (const ShadowCasterFn& extra : frame_extra_) {
             if (extra) extra(cmd, c, cascades_address_);
         }
         // Alpha-tested casters after the opaque ones (no early depth test).
         draw_material_casters(cmd, masked_pipeline_, frame_masked_, c);
+        // R9.4.2: casters fading out over their caster distance's last
+        // metres, dithered.
+        draw_opaque(dithered_pipeline_, CullHalf::fading);
+        draw_material_casters(cmd, masked_dithered_pipeline_, frame_masked_, c, CullHalf::fading);
         vkCmdEndRendering(cmd);
     }
 }
