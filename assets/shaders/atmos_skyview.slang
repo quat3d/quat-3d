@@ -8,8 +8,11 @@
 
 import atmosphere;
 
+// Mirrors SkyViewPush in atmosphere_pass.cpp.
 struct PushConstants {
     float4 sun_direction; // xyz: TOWARD the sun (y up), w unused
+    float4 view;          // x: the camera's distance from the planet centre (km; R26.4)
+    AtmosphereMedium medium;
 }
 [[vk::push_constant]] PushConstants pc;
 
@@ -33,7 +36,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float light_azimuth = 0.0;
     skyview_params_from_uv(uv, view_zenith, light_azimuth);
 
-    float r = ATMOS_VIEW_HEIGHT;
+    // From the camera's own altitude (R26.4): a camera kilometres up looks
+    // down through less air and sees the horizon dip. The LUT's uv mapping
+    // keeps the reference view height (consumers sample with it), so the
+    // texels between the two horizons hold rays of the other half; each
+    // texel is still exact for its direction.
+    float r = clamp(pc.view.x, ATMOS_GROUND_RADIUS + 1e-3, ATMOS_TOP_RADIUS - 1e-3);
     float3 sun = normalize(pc.sun_direction.xyz);
     float sun_zenith_cos = sun.y;
     float sun_zenith_sin = sqrt(saturate(1.0 - sun_zenith_cos * sun_zenith_cos));
@@ -50,7 +58,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
 
     float cos_theta = dot(dir, sun_local);
     float phase_r = rayleigh_phase(cos_theta);
-    float phase_m = mie_phase(cos_theta);
+    float phase_m = mie_phase(cos_theta, pc.medium.mie.w);
 
     float3 luminance = float3(0.0, 0.0, 0.0);
     float3 throughput = float3(1.0, 1.0, 1.0);
@@ -62,14 +70,13 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float rt = sqrt(r * r + t * t + 2.0 * r * t * mu);
         rt = clamp(rt, ATMOS_GROUND_RADIUS + 1e-4, ATMOS_TOP_RADIUS);
         float h = rt - ATMOS_GROUND_RADIUS;
-        MediumSample m = sample_medium(h);
+        MediumSample m = sample_medium(pc.medium, h);
         float3 step_trans = exp(-m.extinction * dt);
 
-        // Sun zenith at the sample: the camera sits at ground level and rays
-        // are short relative to the planet radius, so the camera's value is an
-        // excellent approximation (Hillaire's demo does the same for the
-        // ground-level sky-view).
-        float mu_sun_t = mu_sun_at;
+        // Sun zenith at the sample, on the curved planet (Hillaire 2020's
+        // IntegrateScatteredLuminance): a camera kilometres up sees rays
+        // long enough for the sun's elevation to change along them.
+        float mu_sun_t = clamp((r * mu_sun_at + t * cos_theta) / rt, -1.0, 1.0);
         float3 sun_trans = intersects_ground(rt, mu_sun_t)
                                ? float3(0.0, 0.0, 0.0)
                                : sample_transmittance(g_transmittance, g_samp, rt, mu_sun_t);

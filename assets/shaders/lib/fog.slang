@@ -105,19 +105,34 @@ public float3 fog_ambient(TextureCube irradiance, SamplerState samp, float3 flat
     return flat + 0.5 * (up + down) * intensity;
 }
 
-// The exponential height fog's optical depth along a ray from `origin`
-// (height y0) in direction `dir` over [t0, t1] (m), in closed form (the
-// usual analytic height fog; heights below the base are taken at the base).
+// The exponential height fog's optical depth along a ray from height y0 in
+// direction `dir_y` (the ray's vertical component) over [t0, t1] (m), in
+// closed form. The density is constant below the base and decays
+// exponentially above it; the integral is split at the base, so a ray that
+// climbs out of the uniform layer (a camera in a foggy valley looking up a
+// slope) is exact too (R26.4).
 public float height_fog_optical_depth(float4 height_fog, float y0, float dir_y, float t0, float t1) {
     if (height_fog.x <= 0.0 || t1 <= t0) return 0.0;
+    float d0 = height_fog.x;
     float k = height_fog.y;
-    float y_start = y0 + dir_y * t0;
-    float base = height_fog_extinction(height_fog, y_start);
-    float slope = k * dir_y;
+    float b = height_fog.z;
     float len = t1 - t0;
-    if (abs(slope) * len < 1e-4) return base * len;
-    if (y_start < height_fog.z && dir_y < 0.0) return base * len; // under the base, going down
-    return base * (1.0 - exp(-slope * len)) / slope;
+    float ya = y0 + dir_y * t0;
+    float yb = y0 + dir_y * t1;
+    float dy = abs(yb - ya);
+    if (dy < 1e-3) return height_fog_extinction(height_fog, 0.5 * (ya + yb)) * len;
+    float lo = min(ya, yb);
+    float hi = max(ya, yb);
+    // Integral of the density over height, then / |dy/dt|.
+    float below = max(min(hi, b) - lo, 0.0) * d0;
+    float above = 0.0;
+    if (hi > b) {
+        float a0 = max(lo, b) - b;
+        float a1 = hi - b;
+        above = k * (a1 - a0) < 1e-4 ? d0 * (a1 - a0)
+                                     : d0 * (exp(-k * a0) - exp(-k * a1)) / k;
+    }
+    return (below + above) * len / dy;
 }
 
 // The sun's transmittance through the air down to the camera's view height

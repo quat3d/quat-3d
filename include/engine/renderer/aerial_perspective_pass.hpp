@@ -10,8 +10,14 @@
 // their distance (distant terrain takes the haze of the air in front of
 // it), and the cloud march to its clouds. One instance per frame in flight:
 // the volume is rewritten every frame and read only within it.
+//
+// R26.4: the march starts at the camera's altitude over the curved planet,
+// takes the `atmosphere` settings' medium and carries the exponential
+// height fog from `fog_start_m` on (the froxel fog holds it nearer), so
+// distant terrain recedes into the same haze the sky shows.
 
 #include <array>
+#include <memory>
 #include <expected>
 #include <string>
 
@@ -19,6 +25,8 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/core/error.hpp"
+#include "engine/renderer/atmosphere_settings.hpp"
+#include "engine/renderer/ibl_pass.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
@@ -43,7 +51,42 @@ struct AerialPerspectiveInputs {
     float       moon_irradiance = 0.0F;
     VkImageView transmittance = VK_NULL_HANDLE; // AtmospherePass LUTs
     VkImageView multiscatter = VK_NULL_HANDLE;
+    // R26.4: the medium the LUTs were baked with, the camera in it, and the
+    // height fog (FogMedia's terms; extinction 0 = none).
+    AtmosphereMediumGpu medium = make_atmosphere_medium(AtmosphereSettings{});
+    float       camera_radius_km = atmosphere_camera_radius_km(AtmosphereSettings{}, 0.0F);
+    float       camera_y_m = 0.0F;
+    float       fog_extinction = 0.0F; // /m at and below the base
+    float       fog_height_falloff = 0.02F;
+    float       fog_base_height_m = 0.0F;
+    float       fog_anisotropy = 0.6F;
+    glm::vec3   fog_albedo{0.9F};
+    float       fog_start_m = 0.0F; // the fog begins at this distance along each ray
+    // The fog's light, as FogPass lights it (scene units): the directional
+    // light's radiance (through the transmittance at each sample), the flat
+    // ambient and the IBL diffuse cube x intensity (none: no cube).
+    glm::vec3   fog_sun_radiance{0.0F};
+    glm::vec3   fog_ambient{0.0F};
+    VkImageView irradiance = VK_NULL_HANDLE;
+    float       ibl_intensity = 0.0F;
+    float       sky_scale = 8.0F; // scene units per volume unit (AtmosphericsInputs::sky_scale)
 };
+
+// atmos_aerial.slang ApFrame (std140, 224 bytes).
+struct ApFrameGpu {
+    glm::mat4           inv_view_proj{1.0F};
+    glm::vec4           sun{0.0F};
+    glm::vec4           moon{0.0F};
+    glm::vec4           view{0.0F};
+    glm::vec4           height_fog{0.0F};
+    glm::vec4           fog_albedo{0.0F};
+    glm::vec4           fog_sun{0.0F};
+    glm::vec4           fog_ambient{0.0F};
+    AtmosphereMediumGpu medium{};
+};
+static_assert(sizeof(ApFrameGpu) == 224, "must match atmos_aerial.slang ApFrame");
+
+[[nodiscard]] ApFrameGpu make_ap_frame(const AerialPerspectiveInputs& in);
 
 class AerialPerspectivePass {
 public:
@@ -73,8 +116,10 @@ private:
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       layout_;
     rhi::ManagedPipeline           pipeline_;
-    std::array<std::uint32_t, 4>   slots_{};
+    std::array<std::uint32_t, 6>   slots_{};
+    std::unique_ptr<IblMaps>       fallback_ibl_; // a cube to bind without IBL
     rhi::DescriptorBuffer          frame_descriptor_;
+    rhi::GpuBuffer                 constants_; // ApFrameGpu, host-visible
     rhi::GpuImage                  volume_;
     rhi::ImageView                 volume_view_;
     rhi::Sampler                   sampler_;

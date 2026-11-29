@@ -13,16 +13,36 @@ public static const float ATMOS_TOP_RADIUS    = 6460.0; // km
 // until planetary-scale traversal exists).
 public static const float ATMOS_VIEW_HEIGHT = 6360.2; // km (200 m up)
 
+// Earth's default medium (Hillaire 2020, table 1; Bruneton & Neyret 2008).
 // Rayleigh: scattering only, exponential falloff (8 km scale height).
-static const float3 RAYLEIGH_SCATTER = float3(0.005802, 0.013558, 0.033100); // /km
+public static const float3 RAYLEIGH_SCATTER = float3(0.005802, 0.013558, 0.033100); // /km
 // Mie: scattering + absorption, 1.2 km scale height, Cornette-Shanks g.
-static const float  MIE_SCATTER    = 0.003996;
-static const float  MIE_ABSORB     = 0.004440;
+public static const float  MIE_SCATTER    = 0.003996;
+public static const float  MIE_ABSORB     = 0.004440;
 public static const float MIE_PHASE_G = 0.8;
 // Ozone: absorption only, tent profile centred at 25 km (15 km half-width).
-static const float3 OZONE_ABSORB = float3(0.000650, 0.001881, 0.000085);
+public static const float3 OZONE_ABSORB = float3(0.000650, 0.001881, 0.000085);
 
 public static const float ATMOS_PI = 3.14159265358979;
+
+// The atmosphere's medium (ROADMAP R26.4: the `atmosphere` render settings,
+// engine::renderer::AtmosphereMediumGpu, std140 / push-constant layout, 48
+// bytes). Every LUT and the aerial perspective volume take it, so a change
+// to the settings changes the sky, the haze and the sun's colour together.
+public struct AtmosphereMedium {
+    public float4 rayleigh; // rgb scattering at the ground (/km), w scale height (km)
+    public float4 mie;      // x scattering, y absorption at the ground (/km), z scale height (km), w phase g
+    public float4 ozone;    // rgb absorption at the layer's peak (/km), w unused
+}
+
+// Earth's defaults (what the settings default to).
+public AtmosphereMedium earth_atmosphere() {
+    AtmosphereMedium a;
+    a.rayleigh = float4(RAYLEIGH_SCATTER, 8.0);
+    a.mie = float4(MIE_SCATTER, MIE_ABSORB, 1.2, MIE_PHASE_G);
+    a.ozone = float4(OZONE_ABSORB, 0.0);
+    return a;
+}
 
 // Medium properties at altitude h (km above ground).
 public struct MediumSample {
@@ -31,16 +51,16 @@ public struct MediumSample {
     public float3 extinction;
 }
 
-public MediumSample sample_medium(float h) {
-    float rayleigh_density = exp(-h / 8.0);
-    float mie_density = exp(-h / 1.2);
+public MediumSample sample_medium(AtmosphereMedium a, float h) {
+    float rayleigh_density = exp(-h / max(a.rayleigh.w, 1e-3));
+    float mie_density = exp(-h / max(a.mie.z, 1e-3));
     float ozone_density = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
 
     MediumSample m;
-    m.rayleigh_scatter = RAYLEIGH_SCATTER * rayleigh_density;
-    m.mie_scatter = MIE_SCATTER * mie_density;
-    m.extinction = m.rayleigh_scatter + (MIE_SCATTER + MIE_ABSORB) * mie_density +
-                   OZONE_ABSORB * ozone_density;
+    m.rayleigh_scatter = a.rayleigh.rgb * rayleigh_density;
+    m.mie_scatter = a.mie.x * mie_density;
+    m.extinction = m.rayleigh_scatter + (a.mie.x + a.mie.y) * mie_density +
+                   a.ozone.rgb * ozone_density;
     return m;
 }
 
@@ -49,8 +69,7 @@ public float rayleigh_phase(float cos_theta) {
 }
 
 // Cornette-Shanks approximation for the Mie phase function.
-public float mie_phase(float cos_theta) {
-    float g = MIE_PHASE_G;
+public float mie_phase(float cos_theta, float g) {
     float g2 = g * g;
     float num = 3.0 * (1.0 - g2) * (1.0 + cos_theta * cos_theta);
     float den = 8.0 * ATMOS_PI * (2.0 + g2) * pow(1.0 + g2 - 2.0 * g * cos_theta, 1.5);

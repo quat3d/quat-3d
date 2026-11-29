@@ -45,6 +45,9 @@ struct AtmosphericsInputs {
     rhi::ResourceHandle fog;                 // FogPass volume; invalid: no froxel fog
     FogMedia            media{};             // height fog (analytic beyond the grid)
     bool                height_fog = false;  // apply the analytic height fog
+    // R26.4: the aerial perspective volume holds the height fog of opaque
+    // pixels; the analytic fog then applies to sky pixels only.
+    bool                height_fog_sky_only = false;
     VkImageView         irradiance = VK_NULL_HANDLE; // IBL diffuse cube (fog ambient)
     VkImageView         transmittance = VK_NULL_HANDLE; // atmosphere LUT (fog sun tint)
 };

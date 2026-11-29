@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{
-    CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams,
+    AtmosphereParams, CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams,
     MotionBlurParams, SkySource, TonemapParams,
 };
 
@@ -56,6 +56,7 @@ pub enum SettingsGroup {
     Ssr,
     Clouds,
     Fog,
+    Atmosphere,
     Dof,
     #[serde(rename = "motion_blur")]
     MotionBlur,
@@ -383,6 +384,9 @@ pub struct RenderSettingsSetParams {
     /// Volumetric fog: the height fog and fog volumes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fog: Option<FogParams>,
+    /// The air's medium: sky colour and aerial perspective (R26.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atmosphere: Option<AtmosphereParams>,
     /// Depth of field from the active camera's lens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dof: Option<DofParams>,
@@ -416,6 +420,7 @@ impl RenderSettingsSetParams {
             && self.ssr.is_none()
             && self.clouds.is_none()
             && self.fog.is_none()
+            && self.atmosphere.is_none()
             && self.dof.is_none()
             && self.motion_blur.is_none()
             && self.tonemap.is_none()

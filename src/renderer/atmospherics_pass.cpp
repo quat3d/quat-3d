@@ -123,7 +123,10 @@ std::expected<void, core::Error> AtmosphericsPass::add_to_graph(rhi::RenderGraph
     AtmosphericsGpu c;
     c.inv_view_proj = in.inv_view_proj;
     c.camera = glm::vec4(in.camera, 0.0F);
-    c.flags = {flag(has_ap), flag(has_clouds), flag(has_fog), flag(height_fog)};
+    // flags.w: 0 no analytic height fog, 1 on every pixel, 2 on sky pixels
+    // only (the AP volume carries it for surfaces, R26.4).
+    const float analytic_fog = !height_fog ? 0.0F : (in.height_fog_sky_only && has_ap ? 2.0F : 1.0F);
+    c.flags = {flag(has_ap), flag(has_clouds), flag(has_fog), analytic_fog};
     c.scale = {in.sky_scale * in.pre_exposure, in.pre_exposure, in.media.max_distance_m,
                in.irradiance != VK_NULL_HANDLE ? in.media.ibl_intensity : 0.0F};
     c.height_fog = {in.media.extinction, in.media.height_falloff, in.media.base_height_m,

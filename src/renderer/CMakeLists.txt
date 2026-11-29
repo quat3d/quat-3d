@@ -51,6 +51,8 @@ add_library(engine_renderer STATIC
     motion_history.cpp
     upscaler.cpp
     atmosphere_pass.cpp
+    atmosphere_settings.cpp
+    atmosphere_reference.cpp
     terrain_pass.cpp
     terrain_gpu_tiles.cpp
     terrain_synth_pass.cpp
@@ -62,6 +64,7 @@ add_library(engine_renderer STATIC
     cloud_reference.cpp
     volumetric_cloud_pass.cpp
     aerial_perspective_pass.cpp
+    aerial_perspective_frame.cpp
     fog_pass.cpp
     atmospherics_pass.cpp)
 target_link_libraries(engine_renderer PUBLIC

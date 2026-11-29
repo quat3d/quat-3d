@@ -320,7 +320,12 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // probe's (one step per frame, flipping when a cycle completes).
     const glm::vec3 sun_to = glm::vec3(fs.light.direction);
     if (atmosphere_) {
-        if (auto r = atmosphere_->add_skyview_update_to_graph(graph, sun_to); !r) {
+        // R26.4: the LUTs follow the `atmosphere` settings and the sky view
+        // the camera's altitude.
+        const engine::renderer::AtmosphereView atmos_view{
+            engine::renderer::make_atmosphere_medium(settings_.atmosphere),
+            engine::renderer::atmosphere_camera_radius_km(settings_.atmosphere, cam.position.y)};
+        if (auto r = atmosphere_->add_skyview_update_to_graph(graph, sun_to, atmos_view); !r) {
             std::fprintf(stderr, "[warn] sky-view update: %s\n", r.error().message.c_str());
         }
     }

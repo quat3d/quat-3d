@@ -1,5 +1,6 @@
-// environment.* (sun, clouds, sky source and HDRI).
+// environment.* (sun, clouds, atmosphere, fog, sky source and HDRI).
 
+#include <array>
 #include <cmath>
 #include <expected>
 #include <optional>
@@ -45,6 +46,11 @@ struct SunAngles {
 [[nodiscard]] const renderer::RenderSettingGroup& clouds_group() {
     return *renderer::find_render_setting_group("clouds");
 }
+
+// R26.4: the air's medium and the height fog are render-settings groups too
+// (same codec and ranges as render.settings.*), shown with the sky they
+// colour.
+constexpr std::array<const char*, 2> k_medium_groups = {"atmosphere", "fog"};
 
 // R21: the sky source and the HDRI's numbers are the render settings'
 // `environment` group; the HDRI file is scene data (services.set_hdri).
@@ -126,6 +132,13 @@ RpcResult environment_get(Context& ctx, const Json& params) {
                         ? scene::encode_render_setting_group(*ctx.services.render_settings,
                                                              clouds_group())
                         : Json(nullptr);
+    for (const char* group : k_medium_groups) {
+        out[group] = ctx.services.render_settings != nullptr
+                         ? scene::encode_render_setting_group(
+                               *ctx.services.render_settings,
+                               *renderer::find_render_setting_group(group))
+                         : Json(nullptr);
+    }
     out["sky"] = ctx.services.render_settings != nullptr
                      ? Json(std::string(renderer::sky_source_names[static_cast<std::size_t>(
                            renderer::sky_source(ctx.services.render_settings->environment))]))
@@ -161,6 +174,10 @@ RpcResult environment_set(Context& ctx, const Json& params) {
     core::JsonFields f(params, "");
     const Json* sun_json = f.raw("sun");
     const Json* clouds_in = f.raw("clouds");
+    std::array<const Json*, k_medium_groups.size()> medium_in{};
+    for (std::size_t i = 0; i < k_medium_groups.size(); ++i) {
+        medium_in[i] = f.raw(k_medium_groups[i]);
+    }
     const Json* sky_in = f.raw("sky");
     const Json* hdri_in = f.raw("hdri");
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
@@ -174,6 +191,17 @@ RpcResult environment_set(Context& ctx, const Json& params) {
         settings = *ctx.services.render_settings;
         if (auto ok = scene::apply_render_setting_group(*settings, clouds_group(), *clouds_in,
                                                         /*strict=*/true, "clouds");
+            !ok) {
+            return bad_params(ok.error().message);
+        }
+    }
+    for (std::size_t i = 0; i < k_medium_groups.size(); ++i) {
+        if (medium_in[i] == nullptr || medium_in[i]->is_null()) continue;
+        if (ctx.services.render_settings == nullptr) return unavailable("atmosphere control");
+        if (!settings) settings = *ctx.services.render_settings;
+        if (auto ok = scene::apply_render_setting_group(
+                *settings, *renderer::find_render_setting_group(k_medium_groups[i]),
+                *medium_in[i], /*strict=*/true, k_medium_groups[i]);
             !ok) {
             return bad_params(ok.error().message);
         }

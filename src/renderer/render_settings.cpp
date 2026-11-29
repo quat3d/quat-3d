@@ -7,6 +7,7 @@
 #include <string>
 #include <type_traits>
 
+#include "render_settings_atmosphere.hpp"
 #include "render_settings_fields.hpp"
 
 namespace engine::renderer {
@@ -35,6 +36,8 @@ constexpr std::array k_groups = {
     RenderSettingGroup{"ssr", "Reflections", "Screen-space reflections over the environment"},
     RenderSettingGroup{"clouds", "Clouds", "Volumetric cloud layer of the sky"},
     RenderSettingGroup{"fog", "Fog", "Volumetric height fog and fog volumes"},
+    RenderSettingGroup{"atmosphere", "Atmosphere",
+                       "The air's density and haze: sky colour and aerial perspective"},
     RenderSettingGroup{"dof", "Depth of field", "Bokeh blur from the camera's lens and focus"},
     RenderSettingGroup{"motion_blur", "Motion blur", "Blur along motion over the camera's shutter"},
     RenderSettingGroup{"tonemap", "Tonemapping", "HDR to display mapping"},
@@ -373,7 +376,8 @@ constexpr std::array k_core_fields = {
                       &field_ref<&S::fog, &FogSettings::max_distance_m>},
 };
 
-constexpr auto k_fields = concat_fields(k_core_fields, k_post_fields);
+constexpr auto k_fields =
+    concat_fields(concat_fields(k_core_fields, k_atmosphere_fields), k_post_fields);
 
 // Keys of the pre-R12 single shadow map (one orthographic box), still
 // accepted from older scene files and clients.

@@ -57,6 +57,7 @@ struct VolumetricsFrame {
     const engine::renderer::CloudShadowMap*  cloud_shadow = nullptr;
     const engine::renderer::ClusteredLights* lights = nullptr;
     const engine::renderer::FogSettings*     fog = nullptr;
+    const engine::renderer::AtmosphereSettings* atmosphere_settings = nullptr; // R26.4
     const entt::registry*                    registry = nullptr; // FogVolumes, SkyState
 };
 
