@@ -22,6 +22,7 @@
 #include "engine/renderer/fog_settings.hpp"
 #include "engine/renderer/post_settings.hpp"
 #include "engine/renderer/reflection_settings.hpp"
+#include "engine/renderer/lod_settings.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/upscaler_settings.hpp"
 
@@ -87,6 +88,7 @@ struct RenderSettings {
     TaaSettings      taa;
     UpscalerSettings upscaler; // R11: render scale mode, sharpness, backend
     CsmSettings      shadows;         // cascaded sun shadows (R12)
+    LodSettings      lod;             // instance levels of detail (R9.4.2)
     GtaoSettings     ao;              // ground-truth ambient occlusion (R12)
     ContactShadowSettings contact_shadows; // screen-space contact shadows (R12)
     IblSettings      ibl;

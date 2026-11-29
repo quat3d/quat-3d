@@ -2,8 +2,10 @@
 // material) across entities, per-instance frustum culling, pass routing.
 // Device-free: the meshes and materials are plain CPU-side assets.
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
@@ -17,6 +19,7 @@
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/renderer/motion_history.hpp"
+#include "engine/renderer/instance_lod.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/instanced_mesh.hpp"
 
@@ -320,4 +323,71 @@ TEST_F(InstancedMeshCollect, ShadowDistanceSplitsShadowDrawsOnly) {
     ASSERT_EQ(opaque.draws.size(), 1U);
     EXPECT_EQ(opaque.draws[0].shadow_distance, 0.0F);
     EXPECT_EQ(opaque.draws[0].instance_count, 7U);
+}
+
+TEST_F(InstancedMeshCollect, LodBiasSplitsDrawsInBothPasses) {
+    // R9.4.2: the GPU reads the LOD bias per draw.
+    make_entity(glm::mat4(1.0F), 4, glm::vec3(0.0F, 0.0F, -5.0F), {part(trunk, bark)});
+    const entt::entity coarse =
+        make_entity(glm::mat4(1.0F), 3, glm::vec3(2.0F, 0.0F, -5.0F), {part(trunk, bark)});
+    r.get<s::InstancedMesh>(coarse).lod_bias = 1.5F;
+    for (const s::InstancedPass pass : {s::InstancedPass::opaque, s::InstancedPass::shadow}) {
+        InstancedDrawList list;
+        s::append_instanced_draws(r, view_proj, pass, list);
+        ASSERT_EQ(list.draws.size(), 2U);
+        const bool biased_first = list.draws[0].lod_bias > 0.0F;
+        EXPECT_EQ(list.draws[biased_first ? 0 : 1].lod_bias, 1.5F);
+        EXPECT_EQ(list.draws[biased_first ? 0 : 1].instance_count, 3U);
+        EXPECT_EQ(list.draws[biased_first ? 1 : 0].lod_bias, 0.0F);
+    }
+}
+
+TEST_F(InstancedMeshCollect, LodKeysStayWithTheirPlacementsAsTheViewChanges) {
+    // R9.4.2: every (placement, part) keeps one history slot, so its LOD
+    // hysteresis and crossfade survive placements entering and leaving the
+    // view (which reorders the instance array).
+    const glm::mat4 crown_local = glm::translate(glm::mat4(1.0F), glm::vec3(0.0F, 2.0F, 0.0F));
+    const entt::entity e = make_entity(glm::mat4(1.0F), 20, glm::vec3(0.0F, 0.0F, -3.0F),
+                                       {part(trunk, bark), part(crown, bark, crown_local)});
+    engine::renderer::LodSlots slots;
+    const auto keys = [&](const glm::mat4& vp) {
+        slots.begin_frame();
+        InstancedDrawList list;
+        s::append_instanced_draws(r, vp, s::InstancedPass::opaque, list, nullptr, &slots);
+        // model translation -> (slot + 1, tag)
+        std::vector<std::pair<glm::vec3, glm::uvec2>> out;
+        for (const engine::renderer::InstanceData& d : list.instances) {
+            out.emplace_back(glm::vec3(d.model[3]), glm::uvec2(static_cast<std::uint32_t>(d.normal[2].w),
+                                                               static_cast<std::uint32_t>(d.normal[1].w)));
+        }
+        return out;
+    };
+    const auto all = keys(view_proj);
+    ASSERT_EQ(all.size(), 40U);
+    EXPECT_EQ(slots.capacity(), 40U);
+    std::set<std::uint32_t> distinct;
+    for (const auto& [p, k] : all) {
+        EXPECT_GT(k.x, 0U);
+        EXPECT_NE(k.y, 0U);
+        distinct.insert(k.x);
+    }
+    EXPECT_EQ(distinct.size(), 40U);
+    // A narrower view drops the near placements; the rest keep their slots.
+    const glm::mat4 narrow =
+        glm::perspective(glm::radians(60.0F), 1.0F, 12.0F, 100.0F) *
+        glm::lookAt(glm::vec3(0.0F), glm::vec3(0.0F, 0.0F, -1.0F), glm::vec3(0.0F, 1.0F, 0.0F));
+    const auto some = keys(narrow);
+    ASSERT_LT(some.size(), all.size());
+    ASSERT_GT(some.size(), 0U);
+    for (const auto& [p, k] : some) {
+        const auto same = std::find_if(all.begin(), all.end(), [&](const auto& a) {
+            return glm::all(glm::equal(a.first, p)) && a.second == k;
+        });
+        EXPECT_NE(same, all.end()) << "a placement changed its LOD slot";
+    }
+    // Removing the entity frees its range at the next frame.
+    r.destroy(e);
+    (void)keys(view_proj);
+    (void)keys(view_proj);
+    EXPECT_EQ(slots.owners(), 0U);
 }

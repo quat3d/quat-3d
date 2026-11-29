@@ -10,10 +10,12 @@
 //     optimisation,
 //     quantised attributes (KHR_mesh_quantization) and the meshopt codecs
 //     (EXT_meshopt_compression), optionally simplified to a lower level of
-//     detail first;
+//     detail first, and optionally given coarser levels of detail stored
+//     beside it (QUAT_mesh_lod, below);
 //   * materials: BLEND foliage optionally rewritten as alpha-tested MASK;
 //   * buffers compacted to what the output still references.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -26,6 +28,10 @@
 #include "engine/core/error.hpp"
 
 namespace engine::cook {
+
+// Most levels of detail a cooked primitive carries, LOD 0 included: the
+// runtime's asset::max_mesh_lods (engine/asset/mesh_asset.hpp).
+inline constexpr std::size_t max_lod_levels = 4;
 
 enum class BasisCodec : std::uint8_t { etc1s, uastc };
 
@@ -61,6 +67,20 @@ struct MeshCookOptions {
     // are kept and grown to keep its coverage, after Cook et al. 2007). 1 = off.
     float simplify_ratio     = 1.0F;
     float simplify_error     = 0.01F;
+    // Levels of detail stored beside the (possibly simplified) mesh, LOD 0
+    // included: 1 = none, up to max_lod_levels. Level l >= 1 keeps about
+    // lod_ratio[l] of LOD 0's triangles, reduced like --simplify: solid
+    // geometry within lod_error[l] (relative to the model's extent; a level
+    // the bound stops short keeps its shape and misses its budget), aggregate
+    // foliage thinned to a nested subset of LOD 0's cards, grown copies of
+    // which are appended to the vertex streams. Every level indexes the same
+    // vertex buffer; they are written as the primitive's QUAT_mesh_lod
+    // extension: {"levels": [{"indices": <accessor>, "error": <absolute
+    // error in POSITION units>}, ...]} (levels 1.., in order), listed in
+    // extensionsUsed only, so other viewers see LOD 0.
+    std::size_t                         lod_count = 1;
+    std::array<float, max_lod_levels>   lod_ratio{1.0F, 0.5F, 0.25F, 0.125F};
+    std::array<float, max_lod_levels>   lod_error{0.0F, 0.005F, 0.01F, 0.02F};
 };
 
 // Material rewrites applied before anything is cooked.
@@ -90,6 +110,8 @@ struct CookStats {
     std::uint32_t primitives_skipped = 0; // morph targets, shared streams, non-triangles
     std::uint64_t triangles_before   = 0; // of the cooked primitives (--simplify changes it)
     std::uint64_t triangles_after    = 0;
+    // Triangles of each level of detail (index = level; [0] = triangles_after).
+    std::array<std::uint64_t, max_lod_levels> lod_triangles{};
 };
 
 // Cooks `input` into `output` (.glb writes a binary glTF, anything else a

@@ -16,6 +16,7 @@
 // transmit (the background it refracts is already hazed).
 
 import instancing;
+import demote;
 import material; // PbrMaterialParams, MATERIAL_* flags, material_transform_uv
 import clustered_lights;
 import pbr;
@@ -165,7 +166,7 @@ float4 fragment_main(VsOut input) : SV_Target0 {
     // cutoff, fully covering above it.
     if ((g_params.flags & MATERIAL_ALPHA_MASK) != 0) {
         if (alpha < g_params.alpha_cutoff) {
-            discard;
+            demote_fragment();
         }
         alpha = 1.0;
     }

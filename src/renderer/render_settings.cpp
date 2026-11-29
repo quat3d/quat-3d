@@ -27,6 +27,8 @@ constexpr std::array k_groups = {
     RenderSettingGroup{"taa", "Anti-aliasing", "Temporal anti-aliasing"},
     RenderSettingGroup{"upscaler", "Upscaling", "Render resolution and temporal upscaling"},
     RenderSettingGroup{"shadows", "Shadows", "Cascaded sun shadow maps"},
+    RenderSettingGroup{"lod", "Level of detail",
+                       "Mesh detail by screen size, with hysteresis and a dithered crossfade"},
     RenderSettingGroup{"ao", "Ambient occlusion", "GTAO with bent normals"},
     RenderSettingGroup{"contact_shadows", "Contact shadows",
                        "Screen-space sun shadows for small detail"},
@@ -172,6 +174,10 @@ constexpr std::array k_core_fields = {
                       Csm::k_caster_min_texels.max, Csm{}.caster_min_texels, "texels",
                       "Casters smaller than this in a cascade's texels skip it; 0 = off",
                       &field_ref<&S::shadows, &Csm::caster_min_texels>},
+    RenderSettingDesc{"shadows", "lod_bias", "caster LOD bias",
+                      T::number, Csm::k_lod_bias.min, Csm::k_lod_bias.max, Csm{}.lod_bias, "",
+                      "Coarser caster detail per unit (halves the size LODs see); 0 = per texel",
+                      &field_ref<&S::shadows, &Csm::lod_bias>},
     RenderSettingDesc{"shadows", "debug_cascades", "show cascades", T::boolean, 0.0F, 1.0F, 0.0F,
                       "", "Tint each pixel by the cascade that shadows it",
                       &field_ref<&S::shadows, &Csm::debug_cascades>},
@@ -390,8 +396,41 @@ constexpr std::array k_core_fields = {
                       &field_ref<&S::night_sky, &NightSkySettings::scintillation>},
 };
 
-constexpr auto k_fields =
-    concat_fields(concat_fields(k_core_fields, k_atmosphere_fields), k_post_fields);
+// ---- lod (R9.4.2, instance_lod.hpp) ----
+using Lod = LodSettings;
+constexpr std::array k_lod_fields = {
+    RenderSettingDesc{"lod", "enabled", "enabled", T::boolean, 0.0F, 1.0F, 1.0F, "",
+                      "Draw coarser mesh levels as instances shrink on screen",
+                      &field_ref<&S::lod, &Lod::enabled>},
+    RenderSettingDesc{"lod", "screen_threshold_1", "LOD 1 below", T::number,
+                      Lod::k_screen_threshold.min, Lod::k_screen_threshold.max,
+                      Lod{}.screen_threshold_1, "screen",
+                      "Screen size (diameter / height) below which LOD 1 is drawn",
+                      &field_ref<&S::lod, &Lod::screen_threshold_1>},
+    RenderSettingDesc{"lod", "screen_threshold_2", "LOD 2 below", T::number,
+                      Lod::k_screen_threshold.min, Lod::k_screen_threshold.max,
+                      Lod{}.screen_threshold_2, "screen",
+                      "Screen size below which LOD 2 is drawn (at most LOD 1's)",
+                      &field_ref<&S::lod, &Lod::screen_threshold_2>},
+    RenderSettingDesc{"lod", "screen_threshold_3", "LOD 3 below", T::number,
+                      Lod::k_screen_threshold.min, Lod::k_screen_threshold.max,
+                      Lod{}.screen_threshold_3, "screen",
+                      "Screen size below which LOD 3 is drawn (at most LOD 2's)",
+                      &field_ref<&S::lod, &Lod::screen_threshold_3>},
+    RenderSettingDesc{"lod", "hysteresis", "hysteresis", T::number, Lod::k_hysteresis.min,
+                      Lod::k_hysteresis.max, Lod{}.hysteresis, "",
+                      "Relative band a size must cross past a threshold to change level",
+                      &field_ref<&S::lod, &Lod::hysteresis>},
+    RenderSettingDesc{"lod", "crossfade_frames", "crossfade", T::integer,
+                      static_cast<float>(Lod::k_crossfade_frames.min),
+                      static_cast<float>(Lod::k_crossfade_frames.max),
+                      static_cast<float>(Lod{}.crossfade_frames), "frames",
+                      "Frames a level change dithers over; 0 = switch at once",
+                      &field_ref<&S::lod, &Lod::crossfade_frames>},
+};
+
+constexpr auto k_fields = concat_fields(
+    concat_fields(concat_fields(k_core_fields, k_atmosphere_fields), k_lod_fields), k_post_fields);
 
 // Retired keys still accepted from older scene files and clients: the
 // pre-R12 single shadow map (one orthographic box) and the pre-R22.2.1

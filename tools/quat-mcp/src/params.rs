@@ -22,6 +22,7 @@ param_groups! {
     behavior,
     debug,
     input,
+    lod,
     physics,
     post,
     profile,

@@ -15,6 +15,7 @@
 // engine/asset/material_season.hpp bit for bit in the hashes.
 
 import material;
+import demote;
 __exported import pcg;
 
 public static const float LEAF_CELL_M = 0.15;
@@ -87,7 +88,7 @@ public struct SeasonalFoliage : ISeasonal {
     public static void drop(PbrMaterialParams p, SeasonInput s) {
         float density = look(p, s).a;
         if (seasonal_leaf_hash(s.object_pos, s.instance_hash) >= density) {
-            discard;
+            demote_fragment();
         }
     }
 }
