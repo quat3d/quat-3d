@@ -87,6 +87,24 @@ slices up to 96 km (quadratic spacing), for the sun and the moon. Opaque
 pixels take the haze of the air in front of them at their distance; the
 clouds at their transmittance-weighted depth. The sky already holds its own.
 
+### At range (R26.4, in progress)
+
+Design (R26.4 builds on the volume above):
+
+1. **Camera altitude.** The volume and the sky-view LUT integrate from the
+   camera's real altitude (world y plus `atmosphere.world_origin_altitude_m`)
+   over a curved planet, so a camera kilometres up sees the haze below it.
+2. **Height fog in the volume.** The exponential height fog joins the air in
+   the same march (sun and moon through the transmittance LUT at each
+   sample, Henyey-Greenstein phase, the multiple-scattering LUT as its
+   ambient). It starts where the froxel grid ends, so nothing is counted
+   twice. A 2D companion holds the fog along each sky ray; the sky-view LUT
+   already holds the air.
+3. **Parameters.** An `atmosphere` settings group (Rayleigh and Mie density
+   and scale height, Mie anisotropy, ozone) drives every LUT; a change
+   rebakes the static ones.
+4. **Coverage.** Transparents and particles sample the volume too.
+
 ## Volumetric fog
 
 **Froxel fog** (Wronski, SIGGRAPH 2014; Hillaire, SIGGRAPH 2015): a
