@@ -24,6 +24,17 @@ namespace engine::renderer {
 
 namespace {
 
+// Push-constant layout shared by every GBuffer program. The per-draw range
+// [k_draw_push_begin, k_draw_push_end) (last frame's skinned positions) is
+// re-pushed on its own when only it changes between draws. Namespace scope
+// rather than locals of the record lambda's enclosing function: MSVC reports
+// constexpr locals read only inside a [&] lambda as unreferenced (C4189).
+constexpr VkShaderStageFlags k_push_stages =
+    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+constexpr std::uint32_t k_draw_push_begin = offsetof(GBufferPushConstants, has_prev_positions);
+constexpr std::uint32_t k_draw_push_end = offsetof(GBufferPushConstants, camera);
+static_assert(k_draw_push_begin < k_draw_push_end);
+
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{std::move(what)});
 }
@@ -81,8 +92,7 @@ create_gbuffer_pipeline(rhi::PipelineCache& cache, const rhi::LoadedShader& prog
         {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(asset::Vertex, uv)},
         {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(asset::Vertex, tangent)},
     }};
-    const VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                                 sizeof(GBufferPushConstants)};
+    const VkPushConstantRange pc{k_push_stages, 0, sizeof(GBufferPushConstants)};
 
     rhi::GraphicsPipeline::CreateInfo info{};
     info.vertex = &program;
@@ -475,11 +485,6 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
             // re-push the (shared) constants and re-bind the material set.
             // The per-draw range (last frame's skinned positions) is re-pushed
             // when it changes.
-            constexpr VkShaderStageFlags k_push_stages =
-                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-            constexpr std::uint32_t k_draw_push_begin =
-                offsetof(GBufferPushConstants, has_prev_positions);
-            constexpr std::uint32_t k_draw_push_end = offsetof(GBufferPushConstants, camera);
             GBufferPushConstants push = frame_push_;
             const rhi::ManagedPipeline* bound_pipeline = nullptr;
             std::uint32_t bound_descriptor = std::numeric_limits<std::uint32_t>::max();
