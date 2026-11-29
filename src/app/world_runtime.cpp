@@ -23,6 +23,7 @@
 #include "engine/core/sim_clock.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "engine/scene/dynamic_mesh.hpp"
 #include "engine/scene/behavior.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/ground_placement.hpp"
@@ -353,6 +354,10 @@ void WorldRuntime::simulate_slice(engine::scene::Scene& scene, float sim_dt,
             engine::scene::character_system(scene.registry(), *demo_.physics_world, sim_dt);
         } else {
             QUAT_ZONE_C("physics_system", ProfileCategory::system);
+            if (dynamic_meshes_ != nullptr) {
+                engine::scene::dynamic_mesh_collider_system(scene.registry(), *demo_.physics_world,
+                                                            *dynamic_meshes_);
+            }
             engine::scene::physics_system(scene.registry(), *demo_.physics_world, sim_dt);
             engine::scene::publish_physics_events(*demo_.physics_world,
                                                   engine::core::event_ring());
@@ -389,6 +394,10 @@ void WorldRuntime::simulate_slice(engine::scene::Scene& scene, float sim_dt,
         }
         {
             QUAT_ZONE_C("physics_system", ProfileCategory::system);
+            if (dynamic_meshes_ != nullptr) {
+                engine::scene::dynamic_mesh_collider_system(scene.registry(), *play_physics_,
+                                                            *dynamic_meshes_);
+            }
             engine::scene::physics_system(scene.registry(), *play_physics_, sim_dt);
         }
         engine::scene::publish_physics_events(*play_physics_, engine::core::event_ring());
@@ -647,6 +656,7 @@ std::expected<void, engine::core::Error> WorldRuntime::begin_play(engine::scene:
     auto world = engine::physics::PhysicsWorld::create();
     if (!world) return std::unexpected(world.error());
     play_physics_ = std::move(*world);
+    if (dynamic_meshes_ != nullptr) play_meshes_ = dynamic_meshes_->snapshot(); // restored at Stop
     // Terrain joins the simulation as static Jolt height
     // fields matching the rendered surface (12.3/12.4).
     if (terrain_streamer_) {
@@ -675,6 +685,7 @@ std::expected<void, engine::core::Error> WorldRuntime::begin_play(engine::scene:
     if (scripts_) {
         engine::script::ScriptServices services = script_services_;
         services.physics = &*play_physics_;
+        services.dynamic_meshes = dynamic_meshes_;
         scripts_->set_services(std::move(services));
         if (auto started = scripts_->start(scene); !started) {
             std::fprintf(stderr, "[script][warn] scripts disabled: %s\n",
@@ -701,6 +712,10 @@ void WorldRuntime::end_play() {
     play_physics_.reset();
     terrain_bodies_.clear(); // died with the play world
     terrain_body_ = engine::physics::PhysicsWorld::invalid_body;
+    // Meshes the session added, changed or removed (scripts, remote) go back
+    // to how they were, as the restored components expect.
+    if (dynamic_meshes_ != nullptr && play_meshes_) dynamic_meshes_->restore(*play_meshes_);
+    play_meshes_.reset();
 }
 
 void WorldRuntime::invalidate_navmesh(const char* why) {

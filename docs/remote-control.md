@@ -1085,7 +1085,13 @@ hint to call `sim.play`. Entities are ids or unique names.
   Clock / Season / Climate inspectors and Sun / Time of Day / Weather
   sections) can move the world clock, its sun light, the season and the
   weather together, so they report all of them; `environment.set` reports
-  the sun it sets. The season system reports its discrete transitions:
+  the sun it sets. A remote dynamic mesh store write that succeeds
+  (`geometry.generate` with an `id`, `mesh.dynamic.set` /
+  `update_vertices` / `remove`) changes what every entity showing that mesh
+  draws, so it reports each of them as a `dynamic_mesh` change; a refused
+  write, or a remove that removed nothing, reports nothing. The same writes
+  from gameplay (the Lua `geometry` table, game modules) are not reported.
+  The season system reports its discrete transitions:
   a new season (the dominant weight), season year or local day marks the
   season entity, and a new weather period (`weather_auto`: say clear to
   rain) marks the weather entity and the season. That is a few events per
@@ -1095,7 +1101,7 @@ hint to call `sim.play`. Entities are ids or unique names.
   they regenerate on the next frame are derived output and are not reported
   separately, like any scatter regeneration. Not reported, by design: the simulation's continuous writes
   (physics and animation syncing `Transform`, script `set_position` /
-  velocities, the world clock, season and weather systems advancing time),
+  velocities, script and game-module dynamic mesh writes, the world clock, season and weather systems advancing time),
   which change every frame and are read with `debug_watch` /
   `physics_get` / `time.get` / `season.get`. Events are coalesced: at most one per
   entity and frame (`entity_created` wins over edits, an entity created and
@@ -1215,6 +1221,55 @@ apparent (refracted), topocentric. Event times are local ISO-8601 strings
 `"night"` when the Sun stays up / down). Illuminances are outside the
 atmosphere, at normal incidence (Sun: 133 334 lx / R²; Moon: Krisciunas &
 Schaefer 1991).
+
+## Runtime geometry (ROADMAP R23.2)
+
+Meshes generated at runtime live in the renderer's dynamic mesh store under
+string ids (1-128 printable ASCII characters, no spaces). An entity shows one
+with a `dynamic_mesh` component: `{mesh, generator?, material?, collider?}`.
+- `generator` is a generator spec (below). It runs when the store has no mesh
+  under `mesh`, and again whenever it is edited, so scene files keep it.
+- `material` holds the flat material fields of `primitive`: `color`,
+  `metallic`, `roughness`, `emissive_nits` (cd/m²), `shader`, `shader_params`.
+- `collider` is `none` or `mesh`: a static triangle-mesh body owned by the
+  entity, so ray casts return the entity.
+
+An entity cannot carry both `primitive` and `dynamic_mesh`.
+
+Uploads are spread over frames: at most a byte budget (8 MiB) is copied per
+frame. A mesh is drawn from the frame after its last copy, and until then the
+previous version keeps drawing. `resident` tells whether the latest version
+is the one being drawn. The same JSON surface is the Lua `geometry` table
+([`scripting.md`](scripting.md#geometry)), and docs/geometry.md has the
+generator spec schema.
+
+| Method | Params | Result |
+|---|---|---|
+| `geometry.generate` | `{spec, id?}` | with `id`: the stored mesh's info; without: `{vertices, triangles, bounds, hash}` only |
+| `geometry.polygon` | `{op, subject, clip?, delta?, join?, miter_limit?, arc_tolerance?, epsilon?, fill?}` | `{polygons: [{outer, holes}], area}` |
+| `mesh.dynamic.list` | — | `{meshes: [info], stats: {meshes, pending_uploads, pending_bytes, uploaded_bytes_last_frame, resident_bytes, frame_byte_budget}}` |
+| `mesh.dynamic.get` | `{id}` | info |
+| `mesh.dynamic.set` | `{id, positions, indices, normals?, uvs?, crease_angle?}` | info; normals (by crease angle, default 40°), box UVs and tangents are computed when absent |
+| `mesh.dynamic.update_vertices` | `{id, first, positions, normals?, crease_angle?=40}` | info; a region update: only the changed vertices' bytes are uploaded (without `normals`, they are recomputed around the moved vertices and tangents follow) |
+| `mesh.dynamic.remove` | `{id}` | `{removed}` |
+
+Info is `{id, version, resident_version, resident, vertices, triangles,
+bytes, bounds: {min, max}, hash}`. `hash` is a 16-hex-digit `mesh_hash`, and
+the same input gives the same hash on every platform.
+
+`geometry.polygon` takes polygons as `{outer: [[x, z], ...], holes: [[[x, z], ...], ...]}`.
+Its ops are `offset`, `union`, `intersect`, `subtract`, `xor`, `repair`
+(with `fill` `non_zero` or `even_odd`) and `simplify` (`epsilon` metres).
+`join` is `miter`, `round` or `square`. Results are canonical: outer rings
+counter-clockwise, holes clockwise, snapped to a 2^-16 m grid. Rings hold at
+most 4096 points, lists at most 64 polygons, and `subject` and `clip` at most
+16384 points together; a round
+offset whose `arc_tolerance` is too fine for its `delta` (over 1024 segments
+per turn) is refused, and the error names the finest tolerance allowed.
+
+Errors are `invalid_params` naming the field (`spec.polygon: ring 0 has 2
+points, needs at least 3`). The methods that need the store return
+`unavailable` when the engine runs without a renderer.
 
 ## Terrain edits (ROADMAP G19.1)
 

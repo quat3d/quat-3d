@@ -20,6 +20,7 @@ macro_rules! param_groups {
 param_groups! {
     behavior,
     debug,
+    geometry,
     input,
     lod,
     physics,

@@ -168,3 +168,53 @@ TEST(GeometryMesh, OptimizeKeepsTheTriangles) {
         next = std::max(next, i + 1);
     }
 }
+
+// A region update's normals match a full recompute, without changing the
+// topology: a smooth height-field grid (every position unique, so
+// compute_normals keeps one vertex per position), one vertex raised.
+TEST(GeometryMesh, UpdateNormalsMatchesAFullRecompute) {
+    constexpr int k = 6;
+    MeshData grid;
+    for (int z = 0; z < k; ++z) {
+        for (int x = 0; x < k; ++x) {
+            asset::Vertex v;
+            v.position = {static_cast<float>(x), 0.1F * static_cast<float>((x * 7 + z * 3) % 5), static_cast<float>(z)};
+            v.uv = {static_cast<float>(x), static_cast<float>(z)};
+            grid.vertices.push_back(v);
+        }
+    }
+    for (int z = 0; z + 1 < k; ++z) {
+        for (int x = 0; x + 1 < k; ++x) {
+            const auto i = static_cast<std::uint32_t>(z * k + x);
+            grid.indices.insert(grid.indices.end(), {i, i + k, i + 1, i + 1, i + k, i + k + 1});
+        }
+    }
+    const NormalOptions smooth{180.0F};
+    compute_normals(grid, smooth);
+    ASSERT_EQ(grid.vertices.size(), static_cast<std::size_t>(k * k)); // no splits
+    ASSERT_OK(compute_tangents(grid));
+    ASSERT_EQ(grid.vertices.size(), static_cast<std::size_t>(k * k));
+
+    MeshData moved = grid;
+    const std::uint32_t centre = 2 * k + 3;
+    moved.vertices[centre].position.y += 0.8F;
+    const VertexRange changed = update_normals(grid, moved, VertexRange{centre, 1}, smooth);
+    EXPECT_LE(changed.first, centre);
+    EXPECT_GE(changed.first + changed.count, centre + 1);
+    EXPECT_EQ(moved.indices, grid.indices); // topology untouched
+    ASSERT_EQ(moved.vertices.size(), grid.vertices.size());
+
+    MeshData expected = moved;
+    compute_normals(expected, smooth);
+    ASSERT_EQ(expected.vertices.size(), moved.vertices.size());
+    for (const asset::Vertex& want : expected.vertices) {
+        const auto it = std::find_if(moved.vertices.begin(), moved.vertices.end(),
+                                     [&](const asset::Vertex& v) { return v.position == want.position; });
+        ASSERT_NE(it, moved.vertices.end());
+        EXPECT_NEAR(glm::length(it->normal - want.normal), 0.0F, 1e-5F) << "at " << want.position.x << ", " << want.position.z;
+        EXPECT_NEAR(glm::dot(glm::vec3(it->tangent), it->normal), 0.0F, 1e-5F);
+        EXPECT_NEAR(glm::length(glm::vec3(it->tangent)), 1.0F, 1e-5F);
+    }
+    // Vertices away from the move are not in the range and keep their normals.
+    EXPECT_EQ(moved.vertices[0].normal, grid.vertices[0].normal);
+}

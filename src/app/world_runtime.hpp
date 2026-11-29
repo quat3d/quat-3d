@@ -38,6 +38,7 @@
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/remote/world_commands.hpp" // TerrainStatus
 #include "engine/rhi/gpu_allocator.hpp"
+#include "engine/scene/dynamic_mesh.hpp"
 #include "engine/scene/animation_system.hpp"
 #include "engine/scene/navigation.hpp"
 #include "engine/script/script_runtime.hpp"
@@ -193,6 +194,13 @@ public:
         return const_cast<engine::physics::PhysicsWorld*>(std::as_const(*this).simulated_physics());
     }
 
+    // Runtime-generated meshes whose static colliders the physics steps keep
+    // in sync (R23.2). May be null (no dynamic mesh colliders).
+    void set_dynamic_meshes(engine::scene::DynamicMeshStore* store) {
+        dynamic_meshes_ = store;
+        modules_.set_dynamic_meshes(store); // G17.1 modules' Services
+    }
+
     // ---- Navmesh / terrain -------------------------------------------------
     // A navmesh describes the geometry it was baked from: drop it when that
     // changes (scene load, terrain regeneration) and re-arm the auto-bake.
@@ -299,6 +307,9 @@ private:
         terrain_bodies_; // streamed tiles' play-mode physics bodies
 
     engine::scene::GroundHeightFn  ground_height_at_;
+    engine::scene::DynamicMeshStore* dynamic_meshes_ = nullptr;
+    // The store as it was at Play, restored at Stop (R23.2).
+    std::optional<engine::scene::DynamicMeshStore::Snapshot> play_meshes_;
     engine::scene::FootGroundProbe foot_probe_;
     std::vector<std::uint32_t>     probe_owners_; // foot_probe_ scratch: owners to skip
     std::optional<AudioRuntime>   audio_;

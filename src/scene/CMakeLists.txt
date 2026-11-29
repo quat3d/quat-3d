@@ -71,7 +71,13 @@ add_library(engine_scene STATIC
     season_api.cpp
     sun_source.cpp
     bounds.cpp
-    view_clip.cpp)
+    view_clip.cpp
+    dynamic_mesh_store.cpp
+    dynamic_mesh_upload.cpp
+    dynamic_mesh_resolve.cpp
+    dynamic_mesh_api.cpp
+    dynamic_mesh_physics.cpp
+    geometry_spec.cpp)
 # EnTT is PUBLIC: components.hpp exposes entt types (Parent/Children) to consumers.
 # engine_renderer is PUBLIC: scene.hpp's RenderCollectSystem fills a renderer
 # DrawItem list (no cycle — the renderer does not depend on the scene).
@@ -79,7 +85,7 @@ add_library(engine_scene STATIC
 # handle and the glTF loader extracts skins.
 target_link_libraries(engine_scene PUBLIC
     engine_flags engine_input engine_asset engine_rhi engine_renderer engine_animation engine_physics
-    engine_terrain engine_nav engine_audio engine_weather engine_astro engine_spline EnTT::EnTT)
+    engine_terrain engine_nav engine_audio engine_weather engine_astro engine_spline engine_geometry EnTT::EnTT)
 # fastgltf and stb (image decode) are implementation details of the loader.
 # nlohmann_json is PUBLIC: component_json.hpp exposes JSON values (the codec
 # shared by scene files and the remote-control API).
