@@ -12,8 +12,8 @@ import aerial_perspective;
 
 struct ApPush {
     float4 inv_view_proj[4]; // clip -> world (unjittered), glm columns
-    float4 sun;              // xyz unit toward the sun, w extra-atmospheric irradiance (rel.)
-    float4 moon;             // xyz unit toward the moon, w irradiance (rel., 0 = none)
+    float4 sun;              // xyz unit toward the sun, w irradiance (rel.) x output scale
+    float4 moon;             // xyz unit toward the moon, w likewise (0 = none)
 }
 [[vk::push_constant]] ApPush pc;
 

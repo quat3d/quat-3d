@@ -188,4 +188,42 @@ TEST(GpuVolumetricClouds, CoverageAndOvercastDarkenTheSky) {
     EXPECT_LT(overcast, 0.5F * scattered);
 }
 
+[[nodiscard]] glm::dvec3 sum_rgb(const HostImage& c) {
+    glm::dvec3 sum(0.0);
+    for (std::uint32_t y = 0; y < c.extent.height; ++y) {
+        for (std::uint32_t x = 0; x < c.extent.width; ++x) sum += glm::dvec3(glm::vec3(c.rgba16f(x, y)));
+    }
+    return sum;
+}
+
+// The clouds are stored scaled by the frame's pre-exposure, and their
+// history is rescaled to this frame's before the blend: an exposure jump
+// changes the stored clouds at once instead of ramping through ~1 /
+// k_cloud_temporal_blend frames (the neighbourhood clamp alone would pull
+// the stale history only to the box's edge).
+TEST(GpuVolumetricClouds, HistoryFollowsAPreExposureChange) {
+    QUAT_REQUIRE_GPU(g);
+    auto h = VolumetricsHarness::create(*g);
+    ASSERT_OK(h);
+    VolumetricsScene scene = cumulus_scene();
+    HostImage settled;
+    for (std::uint64_t f = 0; f < 24; ++f) {
+        auto out = (*h)->render(scene, f, 0.0F);
+        ASSERT_OK(out);
+        settled = out->clouds;
+    }
+    constexpr double k_jump = 16.0;
+    scene.pre_exposure = static_cast<float>(k_jump);
+    auto jumped = (*h)->render(scene, 24, 0.0F);
+    ASSERT_OK(jumped);
+    const glm::dvec3 before = sum_rgb(settled);
+    const glm::dvec3 after = sum_rgb(jumped->clouds);
+    for (int k = 0; k < 3; ++k) {
+        ASSERT_GT(before[k], 0.0) << "lit clouds, channel " << k;
+        EXPECT_NEAR(after[k] / before[k], k_jump, 0.02 * k_jump) << "channel " << k;
+    }
+    EXPECT_NEAR(mean_transmittance(jumped->clouds), mean_transmittance(settled), 2e-3F)
+        << "exposure scales the light, never the transmittance";
+}
+
 } // namespace

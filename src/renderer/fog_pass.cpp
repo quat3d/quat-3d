@@ -16,6 +16,12 @@ namespace engine::renderer {
 
 namespace {
 
+// A scale from the frame's exposure: anything but a finite positive value
+// (a frame without pre-exposure) is the identity.
+[[nodiscard]] float positive_or_one(float v) {
+    return std::isfinite(v) && v > 0.0F ? v : 1.0F;
+}
+
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{std::move(what)});
 }
@@ -281,7 +287,9 @@ std::expected<rhi::ResourceHandle, core::Error> FogPass::add_to_graph(rhi::Rende
         f.cloud_shadow_u = in.cloud_shadow->projection.u_axis;
         f.cloud_shadow_v = in.cloud_shadow->projection.v_axis;
     }
-    f.atmosphere = {in.transmittance != VK_NULL_HANDLE ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
+    const float pre = positive_or_one(in.pre_exposure);
+    f.atmosphere = {in.transmittance != VK_NULL_HANDLE ? 1.0F : 0.0F, pre,
+                    pre / positive_or_one(in.previous_pre_exposure), 0.0F};
     std::memcpy(constants_.mapped(), &f, sizeof(f));
     if (auto r = constants_.flush(0, sizeof(f)); !r) return std::unexpected(r.error());
     if (count > 0) {
@@ -365,7 +373,7 @@ std::expected<rhi::ResourceHandle, core::Error> FogPass::add_to_graph(rhi::Rende
                       fog_grid_z);
     });
     IntegratePush push;
-    push.params = {far_m, std::max(in.pre_exposure, 0.0F), 0.0F, 0.0F};
+    push.params = {far_m, 0.0F, 0.0F, 0.0F};
     (void)graph.add_pass("fog_integrate", rhi::PassType::compute)
         .reads(out_h, rhi::ResourceUsage::sampled_compute)
         .writes(integrated, rhi::ResourceUsage::storage_write)

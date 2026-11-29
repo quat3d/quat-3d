@@ -193,4 +193,60 @@ TEST(GpuVolumetricFog, StableAndDeterministic) {
     EXPECT_EQ(runs[0], runs[1]);
 }
 
+// Fog lit by the moon (~1e-6 of the daylight scale) under a night
+// pre-exposure: its scattering is stored pre-exposed, so it keeps fp16
+// precision (sigma_s L unexposed is ~1e-8 here, below fp16's smallest
+// subnormal, 6e-8) and composites as the same fog under daylight.
+TEST(GpuVolumetricFog, MoonlitFogKeepsPrecisionWhenPreExposed) {
+    QUAT_REQUIRE_GPU(g);
+    constexpr float k_night = 1.0e-6F;
+    const float     d = 150.0F;
+    VolumetricsScene s = fog_scene(0.02F, depth_at(d));
+    s.media.ambient = k_ambient * k_night;
+    s.pre_exposure = 1.0F / k_night;
+    auto h = VolumetricsHarness::create(*g);
+    ASSERT_OK(h);
+    auto out = (*h)->render(s, 0, 0.0F);
+    ASSERT_OK(out);
+    const glm::vec3 got = centre(out->composite);
+    const glm::vec3 want = expected(0.02F, d, 0.9F); // the background is pre-exposed already
+    for (int k = 0; k < 3; ++k) {
+        EXPECT_NEAR(got[k], want[k], 0.02F * want[k] + 2e-3F) << "channel " << k;
+    }
+}
+
+// The history is kept in the previous frame's pre-exposure and rescaled to
+// this frame's: a jump in exposure changes the stored fog at once, with no
+// ramp through the temporal blend (which would take ~1 / k_fog_temporal_blend
+// frames).
+TEST(GpuVolumetricFog, HistoryFollowsAPreExposureChange) {
+    QUAT_REQUIRE_GPU(g);
+    const float sigma = 0.01F;
+    const float d = 200.0F;
+    VolumetricsScene s = fog_scene(sigma, depth_at(d));
+    s.media.sun_radiance = glm::vec3(3.0F);
+    s.media.sun_to = glm::normalize(glm::vec3(0.3F, 0.4F, -1.0F));
+    auto h = VolumetricsHarness::create(*g);
+    ASSERT_OK(h);
+    HostImage settled;
+    for (std::uint64_t f = 0; f < 12; ++f) {
+        auto out = (*h)->render(s, f, 0.0F);
+        ASSERT_OK(out);
+        settled = out->composite;
+    }
+    constexpr float k_jump = 8.0F;
+    s.pre_exposure = k_jump;
+    auto jumped = (*h)->render(s, 12, 0.0F);
+    ASSERT_OK(jumped);
+    // The background is the same constant in both frames: compare the fog's
+    // own in-scattering.
+    const glm::vec3 behind = k_background * std::exp(-sigma * d);
+    const glm::vec3 before = centre(settled) - behind;
+    const glm::vec3 after = centre(jumped->composite) - behind;
+    for (int k = 0; k < 3; ++k) {
+        ASSERT_GT(before[k], 0.05F) << "the fog scatters light, channel " << k;
+        EXPECT_NEAR(after[k] / before[k], k_jump, 0.03F * k_jump) << "channel " << k;
+    }
+}
+
 } // namespace

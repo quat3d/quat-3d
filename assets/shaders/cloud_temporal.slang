@@ -19,7 +19,8 @@ struct CloudTemporal {
     float4 inv_view_proj[4];  // this frame, clip -> world (render jitter removed)
     float4 prev_view_proj[4]; // last frame, world -> clip (render jitter removed)
     float4 camera;            // xyz world position (m), w history valid (0/1)
-    float4 drift;             // xy cloud drift since last frame (m, world xz), z blend, w unused
+    float4 drift;             // xy cloud drift since last frame (m, world xz), z blend,
+                              // w this frame's output scale / last frame's
     float4 extent;            // xy cloud extent
 }
 ConstantBuffer<CloudTemporal> g_temporal;
@@ -81,6 +82,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             float2 prev_uv = clip.xy / clip.w * 0.5 + 0.5;
             if (all(prev_uv >= 0.0) && all(prev_uv <= 1.0)) {
                 float4 hist = g_history.SampleLevel(g_sampler, prev_uv, 0.0);
+                hist.rgb *= g_temporal.drift.w; // last frame's units -> this frame's
                 float hist_depth = g_history_depth.SampleLevel(g_sampler, prev_uv, 0.0).r;
                 hist = clamp(hist, box_min, box_max);
                 float alpha = g_temporal.drift.z;

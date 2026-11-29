@@ -46,12 +46,16 @@ struct VolumetricsScene {
     engine::renderer::FogMedia                 media{};
     std::vector<engine::renderer::FogVolumeGpu> volumes;
     glm::vec4  background{0.0F, 0.0F, 0.0F, 1.0F}; // HDR clear colour
+    // The frame's pre-exposure (R22.2.1): the volumes are stored scaled by
+    // it (the clouds and the aerial perspective in LUT units times it) and
+    // their histories are rescaled when it changes between frames.
+    float      pre_exposure = 1.0F;
 };
 
 // One frame's readbacks: the accumulated clouds (cloud extent) and the
 // composite over a constant background (render extent).
 struct VolumetricsFrame {
-    HostImage clouds;    // RGBA16F: rgb luminance (LUT units), a transmittance
+    HostImage clouds;    // RGBA16F: rgb luminance (LUT units x pre-exposure), a transmittance
     HostImage composite; // RGBA16F
 };
 
@@ -138,12 +142,15 @@ public:
         ai.extent = scene.extent;
         ai.inv_view_proj = glm::inverse(vp);
         ai.camera = scene.camera;
+        ai.pre_exposure = scene.pre_exposure;
+        const float prev_pre = has_prev_ ? prev_pre_exposure_ : scene.pre_exposure;
         if (scene.atmosphere) {
             r::AerialPerspectiveInputs api;
             api.inv_view_proj = glm::inverse(vp);
             api.sun_to = scene.sun_to;
             api.transmittance = atmosphere_->transmittance_view();
             api.multiscatter = atmosphere_->multiscatter_view();
+            api.output_scale = scene.pre_exposure;
             auto apv = ap_.add_to_graph(graph, api);
             if (!apv) return std::unexpected(apv.error());
             r::VolumetricCloudInputs ci;
@@ -162,6 +169,8 @@ public:
             ci.aerial_perspective = *apv;
             ci.transmittance = atmosphere_->transmittance_view();
             ci.skyview = atmosphere_->skyview_view();
+            ci.output_scale = scene.pre_exposure;
+            ci.history_rescale = scene.pre_exposure / prev_pre;
             auto cimg = clouds_.add_to_graph(graph, ci, *noise_);
             if (!cimg) return std::unexpected(cimg.error());
             ai.aerial_perspective = *apv;
@@ -177,6 +186,8 @@ public:
             fi.prev_camera = scene.camera;
             fi.frame_index = frame;
             fi.reset = !has_prev_;
+            fi.pre_exposure = scene.pre_exposure;
+            fi.previous_pre_exposure = prev_pre;
             auto fv = fog_.add_to_graph(graph, fi);
             if (!fv) return std::unexpected(fv.error());
             ai.fog = *fv;
@@ -184,6 +195,7 @@ public:
             ai.height_fog = scene.media.extinction > 0.0F;
         }
         prev_vp_ = vp;
+        prev_pre_exposure_ = scene.pre_exposure;
         prev_anchor_ = glm::vec2(layer.offset.x, layer.offset.y);
         has_prev_ = true;
         if (auto a = composite_.add_to_graph(graph, ai); !a) return std::unexpected(a.error());
@@ -236,6 +248,7 @@ private:
     std::shared_ptr<engine::renderer::FogHistory>   fog_history_;
     engine::renderer::FogPass                       fog_;
     glm::mat4 prev_vp_{1.0F};
+    float     prev_pre_exposure_ = 1.0F;
     glm::vec2 prev_anchor_{0.0F};
     bool      has_prev_ = false;
 };

@@ -1,5 +1,6 @@
 #include "engine/renderer/aerial_perspective_pass.hpp"
 
+#include <cmath>
 #include <utility>
 
 #include "compute_kernel.hpp"
@@ -86,8 +87,11 @@ AerialPerspectivePass::add_to_graph(rhi::RenderGraph& graph, const AerialPerspec
         VK_IMAGE_LAYOUT_UNDEFINED);
     ApPush push;
     push.inv_view_proj = in.inv_view_proj;
-    push.sun = {in.sun_to, in.sun_irradiance};
-    push.moon = {in.moon_to, in.moon_irradiance};
+    // In-scattering is linear in the lights: the output scale folds into them.
+    const float scale = std::isfinite(in.output_scale) && in.output_scale > 0.0F ? in.output_scale
+                                                                                : 1.0F;
+    push.sun = {in.sun_to, in.sun_irradiance * scale};
+    push.moon = {in.moon_to, in.moon_irradiance * scale};
     (void)graph.add_pass("aerial_perspective", rhi::PassType::compute)
         .writes(volume, rhi::ResourceUsage::storage_write)
         .execute([this, volume, push](rhi::PassContext& ctx) {

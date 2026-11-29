@@ -11,8 +11,8 @@
 //      form (lit by the ambient and the unshadowed sun);
 //   4. the integrated froxel fog (Wronski 2014 / Hillaire 2015) at the
 //      pixel's distance.
-// Each step is L = L_behind * T + S. Sky-unit terms (aerial perspective,
-// clouds) are scaled into the HDR's units by `scale.x`.
+// Each step is L = L_behind * T + S. The aerial perspective volume, the
+// clouds and the froxel fog are stored in the HDR's pre-exposed units.
 
 import aerial_perspective;
 import atmosphere;
@@ -24,7 +24,7 @@ struct Atmospherics {
     float4 inv_view_proj[4]; // clip -> world (jittered, as the HDR was rendered)
     float4 camera;           // xyz world (m), w unused
     float4 flags;            // x aerial perspective, y clouds, z froxel fog, w analytic height fog
-    float4 scale;            // x sky-unit -> HDR scale (incl. pre-exposure), y pre-exposure, z fog far (m), w IBL intensity
+    float4 scale;            // x unused, y pre-exposure, z fog far (m), w IBL intensity
     float4 height_fog;       // as FogFrame.height_fog
     float4 fog_albedo;       // rgb albedo
     float4 sun;              // xyz unit toward the light, w unused
@@ -64,17 +64,16 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float dist = sky ? 1.0e9 : length(to_p);
     float3 dir = normalize(to_p);
     float3 col = g_hdr[coord].rgb;
-    float sky_scale = g_comp.scale.x;
 
     if (g_comp.flags.x > 0.5 && !sky) {
         float4 ap = sample_aerial_perspective(g_ap, g_linear, uv, dist * 0.001);
-        col = col * ap.a + ap.rgb * sky_scale;
+        col = col * ap.a + ap.rgb;
     }
     if (g_comp.flags.y > 0.5) {
         float cloud_km = g_cloud_depth.SampleLevel(g_linear, uv, 0.0).r;
         if (sky || cloud_km * 1000.0 < dist) {
             float4 c = g_cloud.SampleLevel(g_linear, uv, 0.0);
-            col = col * c.a + c.rgb * sky_scale;
+            col = col * c.a + c.rgb;
         }
     }
     float far_m = g_comp.scale.z;
@@ -95,7 +94,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     }
     if (g_comp.flags.z > 0.5) {
         float4 f = sample_fog(g_fog, g_linear, uv, dist, far_m);
-        col = col * f.a + f.rgb; // pre-exposed by the integration
+        col = col * f.a + f.rgb;
     }
     g_hdr[coord] = float4(hdr_store(col), 1.0);
 }

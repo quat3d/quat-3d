@@ -1,5 +1,6 @@
 #include "engine/renderer/volumetric_cloud_pass.hpp"
 
+#include <cmath>
 #include <algorithm>
 #include <cstring>
 #include <utility>
@@ -14,6 +15,12 @@
 namespace engine::renderer {
 
 namespace {
+
+// A scale from the frame's exposure: anything but a finite positive value
+// (a frame without pre-exposure) is the identity.
+[[nodiscard]] float positive_or_one(float v) {
+    return std::isfinite(v) && v > 0.0F ? v : 1.0F;
+}
 
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{std::move(what)});
@@ -193,12 +200,14 @@ VolumetricCloudPass::add_to_graph(rhi::RenderGraph& graph, const VolumetricCloud
                     static_cast<float>(in.render_extent.width),
                     static_cast<float>(in.render_extent.height)};
     march.frame = {static_cast<float>(in.frame_index % 65536U),
-                   static_cast<float>(std::clamp(in.march_steps, 8, 96)), 0.0F, 0.0F};
+                   static_cast<float>(std::clamp(in.march_steps, 8, 96)),
+                   positive_or_one(in.output_scale), 0.0F};
     CloudTemporalGpu temporal;
     temporal.inv_view_proj = in.inv_view_proj;
     temporal.prev_view_proj = in.prev_view_proj;
     temporal.camera = glm::vec4(in.camera, hist.valid_ ? 1.0F : 0.0F);
-    temporal.drift = {in.drift_m.x, in.drift_m.y, k_cloud_temporal_blend, 0.0F};
+    temporal.drift = {in.drift_m.x, in.drift_m.y, k_cloud_temporal_blend,
+                      positive_or_one(in.history_rescale)};
     temporal.extent = {static_cast<float>(extent.width), static_cast<float>(extent.height), 0.0F,
                        0.0F};
     auto* bytes = static_cast<std::byte*>(constants_.mapped());
