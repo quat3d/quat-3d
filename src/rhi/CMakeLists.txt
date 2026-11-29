@@ -3,6 +3,7 @@
 # ---------------------------------------------------------------------------
 add_library(engine_rhi STATIC
     device.cpp
+    device_surface.cpp
     driver_info.cpp
     queue_selection.cpp
     swapchain.cpp

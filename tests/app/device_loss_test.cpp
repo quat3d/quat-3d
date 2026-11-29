@@ -125,6 +125,7 @@ public:
     VkResult submit(std::span<const VkSubmitInfo2>, VkFence) override {
         return VK_ERROR_DEVICE_LOST;
     }
+    VkResult present_queue_wait_idle() override { return VK_ERROR_DEVICE_LOST; }
 };
 
 TEST(DeviceLoss, DeviceLostFromTheFrameLoopWritesTheRecoveryFile) {
