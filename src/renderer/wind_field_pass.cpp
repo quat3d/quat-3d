@@ -28,7 +28,10 @@ WindFieldGpu pack_wind_field(const weather::WindFieldParams& p, glm::vec2 corner
                              float texel_m) {
     WindFieldGpu g;
     g.flow = {p.direction, p.speed, p.gustiness};
-    g.layers = {p.turbulence, p.gust_offset, p.swirl_offset, p.swirl_phase};
+    g.layers = {p.turbulence, p.swirl_offset, p.swirl_phase};
+    g.lattice_a = {p.lattice[0].direction, p.lattice[0].offset};
+    g.lattice_b = {p.lattice[1].direction, p.lattice[1].offset};
+    g.blend = {p.lattice_blend, p.lattice_norm, 0.0F, 0.0F};
     // The same constants the CPU reference multiplies by (no GPU division).
     g.scales = {1.0F / weather::k_gust_along_m, 1.0F / weather::k_gust_across_m,
                 1.0F / weather::k_turbulence_m, 0.0F};

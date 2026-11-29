@@ -109,6 +109,7 @@ namespace quat::app {
 
 class GrassRuntime;
 class ParticleRuntime;
+class PrecipitationRuntime;
 
 // The scene's HDRI panorama (R21): its project-relative path and whether it
 // loaded (`error` says why not).
@@ -243,6 +244,8 @@ struct FrameInputs {
     float         sim_dt = 0.0F;
     // GPU particles (null: none); simulated on `sim_dt` (frozen while paused).
     ParticleRuntime* particles = nullptr;
+    // Rain / snow / lightning and the rain-occlusion map (R13.2; null: none).
+    PrecipitationRuntime* precipitation = nullptr;
 #ifdef ENGINE_EDITOR
     // Builds the editor UI (after the scene passes are declared) and returns
     // its draw data, drawn over the swapchain as the last pass.
@@ -419,7 +422,7 @@ private:
     [[nodiscard]] std::expected<engine::rhi::ResourceHandle, engine::core::Error>
     add_upscale(engine::rhi::RenderGraph& graph, const FrameScene& scene,
                 engine::rhi::ResourceHandle hdr, const engine::renderer::GBufferTargets& gbuffer,
-                VkExtent2D display);
+                VkExtent2D display, engine::rhi::ResourceHandle reactive = {});
     // ---- R20 cinematic post (frame_post.cpp) ------------------------------------
     // Depth of field and motion blur on the display-extent `hdr` (after the
     // upscaler); returns the image bloom and the tonemap continue from.

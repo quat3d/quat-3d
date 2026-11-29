@@ -31,6 +31,8 @@ set(GAME_WORLD_SOURCES
     device_loss.cpp
     grass_runtime.cpp
     particle_runtime.cpp
+    precipitation_lightning.cpp
+    precipitation_runtime.cpp
     nav_bake.cpp
     input_runtime.cpp
     fly_camera.cpp

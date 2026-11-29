@@ -84,40 +84,93 @@ constexpr std::uint32_t k_wrap = k_wind_lattice_period - 1U;
     return static_cast<float>(r);
 }
 
+[[nodiscard]] glm::vec2 heading_of(const WeatherState& s) {
+    const float heading = glm::radians(s.wind_dir_deg);
+    return {std::cos(heading), std::sin(heading)};
+}
+
+// Offset of the air's displacement in lattice cells along / across `dir`.
+[[nodiscard]] glm::vec2 lattice_offset(glm::dvec2 displacement, glm::vec2 dir) {
+    const glm::dvec2 d(static_cast<double>(dir.x), static_cast<double>(dir.y));
+    const double along = displacement.x * d.x + displacement.y * d.y;
+    const double across = displacement.y * d.x - displacement.x * d.y;
+    return {wrapped(along / static_cast<double>(k_gust_along_m)),
+            wrapped(across / static_cast<double>(k_gust_across_m))};
+}
+
+// The gust noise of one lattice (two octaves), in [0, 1).
+[[nodiscard]] float gust_noise(const GustLattice& l, glm::vec2 xz) {
+    constexpr float inv_gust_along = 1.0F / k_gust_along_m;
+    constexpr float inv_gust_across = 1.0F / k_gust_across_m;
+    const float along = xz.x * l.direction.x + xz.y * l.direction.y;
+    const float across = xz.y * l.direction.x - xz.x * l.direction.y;
+    const glm::vec2 g(along * inv_gust_along - l.offset.x, across * inv_gust_across - l.offset.y);
+    return 0.65F * value_noise2(g, 1U) + 0.35F * value_noise2(g * 2.0F + glm::vec2(17.0F, 29.0F), 2U);
+}
+
 } // namespace
+
+void WindAdvection::advance(const WeatherState& state, float dt) {
+    const WeatherState s = sanitized(state);
+    const glm::vec2 dir = heading_of(s);
+    if (!oriented) {
+        lattice_a = dir;
+        lattice_b = dir;
+        blend = 1.0F;
+        oriented = true;
+    }
+    if (!(dt > 0.0F)) return;
+    displacement_m += glm::dvec2(dir) * (static_cast<double>(s.wind_speed) * static_cast<double>(dt));
+    time_s += static_cast<double>(dt);
+    if (blend < 1.0F) {
+        blend = std::min(1.0F, blend + dt / k_lattice_fade_s);
+    } else if (glm::dot(dir, lattice_b) < std::cos(glm::radians(k_lattice_reorient_deg))) {
+        lattice_a = lattice_b;
+        lattice_b = dir;
+        blend = 0.0F;
+    }
+}
 
 WindFieldParams wind_field_params(const WeatherState& state, const WindAdvection& clock) {
     const WeatherState s = sanitized(state);
     WindFieldParams p;
-    const float heading = glm::radians(s.wind_dir_deg);
-    p.direction = {std::cos(heading), std::sin(heading)};
+    p.direction = heading_of(s);
     p.speed = s.wind_speed;
     p.gustiness = s.gustiness;
     p.turbulence = s.turbulence;
-    p.gust_offset = wrapped(clock.distance_m / static_cast<double>(k_gust_along_m));
-    p.swirl_offset = wrapped(clock.distance_m / static_cast<double>(k_turbulence_m));
+    const glm::vec2 dir_a = clock.oriented ? clock.lattice_a : p.direction;
+    const glm::vec2 dir_b = clock.oriented ? clock.lattice_b : p.direction;
+    const float w = clock.oriented ? std::clamp(clock.blend, 0.0F, 1.0F) : 1.0F;
+    p.lattice[0] = {dir_a, lattice_offset(clock.displacement_m, dir_a)};
+    p.lattice[1] = {dir_b, lattice_offset(clock.displacement_m, dir_b)};
+    p.lattice_blend = w;
+    p.lattice_norm = 1.0F / std::sqrt((1.0F - w) * (1.0F - w) + w * w);
+    const double swirl = static_cast<double>(k_turbulence_m);
+    p.swirl_offset = {wrapped(clock.displacement_m.x / swirl), wrapped(clock.displacement_m.y / swirl)};
     p.swirl_phase = wrapped(clock.time_s / static_cast<double>(k_turbulence_evolve_s));
     return p;
 }
 
 WindSample sample_wind(const WindFieldParams& p, glm::vec2 xz) {
-    constexpr float inv_gust_along = 1.0F / k_gust_along_m;
-    constexpr float inv_gust_across = 1.0F / k_gust_across_m;
     constexpr float inv_swirl = 1.0F / k_turbulence_m;
     const glm::vec2 dir = p.direction;
-    const float along = xz.x * dir.x + xz.y * dir.y;
-    const float across = xz.y * dir.x - xz.x * dir.y;
 
-    // Gust fronts: bands across the wind sweeping downwind.
-    const glm::vec2 g(along * inv_gust_along - p.gust_offset, across * inv_gust_across);
-    const float n = 0.65F * value_noise2(g, 1U) +
-                    0.35F * value_noise2(g * 2.0F + glm::vec2(17.0F, 29.0F), 2U);
+    // Gust fronts: bands across the wind sweeping downwind. While a new
+    // lattice fades in, the two are blended preserving the noise's variance
+    // (Heitz & Neyret 2018), so the fronts do not wash out mid-fade.
+    const float w = p.lattice_blend;
+    float dn = gust_noise(p.lattice[1], xz) - 0.5F;
+    if (w < 1.0F) {
+        dn = ((gust_noise(p.lattice[0], xz) - 0.5F) * (1.0F - w) + dn * w) * p.lattice_norm;
+    }
+    const float n = 0.5F + dn;
     const float t = std::clamp((n - 0.5F) * 3.5714286F, 0.0F, 1.0F);
     const float front = t * t * (3.0F - 2.0F * t);
     const float gust = 1.0F + p.gustiness * (1.6F * front - 0.35F);
 
-    // Turbulence: an evolving swirl drifting with the mean flow.
-    const glm::vec3 q(along * inv_swirl - p.swirl_offset, across * inv_swirl, p.swirl_phase);
+    // Turbulence: an evolving, isotropic swirl drifting with the air.
+    const glm::vec3 q(xz.x * inv_swirl - p.swirl_offset.x, xz.y * inv_swirl - p.swirl_offset.y,
+                      p.swirl_phase);
     const float sx = value_noise3(q, 3U) * 2.0F - 1.0F;
     const float sz = value_noise3(q, 4U) * 2.0F - 1.0F;
     const float sv = value_noise3(q, 5U) * 2.0F - 1.0F;
@@ -135,7 +188,8 @@ WindSample sample_wind(const WindFieldParams& p, glm::vec2 xz) {
 glm::vec3 wind_at(const WeatherState& state, const glm::vec3& position, double time_s) {
     const WeatherState s = sanitized(state);
     WindAdvection clock;
-    clock.distance_m = static_cast<double>(s.wind_speed) * time_s;
+    clock.advance(s, 0.0F); // orients both lattices along the heading
+    clock.displacement_m = glm::dvec2(heading_of(s)) * (static_cast<double>(s.wind_speed) * time_s);
     clock.time_s = time_s;
     return sample_wind(wind_field_params(s, clock), {position.x, position.z}).velocity;
 }

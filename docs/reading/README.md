@@ -292,6 +292,29 @@ items G18, R23, R9.5, G19, R24; the Cozy Builder game, G16).
 | 🔧 | **An Image Synthesizer** — Perlin, SIGGRAPH 1985 (fractal noise sums) and **Improving Noise** — Perlin, SIGGRAPH 2002 (quintic fade). [DOI 1985](https://doi.org/10.1145/325165.325247) · [DOI 2002](https://doi.org/10.1145/566654.566636) | R23.1 stone displacement, `src/geometry/stone.cpp` |
 | 🔧 | **Fast Splittable Pseudorandom Number Generators** — Steele, Lea, Flood, OOPSLA 2014 (SplitMix64). [DOI](https://doi.org/10.1145/2660193.2660195) | R23.1 seeded stones |
 
+## Weather: rain, snow & lightning
+
+ROADMAP R13.2 (precipitation): `engine/weather/precipitation.hpp`,
+`rain_occlusion.hpp`, `lightning.hpp`, `precipitation_pass.hpp`.
+
+| | Reading | In quat-3d |
+|---|---|---|
+| 🔧 | **Artist-directable real-time rain rendering in city environments** — Tatarchuk, SIGGRAPH 2006 course *Advanced Real-Time Rendering in 3D Graphics and Games* (the ATI Toy Shop demo). The rain-occlusion map, composite rain layers, splashes. | `RainOcclusionPass`, the far sheets in `precipitation_draw.slang`, splash placement (R13.2) |
+| 🔧 | **Shadow Mapping Summary – Part 1** — Castaño, 2013 (optimised PCF: a tent filter over the texel grid weighted by the sub-texel position) [ludicon.com](http://www.ludicon.com/castano/blog/articles/shadow-mapping-summary-part-1/); **Shadow Map Antialiasing** — Bunnell & Pellacini, *GPU Gems* ch. 11 (2004). | The rain-occlusion lookup `rain_exposure` in `lib/weather_surface.slang` |
+| 🔧 | **Photorealistic rendering of rain streaks** — Garg & Nayar, SIGGRAPH 2006. A streak's brightness is the share of the exposure its drop spends in a pixel. [Columbia CAVE](https://www.cs.columbia.edu/CAVE/projects/rain_ren/) | Rain streak alpha in `precipitation_draw.slang` |
+| 🔧 | **Rendering falling rain and snow** — Wang & Wade, SIGGRAPH 2004 sketch (scrolling textures on a double cone around the camera). | Far rain / snow sheets |
+| 🔧 | **The distribution of raindrops with size** — Marshall & Palmer, J. Meteorology 5 (1948); **Doppler radar characteristics of precipitation at vertical incidence** — Atlas, Srivastava & Sekhon, Rev. Geophys. 11 (1973). Drop sizes and fall speeds. | `marshall_palmer_lambda`, `drop_terminal_velocity` |
+| 🔧 | **Fall speeds and masses of solid precipitation particles** — Locatelli & Hobbs, JGR 79 (1974); **Snow size spectra and radar reflectivity** — Sekhon & Srivastava, J. Atmos. Sci. 27 (1970); **Fall patterns and fall velocities of rimed ice crystals / snowflakes** — Zikmunda & Vali, J. Atmos. Sci. 29 (1972). | Snowflake sizes, fall speeds and flutter |
+| 🔧 | **Temperature and pressure dependence of the rain-snow phase transition over land and ocean** — Dai, GRL 35 (2008). | `snow_frequency`, sleet (`snow_share`) |
+| 🔧 | **Water drop 2b – Dynamic rain and its effects** — Lagarde, 2013 blog series. Rain ripples on puddles, wet surfaces. [seblagarde.wordpress.com](https://seblagarde.wordpress.com/2013/01/03/water-drop-2b-dynamic-rain-and-its-effects/) | `rain_ripple_slope` in `lib/weather_surface.slang` |
+| 🔧 | **Phone-wire AA** — Persson (Humus), 2011. Keep thin lines at least a pixel wide and move the coverage into alpha. | Rain streak width |
+| 🔧 | **Visual simulation of lightning** — Reed & Wyvill, SIGGRAPH 1994 (random-walk channel with ~16 degree turns and branching). | `build_bolt` |
+| 🔧 | **Allard's law** — the illuminance a point light gives through haze, E = I·T/d² with T = exp(−σd) (CIE S 017/E:2020 *ILV: International Lighting Vocabulary*; Middleton, *Vision through the Atmosphere*, 1952). A light outranges a dark object's Koschmieder visibility through its brightness, not a smaller extinction. | The bolt channel's attenuation and scattered halo in `precipitation_draw.slang` |
+| 🔧 | **Lightning: Physics and Effects** — Rakov & Uman, Cambridge 2003 (return strokes 40-100 ms apart). | `lightning_flash` |
+| 🔧 | **Acoustics of thunder: a quasilinear model for tortuous lightning** — Ribner & Roy, JASA 72 (1982). | `scripts/gen-thunder.py` |
+| 🔧 | **On histogram-preserving blending for randomized texture tiling** — Burley, JCGT 2019; **High-performance by-example noise using a histogram-preserving blending operator** — Heitz & Neyret, HPG 2018. Variance-preserving blend of two noise layers. | The wind field's gust-lattice cross-fade (`wind_common.slang`) |
+| 🔧 | **Water flow in Portal 2** — Vlachos, SIGGRAPH 2010 course. Two phases of a flow-advected texture cross-faded so neither stretches. | Gust-lattice reorientation (`WindAdvection`) |
+
 ## Seasons, snow & ambient life
 
 Design: [`docs/design/cozy-builder.md` §4.14](../design/cozy-builder.md#414-seasons-r25) (R25) and §5.16 (G16.10).

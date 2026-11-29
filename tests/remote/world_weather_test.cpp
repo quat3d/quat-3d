@@ -21,7 +21,7 @@ bool contains(const std::string& haystack, const std::string& needle) {
 
 class WorldWeather : public quat::test::WorldCommands {
 protected:
-    w::WindAdvection clock{.distance_m = 250.0, .time_s = 50.0};
+    w::WindAdvection clock{.displacement_m = {250.0, 40.0}, .time_s = 50.0};
     void SetUp() override {
         services.wind_clock = [this] { return clock; };
         register_commands();

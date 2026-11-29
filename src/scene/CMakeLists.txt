@@ -39,6 +39,7 @@ add_library(engine_scene STATIC
     material_override.cpp
     render_settings_json.cpp
     physics_settings.cpp
+    weather_api.cpp
     weather_json.cpp
     weather_frame.cpp
     audio_system.cpp
