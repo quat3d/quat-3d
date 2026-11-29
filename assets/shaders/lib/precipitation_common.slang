@@ -32,7 +32,7 @@ public struct PrecipFrame {
     public float4 sun_direction;    // xyz toward the sun
     public float4 sun_color;        // rgb x intensity x cloud transmission
     public float4 screen;           // width, height, 1 / width, 1 / height
-    public float4 layer_centre[2];  // xyz box centre, w hidden within this XZ radius
+    public float4 layer_centre[2];  // xyz box centre, w unused
     public float4 layer_half[2];    // xyz half extents, w drawn size scale
     public uint4  layer_range;      // base 0, active 0, base 1, active 1
     public float4 micro;            // snow share, melt, rain lambda, snow lambda
@@ -60,7 +60,7 @@ public static const float FLAKE_MIN_MM = 1.0;
 public static const float FLAKE_MAX_MM = 14.0;
 public static const float FLAKE_PER_MELTED = 4.0; // flake / melted-equivalent diameter
 public static const float SPLASH_CELL_M = 0.5;
-public static const uint  SPLASH_GRID = 48;
+public static const uint  SPLASH_GRID = 64; // engine::weather::k_splash_grid
 
 // A glm column-major matrix applied column by column.
 public float4 precip_cols(float4 c0, float4 c1, float4 c2, float4 c3, float4 v) {
@@ -196,6 +196,21 @@ int window_cell(int b, int s) {
         d += g;
     }
     return b + d;
+}
+
+// engine::weather::splash_window_fade: 1 inside, 0 before the window's edge.
+public float splash_window_fade(int2 cell, int2 base) {
+    float half = float(SPLASH_GRID) * 0.5;
+    float2 c = float2(cell - base) + 0.5 - half;
+    return 1.0 - smoothstep(0.7, 0.95, max(abs(c.x), abs(c.y)) / half);
+}
+
+// engine::weather::particle_layer_fade: the near layer (0) fades out over its
+// box's outer 20 %, the mid layer (1) fades in over that band and out over
+// its own box's outer 20 %.
+public float box_edge(float3 p, float3 centre, float3 half) {
+    float3 r = abs(p - centre) / half;
+    return max(max(r.x, r.z), r.y);
 }
 
 public int2 splash_cell(uint slot, int2 base) {

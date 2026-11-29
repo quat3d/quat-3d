@@ -1,7 +1,7 @@
 Strike lightning on the next rendered frame: a branching bolt from the cloud base to the ground, a flash that lights the scene and the sky, and thunder that arrives after the sound's travel time (about 3 s per km).
 
 Every field is optional:
-- `seed`: the bolt's shape and its flicker. The same seed gives the same strike.
+- `seed`: a whole number that sets the bolt's shape and flicker. The same seed gives the same strike. If you leave it out, each call draws a new bolt; the result's `seed` names it, so you can repeat it.
 - `bearing`: the world direction `[x, z]` from the camera. Omit it to strike ahead of the camera.
 - `distance_m`: 0 to 4000. Omit it for a random distance between 400 and 4000 m.
 

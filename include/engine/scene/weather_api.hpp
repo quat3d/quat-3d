@@ -5,6 +5,7 @@
 // `weather` table (src/script/script_api_weather.cpp), so both validate and
 // report alike. The reply shape is docs/remote-control.md "Weather".
 
+#include <cstdint>
 #include <expected>
 
 #include <entt/entity/fwd.hpp>
@@ -36,5 +37,9 @@ inline constexpr double k_max_weather_transition_s = 3600.0;
 
 // weather.strike: a lightning strike on the next rendered frame.
 void request_lightning(entt::registry& registry, const LightningRequest& request);
+
+// A seed for a strike asked for without one: a different bolt each call
+// (the same seed repeats a bolt).
+[[nodiscard]] std::uint32_t fresh_lightning_seed();
 
 } // namespace engine::scene

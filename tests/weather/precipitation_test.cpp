@@ -214,4 +214,69 @@ TEST(PrecipitationStep, SnowShareSetsTheKindAtRespawn) {
     EXPECT_EQ(w::generation(a), 5U);
 }
 
+// ---- Camera velocity for the streaks (review of #169) -----------------------
+
+TEST(StreakCameraVelocity, FollowsTheCameraAtPlausibleSpeeds) {
+    const glm::vec3 prev(0.0F, 1.7F, 0.0F);
+    const glm::vec3 v = w::streak_camera_velocity(&prev, prev + glm::vec3(0.1F, 0.0F, 0.0F), 0.02F);
+    EXPECT_NEAR(v.x, 5.0F, 1e-4F);
+    EXPECT_NEAR(v.y, 0.0F, 1e-6F);
+}
+
+TEST(StreakCameraVelocity, ACutGivesNoVelocity) {
+    // A 100 m teleport in one 16 ms frame (a respawn, a cinematic cut).
+    const glm::vec3 prev(0.0F, 1.7F, 0.0F);
+    const glm::vec3 v = w::streak_camera_velocity(&prev, prev + glm::vec3(100.0F, 0.0F, 0.0F), 0.016F);
+    EXPECT_EQ(v, glm::vec3(0.0F));
+    // Beyond the near box's half width even at a low frame rate.
+    // (20 m in 0.5 s is under the speed bound, but past the 14 m half width.)
+    const glm::vec3 slow = w::streak_camera_velocity(&prev, prev + glm::vec3(0.0F, 0.0F, 20.0F), 0.5F);
+    EXPECT_EQ(slow, glm::vec3(0.0F));
+}
+
+TEST(StreakCameraVelocity, FastMovesAreClamped) {
+    // 100 m/s: faster than the clamp, slower than a cut.
+    const glm::vec3 prev(0.0F);
+    const glm::vec3 v = w::streak_camera_velocity(&prev, glm::vec3(0.0F, 0.0F, 1.0F), 0.01F);
+    EXPECT_NEAR(glm::length(v), w::k_streak_max_camera_speed_mps, 1e-3F);
+    EXPECT_GT(v.z, 0.0F);
+}
+
+TEST(StreakCameraVelocity, NoHistoryOrNoTimeGivesNoVelocity) {
+    const glm::vec3 prev(0.0F);
+    EXPECT_EQ(w::streak_camera_velocity(nullptr, glm::vec3(1.0F), 0.016F), glm::vec3(0.0F));
+    EXPECT_EQ(w::streak_camera_velocity(&prev, glm::vec3(0.1F), 0.0F), glm::vec3(0.0F));
+}
+
+// ---- The near / mid layer hand-over (review of #169) --------------------------
+
+// Along the view axis from the camera to the mid box's fade, the two layers'
+// opacities sum to 1 (no band without particles), and the mid layer's larger
+// drops never show inside the near box's inner 80 %.
+TEST(PrecipitationLayerFade, TheLayersHandOverWithoutAGap) {
+    const glm::vec3 camera(3.0F, 1.7F, -2.0F);
+    const glm::vec3 forward = glm::normalize(glm::vec3(0.3F, -0.1F, -1.0F));
+    const glm::vec3 c0 = w::layer_centre(w::k_near_layer, camera, forward);
+    const glm::vec3 c1 = w::layer_centre(w::k_mid_layer, camera, forward);
+    const glm::vec3 h0 = w::k_near_layer.half_extents;
+    const glm::vec3 h1 = w::k_mid_layer.half_extents;
+    const glm::vec3 ahead = glm::normalize(glm::vec3(forward.x, 0.0F, forward.z));
+    for (float d = 0.5F; d < 50.0F; d += 0.25F) {
+        const glm::vec3 p = camera + ahead * d;
+        const float near_fade = w::particle_layer_fade(0, p, c0, h0, c1, h1);
+        const float mid_fade = w::particle_layer_fade(1, p, c0, h0, c1, h1);
+        if (w::box_edge(p, c1, h1) < 0.8F) {
+            EXPECT_NEAR(near_fade + mid_fade, 1.0F, 1e-5F) << d << " m ahead";
+        }
+        if (w::box_edge(p, c0, h0) < 0.8F) {
+            EXPECT_EQ(mid_fade, 0.0F) << d << " m ahead: inside the near box";
+        }
+    }
+    // Behind the camera too.
+    const glm::vec3 behind = camera - ahead * 10.0F;
+    EXPECT_NEAR(w::particle_layer_fade(0, behind, c0, h0, c1, h1) +
+                    w::particle_layer_fade(1, behind, c0, h0, c1, h1),
+                1.0F, 1e-5F);
+}
+
 } // namespace

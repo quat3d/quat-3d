@@ -317,15 +317,14 @@ VsOut vertex_particles(uint vid : SV_VertexID) {
     o.kind = 0u;
     uint layer = pc.layer;
     PrecipParticle p = g_particles[instance_index()];
-    float3 centre = g_frame.layer_centre[layer].xyz;
-    float3 half = g_frame.layer_half[layer].xyz;
-    float3 rel = p.position - centre;
-    float edge = max(max(abs(rel.x) / half.x, abs(rel.z) / half.z), abs(rel.y) / half.y);
-    float fade = 1.0 - smoothstep(0.8, 1.0, edge);
-    float inner = g_frame.layer_centre[layer].w;
-    if (inner > 0.0) {
-        fade *= smoothstep(inner, inner + 3.0, length(rel.xz));
-    }
+    // engine::weather::particle_layer_fade: the mid layer takes over exactly
+    // where the near box fades out (their sum is 1 across the hand-over).
+    float in_near = smoothstep(0.8, 1.0, box_edge(p.position, g_frame.layer_centre[0].xyz,
+                                                  g_frame.layer_half[0].xyz));
+    float fade = layer == 0u ? 1.0 - in_near
+                             : in_near * (1.0 - smoothstep(0.8, 1.0, box_edge(p.position,
+                                                                              g_frame.layer_centre[1].xyz,
+                                                                              g_frame.layer_half[1].xyz)));
     float3 camera = g_frame.camera.xyz;
     float dist = length(p.position - camera);
     fade *= smoothstep(0.3, 1.0, dist);
@@ -452,7 +451,9 @@ VsOut vertex_splash(uint vid : SV_VertexID) {
     float3 surface = occlusion_from_map(f, float3(m.xy, depth));
     float3 camera = g_frame.camera.xyz;
     float dist = length(surface - camera);
-    float fade = 1.0 - smoothstep(16.0, 22.0, dist);
+    // Fades out before the window's edge, so no row of cells pops as the
+    // window follows the camera (engine::weather::splash_window_fade).
+    float fade = splash_window_fade(cell, g_frame.splash_cell.xy);
     if (fade <= 0.0) {
         return o;
     }

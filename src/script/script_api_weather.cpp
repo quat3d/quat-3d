@@ -24,6 +24,7 @@ namespace {
 // weather.strike's options table, checked field by field.
 [[nodiscard]] Result<scene::LightningRequest> strike_options(const sol::object& options) {
     scene::LightningRequest req;
+    req.seed = scene::fresh_lightning_seed(); // without one: a new bolt each call
     if (!options.valid() || options.get_type() == sol::type::lua_nil) return req;
     if (options.get_type() != sol::type::table) return fail("strike: expected an options table");
     const sol::table t = options.as<sol::table>();
@@ -33,7 +34,9 @@ namespace {
         if (name == "seed") {
             if (value.get_type() != sol::type::number) return fail("strike: seed must be a number");
             const double s = value.as<double>();
-            if (!std::isfinite(s) || s < 0.0 || s > 4294967295.0) return fail("strike: seed out of range");
+            if (!std::isfinite(s) || std::floor(s) != s || s < 0.0 || s > 4294967295.0) {
+                return fail("strike: seed must be a whole number in [0, 4294967295]");
+            }
             req.seed = static_cast<std::uint32_t>(s);
         } else if (name == "distance_m") {
             if (value.get_type() != sol::type::number) return fail("strike: distance_m must be a number");

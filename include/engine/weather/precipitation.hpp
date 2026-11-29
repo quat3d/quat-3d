@@ -106,10 +106,9 @@ struct PrecipitationLayer {
     glm::vec3     half_extents{1.0F};
     std::uint32_t capacity = 0;   // particles at full intensity
     float         size_scale = 1.0F; // drawn width multiplier (LOD)
-    float         inner_hide_m = 0.0F; // hidden within this XZ distance of the centre
 };
-inline constexpr PrecipitationLayer k_near_layer{{14.0F, 9.0F, 14.0F}, 32768U, 1.0F, 0.0F};
-inline constexpr PrecipitationLayer k_mid_layer{{44.0F, 20.0F, 44.0F}, 24576U, 1.8F, 12.0F};
+inline constexpr PrecipitationLayer k_near_layer{{14.0F, 9.0F, 14.0F}, 32768U, 1.0F};
+inline constexpr PrecipitationLayer k_mid_layer{{44.0F, 20.0F, 44.0F}, 24576U, 1.8F};
 inline constexpr std::uint32_t k_precipitation_layers = 2;
 inline constexpr std::uint32_t k_precipitation_capacity =
     k_near_layer.capacity + k_mid_layer.capacity;
@@ -123,6 +122,30 @@ inline constexpr std::uint32_t k_precipitation_capacity =
 // camera's height. `forward` need not be horizontal or unit.
 [[nodiscard]] glm::vec3 layer_centre(const PrecipitationLayer& layer, const glm::vec3& camera,
                                      const glm::vec3& forward);
+
+// A box's normalised Chebyshev distance: 0 at its centre, 1 on its faces.
+[[nodiscard]] float box_edge(const glm::vec3& p, const glm::vec3& centre, const glm::vec3& half);
+
+// A particle's draw opacity from the layer boxes (mirrored by
+// precipitation_draw.slang): the near layer (0) fades out over its box's
+// outer 20 %; the mid layer (1) fades in over exactly that band, so the two
+// sum to 1 across the hand-over and the mid layer's larger drops never show
+// inside the near box, and fades out over its own box's outer 20 %.
+[[nodiscard]] float particle_layer_fade(std::uint32_t layer, const glm::vec3& p,
+                                        const glm::vec3& near_centre, const glm::vec3& near_half,
+                                        const glm::vec3& mid_centre, const glm::vec3& mid_half);
+
+// Camera speeds the streaks follow (m/s); a faster move is a cut.
+inline constexpr float k_streak_max_camera_speed_mps = 60.0F;
+
+// The camera velocity the streaks are stretched by (their motion relative
+// to the camera over the exposure): (current - previous) / dt, clamped to
+// k_streak_max_camera_speed_mps, and zero without a previous position, for
+// dt <= 0, and on a cut (a move faster than twice that speed, or one that
+// leaves the near box's half width), so a teleport or a cinematic cut never
+// stretches every drop across the screen.
+[[nodiscard]] glm::vec3 streak_camera_velocity(const glm::vec3* previous, const glm::vec3& current,
+                                               float dt);
 
 // `p` wrapped into the box (centre, half): x and z modulo the box's width,
 // y modulo its height (an updraft above the top re-enters at the bottom).

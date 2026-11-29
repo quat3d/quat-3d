@@ -129,6 +129,39 @@ glm::vec3 wrap_into_volume(const glm::vec3& p, const glm::vec3& centre, const gl
             wrap_axis(p.z, centre.z, half.z)};
 }
 
+float box_edge(const glm::vec3& p, const glm::vec3& centre, const glm::vec3& half) {
+    const glm::vec3 r = glm::abs(p - centre) / half;
+    return std::max(std::max(r.x, r.z), r.y);
+}
+
+namespace {
+[[nodiscard]] float smooth01(float e0, float e1, float x) {
+    const float t = std::clamp((x - e0) / (e1 - e0), 0.0F, 1.0F);
+    return t * t * (3.0F - 2.0F * t);
+}
+} // namespace
+
+float particle_layer_fade(std::uint32_t layer, const glm::vec3& p, const glm::vec3& near_centre,
+                          const glm::vec3& near_half, const glm::vec3& mid_centre,
+                          const glm::vec3& mid_half) {
+    const float in_near = smooth01(0.8F, 1.0F, box_edge(p, near_centre, near_half));
+    if (layer == 0) return 1.0F - in_near;
+    return in_near * (1.0F - smooth01(0.8F, 1.0F, box_edge(p, mid_centre, mid_half)));
+}
+
+glm::vec3 streak_camera_velocity(const glm::vec3* previous, const glm::vec3& current, float dt) {
+    if (previous == nullptr || !(dt > 0.0F)) return glm::vec3(0.0F);
+    const glm::vec3 moved = current - *previous;
+    const float distance = glm::length(moved);
+    if (!std::isfinite(distance) || distance > k_near_layer.half_extents.x ||
+        distance > 2.0F * k_streak_max_camera_speed_mps * dt) {
+        return glm::vec3(0.0F); // a cut
+    }
+    const glm::vec3 v = moved / dt;
+    const float speed = distance / dt;
+    return speed > k_streak_max_camera_speed_mps ? v * (k_streak_max_camera_speed_mps / speed) : v;
+}
+
 float precipitation_random01(std::uint32_t seed, std::uint32_t index, std::uint32_t gen,
                              std::uint32_t stream) {
     const std::uint32_t h = pcg(pcg(index ^ pcg(seed ^ (gen * 0x9E3779B9U))) + stream);

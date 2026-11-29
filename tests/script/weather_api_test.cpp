@@ -34,6 +34,8 @@ TEST_F(ScriptTest, WeatherFromLua) {
             print("bearing", ok, err)
             ok, err = pcall(weather.strike, { colour = "blue" })
             print("unknown", ok, err)
+            ok, err = pcall(weather.strike, { seed = 1.5 })
+            print("fraction", ok, err)
         end
     )");
     (void)scripted("forecaster", "weather.lua");
@@ -47,6 +49,7 @@ TEST_F(ScriptTest, WeatherFromLua) {
     EXPECT_TRUE(has_line(log, "negative\tfalse\tset: transition_s"));
     EXPECT_TRUE(has_line(log, "bearing\tfalse\tstrike: bearing must be a non-zero direction"));
     EXPECT_TRUE(has_line(log, "unknown\tfalse\tstrike: unknown option 'colour'"));
+    EXPECT_TRUE(has_line(log, "fraction\tfalse\tstrike: seed must be a whole number"));
     const entt::entity e = w::find_weather(scene.registry());
     ASSERT_NE(e, entt::entity{entt::null});
     const auto* tr = scene.registry().try_get<w::WeatherTransition>(e);

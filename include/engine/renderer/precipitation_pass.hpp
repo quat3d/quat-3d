@@ -42,7 +42,11 @@
 // The draw pass also writes a reactive mask (precipitation_reactive_format,
 // blended MAX): precipitation lands somewhere new every frame, so the TAA
 // resolve keeps less history there (as FSR 2's reactive mask does) instead
-// of averaging thin streaks away.
+// of averaging thin streaks away. Deliberately, precipitation writes no
+// motion vectors: like other alpha-blended effects (FSR 2's guidance, UE's
+// translucency) a blended drop has no single surface to reproject, and the
+// velocity buffer keeps the opaque scene's motion behind it; the reactive
+// mask is what tells the resolve to trust the current frame there.
 //
 // Per-frame state (constants, descriptors, the bolt's segments) lives in
 // frame-in-flight slots: the caller passes the slot and must have waited for
@@ -53,8 +57,11 @@
 // simulation is ~57k threads of a few dozen flops (< 0.05 ms); the
 // rain-occlusion map ~0.1-0.2 ms (a depth pass of the nearby casters, 512²);
 // the particles ~0.3 ms (57k quads, streaks a few pixels wide); splashes
-// 2304 small quads (< 0.05 ms); the far layer one full-screen pass with five
-// cylinder layers (~0.15 ms). Target: under 0.8 ms in total.
+// 4096 small quads (< 0.05 ms); the far layer one full-screen pass with five
+// cylinder layers (~0.15 ms). Target: under 0.8 ms in total. These are
+// estimates: measured GPU timings on real hardware are still open (CI runs
+// on lavapipe), as is moving the per-particle lighting (now evaluated per
+// vertex) into the simulation (ROADMAP R13.2.1).
 
 #include <array>
 #include <cstdint>

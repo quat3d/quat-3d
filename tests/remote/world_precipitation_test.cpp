@@ -4,6 +4,7 @@
 
 #include <string>
 
+#include <glm/glm.hpp>
 #include <gtest/gtest.h>
 
 #include "engine/scene/precipitation_view.hpp"
@@ -77,7 +78,37 @@ TEST_F(WorldPrecipitation, StrikeRejectsBadParameters) {
     err("weather.strike", {{"bearing", "north"}}, code::invalid_params);
     err("weather.strike", {{"distance_m", 99999}}, code::invalid_params);
     err("weather.strike", {{"colour", "blue"}}, code::invalid_params);
+    // A seed is a whole number: 1.5 is rejected, not truncated to 1.
+    const std::string m = err("weather.strike", {{"seed", 1.5}}, code::invalid_params);
+    EXPECT_NE(m.find("seed"), std::string::npos) << m;
+    EXPECT_NE(m.find("integer"), std::string::npos) << m;
+    err("weather.strike", {{"seed", -1}}, code::invalid_params);
     EXPECT_EQ(reg().view<engine::scene::LightningRequest>().size(), 0U);
+}
+
+// Without a seed each strike is a different bolt, and the response names the
+// seed used so it can be repeated.
+TEST_F(WorldPrecipitation, StrikesWithoutASeedDiffer) {
+    const Json a = ok("weather.strike");
+    const Json b = ok("weather.strike");
+    EXPECT_NE(a["seed"], b["seed"]);
+    const Json again = ok("weather.strike", {{"seed", a["seed"]}});
+    EXPECT_EQ(again["seed"], a["seed"]);
+}
+
+// bearing takes [x, z] or [x, y, z] (y ignored).
+TEST_F(WorldPrecipitation, StrikeBearingTakesTwoOrThreeComponents) {
+    ok("weather.strike", {{"bearing", {0, 2}}});
+    ok("weather.strike", {{"bearing", {3, 9, 0}}});
+    auto view = reg().view<engine::scene::LightningRequest>();
+    ASSERT_EQ(view.size(), 2U);
+    for (const entt::entity e : view) {
+        const auto& req = view.get<engine::scene::LightningRequest>(e);
+        ASSERT_TRUE(req.bearing.has_value());
+        EXPECT_NEAR(glm::length(*req.bearing), 1.0F, 1e-6F);
+    }
+    err("weather.strike", {{"bearing", {1, 2, 3, 4}}}, code::invalid_params);
+    err("weather.strike", {{"bearing", {1, "x"}}}, code::invalid_params);
 }
 
 TEST_F(WorldPrecipitation, LightningIsAWeatherField) {

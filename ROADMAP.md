@@ -369,6 +369,21 @@ JSON-RPC over loopback TCP to the engine.
     the `precipitation` render settings and per-camera `precipitation_view`;
     the gust lattice is anchored to the advected air and cross-faded on
     turns.
+    - [ ] **R13.2.1 Precipitation cost and cover history** (review of #169).
+      (a) Light each particle once: compute its radiance and occlusion in
+      `simulate_main` (or a parallel buffer) instead of in all six vertices
+      of its quad, and draw indexed 4-vertex quads; measure the draw, the
+      simulation and the 512² occlusion pass on real GPUs (a discrete GPU
+      and Apple silicon) against the 0.8 ms budget in
+      `precipitation_pass.hpp`. (b) A persistent, camera-scrolled
+      world-space cover / accumulation texture: integrate exposure × rate
+      with R13.1's wetting and drying time constants, so dry patches keep
+      their history when the wind turns, covered ground stays dry while
+      precipitation is disabled, and the map need not render once rain has
+      stopped (Ohlsson & Seipel 2004's accumulation buffer; shared with
+      R25.3's snow masks). (c) The occlusion map covers ±48 m: mid-layer
+      particles beyond it are never under cover. Grow it, or cascade it.
+      *(needs R13.2)*
   - [ ] **R13.3 Volumetrics.** Froxel volumetric fog + local fog volumes on
     R10.1's clusters, and a 2.5D volumetric cloud layer.
 - [ ] **R14 — Foliage.** Main + detail wind bending, two-sided foliage shading

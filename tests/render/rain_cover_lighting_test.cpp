@@ -76,10 +76,11 @@ struct Scene {
 
 std::expected<HostImage, Error> render(quat::test::GpuContext& g, const Scene& sc) {
     const std::array<std::uint32_t, 6> indices{0, 1, 2, 0, 2, 3};
-    const auto floor_verts = quad(-k_half_m, k_half_m, 0.0F, -k_half_m, k_half_m);
+    const float h = std::max(k_half_m, sc.view_half_m); // the floor fills the view
+    const auto floor_verts = quad(-h, h, 0.0F, -h, h);
     auto floor = quat::test::upload_mesh(g, floor_verts, indices);
     if (!floor) return std::unexpected(floor.error());
-    const auto roof_verts = quad(-k_half_m, 0.0F, 3.0F, -k_half_m, k_half_m);
+    const auto roof_verts = quad(-h, 0.0F, 3.0F, -h, h);
     auto roof = quat::test::upload_mesh(g, roof_verts, indices);
     if (!roof) return std::unexpected(roof.error());
     asset::PbrMaterialParams params;
@@ -141,9 +142,10 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const Scene& s
     return quat::test::render_to_host(g, graph, *hdr, k_extent, 8);
 }
 
-// Pixel column whose floor point is at world x (rows: z).
-[[nodiscard]] std::uint32_t column_at(float x) {
-    return static_cast<std::uint32_t>((x / k_half_m * 0.5F + 0.5F) * static_cast<float>(k_extent.width));
+// Pixel column whose floor point is at world x (rows: z), for a view
+// `half_m` either side of the origin.
+[[nodiscard]] std::uint32_t column_at(float x, float half_m = k_half_m) {
+    return static_cast<std::uint32_t>((x / half_m * 0.5F + 0.5F) * static_cast<float>(k_extent.width));
 }
 
 TEST(GpuRainCover, CoveredGroundStaysDry) {
@@ -193,6 +195,33 @@ TEST(GpuRainCover, TheCoverEdgeIsSmooth) {
         for (std::size_t x = 1; x < ratio.size(); ++x) jump = std::max(jump, std::abs(ratio[x] - ratio[x - 1]));
         EXPECT_LT(jump, 0.12F * range) << "largest step between neighbouring pixels, row " << y;
     }
+}
+
+// The rain-occlusion map spans +-48 m: under the roof the cover holds well
+// inside it and fades out over its outer 10 %, rather than ending at a hard
+// square edge that would sweep across distant ground as the camera moves.
+TEST(GpuRainCover, CoverFadesOutAtTheMapEdge) {
+    QUAT_REQUIRE_GPU(g);
+    Scene dry;
+    dry.view_half_m = 50.0F;
+    Scene wet = dry;
+    wet.weather.wetness = 0.5F;
+    wet.roof = true;
+    auto a = render(*g, dry);
+    ASSERT_OK(a);
+    auto b = render(*g, wet);
+    ASSERT_OK(b);
+    const auto wet_share = [&](float x) {
+        const std::uint32_t col = column_at(x, 50.0F);
+        const float d = a->rgba16f(col, 32).g;
+        return 1.0F - b->rgba16f(col, 32).g / std::max(d, 1e-6F); // 0 dry .. darkening when wet
+    };
+    const float open_ground = wet_share(30.0F);
+    ASSERT_GT(open_ground, 0.2F) << "wet ground darkens";
+    EXPECT_NEAR(wet_share(-30.0F), 0.0F, 1e-3F) << "covered, well inside the map";
+    EXPECT_GT(wet_share(-44.5F), 0.05F * open_ground) << "the cover is fading near the edge";
+    EXPECT_LT(wet_share(-44.5F), 0.95F * open_ground);
+    EXPECT_GT(wet_share(-47.8F), 0.8F * open_ground) << "almost open at the edge";
 }
 
 TEST(GpuRainCover, WithoutTheMapEverythingIsWet) {

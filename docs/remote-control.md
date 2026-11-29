@@ -599,7 +599,7 @@ these methods, the quat-mcp `weather_*` tools and the editor's Renderer panel.
 |---|---|---|
 | `weather.get` | `{schema?: bool, wind_at?: [[x, y, z], ...]}` (≤ 1024 points) | `{present, entity, weather: {<field>: value}, schema?: [{name, group, label, type, min?, max?, default, unit?, hint, values?}], wind_at?: [[vx, vy, vz], ...]}` |
 | `weather.set` | `{reset?: bool, transition_s?: seconds, <field>: value, ...}` | `weather.get` result, plus `transition: {duration_s, elapsed_s, target}` while one runs |
-| `weather.strike` | `{seed?: uint, bearing?: [x, z], distance_m?: [0, 4000]}` | `{queued: true, seed}` |
+| `weather.strike` | `{seed?: uint (omitted: a new one per call), bearing?: [x, z] or [x, y, z], distance_m?: [0, 4000]}` | `{queued: true, seed}` (the seed used; pass it back to repeat the bolt) |
 
 Fields:
 

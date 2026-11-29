@@ -83,24 +83,20 @@ RpcResult weather_set(Context& ctx, const Json& params) {
 // weather.strike (R13.2): a lightning strike on the next rendered frame.
 RpcResult weather_strike(Context& ctx, const Json& params) {
     core::JsonFields f(params, "");
-    double seed = 1.0;
+    scene::LightningRequest req;
+    req.seed = scene::fresh_lightning_seed(); // without one: a new bolt each call
     double distance = 0.0;
-    f.number("seed", seed, 0.0, 4294967295.0);
+    f.integer("seed", req.seed, 0, 4294967295LL);
     f.number("distance_m", distance, 0.0, 4000.0);
     const Json* bearing = f.raw("bearing");
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
-    scene::LightningRequest req;
-    req.seed = static_cast<std::uint32_t>(seed);
     req.distance_m = static_cast<float>(distance);
     if (bearing != nullptr && !bearing->is_null()) {
         glm::vec3 b{};
         glm::vec2 xz{};
-        if (bearing->is_array() && bearing->size() == 2 && (*bearing)[0].is_number() &&
-            (*bearing)[1].is_number()) {
-            xz = {(*bearing)[0].get<float>(), (*bearing)[1].get<float>()};
-        } else if (core::JsonFields::read_vec3(*bearing, b)) {
+        if (core::JsonFields::read_vec3(*bearing, b)) {
             xz = {b.x, b.z};
-        } else {
+        } else if (!core::JsonFields::read_vec2(*bearing, xz)) {
             return bad_params("bearing: expected [x, z] (a world direction from the camera)");
         }
         if (!std::isfinite(xz.x) || !std::isfinite(xz.y) || glm::length(xz) < 1e-6F) {

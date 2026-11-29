@@ -1,11 +1,15 @@
 #include "engine/scene/weather_api.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <string>
 
 #include <entt/entity/registry.hpp>
 #include <nlohmann/json.hpp>
 
+#include "engine/core/json_fields.hpp"
 #include "engine/scene/precipitation_view.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/weather_json.hpp"
@@ -51,21 +55,15 @@ std::expected<entt::entity, core::Error> set_weather(Scene& scene, const json& p
 
     json fields = params.is_null() ? json::object() : params;
     bool reset = false;
-    if (const auto it = fields.find("reset"); it != fields.end()) {
-        if (!it->is_boolean()) return fail("reset: expected true or false");
-        reset = it->get<bool>();
-        fields.erase(it);
-    }
     double transition_s = 0.0;
-    if (const auto it = fields.find("transition_s"); it != fields.end()) {
-        const double v = it->is_number() ? it->get<double>() : -1.0;
-        if (!std::isfinite(v) || v < 0.0 || v > k_max_weather_transition_s) {
-            return fail("transition_s: expected seconds in [0, " +
-                        std::to_string(static_cast<int>(k_max_weather_transition_s)) + "]");
-        }
-        transition_s = v;
-        fields.erase(it);
+    {
+        // The control fields; the rest are weather fields (decoded below).
+        core::JsonFields f(fields, "", /*strict=*/false);
+        f.boolean("reset", reset).number("transition_s", transition_s, 0.0, k_max_weather_transition_s);
+        if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
     }
+    fields.erase("reset");
+    fields.erase("transition_s");
     // Decode completely before changing anything.
     const w::WeatherState live = current(r, existing);
     w::WeatherState target = reset ? w::WeatherState{} : live;
@@ -93,6 +91,19 @@ std::expected<entt::entity, core::Error> set_weather(Scene& scene, const json& p
 
 void request_lightning(entt::registry& registry, const LightningRequest& request) {
     registry.emplace<LightningRequest>(registry.create(), request);
+}
+
+std::uint32_t fresh_lightning_seed() {
+    // splitmix64 over a call counter and the clock: distinct per call,
+    // distinct per run.
+    static std::atomic<std::uint64_t> calls{0};
+    std::uint64_t z = static_cast<std::uint64_t>(
+                          std::chrono::steady_clock::now().time_since_epoch().count()) +
+                      0x9E3779B97F4A7C15ULL * (calls.fetch_add(1, std::memory_order_relaxed) + 1);
+    z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
+    z ^= z >> 31U;
+    return static_cast<std::uint32_t>(z >> 32U);
 }
 
 } // namespace engine::scene

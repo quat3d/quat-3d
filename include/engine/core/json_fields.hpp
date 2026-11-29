@@ -306,6 +306,15 @@ public:
         out = v.get_ref<const std::string&>();
         return true;
     }
+    [[nodiscard]] static bool read_vec2(const Json& v, glm::vec2& out) {
+        if (!v.is_array() || v.size() != 2) return false;
+        glm::vec2 r{};
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (!read_float(v[i], r[static_cast<glm::length_t>(i)])) return false;
+        }
+        out = r;
+        return true;
+    }
     [[nodiscard]] static bool read_vec3(const Json& v, glm::vec3& out) {
         if (!v.is_array() || v.size() != 3) return false;
         glm::vec3 r{};

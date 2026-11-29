@@ -187,7 +187,11 @@ public float rain_exposure(Texture2D<float> map, float4 origin, float4 u, float4
             open += lit * wx[x] * wy[y];
         }
     }
-    return open / 9.0;
+    // Toward the map's edge the cover fades out (outside it nothing is under
+    // cover), so distant cover does not flip at a square boundary as the
+    // camera moves.
+    float2 r = abs(m.xy * 2.0 - 1.0);
+    return lerp(open / 9.0, 1.0, smoothstep(0.9, 1.0, max(r.x, r.y)));
 }
 
 public struct SnowLayer : ISurfaceLayer {

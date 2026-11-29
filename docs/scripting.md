@@ -324,7 +324,7 @@ The scene's weather (R13.1, R13.2): the same surface as the remote
 |---|---|
 | `weather.get()` | `{present, entity, weather = {wind_speed, precipitation, precipitation_type, lightning, wetness, ...}, transition = {duration_s, elapsed_s, target}?}`. |
 | `weather.set(fields[, seconds])` | Merge weather fields (creating the weather if needed); with `seconds`, ease the named fields there over that much simulated time (the roadmap's `set_weather`). Bad fields raise an error and change nothing. Returns `weather.get()`. |
-| `weather.strike([options])` | A lightning strike on the next frame: `{seed = n, bearing = {x, z}, distance_m = d}`, all optional. |
+| `weather.strike([options])` | A lightning strike on the next frame: `{seed = n, bearing = {x, z}, distance_m = d}`, all optional. `seed` is a whole number; the same seed repeats a bolt, and without one each strike differs. |
 
 ```lua
 -- A storm rolls in over a minute when the player reaches the gate.

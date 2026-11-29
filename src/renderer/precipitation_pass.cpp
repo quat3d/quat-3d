@@ -164,7 +164,7 @@ PrecipitationFrameGpu pack_precipitation_frame(const PrecipitationFrame& f,
     const float intensity = std::clamp(f.intensity, 0.0F, 1.0F);
     for (std::uint32_t k = 0; k < 2; ++k) {
         const w::PrecipitationStepParams p = precipitation_step_params(f, k);
-        g.layer_centre[k] = {p.centre, kLayers[k].inner_hide_m};
+        g.layer_centre[k] = {p.centre, 0.0F};
         g.layer_half[k] = {p.half_extents, kLayers[k].size_scale};
     }
     g.layer_range = {kLayerBase[0], w::active_particles(kLayers[0], intensity), kLayerBase[1],
@@ -182,7 +182,10 @@ PrecipitationFrameGpu pack_precipitation_frame(const PrecipitationFrame& f,
     g.occ_v = {o.axis_v, w::rain_occlusion_bias(o)};
     g.occ_fall = {o.fall, static_cast<float>(o.resolution)};
 
-    const glm::ivec2 base = w::splash_base_cell({f.camera.x, f.camera.z});
+    // The splash window is centred on the near layer's box (ahead of the
+    // camera), where the splashes are seen.
+    const glm::vec3 near_centre = precipitation_step_params(f, 0).centre;
+    const glm::ivec2 base = w::splash_base_cell({near_centre.x, near_centre.z});
     const float rate = std::clamp(intensity * std::clamp(f.splash_density, 0.0F, 2.0F), 0.0F, 1.0F);
     g.splash_cell = {base.x, base.y, static_cast<int>(k_splash_seed & 0x7FFFFFFFU),
                      static_cast<int>(w::k_splash_slots)};

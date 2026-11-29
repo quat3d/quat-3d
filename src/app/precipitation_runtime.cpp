@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <utility>
 
 #include <entt/entity/registry.hpp>
@@ -88,16 +89,23 @@ r::PrecipitationLighting PrecipitationRuntime::prepare(engine::rhi::RenderGraph&
                                                        const PrecipitationPrepareInputs& in) {
     active_ = false;
     ++frame_count_;
+    // The previous frame's camera, only when that frame drew precipitation:
+    // every early return below forgets it, so a re-enable never measures the
+    // camera's motion across the gap (streak_camera_velocity).
+    const std::optional<glm::vec3> previous_camera = std::exchange(last_camera_, std::nullopt);
     r::PrecipitationLighting lighting{};
     sim_time_s_ += std::max(in.sim_dt, 0.0F);
     if (in.weather == nullptr || in.registry == nullptr || in.cam == nullptr ||
         !in.settings.enabled) {
-        last_camera_.reset();
         strikes_.clear();
+        requests_.clear(); // a strike asked for while disabled does not fire on re-enable
         return lighting;
     }
     const engine::scene::PrecipitationView view = view_settings(*in.registry);
-    if (!view.enabled) return lighting;
+    if (!view.enabled) {
+        requests_.clear();
+        return lighting;
+    }
     const w::WeatherState weather = w::sanitized(*in.weather);
     const float intensity = std::clamp(
         weather.precipitation * in.settings.intensity * std::clamp(view.intensity, 0.0F, 2.0F), 0.0F, 1.0F);
@@ -105,7 +113,6 @@ r::PrecipitationLighting PrecipitationRuntime::prepare(engine::rhi::RenderGraph&
     play_thunder();
     const bool lightning_on = !strikes_.empty();
     if (intensity <= 0.0F && weather.wetness <= 0.0F && weather.snow <= 0.0F && !lightning_on) {
-        last_camera_.reset();
         return lighting;
     }
     if (!ensure_passes()) return lighting;
@@ -149,7 +156,7 @@ r::PrecipitationLighting PrecipitationRuntime::prepare(engine::rhi::RenderGraph&
     f.proj = in.jittered_proj;
     f.camera = camera;
     f.camera_forward = forward;
-    if (last_camera_ && in.dt > 0.0F) f.camera_velocity = (camera - *last_camera_) / in.dt;
+    f.camera_velocity = w::streak_camera_velocity(previous_camera ? &*previous_camera : nullptr, camera, in.dt);
     last_camera_ = camera;
     f.extent = in.extent;
     f.sun = in.sun;

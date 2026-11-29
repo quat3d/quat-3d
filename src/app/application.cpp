@@ -20,6 +20,7 @@
 #include "engine/core/utf8_path.hpp"
 #include "engine/scene/bounds.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/precipitation_view.hpp"
 #include "engine/scene/view_clip.hpp"
 
 namespace quat::app {
@@ -552,6 +553,10 @@ bool Application::run_frame() {
     if (PrecipitationRuntime* precipitation = world_.precipitation()) {
         precipitation->collect_requests(scene_.registry()); // weather.strike (R13.2)
         frame_inputs.precipitation = precipitation;
+    } else {
+        // No precipitation runtime (headless): drop weather.strike requests
+        // rather than let them pile up and all fire once one exists.
+        scene_.registry().clear<engine::scene::LightningRequest>();
     }
     frame_inputs.sim_dt = sim_dt;
     if (world_.terrain_drawable()) {

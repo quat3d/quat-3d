@@ -1,5 +1,6 @@
 // Rain-occlusion map geometry and splash placement (R13.2).
 
+#include <algorithm>
 #include <cmath>
 #include <set>
 #include <utility>
@@ -154,6 +155,53 @@ TEST(Splashes, LandOnTheMapsFirstSurface) {
     EXPECT_NEAR(ground.z, point.y, 1e-3F);
     // Hit upwind of the ground point (rain arrives slanted from upwind).
     EXPECT_LT(hit.x, ground.x);
+}
+
+// ---- The splash window's fade (review of #169) ------------------------------
+
+TEST(SplashWindow, CellsOnTheWindowEdgeAreInvisible) {
+    const glm::ivec2 base(-40, 17);
+    const int g = static_cast<int>(w::k_splash_grid);
+    for (int i = 0; i < g; ++i) {
+        // Every cell of the outer ring.
+        EXPECT_EQ(w::splash_window_fade(base + glm::ivec2(i, 0), base), 0.0F);
+        EXPECT_EQ(w::splash_window_fade(base + glm::ivec2(i, g - 1), base), 0.0F);
+        EXPECT_EQ(w::splash_window_fade(base + glm::ivec2(0, i), base), 0.0F);
+        EXPECT_EQ(w::splash_window_fade(base + glm::ivec2(g - 1, i), base), 0.0F);
+    }
+    EXPECT_EQ(w::splash_window_fade(base + glm::ivec2(g / 2, g / 2), base), 1.0F);
+}
+
+[[nodiscard]] bool in_window(glm::ivec2 cell, glm::ivec2 base) {
+    const int g = static_cast<int>(w::k_splash_grid);
+    return cell.x >= base.x && cell.x < base.x + g && cell.y >= base.y && cell.y < base.y + g;
+}
+
+// As the window follows the camera by a cell, no cell's opacity jumps: the
+// row that enters and the row that leaves are both invisible.
+TEST(SplashWindow, MovingByACellPopsNothing) {
+    const glm::ivec2 a = w::splash_base_cell({0.2F, 0.3F});
+    const glm::ivec2 b = a + glm::ivec2(1, 0);
+    const int g = static_cast<int>(w::k_splash_grid);
+    float worst = 0.0F;
+    for (int z = a.y - 2; z < a.y + g + 2; ++z) {
+        for (int x = a.x - 2; x < a.x + g + 3; ++x) {
+            const glm::ivec2 c(x, z);
+            const float fa = in_window(c, a) ? w::splash_window_fade(c, a) : 0.0F;
+            const float fb = in_window(c, b) ? w::splash_window_fade(c, b) : 0.0F;
+            worst = std::max(worst, std::abs(fa - fb));
+        }
+    }
+    EXPECT_LT(worst, 0.2F) << "largest opacity change of one cell when the window steps";
+}
+
+// The window is centred on its focus (the near layer's centre, ahead of the
+// camera), not left behind it.
+TEST(SplashWindow, IsCentredOnItsFocus) {
+    const glm::vec2 focus(12.3F, -45.6F);
+    const glm::ivec2 base = w::splash_base_cell(focus);
+    const glm::vec2 centre = (glm::vec2(base) + static_cast<float>(w::k_splash_grid) * 0.5F) * w::k_splash_cell_m;
+    EXPECT_LT(glm::length(centre - focus), w::k_splash_cell_m * 1.5F);
 }
 
 } // namespace

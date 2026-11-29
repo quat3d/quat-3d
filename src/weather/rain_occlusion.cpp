@@ -119,6 +119,14 @@ glm::ivec2 splash_base_cell(glm::vec2 focus_xz) {
     return {static_cast<int>(c.x) - half, static_cast<int>(c.y) - half};
 }
 
+float splash_window_fade(glm::ivec2 cell, glm::ivec2 base) {
+    const float half = static_cast<float>(k_splash_grid) * 0.5F;
+    const glm::vec2 from_centre = glm::vec2(cell - base) + 0.5F - half;
+    const float d = std::max(std::abs(from_centre.x), std::abs(from_centre.y)) / half;
+    const float t = std::clamp((d - 0.7F) / (0.95F - 0.7F), 0.0F, 1.0F);
+    return 1.0F - t * t * (3.0F - 2.0F * t);
+}
+
 glm::ivec2 splash_cell(std::uint32_t slot, glm::ivec2 base) {
     const int sx = static_cast<int>(slot % k_splash_grid);
     const int sz = static_cast<int>(slot / k_splash_grid);
