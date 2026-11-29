@@ -18,8 +18,9 @@
 #
 # code: the rules mirror the `push` paths filter in .github/workflows/ci.yml,
 # in the same order (a later rule wins): everything is code, except Markdown
-# anywhere, docs/** and .gitattributes; but tools/quat-mcp/content/** and
-# docs/scripting.md (compiled into quat-mcp with include_str!), docs/sdk.md
+# anywhere, docs/** and .gitattributes; but tools/quat-mcp/** (its content/
+# Markdown is compiled in with include_str!, and its tests read the plugin's
+# skills/*/SKILL.md), docs/scripting.md (include_str! too), docs/sdk.md
 # and docs/design/cozy-builder.md (read by the sdk_docs_check test) and
 # THIRD_PARTY_NOTICES.md (checked against vcpkg.json) are code again. Keep
 # the two lists in sync.
@@ -40,7 +41,7 @@ set -euo pipefail
 
 is_code() {
     case "$1" in
-        tools/quat-mcp/content/*|THIRD_PARTY_NOTICES.md) return 0 ;;
+        tools/quat-mcp/*|THIRD_PARTY_NOTICES.md) return 0 ;;
         docs/scripting.md|docs/sdk.md|docs/design/cozy-builder.md) return 0 ;;
         *.md|docs/*|.gitattributes) return 1 ;;
         *) return 0 ;;
@@ -57,7 +58,7 @@ is_render() {
         scripts/ci-changes.sh|scripts/ci-sccache-stats.sh) return 0 ;;
         scripts/ci-screenshots.sh|scripts/ci-publish-screenshots.sh) return 0 ;;
         scripts/check_capture.py|scripts/compare_ppm.py|scripts/ppm_to_png.py) return 0 ;;
-        scripts/fetch-polyhaven.py|scripts/fetch-hdri.sh) return 0 ;;
+        scripts/fetch-polyhaven.py|scripts/fetch-hdri.sh|scripts/editor-screenshots.sh) return 0 ;;
         # Not reachable from a capture: other workflows and repository
         # settings, the remote-control endpoint (off without QUAT_REMOTE) and
         # its MCP bridge, networking, audio (muted), packaging and game
@@ -109,6 +110,8 @@ if [ "${1:-}" = --self-test ]; then
     check is_code 1 assets/showcase/cinematic/NOTES.md
     check is_code 1 .gitattributes
     check is_code 0 tools/quat-mcp/content/server.md
+    check is_code 0 tools/quat-mcp/plugin/skills/design-npc/SKILL.md
+    check is_code 0 tools/quat-mcp/README.md
     check is_code 0 docs/scripting.md
     check is_code 0 docs/sdk.md
     check is_code 0 docs/design/cozy-builder.md
@@ -136,6 +139,7 @@ if [ "${1:-}" = --self-test ]; then
     check is_render 0 tools/quat-cook/main.cpp
     check is_render 0 scripts/ci-screenshots.sh
     check is_render 0 scripts/check_capture.py
+    check is_render 0 scripts/editor-screenshots.sh
     check is_render 0 .github/workflows/ci.yml
     check is_render 0 .github/actions/setup-build/action.yml
     check is_render 0 newdir/thing.cpp
@@ -157,6 +161,7 @@ if [ "${1:-}" = --self-test ]; then
 
     check is_rust 0 tools/quat-mcp/Cargo.toml
     check is_rust 0 tools/quat-mcp/content/tools/scene_get.md
+    check is_rust 0 tools/quat-mcp/plugin/skills/design-npc/SKILL.md
     check is_rust 0 src/remote/world/scene_commands.cpp
     check is_rust 0 include/engine/remote/rpc_server.hpp
     check is_rust 0 docs/scripting.md
@@ -175,6 +180,7 @@ if [ "${1:-}" = --self-test ]; then
     expect "code=true render=false rust=true " "remote + MCP" src/remote/world/scene_commands.cpp tools/quat-mcp/src/lib.rs docs/remote-control.md
     expect "code=true render=false rust=false " "tests only" tests/core/log_test.cpp
     expect "code=true render=false rust=true " "scripting reference" docs/scripting.md
+    expect "code=true render=false rust=true " "plugin skill only" tools/quat-mcp/plugin/skills/design-npc/SKILL.md
     mapfile -t capped < <(seq 3000 | sed 's/$/.md/')
     expect "code=true render=true rust=true " "capped list" "${capped[@]}"
     [ "$fail" = 0 ] && echo "ci-changes self-test: ok" >&2

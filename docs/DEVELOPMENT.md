@@ -100,7 +100,10 @@ family: skinning, shadows, GBuffer, lighting, sky, particles, bloom,
 tonemapping, ImGui, terrain, instance culling, a material shader, the whole
 deferred scene). Pull-request CI runs it on lavapipe instead of the whole GPU
 suite (see "CI"). The list is `ENGINE_GPU_SMOKE_SUITES` in
-`tests/CMakeLists.txt`; configure fails if it names a suite no test defines.
+`tests/CMakeLists.txt`; configure fails if it names a suite no `TEST` /
+`TEST_F` defines (a `TEST_P` suite's names carry an instantiation prefix),
+and `engine_tests_gpu_smoke_matches` fails if any suite selects no test of
+the built binary (e.g. compiled out).
 Add a suite there when a new pass family has no smoke coverage, and keep it
 cheap: the whole GPU suite still runs in the merge queue and on master.
 
@@ -482,10 +485,13 @@ Gates and policies:
   protection and the merge queue wait for them). Its `changes` job
   classifies the PR's files with `scripts/ci-changes.sh` (the same rules as
   the push filter); when none is code, the four required jobs skip, which
-  counts as success. If `changes` itself fails, everything builds. Docs
-  that the build or quat-mcp read count as code: `docs/scripting.md`
-  (compiled into quat-mcp), `docs/sdk.md` and `docs/design/cozy-builder.md`
-  (the `sdk_docs_check` test).
+  counts as success. If `changes` itself fails, everything builds. A
+  renamed file counts at both its old and its new path. Markdown that the
+  build or quat-mcp reads counts as code: everything under
+  `tools/quat-mcp/` (its `content/` is compiled in, and its tests read the
+  plugin's `skills/*/SKILL.md`), `docs/scripting.md` (compiled into
+  quat-mcp), `docs/sdk.md` and `docs/design/cozy-builder.md` (the
+  `sdk_docs_check` test).
 - **Cancelling superseded runs:** runs share a concurrency group per pull
   request (`ci-pr-<N>`) or per ref. A new push to a PR cancels its running
   build (only `pull_request` runs are ever cancelled). Pushes to `master`,

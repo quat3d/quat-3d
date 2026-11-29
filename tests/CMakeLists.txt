@@ -91,20 +91,34 @@ set(ENGINE_GPU_SMOKE_SUITES
     GpuSkinning GpuCsm GpuGBuffer GpuLighting GpuAtmosphere GpuParticleDraw
     GpuBloom GpuTonemap GpuImGuiPass GpuTerrainPass GpuInstanceCull
     GpuMaterialShader GpuRenderScene)
-# A renamed or removed suite would silently drop out of the filter.
+if(NOT ENGINE_EDITOR)
+    list(REMOVE_ITEM ENGINE_GPU_SMOKE_SUITES GpuImGuiPass) # the ImGui pass is editor-only
+endif()
+# A renamed or removed suite would silently drop out of the filter, so
+# configure checks that each one is a TEST / TEST_F suite (a TEST_P suite's
+# tests are named <Instantiation>/<Suite>.<Test>, which "<Suite>.*" never
+# matches), and engine_tests_gpu_smoke_matches checks at test time that
+# every pattern selects at least one test of the built binary.
 set(engine_gpu_suites_found "")
 foreach(src IN LISTS ENGINE_TEST_SOURCES)
-    file(STRINGS "${src}" gpu_test_lines REGEX "^TEST(_F|_P)?\\(Gpu[A-Za-z0-9_]*,")
+    file(STRINGS "${src}" gpu_test_lines REGEX "^TEST(_F)?\\(Gpu[A-Za-z0-9_]*,")
     foreach(line IN LISTS gpu_test_lines)
-        string(REGEX REPLACE "^TEST(_F|_P)?\\((Gpu[A-Za-z0-9_]*),.*" "\\2" suite "${line}")
+        string(REGEX REPLACE "^TEST(_F)?\\((Gpu[A-Za-z0-9_]*),.*" "\\2" suite "${line}")
         list(APPEND engine_gpu_suites_found "${suite}")
     endforeach()
 endforeach()
 foreach(suite IN LISTS ENGINE_GPU_SMOKE_SUITES)
     if(NOT suite IN_LIST engine_gpu_suites_found)
-        message(FATAL_ERROR "ENGINE_GPU_SMOKE_SUITES names ${suite}, but no tests/**/*_test.cpp defines a TEST(${suite}, ...)")
+        message(FATAL_ERROR "ENGINE_GPU_SMOKE_SUITES names ${suite}, but no tests/**/*_test.cpp "
+                            "defines a TEST(${suite}, ...) or TEST_F(${suite}, ...) (TEST_P suites "
+                            "need their instantiation prefix and are not supported)")
     endif()
 endforeach()
+list(JOIN ENGINE_GPU_SMOKE_SUITES "," engine_gpu_smoke_suite_arg)
+add_test(NAME engine_tests_gpu_smoke_matches
+    COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:engine_tests>
+            "-DSUITES=${engine_gpu_smoke_suite_arg}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/gpu_smoke_matches_test.cmake)
 list(TRANSFORM ENGINE_GPU_SMOKE_SUITES APPEND ".*")
 list(JOIN ENGINE_GPU_SMOKE_SUITES ":" engine_gpu_smoke_filter)
 add_test(NAME engine_tests_gpu_smoke
