@@ -11,6 +11,7 @@
 import atmosphere;
 import cloud_noise;
 import clouds;
+import hdr;        // hdr_store
 import ibl_common;
 import sky;
 
@@ -54,6 +55,18 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 dir = cube_dir(face, uv);
     float3 sun = normalize(pc.sun_dir.xyz);
 
+    // The maps hold radiance * 2^-e with e in alpha (decode_ibl, lib
+    // hdr), e the sky-view LUT's own exponent: a moonless night
+    // (~1e-8 HDR units) and noon both sit near 1 in RGBA16F (R22.2.1). The
+    // first dispatch of a bake (face 0, tile 0) reads e from the LUT; the
+    // dynamic probe's later steps read it back from that dispatch's texel,
+    // so one cycle never mixes exponents while the LUT updates.
+    float e = 0.0;
+    if (pc.sun_dir.w > 0.5) {
+        bool first = pc.face_offset == 0 && pc.tile_x == 0 && pc.tile_y == 0;
+        e = first ? g_skyview.Load(int3(0, 0, 0)).a : g_out[uint3(0, 0, 0)].a;
+    }
+
     float3 radiance;
     if (pc.sun_dir.w > 0.5) {
         // Atmosphere from the LUT + the volumetric clouds marched per texel
@@ -91,11 +104,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float cos_sun = dot(dir, sun);
         if (cos_sun > 0.9998) {
             float3 sun_trans =
-                sample_transmittance(g_transmittance, g_samp, ATMOS_VIEW_HEIGHT, sun.y);
+                sun_transmittance_above_ground(g_transmittance, g_samp, ATMOS_VIEW_HEIGHT, sun.y);
             radiance += sun_trans * clouds.a * 80.0 * smoothstep(0.9998, 0.99995, cos_sun);
         }
     } else {
         radiance = sky(dir, sun);
     }
-    g_out[uint3(px, face)] = float4(radiance, 1.0);
+    // The sun disc and bright emitters can exceed half range even scaled.
+    g_out[uint3(px, face)] = float4(hdr_store(radiance * exp2(-e)), e);
 }

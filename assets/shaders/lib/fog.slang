@@ -125,9 +125,7 @@ public float height_fog_optical_depth(float4 height_fog, float y0, float dir_y, 
 // (0 below the horizon): the tint the lighting pass gives the sun on
 // surfaces, so lit fog matches lit ground at dawn and dusk.
 public float3 fog_sun_transmittance(Texture2D lut, SamplerState samp, float mu) {
-    return intersects_ground(ATMOS_VIEW_HEIGHT, mu)
-               ? float3(0.0, 0.0, 0.0)
-               : sample_transmittance(lut, samp, ATMOS_VIEW_HEIGHT, mu);
+    return sun_transmittance_above_ground(lut, samp, ATMOS_VIEW_HEIGHT, mu);
 }
 
 public float fog_hg_phase(float cos_theta, float g) {

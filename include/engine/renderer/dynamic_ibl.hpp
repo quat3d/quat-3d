@@ -78,6 +78,9 @@ public:
     // Views of the most recently completed probe, for lighting/transparent.
     // The handles change on cycle completion — fetch every frame, after
     // add_step_to_graph.
+    // The maps store radiance * 2^-e with e in alpha, e the sky-view LUT's
+    // exponent latched at cycle start (lib hdr.slang decode_ibl), so night
+    // and day keep RGBA16F's precision.
     [[nodiscard]] IblViewSet views() const;
 
     // Record the next refresh step into the frame graph (call once per frame,

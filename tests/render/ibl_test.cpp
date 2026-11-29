@@ -3,6 +3,7 @@
 // DynamicIbl probe responding to a sun move.
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -17,6 +18,7 @@
 #include "engine/renderer/cloud_reference.hpp"
 #include "engine/renderer/dynamic_ibl.hpp"
 #include "engine/renderer/ibl_pass.hpp"
+#include "engine/renderer/photometry.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -84,7 +86,8 @@ std::expected<r::IblCycleParams, Error> lut_sky(r::AtmospherePass& atmos, const 
     auto irr = quat::test::read_rgba16f(g, probe.front_irradiance_image(), 0, k_up_face,
                                         r::ibl_irradiance_size, r::ibl_irradiance_size);
     if (!irr) return std::unexpected(irr.error());
-    return glm::vec3(face_centre(*irr, r::ibl_irradiance_size));
+    const glm::vec4 t = face_centre(*irr, r::ibl_irradiance_size);
+    return glm::vec3(t) * std::exp2(t.a); // lib hdr.slang decode_ibl
 }
 
 // The dynamic probe through the atmosphere LUT path — its transmittance makes
@@ -127,6 +130,35 @@ std::expected<ProbeRun, Error> noon_then_dusk(quat::test::GpuContext& g) {
     if (!zenith) return std::unexpected(zenith.error());
     run.dusk_zenith = *zenith;
     return run;
+}
+
+// A moonless night (R22.2.1): the sky is ~2e-8 HDR units, below RGBA16F's
+// smallest subnormal. The probe stores radiance * 2^-e with e (alpha) the
+// sky-view LUT's exponent, so the night survives the initial bake.
+struct NightProbe {
+    glm::vec3 zenith{0.0F}; // decoded irradiance, HDR units
+    float     exponent = 0.0F;
+};
+
+std::expected<NightProbe, Error> night_probe(quat::test::GpuContext& g) {
+    namespace ph = r::photometry;
+    auto atmos = r::AtmospherePass::create(g.device, g.allocator, g.cache, g.shader_dir);
+    if (!atmos) return std::unexpected(atmos.error());
+    r::IblCycleParams p{};
+    p.sun_to = glm::normalize(glm::vec3(0.0F, -0.64F, -0.77F)); // -40 deg
+    p.clouds.enabled = false;
+    r::SkyLights lights;
+    lights.night_irradiance = ph::k_night_sky_floor_lux / ph::k_sun_reference_lux;
+    if (auto s = atmos->ensure_skyview(p.sun_to, lights); !s) return std::unexpected(s.error());
+    p.skyview = atmos->skyview_view();
+    p.transmittance = atmos->transmittance_view();
+    auto probe = r::DynamicIbl::create(g.device, g.allocator, g.cache, g.shader_dir, p);
+    if (!probe) return std::unexpected(probe.error());
+    auto irr = quat::test::read_rgba16f(g, probe->front_irradiance_image(), 0, k_up_face,
+                                        r::ibl_irradiance_size, r::ibl_irradiance_size);
+    if (!irr) return std::unexpected(irr.error());
+    const glm::vec4 t = face_centre(*irr, r::ibl_irradiance_size);
+    return NightProbe{glm::vec3(t) * std::exp2(t.a), t.a};
 }
 
 const std::expected<ProbeRun, Error>& probe_run(quat::test::GpuContext& g) {
@@ -241,4 +273,19 @@ TEST(GpuDynamicIbl, OvercastCloudsWhitenTheProbe) {
     ASSERT_GT(overcast.r, 0.0F);
     EXPECT_GT(clear.b / clear.r, 1.2F) << "clear: sky blue";
     EXPECT_LT(overcast.b / overcast.r, 0.85F * (clear.b / clear.r)) << "overcast: whiter";
+}
+
+// The night sky survives the probe: stored near 1 with a large negative
+// exponent, and decoded to the order of the dome's luminance (E / pi in lux
+// -> HDR units; the irradiance map holds cosine-weighted averages of it).
+TEST(GpuDynamicIbl, NightSkyKeepsItsPrecision) {
+    QUAT_REQUIRE_GPU(g);
+    namespace ph = r::photometry;
+    auto night = night_probe(*g);
+    ASSERT_OK(night);
+    EXPECT_LT(night->exponent, -20.0F) << "the night was not normalised";
+    const float dome = ph::k_night_sky_floor_lux / 3.14159265F / ph::k_nits_per_unit;
+    const float zenith = glm::dot(night->zenith, glm::vec3(0.2126F, 0.7152F, 0.0722F));
+    EXPECT_GT(zenith, dome * 0.3F);
+    EXPECT_LT(zenith, dome * 4.0F);
 }

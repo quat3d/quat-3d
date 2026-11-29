@@ -9,6 +9,7 @@
 #include "engine/astro/sky_state.hpp"
 #include "engine/core/profile.hpp"
 #include "engine/renderer/atmosphere_pass.hpp"
+#include "engine/renderer/photometry.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/fog_volume.hpp"
 
@@ -16,11 +17,10 @@ namespace quat::app {
 
 namespace {
 
-// Extra-atmospheric solar illuminance at 1 au: the sky-view LUT's unit
-// irradiance (R22.1 SkyState reports the Sun and Moon in lux).
-constexpr float k_sun_reference_lux = 128000.0F;
-// lighting.slang SKY_LUT_BRIGHTNESS: HDR units per unit of LUT luminance.
-constexpr float k_sky_lut_scale = 8.0F;
+// R22.1 SkyState reports the Sun and Moon in lux; the sky-view LUT's unit is
+// the extra-atmospheric sun (photometry.hpp, R22.2.1).
+constexpr float k_sun_reference_lux = engine::renderer::photometry::k_sun_reference_lux;
+constexpr float k_sky_lut_scale = engine::renderer::photometry::k_sky_lut_scale;
 
 [[nodiscard]] std::vector<engine::renderer::FogVolumeGpu>
 gather_fog_volumes(const entt::registry* registry) {

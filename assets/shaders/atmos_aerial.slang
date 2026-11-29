@@ -37,8 +37,7 @@ float3 light_scattering(float3 pos, float4 light, float cos_theta, MediumSample 
     if (light.w <= 0.0) return float3(0.0, 0.0, 0.0);
     float r = length(pos);
     float mu = dot(pos, light.xyz) / r;
-    float3 trans = intersects_ground(r, mu) ? float3(0.0, 0.0, 0.0)
-                                            : sample_transmittance(g_transmittance, g_sampler, r, mu);
+    float3 trans = sun_transmittance_above_ground(g_transmittance, g_sampler, r, mu);
     float3 multi = sample_multiscatter(g_multiscatter, g_sampler, r, mu);
     float3 phased = m.rayleigh_scatter * rayleigh_phase(cos_theta) +
                     m.mie_scatter.xxx * mie_phase(cos_theta);

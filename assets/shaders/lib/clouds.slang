@@ -145,8 +145,7 @@ public float3 cloud_light_irradiance(Texture2D transmittance_lut, SamplerState l
                                      float4 light, float alt_km) {
     if (light.w <= 0.0) return float3(0.0, 0.0, 0.0);
     float r = clamp(ATMOS_GROUND_RADIUS + alt_km, ATMOS_GROUND_RADIUS, ATMOS_TOP_RADIUS);
-    if (intersects_ground(r, light.y)) return float3(0.0, 0.0, 0.0);
-    return light.w * sample_transmittance(transmittance_lut, lut_samp, r, light.y);
+    return light.w * sun_transmittance_above_ground(transmittance_lut, lut_samp, r, light.y);
 }
 
 // In-scattered radiance (per unit length, before the step integration) of

@@ -134,6 +134,19 @@ TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
                       << int((*base)[0].w) << ") cpu (" << int(cpu.base[0].x) << ", "
                       << int(cpu.base[0].y) << ", " << int(cpu.base[0].z) << ", "
                       << int(cpu.base[0].w) << ")";
+        // Does waiting for the whole device (not just the queue) make the
+        // bake visible (a synchronisation problem), and does a fresh pass
+        // bake correctly (a dropped submission)?
+        (void)vkDeviceWaitIdle(g->device.handle());
+        auto again = quat::test::read_rgba8(*g, pass->base_image(), {b, b, b});
+        ASSERT_OK(again);
+        auto fresh = r::CloudNoisePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+        ASSERT_OK(fresh);
+        auto rebaked = quat::test::read_rgba8(*g, fresh->base_image(), {b, b, b});
+        ASSERT_OK(rebaked);
+        ADD_FAILURE() << "after vkDeviceWaitIdle the same image has "
+                      << mismatches(*again, cpu.base, 1) << " mismatched texels; a fresh pass has "
+                      << mismatches(*rebaked, cpu.base, 1);
     }
     EXPECT_EQ(mismatches(*base, cpu.base, 1), 0U);
     EXPECT_LT(mismatches(*base, cpu.base, 0), base->size() / 100);
