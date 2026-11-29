@@ -58,6 +58,7 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/scene/ground_placement.hpp
     engine/scene/navigation.hpp
     engine/scene/scatter.hpp
+    engine/scene/scatter_domains.hpp
     engine/scene/scene.hpp
     engine/scene/scene_io.hpp
     engine/scene/spline.hpp
