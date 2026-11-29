@@ -52,20 +52,22 @@ std::vector<std::string> exposed_by(const detail::ApiGroup& group, const std::fi
     return {(*vm)->exposed().begin(), (*vm)->exposed().end()};
 }
 
-// Each group registers on its own and exposes names no other group exposes:
+// Each group registers on its own and exposes names no other group exposes
+// (globals through vm.expose; a group may also bind only usertypes):
 // the order the generated table runs them in cannot change what scripts see.
 TEST(ScriptApiGroups, GroupsAreIndependentAndExposeDistinctNames) {
     TempDir dir("script-api-groups");
     std::map<std::string, std::string> owner; // exposed name -> group
     for (const detail::ApiGroup& group : detail::api_groups()) {
         const std::vector<std::string> names = exposed_by(group, dir.path());
-        EXPECT_FALSE(names.empty()) << group.name << " exposes nothing";
         for (const std::string& name : names) {
             const auto [it, fresh] = owner.emplace(name, std::string(group.name));
             EXPECT_TRUE(fresh) << "'" << name << "' is exposed by both " << it->second << " and " << group.name;
         }
     }
-    // Spot checks that the split kept each table with its group.
+    // A group may expose no global (entity only binds the Entity usertype that
+    // scene.spawn / scene.find return). Spot checks that the split kept each
+    // table with its group:
     EXPECT_EQ(owner["vec3"], "math");
     EXPECT_EQ(owner["scene"], "scene");
     EXPECT_EQ(owner["season"], "season");
