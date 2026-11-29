@@ -6,12 +6,15 @@
 //  - each mip level is the 2x2x2 box mean of the level above, so the chain
 //    ends in the volume's mean;
 //  - the ambient's octave-weighted diffuse transmittance is 1 at an edge,
-//    falls with depth, and keeps more than single scattering would;
+//    falls with depth, and keeps more than single scattering would; the
+//    scattered ambient is the sphere mean of the sky (upper hemisphere) and
+//    ground (lower) light reaching the sample;
 //  - the ground under the layer reflects the sky and the shaded sun by its
 //    albedo, which follows the weather's snow.
 
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -109,21 +112,48 @@ TEST(CloudAmbient, TransmittanceIsOneAtAnEdgeAndFallsWithDepth) {
     EXPECT_LT(cr::ambient_transmittance(l, 20.0F), 0.01F);
 }
 
-TEST(CloudAmbient, BaseSeesTheGroundAndTopSeesTheSky) {
+namespace {
+
+// The radiance an isotropic scatterer sends out under incident radiance
+// `sky_in` from every upward direction and `ground_in` from every downward
+// one: (1 / 4 pi) times the integral of the incident radiance over the
+// sphere, by a midpoint rule in (cos theta, phi) — derived here
+// independently of cloud_ambient's closed form.
+[[nodiscard]] glm::dvec3 isotropic_inscatter(const glm::dvec3& sky_in, const glm::dvec3& ground_in) {
+    constexpr int n_mu = 400;
+    constexpr int n_phi = 64;
+    constexpr double pi = 3.14159265358979323846;
+    glm::dvec3 sum(0.0);
+    for (int i = 0; i < n_mu; ++i) {
+        const double mu = -1.0 + (i + 0.5) * 2.0 / n_mu; // dω = dmu dphi
+        for (int j = 0; j < n_phi; ++j) sum += mu > 0.0 ? sky_in : ground_in;
+    }
+    const double d_omega = (2.0 / n_mu) * (2.0 * pi / n_phi);
+    return sum * d_omega / (4.0 * pi);
+}
+
+} // namespace
+
+TEST(CloudAmbient, ScatteredAmbientIsTheSphereMeanOfSkyAndGround) {
     const r::CloudLayerGpu l = default_layer();
     const glm::vec3 sky(0.2F, 0.3F, 0.5F);
     const glm::vec3 ground(0.4F, 0.4F, 0.38F);
-    // A sample at the top (no cloud above, a thick column below) is lit by
-    // the sky alone; one at the base by the ground alone.
-    const glm::vec3 top = cr::ambient_scattering(l, sky, ground, 0.0F, 40.0F);
-    const glm::vec3 base = cr::ambient_scattering(l, sky, ground, 40.0F, 0.0F);
-    for (int c = 0; c < 3; ++c) {
-        EXPECT_NEAR(top[c], sky[c] * l.phase.w, 2e-3F);
-        EXPECT_NEAR(base[c], ground[c] * l.phase.w, 2e-3F);
+    for (const auto& [tau_up, tau_down] : {std::pair{0.0F, 0.0F}, std::pair{0.0F, 40.0F},
+                                           std::pair{40.0F, 0.0F}, std::pair{2.0F, 0.5F}}) {
+        // The light arriving from each hemisphere after crossing the cloud.
+        const glm::dvec3 sky_in = glm::dvec3(sky) * double(cr::ambient_transmittance(l, tau_up));
+        const glm::dvec3 ground_in =
+            glm::dvec3(ground) * double(cr::ambient_transmittance(l, tau_down));
+        const glm::dvec3 want = isotropic_inscatter(sky_in, ground_in) * double(l.phase.w);
+        const glm::vec3 got = cr::ambient_scattering(l, sky, ground, tau_up, tau_down);
+        for (int c = 0; c < 3; ++c) {
+            EXPECT_NEAR(got[c], want[c], 1e-5) << "tau " << tau_up << " / " << tau_down;
+        }
     }
-    // A thin edge sees both, whole.
-    const glm::vec3 edge = cr::ambient_scattering(l, sky, ground, 0.0F, 0.0F);
-    for (int c = 0; c < 3; ++c) EXPECT_NEAR(edge[c], (sky[c] + ground[c]) * l.phase.w, 1e-6F);
+    // A thin edge under an open sky over black ground scatters half the sky's
+    // radiance: the sky fills only half of the directions.
+    const glm::vec3 half = cr::ambient_scattering(l, sky, glm::vec3(0.0F), 0.0F, 0.0F);
+    for (int c = 0; c < 3; ++c) EXPECT_NEAR(half[c], 0.5F * sky[c] * l.phase.w, 1e-6F);
 }
 
 TEST(CloudAmbient, GroundReflectsSkyAndShadedSunByItsAlbedo) {
