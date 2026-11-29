@@ -25,7 +25,7 @@ name: CI
 # - merge_group, push and workflow_dispatch: everything, including the whole
 #   GPU suite on Linux and Windows, every screenshot, the determinism render
 #   and the informational MoltenVK GPU runs. A PR labelled `ci:full` gets this
-#   tier too (add the label, then push or re-run the workflow).
+#   tier too: adding the label re-runs the PR's CI (ci-full-label.yml).
 # Every C/C++ and Rust compile goes through sccache (.github/actions/setup-sccache):
 # master pushes and manual runs fill its cache, every other run reads it.
 on:
@@ -106,6 +106,7 @@ jobs:
         # replays the original payload, so it would miss a label added since.
         run: |
           scripts/ci-changes.sh --self-test
+          scripts/ci-full-rerun.sh --self-test
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             printf 'code=true\nrender=true\nrust=true\nfull=true\n' >> "$GITHUB_OUTPUT"
             echo "$GITHUB_EVENT_NAME run: full tier"
@@ -117,12 +118,17 @@ jobs:
           scripts/ci-changes.sh < "$RUNNER_TEMP/changed-files.txt" >> "$GITHUB_OUTPUT"
           labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name')
           if grep -qxF 'ci:full' <<<"$labels"; then
-            echo full=true >> "$GITHUB_OUTPUT"
+            full=true tier=full
             echo "labelled ci:full: full tier"
           else
-            echo full=false >> "$GITHUB_OUTPUT"
+            full=false tier=pull_request
             echo "pull request tier (label the PR ci:full for the full suite)"
           fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          # The tier as a check-run annotation: scripts/ci-full-rerun.sh reads
+          # it through the API (a log search would also match this script's
+          # echoed source).
+          echo "::notice title=CI tier::$tier"
 
   linux:
     name: Linux (clang + libc++, lavapipe)

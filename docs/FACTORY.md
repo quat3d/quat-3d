@@ -255,8 +255,8 @@ screenshots only for render-affecting changes, quat-mcp only when it is
 affected. The queue runs the full suite, so a PR can be green and still drop
 out of the queue on a GPU, determinism or Windows-GPU failure. When a PR's
 risk is exactly there (a new GPU path outside the smoke suites, a
-platform-specific change, anything time-driven), label it `ci:full` and push
-or re-run the workflow before enqueueing. Render-affecting PRs still publish
+platform-specific change, anything time-driven), label it `ci:full` before
+enqueueing: adding the label re-runs the PR's CI at the full tier. Render-affecting PRs still publish
 their screenshots on the PR, so diff them before merging as before.
 
 This is what keeps master green: a PR that was green against an older master

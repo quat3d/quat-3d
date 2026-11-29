@@ -401,12 +401,23 @@ tests)`) always keep their names; the tiers are step conditions inside them.
 | quat-mcp | **only if the PR changes something quat-mcp reads** | always |
 | Publish screenshots | when the Linux job rendered (same-repository PRs only) | pushes only |
 
-- **`ci:full`:** a PR labelled `ci:full` runs the full tier. Labelling does
-  not start a run: add the label, then push or re-run the workflow (the
-  `changes` job reads the labels from the API, so a re-run sees a label
-  added after the push). Use it for changes whose risk lives in what the PR
-  tier leaves out: Windows or MoltenVK GPU behaviour, determinism, or a GPU
-  suite outside the smoke subset.
+- **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
+  label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
+  CI run for the PR's current head, read from the API
+  (`scripts/ci-full-rerun.sh`). If that run's `changes` job is still
+  deciding, the script waits for it. If it already chose the full tier
+  (its `CI tier` check-run annotation, read through the API), or
+  a newer push has moved the head (that push's run reads the label), nothing
+  happens. If the run is still building, it is cancelled first. The
+  `changes` job reads the labels from the API, so the re-run sees the label. It re-runs the same run
+  rather than adding a `labeled` trigger to ci.yml, because a second run for
+  the commit whose jobs skip for other labels would report the required
+  checks as skipped (which counts as success) over a real failure. Other
+  labels cost two skipped jobs. PRs from forks get a read-only token: for
+  them the workflow prints a notice instead, so push or have a maintainer
+  re-run CI. Use it for changes whose risk
+  lives in what the PR tier leaves out: Windows or MoltenVK GPU behaviour,
+  determinism, or a GPU suite outside the smoke subset.
 - **Render-affecting PRs** (the `render` output of
   `scripts/ci-changes.sh`): everything except a short list of paths no CI
   scene can reach (the remote endpoint and quat-mcp, networking, audio,
@@ -418,8 +429,9 @@ tests)`) always keep their names; the tiers are step conditions inside them.
   (`src/remote/**`, `include/engine/remote/**`), what quat-mcp reads from
   outside its crate (`docs/scripting.md`, `.claude-plugin/**`),
   `scripts/rust-notices.py` and CI's own files.
-- `scripts/ci-changes.sh --self-test` runs first in every `changes` job;
-  extend its cases with the rules. Every output fails open: an empty file
+- `scripts/ci-changes.sh --self-test` and `scripts/ci-full-rerun.sh
+  --self-test` run first in every `changes` job; extend their cases with the
+  rules. Every output fails open: an empty file
   list, the API's 3000-file cap or a failed `changes` job runs everything.
 
 ### Compiler cache (sccache)
