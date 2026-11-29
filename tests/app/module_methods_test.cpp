@@ -43,7 +43,7 @@ TEST(ModuleMethods, ValidateDispatchAndList) {
     auto set = game::ModuleSet::load(modules, components, {});
     ASSERT_OK(set);
     quat::app::ModuleRuntime runtime;
-    runtime.bind(&*set, nullptr, {});
+    runtime.bind(&*set, nullptr, nullptr, {});
     engine::scene::Scene scene;
     remote::RpcServer server;
     server.add_method("build.ping", "the engine's", [](const remote::Json&) -> remote::RpcResult {

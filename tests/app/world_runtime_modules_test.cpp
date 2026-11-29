@@ -48,7 +48,7 @@ TEST(WorldRuntimeModules, PhasesRunInOrderOnlyInPlay) {
 
     engine::scene::Scene scene;
     quat::app::WorldRuntime world;
-    world.modules().bind(&*set, nullptr, {});
+    world.modules().bind(&*set, nullptr, nullptr, {});
     g_log.clear();
     world.simulate(scene, 0, 1.0F / 60.0F, 1.0F / 60.0F, nullptr);
     EXPECT_TRUE(g_log.empty()) << "edit mode runs no gameplay";
