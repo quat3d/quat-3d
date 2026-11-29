@@ -33,7 +33,7 @@ constexpr core::EnumName<DynamicCollider> k_dynamic_colliders[] = {
 constexpr std::size_t k_max_generator_bytes = std::size_t{1} << 20;
 
 // The flat material: primitive's fields without its shape (colour, metallic,
-// roughness, emissive, shader, shader_params).
+// roughness, emissive_nits, shader, shader_params).
 [[nodiscard]] json material_json(const Primitive& p) {
     json j = primitive_fields_json(p);
     j.erase("shape");

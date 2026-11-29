@@ -288,13 +288,13 @@ name, which must match exactly one entity (otherwise `not_found` or
 codec (`engine/scene/component_json.hpp`): `transform` (`position`,
 `rotation` in Euler degrees YXZ, `scale` number or `[x,y,z]`, `look_at`),
 `primitive` (`shape`: cube/sphere/plane/cylinder/cone/capsule, `color`
-`"#rrggbb"` or linear `[r,g,b,a]`, `metallic`, `roughness`, `emissive`,
-`shader`: a material shader name or `"standard"`, `shader_params`: up to 8
+`"#rrggbb"` or linear `[r,g,b,a]`, `metallic`, `roughness`, `emissive_nits`
+(emitted luminance, linear `[r,g,b]` in cd/m²), `shader`: a material shader name or `"standard"`, `shader_params`: up to 8
 numbers — see [Material shaders](#material-shaders-roadmap-a6)),
 `instanced_mesh` (many copies of one model in one entity, drawn instanced:
 `gltf` path relative to the project root + optional `node`, or — with `gltf`
 empty — the `primitive` fields `shape` / `color` / `metallic` / `roughness` /
-`emissive`; `cast_shadows`; `shadow_distance` (metres from the camera
+`emissive_nits`; `cast_shadows`; `shadow_distance` (metres from the camera
 beyond which placements cast no sun shadow, 0 = no limit; a hard cut for
 now, so a placement's shadow switches off in one frame as the camera
 crosses it — set it where that is out of sight); `instances`: `[{position, rotation (Euler degrees
@@ -326,7 +326,9 @@ widen (0 = off); grass v2 look: `clump_size` m 0..8 (0 = no clumps),
 0..1, `root_tint` 0..1, `ground_cover_color`, `ground_cover` 0..1 near the
 camera and `far_ground_cover` 0..1 from the thinning start outwards),
 `weather` (the scene's weather, one entity at most — see "Weather" below),
-`point_light`, `dir_light`, `camera`, `collider`, `rigidbody`, `character`,
+`point_light` (`color` tint, `radius` m, `lumens`: luminous power, ~800 for a
+60 W-equivalent bulb; it replaced the unitless `intensity` in R22.2.1),
+`dir_light`, `camera`, `collider`, `rigidbody`, `character`,
 `nav_agent`, `behavior`, `patrol`, `terrain` (only an edit that changes the
 generated heights — `seed`, `resolution`, `tile_size`, `height`, `octaves`,
 `warp`, `erosion`, `droplets`, `erosion_steps`, `erosion_relax` — regenerates it; `snowline` is
@@ -533,7 +535,7 @@ Settings groups (the renderer implements exactly these):
 
 | Group | Fields |
 |---|---|
-| `exposure` | `auto` (histogram auto exposure; off = fixed exposure 2^EV), `compensation_ev` [-10, 10] EV (applies in every mode), `key` [0.01, 1], `min_exposure` / `max_exposure` [0.001, 64] (auto multiplier clamps), `adaptation_s` [0.05, 10] s, `physical` (exposure from the active camera's aperture / shutter / ISO: 1 / (1.2 · 2^EV100); overrides `auto`) |
+| `exposure` | `auto` (histogram auto exposure; off = fixed exposure 2^EV), `compensation_ev` [-10, 10] EV (applies in every mode), `key` [0.01, 1], `min_ev100` / `max_ev100` [-20, 30] (the scene brightness range auto exposure follows, default -14 .. 20: a moonless night is ~-11, sunlit snow ~16), `adaptive_key` (dim scenes are shown dimmer, Krawczyk et al. 2005; default on), `center_weight` [0, 1] (centre-weighted metering, default 0.75; 0 = even), a camera cut or scene load restarts the meter from the new shot, `adaptation_s` [0.05, 10] s, `physical` (exposure from the active camera's aperture / shutter / ISO: 1 / (1.2 · 2^EV100) in cd/m², one HDR unit being 16 000 cd/m²; overrides `auto`). `min_exposure` / `max_exposure` were replaced by `min_ev100` / `max_ev100` and are rejected with a message naming the replacement |
 | `bloom` | `enabled`, `threshold` [0, 8], `knee` [0, 1], `intensity` [0, 1], `radius` [0.2, 2] |
 | `taa` | `enabled` (off: no jitter, no history — the frame passes through — and native resolution), `feedback` [0, 0.98] (history weight; the resolve caps a pixel's accumulated sample weight at 1 / (1 − feedback)) |
 | `upscaler` | `mode` `"auto"` \| `"native_aa"` \| `"quality"` \| `"balanced"` \| `"performance"` (render scale 1, 1/1.5, 1/1.7, 1/2 per axis; needs TAA on; the default `auto` is `quality` when the window's pixel density is 1.5 or more — Retina, scaled Wayland — else `native_aa`; Windows / X11 report density 1 at any scaling), `render_scale` [0, 1] (overrides the mode when > 0, min 0.25), `sharpness` [0, 1], `backend` `"taau"` \| `"fsr2"` (FSR 2 is not built yet: falls back to `taau`) |
@@ -542,6 +544,7 @@ Settings groups (the renderer implements exactly these):
 | `contact_shadows` | `enabled`, `length` [0.01, 4] m, `steps` integer [2, 64], `thickness` [0.01, 4] m, `intensity` [0, 1] |
 | `ibl` | `intensity` [0, 4] — scales image-based ambient light and reflections |
 | `clouds` | as `environment.*`: `enabled`, `coverage` [0, 1], `density` [0, 128] /km, `bottom_km` [0.2, 15], `thickness_km` [0.2, 10], `size_km` [1, 80], `detail` [0, 1], `wind_speed` [0, 100] m/s, `wind_dir_deg` [-180, 180], `shadows` (with weather: clouds shadow the sun on the ground). While the scene has a weather, its `cloud_cover` replaces `coverage` and its wind drives the drift |
+| `night_sky` | `stars` (the bright star catalogue over the world clock's sky; needs an enabled world clock and the atmosphere sky), `scintillation` [0, 4] (twinkle strength, growing toward the horizon; 0 = steady) |
 | `dof` | depth of field from the active camera's lens (`camera` component: `aperture_f`, `focal_length_mm`, `focus_distance_m`, `sensor_height_mm`): `enabled` (default off), `max_radius_px` [4, 64], `rings` integer [2, 6] |
 | `motion_blur` | `enabled` (default off), `max_radius_px` [8, 64] (also the tile size), `samples` integer [4, 32], `scale` [0, 2] × the camera's shutter fraction (`shutter_s` / frame time, at most 1) |
 | `tonemap` | `operator` `"aces"` \| `"agx"` \| `"pbr_neutral"` |
@@ -561,12 +564,12 @@ scene data: `environment.*`. Field types in the schema: `boolean`, `number`,
   Without the renderer's settings (tests, headless tools) get / set / reset
   are `unavailable`; the schema is static and always available.
 - **Materials.** Fields: `base_color` (linear `[r, g, b(, a)]` in [0, 1] or
-  `"#rrggbb"` / `"#rrggbbaa"` sRGB), `emissive` (linear `[r, g, b]` in
-  [0, 1000] or `"#rrggbb"`), `metallic`, `roughness`, `occlusion_strength`,
+  `"#rrggbb"` / `"#rrggbbaa"` sRGB), `emissive_nits` (emitted luminance in cd/m², linear `[r, g, b]` in
+  [0, 1e6] or `"#rrggbb"`; replaced `emissive` in R22.2.1), `metallic`, `roughness`, `occlusion_strength`,
   `alpha_cutoff`, `transmission`, `clearcoat`, `clearcoat_roughness` [0, 1],
   `normal_scale` [0, 4], `ior` [1, 3], `attenuation_color` [0, 1] RGB,
   `attenuation_distance` and `thickness` [0, 10000]. On a primitive,
-  `base_color`, `metallic`, `roughness` and `emissive` write the `primitive`
+  `base_color`, `metallic`, `roughness` and `emissive_nits` write the `primitive`
   component itself (and drop a `material` override of that field); every
   other field — and every field of a glTF / code-created material — is stored
   in the entity's `material` component, an override applied on top of the
@@ -598,7 +601,7 @@ these methods, the quat-mcp `weather_*` tools and the editor's Renderer panel.
 | Method | Params | Result |
 |---|---|---|
 | `weather.get` | `{schema?: bool, wind_at?: [[x, y, z], ...]}` (≤ 1024 points) | `{present, entity, weather: {<field>: value}, schema?: [{name, group, label, type, min?, max?, default, unit?, hint, values?}], wind_at?: [[vx, vy, vz], ...]}` |
-| `weather.set` | `{reset?: bool, <field>: value, ...}` | `weather.get` result |
+| `weather.set` | `{reset?: bool, <field>: value, ...}` | `weather.get` result; turns the season's `weather_auto` off (R25.1) |
 
 Fields:
 
@@ -1137,7 +1140,7 @@ with a `dynamic_mesh` component: `{mesh, generator?, material?, collider?}`.
 - `generator` is a generator spec (below). It runs when the store has no mesh
   under `mesh`, and again whenever it is edited, so scene files keep it.
 - `material` holds the flat material fields of `primitive`: `color`,
-  `metallic`, `roughness`, `emissive`, `shader`, `shader_params`.
+  `metallic`, `roughness`, `emissive_nits` (cd/m²), `shader`, `shader_params`.
 - `collider` is `none` or `mesh`: a static triangle-mesh body owned by the
   entity, so ray casts return the entity.
 
@@ -1177,6 +1180,63 @@ per turn) is refused, and the error names the finest tolerance allowed.
 Errors are `invalid_params` naming the field (`spec.polygon: ring 0 has 2
 points, needs at least 3`). The methods that need the store return
 `unavailable` when the engine runs without a renderer.
+
+## Seasons (ROADMAP R25.1)
+
+The scene's season: one `season` component per scene
+(`engine/scene/season.hpp`), with an optional `climate` component on the
+same entity (`engine/weather/climate.hpp`; the default is a stylised cool
+temperate profile). `year_phase` runs 0..1 from the local spring equinox
+(0.25 summer solstice, 0.5 autumn equinox, 0.75 winter solstice); south of
+the equator it is shifted by half a year.
+
+- `mode` `"clock"`: the phase is the world clock's apparent solar ecliptic
+  longitude / 360 (R22.1's Sun), so the seasons fall on their real dates for
+  its latitude. Without an enabled clock the phase holds.
+- `"independent"`: the phase advances by `phase_rate` years per simulated
+  second (`year_minutes` = 1 / (60 × phase_rate)); whole years count up
+  `year`. With `drive_clock_date` the clock's date becomes the day whose Sun
+  is at the phase, keeping its time of day.
+- `"manual"`: the phase holds (it still drives the date with
+  `drive_clock_date`).
+
+While `weather_auto` is on, a seeded weather sequence (one kind per
+`weather_period_days` of the season year: clear, fair, overcast, showers,
+rain, storm, snow, with a temperature anomaly) writes the scene's weather
+wind, clouds, precipitation and temperature, creating the weather when the
+scene has none; `step_weather` accumulates wetness and snow from them. With
+`weather_clock_time` (default) the accumulation runs in world-clock time
+(simulation dt × the clock's `time_scale`), in sub-steps of at most 600
+world seconds, each forced by the weather re-sampled at its middle, so a
+fast clock keeps its diurnal and synoptic course (up to 64 sub-steps a frame;
+beyond, about 1.15 million × real time at 30 Hz, the sub-steps lengthen).
+The air temperature follows Parton & Logan's (1981) diurnal course: coldest
+just before sunrise, warmest about 1.7 h after solar noon, cooling through
+the night, shaped by the day length. The sequence is a pure function of
+(climate, seed, period): bit-identical for a given build; a period on the
+knife edge between two outcomes may differ under another compiler or C
+library. `weather.set` turns `weather_auto` off.
+
+Season fields (also the `season` component of the scene codec): `enabled`,
+`mode`, `year_phase` (0..1), `year` (1800..2199), `phase_rate` (0..1),
+`drive_clock_date`, `weather_auto`, `weather_seed` (0..2³²−1),
+`weather_clock_time`. Climate fields (the `climate` component):
+`temperature_c` (−60..50), `diurnal_range_c` (0..30),
+`precipitation_chance` (0..1), `cloud_cover` (0..1), `wind_speed` (0..40):
+arrays of 1..48 numbers, key i at year phase i / n; plus
+`temperature_variability_c` (0..15), `weather_period_days` (0.25..60),
+`transition` (0..1).
+
+| Method | Params | Result |
+|---|---|---|
+| `season.get` | `{climate?: bool}` | season fields + `in_scene`, `entity`, `year_minutes`, `day_minutes`, `has_clock`, `season`, `weights:{spring, summer, autumn, winter}`, `southern`, `day_length_h`, `polar`, `climate:{custom, mean_temperature_c, diurnal_range_c, temperature_c, precipitation_chance, cloud_cover, wind_speed, snow_fraction}`, `weather?:{kind, precipitation_type, temperature_anomaly_c, period, blend_to_next}`, `climate_curves?` |
+| `season.set` | any season field, plus `season` (`"spring"` … `"winter"`: the middle of it; not with `year_phase`), `year_minutes` (0 stops the year, else 1/60..1e6: phase_rate is at most a year per second; not with `phase_rate`), `day_minutes` (the clock's `time_scale` = 1440 / minutes; needs a clock), `real_calendar` (clock mode on today's date at real speed; creates the clock), `climate` (object merged into the climate, or `null` for the default), `weather_preset` (a kind applied now in this season's climate; turns `weather_auto` off), `spin_up_s` (0..3600: simulate up to the new state so surfaces show it) | `season.get` result; creates the season |
+
+In clock mode `season` / `year_phase` move the clock's date (keeping its
+time of day). Weather presets follow the season: `showers` and `storm` fall
+as snow when Dai's (2008) snow fraction at the current temperature is at
+least one half; `rain` raises the temperature to at least +2 °C and `snow`
+lowers it to at most −1 °C.
 
 ## Errors
 

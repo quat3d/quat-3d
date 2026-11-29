@@ -193,7 +193,7 @@ registry.emplace<scene::DynamicMesh>(house, scene::DynamicMesh{.mesh = "house_3/
 - **Drawing**: a resolved `DynamicMesh` gets an ordinary `MeshRenderer`.
   Batching, shadows, motion vectors, culling, bounds and editor picking work
   as for any mesh. Its material is the flat `Primitive` material (colour,
-  metallic, roughness, emissive, material shader), shared between entities
+  metallic, roughness, emissive_nits, material shader), shared between entities
   with equal materials. All submeshes draw with the entity's material: split
   a mesh by material into entities if it needs several.
 - **Colliders**: `collider = mesh` builds a static Jolt `MeshShape` from the

@@ -287,6 +287,32 @@ public:
         return *this;
     }
 
+    // Array of `min_count`..`max_count` finite numbers within [lo, hi] (a
+    // curve, a ramp). `out` changes only when every element is valid;
+    // `expected` replaces the default error text.
+    JsonFields& numbers(std::string_view key, std::vector<float>& out, std::size_t min_count,
+                        std::size_t max_count, double lo, double hi, std::string_view expected = {}) {
+        if (const Json* v = take(key)) {
+            bool ok = v->is_array() && v->size() >= min_count && v->size() <= max_count;
+            std::vector<float> values;
+            for (std::size_t i = 0; ok && i < v->size(); ++i) {
+                float f = 0.0F;
+                ok = read_float((*v)[i], f) && static_cast<double>(f) >= lo && static_cast<double>(f) <= hi;
+                values.push_back(f);
+            }
+            if (ok) {
+                out = std::move(values);
+            } else if (!expected.empty()) {
+                fail(key, std::string(expected));
+            } else {
+                fail(key, "expected an array of " + std::to_string(min_count) + ".." + std::to_string(max_count) +
+                              " numbers in [" + trim(static_cast<float>(lo)) + ", " +
+                              trim(static_cast<float>(hi)) + "]");
+            }
+        }
+        return *this;
+    }
+
     // Records an externally detected problem with `key` (first error wins).
     void fail(std::string_view key, const std::string& what) {
         if (error_.empty()) error_ = path(key) + ": " + what;

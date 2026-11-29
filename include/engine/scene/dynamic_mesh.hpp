@@ -53,7 +53,7 @@ struct DynamicMesh {
     // submitted, so scene files regenerate what they show. Editing it
     // regenerates the mesh.
     nlohmann::json generator;
-    Primitive material{};      // flat material: colour, metallic, roughness, emissive, shader
+    Primitive material{};      // flat material: colour, metallic, roughness, emissive_nits, shader
     DynamicCollider collider = DynamicCollider::none;
     // Runtime state (not serialised): what the MeshRenderer / body were built
     // from, so edits and new versions are picked up.

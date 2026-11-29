@@ -35,7 +35,7 @@ struct ComponentInspector<scene::DynamicMesh> {
         (void)ui::prop_color4("Base colour", m.color, {.tooltip = "Linear; alpha < 1 blends"});
         (void)ui::prop_float("Metallic", m.metallic, {.min = 0.0F, .max = 1.0F, .slider = true}, {.reset = 0.0F});
         (void)ui::prop_float("Roughness", m.roughness, {.min = 0.0F, .max = 1.0F, .slider = true}, {.reset = 0.5F});
-        (void)ui::prop_color3("Emissive", m.emissive, {.reset = glm::vec3(0.0F)}, /*hdr=*/true);
+        (void)ui::prop_color3("Emissive (cd/m²)", m.emissive_nits, {.reset = glm::vec3(0.0F)}, /*hdr=*/true);
         if (d.generator.is_object()) {
             // get_ptr, not get: no throwing accessor on scene data.
             const auto type = d.generator.find("type");

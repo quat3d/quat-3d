@@ -83,7 +83,7 @@ TEST(EditorInspector, ResetUndoesEditsAndClearsOverrides) {
     const entt::entity e = scene.create_entity("lamp");
     ASSERT_OK(s::apply_component(r, e, "point_light", json::object(), false));
     const json defaults = encoded(r, e, "point_light");
-    ASSERT_OK(s::apply_component(r, e, "point_light", json{{"intensity", 42.0}, {"radius", 3.0}}, true));
+    ASSERT_OK(s::apply_component(r, e, "point_light", json{{"lumens", 42.0}, {"radius", 3.0}}, true));
     ASSERT_NE(encoded(r, e, "point_light"), defaults);
     ASSERT_OK(p::reset_component(r, e, "point_light"));
     EXPECT_EQ(encoded(r, e, "point_light"), defaults);
@@ -141,7 +141,7 @@ TEST(EditorInspector, CopyPasteMovesValuesBetweenEntities) {
     entt::registry& r = scene.registry();
     const entt::entity a = scene.create_entity("a");
     const entt::entity b = scene.create_entity("b");
-    ASSERT_OK(s::apply_component(r, a, "point_light", json{{"intensity", 7.0}}, false));
+    ASSERT_OK(s::apply_component(r, a, "point_light", json{{"lumens", 7.0}}, false));
     ASSERT_OK(s::apply_component(r, b, "point_light", json::object(), false));
 
     p::InspectorState st;
@@ -151,7 +151,7 @@ TEST(EditorInspector, CopyPasteMovesValuesBetweenEntities) {
     st.clipboard_type = "point_light";
     st.clipboard_json = *text;
     ASSERT_OK(p::paste_component(r, b, st, "point_light"));
-    EXPECT_FLOAT_EQ(r.get<s::PointLight>(b).intensity, 7.0F);
+    EXPECT_FLOAT_EQ(r.get<s::PointLight>(b).lumens, 7.0F);
 
     EXPECT_ERR(p::paste_component(r, b, st, "camera")) << "type mismatch";
     st.clipboard_json = "{not json";

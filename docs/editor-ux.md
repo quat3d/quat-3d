@@ -286,7 +286,7 @@ there, Shift+click adds a patrol waypoint.
   (`codec`, `icon`, `enabled()`, `property_grid`) opt them into the new
   header and grid, so specialisations added by other branches still compile
   and draw as before until migrated (E8.4). Procedural primitives have their
-  own section now (shape, base colour, metallic, roughness, emissive).
+  own section now (shape, base colour, metallic, roughness, emissive in cd/m²).
 - **Asset browser**: breadcrumbs, grid (tiles with tinted type icons and
   two-line names) and list (name / type / size) views, recursive search, drag
   any file (glTF onto the viewport places it), double-click to open a folder
