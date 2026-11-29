@@ -27,6 +27,12 @@ The version is written in three places, and all three match the tag:
 - `version` in `tools/quat-mcp/Cargo.toml`, plus `Cargo.lock`. Run
   `cargo update -p quat-mcp` after the edit.
 
+The in-tree games' `"engine"` ranges (`games/*/game.json`,
+`examples/sdk-consumer/game.json`) must accept the new version, or the
+samples and the packaged coin-collector refuse to boot. Widen them in the
+same PR. `GameProjectFormat2.InTreeGamesAcceptThisEngine` fails when one
+does not.
+
 ## Tags
 
 | Tag | Meaning |
