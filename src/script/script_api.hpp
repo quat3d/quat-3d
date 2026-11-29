@@ -7,6 +7,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <entt/entity/entity.hpp>
@@ -76,19 +77,24 @@ void log_from_script(const ApiContext& ctx, core::LogLevel level, std::string_vi
 [[nodiscard]] sol::object json_to_lua(lua_State* L, const nlohmann::json& value);
 [[nodiscard]] Result<nlohmann::json> lua_to_json(const sol::object& value, bool top_object);
 
-// Registration (one per API file).
-void register_math(LuaVm& vm);
-void register_entity(LuaVm& vm, ApiContext& ctx);
-void register_scene(LuaVm& vm, ApiContext& ctx);
-void register_services(LuaVm& vm, ApiContext& ctx);
-// Native Lua modules of game modules (G17.1), reached with require(name).
+// The engine's Lua API, one group per file in src/script/api/ (ROADMAP S9.7):
+// <group>.cpp defines register_<group>(LuaVm&, ApiContext&), which exposes
+// that group's globals (vm.expose). The table is generated from the directory
+// (cmake/QuatRegistration.cmake, script_api_groups.cpp.in), so a new group is
+// a new file there and nothing else; groups are independent of each other
+// and expose distinct names (tests/script/api_groups_test.cpp).
+using ApiGroupFn = void (*)(LuaVm& vm, ApiContext& ctx);
+struct ApiGroup {
+    std::string_view name;        // the file's stem
+    ApiGroupFn       register_fn = nullptr;
+};
+// Every group, sorted by name (generated).
+[[nodiscard]] std::span<const ApiGroup> api_groups();
+
+// Native Lua modules of game modules (G17.1), reached with require(name):
+// registered per session from the runtime's options, not a group.
 void register_modules(LuaVm& vm, ApiContext& ctx, std::span<const LuaModuleDesc> modules,
                       const LuaModuleCall& call);
-// The `spline` table (G18): queries on an entity's spline.
-void register_spline(LuaVm& vm, ApiContext& ctx);
-void register_input(LuaVm& vm, ApiContext& ctx);
-void register_terrain(LuaVm& vm, ApiContext& ctx); // G19.1 terrain.edit
-void register_season(LuaVm& vm, ApiContext& ctx);
 
 // Transform helpers shared by the entity and scene bindings.
 void refresh_world(entt::registry& registry, entt::entity e);

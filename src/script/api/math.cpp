@@ -8,8 +8,8 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/euler_angles.hpp>
 
-#include "lua_vm.hpp"
-#include "script_api.hpp"
+#include "script/lua_vm.hpp"
+#include "script/script_api.hpp"
 
 namespace engine::script::detail {
 
@@ -138,7 +138,7 @@ void register_quat(sol::state_view lua) {
 
 } // namespace
 
-void register_math(LuaVm& vm) {
+void register_math(LuaVm& vm, ApiContext& /*ctx*/) {
     sol::state_view lua = vm.lua();
     register_vec3(lua);
     register_quat(lua);

@@ -12,8 +12,8 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/world_clock_api.hpp"
-#include "lua_vm.hpp"
-#include "script_api.hpp"
+#include "script/lua_vm.hpp"
+#include "script/script_api.hpp"
 
 namespace engine::script::detail {
 
@@ -246,7 +246,6 @@ void register_services(LuaVm& vm, ApiContext& ctx) {
     register_time(vm, ctx);
     register_physics(vm, ctx);
     register_audio(vm, ctx);
-    register_season(vm, ctx);
 }
 
 } // namespace engine::script::detail

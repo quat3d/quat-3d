@@ -25,9 +25,11 @@
 #include <expected>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "engine/core/error.hpp"
 #include "sol_config.hpp"
@@ -85,6 +87,9 @@ public:
     // Adds a global every script sees. Tables (and sol2 usertype tables) are
     // exposed through read-only proxies.
     void expose(std::string_view name, const sol::object& value);
+    // The names expose() was called with, in call order (repeats included:
+    // the API groups' tests check no two groups expose one name).
+    [[nodiscard]] std::span<const std::string> exposed() const { return exposed_; }
     // What require("<name>") returns, without a script file: a native module
     // (G17.1). It shadows assets/scripts/<name>.lua.
     void preload(std::string_view name, const sol::object& value);
@@ -124,6 +129,7 @@ private:
     std::unique_ptr<VmState>    vm_; // outlives the state (its allocator)
     std::unique_ptr<sol::state> lua_;
     sol::table                  sandbox_; // the scripts' shared globals
+    std::vector<std::string>    exposed_;
 };
 
 } // namespace engine::script::detail
