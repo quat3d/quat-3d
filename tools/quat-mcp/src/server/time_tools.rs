@@ -13,7 +13,7 @@ use crate::params::{TimeSetParams, TimeSkipParams};
 #[tool_router(router = time_tools, vis = "pub(super)")]
 impl QuatServer {
     #[doc = include_str!("../../content/tools/time_get.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn time_get(&self) -> CallToolResult {
         self.run("time.get", None).await
     }
@@ -30,3 +30,15 @@ impl QuatServer {
         self.run("time.skip", Some(to_params(&params.0))).await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::World;
+use super::policy::{Policy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("time_get", "Read world clock", World),
+    write("time_set", "Set world clock", World, true),
+    write("time_skip", "Skip world time", World, false),
+];

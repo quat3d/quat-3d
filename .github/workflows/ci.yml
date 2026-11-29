@@ -566,6 +566,11 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
+      - name: Tests (MCP 2026-07-28)
+        env:
+          QUAT_MCP_TEST_PROTOCOL: "2026-07-28"
+        run: cargo test --locked --tests
+
       # Every crate in Cargo.lock declares an accepted licence; release
       # archives ship quat-mcp with its crates' licence texts.
       - name: Licences
