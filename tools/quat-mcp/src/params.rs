@@ -28,6 +28,7 @@ param_groups! {
     script,
     shader,
     spline,
+    terrain_shape,
     time,
     tuning,
     weather,

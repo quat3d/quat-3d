@@ -362,6 +362,7 @@ values. Unknown fields are errors (they name the known fields).
 | `environment.set` | same shape, every field optional; `sky: "procedural" \| "hdri"`, `hdri.path` loads a file | `environment.get` result |
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
 | `terrain.status` | — | `{present, entity, streaming, generating, tiles_loaded, tiles_wanted, anchor, tile_size, bounds:{min,max} \| null}` (`{present:false}` without terrain) |
+| `terrain.get` / `terrain.set` | — / `{fields}` | see [Terrain shape](#terrain-shape-roadmap-r261) |
 | `world.place_on_ground` | `{entity, at?:[x,z], align_to_normal?=false, max_tilt_deg?=30, offset?=0}` | `{id, position, world_bounds, moved_y, tilt_deg, surface:{kind, entity, y, normal} \| null}` |
 | `camera.get` | — | `{position, yaw_deg, pitch_deg, fov_deg, near, far, near_auto, far_auto, lens: {aperture_f, shutter_s, iso, sensor_height_mm, focal_length_mm, focus_distance_m}}` |
 | `camera.set` | `{position?, look_at?, yaw_deg?, pitch_deg?, fov_deg?, near?, far?, cut?, lens?}` (`lens` merges: omitted fields keep their values) | `camera.get` result |
@@ -636,6 +637,42 @@ Fields:
   grass, when the scene has grass).
 - **Scene files** store it as the `weather` component (lenient decode:
   unknown fields ignored, numbers clamped).
+
+## Terrain shape (ROADMAP R26.1)
+
+`terrain.get` and `terrain.set` read and edit the scene's terrain shape
+(MCP: `terrain_get`, `terrain_set`). Edits go through the `terrain`
+component codec, so every field is range-checked with the same per-field
+errors as scene files. A strict request with any bad or unknown field fails
+as a whole and changes nothing. A shape change sets `regenerating` and
+regenerates the terrain; poll `terrain.status` until `generating` is false.
+The synthesis itself is described in [`terrain-synthesis.md`](terrain-synthesis.md).
+
+| Method | Params | Result |
+|---|---|---|
+| `terrain.get` | — | `{present, entity, regenerating, terrain:{...}}`, or `{present:false}` |
+| `terrain.set` | `{fields:{...}}` (non-empty) | `{entity, regenerating, terrain:{...}}`; `not_found` without terrain, `invalid_params` naming the field |
+
+Vista fields (`"synthesis": "vista"`):
+
+| Field | Range | Default | Meaning |
+|---|---|---|---|
+| `relief` | 1..6000 m | 2600 | highest peak above the valley floors |
+| `ridge_sharpness` | 0..1 | 0.6 | rounded crests .. knife-edge arêtes |
+| `detail` | 0..0.5 | 0.1 | ridged detail, fraction of the relief |
+| `gullies` | 0..2 | 0.5 | gully-filter strength |
+| `world_seed` | u32 | 7 | the whole-world pass (ranges, valleys) |
+| `world_size` | 4000..131072 m | 49152 | side of the world square |
+| `world_resolution` | 65..1025, odd | 513 | world-map texels per side |
+| `uplift` | 0..4 | 1 | uplift belt strength |
+| `stream_power_steps` | 0..4000 | 1000 | world-pass erosion steps |
+| `stream_power_k` | 0.05..8 | 1 | fluvial erodibility |
+
+Erosion strength and iterations are the existing `erosion_rate`,
+`erosion_capacity` and `erosion_steps` fields; both modes use them. A vista
+tile erodes blocks about 1.4 times its resolution, so `resolution² ×
+erosion_steps` must fit the grid-erosion limit at that block size: 1025 at
+2500 steps.
 
 ## Behaviour-tree authoring (ROADMAP A7)
 

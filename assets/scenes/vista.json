@@ -11,18 +11,18 @@
     {
       "name": "sun",
       "parent": -1,
-      "dir_light": {"direction": [0.86, -0.22, -0.46], "color": [1.0, 0.9, 0.78], "intensity": 7.0}
+      "dir_light": {"direction": [0.55, -0.28, 0.79], "color": [1.0, 0.9, 0.78], "intensity": 7.0}
     },
     {
       "name": "vista",
       "parent": -1,
-      "transform": {"position": [9500, 1550, -1500], "look_at": [3000, 1150, 8500]},
+      "transform": {"position": [11000, 1700, -2500], "look_at": [-1500, 700, 9500]},
       "camera": {"fov_deg": 55, "near": 2.0, "far": 40000, "active": true}
     },
     {
       "name": "vista-valley",
       "parent": -1,
-      "transform": {"position": [10500, 90, 1500], "look_at": [4000, 700, 8500]},
+      "transform": {"position": [10000, 45, 0], "look_at": [2500, 900, 7500]},
       "camera": {"fov_deg": 60, "near": 0.5, "far": 40000, "active": false}
     }
   ]
