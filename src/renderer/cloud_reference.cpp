@@ -252,7 +252,8 @@ float ambient_transmittance(const CloudLayerGpu& l, float tau) {
 
 glm::vec3 ambient_scattering(const CloudLayerGpu& l, const glm::vec3& sky, const glm::vec3& ground,
                              float tau_up, float tau_down) {
-    return l.phase.w *
+    // Each fills one hemisphere: the isotropic phase function takes half of each.
+    return l.phase.w * 0.5F *
            (sky * ambient_transmittance(l, tau_up) + ground * ambient_transmittance(l, tau_down));
 }
 

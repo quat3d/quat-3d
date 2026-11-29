@@ -274,9 +274,12 @@ public float cloud_ambient_transmittance(CloudLayer L, float tau) {
 
 // The ambient radiance a sample scatters (isotropically; per unit sigma_s),
 // with optical depths tau_up to the layer's top and tau_down to its base.
+// The sky fills the upper hemisphere and the ground the lower one, so the
+// isotropic phase function's mean over the sphere, (1 / 4 pi) the integral of
+// the incident radiance, takes half of each.
 public float3 cloud_ambient(CloudLayer L, float3 sky, float3 ground, float tau_up, float tau_down) {
-    return L.phase.w * (sky * cloud_ambient_transmittance(L, tau_up) +
-                        ground * cloud_ambient_transmittance(L, tau_down));
+    return L.phase.w * 0.5 * (sky * cloud_ambient_transmittance(L, tau_up) +
+                              ground * cloud_ambient_transmittance(L, tau_down));
 }
 
 // Radiance of the Lambertian ground below the layer (albedo L.ground.rgb):

@@ -203,4 +203,69 @@ TEST(GpuCloudShadow, MapMatchesTheCpuReference) {
     EXPECT_GT(hi, 0.9F) << "and clear ones";
 }
 
+// The detail is read at the mip level its footprint covers, through the
+// noise pass's own sampler (what the shaders bind): with the detail tile
+// shrunk so every sample covers 16 or more detail texels (level >= 4), the
+// map matches the reference that reads those levels, and not one capped at
+// level 1 (a sampler whose maxLod stops the chain there; the device's own
+// mip contents are checked by GpuCloudNoise.DetailMipsAreBoxMeansOfTheLevelAbove).
+TEST(GpuCloudShadow, DistantDetailReadsItsMipLevel) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::CloudShadowPass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(pass);
+    auto gpu_noise = r::CloudNoisePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(gpu_noise);
+    const glm::vec3 sun = glm::normalize(glm::vec3(-0.35F, 0.6F, 0.45F));
+    const glm::vec3 camera(-1500.0F, 35.0F, 2200.0F);
+    const r::CloudShadowFrame f = r::CloudShadowFrame::make(sun, camera);
+    r::CloudLayerGpu layer = layer_of(overcast(), sun);
+    const float footprint_km = f.texel_m * 0.001F;
+    // A detail texel 1/16 of the map's texel, and full erosion.
+    layer.scale.y = 16.0F / (footprint_km * static_cast<float>(r::cloud_noise::k_detail_size));
+    layer.medium.z = 1.0F;
+    ASSERT_NEAR(r::cloud_reference::detail_lod(layer, footprint_km), 4.0F, 1e-3F);
+
+    rhi::TransientImagePool pool(g->device, g->allocator);
+    rhi::RenderGraph graph(pool);
+    auto map = pass->add_to_graph(graph, sun, camera, layer, *gpu_noise);
+    ASSERT_OK(map);
+    constexpr VkExtent2D extent{r::cloud_shadow_resolution, r::cloud_shadow_resolution};
+    auto px = quat::test::render_to_host(*g, graph, map->texture, extent, 2);
+    ASSERT_OK(px);
+    auto device_noise = quat::test::read_back_noise(*g, *gpu_noise);
+    ASSERT_OK(device_noise);
+    r::cloud_noise::Volumes& full = *device_noise;
+    full.sub_texel_bits = g->device.properties().limits.subTexelPrecisionBits;
+    r::cloud_noise::Volumes capped = full;
+    capped.detail_mips.resize(1); // the chain stops at level 1
+
+    double err = 0.0;
+    double gap = 0.0;
+    std::size_t n = 0;
+    for (std::uint32_t y = 3; y < extent.height; y += 16) {
+        for (std::uint32_t x = 5; x < extent.width; x += 16) {
+            std::uint16_t h = 0;
+            std::memcpy(&h, px->at(x, y), sizeof(h));
+            const float gpu = glm::unpackHalf1x16(h);
+            const glm::vec3 p = rel_km(f.texel_point(x, y), camera);
+            const float ref = r::cloud_reference::shadow_transmittance(
+                layer, full, p, f.sun, r::cloud_shadow_steps, footprint_km);
+            const float lvl1 = r::cloud_reference::shadow_transmittance(
+                layer, capped, p, f.sun, r::cloud_shadow_steps, footprint_km);
+            err += std::abs(gpu - ref);
+            gap += std::abs(ref - lvl1);
+            ++n;
+        }
+    }
+    err /= static_cast<double>(n);
+    gap /= static_cast<double>(n);
+    std::printf("[cloud shadow lod] mean |gpu-ref| %.5f, mean |ref-level1| %.5f\n", err, gap);
+    // The levels differ enough to tell apart (the test can fail) ...
+    EXPECT_GT(gap, 0.02);
+    // ... and the device reads the right one, as closely as the full-
+    // resolution comparison above agrees.
+    EXPECT_LT(err, 0.008);
+    EXPECT_LT(err, gap * 0.25);
+}
+
 } // namespace

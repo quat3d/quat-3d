@@ -110,7 +110,10 @@ CloudNoisePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.detail_view_ = std::move(*dv);
     out.curl_view_ = std::move(*cv);
     out.weather_view_ = std::move(*wv);
-    auto sampler = rhi::create_sampler(dev, rhi::SamplerAddress::repeat);
+    // maxLod must reach the detail's last level: a sampler left at one mip
+    // clamps every footprint to level 0 or 1 (the others have a single level,
+    // so their views clamp them anyway).
+    auto sampler = rhi::create_sampler(dev, rhi::SamplerAddress::repeat, k_detail_mips);
     if (!sampler) return std::unexpected(sampler.error());
     out.sampler_ = std::move(*sampler);
 

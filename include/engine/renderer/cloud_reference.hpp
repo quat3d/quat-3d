@@ -114,7 +114,8 @@ namespace cloud_reference {
 [[nodiscard]] float ambient_transmittance(const CloudLayerGpu& l, float tau);
 
 // lib/clouds.slang cloud_ambient: the ambient radiance a sample scatters
-// from the sky above (through tau_up) and the ground below (tau_down).
+// (isotropically) from the sky filling the upper hemisphere (through tau_up)
+// and the ground filling the lower one (tau_down).
 [[nodiscard]] glm::vec3 ambient_scattering(const CloudLayerGpu& l, const glm::vec3& sky,
                                            const glm::vec3& ground, float tau_up, float tau_down);
 
