@@ -29,7 +29,7 @@ public struct PrecipFrame {
     public float4 inv_proj[4];      // clip -> view
     public float4 camera;           // xyz position, w = dt (0: paused)
     public float4 camera_velocity;  // xyz m/s, w = streak exposure s
-    public float4 sun_direction;    // xyz toward the sun
+    public float4 sun_direction;    // xyz toward the sun, w the HDR pre-exposure (R22.2.1)
     public float4 sun_color;        // rgb x intensity x cloud transmission
     public float4 screen;           // width, height, 1 / width, 1 / height
     public float4 layer_centre[2];  // xyz box centre, w unused

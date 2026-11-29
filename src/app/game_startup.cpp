@@ -45,6 +45,10 @@ void open_game_from_environment(AppConfig& config) {
         return;
     }
     config.game = boot->game;
+    // A development run from the source tree: game.json may ask for the
+    // debug free camera here too (builds without the editor; QUAT_FREE_CAMERA
+    // is already in `config`).
+    config.debug_free_camera = config.debug_free_camera || boot->game.project.debug_free_camera;
 }
 
 } // namespace quat::app

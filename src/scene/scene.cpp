@@ -1,8 +1,10 @@
 // Scene + system scheduler (Phase 4, Slice 4.2).
 
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/scene/world_clock.hpp"
+#include "engine/scene/season.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,7 +37,11 @@ void propagate(entt::registry& reg, entt::entity e, const glm::mat4& parent_worl
 
 } // namespace
 
-Scene::Scene()                           = default;
+Scene::Scene() {
+    // A new scene replaces whatever readers knew (A11.2).
+    attach_change_log(registry_);
+    change_log(registry_)->scene_loaded();
+}
 Scene::~Scene()                          = default;
 Scene::Scene(Scene&&) noexcept           = default;
 Scene& Scene::operator=(Scene&&) noexcept = default;
@@ -60,6 +66,16 @@ bool Scene::set_parent(entt::entity child, entt::entity parent) {
             a = up != nullptr && registry_.valid(up->entity) ? up->entity : entt::null;
         }
     }
+
+    // The child and both parents' Children change (A11.2: reported to the
+    // change log, as the hierarchy is not a codec component).
+    entt::entity old_parent = entt::null;
+    if (const auto* cur = registry_.try_get<Parent>(child)) old_parent = cur->entity;
+    mark_component_changed(registry_, child);
+    if (old_parent != entt::null && registry_.valid(old_parent)) {
+        mark_component_changed(registry_, old_parent);
+    }
+    if (parent != entt::null) mark_component_changed(registry_, parent);
 
     // Detach from the current parent's child list, if any.
     if (auto* cur = registry_.try_get<Parent>(child);
@@ -93,11 +109,17 @@ void Scene::tick(float dt, const FootGroundProbe& ground) {
     }
     {
         QUAT_ZONE_C("weather_system", core::ProfileCategory::system);
-        weather::weather_system(registry_, dt); // wetness / snow accumulation (R13.1)
+        // Wetness / snow accumulation (R13.1), in world-clock time while a
+        // season runs (R25.1).
+        season_weather_system(registry_, dt);
     }
     {
         QUAT_ZONE_C("world_clock_system", core::ProfileCategory::system);
         world_clock_system(registry_, dt); // date / time, sun and sky (R22.1)
+    }
+    {
+        QUAT_ZONE_C("season_system", core::ProfileCategory::system);
+        season_system(registry_, dt); // year phase, climate-driven weather (R25.1)
     }
     QUAT_ZONE_C("render_collect_system", core::ProfileCategory::system);
     render_collect_system(registry_, draw_list_);

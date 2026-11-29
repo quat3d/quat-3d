@@ -154,7 +154,8 @@ PrecipitationFrameGpu pack_precipitation_frame(const PrecipitationFrame& f,
     store(g.inv_proj, glm::inverse(f.proj));
     g.camera = {f.camera, std::max(f.dt, 0.0F)};
     g.camera_velocity = {f.camera_velocity, std::max(f.streak_exposure_s, 0.0F)};
-    g.sun_direction = {glm::vec3(f.sun.direction), 0.0F};
+    const bool pre_ok = std::isfinite(f.pre_exposure) && f.pre_exposure > 0.0F;
+    g.sun_direction = {glm::vec3(f.sun.direction), pre_ok ? f.pre_exposure : 1.0F};
     g.sun_color = {glm::vec3(f.sun.color) * f.sun.color.w * std::clamp(f.sun_transmission, 0.0F, 1.0F),
                    0.0F};
     const float width = static_cast<float>(std::max(f.extent.width, 1U));

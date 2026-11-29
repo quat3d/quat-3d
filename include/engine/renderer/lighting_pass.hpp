@@ -113,6 +113,12 @@ struct LightingTuning {
     // (angular diameter = the shadows' sun size) carrying the light's energy.
     bool hdri_sun_disc = false;
     PrecipitationLighting precipitation{}; // R13.2
+    // R22.2.1: the HDR target's pre-exposure (photometry.hpp); every value
+    // the pass writes is multiplied by it.
+    float pre_exposure = 1.0F;
+    // The pre-exposure of the HDR the reflections were traced in (the
+    // previous frame's); divided out when they are sampled.
+    float reflection_pre_exposure = 1.0F;
 };
 
 class LightingPass {

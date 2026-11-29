@@ -12,6 +12,7 @@ pub mod outputs;
 pub mod policy;
 mod resources;
 mod results;
+mod subscriptions;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,8 +26,9 @@ use rmcp::model::{
     ListPromptsRequestMethod, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
     ListSkillsRequestMethod, ListSkillsResult, PaginatedRequestParams, PromptsCapability,
     ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities, ServerConfig,
+    SubscribeRequestParams, SubscriptionFilter, UnsubscribeRequestParams,
 };
-use rmcp::service::RequestContext;
+use rmcp::service::{RequestContext, SubscriptionContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler, tool_handler};
 use serde_json::{Value, json};
 
@@ -97,6 +99,7 @@ tool_groups! {
     project_tools,
     scene_tools,
     script_tools,
+    season_tools,
     shader_tools,
     sim_tools,
     spline_tools,
@@ -120,6 +123,7 @@ pub struct QuatServer {
     workflows: Workflows,
     instructions: String,
     confirmations: Arc<confirm::Confirmations>,
+    subscriptions: Arc<subscriptions::Subscriptions>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -155,6 +159,10 @@ impl std::fmt::Debug for QuatServer {
 impl QuatServer {
     #[must_use]
     pub fn new(engine: Arc<EngineClient>, long_timeout: Duration) -> Self {
+        let subscriptions = Arc::new(subscriptions::Subscriptions::new(
+            Arc::clone(&engine),
+            subscriptions::POLL_INTERVAL,
+        ));
         Self {
             engine,
             long_timeout,
@@ -162,6 +170,7 @@ impl QuatServer {
             workflows: Workflows::default(),
             instructions: content::instructions(skills::catalog().skills(), Workflows::default()),
             confirmations: Arc::default(),
+            subscriptions,
             tool_router: Self::tools(),
         }
     }
@@ -172,6 +181,17 @@ impl QuatServer {
     pub fn with_workflows(mut self, workflows: Workflows) -> Self {
         self.workflows = workflows;
         self.instructions = content::instructions(skills::catalog().skills(), workflows);
+        self
+    }
+
+    /// How often resource subscriptions read the engine's events (default
+    /// 250 ms); tests shorten it.
+    #[must_use]
+    pub fn with_subscription_poll(mut self, poll: Duration) -> Self {
+        self.subscriptions = Arc::new(subscriptions::Subscriptions::new(
+            Arc::clone(&self.engine),
+            poll,
+        ));
         self
     }
 
@@ -300,6 +320,8 @@ impl ServerHandler for QuatServer {
         let builder = ServerCapabilities::builder()
             .enable_tools()
             .enable_resources()
+            .enable_resources_subscribe()
+            .enable_resources_list_changed()
             .enable_completions();
         let mut capabilities = if self.workflows.skills {
             builder.enable_skills().build()
@@ -378,6 +400,7 @@ impl ServerHandler for QuatServer {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
         let mut resources = resources::fixed();
+        resources.extend(self.file_resources().await);
         if self.workflows.skills {
             resources.extend(skills::catalog().resources());
         }
@@ -425,6 +448,39 @@ impl ServerHandler for QuatServer {
             ));
         }
         self.read_uri(&request.uri).await.map(Into::into)
+    }
+
+    #[allow(deprecated)] // legacy resources/subscribe, for 2025-11-25 clients
+    async fn subscribe(
+        &self,
+        request: SubscribeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        self.subscriptions
+            .subscribe(&request.uri, context.peer)
+            .await
+    }
+
+    #[allow(deprecated)] // legacy resources/unsubscribe
+    async fn unsubscribe(
+        &self,
+        request: UnsubscribeRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        self.subscriptions.unsubscribe(&request.uri);
+        Ok(())
+    }
+
+    fn accepted_subscription_filter(
+        &self,
+        requested: &SubscriptionFilter,
+    ) -> Option<SubscriptionFilter> {
+        Some(subscriptions::Subscriptions::accept(requested))
+    }
+
+    async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
+        self.subscriptions.serve_listen(context).await;
+        Ok(())
     }
 
     async fn complete(

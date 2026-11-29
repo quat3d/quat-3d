@@ -12,6 +12,8 @@
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/precipitation_view.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
+#include "engine/scene/season.hpp"
 #include "engine/scene/weather_json.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/weather/weather_transition.hpp"
@@ -86,6 +88,13 @@ std::expected<entt::entity, core::Error> set_weather(Scene& scene, const json& p
         r.emplace_or_replace<w::WeatherState>(e, target);
         r.remove<w::WeatherTransition>(e);
     }
+    // A hand-set weather holds: the season's climate stops driving it (and
+    // would otherwise overwrite a transition every tick) until
+    // season.set {weather_auto: true} (R25.1).
+    if (const entt::entity s = find_season(r); s != entt::null) {
+        r.get<SeasonState>(s).weather_auto = false;
+    }
+    mark_environment_changed(r); // a direct write: report it to subscribers (A11.2)
     return e;
 }
 

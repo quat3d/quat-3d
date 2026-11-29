@@ -116,9 +116,11 @@ struct DrawOut {
     float4 reactive : SV_Target1;
 }
 
+// Every pass that writes light multiplies it by the HDR target's
+// pre-exposure (R22.2.1, photometry.hpp); coverage (alpha) is unchanged.
 DrawOut draw_out(float4 premultiplied, float reactive) {
     DrawOut o;
-    o.color = premultiplied;
+    o.color = float4(premultiplied.rgb * g_frame.sun_direction.w, premultiplied.a);
     o.reactive = float4(saturate(reactive), 0.0, 0.0, 0.0);
     return o;
 }

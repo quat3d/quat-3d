@@ -173,6 +173,7 @@ r::PrecipitationLighting PrecipitationRuntime::prepare(engine::rhi::RenderGraph&
     f.splash_density = in.settings.splashes * std::clamp(view.splashes, 0.0F, 2.0F);
     f.far_layer = in.settings.far_layer;
     f.streak_exposure_s = std::clamp(in.settings.streak_ms, 5.0F, 100.0F) * 1e-3F;
+    f.pre_exposure = in.pre_exposure;
     // The brightest strike this frame draws its bolt and lights the scene.
     float flash = 0.0F;
     const ActiveStrike* brightest = nullptr;

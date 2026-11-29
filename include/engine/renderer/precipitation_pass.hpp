@@ -173,6 +173,9 @@ struct PrecipitationFrame {
     // Lightning: this frame's bolt and its brightness (0 = none).
     std::span<const weather::BoltSegment> bolt{};
     float bolt_flash = 0.0F;
+    // R22.2.1: the HDR target's pre-exposure; every radiance the pass writes
+    // is multiplied by it (photometry.hpp).
+    float pre_exposure = 1.0F;
 };
 
 // The constants `frame` packs into (exposed for tests).

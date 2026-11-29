@@ -12,6 +12,7 @@ add_library(engine_astro STATIC
     moon_terms.cpp
     ephemeris.cpp
     events.cpp
-    sky_state.cpp)
+    sky_state.cpp
+    star_catalogue.cpp)
 target_link_libraries(engine_astro PUBLIC engine_flags glm::glm)
 target_include_directories(engine_astro PUBLIC ${ENGINE_PUBLIC_INCLUDE})

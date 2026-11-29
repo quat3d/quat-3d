@@ -63,8 +63,14 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   north-east at midsummer, polar day, the equation of time — and tracks the
   Moon's position and phase (Meeus' algorithms, tested against the USNO
   almanac to within half a minute). Edit it in the editor's Time of Day section or
-  over MCP (`time_set`) or from Lua (`time.set_clock`); the night sky itself (stars, Moon disc) is next
-  (ROADMAP R22.2)
+  over MCP (`time_set`) or from Lua (`time.set_clock`)
+- A starry night sky: the Yale Bright Star Catalogue's 9000 stars in their
+  real positions for the clock's date and place, with true colours,
+  brightness and twinkling, dimmed by air mass and clouds; the ground below
+  the horizon is lit by the sun, moon and sky. Auto exposure follows the
+  light from a moonless night to noon in physical units, so stars fade out
+  at dawn on their own (the Moon disc, Milky Way and airglow are next:
+  ROADMAP R22.2)
 - Image-based lighting that keeps up with the sky in real time
 - HDRI environments: light and backdrop a scene with a Radiance `.hdr`
   panorama (rotation, intensity). Its sun becomes a shadow-casting sun light,
@@ -238,12 +244,14 @@ executable — or in `QUAT_ASSET_ROOT` — so keep the unpacked folder together.
 
 ## Building
 
-You need CMake 3.22+, Ninja, a C++23 compiler, `slangc` (the
-[Slang](https://github.com/shader-slang/slang/releases) shader compiler — CI
-uses Slang 2025.6.1; the [Vulkan SDK](https://vulkan.lunarg.com/) also ships
-one), and [vcpkg](https://github.com/microsoft/vcpkg). vcpkg downloads and
-builds every C++ library the engine uses the first time you configure — expect
-that first configure to take a while (roughly 15–30 minutes); later ones are fast.
+You need CMake 3.22+, Ninja, a C++23 compiler, `slangc` and
+[vcpkg](https://github.com/microsoft/vcpkg). `slangc` is the
+[Slang](https://github.com/shader-slang/slang/releases) shader compiler,
+2025.12 or newer (CI uses 2025.12; the [Vulkan SDK](https://vulkan.lunarg.com/)
+also ships one). Older releases emit SPIR-V that the Vulkan validation layer
+rejects. vcpkg downloads and builds every C++ library the engine uses the first
+time you configure — expect that first configure to take a while (roughly
+15–30 minutes); later ones are fast.
 
 Set up vcpkg once (the build expects it at `~/vcpkg`, or `%USERPROFILE%\vcpkg`
 on Windows; CI pins it to the manifest's `builtin-baseline`):
@@ -262,6 +270,7 @@ CMake options:
 | Option | Default | Effect |
 |---|---|---|
 | `ENGINE_EDITOR` | `ON` | Build the editor layer |
+| `ENGINE_VALIDATE_SHADERS` | `OFF` (CI: `ON`) | Run `spirv-val --target-env vulkan1.3` on every cooked shader and fail the build on invalid SPIR-V; spirv-val comes from vcpkg (manifest feature `shader-validation`) |
 | `ENGINE_PROFILE` | `ON` for Debug / RelWithDebInfo and the `release` preset, else `OFF` | Compile in the [Tracy](https://github.com/wolfpld/tracy) profiler client (on demand: no cost until a viewer connects) — see [Profiling](#profiling) |
 | `ENGINE_PACKAGE_BUILD` | `OFF` | Release archives: no source-tree paths compiled in |
 
@@ -355,9 +364,11 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_GAME=<dir>` | Open a game project (a folder with a `game.json`, e.g. `games/coin-collector`): scene files, scripts and the asset browser use it — see [Make a game and ship it](#make-a-game-and-ship-it) |
 | `QUAT_PLAY=1` | Enter Play mode on the first frame (a non-editor build also plays a `QUAT_SCENE` game) |
 | `QUAT_GAME_CAMERA=1` | Editor builds: Play looks through the scene's active camera from the start ("Game camera"), e.g. for a scene's hero shot |
+| `QUAT_FREE_CAMERA=1` | Builds without the editor (`quat-player`): fly the engine's free camera (right-drag, WASD / arrows) over a game that has its own camera, for debugging; the game's camera keeps running. Off by default — a game owns its camera, and a camera with a script, a camera rig or a parent is never moved by the free camera. Same as `"debug_free_camera": true` in `game.json`; shipping packages ignore both |
 | `QUAT_SCRIPT_HOT_RELOAD=0` / `=1` | Turn script hot reload off (editor) / on (non-editor builds) |
 | `QUAT_GLTF=<file>` | Load a glTF/GLB model instead of the showcase scene |
 | `QUAT_TERRAIN=1` | Add a procedural terrain tile (with a grass field) |
+| `QUAT_SEASON=<season or phase>` | Hold a season (`spring` … `winter`, or a year phase 0..1) that sets the world clock's date and drives the weather from the climate; `QUAT_SEASON_SEED=<n>` picks the weather sequence. Five simulated minutes of weather are run first so wet ground and snow show |
 | `QUAT_TIME=<ISO-8601>` | Start with a world clock at this date and time (e.g. `2026-06-21T21:30+02:00`) driving the sun; `QUAT_LATLON=<lat>,<lon>` sets the place (default Paris), `QUAT_TIME_SCALE=<n>` the clock speed (default 1, 0 = frozen) |
 | `QUAT_STRIKE=<frame>[:<seed>]` | Strike lightning ahead of the camera on that frame (captures that must show a flash; needs weather) |
 | `QUAT_PHYSICS=1` / `QUAT_CHARACTER=1` | Physics (with sparks and smoke) / character-controller demo scenes |

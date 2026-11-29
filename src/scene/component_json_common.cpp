@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 
+#include "engine/scene/material_override.hpp"
 #include "engine/physics/physics_world.hpp"
 #include "engine/rhi/material_shader_names.hpp"
 #include "engine/scene/components.hpp"
@@ -124,7 +125,10 @@ void read_primitive_fields(JsonFields& f, Primitive& p) {
     f.known({"color"});
     read_color(f, "color", p.color);
     f.number("metallic", p.metallic, 0.0F, 1.0F).number("roughness", p.roughness, 0.0F, 1.0F);
-    f.color3("emissive", p.emissive);
+    if (f.has("emissive")) {
+        f.fail("emissive", std::string(k_emissive_renamed));
+    }
+    f.color3("emissive_nits", p.emissive_nits);
     read_material_shader(f, p);
 }
 
@@ -137,7 +141,7 @@ void read_primitive_fields(JsonFields& f, Primitive& p) {
             {"color", vec4_json(p.color)},
             {"metallic", p.metallic},
             {"roughness", p.roughness},
-            {"emissive", vec3_json(p.emissive)},
+            {"emissive_nits", vec3_json(p.emissive_nits)},
             {"shader", p.shader.empty() ? std::string(material_shaders::builtin_name) : p.shader},
             {"shader_params", std::move(params)}};
 }

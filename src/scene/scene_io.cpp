@@ -23,6 +23,7 @@
 #include "engine/scene/physics_settings.hpp"
 #include "engine/scene/render_settings_json.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 
 namespace engine::scene {
 
@@ -192,6 +193,8 @@ std::expected<void, core::Error>
 load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& allocator,
            const rhi::TransferContext& transfer, asset::AssetManager& assets,
            renderer::RenderSettings* render_settings, SceneEnvironment* environment) {
+    // Loading replaces the scene: readers re-read it (A11.2).
+    if (auto* log = change_log(scene.registry())) log->scene_loaded();
     std::ifstream in(path);
     if (!in) return fail("load_scene: cannot open '" + core::path_to_utf8(path) + "'");
     const json root = json::parse(in, nullptr, /*allow_exceptions=*/false);
@@ -431,7 +434,7 @@ run_scene_io_self_test(rhi::GpuAllocator& allocator, const rhi::TransferContext&
     r.emplace<RigidBody>(parent, BodyMotion::kinematic, 4.0F);
     const entt::entity child = scene.create_entity("child");
     scene.set_parent(child, parent);
-    r.emplace<PointLight>(child, glm::vec3(1.0F, 0.2F, 0.1F), 6.0F, 2.0F);
+    r.emplace<PointLight>(child, glm::vec3(1.0F, 0.2F, 0.1F), 6.0F, 400.0F);
 
     const std::filesystem::path file =
         std::filesystem::temp_directory_path() / "quat3d_scene_io_test.json";

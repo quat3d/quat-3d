@@ -45,5 +45,6 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         }
     }
     irradiance = IBL_PI * irradiance / float(max(n, 1u));
-    g_out[tid] = float4(irradiance, 1.0);
+    // The env's exponent (constant over the cube) carries through (decode_ibl).
+    g_out[tid] = float4(irradiance, g_env.SampleLevel(g_samp, N, 0.0).a);
 }

@@ -80,6 +80,7 @@ struct PrecipitationPrepareInputs {
     glm::vec3                                   terrain_anchor{0.0F};
     float                                       sim_dt = 0.0F;
     float                                       dt = 0.0F;
+    float                                       pre_exposure = 1.0F; // R22.2.1
 };
 
 struct PrecipitationDrawInputs {

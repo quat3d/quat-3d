@@ -53,8 +53,10 @@ struct LightingConstants {
     glm::vec4 rain_fall{0.0F};   // fall direction, resolution
     glm::vec4 rain_misc{0.0F};   // map bound, ripple strength, ripple time, -
     glm::vec4 flash{0.0F};       // direction toward the flash, brightness
+    glm::vec4 exposure{1.0F, 0.0F, 1.0F, 0.0F}; // x pre-exposure, z 1 / the
+                                                // reflections' pre-exposure
 };
-static_assert(sizeof(LightingConstants) == 464, "must match lighting.slang LightingConstants");
+static_assert(sizeof(LightingConstants) == 480, "must match lighting.slang LightingConstants");
 
 // lighting.slang's resources by name; slots_ holds their reflected bindings
 // in this order.
@@ -286,6 +288,12 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     const float flash_len = glm::length(rain.flash_direction);
     c.flash = {flash_len > 1e-6F ? rain.flash_direction / flash_len : glm::vec3(0.0F, 1.0F, 0.0F),
                std::clamp(rain.flash, 0.0F, 1.0F)};
+    const bool pre_ok = std::isfinite(tuning.pre_exposure) && tuning.pre_exposure > 0.0F;
+    const auto inverse = [](float v) {
+        return std::isfinite(v) && v > 0.0F ? 1.0F / v : 1.0F;
+    };
+    c.exposure = {pre_ok ? tuning.pre_exposure : 1.0F, 0.0F,
+                  inverse(tuning.reflection_pre_exposure), 0.0F};
     // Host writes land before vkQueueSubmit, which makes them visible.
     std::memcpy(constants_.mapped(), &c, sizeof(c));
     if (auto f = constants_.flush(0, sizeof(c)); !f) return std::unexpected(f.error());

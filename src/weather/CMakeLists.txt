@@ -5,6 +5,8 @@
 # occlusion-map geometry, transitions and lightning (R13.2). Graphics-free.
 # ---------------------------------------------------------------------------
 add_library(engine_weather STATIC
+    climate.cpp
+    climate_sequence.cpp
     lightning.cpp
     precipitation.cpp
     rain_occlusion.cpp

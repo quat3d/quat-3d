@@ -220,7 +220,7 @@ TEST(GpuPrecipitation, NothingFallsUnderTheRoof) {
 [[nodiscard]] std::expected<quat::test::HostImage, Error>
 render_precipitation(quat::test::GpuContext& g, r::PrecipitationPass& pass, float intensity,
                      std::span<const w::BoltSegment> bolt, bool reactive,
-                     float scene_depth = 1.0F) {
+                     float scene_depth = 1.0F, float pre_exposure = 1.0F) {
     rhi::TransientImagePool pool(g.device, g.allocator);
     rhi::RenderGraph graph(pool);
     const rhi::ResourceHandle hdr = graph.create_transient_image(
@@ -248,6 +248,7 @@ render_precipitation(quat::test::GpuContext& g, r::PrecipitationPass& pass, floa
     f.far_layer = false;
     f.bolt = bolt;
     f.bolt_flash = bolt.empty() ? 0.0F : 1.0F;
+    f.pre_exposure = pre_exposure;
     r::PrecipitationTargets t;
     t.hdr = hdr;
     t.depth = depth;
@@ -413,6 +414,23 @@ TEST(GpuPrecipitation, RainDimsTheBoltChannel) {
     // 1.2 km through a 1 km-visibility downpour: T = exp(-3.912 * 1.2) < 1 %.
     EXPECT_LT(in_rain, 2.0F * std::exp(-3.912F * 1.2F) * in_clear);
     EXPECT_GT(in_rain, 1.0F) << "still brighter than the sky";
+}
+
+// R22.2.1: the HDR target is pre-exposed, so every radiance the pass writes
+// is multiplied by the frame's pre-exposure (coverage is not).
+TEST(GpuPrecipitation, OutputIsPreExposed) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    const std::vector<w::BoltSegment> bolt = test_bolt();
+    auto full = render_precipitation(*g, *pass, 0.0F, bolt, false, 1.0F, 1.0F);
+    ASSERT_OK(full);
+    auto quarter = render_precipitation(*g, *pass, 0.0F, bolt, false, 1.0F, 0.25F);
+    ASSERT_OK(quarter);
+    const float a = brightest_pixel(*full);
+    const float b = brightest_pixel(*quarter);
+    ASSERT_GT(a, 10.0F);
+    EXPECT_NEAR(b / a, 0.25F, 0.01F);
 }
 
 } // namespace
