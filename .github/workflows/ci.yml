@@ -5,8 +5,9 @@ name: CI
 # platforms). Cycle branches (claude/**)
 # are built through their PR; building them on push too ran every commit twice.
 # Docs-only changes need no build: nothing in the build or tests reads them.
-# The Markdown under tools/quat-mcp/content/ and docs/scripting.md are
-# compiled into quat-mcp (include_str!), docs/sdk.md and
+# Everything under tools/quat-mcp/ (its content/ Markdown is compiled in
+# with include_str!, its tests read plugin/skills/*/SKILL.md) and
+# docs/scripting.md (include_str!) belong to quat-mcp, docs/sdk.md and
 # docs/design/cozy-builder.md are read by the sdk_docs_check test, and
 # THIRD_PARTY_NOTICES.md is checked against vcpkg.json, so they still count as
 # code; later patterns win. Pushes filter by path.
@@ -35,7 +36,7 @@ on:
       - '!**/*.md'
       - '!docs/**'
       - '!.gitattributes'
-      - 'tools/quat-mcp/content/**'
+      - 'tools/quat-mcp/**'
       - 'docs/scripting.md'
       - 'docs/sdk.md'
       - 'docs/design/cozy-builder.md'
@@ -110,8 +111,9 @@ jobs:
             echo "$GITHUB_EVENT_NAME run: full tier"
             exit 0
           fi
+          # A rename counts at both its old and its new path.
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
-            --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed-files.txt"
           scripts/ci-changes.sh < "$RUNNER_TEMP/changed-files.txt" >> "$GITHUB_OUTPUT"
           labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name')
           if grep -qxF 'ci:full' <<<"$labels"; then
@@ -866,7 +868,12 @@ jobs:
       - name: Format
         run: cargo fmt --check
 
+      # Not through sccache: clippy's findings depend on clippy.toml and the
+      # clippy-driver, which sccache does not hash, so a cached result could
+      # hide a new lint.
       - name: Clippy
+        env:
+          RUSTC_WRAPPER: ""
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Tests
