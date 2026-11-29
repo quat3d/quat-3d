@@ -34,7 +34,7 @@ G/R/E work, in the order of
 P8 → G17.1 → G5.1 → G15.1 → G18.1 → R23.1 → R23.2 → G19.1 → R9.5 →
 G18.2/G18.3 → E1 → G6.1 → G11.1 → G17.2 → R25.1 → R25.2/R25.3 → R24 → R23.3.
 
-**R26 (vista terrain, owner request 2026-11-29)** runs in parallel with that
+**R27 (vista terrain, owner request 2026-11-29)** runs in parallel with that
 chain on separate workers; it does not reorder it.
 
 ---
@@ -544,13 +544,13 @@ JSON-RPC over loopback TCP to the engine.
   - [ ] **R25.4 Frozen water**: ice and frost on water below 0 °C. *(needs
     R16)*
 
-- [ ] **R26 — Vista terrain** *(owner request 2026-11-29: procedural terrain
+- [ ] **R27 — Vista terrain** *(owner request 2026-11-29: procedural terrain
   that reads like a real mountain range from the air: kilometre-scale
   eroded relief to a 30+ km horizon, layered rock, rule-based snow,
   ecological forests, deep aerial perspective).* Runs in parallel with the
   G16 chain; touches no SDK API the builder depends on. Each sub-item ships a
   CI screenshot (`vista`, `vista-valley`, plus its own) for visual QA.
-  - [ ] **R26.1 Multi-scale synthesis + erosion.** Hierarchical world
+  - [ ] **R27.1 Multi-scale synthesis + erosion.** Hierarchical world
     generation: a whole-world low-resolution pass (continental shape, uplift
     mask, ridge lines) refined per tile with ridged multifractal + domain
     warp and derivative-aware ("erosion-like") noise, then GPU hydraulic
@@ -558,31 +558,32 @@ JSON-RPC over loopback TCP to the engine.
     and stream-power uplift/erosion for large-scale drainage (Cordonnier et
     al. 2016; Schott et al. 2023) plus thermal talus, run coarse-to-fine so
     channels stay continuous across tiles. Relief up to ~3 km. Exports
-    flow, sediment/deposition, wear and curvature maps for R26.3/R26.6.
+    flow, sediment/deposition, wear and curvature maps for R27.3/R27.6.
     The CPU generator stays the deterministic reference (seams, physics,
     tests); GPU vs CPU agree within a stated tolerance. *(builds on R10.2)*
-  - [ ] **R26.2 Far-field terrain LOD.** CDLOD (Strugar 2009) quadtree over
+  - [ ] **R27.2 Far-field terrain LOD.** CDLOD (Strugar 2009) quadtree over
     a streamed heightmap pyramid with vertex morphing, GPU-driven node
     selection and culling, camera-relative precision, and a coarse far-field
-    ring out to ≥ 30 km fed by R26.1's whole-world pass. Near tiles keep
+    ring out to ≥ 30 km fed by R27.1's whole-world pass. Near tiles keep
     full detail and physics height fields; far rings are render-only.
-  - [ ] **R26.3 Terrain material layering.** Rule-based layer weights from
-    slope, altitude, aspect, curvature, flow and deposition (R26.1 maps):
-    bedrock with strata colour bands and triplanar projection on steep
-    faces, scree/talus in deposition zones, grass/meadow on flats, snow by
-    altitude × slope × aspect with wind-drift noise; height-based layer
-    blending; macro colour variation and distance-dependent detail tiling
-    so far slopes neither repeat nor flatten. Calibrated albedos (with #150).
-  - [ ] **R26.4 Aerial perspective + height fog.** Hillaire 2020 camera
+  - [ ] **R27.3 Vista material rules on R26's layered material.** R26.1
+    (#150) already provides the layered terrain material (slope, altitude,
+    curvature, flow, height blending, triplanar, hex tiling, macro
+    variation). R27.3 extends it rather than replacing it: feed R27.1's
+    deposition, wear and flow maps into the layer rules (scree and talus in
+    deposition zones, exposed bedrock where wear is high), add strata colour
+    bands on bedrock and an aspect term with wind-drift noise for snow, and
+    add an `alpine_vista` preset tuned against the owner's reference.
+  - [ ] **R27.4 Aerial perspective + height fog.** Hillaire 2020 camera
     aerial-perspective froxel LUT (in-scattering + transmittance) applied to
     all opaque and transparent surfaces in the lighting / forward passes,
     exponential height fog with sun in-scattering, consistent with the sky
     LUTs and R22 night sky and the photometric units of #127.
-  - [ ] **R26.5 Terrain lighting at range.** Heightfield self-shadowing
+  - [ ] **R27.5 Terrain lighting at range.** Heightfield self-shadowing
     beyond the CSM range (horizon angles per texel, Timonen & Westerholm
     2010, or a far terrain shadow map), heightfield sky visibility / ambient
     occlusion for valleys and gullies, both blended with CSM and GTAO.
-  - [ ] **R26.6 Ecological vegetation distribution.** Forest and meadow
+  - [ ] **R27.6 Ecological vegetation distribution.** Forest and meadow
     placement from moisture (flow), altitude tree line, slope, aspect and
     soil depth with clustered density and competition (GDC 2017, van
     Muijden, *GPU-based procedural placement in Horizon Zero Dawn*;
