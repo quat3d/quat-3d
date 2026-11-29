@@ -1053,7 +1053,8 @@ hint to call `sim.play`. Entities are ids or unique names.
   (`geometry.generate` with an `id`, `mesh.dynamic.set` /
   `update_vertices` / `remove`, and the Lua `geometry` calls) changes what
   every entity showing that mesh draws, so it reports each of them as a
-  `dynamic_mesh` change; a refused write reports nothing. Not reported, by design: the simulation's own writes
+  `dynamic_mesh` change (Lua's in Play too: they are control writes); a
+  refused write, or a remove that removed nothing, reports nothing. Not reported, by design: the simulation's own writes
   (physics and animation syncing `Transform`, script `set_position` /
   velocities, the world clock, season and weather systems advancing time),
   which change every frame and are read with `debug_watch` /

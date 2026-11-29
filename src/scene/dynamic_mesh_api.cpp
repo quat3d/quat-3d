@@ -389,8 +389,14 @@ std::expected<Json, core::Error> dynamic_mesh_remove(DynamicMeshStore& store, co
     return Json{{"removed", store.remove(*id)}};
 }
 
-void mark_dynamic_mesh_users(entt::registry& registry, const nlohmann::json& params) {
+void mark_dynamic_mesh_users(entt::registry& registry, const nlohmann::json& params,
+                             const nlohmann::json& result) {
     if (!params.is_object()) return;
+    if (result.is_object()) {
+        const auto removed = result.find("removed");
+        const auto* flag = removed != result.end() ? removed->get_ptr<const nlohmann::json::boolean_t*>() : nullptr;
+        if (flag != nullptr && !*flag) return; // a remove that removed nothing
+    }
     const auto it = params.find("id");
     if (it == params.end()) return;
     // get_ptr, not get: no throwing accessor on request data.

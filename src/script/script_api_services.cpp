@@ -118,8 +118,8 @@ void register_geometry(LuaVm& vm, ApiContext& c) {
     using Api = std::expected<nlohmann::json, core::Error> (*)(scene::DynamicMeshStore&, const nlohmann::json&);
     // A write that succeeds reports the entities showing the mesh to the
     // scene change log (A11.2), as the remote methods do.
-    const auto report = [ctx](const nlohmann::json& params) {
-        if (auto r = scene_registry(*ctx); r.value) scene::mark_dynamic_mesh_users(**r.value, params);
+    const auto report = [ctx](const nlohmann::json& params, const nlohmann::json& result) {
+        if (auto r = scene_registry(*ctx); r.value) scene::mark_dynamic_mesh_users(**r.value, params, result);
     };
     const auto store_call = [ctx, L, report](const char* name, Api api, bool writes) {
         return bind(L, [ctx, name, api, writes, report](const sol::table& params,
@@ -131,7 +131,7 @@ void register_geometry(LuaVm& vm, ApiContext& c) {
             if (!json.value) return fail(std::string(name) + ": " + json.value.error().message);
             auto out = api(*ctx->services.dynamic_meshes, *json.value);
             if (!out) return fail(std::string(name) + ": " + out.error().message);
-            if (writes) report(*json.value);
+            if (writes) report(*json.value, *out);
             return json_to_lua(s.lua_state(), *out);
         });
     };
@@ -140,7 +140,7 @@ void register_geometry(LuaVm& vm, ApiContext& c) {
               if (!json.value) return fail("generate: " + json.value.error().message);
               auto out = scene::geometry_generate(ctx->services.dynamic_meshes, *json.value);
               if (!out) return fail("generate: " + out.error().message);
-              report(*json.value);
+              report(*json.value, *out);
               return json_to_lua(s.lua_state(), *out);
           }));
     g.set("polygon", bind(L, [](const sol::table& params, sol::this_state s) -> Result<sol::object> {

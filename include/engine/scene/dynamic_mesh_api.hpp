@@ -20,10 +20,14 @@ namespace engine::scene {
 // update_vertices / remove, and the Lua calls sharing them) changes what
 // every entity showing that mesh draws without writing a component, so the
 // caller reports each such entity to the scene change log as a
-// `dynamic_mesh` change (A11.2, scene_changes.hpp). `params` is the call's
-// own parameters; without a string `id` nothing is reported. Call it only
-// after the write succeeded: a refused write reports nothing.
-void mark_dynamic_mesh_users(entt::registry& registry, const nlohmann::json& params);
+// `dynamic_mesh` change (A11.2, scene_changes.hpp). `params` and `result`
+// are the call's own parameters and result; without a string `id`, or for a
+// remove that removed nothing ({removed: false}), nothing is reported. Call
+// it only after the write succeeded: a refused write reports nothing. Lua
+// calls are reported in Play too, like the Lua environment tables: they are
+// control writes, not the simulation's own.
+void mark_dynamic_mesh_users(entt::registry& registry, const nlohmann::json& params,
+                             const nlohmann::json& result);
 
 // {id, version, resident_version, vertices, triangles, bytes, bounds, hash}.
 [[nodiscard]] nlohmann::json dynamic_mesh_info_json(const DynamicMeshInfo& info);

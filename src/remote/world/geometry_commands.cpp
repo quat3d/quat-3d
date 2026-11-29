@@ -32,7 +32,7 @@ RpcResult with_store(Context& ctx, Fn&& fn) {
 template <typename Fn>
 RpcResult store_write(Context& ctx, const Json& p, Fn&& fn) {
     RpcResult result = with_store(ctx, std::forward<Fn>(fn));
-    if (result && ctx.scene != nullptr) scene::mark_dynamic_mesh_users(ctx.scene->registry(), p);
+    if (result && ctx.scene != nullptr) scene::mark_dynamic_mesh_users(ctx.scene->registry(), p, *result);
     return result;
 }
 
@@ -46,7 +46,7 @@ void register_geometry_commands(RpcServer& server, const ContextPtr& ctx) {
                       [ctx](const Json& p) {
                           RpcResult result = wrap(scene::geometry_generate(ctx->services.dynamic_meshes, p));
                           if (result && ctx->scene != nullptr) {
-                              scene::mark_dynamic_mesh_users(ctx->scene->registry(), p);
+                              scene::mark_dynamic_mesh_users(ctx->scene->registry(), p, *result);
                           }
                           return result;
                       });

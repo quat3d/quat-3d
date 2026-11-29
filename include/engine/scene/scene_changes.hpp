@@ -24,8 +24,8 @@
 // connected as free functions so a moved registry keeps working.
 // Scene::set_parent reports the child and both parents. Writes that bypass
 // the codec (editor widgets, the viewport gizmo, in-place renames, dynamic
-// mesh store writes: mark_dynamic_mesh_users) report themselves with
-// mark_component_changed. Not reported, by design: the
+// mesh store writes, from Lua in Play too: mark_dynamic_mesh_users) report
+// themselves with mark_component_changed. Not reported, by design: the
 // simulation's own writes (physics and animation syncing Transform, script
 // set_position / velocity, the world clock / season / weather systems) — they change every frame of Play and are read
 // with debug_watch / physics_get. Main thread only, like the registry.

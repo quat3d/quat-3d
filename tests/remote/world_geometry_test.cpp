@@ -100,6 +100,10 @@ TEST_F(GeometryCommands, StoreWritesReachTheSceneChangeLog) {
     EXPECT_EQ(changed[id(a)], bit);
     EXPECT_EQ(changed[id(b)], bit);
     EXPECT_EQ(changed.count(id(other)), 0U);
+
+    // Removing an id the store no longer holds changes nothing.
+    EXPECT_EQ(ok("mesh.dynamic.remove", {{"id", "quad"}})["removed"], false);
+    EXPECT_TRUE(frame().empty());
 }
 
 } // namespace
