@@ -60,7 +60,7 @@
 set -euo pipefail
 
 usage() {
-  sed -n '9,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '9,23p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 [ $# -ge 3 ] || usage
