@@ -74,7 +74,7 @@ impl QuatServer {
 #[tool_router(router = profile_tools, vis = "pub(super)")]
 impl QuatServer {
     #[doc = include_str!("../../content/tools/profile_frame.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn profile_frame(&self, params: Parameters<ProfileFrameParams>) -> CallToolResult {
         self.run("profile.frame", Some(to_params(&params.0))).await
     }
@@ -125,11 +125,23 @@ impl QuatServer {
     }
 
     #[doc = include_str!("../../content/tools/profile_counters.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn profile_counters(&self) -> CallToolResult {
         self.run("profile.counters", None).await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Debug;
+use super::policy::{Policy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("profile_frame", "Frame profile", Debug).large(),
+    write("profile_capture", "Capture profile", Debug, false).large(),
+    read("profile_counters", "Profile counters", Debug),
+];
 
 #[cfg(test)]
 mod tests {

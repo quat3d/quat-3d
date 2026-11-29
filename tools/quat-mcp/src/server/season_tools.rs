@@ -15,7 +15,7 @@ use crate::params::{SeasonGetParams, SeasonSetParams};
 #[tool_router(router = season_tools, vis = "pub(super)")]
 impl QuatServer {
     #[doc = include_str!("../../content/tools/season_get.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn season_get(&self, params: Parameters<SeasonGetParams>) -> CallToolResult {
         self.run("season.get", Some(to_params(&params.0))).await
     }
@@ -45,3 +45,16 @@ impl QuatServer {
         self.run("season.set", Some(args)).await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::World;
+use super::policy::{Policy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("season_get", "Read season", World),
+    // Sets the year phase, calendar mode and climate curves (merged), all
+    // of which can be set back; nothing is deleted.
+    write("season_set", "Set season", World, true),
+];
