@@ -118,7 +118,7 @@ struct Milestones {
 
 [[nodiscard]] Milestones milestones_of(const SeasonState& s, const SeasonSample& smp) {
     return {.season = dominant_season(smp.weights),
-            .year = s.year,
+            .year = smp.year,
             .local_day = smp.almanac_day,
             .weather_auto = s.weather_auto,
             .weather_period = smp.weather_period,
@@ -147,6 +147,7 @@ void derive_sample(entt::registry& r, entt::entity e, SeasonState& s, const Worl
                    entt::entity clock_entity) {
     SeasonSample& smp = r.get_or_emplace<SeasonSample>(e);
     smp.year_phase = s.year_phase;
+    smp.year = s.year;
     smp.weights = season_weights(s.year_phase);
     smp.has_clock = clock != nullptr;
     smp.southern = clock != nullptr && clock->latitude_deg < 0.0;
@@ -304,6 +305,12 @@ void season_system(entt::registry& r, float dt) {
     WorldClock*        clock = ce != entt::null ? &r.get<WorldClock>(ce) : nullptr;
     if (clock != nullptr && !clock->enabled) clock = nullptr;
 
+    // The previous frame's sample: what subscribers last saw. A season's
+    // first sample is reported by whatever enabled it.
+    const SeasonSample*             prev = r.try_get<SeasonSample>(e);
+    const std::optional<Milestones> before =
+        prev != nullptr ? std::optional(milestones_of(s, *prev)) : std::nullopt;
+
     s.year_phase = wrap01(s.year_phase);
     s.year = clamp_year(s.year);
     switch (s.mode) {
@@ -328,10 +335,6 @@ void season_system(entt::registry& r, float dt) {
             apply_world_clock(r); // the sky of the new date this frame
         }
     }
-    // A season's first sample is reported by whatever enabled it.
-    const SeasonSample*             prev = r.try_get<SeasonSample>(e);
-    const std::optional<Milestones> before =
-        prev != nullptr ? std::optional(milestones_of(s, *prev)) : std::nullopt;
     derive_sample(r, e, s, clock, ce);
     if (before) report_transitions(r, e, *before, milestones_of(s, r.get<SeasonSample>(e)));
 }

@@ -141,4 +141,23 @@ TEST_F(SeasonChanges, AHeldSeasonWithoutAClockIsQuiet) {
     }
 }
 
+// A year written straight into the state (a script or the editor bypassing
+// the codec) mid-season is still a transition: the frame compares it with
+// the previous frame's year, not with itself.
+TEST_F(SeasonChanges, AYearChangeAloneIsReported) {
+    s::SeasonState st;
+    st.mode = s::SeasonMode::manual;
+    st.year_phase = s::season_centre(s::Season::summer);
+    st.weather_auto = false; // a new year also reseeds the weather: isolate the year
+    SeasonWorld world(st, nullptr);
+    s::attach_change_log(world.r);
+    world.tick(1.0F / 60.0F);
+    (void)frame(world);
+    world.state().year += 1;
+    world.tick(1.0F / 60.0F);
+    EXPECT_NE(frame(world).season & k_season_bit, 0U) << "the new year";
+    world.tick(1.0F / 60.0F);
+    EXPECT_EQ(frame(world).season, 0U) << "the year after is held";
+}
+
 } // namespace
