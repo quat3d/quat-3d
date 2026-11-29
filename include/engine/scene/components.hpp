@@ -138,6 +138,9 @@ struct InstancedMesh {
     // edge) cast no sun shadow (R9.4: distant foliage stops costing shadow
     // passes); 0 = no limit.
     float                          shadow_distance = 0.0F;
+    // R9.4.2: bias of the model's level-of-detail selection — each unit
+    // halves the projected size it sees (positive = coarser sooner).
+    float                          lod_bias = 0.0F;
 };
 
 // One (mesh, material) of an InstancedMesh's model; `local` places it in the

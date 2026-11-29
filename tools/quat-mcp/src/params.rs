@@ -22,6 +22,7 @@ param_groups! {
     debug,
     geometry,
     input,
+    lod,
     physics,
     post,
     profile,
