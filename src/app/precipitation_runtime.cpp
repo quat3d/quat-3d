@@ -14,6 +14,7 @@
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/scene/instanced_mesh.hpp"
 #include "engine/scene/precipitation_view.hpp"
+#include "engine/scene/weather_api.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/weather/precipitation.hpp"
 #include "engine/weather/rain_occlusion.hpp"
@@ -80,9 +81,9 @@ bool PrecipitationRuntime::ensure_passes() {
 }
 
 void PrecipitationRuntime::collect_requests(entt::registry& registry) {
-    auto view = registry.view<engine::scene::LightningRequest>();
-    for (const entt::entity e : view) requests_.push_back(view.get<engine::scene::LightningRequest>(e));
-    registry.clear<engine::scene::LightningRequest>();
+    for (const engine::scene::LightningRequest& req : engine::scene::take_lightning_requests(registry)) {
+        requests_.push_back(req);
+    }
 }
 
 r::PrecipitationLighting PrecipitationRuntime::prepare(engine::rhi::RenderGraph& graph,
