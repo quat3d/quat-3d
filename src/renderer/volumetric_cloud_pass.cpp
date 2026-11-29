@@ -7,6 +7,7 @@
 
 #include "compute_kernel.hpp"
 #include "engine/core/profile.hpp"
+#include "engine/renderer/atmosphere_settings.hpp"
 #include "engine/renderer/cloud_noise_pass.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
@@ -15,6 +16,9 @@
 namespace engine::renderer {
 
 namespace {
+
+// lib/atmosphere.slang ATMOS_VIEW_HEIGHT - ATMOS_GROUND_RADIUS.
+constexpr float k_view_height_km = 0.2F;
 
 // A scale from the frame's exposure: anything but a finite positive value
 // (a frame without pre-exposure) is the identity.
@@ -195,7 +199,16 @@ VolumetricCloudPass::add_to_graph(rhi::RenderGraph& graph, const VolumetricCloud
     // Constants.
     CloudMarchGpu march;
     march.inv_view_proj = in.inv_view_proj;
-    march.camera = glm::vec4(in.camera, in.skyview_radius_km);
+    // The march starts at the camera's altitude (R13.4). With the LUT
+    // atmosphere it is the one the sky-view LUT was computed from (R27.4:
+    // the camera's radius in the `atmosphere` settings' frame), so the
+    // clouds, the sky and the aerial perspective agree; otherwise the world
+    // height, at least the sky's view height (lib/atmosphere.slang
+    // ATMOS_VIEW_HEIGHT, 200 m).
+    const float altitude_km = in.skyview_radius_km > 0.0F
+                                  ? in.skyview_radius_km - atmosphere_ground_radius_km
+                                  : std::max(in.camera.y * 0.001F, k_view_height_km);
+    march.camera = glm::vec4(in.camera, std::max(altitude_km, 1e-3F));
     march.extent = {static_cast<float>(extent.width), static_cast<float>(extent.height),
                     static_cast<float>(in.render_extent.width),
                     static_cast<float>(in.render_extent.height)};

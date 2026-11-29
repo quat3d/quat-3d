@@ -60,7 +60,7 @@ struct VolumetricCloudInputs {
     CloudLayerGpu       layer{};
     glm::mat4           inv_view_proj{1.0F};  // this frame, without render jitter
     glm::mat4           prev_view_proj{1.0F}; // last frame, without render jitter
-    glm::vec3           camera{0.0F};         // world (m)
+    glm::vec3           camera{0.0F};         // world (m); y is its altitude above the ground
     glm::vec2           drift_m{0.0F};        // cloud drift since last frame (world xz, m)
     std::uint64_t       frame_index = 0;
     bool                reset = false;        // camera cut: drop the history

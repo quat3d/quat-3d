@@ -81,7 +81,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             float jitter = interleaved_gradient_noise(float2(px.x + face * pc.face_size, px.y));
             CloudRay ray = march_cloud_layer(L, g_base, g_detail, g_curl, g_weather,
                                              g_noise_sampler, g_transmittance, g_samp, dir, 1.0e9,
-                                             jitter, ambient_top, pc.cloud_a.x);
+                                             jitter, ambient_top, pc.cloud_a.x,
+                                             ATMOS_VIEW_HEIGHT - ATMOS_GROUND_RADIUS);
             float4 ci = cirrus_layer(L, g_weather, g_curl, g_noise_sampler, g_transmittance, g_samp,
                                      dir, ambient_top);
             float3 lum = ray.lum + ray.trans * ci.rgb;

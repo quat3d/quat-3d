@@ -316,30 +316,68 @@ public float cloud_layer_distance(float r, float mu, float shell_radius) {
     return -r * mu + sqrt(disc);
 }
 
+// The segment [t_in, t_out] (km) of a ray from radius r (zenith cosine mu)
+// inside the cloud shell [bottom_r, top_r], for a camera below, inside or
+// above it: the first stretch of shell along the ray (a downward ray from
+// above leaves through the bottom; one from inside ends at the bottom or
+// the top). False when the ray misses the shell or meets the ground first.
+public bool cloud_shell_segment(float r, float mu, float bottom_r, float top_r, out float t_in,
+                                out float t_out) {
+    t_in = 0.0;
+    t_out = 0.0;
+    float r2m = r * r * (mu * mu - 1.0);
+    float disc_b = r2m + bottom_r * bottom_r;
+    float disc_t = r2m + top_r * top_r;
+    if (r < bottom_r) {
+        // Below: the ray leaves the inner sphere (always) and then the outer.
+        if (intersects_ground(r, mu)) return false;
+        t_in = -r * mu + sqrt(max(disc_b, 0.0));
+        t_out = -r * mu + sqrt(max(disc_t, 0.0));
+    } else if (r <= top_r) {
+        // Inside: until the ray meets the bottom sphere (going down) or
+        // leaves through the top.
+        t_in = 0.0;
+        float t_bottom = disc_b >= 0.0 ? -r * mu - sqrt(disc_b) : -1.0;
+        t_out = t_bottom > 0.0 ? t_bottom : -r * mu + sqrt(max(disc_t, 0.0));
+    } else {
+        // Above: only rays that enter the outer sphere, until the inner one
+        // or out of the outer.
+        if (mu >= 0.0 || disc_t < 0.0) return false;
+        t_in = -r * mu - sqrt(disc_t);
+        float t_bottom = disc_b >= 0.0 ? -r * mu - sqrt(disc_b) : -1.0;
+        t_out = t_bottom > 0.0 ? t_bottom : -r * mu + sqrt(disc_t);
+    }
+    return t_out > t_in;
+}
+
 public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_detail,
                                   Texture2D g_curl, Texture2D g_weather,
                                   SamplerState g_noise_sampler, Texture2D g_transmittance,
                                   SamplerState g_lut_sampler, float3 dir, float limit,
-                                  float jitter, float3 ambient_top, float steps) {
+                                  float jitter, float3 ambient_top, float steps,
+                                  float view_alt_km) {
     CloudRay out;
     out.lum = float3(0.0, 0.0, 0.0);
     out.trans = 1.0;
     out.depth_sum = 0.0;
     out.weight_sum = 0.0;
-    float r = ATMOS_VIEW_HEIGHT;
+    float r = ATMOS_GROUND_RADIUS + view_alt_km;
     float mu = dir.y;
     float bottom_r = ATMOS_GROUND_RADIUS + L.shell.x;
     float top_r = bottom_r + L.shell.y;
-    if (L.shell.z <= 0.001 || r >= bottom_r || mu <= 0.0) return out;
-    float t_in = cloud_layer_distance(r, mu, bottom_r);
-    float t_out = cloud_layer_distance(r, mu, top_r);
+    if (L.shell.z <= 0.001) return out;
+    float t_in;
+    float t_out;
+    if (!cloud_shell_segment(r, mu, bottom_r, top_r, t_in, t_out)) return out;
     t_out = min(min(t_out, t_in + CLOUD_MAX_MARCH_KM), limit);
     if (t_out <= t_in) return out;
     float3 lum = float3(0.0, 0.0, 0.0);
     float trans = 1.0;
     float depth_sum = 0.0;
     float weight_sum = 0.0;
-    float base_steps = steps * lerp(2.0, 1.0, saturate(mu * 3.0));
+    // Twice the steps toward the horizon, where the segment is long and
+    // shallow.
+    float base_steps = steps * lerp(2.0, 1.0, saturate(abs(mu) * 3.0));
     float coarse = (t_out - t_in) / base_steps;
     float fine = coarse * 0.25;
     float cos_sun = dot(dir, L.sun.xyz);

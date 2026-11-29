@@ -501,8 +501,9 @@ scenes with the real `game` binary on lavapipe under Xvfb —
 (`QUAT_DEMO=mountain`), an HDRI-lit showcase (`QUAT_HDRI`, the
 CC0 panorama fetched by `scripts/fetch-hdri.sh`), the world clock at sunrise, solar
 noon and sunset (`QUAT_TIME`, frozen), the editor's world-clock Inspector, the
-volumetric clouds under the clear / cumulus / overcast weather presets and at
-sunset (`QUAT_WEATHER`, `assets/scenes/sky_clouds.json`) and a foggy valley in the
+volumetric clouds under the clear / cumulus / overcast weather presets, at
+sunset (`QUAT_WEATHER`, `assets/scenes/sky_clouds.json`) and from inside the
+layer at cloud-base height (`assets/scenes/sky_clouds_inside.json`), and a foggy valley in the
 mountain scene (`QUAT_WEATHER=valley_fog`), each with a frame budget, muted audio
 and a per-scene timeout (`SCENE_TIMEOUT`, default 300 s; a scene row can raise its
 own) so a hang fails that scene instead of the job. Each final frame is converted to PNG
