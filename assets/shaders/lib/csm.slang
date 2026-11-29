@@ -198,6 +198,8 @@ public struct CsmFilter {
 
 static const uint  CSM_PCF_TAPS = 16;
 static const uint  CSM_BLOCKER_TAPS = 12;
+// Mirrored by csm_max_filter_texels in csm.hpp (the GPU cull sizes its
+// receiver margin from it; a test checks they agree).
 static const float CSM_MAX_FILTER_TEXELS = 24.0;
 static const float CSM_GOLDEN_ANGLE = 2.39996323;
 
