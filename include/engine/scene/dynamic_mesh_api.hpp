@@ -16,16 +16,16 @@
 
 namespace engine::scene {
 
-// A store write (geometry.generate with an id, mesh.dynamic.set /
-// update_vertices / remove, and the Lua calls sharing them) changes what
+// A remote store write (geometry.generate with an id, mesh.dynamic.set /
+// update_vertices / remove) changes what
 // every entity showing that mesh draws without writing a component, so the
 // caller reports each such entity to the scene change log as a
 // `dynamic_mesh` change (A11.2, scene_changes.hpp). `params` and `result`
 // are the call's own parameters and result; without a string `id`, or for a
 // remove that removed nothing ({removed: false}), nothing is reported. Call
-// it only after the write succeeded: a refused write reports nothing. Lua
-// calls are reported in Play too, like the Lua environment tables: they are
-// control writes, not the simulation's own.
+// it only after the write succeeded: a refused write reports nothing.
+// Gameplay writes (the Lua `geometry` table, game modules) are not reported,
+// like script and physics writes.
 void mark_dynamic_mesh_users(entt::registry& registry, const nlohmann::json& params,
                              const nlohmann::json& result);
 

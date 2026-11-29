@@ -52,11 +52,11 @@ namespace engine::asset {
 class AssetManager;
 }
 namespace engine::scene {
-class DynamicMeshStore;
 class Scene;
 }
 
 namespace engine::game {
+class DynamicMeshes;
 
 class ModuleSet;
 
@@ -84,10 +84,10 @@ struct Services {
     input::Actions*         actions = nullptr; // G5 actions, evaluated this frame
     std::filesystem::path   project_root{};    // the game project (holds game.json)
     asset::AssetManager*    assets = nullptr;  // the game's meshes, materials, textures
-    // R23.2: runtime meshes a DynamicMesh component shows (null without a
-    // renderer). Module writes are gameplay, so they are not reported to the
-    // scene change log; scene::mark_dynamic_mesh_users does it when wanted.
-    scene::DynamicMeshStore* dynamic_meshes = nullptr;
+    // R23.2: runtime meshes a `dynamic_mesh` component shows; null without a
+    // renderer. Include engine/game/dynamic_meshes.hpp to use it (main thread
+    // only, valid for the call, Play-mode writes undone at Stop).
+    DynamicMeshes*          dynamic_meshes = nullptr;
 };
 
 // Handed to systems and method handlers: the world they act on.

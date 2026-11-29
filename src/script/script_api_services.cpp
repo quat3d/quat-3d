@@ -116,14 +116,11 @@ void register_geometry(LuaVm& vm, ApiContext& c) {
     lua_State* L = vm.state();
     sol::table g(L, sol::create);
     using Api = std::expected<nlohmann::json, core::Error> (*)(scene::DynamicMeshStore&, const nlohmann::json&);
-    // A write that succeeds reports the entities showing the mesh to the
-    // scene change log (A11.2), as the remote methods do.
-    const auto report = [ctx](const nlohmann::json& params, const nlohmann::json& result) {
-        if (auto r = scene_registry(*ctx); r.value) scene::mark_dynamic_mesh_users(**r.value, params, result);
-    };
-    const auto store_call = [ctx, L, report](const char* name, Api api, bool writes) {
-        return bind(L, [ctx, name, api, writes, report](const sol::table& params,
-                                                        sol::this_state s) -> Result<sol::object> {
+    // Scripts run in Play: their store writes are gameplay and, like their
+    // set_position, are not reported to the scene change log (A11.2,
+    // scene_changes.hpp); the remote methods' are.
+    const auto store_call = [ctx, L](const char* name, Api api) {
+        return bind(L, [ctx, name, api](const sol::table& params, sol::this_state s) -> Result<sol::object> {
             if (ctx->services.dynamic_meshes == nullptr) {
                 return fail(std::string(name) + ": no dynamic mesh store in this build");
             }
@@ -131,16 +128,14 @@ void register_geometry(LuaVm& vm, ApiContext& c) {
             if (!json.value) return fail(std::string(name) + ": " + json.value.error().message);
             auto out = api(*ctx->services.dynamic_meshes, *json.value);
             if (!out) return fail(std::string(name) + ": " + out.error().message);
-            if (writes) report(*json.value, *out);
             return json_to_lua(s.lua_state(), *out);
         });
     };
-    g.set("generate", bind(L, [ctx, report](const sol::table& params, sol::this_state s) -> Result<sol::object> {
+    g.set("generate", bind(L, [ctx](const sol::table& params, sol::this_state s) -> Result<sol::object> {
               auto json = lua_to_json(params, true);
               if (!json.value) return fail("generate: " + json.value.error().message);
               auto out = scene::geometry_generate(ctx->services.dynamic_meshes, *json.value);
               if (!out) return fail("generate: " + out.error().message);
-              report(*json.value, *out);
               return json_to_lua(s.lua_state(), *out);
           }));
     g.set("polygon", bind(L, [](const sol::table& params, sol::this_state s) -> Result<sol::object> {
@@ -150,12 +145,12 @@ void register_geometry(LuaVm& vm, ApiContext& c) {
               if (!out) return fail("polygon: " + out.error().message);
               return json_to_lua(s.lua_state(), *out);
           }));
-    g.set("set_mesh", store_call("set_mesh", &scene::dynamic_mesh_set, true));
-    g.set("update_vertices", store_call("update_vertices", &scene::dynamic_mesh_update, true));
-    g.set("remove_mesh", store_call("remove_mesh", &scene::dynamic_mesh_remove, true));
+    g.set("set_mesh", store_call("set_mesh", &scene::dynamic_mesh_set));
+    g.set("update_vertices", store_call("update_vertices", &scene::dynamic_mesh_update));
+    g.set("remove_mesh", store_call("remove_mesh", &scene::dynamic_mesh_remove));
     g.set("mesh_info", store_call("mesh_info", [](scene::DynamicMeshStore& st, const nlohmann::json& p) {
               return scene::dynamic_mesh_get(st, p);
-          }, false));
+          }));
     vm.expose("geometry", g);
 }
 

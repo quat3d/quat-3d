@@ -1,5 +1,7 @@
-// R23.2: the Lua `geometry` table's store writes report the entities showing
-// the mesh to the scene change log (A11.2), as the remote methods do.
+// R23.2: the Lua `geometry` table writes the dynamic mesh store. Scripts run
+// in Play, so these writes are gameplay and, like set_position, are not
+// reported to the scene change log (A11.2); the remote methods' are
+// (GeometryCommands.StoreWritesReachTheSceneChangeLog).
 
 #include <cstdint>
 
@@ -13,7 +15,7 @@ namespace {
 
 using namespace engine::scene;
 
-TEST_F(ScriptTest, GeometryWritesReachTheSceneChangeLog) {
+TEST_F(ScriptTest, GeometryWritesAreGameplayAndNotReported) {
     DynamicMeshStore store;
     const entt::entity shown = scene.create_entity("shown");
     DynamicMesh d;
@@ -52,7 +54,7 @@ TEST_F(ScriptTest, GeometryWritesReachTheSceneChangeLog) {
             components |= e.components;
         }
     }
-    EXPECT_NE(components & SceneChangeLog::component_bit("dynamic_mesh"), 0U);
+    EXPECT_EQ(components & SceneChangeLog::component_bit("dynamic_mesh"), 0U);
 }
 
 } // namespace

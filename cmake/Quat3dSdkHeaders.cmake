@@ -26,6 +26,7 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/core/sim_clock.hpp
     engine/core/spring.hpp
     engine/core/utf8_path.hpp
+    engine/game/dynamic_meshes.hpp
     engine/game/fields.hpp
     engine/game/json_schema.hpp
     engine/game/module.hpp

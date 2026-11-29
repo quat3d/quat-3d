@@ -123,7 +123,9 @@ void physics_system(entt::registry& registry, physics::PhysicsWorld& world, floa
         if (live) continue;
         // Static mesh colliders of DynamicMesh entities (R23.2) are kept by
         // dynamic_mesh_collider_system.
-        const auto* dm = registry.valid(e) ? registry.try_get<DynamicMesh>(e) : nullptr;
+        const auto* dm = registry.valid(e) && registry.all_of<DynamicMesh>(e)
+                             ? registry.try_get<DynamicMeshRuntime>(e)
+                             : nullptr;
         if (dm != nullptr && dm->body == ob.body) continue;
         world.remove_body(ob.body);
         if (rb != nullptr && rb->body == ob.body) rb->body = invalid;

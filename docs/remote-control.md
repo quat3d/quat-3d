@@ -1053,19 +1053,19 @@ hint to call `sim.play`. Entities are ids or unique names.
   Clock / Season / Climate inspectors and Sun / Time of Day / Weather
   sections) can move the world clock, its sun light, the season and the
   weather together, so they report all of them; `environment.set` reports
-  the sun it sets. A dynamic mesh store write that succeeds
+  the sun it sets. A remote dynamic mesh store write that succeeds
   (`geometry.generate` with an `id`, `mesh.dynamic.set` /
-  `update_vertices` / `remove`, and the Lua `geometry` calls) changes what
-  every entity showing that mesh draws, so it reports each of them as a
-  `dynamic_mesh` change (Lua's in Play too: they are control writes); a
-  refused write, or a remove that removed nothing, reports nothing.
+  `update_vertices` / `remove`) changes what every entity showing that mesh
+  draws, so it reports each of them as a `dynamic_mesh` change; a refused
+  write, or a remove that removed nothing, reports nothing. The same writes
+  from gameplay (the Lua `geometry` table, game modules) are not reported.
   The season system reports its discrete transitions:
   a new season (the dominant weight), season year or local day marks the
   season entity, and a new weather period (`weather_auto`: say clear to
   rain) marks the weather entity and the season. That is a few events per
   in-game day. Not reported, by design: the simulation's continuous writes
   (physics and animation syncing `Transform`, script `set_position` /
-  velocities, the world clock, season and weather systems advancing time),
+  velocities, script and game-module dynamic mesh writes, the world clock, season and weather systems advancing time),
   which change every frame and are read with `debug_watch` /
   `physics_get` / `time.get` / `season.get`. Events are coalesced: at most one per
   entity and frame (`entity_created` wins over edits, an entity created and

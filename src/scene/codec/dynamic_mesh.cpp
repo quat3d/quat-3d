@@ -81,10 +81,6 @@ void decode(JsonFields& f, DynamicMesh& m) {
         }
     }
     f.enumeration("collider", m.collider, k_dynamic_colliders);
-    // Rebuild the MeshRenderer and the body from the (possibly new) mesh.
-    m.resolved_version = 0;
-    m.resolved_material = 0;
-    m.collider_version = 0;
 }
 
 } // namespace
@@ -109,11 +105,22 @@ std::expected<void, core::Error> register_dynamic_mesh(ComponentRegistry& regist
             return std::unexpected(core::Error{
                 "dynamic_mesh: the entity has a primitive; remove it first (both would build its MeshRenderer)"});
         }
-        return merge<DynamicMesh>(r, e, v, "dynamic_mesh", strict, decode);
+        auto merged = merge<DynamicMesh>(r, e, v, "dynamic_mesh", strict, decode);
+        if (merged) {
+            // Rebuild the MeshRenderer and the body from the (possibly new) mesh.
+            if (auto* rt = r.try_get<DynamicMeshRuntime>(e)) {
+                rt->resolved_version = 0;
+                rt->resolved_material = 0;
+                rt->collider_version = 0;
+            }
+        }
+        return merged;
     };
     codec.remove = [](entt::registry& r, entt::entity e) {
         if (r.remove<DynamicMesh>(e) == 0) return false;
         r.remove<MeshRenderer>(e); // it drew the dynamic mesh
+        // Its body (if any) has no DynamicMesh now: physics_system removes it.
+        r.remove<DynamicMeshRuntime>(e);
         return true;
     };
     return registry.add(typed_codec<DynamicMesh>(std::move(codec)));

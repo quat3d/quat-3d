@@ -55,8 +55,14 @@ struct DynamicMesh {
     nlohmann::json generator;
     Primitive material{};      // flat material: colour, metallic, roughness, emissive_nits, shader
     DynamicCollider collider = DynamicCollider::none;
-    // Runtime state (not serialised): what the MeshRenderer / body were built
-    // from, so edits and new versions are picked up.
+};
+
+// Engine bookkeeping of one DynamicMesh entity (not serialised, not part of
+// the component a game sees): what its MeshRenderer and body were built
+// from, so edits and new versions are picked up. Created on demand by
+// resolve_dynamic_meshes and dynamic_mesh_collider_system; the codec resets
+// it when the component is edited and removes it with the component.
+struct DynamicMeshRuntime {
     std::uint64_t resolved_version = 0;
     std::uint64_t resolved_material = 0;
     std::uint64_t generated_hash = 0;

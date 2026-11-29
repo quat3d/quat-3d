@@ -1,6 +1,7 @@
 // The sdk-consumer module's tests: GoogleTest from the SDK's bundled deps/,
 // engine types from the installed headers only.
 
+#include <memory>
 #include <string>
 
 #include <entt/entity/registry.hpp>
@@ -8,7 +9,9 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "engine/game/dynamic_meshes.hpp"
 #include "engine/game/module_set.hpp"
+#include "engine/geometry/stone.hpp"
 #include "engine/remote/rpc_server.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/component_registry.hpp"
@@ -103,6 +106,33 @@ TEST(SdkConsumer, ModuleRegistersThroughTheSdk) {
     ASSERT_TRUE(count) << count.error().message;
     EXPECT_EQ((*count)["count"], 1);
     for (const std::string& c : set->components()) engine::scene::component_registry().remove(c);
+}
+
+} // namespace
+
+namespace {
+
+// Runtime meshes through the stable service (R23.2): engine/game/dynamic_meshes.hpp
+// is installed, and its headless store works against the installed libraries.
+TEST(SdkConsumer, DynamicMeshesThroughTheSdk) {
+    std::unique_ptr<engine::game::DynamicMeshes> store = engine::game::make_headless_dynamic_meshes();
+    ASSERT_NE(store, nullptr);
+    engine::scene::Scene scene;
+    engine::game::Services services;
+    services.dynamic_meshes = store.get();
+    engine::game::SystemContext context(scene, services);
+
+    auto stone = engine::geometry::generate_stone();
+    ASSERT_TRUE(stone) << stone.error().message;
+    const std::size_t vertices = stone->vertices.size();
+    auto version = context.services().dynamic_meshes->submit("consumer.rock", std::move(*stone));
+    ASSERT_TRUE(version) << version.error().message;
+    EXPECT_EQ(*version, 1U);
+    const auto info = store->info("consumer.rock");
+    ASSERT_TRUE(info.has_value());
+    EXPECT_EQ(info->vertices, vertices);
+    EXPECT_TRUE(store->remove("consumer.rock"));
+    EXPECT_FALSE(store->contains("consumer.rock"));
 }
 
 } // namespace

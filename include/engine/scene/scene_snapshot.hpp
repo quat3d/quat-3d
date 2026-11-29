@@ -45,7 +45,7 @@ using SnapshotComponents =
                   scene::TerrainEditLayer,
                   scene::Grass, scene::ParticleEmitter, scene::WorldClock,
                   scene::SeasonState, weather::Climate,
-                  scene::NavAgent, scene::BehaviorTree, scene::PatrolRoute, scene::Primitive, scene::DynamicMesh,
+                  scene::NavAgent, scene::BehaviorTree, scene::PatrolRoute, scene::Primitive, scene::DynamicMesh, scene::DynamicMeshRuntime,
                   scene::InstancedMesh, scene::InstancedMeshParts, scene::Scatter,
                   scene::NetReplicated, scene::AudioSource, scene::AudioListener,
                   scene::Script>;

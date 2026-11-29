@@ -43,13 +43,13 @@ TEST(DynamicMeshPhysics, StaticMeshColliderOwnedByTheEntity) {
     r.emplace<s::DynamicMesh>(e, d);
 
     s::dynamic_mesh_collider_system(r, *world, store);
-    const std::uint32_t body = r.get<s::DynamicMesh>(e).body;
+    const std::uint32_t body = r.get<s::DynamicMeshRuntime>(e).body;
     ASSERT_NE(body, PhysicsWorld::invalid_body);
     EXPECT_EQ(world->body_owner(body), static_cast<std::uint32_t>(entt::to_integral(e)));
 
     // physics_system's owner sweep keeps it.
     s::physics_system(r, *world, 1.0F / 60.0F);
-    EXPECT_EQ(r.get<s::DynamicMesh>(e).body, body);
+    EXPECT_EQ(r.get<s::DynamicMeshRuntime>(e).body, body);
     auto hit = world->cast_ray({10.5F, 5.0F, 0.5F}, {0.0F, -1.0F, 0.0F}, 10.0F);
     ASSERT_TRUE(hit.has_value());
     EXPECT_EQ(hit->owner, static_cast<std::uint32_t>(entt::to_integral(e)));
@@ -68,7 +68,7 @@ TEST(DynamicMeshPhysics, StaticMeshColliderOwnedByTheEntity) {
     EXPECT_NEAR(hit->point.y, 3.0F, 1e-3F);
     r.get<s::DynamicMesh>(e).collider = s::DynamicCollider::none;
     s::dynamic_mesh_collider_system(r, *world, store);
-    EXPECT_EQ(r.get<s::DynamicMesh>(e).body, PhysicsWorld::invalid_body);
+    EXPECT_EQ(r.get<s::DynamicMeshRuntime>(e).body, PhysicsWorld::invalid_body);
     EXPECT_FALSE(world->cast_ray({10.5F, 5.0F, 0.5F}, {0.0F, -1.0F, 0.0F}, 10.0F).has_value());
 }
 
@@ -88,14 +88,14 @@ TEST(DynamicMeshPhysics, RebuildsAreDebounced) {
     d.collider = s::DynamicCollider::mesh;
     r.emplace<s::DynamicMesh>(e, d);
     s::dynamic_mesh_collider_system(r, *world, store);
-    const std::uint32_t first = r.get<s::DynamicMesh>(e).body;
+    const std::uint32_t first = r.get<s::DynamicMeshRuntime>(e).body;
     ASSERT_NE(first, PhysicsWorld::invalid_body);
     for (int step = 1; step <= 20; ++step) {
         auto moved = floor_quad();
         for (auto& v : moved.vertices) v.position.y = 0.1F * static_cast<float>(step);
         ASSERT_OK(store.submit("floor", std::move(moved)));
         s::dynamic_mesh_collider_system(r, *world, store);
-        EXPECT_EQ(r.get<s::DynamicMesh>(e).body, first) << "rebuilt while still changing, step " << step;
+        EXPECT_EQ(r.get<s::DynamicMeshRuntime>(e).body, first) << "rebuilt while still changing, step " << step;
     }
     for (std::uint32_t i = 0; i <= s::k_dynamic_collider_settle_steps; ++i) {
         s::dynamic_mesh_collider_system(r, *world, store);

@@ -1,4 +1,5 @@
 #include <cstring>
+#include <vector>
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -31,7 +32,7 @@ std::uint64_t collider_key(std::uint64_t version, const glm::mat4& world) {
     return version == 0 ? 0 : (world_hash(world) ^ (version * 0x9E3779B97F4A7C15ULL)) | 1U;
 }
 
-void drop_body(physics::PhysicsWorld& world, DynamicMesh& d) {
+void drop_body(physics::PhysicsWorld& world, DynamicMeshRuntime& d) {
     if (d.body != k_no_body) {
         world.remove_body(d.body);
         d.body = k_no_body;
@@ -39,7 +40,7 @@ void drop_body(physics::PhysicsWorld& world, DynamicMesh& d) {
     d.collider_version = 0;
 }
 
-void build_body(physics::PhysicsWorld& world, entt::entity e, DynamicMesh& d, const geometry::MeshData& mesh,
+void build_body(physics::PhysicsWorld& world, entt::entity e, DynamicMeshRuntime& d, const geometry::MeshData& mesh,
                 const glm::mat4& model) {
     const glm::vec3 scale{glm::length(glm::vec3(model[0])), glm::length(glm::vec3(model[1])),
                           glm::length(glm::vec3(model[2]))};
@@ -74,19 +75,33 @@ void build_body(physics::PhysicsWorld& world, entt::entity e, DynamicMesh& d, co
 
 void dynamic_mesh_collider_system(entt::registry& registry, physics::PhysicsWorld& world,
                                   const DynamicMeshStore& store) {
-    for (auto [e, d, t] : registry.view<DynamicMesh, Transform>().each()) {
-        // A duplicated entity copies the original's body id: not ours.
+    // Bookkeeping left by a removed DynamicMesh: drop its body with it.
+    {
+        auto orphans = registry.view<DynamicMeshRuntime>(entt::exclude<DynamicMesh>);
+        const std::vector<entt::entity> gone(orphans.begin(), orphans.end());
+        for (const entt::entity e : gone) {
+            DynamicMeshRuntime& rt = registry.get<DynamicMeshRuntime>(e);
+            if (rt.body != k_no_body &&
+                world.body_owner(rt.body) == static_cast<std::uint32_t>(entt::to_integral(e))) {
+                drop_body(world, rt);
+            }
+            registry.remove<DynamicMeshRuntime>(e);
+        }
+    }
+    for (auto [e, dm, t] : registry.view<DynamicMesh, Transform>().each()) {
+        DynamicMeshRuntime& d = registry.get_or_emplace<DynamicMeshRuntime>(e);
+        // A copied entity can carry the original's body id: not ours.
         if (d.body != k_no_body &&
             world.body_owner(d.body) != static_cast<std::uint32_t>(entt::to_integral(e))) {
             d.body = k_no_body;
             d.collider_version = 0;
         }
-        const geometry::MeshData* mesh = store.mesh(d.mesh);
-        if (d.collider != DynamicCollider::mesh || mesh == nullptr) {
+        const geometry::MeshData* mesh = store.mesh(dm.mesh);
+        if (dm.collider != DynamicCollider::mesh || mesh == nullptr) {
             drop_body(world, d);
             continue;
         }
-        const std::uint64_t key = collider_key(store.info(d.mesh)->version, t.world);
+        const std::uint64_t key = collider_key(store.info(dm.mesh)->version, t.world);
         if (key == d.collider_version && d.body != k_no_body) {
             d.collider_seen = 0;
             continue;
