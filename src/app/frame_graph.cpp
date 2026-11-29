@@ -426,14 +426,34 @@ bool FrameRenderer::record(const FrameInputs& in) {
         std::fprintf(stderr, "[fatal] shadow pass: %s\n", shadows.error().message.c_str());
         return false;
     }
+    // R13.2: the rain-occlusion map (covered ground stays dry), puddle
+    // ripples and the lightning flash (precipitation_runtime.cpp). Before
+    // GTAO, which reads the map to skip occluders buried in lying snow.
+    const engine::renderer::CloudSettings clouds = current_clouds();
+    const engine::renderer::WeatherSurfaces surfaces = engine::renderer::WeatherSurfaces::from(
+        fs.weather,
+        in.terrain != nullptr ? in.terrain_snowline : engine::renderer::k_no_snowline_m);
+    engine::renderer::PrecipitationLighting precipitation{};
+    if (in.precipitation != nullptr) {
+        precipitation = in.precipitation->prepare(
+            graph, {.slot = frame_, .registry = in.registry, .cam = &cam,
+                    .jittered_proj = fs.jittered_vp * glm::inverse(cam.view),
+                    .extent = render_extent, .weather = fs.has_weather ? &fs.weather : nullptr,
+                    .settings = settings.precipitation, .cloud_bottom_km = clouds.bottom_km,
+                    .sun = fs.light, .wind = wind, .casters = fs.shadow_draws,
+                    .terrain = in.terrain, .terrain_anchor = in.terrain_anchor,
+                    .sim_dt = in.sim_dt, .dt = in.dt, .pre_exposure = pre_exposure_});
+    }
     engine::renderer::LightingOcclusion occlusion;
     occlusion.shadows = *shadows;
     occlusion.csm = csm;
     occlusion.gtao = current_gtao();
     if (hiz.valid() && fr.gtao.valid()) {
+        const engine::renderer::GtaoSnowCover snow{precipitation.occlusion, precipitation.frame,
+                                                   surfaces.snow};
         if (auto ao = fr.gtao.add_to_graph(graph, hiz, gbuffer->normal, render_extent, cam.view,
                                            cam.projection, occlusion.gtao,
-                                           static_cast<std::uint32_t>(fs.frame_number))) {
+                                           static_cast<std::uint32_t>(fs.frame_number), snow)) {
             occlusion.ao = *ao;
         } else {
             std::fprintf(stderr, "[warn] gtao pass: %s\n", ao.error().message.c_str());
@@ -457,7 +477,6 @@ bool FrameRenderer::record(const FrameInputs& in) {
     }
     // R13.1: with weather, the cloud shadow map (one compute pass; the
     // lighting pass samples it). Needs the atmosphere's cloud layer.
-    const engine::renderer::CloudSettings clouds = current_clouds();
     engine::renderer::CloudShadowMap cloud_shadow{};
     if (fs.has_weather && atmosphere_ && clouds.enabled && clouds.shadows &&
         fr.cloud_shadow.valid()) {
@@ -471,22 +490,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // cloud shadows.
     engine::renderer::LightingTuning tuning =
         lighting_tuning(reflections, environment.background);
-    tuning.weather = engine::renderer::WeatherSurfaces::from(
-        fs.weather,
-        in.terrain != nullptr ? in.terrain_snowline : engine::renderer::k_no_snowline_m);
+    tuning.weather = surfaces;
     tuning.cloud_shadow = cloud_shadow;
-    // R13.2: the rain-occlusion map (covered ground stays dry), puddle
-    // ripples and the lightning flash (precipitation_runtime.cpp).
-    if (in.precipitation != nullptr) {
-        tuning.precipitation = in.precipitation->prepare(
-            graph, {.slot = frame_, .registry = in.registry, .cam = &cam,
-                    .jittered_proj = fs.jittered_vp * glm::inverse(cam.view),
-                    .extent = render_extent, .weather = fs.has_weather ? &fs.weather : nullptr,
-                    .settings = settings.precipitation, .cloud_bottom_km = clouds.bottom_km,
-                    .sun = fs.light, .wind = wind, .casters = fs.shadow_draws,
-                    .terrain = in.terrain, .terrain_anchor = in.terrain_anchor,
-                    .sim_dt = in.sim_dt, .dt = in.dt, .pre_exposure = pre_exposure_});
-    }
+    tuning.precipitation = precipitation;
     tuning.pre_exposure = pre_exposure_;
     tuning.reflection_pre_exposure = previous_pre_exposure_;
     auto hdr = fr.lighting.add_to_graph(graph, *gbuffer, render_extent, fs.light,

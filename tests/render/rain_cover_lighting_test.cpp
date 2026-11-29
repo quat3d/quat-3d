@@ -64,6 +64,9 @@ struct Scene {
     float              surface_y = 0.0F;                  // height of the surface seen
     glm::vec3          surface_normal{0.0F, 1.0F, 0.0F};  // its shading normal
     glm::vec3          sun = k_sun;                       // toward the sun
+    // A step's top in the occlusion map (x > 0 at this height; < 0 = none):
+    // the path behind a riser that faces -x at x = 0.
+    float              step_top_y = -1.0F;
 };
 
 [[nodiscard]] std::vector<asset::Vertex> quad(float x0, float x1, float y, float z0, float z1,
@@ -94,6 +97,9 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const Scene& s
     if (!seen) return std::unexpected(seen.error());
     auto roof = quat::test::upload_mesh(g, roof_verts, indices);
     if (!roof) return std::unexpected(roof.error());
+    const auto step_verts = quad(0.0F, h, std::max(sc.step_top_y, 0.0F), -h, h);
+    auto step = quat::test::upload_mesh(g, step_verts, indices);
+    if (!step) return std::unexpected(step.error());
     asset::PbrMaterialParams params;
     params.base_color_factor = {0.5F, 0.5F, 0.5F, 1.0F};
     params.metallic_factor = 0.0F;
@@ -129,6 +135,13 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const Scene& s
     if (sc.roof) {
         r::InstancedDraw d;
         d.mesh = &*roof;
+        d.first_instance = 1;
+        d.instance_count = 1;
+        casters.draws.push_back(d);
+    }
+    if (sc.step_top_y >= 0.0F) {
+        r::InstancedDraw d;
+        d.mesh = &*step;
         d.first_instance = 1;
         d.instance_count = 1;
         casters.draws.push_back(d);
@@ -276,6 +289,41 @@ TEST(GpuRainCover, SnowBuriesALowStep) {
             ASSERT_GT(wall_g, 0.0F) << "the sun lights the wall face";
             EXPECT_NEAR(snowy_wall->rgba16f(col, y).g, wall_g, 0.03F * wall_g)
                 << "1.5 m up, above the snowpack, the wall stays bare";
+        }
+    }
+}
+
+// The riser right at its edge, with the path's top in the map just behind
+// it: its foot, middle and top-edge rows all match the snow in front. The
+// path's top, 3 cm up, is no roof over its own riser, and the bed beside the
+// riser is the ground, not the path.
+TEST(GpuRainCover, SnowBuriesARiserUpToItsTopEdge) {
+    QUAT_REQUIRE_GPU(g);
+    Scene ground;
+    ground.weather.snow = 0.75F;
+    ground.sun = {-0.6F, 0.8F, 0.2F};
+    ground.view_half_m = 1.0F;
+    ground.step_top_y = 0.03F;
+    auto snowy_ground = render(*g, ground);
+    ASSERT_OK(snowy_ground);
+    for (const float y : {0.001F, 0.015F, 0.029F}) {
+        Scene riser = ground;
+        riser.surface_y = y;
+        riser.surface_normal = {-1.0F, 0.0F, 0.0F};
+        Scene bare = riser;
+        bare.weather.snow = 0.0F;
+        auto snowy_riser = render(*g, riser);
+        ASSERT_OK(snowy_riser);
+        auto bare_riser = render(*g, bare);
+        ASSERT_OK(bare_riser);
+        for (const float x : {-0.2F, -0.05F, -0.01F}) {
+            const std::uint32_t col = column_at(x, 1.0F);
+            for (const std::uint32_t row : {16U, 32U, 48U}) {
+                const float snow_g = snowy_ground->rgba16f(col, row).g;
+                ASSERT_GT(snow_g, 1.3F * bare_riser->rgba16f(col, row).g);
+                EXPECT_NEAR(snowy_riser->rgba16f(col, row).g, snow_g, 0.03F * snow_g)
+                    << "riser row y " << y << " m at x " << x << " m, pixel row " << row;
+            }
         }
     }
 }

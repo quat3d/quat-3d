@@ -429,6 +429,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     surface.roughness = mat.g;
     surface.dielectric_f0 = 0.04;
     surface.transmission = saturate(emission.a);
+    surface.hidden = 0.0;
     // R13.2: under cover in the rain-occlusion map the surface stays dry and
     // bare (a porch, the ground under a tree).
     float exposure = 1.0;
@@ -530,6 +531,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float4 ao = g_ao.Load(int3(coord, 0));
         float visibility = min(ao.a, occlusion);
         float3 bent = g_frame.ao.y > 0.5 ? normalize(ao.rgb * 2.0 - 1.0) : n;
+        // R13.2: where snow buries the geometry, the snow surface's normal
+        // (GTAO bent its geometry's, e.g. a riser's).
+        bent = normalize(lerp(bent, n, surface.hidden));
         diffuse_n = bent;
         diffuse_occ = g_frame.ao.w > 0.5 ? gtao_multi_bounce(visibility, base_color)
                                          : float3(visibility, visibility, visibility);
@@ -542,6 +546,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     if (g_frame.direction.w > 0.5) {
         if (g_frame.realism.y > 0.5) {
             float3 ng = geometric_normal(coord, width, height, depth, world_pos, v, n);
+            ng = normalize(lerp(ng, n, surface.hidden)); // R13.2: the snow surface's
             specular_occ *= horizon_occlusion(reflect(-v, n), ng);
         }
         float4 reflection = g_frame.realism.z > 0.5 ? g_reflections.Load(int3(coord, 0))

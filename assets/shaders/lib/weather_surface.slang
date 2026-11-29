@@ -42,6 +42,11 @@ public struct ShadingSurface {
     // KHR_materials_diffuse_transmission share of a thin surface (leaves,
     // grass blades; lib/diffuse_transmission.slang), 0 for opaque ones.
     public float  transmission;
+    // R13.2: share of the GBuffer geometry a layer hides (snow burying a
+    // step's riser). There the layer's surface is what is shaded, so terms
+    // the lighting derives from the geometry (GTAO's bent normal, the depth
+    // normal of horizon occlusion) give way to `normal`. 0 when nothing hides it.
+    public float  hidden;
 }
 
 public interface ISurfaceLayer {
@@ -275,6 +280,7 @@ public struct SnowLayer : ISurfaceLayer {
         s.metallic = lerp(s.metallic, 0.0, mask);
         s.dielectric_f0 = lerp(s.dielectric_f0, 0.04, mask);
         s.transmission *= 1.0 - mask;
+        s.hidden = max(s.hidden, buried);
         // Snow fills the surface's small relief; where it buries the face,
         // the snow surface's (flat) normal replaces it.
         s.normal = normalize(lerp(s.normal, float3(0.0, 1.0, 0.0), max(0.5 * mask, buried)));
