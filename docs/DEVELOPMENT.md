@@ -425,6 +425,11 @@ the Rust job sets `RUSTC_WRAPPER=sccache` and `CARGO_INCREMENTAL=0`.
   (`scripts/ci-sccache-stats.sh`) then also prints the tail of sccache's
   server log (`SCCACHE_ERROR_LOG`, warnings and errors only), which names
   the failing request.
+- **Rate limiting:** the cache service answers bursts with HTTP 429. sccache
+  then compiles and counts a write (or read) error; it keeps going. Its
+  start-up probe is skipped (`SCCACHE_SKIP_CACHE_CHECK`): a rate-limited
+  probe used to turn a whole job read-only, so nothing it compiled was
+  stored (seen on the first CI runs, all 941 Windows objects).
 - **The 10 GB budget:** the repository's caches share 10 GB and GitHub
   evicts the least recently used. Master's sccache entries (one per
   object, per OS) compete with the vcpkg binary caches, the showcase assets,

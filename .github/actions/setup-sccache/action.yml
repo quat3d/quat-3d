@@ -72,6 +72,13 @@ runs:
           # One server for the whole job, so the final --show-stats covers
           # every build step.
           echo "SCCACHE_IDLE_TIMEOUT=0"
+          # No start-up probe of the cache: when the cache service answers it
+          # with HTTP 429 (rate limited, common while many jobs run), sccache
+          # 0.20 falls back to read-only for the whole job, and that job's
+          # objects are never stored. Without the probe, a rate-limited store
+          # fails on its own and the rest still land. The mode set above is
+          # used as is.
+          echo "SCCACHE_SKIP_CACHE_CHECK=true"
           # Why a read or write failed: the stats only count errors. The
           # `sccache stats` steps print this file's tail
           # (scripts/ci-sccache-stats.sh).
