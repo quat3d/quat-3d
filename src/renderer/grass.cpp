@@ -62,6 +62,7 @@ GrassSettings sanitize(const GrassSettings& in) {
     s.dry_color = glm::clamp(s.dry_color, glm::vec3(0.0F), glm::vec3(1.0F));
     s.dry_fraction = unit(s.dry_fraction);
     s.root_tint = unit(s.root_tint);
+    s.translucency = unit(s.translucency);
     s.ground_cover_color = glm::clamp(s.ground_cover_color, glm::vec3(0.0F), glm::vec3(1.0F));
     s.ground_cover = unit(s.ground_cover);
     s.far_ground_cover = unit(s.far_ground_cover);

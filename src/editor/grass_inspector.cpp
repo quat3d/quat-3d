@@ -54,6 +54,8 @@ void draw_grass(scene::Grass& grass) {
     ImGui::SetItemTooltip("Share of tufts that are dry");
     ImGui::SliderFloat("root tint", &g.root_tint, 0.0F, 1.0F);
     ImGui::SetItemTooltip("Blade bases take the colour of the ground they grow from");
+    ImGui::SliderFloat("translucency", &g.translucency, 0.0F, 1.0F);
+    ImGui::SetItemTooltip("Light let through the blades: grass lit from behind glows");
     color_srgb("ground cover colour", g.ground_cover_color);
     ImGui::SliderFloat("ground cover", &g.ground_cover, 0.0F, 1.0F);
     ImGui::SetItemTooltip("Tints the ground between tufts toward the cover colour");
