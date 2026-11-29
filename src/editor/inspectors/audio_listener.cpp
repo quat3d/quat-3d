@@ -19,6 +19,7 @@ struct ComponentInspector<scene::AudioListener> {
 void register_audio_listener_inspector(InspectorRegistry& registry) {
     registry.add({.name = "audio_listener",
                   .order = 2600,
+                  .icon = icon::ear,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::AudioListener>(state, r, e, true);
         }});
