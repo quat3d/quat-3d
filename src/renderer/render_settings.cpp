@@ -77,7 +77,7 @@ constexpr std::array k_core_fields = {
                       "Run the bloom pass",
                       &field_ref<&S::bloom, &BloomSettings::enabled>},
     RenderSettingDesc{"bloom", "threshold", "threshold", T::number, 0.0F, 8.0F, 1.0F, "",
-                      "HDR luminance above which highlights bloom",
+                      "pre-exposed luminance above which highlights bloom (1 = display white)",
                       &field_ref<&S::bloom, &BloomSettings::threshold>},
     RenderSettingDesc{"bloom", "knee", "knee", T::number, 0.0F, 1.0F, 0.6F, "",
                       "Soft transition width around the threshold",

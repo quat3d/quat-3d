@@ -57,7 +57,8 @@ Units are metres, seconds and degrees; Y is up.
    Like real lamps they vanish in daylight and pool light at dusk and night.
    - VFX (fire, sparks, smoke, steam, dust, falling leaves) are one entity
      each with a `particle_emitter`, placed where the effect starts:
-     `blend` additive with `emissive` > 1 for anything that glows; `blend`
+     `blend` additive with `emissive` > 1 (HDR units, 1 = 16 000 cd/m²)
+     for anything that glows; `blend`
      alpha, `lighting` lit and a slight upward `gravity` for smoke. Pair a
      fire with a warm point light. Keep `max_particles` to hundreds.
 

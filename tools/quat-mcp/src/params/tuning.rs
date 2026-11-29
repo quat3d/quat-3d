@@ -95,7 +95,8 @@ pub struct BloomParams {
     /// Run the bloom pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
-    /// HDR luminance above which highlights glow, 0..8 (default 1).
+    /// Pre-exposed luminance above which highlights glow, 0..8 (default 1;
+    /// 1 is display white at the current exposure).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold: Option<f64>,
     /// Softness of the threshold, 0..1 (default 0.6).
