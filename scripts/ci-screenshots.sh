@@ -169,7 +169,9 @@ for row in "${SCENE_TABLE[@]}"; do
     # lamps and emitters.
     case "$name" in
       night) check_args+=(--min-ground-luma 2) ;;
-      twilight) check_args+=(--max-clipped 0.02) ;;
+      # Thresholds calibrated in tests/scripts/check_capture_test.py against
+      # the frames #166 reported (keep in sync).
+      twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02) ;;
     esac
     if ! python3 "$ROOT/scripts/check_capture.py" "${check_args[@]}" "$ppm" >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"
