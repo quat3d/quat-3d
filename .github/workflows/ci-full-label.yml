@@ -1,0 +1,44 @@
+name: CI full tier on label
+
+# Labelling a pull request `ci:full` asks ci.yml for its full tier, but ci.yml
+# decides the tier once per run (its `changes` job). This workflow makes the
+# label take effect without a push: it re-runs the PR's CI run for its head
+# commit, cancelling it first if it is past that decision
+# (scripts/ci-full-rerun.sh explains the cases, and why this re-runs the same
+# run instead of adding a `labeled` trigger to ci.yml). Every other label
+# skips the one job here and touches nothing in ci.yml.
+#
+# Pull requests from forks get a read-only token, so this job fails for them
+# with the API's error; push to the PR, or have a maintainer re-run CI.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+# One re-run per PR at a time; a second label event waits instead of racing.
+concurrency:
+  group: ci-full-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Re-run CI at the full tier
+    if: github.event.label.name == 'ci:full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Re-run the head commit's CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          scripts/ci-full-rerun.sh --self-test
+          scripts/ci-full-rerun.sh

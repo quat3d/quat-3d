@@ -25,7 +25,7 @@ name: CI
 # - merge_group, push and workflow_dispatch: everything, including the whole
 #   GPU suite on Linux and Windows, every screenshot, the determinism render
 #   and the informational MoltenVK GPU runs. A PR labelled `ci:full` gets this
-#   tier too (add the label, then push or re-run the workflow).
+#   tier too: adding the label re-runs the PR's CI (ci-full-label.yml).
 # Every C/C++ and Rust compile goes through sccache (.github/actions/setup-sccache):
 # master pushes and manual runs fill its cache, every other run reads it.
 on:
@@ -106,6 +106,7 @@ jobs:
         # replays the original payload, so it would miss a label added since.
         run: |
           scripts/ci-changes.sh --self-test
+          scripts/ci-full-rerun.sh --self-test
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             printf 'code=true\nrender=true\nrust=true\nfull=true\n' >> "$GITHUB_OUTPUT"
             echo "$GITHUB_EVENT_NAME run: full tier"
