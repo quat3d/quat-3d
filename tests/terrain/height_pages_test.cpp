@@ -133,21 +133,23 @@ TEST(TerrainFarField, BlockingUpdateFillsEveryLevelCoarsestFirst) {
     cfg.resolution = 65;
     FarFieldStreamer far(far_world(), cfg, &source);
     const auto changed = far.update(glm::vec2(10.0F, -20.0F), /*block=*/true);
-    ASSERT_EQ(changed.size(), 3U);
-    EXPECT_EQ(changed.front(), 2U) << "the horizon level comes first";
-    ASSERT_EQ(source.requests.size(), 3U);
-    // Extents of 4, 16 and 64 tiles, each covering the eye.
-    for (std::uint32_t i = 0; i < 3; ++i) {
+    const std::uint32_t n = cfg.levels; // the default: four
+    ASSERT_EQ(n, 4U);
+    ASSERT_EQ(changed.size(), n);
+    EXPECT_EQ(changed.front(), n - 1) << "the horizon level comes first";
+    ASSERT_EQ(source.requests.size(), n);
+    // Extents of 4, 16, 64 and 256 tiles, each covering the eye.
+    for (std::uint32_t i = 0; i < n; ++i) {
         const FarFieldPlacement& p = far.levels()[i].placement;
         EXPECT_EQ(p.extent(), (4 << (2 * i)) * k_q);
         const glm::vec2 d = glm::abs(glm::vec2(10.0F, -20.0F) - glm::vec2(p.centre()));
         EXPECT_LE(std::max(d.x, d.y), static_cast<float>(p.extent()) / 16.0F + 1.0F);
-        EXPECT_FLOAT_EQ(source.requests[2 - i].extent_m,
+        EXPECT_FLOAT_EQ(source.requests[n - 1 - i].extent_m,
                         static_cast<float>(p.extent()) * k_quad_m);
     }
     // Lattice 0 is tile (0,0)'s minimum corner: half a tile off the anchor.
     const FarFieldPlacement& p0 = far.levels()[0].placement;
-    EXPECT_FLOAT_EQ(source.requests[2].origin_m.x,
+    EXPECT_FLOAT_EQ(source.requests[n - 1].origin_m.x,
                     static_cast<float>(p0.origin.x) * k_quad_m - 64.0F);
 }
 
@@ -167,7 +169,7 @@ TEST(TerrainFarField, LevelsRecentreOnlyPastTheirSnapStep) {
     // A long move recentres every level.
     source.requests.clear();
     (void)far.update(glm::vec2(5000.0F, -3000.0F), true);
-    EXPECT_EQ(source.requests.size(), 3U);
+    EXPECT_EQ(source.requests.size(), cfg.levels);
 }
 
 TEST(TerrainFarField, KeepsOldHeightsUntilTheNewOnesArrive) {

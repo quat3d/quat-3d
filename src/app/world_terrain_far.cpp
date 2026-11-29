@@ -8,10 +8,12 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 
 #include "app/world_runtime.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/terrain/cdlod.hpp"
 
 namespace quat::app {
 
@@ -63,15 +65,25 @@ void WorldRuntime::update_terrain_far(engine::scene::Scene& scene, const glm::ve
         }
     }
 
-    // The horizon stops where the coarsest level's coverage does (the eye is
-    // at most an eighth of its extent off its centre).
+    // The drawn distance: the user's cap, the coarsest level's coverage (the
+    // eye is at most an eighth of its extent off its centre) and the
+    // geometric horizon from the eye's altitude over the far field's lowest
+    // terrain, plus how far its highest peaks still show above it.
     float coverage = 0.0F;
+    float lo = std::numeric_limits<float>::max();
+    float hi = std::numeric_limits<float>::lowest();
     for (const auto& level : terrain_far_->levels()) {
         if (!level.map.valid()) continue;
         coverage = std::max(coverage, 0.375F * static_cast<float>(level.placement.extent()) * q);
+        lo = std::min(lo, level.map.min_height);
+        hi = std::max(hi, level.map.max_height);
     }
     lod.far_field = true;
-    if (coverage > 0.0F) lod.view_distance_m = std::min(lod.view_distance_m, coverage);
+    if (coverage > 0.0F) {
+        const float horizon = engine::terrain::cdlod_horizon_distance(
+            camera_pos.y - terrain_anchor_.y, lo, hi, engine::terrain::cdlod_planet_radius_m);
+        lod.view_distance_m = std::min({lod.view_distance_m, coverage, horizon});
+    }
     terrain_far_reach_ = coverage > 0.0F ? lod.view_distance_m : 0.0F;
     terrain_pass_.set_lod(lod);
 }

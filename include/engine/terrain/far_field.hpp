@@ -3,8 +3,8 @@
 // Far-field heightmap levels for the horizon (ROADMAP R27.2).
 //
 // The far field is a few square levels of coarse heights centred on the
-// camera, each four times the extent of the previous (default 8, 32 and
-// 128 km at 1025², with 2 km tiles), placed on the CDLOD lattice
+// camera, each four times the extent of the previous (default 8, 32, 128
+// and 512 km at 1025², with 2 km tiles), placed on the CDLOD lattice
 // (height_pages.hpp) so their texels line up with the near tiles'. They are
 // render-only: physics, navigation and grass keep reading the near tiles.
 // The nested camera-centred levels, each a fixed texel count over a larger
@@ -72,7 +72,7 @@ public:
 };
 
 struct FarFieldConfig {
-    std::uint32_t levels = 3;        // 0 disables the far field
+    std::uint32_t levels = 4;        // 0 disables the far field
     std::uint32_t resolution = 1025; // texels per side of every level
     std::uint32_t first_extent_tiles = 4; // level 0's extent; each next is x4
 };

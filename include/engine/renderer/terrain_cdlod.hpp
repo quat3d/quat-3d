@@ -79,8 +79,15 @@ public:
                                                             float step,
                                                             std::uint32_t resolution);
     void release_page(std::uint32_t slot);
-    // The page's heights changed in place (an edit): rebuild its bounds.
-    void invalidate_page(std::uint32_t slot);
+    // The page can be drawn this frame: its bounds are built, or build this
+    // frame (a few pages per frame, picked by begin_frame). A page replacing
+    // another (an edited tile, a recentred far level) keeps the old one drawn
+    // until it is ready, so nothing drops out meanwhile.
+    [[nodiscard]] bool page_ready(std::uint32_t slot) const;
+    // Picks this frame's bounds builds among the pages acquired so far
+    // (idempotent; begin_frame and prepare call it). Call it before
+    // page_ready when pages were acquired since begin_frame.
+    void pick_builds();
     // Free slots (not taken, not quarantined).
     [[nodiscard]] std::uint32_t free_pages() const;
 
@@ -103,7 +110,8 @@ public:
         std::optional<glm::mat4> shadow_cull_view_proj;
     };
 
-    // Once per frame, before prepare(): advances the ring and the quarantine.
+    // Once per frame, before prepare(): advances the ring and the quarantine,
+    // and picks the pages whose bounds build this frame.
     void begin_frame();
     // Writes this frame's selection inputs. False when nothing can be drawn
     // (no pages); then add_select / the draws must be skipped this frame.
@@ -124,8 +132,9 @@ public:
     [[nodiscard]] const rhi::DescriptorSetLayout& draw_layout() const { return *draw_layout_; }
     // Binds `set0` as set 0 and the CDLOD set as set 1 (in one call: binding
     // descriptor buffers replaces the bound ones), and the patch index buffer.
-    void bind(VkCommandBuffer cmd, VkPipelineLayout layout,
-              const rhi::DescriptorBuffer& set0) const;
+    // Compute consumers of the selection pass VK_PIPELINE_BIND_POINT_COMPUTE.
+    void bind(VkCommandBuffer cmd, VkPipelineLayout layout, const rhi::DescriptorBuffer& set0,
+              VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS) const;
     // Draws bucket `bucket` (a page slot, or cdlod_far_bucket) of `view`.
     void draw(VkCommandBuffer cmd, std::uint32_t view, std::uint32_t bucket) const;
 
@@ -169,7 +178,8 @@ private:
     // were created with, and TerrainCdlod moves.
     std::unique_ptr<rhi::DescriptorBufferFunctions> db_fns_;
     std::unique_ptr<detail::ComputeKernel> select_;
-    std::unique_ptr<detail::ComputeKernel> bounds_;
+    std::unique_ptr<detail::ComputeKernel> bounds_;        // level-0 cells
+    std::unique_ptr<detail::ComputeKernel> bounds_reduce_; // 2x2 reductions
     std::unique_ptr<rhi::DescriptorSetLayout> draw_layout_;
     rhi::GpuBuffer                 indices_;
     rhi::GpuBuffer                 bounds_buffer_;

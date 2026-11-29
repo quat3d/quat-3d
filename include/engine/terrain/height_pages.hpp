@@ -145,6 +145,10 @@ private:
     std::map<glm::ivec2, Near, TileCoordLess> tiles_;
 
     [[nodiscard]] float near_height(glm::vec2 p) const;
+    // Far level k's blend weight at p (1 for the coarsest).
+    [[nodiscard]] float far_weight(std::size_t k, glm::vec2 p) const;
+    // The finest far level with weight 1 at p: where the coarse -> fine blend starts.
+    [[nodiscard]] std::size_t far_start(glm::vec2 p) const;
 };
 
 } // namespace engine::terrain

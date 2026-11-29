@@ -131,7 +131,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   resolution x streaming radius of a world;
   CDLOD rendering (GPU quadtree selection, distance morphing, one instanced
   patch mesh drawn indirectly) with a far field of coarse levels that takes
-  streamed worlds out to a 40 km horizon
+  streamed worlds out to the geometric horizon on a curved planet (hundreds
+  of kilometres from altitude)
 - Dense grass generated on the GPU every frame around the camera (slope /
   height limits, distance level of detail, no popping); with weather it bends
   in a global wind field computed on the GPU: gust fronts sweep across the
@@ -209,6 +210,14 @@ three platforms (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
 | Linux | Supported (primary development platform) | clang + libc++, CPU and GPU tests on Mesa lavapipe |
 | Windows | Supported | MSVC 2022, CPU and GPU tests on Mesa lavapipe |
 | macOS (Apple Silicon) | Runs through MoltenVK (Vulkan on Metal) with the descriptor-set compatibility path; native Metal is on the roadmap | Apple clang, CPU tests; GPU tests on MoltenVK (informational) |
+
+A Vulkan 1.3 GPU is required; the terrain also needs non-uniform indexing of
+sampled-image arrays, which every current desktop driver and MoltenVK provide
+(details in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#gpu-requirements)).
+Streamed worlds draw their terrain to the geometric horizon (up to about
+190 km from altitude) with standard depth, so the near clip plane grows with
+the far one: about 0.8 m with a 40 km far plane and up to 2 m beyond 100 km.
+Very close objects then clip; reversed-Z (ROADMAP R27.2.3) removes that.
 
 ## Download a build
 

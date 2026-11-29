@@ -388,14 +388,15 @@ void WorldRuntime::update_audio(engine::scene::Scene& scene, const glm::mat4& vi
     audio_->update(scene.registry(), view, live, dt);
 }
 
-void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& camera_pos) {
+void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& camera_pos,
+                                  float dt) {
     QUAT_ZONE_N("terrain_update");
     // Terrain upkeep: single-tile mode generates async on demand; streaming
     // mode keeps a seamless tile window centred on the camera (12.4). Both
     // upload before this frame's graph builds, without pipeline stalls.
     // The pass's upkeep runs every frame, terrain or not: it frees retired
     // tiles and finished GPU jobs, and stops GPU work nobody wants any more.
-    terrain_pass_.tick();
+    terrain_pass_.tick(dt);
     terrain_anchor_ = glm::vec3(0.0F);
     terrain_snowline_ = 110.0F;
     terrain_present_ = false;

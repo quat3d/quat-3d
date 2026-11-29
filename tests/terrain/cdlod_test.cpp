@@ -5,12 +5,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <optional>
 #include <random>
+#include <string>
 #include <vector>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 
+#include "cdlod_edges.hpp"
 #include "cdlod_world.hpp"
 #include "engine/terrain/cdlod.hpp"
 
@@ -21,11 +27,7 @@ using engine::terrain::CdlodLevels;
 using engine::terrain::CdlodNode;
 using engine::terrain::CdlodPatch;
 using engine::terrain::CdlodView;
-using engine::terrain::cdlod_patch_quads;
 
-[[nodiscard]] std::int32_t patch_size(const CdlodPatch& p) {
-    return static_cast<std::int32_t>(cdlod_patch_quads) << p.level;
-}
 
 [[nodiscard]] CdlodView eye_at(glm::vec2 lattice, float height, float planet_radius = 0.0F) {
     CdlodView v;
@@ -112,76 +114,13 @@ TEST(TerrainCdlod, BoundedWorldDrawsOnlyItsTiles) {
     EXPECT_EQ(area, 9LL * k_q * k_q); // the 3x3 tiles, once each
 }
 
-// For each pair of patches sharing an edge, both sides' morphed edge
-// polylines (positions and heights) must agree: no cracks, no T-junctions.
+// Shared edges agree on the CPU reference vertex (cdlod_edges.hpp).
 void expect_crack_free(const CdlodLevels& levels, const CdlodView& view, const World& world) {
     const auto patches = select(levels, view, world);
     ASSERT_FALSE(patches.empty());
-    struct Edge {
-        std::int32_t fixed;      // the line (x for vertical edges, z for horizontal)
-        std::int32_t lo, hi;     // span along the line
-        bool         vertical;   // x = fixed
-        std::vector<glm::vec2> poly; // (coordinate along the line, height)
-        std::uint32_t level;
-    };
-    std::vector<Edge> edges;
-    const auto n = cdlod_patch_quads;
-    for (const CdlodPatch& p : patches) {
-        const std::int32_t s = patch_size(p);
-        for (int side = 0; side < 4; ++side) {
-            Edge e;
-            e.vertical = side < 2;
-            e.level = p.level;
-            e.fixed = e.vertical ? p.corner.x + (side == 1 ? s : 0) : p.corner.y + (side == 3 ? s : 0);
-            e.lo = e.vertical ? p.corner.y : p.corner.x;
-            e.hi = e.lo + s;
-            for (std::uint32_t t = 0; t <= n; ++t) {
-                const std::uint32_t gx = e.vertical ? (side == 1 ? n : 0) : t;
-                const std::uint32_t gz = e.vertical ? t : (side == 3 ? n : 0);
-                const auto v = engine::terrain::cdlod_vertex(levels, view, world.composite, p, gx, gz);
-                const float along = e.vertical ? v.lattice.y : v.lattice.x;
-                const float across = e.vertical ? v.lattice.x : v.lattice.y;
-                ASSERT_EQ(across, static_cast<float>(e.fixed)) << "edge vertex left its edge";
-                e.poly.emplace_back(along, v.height);
-            }
-            edges.push_back(std::move(e));
-        }
-    }
-    const auto eval = [](const std::vector<glm::vec2>& poly, float s) {
-        for (std::size_t i = 0; i + 1 < poly.size(); ++i) {
-            if (s >= poly[i].x && s <= poly[i + 1].x) {
-                const float len = poly[i + 1].x - poly[i].x;
-                if (len <= 0.0F) return poly[i].y;
-                return poly[i].y + (s - poly[i].x) / len * (poly[i + 1].y - poly[i].y);
-            }
-        }
-        return poly.back().y;
-    };
-    int shared = 0;
-    for (std::size_t i = 0; i < edges.size(); ++i) {
-        for (std::size_t j = i + 1; j < edges.size(); ++j) {
-            const Edge& a = edges[i];
-            const Edge& b = edges[j];
-            if (a.vertical != b.vertical || a.fixed != b.fixed) continue;
-            const std::int32_t lo = std::max(a.lo, b.lo);
-            const std::int32_t hi = std::min(a.hi, b.hi);
-            if (hi <= lo) continue;
-            ++shared;
-            EXPECT_LE(a.level > b.level ? a.level - b.level : b.level - a.level, 1U)
-                << "neighbours two levels apart";
-            for (const auto* poly : {&a.poly, &b.poly}) {
-                for (const glm::vec2& v : *poly) {
-                    if (v.x < static_cast<float>(lo) || v.x > static_cast<float>(hi)) continue;
-                    const float ha = eval(a.poly, v.x);
-                    const float hb = eval(b.poly, v.x);
-                    ASSERT_NEAR(ha, hb, 1e-3F)
-                        << "crack on line " << a.fixed << (a.vertical ? " (x)" : " (z)") << " at "
-                        << v.x << ", levels " << a.level << "/" << b.level;
-                }
-            }
-        }
-    }
-    EXPECT_GT(shared, 0);
+    expect_edges_agree(patches, [&](const CdlodPatch& p, std::uint32_t gx, std::uint32_t gz) {
+        return engine::terrain::cdlod_vertex(levels, view, world.composite, p, gx, gz);
+    });
 }
 
 TEST(TerrainCdlod, MorphIsCrackFreeAcrossLevelsAndSources) {
@@ -225,6 +164,41 @@ TEST(TerrainCdlod, CurvatureDropsFarPointsByDSquaredOverTwoR) {
         levels, eye_at(glm::vec2(0.0F), 500.0F, r), world.composite, patch, 0, 0);
     const float d = glm::length(flat.lattice) * k_quad_m;
     EXPECT_NEAR(flat.height - round.height, d * d / (2.0F * r), 1e-2F);
+}
+
+// The geometric horizon: tangent distances sqrt(2Ra + a²) from the eye and
+// from the highest peak over the lowest terrain.
+TEST(TerrainCdlod, HorizonIsTheTangentDistanceFromTheEyeAndThePeaks) {
+    const float r = engine::terrain::cdlod_planet_radius_m;
+    const auto tangent = [r](double a) { return std::sqrt(2.0 * r * a + a * a); };
+    // A 1.7 m eye over a flat sea: about 4.65 km.
+    EXPECT_NEAR(engine::terrain::cdlod_horizon_distance(1.7F, 0.0F, 0.0F, r), tangent(1.7), 0.5);
+    EXPECT_NEAR(engine::terrain::cdlod_horizon_distance(1.7F, 0.0F, 0.0F, r), 4'650.0, 10.0);
+    // 1700 m up over terrain 200..1200 m: eye 1500 m and peaks 1000 m above the low ground.
+    EXPECT_NEAR(engine::terrain::cdlod_horizon_distance(1'700.0F, 200.0F, 1'200.0F, r),
+                tangent(1'500.0) + tangent(1'000.0), 5.0);
+    // Below the lowest terrain the eye term is zero; only the peaks show.
+    EXPECT_NEAR(engine::terrain::cdlod_horizon_distance(-50.0F, 0.0F, 800.0F, r), tangent(800.0),
+                5.0);
+    // Flat world: no horizon.
+    EXPECT_TRUE(std::isinf(engine::terrain::cdlod_horizon_distance(100.0F, 0.0F, 10.0F, 0.0F)));
+}
+
+// The terrain curves over the planet the sky is computed for: the CDLOD
+// radius is lib/atmosphere.slang's ground radius (kilometres there).
+TEST(TerrainCdlod, PlanetRadiusIsTheAtmosphereGroundRadius) {
+    std::ifstream in(std::string(QUAT_SHADER_SOURCE_DIR) + "/lib/atmosphere.slang");
+    ASSERT_TRUE(in.is_open());
+    std::string line;
+    std::optional<double> km;
+    while (std::getline(in, line)) {
+        const auto at = line.find("ATMOS_GROUND_RADIUS =");
+        if (at == std::string::npos) continue;
+        km = std::strtod(line.c_str() + at + std::strlen("ATMOS_GROUND_RADIUS ="), nullptr);
+        break;
+    }
+    ASSERT_TRUE(km.has_value()) << "ATMOS_GROUND_RADIUS not found";
+    EXPECT_DOUBLE_EQ(*km * 1000.0, static_cast<double>(engine::terrain::cdlod_planet_radius_m));
 }
 
 TEST(TerrainCdlod, MorphIsCrackFreeOnACurvedWorld) {

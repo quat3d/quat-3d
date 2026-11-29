@@ -550,7 +550,7 @@ bool Application::run_frame() {
     if (remote_->take_camera_cut()) renderer_.reset_temporal();
     const FrameScene frame_scene = renderer_.gather(scene_, view, draw_extent, presented_);
 
-    world_.update_terrain(scene_, cam.position);
+    world_.update_terrain(scene_, cam.position, dt);
     camera_.pos.y += world_.take_demo_shift(); // the content moved onto the terrain (#7)
 #ifdef ENGINE_EDITOR
     editor_.handle_ground_click();

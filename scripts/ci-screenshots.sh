@@ -65,9 +65,10 @@ SCENE_TABLE=(
   "showcase-hdri|40|QUAT_NO_UI=1 QUAT_HDRI=hdri-cache/kloofendal_48d_partly_cloudy_2k.hdr|Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR)"
   "mountain-forest|30|QUAT_NO_UI=1 QUAT_DEMO=mountain|Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass"
   # R27.2: a streamed world from 1.7 km up — CDLOD near tiles blended into the
-  # far field out to the 40 km horizon. Tiles synthesise on the GPU and the far
-  # levels on CPU workers, so it needs more frames than a single tile.
-  "horizon|60|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_horizon.json|Streamed terrain with the CDLOD far field to a 40 km horizon, from 1.7 km up (R27.2)"
+  # far field out to the geometric horizon on a curved planet. Tiles
+  # synthesise on the GPU and the far levels on CPU workers, so it needs more
+  # frames than a single tile.
+  "horizon|60|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_horizon.json|Streamed terrain with the CDLOD far field to the geometric horizon on a curved planet, from 1.7 km up (R27.2)"
   # Seasons (R25.1): the same mountain forest at 11:00 in Paris in the middle
   # of each season, held (QUAT_SEASON), with weather seed 29: the season
   # writes the clock's date (sun height, day length) and drives the weather,

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <tuple>
 
 namespace engine::terrain {
@@ -230,6 +231,19 @@ float cdlod_curvature_drop(float d, float radius) {
                                    (cdlod_curvature_full_m - cdlod_curvature_start_m),
                                0.0F, 1.0F);
     return drop * (t * t * (3.0F - 2.0F * t));
+}
+
+float cdlod_horizon_distance(float eye_height, float min_height, float max_height,
+                             float radius) {
+    if (radius <= 0.0F) return std::numeric_limits<float>::infinity();
+    // In double: 2R·a is ~1e10 for a 1 km altitude.
+    const auto tangent = [r = static_cast<double>(radius)](double a) {
+        a = std::max(a, 0.0);
+        return std::sqrt(2.0 * r * a + a * a);
+    };
+    const double lo = std::min(min_height, max_height);
+    return static_cast<float>(tangent(static_cast<double>(eye_height) - lo) +
+                              tangent(static_cast<double>(max_height) - lo));
 }
 
 CdlodVertex cdlod_vertex(const CdlodLevels& levels, const CdlodView& view,

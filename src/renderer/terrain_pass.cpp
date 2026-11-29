@@ -140,7 +140,13 @@ std::expected<void, core::Error> TerrainPass::set_tile(const glm::ivec2& coord,
     tile.presence = far_drawn() ? 0.0F : 1.0F;
     if (auto it = tiles_.find(coord); it != tiles_.end()) {
         tile.presence = it->second.presence; // a replaced tile (an edit) does not fade again
-        retire_tile(std::move(it->second));   // outlive in-flight frames
+        // The tile it replaces stays drawn until the new page is ready; when
+        // one is already waiting, the unready middle one goes.
+        if (it->second.page && !replaced_.contains(coord)) {
+            replaced_.emplace(coord, std::move(it->second));
+        } else {
+            retire_tile(std::move(it->second)); // outlive in-flight frames
+        }
         tiles_.erase(it);
     }
     // A tile still fading out at this coordinate comes back.
@@ -171,14 +177,30 @@ bool TerrainPass::far_drawn() const {
            std::ranges::any_of(far_, [](const std::optional<FarLevel>& f) { return f.has_value(); });
 }
 
-void TerrainPass::tick() {
+void TerrainPass::tick(float dt_s) {
     // Destroy retired tiles once every frame that could have referenced them
     // has left the GPU.
     std::erase_if(retired_, [](auto& r) { return --r.first <= 0; });
     std::erase_if(retired_far_, [](auto& r) { return --r.first <= 0; });
     if (cdlod_.valid()) cdlod_.begin_frame();
+    // Replaced tiles and far levels go once their replacement is drawable.
+    for (auto it = replaced_.begin(); it != replaced_.end();) {
+        const auto now = tiles_.find(it->first);
+        if (now == tiles_.end() || !now->second.page || cdlod_.page_ready(*now->second.page)) {
+            retire_tile(std::move(it->second));
+            it = replaced_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (std::size_t i = 0; i < far_previous_.size(); ++i) {
+        if (far_previous_[i] && (i >= far_.size() || !far_[i] || cdlod_.page_ready(far_[i]->page))) {
+            retire_far(std::move(*far_previous_[i]));
+            far_previous_[i].reset();
+        }
+    }
     // Stream fades: new tiles fade in, removed ones out (then retire).
-    const float step = 1.0F / static_cast<float>(terrain_fade_frames);
+    const float step = std::max(dt_s, 0.0F) / terrain_fade_seconds;
     const bool blend = far_drawn();
     for (auto& [coord, tile] : tiles_) {
         tile.presence = blend ? std::min(tile.presence + step, 1.0F) : 1.0F;
@@ -242,21 +264,31 @@ TerrainPass::set_far_level(std::uint32_t index, const terrain::FarFieldStreamer:
     if (!page) return fail("terrain pass: no free height page for a far-field level");
     far.page = *page;
     if (far_.size() <= index) far_.resize(index + 1);
+    if (far_previous_.size() <= index) far_previous_.resize(index + 1);
     if (far_[index]) {
-        cdlod_.release_page(far_[index]->page);
-        retired_far_.emplace_back(3, std::move(*far_[index]));
+        // Drawn until the new level is ready (an unready middle one goes).
+        if (!far_previous_[index]) {
+            far_previous_[index] = std::move(far_[index]);
+        } else {
+            retire_far(std::move(*far_[index]));
+        }
     }
     far_[index] = std::move(far);
     return {};
 }
 
+void TerrainPass::retire_far(FarLevel&& level) {
+    cdlod_.release_page(level.page);
+    retired_far_.emplace_back(3, std::move(level));
+}
+
 void TerrainPass::clear_far_levels() {
-    for (std::optional<FarLevel>& f : far_) {
-        if (!f) continue;
-        cdlod_.release_page(f->page);
-        retired_far_.emplace_back(3, std::move(*f));
+    for (auto* levels : {&far_, &far_previous_}) {
+        for (std::optional<FarLevel>& f : *levels) {
+            if (f) retire_far(std::move(*f));
+        }
+        levels->clear();
     }
-    far_.clear();
 }
 
 std::vector<TerrainHeightTile> TerrainPass::height_tiles(const glm::vec2& centre, float radius,
@@ -303,11 +335,17 @@ bool TerrainPass::prepare_frame(const glm::mat4& view_proj, const glm::vec3& cam
         far_descriptor_ = std::move(*db);
         far_descriptor_ready_ = true;
     }
+    cdlod_.pick_builds(); // pages acquired since tick() build this frame too
     std::vector<TerrainCdlod::NearTile> near;
     for (const auto& [coord, tile] : tiles_) {
         if (!tile.page) continue;
-        near.push_back({coord, *tile.page, tile.presence});
-        buckets_.emplace_back(*tile.page, &tile.descriptor);
+        const Tile* drawn = &tile; // the replaced tile until this one's page is ready
+        if (const auto old = replaced_.find(coord);
+            !cdlod_.page_ready(*tile.page) && old != replaced_.end()) {
+            drawn = &old->second;
+        }
+        near.push_back({coord, *drawn->page, tile.presence});
+        buckets_.emplace_back(*drawn->page, &drawn->descriptor);
     }
     for (const auto& [coord, tile] : fading_) {
         if (!tile.page) continue;
@@ -316,8 +354,11 @@ bool TerrainPass::prepare_frame(const glm::mat4& view_proj, const glm::vec3& cam
     }
     std::vector<std::uint32_t> far_slots;
     if (lod_config_.far_field) {
-        for (const std::optional<FarLevel>& f : far_) {
-            if (f) far_slots.push_back(f->page);
+        for (std::size_t i = 0; i < far_.size(); ++i) {
+            if (!far_[i]) continue;
+            const bool fallback = !cdlod_.page_ready(far_[i]->page) &&
+                                  i < far_previous_.size() && far_previous_[i];
+            far_slots.push_back(fallback ? far_previous_[i]->page : far_[i]->page);
         }
     }
     TerrainCdlod::FrameDesc desc;

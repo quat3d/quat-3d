@@ -478,7 +478,7 @@ struct Terrain {
     // far-field levels out to lod.view_distance_m (render-only; physics and
     // navigation keep the streamed tiles). A single tile is drawn bounded.
     terrain::CdlodConfig lod{};
-    std::uint32_t        far_levels = 3; // 0: no far field
+    std::uint32_t        far_levels = 4; // 0: no far field
 };
 
 // Dense, wind-animated grass around the camera (R9.3), generated and drawn

@@ -12,11 +12,11 @@
                  "erosion_steps": 200, "erosion_relax": 3, "erosion_talus": 1.65,
                  "erosion_rain": 0.01, "erosion_capacity": 0.5, "erosion_rate": 0.3,
                  "erosion_thermal": 0.3, "snowline": 600, "streaming": true, "stream_radius": 1,
-                 "gpu": true, "far_field": true, "far_levels": 3, "view_distance": 40000}},
+                 "gpu": true, "far_field": true, "far_levels": 4}},
     {"name": "sun", "parent": -1,
      "dir_light": {"direction": [0.82, -0.32, 0.47], "color": [1.0, 0.9, 0.78], "intensity": 7.0}},
     {"name": "camera", "parent": -1,
      "transform": {"position": [-300, 1700, 900], "look_at": [3500, 900, -6000]},
-     "camera": {"fov_deg": 60, "near": 1.0, "far": 45000, "active": true}}
+     "camera": {"fov_deg": 60, "near": 2.0, "far": 200000, "active": true}}
   ]
 }

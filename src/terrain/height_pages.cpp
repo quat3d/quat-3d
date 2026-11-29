@@ -168,17 +168,31 @@ float HeightComposite::near_weight(glm::vec2 p) const {
     return w;
 }
 
+float HeightComposite::far_weight(std::size_t k, glm::vec2 p) const {
+    if (k + 1 == far_.size()) return 1.0F; // the coarsest level covers everything
+    const HeightPage& page = far_[k].page;
+    const float extent = page.extent();
+    const glm::vec2 lo(static_cast<float>(page.origin.x), static_cast<float>(page.origin.y));
+    const glm::vec2 inside = glm::min(p - lo, (lo + extent) - p);
+    return smooth01(extent * far_band_fraction_, std::min(inside.x, inside.y));
+}
+
+std::size_t HeightComposite::far_start(glm::vec2 p) const {
+    std::size_t k = 0;
+    while (far_weight(k, p) < 1.0F) ++k; // terminates at the coarsest (weight 1)
+    return k;
+}
+
 float HeightComposite::far_height(glm::vec2 p) const {
     if (far_.empty()) return 0.0F;
-    float f = far_.back().page.sample(p);
-    for (std::size_t k = far_.size() - 1; k-- > 0;) {
-        const HeightPage& page = far_[k].page;
-        const float extent = page.extent();
-        const glm::vec2 lo(static_cast<float>(page.origin.x), static_cast<float>(page.origin.y));
-        const glm::vec2 inside = glm::min(p - lo, (lo + extent) - p);
-        const float v = smooth01(extent * far_band_fraction_, std::min(inside.x, inside.y));
+    // Coarse -> fine from the finest level fully covering p: the coarser ones
+    // are overwritten there (lerp by 1), so they are not sampled at all.
+    std::size_t k = far_start(p);
+    float f = far_[k].page.sample(p);
+    while (k-- > 0) {
+        const float v = far_weight(k, p);
         if (v <= 0.0F) continue;
-        f = lerpf(f, page.sample(p), v);
+        f = lerpf(f, far_[k].page.sample(p), v);
     }
     return f;
 }

@@ -36,8 +36,10 @@ struct BoundsPush {
 };
 
 constexpr std::uint32_t k_bounds_per_frame = 4; // page bounds builds per frame (hitch bound)
-constexpr VkShaderStageFlags k_draw_stages = VK_SHADER_STAGE_VERTEX_BIT |
-                                             VK_SHADER_STAGE_FRAGMENT_BIT;
+// Set 1 is read by the draw stages and by compute consumers of the selection
+// (terrain_cdlod_probe.slang).
+constexpr VkShaderStageFlags k_draw_stages =
+    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
 constexpr std::array<rhi::BindingRequest, 7> k_select_resources{{
     {"g_frame", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
@@ -115,11 +117,18 @@ TerrainCdlod::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                                                "terrain lod select");
     if (!select) return std::unexpected(select.error());
     out.select_ = std::make_unique<detail::ComputeKernel>(std::move(*select));
+    // Two entry points over one (identically defined) set layout: the
+    // per-slot bounds descriptor binds with either pipeline.
     auto bounds = detail::build_compute_kernel(device, *out.db_fns_, cache, cooked_shader_dir,
                                                "terrain_bounds", k_bounds_resources,
-                                               sizeof(BoundsPush), "terrain bounds");
+                                               sizeof(BoundsPush), "terrain bounds", "cells_main");
     if (!bounds) return std::unexpected(bounds.error());
     out.bounds_ = std::make_unique<detail::ComputeKernel>(std::move(*bounds));
+    auto reduce = detail::build_compute_kernel(device, *out.db_fns_, cache, cooked_shader_dir,
+                                               "terrain_bounds", k_bounds_resources,
+                                               sizeof(BoundsPush), "terrain bounds", "reduce_main");
+    if (!reduce) return std::unexpected(reduce.error());
+    out.bounds_reduce_ = std::make_unique<detail::ComputeKernel>(std::move(*reduce));
 
     // Set 1 of the draw pipelines (lib/terrain_cdlod_draw.slang).
     const std::array<rhi::DescriptorBinding, 4> draw_bindings{{
@@ -217,8 +226,9 @@ void TerrainCdlod::release_page(std::uint32_t slot) {
     pages_[slot].quarantine = static_cast<int>(ring_.size()); // in-flight frames
 }
 
-void TerrainCdlod::invalidate_page(std::uint32_t slot) {
-    if (slot < cdlod_page_slots && pages_[slot].used) pages_[slot].bounds_dirty = true;
+bool TerrainCdlod::page_ready(std::uint32_t slot) const {
+    return slot < cdlod_page_slots && pages_[slot].used &&
+           (!pages_[slot].bounds_dirty || std::ranges::find(building_, slot) != building_.end());
 }
 
 std::uint32_t TerrainCdlod::free_pages() const {
@@ -232,6 +242,22 @@ void TerrainCdlod::begin_frame() {
         if (p.quarantine > 0) --p.quarantine;
     }
     prepared_ = false;
+    pick_builds();
+}
+
+void TerrainCdlod::pick_builds() {
+    // Bounds of new pages build this frame (a few at a time, lowest slots
+    // first); a page is usable from the frame its bounds are built in. Builds
+    // already recorded (or of released pages) leave the list.
+    std::erase_if(building_, [this](std::uint32_t slot) {
+        return !pages_[slot].used || !pages_[slot].bounds_dirty;
+    });
+    for (std::uint32_t i = 0; i < cdlod_page_slots && building_.size() < k_bounds_per_frame; ++i) {
+        if (pages_[i].used && pages_[i].bounds_dirty &&
+            std::ranges::find(building_, i) == building_.end()) {
+            building_.push_back(i);
+        }
+    }
 }
 
 glm::mat4 TerrainCdlod::relative(const glm::mat4& m, const glm::vec3& camera) {
@@ -242,16 +268,8 @@ glm::mat4 TerrainCdlod::relative(const glm::mat4& m, const glm::vec3& camera) {
 bool TerrainCdlod::prepare(const FrameDesc& desc) {
     prepared_ = false;
     Slot& s = ring_[ring_index_];
-    // Bounds of new pages build this frame (a few at a time); a page is usable
-    // from the frame its bounds are built in.
-    building_.clear();
-    for (std::uint32_t i = 0; i < cdlod_page_slots && building_.size() < k_bounds_per_frame; ++i) {
-        if (pages_[i].used && pages_[i].bounds_dirty) building_.push_back(i);
-    }
-    const auto usable = [&](std::uint32_t slot) {
-        return slot < cdlod_page_slots && pages_[slot].used &&
-               (!pages_[slot].bounds_dirty || std::ranges::find(building_, slot) != building_.end());
-    };
+    pick_builds();
+    const auto usable = [&](std::uint32_t slot) { return page_ready(slot); };
 
     auto* f = static_cast<gpu::FrameGpu*>(s.frame.mapped());
     std::memset(static_cast<void*>(f), 0, sizeof(gpu::FrameGpu));
@@ -396,6 +414,8 @@ void TerrainCdlod::add_select(rhi::RenderGraph& graph) {
     outputs_.draws = graph.import_buffer("terrain_draws", s.draws.handle(), s.draws.size());
     outputs_.offsets = graph.import_buffer("terrain_offsets", s.offsets.handle(), s.offsets.size());
 
+    // A page released since begin_frame picked it has nothing to build.
+    std::erase_if(building_, [this](std::uint32_t slot) { return !pages_[slot].used; });
     if (!building_.empty()) {
         for (const std::uint32_t slot : building_) pages_[slot].bounds_dirty = false;
         std::vector<BoundsPush> jobs;
@@ -407,8 +427,18 @@ void TerrainCdlod::add_select(rhi::RenderGraph& graph) {
         graph.add_pass("terrain_bounds", rhi::PassType::compute)
             .writes(bounds, rhi::ResourceUsage::buffer_write_compute)
             .execute([this, &s, jobs](rhi::PassContext& ctx) {
+                // Level 0 of every page, then the reductions (pages are disjoint).
                 for (const BoundsPush& job : jobs) {
-                    bounds_->dispatch(ctx.cmd(), s.bounds_set, &job, 1, 1, 1);
+                    bounds_->dispatch(ctx.cmd(), s.bounds_set, &job, terrain::page_bounds_cells / 8,
+                                      terrain::page_bounds_cells / 8, 1);
+                }
+                detail::memory_barrier(ctx.cmd(), VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                       VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                       VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+                for (const BoundsPush& job : jobs) {
+                    bounds_reduce_->dispatch(ctx.cmd(), s.bounds_set, &job, 1, 1, 1);
                 }
             });
     }
@@ -426,9 +456,9 @@ void TerrainCdlod::add_select(rhi::RenderGraph& graph) {
 }
 
 void TerrainCdlod::bind(VkCommandBuffer cmd, VkPipelineLayout layout,
-                        const rhi::DescriptorBuffer& set0) const {
+                        const rhi::DescriptorBuffer& set0, VkPipelineBindPoint bind_point) const {
     const std::array<const rhi::DescriptorBuffer*, 2> sets{&set0, &ring_[ring_index_].draw_set};
-    rhi::DescriptorBuffer::bind_sets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, sets);
+    rhi::DescriptorBuffer::bind_sets(cmd, bind_point, layout, 0, sets);
     vkCmdBindIndexBuffer(cmd, indices_.handle(), 0, VK_INDEX_TYPE_UINT16);
 }
 

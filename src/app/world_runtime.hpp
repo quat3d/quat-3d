@@ -162,7 +162,7 @@ public:
     void update_audio(engine::scene::Scene& scene, const glm::mat4& view, bool live, float dt);
     // Terrain upkeep around the rendered camera; uploads before the frame's
     // graph is built.
-    void update_terrain(engine::scene::Scene& scene, const glm::vec3& camera_pos);
+    void update_terrain(engine::scene::Scene& scene, const glm::vec3& camera_pos, float dt);
     // R27.2: the far-field levels and LOD settings of a streamed world
     // (world_terrain_far.cpp); part of update_terrain.
     void update_terrain_far(engine::scene::Scene& scene, const glm::vec3& camera_pos);

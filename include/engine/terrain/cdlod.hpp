@@ -114,6 +114,15 @@ inline constexpr float cdlod_curvature_full_m = 4'000.0F;
 // and Bruneton & Neyret 2008's ground model.
 [[nodiscard]] float cdlod_curvature_drop(float d, float radius);
 
+// Geometric horizon on a sphere of `radius`: the tangent distance from an eye
+// `eye_height` above the lowest terrain (`min_height`), plus the tangent
+// distance from the highest terrain (`max_height`) — the farthest a peak can
+// still rise above the horizon: sqrt(2Ra + a²) + sqrt(2Rb + b²) with
+// a = eye - min, b = max - min. Heights in terrain-local metres; radius 0
+// (flat): infinite.
+[[nodiscard]] float cdlod_horizon_distance(float eye_height, float min_height, float max_height,
+                                           float radius);
+
 // Gribb-Hartmann planes (Vulkan depth [0, 1]) of an eye-relative view-projection.
 [[nodiscard]] std::array<glm::vec4, 6> cdlod_frustum_planes(const glm::mat4& view_proj_rel);
 

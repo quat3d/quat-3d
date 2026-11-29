@@ -62,8 +62,9 @@ class PipelineCache;
 
 namespace engine::renderer {
 
-// Frames a streamed tile takes to fade in (and out) against the far field.
-inline constexpr std::uint32_t terrain_fade_frames = 24;
+// Seconds a streamed tile takes to fade in (and out) against the far field
+// (time, not frames: the same at any frame rate).
+inline constexpr float terrain_fade_seconds = 0.4F;
 
 class TerrainPass {
 public:
@@ -78,8 +79,9 @@ public:
     TerrainPass& operator=(const TerrainPass&) = delete;
 
     // Upload a generated tile at grid coordinate `coord` (R32F, metres). Never
-    // stalls the pipeline: a fresh image is created and any tile it replaces is
-    // retired (destroyed a few frames later, once in-flight frames are done).
+    // stalls the pipeline: a fresh image is created and any tile it replaces
+    // stays drawn until the new one's bounds are built, then is retired
+    // (destroyed a few frames later, once in-flight frames are done).
     // A GPU-synthesised map (gpu_tile != 0) adopts the image the GPU already
     // wrote; it is uploaded from `heights` only if that image has expired.
     [[nodiscard]] std::expected<void, core::Error>
@@ -100,7 +102,8 @@ public:
     void set_lod(const terrain::CdlodConfig& config);
     [[nodiscard]] const terrain::CdlodConfig& lod() const { return lod_config_; }
     // Far-field level `index` (finest first, < cdlod_gpu::max_far_levels):
-    // uploads its heights and swaps it in; the old level is retired.
+    // uploads its heights and swaps it in; the old level is drawn until the
+    // new one's bounds are built, then retired.
     [[nodiscard]] std::expected<void, core::Error>
     set_far_level(std::uint32_t index, const terrain::FarFieldStreamer::Level& level,
                   const rhi::TransferContext& transfer);
@@ -112,7 +115,8 @@ public:
     // per frame, before add_to_graph): retires replaced / removed tiles once
     // in-flight frames are done with them, and runs the GPU tile backend's
     // upkeep (cancellations, deliveries, freeing finished jobs' memory).
-    void tick();
+    // `dt_s`: seconds since the last tick (advances the tile fades).
+    void tick(float dt_s);
 
     // Cancels GPU tiles not yet delivered (GpuTileSource::abandon): their
     // futures resolve to an invalid Heightmap without further frames.
@@ -189,6 +193,9 @@ private:
     std::map<glm::ivec2, Tile, terrain::TileCoordLess> tiles_;
     // Removed tiles fading out (far field only).
     std::vector<std::pair<glm::ivec2, Tile>> fading_;
+    // Replaced tiles (edits) still drawn until the replacement's page is
+    // ready (TerrainCdlod::page_ready), so the cell never drops out.
+    std::map<glm::ivec2, Tile, terrain::TileCoordLess> replaced_;
     // Unloaded/replaced tiles wait here until in-flight frames finish.
     std::vector<std::pair<int, Tile>> retired_;
 
@@ -198,7 +205,10 @@ private:
         std::uint32_t page = 0;
     };
     std::vector<std::optional<FarLevel>> far_;
+    // Per index: the level a recentred one replaced, drawn until it is ready.
+    std::vector<std::optional<FarLevel>> far_previous_;
     std::vector<std::pair<int, FarLevel>> retired_far_;
+    void retire_far(FarLevel&& level);
     // Set 0 of the far bucket: a 1x1 heightmap (no tile material).
     rhi::GpuImage         far_image_;
     rhi::ImageView        far_view_;

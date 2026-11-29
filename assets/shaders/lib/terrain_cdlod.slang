@@ -177,18 +177,33 @@ public float cdlod_near_weight<D : ICdlodData>(D d, CdlodHeader h, float2 p) {
     return w;
 }
 
-// F(p): far levels blended coarse -> fine.
+// Far level k's blend weight at p (1 for the coarsest).
+public float cdlod_far_weight<D : ICdlodData>(D d, CdlodHeader h, uint k, float2 p) {
+    if (k + 1 == h.far_count) return 1.0;
+    const CdlodPage pg = d.page(d.far_page(k));
+    const float2 lo = float2(pg.origin - h.origin);
+    const float2 inside = min(p - lo, (lo + pg.extent) - p);
+    return cdlod_smooth01(pg.extent * h.far_band_fraction, min(inside.x, inside.y));
+}
+
+// The finest far level with weight 1 at p: the coarse -> fine blend starts
+// there (coarser levels would be overwritten by a lerp of 1), so a pixel
+// inside one level samples that level only.
+public uint cdlod_far_start<D : ICdlodData>(D d, CdlodHeader h, float2 p) {
+    uint k = 0;
+    while (k + 1 < h.far_count && cdlod_far_weight(d, h, k, p) < 1.0) ++k;
+    return k;
+}
+
+// F(p): far levels blended coarse -> fine (HeightComposite::far_height).
 public float cdlod_far_height<D : ICdlodData>(D d, CdlodHeader h, float2 p) {
     if (h.far_count == 0) return 0.0;
-    float f = cdlod_page_sample(d, h, d.far_page(h.far_count - 1), p);
-    for (int k = int(h.far_count) - 2; k >= 0; --k) {
-        const uint slot = d.far_page(uint(k));
-        const CdlodPage pg = d.page(slot);
-        const float2 lo = float2(pg.origin - h.origin);
-        const float2 inside = min(p - lo, (lo + pg.extent) - p);
-        const float v = cdlod_smooth01(pg.extent * h.far_band_fraction, min(inside.x, inside.y));
+    const uint start = cdlod_far_start(d, h, p);
+    float f = cdlod_page_sample(d, h, d.far_page(start), p);
+    for (int k = int(start) - 1; k >= 0; --k) {
+        const float v = cdlod_far_weight(d, h, uint(k), p);
         if (v <= 0.0) continue;
-        f = cdlod_lerp(f, cdlod_page_sample(d, h, slot, p), v);
+        f = cdlod_lerp(f, cdlod_page_sample(d, h, d.far_page(uint(k)), p), v);
     }
     return f;
 }
@@ -245,15 +260,12 @@ public float3 cdlod_normal<D : ICdlodData>(D d, CdlodHeader h, float2 p, float e
         if (slot >= 0) g = cdlod_page_diff(d, h, uint(slot), p, e);
     }
     if (w < 1.0) {
-        float2 gf = cdlod_page_diff(d, h, d.far_page(h.far_count - 1), p, e);
-        for (int k = int(h.far_count) - 2; k >= 0; --k) {
-            const uint slot = d.far_page(uint(k));
-            const CdlodPage pg = d.page(slot);
-            const float2 lo = float2(pg.origin - h.origin);
-            const float2 inside = min(p - lo, (lo + pg.extent) - p);
-            const float v = cdlod_smooth01(pg.extent * h.far_band_fraction, min(inside.x, inside.y));
+        const uint start = cdlod_far_start(d, h, p);
+        float2 gf = cdlod_page_diff(d, h, d.far_page(start), p, e);
+        for (int k = int(start) - 1; k >= 0; --k) {
+            const float v = cdlod_far_weight(d, h, uint(k), p);
             if (v <= 0.0) continue;
-            gf = lerp(gf, cdlod_page_diff(d, h, slot, p, e), v);
+            gf = lerp(gf, cdlod_page_diff(d, h, d.far_page(uint(k)), p, e), v);
         }
         g = lerp(gf, g, w);
     }
