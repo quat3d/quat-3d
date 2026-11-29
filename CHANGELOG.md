@@ -2,17 +2,18 @@
 
 Each release's notes are in [`docs/releases/`](docs/releases/), newest first.
 They are also the text of the matching
-[GitHub Release](https://github.com/tomerab1/quat-3d/releases), where the
+[GitHub Release](https://github.com/quat3d/quat-3d/releases), where the
 downloads are. [`docs/RELEASING.md`](docs/RELEASING.md) covers how releases
 are cut.
 
 | Version | Notes | Summary |
 |---|---|---|
+| v0.2.0 | [`docs/releases/v0.2.0.md`](docs/releases/v0.2.0.md) | Night sky and photometric lights (breaking), seasons and climate, splines and curve networks, a geometry kernel, native game modules, GPU instance culling, grass v2, HiDPI rendering, MCP 2026-07-28 with annotations, structured output, confirmations and subscriptions, and fixes for the macOS and Windows player crashes |
 | v0.1.0 | [`docs/releases/v0.1.0.md`](docs/releases/v0.1.0.md) | First release: engine, editor, MCP server with workflow skills and a Claude Code plugin, Lua scripting, weather and a real-time sky clock, SSR and HDRI lighting, a cinematic camera, physics control over MCP, profiling, input action maps and a strategy camera rig, game packaging, the engine SDK (`find_package(quat3d)`), Linux / Windows / macOS builds with quat-mcp bundled, and the Coin Collector sample game |
 
 ## Breaking changes
 
-### Unreleased
+### v0.2.0
 
 Lights and emitters are in photometric units (R22.2.1, #166), converted with
 the same constant as the sun and sky (one HDR unit = 16 000 cd/m², or lux).
@@ -31,6 +32,31 @@ or `emissive` on a primitive or material fail with a message naming the
 replacement. glTF emission is unitless and keeps its look (1.0 reads as
 16 000 cd/m²). `dir_light.intensity` keeps its value and is now documented
 in HDR units: 1 = 16 000 lux, and the default 3 is about 48 klux.
+
+SDK consumers: `find_package(quat3d 0.1)` no longer finds this SDK,
+because `quat3dConfigVersion.cmake` uses SameMinorVersion under 0.x. Request
+`find_package(quat3d 0.2 CONFIG REQUIRED)`.
+
+Shaders and the Slang compiler (#141): the minimum Slang is 2025.12.
+
+| Was | Now |
+|---|---|
+| `SV_VertexID` in a vertex shader | `vertex_index()` from `lib/instancing.slang` (Slang 2025.12 lowers `SV_VertexID` to `VertexIndex - BaseVertex`, which needs `shaderDrawParameters`) |
+| `SV_InstanceID` | `instance_index()`, as before |
+| `slangc material.slang driver.slang-module -I lib` | every `-I` before a `.slang-module` input |
+
+MCP (#133): `scene_clear`, `scene_load`, `script_delete` and `shader_delete`
+ask for confirmation on every client (a form, or a tool error that the model
+answers by calling again with `confirm: true`). Every tool declares all four
+annotation hints, so tools that were shown as destructive and open-world
+by default now report their real behaviour. `quat-mcp` targets MCP
+2026-07-28; 2025-11-25 clients still connect.
+
+Behaviour changes: the upscaler default is `auto` (#149); with an HDRI sun,
+every `environment.set` sun field is refused and `environment.get` reports
+`sun.source` (#139); `QUAT_GAME_CAMERA=0` now turns it off (#143); a game's
+camera is no longer driven by the free camera, and `camera.set` / `camera.frame`
+fail with `unavailable` while the game owns the view (#180).
 
 ### v0.1.0
 

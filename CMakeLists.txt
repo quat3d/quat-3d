@@ -43,7 +43,7 @@ if(ENGINE_VALIDATE_SHADERS)
 endif()
 
 project(quat_3d
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Modular data-driven C++23 game engine"
     LANGUAGES CXX)
 
@@ -101,6 +101,18 @@ else()
     target_compile_options(engine_flags INTERFACE
         $<BUILD_INTERFACE:-Wall -Wextra -Wshadow>
         -fno-exceptions -fno-rtti)
+endif()
+
+# Warnings as errors for first-party code (CI turns it on on every OS; see
+# docs/DEVELOPMENT.md, "CI"). Only engine_flags carries it, so vcpkg ports,
+# FetchContent dependencies and the third-party TUs below (-w) are unaffected.
+# Off by default so a newer local compiler's new warning never blocks a build.
+option(ENGINE_WERROR "Treat compiler warnings as errors in first-party targets" OFF)
+if(ENGINE_WERROR)
+    # BUILD_INTERFACE, like the warning levels above: never exported to SDK
+    # consumers (their code is not ours to fail on warnings).
+    target_compile_options(engine_flags INTERFACE
+        $<BUILD_INTERFACE:$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>>)
 endif()
 
 # Third-party implementation TUs (VMA, stb, miniaudio, vendored backends) are

@@ -29,6 +29,7 @@
 #include "app/play_mode.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
+#include "app/precipitation_runtime.hpp"
 #include "engine/asset/mesh_asset.hpp" // Aabb
 #include "engine/core/error.hpp"
 #include "engine/nav/navmesh.hpp"
@@ -37,6 +38,7 @@
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/remote/world_commands.hpp" // TerrainStatus
 #include "engine/rhi/gpu_allocator.hpp"
+#include "engine/scene/dynamic_mesh.hpp"
 #include "engine/scene/animation_system.hpp"
 #include "engine/scene/navigation.hpp"
 #include "engine/script/script_runtime.hpp"
@@ -192,6 +194,13 @@ public:
         return const_cast<engine::physics::PhysicsWorld*>(std::as_const(*this).simulated_physics());
     }
 
+    // Runtime-generated meshes whose static colliders the physics steps keep
+    // in sync (R23.2). May be null (no dynamic mesh colliders).
+    void set_dynamic_meshes(engine::scene::DynamicMeshStore* store) {
+        dynamic_meshes_ = store;
+        modules_.set_dynamic_meshes(store); // G17.1 modules' Services
+    }
+
     // ---- Navmesh / terrain -------------------------------------------------
     // A navmesh describes the geometry it was baked from: drop it when that
     // changes (scene load, terrain regeneration) and re-arm the auto-bake.
@@ -217,6 +226,10 @@ public:
     [[nodiscard]] GrassRuntime* grass() { return grass_ ? &*grass_ : nullptr; }
     // GPU particles (R10.3); null before init().
     [[nodiscard]] ParticleRuntime* particles() { return particles_ ? &*particles_ : nullptr; }
+    // Rain / snow / lightning (R13.2); null before init().
+    [[nodiscard]] PrecipitationRuntime* precipitation() {
+        return precipitation_ ? &*precipitation_ : nullptr;
+    }
     // Restarts every particle emitter (editor Play / Stop).
     void reset_particles() {
         if (particles_) particles_->reset_all();
@@ -268,6 +281,7 @@ private:
     engine::renderer::TerrainPass            terrain_pass_;
     std::optional<GrassRuntime>              grass_; // samples terrain_pass_'s tiles
     std::optional<ParticleRuntime>           particles_; // uploads flipbooks via terrain_transfer_
+    std::optional<PrecipitationRuntime>      precipitation_;
     std::future<engine::terrain::Heightmap>  terrain_job_;
     engine::terrain::CancelToken             terrain_cancel_; // stops terrain_job_ on the CPU
     engine::terrain::Heightmap               terrain_heightmap_; // CPU copy retained for physics (12.3)
@@ -293,6 +307,9 @@ private:
         terrain_bodies_; // streamed tiles' play-mode physics bodies
 
     engine::scene::GroundHeightFn  ground_height_at_;
+    engine::scene::DynamicMeshStore* dynamic_meshes_ = nullptr;
+    // The store as it was at Play, restored at Stop (R23.2).
+    std::optional<engine::scene::DynamicMeshStore::Snapshot> play_meshes_;
     engine::scene::FootGroundProbe foot_probe_;
     std::vector<std::uint32_t>     probe_owners_; // foot_probe_ scratch: owners to skip
     std::optional<AudioRuntime>   audio_;

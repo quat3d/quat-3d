@@ -42,7 +42,7 @@ TEST(GpuWindField, TextureMatchesTheCpuReference) {
     s.gustiness = 0.8F;
     s.turbulence = 0.7F;
     w::WindAdvection clock;
-    clock.advance(17.0F, 3600.0F); // an hour of wind: offsets wrapped, still exact
+    clock.advance(s, 3600.0F); // an hour of wind: offsets wrapped, still exact
     const w::WindFieldParams params = w::wind_field_params(s, clock);
     const glm::vec2 camera(-1234.5F, 987.25F);
 

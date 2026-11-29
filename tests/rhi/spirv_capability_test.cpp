@@ -44,6 +44,8 @@ constexpr Allowed k_allowed[] = {
          "pipelines needing it are refused without it"},
     {50, "ImageQuery: core"},
     {5347, "PhysicalStorageBufferAddresses: bufferDeviceAddress (required)"},
+    {5379, "DemoteToHelperInvocation: shaderDemoteToHelperInvocation (required by Vulkan 1.3; "
+           "every discard demotes, lib/demote.slang)"},
 };
 
 // The OpCapability operands of a module; empty for a malformed one.
@@ -100,7 +102,7 @@ TEST(SpirvCapability, FlagsCapabilitiesOffTheAllowList) {
 }
 
 TEST(SpirvCapability, AcceptsCapabilitiesTheDeviceEnables) {
-    EXPECT_TRUE(unsupported(module_with({1, 49, 50, 5347})).empty());
+    EXPECT_TRUE(unsupported(module_with({1, 49, 50, 5347, 5379})).empty());
 }
 
 TEST(SpirvCapability, MalformedModulesYieldNothing) {
@@ -110,6 +112,36 @@ TEST(SpirvCapability, MalformedModulesYieldNothing) {
     std::vector<std::uint32_t> truncated = module_with({k_draw_parameters});
     truncated.pop_back();
     EXPECT_TRUE(unsupported(truncated).empty());
+}
+
+// OpKill (Slang's `discard`) ends the invocation, leaving its quad's later
+// derivatives undefined; engine shaders discard through demote_fragment()
+// (assets/shaders/lib/demote.slang), which keeps it alive as a helper.
+// OpTerminateInvocation has the same problem.
+[[nodiscard]] bool has_op(const std::vector<std::uint32_t>& words, std::uint32_t opcode) {
+    if (words.size() < 5 || words[0] != k_spirv_magic) return false;
+    for (std::size_t i = 5; i < words.size();) {
+        const std::uint32_t count = words[i] >> 16U;
+        if (count == 0 || i + count > words.size()) return false;
+        if ((words[i] & 0xFFFFU) == opcode) return true;
+        i += count;
+    }
+    return false;
+}
+
+constexpr std::uint32_t k_op_kill = 252;
+constexpr std::uint32_t k_op_terminate_invocation = 4416;
+
+TEST(SpirvCapability, NoCookedShaderEndsAnInvocationOnDiscard) {
+    const auto modules = quat_test::load_cooked_spirv(QUAT_COOKED_SHADER_DIR);
+    if (modules.empty()) GTEST_SKIP() << "no cooked shaders at " << QUAT_COOKED_SHADER_DIR;
+    for (const auto& module : modules) {
+        EXPECT_FALSE(has_op(module.words, k_op_kill))
+            << module.path.filename() << " uses OpKill: discard with demote_fragment() "
+            << "(lib/demote.slang) so the quad's derivatives stay defined";
+        EXPECT_FALSE(has_op(module.words, k_op_terminate_invocation))
+            << module.path.filename() << " uses OpTerminateInvocation: use demote_fragment()";
+    }
 }
 
 TEST(SpirvCapability, NoCookedShaderNeedsAFeatureTheDeviceLacks) {

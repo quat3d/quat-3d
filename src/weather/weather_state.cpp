@@ -7,6 +7,8 @@
 
 #include <entt/entity/registry.hpp>
 
+#include "engine/weather/weather_transition.hpp"
+
 namespace engine::weather {
 
 namespace {
@@ -47,7 +49,11 @@ constexpr std::array k_fields = {
     WeatherFieldDesc{"precipitation", "precipitation", "intensity", T::number, 0.0F, 1.0F, 0.0F,
                      "", "0 = dry, 1 = downpour or blizzard", &ref<&W::precipitation>},
     WeatherFieldDesc{"precipitation", "precipitation_type", "type", T::precipitation_type, 0.0F,
-                     1.0F, 0.0F, "", "What falls: rain or snow", &ref<&W::precipitation_type>},
+                     1.0F, 0.0F, "", "What falls: rain or snow (sleet near freezing)",
+                     &ref<&W::precipitation_type>},
+    WeatherFieldDesc{"precipitation", "lightning", "lightning", T::number, 0.0F, 1.0F, 0.0F, "",
+                     "Thunderstorm activity: 0 = none, 1 = about 12 strikes a minute nearby",
+                     &ref<&W::lightning>},
     // ---- surfaces ----
     WeatherFieldDesc{"surfaces", "wetness", "wetness", T::number, 0.0F, 1.0F, 0.0F, "",
                      "Surface wetness: darker, glossier; puddles on flat ground above ~0.55",
@@ -154,7 +160,14 @@ entt::entity find_weather(const entt::registry& registry) {
 
 void weather_system(entt::registry& registry, float dt) {
     const entt::entity e = find_weather(registry);
-    if (e != entt::null) step_weather(registry.get<WeatherState>(e), dt);
+    if (e == entt::null) return;
+    WeatherState& state = registry.get<WeatherState>(e);
+    // R13.2: an eased transition moves its fields first (on the sim clock,
+    // so pausing holds it), then the surfaces accumulate.
+    if (auto* tr = registry.try_get<WeatherTransition>(e); tr != nullptr && dt > 0.0F) {
+        if (advance_transition(state, *tr, dt)) registry.remove<WeatherTransition>(e);
+    }
+    step_weather(state, dt);
 }
 
 } // namespace engine::weather

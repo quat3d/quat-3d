@@ -60,6 +60,7 @@ TEST_F(GrassCodec, RoundTripsEveryField) {
                            {"ground_cover", 0.2},
                            {"far_ground_cover", 0.9},
                            {"min_blade_px", 1.5},
+                           {"translucency", 0.6},
                            {"season_dryness", {0.0, 0.25, 0.75, 1.0}},
                            {"spring_freshness", 0.5}};
     ASSERT_OK(apply(authored));
@@ -76,6 +77,7 @@ TEST_F(GrassCodec, RoundTripsEveryField) {
     EXPECT_EQ(grass().ground_cover_color, glm::vec3(0.04F, 0.05F, 0.01F));
     EXPECT_FLOAT_EQ(grass().far_ground_cover, 0.9F);
     EXPECT_FLOAT_EQ(grass().min_blade_px, 1.5F);
+    EXPECT_FLOAT_EQ(grass().translucency, 0.6F);
     EXPECT_EQ(grass().season_dryness, (std::array<float, 4>{0.0F, 0.25F, 0.75F, 1.0F}));
     EXPECT_FLOAT_EQ(grass().spring_freshness, 0.5F);
 

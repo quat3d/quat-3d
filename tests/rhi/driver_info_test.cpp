@@ -101,6 +101,26 @@ TEST(DriverInfo, SwapchainFormatViewsAreNotTrustedOnMoltenVkBefore143) {
     EXPECT_TRUE(rhi::swapchain_format_views_track_images(rhi::DriverInfo{}));
 }
 
+// Lavapipe keeps an indirect-count draw's count buffer for later plain
+// indirect draws (R9.4.2: the cinematic grass vanished behind empty LOD
+// buckets), so the instance cull draws without it there.
+TEST(DriverInfo, IndirectCountIsWithheldOnLavapipe) {
+    rhi::DriverInfo lavapipe;
+    lavapipe.driver_id = VK_DRIVER_ID_MESA_LLVMPIPE;
+    EXPECT_FALSE(rhi::indirect_count_state_is_per_draw(lavapipe));
+    EXPECT_TRUE(rhi::indirect_count_state_is_per_draw(moltenvk_at(1, 4, 1)));
+    rhi::DriverInfo nvidia;
+    nvidia.driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+    EXPECT_TRUE(rhi::indirect_count_state_is_per_draw(nvidia));
+}
+
+TEST(GpuDriverInfo, DeviceWithholdsIndirectCountWhereItLeaks) {
+    QUAT_REQUIRE_GPU(g);
+    if (!rhi::indirect_count_state_is_per_draw(g->device.driver())) {
+        EXPECT_FALSE(g->device.indirect_caps().count);
+    }
+}
+
 // The selected device's driver is queried at creation (every conformant
 // Vulkan 1.2+ driver names itself).
 TEST(GpuDriverInfo, DeviceReportsItsDriver) {

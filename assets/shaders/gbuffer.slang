@@ -7,13 +7,23 @@
 // PBR through the bound PbrMaterial parameter block). Authored material
 // shaders get the same pass from lib/material_pass_gbuffer.slang.
 //
-// Three fragment entry points share one body, specialised on the alpha mode
-// (lib/alpha_test.slang) and the seasonal behaviour (lib/seasonal.slang):
-// fragment_main for opaque materials (no discard, so the pipeline keeps early
-// depth testing), fragment_masked for glTF MASK materials (discards below
-// alphaCutoff; R12.11) and fragment_seasonal for seasonal foliage (R25.2:
-// the material's own alpha mode, then the leaf drop and colour ramp). All write the same
-// targets (alpha_variant_shader_test checks this on the SPIR-V).
+// The fragment entry points share one body, specialised on three
+// independent discards, composed after all of the material's sampling, in a
+// fixed order with the dither last (any of them discarding hides the
+// fragment; each demotes, lib/demote.slang, so the quad's derivatives stay
+// defined; the shadow casters' shadow_material.slang composes the same
+// three, so coverage matches in both passes):
+//   * the alpha mode (lib/alpha_test.slang): fragment_main for opaque
+//     materials (no discard, so the pipeline keeps early depth testing),
+//     fragment_masked for glTF MASK materials (discards below alphaCutoff;
+//     R12.11);
+//   * the seasonal behaviour (lib/seasonal.slang): fragment_seasonal for
+//     seasonal foliage (R25.2: the material's own alpha mode, then the leaf
+//     drop and colour ramp);
+//   * the LOD crossfade (lib/gbuffer_common.slang ILodFade, R9.4.2): the
+//     *_dithered twins draw the instances blending between two levels.
+// All write the same targets (alpha_variant_shader_test checks this on the
+// SPIR-V).
 
 import alpha_test;
 import gbuffer_common;
@@ -23,23 +33,28 @@ GBufferVsOut vertex_main(GBufferVsIn input) {
     return gbuffer_vertex(input);
 }
 
-GBufferOut gbuffer_shade<A : IAlphaMode, S : ISeasonal>(GBufferVsOut input, bool front_face) {
+GBufferOut gbuffer_shade<A : IAlphaMode, S : ISeasonal, F : ILodFade>(GBufferVsOut input,
+                                                                      bool front_face) {
+    // All sampling first, then the discards, the dither last. They demote
+    // (lib/demote.slang), so derivatives stay defined whatever the order;
+    // the order is kept for drivers' sake and readability.
     SurfaceSample s = gbuffer_evaluate<StandardMaterial>(input);
     A::test(s.alpha, g_material.params.alpha_cutoff);
     SeasonInput season = gbuffer_season_input(input);
     S::drop(g_material.params, season);
+    F::test(input);
     s.albedo *= S::look(g_material.params, season).rgb;
     return gbuffer_pack(input, s, front_face);
 }
 
 [shader("fragment")]
 GBufferOut fragment_main(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
-    return gbuffer_shade<AlphaOpaque, NoSeason>(input, front_face);
+    return gbuffer_shade<AlphaOpaque, NoSeason, LodSolid>(input, front_face);
 }
 
 [shader("fragment")]
 GBufferOut fragment_masked(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
-    return gbuffer_shade<AlphaMasked, NoSeason>(input, front_face);
+    return gbuffer_shade<AlphaMasked, NoSeason, LodSolid>(input, front_face);
 }
 
 // Seasonal materials keep their glTF alpha mode inside one pipeline: MASK
@@ -58,5 +73,23 @@ struct AlphaFromMaterialFlags : IAlphaMode {
 // then the season's leaf drop and colour ramp (lib/seasonal.slang).
 [shader("fragment")]
 GBufferOut fragment_seasonal(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
-    return gbuffer_shade<AlphaFromMaterialFlags, SeasonalFoliage>(input, front_face);
+    return gbuffer_shade<AlphaFromMaterialFlags, SeasonalFoliage, LodSolid>(input, front_face);
+}
+
+// The crossfading instances of LOD transitions (R9.4.2), one per alpha /
+// seasonal variant above.
+[shader("fragment")]
+GBufferOut fragment_dithered(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return gbuffer_shade<AlphaOpaque, NoSeason, LodDithered>(input, front_face);
+}
+
+[shader("fragment")]
+GBufferOut fragment_masked_dithered(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return gbuffer_shade<AlphaMasked, NoSeason, LodDithered>(input, front_face);
+}
+
+[shader("fragment")]
+GBufferOut fragment_seasonal_dithered(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    return gbuffer_shade<AlphaFromMaterialFlags, SeasonalFoliage, LodDithered>(input,
+                                                                                front_face);
 }
