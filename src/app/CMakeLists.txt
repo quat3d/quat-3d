@@ -20,6 +20,7 @@
 set(GAME_WORLD_SOURCES
     world_runtime.cpp
     demo_scenes.cpp
+    demo_season_env.cpp
     audio_runtime.cpp
     play_mode.cpp
     frame_sync.cpp
