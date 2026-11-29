@@ -169,17 +169,61 @@ TEST(EngineComponents, GeneratedFromTheCodecDirectory) {
 }
 
 // The canonical order scene files and scripts rely on (component_json.hpp).
-TEST(EngineComponents, KeepTheCanonicalOrder) {
-    std::vector<std::string_view> order;
-    for (const s::ComponentInfo& i : s::component_infos()) order.push_back(i.name);
-    const std::vector<std::string_view> expected{
-        "transform", "primitive", "material", "instanced_mesh", "scatter", "scatter_masks",
-        "scatter_brush", "point_light",
-        "dir_light", "camera", "collider", "rigidbody", "character", "joint", "nav_agent",
-        "behavior", "patrol", "script", "terrain", "grass", "weather", "particle_emitter",
-        "world_clock", "net_replicated", "audio_source", "audio_listener", "animator", "foot_ik",
-        "camera_rig", "camera_rig_input", "spline", "mesh"};
-    EXPECT_EQ(order, expected);
+// The canonical order is pinned by what it is for, not as one list: every
+// component comes after the ones it lists in `after` (the registry refuses
+// anything else), transform comes first, and engine components take distinct
+// order values so the order is deterministic. A new component edits only its
+// own file.
+TEST(EngineComponents, OrderMeetsEveryConstraint) {
+    const s::ComponentRegistry& registry = s::component_registry();
+    std::set<std::int32_t> engine_orders;
+    for (std::size_t i = 0; i < registry.size(); ++i) {
+        const s::ComponentCodec& c = registry.at(i);
+        if (c.order < s::ComponentCodec::k_default_order) {
+            EXPECT_TRUE(engine_orders.insert(c.order).second)
+                << c.name << ": order " << c.order << " is taken by another engine component";
+        }
+        for (const std::string& dep : c.after) {
+            const s::ComponentCodec* d = registry.find(dep);
+            ASSERT_NE(d, nullptr) << c.name << " lists unknown '" << dep << "' in `after`";
+            EXPECT_LT(d->order, c.order) << c.name << " must come after " << dep;
+        }
+    }
+    ASSERT_GT(registry.size(), 0U);
+    EXPECT_EQ(registry.at(0).name, "transform");
+}
+
+// A wrong order is refused, whichever of the two components registers first.
+TEST(ComponentRegistry, RefusesAnOrderThatContradictsAfter) {
+    const auto named = [](std::string name, std::int32_t order, std::vector<std::string> after = {}) {
+        s::ComponentCodec c = beacon_codec(order);
+        c.name = std::move(name);
+        c.after = std::move(after);
+        return c;
+    };
+    {
+        s::ComponentRegistry r;
+        ASSERT_OK(r.add(named("base", 200)));
+        auto bad = r.add(named("user", 100, {"base"})); // before what it refers to
+        ASSERT_FALSE(bad.has_value());
+        EXPECT_NE(bad.error().message.find("'base'"), std::string::npos) << bad.error().message;
+        EXPECT_EQ(r.find("user"), nullptr);
+        EXPECT_OK(r.add(named("user", 300, {"base"})));
+    }
+    {
+        s::ComponentRegistry r;
+        ASSERT_OK(r.add(named("user", 100, {"base"}))); // "base" not registered yet
+        auto bad = r.add(named("base", 200));           // ...and then lands after its user
+        ASSERT_FALSE(bad.has_value());
+        EXPECT_NE(bad.error().message.find("'user'"), std::string::npos) << bad.error().message;
+        EXPECT_OK(r.add(named("base", 50)));
+    }
+    {
+        s::ComponentRegistry r;
+        EXPECT_FALSE(r.add(named("loop", 100, {"loop"})).has_value());
+        ASSERT_OK(r.add(named("same", 100)));
+        EXPECT_FALSE(r.add(named("tie", 100, {"same"})).has_value()); // a tie is not "after"
+    }
 }
 
 } // namespace

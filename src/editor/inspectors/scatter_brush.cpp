@@ -21,6 +21,8 @@ struct ComponentInspector<scene::ScatterBrush> {
 void register_scatter_brush_inspector(InspectorRegistry& registry) {
     registry.add({.name = "scatter_brush",
                   .order = 1720,
+                  .after = {"instanced_mesh"},
+                  .icon = icon::brush,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::ScatterBrush>(state, r, e, true);
         }});

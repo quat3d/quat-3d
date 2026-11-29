@@ -67,7 +67,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   (ROADMAP R22.2)
 - Image-based lighting that keeps up with the sky in real time
 - HDRI environments: light and backdrop a scene with a Radiance `.hdr`
-  panorama (rotation, intensity). Its sun becomes a shadow-casting sun light.
+  panorama (rotation, intensity). Its sun becomes a shadow-casting sun light,
+  taking over from the world clock's sun while it is on.
 - Energy-conserving specular: rough metals keep their brightness
   (multiple-scattering GGX), and normal-mapped surfaces stop reflecting the
   sky below their horizon
@@ -85,7 +86,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   and chromatic aberration
 - Bloom and auto-exposure
 - Automatic instancing: objects sharing a mesh and material (trees, rocks,
-  crates) are drawn together in one instanced draw
+  crates) are drawn together in one instanced draw, culled per instance on
+  the GPU for the camera and for each shadow cascade (tiny casters skip the
+  coarse far cascades; a per-model shadow distance stops far foliage casting)
 - GPU particles for sparks, fire, smoke and dust: simulated in compute
   shaders (collisions with what the camera sees), soft edges, flipbook
   animation, lit by the sun and point lights, order-independent transparency
@@ -535,6 +538,13 @@ physics glitches, playtesting, setting the weather and finding performance
 problems. They are
 [Agent Skills](https://agentskills.io) served over the MCP skills extension,
 and the same guides are MCP prompts for clients without skills support.
+
+It speaks MCP 2026-07-28 (and 2025-11-25 for older clients): every tool is
+annotated (read-only, destructive, idempotent) and has an icon, stable tools
+return structured output, entities / scripts / shaders are resources with
+completion, and clearing or loading the scene and deleting scripts or
+shaders ask the user first through elicitation — see
+[Protocol](tools/quat-mcp/README.md#protocol).
 
 Start the engine with `QUAT_REMOTE=7878` and install the server:
 

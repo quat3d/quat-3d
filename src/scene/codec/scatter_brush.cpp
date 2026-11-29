@@ -22,7 +22,8 @@ std::expected<void, core::Error> register_scatter_brush(ComponentRegistry& regis
                          .summary = "Painted placements of the entity's instanced mesh: replayable add / erase strokes",
                          .addable = true,
                          .writable = true,
-                         .order = 520};
+                         .order = 520,
+                         .after = {"instanced_mesh"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const ScatterBrush& b = r.get<ScatterBrush>(e);
         json strokes = json::array();

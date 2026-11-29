@@ -17,17 +17,29 @@ impl QuatServer {
     }
 
     #[doc = include_str!("../../content/tools/scatter_undo.md")]
-    #[tool(annotations(destructive_hint = true))]
+    #[tool]
     async fn scatter_undo(&self, params: Parameters<ScatterUndoParams>) -> CallToolResult {
         self.run("scatter.undo", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/scatter_info.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn scatter_info(&self, params: Parameters<ScatterInfoParams>) -> CallToolResult {
         self.run("scatter.info", Some(to_params(&params.0))).await
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::World;
+use super::policy::{Policy, destroy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    write("scatter_stroke", "Paint scatter stroke", World, false),
+    destroy("scatter_undo", "Undo scatter strokes", World, false),
+    read("scatter_info", "Scatter result", World),
+];
 
 #[cfg(test)]
 mod tests {

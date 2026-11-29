@@ -18,6 +18,8 @@ struct ComponentInspector<scene::ScatterMasks> {
 void register_scatter_masks_inspector(InspectorRegistry& registry) {
     registry.add({.name = "scatter_masks",
                   .order = 1710,
+                  .after = {"scatter"},
+                  .icon = icon::route,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::ScatterMasks>(state, r, e, true);
         }});

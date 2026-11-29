@@ -78,13 +78,15 @@ std::expected<void, core::Error> register_instanced_mesh(ComponentRegistry& regi
                          .summary = "Many placements of one model (glTF or primitive shape), drawn instanced",
                          .addable = true,
                          .writable = true,
-                         .order = 400};
+                         .order = 400,
+                         .after = {"transform"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const InstancedMesh& m = r.get<InstancedMesh>(e);
         json j = primitive_fields_json(m.primitive);
         j["gltf"] = m.gltf_path;
         j["node"] = m.gltf_node;
         j["cast_shadows"] = m.cast_shadows;
+        j["shadow_distance"] = m.shadow_distance;
         j["instance_count"] = m.instances.size();
         // A scatter (or brush, R9.5) regenerates the placements: they are
         // derived data, not part of the entity's description (and can number
@@ -105,6 +107,7 @@ std::expected<void, core::Error> register_instanced_mesh(ComponentRegistry& regi
             f.string("gltf", m.gltf_path, k_max_asset_path).string("node", m.gltf_node, 1024);
             check_project_path(f, "gltf", m.gltf_path);
             f.boolean("cast_shadows", m.cast_shadows);
+            f.number("shadow_distance", m.shadow_distance, 0.0F, 100000.0F);
             f.known({"instance_count", "instances"});
             (void)f.raw("instance_count"); // echoed back by encode; ignored on input
             const json* list = f.raw("instances");

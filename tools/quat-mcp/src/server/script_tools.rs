@@ -52,13 +52,13 @@ fn format_script(reply: &Value) -> String {
 #[tool_router(router = script_tools, vis = "pub(super)")]
 impl QuatServer {
     #[doc = include_str!("../../content/tools/script_list.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn script_list(&self) -> CallToolResult {
         self.run("script.list", None).await
     }
 
     #[doc = include_str!("../../content/tools/script_get.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn script_get(&self, params: Parameters<ScriptPathParams>) -> CallToolResult {
         if let Some(problem) = script_path_problem(&params.0.path) {
             return invalid_input(format!("script_get: {problem}"));
@@ -88,7 +88,7 @@ impl QuatServer {
     }
 
     #[doc = include_str!("../../content/tools/script_delete.md")]
-    #[tool(annotations(destructive_hint = true))]
+    #[tool]
     async fn script_delete(&self, params: Parameters<ScriptPathParams>) -> CallToolResult {
         if let Some(problem) = script_path_problem(&params.0.path) {
             return invalid_input(format!("script_delete: {problem}"));
@@ -97,7 +97,7 @@ impl QuatServer {
     }
 
     #[doc = include_str!("../../content/tools/script_check.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn script_check(&self, params: Parameters<ScriptCheckParams>) -> CallToolResult {
         if let Some(problem) = script_source_problem(&params.0.source) {
             return invalid_input(format!("script_check: {problem}"));
@@ -125,6 +125,25 @@ impl QuatServer {
         }
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Code;
+use super::outputs;
+use super::policy::{Link, Policy, destroy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("script_list", "List scripts", Code)
+        .output(outputs::contract::<outputs::ScriptList>()),
+    read("script_get", "Read script", Code).large(),
+    write("script_create", "Create script", Code, false)
+        .link(Link::Script),
+    destroy("script_update", "Update script", Code, true)
+        .link(Link::Script),
+    destroy("script_delete", "Delete script", Code, true).confirm(include_str!("../../content/confirm/script_delete.md")),
+    read("script_check", "Check script", Code),
+];
 
 #[cfg(test)]
 mod tests {

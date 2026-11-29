@@ -22,7 +22,8 @@ std::expected<void, core::Error> register_scatter_masks(ComponentRegistry& regis
                                     "polygons, boxes, spheres and terrain paint",
                          .addable = true,
                          .writable = true,
-                         .order = 510};
+                         .order = 510,
+                         .after = {"scatter"}};
     return registry.add(field_codec<ScatterMasks>(
         std::move(codec),
         [](const ScatterMasks& m) {

@@ -20,6 +20,7 @@ struct ComponentInspector<scene::Terrain> {
 void register_terrain_inspector(InspectorRegistry& registry) {
     registry.add({.name = "terrain",
                   .order = 1200,
+                  .icon = icon::mountain,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::Terrain>(state, r, e, true);
         }});
