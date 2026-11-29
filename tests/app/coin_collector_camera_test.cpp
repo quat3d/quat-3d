@@ -5,19 +5,36 @@
 // scripts, the G5 action map and the player's view policy, in the frame
 // loop's order (actions -> fly camera -> simulation), with "up" held: the
 // camera must stay above the ground and keep looking at the player.
+//
+// Since G17.1 the game's scripts use its native module (coin_spin component,
+// require("coin_collector").ring_position). Engine tests may not link a
+// sample (layering_check), so this test registers a stand-in with the same
+// surface through the public Registrar and loads it the way the player does
+// (ModuleSet, ScriptRuntime::Options::modules / module_call). The camera is
+// what is under test; the coins only need to exist. #210 tracks an
+// end-to-end check against the real module.
 
+#include <cmath>
+#include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <string>
+#include <utility>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
 #include "app/fly_camera.hpp"
 #include "app/input_runtime.hpp"
+#include "engine/core/json_fields.hpp"
+#include "engine/game/module.hpp"
+#include "engine/game/module_set.hpp"
 #include "engine/input/device_state.hpp"
 #include "engine/physics/physics_world.hpp"
 #include "engine/scene/component_json.hpp"
+#include "engine/scene/component_registry.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/script/script_runtime.hpp"
@@ -31,12 +48,89 @@ using namespace engine::scene;
 
 const fs::path k_game = fs::path(QUAT_PROJECT_ROOT) / "games" / "coin-collector";
 
+// The stand-in for Coin Collector's module: the fields game.lua writes and
+// the ring layout it reads. The real one is
+// games/coin-collector/module/coin_module.cpp (which names this test back);
+// CoinCollectorCamera.StandInMatchesTheGameModule checks the names against
+// its source so the two cannot drift apart silently.
+constexpr const char* k_stand_in_component = "coin_spin";
+constexpr const char* k_stand_in_fields[] = {"spin_speed", "bob_height"};
+constexpr const char* k_stand_in_lua_module = "coin_collector";
+constexpr const char* k_stand_in_lua_function = "ring_position";
+
+struct CoinSpinStandIn {
+    float spin_speed = 180.0F;
+    float bob_height = 0.15F;
+};
+
+std::expected<void, engine::core::Error> register_coin_stand_in(engine::game::Registrar& registrar) {
+    registrar.component<CoinSpinStandIn>(
+        k_stand_in_component, "Coin Collector's coin (test stand-in)",
+        engine::game::ComponentFields<CoinSpinStandIn>()
+            .field(k_stand_in_fields[0], &CoinSpinStandIn::spin_speed)
+            .field(k_stand_in_fields[1], &CoinSpinStandIn::bob_height));
+    registrar.lua_module(
+        {.name = k_stand_in_lua_module,
+         .functions = {{.name = k_stand_in_lua_function,
+                        .fn = [](engine::game::SystemContext&, const nlohmann::json& args)
+                            -> std::expected<nlohmann::json, engine::core::Error> {
+                            std::int64_t index = 0;
+                            std::int64_t count = 0;
+                            float        radius = 0.0F;
+                            if (args.size() != 3 || !engine::core::JsonFields::read_int(args[0], index) ||
+                                !engine::core::JsonFields::read_int(args[1], count) ||
+                                !engine::core::JsonFields::read_float(args[2], radius) || count <= 0) {
+                                return std::unexpected(engine::core::Error{"expected (index, count, radius)"});
+                            }
+                            const float angle = static_cast<float>(index) / static_cast<float>(count) *
+                                                6.28318530718F;
+                            return nlohmann::json::array(
+                                {std::cos(angle) * radius, 1.0F, std::sin(angle) * radius});
+                        }}}});
+    return {};
+}
+
+// Unregisters the stand-in's components from the process-wide registry.
+struct ModuleComponentsGuard {
+    const engine::game::ModuleSet* set = nullptr;
+    ~ModuleComponentsGuard() {
+        if (set == nullptr) return;
+        for (const std::string& name : set->components()) (void)component_registry().remove(name);
+    }
+};
+
+// The stand-in registers only names the real module registers too: its
+// component, each of its fields, its Lua module and function, each as a
+// string literal in coin_module.cpp's registration (read as text: engine
+// tests may not link the sample).
+TEST(CoinCollectorCamera, StandInMatchesTheGameModule) {
+    std::ifstream in(k_game / "module" / "coin_module.cpp");
+    ASSERT_TRUE(in) << "games/coin-collector/module/coin_module.cpp";
+    const std::string source{std::istreambuf_iterator<char>(in), {}};
+    const auto quoted = [](const char* name) { return std::string("\"") + name + "\""; };
+    EXPECT_NE(source.find(quoted(k_stand_in_component)), std::string::npos)
+        << "the game's module no longer registers component " << k_stand_in_component;
+    for (const char* field : k_stand_in_fields) {
+        EXPECT_NE(source.find(".field(" + quoted(field)), std::string::npos)
+            << "the game's coin_spin no longer has field " << field;
+    }
+    EXPECT_NE(source.find(".name = " + quoted(k_stand_in_lua_module)), std::string::npos)
+        << "the game's Lua module is no longer " << k_stand_in_lua_module;
+    EXPECT_NE(source.find(".name = " + quoted(k_stand_in_lua_function)), std::string::npos)
+        << "the game's Lua module no longer has " << k_stand_in_lua_function;
+}
+
 TEST(CoinCollectorCamera, HoldingUpKeepsTheFollowCameraAboveTheGround) {
     std::ifstream in(k_game / "assets" / "scenes" / "coin_collector.json");
     ASSERT_TRUE(in) << "games/coin-collector/assets/scenes/coin_collector.json";
     const nlohmann::json doc =
         nlohmann::json::parse(std::string(std::istreambuf_iterator<char>(in), {}), nullptr, false);
     ASSERT_TRUE(doc.is_object());
+
+    const engine::game::ModuleEntry modules[] = {{"coin_collector", &register_coin_stand_in}};
+    auto module_set = engine::game::ModuleSet::load(modules, component_registry(), {});
+    ASSERT_OK(module_set);
+    const ModuleComponentsGuard unregister{&*module_set};
 
     Scene scene;
     entt::registry& r = scene.registry();
@@ -67,8 +161,16 @@ TEST(CoinCollectorCamera, HoldingUpKeepsTheFollowCameraAboveTheGround) {
     app::InputRuntime input;
     input.init(k_game, std::nullopt);
     engine::input::DeviceState device;
-    engine::script::ScriptRuntime runtime(
-        engine::script::ScriptRuntime::Options{k_game / "assets" / "scripts", {}, false});
+    engine::game::Services module_services{.physics = &*world, .project_root = k_game};
+    engine::script::ScriptRuntime::Options options{k_game / "assets" / "scripts", {}, false};
+    options.modules.assign(module_set->lua_modules().begin(), module_set->lua_modules().end());
+    options.module_call = [&module_services](Scene& s, std::uint64_t frame,
+                                             const engine::script::LuaFunction& fn,
+                                             const nlohmann::json& args) {
+        engine::game::SystemContext context(s, module_services, frame);
+        return fn(context, args);
+    };
+    engine::script::ScriptRuntime runtime(std::move(options));
     engine::script::ScriptServices services;
     services.physics = &*world;
     services.input = &device;

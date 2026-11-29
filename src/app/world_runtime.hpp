@@ -25,6 +25,7 @@
 
 #include "app/audio_runtime.hpp"
 #include "app/demo_scenes.hpp"
+#include "app/module_runtime.hpp"
 #include "app/play_mode.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
@@ -39,6 +40,7 @@
 #include "engine/scene/animation_system.hpp"
 #include "engine/scene/navigation.hpp"
 #include "engine/script/script_runtime.hpp"
+#include "engine/terrain/edit_sync.hpp"
 #include "engine/terrain/generator.hpp"
 #include "engine/terrain/streamer.hpp"
 
@@ -113,6 +115,9 @@ public:
     // with the play physics world when play starts.
     void init_scripts(const std::filesystem::path& project_root,
                       engine::script::ScriptServices services);
+    // Game modules (G17.1): their systems run in play; their Lua modules join
+    // the script runtime, so bind them before init_scripts().
+    [[nodiscard]] ModuleRuntime& modules() { return modules_; }
     [[nodiscard]] engine::script::ScriptRuntime* scripts() {
         return scripts_ ? &*scripts_ : nullptr;
     }
@@ -183,6 +188,9 @@ public:
         if (play_physics_) return &*play_physics_;
         return demo_.physics_world ? &*demo_.physics_world : nullptr;
     }
+    [[nodiscard]] engine::physics::PhysicsWorld* simulated_physics() {
+        return const_cast<engine::physics::PhysicsWorld*>(std::as_const(*this).simulated_physics());
+    }
 
     // ---- Navmesh / terrain -------------------------------------------------
     // A navmesh describes the geometry it was baked from: drop it when that
@@ -231,6 +239,19 @@ private:
     // pierced. Called whenever the single terrain tile arrives.
     void settle_demo_on_terrain(engine::scene::Scene& scene);
 
+    // Terrain edits (G19.1, world_terrain_edits.cpp): brings loaded tiles in
+    // step with the Terrain entity's edit list, then refreshes what changed —
+    // the terrain pass's tile images (heights + paint / grass mask), the play
+    // world's height fields block by block, and the navmesh where an edit
+    // touches its bounds; scatters follow through the tiles' edit cells.
+    void sync_terrain_edits(const engine::scene::Scene& scene);
+    // Applies the current edits to a tile that just loaded, before upload.
+    void prepare_edited_tile(glm::ivec2 coord, engine::terrain::Heightmap& map);
+    // Rewrites the play world's height field of tile `coord` over `texels`
+    // (in place; the body is replaced when the edit leaves its range).
+    void refresh_tile_body(glm::ivec2 coord, const engine::terrain::Heightmap& map,
+                           const engine::terrain::TexelRect& texels);
+
     // Cancels the single-tile job: GPU tiles are abandoned (their future
     // resolves at once, invalid) and a CPU job stops at its next step.
     void abandon_terrain_job();
@@ -260,6 +281,8 @@ private:
     bool      terrain_stream_mode_ = false;
 
     NavmeshState nav_;
+    engine::terrain::EditSync terrain_edits_; // G19.1
+    std::uint32_t terrain_body_ = engine::physics::PhysicsWorld::invalid_body; // single tile, play
 
     // Networking (Phase 14; S1 B1-B5): QUAT_HOST=<port> hosts this scene,
     // QUAT_JOIN=<ip:port> joins a host running the same scene. See
@@ -274,6 +297,7 @@ private:
     std::vector<std::uint32_t>     probe_owners_; // foot_probe_ scratch: owners to skip
     std::optional<AudioRuntime>   audio_;
     std::optional<engine::script::ScriptRuntime> scripts_;
+    ModuleRuntime                                modules_;
     engine::script::ScriptServices               script_services_;
 };
 

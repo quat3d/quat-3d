@@ -120,15 +120,20 @@ jobs:
       # also carries ENGINE_DESCRIPTOR_SETS_FALLBACK (additive #ifdef code;
       # the release build above covers the build without it), so the next
       # step reuses its engine libraries instead of compiling them again.
-      - name: Build game without the editor (ENGINE_EDITOR=OFF, ENGINE_PROFILE=OFF)
+      #
+      # The same build leaves the in-tree samples out (QUAT_BUILD_SAMPLES=OFF,
+      # ROADMAP G17.1): the engine configures, builds and passes its layering
+      # check alone, so nothing in it depends on a game.
+      - name: Build game without the editor or samples (ENGINE_EDITOR=OFF, ENGINE_PROFILE=OFF, QUAT_BUILD_SAMPLES=OFF)
         id: noeditor
         if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
         run: |
           cmake --preset release -B build/release-noeditor \
-            -DENGINE_PROFILE=OFF -DENGINE_EDITOR=OFF -DVCPKG_MANIFEST_INSTALL=OFF \
+            -DENGINE_PROFILE=OFF -DENGINE_EDITOR=OFF -DQUAT_BUILD_SAMPLES=OFF -DVCPKG_MANIFEST_INSTALL=OFF \
             -DENGINE_DESCRIPTOR_SETS_FALLBACK=ON \
             -DVCPKG_INSTALLED_DIR="${{ github.workspace }}/build/release/vcpkg_installed"
-          cmake --build build/release-noeditor --target game
+          cmake --build build/release-noeditor --target game quat-player
+          ctest --test-dir build/release-noeditor -R "^layering_check$" --output-on-failure
 
       # Every macOS run (MoltenVK) uses the classic descriptor-set fallback.
       # QUAT_FORCE_DESCRIPTOR_SETS=1 selects that path on lavapipe, so the GPU

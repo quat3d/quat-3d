@@ -29,6 +29,10 @@ enum MaterialTextureFlags : std::uint32_t {
     // glTF alphaMode MASK: base-colour alpha x factor is tested against
     // alpha_cutoff (discard below) in every pass that draws the surface.
     material_alpha_mask             = 1u << 9,
+    // Seasonal foliage (ROADMAP R25.2): the season_ramp below tints the base
+    // colour and thins the surface by the year phase (material_season.hpp).
+    // Drawn with the alpha-tested pipelines, since leaves drop.
+    material_seasonal               = 1u << 10,
 };
 
 // Texture slot indices for the per-slot KHR_texture_transform arrays below.
@@ -43,7 +47,7 @@ enum MaterialTextureSlot : std::size_t {
     material_slot_count,
 };
 
-// GPU uniform-buffer layout, std140-compatible (272 bytes). Field order and
+// GPU uniform-buffer layout, std140-compatible (352 bytes). Field order and
 // padding mirror PbrMaterialParams in material.slang exactly.
 struct PbrMaterialParams {
     glm::vec4     base_color_factor{1.0F, 1.0F, 1.0F, 1.0F};
@@ -79,9 +83,18 @@ struct PbrMaterialParams {
     // Free parameters for an authored material shader (ROADMAP A6,
     // MaterialInput::params.shader_params); the built-in material ignores them.
     std::array<glm::vec4, 2> shader_params{};
+    // Seasonal foliage (material_seasonal; R25.2, material_season.hpp): one key
+    // per season (spring, summer, autumn, winter, at the middle of each), rgb =
+    // base-colour multiplier, a = foliage density (1 full, 0 bare), blended by
+    // the year phase with the season weights.
+    std::array<glm::vec4, 4> season_ramp{glm::vec4{1.0F}, glm::vec4{1.0F}, glm::vec4{1.0F},
+                                         glm::vec4{1.0F}};
+    // x = per-instance spread of the phase (years, full width): neighbouring
+    // trees turn and drop days apart; yzw spare.
+    glm::vec4 season{0.0F};
 };
-static_assert(sizeof(PbrMaterialParams) == 272,
-              "PbrMaterialParams must stay 272 bytes and std140-compatible to "
+static_assert(sizeof(PbrMaterialParams) == 352,
+              "PbrMaterialParams must stay 352 bytes and std140-compatible to "
               "match material.slang");
 
 } // namespace engine::asset
