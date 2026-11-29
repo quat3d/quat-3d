@@ -3,7 +3,8 @@
 // matches the CPU reference (engine/asset/material_season.hpp) — the colour
 // ramp at the phase and the leaf drop cell by cell — is bare in mid-winter
 // in both the GBuffer and the shadow map, and keeps its base look when the
-// scene has no season.
+// scene has no season. The shadow casters drop the same cells as the
+// GBuffer, and both passes keep the material's glTF alpha mode.
 
 #include <array>
 #include <cmath>
@@ -39,8 +40,10 @@ struct FoliageScene {
 };
 
 // A red floor and, 1 m above it, a green seasonal quad spanning x, z in
-// [-1, 1], whose ramp is `ramp` (spring, summer, autumn, winter).
-void make_scene(quat::test::GpuContext& g, FoliageScene& s, const std::array<glm::vec4, 4>& ramp) {
+// [-1, 1], whose ramp is `ramp` (spring, summer, autumn, winter). The quad's
+// base-colour alpha is `alpha`; `flags` adds to material_seasonal.
+void make_scene(quat::test::GpuContext& g, FoliageScene& s, const std::array<glm::vec4, 4>& ramp,
+                float alpha = 1.0F, std::uint32_t flags = 0) {
     auto floor = occ::upload_box(g, {-8.0F, -0.5F, -8.0F}, {8.0F, 0.0F, 8.0F});
     ASSERT_OK(floor);
     s.floor = std::move(*floor);
@@ -55,8 +58,8 @@ void make_scene(quat::test::GpuContext& g, FoliageScene& s, const std::array<glm
     ASSERT_OK(floor_mat);
     s.floor_mat = std::move(*floor_mat);
     a::PbrMaterialParams green = red;
-    green.base_color_factor = {0.1F, 0.4F, 0.1F, 1.0F};
-    green.flags = a::material_seasonal;
+    green.base_color_factor = {0.1F, 0.4F, 0.1F, alpha};
+    green.flags = a::material_seasonal | flags;
     green.season_ramp = ramp;
     auto leaves = ss::upload_params(g, green);
     ASSERT_OK(leaves);
@@ -188,6 +191,81 @@ TEST(GpuSeasonalFoliage, FallenLeavesCastNoShadow) {
             EXPECT_LT(under, 0.3F * lit) << "summer canopy shades the floor";
         } else {
             EXPECT_GT(under, 0.85F * lit) << "the bare winter quad lets the sun through";
+        }
+    }
+}
+
+// The shadow casters drop the same cells as the GBuffer: at density 0.5 the
+// floor is shadowed exactly under the cells the CPU reference keeps. The sun
+// is 45 degrees from +x, so the cell at (x, 1, z) shadows (x - 1, 0, z).
+TEST(GpuSeasonalFoliage, ShadowLeafDropMatchesTheCpuReferenceCellByCell) {
+    QUAT_REQUIRE_GPU(g);
+    FoliageScene s;
+    const glm::vec4 half(1.0F, 1.0F, 1.0F, 0.5F);
+    make_scene(*g, s, {half, half, half, half});
+    auto p = ss::make_passes(*g);
+    ASSERT_OK(p);
+    p->mesh.set_season_phase(k_summer);
+    p->shadow.set_season_phase(k_summer);
+    const std::vector<r::DrawItem> floor_only{{&s.floor, &s.floor_mat, glm::mat4(1.0F)}};
+    auto hdr = ss::render_lit(*g, *p, top_camera(), floor_only, draws(s));
+    ASSERT_OK(hdr);
+    const float lit = ss::luma(ss::mean_rgb(*hdr, top_camera(), {1.5F, 0.0F, 1.5F}));
+    ASSERT_GT(lit, 0.1F);
+
+    const float tree = a::seasonal_instance_hash(glm::vec3(0.0F));
+    const float cell = a::k_leaf_cell_m;
+    int kept = 0;
+    int cells = 0;
+    for (int ix = -5; ix < 5; ++ix) {
+        for (int iz = -5; iz < 5; ++iz) {
+            const glm::vec3 w((static_cast<float>(ix) + 0.5F) * cell, 1.0F,
+                              (static_cast<float>(iz) + 0.5F) * cell);
+            const bool want = a::seasonal_leaf_kept(0.5F, w, tree);
+            const float under = ss::luma(ss::mean_rgb(*hdr, top_camera(), w - glm::vec3(1.0F, 1.0F, 0.0F)));
+            if (want) {
+                EXPECT_LT(under, 0.5F * lit) << "kept cell " << ix << ", " << iz << " casts";
+            } else {
+                EXPECT_GT(under, 0.7F * lit) << "dropped cell " << ix << ", " << iz << " casts nothing";
+            }
+            kept += want ? 1 : 0;
+            ++cells;
+        }
+    }
+    EXPECT_GT(kept, cells / 4);
+    EXPECT_LT(kept, 3 * cells / 4);
+}
+
+// A seasonal material keeps its glTF alpha mode in both passes: OPAQUE
+// ignores a base-colour alpha below the cutoff (drawn and casting whole),
+// MASK cuts it out of the GBuffer and the shadow map alike.
+TEST(GpuSeasonalFoliage, AlphaModeIsTheSameInBothPasses) {
+    QUAT_REQUIRE_GPU(g);
+    const glm::vec4 full(1.0F);
+    const occ::Camera cam = ss::shadow_camera();
+    const glm::vec3 shade(-1.0F, 0.0F, 0.0F);
+    const glm::vec3 open(-1.5F, 0.0F, 2.2F);
+    for (const bool masked : {false, true}) {
+        FoliageScene s;
+        make_scene(*g, s, {full, full, full, full}, 0.3F, masked ? a::material_alpha_mask : 0U);
+        auto p = ss::make_passes(*g);
+        ASSERT_OK(p);
+        p->mesh.set_season_phase(k_summer);
+        p->shadow.set_season_phase(k_summer);
+        auto albedo = ss::render_albedo(*g, *p, top_camera(), draws(s));
+        ASSERT_OK(albedo);
+        EXPECT_EQ(is_leaf(albedo_at(*albedo, {0.3F, 1.0F, 0.3F})), !masked)
+            << (masked ? "MASK cuts alpha 0.3 out" : "OPAQUE ignores alpha");
+        const std::vector<r::DrawItem> floor_only{{&s.floor, &s.floor_mat, glm::mat4(1.0F)}};
+        auto hdr = ss::render_lit(*g, *p, cam, floor_only, draws(s));
+        ASSERT_OK(hdr);
+        const float lit = ss::luma(ss::mean_rgb(*hdr, cam, open));
+        ASSERT_GT(lit, 0.1F);
+        const float under = ss::luma(ss::mean_rgb(*hdr, cam, shade));
+        if (masked) {
+            EXPECT_GT(under, 0.85F * lit) << "the cut-out quad casts nothing";
+        } else {
+            EXPECT_LT(under, 0.3F * lit) << "the opaque quad casts whole";
         }
     }
 }

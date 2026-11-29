@@ -5,12 +5,15 @@
 #include <array>
 #include <cmath>
 #include <string>
+#include <utility>
 
 #include <glm/glm.hpp>
 #include <gtest/gtest.h>
 
+#include "engine/asset/material_asset.hpp"
 #include "engine/asset/material_season.hpp"
 #include "engine/core/pcg.hpp"
+#include "engine/renderer/mesh_pass.hpp"
 #include "engine/scene/season.hpp"
 
 namespace {
@@ -161,6 +164,51 @@ TEST(MaterialSeasonExtras, MalformedBlocksChangeNothing) {
     auto r = as::apply_season_extras(R"({"quat_seasonal": {"ramp": [[1,1,1,1]]}})", p);
     ASSERT_FALSE(r);
     EXPECT_NE(r.error().message.find("extras.quat_seasonal.ramp"), std::string::npos) << r.error().message;
+}
+
+// Each ramp error names the failing key and component, so an author (or a
+// model) can fix the block from the message alone.
+TEST(MaterialSeasonExtras, RampErrorsNameTheKeyAndComponent) {
+    const std::pair<const char*, const char*> cases[] = {
+        {R"({"quat_seasonal": {}})", "ramp"},
+        {R"({"quat_seasonal": {"ramp": 3}})", "expected an array of 4 keys"},
+        {R"({"quat_seasonal": {"ramp": [[1, 1, 1, 1]]}})", "got 1"},
+        {R"({"quat_seasonal": {"ramp": [[1,1,1,1],[1,1,1,1],[1,1,1,1],[1,1,1]]}})",
+         "[3]: expected [r, g, b, density]"},
+        {R"({"quat_seasonal": {"ramp": [[9,1,1,1],[1,1,1,1],[1,1,1,1],[1,1,1,0]]}})",
+         "[0][0] (r): 9 is outside [0, 8]"},
+        {R"({"quat_seasonal": {"ramp": [[1,1,"x",1],[1,1,1,1],[1,1,1,1],[1,1,1,0]]}})",
+         "[0][2] (b): expected a number"},
+        {R"({"quat_seasonal": {"ramp": [[1,1,1,1],[1,1,1,1],[1,1,1,1.4],[1,1,1,0]]}})",
+         "[2][3] (density): 1.4 is outside [0, 1]"},
+    };
+    for (const auto& [json, want] : cases) {
+        as::PbrMaterialParams p;
+        auto r = as::apply_season_extras(json, p);
+        ASSERT_FALSE(r) << json;
+        EXPECT_NE(r.error().message.find("extras.quat_seasonal.ramp"), std::string::npos)
+            << r.error().message;
+        EXPECT_NE(r.error().message.find(want), std::string::npos) << r.error().message;
+    }
+}
+
+// Seasonal only on the built-in program: an authored material shader (A6)
+// draws by its alpha mode in the GBuffer, and the shadow casters decide by the
+// same material_is_seasonal, so its leaves and their shadows never disagree.
+TEST(MaterialSeason, OnlyTheBuiltInProgramIsSeasonal) {
+    as::MaterialAsset m;
+    m.params = deciduous();
+    EXPECT_TRUE(as::material_is_seasonal(m));
+    EXPECT_EQ(engine::renderer::gbuffer_variant(m).alpha, engine::renderer::GBufferAlphaMode::seasonal);
+
+    m.shader = "toon";
+    EXPECT_FALSE(as::material_is_seasonal(m));
+    EXPECT_EQ(engine::renderer::gbuffer_variant(m).alpha, engine::renderer::GBufferAlphaMode::opaque);
+    m.params.flags |= as::material_alpha_mask;
+    EXPECT_EQ(engine::renderer::gbuffer_variant(m).alpha, engine::renderer::GBufferAlphaMode::masked);
+
+    as::MaterialAsset plain;
+    EXPECT_FALSE(as::material_is_seasonal(plain));
 }
 
 } // namespace

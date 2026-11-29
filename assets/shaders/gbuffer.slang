@@ -12,7 +12,7 @@
 // fragment_main for opaque materials (no discard, so the pipeline keeps early
 // depth testing), fragment_masked for glTF MASK materials (discards below
 // alphaCutoff; R12.11) and fragment_seasonal for seasonal foliage (R25.2:
-// the alpha test, then the leaf drop and colour ramp). All write the same
+// the material's own alpha mode, then the leaf drop and colour ramp). All write the same
 // targets (alpha_variant_shader_test checks this on the SPIR-V).
 
 import alpha_test;
@@ -42,9 +42,21 @@ GBufferOut fragment_masked(GBufferVsOut input, bool front_face : SV_IsFrontFace)
     return gbuffer_shade<AlphaMasked, NoSeason>(input, front_face);
 }
 
-// Seasonal foliage (MATERIAL_SEASONAL, R25.2): the alpha test, then the
-// season's leaf drop and colour ramp (lib/seasonal.slang).
+// Seasonal materials keep their glTF alpha mode inside one pipeline: MASK
+// cuts out below alphaCutoff, OPAQUE ignores alpha. The flag is uniform per
+// draw, and the shadow casters' fragment_seasonal makes the same test, so a
+// seasonal surface has the same coverage in both passes.
+struct AlphaFromMaterialFlags : IAlphaMode {
+    static void test(float alpha, float cutoff) {
+        if ((g_material.params.flags & MATERIAL_ALPHA_MASK) != 0) {
+            AlphaMasked::test(alpha, cutoff);
+        }
+    }
+}
+
+// Seasonal foliage (MATERIAL_SEASONAL, R25.2): the material's alpha test,
+// then the season's leaf drop and colour ramp (lib/seasonal.slang).
 [shader("fragment")]
 GBufferOut fragment_seasonal(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
-    return gbuffer_shade<AlphaMasked, SeasonalFoliage>(input, front_face);
+    return gbuffer_shade<AlphaFromMaterialFlags, SeasonalFoliage>(input, front_face);
 }

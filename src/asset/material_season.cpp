@@ -7,9 +7,11 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <string>
 
 #include <nlohmann/json.hpp>
 
+#include "engine/asset/material_asset.hpp"
 #include "engine/core/json_fields.hpp"
 #include "engine/core/pcg.hpp"
 
@@ -25,6 +27,35 @@ namespace {
 
 // Signed distance between two phases, in [-0.5, 0.5).
 [[nodiscard]] float wrap_half(float x) { return wrap01(x + 0.5F) - 0.5F; }
+
+// The ramp's four [r, g, b, density] keys; empty on success, else what is
+// wrong and where (the first failing key and component).
+[[nodiscard]] std::string read_ramp(const nlohmann::json* keys, std::array<glm::vec4, 4>& ramp) {
+    if (keys == nullptr) return "missing: expected 4 keys (spring, summer, autumn, winter)";
+    if (!keys->is_array()) return "expected an array of 4 keys (spring, summer, autumn, winter)";
+    if (keys->size() != ramp.size()) {
+        return "expected 4 keys (spring, summer, autumn, winter), got " + std::to_string(keys->size());
+    }
+    static constexpr std::array<const char*, 4> k_component{"r", "g", "b", "density"};
+    for (std::size_t i = 0; i < ramp.size(); ++i) {
+        const nlohmann::json& key = (*keys)[i];
+        const std::string at = "[" + std::to_string(i) + "]";
+        if (!key.is_array() || key.size() != 4) {
+            return at + ": expected [r, g, b, density]";
+        }
+        for (std::size_t c = 0; c < 4; ++c) {
+            const std::string where = at + "[" + std::to_string(c) + "] (" + k_component[c] + ")";
+            float v = 0.0F;
+            if (!core::JsonFields::read_float(key[c], v)) return where + ": expected a number";
+            const float hi = c < 3 ? k_max_season_tint : 1.0F;
+            if (!(v >= 0.0F && v <= hi)) {
+                return where + ": " + key[c].dump() + " is outside [0, " + (c < 3 ? "8" : "1") + "]";
+            }
+            ramp[i][static_cast<glm::length_t>(c)] = v;
+        }
+    }
+    return {};
+}
 
 } // namespace
 
@@ -43,8 +74,11 @@ std::array<float, 4> material_season_weights(float phase) {
 }
 
 float seasonal_instance_hash(glm::vec3 instance_origin) {
-    // Centimetre cells: the same origin on the CPU and the GPU even after a
-    // last-bit difference in the transform.
+    // Centimetre cells. Inside the GPU the colour and shadow passes run this
+    // on the same InstanceData, so they always agree. The CPU reference
+    // agrees with the GPU only for origins away from a cell boundary: an
+    // origin on a whole centimetre (0.0 included) can land in the
+    // neighbouring cell after a last-bit difference in the transform.
     const glm::ivec3 cell = glm::ivec3(glm::floor(instance_origin * 100.0F));
     return core::unit_float(core::pcg3d(glm::uvec3(cell)).x);
 }
@@ -71,6 +105,10 @@ bool seasonal_leaf_kept(float density, glm::vec3 object_pos, float instance_hash
     return seasonal_leaf_hash(object_pos, instance_hash) < density;
 }
 
+bool material_is_seasonal(const MaterialAsset& material) {
+    return (material.params.flags & material_seasonal) != 0 && material.shader.empty();
+}
+
 std::expected<bool, core::Error> apply_season_extras(std::string_view extras_json,
                                                      PbrMaterialParams& params) {
     if (extras_json.empty()) return false;
@@ -85,21 +123,8 @@ std::expected<bool, core::Error> apply_season_extras(std::string_view extras_jso
 
     core::JsonFields f(*block, context);
     std::array<glm::vec4, 4> ramp{};
-    const nlohmann::json* keys = f.raw("ramp");
-    bool ramp_ok = keys != nullptr && keys->is_array() && keys->size() == ramp.size();
-    for (std::size_t i = 0; ramp_ok && i < ramp.size(); ++i) {
-        const nlohmann::json& key = (*keys)[i];
-        ramp_ok = key.is_array() && key.size() == 4;
-        for (std::size_t c = 0; ramp_ok && c < 4; ++c) {
-            float v = 0.0F;
-            const float hi = c < 3 ? k_max_season_tint : 1.0F;
-            ramp_ok = core::JsonFields::read_float(key[c], v) && v >= 0.0F && v <= hi;
-            ramp[i][static_cast<glm::length_t>(c)] = v;
-        }
-    }
-    if (!ramp_ok) {
-        f.fail("ramp", "expected 4 keys (spring, summer, autumn, winter) of [r, g, b, density] with "
-                       "rgb in [0, 8] and density in [0, 1]");
+    if (const std::string error = read_ramp(f.raw("ramp"), ramp); !error.empty()) {
+        f.fail("ramp", error);
     }
     float spread = 0.0F;
     f.number("spread_years", spread, 0.0F, k_max_season_spread);

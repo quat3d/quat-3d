@@ -14,6 +14,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "engine/asset/material_season.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/material_shader_names.hpp"
@@ -118,7 +119,9 @@ GBufferVariant gbuffer_variant(const asset::MaterialAsset& material) {
     GBufferVariant v;
     v.module = material.shader; // empty: the built-in program
     const std::uint32_t flags = material.params.flags;
-    if ((flags & asset::material_seasonal) != 0) {
+    // Seasonal only on the built-in program (asset::material_is_seasonal, the
+    // shadow casters' test too): an authored program draws by its alpha mode.
+    if (asset::material_is_seasonal(material)) {
         v.alpha = GBufferAlphaMode::seasonal;
     } else {
         v.alpha = (flags & asset::material_alpha_mask) != 0 ? GBufferAlphaMode::masked

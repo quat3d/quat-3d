@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/asset/material_season.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/shadow_pass.hpp"
 #include "engine/rhi/device.hpp"
@@ -51,7 +52,9 @@ enum class CasterKind : std::uint8_t { opaque, masked, seasonal, translucent };
     if ((flags & (asset::material_blend | asset::material_transmission)) != 0) {
         return CasterKind::translucent;
     }
-    if ((flags & asset::material_seasonal) != 0) return CasterKind::seasonal;
+    // The GBuffer's test (gbuffer_variant), so the leaf drop shades and
+    // shadows the same surfaces.
+    if (asset::material_is_seasonal(*material)) return CasterKind::seasonal;
     return (flags & asset::material_alpha_mask) != 0 ? CasterKind::masked : CasterKind::opaque;
 }
 

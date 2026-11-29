@@ -56,6 +56,15 @@ struct SeasonalLook {
 // Whether the surface at `object_pos` is still in leaf.
 [[nodiscard]] bool seasonal_leaf_kept(float density, glm::vec3 object_pos, float instance_hash);
 
+struct MaterialAsset;
+
+// Whether `material` draws as seasonal foliage: material_seasonal set and the
+// built-in program. The GBuffer (renderer::gbuffer_variant) and the shadow
+// casters both decide by this, so a material is seasonal in every pass or in
+// none. Authored material shaders (ROADMAP A6) do not take seasons yet
+// (R25.2.2): they draw by their alpha mode, without leaf drop or ramp.
+[[nodiscard]] bool material_is_seasonal(const MaterialAsset& material);
+
 // ---- Authoring: glTF material extras ------------------------------------------
 //
 //   "extras": {"quat_seasonal": {

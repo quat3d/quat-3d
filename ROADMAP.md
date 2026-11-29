@@ -561,9 +561,17 @@ JSON-RPC over loopback TCP to the engine.
       the GBuffer). Authored in glTF material extras (`quat_seasonal`, read
       through fastgltf's extras callback, kept by the cooker); the generated
       oak, birch and bush carry ramps (russet, golden, red; bare in winter).
-      `SeasonalGrass` for R9.3 / grass v2: per-season dryness raising the
-      share of dry clumps (grass v2's dry ramp, clump by clump), and fresher
-      spring growth. CPU reference
+      Only materials on the built-in program are seasonal
+      (`material_is_seasonal`, shared by both passes); authored A6 material
+      shaders draw by their alpha mode until R25.2.2. Seasonal materials keep
+      their glTF alpha mode (OPAQUE ignores alpha, MASK cuts) in both passes.
+      `SeasonalGrass` for R9.3 / grass v2 is **not** an `ISeasonal`
+      implementation: grass takes the season through its parameters
+      (`grass_seasonal_settings`, a CPU remap of `GrassSettings` uploaded in
+      the grass constants): per-season dryness raising the share of dry
+      clumps (grass v2's dry ramp, clump by clump), and fresher spring
+      growth. The planned material JSON `season` block became glTF material
+      extras; the per-entity override is R25.2.2. CPU reference
       (`engine/asset/material_season.hpp`) tested against the GPU; the
       `season-*` CI rows show bare winter trees, autumn straw and colour,
       fresh spring.
@@ -572,6 +580,8 @@ JSON-RPC over loopback TCP to the engine.
       mesh sets per phase interval chosen per instance, a particle-rate hook
       over the phase (falling leaves), and a per-entity `season` override on
       the `material` component (MaterialOverride, incl. instanced meshes).
+      Seasons for authored A6 material shaders (`lib/material_pass_gbuffer`
+      applying `SeasonalFoliage`, with the shadow casters following).
     *(needs R25.1, A6 #19, R12.11, R9.3)*
   - [ ] **R25.3 Snow accumulation masks** *(next, with R25.2)*. A top-down precipitation
     occlusion map shared with R13's rain occlusion (Ohlsson & Seipel 2004;
