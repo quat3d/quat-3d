@@ -92,7 +92,7 @@ GrassParamsGpu make_params(const GrassFrame& frame, const GrassSettings& s, cons
     p.footprint = glm::vec4(std::max(frame.pixels_per_metre, 0.0F),
                             0.5F * (s.width_range.x + s.width_range.y), s.ground_cover,
                             s.far_ground_cover);
-    p.cover_color = glm::vec4(s.ground_cover_color, 0.0F);
+    p.cover_color = glm::vec4(s.ground_cover_color, s.translucency);
     p.far_color = glm::vec4(grass_mean_color(s), 0.0F);
     p.inv_view_proj = glm::inverse(frame.draw_view_proj);
     const glm::vec2 size(static_cast<float>(std::max(extent.width, 1U)),
