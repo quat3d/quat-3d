@@ -421,7 +421,10 @@ the Rust job sets `RUSTC_WRAPPER=sccache` and `CARGO_INCREMENTAL=0`.
   engine as hits. A hit rate near zero on a PR means master's cache is
   missing or was evicted (see below); near zero on a master push means its
   writes failed (look for "cache write errors", e.g. rate limiting by the
-  cache service, which sccache survives by compiling).
+  cache service, which sccache survives by compiling). The step
+  (`scripts/ci-sccache-stats.sh`) then also prints the tail of sccache's
+  server log (`SCCACHE_ERROR_LOG`, warnings and errors only), which names
+  the failing request.
 - **The 10 GB budget:** the repository's caches share 10 GB and GitHub
   evicts the least recently used. Master's sccache entries (one per
   object, per OS) compete with the vcpkg binary caches, the showcase assets,

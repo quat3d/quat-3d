@@ -255,7 +255,7 @@ jobs:
       # misses are the translation units the PR changed or invalidated.
       - name: sccache stats
         if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-        run: sccache --show-stats
+        run: bash scripts/ci-sccache-stats.sh
 
       # CC0 Poly Haven assets of the showcase scenes (assets/showcase/*/assets.json),
       # downloaded and cooked with this build's quat-cook. Two caches: the
@@ -539,7 +539,7 @@ jobs:
 
       - name: sccache stats
         if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-        run: sccache --show-stats
+        run: bash scripts/ci-sccache-stats.sh
 
       # -V + GTEST_BRIEF: per-binary summary (passed / skipped counts) in the log.
       - name: Tests (CPU)
@@ -630,7 +630,7 @@ jobs:
 
       - name: sccache stats
         if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-        run: sccache --show-stats
+        run: bash scripts/ci-sccache-stats.sh
 
       - name: Tests (CPU)
         env:
@@ -872,7 +872,7 @@ jobs:
 
       - name: sccache stats
         if: ${{ !cancelled() }}
-        run: sccache --show-stats
+        run: bash ../../scripts/ci-sccache-stats.sh
 
       # Every crate in Cargo.lock declares an accepted licence; release
       # archives ship quat-mcp with its crates' licence texts.
