@@ -11,6 +11,7 @@ template <>
 struct ComponentInspector<scene::WorldClock> {
     static constexpr const char* title = "World Clock";
     static constexpr const char* codec = "world_clock";
+    static constexpr bool environment = true; // moves the other environment parts (A11.2)
     static constexpr const char* icon = icon::clock_3;
     static constexpr bool property_grid = true;
     static void draw(entt::registry& r, entt::entity e, scene::WorldClock& clock) {

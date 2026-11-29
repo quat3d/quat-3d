@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/season.hpp"
 #include "engine/scene/weather_json.hpp"
 #include "engine/weather/weather_state.hpp"
@@ -95,6 +96,7 @@ RpcResult weather_set(Context& ctx, const Json& params) {
     if (const entt::entity s = scene::find_season(r); s != entt::null) {
         r.get<scene::SeasonState>(s).weather_auto = false;
     }
+    scene::mark_environment_changed(r); // a direct write: report it to subscribers (A11.2)
     return weather_get(ctx, Json::object());
 }
 

@@ -260,6 +260,9 @@ struct WorldServices {
     // Gameplay events events.poll reads (non-owning; normally
     // core::event_ring(), fed by the frame loop after each physics update).
     core::EventRing* event_ring = nullptr;
+    // Scene changes events.poll reads with stream "scene" (A11.2; normally
+    // core::scene_event_ring(), fed by the frame loop once per frame).
+    core::EventRing* scene_event_ring = nullptr;
 
     // The current navmesh, or null / invalid when none is baked.
     std::function<const nav::NavMesh*()> navmesh;

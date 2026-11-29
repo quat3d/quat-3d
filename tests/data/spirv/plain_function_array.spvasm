@@ -1,0 +1,18 @@
+; Control for the spirv_val_gate test (#136): strided_function_array.spvasm
+; without the ArrayStride, which the gate must accept.
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+      %float = OpTypeFloat 32
+       %uint = OpTypeInt 32 0
+     %uint_4 = OpConstant %uint 4
+        %arr = OpTypeArray %float %uint_4
+    %ptr_arr = OpTypePointer Function %arr
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+      %local = OpVariable %ptr_arr Function
+               OpReturn
+               OpFunctionEnd
