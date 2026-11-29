@@ -49,8 +49,14 @@ bool LookInputFilter::reaches_ui(const SDL_Event& event) {
     switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
         if (scancode() < held_.size() && held_.test(scancode())) {
-            drop_text_ = true; // its repeated character follows
-            return false;
+            // SDL_GetKeyboardState already counts queued events, so a key
+            // pressed in the release frame reads as held: only its autorepeat
+            // is a stale key; a fresh press clears the bit and reaches the UI.
+            if (event.key.repeat) {
+                drop_text_ = true; // its repeated character follows
+                return false;
+            }
+            held_.reset(scancode());
         }
         drop_text_ = false;
         return true;

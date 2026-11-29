@@ -180,6 +180,34 @@ TEST_F(MouseLook, AKeyHeldAcrossTheEndOfALookIsNotAFreshPress) {
     ImGui::Render();
 }
 
+TEST_F(MouseLook, AKeyFirstPressedInTheReleaseFrameReachesTheUi) {
+    // SDL_GetKeyboardState counts events still queued, so W pressed in the
+    // same frame as the RMB release is recorded as held at the end of the
+    // look; its KEY_DOWN (not a repeat) is still a real press.
+    ImGuiIO& io = ImGui::GetIO();
+    LookInputFilter filter;
+    filter.begin();
+    const int saved = begin_mouse_look(io);
+    std::array<bool, LookInputFilter::k_scancodes> keyboard{};
+    keyboard[SDL_SCANCODE_W] = true;
+    filter.end(keyboard);
+    end_mouse_look(io, saved, 800.0F, 450.0F);
+
+    const SDL_Event down = key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W, false);
+    ASSERT_TRUE(filter.reaches_ui(down));
+    io.AddKeyEvent(ImGuiKey_W, true);
+    ImGui::NewFrame();
+    EXPECT_TRUE(ImGui::IsKeyPressed(ImGuiKey_W));
+    ImGui::Render();
+
+    // Its repeats are then ordinary: the mark was cleared by the press.
+    SDL_Event text{};
+    text.type = SDL_EVENT_TEXT_INPUT;
+    text.text.text = "w";
+    EXPECT_TRUE(filter.reaches_ui(key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W, true)));
+    EXPECT_TRUE(filter.reaches_ui(text));
+}
+
 TEST_F(MouseLook, LookDragAcrossPanelsHoversNothing) {
     ImGuiIO& io = ImGui::GetIO();
     // The panels hover normally.

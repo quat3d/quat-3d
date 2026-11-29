@@ -31,7 +31,10 @@ namespace engine::editor {
 // After a look: keys still held when it ended (WASD / Q / E while flying)
 // were released in ImGui when the look began. Their autorepeat key-downs
 // would arrive as fresh presses (W/E/R switch the gizmo) and their repeated
-// text as typing, so both stay off the UI until the key is released.
+// text as typing, so both stay off the UI until the key is released. Only
+// repeats are dropped: SDL_GetKeyboardState already includes queued events,
+// so a key first pressed in the release frame reads as held, and its
+// non-repeat KEY_DOWN is a real press that clears the mark and passes.
 class LookInputFilter {
 public:
     static constexpr int k_scancodes = 512; // SDL_SCANCODE_COUNT
