@@ -86,7 +86,7 @@ impl QuatServer {
 #[tool_router(router = asset_tools, vis = "pub(super)")]
 impl QuatServer {
     #[doc = include_str!("../../content/tools/asset_search.md")]
-    #[tool(annotations(read_only_hint = true, open_world_hint = true))]
+    #[tool]
     async fn asset_search(&self, params: Parameters<AssetSearchParams>) -> CallToolResult {
         let ph = match self.polyhaven() {
             Ok(ph) => ph,
@@ -103,7 +103,7 @@ impl QuatServer {
     }
 
     #[doc = include_str!("../../content/tools/asset_fetch.md")]
-    #[tool(annotations(idempotent_hint = true, open_world_hint = true))]
+    #[tool]
     async fn asset_fetch(&self, params: Parameters<AssetFetchParams>) -> CallToolResult {
         let ph = match self.polyhaven() {
             Ok(ph) => ph,
@@ -124,3 +124,15 @@ impl QuatServer {
         }
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::Asset;
+use super::policy::{Policy, destroy, read};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("asset_search", "Search Poly Haven", Asset).open_world(),
+    // `overwrite: true` replaces a downloaded model's files.
+    destroy("asset_fetch", "Download from Poly Haven", Asset, true).open_world(),
+];

@@ -18,7 +18,9 @@
 // (every material as opaque: glass keeps rain out too) plus extra casters
 // such as terrain (ShadowCasterFn, called with cascade 0 and this pass's
 // one-cascade buffer, so the casters' own shadow pipelines draw here). It
-// reuses shadow.slang and the shadow map's depth format for that reason.
+// reuses shadow.slang and the shadow map's depth format for that reason; its
+// casters are culled on the CPU against the map, so the visible list
+// shadow.slang reads (R9.4) is the identity.
 // Re-rendered every frame: characters and other moving casters shelter too.
 // Cost: one depth-only pass at 512² of the casters within ~70 m.
 
@@ -92,6 +94,8 @@ private:
     struct Slot {
         rhi::GpuBuffer              cascades; // host-visible GpuCascades (cascade 0 only)
         InstanceBuffer              instances;
+        rhi::GpuBuffer              visible;  // host-visible identity list (VisibleInstance[])
+        std::uint32_t               visible_capacity = 0;
         VkDeviceAddress             instance_address = 0;
         std::vector<Draw>           draws;
         std::vector<ShadowCasterFn> extra;

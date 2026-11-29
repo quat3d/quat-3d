@@ -20,6 +20,7 @@ struct ComponentInspector<scene::Collider> {
 void register_collider_inspector(InspectorRegistry& registry) {
     registry.add({.name = "collider",
                   .order = 2200,
+                  .icon = icon::shield,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::Collider>(state, r, e, true);
         }});

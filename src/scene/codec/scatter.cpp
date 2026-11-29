@@ -33,7 +33,8 @@ std::expected<void, core::Error> register_scatter(ComponentRegistry& registry) {
                          .summary = "Seeded procedural placement of the entity's instanced mesh on the terrain",
                          .addable = true,
                          .writable = true,
-                         .order = 500};
+                         .order = 500,
+                         .after = {"instanced_mesh"}};
     codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
         const Scatter& sc = r.get<Scatter>(e);
         return json({{"seed", sc.seed},

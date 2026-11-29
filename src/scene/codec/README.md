@@ -29,21 +29,19 @@ own files and are called from here, for example `particle_json.cpp`,
 ## Canonical order
 
 `ComponentCodec::order` sets the order in which scene files, scripts and
-listings visit components. A component that refers to another one comes
-after it: a scatter after its instanced mesh, and a joint after the bodies.
-Engine components use steps of 100:
+listings visit components, and `ComponentCodec::after` names the components
+this one must come after: those its `apply` reads or refers to (a scatter
+after its instanced mesh, a rigid body after its collider, a joint after the
+body). Both are declared in the component's own file; there is no table to
+edit.
 
-| order | components |
-|---|---|
-| 100–800 | transform, primitive, material, instanced_mesh, scatter, point_light, dir_light, camera |
-| 850 | precipitation_view |
-| 900–1200 | collider, rigidbody, character, joint |
-| 1300–1600 | nav_agent, behavior, patrol, script |
-| 1700–2200 | terrain, grass, weather, particle_emitter, world_clock, net_replicated |
-| 2300–2800 | audio_source, audio_listener, animator, foot_ik, camera_rig, camera_rig_input |
-| 2850 | spline |
-| 2900 | mesh (read-only) |
+- Engine components use values from 100 up to 9999, each its own. Pick an
+  unused value that sorts after everything you list in `after`.
+- The registry refuses an order that contradicts an `after`, either way round
+  (`ComponentRegistry::add`). `EngineComponents.OrderMeetsEveryConstraint`
+  also checks that the values are distinct and that `transform` comes first.
+- To see the current order, list `scene.components` over the remote API, or
+  iterate `component_infos()`.
 
-To place a new engine component between two others, give it an unused value
-between theirs. Game components (G17.1) default to
-`ComponentCodec::k_default_order`, which comes after every engine component.
+Game components (G17.1) default to `ComponentCodec::k_default_order`, which
+comes after every engine component.

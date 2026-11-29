@@ -19,6 +19,7 @@ struct ComponentInspector<scene::AudioSource> {
 void register_audio_source_inspector(InspectorRegistry& registry) {
     registry.add({.name = "audio_source",
                   .order = 2500,
+                  .icon = icon::volume_2,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::AudioSource>(state, r, e, true);
         }});

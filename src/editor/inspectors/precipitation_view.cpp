@@ -30,6 +30,7 @@ struct ComponentInspector<scene::PrecipitationView> {
 void register_precipitation_view_inspector(InspectorRegistry& registry) {
     registry.add({.name = "precipitation_view",
                   .order = 750,
+                  .icon = icon::cloud,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::PrecipitationView>(state, r, e, true);
         }});

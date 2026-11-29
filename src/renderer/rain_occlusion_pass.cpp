@@ -1,5 +1,6 @@
 #include "engine/renderer/rain_occlusion_pass.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
@@ -98,6 +99,25 @@ RainOcclusionPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_inde
     auto address = slot.instances.upload(*device_, *allocator_, casters.instances);
     if (!address) return std::unexpected(address.error());
     slot.instance_address = *address;
+    // shadow.slang reads instances through a visible list (R9.4); every
+    // caster here was culled on the CPU, so it is the identity.
+    const auto count = static_cast<std::uint32_t>(casters.instances.size());
+    if (count > slot.visible_capacity) {
+        const std::uint32_t capacity = std::max(count, std::max(slot.visible_capacity * 2U, 256U));
+        auto buffer = allocator_->create_buffer(
+            VkDeviceSize{capacity} * sizeof(std::uint32_t),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            VMA_MEMORY_USAGE_AUTO,
+            VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
+        if (!buffer) return std::unexpected(buffer.error());
+        slot.visible = std::move(*buffer);
+        slot.visible_capacity = capacity;
+        auto* ids = static_cast<std::uint32_t*>(slot.visible.mapped());
+        for (std::uint32_t i = 0; i < capacity; ++i) ids[i] = i;
+        if (auto f = slot.visible.flush(); !f) return std::unexpected(f.error());
+    }
+    const VkDeviceAddress visible_address =
+        slot.visible_capacity > 0 ? rhi::buffer_device_address(device_->handle(), slot.visible) : 0;
     slot.draws.clear();
     for (const InstancedDraw& d : casters.draws) {
         if (d.mesh == nullptr || !d.mesh->valid() || d.instance_count == 0) continue;
@@ -122,7 +142,8 @@ RainOcclusionPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_inde
         rhi::buffer_device_address(device_->handle(), slot.cascades);
     (void)graph.add_pass("rain_occlusion", rhi::PassType::graphics)
         .writes(depth, rhi::ResourceUsage::depth_attachment)
-        .execute([this, &slot, depth, extent, cascades_address](rhi::PassContext& ctx) {
+        .execute([this, &slot, depth, extent, cascades_address,
+                  visible_address](rhi::PassContext& ctx) {
             const VkCommandBuffer cmd = ctx.cmd();
             VkRenderingAttachmentInfo att{};
             att.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -149,6 +170,7 @@ RainOcclusionPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_inde
                 ShadowPushConstants push{};
                 push.cascades = cascades_address;
                 push.instances = slot.instance_address;
+                push.visible = visible_address;
                 push.cascade = 0;
                 vkCmdPushConstants(cmd, pipeline_.layout(), VK_SHADER_STAGE_VERTEX_BIT, 0,
                                    sizeof(push), &push);
