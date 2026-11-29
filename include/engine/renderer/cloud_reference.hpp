@@ -126,6 +126,13 @@ namespace cloud_reference {
                                         float sky_trans, const glm::vec3& e_sun, float mu_sun,
                                         float sun_trans);
 
+// lib/cloud_upsample.slang: the limit stored for an open-sky cloud texel
+// and the class weight of a texel marched to `texel_km` for a pixel whose
+// scene lies at `pixel_km` (the depth-aware upsample, #157).
+inline constexpr float k_cloud_sky_limit_km = 6.0e4F;
+inline constexpr float k_cloud_class_range = 0.25F;
+[[nodiscard]] float class_weight(float texel_km, float pixel_km);
+
 } // namespace cloud_reference
 
 } // namespace engine::renderer

@@ -43,11 +43,16 @@ namespace engine::renderer {
 class CloudNoisePass;
 
 inline constexpr VkFormat cloud_color_format = VK_FORMAT_R16G16B16A16_SFLOAT;
-// The cloud depth (km) is sampled bilinearly (reprojection, composite):
-// R16F filtering is mandatory in Vulkan, R32F filtering is not (Apple GPUs
-// expose it only with supports32BitFloatFiltering). Half precision keeps
-// ~8 m at 10 km, and CLOUD_NO_DEPTH (1e4 km) is well inside its range.
-inline constexpr VkFormat cloud_depth_format = VK_FORMAT_R16_SFLOAT;
+// r: the cloud depth (km), sampled bilinearly by the reprojection; g: the
+// texel's depth class, the scene distance its march stopped at (km;
+// lib/cloud_upsample.slang), read per texel by the composite's depth-aware
+// upsample and the history rejection. RG16F filtering is mandatory in
+// Vulkan, RG32F filtering is not (Apple GPUs expose it only with
+// supports32BitFloatFiltering); storage needs the extended storage formats
+// (Device::require_extended_storage_formats). Half precision keeps ~8 m at
+// 10 km, and CLOUD_NO_DEPTH (1e4 km) and CLOUD_SKY_LIMIT_KM (6e4 km) are
+// inside its range.
+inline constexpr VkFormat cloud_depth_format = VK_FORMAT_R16G16_SFLOAT;
 // Weight of the current march in the temporal blend (~16 frames of history).
 inline constexpr float k_cloud_temporal_blend = 0.06F;
 

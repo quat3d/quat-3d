@@ -10,7 +10,13 @@
 // the current jittered march. Static views converge to the mean of many
 // jitter offsets; disocclusions and off-screen history fall back to the
 // current frame. The cloud depth is accumulated alongside (composite and
-// next frame's reprojection use it).
+// next frame's reprojection use it). History of another depth class (the
+// texel marched to the sky last frame and to a surface now, or the reverse:
+// a silhouette moved across it) is rejected, so a silhouette's edge is never
+// blended with the cloud behind it (#157, lib/cloud_upsample.slang); the
+// class itself is this frame's.
+
+import cloud_upsample;
 
 static const float CLOUD_NO_DEPTH = 1.0e4;
 
@@ -26,12 +32,12 @@ struct CloudTemporal {
 ConstantBuffer<CloudTemporal> g_temporal;
 
 Texture2D    g_current;       // rgba16f (march output)
-Texture2D    g_current_depth; // r16f (km)
+Texture2D    g_current_depth; // rg16f: cloud depth (km), depth class (km)
 Texture2D    g_history;       // rgba16f (last frame's output)
-Texture2D    g_history_depth; // r16f (km)
+Texture2D    g_history_depth; // rg16f, as g_current_depth
 SamplerState g_sampler;       // bilinear, clamp
 [format("rgba16f")] RWTexture2D<float4> g_out;
-[format("r16f")] RWTexture2D<float>     g_out_depth;
+[format("rg16f")] RWTexture2D<float2>   g_out_depth;
 
 float4 mul_cols4(float4 cols[4], float4 v) {
     return cols[0] * v.x + cols[1] * v.y + cols[2] * v.z + cols[3] * v.w;
@@ -44,7 +50,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     if (int(tid.x) >= size.x || int(tid.y) >= size.y) return;
     int2 coord = int2(tid.xy);
     float4 cur = g_current.Load(int3(coord, 0));
-    float cur_depth = g_current_depth.Load(int3(coord, 0)).r;
+    float2 cur_dc = g_current_depth.Load(int3(coord, 0)).rg;
+    float cur_depth = cur_dc.r;
+    float cur_class = cur_dc.g;
 
     // Neighbourhood statistics (mean and standard deviation) of the current
     // march, for variance clipping of the history.
@@ -83,7 +91,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float4 clip = mul_cols4(g_temporal.prev_view_proj, float4(world, 1.0));
         if (clip.w > 0.0) {
             float2 prev_uv = clip.xy / clip.w * 0.5 + 0.5;
-            if (all(prev_uv >= 0.0) && all(prev_uv <= 1.0)) {
+            // The history texel's class, unfiltered: blending classes is
+            // what the rejection prevents.
+            int2 prev_texel = clamp(int2(prev_uv * float2(size)), int2(0, 0), size - 1);
+            float hist_class = g_history_depth.Load(int3(prev_texel, 0)).g;
+            if (all(prev_uv >= 0.0) && all(prev_uv <= 1.0) &&
+                cloud_class_weight(hist_class, cur_class) > 0.0) {
                 float4 hist = g_history.SampleLevel(g_sampler, prev_uv, 0.0);
                 hist.rgb *= g_temporal.drift.w; // last frame's units -> this frame's
                 // The depth history is clipped to the neighbourhood's range like
@@ -99,5 +112,5 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         }
     }
     g_out[coord] = max(result, float4(0.0, 0.0, 0.0, 0.0));
-    g_out_depth[coord] = result_depth;
+    g_out_depth[coord] = float2(result_depth, cur_class);
 }

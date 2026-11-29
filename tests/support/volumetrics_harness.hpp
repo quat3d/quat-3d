@@ -5,6 +5,7 @@
 // headless for a camera over an empty (sky-only) or flat-depth scene, frame
 // after frame with the temporal histories alive, and reads the results back.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -42,6 +43,10 @@ struct VolumetricsScene {
     glm::vec3  ground_albedo = engine::renderer::k_cloud_ground_albedo;
     VkExtent2D extent{320, 180};
     float      scene_depth = 1.0F; // depth-buffer value everywhere (1 = sky)
+    // An occluder: the pixels left of column `occluder_x` (0 = none) hold
+    // depth `occluder_depth` instead, a hard vertical silhouette.
+    std::uint32_t occluder_x = 0;
+    float         occluder_depth = 1.0F;
     bool       atmosphere = true;  // aerial perspective + clouds
     // Fog (R13.3): runs FogPass when `fog` is set.
     bool                                       fog = false;
@@ -135,14 +140,55 @@ public:
                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         const float clear_depth = scene.scene_depth;
         const glm::vec4 bg = scene.background;
+        // The occluder's depth texels, copied over the cleared depth.
+        const std::uint32_t occ_w = std::min(scene.occluder_x, scene.extent.width);
+        VkBuffer occ_buffer = VK_NULL_HANDLE;
+        if (occ_w > 0) {
+            const std::size_t n = static_cast<std::size_t>(occ_w) * scene.extent.height;
+            auto buf = g.allocator.create_staging_buffer(n * sizeof(float));
+            if (!buf) return std::unexpected(buf.error());
+            std::vector<float> texels(n, scene.occluder_depth);
+            std::memcpy(buf->mapped(), texels.data(), n * sizeof(float));
+            if (auto f = buf->flush(0, n * sizeof(float)); !f) return std::unexpected(f.error());
+            occluder_ = std::move(*buf);
+            occ_buffer = occluder_->handle();
+        }
+        const VkExtent2D extent = scene.extent;
         (void)graph.add_pass("test_clear", engine::rhi::PassType::transfer)
             .writes(depth, engine::rhi::ResourceUsage::transfer_dst)
             .writes(hdr, engine::rhi::ResourceUsage::transfer_dst)
-            .execute([depth, hdr, clear_depth, bg](engine::rhi::PassContext& ctx) {
+            .execute([depth, hdr, clear_depth, bg, occ_buffer, occ_w,
+                      extent](engine::rhi::PassContext& ctx) {
                 const VkClearDepthStencilValue dv{clear_depth, 0};
                 const VkImageSubresourceRange dr{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
-                vkCmdClearDepthStencilImage(ctx.cmd(), ctx.resolve(depth).image,
+                const VkImage depth_image = ctx.resolve(depth).image;
+                vkCmdClearDepthStencilImage(ctx.cmd(), depth_image,
                                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &dv, 1, &dr);
+                if (occ_buffer != VK_NULL_HANDLE) {
+                    // The clear before the copy (both transfer writes).
+                    VkImageMemoryBarrier2 b{};
+                    b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                    b.srcStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT;
+                    b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                    b.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+                    b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                    b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                    b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                    b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    b.image = depth_image;
+                    b.subresourceRange = dr;
+                    VkDependencyInfo dep{};
+                    dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+                    dep.imageMemoryBarrierCount = 1;
+                    dep.pImageMemoryBarriers = &b;
+                    vkCmdPipelineBarrier2(ctx.cmd(), &dep);
+                    VkBufferImageCopy region{};
+                    region.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+                    region.imageExtent = {occ_w, extent.height, 1};
+                    vkCmdCopyBufferToImage(ctx.cmd(), occ_buffer, depth_image,
+                                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                }
                 const VkClearColorValue cv{{bg.r, bg.g, bg.b, bg.a}};
                 const VkImageSubresourceRange cr{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
                 vkCmdClearColorImage(ctx.cmd(), ctx.resolve(hdr).image,
@@ -270,6 +316,9 @@ private:
     float     prev_pre_exposure_ = 1.0F;
     glm::vec2 prev_anchor_{0.0F};
     bool      has_prev_ = false;
+    // The occluder's depth upload, kept until the next frame's (the render
+    // waits for its graph, so one frame is the lifetime it needs).
+    std::optional<engine::rhi::GpuBuffer> occluder_;
 };
 
 // Writes an RGBA16F image as a tonemapped (Reinhard, sRGB-ish gamma) PPM —

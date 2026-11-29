@@ -14,13 +14,16 @@
 // the camera and the clouds' transmittance-weighted depth.
 //
 // Output: g_cloud rgb = luminance (per unit extra-atmospheric solar
-// irradiance, the sky-view LUT unit), a = transmittance; g_cloud_depth = the
-// transmittance-weighted cloud distance in km (CLOUD_NO_DEPTH when clear).
+// irradiance, the sky-view LUT unit), a = transmittance; g_cloud_depth r = the
+// transmittance-weighted cloud distance in km (CLOUD_NO_DEPTH when clear),
+// g = the scene distance the march stopped at, the texel's depth class for
+// the upsample (CLOUD_SKY_LIMIT_KM for the open sky; lib/cloud_upsample.slang).
 
 import atmosphere;
 import aerial_perspective;
 import cloud_noise;
 import clouds;
+import cloud_upsample;
 import cirrus;
 
 static const float CLOUD_NO_DEPTH = 1.0e4;
@@ -46,7 +49,7 @@ Texture3D    g_ap;
 SamplerState g_lut_sampler; // bilinear, clamp
 Texture2D    g_depth;       // full-resolution scene depth
 [format("rgba16f")] RWTexture2D<float4> g_cloud;
-[format("r16f")] RWTexture2D<float>     g_cloud_depth;
+[format("rg16f")] RWTexture2D<float2>   g_cloud_depth;
 
 float4 mul_cols4(float4 cols[4], float4 v) {
     return cols[0] * v.x + cols[1] * v.y + cols[2] * v.z + cols[3] * v.w;
@@ -138,5 +141,5 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         lum = lum * ap.a + ap.rgb * (1.0 - trans);
     }
     g_cloud[coord] = float4(lum, trans);
-    g_cloud_depth[coord] = depth;
+    g_cloud_depth[coord] = float2(depth, min(limit, CLOUD_SKY_LIMIT_KM));
 }

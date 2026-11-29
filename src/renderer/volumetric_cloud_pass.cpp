@@ -1,7 +1,8 @@
 #include "engine/renderer/volumetric_cloud_pass.hpp"
 
-#include <cmath>
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -144,6 +145,10 @@ VolumetricCloudPass::create(const rhi::Device& device, rhi::GpuAllocator& alloca
                             rhi::PipelineCache& cache, const std::string& cooked_shader_dir,
                             std::shared_ptr<CloudHistory> history) {
     if (!history) return fail("volumetric clouds: no history");
+    const std::array<VkFormat, 1> extended{cloud_depth_format};
+    if (auto ok = device.require_extended_storage_formats(extended, "volumetric clouds"); !ok) {
+        return std::unexpected(ok.error());
+    }
     VolumetricCloudPass out;
     out.device_ = &device;
     out.allocator_ = &allocator;
