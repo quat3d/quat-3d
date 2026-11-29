@@ -484,6 +484,9 @@ pub struct MaterialValues {
     /// Roughness of the lacquer layer, 0..1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clearcoat_roughness: Option<f64>,
+    /// Light let through thin surfaces lit from behind (leaves, grass), 0..1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diffuse_transmission: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
