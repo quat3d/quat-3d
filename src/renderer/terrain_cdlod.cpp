@@ -148,6 +148,21 @@ TerrainCdlod::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!ib) return std::unexpected(ib.error());
     out.indices_ = std::move(*ib);
 
+    // Draws are recorded as count draws (count 1) where the device has
+    // drawIndirectCount. Lavapipe (Mesa 25.2) applies the count buffer of a
+    // preceding vkCmdDraw*IndirectCount in the command buffer to later plain
+    // indirect draws: after a mesh caster the culler emptied (count 0), the
+    // terrain's plain indirect draws drew nothing. A count draw states its
+    // count every time, so no earlier draw's state can leak into it.
+    out.count_draws_ = device.indirect_caps().count;
+    if (out.count_draws_) {
+        const std::uint32_t one = 1;
+        auto cb = rhi::upload_device_buffer(allocator, transfer, &one, sizeof(one),
+                                            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+        if (!cb) return std::unexpected(cb.error());
+        out.draw_count_one_ = std::move(*cb);
+    }
+
     auto bb = storage_buffer(allocator,
                              VkDeviceSize{gpu::max_pages} * terrain::page_bounds_entries *
                                  sizeof(glm::vec2),
@@ -465,8 +480,14 @@ void TerrainCdlod::bind(VkCommandBuffer cmd, VkPipelineLayout layout,
 void TerrainCdlod::draw(VkCommandBuffer cmd, std::uint32_t view, std::uint32_t bucket) const {
     const VkDeviceSize offset =
         VkDeviceSize{view} * sizeof(gpu::ViewDrawsGpu) + VkDeviceSize{bucket} * sizeof(gpu::DrawCommandGpu);
-    vkCmdDrawIndexedIndirect(cmd, ring_[ring_index_].draws.handle(), offset, 1,
-                             sizeof(gpu::DrawCommandGpu));
+    if (count_draws_) {
+        vkCmdDrawIndexedIndirectCount(cmd, ring_[ring_index_].draws.handle(), offset,
+                                      draw_count_one_.handle(), 0, 1,
+                                      sizeof(gpu::DrawCommandGpu));
+    } else {
+        vkCmdDrawIndexedIndirect(cmd, ring_[ring_index_].draws.handle(), offset, 1,
+                                 sizeof(gpu::DrawCommandGpu));
+    }
 }
 
 std::optional<std::uint32_t> TerrainCdlod::patch_count() const {

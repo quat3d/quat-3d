@@ -417,7 +417,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
             std::fprintf(stderr, "[warn] hi-z pass: %s\n", h.error().message.c_str());
         }
     }
-    std::vector<engine::renderer::ShadowCasterFn> extra_casters;
+    std::vector<engine::renderer::ShadowCaster> extra_casters;
     if (in.terrain != nullptr && csm.enabled) {
         if (auto fn = in.terrain->shadow_casters(fs.shadow_cull_view_proj, cam.position,
                                                  in.terrain_anchor)) {

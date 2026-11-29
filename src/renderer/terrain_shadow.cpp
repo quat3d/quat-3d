@@ -105,14 +105,22 @@ TerrainPass::create_shadow_pipeline(rhi::PipelineCache& cache,
     return {};
 }
 
-ShadowCasterFn TerrainPass::shadow_casters(const glm::mat4& /*cull_view_proj*/,
-                                           const glm::vec3& camera_pos,
-                                           const glm::vec3& /*anchor*/) {
+ShadowCaster TerrainPass::shadow_casters(const glm::mat4& /*cull_view_proj*/,
+                                         const glm::vec3& camera_pos,
+                                         const glm::vec3& /*anchor*/) {
     if (!shadow_selected_) return {};
-    return [this, camera_pos](VkCommandBuffer cmd, std::uint32_t cascade,
-                              VkDeviceAddress cascades) {
+    ShadowCaster out;
+    out.record = [this, camera_pos](VkCommandBuffer cmd, std::uint32_t cascade,
+                                    VkDeviceAddress cascades) {
         record_shadow(cmd, cascade, cascades, camera_pos);
     };
+    // The cascades draw this frame's selection: after terrain_lod_select,
+    // with its writes visible to the indirect and vertex reads.
+    const TerrainCdlod::Outputs sel = cdlod_.outputs();
+    out.reads = {{sel.draws, rhi::ResourceUsage::buffer_read_indirect},
+                 {sel.patches, rhi::ResourceUsage::buffer_read_vertex},
+                 {sel.offsets, rhi::ResourceUsage::buffer_read_vertex}};
+    return out;
 }
 
 void TerrainPass::record_shadow(VkCommandBuffer cmd, std::uint32_t cascade,

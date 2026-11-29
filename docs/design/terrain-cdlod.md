@@ -63,7 +63,14 @@ culling; Hi-Z occlusion is R27.2.2. Selected nodes (and Strugar's
 partially-subdivided quadrants) become 16×16-quad **patches** in per-bucket
 instance ranges with one indirect draw each: a bucket per loaded tile (so the
 tile's material descriptors keep working) plus one far bucket. Every bucket
-draws the same instanced patch mesh with `vkCmdDrawIndexedIndirect`.
+draws the same instanced patch mesh with one indexed indirect draw, recorded
+as a count draw (count 1) where the device has `drawIndirectCount`: lavapipe
+(Mesa 25.2) applies the count buffer of an earlier `vkCmdDraw*IndirectCount`
+in the command buffer to later plain indirect draws, so after a mesh caster
+the GPU culler emptied, plain terrain draws drew nothing (the
+`mountain-forest` meadow lost its hill shadow). The shadow cascades declare
+the selection's outputs as graph reads (`ShadowCaster::reads`), so they are
+ordered after, and synchronised with, `terrain_lod_select`.
 
 `terrain::cdlod_roots` / `cdlod_select` is the deterministic CPU reference the
 GPU selection is tested against (`GpuTerrainCdlod.SelectionMatchesTheCpuReference`).

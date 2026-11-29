@@ -159,12 +159,14 @@ public:
     // This frame's sun-shadow casters (R12): the patches add_to_graph
     // selected for the caster volume, at the camera's LOD (identical surfaces,
     // no acne from a mismatch). Hand the result to ShadowPass::add_to_graph as
-    // an extra caster; valid this frame only. Empty when add_to_graph had no
-    // caster volume or nothing to draw. The arguments are kept for callers;
-    // the volume is the one add_to_graph was given.
-    [[nodiscard]] ShadowCasterFn shadow_casters(const glm::mat4& cull_view_proj,
-                                                const glm::vec3& camera_pos,
-                                                const glm::vec3& anchor);
+    // an extra caster; valid this frame only. It declares the selection's
+    // outputs as reads, so the cascades are ordered after (and synchronised
+    // with) terrain_lod_select. Empty when add_to_graph had no caster volume
+    // or nothing to draw. The arguments are kept for callers; the volume is
+    // the one add_to_graph was given.
+    [[nodiscard]] ShadowCaster shadow_casters(const glm::mat4& cull_view_proj,
+                                              const glm::vec3& camera_pos,
+                                              const glm::vec3& anchor);
 
     // Selection outputs and page table of this frame (tests).
     [[nodiscard]] const TerrainCdlod& cdlod() const { return cdlod_; }

@@ -182,6 +182,9 @@ private:
     std::unique_ptr<detail::ComputeKernel> bounds_reduce_; // 2x2 reductions
     std::unique_ptr<rhi::DescriptorSetLayout> draw_layout_;
     rhi::GpuBuffer                 indices_;
+    // A constant draw count of 1 for count draws (see draw()).
+    rhi::GpuBuffer                 draw_count_one_;
+    bool                           count_draws_ = false;
     rhi::GpuBuffer                 bounds_buffer_;
     rhi::GpuImage                  dummy_image_;
     rhi::ImageView                 dummy_view_;

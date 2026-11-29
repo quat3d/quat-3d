@@ -212,7 +212,7 @@ std::expected<CascadedShadows, core::Error>
 ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
                          const CsmSettings& settings, const HiZTargets* hiz,
                          const InstancedDrawList& casters,
-                         std::span<const ShadowCasterFn> extra_casters) {
+                         std::span<const ShadowCaster> extra_casters) {
     if (device_ == nullptr) return fail("shadow pass: not created");
     const CsmSettings s = settings.sanitized();
     if (!s.enabled) return CascadedShadows{};
@@ -333,6 +333,9 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
     depth_pass.reads(out.cascades, rhi::ResourceUsage::buffer_read_vertex)
         .writes(out.shadow_map, rhi::ResourceUsage::depth_attachment);
     culler_.declare_reads(depth_pass);
+    for (const ShadowCaster& extra : frame_extra_) {
+        for (const auto& [resource, usage] : extra.reads) depth_pass.reads(resource, usage);
+    }
     if (fallback.valid()) depth_pass.reads(fallback, rhi::ResourceUsage::sampled);
     depth_pass.execute([this, count](rhi::PassContext& ctx) { record_cascades(ctx.cmd(), count); });
     if (auto r = add_translucent_pass(graph, out, count, fallback); !r) {
@@ -382,8 +385,8 @@ void ShadowPass::record_cascades(VkCommandBuffer cmd, std::uint32_t count) const
             // The cascade's surviving instances, one indirect command per submesh.
             culler_.draw(cmd, c, fd.draw);
         }
-        for (const ShadowCasterFn& extra : frame_extra_) {
-            if (extra) extra(cmd, c, cascades_address_);
+        for (const ShadowCaster& extra : frame_extra_) {
+            if (extra) extra.record(cmd, c, cascades_address_);
         }
         // Alpha-tested casters after the opaque ones (no early depth test).
         draw_material_casters(cmd, masked_pipeline_, frame_masked_, c);
