@@ -143,7 +143,7 @@ struct GBufferOut {
     float2 normal    : SV_Target1;
     float4 material  : SV_Target2; // r metallic, g roughness, b occlusion, a mask
     float2 clearcoat : SV_Target3;
-    float4 emissive  : SV_Target4; // terrain emits nothing
+    float4 emissive  : SV_Target4; // terrain emits nothing; a = 0: no diffuse transmission
     float2 velocity  : SV_Target5;
 }
 

@@ -20,6 +20,7 @@
 __exported import material;
 __exported import seasonal;
 import instancing;
+import demote;
 import pbr;
 import velocity;
 
@@ -56,10 +57,10 @@ public struct GBufferPushConstants {
     // negative when the scene has no season.
     public float           season_phase;
     public PrevPosition*   prev_positions; // per draw: one per vertex (skinned draws)
+    public uint            frame;          // frame counter: the LOD crossfade dither (R9.4.2)
     // Hashed alpha test seed (lib/alpha_test.slang): < 0 plain cutoff test,
     // >= 0 hashed with this per-frame seed (a temporal resolve is on).
-    public float           alpha_hash;
-    public uint            pad2;           // camera is 16-byte aligned
+    public float           alpha_hash;     // camera is 16-byte aligned after it
     // xyz = camera position, w = 1; for an orthographic view w = 0 and xyz is
     // the unit direction toward the camera.
     public float4          camera;
@@ -85,14 +86,23 @@ public struct GBufferVsOut {
     public float2 uv        : TEXCOORD0;
     public float4 cur_clip  : CUR_CLIP;  // = clip, interpolated as a plain varying
     public float4 prev_clip : PREV_CLIP; // last frame's clip position (unjittered)
-    // 1 when the instance transform mirrors (det < 0): its winding is reversed.
-    public nointerpolation float mirrored : TEXCOORD1;
+    // Bit 0: the instance transform mirrors (det < 0), its winding is
+    // reversed. Bits 16..31: its LOD crossfade share (VisibleInstance::fade,
+    // R9.4.2) as unorm16, bit 1 its sign. One varying every pipeline reads
+    // (a crossfade-only one would go unread by the solid pipelines).
+    public nointerpolation uint instance_flags : TEXCOORD1;
     // The object-space position: the hashed alpha test's domain
     // (lib/alpha_test.slang) and seasonal foliage's leaf cells
     // (lib/seasonal.slang); and the instance's hash (its phase spread and
     // leaf salt).
     public float3 object_pos : TEXCOORD2;
     public nointerpolation float instance_hash : TEXCOORD3;
+
+    public bool mirrored() { return (instance_flags & 1u) != 0; }
+    public float lod_fade() {
+        float share = float(instance_flags >> 16) / 65535.0;
+        return (instance_flags & 2u) != 0 ? -share : share;
+    }
 }
 
 public struct GBufferOut {
@@ -100,12 +110,13 @@ public struct GBufferOut {
     public float2 normal    : SV_Target1;   // oct-encoded world normal
     public float4 material  : SV_Target2;   // r metallic, g roughness, b occlusion
     public float2 clearcoat : SV_Target3;   // r coat strength, g coat perceptual roughness
-    public float4 emissive  : SV_Target4;   // rgb emitted radiance (linear HDR)
+    public float4 emissive  : SV_Target4;   // rgb emitted radiance (linear HDR), a diffuse transmission
     public float2 velocity  : SV_Target5;   // uv motion (lib/velocity.slang)
 }
 
 public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
-    const uint instance = pc.visible[instance_index()].index;
+    const VisibleInstance visible = pc.visible[instance_index()];
+    const uint instance = visible.index;
     InstanceData inst = pc.instances[instance];
     GBufferVsOut o;
     float4 world = inst.world_position(input.position);
@@ -126,10 +137,35 @@ public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
     float4 t = inst.world_tangent(input.tangent);
     o.world_t = float4(normalize(t.xyz), t.w);
     o.uv = input.uv;
-    o.mirrored = inst.normal_c0.w < 0.0 ? 1.0 : 0.0; // sign(det M), see InstanceData
+    // sign(det M), see InstanceData; the fade as unorm16 plus its sign bit.
+    o.instance_flags = (inst.normal_c0.w < 0.0 ? 1u : 0u) |
+                       ((asuint(visible.fade) >> 31) << 1) |
+                       (uint(round(saturate(abs(visible.fade)) * 65535.0)) << 16);
     o.object_pos = input.position;
     o.instance_hash = seasonal_instance_hash(inst.world_position(float3(0.0, 0.0, 0.0)).xyz);
     return o;
+}
+
+// LOD crossfade (R9.4.2, engine/renderer/instance_lod.hpp): an instance
+// blending between two levels is drawn at both, each keeping the pixels its
+// complementary dither selects. Solid draws use LodSolid (no test: their
+// SPIR-V keeps early depth testing); the fading draws, LodDithered.
+public interface ILodFade {
+    // Discards the fragment the crossfade hides. Fragment stage only.
+    static void test(GBufferVsOut input);
+}
+
+public struct LodSolid : ILodFade {
+    public static void test(GBufferVsOut input) {}
+}
+
+public struct LodDithered : ILodFade {
+    public static void test(GBufferVsOut input) {
+        // SV_Position holds the pixel centre in the fragment stage.
+        if (!lod_dither_keep(input.lod_fade(), lod_dither_noise(floor(input.clip.xy), pc.frame))) {
+            demote_fragment();
+        }
+    }
 }
 
 // Component-wise sign that maps zero to +1 (octahedral encoding convention).
@@ -184,7 +220,7 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
     // tangent frame flips with it, keeping the normal map's handedness).
     // SV_IsFrontFace follows screen winding; a mirrored instance's outside
     // faces wind clockwise, so they arrive as back faces.
-    bool outside = front_face != (input.mirrored > 0.5);
+    bool outside = front_face != input.mirrored();
     float3 n = normalize(input.world_n);
     if (!outside && (g_material.params.flags & MATERIAL_DOUBLE_SIDED) != 0) {
         n = -n;
@@ -203,7 +239,7 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
     o.normal    = oct_encode(world_n);
     o.material  = float4(saturate(s.metallic), roughness, saturate(s.occlusion), 1.0);
     o.clearcoat = float2(saturate(s.clearcoat), coat_roughness);
-    o.emissive  = float4(max(s.emissive, float3(0.0)), 0.0);
+    o.emissive  = float4(max(s.emissive, float3(0.0)), saturate(s.transmission));
     o.velocity  = surface_velocity(input.cur_clip, input.prev_clip, pc.jitter_ndc);
     return o;
 }

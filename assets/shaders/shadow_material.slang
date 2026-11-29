@@ -8,6 +8,10 @@
 //     the sun through;
 //   * fragment_seasonal — seasonal foliage casters (R25.2): the GBuffer's
 //     leaf drop (lib/seasonal.slang), so fallen leaves cast no shadow;
+//   * fragment_masked_dithered / fragment_seasonal_dithered — the same
+//     casters fading out over the last metres of their caster distance
+//     (R9.4.2): the dither discard composes with the alpha test and the leaf
+//     drop, as the GBuffer's *_dithered entry points compose it;
 //   * fragment_translucent — transmissive (glass) and alpha-blended casters
 //     into the translucency map instead of the depth cascades: each surface
 //     the light crosses multiplies its transmittance into rgb, alpha keeps the
@@ -34,6 +38,7 @@
 
 import alpha_test;
 import csm;
+import demote;
 import instancing;
 import material;
 import seasonal;
@@ -49,7 +54,7 @@ struct PushConstants {
     uint          cascade;
     uint          alpha_hash; // 1: hashed alpha test (lib/alpha_test.slang), fixed seed
     float         season_phase; // year phase for seasonal casters (< 0: no season)
-    uint          pad1;
+    uint          frame; // frame counter: the caster-distance fade dither (R9.4.2)
 }
 [[vk::push_constant]] PushConstants pc;
 
@@ -109,20 +114,59 @@ MaskedVsOut vertex_masked(MaskedVsIn input) {
     return o;
 }
 
+// The caster-distance fade (R9.4.2): discards the texels the dither hides.
+// `clip` is SV_Position in the fragment stage (the texel centre).
+void caster_fade_test(float4 clip, float fade) {
+    if (!lod_dither_keep(fade, lod_dither_noise(floor(clip.xy), pc.frame))) demote_fragment();
+}
+
 // Depth-only alpha-tested caster: nothing is written but depth. The same
 // coverage as the GBuffer: hashed (fixed seed) when the GBuffer hashes.
-[shader("fragment")]
-void fragment_masked(MaskedVsOut input) {
-    float alpha = material_base_color(g_params, g_base_color, g_samp, input.uv).a;
+void masked_caster_test(float2 uv, float3 object_pos) {
+    float alpha = material_base_color(g_params, g_base_color, g_samp, uv).a;
     AlphaTestInput alpha_input;
-    alpha_input.object_pos = input.object_pos;
+    alpha_input.object_pos = object_pos;
     alpha_input.seed = pc.alpha_hash != 0 ? 0.0 : -1.0;
     AlphaMasked::test(alpha, g_params.alpha_cutoff, alpha_input);
 }
 
+[shader("fragment")]
+void fragment_masked(MaskedVsOut input) {
+    masked_caster_test(input.uv, input.object_pos);
+}
+
+// The same, fading out over the last metres of the caster distance (R9.4.2,
+// shadow.slang fragment_dithered).
+struct MaskedDitherVsOut {
+    float4 clip       : SV_Position;
+    float2 uv         : TEXCOORD0;
+    nointerpolation float fade : TEXCOORD1;
+    float3 object_pos : TEXCOORD2; // hashed alpha test domain
+}
+
+[shader("vertex")]
+MaskedDitherVsOut vertex_masked_dithered(MaskedVsIn input) {
+    VisibleInstance visible = pc.visible[instance_index()];
+    InstanceData inst = pc.instances[visible.index];
+    MaskedDitherVsOut o;
+    o.clip = csm_mul(pc.cascades[0], pc.cascade, inst.world_position(input.position));
+    o.uv = input.uv;
+    o.fade = visible.fade;
+    o.object_pos = input.position;
+    return o;
+}
+
+[shader("fragment")]
+void fragment_masked_dithered(MaskedDitherVsOut input) {
+    masked_caster_test(input.uv, input.object_pos);
+    caster_fade_test(input.clip, input.fade); // after the sampling: the dither last
+}
+
 // Seasonal foliage casters (R25.2, lib/seasonal.slang): the alpha test, then
 // the same leaf drop as the GBuffer's fragment_seasonal, so fallen leaves
-// cast no shadow.
+// cast no shadow. The *_dithered pair adds the caster-distance fade, as the
+// GBuffer's fragment_seasonal_dithered adds the LOD crossfade: each discard
+// is the same test in both passes.
 struct SeasonalVsOut {
     float4 clip : SV_Position;
     float2 uv   : TEXCOORD0;
@@ -130,9 +174,7 @@ struct SeasonalVsOut {
     nointerpolation float instance_hash : TEXCOORD2;
 }
 
-[shader("vertex")]
-SeasonalVsOut vertex_seasonal(MaskedVsIn input) {
-    InstanceData inst = pc.instances[pc.visible[instance_index()].index];
+SeasonalVsOut seasonal_vertex(MaskedVsIn input, InstanceData inst) {
     SeasonalVsOut o;
     o.clip = csm_mul(pc.cascades[0], pc.cascade, inst.world_position(input.position));
     o.uv = input.uv;
@@ -141,8 +183,8 @@ SeasonalVsOut vertex_seasonal(MaskedVsIn input) {
     return o;
 }
 
-[shader("fragment")]
-void fragment_seasonal(SeasonalVsOut input) {
+// The material's alpha mode, then the leaf drop.
+void seasonal_caster_test(SeasonalVsOut input) {
     float alpha = material_base_color(g_params, g_base_color, g_samp, input.uv).a;
     if ((g_params.flags & MATERIAL_ALPHA_MASK) != 0) {
         AlphaTestInput alpha_input;
@@ -155,6 +197,36 @@ void fragment_seasonal(SeasonalVsOut input) {
     s.object_pos = input.object_pos;
     s.instance_hash = input.instance_hash;
     SeasonalFoliage::drop(g_params, s);
+}
+
+[shader("vertex")]
+SeasonalVsOut vertex_seasonal(MaskedVsIn input) {
+    return seasonal_vertex(input, pc.instances[pc.visible[instance_index()].index]);
+}
+
+[shader("fragment")]
+void fragment_seasonal(SeasonalVsOut input) {
+    seasonal_caster_test(input);
+}
+
+struct SeasonalDitherVsOut {
+    SeasonalVsOut seasonal;
+    nointerpolation float fade : TEXCOORD3;
+}
+
+[shader("vertex")]
+SeasonalDitherVsOut vertex_seasonal_dithered(MaskedVsIn input) {
+    VisibleInstance visible = pc.visible[instance_index()];
+    SeasonalDitherVsOut o;
+    o.seasonal = seasonal_vertex(input, pc.instances[visible.index]);
+    o.fade = visible.fade;
+    return o;
+}
+
+[shader("fragment")]
+void fragment_seasonal_dithered(SeasonalDitherVsOut input) {
+    seasonal_caster_test(input.seasonal);
+    caster_fade_test(input.seasonal.clip, input.fade); // after the sampling: the dither last
 }
 
 // Cosine-weighted hemispherical average of the dielectric Fresnel

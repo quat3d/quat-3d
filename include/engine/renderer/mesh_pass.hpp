@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -43,10 +44,13 @@
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/instance_cull_pass.hpp"
+#include "engine/renderer/instance_lod_history.hpp"
+#include "engine/renderer/lod_settings.hpp"
 #include "engine/renderer/material_pipelines.hpp"
 #include "engine/renderer/velocity.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
+#include "engine/rhi/push_constants.hpp"
 #include "engine/rhi/render_graph.hpp"
 
 namespace engine::rhi {
@@ -96,18 +100,20 @@ struct GBufferTargets {
 // material shader, ROADMAP A6, otherwise); `alpha` picks the opaque, the
 // alpha-tested (glTF MASK) or the seasonal-foliage (alpha test + leaf drop and
 // colour ramp, R25.2) entry point of the built-in program. The two cut-out
-// modes draw after the opaque one.
+// modes draw after the opaque one. `dithered` picks its LOD-crossfade twin
+// (R9.4.2), which draws the instances blending between two levels.
 enum class GBufferAlphaMode : std::uint8_t { opaque, masked, seasonal };
 struct GBufferVariant {
     std::string      module;
     GBufferAlphaMode alpha = GBufferAlphaMode::opaque;
+    bool             dithered = false;
 
     [[nodiscard]] auto operator<=>(const GBufferVariant&) const = default;
 };
 [[nodiscard]] GBufferVariant gbuffer_variant(const asset::MaterialAsset& material);
 
 // Push-constant block, mirrors GBufferPushConstants in lib/gbuffer_common.slang
-// (192 bytes): the jittered view-projection, last frame's unjittered one, the
+// (208 bytes): the jittered view-projection, last frame's unjittered one, the
 // device addresses of the InstanceData and InstanceMotion arrays, this frame's
 // jitter, the material clock and the camera (materials' view direction), all
 // per pass; and, per draw, the address of last frame's skinned positions
@@ -125,25 +131,28 @@ struct GBufferPushConstants {
     float           time = 0.0F; // material clock, seconds
     float           season_phase = -1.0F; // year phase (seasonal materials); < 0: no season
     VkDeviceAddress prev_positions = 0; // per draw
+    std::uint32_t   frame = 0;   // frame counter: the LOD crossfade dither (R9.4.2)
     // Hashed alpha test (lib/alpha_test.slang, R26.3): < 0 plain cutoff,
     // >= 0 hashed with this per-frame seed.
-    float           alpha_hash = -1.0F;
-    std::uint32_t   pad2 = 0; // camera is 16-byte aligned
+    float           alpha_hash = -1.0F; // camera is 16-byte aligned after it
     // xyz = camera position, w = 1; orthographic: xyz = unit direction toward
     // the camera, w = 0.
     glm::vec4       camera{0.0F, 0.0F, 0.0F, 1.0F};
 };
+static_assert(sizeof(GBufferPushConstants) <= rhi::required_push_constant_bytes,
+              "over the push-constant budget (engine/rhi/push_constants.hpp)");
 static_assert(sizeof(GBufferPushConstants) == 208, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, instances) == 128, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, visible) == 144, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, has_prev_positions) == 164,
               "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, time) == 168, "must match gbuffer_common.slang");
-static_assert(offsetof(GBufferPushConstants, alpha_hash) == 184, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, alpha_hash) == 188, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, season_phase) == 172,
               "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, prev_positions) == 176,
               "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, frame) == 184, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, camera) == 192, "must match gbuffer_common.slang");
 
 class MeshPass {
@@ -151,7 +160,8 @@ public:
     [[nodiscard]] static std::expected<MeshPass, core::Error>
     create(const rhi::Device& device, rhi::GpuAllocator& allocator,
            rhi::PipelineCache& cache, const rhi::TransferContext& transfer,
-           const std::string& cooked_shader_dir);
+           const std::string& cooked_shader_dir,
+           std::shared_ptr<InstanceLodHistory> lod_history = nullptr);
 
     MeshPass() = default;
     MeshPass(MeshPass&&) noexcept = default;
@@ -187,6 +197,18 @@ public:
     // sampler when it changes; call between frames of this pass's slot.
     [[nodiscard]] std::expected<void, core::Error> set_texture_lod_bias(float bias);
 
+    // Instance levels of detail (R9.4.2, instance_lod.hpp): the settings and
+    // the history slots the instance records' keys use (LodSlots::capacity();
+    // 0 = no hysteresis or crossfade) and the app's frame number, which
+    // steps the crossfade dither (one sequence across the frame slots, so
+    // consecutive frames never repeat a mask). The history is the one given
+    // to create() (shared by the frame slots), if any.
+    void set_lod(const LodSettings& settings, std::uint32_t slots, std::uint32_t frame) {
+        lod_settings_ = settings;
+        lod_slots_ = slots;
+        dither_frame_ = frame;
+    }
+
     // The material clock (MaterialInput::time): seconds since the pass was
     // created, or a fixed value (deterministic captures, tests); nullopt
     // returns to the running clock.
@@ -204,6 +226,9 @@ public:
     void set_season_phase(std::optional<float> phase) { season_phase_ = phase; }
     [[nodiscard]] float material_time() const;
 
+    // This frame's camera cull (tests and tools read its outputs back).
+    [[nodiscard]] const InstanceCuller& culler() const { return culler_; }
+
     // Pipelines of authored material shaders (ROADMAP A6).
     [[nodiscard]] const MaterialPipelines& material_pipelines() const { return materials_; }
 
@@ -218,6 +243,8 @@ private:
         std::uint32_t            descriptor_index = 0;
         std::uint32_t            draw = 0; // index in the draw list (culler)
         const rhi::ManagedPipeline* pipeline = nullptr; // built-in or material shader
+        // The LOD-crossfade (dithered) pipeline; null when the draw cannot fade.
+        const rhi::ManagedPipeline* fade_pipeline = nullptr;
         GBufferAlphaMode         alpha = GBufferAlphaMode::opaque;
     };
 
@@ -255,6 +282,10 @@ private:
     InstanceBuffer                     motion_;
     // R6 / R9.4: the camera's GPU instance cull (one view).
     InstanceCuller                     culler_;
+    std::shared_ptr<InstanceLodHistory> lod_history_;
+    LodSettings                        lod_settings_{};
+    std::uint32_t                      lod_slots_ = 0;
+    std::uint32_t                      dither_frame_ = 0; // set_lod: crossfade dither sequence
     VkDeviceAddress                    frame_instances_ = 0;
     VkDeviceAddress                    frame_motion_ = 0;
     GBufferPushConstants               frame_push_{};

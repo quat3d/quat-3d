@@ -1,4 +1,5 @@
 #include "engine/rhi/device.hpp"
+#include "engine/rhi/push_constants.hpp"
 
 #include <algorithm>
 #include <array>
@@ -189,12 +190,19 @@ constexpr std::uint32_t k_vendor_apple = 0x106B;
             reject("Vulkan 1.3 not supported");
             continue;
         }
-        if (!features13.dynamicRendering || !features13.synchronization2) {
-            reject("no dynamicRendering / synchronization2");
+        // shaderDemoteToHelperInvocation is required by Vulkan 1.3; every
+        // shader discards by demote (assets/shaders/lib/demote.slang).
+        if (!features13.dynamicRendering || !features13.synchronization2 ||
+            !features13.shaderDemoteToHelperInvocation) {
+            reject("no dynamicRendering / synchronization2 / shaderDemoteToHelperInvocation");
             continue;
         }
         if (!features12.bufferDeviceAddress) {
             reject("no bufferDeviceAddress");
+            continue;
+        }
+        if (props.limits.maxPushConstantsSize < required_push_constant_bytes) {
+            reject("maxPushConstantsSize below 256 bytes");
             continue;
         }
 
@@ -451,7 +459,10 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     features12.bufferDeviceAddress = VK_TRUE;
     features12.drawIndirectCount = supported12.drawIndirectCount;
-    dev.indirect_caps_.count = supported12.drawIndirectCount == VK_TRUE;
+    // The feature stays enabled; only its use is withheld on a driver whose
+    // count state leaks into later plain indirect draws (driver_info.hpp).
+    dev.indirect_caps_.count =
+        supported12.drawIndirectCount == VK_TRUE && indirect_count_state_is_per_draw(dev.driver_);
     // Only chain the descriptor-buffer feature struct when the extension is
     // actually enabled; requesting it otherwise is a spec violation.
     features12.pNext = candidate.has_descriptor_buffer ? &db_features : nullptr;
@@ -460,6 +471,8 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     features13.dynamicRendering = VK_TRUE;
     features13.synchronization2 = VK_TRUE;
+    // Discards demote to helper invocations (assets/shaders/lib/demote.slang).
+    features13.shaderDemoteToHelperInvocation = VK_TRUE;
     features13.pNext = &features12;
 
     // VK_KHR_swapchain requires the instance's VK_KHR_surface, so a
@@ -506,6 +519,22 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
         device_exts.push_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
         dev.calibrated_timestamps_ = CalibratedTimestamps::ext;
     }
+    // Fault reports after a device loss (issue #110): extension and feature
+    // both optional, enabled whenever offered.
+    VkPhysicalDeviceFaultFeaturesEXT fault_features{};
+    fault_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+    if (has_extension(available_device_exts, VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 query{};
+        query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        query.pNext = &fault_features;
+        vkGetPhysicalDeviceFeatures2(dev.physical_device_, &query);
+        if (fault_features.deviceFault == VK_TRUE) {
+            device_exts.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+            fault_features.deviceFaultVendorBinary = VK_FALSE; // not read
+            fault_features.pNext = &features13;
+            dev.device_fault_ = true;
+        }
+    }
 #ifdef ENGINE_DESCRIPTOR_SETS_FALLBACK
     // Portability-subset ICDs advertise VK_KHR_portability_subset, and the spec
     // requires it to be enabled whenever present. String spelled out to avoid
@@ -517,7 +546,8 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
 
     VkDeviceCreateInfo device_info{};
     device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    device_info.pNext = &features13;
+    device_info.pNext = dev.device_fault_ ? static_cast<const void*>(&fault_features)
+                                          : static_cast<const void*>(&features13);
     device_info.queueCreateInfoCount = static_cast<std::uint32_t>(queue_infos.size());
     device_info.pQueueCreateInfos = queue_infos.data();
     device_info.enabledExtensionCount = static_cast<std::uint32_t>(device_exts.size());
@@ -659,6 +689,7 @@ Device& Device::operator=(Device&& other) noexcept {
         simulate_missing_swapchain_mutable_format_ =
             other.simulate_missing_swapchain_mutable_format_;
         memory_budget_ = other.memory_budget_;
+        device_fault_ = other.device_fault_;
         calibrated_timestamps_ = other.calibrated_timestamps_;
     }
     return *this;

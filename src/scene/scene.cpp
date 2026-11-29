@@ -95,7 +95,7 @@ bool Scene::set_parent(entt::entity child, entt::entity parent) {
     return true;
 }
 
-void Scene::tick(float dt, const FootGroundProbe& ground) {
+void Scene::tick(float dt, const FootGroundProbe& ground, const SceneTickHooks& hooks) {
     // Transforms first: the animation system folds each skinned entity's
     // current Transform.world into its skinning matrices, so worlds must be
     // up to date before sampling (animation writes no transforms itself).
@@ -103,6 +103,7 @@ void Scene::tick(float dt, const FootGroundProbe& ground) {
         QUAT_ZONE_C("transform_system", core::ProfileCategory::system);
         transform_system(registry_);
     }
+    if (hooks.post_transform) hooks.post_transform(dt);
     {
         QUAT_ZONE_C("animation_system", core::ProfileCategory::system);
         animation_system(registry_, dt, ground);
@@ -121,6 +122,7 @@ void Scene::tick(float dt, const FootGroundProbe& ground) {
         QUAT_ZONE_C("season_system", core::ProfileCategory::system);
         season_system(registry_, dt); // year phase, climate-driven weather (R25.1)
     }
+    if (hooks.pre_render) hooks.pre_render(dt);
     QUAT_ZONE_C("render_collect_system", core::ProfileCategory::system);
     render_collect_system(registry_, draw_list_);
 }

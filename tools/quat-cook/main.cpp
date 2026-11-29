@@ -1,6 +1,7 @@
 // quat-cook: offline glTF cooker (KTX2/Basis textures, meshoptimizer meshes).
 // Usage is documented in docs/DEVELOPMENT.md ("Cooking assets").
 
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +31,10 @@ constexpr std::string_view k_usage =
     "  --simplify R                 keep about R (0..1) of each mesh's triangles (default 1)\n"
     "  --simplify-error E           simplifier error bound, relative to the model size\n"
     "                               (default 0.01)\n"
+    "  --lods N                     levels of detail per mesh, LOD 0 included, 1..4 (default 1)\n"
+    "  --lod-ratio R1,R2,R3         triangle share of levels 1.. (default 0.5,0.25,0.125)\n"
+    "  --lod-error E1,E2,E3         error bound of levels 1.., relative to the model size\n"
+    "                               (default 0.005,0.01,0.02)\n"
     "  --blend-to-mask C            BLEND materials become MASK with alpha cutoff C\n"
     "\n"
     "usage: quat-cook --terrain-layer <output-dir> --albedo <img> --normal <img>\n"
@@ -53,6 +58,21 @@ constexpr std::string_view k_usage =
     char* end = nullptr;
     out = std::strtod(s, &end);
     return end != s && *end == '\0';
+}
+
+// "a,b,c" -> levels 1.. of `out` (at most out.size() - 1 values in [lo, hi]).
+[[nodiscard]] bool parse_levels(std::string_view s, std::array<float, engine::cook::max_lod_levels>& out,
+                                double lo, double hi) {
+    std::size_t level = 1;
+    while (!s.empty()) {
+        const std::size_t comma = s.find(',');
+        const std::string item(s.substr(0, comma));
+        double v = 0;
+        if (level >= out.size() || !parse_number(item.c_str(), v) || v < lo || v > hi) return false;
+        out[level++] = static_cast<float>(v);
+        s = comma == std::string_view::npos ? std::string_view{} : s.substr(comma + 1);
+    }
+    return level > 1;
 }
 
 [[nodiscard]] int usage_error(std::string_view what) {
@@ -137,6 +157,14 @@ int main(int argc, char** argv) {
             const std::string_view v = argv[++i];
             if (v != "xy" && v != "rgb") return usage_error("bad normal layout");
             o.textures.normal_xy_layout = v == "xy";
+        } else if (arg == "--lod-ratio") {
+            if (!parse_levels(argv[++i], o.meshes.lod_ratio, 1e-6, 1.0)) {
+                return usage_error("--lod-ratio expects up to 3 comma-separated ratios in (0, 1]");
+            }
+        } else if (arg == "--lod-error") {
+            if (!parse_levels(argv[++i], o.meshes.lod_error, 0.0, 1.0)) {
+                return usage_error("--lod-error expects up to 3 comma-separated values in [0, 1]");
+            }
         } else if (!parse_number(argv[++i], n) || n < 0) {
             return usage_error("bad number for " + std::string(arg));
         } else if (arg == "--etc1s-quality") {
@@ -159,6 +187,12 @@ int main(int argc, char** argv) {
         } else if (arg == "--simplify-error") {
             if (n > 1) return usage_error("--simplify-error expects a value in [0, 1]");
             o.meshes.simplify_error = static_cast<float>(n);
+        } else if (arg == "--lods") {
+            if (n < 1 || n > static_cast<double>(engine::cook::max_lod_levels) ||
+                n != static_cast<double>(static_cast<int>(n))) {
+                return usage_error("--lods expects a whole number in [1, 4]");
+            }
+            o.meshes.lod_count = static_cast<std::size_t>(n);
         } else if (arg == "--blend-to-mask") {
             if (n > 1) return usage_error("--blend-to-mask expects a cutoff in [0, 1]");
             o.materials.blend_to_mask_cutoff = static_cast<float>(n);
@@ -188,5 +222,12 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(stats->mesh_bytes_after),
                 static_cast<unsigned long long>(stats->triangles_before),
                 static_cast<unsigned long long>(stats->triangles_after));
+    if (o.meshes.lod_count > 1) {
+        std::printf("  lods   ");
+        for (std::size_t l = 0; l < o.meshes.lod_count; ++l) {
+            std::printf(" %llu", static_cast<unsigned long long>(stats->lod_triangles[l]));
+        }
+        std::printf(" triangles\n");
+    }
     return 0;
 }

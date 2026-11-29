@@ -34,6 +34,8 @@ public struct AlphaTestInput {
     public float  seed;       // < 0: plain cutoff test; >= 0: hashed, seeded
 }
 
+import demote; // discards demote: the quad's derivatives stay defined
+
 public interface IAlphaMode {
     // Discards the fragment when it is cut out. Fragment stage only.
     static void test(float alpha, float cutoff, AlphaTestInput input);
@@ -84,13 +86,13 @@ public struct AlphaMasked : IAlphaMode {
     public static void test(float alpha, float cutoff, AlphaTestInput input) {
         if (input.seed < 0.0) {
             if (alpha < cutoff) {
-                discard;
+                demote_fragment();
             }
             return;
         }
         const float coverage = alpha_pixel_coverage(alpha, cutoff);
         if (coverage < hashed_alpha_threshold(input.object_pos, input.seed)) {
-            discard;
+            demote_fragment();
         }
     }
 }
