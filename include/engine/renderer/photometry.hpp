@@ -24,12 +24,25 @@
 // Krawczyk, Myszkowski & Seidel, "Lightness Perception in Tone Reproduction
 // for High Dynamic Range Images" (Eurographics 2005), eq. 11:
 //   key(L) = 1.03 - 2 / (2 + log10(L + 1)),  L in cd/m²,
-// normalised to the user key at k_adaptive_key_reference_nits so daylight
-// scenes keep the configured key and dim scenes are shown dimmer (a night
-// stays a night).
+// normalised to the user key at k_adaptive_key_reference_nits (middle grey
+// under a clear-sky noon) so a sunlit scene keeps the configured key and
+// every dimmer one is shown dimmer (a night stays a night).
+//
+// On top of it, an exposure compensation curve over the metered EV100, as
+// Unreal's auto exposure has (the "Exposure Compensation Curve" of its
+// post-process settings): Krawczyk's lightness model treats a 3 klux sunset
+// as daylight (~0.2 EV under noon), but photographers expose golden hour
+// and dusk under their average so the sky keeps its colour and lights
+// glow; the ANSI exposure guide (ANSI PH2.7-1986) lists "sunsets and
+// skylines" at EV100 12-14 against 15 for a sunlit scene. The curve applies
+// `dusk_compensation_ev` between EV100 6 and 12.5 (the low sun to civil
+// twilight), fading to 0 at 14.5 (daylight) and at 2 (deeper dusk, where
+// Krawczyk's key darkens faster than the curve recedes, so the total still
+// darkens monotonically with the scene).
 
 #include <array>
 #include <cstdint>
+#include <numbers>
 #include <span>
 
 #include "engine/core/photometric_units.hpp"
@@ -114,15 +127,28 @@ inline constexpr float k_underexposed_step_ev = 4.0F;
 
 // Krawczyk et al. 2005's key value at a luminance in cd/m².
 [[nodiscard]] float krawczyk_key(float nits);
-inline constexpr float k_adaptive_key_reference_nits = 1000.0F;
+// Middle grey (albedo 0.18) under a clear-sky noon's ~100 klux: the scene
+// level the user key is defined at (~5 730 cd/m², EV100 ~15.5).
+inline constexpr float k_adaptive_key_reference_nits =
+    0.18F * 100000.0F / std::numbers::pi_v<float>;
 // The key the adapted luminance maps to: `user_key` scaled by
 // key(L) / key(reference), never above `user_key`; `user_key` itself when
 // `adaptive` is off.
 [[nodiscard]] float adaptive_key(float adapted_units, float user_key, bool adaptive);
 
-// The auto exposure (HDR units, before compensation) of an adapted
-// luminance, clamped to the EV100 range [min_ev100, max_ev100].
+// The dusk exposure compensation curve (see the header comment): EV100
+// knots where the compensation starts, reaches `dusk_ev`, leaves it and
+// ends, from dark to bright.
+inline constexpr std::array<float, 4> k_dusk_curve_ev100 = {2.0F, 6.0F, 12.5F, 14.5F};
+inline constexpr float k_default_dusk_compensation_ev = -0.75F;
+// The compensation (EV, <= 0 for dusk_ev <= 0) for an adapted luminance.
+[[nodiscard]] float dusk_compensation_ev(float adapted_units, float dusk_ev);
+
+// The auto exposure (HDR units, before compensation_ev) of an adapted
+// luminance: the adaptive key times the dusk curve over the luminance,
+// clamped to the EV100 range [min_ev100, max_ev100].
 [[nodiscard]] float auto_exposure(float adapted_units, float user_key, bool adaptive,
-                                  float min_ev100, float max_ev100);
+                                  float min_ev100, float max_ev100,
+                                  float dusk_ev = k_default_dusk_compensation_ev);
 
 } // namespace engine::renderer::photometry

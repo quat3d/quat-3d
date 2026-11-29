@@ -35,13 +35,24 @@ struct Params {
     float log_inv_pre_exposure; // log2(1 / the frame's pre-exposure)
     float reset;                // > 0.5: seed from this frame's metering (a cut)
     float weight_one;           // a full-weight pixel's histogram weight
-    float pad0;
+    float dusk_ev;              // exposure.dusk_compensation_ev (<= 0)
 };
 
 static const float UNDEREXPOSED_STEP_EV = 4.0;
 [[vk::push_constant]] Params pc;
 
 groupshared float s_scan[256];
+
+// photometry::k_dusk_curve_ev100 / dusk_compensation_ev: Unreal-style
+// exposure compensation over the metered EV100 (golden hour and dusk).
+static const float4 DUSK_CURVE_EV100 = float4(2.0, 6.0, 12.5, 14.5);
+float dusk_compensation(float adapted_nits, float dusk_ev) {
+    const float ev = log2(max(adapted_nits, 1e-30) * 100.0 / 12.5);
+    const float4 k = DUSK_CURVE_EV100;
+    const float into_dusk = saturate((ev - k.x) / (k.y - k.x));
+    const float out_of_day = saturate((k.w - ev) / (k.w - k.z));
+    return dusk_ev * min(into_dusk, out_of_day);
+}
 
 float krawczyk_key(float nits) {
     return 1.03 - 2.0 / (2.0 + log10(max(nits, 0.0) + 1.0));
@@ -120,8 +131,9 @@ void compute_main(uint gi : SV_GroupIndex) {
         }
         // Never adapt far beyond the EV100 range (the exposure clamps there
         // anyway; this keeps the state from drifting off while a frame stays
-        // black). The margin covers the adaptive key, which is at most
-        // 4.4 EV below the user key.
+        // black). The margin covers the adaptive key, at most ~4.5 EV below
+        // the user key, with the dusk curve (at most 3 EV, where Krawczyk's
+        // key is still within 1 EV of the user key).
         state = clamp(state, log2(pc.key / pc.max_exposure) - 6.0,
                       log2(pc.key / pc.min_exposure) + 1.0);
         const float adapted = exp2(state);
@@ -129,6 +141,7 @@ void compute_main(uint gi : SV_GroupIndex) {
         if (pc.adaptive_key > 0.5) {
             key *= saturate(krawczyk_key(adapted * pc.nits_per_unit) / pc.key_reference);
         }
+        key *= exp2(dusk_compensation(adapted * pc.nits_per_unit, pc.dusk_ev));
         // Still unseeded after a black frame: stay so (adapted 0), so the
         // first frame with something measurable seeds directly instead of
         // adapting slowly from the underexposure guess.

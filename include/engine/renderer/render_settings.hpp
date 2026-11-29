@@ -40,6 +40,10 @@ struct ExposureSettings {
     // Krawczyk et al. 2005's adaptive key: dim scenes are shown dimmer than
     // `key` (photometry.hpp); off = always `key`.
     bool  adaptive_key    = true;
+    // Golden hour / dusk exposure compensation (EV, <= 0), applied by an
+    // Unreal-style curve over the metered EV100 (photometry.hpp): low-sun
+    // scenes are exposed darker than noon, as photographers expose them.
+    float dusk_compensation_ev = -0.75F;
     // Centre-weighted metering (photometry::metering_weight): 0 meters the
     // frame evenly, 1 weighs the corners at ~4 % of the centre.
     float center_weight   = 0.75F;

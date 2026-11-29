@@ -124,8 +124,13 @@ TEST(Photometry, AdaptationIsExponentialInTheLogDomain) {
 
 TEST(Photometry, AdaptiveKeyDimsNightsAndKeepsDaylight) {
     const float key = 0.18F;
-    // Daylight (4000 cd/m²) keeps the user key; a night is shown dimmer.
-    EXPECT_FLOAT_EQ(ph::adaptive_key(4000.0F / ph::k_nits_per_unit, key, true), key);
+    // A clear-sky noon (middle grey under 100 klux, ~5 730 cd/m²) and anything
+    // brighter keep the user key; a night is shown dimmer.
+    EXPECT_NEAR(ph::k_adaptive_key_reference_nits, 5730.0F, 1.0F);
+    EXPECT_FLOAT_EQ(ph::adaptive_key(ph::k_adaptive_key_reference_nits / ph::k_nits_per_unit,
+                                     key, true),
+                    key);
+    EXPECT_FLOAT_EQ(ph::adaptive_key(2e4F / ph::k_nits_per_unit, key, true), key);
     const float night = ph::adaptive_key(1e-3F / ph::k_nits_per_unit, key, true);
     EXPECT_LT(night, key * 0.1F);
     EXPECT_GT(night, 0.0F);
@@ -137,6 +142,52 @@ TEST(Photometry, AdaptiveKeyDimsNightsAndKeepsDaylight) {
         prev = k;
     }
     EXPECT_FLOAT_EQ(ph::adaptive_key(1e-9F, key, false), key);
+}
+
+// #211: the dusk curve (Unreal's exposure compensation curve over EV100;
+// ANSI PH2.7 exposes sunsets at EV100 12-14 against 15 for sunlit scenes)
+// is 0 by day and at night, `dusk_ev` from the low sun to civil twilight.
+TEST(Photometry, DuskCurveDarkensTheLowSunOnly) {
+    const auto at = [](float nits, float dusk_ev = ph::k_default_dusk_compensation_ev) {
+        return ph::dusk_compensation_ev(nits / ph::k_nits_per_unit, dusk_ev);
+    };
+    // Scene luminances of the atmosphere at the CI rows' sun elevations
+    // (the sky-view LUT's log-average of sky and ground, cd/m²).
+    EXPECT_FLOAT_EQ(at(5700.0F), 0.0F);                                  // noon, EV100 ~15.5
+    EXPECT_FLOAT_EQ(at(520.0F), ph::k_default_dusk_compensation_ev);     // sun 2.5 deg, ~12.0
+    // Sun -4.8 deg (EV100 ~5.4): most of the way into the curve.
+    EXPECT_NEAR(at(5.4F), ph::k_default_dusk_compensation_ev * 0.86F, 0.02F);
+    EXPECT_FLOAT_EQ(at(1.5e-4F), 0.0F);                                  // moonless night
+    EXPECT_FLOAT_EQ(at(520.0F, 0.0F), 0.0F);                             // 0 = off
+    EXPECT_FLOAT_EQ(at(520.0F, NAN), 0.0F);
+}
+
+// #211: the displayed grey (key x curve, relative to the scene) never gets
+// brighter as the scene gets darker, from sunlit snow to a moonless night,
+// and the CI rows order noon > sunset > twilight > night.
+TEST(Photometry, DisplayedKeyDarkensMonotonicallyWithTheScene) {
+    const auto shown = [](float nits) {
+        const float units = nits / ph::k_nits_per_unit;
+        return ph::auto_exposure(units, 0.18F, true, -14.0F, 20.0F) * units;
+    };
+    float brighter = shown(1e5F);
+    for (float ev = 16.0F; ev >= -12.0F; ev -= 0.05F) {
+        const float nits = std::exp2(ev) * 12.5F / 100.0F;
+        const float s = shown(nits);
+        EXPECT_LE(s, brighter * 1.0001F) << "EV100 " << ev;
+        brighter = s;
+    }
+    const float noon = shown(5700.0F);
+    const float sunset = shown(520.0F);
+    const float twilight = shown(5.4F);
+    const float night = shown(1.5e-4F);
+    // Sunset at least ~0.75 EV under noon (Krawczyk adds ~0.17 EV).
+    EXPECT_LT(std::log2(sunset / noon), -0.85F);
+    EXPECT_GT(std::log2(sunset / noon), -1.2F);
+    EXPECT_LT(twilight, sunset);
+    EXPECT_LT(night, twilight);
+    // The moonless night keeps its #166 level (~4.5 EV under noon).
+    EXPECT_NEAR(std::log2(night / noon), -4.5F, 0.2F);
 }
 
 // The meter converges on a 10⁻³ lux night and a 10⁵ lux noon to the

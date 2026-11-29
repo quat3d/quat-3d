@@ -91,11 +91,20 @@ float adaptive_key(float adapted_units, float user_key, bool adaptive) {
     return user_key * std::clamp(ratio, 0.0F, 1.0F);
 }
 
+float dusk_compensation_ev(float adapted_units, float dusk_ev) {
+    const auto& k = k_dusk_curve_ev100;
+    const float ev = ev100_from_luminance(std::max(adapted_units, 1e-30F) * k_nits_per_unit);
+    const float into_dusk = std::clamp((ev - k[0]) / (k[1] - k[0]), 0.0F, 1.0F);
+    const float out_of_day = std::clamp((k[3] - ev) / (k[3] - k[2]), 0.0F, 1.0F);
+    return (std::isfinite(dusk_ev) ? dusk_ev : 0.0F) * std::min(into_dusk, out_of_day);
+}
+
 float auto_exposure(float adapted_units, float user_key, bool adaptive, float min_ev100,
-                    float max_ev100) {
+                    float max_ev100, float dusk_ev) {
     const float lo_ev = std::min(min_ev100, max_ev100);
     const float hi_ev = std::max(min_ev100, max_ev100);
-    const float e = adaptive_key(adapted_units, user_key, adaptive) /
+    const float e = adaptive_key(adapted_units, user_key, adaptive) *
+                    std::exp2(dusk_compensation_ev(adapted_units, dusk_ev)) /
                     std::max(adapted_units, 1e-30F);
     // A higher EV100 means a brighter scene, i.e. a smaller exposure.
     return std::clamp(e, exposure_from_ev100_units(hi_ev), exposure_from_ev100_units(lo_ev));

@@ -81,6 +81,7 @@ struct ExposureMetering {
     float adaptation_tau = 1.1F;    // seconds
     float key            = 0.18F;
     bool  adaptive_key   = true;
+    float dusk_compensation_ev = -0.75F; // photometry::dusk_compensation_ev
     float min_ev100      = -14.0F;
     float max_ev100      = 20.0F;
     float low_percent    = 0.10F;
