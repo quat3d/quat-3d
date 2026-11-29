@@ -137,8 +137,10 @@ public:
     // The loaded tiles as sun-shadow casters for this frame (R12): chunks
     // inside `cull_view_proj` (ShadowPass's caster volume), at the LODs the
     // camera at `camera_pos` sees. Hand the result to ShadowPass::add_to_graph
-    // as an extra caster; it is valid for this frame only (like the draw
-    // list, it is rebuilt by the next call). Empty when there are no tiles.
+    // as an extra caster; it is valid for this frame only (it refers to the
+    // tiles). Each call's caster keeps its own chunk list, so several depth
+    // passes in one frame (the CSM, the rain-occlusion map) may each collect
+    // theirs. Empty when there are no tiles.
     [[nodiscard]] ShadowCasterFn shadow_casters(const glm::mat4& cull_view_proj,
                                                 const glm::vec3& camera_pos,
                                                 const glm::vec3& anchor);
@@ -204,10 +206,14 @@ private:
     [[nodiscard]] std::expected<void, core::Error>
     create_shadow_pipeline(rhi::PipelineCache& cache, const std::string& cooked_shader_dir);
     void record_shadow(VkCommandBuffer cmd, std::uint32_t cascade, VkDeviceAddress cascades,
-                       float origin_y) const;
+                       float origin_y, const std::vector<TileDraws>& draws) const;
 
-    rhi::ManagedPipeline   shadow_pipeline_;     // terrain_shadow.slang, depth only
-    std::vector<TileDraws> shadow_draws_;        // rebuilt each shadow_casters call
+    rhi::ManagedPipeline shadow_pipeline_; // terrain_shadow.slang, depth only
+    // One chunk list per shadow_casters call, owned by the caster it returns:
+    // several depth passes collect casters in one frame (the CSM, R13.2's
+    // rain-occlusion map) and each records its own list when the graph runs.
+    // A list no caster holds any more is reused, so a frame allocates none.
+    std::vector<std::shared_ptr<std::vector<TileDraws>>> shadow_draw_pool_;
 };
 
 } // namespace engine::renderer

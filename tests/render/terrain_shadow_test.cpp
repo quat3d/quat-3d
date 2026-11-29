@@ -1,12 +1,15 @@
 // Terrain as a sun-shadow caster (R12): a flat terrain tile raised 3 m above
 // a mesh floor acts as a roof; with the terrain's ShadowCasterFn the floor
-// beneath it is shadowed, and without it the floor stays lit.
+// beneath it is shadowed, and without it the floor stays lit. Another depth
+// pass collecting terrain casters in the same frame (R13.2's rain-occlusion
+// map, with its own frustum) must not change what the CSM's caster draws.
 
 #include <cstdint>
 #include <expected>
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
@@ -43,7 +46,10 @@ struct Pair {
     quat::test::HostImage without_terrain;
 };
 
-std::expected<Pair, Error> render(quat::test::GpuContext& g) {
+// `second_caller`: after the CSM's casters are collected, and before the
+// graph runs, the terrain's casters are collected again for a frustum far
+// from the roof (as the rain-occlusion map does around the camera).
+std::expected<Pair, Error> render(quat::test::GpuContext& g, bool second_caller = false) {
     auto floor = occ::upload_box(g, {-40.0F, -0.5F, -40.0F}, {40.0F, 0.0F, 40.0F});
     auto grey = occ::upload_grey(g);
     if (!floor) return std::unexpected(floor.error());
@@ -87,6 +93,16 @@ std::expected<Pair, Error> render(quat::test::GpuContext& g) {
                                                     cam.position, k_anchor));
             if (!extra.back()) return std::unexpected(Error{"terrain produced no casters"});
         }
+        r::ShadowCasterFn other;
+        if (second_caller) {
+            // An orthographic box 500 m away along x: none of the roof's
+            // chunks lies in it.
+            const glm::mat4 away = glm::ortho(-20.0F, 20.0F, -20.0F, 20.0F, 0.0F, 100.0F) *
+                                   glm::lookAt(glm::vec3(500.0F, 50.0F, 0.0F),
+                                               glm::vec3(500.0F, 0.0F, 0.0F),
+                                               glm::vec3(0.0F, 0.0F, -1.0F));
+            other = terrain->shadow_casters(away, cam.position, k_anchor);
+        }
         auto shadows = shadow->add_to_graph(graph, view, csm, nullptr, r::batch_draws(draws),
                                             extra);
         if (!shadows) return std::unexpected(shadows.error());
@@ -124,4 +140,18 @@ TEST(GpuTerrainShadow, TerrainRoofShadowsTheFloorBeneath) {
     // Without the terrain caster nothing blocks the sun under the roof.
     EXPECT_GT(red_at(images->without_terrain, k_under_roof), 0.9F * open);
     EXPECT_LT(red_at(images->with_terrain, k_under_roof), 0.2F * open);
+}
+
+// R13.2 merge (#145 foggy-valley): every TerrainPass::shadow_casters call
+// filled one shared chunk list, so the rain-occlusion map's call (a ±48 m box
+// around the camera) replaced the CSM's casters before the CSM recorded them;
+// distant terrain stopped shadowing the sun wherever the ground was wet.
+TEST(GpuTerrainShadow, ASecondCasterCollectionKeepsTheFirstOnesChunks) {
+    QUAT_REQUIRE_GPU(g);
+    const auto images = render(*g, true);
+    ASSERT_OK(images);
+    const float open = red_at(images->with_terrain, k_open_sky);
+    EXPECT_GT(open, 0.2F);
+    EXPECT_LT(red_at(images->with_terrain, k_under_roof), 0.2F * open)
+        << "the CSM drew the second collection's (empty) chunk list";
 }

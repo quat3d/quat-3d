@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -72,22 +73,38 @@ TerrainPass::create_shadow_pipeline(rhi::PipelineCache& cache,
 ShadowCasterFn TerrainPass::shadow_casters(const glm::mat4& cull_view_proj,
                                            const glm::vec3& camera_pos,
                                            const glm::vec3& anchor) {
-    collect_chunks(cull_view_proj, camera_pos, anchor, shadow_draws_);
-    if (shadow_draws_.empty()) return {};
+    // A list of the pool only this pass still holds (its caster has been
+    // destroyed), else a new one. Each call fills its own: a later call in
+    // the same frame (another depth pass's frustum) must not change what an
+    // earlier caster records.
+    std::shared_ptr<std::vector<TileDraws>> draws;
+    for (const auto& list : shadow_draw_pool_) {
+        if (list.use_count() == 1) {
+            draws = list;
+            break;
+        }
+    }
+    if (!draws) {
+        draws = std::make_shared<std::vector<TileDraws>>();
+        shadow_draw_pool_.push_back(draws);
+    }
+    collect_chunks(cull_view_proj, camera_pos, anchor, *draws);
+    if (draws->empty()) return {};
     const float origin_y = anchor.y;
-    return [this, origin_y](VkCommandBuffer cmd, std::uint32_t cascade,
-                            VkDeviceAddress cascades) {
-        record_shadow(cmd, cascade, cascades, origin_y);
+    return [this, origin_y, draws = std::move(draws)](VkCommandBuffer cmd, std::uint32_t cascade,
+                                                     VkDeviceAddress cascades) {
+        record_shadow(cmd, cascade, cascades, origin_y, *draws);
     };
 }
 
 void TerrainPass::record_shadow(VkCommandBuffer cmd, std::uint32_t cascade,
-                                VkDeviceAddress cascades, float origin_y) const {
+                                VkDeviceAddress cascades, float origin_y,
+                                const std::vector<TileDraws>& draws) const {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_pipeline_.handle());
-    for (const TileDraws& draws : shadow_draws_) {
-        draws.tile->descriptor.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                    shadow_pipeline_.layout(), 0);
-        for (const ChunkDraw& draw : draws.chunks) {
+    for (const TileDraws& tile : draws) {
+        tile.tile->descriptor.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                   shadow_pipeline_.layout(), 0);
+        for (const ChunkDraw& draw : tile.chunks) {
             TerrainShadowPush push{};
             push.cascades = cascades;
             push.cascade = cascade;
