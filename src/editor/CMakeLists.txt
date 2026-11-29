@@ -13,6 +13,7 @@ if(ENGINE_EDITOR)
         tuning_panels.cpp
         weather_panel.cpp
         time_of_day_panel.cpp
+        season_panel.cpp
         asset_browser.cpp
         animation_preview.cpp
         physics_debug.cpp

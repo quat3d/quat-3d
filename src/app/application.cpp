@@ -255,6 +255,7 @@ bool Application::init_subsystems() {
     }
     // QUAT_TIME: a world clock places the sun before the sky is first baked.
     add_env_world_clock(scene_);
+    add_env_season(scene_); // QUAT_SEASON: the clock's date and the weather (R25.1)
     // Atmosphere LUTs + dynamic IBL probe, lit by the scene's sun.
     renderer_.create_environment(scene_, pipeline_cache_, shader_dir_);
     renderer_.create_reflections(pipeline_cache_, shader_dir_); // R21: HDRI + SSR
@@ -272,9 +273,16 @@ bool Application::init_subsystems() {
                                           : static_cast<float>(extent.width) /
                                                 static_cast<float>(extent.height);
         if (with_ui) aspect = std::min(aspect, 4.0F / 3.0F);
-        camera_ = FlyCamera::create(scene_, {.physics_mode = world_.physics_mode(),
-                                             .aspect = aspect,
-                                             .exclude = world_.framing_exclude()});
+        FlyCamera::Start start{.physics_mode = world_.physics_mode(),
+                               .aspect = aspect,
+                               .exclude = world_.framing_exclude()};
+#ifdef ENGINE_EDITOR
+        start.editor = true;
+#endif
+        // A game owns the camera it authors (view_owner.hpp).
+        start.policy = ViewPolicy{.game_project = config_.game.has_value(),
+                                  .debug_free_camera = config_.debug_free_camera};
+        camera_ = FlyCamera::create(scene_, start);
     }
 
     // ---- Per-frame command + sync resources --------------------------------
@@ -368,6 +376,7 @@ void Application::connect_remote() {
     remote_targets.cam_near_override = &camera_.near_override;
     remote_targets.cam_far_override = &camera_.far_override;
     remote_targets.cam_derived_clip = &camera_.derived_clip();
+    remote_targets.cam_owner = &camera_.owner();
     remote_targets.render_settings = &renderer_.render_settings();
     remote_targets.wind_clock = [this] { return renderer_.wind_clock(); };
     remote_targets.material_overrides = &renderer_.material_overrides();
@@ -546,6 +555,8 @@ bool Application::run_frame() {
 #ifdef ENGINE_EDITOR
     // The editor views through its fly camera unless Play uses the scene's.
     if (!editor_.through_scene_camera()) frame_inputs.view_lens = &camera_.lens;
+#else
+    if (camera_.renders_own_view()) frame_inputs.view_lens = &camera_.lens;
 #endif
     frame_inputs.grass = world_.grass();
     frame_inputs.particles = world_.particles();
@@ -618,10 +629,14 @@ engine::scene::CameraMatrices Application::update_world(float dt, float sim_dt, 
 #ifdef ENGINE_EDITOR
     gate = editor_.input_gate(camera_.looking(), character_mode);
 #endif
+    // Without the editor, a game that owns its camera gets no fly movement
+    // and no character wish here: its input actions (G5) are its only
+    // movement input (FlyCamera ignores the keys, view_owner.hpp).
+    const FlyAxes axes = fly_axes(input_.state(), gate);
     if (character_mode) {
-        world_.drive_character(scene_, camera_.character_wish(gate), dt);
+        world_.drive_character(scene_, camera_.character_wish(axes), dt);
     } else {
-        camera_.fly(scene_, gate, dt);
+        camera_.fly(scene_, axes, dt);
     }
 
     // Camera rigs (G15.1) before the scene tick resolves their transforms.
@@ -653,8 +668,12 @@ engine::scene::CameraMatrices Application::update_world(float dt, float sim_dt, 
                                        : camera_.matrices(aspect);
     world_.update_audio(scene_, cam.view, editor_.playing(), dt);
 #else
+    // The debug free camera (debug_free_camera) renders the view itself; the
+    // game's camera keeps running untouched. Otherwise the scene's active
+    // Camera is the view: the game's own, or the one the fly camera drives.
     const engine::scene::CameraMatrices cam =
-        engine::scene::camera_system(scene_.registry(), aspect);
+        camera_.renders_own_view() ? camera_.matrices(aspect)
+                                   : engine::scene::camera_system(scene_.registry(), aspect);
     world_.update_audio(scene_, cam.view, /*live=*/true, dt);
 #endif
     // Switching the view to another camera is a cut: TAA / velocity must not
@@ -664,10 +683,21 @@ engine::scene::CameraMatrices Application::update_world(float dt, float sim_dt, 
                                          ? engine::scene::find_active_camera(scene_.registry())
                                          : entt::entity{entt::null};
 #else
-    const entt::entity view_camera = engine::scene::find_active_camera(scene_.registry());
+    const entt::entity view_camera = camera_.renders_own_view()
+                                         ? entt::entity{entt::null}
+                                         : engine::scene::find_active_camera(scene_.registry());
 #endif
-    // The view's heading, for next frame's camera_relative actions.
-    const glm::vec3 view_forward = -glm::vec3(glm::inverse(cam.view)[2]);
+    // The view's heading, for next frame's camera_relative actions: the game's
+    // camera's even while the debug free camera renders, so the game plays
+    // as it would without it.
+    glm::mat4 heading_view = cam.view;
+#ifndef ENGINE_EDITOR
+    if (camera_.renders_own_view() &&
+        engine::scene::find_active_camera(scene_.registry()) != entt::null) {
+        heading_view = engine::scene::camera_system(scene_.registry(), aspect).view;
+    }
+#endif
+    const glm::vec3 view_forward = -glm::vec3(glm::inverse(heading_view)[2]);
     if (glm::length(glm::vec2(view_forward.x, view_forward.z)) > 1e-4F) {
         view_yaw_ = std::atan2(view_forward.z, view_forward.x);
     }

@@ -460,31 +460,74 @@ JSON-RPC over loopback TCP to the engine.
     quat-mcp tools, an editor Time of Day section and CI sunrise / noon /
     sunset screenshots and the Lua `time.clock` / `set_clock` / `skip` (#87).
   - [ ] **R22.2 Night sky rendering** (after #80 lighting realism and #64
-    weather land; state of the art, physical units throughout):
-    - *Atmosphere:* Hillaire 2020 with the Moon as a second light; airglow and
-      zodiacal light (Jensen et al. 2001); a light-pollution skyglow parameter
-      (Garstang model).
-    - *Stars:* a tiered catalogue — bright stars (Hipparcos or Yale BSC) as
-      energy-conserving, TAA-stable sub-pixel PSF splats in physical units,
-      B−V → colour, airmass extinction from the transmittance LUT, refraction
-      near the horizon, scintillation; faint stars and the Milky Way as an HDR
-      sky texture (ESA Gaia sky map, CC BY-SA 3.0 IGO, or NASA SVS Deep Star
-      Maps, public domain — licences verified before import) rotated by
-      `SkyState`'s sidereal matrix.
-    - *Moon:* NASA CGI Moon Kit textures; a Hapke / Lommel-Seeliger BRDF with
-      the opposition surge; correct phase and libration (from `SkyState`);
-      earthshine; moonlight as the shadow caster with a twilight hand-off
-      from the sun.
-    - *Perception:* wide-range histogram auto-exposure (R22.1's sunrise /
-      sunset captures come out washed out: the current exposure over-brightens
-      a low sun); scotopic / mesopic
-      response with the Purkinje shift; night acuity loss and noise
-      (Thompson, Shirley & Ferwerda 2002; Kirk & O'Brien 2011).
-    - *Integration:* time-sliced IBL rebakes; moonlit volumetric clouds and
-      fog; optional aurora and meteors.
-    - *Validation:* photometric reference checks (full-moon ground
-      illuminance ≈ 0.1–0.3 lux, moonless clear sky ≈ 0.001 lux, Sirius at
-      magnitude −1.46) and twilight / night golden screenshots.
+    weather land; state of the art, physical units throughout). Too large for
+    one change: delivered in the slices below, each with its acceptance
+    criteria. Photometric calibration shared by every slice: one HDR unit is
+    16 000 cd/m² (the sky-view LUT's ×8 stands for the ≈128 klux
+    extra-atmospheric Sun), so sky, stars, Moon and ground share one scale.
+    - [x] **R22.2.1 Exposure, ground and bright stars.**
+      - *Lights and emitters in photometric units (#166):* point lights in
+        lumens (`point_light.lumens`, I = Φ / 4π cd), primitive / material
+        emission in cd/m² (`emissive_nits`), on the same scale as the sun
+        and sky; the IBL maps carry the sky-view LUT's exponent so the
+        night sky lights opaque surfaces. Acceptance: the `night` capture's
+        ground mean luma > 2 and the `twilight` capture under 2 % clipped
+        (`scripts/check_capture.py`). Breaking: see CHANGELOG.md.
+      - *Wide-range auto-exposure:* pre-exposed HDR (Lagarde & de Rousiers
+        2014; the frame's exposure is applied where light is written so
+        RGBA16F holds 10⁻⁴ lux nights and 10⁵ lux noons), a 256-bin
+        log-luminance compute histogram over ~40 EV with percentile
+        metering, a temporally smoothed (log-domain) adapted luminance and
+        an adaptive key (Krawczyk, Myszkowski & Seidel 2005), clamped in
+        EV100 (`exposure.min_ev100` / `max_ev100` replace the multiplier
+        clamps). R20's physical camera and manual EV stay available and use
+        the same calibration. Fixes R22.1's washed-out low-sun frames.
+      - *Ground (#98, #13):* the below-horizon ground is a Lambertian planet
+        surface lit by the transmitted Sun and Moon and by a precomputed
+        sky-irradiance LUT (Bruneton & Neyret 2008), seen through the
+        camera-to-ground transmittance and in-scattering (aerial
+        perspective), so it meets the sky without a step.
+      - *Stars:* the Yale Bright Star Catalogue (cooked offline into
+        `assets/sky/bright_stars.qsc`; licence recorded) as energy-conserving
+        sub-pixel Gaussian PSF splats in physical units (a compute pass),
+        B−V → colour, extinction from the transmittance LUT, scintillation
+        growing with airmass, rotated by `SkyState::world_from_celestial`,
+        dimmed by clouds; daylight hides them through exposure alone.
+      - *Acceptance:* GPU tests — exposure converges for 0.001 lux and
+        100 000 lux scenes; Sirius renders 1.49 mag brighter than Vega
+        (energy ratio 3.94 ± 3 %); stars change no tonemapped pixel at noon;
+        the sky just above the horizon is at most 2.5× the ground just below
+        for sun elevations −6° … 90° (#98's step was ~10×; a 1.6–2× step is
+        physical: the farthest ground seen from 200 m is ~50 km away). CI golden rows `twilight` and `night`.
+    - [ ] **R22.2.2 Moon.** NASA CGI Moon Kit albedo + elevation (public
+      domain), a Hapke / Lommel-Seeliger BRDF with the opposition surge,
+      phase and libration from `SkyState`, earthshine; the Moon as a second
+      light in the sky-view LUT (Hillaire 2020) and as the directional
+      shadow caster with a twilight hand-off from the Sun; IBL / irradiance
+      baked with a normalisation so night ambient survives RGBA16F.
+      *Acceptance:* full-moon ground illuminance 0.1–0.3 lux, the lit
+      fraction and bright-limb angle match `SkyState` in a render, a
+      `night-moonlit` golden row (Paris, 2026-12-24 22:00: full moon 41° up)
+      with the foreground moonlit as the ground beyond it already is.
+    - [ ] **R22.2.3 Milky Way and faint stars.** An HDR celestial texture
+      (ESA Gaia sky map CC BY-SA 3.0 IGO, or NASA SVS Deep Star Maps, public
+      domain — licence verified first) for stars below the catalogue limit
+      and the galactic band, in physical units with the bright catalogue
+      stars removed, rotated by the sidereal matrix; refraction of star
+      positions near the horizon. *Acceptance:* integrated star-field
+      illuminance ≈ 3·10⁻⁴ lux; no double-counted bright stars.
+    - [ ] **R22.2.4 Night-sky glow.** Airglow and zodiacal light (Jensen et
+      al. 2001) and a light-pollution skyglow parameter (Garstang 1986).
+      *Acceptance:* moonless clear-sky ground illuminance ≈ 0.001 lux;
+      zenith sky ≈ 21.5 mag/arcsec² without pollution.
+    - [ ] **R22.2.5 Night perception.** Scotopic / mesopic response with the
+      Purkinje shift, night acuity loss and noise (Thompson, Shirley &
+      Ferwerda 2002; Kirk & O'Brien 2011). *Acceptance:* photopic output
+      unchanged above ~3 cd/m²; a test of the mesopic blend.
+    - [ ] **R22.2.6 Integration.** Time-sliced IBL rebakes as the sky
+      changes; moonlit volumetric clouds and fog; optional aurora and
+      meteors. *Acceptance:* a time-lapse from noon to midnight without
+      pops; golden rows for a moonlit cloudy night.
 - [ ] **R23 — Runtime procedural geometry** (design:
   [`docs/design/cozy-builder.md` §4.4](docs/design/cozy-builder.md#44-runtime-procedural-geometry-r23)).
   Generic: any game that builds meshes at runtime (builders, roads, rivers,
@@ -532,7 +575,7 @@ JSON-RPC over loopback TCP to the engine.
 - [ ] **R25 — Seasons** (design:
   [`docs/design/cozy-builder.md` §4.14](docs/design/cozy-builder.md#414-seasons-r25)).
   Generic season machinery; games supply per-asset content.
-  - [ ] **R25.1 Season state + climate.** A `SeasonState` singleton:
+  - [x] **R25.1 Season state + climate.** A `SeasonState` singleton:
     `year_phase` from the R22.1 Sun's ecliptic longitude (by hemisphere), or
     an independent phase rate, or manual. Season weights, and an option to
     drive the `WorldClock` date from the season (day length follows it while
@@ -540,14 +583,24 @@ JSON-RPC over loopback TCP to the engine.
     precipitation and cloud curves over the year) drives `WeatherState`
     through a seeded daily sequence, so R13's accumulation brings and melts
     snow. `season.*` remote / MCP / Lua. *(needs R22.1 #87, R13.1 #64)*
-  - [ ] **R25.2 Seasonal materials and variants.** A Slang `ISeasonal`
-    interface (no `#ifdef`): `ColourRamp` (1D ramp at phase + per-instance
+    Done: clock / independent / manual modes with `year_minutes` /
+    `day_minutes` (the cozy 40-minute year and 12-minute day) and a
+    `real_calendar` switch; climate curves with Dai's (2008) rain / snow
+    split and a Parton & Logan (1981) diurnal course; season-aware weather
+    presets; wetness and snow accumulate in world-clock time
+    (`weather_clock_time`), so a fast day snows and thaws at its sun's pace;
+    `season` / `climate` codec components, inspector sections, and the
+    `season-*` CI screenshot strip (`QUAT_SEASON`). Moved to R25.2: the
+    per-frame season constant block for shaders (its first consumer).
+  - [ ] **R25.2 Seasonal materials and variants** *(next, with R25.3)*.
+    The per-frame season constant block (phase, weights, snow) every pass
+    reads, then a Slang `ISeasonal` interface (no `#ifdef`): `ColourRamp` (1D ramp at phase + per-instance
     spread), `LeafDrop` (hashed alpha over a phase interval, applied in
     depth / shadow / velocity passes too), `Blossom`, and `SeasonalGrass` for
     R9.3. A material JSON `season` block. `SeasonalVariants` mesh sets per
     phase interval, chosen per instance. A particle-rate hook over the phase
     (falling leaves). *(needs R25.1, A6 #19, R12.11, R9.3)*
-  - [ ] **R25.3 Snow accumulation masks.** A top-down precipitation
+  - [ ] **R25.3 Snow accumulation masks** *(next, with R25.2)*. A top-down precipitation
     occlusion map shared with R13's rain occlusion (Ohlsson & Seipel 2004;
     Reynolds, Laycock & Day 2015), re-rendered on geometry change. Coverage
     from accumulation × exposure × slope × material `snow_affinity` with

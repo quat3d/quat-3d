@@ -113,7 +113,7 @@ runner backlog. Merge rule: green on all OSes + no open blocking comment.
 | #165 | `feat/grass-look` | R9.3 diffuse transmission, backlit grass (fixes #164) | draft; Windows failed on 4f11d147 | Fix Windows, before/after cinematic render → ready → Reviewer |
 | #163 | `feat/r9-5-curve-placement` | R9.5 scatter along curves, surfaces, masks, brushes | draft; **conflicts with master** (no CI); predates #158 | Merge master, move to per-file `order` / `after`, green → ready |
 | #167 | `feat/r9-4-2-lod` | R9.4.2 + R17.1 instance / shadow LOD, cooked mesh LODs | draft; CI pending on 562ac01; real-scene profile open | Green, real-scene before/after, Visual QA → ready → Reviewer |
-| #169 | `feat/r13-2-precipitation` | R13.2 rain / snow / sleet, occlusion map, lightning | draft, WIP (CPU core only; plan steps 2–5 open); conflicts with master | Continue the plan in the PR body; pushes are `[skip ci]` until ready |
+| #169 | `feat/r13-2-precipitation` | R13.2 rain / snow / sleet, occlusion map, lightning | draft, WIP (CPU core only; plan steps 2–5 open); conflicts with master | Continue the plan in the PR body; batch commits locally and push once per CI run |
 | #171 | `feat/r25-2-seasonal-materials` (base `feat/r25-1-seasons`) | R25.2.1 seasonal foliage and grass | draft; CI queued | After #134 merges: retarget to `master`, merge master, check `season-*` renders |
 
 ### v0.2.0 plan (the SDK cozy-builder needs)
@@ -158,8 +158,9 @@ without a GPU) and #175 (spirv-val for game material shaders).
 - Visual QA judges the CI screenshots (`ci-screenshots` branch); a visual
   regression blocks a merge.
 - Never spend the owner's free usage reset.
-- CI runners are the bottleneck: batch pushes, use `[skip ci]` for
-  intermediate commits, don't re-run or dispatch extra runs needlessly.
+- CI runners are the bottleneck: batch commits locally and push once per
+  CI run; never use `[skip ci]` (refused as undermining oversight); don't
+  re-run or dispatch extra runs needlessly.
 
 ## Known issues
 

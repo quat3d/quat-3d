@@ -92,7 +92,10 @@ void apply_uv_transform(asset::PbrMaterialParams& p, std::size_t slot,
         const auto& bcf = mat.pbrData.baseColorFactor;
         p.base_color_factor = {bcf[0], bcf[1], bcf[2], bcf[3]};
         // KHR_materials_emissive_strength is a plain multiplier (1 when absent)
-        // — premultiply it so no shader change is needed.
+        // — premultiply it so no shader change is needed. glTF emission is
+        // unitless; the engine reads 1.0 as one HDR unit, 16 000 cd/m²
+        // (renderer::photometry::k_nits_per_unit), so imported emitters keep
+        // their look; engine-authored emission is in cd/m² (R22.2.1).
         const auto& ef = mat.emissiveFactor;
         p.emissive_factor = {ef[0] * mat.emissiveStrength, ef[1] * mat.emissiveStrength,
                              ef[2] * mat.emissiveStrength, 0.0F};
