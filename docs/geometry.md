@@ -200,6 +200,9 @@ registry.emplace<scene::DynamicMesh>(house, scene::DynamicMesh{.mesh = "house_3/
   until the new state has held for six physics steps (50 ms), so a mesh
   regenerated every frame costs one BVH build when it settles. Moving
   dynamic bodies need primitive colliders.
+- **Editor**: the Inspector's "Dynamic mesh" section edits the mesh id,
+  the flat material and the collider; generator specs are edited through
+  the geometry tools (remote, MCP, Lua).
 - **Generators**: a `DynamicMesh` can carry a generator spec. When the store
   has no mesh under the id, or the spec changes, the spec runs and its
   output is submitted. A scene file therefore stores the recipe, not the

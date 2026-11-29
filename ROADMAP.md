@@ -518,7 +518,8 @@ JSON-RPC over loopback TCP to the engine.
       the job pool (mesh colliders build on the main thread today,
       debounced until a mesh settles); per-vertex motion vectors across
       version swaps and region updates; navmesh dirty regions; per-submesh
-      materials; an Inspector panel.
+      materials; generator-spec editing in the Inspector (its section shows
+      the mesh id, material and collider today).
   - [ ] **R23.3 GPU-generated meshes.** Generator-registered Slang compute
     modules (A6 interface rules) writing vertex / index / instance buffers
     and indirect args from pooled buffers in a render-graph compute pass,
