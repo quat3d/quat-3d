@@ -1,6 +1,6 @@
 # quat-3d
 
-[![CI](https://github.com/tomerab1/quat-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/tomerab1/quat-3d/actions/workflows/ci.yml)
+[![CI](https://github.com/quat3d/quat-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/quat3d/quat-3d/actions/workflows/ci.yml)
 
 quat-3d is a game engine and editor written in modern C++ (C++23). It renders
 with Vulkan, loads standard glTF 2.0 models, simulates physics with Jolt, and
@@ -609,7 +609,7 @@ Start the engine with `QUAT_REMOTE=7878` and install the server:
   ```
 
   ```
-  /plugin marketplace add tomerab1/quat-3d
+  /plugin marketplace add quat3d/quat-3d
   /plugin install quat-3d@quat-3d
   ```
 
@@ -656,7 +656,7 @@ enough to drive the engine from Claude Code; no Rust toolchain is needed.
      installs the workflow skills. In Claude Code:
 
      ```
-     /plugin marketplace add tomerab1/quat-3d
+     /plugin marketplace add quat3d/quat-3d
      /plugin install quat-3d@quat-3d
      ```
 
@@ -766,7 +766,7 @@ GPU tests run on any Vulkan device; without a GPU, Mesa's software driver
 (lavapipe) works — that is what CI uses. Every push is built and tested on
 Linux by [GitHub Actions](.github/workflows/ci.yml), which also renders a few
 scenes headlessly and publishes the screenshots on the run page and on the
-[`ci-screenshots`](https://github.com/tomerab1/quat-3d/blob/ci-screenshots/index.md)
+[`ci-screenshots`](https://github.com/quat3d/quat-3d/blob/ci-screenshots/index.md)
 branch. `scripts/ci-screenshots.sh build/release/game` renders the same set
 locally (needs `xvfb`).
 

@@ -94,7 +94,7 @@ the workflow skills. Put quat-mcp on your PATH first
 (`cargo install --path tools/quat-mcp`), then in Claude Code:
 
 ```
-/plugin marketplace add tomerab1/quat-3d
+/plugin marketplace add quat3d/quat-3d
 /plugin install quat-3d@quat-3d
 ```
 

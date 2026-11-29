@@ -2,7 +2,7 @@
 
 Each release's notes are in [`docs/releases/`](docs/releases/), newest first.
 They are also the text of the matching
-[GitHub Release](https://github.com/tomerab1/quat-3d/releases), where the
+[GitHub Release](https://github.com/quat3d/quat-3d/releases), where the
 downloads are. [`docs/RELEASING.md`](docs/RELEASING.md) covers how releases
 are cut.
 

@@ -5,7 +5,7 @@
   "author": {
     "name": "quat-3d"
   },
-  "repository": "https://github.com/tomerab1/quat-3d",
+  "repository": "https://github.com/quat3d/quat-3d",
   "keywords": ["game-engine", "mcp", "vulkan", "level-design", "gameplay", "lua", "quat-3d"],
   "userConfig": {
     "quat_mcp_command": {
