@@ -176,6 +176,15 @@ control (`shader.*` methods, see [`remote-control.md`](remote-control.md#materia
 - Sources sent over remote control may not read other files: no `#`
   directives, no `__include`, no `import "<path>"`, and `import` only names a
   library module (`rhi::check_material_source`).
+- Nor may they take the GPU down (issue #110). Inline SPIR-V (`spirv_asm`),
+  `vk::` attributes and intrinsics, pointers (`T*`, `Ptr<T>`, `*p`, `&x`,
+  `->`) and buffer device addresses (`ConstBufferPointer`, `RawBufferLoad`)
+  are refused, and so are loops without an end (`for (;;)`,
+  `while (true)`). Every loop needs a compile-time bound. Slang has no
+  attribute that caps loop iterations at run time (`[MaxIters]` and
+  `[unroll]` are only hints), so a loop bounded by data can still hang the
+  GPU. The frame loop then reports the hang or device loss, writes a
+  recovery save and exits (README, "When the GPU fails").
 - Test material sources live in `tests/data/materials/`;
   `tests/support/material_shader_tree.hpp` builds a scratch project with the
   library modules cooked.
@@ -224,9 +233,26 @@ Cooked files target the engine: see the normal-map note below.
   about its centre by 1/sqrt(kept share), so the canopy keeps its projected
   area. (Vertex clustering merges neighbouring cards into large triangles
   whose UVs span unrelated texels; alpha-tested, those render as shards.)
-  Vertices another primitive also uses are not moved. The cook writes one
-  level; a manifest that wants several cooks several outputs (see
-  `scripts/fetch-polyhaven.py`). Runtime LOD selection is not implemented yet.
+  Vertices another primitive also uses are not moved.
+- **Levels of detail in one file** (`--lods N`, R17.1): after `--simplify`,
+  each primitive also gets levels 1..N-1 (N <= 4), made from LOD 0 the same
+  way: level l keeps about `--lod-ratio` R_l of its triangles (default
+  0.5, 0.25, 0.125) — solid geometry within `--lod-error` E_l (default
+  0.005, 0.01, 0.02, relative to the model's size; when edge collapse stalls
+  above twice its target, `meshopt_simplifySloppy` is used only if it stays
+  within E_l), aggregate foliage thinned to a nested subset of LOD 0's cards
+  (a coarser level's cards are a subset of the finer one's). LOD 0 is not
+  touched: grown cards are copies appended to the vertex streams, so the
+  vertex buffer holds every level's vertices (LOD 0's first). Every level's
+  indices are vertex-cache optimised and share one vertex-fetch remap. The
+  levels go into the primitive's `QUAT_mesh_lod` extension —
+  `{"levels": [{"indices": <accessor>, "error": <absolute error>}, ...]}`,
+  listed in `extensionsUsed` only, so other viewers show LOD 0 — and the
+  loader fills `MeshAsset::lods` / `lod_error` (relative to the mesh's
+  extent) from it; a malformed extension is dropped with a warning. A
+  thinned level's error is the radius of its grown cards. A manifest that
+  wants a separate far model still cooks a second output (see
+  `scripts/fetch-polyhaven.py`).
 - **Material rewrites** (`--blend-to-mask C`): scanned foliage is often
   exported as glTF BLEND, which the engine draws in the sorted forward pass
   without cut-out shadows; this turns every BLEND material into MASK with
@@ -245,6 +271,8 @@ Cooked files target the engine: see the normal-map note below.
 | `--position-bits N`, `--normal-bits 8\|16` | 16, 8 | quantisation precision |
 | `--threads N` | all cores | texture encoder threads |
 | `--simplify R` / `--simplify-error E` | 1 / 0.01 | keep about R (0..1] of each primitive's triangles |
+| `--lods N` | 1 | levels of detail stored per primitive, LOD 0 included (1..4) |
+| `--lod-ratio R1,R2,R3` / `--lod-error E1,E2,E3` | 0.5,0.25,0.125 / 0.005,0.01,0.02 | triangle share and error bound of levels 1.. |
 | `--blend-to-mask C` | off | BLEND materials become MASK with alpha cutoff C |
 
 At load the engine picks the transcode target from what the device samples
@@ -617,6 +645,8 @@ git clone --depth 1 --branch v1.92.8-docking https://github.com/ocornut/imgui.gi
 git clone --depth 1 --branch v0.9.3 https://github.com/thedmd/imgui-node-editor.git
 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch v4.4.2 https://github.com/KhronosGroup/KTX-Software.git ktx
 git clone --depth 1 --branch v1.1.1 https://github.com/zeux/meshoptimizer.git
+# simdjson: fastgltf's parser, read directly for glTF extras (R25.2)
+git clone --depth 1 https://github.com/simdjson/simdjson.git
 # engine_geometry (R23.1): triangulation (Clipper2 is vendored in src/geometry/vendor)
 git clone --depth 1 --branch v2.2.4 https://github.com/mapbox/earcut.hpp.git earcut
 for p in fix-vec2-math-operators remove-getkeyindex fix-imgui-v1.92.5; do

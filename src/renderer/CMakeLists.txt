@@ -13,6 +13,8 @@ add_library(engine_renderer STATIC
     hiz_pass.cpp
     instance_buffer.cpp
     instance_cull.cpp
+    instance_lod.cpp
+    instance_lod_history.cpp
     instance_cull_pass.cpp
     non_finite_counters.cpp
     mesh_pass.cpp
@@ -56,6 +58,8 @@ add_library(engine_renderer STATIC
     terrain_pass.cpp
     terrain_gpu_tiles.cpp
     terrain_synth_pass.cpp
+    terrain_edit_pass.cpp
+    terrain_synth_edits.cpp
     terrain_shadow.cpp
     wind_field_pass.cpp
     cloud_shadow_pass.cpp

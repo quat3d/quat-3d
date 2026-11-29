@@ -15,6 +15,8 @@
 // (engine/asset/alpha_coverage.hpp), so the cut-out keeps its area at every
 // distance, and TAA resolves the sub-pixel edge.
 
+import demote; // discards demote: the quad's derivatives stay defined
+
 public interface IAlphaMode {
     // Discards the fragment when it is cut out. Fragment stage only.
     static void test(float alpha, float cutoff);
@@ -27,7 +29,7 @@ public struct AlphaOpaque : IAlphaMode {
 public struct AlphaMasked : IAlphaMode {
     public static void test(float alpha, float cutoff) {
         if (alpha < cutoff) {
-            discard;
+            demote_fragment();
         }
     }
 }

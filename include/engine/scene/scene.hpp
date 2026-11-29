@@ -20,6 +20,7 @@
 #include "engine/scene/animation_system.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/navigation.hpp"
+#include "engine/terrain/edits.hpp"
 
 namespace engine::core {
 class EventRing;
@@ -38,6 +39,13 @@ struct DrawItem;
 }
 
 namespace engine::scene {
+
+// Callbacks Scene::tick runs between its systems: game modules' post_transform
+// and pre_render phases (G17.1).
+struct SceneTickHooks {
+    std::function<void(float dt)> post_transform{}; // after the world transforms resolve
+    std::function<void(float dt)> pre_render{};     // before render collection
+};
 
 class Scene {
 public:
@@ -76,7 +84,9 @@ public:
     //   5. SeasonSystem        — advance / derive the year phase, drive the
     //                            clock's date and the weather (season.hpp).
     //   6. RenderCollectSystem — gather drawable entities into draw_list().
-    void tick(float dt = 0.0F, const FootGroundProbe& ground = {});
+    // `hooks` run between them: post_transform after 1, pre_render before 6.
+    void tick(float dt = 0.0F, const FootGroundProbe& ground = {},
+              const SceneTickHooks& hooks = {});
 
     // First entity with an active Camera, or entt::null if none.
     [[nodiscard]] entt::entity active_camera() const;
@@ -201,6 +211,19 @@ void collect_nav_geometry(entt::registry& registry, const terrain::Heightmap* ma
 [[nodiscard]] std::uint32_t add_height_field_body(physics::PhysicsWorld& world,
                                                   const terrain::Heightmap& map,
                                                   const glm::vec3& origin);
+
+// Headroom the height field reserves above and below the tile's heights at
+// creation, so terrain edits (G19.1) update it in place.
+inline constexpr float height_field_edit_headroom_m = 128.0F;
+
+// Rewrites the texels `rect` of a tile's height-field body (from
+// add_height_field_body / add_terrain_body) from `map` in place, block
+// aligned, waking what rests there (terrain edits, G19.1). False when the
+// body cannot take the change (an edit beyond the reserved headroom): the
+// caller then replaces the body.
+[[nodiscard]] bool update_height_field_body(physics::PhysicsWorld& world, std::uint32_t body,
+                                            const terrain::Heightmap& map,
+                                            const terrain::TexelRect& rect);
 
 // Advance every CharacterController: integrate gravity, apply `move` * `speed`
 // horizontally, move + resolve collisions via the character controller, and write

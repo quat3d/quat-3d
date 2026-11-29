@@ -7,7 +7,9 @@
 // random source is a seeded PCG32 and the noise is a hash-based value noise,
 // so the same seed always produces the same geometry on a given platform.
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,12 +17,22 @@
 
 namespace quat::asset_gen {
 
+// Seasonal foliage (R25.2), written as the material's
+// extras.quat_seasonal (engine/asset/material_season.hpp): per season
+// (spring, summer, autumn, winter) a base-colour multiplier and the foliage
+// density, and the per-tree phase spread.
+struct SeasonRamp {
+    std::array<glm::vec4, 4> keys{};
+    float                    spread_years = 0.0F;
+};
+
 // glTF metallic-roughness factors (linear base colour).
 struct Material {
-    std::string name;
-    glm::vec4   base_color{1.0F};
-    float       metallic = 0.0F;
-    float       roughness = 0.9F;
+    std::string               name;
+    glm::vec4                 base_color{1.0F};
+    float                     metallic = 0.0F;
+    float                     roughness = 0.9F;
+    std::optional<SeasonRamp> season; // deciduous foliage
 };
 
 // One glTF primitive: a triangle list drawn with `material`.

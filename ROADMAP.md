@@ -185,6 +185,9 @@ JSON-RPC over loopback TCP to the engine.
     `quat://` resources driven by them, rate limited (legacy
     `resources/subscribe` + `subscriptions/listen`, `list_changed` for the
     listed scripts and shaders).
+    - [x] **A11.2.1 Season transitions** (#206): the season system reports
+      its discrete transitions (season, year, local day, weather period) to
+      the change log; its continuous ticks stay unreported.
   - [ ] **A11.3 Jobs.** Engine `jobs.*` (list / get / cancel, progress) over
     the existing background work (`project.build`, `profile.capture`, nav
     bake), mapped to MCP tasks (SEP-2663) and progress notifications.
@@ -283,11 +286,15 @@ JSON-RPC over loopback TCP to the engine.
       them. Shadow savings: a projected-size cull for casters
       (`shadows.caster_min_texels`) and a per-model caster distance
       (`instanced_mesh.shadow_distance`). CPU reference + GPU tests.
-    - [ ] R9.4.2 Instance LOD: distance / screen-size selection with a
-      hysteresis band and a dithered crossfade, from R17.1's mesh LODs
-      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters; the
-      same dithered fade over the last metres of `shadow_distance`, which
-      cuts shadows off abruptly until then.
+    - [x] R9.4.2 Instance LOD: screen-size selection in the GPU cull
+      (camera: projected sphere; cascades: texels against the render
+      height) with a hysteresis band over a persistent per-instance history
+      (stable slots per InstancedMesh placement) and a dithered crossfade in
+      the GBuffer (complementary IGN masks, solid / fading buckets drawn with
+      plain / dithered pipelines), from R17.1's mesh LODs; `lod.*` render
+      settings, `shadows.lod_bias` and `instanced_mesh.lod_bias`; the same
+      dithered fade over the last metres of `shadow_distance` (10 %, at least
+      1 m), which used to cut shadows off abruptly.
     - [ ] R9.4.3 Two-pass Hi-Z occlusion culling for the main view (Haar &
       Aaltonen 2015) on R12's pyramid (shared with R6).
     - [ ] R9.4.4 Far-cascade caching / staggered updates, if correct with
@@ -383,7 +390,7 @@ JSON-RPC over loopback TCP to the engine.
 - [x] **R17 — Asset cooker formats.** KTX2 + Basis Universal textures,
   meshoptimizer codecs and quantisation. *(quick win)* Simplified mesh LODs
   were cut from R17 (no consumer yet) and moved to R17.1.
-  - [ ] **R17.1 Mesh LODs.** Cooker writes simplified index buffers
+  - [x] **R17.1 Mesh LODs.** Cooker writes simplified index buffers
     (`meshopt_simplifyWithAttributes` with the normal stream), the loader
     validates and exposes them on `MeshAsset`, the renderer selects by
     screen size; round-trip test.
@@ -599,13 +606,39 @@ JSON-RPC over loopback TCP to the engine.
     `season-*` CI screenshot strip (`QUAT_SEASON`). Moved to R25.2: the
     per-frame season constant block for shaders (its first consumer).
   - [ ] **R25.2 Seasonal materials and variants** *(next, with R25.3)*.
-    The per-frame season constant block (phase, weights, snow) every pass
-    reads, then a Slang `ISeasonal` interface (no `#ifdef`): `ColourRamp` (1D ramp at phase + per-instance
-    spread), `LeafDrop` (hashed alpha over a phase interval, applied in
-    depth / shadow / velocity passes too), `Blossom`, and `SeasonalGrass` for
-    R9.3. A material JSON `season` block. `SeasonalVariants` mesh sets per
-    phase interval, chosen per instance. A particle-rate hook over the phase
-    (falling leaves). *(needs R25.1, A6 #19, R12.11, R9.3)*
+    - [x] **R25.2.1 Seasonal foliage and grass.** The season reaches the
+      passes (`frame_season`: the year phase in the GBuffer and shadow
+      push constants, the weights in the grass constants) and a Slang
+      `ISeasonal` interface (no `#ifdef`, `lib/seasonal.slang`):
+      `SeasonalFoliage` = a four-key colour ramp (tint + foliage density per
+      season, Hann-blended) at the instance's phase (per-tree spread) and a
+      leaf drop that thins leaf-cluster cells by hash, in the GBuffer and the
+      shadow casters alike (no depth prepass exists; velocity is written by
+      the GBuffer). Authored in glTF material extras (`quat_seasonal`, read
+      through fastgltf's extras callback, kept by the cooker); the generated
+      oak, birch and bush carry ramps (russet, golden, red; bare in winter).
+      Only materials on the built-in program are seasonal
+      (`material_is_seasonal`, shared by both passes); authored A6 material
+      shaders draw by their alpha mode until R25.2.2. Seasonal materials keep
+      their glTF alpha mode (OPAQUE ignores alpha, MASK cuts) in both passes.
+      `SeasonalGrass` for R9.3 / grass v2 is **not** an `ISeasonal`
+      implementation: grass takes the season through its parameters
+      (`grass_seasonal_settings`, a CPU remap of `GrassSettings` uploaded in
+      the grass constants): per-season dryness raising the share of dry
+      clumps (grass v2's dry ramp, clump by clump), and fresher spring
+      growth. The planned material JSON `season` block became glTF material
+      extras; the per-entity override is R25.2.2. CPU reference
+      (`engine/asset/material_season.hpp`) tested against the GPU; the
+      `season-*` CI rows show bare winter trees, autumn straw and colour,
+      fresh spring.
+    - [ ] **R25.2.2 Blossom, variants and leaf litter.** `Blossom` (an
+      emissive-free petal tint over a spring interval), `SeasonalVariants`
+      mesh sets per phase interval chosen per instance, a particle-rate hook
+      over the phase (falling leaves), and a per-entity `season` override on
+      the `material` component (MaterialOverride, incl. instanced meshes).
+      Seasons for authored A6 material shaders (`lib/material_pass_gbuffer`
+      applying `SeasonalFoliage`, with the shadow casters following).
+    *(needs R25.1, A6 #19, R12.11, R9.3)*
   - [ ] **R25.3 Snow accumulation masks** *(next, with R25.2)*. A top-down precipitation
     occlusion map shared with R13's rain occlusion (Ohlsson & Seipel 2004;
     Reynolds, Laycock & Day 2015), re-rendered on geometry change. Coverage
@@ -736,9 +769,10 @@ JSON-RPC over loopback TCP to the engine.
   - promote a Vulkan-free `instanced_mesh.hpp` seam into the stable set;
   - `CHANGELOG.md` "Breaking" sections per the policy, once #96's CHANGELOG
     lands;
-  - `quat_add_game_module()` and module registration (G17.1);
-  - `quat3d::editor` is exported as a placeholder: install the editor
-    headers a per-game editor needs (with G17.1);
+  - ~~`quat_add_game_module()` and module registration (G17.1)~~ (done in G17.1);
+  - ~~`quat3d::editor` placeholder~~: G17.1 exports `quat3d::player_editor`
+    (the editor with a game's modules); editor headers stay uninstalled
+    until a game needs to extend the editor itself;
   - trim the Windows SDK (104 MB packed / 583 MB unpacked against ~50 MB
     on Linux and macOS): MSVC static libraries without embedded debug info,
     and no gmock / protoc / upb in `deps/`;
@@ -855,7 +889,7 @@ Everything here is engine code with generic names; game rules never enter
 the engine.
 
 - [ ] **G17 — Game modules (extension points).**
-  - [ ] **G17.1 Native game modules.** A game registers its own components
+  - [x] **G17.1 Native game modules.** A game registers its own components
     (field tables → codec, remote schema, Lua, inspector rows; no ImGui in
     games), stateless systems in named phases (input / pre_physics /
     post_physics / post_transform / pre_render) with ordering, remote
@@ -873,6 +907,12 @@ the engine.
     on the in-tree samples, enforced by a `layering_check` CTest and a
     `QUAT_BUILD_SAMPLES=OFF` CI entry. Games build only against the
     installed SDK (P8). *(needs P8, S9, P4 #55, G7 #22)*
+    *Done:* `engine/game/{module, fields, module_set, json_schema, player}.hpp`,
+    the player libraries (`quat3d::player*`), `quat_add_game_module()`,
+    format 2, coin-collector ported (guide: docs/game-modules.md, which
+    lists the differences from the design sketch). UI screens and save
+    chunks fail the boot until G6.1 / G11.1; `Services` grows as E1, G19,
+    R23.2 and R25 land.
   - [ ] **G17.2 Declared game MCP tools and skills.** Module methods carry
     MCP metadata (tool name, Markdown description from the project's `mcp/`
     folder, annotations); `rpc.methods` returns schemas + metadata and
@@ -896,7 +936,7 @@ the engine.
     closing, straight segments; shared by games and the editor's spline
     gizmo. *(needs G18.1, G5.1)*
 - [ ] **G19 — Terrain editing.**
-  - [ ] **G19.1 Edit layers**: an ordered, serialised list of stamps
+  - [x] **G19.1 Edit layers**: an ordered, serialised list of stamps
     (polygon / curve capsule / circle with falloff): flatten to a height or
     plane, raise / lower, smooth, paint material channels and a grass mask;
     applied after generation per tile, deterministic (CPU reference + GPU

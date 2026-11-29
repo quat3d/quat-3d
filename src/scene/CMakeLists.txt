@@ -5,6 +5,7 @@
 # ---------------------------------------------------------------------------
 add_library(engine_scene STATIC
     gltf/mesh.cpp
+    gltf/mesh_lod.cpp
     gltf/material.cpp
     gltf/skin_animation.cpp
     gltf/clip_compression.cpp
@@ -29,6 +30,7 @@ add_library(engine_scene STATIC
     component_json.cpp
     component_json_common.cpp
     component_registry.cpp
+    field_table.cpp
     lens_json.cpp
     particle_json.cpp
     script_component.cpp
@@ -43,6 +45,7 @@ add_library(engine_scene STATIC
     primitives.cpp
     primitive_resolve.cpp
     scatter.cpp
+    terrain_edits.cpp
     instanced_mesh.cpp
     instanced_mesh_resolve.cpp
     ground_placement.cpp
@@ -86,7 +89,8 @@ quat_generate_registration(engine_scene
     TEMPLATE  ${CMAKE_CURRENT_SOURCE_DIR}/engine_components.cpp.in
     OUTPUT    ${CMAKE_CURRENT_BINARY_DIR}/generated/engine_components.cpp
     DECLARE   "[[nodiscard]] std::expected<void, core::Error> register_@NAME@(ComponentRegistry& registry)"
-    CALL      "    keep_first(codec::register_@NAME@(registry))")
+    CALL      "    keep_first(codec::register_@NAME@(registry))"
+    INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/src)
 
 # engine_gltf_io — glTF parse + validation, EXT_meshopt_compression decoding
 # and buffer access (src/scene/gltf/gltf_io.hpp): fastgltf only, no ECS or
@@ -96,7 +100,7 @@ add_library(engine_gltf_io STATIC
     gltf/meshopt_decode.cpp
     gltf/gltf_source.cpp)
 target_link_libraries(engine_gltf_io PUBLIC engine_flags engine_image fastgltf::fastgltf)
-target_link_libraries(engine_gltf_io PRIVATE meshoptimizer::meshoptimizer)
+target_link_libraries(engine_gltf_io PRIVATE meshoptimizer::meshoptimizer simdjson::simdjson)
 target_include_directories(engine_gltf_io PUBLIC
     ${ENGINE_PUBLIC_INCLUDE} $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>)
 
