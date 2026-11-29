@@ -104,6 +104,15 @@ glm::vec3 integrate_step(const glm::vec3& s, float sigma_t, float dt, float& tra
     return out;
 }
 
+float cirrus_transmitted(float tau, float mu_s, float mu_v) {
+    const float d = mu_s - mu_v;
+    if (std::abs(d) < 1e-3F * mu_v) {
+        const float mu = 0.5F * (mu_s + mu_v);
+        return tau / mu * std::exp(-tau / mu);
+    }
+    return mu_s / d * (std::exp(-tau / mu_s) - std::exp(-tau / mu_v));
+}
+
 glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance, float sigma_s,
                            float tau, float cos_theta) {
     glm::vec3 s(0.0F);

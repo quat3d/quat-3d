@@ -223,13 +223,28 @@ public float3 cloud_ambient(CloudLayer L, float3 ambient_top, float h) {
     return ambient_top * (L.phase.w * lerp(0.4, 1.0, saturate(h)));
 }
 
+// Single scattering transmitted through a plane-parallel slab of optical
+// depth tau, lit from above at cosine mu_s and seen from below at cosine
+// mu_v, per unit of E w p (Chandrasekhar, "Radiative Transfer" (1960), the
+// diffuse transmission of a slab):
+//   mu_s / (mu_s - mu_v) (exp(-tau / mu_s) - exp(-tau / mu_v)),
+// whose limit at mu_s = mu_v = mu is (tau / mu) exp(-tau / mu); for a thin
+// slab both tend to tau / mu_v. CPU twin: cloud_reference::cirrus_transmitted.
+public float cirrus_transmitted(float tau, float mu_s, float mu_v) {
+    float d = mu_s - mu_v;
+    if (abs(d) < 1e-3 * mu_v) {
+        float mu = 0.5 * (mu_s + mu_v);
+        return tau / mu * exp(-tau / mu);
+    }
+    return mu_s / d * (exp(-tau / mu_s) - exp(-tau / mu_v));
+}
+
 // ---------------------------------------------------------------------------
 // Cirrus (high, thin ice cloud). A 2D layer at L.cirrus.y km: optical depth
 // from the weather noise stretched along the wind and curl-distorted into
-// streaks, lit by single scattering of a plane-parallel slab — Chandrasekhar,
-// "Radiative Transfer" (1960): L = E w p mu_s / (mu_s + mu_v) (1 - exp(-tau
-// (1/mu_s + 1/mu_v))) — plus the ambient sky. Returns rgb luminance and its
-// transmittance in a.
+// streaks, lit by single scattering transmitted through the slab (the
+// viewer is below it and the light above: cirrus_transmitted), plus the
+// ambient sky. Returns rgb luminance and its transmittance in a.
 // ---------------------------------------------------------------------------
 public float4 cirrus_layer(CloudLayer L, Texture2D weather, Texture2D curl, SamplerState samp,
                            Texture2D transmittance_lut, SamplerState lut_samp, float3 dir,
@@ -257,7 +272,7 @@ public float4 cirrus_layer(CloudLayer L, Texture2D weather, Texture2D curl, Samp
         if (all(e <= 0.0)) continue;
         // Ice crystals: strongly forward-scattering (halo lobes not modelled).
         float p = lerp(hg_phase(dot(dir, lights[i].xyz), 0.75), hg_phase(dot(dir, lights[i].xyz), -0.2), 0.2);
-        lum += e * (p * mu_s / (mu_s + mu_v) * (1.0 - exp(-tau * (1.0 / mu_s + 1.0 / mu_v))));
+        lum += e * (p * cirrus_transmitted(tau, mu_s, mu_v));
     }
     float trans = exp(-tau / mu_v);
     lum += ambient_top * L.phase.w * (1.0 - trans);
@@ -278,6 +293,13 @@ public float4 cirrus_layer(CloudLayer L, Texture2D weather, Texture2D curl, Samp
 // ---------------------------------------------------------------------------
 public static const int   CLOUD_MAX_STEPS = 192; // iterations (coarse + fine) per ray
 public static const int   CLOUD_EMPTY_FINE = 6;  // empty fine samples before stepping coarse again
+// The moon's light march runs only where its irradiance exceeds this
+// fraction of the sun's (by day it is ~1e-6 of it, invisible but as costly).
+public static const float CLOUD_MOON_MIN_RATIO = 1e-3;
+
+float max3(float3 v) {
+    return max(v.x, max(v.y, v.z));
+}
 public static const float CLOUD_MAX_MARCH_KM = 60.0;
 
 public struct CloudRay {
@@ -323,6 +345,7 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
     float cos_moon = dot(dir, L.moon.xyz);
     float t = t_in + jitter * coarse;
     bool in_cloud = false;
+    bool left_fine = false; // the last coarse step left a cloud: do not step back into it
     int empty = 0;
     for (int i = 0; i < CLOUD_MAX_STEPS; ++i) {
         if (t >= t_out || trans < 0.005) break;
@@ -332,18 +355,24 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
         if (!in_cloud) {
             if (cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler, p, true) >
                 0.0) {
-                // Step back to where the cloud may begin.
+                // Step back to where the cloud may begin, unless the march
+                // just left fine mode: the samples behind were already
+                // marched (empty), and stepping back would re-march them.
                 in_cloud = true;
                 empty = 0;
-                t = max(t - coarse + fine * jitter, t_in);
+                if (!left_fine) t = max(t - coarse + fine * jitter, t_in);
             } else {
                 t += coarse;
+                left_fine = false;
             }
             continue;
         }
         float d = cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler, p, false);
         if (d <= 0.0) {
-            if (++empty >= CLOUD_EMPTY_FINE) in_cloud = false;
+            if (++empty >= CLOUD_EMPTY_FINE) {
+                in_cloud = false;
+                left_fine = true;
+            }
             t += dt;
             continue;
         }
@@ -358,8 +387,10 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
                                           p, L.sun.xyz, jitter);
             s += cloud_light_scattering(L, e_sun, sigma_s, tau, cos_sun);
         }
+        // The moon's own light march only where it is not negligible next to
+        // the sun (~1e-6 of it by day): at night and in twilight.
         float3 e_moon = cloud_light_irradiance(g_transmittance, g_lut_sampler, L.moon, alt);
-        if (any(e_moon > 0.0)) {
+        if (any(e_moon > 0.0) && max3(e_moon) > CLOUD_MOON_MIN_RATIO * max3(e_sun)) {
             float tau = cloud_light_depth(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
                                           p, L.moon.xyz, jitter);
             s += cloud_light_scattering(L, e_moon, sigma_s, tau, cos_moon);

@@ -106,6 +106,11 @@ private:
     glm::vec3   prev_camera_{0.0F};
     glm::vec2   prev_anchor_km_{0.0F};
     bool        has_prev_ = false;
+    // Whether the clouds / the fog ran last frame: a pass skipped for a frame
+    // (no coverage, fog off) restarts its history, which the frames between
+    // made stale.
+    bool        clouds_ran_ = false;
+    bool        fog_ran_ = false;
 };
 
 } // namespace quat::app

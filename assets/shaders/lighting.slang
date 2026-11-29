@@ -48,7 +48,7 @@ static const float SKY_LUT_BRIGHTNESS = 8.0;
 // match prefilter_mip_count in ibl_pass.cpp.
 static const float PREFILTER_MAX_LOD = 4.0;
 
-// Per-frame values (std140, 384 bytes; LightingConstants in lighting_pass.cpp).
+// Per-frame values (std140, 352 bytes; LightingConstants in lighting_pass.cpp).
 // Matrices are glm columns (applied with mul_cols).
 struct LightingConstants {
     float4 inv_view_proj[4]; // clip -> world (jittered), reconstructs positions
@@ -58,8 +58,6 @@ struct LightingConstants {
     float4 direction;        // xyz = direction TO the light (normalised), w = sky mode
     float4 color;            // rgb = colour, w = intensity
     float4 ambient;          // rgb = flat ambient colour, w = IBL intensity
-    float4 cloud_a;          // coverage, extinction /km, bottom km, thickness km
-    float4 cloud_b;          // 1/size km, detail erosion, drift x km, drift z km
     float4 csm_filter;       // PCF radius, tan(sun size), normal bias, depth bias
     float4 csm_misc;         // x debug cascades, y noise offset (frame), zw depth -> view (A, B)
     float4 contact;          // x intensity (0 = off), y length m, z steps, w thickness m

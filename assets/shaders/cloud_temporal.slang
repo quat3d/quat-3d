@@ -51,13 +51,16 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float4 m1 = float4(0.0, 0.0, 0.0, 0.0);
     float4 m2 = float4(0.0, 0.0, 0.0, 0.0);
     float near_depth = cur_depth;
+    float far_depth = cur_depth;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             int2 c = clamp(coord + int2(x, y), int2(0, 0), size - 1);
             float4 v = g_current.Load(int3(c, 0));
             m1 += v;
             m2 += v * v;
-            near_depth = min(near_depth, g_current_depth.Load(int3(c, 0)).r);
+            float dn = g_current_depth.Load(int3(c, 0)).r;
+            near_depth = min(near_depth, dn);
+            far_depth = max(far_depth, dn);
         }
     }
     m1 /= 9.0;
@@ -83,7 +86,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             if (all(prev_uv >= 0.0) && all(prev_uv <= 1.0)) {
                 float4 hist = g_history.SampleLevel(g_sampler, prev_uv, 0.0);
                 hist.rgb *= g_temporal.drift.w; // last frame's units -> this frame's
-                float hist_depth = g_history_depth.SampleLevel(g_sampler, prev_uv, 0.0).r;
+                // The depth history is clipped to the neighbourhood's range like
+                // the colour: a texel that gains a cloud must not keep the
+                // "no cloud" depth (1e4 km) for ~1/alpha frames.
+                float hist_depth = clamp(g_history_depth.SampleLevel(g_sampler, prev_uv, 0.0).r,
+                                         near_depth, far_depth);
                 hist = clamp(hist, box_min, box_max);
                 float alpha = g_temporal.drift.z;
                 result = lerp(hist, cur, alpha);

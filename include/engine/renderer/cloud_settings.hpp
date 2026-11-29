@@ -45,19 +45,6 @@ struct CloudSettings {
     // (scene::frame_clouds), not a user parameter: rain clouds are
     // optically thicker and darker at the base.
     float precipitation = 0.0F;
-
-    // The R11.2 packing the lighting pass's constants still carry (unread
-    // since R13.4; kept so its constant layout stays put).
-    [[nodiscard]] glm::vec4 pack_a() const {
-        return {enabled ? coverage : 0.0F, density, bottom_km, thickness_km};
-    }
-    [[nodiscard]] glm::vec4 pack_b() const {
-        const float heading = glm::radians(wind_dir_deg);
-        const float drift_km = wind_speed * time_s * 0.001F;
-        return {1.0F / std::max(size_km, 0.5F), detail,
-                drift_km * std::cos(heading) + offset_km.x,
-                drift_km * std::sin(heading) + offset_km.y};
-    }
 };
 
 } // namespace engine::renderer

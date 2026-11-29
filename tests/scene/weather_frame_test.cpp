@@ -7,6 +7,7 @@
 #include <glm/glm.hpp>
 #include <gtest/gtest.h>
 
+#include "engine/renderer/cloud_reference.hpp"
 #include "engine/renderer/cloud_settings.hpp"
 #include "engine/renderer/weather_surfaces.hpp"
 #include "engine/scene/components.hpp"
@@ -71,15 +72,19 @@ TEST(WeatherSurfaces, PuddlesStartOnceSoaked) {
     EXPECT_EQ(clean.snow, 1.0F);
 }
 
+// With weather, offset_km anchors the cloud field to the world: the layer
+// the cloud passes read moves with it, and nothing else does.
 TEST(CloudSettings, OffsetAnchorsTheFieldToTheWorld) {
     r::CloudSettings c;
     c.time_s = 0.0F;
-    const glm::vec4 base = c.pack_b();
+    const glm::vec3 camera(0.0F);
+    const r::CloudLayerGpu base = r::make_cloud_layer(c, true, camera, r::CloudLights{});
     c.offset_km = {1.5F, -2.0F};
-    const glm::vec4 moved = c.pack_b();
-    EXPECT_FLOAT_EQ(moved.z - base.z, 1.5F);
-    EXPECT_FLOAT_EQ(moved.w - base.w, -2.0F);
-    EXPECT_FLOAT_EQ(moved.x, base.x);
+    const r::CloudLayerGpu moved = r::make_cloud_layer(c, true, camera, r::CloudLights{});
+    EXPECT_FLOAT_EQ(moved.offset.x - base.offset.x, 1.5F);
+    EXPECT_FLOAT_EQ(moved.offset.y - base.offset.y, -2.0F);
+    EXPECT_EQ(moved.scale, base.scale);
+    EXPECT_EQ(moved.shell, base.shell);
 }
 
 // Scenes without weather render as before R13.1: the clouds the frame packs
@@ -95,13 +100,20 @@ TEST(WeatherFrame, WithoutWeatherTheCloudsAreUnchanged) {
                                                glm::vec3(4000.0F, 12.0F, -2500.0F));
     EXPECT_EQ(c.offset_km, glm::vec2(0.0F)) << "camera-relative, no weather drift";
     EXPECT_EQ(c.time_s, time_s);
-    // pack_a / pack_b exactly as master computed them.
+    // The settings pass through, and the field drifts with the wind alone:
+    // the layer is anchored at the camera minus the wind's drift.
+    EXPECT_EQ(c.coverage, settings.coverage);
+    EXPECT_EQ(c.density, settings.density);
+    EXPECT_EQ(c.bottom_km, settings.bottom_km);
+    EXPECT_EQ(c.thickness_km, settings.thickness_km);
+    EXPECT_EQ(c.size_km, settings.size_km);
+    EXPECT_EQ(c.detail, settings.detail);
     const float heading = glm::radians(settings.wind_dir_deg);
     const float drift_km = settings.wind_speed * time_s * 0.001F;
-    EXPECT_EQ(c.pack_a(), glm::vec4(settings.coverage, settings.density, settings.bottom_km,
-                                    settings.thickness_km));
-    EXPECT_EQ(c.pack_b(), glm::vec4(1.0F / settings.size_km, settings.detail,
-                                    drift_km * std::cos(heading), drift_km * std::sin(heading)));
+    const glm::vec3 camera(4000.0F, 12.0F, -2500.0F);
+    const r::CloudLayerGpu l = r::make_cloud_layer(c, false, camera, r::CloudLights{});
+    EXPECT_NEAR(l.offset.x, camera.x * 0.001F - drift_km * std::cos(heading), 1e-4F);
+    EXPECT_NEAR(l.offset.y, camera.z * 0.001F - drift_km * std::sin(heading), 1e-4F);
 }
 
 TEST(WeatherFrame, WithWeatherTheCloudsFollowItAndStayAnchored) {

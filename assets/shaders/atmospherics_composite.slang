@@ -48,6 +48,21 @@ float4 mul_cols4(float4 cols[4], float4 v) {
     return cols[0] * v.x + cols[1] * v.y + cols[2] * v.z + cols[3] * v.w;
 }
 
+// The analytic height fog over [t0, t1] (m) along `dir` from the camera:
+// L = L_behind T + albedo (ambient + sun phase) (1 - T), pre-exposed.
+float3 apply_height_fog(float3 col, float3 dir, float t0, float t1) {
+    float tau = height_fog_optical_depth(g_comp.height_fog, g_comp.camera.y, dir.y, t0, t1);
+    if (tau <= 0.0) return col;
+    float trans = exp(-tau);
+    float3 sun_rad = g_comp.sun_radiance.rgb;
+    if (g_comp.atmosphere.x > 0.5) {
+        sun_rad *= fog_sun_transmittance(g_transmittance, g_linear, g_comp.sun.y);
+    }
+    float3 lin = fog_ambient(g_irradiance, g_linear, g_comp.ambient.rgb, g_comp.scale.w) +
+                 sun_rad * fog_hg_phase(dot(dir, g_comp.sun.xyz), g_comp.height_fog.w);
+    return col * trans + g_comp.fog_albedo.rgb * lin * (1.0 - trans) * g_comp.scale.y;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void compute_main(uint3 tid : SV_DispatchThreadID) {
@@ -69,29 +84,28 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float4 ap = sample_aerial_perspective(g_ap, g_linear, uv, dist * 0.001);
         col = col * ap.a + ap.rgb;
     }
+    // The analytic height fog beyond the froxel grid covers [fog_t0, fog_t1].
+    // A cloud in front of the surface splits it: the part behind the cloud
+    // is applied before the cloud, the part in front after it, so fog behind
+    // a cloud never veils it.
+    float far_m = g_comp.scale.z;
+    bool height_fog = g_comp.flags.w > 0.5;
+    float fog_t0 = g_comp.flags.z > 0.5 ? far_m : 0.0;
+    float fog_t1 = min(dist, 2.0e5);
+    bool cloud = false;
+    float4 c = float4(0.0, 0.0, 0.0, 1.0);
+    float cloud_m = fog_t1;
     if (g_comp.flags.y > 0.5) {
         float cloud_km = g_cloud_depth.SampleLevel(g_linear, uv, 0.0).r;
         if (sky || cloud_km * 1000.0 < dist) {
-            float4 c = g_cloud.SampleLevel(g_linear, uv, 0.0);
-            col = col * c.a + c.rgb;
+            cloud = true;
+            c = g_cloud.SampleLevel(g_linear, uv, 0.0);
+            cloud_m = clamp(cloud_km * 1000.0, fog_t0, fog_t1);
         }
     }
-    float far_m = g_comp.scale.z;
-    if (g_comp.flags.w > 0.5) {
-        float t0 = g_comp.flags.z > 0.5 ? far_m : 0.0;
-        float t1 = min(dist, 2.0e5);
-        float tau = height_fog_optical_depth(g_comp.height_fog, g_comp.camera.y, dir.y, t0, t1);
-        if (tau > 0.0) {
-            float trans = exp(-tau);
-            float3 sun_rad = g_comp.sun_radiance.rgb;
-            if (g_comp.atmosphere.x > 0.5) {
-                sun_rad *= fog_sun_transmittance(g_transmittance, g_linear, g_comp.sun.y);
-            }
-            float3 lin = fog_ambient(g_irradiance, g_linear, g_comp.ambient.rgb, g_comp.scale.w) +
-                         sun_rad * fog_hg_phase(dot(dir, g_comp.sun.xyz), g_comp.height_fog.w);
-            col = col * trans + g_comp.fog_albedo.rgb * lin * (1.0 - trans) * g_comp.scale.y;
-        }
-    }
+    if (height_fog && cloud) col = apply_height_fog(col, dir, cloud_m, fog_t1);
+    if (cloud) col = col * c.a + c.rgb;
+    if (height_fog) col = apply_height_fog(col, dir, fog_t0, cloud_m);
     if (g_comp.flags.z > 0.5) {
         float4 f = sample_fog(g_fog, g_linear, uv, dist, far_m);
         col = col * f.a + f.rgb;

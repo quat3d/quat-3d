@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -66,6 +67,21 @@ static_assert(sizeof(FogVolumeGpu) == 80, "must match FogVolumeGpu in lib/fog.sl
 [[nodiscard]] FogVolumeGpu make_fog_volume(const glm::mat4& world, bool ellipsoid,
                                            float extinction, const glm::vec3& albedo,
                                            float edge_fade, float height_falloff);
+
+// A scene fog volume before selection: its unit-volume-to-world transform
+// (for culling) and its GPU form.
+struct FogVolumeCandidate {
+    glm::mat4    world{1.0F};
+    FogVolumeGpu gpu{};
+};
+
+// The volumes FogPass is given this frame: those whose bounding sphere
+// (conservative for the box and the ellipsoid) is inside the view frustum
+// and within the froxel grid's range `max_distance_m`, nearest first, at
+// most fog_max_volumes. A volume around the camera is always kept.
+[[nodiscard]] std::vector<FogVolumeGpu>
+select_fog_volumes(std::span<const FogVolumeCandidate> candidates, const glm::mat4& view_proj,
+                   const glm::vec3& camera, float max_distance_m);
 
 // Height fog + lighting the frame's media use (shared with the composite).
 struct FogMedia {

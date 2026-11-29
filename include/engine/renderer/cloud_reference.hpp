@@ -75,6 +75,11 @@ namespace cloud_reference {
 [[nodiscard]] glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance,
                                          float sigma_s, float tau, float cos_theta);
 
+// lib/clouds.slang cirrus_transmitted: single scattering transmitted through
+// a slab of optical depth tau lit from above (cosine mu_s) and seen from
+// below (cosine mu_v), per unit of E w p (Chandrasekhar 1960).
+[[nodiscard]] float cirrus_transmitted(float tau, float mu_s, float mu_v);
+
 // Density at camera-relative p (xz km, y altitude km) from CPU-baked noise.
 [[nodiscard]] float density(const CloudLayerGpu& l, const cloud_noise::Volumes& noise,
                             const glm::vec3& p, bool cheap);
