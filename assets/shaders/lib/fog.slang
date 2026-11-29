@@ -109,36 +109,62 @@ public float3 fog_ambient(TextureCube irradiance, SamplerState samp, float3 flat
     return flat + 0.5 * (up + down) * intensity;
 }
 
-// The exponential height fog's optical depth along a ray from height y0 in
-// direction `dir_y` (the ray's vertical cosine) over [t0, t1] (m), in closed
-// form. The medium is height_fog_extinction: constant at and below the base
-// height, exponential above it. A ray that crosses the base is split there,
-// and each part is integrated in its own regime.
-float height_fog_segment(float4 height_fog, float y0, float dir_y, float t0, float t1) {
-    float len = t1 - t0;
+// The exponential height fog's optical depth over a segment of `len` (m)
+// whose height runs linearly from ya to yb (m), in closed form. The medium
+// is height_fog_extinction: constant at and below the base height,
+// exponential above it; a segment that crosses the base is split there, and
+// each part is integrated in its own regime.
+float height_fog_part(float4 height_fog, float ya, float yb, float len) {
     if (len <= 0.0) return 0.0;
-    float y_start = y0 + dir_y * t0;
-    float y_end = y0 + dir_y * t1;
-    // The caller splits at the base, so a segment is wholly at or below the
-    // base (constant density) or wholly above it (exponential).
-    if (max(y_start, y_end) <= height_fog.z) return height_fog.x * len;
-    float rho = height_fog_extinction(height_fog, y_start);
-    float slope = height_fog.y * dir_y;
-    if (abs(slope) * len < 1e-4) return rho * len * (1.0 - 0.5 * slope * len);
-    return rho * (1.0 - exp(-slope * len)) / slope;
+    // A part is wholly at or below the base (constant density) or wholly
+    // above it (exponential).
+    if (max(ya, yb) <= height_fog.z) return height_fog.x * len;
+    float rho = height_fog_extinction(height_fog, ya);
+    float k_dy = height_fog.y * (yb - ya); // exponent change over the part
+    if (abs(k_dy) < 1e-4) return rho * len * (1.0 - 0.5 * k_dy);
+    return rho * len * (1.0 - exp(-k_dy)) / k_dy;
 }
 
-public float height_fog_optical_depth(float4 height_fog, float y0, float dir_y, float t0, float t1) {
-    if (height_fog.x <= 0.0 || t1 <= t0) return 0.0;
-    // Where the ray crosses the base height, if inside [t0, t1].
-    if (abs(dir_y) > 1e-6) {
-        float tb = (height_fog.z - y0) / dir_y;
-        if (tb > t0 && tb < t1) {
-            return height_fog_segment(height_fog, y0, dir_y, t0, tb) +
-                   height_fog_segment(height_fog, y0, dir_y, tb, t1);
-        }
+public float height_fog_depth_linear(float4 height_fog, float ya, float yb, float len) {
+    if (height_fog.x <= 0.0 || len <= 0.0) return 0.0;
+    float b = height_fog.z;
+    if ((ya - b) * (yb - b) < 0.0) {
+        float f = (b - ya) / (yb - ya);
+        return height_fog_part(height_fog, ya, b, len * f) +
+               height_fog_part(height_fog, b, yb, len * (1.0 - f));
     }
-    return height_fog_segment(height_fog, y0, dir_y, t0, t1);
+    return height_fog_part(height_fog, ya, yb, len);
+}
+
+// The exponential height fog's optical depth along a straight ray from
+// height y0 in direction `dir_y` (the ray's vertical cosine) over [t0, t1]
+// (m), in closed form, on a flat world: for the froxel grid's few km.
+public float height_fog_optical_depth(float4 height_fog, float y0, float dir_y, float t0, float t1) {
+    if (t1 <= t0) return 0.0;
+    return height_fog_depth_linear(height_fog, y0 + dir_y * t0, y0 + dir_y * t1, t1 - t0);
+}
+
+// World height (m) of the point `t` (m) along a ray from a camera at world
+// height `camera_y` and radius `camera_r` (km; 0 or less = the reference
+// view height) with zenith cosine `mu`, on the curved planet (R27.4, #222):
+// a ray that leaves the camera below level bottoms out at its tangent point
+// and climbs again, where a flat world would take it ever deeper into the
+// fog (a flat, fully fogged band between level and the true horizon from a
+// camera kilometres up). sqrt(r^2 + q) - r in the cancellation-free form.
+public float fog_curved_height(float camera_y, float camera_r, float mu, float t) {
+    float r = (camera_r > 0.0 ? camera_r : ATMOS_VIEW_HEIGHT) * 1000.0;
+    float q = t * (t + 2.0 * r * mu);
+    return camera_y + q / (sqrt(max(r * r + q, 0.0)) + r);
+}
+
+// The optical depth over [t0, t1] (m) of a ray from the camera (as
+// fog_curved_height), integrated exactly between the curved heights of the
+// ends: for spans of a few km (the AP march's steps), where the height
+// along the ray is linear to within centimetres.
+public float height_fog_depth_curved(float4 height_fog, float camera_y, float camera_r, float mu,
+                                     float t0, float t1) {
+    return height_fog_depth_linear(height_fog, fog_curved_height(camera_y, camera_r, mu, t0),
+                                   fog_curved_height(camera_y, camera_r, mu, t1), t1 - t0);
 }
 
 // The sun's transmittance through the air down to radius `r` (km from the

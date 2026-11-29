@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for scripts/check_capture.py's night and dusk guards (#166).
+"""Tests for scripts/check_capture.py's night and dusk guards (#166) and its
+horizon-band guard (#222).
 
 The frames are synthetic, built to match the statistics of the CI renders
 the owner reported broken, so the guards are calibrated against the frames
@@ -8,8 +9,13 @@ they exist to reject:
   - twilight 67d9876c: ground mean 183 (p90 225), washed out by lights of
     ~2.8 Mlm;
 and against plausible good frames (a starlit ground a few luma above black;
-a dusk ground darker than noon's ~134). ci-screenshots.sh passes the same
-thresholds; keep them in sync.
+a dusk ground darker than noon's ~134). The horizon frames follow the
+column profiles of vista-haze-sunset: f30f580c's flat near-white fog band
+(the sky ~176 rising to ~239 over the 8 rows above the land, step 55.5 on
+the CI frame) against the smooth physical brightening of the sky toward the
+horizon from 2.8 km (cc3cc7ed 16.6, the fixed render 26.4, the same sky
+without fog 25.5). ci-screenshots.sh passes the same thresholds; keep them
+in sync.
 """
 
 import os
@@ -24,6 +30,7 @@ import check_capture  # noqa: E402
 WIDTH, HEIGHT = 640, 360
 NIGHT_MIN_GROUND = 2.0      # ci-screenshots.sh night) --min-ground-luma
 TWILIGHT_MAX_GROUND = 120.0  # ci-screenshots.sh twilight) --max-ground-luma
+HORIZON_MAX_STEP = 40.0      # ci-screenshots.sh vista-haze-*) --max-horizon-step
 
 
 def frame(sky, ground, spread, seed=1):
@@ -40,6 +47,37 @@ def frame(sky, ground, spread, seed=1):
             v = int(round(min(max(v, 0), 255)))
             data += bytes((v, v, v))
     return bytes(data)
+
+
+def horizon_frame(profile, edge=0.49, seed=2):
+    """RGB bytes: a sky whose luma at row y is profile(y / edge_row) above
+    the land's far edge (row `edge` x height), a darker noisy land below."""
+    rng = random.Random(seed)
+    edge_row = int(HEIGHT * edge)
+    data = bytearray()
+    for y in range(HEIGHT):
+        for _ in range(WIDTH):
+            if y < edge_row:
+                v = profile(y / edge_row) + rng.uniform(-1.5, 1.5)
+            else:
+                v = 150 + rng.uniform(-8, 8)
+            v = int(round(min(max(v, 0), 255)))
+            data += bytes((v, v, v))
+    return bytes(data)
+
+
+def physical_sky(f):
+    # ~175 high up, brightening by ~25 toward the horizon over the last third.
+    return 175 + 25 * max(0.0, (f - 0.66) / 0.34) ** 1.5
+
+
+def fog_band_sky(f):
+    # The same sky with f30f580c's band: +60 over the last ~7 % of the rows.
+    return physical_sky(f) + (60 if f > 0.93 else 0)
+
+
+def horizon(data):
+    return check_capture.check(WIDTH, HEIGHT, data, False, max_horizon_step=HORIZON_MAX_STEP)
 
 
 def night(data):
@@ -71,6 +109,19 @@ class TwilightGuard(unittest.TestCase):
 
     def test_accepts_a_dusk_ground_darker_than_noon(self):
         self.assertIsNone(twilight(frame(sky=60, ground=70, spread=30)))
+
+
+class HorizonGuard(unittest.TestCase):
+    def test_rejects_the_fog_band_of_f30f580c(self):
+        reason = horizon(horizon_frame(fog_band_sky))
+        self.assertIsNotNone(reason)
+        self.assertIn("horizon", reason)
+
+    def test_accepts_a_sky_brightening_toward_the_horizon(self):
+        self.assertIsNone(horizon(horizon_frame(physical_sky)))
+
+    def test_accepts_a_uniform_sky(self):
+        self.assertIsNone(horizon(horizon_frame(lambda f: 190)))
 
 
 if __name__ == "__main__":

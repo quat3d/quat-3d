@@ -126,6 +126,19 @@ ground or from a camera kilometres up:
   run ~1000 km and the shadow's edge crosses them at sunset, which midpoint
   visibility on uniform steps aliased (17 % off at 64 steps). The distant
   ground is lit at the sun's zenith where the ray lands.
+- **The height fog on the curved planet (#222).** The analytic fog on long
+  rays (sky pixels, to the horizon and past it) and the AP march's fog take
+  the ray's height on the curved planet: a ray that leaves a high camera
+  below level bottoms out at its tangent point and climbs out of the layer.
+  On a flat world it ran ever deeper into the fog, which drew an opaque band
+  between level and the true horizon. Long rays are split into segments of
+  at most 6.25 km, each integrated exactly between its ends' heights and lit
+  where it lies: the sun's transmittance at the segment's radius and its own
+  sun zenith (Henyey-Greenstein phase, the fog's anisotropy). The fog's
+  onset, where the air in front of it is sampled, comes from the same march.
+  CI guards the horizon: `scripts/check_capture.py --max-horizon-step` on the
+  vista rows (the sky just above the land's far edge brightens smoothly; a
+  band composited over it is a step).
 - **The medium is a setting.** The `atmosphere` render-settings group scales
   Earth's Rayleigh, Mie and ozone coefficients and sets the scale heights and
   the Mie anisotropy (table below). Every LUT and the volume take it as an

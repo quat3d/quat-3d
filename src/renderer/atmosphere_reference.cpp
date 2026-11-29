@@ -90,6 +90,23 @@ float height_fog_optical_depth(const glm::vec4& f, float y0, float dir_y, float 
     return (below + above) * len / dy;
 }
 
+double fog_curved_height(double camera_y, double camera_r_km, double mu, double t) {
+    const double r = camera_r_km * 1000.0;
+    return camera_y + std::sqrt(r * r + t * t + 2.0 * r * t * mu) - r;
+}
+
+double height_fog_depth_curved(const glm::vec4& f, double camera_y, double camera_r_km, double mu,
+                               double t0, double t1, int steps) {
+    if (f.x <= 0.0F || t1 <= t0 || steps <= 0) return 0.0;
+    const double dt = (t1 - t0) / steps;
+    double tau = 0.0;
+    for (int i = 0; i < steps; ++i) {
+        const double y = fog_curved_height(camera_y, camera_r_km, mu, t0 + (i + 0.5) * dt);
+        tau += double(f.x) * std::exp(-double(f.y) * std::max(y - double(f.z), 0.0)) * dt;
+    }
+    return tau;
+}
+
 glm::vec2 transmittance_uv(float r, float mu) {
     const float h = std::sqrt(k_rt * k_rt - k_rg * k_rg);
     const float rho = std::sqrt(std::max(r * r - k_rg * k_rg, 0.0F));
@@ -160,7 +177,9 @@ std::vector<ApValue> integrate_column(const ApFrameGpu& frame, const glm::vec3& 
             if (fog_on) {
                 const float t0_m = std::max(static_cast<float>(t * 1000.0), fog_start_m);
                 const float t1_m = static_cast<float>((t + dt) * 1000.0);
-                const float tau = height_fog_optical_depth(frame.height_fog, cam_y, dir.y, t0_m, t1_m);
+                // On the curved planet (#222), by quadrature within the step.
+                const float tau = static_cast<float>(
+                    height_fog_depth_curved(frame.height_fog, cam_y, r0, dir.y, t0_m, t1_m, 16));
                 if (tau > 0.0F) {
                     // Lit as FogPass lights it: the directional light
                     // (frame.fog_sun, through the transmittance here) and

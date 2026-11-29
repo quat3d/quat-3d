@@ -76,8 +76,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // over the sky first, at its depth behind the air in front of it, and
     // the clouds over it: (sky T + S) cT + L_c.
     bool fog_before_clouds = sky && g_comp.media.flags.w > 1.5;
-    float fog_t0 = g_comp.media.flags.z > 0.5 ? far_m : 0.0;
-    float fog_t1 = min(dist, media_ground_distance_m(g_comp.media, dir.y));
+    float2 span = media_fog_span(g_comp.media, dir, dist);
+    float fog_t0 = span.x;
+    float fog_t1 = span.y;
     bool cloud = false;
     float4 c = float4(0.0, 0.0, 0.0, 1.0);
     float cloud_m = fog_t1;
@@ -90,9 +91,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         }
     }
     if (analytic && fog_before_clouds) {
-        float4 hf = media_analytic_height_fog(g_comp.media, g_irradiance, g_transmittance,
-                                              g_linear, dir, dist);
-        col = media_fog_over_sky(g_comp.media, g_ap, g_linear, uv, dir, col, hf);
+        col = media_fog_over_sky(g_comp.media, g_ap, g_irradiance, g_transmittance, g_linear, uv,
+                                 dir, col);
     } else if (analytic && cloud) {
         float4 hf = media_analytic_height_fog_range(g_comp.media, g_irradiance, g_transmittance,
                                                     g_linear, dir, cloud_m, fog_t1);

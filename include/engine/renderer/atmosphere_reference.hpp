@@ -40,6 +40,18 @@ struct Medium {
 [[nodiscard]] float height_fog_optical_depth(const glm::vec4& height_fog, float y0, float dir_y,
                                              float t0, float t1);
 
+// World height (m) of the point t (m) along a ray from a camera at world
+// height `camera_y` and radius `camera_r_km` with zenith cosine `mu`, on the
+// curved planet (lib/fog.slang fog_curved_height; #222).
+[[nodiscard]] double fog_curved_height(double camera_y, double camera_r_km, double mu, double t);
+
+// The height fog's optical depth over [t0, t1] (m) of that ray, by
+// quadrature of the density at the curved height (`steps` midpoint steps):
+// the independent reference for the shaders' piecewise closed form.
+[[nodiscard]] double height_fog_depth_curved(const glm::vec4& height_fog, double camera_y,
+                                             double camera_r_km, double mu, double t0, double t1,
+                                             int steps);
+
 // LUT parameterisations (lib/atmosphere.slang), for sampling read-back LUTs.
 [[nodiscard]] glm::vec2 transmittance_uv(float r, float mu);
 [[nodiscard]] glm::vec2 multiscatter_uv(float r, float mu_sun);

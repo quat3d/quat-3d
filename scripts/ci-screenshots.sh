@@ -198,6 +198,10 @@ for row in "${SCENE_TABLE[@]}"; do
       # Thresholds calibrated in tests/scripts/check_capture_test.py against
       # the frames #166 reported (keep in sync).
       twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02) ;;
+      # Issue #222: no band over the distant horizon (fog or a ground term
+      # composited over it); the sky's own brightening toward the horizon is
+      # smooth. Calibrated in tests/scripts/check_capture_test.py.
+      vista-haze-*) check_args+=(--max-horizon-step 40) ;;
     esac
     if ! python3 "$ROOT/scripts/check_capture.py" "${check_args[@]}" "$ppm" >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"

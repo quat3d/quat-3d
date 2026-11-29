@@ -125,7 +125,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             if (fog_on) {
                 float t0_m = max(t * 1000.0, fog_start_m);
                 float t1_m = (t + dt) * 1000.0;
-                float tau = height_fog_optical_depth(g_frame.height_fog, cam_y, dir.y, t0_m, t1_m);
+                // On the curved planet (#222): the ray's height from the
+                // camera's radius, exact between the step's ends.
+                float tau = t1_m > t0_m ? height_fog_depth_curved(g_frame.height_fog, cam_y, r0,
+                                                                  dir.y, t0_m, t1_m)
+                                        : 0.0;
                 if (tau > 0.0) {
                     float sigma = tau / dt;
                     // The light's beam through the air to this sample.
