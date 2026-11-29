@@ -75,7 +75,8 @@ SCENE_TABLE=(
   "night|30|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/mountain_forest.json QUAT_TIME=2026-12-09T23:00:00+01:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, 2026-12-09 23:00, moonless night (new moon below the horizon) over the mountain scene: stars, night-sky ground"
   "editor-time-of-day|30|QUAT_WINDOW_SIZE=1600x900 QUAT_EDITOR_LAYOUT=default QUAT_EDITOR_SELECT=world_clock QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_TIME_SCALE=0|Editor: the world clock in the Inspector at sunset"
   "showcase-hdri|40|QUAT_NO_UI=1 QUAT_HDRI=hdri-cache/kloofendal_48d_partly_cloudy_2k.hdr|Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR)"
-  "mountain-forest|30|QUAT_NO_UI=1 QUAT_DEMO=mountain|Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass (golden hour, sun 5.5° up)"
+  "mountain-forest|30|QUAT_NO_UI=1 QUAT_DEMO=mountain|Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass"
+  "procedural-village|24|QUAT_NO_UI=1 QUAT_DEMO=village|Runtime geometry (R23.2): swept garden wall, straight-skeleton gable / hip / spire roofs, extruded walls, seeded stones"
   # Terrain edits (G19.1): a plinth flattened into a hillside, a gravel apron,
   # a garden patch and a dirt path with the grass mask cleared and smoothed.
   "terrain-edits|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/terrain_edits.json|Terrain edits: flattened plinth, painted path and garden, grass mask over the slope fade"
@@ -92,6 +93,10 @@ SCENE_TABLE=(
   "season-summer|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=summer QUAT_SEASON_SEED=29|Seasons: midsummer (7 August; sun 42° up, south-east): full green canopies, dry ground"
   "season-autumn|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=autumn QUAT_SEASON_SEED=29|Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, wet ground after showers"
   "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, snow lying"
+  # R9.5: curve scatter (path stones, a hedge row with a gap at the tagged
+  # gate, topiary, flower bands with a mask cut-out at the well), a brushed
+  # wildflower patch kept off the path, moss on the wall top (surface).
+  "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")

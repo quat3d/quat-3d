@@ -221,7 +221,7 @@ const char* entity_type_icon(const entt::registry& r, entt::entity e) {
     if (r.all_of<scene::CharacterController>(e)) return icon::person_standing;
     if (r.all_of<scene::BehaviorTree>(e)) return icon::workflow;
     if (r.all_of<scene::NavAgent>(e)) return icon::footprints;
-    if (r.all_of<scene::Scatter>(e)) return icon::trees;
+    if (r.any_of<scene::Scatter, scene::ScatterBrush>(e)) return icon::trees;
     if (r.all_of<scene::InstancedMesh>(e)) return icon::boxes;
     if (r.all_of<scene::SkinnedMesh>(e)) return icon::person_standing;
     if (r.all_of<scene::Primitive>(e)) return icon::shapes;

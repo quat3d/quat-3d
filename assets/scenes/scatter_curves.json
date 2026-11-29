@@ -1,0 +1,519 @@
+{
+  "version": 2,
+  "render_settings": {
+    "version": 1,
+    "exposure": {
+      "auto": true
+    },
+    "ao": {
+      "enabled": true
+    }
+  },
+  "entities": [
+    {
+      "name": "Sun",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          10,
+          0
+        ]
+      },
+      "dir_light": {
+        "direction": [
+          -0.45,
+          -0.8,
+          -0.4
+        ],
+        "color": [
+          1.0,
+          0.93,
+          0.82
+        ],
+        "intensity": 4.0
+      }
+    },
+    {
+      "name": "Camera",
+      "parent": -1,
+      "transform": {
+        "position": [
+          -1,
+          12,
+          17
+        ],
+        "look_at": [
+          0,
+          0,
+          0.5
+        ]
+      },
+      "camera": {
+        "fov_deg": 50,
+        "near": 0.1,
+        "far": 300,
+        "active": true
+      }
+    },
+    {
+      "name": "Ground",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          -0.5,
+          0
+        ],
+        "scale": [
+          400,
+          1,
+          400
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#5d8a3f",
+        "roughness": 0.95
+      }
+    },
+    {
+      "name": "garden_path",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "spline": {
+        "kind": "centripetal_catmull_rom",
+        "follow_ground": false,
+        "id": 11,
+        "points": [
+          {
+            "position": [
+              -14,
+              0,
+              5.5
+            ],
+            "width": 2.5,
+            "height": 0,
+            "tags": 0
+          },
+          {
+            "position": [
+              -7,
+              0,
+              2.5
+            ],
+            "width": 2.5,
+            "height": 0,
+            "tags": 0
+          },
+          {
+            "position": [
+              -3.6,
+              0,
+              2.0
+            ],
+            "width": 2.5,
+            "height": 0,
+            "tags": 1
+          },
+          {
+            "position": [
+              -1.2,
+              0,
+              2.3
+            ],
+            "width": 2.5,
+            "height": 0,
+            "tags": 0
+          },
+          {
+            "position": [
+              5,
+              0,
+              0.5
+            ],
+            "width": 2.5,
+            "height": 0,
+            "tags": 0
+          },
+          {
+            "position": [
+              14,
+              0,
+              -3.5
+            ],
+            "width": 2.5,
+            "height": 0,
+            "tags": 0
+          }
+        ]
+      },
+      "instanced_mesh": {
+        "shape": "cylinder",
+        "color": "#9c8f7a",
+        "roughness": 0.85
+      },
+      "scatter": {
+        "area": "curve",
+        "seed": 3,
+        "random_yaw": true,
+        "scale": [
+          0.45,
+          0.7
+        ],
+        "base_offset": -0.44,
+        "slope": [
+          0,
+          90
+        ],
+        "max_instances": 5000,
+        "curve": {
+          "pattern": "poisson",
+          "spacing": 0.42,
+          "min_spacing": 0.3,
+          "bands": [
+            {
+              "across": [
+                -0.85,
+                -0.15
+              ]
+            },
+            {
+              "across": [
+                0.15,
+                0.85
+              ],
+              "phase": 0.2
+            }
+          ],
+          "align": "up"
+        }
+      }
+    },
+    {
+      "name": "hedge_row",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "shape": "sphere",
+        "color": "#2f5a26",
+        "roughness": 0.9
+      },
+      "scatter": {
+        "area": "curve",
+        "seed": 5,
+        "random_yaw": true,
+        "scale": [
+          0.85,
+          1.15
+        ],
+        "base_offset": 0.35,
+        "slope": [
+          0,
+          90
+        ],
+        "max_instances": 5000,
+        "curve": {
+          "spline": 11,
+          "spacing": 0.55,
+          "jitter": 0.2,
+          "start_margin": 0.4,
+          "end_margin": 0.4,
+          "bands": [
+            {
+              "across": [
+                -2.0,
+                -2.0
+              ]
+            }
+          ],
+          "align": "tangent",
+          "skip_tags": 1
+        }
+      }
+    },
+    {
+      "name": "topiary",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "shape": "cone",
+        "color": "#3e6e2e",
+        "roughness": 0.85
+      },
+      "scatter": {
+        "area": "curve",
+        "seed": 6,
+        "random_yaw": false,
+        "scale": [
+          1.3,
+          1.5
+        ],
+        "base_offset": 0.5,
+        "slope": [
+          0,
+          90
+        ],
+        "max_instances": 200,
+        "curve": {
+          "spline": 11,
+          "spacing": 4.0,
+          "fit_to_ends": true,
+          "bands": [
+            {
+              "across": [
+                -3.2,
+                -3.2
+              ]
+            }
+          ],
+          "align": "tangent",
+          "skip_tags": 1
+        }
+      }
+    },
+    {
+      "name": "flower_band",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ]
+      },
+      "instanced_mesh": {
+        "shape": "sphere",
+        "color": "#d9579a",
+        "roughness": 0.6
+      },
+      "scatter": {
+        "area": "curve",
+        "seed": 7,
+        "random_yaw": true,
+        "scale": [
+          0.16,
+          0.26
+        ],
+        "base_offset": 0.45,
+        "slope": [
+          0,
+          90
+        ],
+        "max_instances": 8000,
+        "curve": {
+          "spline": 11,
+          "pattern": "poisson",
+          "spacing": 0.16,
+          "min_spacing": 0.1,
+          "bands": [
+            {
+              "across": [
+                1.45,
+                2.3
+              ]
+            },
+            {
+              "across": [
+                1.45,
+                2.3
+              ],
+              "phase": 0.08
+            }
+          ],
+          "align": "up"
+        }
+      },
+      "scatter_masks": {
+        "masks": [
+          {
+            "kind": "sphere",
+            "mode": "exclude",
+            "centre": [
+              6.53,
+              0,
+              1.9
+            ],
+            "radius": 1.4
+          }
+        ]
+      }
+    },
+    {
+      "name": "well",
+      "parent": -1,
+      "transform": {
+        "position": [
+          6.53,
+          0.45,
+          1.9
+        ],
+        "scale": [
+          1.6,
+          0.9,
+          1.6
+        ]
+      },
+      "primitive": {
+        "shape": "cylinder",
+        "color": "#7c7f86",
+        "roughness": 0.8
+      }
+    },
+    {
+      "name": "wildflowers",
+      "parent": -1,
+      "transform": {
+        "position": [
+          -10,
+          0,
+          5
+        ]
+      },
+      "instanced_mesh": {
+        "shape": "sphere",
+        "color": "#e8c547",
+        "roughness": 0.6
+      },
+      "scatter_brush": {
+        "min_spacing": 0.22,
+        "scale": [
+          0.14,
+          0.22
+        ],
+        "base_offset": 0.45,
+        "slope": [
+          0,
+          90
+        ],
+        "max_instances": 5000,
+        "strokes": [
+          {
+            "op": "add",
+            "centre": [
+              0,
+              0
+            ],
+            "radius": 2.8,
+            "density": 6,
+            "seed": 21
+          },
+          {
+            "op": "add",
+            "centre": [
+              2.2,
+              1.2
+            ],
+            "radius": 2.0,
+            "density": 6,
+            "seed": 22
+          },
+          {
+            "op": "erase",
+            "centre": [
+              0.8,
+              0.9
+            ],
+            "radius": 0.9,
+            "strength": 1,
+            "seed": 23
+          }
+        ]
+      },
+      "scatter_masks": {
+        "masks": [
+          {
+            "kind": "curve",
+            "mode": "exclude",
+            "spline": 11,
+            "distance": 0.25,
+            "width_factor": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "low_wall",
+      "parent": -1,
+      "transform": {
+        "position": [
+          8,
+          0.4,
+          -5.5
+        ],
+        "scale": [
+          5,
+          0.8,
+          0.7
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#a39a8a",
+        "roughness": 0.9
+      }
+    },
+    {
+      "name": "wall_moss",
+      "parent": -1,
+      "transform": {
+        "position": [
+          8,
+          0.4,
+          -5.5
+        ],
+        "scale": [
+          5,
+          0.8,
+          0.7
+        ]
+      },
+      "instanced_mesh": {
+        "shape": "sphere",
+        "color": "#6f9a3a",
+        "roughness": 0.95
+      },
+      "scatter": {
+        "area": "surface",
+        "seed": 9,
+        "random_yaw": false,
+        "scale": [
+          0.14,
+          0.24
+        ],
+        "slope": [
+          0,
+          90
+        ],
+        "max_instances": 500,
+        "surface": {
+          "mesh": "primitive:cube",
+          "density": 30,
+          "min_spacing": 0.12,
+          "normal": [
+            0,
+            30
+          ]
+        }
+      }
+    }
+  ]
+}
