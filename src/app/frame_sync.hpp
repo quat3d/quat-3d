@@ -120,6 +120,16 @@ public:
     // after another timeout_ns() is a GPU hang; finished means the GPU is
     // fine and presentation is blocked, so the frame is skipped (retry).
     [[nodiscard]] AcquireVerdict after_acquire(VkResult result, std::uint32_t last_slot);
+    // The timeout for the next vkAcquireNextImageKHR: timeout_ns(), or
+    // k_blocked_acquire_timeout_ns while presentation is blocked (the last
+    // acquire timed out with the GPU idle), so a hidden window does not stall
+    // event handling and remote control for timeout_ns() every frame. Hang
+    // detection is unaffected: after_acquire still waits timeout_ns() on the
+    // last frame's fence.
+    [[nodiscard]] std::uint64_t acquire_timeout_ns() const {
+        return presentation_blocked_ ? k_blocked_acquire_timeout_ns : timeout_ns_;
+    }
+    static constexpr std::uint64_t k_blocked_acquire_timeout_ns = 50'000'000ULL; // 50 ms
 
     // Records a fault found outside these calls (acquire, present) so it is
     // reported like the others. Returns it.
@@ -140,6 +150,7 @@ private:
     std::vector<VkFence>          fences_;
     std::uint64_t                 timeout_ns_ = k_default_timeout_ns;
     std::optional<GpuFault>       fault_;
+    bool                          presentation_blocked_ = false;
 };
 
 } // namespace quat::app

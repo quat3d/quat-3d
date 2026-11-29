@@ -428,7 +428,8 @@ FrameRenderer::Acquire FrameRenderer::acquire_and_begin() {
         QUAT_ZONE_C("acquire_image", engine::core::ProfileCategory::wait);
         // Bounded like the fence waits: a hung GPU never releases an image
         // (see FrameFences::after_acquire).
-        acquire = vkAcquireNextImageKHR(vk_device, swapchain_->handle(), fences_.timeout_ns(),
+        acquire = vkAcquireNextImageKHR(vk_device, swapchain_->handle(),
+                                        fences_.acquire_timeout_ns(),
                                         image_available_[frame_], VK_NULL_HANDLE, &image_index_);
     }
     const std::uint32_t last_slot = (frame_ + k_frames_in_flight - 1) % k_frames_in_flight;

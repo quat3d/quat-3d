@@ -239,6 +239,11 @@ TEST(FrameFences, AcquireTimeoutWithTheGpuIdleRetries) {
     EXPECT_EQ(fences.after_acquire(VK_TIMEOUT, 0), quat::app::AcquireVerdict::retry);
     EXPECT_EQ(fences.after_acquire(VK_NOT_READY, 0), quat::app::AcquireVerdict::retry);
     EXPECT_FALSE(fences.fault().has_value()) << "blocked presentation is not a GPU fault";
+    // While blocked, acquires use a short timeout so the loop stays responsive;
+    // an acquired image restores the full one.
+    EXPECT_EQ(fences.acquire_timeout_ns(), FrameFences::k_blocked_acquire_timeout_ns);
+    EXPECT_EQ(fences.after_acquire(VK_SUCCESS, 0), quat::app::AcquireVerdict::ok);
+    EXPECT_EQ(fences.acquire_timeout_ns(), k_timeout);
 }
 
 TEST(FrameFences, AcquireResultsMapToTheirVerdicts) {
@@ -246,6 +251,7 @@ TEST(FrameFences, AcquireResultsMapToTheirVerdicts) {
     FakeGpu gpu;
     FrameFences fences;
     ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    EXPECT_EQ(fences.acquire_timeout_ns(), k_timeout);
     EXPECT_EQ(fences.after_acquire(VK_SUCCESS, 1), AcquireVerdict::ok);
     EXPECT_EQ(fences.after_acquire(VK_SUBOPTIMAL_KHR, 1), AcquireVerdict::ok);
     EXPECT_EQ(fences.after_acquire(VK_ERROR_OUT_OF_DATE_KHR, 1), AcquireVerdict::recreate);
