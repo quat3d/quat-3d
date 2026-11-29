@@ -286,11 +286,15 @@ JSON-RPC over loopback TCP to the engine.
       them. Shadow savings: a projected-size cull for casters
       (`shadows.caster_min_texels`) and a per-model caster distance
       (`instanced_mesh.shadow_distance`). CPU reference + GPU tests.
-    - [ ] R9.4.2 Instance LOD: distance / screen-size selection with a
-      hysteresis band and a dithered crossfade, from R17.1's mesh LODs
-      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters; the
-      same dithered fade over the last metres of `shadow_distance`, which
-      cuts shadows off abruptly until then.
+    - [x] R9.4.2 Instance LOD: screen-size selection in the GPU cull
+      (camera: projected sphere; cascades: texels against the render
+      height) with a hysteresis band over a persistent per-instance history
+      (stable slots per InstancedMesh placement) and a dithered crossfade in
+      the GBuffer (complementary IGN masks, solid / fading buckets drawn with
+      plain / dithered pipelines), from R17.1's mesh LODs; `lod.*` render
+      settings, `shadows.lod_bias` and `instanced_mesh.lod_bias`; the same
+      dithered fade over the last metres of `shadow_distance` (10 %, at least
+      1 m), which used to cut shadows off abruptly.
     - [ ] R9.4.3 Two-pass Hi-Z occlusion culling for the main view (Haar &
       Aaltonen 2015) on R12's pyramid (shared with R6).
     - [ ] R9.4.4 Far-cascade caching / staggered updates, if correct with
@@ -390,7 +394,7 @@ JSON-RPC over loopback TCP to the engine.
 - [x] **R17 — Asset cooker formats.** KTX2 + Basis Universal textures,
   meshoptimizer codecs and quantisation. *(quick win)* Simplified mesh LODs
   were cut from R17 (no consumer yet) and moved to R17.1.
-  - [ ] **R17.1 Mesh LODs.** Cooker writes simplified index buffers
+  - [x] **R17.1 Mesh LODs.** Cooker writes simplified index buffers
     (`meshopt_simplifyWithAttributes` with the normal stream), the loader
     validates and exposes them on `MeshAsset`, the renderer selects by
     screen size; round-trip test.

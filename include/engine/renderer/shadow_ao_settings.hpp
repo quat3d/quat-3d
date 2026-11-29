@@ -49,6 +49,10 @@ struct CsmSettings {
     // Projected-size cull: a caster whose bounding diameter covers fewer
     // shadow texels of a cascade than this is not drawn into it (0 = off).
     float         caster_min_texels = 1.0F;
+    // R9.4.2: casters pick coarser levels of detail than a camera would for
+    // the same texel footprint: each unit halves the size the selection
+    // sees (instance_lod.hpp). 0 = the same level per texel as per pixel.
+    float         lod_bias = 0.0F;
 
     static constexpr IntRange  k_cascade_count{1, 4};
     static constexpr FloatRange k_split_lambda{0.0F, 1.0F};
@@ -60,6 +64,7 @@ struct CsmSettings {
     static constexpr FloatRange k_depth_bias{0.0F, 8.0F};
     static constexpr FloatRange k_caster_distance{1.0F, 10000.0F};
     static constexpr FloatRange k_caster_min_texels{0.0F, 16.0F};
+    static constexpr FloatRange k_lod_bias{-2.0F, 4.0F};
 
     [[nodiscard]] constexpr CsmSettings sanitized() const {
         CsmSettings s = *this;
@@ -73,6 +78,7 @@ struct CsmSettings {
         s.depth_bias = k_depth_bias.clamp(depth_bias);
         s.caster_distance = k_caster_distance.clamp(caster_distance);
         s.caster_min_texels = k_caster_min_texels.clamp(caster_min_texels);
+        s.lod_bias = k_lod_bias.clamp(lod_bias);
         return s;
     }
 };

@@ -79,7 +79,7 @@ endforeach()
 
 # --- 2. Installed headers include only installed headers -----------------------
 include("${ROOT}/cmake/Quat3dSdkHeaders.cmake")
-set(installed ${QUAT3D_SDK_HEADERS} engine/version.hpp)
+set(installed ${QUAT3D_SDK_HEADERS} ${QUAT3D_SDK_GENERATED_STABLE_HEADERS})
 foreach(header IN LISTS QUAT3D_SDK_HEADERS)
     if(NOT EXISTS "${ROOT}/include/${header}")
         list(APPEND problems "cmake/Quat3dSdkHeaders.cmake lists ${header}, which does not exist")
