@@ -30,6 +30,17 @@ struct AppConfig {
     // QUAT_MAX_FRAMES: auto-quit after this many presented frames (0 = run
     // until the window closes). Headless smoke tests verify clean teardown.
     std::uint64_t max_frames = 0;
+    // Fixed frame time in seconds, instead of the measured one: every
+    // time-dependent system (wind, weather, particles, water, materials, TAA
+    // history) then advances identically on every machine, so a capture after
+    // N frames is reproducible (#128). Set for QUAT_MAX_FRAMES runs (1/60 s);
+    // QUAT_FIXED_DT=<seconds> sets it explicitly, QUAT_FIXED_DT=0 turns it off.
+    std::optional<float> fixed_dt;
+    // Auto exposure seeds from every frame's own metering instead of adapting
+    // over adaptation_s (a camera cut each frame): a bounded capture then shows
+    // the exposure the scene settles at, however few frames it runs. On for
+    // QUAT_MAX_FRAMES runs; QUAT_SETTLE_EXPOSURE=0/1 overrides.
+    bool settle_exposure = false;
     // QUAT_SCREENSHOT (with QUAT_MAX_FRAMES): the final frame as binary PPM.
     std::optional<std::filesystem::path> screenshot_path;
     // False with QUAT_NO_UI=1: no editor shell (deterministic headless renders).
@@ -69,8 +80,8 @@ struct AppConfig {
     std::shared_ptr<const engine::game::ModuleSet> modules;
 };
 
-// QUAT_MAX_FRAMES, QUAT_SCREENSHOT, QUAT_NO_UI, QUAT_WINDOW_SIZE,
-// QUAT_FREE_CAMERA and QUAT_GPU_TIMEOUT_MS.
+// QUAT_MAX_FRAMES, QUAT_FIXED_DT, QUAT_SETTLE_EXPOSURE, QUAT_SCREENSHOT,
+// QUAT_NO_UI, QUAT_WINDOW_SIZE, QUAT_FREE_CAMERA and QUAT_GPU_TIMEOUT_MS.
 [[nodiscard]] AppConfig app_config_from_environment();
 
 // QUAT_GPU_TIMEOUT_MS's value in nanoseconds: a whole number of milliseconds
