@@ -87,7 +87,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                                              // A cube texel's angle at the face centre.
                                              1.5707963 / float(pc.face_size));
             float4 ci = cirrus_layer(L, g_weather, g_curl, g_noise_sampler, g_transmittance, g_samp,
-                                     dir, ambient_top);
+                                     dir, ambient_top, ATMOS_VIEW_HEIGHT);
             float3 lum = ray.lum + ray.trans * ci.rgb;
             float trans = ray.trans * ci.a;
             // Aerial perspective toward the clouds, from the transmittance

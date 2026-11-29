@@ -29,14 +29,17 @@ public float cirrus_transmitted(float tau, float mu_s, float mu_v) {
 // from the weather noise stretched along the wind and curl-distorted into
 // streaks, lit by single scattering transmitted through the slab (the
 // viewer is below it and the light above: cirrus_transmitted), plus the
-// ambient sky. Returns rgb luminance and its transmittance in a.
+// ambient sky. Returns rgb luminance and its transmittance in a. `view_r`:
+// the viewer's distance from the planet centre (km; R27.4) - the layer is
+// met where the ray from there crosses it, and a viewer at or above it sees
+// none (the model is lit from above, seen from below).
 // ---------------------------------------------------------------------------
 public float4 cirrus_layer(CloudLayer L, Texture2D weather, Texture2D curl, SamplerState samp,
                            Texture2D transmittance_lut, SamplerState lut_samp, float3 dir,
-                           float3 ambient_top) {
-    if (L.cirrus.x <= 0.001 || dir.y <= 0.01) return float4(0.0, 0.0, 0.0, 1.0);
-    float r = ATMOS_VIEW_HEIGHT;
+                           float3 ambient_top, float view_r) {
+    float r = view_r;
     float shell = ATMOS_GROUND_RADIUS + L.cirrus.y;
+    if (L.cirrus.x <= 0.001 || dir.y <= 0.01 || r >= shell) return float4(0.0, 0.0, 0.0, 1.0);
     float disc = r * r * (dir.y * dir.y - 1.0) + shell * shell;
     float t = -r * dir.y + sqrt(max(disc, 0.0));
     float2 xz = dir.xz * t + L.cirrus_offset.xy;

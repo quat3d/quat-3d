@@ -108,7 +108,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                                      g_transmittance, g_lut_sampler, dir, limit, jitter,
                                      ambient_top, g_march.frame.y, g_march.camera.w,
                                      pixel_angle);
-    float r = ATMOS_VIEW_HEIGHT;
+    // The march's own start: the camera's altitude (R27.4).
+    float r = ATMOS_GROUND_RADIUS + g_march.camera.w;
     float mu = dir.y;
     float3 lum = ray.lum;
     float trans = ray.trans;
@@ -118,7 +119,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // nearer than the layer).
     if (limit > 1.0e8 && trans > 0.005) {
         float4 ci = cirrus_layer(L, g_weather, g_curl, g_noise_sampler, g_transmittance,
-                                 g_lut_sampler, dir, ambient_top);
+                                 g_lut_sampler, dir, ambient_top, r);
         if (ci.a < 1.0) {
             float t_c = cloud_layer_distance(r, mu, ATMOS_GROUND_RADIUS + L.cirrus.y);
             float w = trans * (1.0 - ci.a);

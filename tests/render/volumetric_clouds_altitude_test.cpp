@@ -94,3 +94,26 @@ TEST(GpuVolumetricCloudsAltitude, AboveTheLayerItLiesBelow) {
     EXPECT_FLOAT_EQ(v.upper, 1.0F) << "clear sky above the deck";
     EXPECT_LT(v.lower, 0.5F) << "the deck's top below";
 }
+
+// The cirrus sheet (R27.4): met where the ray from the camera's own altitude
+// crosses it, so a camera above it (an airliner at 11 km over 9 km cirrus)
+// has clear sky overhead. Before R27.4 the sheet was placed from the sky's
+// 200 m view height, so it hung overhead at any altitude.
+[[nodiscard]] VolumetricsScene cirrus_from(float y_m) {
+    VolumetricsScene s;
+    s.clouds.coverage = 0.0F;
+    s.clouds.cirrus_coverage = 1.0F;
+    s.clouds.cirrus_opacity = 2.0F;
+    s.camera = {0.0F, y_m, 0.0F};
+    s.target = s.camera + glm::vec3(0.0F, 10.0F, -10.0F); // 45 degrees up
+    return s;
+}
+
+TEST(GpuVolumetricCloudsAltitude, CirrusHangsOverheadOnlyBelowIt) {
+    QUAT_REQUIRE_GPU(g);
+    const Halves below = render_halves(*g, cirrus_from(2000.0F));
+    EXPECT_LT(below.upper, 0.9F) << "the 9 km sheet overhead from 2 km";
+    const Halves above = render_halves(*g, cirrus_from(11000.0F));
+    EXPECT_FLOAT_EQ(above.upper, 1.0F) << "no sheet overhead from 11 km";
+    EXPECT_FLOAT_EQ(above.lower, 1.0F) << "nor under the view's lower rows";
+}
