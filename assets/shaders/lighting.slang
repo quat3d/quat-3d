@@ -396,7 +396,6 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // GBuffer emissive: rgb emitted radiance, a = diffuse transmission
     // (KHR_materials_diffuse_transmission; 0 for opaque surfaces).
     const float4 emission = g_emissive.Load(int3(coord, 0));
-    const float transmission = saturate(emission.a);
     float2 coat     = g_clearcoat.Load(int3(coord, 0)).rg;
     float  cc       = coat.r;
     float  ccr      = max(coat.g, 0.03); // floor keeps the smooth-coat GGX finite
@@ -411,6 +410,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     surface.metallic = mat.r;
     surface.roughness = mat.g;
     surface.dielectric_f0 = 0.04;
+    surface.transmission = saturate(emission.a);
     WetLayer wet;
     wet.wetness = g_frame.weather.x;
     wet.water = g_frame.weather.y;
@@ -423,6 +423,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 base_color = surface.albedo;
     float metallic = surface.metallic;
     float roughness = surface.roughness;
+    // After the snow: a snow-covered thin surface lets no light through.
+    const float transmission = surface.transmission;
     float f0 = surface.dielectric_f0;
 
     // Directional light (shadowed). With the atmosphere active, the sun's

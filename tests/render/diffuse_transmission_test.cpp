@@ -69,6 +69,7 @@ struct LitSetup {
     glm::vec3 to_light{0.0F, 0.0F, 1.0F};
     float     sun_intensity = 1.0F;
     r::IblViewSet ibl{}; // the environment (sky on) when valid
+    r::WeatherSurfaces weather{}; // wet / snowy surface layers
 };
 
 // The lit HDR image of the triangle under a white directional light toward
@@ -105,9 +106,11 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const LitSetup
     const r::DrawItem item{&*mesh, &*material, glm::mat4(1.0F)};
     auto targets = mesh_pass->add_to_graph(graph, k_extent, glm::mat4(1.0F), {&item, 1});
     if (!targets) return std::unexpected(targets.error());
+    r::LightingTuning tuning;
+    tuning.weather = s.weather;
     auto hdr = lighting->add_to_graph(graph, *targets, k_extent, light, glm::mat4(1.0F), s.camera,
                                       {}, {}, s.ibl.valid(), s.ibl, VK_NULL_HANDLE,
-                                      VK_NULL_HANDLE, {}, {});
+                                      VK_NULL_HANDLE, {}, tuning);
     if (!hdr) return std::unexpected(hdr.error());
     return quat::test::render_to_host(g, graph, *hdr, k_extent, 8);
 }
@@ -248,4 +251,27 @@ TEST(GpuDiffuseTransmission, EnvironmentDiffuseSeesTheIrradianceBehind) {
             << "channel " << k;
         EXPECT_NEAR(d_half[k], 0.5F * (d0[k] + d1[k]), 0.02F * d0[k] + 1e-3F) << "channel " << k;
     }
+}
+
+// Snow is optically thick next to a leaf or a blade (lib/weather_surface.slang):
+// a snow-covered thin surface lit from behind transmits nothing, so winter
+// grass under snow does not glow green. An up-facing surface seen from above,
+// the sun below it: bare, it glows with the backlit lobe; under full snow
+// cover (no ambient, no sky) it is black, as an opaque surface would be.
+TEST(GpuDiffuseTransmission, SnowCoverStopsTheTransmission) {
+    QUAT_REQUIRE_GPU(g);
+    LitSetup s;
+    s.transmission = 1.0F;
+    s.normal = {0.0F, 1.0F, 0.0F};
+    s.camera = {0.0F, 10.0F, 0.0F};
+    s.to_light = {0.2F, -1.0F, 0.1F}; // below the surface: behind it
+    auto bare = render(*g, s);
+    ASSERT_OK(bare);
+    s.weather.snow = 1.0F;
+    auto snowy = render(*g, s);
+    ASSERT_OK(snowy);
+    const glm::vec3 b = centre(*bare).rgb;
+    const glm::vec3 w = centre(*snowy).rgb;
+    ASSERT_GT(b.g, 0.05F);
+    for (int k = 0; k < 3; ++k) EXPECT_LT(w[k], 1e-3F) << "channel " << k;
 }

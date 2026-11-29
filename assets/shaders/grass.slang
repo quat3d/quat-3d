@@ -216,7 +216,10 @@ float2 oct_encode(float3 n) {
 // and diffuse components differentiation", Remote Sensing of Environment 2005:
 // microfacet roughness ~0.2-0.5), which is perceptual roughness ~0.6-0.7.
 static const float GRASS_ROUGHNESS = 0.7;
-static const float GRASS_UP_BEND = 0.15;
+// The shading normal's pull toward up. Besides the soft ground-cover look it
+// is what lets snow settle on the blades: the lighting pass's snow layer
+// covers surfaces by how far their normal faces up (lib/weather_surface.slang).
+static const float GRASS_UP_BEND = 0.35;
 
 struct GBufferOut {
     float4 albedo    : SV_Target0;
@@ -235,9 +238,6 @@ GBufferOut fragment_main(VsOut input) {
     float3 n = normalize(input.normal);
     if (dot(n, view) < 0.0) n = -n;
     n = normalize(n + normalize(input.side) * (input.coord.x * 0.55));
-    // A light pull toward up keeps the field soft. More than this turns
-    // near-horizontal views into a grazing-angle mirror of the sky (the
-    // silvery look of #164): the blade's own facing must dominate.
     n = normalize(lerp(n, float3(0.0, 1.0, 0.0), GRASS_UP_BEND));
 
     const float t = saturate(input.coord.y);
