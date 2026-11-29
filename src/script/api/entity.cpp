@@ -14,8 +14,8 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/navigation.hpp"
 #include "engine/scene/scene.hpp"
-#include "lua_vm.hpp"
-#include "script_api.hpp"
+#include "script/lua_vm.hpp"
+#include "script/script_api.hpp"
 
 namespace engine::script::detail {
 
