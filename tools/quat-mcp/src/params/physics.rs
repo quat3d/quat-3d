@@ -10,19 +10,57 @@ use super::EntityRef;
 /// A world-space vector `[x, y, z]` (Y is up).
 pub type Vec3 = [f64; 3];
 
-/// A kind of gameplay event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// A kind of engine event: physics contacts and triggers, scene changes,
+/// project file changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
     ContactAdded,
     ContactRemoved,
     TriggerEnter,
     TriggerExit,
+    EntityCreated,
+    EntityDestroyed,
+    ComponentChanged,
+    SceneChanged,
+    SceneLoaded,
+    SelectionChanged,
+    ScriptChanged,
+    ShaderChanged,
+}
+
+/// An engine event feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EventStream {
+    /// Contacts and triggers (A10.1).
+    Physics,
+    /// Scene and project-file changes (A11.2).
+    Scene,
+}
+
+impl EventKind {
+    /// The scene and project-file kinds (A11.2), which resource
+    /// subscriptions follow.
+    pub const SCENE: [Self; 8] = [
+        Self::EntityCreated,
+        Self::EntityDestroyed,
+        Self::ComponentChanged,
+        Self::SceneChanged,
+        Self::SceneLoaded,
+        Self::SelectionChanged,
+        Self::ScriptChanged,
+        Self::ShaderChanged,
+    ];
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EventsPollParams {
+    /// Which feed: "physics" (contacts, triggers; the default) or "scene"
+    /// (scene changes). Each has its own cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<EventStream>,
     /// Return only events after this sequence number: pass the `cursor` of the
     /// previous call. Omit (or 0) for every retained event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -282,6 +320,11 @@ mod tests {
         );
         assert!(serde_json::from_value::<EventsPollParams>(json!({"kinds": ["boom"]})).is_err());
         assert!(serde_json::from_value::<EventsPollParams>(json!({"cursor": 1})).is_err());
+        let p: EventsPollParams =
+            serde_json::from_value(json!({"stream": "scene", "kinds": ["entity_created"]}))
+                .unwrap();
+        assert_eq!(p.stream, Some(EventStream::Scene));
+        assert!(serde_json::from_value::<EventsPollParams>(json!({"stream": "audio"})).is_err());
     }
 
     #[test]

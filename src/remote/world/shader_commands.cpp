@@ -15,6 +15,7 @@
 #include "engine/rhi/material_shader_registry.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -83,6 +84,12 @@ using Registry = rhi::MaterialShaderRegistry;
         return bad_params("source: required (the Slang module text)");
     }
     return {};
+}
+
+// Scripts and shaders written through the engine are reported to the scene's
+// change log, which flushes them into the event ring (A11.2).
+void note_file_changed(Context& ctx, core::EventKind kind) {
+    if (auto* log = scene::change_log(ctx.scene->registry())) log->file_changed(kind);
 }
 
 RpcResult shader_list(Context& ctx, const Json& params) {
@@ -199,14 +206,28 @@ void register_shader_commands(RpcServer& server, const ContextPtr& ctx) {
                       [ctx](const Json& p) { return shader_template(*ctx, p); });
     server.add_method("shader.delete",
                       "Delete a material shader; entities using it fall back to the built-in.",
-                      [ctx](const Json& p) { return shader_delete(*ctx, p); });
+                      [ctx](const Json& p) {
+                          auto r = shader_delete(*ctx, p);
+                          if (r) note_file_changed(*ctx, core::EventKind::shader_changed);
+                          return r;
+                      });
     server.add_deferred_method(
         "shader.create", "Add a material shader and compile it: {ok, diagnostics, log}.",
-        [ctx](const Json& p, Responder r) { shader_write(ctx, p, std::move(r), true); });
+        [ctx](const Json& p, Responder r) {
+            // Reported when requested: a failed compile still rewrote the
+            // file or kept the old one, and a reader re-reading costs little.
+            note_file_changed(*ctx, core::EventKind::shader_changed);
+            shader_write(ctx, p, std::move(r), true);
+        });
     server.add_deferred_method(
         "shader.update",
         "Replace a material shader's source and recompile; a failed compile keeps the old one.",
-        [ctx](const Json& p, Responder r) { shader_write(ctx, p, std::move(r), false); });
+        [ctx](const Json& p, Responder r) {
+            // Reported when requested: a failed compile still rewrote the
+            // file or kept the old one, and a reader re-reading costs little.
+            note_file_changed(*ctx, core::EventKind::shader_changed);
+            shader_write(ctx, p, std::move(r), false);
+        });
 }
 
 } // namespace engine::remote::world

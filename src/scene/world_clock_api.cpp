@@ -17,6 +17,7 @@
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/world_clock.hpp"
 #include "engine/scene/world_clock_json.hpp"
 
@@ -123,6 +124,7 @@ std::expected<void, core::Error> set_world_clock(Scene& scene, const Json& param
         r.emplace<DirectionalLight>(scene.create_entity("sun"));
     }
     apply_world_clock(r);
+    mark_environment_changed(r); // a direct write: report it to subscribers (A11.2)
     return {};
 }
 
@@ -137,6 +139,7 @@ std::expected<void, core::Error> skip_world_clock(entt::registry& r, double hour
     WorldClock& c = r.get<WorldClock>(e);
     c.utc = advance_clock_time(c, hours * 3600.0);
     apply_world_clock(r);
+    mark_environment_changed(r); // a direct write: report it to subscribers (A11.2)
     return {};
 }
 

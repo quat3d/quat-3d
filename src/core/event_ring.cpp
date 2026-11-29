@@ -3,6 +3,7 @@
 #include "engine/core/event_ring.hpp"
 
 #include <algorithm>
+#include <random>
 
 namespace engine::core {
 
@@ -16,11 +17,38 @@ std::string_view to_string(EventKind kind) {
         return "trigger_enter";
     case EventKind::trigger_exit:
         return "trigger_exit";
+    case EventKind::entity_created:
+        return "entity_created";
+    case EventKind::entity_destroyed:
+        return "entity_destroyed";
+    case EventKind::component_changed:
+        return "component_changed";
+    case EventKind::scene_changed:
+        return "scene_changed";
+    case EventKind::scene_loaded:
+        return "scene_loaded";
+    case EventKind::selection_changed:
+        return "selection_changed";
+    case EventKind::script_changed:
+        return "script_changed";
+    case EventKind::shader_changed:
+        return "shader_changed";
     }
     return "unknown";
 }
 
-EventRing::EventRing(std::size_t capacity) : capacity_(std::max<std::size_t>(capacity, 1)) {}
+namespace {
+
+[[nodiscard]] std::uint64_t random_run_id() {
+    std::random_device rd;
+    const std::uint64_t id = (std::uint64_t{rd()} << 32U) ^ rd();
+    return id == 0 ? 1 : id;
+}
+
+} // namespace
+
+EventRing::EventRing(std::size_t capacity)
+    : capacity_(std::max<std::size_t>(capacity, 1)), run_id_(random_run_id()) {}
 
 std::uint64_t EventRing::push(Event event) {
     event.seq = next_seq_++;
@@ -66,6 +94,15 @@ std::size_t EventRing::size() const {
 EventRing& event_ring() {
     static EventRing ring;
     return ring;
+}
+
+EventRing& scene_event_ring() {
+    static EventRing ring;
+    return ring;
+}
+
+bool is_scene_event(EventKind kind) {
+    return static_cast<std::uint8_t>(kind) >= static_cast<std::uint8_t>(EventKind::entity_created);
 }
 
 } // namespace engine::core

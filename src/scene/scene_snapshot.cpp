@@ -8,6 +8,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 
 namespace engine::scene {
 
@@ -60,6 +61,8 @@ SceneSnapshot capture_scene(const scene::Scene& scene) {
 void restore_scene(scene::Scene& scene, const SceneSnapshot& snapshot) {
     entt::registry& r = scene.registry();
     r.clear();
+    // Stop reverts the whole scene: readers re-read it (A11.2).
+    if (auto* log = change_log(r)) log->scene_loaded();
 
     // create(hint) honours both id and version when the identifier is free —
     // guaranteed here because the registry was just cleared and re-created
