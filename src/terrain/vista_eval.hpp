@@ -23,4 +23,9 @@ struct VistaTexel {
 [[nodiscard]] VistaTexel vista_height(const GradientNoise& noise, const VistaShape& shape,
                                       const WorldMap& world, glm::ivec2 g);
 
+// The same at an arbitrary point: `gf` the (fractional) tile-lattice index,
+// `local` its metres from the anchor (far-field lattices).
+[[nodiscard]] VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& shape,
+                                         const WorldMap& world, glm::vec2 gf, glm::vec2 local);
+
 } // namespace engine::terrain::detail

@@ -16,7 +16,7 @@ GpuTileSource::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!synth) return std::unexpected(synth.error());
     auto out = std::make_unique<GpuTileSource>(Key{});
     out->synth_ = std::move(*synth);
-    // R26.1 vista tiles; without them vista terrain generates on the CPU.
+    // R27.1 vista tiles; without them vista terrain generates on the CPU.
     if (auto vista = TerrainVistaSynth::create(device, allocator, cache, cooked_shader_dir); vista) {
         out->vista_ = std::move(*vista);
     } else {

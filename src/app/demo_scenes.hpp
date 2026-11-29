@@ -74,7 +74,7 @@ struct DemoSceneFile {
 };
 inline constexpr DemoSceneFile k_demo_scenes[] = {
     {"mountain", "assets/scenes/mountain_forest.json"},
-    {"vista", "assets/scenes/vista.json"}, // R26 vista terrain
+    {"vista", "assets/scenes/vista.json"}, // R27 vista terrain
 };
 
 // Half the height of the pedestal mesh (a box) as built; its Transform scales

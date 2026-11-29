@@ -1,6 +1,6 @@
 #pragma once
 
-// Private: the GPU jobs of TerrainVistaSynth (R26.1) — the world pass, an
+// Private: the GPU jobs of TerrainVistaSynth (R27.1) — the world pass, an
 // erosion block and a tile composition — their resources and how each
 // records its dispatches. terrain_vista_synth.cpp schedules them.
 

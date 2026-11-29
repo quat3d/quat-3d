@@ -1,4 +1,4 @@
-// TerrainVistaSynth's GPU jobs (R26.1): resources and command recording for
+// TerrainVistaSynth's GPU jobs (R27.1): resources and command recording for
 // the world pass, erosion blocks and tile compositions.
 
 #include "terrain_vista_jobs.hpp"

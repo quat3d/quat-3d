@@ -1,4 +1,4 @@
-// GPU vista synthesis (R26.1): TerrainVistaSynth against the CPU reference.
+// GPU vista synthesis (R27.1): TerrainVistaSynth against the CPU reference.
 //
 // Accuracy contract (terrain_vista_synth.hpp):
 //   * World pass: stream power is iterated hundreds of times and a routing

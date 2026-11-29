@@ -1,4 +1,4 @@
-// Vista tile synthesis (R26.1): determinism, thread-count independence,
+// Vista tile synthesis (R27.1): determinism, thread-count independence,
 // bit-identical seams, continuity across seams, relief and the field maps.
 
 #include <algorithm>
@@ -20,7 +20,7 @@ namespace {
 
 using namespace engine::terrain;
 
-[[nodiscard]] TerrainParams vista_params(glm::ivec2 tile = {0, 0}) {
+[[nodiscard]] TerrainParams vista_params(glm::ivec2 tile = {0, 0}, std::uint32_t steps = 40) {
     TerrainParams p;
     p.synthesis = Synthesis::vista;
     p.erosion_model = ErosionModel::grid;
@@ -28,7 +28,7 @@ using namespace engine::terrain;
     p.tile_size_m = 4096.0F;
     p.base_frequency = 3.0F;
     p.world_tile = tile;
-    p.grid.iterations = 40;
+    p.grid.iterations = steps;
     p.grid.relax_cycles = 1;
     p.grid.talus = 1.2F;
     p.vista.world_resolution = 129;
@@ -176,6 +176,33 @@ TEST_F(VistaTile, FieldsAreInRange) {
     EXPECT_GT(top.z, 0.0F) << "no wear";
     EXPECT_GT(top.w, 0.5F) << "no concave texel";
     EXPECT_LT(convex, 0.5F) << "no convex texel";
+}
+
+TEST_F(VistaTile, FarFieldRegionMatchesTheUnerodedTile) {
+    // On a tile's own lattice, the far-field region is that tile's pre-erosion
+    // field minus the octaves the lattice cannot resolve.
+    TerrainParams p = vista_params({1, 0}, /*steps*/ 0);
+    p.grid.relax_cycles = 0;
+    const Heightmap base = generate(p);
+    const glm::vec2 origin(0.5F * p.tile_size_m, -0.5F * p.tile_size_m); // tile (1,0)'s corner
+    const Heightmap region = generate_vista_region(p, origin, p.tile_size_m, p.resolution);
+    ASSERT_TRUE(region.valid());
+    double diff = 0.0;
+    for (std::size_t i = 0; i < base.heights.size(); ++i) {
+        diff += std::abs(base.heights[i] - region.heights[i]);
+    }
+    diff /= static_cast<double>(base.heights.size());
+    EXPECT_LT(diff, 0.02 * p.vista.relief_m) << "mean |far - near| " << diff << " m";
+
+    // A coarse lattice over a large area stays finite and within the relief.
+    const Heightmap far = generate_vista_region(p, glm::vec2(-16000.0F), 32000.0F, 33);
+    ASSERT_TRUE(far.valid());
+    for (const float h : far.heights) {
+        ASSERT_TRUE(std::isfinite(h));
+        ASSERT_LT(h, 1.3F * p.vista.relief_m);
+    }
+    // Classic params have no far field from this path.
+    EXPECT_FALSE(generate_vista_region(TerrainParams{}, glm::vec2(0.0F), 100.0F, 9).valid());
 }
 
 TEST_F(VistaTile, ShapeEqualityCoversTheVistaFields) {

@@ -1,6 +1,6 @@
 #pragma once
 
-// Worker-thread count of the CPU terrain generator (ROADMAP R26.1).
+// Worker-thread count of the CPU terrain generator (ROADMAP R27.1).
 //
 // The generator's grid passes split rows over worker threads; every pass is
 // a Jacobi update (each row writes only its own texels and reads only state

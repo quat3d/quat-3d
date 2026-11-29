@@ -1,5 +1,5 @@
 // terrain_noise.slang — the terrain height field on the GPU (ROADMAP R10.2;
-// the analytic-gradient noise and the integer hash are R26.1's).
+// the analytic-gradient noise and the integer hash are R27.1's).
 //
 // A line-for-line port of src/terrain/generator.cpp's GradientNoise, fbm,
 // ridged_fbm and compose_height: seeded Perlin gradient noise, FBM, ridged
@@ -57,7 +57,7 @@ public float gradient_noise<P : IPermutation>(P perm, float2 p) {
     return mix_ref(mix_ref(g00, g10, u.x), mix_ref(g01, g11, u.x), u.y) * 1.42;
 }
 
-// Value and analytic gradient (src/terrain/noise.hpp sample_grad, R26.1).
+// Value and analytic gradient (src/terrain/noise.hpp sample_grad, R27.1).
 public struct NoiseSample {
     public float  value;
     public float2 grad;

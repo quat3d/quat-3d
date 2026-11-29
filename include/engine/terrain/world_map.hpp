@@ -1,7 +1,7 @@
 #pragma once
 
 // WorldMap — the whole-world, low-resolution pass of the vista synthesis
-// (ROADMAP R26.1; docs/terrain-synthesis.md).
+// (ROADMAP R27.1; docs/terrain-synthesis.md).
 //
 // A square of VistaParams::world_size_m metres at world_resolution texels,
 // centred on the centre of tile (0, 0). Built once per world and shared by

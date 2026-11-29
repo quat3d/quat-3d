@@ -1,4 +1,4 @@
-// Vista world pass (R26.1): stream-power erosion determinism, thread-count
+// Vista world pass (R27.1): stream-power erosion determinism, thread-count
 // independence, the base level, drainage and the cache.
 
 #include <algorithm>

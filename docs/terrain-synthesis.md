@@ -1,4 +1,4 @@
-# Vista terrain synthesis (ROADMAP R26.1)
+# Vista terrain synthesis (ROADMAP R27.1)
 
 How the `vista` terrain synthesis mode builds a kilometre-scale, eroded
 mountain range that stays continuous across streamed tiles. The `classic`
@@ -121,8 +121,8 @@ the long rivers, and the blocks add the local channels.
 
 One RGBA16 UNORM texel per height texel: flow / moisture, deposition, wear
 and signed curvature, with the scales in the header. They exist as a GPU
-image beside the height image (`TerrainPass::tile_fields(coord)`, for R26.3
-materials and R26.6 vegetation) and as a CPU copy (`Heightmap::fields`).
+image beside the height image (`TerrainPass::tile_fields(coord)`, for R27.3
+materials and R27.6 vegetation) and as a CPU copy (`Heightmap::fields`).
 Because they come from shared blocks and world functions, they agree across
 tile edges too.
 

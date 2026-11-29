@@ -1,4 +1,4 @@
-// Vista tile refinement on the CPU (ROADMAP R26.1): world map + ridged
+// Vista tile refinement on the CPU (ROADMAP R27.1): world map + ridged
 // multifractal detail with derivative damping + the gully filter. The
 // reference assets/shaders/lib/terrain_vista.slang mirrors op for op.
 
@@ -174,6 +174,11 @@ VistaTexel vista_height(const GradientNoise& noise, const VistaShape& k, const W
                         glm::ivec2 g) {
     const glm::vec2 gf(static_cast<float>(g.x), static_cast<float>(g.y));
     const glm::vec2 local(gf.x * k.cell_m + k.origin_m, gf.y * k.cell_m + k.origin_m);
+    return vista_height_at(noise, k, world, gf, local);
+}
+
+VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, const WorldMap& world,
+                           glm::vec2 gf, glm::vec2 local) {
     const WorldSample w = world_at(k, world, local);
 
     // Detail envelope: valley floors stay smooth, ranges carry the full
@@ -204,6 +209,9 @@ VistaTexel vista_height(const GradientNoise& noise, const VistaShape& k, const W
     float frequency = 1.0F;
     float weight = 1.0F;
     for (int o = 0; o < k.octaves; ++o) {
+        // Band limit (far-field lattices only; 0 on tiles): an octave
+        // shorter than the lattice can resolve would alias.
+        if (k.min_wavelength_m > 0.0F && frequency * k.noise_per_m * k.min_wavelength_m > 1.0F) break;
         const NoiseSample n = noise.sample_grad(q * frequency + glm::vec2(1.7F * static_cast<float>(o)));
         const float s = 1.0F - std::abs(n.value);
         const glm::vec2 ds = n.value >= 0.0F ? -n.grad : n.grad;
@@ -228,7 +236,8 @@ VistaTexel vista_height(const GradientNoise& noise, const VistaShape& k, const W
         frequency *= k.lacunarity;
         amplitude *= k.gain;
     }
-    const float inv_total = 1.0F / total;
+    // 0 when the band limit left no octave (a coarse far-field lattice).
+    const float inv_total = total > 0.0F ? 1.0F / total : 0.0F;
     float height = w.height + amp_m * (sum * inv_total - k_ridged_mean);
     glm::vec2 grad = w.grad + dgrad * inv_total;
 
@@ -244,6 +253,7 @@ VistaTexel vista_height(const GradientNoise& noise, const VistaShape& k, const W
         if (len2 < 1e-8F) break;
         const glm::vec2 dir = grad * (1.0F / std::sqrt(len2));
         const glm::vec2 across(-dir.y, dir.x);
+        if (k.gully_wavelength_m[o] < k.min_wavelength_m) break; // band limit (far field)
         const float inv_l = k.gully_inv_wavelength[o];
         const glm::vec2 cell(std::floor(local.x * inv_l), std::floor(local.y * inv_l));
         float v = 0.0F;

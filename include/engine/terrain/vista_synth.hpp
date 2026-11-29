@@ -1,6 +1,6 @@
 #pragma once
 
-// Vista tile refinement (ROADMAP R26.1; docs/terrain-synthesis.md): the
+// Vista tile refinement (ROADMAP R27.1; docs/terrain-synthesis.md): the
 // pre-erosion height of a vista tile texel — the world map's height plus
 // derivative-damped ridged detail plus the gully filter — as a pure function
 // of the world texel lattice index; and the layout of the shared erosion
@@ -44,6 +44,9 @@ struct VistaShape {
     int   octaves = 7;
     float lacunarity = 2.0F;
     float gain = 0.5F;
+    // Band limit: detail octaves and gully octaves shorter than this are
+    // left out (0 on tiles; a far-field lattice sets about two of its texels).
+    float min_wavelength_m = 0.0F;
 };
 [[nodiscard]] VistaShape vista_shape(const TerrainParams& params, const WorldMap& world);
 

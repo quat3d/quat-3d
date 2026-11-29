@@ -27,7 +27,7 @@ constexpr EnumName<terrain::ErosionModel> k_erosion_models[] = {
 constexpr EnumName<terrain::Synthesis> k_syntheses[] = {
     {"classic", terrain::Synthesis::classic}, {"vista", terrain::Synthesis::vista}};
 
-// Vista synthesis fields (R26.1); written only for vista terrains.
+// Vista synthesis fields (R27.1); written only for vista terrains.
 json encode_vista(const terrain::TerrainParams& p) {
     const terrain::VistaParams& v = p.vista;
     return json({{"relief", v.relief_m},

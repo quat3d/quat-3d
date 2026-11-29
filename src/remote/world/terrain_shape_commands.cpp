@@ -1,4 +1,4 @@
-// terrain.get / terrain.set (ROADMAP R26.1): read and edit the scene's
+// terrain.get / terrain.set (ROADMAP R27.1): read and edit the scene's
 // terrain shape — the classic or vista synthesis parameters (relief, ridge
 // sharpness, erosion steps / rate, world seed...) — through the `terrain`
 // component codec, so every field is range-checked with the same precise

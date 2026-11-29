@@ -1,6 +1,6 @@
 #pragma once
 
-// TerrainVistaSynth — vista terrain synthesis on the GPU (ROADMAP R26.1;
+// TerrainVistaSynth — vista terrain synthesis on the GPU (ROADMAP R27.1;
 // docs/terrain-synthesis.md).
 //
 // Three kinds of work, all render-graph compute passes sliced across frames

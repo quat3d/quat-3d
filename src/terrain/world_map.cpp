@@ -1,4 +1,4 @@
-// The vista world pass on the CPU (ROADMAP R26.1): continental noise, uplift
+// The vista world pass on the CPU (ROADMAP R27.1): continental noise, uplift
 // belts and stream-power erosion — the reference the GPU world pass
 // (assets/shaders/terrain_world.slang) mirrors sweep for sweep. See
 // include/engine/terrain/world_map.hpp for the model and its citations.

@@ -638,7 +638,7 @@ Fields:
 - **Scene files** store it as the `weather` component (lenient decode:
   unknown fields ignored, numbers clamped).
 
-## Terrain shape (ROADMAP R26.1)
+## Terrain shape (ROADMAP R27.1)
 
 `terrain.get` and `terrain.set` read and edit the scene's terrain shape
 (MCP: `terrain_get`, `terrain_set`). Edits go through the `terrain`

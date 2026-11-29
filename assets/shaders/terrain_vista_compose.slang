@@ -1,5 +1,5 @@
 // terrain_vista_compose.slang — a vista tile from its 4 erosion blocks on the
-// GPU (ROADMAP R26.1).
+// GPU (ROADMAP R27.1).
 //
 // vista_compose, one thread per tile texel: the partition-of-unity blend of
 // the eroded blocks centred on the tile's corners (terrain::vista_block_weight;

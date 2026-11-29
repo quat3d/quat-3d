@@ -1,4 +1,4 @@
-// terrain_world.slang — the vista world pass on the GPU (ROADMAP R26.1).
+// terrain_world.slang — the vista world pass on the GPU (ROADMAP R27.1).
 //
 // Stream-power erosion with uplift over multiple-flow-direction routing:
 // src/terrain/world_map.cpp's flow_row / drainage_row / height_row, op for

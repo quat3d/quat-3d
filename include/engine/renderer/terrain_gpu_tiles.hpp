@@ -131,7 +131,7 @@ private:
     static constexpr std::uint64_t vista_id_bit = 1ULL << 63U;
 
     TerrainSynthPass                 synth_;
-    TerrainVistaSynth                vista_; // R26.1; !valid() without its shaders
+    TerrainVistaSynth                vista_; // R27.1; !valid() without its shaders
     std::map<std::uint64_t, Pending> pending_; // by job id
     std::map<std::uint64_t, Parked>  parked_;  // delivered, awaiting adoption
     terrain::CpuTileJobs             cpu_fallbacks_; // GPU jobs regenerating on the CPU

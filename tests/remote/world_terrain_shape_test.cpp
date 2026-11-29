@@ -1,4 +1,4 @@
-// terrain.get / terrain.set (R26.1) against a real Scene.
+// terrain.get / terrain.set (R27.1) against a real Scene.
 
 #include <string>
 

@@ -1,6 +1,6 @@
 #pragma once
 
-// Parameters of the `vista` terrain synthesis (ROADMAP R26.1; design in
+// Parameters of the `vista` terrain synthesis (ROADMAP R27.1; design in
 // docs/terrain-synthesis.md): a whole-world stream-power pass refined per
 // tile by derivative-aware ridged noise, a gully filter and haloed grid
 // erosion. TerrainParams::vista holds them; the classic synthesis ignores
@@ -12,7 +12,7 @@ namespace engine::terrain {
 
 enum class Synthesis : std::uint8_t {
     classic, // FBM + domain warp + per-tile erosion (R10.2 / R14)
-    vista,   // world pass + refinement + haloed erosion (R26.1)
+    vista,   // world pass + refinement + haloed erosion (R27.1)
 };
 
 // Limits where parameters enter the engine (the codec, terrain.set).

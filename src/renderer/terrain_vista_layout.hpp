@@ -1,6 +1,6 @@
 #pragma once
 
-// The C++ side of the vista shaders' interfaces (TerrainVistaSynth, R26.1):
+// The C++ side of the vista shaders' interfaces (TerrainVistaSynth, R27.1):
 // terrain_world.slang, terrain_vista_block.slang and
 // terrain_vista_compose.slang — uniform blocks, push constants, entry
 // points and resources, mirrored field for field. Private to the renderer.

@@ -1,4 +1,4 @@
-//! Terrain shape tools (ROADMAP R26.1): read and edit the terrain's synthesis
+//! Terrain shape tools (ROADMAP R27.1): read and edit the terrain's synthesis
 //! parameters (classic or vista: relief, ridge sharpness, erosion, world
 //! seed). Descriptions live in `content/tools/<tool>.md`; the engine methods
 //! are documented in docs/remote-control.md ("Terrain shape").

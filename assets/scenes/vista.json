@@ -22,8 +22,8 @@
     {
       "name": "vista-valley",
       "parent": -1,
-      "transform": {"position": [10000, 45, 0], "look_at": [2500, 900, 7500]},
-      "camera": {"fov_deg": 60, "near": 0.5, "far": 40000, "active": false}
+      "transform": {"position": [10000, 45, 0], "look_at": [3000, 1500, 7000]},
+      "camera": {"fov_deg": 45, "near": 0.5, "far": 40000, "active": false}
     }
   ]
 }

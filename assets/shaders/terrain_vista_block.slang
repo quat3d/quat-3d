@@ -1,4 +1,4 @@
-// terrain_vista_block.slang — vista erosion blocks on the GPU (ROADMAP R26.1).
+// terrain_vista_block.slang — vista erosion blocks on the GPU (ROADMAP R27.1).
 //
 // A block (terrain::vista_block_layout: a square centred on a tile corner)
 // is eroded by terrain_synth.slang's grid-erosion and talus-relaxation

@@ -1,4 +1,4 @@
-// Terrain codec: the vista synthesis fields (R26.1) — round trip, ranges,
+// Terrain codec: the vista synthesis fields (R27.1) — round trip, ranges,
 // precise errors and the regenerate flag.
 
 #include <string>

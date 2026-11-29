@@ -1,7 +1,7 @@
 #pragma once
 
-// TerrainFields — per-texel erosion maps of a vista tile (ROADMAP R26.1),
-// read by terrain materials (R26.3) and vegetation placement (R26.6).
+// TerrainFields — per-texel erosion maps of a vista tile (ROADMAP R27.1),
+// read by terrain materials (R27.3) and vegetation placement (R27.6).
 //
 // Format: one RGBA16 UNORM texel per height texel, same grid as the tile's
 // heights (texel (0,0) at the tile's minimum corner, row-major, z rows).

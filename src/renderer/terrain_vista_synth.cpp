@@ -1,4 +1,4 @@
-// TerrainVistaSynth (R26.1): schedules the vista GPU jobs
+// TerrainVistaSynth (R27.1): schedules the vista GPU jobs
 // (terrain_vista_jobs.cpp) — worlds, erosion blocks and tile compositions —
 // in request order under a per-frame texel budget.
 

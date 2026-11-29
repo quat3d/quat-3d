@@ -1,5 +1,5 @@
 // terrain_vista_common.slang — the vista tile refinement on the GPU (ROADMAP
-// R26.1): world map sampling (cubic B-spline), the derivative-damped ridged
+// R27.1): world map sampling (cubic B-spline), the derivative-damped ridged
 // multifractal and the gully filter. A port of src/terrain/vista_synth.cpp
 // (vista_height and world_at), operation for operation, with the same
 // constants computed once on the CPU (VistaUniforms <- terrain::VistaShape)

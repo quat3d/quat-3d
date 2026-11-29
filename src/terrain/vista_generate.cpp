@@ -1,4 +1,4 @@
-// Vista tile generation on the CPU (ROADMAP R26.1; docs/terrain-synthesis.md):
+// Vista tile generation on the CPU (ROADMAP R27.1; docs/terrain-synthesis.md):
 // the tile is the partition-of-unity blend of the 4 eroded blocks centred on
 // its corners (vista_synth.hpp "Erosion blocks"), plus the field maps. The
 // CPU reference of the GPU vista jobs (TerrainSynthPass).
@@ -125,6 +125,42 @@ Heightmap generate_vista(const TerrainParams& params, const std::shared_ptr<cons
     });
     if (cancelled()) return {};
 
+    map.min_height = std::numeric_limits<float>::max();
+    map.max_height = std::numeric_limits<float>::lowest();
+    for (const float v : map.heights) {
+        map.min_height = std::min(map.min_height, v);
+        map.max_height = std::max(map.max_height, v);
+    }
+    return map;
+}
+
+Heightmap generate_vista_region(const TerrainParams& params, glm::vec2 origin_m, float extent_m,
+                                std::uint32_t resolution, const std::atomic<bool>* cancel) {
+    if (params.synthesis != Synthesis::vista || resolution < 2 || !(extent_m > 0.0F)) return {};
+    const std::shared_ptr<const WorldMap> world = world_map_for(params.vista, cancel);
+    if (!world) return {};
+    TerrainParams p = params;
+    p.resolution = std::max(params.resolution, 3U);
+    VistaShape shape = vista_shape(p, *world);
+    const float step = extent_m / static_cast<float>(resolution - 1);
+    shape.min_wavelength_m = 2.0F * step; // Nyquist on the request lattice
+    const float inv_cell = 1.0F / shape.cell_m;
+    const detail::GradientNoise noise(noise_permutation(p.seed));
+
+    Heightmap map;
+    map.resolution = resolution;
+    map.tile_size_m = extent_m;
+    map.heights.resize(static_cast<std::size_t>(resolution) * resolution);
+    detail::parallel_rows(resolution, [&](std::uint32_t z) {
+        for (std::uint32_t x = 0; x < resolution; ++x) {
+            const glm::vec2 local = origin_m + glm::vec2(static_cast<float>(x) * step,
+                                                         static_cast<float>(z) * step);
+            const glm::vec2 gf = (local - shape.origin_m) * inv_cell;
+            map.heights[static_cast<std::size_t>(z) * resolution + x] =
+                detail::vista_height_at(noise, shape, *world, gf, local).height;
+        }
+    });
+    if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) return {};
     map.min_height = std::numeric_limits<float>::max();
     map.max_height = std::numeric_limits<float>::lowest();
     for (const float v : map.heights) {

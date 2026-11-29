@@ -1,4 +1,4 @@
-// Vista erosion blocks on the CPU (ROADMAP R26.1): the refined base over a
+// Vista erosion blocks on the CPU (ROADMAP R27.1): the refined base over a
 // block centred on a tile corner, grid erosion over it, and the cache that
 // shares each block between the tiles around it.
 

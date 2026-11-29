@@ -1,4 +1,4 @@
-// The process-wide WorldMap cache (ROADMAP R26.1).
+// The process-wide WorldMap cache (ROADMAP R27.1).
 
 #include <algorithm>
 #include <cstddef>

@@ -119,7 +119,7 @@ struct TerrainParams {
     // Grid erosion.
     GridErosionParams grid{};
 
-    // R26.1: which synthesis builds the tile; vista reads `vista` (and
+    // R27.1: which synthesis builds the tile; vista reads `vista` (and
     // octaves / lacunarity / gain / base_frequency / warp_strength for its
     // detail, `grid` for its erosion; height_m is unused, relief is
     // vista.relief_m). Vista always erodes with the grid model.
@@ -199,12 +199,25 @@ bool erode_grid(std::vector<float>& heights_m, std::uint32_t resolution, float c
                 const GridErosionParams& params, const std::atomic<bool>* cancel = nullptr,
                 std::vector<float>* water_m = nullptr);
 
-// Vista synthesis (R26.1): the tile `params` describe, on the CPU, sampling
+// Vista synthesis (R27.1): the tile `params` describe, on the CPU, sampling
 // `world` (world_map_for(params.vista)). Called by generate() for
 // Synthesis::vista; exposed so a caller holding the world map (the GPU
 // backend's CPU fallback, tests) can skip the cache.
 [[nodiscard]] Heightmap generate_vista(const TerrainParams& params,
                                        const std::shared_ptr<const WorldMap>& world,
                                        const std::atomic<bool>* cancel = nullptr);
+
+// Vista far field (R27.1 for R27.2's FarFieldSource): the vista field — the
+// world pass (whose stream-power erosion is the coarse erosion) plus the
+// tile refinement, band-limited to the lattice — on a `resolution`²
+// lattice whose minimum corner is `origin_m` (anchor-relative metres, the
+// frame of TerrainStreamer::tile_origin) spanning `extent_m`. Render-only:
+// near tiles also carry their block erosion, so the two differ by that
+// (metres to tens of metres on channel floors and talus); the far-field
+// renderer blends between them. Heights in metres; invalid when `cancel`
+// stopped it or the params are not vista.
+[[nodiscard]] Heightmap generate_vista_region(const TerrainParams& params, glm::vec2 origin_m,
+                                              float extent_m, std::uint32_t resolution,
+                                              const std::atomic<bool>* cancel = nullptr);
 
 } // namespace engine::terrain

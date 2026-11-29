@@ -54,7 +54,7 @@ TerrainFootprint terrain_footprint(const TerrainParams& params, std::uint32_t ti
     f.resident_bytes = static_cast<std::uint64_t>(tiles) * texels * terrain_resident_bytes_per_texel;
     f.scratch_bytes = texels * scratch;
     if (params.synthesis == Synthesis::vista) {
-        // Vista (R26.1): the field maps stay resident beside the heights,
+        // Vista (R27.1): the field maps stay resident beside the heights,
         // erosion runs on the larger corner blocks, and the blocks the
         // window shares stay cached ((side + 1)² for side² tiles, eroded
         // heights + water).
