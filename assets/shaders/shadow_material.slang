@@ -52,9 +52,9 @@ struct PushConstants {
     uint             pad_b;
     float4           to_light;  // xyz = unit direction toward the sun
     uint          cascade;
+    uint          alpha_hash; // 1: hashed alpha test (lib/alpha_test.slang), fixed seed
     float         season_phase; // year phase for seasonal casters (< 0: no season)
     uint          frame; // frame counter: the caster-distance fade dither (R9.4.2)
-    uint          pad1;
 }
 [[vk::push_constant]] PushConstants pc;
 
@@ -99,8 +99,9 @@ struct MaskedVsIn {
 }
 
 struct MaskedVsOut {
-    float4 clip : SV_Position;
-    float2 uv   : TEXCOORD0;
+    float4 clip       : SV_Position;
+    float2 uv         : TEXCOORD0;
+    float3 object_pos : TEXCOORD1; // hashed alpha test domain, as in the GBuffer
 }
 
 [shader("vertex")]
@@ -109,6 +110,7 @@ MaskedVsOut vertex_masked(MaskedVsIn input) {
     MaskedVsOut o;
     o.clip = csm_mul(pc.cascades[0], pc.cascade, inst.world_position(input.position));
     o.uv = input.uv;
+    o.object_pos = input.position;
     return o;
 }
 
@@ -118,19 +120,28 @@ void caster_fade_test(float4 clip, float fade) {
     if (!lod_dither_keep(fade, lod_dither_noise(floor(clip.xy), pc.frame))) demote_fragment();
 }
 
-// Depth-only alpha-tested caster: nothing is written but depth.
+// Depth-only alpha-tested caster: nothing is written but depth. The same
+// coverage as the GBuffer: hashed (fixed seed) when the GBuffer hashes.
+void masked_caster_test(float2 uv, float3 object_pos) {
+    float alpha = material_base_color(g_params, g_base_color, g_samp, uv).a;
+    AlphaTestInput alpha_input;
+    alpha_input.object_pos = object_pos;
+    alpha_input.seed = pc.alpha_hash != 0 ? 0.0 : -1.0;
+    AlphaMasked::test(alpha, g_params.alpha_cutoff, alpha_input);
+}
+
 [shader("fragment")]
 void fragment_masked(MaskedVsOut input) {
-    float alpha = material_base_color(g_params, g_base_color, g_samp, input.uv).a;
-    AlphaMasked::test(alpha, g_params.alpha_cutoff);
+    masked_caster_test(input.uv, input.object_pos);
 }
 
 // The same, fading out over the last metres of the caster distance (R9.4.2,
 // shadow.slang fragment_dithered).
 struct MaskedDitherVsOut {
-    float4 clip : SV_Position;
-    float2 uv   : TEXCOORD0;
+    float4 clip       : SV_Position;
+    float2 uv         : TEXCOORD0;
     nointerpolation float fade : TEXCOORD1;
+    float3 object_pos : TEXCOORD2; // hashed alpha test domain
 }
 
 [shader("vertex")]
@@ -141,13 +152,13 @@ MaskedDitherVsOut vertex_masked_dithered(MaskedVsIn input) {
     o.clip = csm_mul(pc.cascades[0], pc.cascade, inst.world_position(input.position));
     o.uv = input.uv;
     o.fade = visible.fade;
+    o.object_pos = input.position;
     return o;
 }
 
 [shader("fragment")]
 void fragment_masked_dithered(MaskedDitherVsOut input) {
-    float alpha = material_base_color(g_params, g_base_color, g_samp, input.uv).a;
-    AlphaMasked::test(alpha, g_params.alpha_cutoff);
+    masked_caster_test(input.uv, input.object_pos);
     caster_fade_test(input.clip, input.fade); // after the sampling: the dither last
 }
 
@@ -176,7 +187,10 @@ SeasonalVsOut seasonal_vertex(MaskedVsIn input, InstanceData inst) {
 void seasonal_caster_test(SeasonalVsOut input) {
     float alpha = material_base_color(g_params, g_base_color, g_samp, input.uv).a;
     if ((g_params.flags & MATERIAL_ALPHA_MASK) != 0) {
-        AlphaMasked::test(alpha, g_params.alpha_cutoff);
+        AlphaTestInput alpha_input;
+        alpha_input.object_pos = input.object_pos;
+        alpha_input.seed = pc.alpha_hash != 0 ? 0.0 : -1.0; // as fragment_masked
+        AlphaMasked::test(alpha, g_params.alpha_cutoff, alpha_input);
     }
     SeasonInput s;
     s.phase = pc.season_phase;
@@ -249,7 +263,10 @@ float3 surface_transmittance(float4 base, float thickness_world) {
 float4 fragment_translucent(VsOut input) : SV_Target0 {
     float4 base = material_base_color(g_params, g_base_color, g_samp, input.uv);
     if ((g_params.flags & MATERIAL_ALPHA_MASK) != 0) {
-        AlphaMasked::test(base.a, g_params.alpha_cutoff);
+        AlphaTestInput alpha_input;
+        alpha_input.object_pos = float3(0.0, 0.0, 0.0);
+        alpha_input.seed = -1.0; // transmittance map: the plain cutoff
+        AlphaMasked::test(base.a, g_params.alpha_cutoff, alpha_input);
     }
     float3 n = normalize(input.world_n);
     // Absorb once per volume: on the light's entry face only.

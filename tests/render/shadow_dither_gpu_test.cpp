@@ -21,7 +21,9 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/asset/asset_manager.hpp"
+#include "engine/asset/alpha_coverage.hpp"
 #include "engine/asset/material_asset.hpp"
+#include "engine/asset/texture_asset.hpp"
 #include "engine/renderer/csm.hpp"
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/renderer/instance_cull.hpp"
@@ -282,6 +284,80 @@ TEST(GpuShadowDither, MipDependentMaskedCasterFadeKeepsItsCoverage) {
         const float fraction = static_cast<float>(count(*faded)) / static_cast<float>(n_solid);
         EXPECT_NEAR(fraction, 0.5F, 0.1F) << "frame " << frame;
     }
+}
+
+// A cut-out "leaf" texture (about 45 % opaque texels, coverage-preserving
+// mips) far finer than the shadow map, so cascades sample it minified and
+// the hashed test (R26.3) keeps a different texel set than the plain cutoff.
+asset::TextureData fine_leaves() {
+    constexpr std::uint32_t n = 1024;
+    asset::TextureData t;
+    t.width = n;
+    t.height = n;
+    t.color_space = asset::TextureColorSpace::srgb;
+    t.pixels = asset::PixelBuffer::allocate(std::size_t{n} * n * 4);
+    for (std::uint32_t y = 0; y < n; ++y) {
+        for (std::uint32_t x = 0; x < n; ++x) {
+            const std::uint32_t h = (x * 73856093U) ^ (y * 19349663U);
+            std::byte* p = t.pixels.data() + (std::size_t{y} * n + x) * 4;
+            p[0] = p[1] = p[2] = std::byte{255};
+            p[3] = (h % 100U) < 45U ? std::byte{255} : std::byte{0};
+        }
+    }
+    EXPECT_TRUE(asset::apply_alpha_tested_mips(t, 0.5F));
+    return t;
+}
+
+// A hashed alpha-tested caster (R26.3) inside its fade band (R9.4.2): the
+// fading pipeline (fragment_masked_dithered) runs the same hashed test as
+// the solid one, then the dither. Half-way into the band it writes only
+// texels the solid hashed caster writes, about half of them; a fading
+// pipeline that fell back to the plain cutoff would write texels only the
+// plain test keeps.
+TEST(GpuShadowDither, HashedMaskedCasterFadeKeepsItsHashedCoverage) {
+    QUAT_REQUIRE_GPU(g);
+    if (!g->device.indirect_caps().first_instance) GTEST_SKIP() << "no drawIndirectFirstInstance";
+    auto slab = unit_box(*g, false);
+    ASSERT_OK(slab);
+    asset::AssetManager assets;
+    const auto texture = assets.load<asset::TextureAsset>("test/fine_leaves", [&](const auto&) {
+        return asset::upload_texture_data(fine_leaves(), g->allocator, g->transfer);
+    });
+    ASSERT_TRUE(texture.is_loaded());
+    asset::PbrMaterialParams params;
+    params.alpha_cutoff = 0.5F;
+    params.flags = asset::material_has_base_color | asset::material_alpha_mask;
+    asset::MaterialTextures textures;
+    textures.base_color = texture;
+    auto leaves = asset::upload_material(params, std::move(textures), g->allocator, g->transfer);
+    ASSERT_OK(leaves);
+    auto shadow = r::ShadowPass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(shadow);
+    SlabCaster caster{*g, *shadow, *slab, shadow->shared().format()};
+    constexpr float edge = 30.0F;
+
+    shadow->set_alpha_hash(false);
+    auto plain = caster.render(*leaves, edge, 0.0F, 0);
+    ASSERT_OK(plain);
+    shadow->set_alpha_hash(true);
+    auto hashed = caster.render(*leaves, edge, 0.0F, 0);
+    ASSERT_OK(hashed);
+    std::size_t plain_only = 0;
+    for (std::size_t i = 0; i < hashed->size(); ++i) {
+        plain_only += (*plain)[i] && !(*hashed)[i] ? 1U : 0U;
+    }
+    ASSERT_GT(count(*hashed), 2000U);
+    ASSERT_GT(plain_only, 200U) << "the hash must keep a different set for the test to tell";
+
+    auto faded = caster.render(*leaves, edge, distance_for_share(edge, 0.5F), 0);
+    ASSERT_OK(faded);
+    std::size_t outside = 0;
+    for (std::size_t i = 0; i < faded->size(); ++i) {
+        outside += (*faded)[i] && !(*hashed)[i] ? 1U : 0U;
+    }
+    EXPECT_EQ(outside, 0U) << "the fading caster drew a texel its hashed test hides";
+    const float fraction = static_cast<float>(count(*faded)) / static_cast<float>(count(*hashed));
+    EXPECT_NEAR(fraction, 0.5F, 0.1F);
 }
 
 } // namespace

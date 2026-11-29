@@ -63,6 +63,7 @@
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
+#include "engine/rhi/push_constants.hpp"
 #include "engine/rhi/render_graph.hpp"
 
 namespace engine::rhi {
@@ -102,6 +103,8 @@ struct ShadowPushConstants {
     std::uint32_t   cascade = 0;
     std::uint32_t   frame = 0; // the caster-distance fade dither (R9.4.2)
 };
+static_assert(sizeof(ShadowPushConstants) <= rhi::required_push_constant_bytes,
+              "over the push-constant budget (engine/rhi/push_constants.hpp)");
 static_assert(sizeof(ShadowPushConstants) == 32, "must match shadow.slang PushConstants");
 
 // Push-constant block of the casters that read their material, mirrors
@@ -113,11 +116,21 @@ struct ShadowMaterialPushConstants {
     std::array<std::uint32_t, 2> pad_a{};
     glm::vec4                    to_light{0.0F}; // xyz = unit direction toward the sun
     std::uint32_t                cascade = 0;
+    std::uint32_t                alpha_hash = 0; // 1: hashed alpha test (R26.3)
     float                        season_phase = -1.0F; // seasonal casters (R25.2); < 0: none
     std::uint32_t                frame = 0; // the caster-distance fade dither (R9.4.2)
-    std::uint32_t                pad = 0;
 };
+static_assert(sizeof(ShadowMaterialPushConstants) <= rhi::required_push_constant_bytes,
+              "over the push-constant budget (engine/rhi/push_constants.hpp)");
 static_assert(sizeof(ShadowMaterialPushConstants) == 64,
+              "must match shadow_material.slang PushConstants");
+static_assert(offsetof(ShadowMaterialPushConstants, cascade) == 48,
+              "must match shadow_material.slang PushConstants");
+static_assert(offsetof(ShadowMaterialPushConstants, alpha_hash) == 52,
+              "must match shadow_material.slang PushConstants");
+static_assert(offsetof(ShadowMaterialPushConstants, season_phase) == 56,
+              "must match shadow_material.slang PushConstants");
+static_assert(offsetof(ShadowMaterialPushConstants, frame) == 60,
               "must match shadow_material.slang PushConstants");
 
 // This frame's sun shadows as graph resources.
@@ -210,6 +223,9 @@ public:
     ShadowPass(const ShadowPass&) = delete;
     ShadowPass& operator=(const ShadowPass&) = delete;
 
+    // Alpha-tested casters use the GBuffer's hashed coverage when it hashes
+    // (R26.3, MeshPass::set_alpha_hash), with a fixed seed.
+    void set_alpha_hash(bool hashed) { alpha_hash_ = hashed; }
     // The scene's year phase for seasonal foliage casters (R25.2), the same
     // the GBuffer draws with; nullopt: no season (full foliage).
     void set_season_phase(std::optional<float> phase) { season_phase_ = phase; }
@@ -331,6 +347,7 @@ private:
     std::vector<FrameDraw>             frame_seasonal_;
     std::vector<FrameDraw>             frame_translucent_;
     glm::vec4                          frame_to_light_{0.0F};
+    bool                               alpha_hash_ = false;
     std::optional<float>               season_phase_;
 
     // Cascade fitting (csm_setup.slang).

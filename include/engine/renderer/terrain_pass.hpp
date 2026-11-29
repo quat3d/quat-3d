@@ -34,7 +34,9 @@
 
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <map>
+#include <optional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -47,7 +49,10 @@
 #include "engine/core/error.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/shadow_pass.hpp"
+#include "engine/renderer/terrain_attributes.hpp"
 #include "engine/renderer/terrain_gpu_tiles.hpp"
+#include "engine/renderer/terrain_material_gpu.hpp"
+#include "engine/renderer/terrain_textures.hpp"
 #include "engine/renderer/terrain_height_source.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -57,6 +62,7 @@
 #include "engine/terrain/cdlod.hpp"
 #include "engine/terrain/far_field.hpp"
 #include "engine/terrain/heightmap.hpp"
+#include "engine/terrain/material.hpp"
 #include "engine/terrain/streamer.hpp"
 #include "engine/terrain/tile_generator.hpp"
 
@@ -98,6 +104,21 @@ public:
     // (no compute shader, descriptor buffers...). Its tiles are synthesised
     // by add_to_graph, so their futures only progress while frames run.
     [[nodiscard]] terrain::TileGenerator* tile_generator() const { return gpu_tiles_.get(); }
+
+    // The layered material (R26.1) every tile is shaded with. Cheap when
+    // unchanged (call every frame); a change re-uploads the material
+    // constants and requests its texture sets, which load in the background
+    // (untextured layers draw their procedural fallback meanwhile).
+    void set_material(const terrain::TerrainMaterial& material);
+    // Directory holding assets/terrain/sets (the engine's data root).
+    void set_texture_root(const std::filesystem::path& root) {
+        if (textures_) textures_->set_root(root);
+    }
+    // Waits for the requested texture sets and applies them (tests, tools).
+    void wait_for_textures();
+    [[nodiscard]] const TerrainTextures* textures() const {
+        return textures_ ? &*textures_ : nullptr;
+    }
 
     // Retire a tile (streaming unload): it fades out first when a far field
     // is drawn. No-op for unknown coordinates.
@@ -142,6 +163,17 @@ public:
                                                               float radius,
                                                               const glm::vec3& anchor,
                                                               std::size_t max_tiles) const;
+
+    // A loaded tile's baked curvature / flow (RGBA8: r = concavity * 0.5 +
+    // 0.5, g = flow), shader-readable once the frame that bakes it has run;
+    // nullopt for an unknown tile or one too large to bake. For tests and
+    // tools.
+    struct TileAttributes {
+        const rhi::GpuImage*  image = nullptr;
+        const rhi::ImageView* view = nullptr;
+        std::uint32_t         resolution = 0;
+    };
+    [[nodiscard]] std::optional<TileAttributes> tile_attributes(const glm::ivec2& coord) const;
 
     // Select and draw the terrain this frame. `anchor` is the world position
     // tile (0,0) is centred on (anchor.y offsets all heights); `snowline_m` is
@@ -192,6 +224,9 @@ private:
     struct Tile {
         rhi::GpuImage         image;
         rhi::ImageView        view;
+        // Curvature / flow (TerrainAttributeBaker); null: default_attributes_.
+        rhi::GpuImage         attributes;
+        rhi::ImageView        attributes_view;
         // Edit paint (G19.1): RGBA8 dirt / gravel / soil / grass mask; null
         // for an unpainted tile, which samples default_paint_ instead.
         rhi::GpuImage         paint;
@@ -223,7 +258,8 @@ private:
     std::vector<std::optional<FarLevel>> far_previous_;
     std::vector<std::pair<int, FarLevel>> retired_far_;
     void retire_far(FarLevel&& level);
-    // Set 0 of the far bucket: a 1x1 heightmap (no tile material).
+    // Set 0 of the far bucket: a 1x1 heightmap and the layered material with
+    // default paint / attributes (make_far_descriptor).
     rhi::GpuImage         far_image_;
     rhi::ImageView        far_view_;
     rhi::DescriptorBuffer far_descriptor_;
@@ -250,6 +286,41 @@ private:
                                      const glm::vec3& anchor, const glm::mat4* shadow_cull);
 
     rhi::ManagedPipeline   shadow_pipeline_;     // terrain_shadow.slang, depth only
+
+    // Layered material (R26.1, terrain_pass_material.cpp).
+    std::optional<TerrainTextures> textures_;
+    TerrainAttributeBaker          attributes_;
+    terrain::TerrainMaterial       material_;
+    bool                           material_set_ = false;
+    TerrainMaterialGpu             material_gpu_{};
+    rhi::GpuBuffer                 material_buffer_; // host-visible uniform
+    std::vector<std::pair<int, rhi::GpuBuffer>>        retired_buffers_;
+    std::vector<std::pair<int, rhi::DescriptorBuffer>> retired_descriptors_;
+    // 1x1 default: flat, dry attributes (the unpainted default is above).
+    rhi::GpuImage                  default_attributes_;
+    rhi::ImageView                 default_attributes_view_;
+
+    [[nodiscard]] std::expected<void, core::Error>
+    create_material_resources(const rhi::TransferContext& transfer);
+    // Re-packs the material (texture slices may have changed) and, when the
+    // constants differ, uploads a new buffer and rewrites every descriptor.
+    void refresh_material(bool force);
+    // Set 0 (terrain.slang bindings 0..8) over the given height, paint and
+    // attribute views and the shared material constants and texture arrays.
+    [[nodiscard]] std::expected<rhi::DescriptorBuffer, core::Error>
+    make_set0(VkImageView heights, VkImageView paint, VkImageView attributes) const;
+    [[nodiscard]] std::expected<rhi::DescriptorBuffer, core::Error>
+    make_tile_descriptor(const Tile& tile) const;
+    [[nodiscard]] std::expected<rhi::DescriptorBuffer, core::Error> make_far_descriptor() const;
+    void rewrite_descriptors();
+    // Height views of the tile at `coord` (`centre`) and its loaded
+    // neighbours of the same resolution and size (attribute bake aprons).
+    [[nodiscard]] TerrainAttributeBaker::Neighbourhood
+    neighbourhood(const glm::ivec2& coord, VkImageView centre, std::uint32_t resolution,
+                  float tile_size_m) const;
+    // Re-bakes the attributes of the loaded neighbours of `coord` (a tile
+    // arrived there: their aprons changed).
+    void rebake_neighbours(const glm::ivec2& coord);
 };
 
 } // namespace engine::renderer
