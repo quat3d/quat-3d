@@ -20,6 +20,7 @@
 __exported import material;
 __exported import seasonal;
 import instancing;
+import demote;
 import pbr;
 import velocity;
 
@@ -158,7 +159,7 @@ public struct LodDithered : ILodFade {
     public static void test(GBufferVsOut input) {
         // SV_Position holds the pixel centre in the fragment stage.
         if (!lod_dither_keep(input.lod_fade(), lod_dither_noise(floor(input.clip.xy), pc.frame))) {
-            discard;
+            demote_fragment();
         }
     }
 }

@@ -8,9 +8,11 @@
 // shaders get the same pass from lib/material_pass_gbuffer.slang.
 //
 // The fragment entry points share one body, specialised on three
-// independent discards, composed in a fixed order (any of them discarding
-// hides the fragment; the shadow casters' shadow_material.slang composes
-// the same three, so coverage matches in both passes):
+// independent discards, composed after all of the material's sampling, in a
+// fixed order with the dither last (any of them discarding hides the
+// fragment; each demotes, lib/demote.slang, so the quad's derivatives stay
+// defined; the shadow casters' shadow_material.slang composes the same
+// three, so coverage matches in both passes):
 //   * the alpha mode (lib/alpha_test.slang): fragment_main for opaque
 //     materials (no discard, so the pipeline keeps early depth testing),
 //     fragment_masked for glTF MASK materials (discards below alphaCutoff;
@@ -33,11 +35,14 @@ GBufferVsOut vertex_main(GBufferVsIn input) {
 
 GBufferOut gbuffer_shade<A : IAlphaMode, S : ISeasonal, F : ILodFade>(GBufferVsOut input,
                                                                       bool front_face) {
-    F::test(input);
+    // All sampling first, then the discards, the dither last. They demote
+    // (lib/demote.slang), so derivatives stay defined whatever the order;
+    // the order is kept for drivers' sake and readability.
     SurfaceSample s = gbuffer_evaluate<StandardMaterial>(input);
     A::test(s.alpha, g_material.params.alpha_cutoff);
     SeasonInput season = gbuffer_season_input(input);
     S::drop(g_material.params, season);
+    F::test(input);
     s.albedo *= S::look(g_material.params, season).rgb;
     return gbuffer_pack(input, s, front_face);
 }

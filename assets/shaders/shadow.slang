@@ -13,6 +13,7 @@
 // screen-door dither as the GBuffer's LOD crossfade, in shadow texels).
 
 import csm;
+import demote;
 import instancing;
 
 // Mirrors engine::renderer::ShadowPushConstants (32 bytes).
@@ -60,5 +61,5 @@ DitherVsOut vertex_dithered(VsIn input) {
 
 [shader("fragment")]
 void fragment_dithered(DitherVsOut input) {
-    if (!lod_dither_keep(input.fade, lod_dither_noise(floor(input.clip.xy), pc.frame))) discard;
+    if (!lod_dither_keep(input.fade, lod_dither_noise(floor(input.clip.xy), pc.frame))) demote_fragment();
 }

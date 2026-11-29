@@ -12,6 +12,7 @@
 // is exactly the built-in pass's (lib/gbuffer_common.slang).
 
 import gbuffer_common;
+import demote;
 
 extern struct SurfaceMaterial : IMaterial;
 
@@ -23,10 +24,12 @@ GBufferVsOut vertex_main(GBufferVsIn input) {
 // Authored materials may cut holes: alpha below 0.5 discards the fragment.
 [shader("fragment")]
 GBufferOut fragment_main(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
-    // Authored programs discard anyway: one pipeline serves the solid and
-    // the crossfading (R9.4.2) draws.
-    LodDithered::test(input);
     SurfaceSample s = gbuffer_evaluate<SurfaceMaterial>(input);
-    if (s.alpha < 0.5) discard;
+    if (s.alpha < 0.5) demote_fragment();
+    // Authored programs discard anyway: one pipeline serves the solid and
+    // the crossfading (R9.4.2) draws. The dither comes after the material's
+    // sampling (lib/demote.slang keeps the quad's derivatives defined either
+    // way).
+    LodDithered::test(input);
     return gbuffer_pack(input, s, front_face);
 }

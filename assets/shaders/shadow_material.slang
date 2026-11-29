@@ -38,6 +38,7 @@
 
 import alpha_test;
 import csm;
+import demote;
 import instancing;
 import material;
 import seasonal;
@@ -114,7 +115,7 @@ MaskedVsOut vertex_masked(MaskedVsIn input) {
 // The caster-distance fade (R9.4.2): discards the texels the dither hides.
 // `clip` is SV_Position in the fragment stage (the texel centre).
 void caster_fade_test(float4 clip, float fade) {
-    if (!lod_dither_keep(fade, lod_dither_noise(floor(clip.xy), pc.frame))) discard;
+    if (!lod_dither_keep(fade, lod_dither_noise(floor(clip.xy), pc.frame))) demote_fragment();
 }
 
 // Depth-only alpha-tested caster: nothing is written but depth.
@@ -145,9 +146,9 @@ MaskedDitherVsOut vertex_masked_dithered(MaskedVsIn input) {
 
 [shader("fragment")]
 void fragment_masked_dithered(MaskedDitherVsOut input) {
-    caster_fade_test(input.clip, input.fade);
     float alpha = material_base_color(g_params, g_base_color, g_samp, input.uv).a;
     AlphaMasked::test(alpha, g_params.alpha_cutoff);
+    caster_fade_test(input.clip, input.fade); // after the sampling: the dither last
 }
 
 // Seasonal foliage casters (R25.2, lib/seasonal.slang): the alpha test, then
@@ -210,8 +211,8 @@ SeasonalDitherVsOut vertex_seasonal_dithered(MaskedVsIn input) {
 
 [shader("fragment")]
 void fragment_seasonal_dithered(SeasonalDitherVsOut input) {
-    caster_fade_test(input.seasonal.clip, input.fade);
     seasonal_caster_test(input.seasonal);
+    caster_fade_test(input.seasonal.clip, input.fade); // after the sampling: the dither last
 }
 
 // Cosine-weighted hemispherical average of the dielectric Fresnel

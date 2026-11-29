@@ -20,6 +20,7 @@
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
+#include "engine/asset/asset_manager.hpp"
 #include "engine/asset/material_asset.hpp"
 #include "engine/renderer/csm.hpp"
 #include "engine/renderer/draw_batching.hpp"
@@ -28,6 +29,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "render/instance_cull_fixtures.hpp"
+#include "render/mip_alpha_fixture.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
 #include "support/gpu_submit.hpp"
@@ -238,6 +240,48 @@ TEST(GpuShadowDither, SeasonalCasterFadeKeepsTheLeafDrop) {
     EXPECT_EQ(outside, 0U) << "the fade drew a texel the leaf drop hides";
     const float fraction = static_cast<float>(count(*faded)) / static_cast<float>(n_kept);
     EXPECT_NEAR(fraction, 0.5F, 0.1F);
+}
+
+
+// A textured MASK caster whose coverage depends on its mip
+// (render/mip_alpha_fixture.hpp) half-way into its fade band: the fade only
+// thins its solid coverage. With the dither discarding first and `discard`
+// lowered to OpKill, quads with a dithered-out texel sampled arbitrary mips
+// and the caster drew texels its solid self cuts out; the dither now runs
+// after the sampling and demotes (assets/shaders/lib/demote.slang).
+TEST(GpuShadowDither, MipDependentMaskedCasterFadeKeepsItsCoverage) {
+    QUAT_REQUIRE_GPU(g);
+    if (!g->device.indirect_caps().first_instance) GTEST_SKIP() << "no drawIndirectFirstInstance";
+    auto slab = unit_box(*g, false);
+    ASSERT_OK(slab);
+    auto grey = occ::upload_grey(*g);
+    ASSERT_OK(grey);
+    asset::AssetManager assets;
+    auto masked = quat::test::mip_alpha::mip_cut_material(*g, assets);
+    ASSERT_OK(masked);
+    auto shadow = r::ShadowPass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(shadow);
+    SlabCaster caster{*g, *shadow, *slab, shadow->shared().format()};
+    constexpr float edge = 30.0F;
+
+    auto whole = caster.render(*grey, edge, 0.0F, 0);
+    ASSERT_OK(whole);
+    auto solid = caster.render(*masked, edge, 0.0F, 0);
+    ASSERT_OK(solid);
+    const std::size_t n_solid = count(*solid);
+    ASSERT_GT(n_solid, 9 * count(*whole) / 10) << "the slab should sample mips 0-1 and cast whole";
+
+    for (const std::uint32_t frame : {0U, 1U, 2U}) {
+        auto faded = caster.render(*masked, edge, distance_for_share(edge, 0.5F), frame);
+        ASSERT_OK(faded);
+        std::size_t outside = 0;
+        for (std::size_t i = 0; i < faded->size(); ++i) {
+            outside += (*faded)[i] && !(*solid)[i] ? 1U : 0U;
+        }
+        EXPECT_EQ(outside, 0U) << "frame " << frame << ": the fade drew texels the mask cuts out";
+        const float fraction = static_cast<float>(count(*faded)) / static_cast<float>(n_solid);
+        EXPECT_NEAR(fraction, 0.5F, 0.1F) << "frame " << frame;
+    }
 }
 
 } // namespace
