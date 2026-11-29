@@ -187,6 +187,7 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
         p.has_receiver = 1;
         p.receiver_sides = in.receiver->sides;
         p.receiver_depth = in.receiver->depth;
+        p.receiver_margin_texels = in.receiver->margin_texels;
     }
     for (std::uint32_t v = 0; v < view_count_; ++v) {
         // The direct fallback draws every instance: its lists must be full.

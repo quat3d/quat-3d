@@ -31,6 +31,10 @@ namespace engine::renderer {
 
 inline constexpr std::uint32_t max_cascades = 4;
 
+// Largest PCF / PCSS kernel radius in shadow texels; mirrors
+// CSM_MAX_FILTER_TEXELS in lib/csm.slang (a test checks they agree).
+inline constexpr float csm_max_filter_texels = 24.0F;
+
 // The camera and sun a frame's cascades are fitted to. Use the UNjittered
 // camera matrices (TAA jitter would shake the cascades).
 struct CsmView {
