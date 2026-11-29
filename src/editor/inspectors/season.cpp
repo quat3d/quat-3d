@@ -11,6 +11,7 @@ template <>
 struct ComponentInspector<scene::SeasonState> {
     static constexpr const char* title = "Season";
     static constexpr const char* codec = "season";
+    static constexpr bool environment = true; // moves the other environment parts (A11.2)
     static constexpr const char* icon = icon::leaf;
     static constexpr bool property_grid = true;
     static void draw(entt::registry& r, entt::entity e, scene::SeasonState& s) { draw_season(r, e, s); }

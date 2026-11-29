@@ -11,6 +11,7 @@ template <>
 struct ComponentInspector<weather::Climate> {
     static constexpr const char* title = "Climate";
     static constexpr const char* codec = "climate";
+    static constexpr bool environment = true; // moves the other environment parts (A11.2)
     static constexpr const char* icon = icon::cloud;
     static constexpr bool property_grid = true;
     static void draw(entt::registry& r, entt::entity e, weather::Climate& c) { draw_climate(r, e, c); }

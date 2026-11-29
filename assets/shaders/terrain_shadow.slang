@@ -8,6 +8,7 @@
 
 import csm;
 import terrain_grid;
+import instancing; // vertex_index(): Vulkan VertexIndex (no DrawParameters)
 
 // Mirrors TerrainShadowPush in terrain_shadow.cpp (64 bytes).
 struct PushConstants {
@@ -24,7 +25,8 @@ Texture2D    g_heightmap; // R32F, metres
 SamplerState g_sampler;   // linear clamp
 
 [shader("vertex")]
-float4 vertex_main(uint id : SV_VertexID) : SV_Position {
+float4 vertex_main() : SV_Position {
+    const uint id = vertex_index();
     float2 g;
     bool skirt;
     terrain_decode_vertex(id, uint(pc.grid.x), g, skirt);

@@ -1,9 +1,11 @@
 // mesh.slang — first triangle (Phase 2, Slice 2.5).
 //
 // A hardcoded triangle: three clip-space positions and per-vertex colours
-// generated from SV_VertexID (no vertex buffer yet). The fragment shader
+// generated from the vertex index (no vertex buffer yet). The fragment shader
 // interpolates the vertex colour. Real vertex-buffer-driven meshes arrive with
 // the mesh pass in Phase 3.
+
+import instancing; // vertex_index(): Vulkan VertexIndex (no DrawParameters)
 
 struct VertexOutput {
     float4 position : SV_Position;
@@ -11,7 +13,8 @@ struct VertexOutput {
 };
 
 [shader("vertex")]
-VertexOutput vertex_main(uint vertex_id : SV_VertexID) {
+VertexOutput vertex_main() {
+    const uint vertex_id = vertex_index();
     // Clip-space corners of a centred triangle (CCW), and an RGB colour per
     // corner so the interpolated result is a smooth red/green/blue gradient.
     const float2 positions[3] = {

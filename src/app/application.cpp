@@ -16,10 +16,12 @@
 #include "app/asset_root.hpp"
 #include "app/demo_scenes.hpp"
 #include "app/window_icon.hpp"
+#include "engine/core/event_ring.hpp"
 #include "engine/core/profile.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/scene/bounds.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/view_clip.hpp"
 
 namespace quat::app {
@@ -473,6 +475,15 @@ bool Application::run_frame() {
     // Remote-control requests (and primitive resolution) run here: after
     // input, before play-mode transitions, scene file requests and the
     // scene tick.
+    {
+        // Last frame's scene changes (editor, scripts, remote requests, Play /
+        // Stop) reach the event ring before this frame's requests read it,
+        // coalesced into at most one event per entity (A11.2).
+        QUAT_ZONE_N("scene_changes");
+        if (auto* log = engine::scene::change_log(scene_.registry()); log != nullptr) {
+            (void)log->flush(engine::core::scene_event_ring(), frame_time_sum_);
+        }
+    }
     remote_->poll();
 #ifdef ENGINE_EDITOR
     {
