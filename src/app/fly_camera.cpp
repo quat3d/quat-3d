@@ -108,8 +108,7 @@ FlyCamera FlyCamera::create(engine::scene::Scene& scene, const Start& start) {
             cam.camera_entity_ = authored; // driven in world space (it may have a parent)
             break;
         case ViewOwner::game:
-            cam.game_camera_ = authored; // the game moves it; mirrored only
-            break;
+            break; // the game moves its camera; fly() only mirrors it
         case ViewOwner::debug_free:
             cam.lens = c.lens; // the same exposure / depth of field as the game's view
             break;
@@ -178,13 +177,13 @@ glm::vec3 FlyCamera::character_wish(const FlyAxes& axes) const {
 void FlyCamera::fly(engine::scene::Scene& scene, const FlyAxes& axes, float dt) {
     entt::registry& r = scene.registry();
     if (owner_ == ViewOwner::game) {
-        // The game moves its camera; report where it is, never move it.
-        // try_get: a script can destroy the camera.
-        const auto* tf = r.valid(game_camera_) ? r.try_get<engine::scene::Transform>(game_camera_)
-                                               : nullptr;
-        if (tf != nullptr) {
-            const engine::scene::FlyAngles angles = engine::scene::fly_angles_from_world(tf->world);
-            pos = glm::vec3(tf->world[3]);
+        // The game moves its camera; report where it is, never move it. The
+        // active one each frame: a game may switch cameras (a cutscene).
+        const entt::entity active = engine::scene::find_active_camera(r);
+        if (active != entt::null) {
+            const glm::mat4& world = r.get<engine::scene::Transform>(active).world;
+            const engine::scene::FlyAngles angles = engine::scene::fly_angles_from_world(world);
+            pos = glm::vec3(world[3]);
             yaw = angles.yaw;
             pitch = glm::clamp(angles.pitch, glm::radians(-89.0F), glm::radians(89.0F));
         }

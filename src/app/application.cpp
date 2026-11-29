@@ -376,6 +376,7 @@ void Application::connect_remote() {
     remote_targets.cam_near_override = &camera_.near_override;
     remote_targets.cam_far_override = &camera_.far_override;
     remote_targets.cam_derived_clip = &camera_.derived_clip();
+    remote_targets.cam_owner = &camera_.owner();
     remote_targets.render_settings = &renderer_.render_settings();
     remote_targets.wind_clock = [this] { return renderer_.wind_clock(); };
     remote_targets.material_overrides = &renderer_.material_overrides();
@@ -686,8 +687,17 @@ engine::scene::CameraMatrices Application::update_world(float dt, float sim_dt, 
                                          ? entt::entity{entt::null}
                                          : engine::scene::find_active_camera(scene_.registry());
 #endif
-    // The view's heading, for next frame's camera_relative actions.
-    const glm::vec3 view_forward = -glm::vec3(glm::inverse(cam.view)[2]);
+    // The view's heading, for next frame's camera_relative actions: the game's
+    // camera's even while the debug free camera renders, so the game plays
+    // as it would without it.
+    glm::mat4 heading_view = cam.view;
+#ifndef ENGINE_EDITOR
+    if (camera_.renders_own_view() &&
+        engine::scene::find_active_camera(scene_.registry()) != entt::null) {
+        heading_view = engine::scene::camera_system(scene_.registry(), aspect).view;
+    }
+#endif
+    const glm::vec3 view_forward = -glm::vec3(glm::inverse(heading_view)[2]);
     if (glm::length(glm::vec2(view_forward.x, view_forward.z)) > 1e-4F) {
         view_yaw_ = std::atan2(view_forward.z, view_forward.x);
     }

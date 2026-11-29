@@ -128,6 +128,26 @@ TEST_F(FlyCameraTest, CameraRigKeepsItsPoseUnderHeldKeys) {
     EXPECT_GT(position(r, camera).y, 1.0F) << "the rig keeps its camera above the ground";
 }
 
+TEST_F(FlyCameraTest, GameOwnedViewMirrorsWhicheverCameraIsActive) {
+    // A cutscene: the game switches to a second camera. The fly camera's
+    // position (terrain streaming, clip planes) follows the active one.
+    add_camera();
+    scene.registry().emplace<engine::scene::Script>(camera).path = "follow_camera.lua";
+    FlyCamera fly = create({.game_project = true});
+    ASSERT_EQ(fly.owner(), ViewOwner::game);
+    entt::registry& r = scene.registry();
+    r.get<Camera>(camera).is_active = false;
+    const entt::entity cutscene = scene.create_entity("Cutscene");
+    r.emplace<Camera>(cutscene);
+    r.get<Transform>(cutscene).local = glm::translate(glm::mat4(1.0F), glm::vec3(30.0F, 12.0F, -4.0F));
+    scene.tick();
+    fly.fly(scene, app::fly_axes(forward_keys(), {}), k_dt);
+    EXPECT_NEAR(glm::length(fly.pos - glm::vec3(30.0F, 12.0F, -4.0F)), 0.0F, 1e-4F);
+    EXPECT_EQ(r.get<Transform>(cutscene).local,
+              glm::translate(glm::mat4(1.0F), glm::vec3(30.0F, 12.0F, -4.0F)))
+        << "never written";
+}
+
 TEST_F(FlyCameraTest, NoCameraInTheSceneFliesTheFreeCamera) {
     FlyCamera fly = create({.game_project = true});
     EXPECT_EQ(fly.owner(), ViewOwner::free_camera);

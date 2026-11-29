@@ -16,8 +16,14 @@
 // Pure ECS logic (no SDL, no GPU), so tests decide with the same function.
 
 #include <cstdint>
+#include <expected>
+#include <optional>
 
 #include <entt/entity/fwd.hpp>
+#include <glm/glm.hpp>
+
+#include "engine/core/error.hpp"
+#include "engine/renderer/physical_camera.hpp"
 
 namespace quat::app {
 
@@ -54,5 +60,35 @@ struct ViewPolicy {
 //   otherwise                   -> free_camera (drives the authored camera)
 [[nodiscard]] ViewOwner choose_view_owner(const entt::registry& registry, entt::entity authored,
                                           const ViewPolicy& policy);
+
+// ---- Remote control of the view (camera.set / camera.get) -------------------
+// The remote bridge drives the fly camera. While the game owns the view it may
+// neither move nor re-lens the game's camera, so camera.set fails with a
+// message that says why and how to get a debug view instead.
+
+// Ok unless `owner` is ViewOwner::game.
+[[nodiscard]] std::expected<void, engine::core::Error> check_remote_view_control(ViewOwner owner);
+
+// After a remote camera.set in a build without the editor: the view renders
+// through the scene's active camera when the fly camera drives it
+// (free_camera), so its field of view and lens follow. The debug free view
+// renders from the fly camera itself and a game-owned camera is never
+// written, so both leave the scene alone.
+void sync_remote_view_to_scene(entt::registry& registry, ViewOwner owner, float fov_y,
+                               const engine::renderer::PhysicalCamera& lens);
+
+// The scene's active camera as the view renders it: world position, heading
+// / pitch (radians, the fly camera's convention), field of view, authored clip
+// planes and lens. nullopt when the scene has no active camera.
+struct SceneViewPose {
+    glm::vec3                        position{0.0F};
+    float                            yaw = 0.0F;
+    float                            pitch = 0.0F;
+    float                            fov_y = 0.0F;
+    float                            near_z = 0.0F;
+    float                            far_z = 0.0F;
+    engine::renderer::PhysicalCamera lens{};
+};
+[[nodiscard]] std::optional<SceneViewPose> active_camera_view(const entt::registry& registry);
 
 } // namespace quat::app

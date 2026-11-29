@@ -189,6 +189,13 @@ Details the contract leaves open, as implemented:
   turns more than 30° or changes its field of view by more than 30°.
   `camera.frame` is always a cut. The flag reaches the frame loop as
   `FrameInputs::camera_cut`, which invalidates the TAA history.
+- **A game that owns its camera** (issue #179, `src/app/view_owner.hpp`): in
+  builds without the editor, while a game's own camera is the view (a game
+  project, or a camera with a script, camera rig or parent), `camera.set` and
+  `camera.frame` fail with `unavailable` and change nothing, and `camera.get`
+  reports that camera (its pose, lens and authored clip planes). Run with
+  `QUAT_FREE_CAMERA=1` (or `"debug_free_camera": true` in `game.json`) to fly
+  a debug view, or pass a `camera` to `render.screenshot`.
 - **Camera lens** (R20): the view's physical lens — `aperture_f` [0.7, 64],
   `shutter_s` [1/16000, 30] s, `iso` [25, 409600], `sensor_height_mm`
   [1, 100], `focal_length_mm` 0 or [1, 2000] (0 = `fov_deg` applies; otherwise it

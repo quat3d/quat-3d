@@ -105,8 +105,9 @@ public:
     // view (its input actions are the only movement input).
     [[nodiscard]] glm::vec3 character_wish(const FlyAxes& axes) const;
     // Free-fly movement for this frame. While the game owns the view the
-    // keys are ignored and the camera only mirrors the game camera's pose
-    // (read-only), so pos / yaw / pitch report what is on screen.
+    // keys are ignored and the camera only mirrors the pose of the scene's
+    // active camera (read-only; whichever camera the game made active), so
+    // pos / yaw / pitch report what is on screen.
     void fly(engine::scene::Scene& scene, const FlyAxes& axes, float dt);
     // Third-person follow: orbit `target` (the character) at a fixed distance.
     // Does nothing while the game owns the view.
@@ -114,7 +115,7 @@ public:
 
     // Builds without the editor: who owns the view (free_camera in editor
     // builds, where the editor decides instead).
-    [[nodiscard]] ViewOwner owner() const { return owner_; }
+    [[nodiscard]] const ViewOwner& owner() const { return owner_; }
     // Builds without the editor: the view renders from matrices() and lens
     // rather than through a scene Camera entity (debug_free).
     [[nodiscard]] bool renders_own_view() const { return owner_ == ViewOwner::debug_free; }
@@ -156,7 +157,6 @@ private:
     float look_dy_ = 0.0F;
     ViewOwner    owner_ = ViewOwner::free_camera;
     entt::entity camera_entity_ = entt::null; // written by fly / follow / clip
-    entt::entity game_camera_ = entt::null;   // ViewOwner::game: mirrored, never written
 };
 
 } // namespace quat::app
