@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 
 #include "engine/core/env.hpp"
 
@@ -27,6 +28,19 @@ AppConfig app_config_from_environment() {
             config.fixed_dt.reset();
         } else {
             config.fixed_dt = dt;
+        }
+    }
+    // A capture shows the settled exposure, not the adaptation in progress.
+    config.settle_exposure = config.max_frames != 0;
+    if (const char* env = std::getenv("QUAT_SETTLE_EXPOSURE"); env != nullptr) {
+        const std::string_view v{env};
+        if (v == "1") {
+            config.settle_exposure = true;
+        } else if (v == "0") {
+            config.settle_exposure = false;
+        } else {
+            std::fprintf(stderr, "[app] QUAT_SETTLE_EXPOSURE='%s': expected 0 or 1; ignored\n",
+                         env);
         }
     }
     // QUAT_SCREENSHOT, combined with QUAT_MAX_FRAMES, writes the final presented

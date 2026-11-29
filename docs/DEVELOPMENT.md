@@ -328,19 +328,34 @@ Gates and policies:
   `ENGINE_THIRD_PARTY_TU_FLAGS` are unaffected. Local builds leave it off
   (a newer compiler's new warning should not block work); turn it on with
   the same flag before pushing. Fix a warning at its cause, never by
-  silencing it.
+  silencing it. `release.yml` deliberately configures without it: a tag
+  builds code CI already gated, and its package configuration
+  (`ENGINE_PACKAGE_BUILD=ON`) is not otherwise exercised, so a warning only a
+  newer runner compiler emits must not block a release. A pull request
+  changing the build or `release.yml` is checked with a manual
+  `release.yml` run, which does not publish.
 - **Validation:** the Linux and Windows GPU tests run with
   `QUAT_VALIDATION=1` (see Testing): a validation error fails the test that
   caused it. macOS (MoltenVK, informational) runs without the layer.
 - **Deterministic captures (#128):** a `QUAT_MAX_FRAMES` run advances
-  every frame by a fixed 1/60 s (`QUAT_FIXED_DT` overrides), and every
-  time-driven system (grass and foliage wind, weather, particles, water,
-  clouds, the material clock, TAA history) follows that frame clock, never
-  the wall clock. The `Determinism check` step renders `mountain-forest`
-  and `showcase` a second time and requires the PPM to be bit-identical to
-  the Screenshots step's (`scripts/compare_ppm.py`); on failure the PPMs are
-  uploaded as `linux-determinism`. New per-frame state must read the frame
+  every frame by a fixed 1/60 s (`QUAT_FIXED_DT` overrides; the CI capture
+  scripts use 1/15 s, the span their frame counts were tuned for), and its
+  auto exposure settles every frame (`QUAT_SETTLE_EXPOSURE`). The
+  simulation, wind, weather, water, clouds, the material clock and TAA
+  history follow that frame clock. Not yet: async asset loads and particle
+  flipbook decoding finish when their worker thread does, so a scene that
+  depends on them can differ between runs (#215). The `Determinism check`
+  step renders `mountain-forest` and `showcase` a second time and requires
+  the PPM to be bit-identical to the Screenshots step's
+  (`scripts/compare_ppm.py`); on failure the PPMs are uploaded as
+  `linux-determinism`. New per-frame state must read the frame
   `dt`, not a clock.
+- **Docs-only pull requests:** pushes skip CI by path, but every pull
+  request starts a run, so the required checks always report (branch
+  protection and the merge queue wait for them). Its `changes` job
+  classifies the PR's files with `scripts/ci-changes.sh` (the same rules as
+  the push filter); when none is code, the four required jobs skip, which
+  counts as success. If `changes` itself fails, everything builds.
 - **Cancelling superseded runs:** runs share a concurrency group per pull
   request (`ci-pr-<N>`) or per ref. A new push to a PR cancels its running
   build (only `pull_request` runs are ever cancelled). Pushes to `master`,
@@ -365,12 +380,30 @@ Gates and policies:
   release `publish` job have `contents: write`. Jobs that run build output
   or third-party build scripts check out with `persist-credentials: false`.
   Every third-party action is pinned to a full commit SHA (version in a
-  comment) and `.github/dependabot.yml` proposes weekly updates. The Slang
-  archive is checked against a pinned SHA-256 on every OS (update
-  `slang-sha256-*` in `.github/actions/setup-build/action.yml` together
-  with `slang-version`). The Windows Vulkan SDK action gets the job token
-  (`github_token`), since anonymous GitHub API calls hit the runner IP's
-  rate limit.
+  comment) and `.github/dependabot.yml` proposes weekly updates.
+  **Every downloaded binary is checked against a pinned SHA-256 before it
+  runs**, and a version bump updates its digest in the same change:
+  - Slang, every OS: `slang-sha256-*` next to `slang-version` in
+    `.github/actions/setup-build/action.yml`.
+  - Windows Vulkan SDK installer (headers, import library, loader, validation
+    layer): `vulkan-sdk-sha256` next to `vulkan-sdk-version`. LunarG's
+    digest, as winget's `KhronosGroup.VulkanSDK` manifest publishes it.
+  - Windows lavapipe: `lavapipe-url` (a fixed `jakoch/rasterizers` release,
+    never "latest") and `lavapipe-sha256`.
+  - MoltenVK release tarballs (macOS): the tag table in
+    `scripts/fetch-moltenvk-release.sh`; unpinned tags are refused.
+  - The verified Windows downloads are cached by digest and re-checked after
+    every restore, so a cache entry cannot swap a file.
+
+  vcpkg is pinned by commit (its ports check each source's SHA-512). What is
+  **not** version-pinned, by design: apt packages on Linux (clang, libc++,
+  Mesa's lavapipe, `vulkan-validationlayers`; signed Ubuntu archive) and
+  Homebrew on macOS (MoltenVK, the Vulkan loader, CMake; bottle SHA-256s
+  from Homebrew's signed API). Both are integrity-checked by their package
+  managers but follow the runner image's repositories, so their versions
+  move with them. The macOS job's MSL check builds SPIRV-Cross from source at
+  the commits MoltenVK's release names, including the newest upstream
+  release.
 
 ### Debugging MoltenVK
 
@@ -394,10 +427,12 @@ the shader and the error:
   `spirv-cross` and Ubuntu's 2021 package are not MoltenVK's revisions and
   both miss real failures. `mvk_debug` (below) shows MoltenVK's own
   translation.
-- **`scripts/fetch-moltenvk-release.sh <tag|latest> <work-dir>`** downloads a
-  MoltenVK release's macOS dylib and prints an ICD manifest for
-  `VK_ICD_FILENAMES`, to run the GPU tests on a MoltenVK other than
-  Homebrew's (the `macos` job does this for the latest release and 1.4.1).
+- **`scripts/fetch-moltenvk-release.sh <tag> <work-dir>`** downloads a
+  MoltenVK release's macOS dylib, checks it against the SHA-256 the script
+  pins for that tag (`--list` prints the pinned tags; any other tag is
+  refused), and prints an ICD manifest for `VK_ICD_FILENAMES`, to run the GPU
+  tests on a MoltenVK other than Homebrew's (the `macos` job does this for
+  every pinned tag, and reports a newer upstream release until it is pinned).
 - **`mvk_debug` workflow input:** `gh workflow run ci.yml --ref <branch> -f
   mvk_debug=true` runs the macOS GPU tests with `MVK_CONFIG_LOG_LEVEL=4`
   (debug), `MVK_CONFIG_DEBUG=1` (the generated MSL of each converted shader)

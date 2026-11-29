@@ -31,6 +31,11 @@ struct AppConfig {
     // N frames is reproducible (#128). Set for QUAT_MAX_FRAMES runs (1/60 s);
     // QUAT_FIXED_DT=<seconds> sets it explicitly, QUAT_FIXED_DT=0 turns it off.
     std::optional<float> fixed_dt;
+    // Auto exposure seeds from every frame's own metering instead of adapting
+    // over adaptation_s (a camera cut each frame): a bounded capture then shows
+    // the exposure the scene settles at, however few frames it runs. On for
+    // QUAT_MAX_FRAMES runs; QUAT_SETTLE_EXPOSURE=0/1 overrides.
+    bool settle_exposure = false;
     // QUAT_SCREENSHOT (with QUAT_MAX_FRAMES): the final frame as binary PPM.
     std::optional<std::filesystem::path> screenshot_path;
     // False with QUAT_NO_UI=1: no editor shell (deterministic headless renders).

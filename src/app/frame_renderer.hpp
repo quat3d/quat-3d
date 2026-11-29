@@ -313,6 +313,9 @@ public:
     void set_screenshot_path(std::optional<std::filesystem::path> path) {
         screenshot_path_ = std::move(path);
     }
+    // Bounded captures (AppConfig::settle_exposure): auto exposure seeds from
+    // each frame's metering instead of adapting toward it.
+    void set_settle_exposure(bool settle) { settle_exposure_ = settle; }
     // Teardown, after the device went idle. Idempotent.
     void destroy_frame_sync();
 
@@ -459,6 +462,7 @@ private:
     // — not gated on play mode.
     float cloud_time_s_ = 0.0F;
     double material_time_s_ = 0.0; // double: no precision loss over long sessions
+    bool   settle_exposure_ = false; // set_settle_exposure()
     // R13.1: while the scene has weather, the clouds' drift integrated from
     // its wind (km), and the weather / camera of the last gathered frame.
     glm::vec2                     cloud_drift_km_{0.0F};

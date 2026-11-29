@@ -290,6 +290,7 @@ bool Application::init_subsystems() {
     // ---- Per-frame command + sync resources --------------------------------
     renderer_.create_frame_sync();
     renderer_.set_screenshot_path(config_.screenshot_path);
+    renderer_.set_settle_exposure(config_.settle_exposure);
 
     frame_timer_.skip(SDL_GetTicksNS()); // setup time is not frame time
     init_scripts();

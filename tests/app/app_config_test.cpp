@@ -1,5 +1,6 @@
 // AppConfig's fixed frame time (#128): bounded runs (QUAT_MAX_FRAMES) advance
 // by a fixed 1/60 s so captures are reproducible; QUAT_FIXED_DT overrides.
+// Bounded runs also settle auto exposure (QUAT_SETTLE_EXPOSURE overrides).
 
 #include <gtest/gtest.h>
 
@@ -45,6 +46,33 @@ TEST(AppConfigFixedDt, MalformedValuesAreIgnored) {
         const ScopedEnv fixed("QUAT_FIXED_DT", bad);
         EXPECT_FALSE(app_config_from_environment().fixed_dt.has_value()) << bad;
     }
+}
+
+TEST(AppConfigSettleExposure, OnlyBoundedRunsSettleByDefault) {
+    const ScopedEnv settle("QUAT_SETTLE_EXPOSURE", nullptr);
+    {
+        const ScopedEnv frames("QUAT_MAX_FRAMES", nullptr);
+        EXPECT_FALSE(app_config_from_environment().settle_exposure);
+    }
+    {
+        const ScopedEnv frames("QUAT_MAX_FRAMES", "30");
+        EXPECT_TRUE(app_config_from_environment().settle_exposure);
+    }
+}
+
+TEST(AppConfigSettleExposure, ExplicitValueOverridesAndMalformedIsIgnored) {
+    const ScopedEnv frames("QUAT_MAX_FRAMES", "30");
+    {
+        const ScopedEnv settle("QUAT_SETTLE_EXPOSURE", "0");
+        EXPECT_FALSE(app_config_from_environment().settle_exposure);
+    }
+    {
+        const ScopedEnv settle("QUAT_SETTLE_EXPOSURE", "yes");
+        EXPECT_TRUE(app_config_from_environment().settle_exposure) << "bounded default kept";
+    }
+    const ScopedEnv unbounded("QUAT_MAX_FRAMES", nullptr);
+    const ScopedEnv settle("QUAT_SETTLE_EXPOSURE", "1");
+    EXPECT_TRUE(app_config_from_environment().settle_exposure);
 }
 
 } // namespace

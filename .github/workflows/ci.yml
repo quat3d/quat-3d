@@ -4,10 +4,14 @@ name: CI
 # runs (workflow_dispatch, e.g. to build a feature branch on all three
 # platforms). Cycle branches (claude/**)
 # are built through their PR; building them on push too ran every commit twice.
-# Docs-only changes skip CI: nothing in the build or tests reads them. The
-# Markdown under tools/quat-mcp/content/ is compiled into quat-mcp
-# (include_str!), so it still triggers a build, and THIRD_PARTY_NOTICES.md is
-# checked against vcpkg.json; later patterns win.
+# Docs-only changes need no build: nothing in the build or tests reads them.
+# The Markdown under tools/quat-mcp/content/ is compiled into quat-mcp
+# (include_str!), so it still counts as code, and THIRD_PARTY_NOTICES.md is
+# checked against vcpkg.json; later patterns win. Pushes filter by path.
+# Pull requests always start a run, because branch protection (and the merge
+# queue) needs the four required checks to report even for a docs-only PR:
+# the `changes` job applies the same rules (scripts/ci-changes.sh) and the
+# required jobs skip, which reports success, when nothing is code.
 on:
   push:
     branches: [main, master]
@@ -19,13 +23,6 @@ on:
       - 'tools/quat-mcp/content/**'
       - 'THIRD_PARTY_NOTICES.md'
   pull_request:
-    paths:
-      - '**'
-      - '!**/*.md'
-      - '!docs/**'
-      - '!.gitattributes'
-      - 'tools/quat-mcp/content/**'
-      - 'THIRD_PARTY_NOTICES.md'
   # The merge queue builds each queued PR on top of master (and of the PRs
   # ahead of it) under a unique gh-readonly-queue/master/pr-<N>-<sha> ref, and
   # merges only if the required jobs (linux, windows, macos, rust; their
@@ -59,8 +56,42 @@ permissions:
 # .github/actions/setup-build action, also used by release.yml.
 
 jobs:
+  # Whether a pull request changes anything the build reads (push,
+  # merge_group and manual runs always build). Fails open: if this job fails,
+  # `code` is empty and the required jobs run.
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Classify the changed files
+        id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          scripts/ci-changes.sh --self-test
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo code=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+            --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+          scripts/ci-changes.sh < "$RUNNER_TEMP/changed-files.txt" >> "$GITHUB_OUTPUT"
+
   linux:
     name: Linux (clang + libc++, lavapipe)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # Builds and runs code from the PR: read-only token, not persisted in the
@@ -309,7 +340,7 @@ jobs:
     name: Publish screenshots
     needs: linux
     if: >-
-      ${{ !cancelled() &&
+      ${{ !cancelled() && needs.linux.result != 'skipped' &&
       (github.event_name == 'push' ||
       github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
@@ -349,6 +380,8 @@ jobs:
 
   windows:
     name: Windows (MSVC, lavapipe)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-2022
     timeout-minutes: 180
     steps:
@@ -414,6 +447,8 @@ jobs:
 
   macos:
     name: macOS (Apple clang, MoltenVK)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: macos-15
     timeout-minutes: 180
     steps:
@@ -555,21 +590,26 @@ jobs:
           ctest --test-dir build/macos-release -R engine_tests_gpu -V --timeout 900
 
       # The GPU suites again on MoltenVK release builds other than
-      # Homebrew's: the latest release (Homebrew can lag it) and 1.4.1 (the
-      # oldest pin the MSL check covers, as shipped in LunarG SDKs).
-      # Informational like the Homebrew step until #109's remaining failures
-      # are fixed; each leg prints its failed tests.
+      # Homebrew's: every tag scripts/fetch-moltenvk-release.sh pins (by
+      # SHA-256: the newest release, which Homebrew can lag, and 1.4.1, the
+      # oldest pin the MSL check covers, as shipped in LunarG SDKs). A newer
+      # upstream release than the pinned set is reported, not run, until its
+      # digest is added. Informational like the Homebrew step until #109's
+      # remaining failures are fixed; each leg prints its failed tests.
       - name: Tests (GPU on MoltenVK release builds, informational)
         if: always() && steps.mvk.outcome == 'success'
         continue-on-error: true
         env:
           GTEST_BRIEF: 1
-          GH_TOKEN: ${{ github.token }}
           BREW_TAG: ${{ steps.mvk.outputs.brew }}
           LATEST_TAG: ${{ steps.mvk.outputs.latest }}
         run: |
           status=0
-          for tag in $(printf '%s\n' "$LATEST_TAG" v1.4.1 | awk 'NF && !seen[$0]++'); do
+          pinned=$(scripts/fetch-moltenvk-release.sh --list)
+          if ! grep -qxF "$LATEST_TAG" <<<"$pinned"; then
+            echo "::notice title=MoltenVK::$LATEST_TAG is newer than the pinned releases ($(echo $pinned)); add its SHA-256 to scripts/fetch-moltenvk-release.sh to test it"
+          fi
+          for tag in $pinned; do
             if [ "$tag" = "$BREW_TAG" ]; then
               echo "MoltenVK $tag is Homebrew's: covered by the step above"
               continue
@@ -609,6 +649,8 @@ jobs:
 
   rust:
     name: quat-mcp (Rust fmt, clippy, tests)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Runs crates' build scripts and proc-macros: read-only token, not

@@ -536,7 +536,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // previous shot.
     engine::renderer::ExposureMetering metering =
         engine::renderer::ExposureMetering::from(settings.exposure, pre_exposure_);
-    metering.reset = fs.reset_history;
+    // A cut restarts from this frame's metering; so does every frame of a
+    // bounded capture, which then shows the settled exposure.
+    metering.reset = fs.reset_history || settle_exposure_;
     if (auto r = fr.exposure.add_to_graph(graph, *hdr, draw_extent, in.dt, metering);
         !r) {
         std::fprintf(stderr, "[fatal] exposure pass: %s\n", r.error().message.c_str());
