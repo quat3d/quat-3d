@@ -118,7 +118,8 @@ public:
     // the UI's. During a look the camera keeps the mouse wherever the hidden
     // cursor is (the UI reports no hover then).
     [[nodiscard]] bool camera_accepts_clicks() const {
-        return !editor_.active() || editor_.mouse_look() || editor_.viewport_hovered();
+        return editor_camera_accepts_clicks(editor_.active(), editor_.mouse_look(),
+                                            editor_.viewport_hovered());
     }
     // Editor mode: WASD flies only during a right-drag (W/E/R switch the
     // gizmo otherwise); the ARROW keys fly whenever the cursor is over the

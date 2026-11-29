@@ -1,6 +1,7 @@
 #include "mouse_look.hpp"
 
 #include <cfloat>
+#include <cstddef>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -12,18 +13,56 @@ constexpr int k_look_flags = ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouse
 
 } // namespace
 
-bool event_reaches_ui(const SDL_Event& event, bool mouse_look) {
-    if (!mouse_look) return true;
+void LookInputFilter::begin() {
+    active_ = true;
+    held_.reset();
+    drop_text_ = false;
+}
+
+void LookInputFilter::end(std::span<const bool> keyboard) {
+    active_ = false;
+    held_.reset();
+    for (std::size_t i = 0; i < keyboard.size() && i < held_.size(); ++i) {
+        if (keyboard[i]) held_.set(i);
+    }
+    drop_text_ = false;
+}
+
+bool LookInputFilter::reaches_ui(const SDL_Event& event) {
+    if (active_) {
+        switch (event.type) {
+        case SDL_EVENT_MOUSE_BUTTON_UP: return event.button.button != SDL_BUTTON_RIGHT;
+        case SDL_EVENT_MOUSE_MOTION:
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_WHEEL:
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:
+        case SDL_EVENT_TEXT_INPUT:
+        case SDL_EVENT_TEXT_EDITING:
+            return false;
+        default:
+            return true;
+        }
+    }
+    if (held_.none()) return true;
+    const auto scancode = [&] { return static_cast<std::size_t>(event.key.scancode); };
     switch (event.type) {
-    case SDL_EVENT_MOUSE_MOTION:
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-    case SDL_EVENT_MOUSE_WHEEL:
     case SDL_EVENT_KEY_DOWN:
+        if (scancode() < held_.size() && held_.test(scancode())) {
+            drop_text_ = true; // its repeated character follows
+            return false;
+        }
+        drop_text_ = false;
+        return true;
     case SDL_EVENT_KEY_UP:
+        if (scancode() < held_.size()) held_.reset(scancode());
+        return true; // a release ImGui does not hold is harmless
     case SDL_EVENT_TEXT_INPUT:
-    case SDL_EVENT_TEXT_EDITING:
-        return false;
+        if (drop_text_) {
+            drop_text_ = false;
+            return false;
+        }
+        return true;
     default:
         return true;
     }

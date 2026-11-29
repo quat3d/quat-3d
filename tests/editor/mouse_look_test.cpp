@@ -1,13 +1,14 @@
 // Issue #235: while the right mouse button flies the viewport camera, the
 // editor UI must not react to the (hidden) cursor. A headless ImGui context
 // with two panels stands in for the editor: the look's SDL events are kept
-// from ImGui (event_reaches_ui), and the backend's own per-frame mouse poll,
+// from ImGui (LookInputFilter), and the backend's own per-frame mouse poll,
 // which leaks the cursor position regardless (the bug's cause), is simulated
 // by feeding the sweep's positions to ImGui anyway. No item or window may be
 // hovered during the sweep; after the look ends hovering works again.
 
 #ifdef ENGINE_EDITOR
 
+#include <array>
 #include <cfloat>
 
 #include <SDL3/SDL.h>
@@ -21,7 +22,7 @@ namespace {
 
 using engine::editor::begin_mouse_look;
 using engine::editor::end_mouse_look;
-using engine::editor::event_reaches_ui;
+using engine::editor::LookInputFilter;
 
 struct FrameResult {
     bool any_item_hovered = false;
@@ -76,6 +77,15 @@ protected:
         return e;
     }
 
+    static SDL_Event key(SDL_EventType type, SDL_Scancode scancode, bool repeat) {
+        SDL_Event e{};
+        e.type = type;
+        e.key.scancode = scancode;
+        e.key.down = type == SDL_EVENT_KEY_DOWN;
+        e.key.repeat = repeat;
+        return e;
+    }
+
     static SDL_Event button(SDL_EventType type, Uint8 which) {
         SDL_Event e{};
         e.type = type;
@@ -88,32 +98,86 @@ protected:
 };
 
 TEST_F(MouseLook, OutsideALookEveryEventReachesTheUi) {
-    EXPECT_TRUE(event_reaches_ui(motion(10.0F, 10.0F), false));
-    EXPECT_TRUE(event_reaches_ui(button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT), false));
-    SDL_Event key{};
-    key.type = SDL_EVENT_KEY_DOWN;
-    EXPECT_TRUE(event_reaches_ui(key, false));
+    LookInputFilter filter;
+    EXPECT_TRUE(filter.reaches_ui(motion(10.0F, 10.0F)));
+    EXPECT_TRUE(filter.reaches_ui(button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT)));
+    EXPECT_TRUE(filter.reaches_ui(key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W, false)));
 }
 
 TEST_F(MouseLook, DuringALookMouseAndKeysStayOffTheUi) {
-    EXPECT_FALSE(event_reaches_ui(motion(10.0F, 10.0F), true));
-    // The press that starts the look is not a context-menu click.
-    EXPECT_FALSE(event_reaches_ui(button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT), true));
-    EXPECT_FALSE(event_reaches_ui(button(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT), true));
-    EXPECT_FALSE(event_reaches_ui(button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT), true));
+    LookInputFilter filter;
+    filter.begin();
+    EXPECT_FALSE(filter.reaches_ui(motion(10.0F, 10.0F)));
+    // The press that starts the look, and its release, are not context-menu clicks.
+    EXPECT_FALSE(filter.reaches_ui(button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT)));
+    EXPECT_FALSE(filter.reaches_ui(button(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT)));
+    EXPECT_FALSE(filter.reaches_ui(button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT)));
+    // Another button's release passes: ImGui holds none down, and the SDL3
+    // backend clears its own button bit (else it keeps capturing the mouse).
+    EXPECT_TRUE(filter.reaches_ui(button(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT)));
     SDL_Event e{};
     for (const SDL_EventType type : {SDL_EVENT_MOUSE_WHEEL, SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP,
                                      SDL_EVENT_TEXT_INPUT, SDL_EVENT_TEXT_EDITING}) {
         e.type = type;
-        EXPECT_FALSE(event_reaches_ui(e, true)) << type;
+        EXPECT_FALSE(filter.reaches_ui(e)) << type;
     }
     // Window and display events still do (resize, DPI change, focus).
     for (const SDL_EventType type :
          {SDL_EVENT_WINDOW_RESIZED, SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED,
           SDL_EVENT_WINDOW_FOCUS_LOST, SDL_EVENT_QUIT}) {
         e.type = type;
-        EXPECT_TRUE(event_reaches_ui(e, true)) << type;
+        EXPECT_TRUE(filter.reaches_ui(e)) << type;
     }
+}
+
+// Flying forward (RMB + W), the right button comes up first: W is still held,
+// and SDL keeps sending its autorepeat key-downs. ImGui released W when the
+// look began, so a repeat reaching it would be a fresh press (W switches the
+// gizmo to Move) and its text "www" typing into a focused field.
+TEST_F(MouseLook, AKeyHeldAcrossTheEndOfALookIsNotAFreshPress) {
+    ImGuiIO& io = ImGui::GetIO();
+    LookInputFilter filter;
+    filter.begin();
+    const int saved = begin_mouse_look(io);
+    std::array<bool, LookInputFilter::k_scancodes> keyboard{};
+    keyboard[SDL_SCANCODE_W] = true;
+    filter.end(keyboard);
+    end_mouse_look(io, saved, 800.0F, 450.0F);
+    (void)frame();
+
+    // What the SDL3 backend would forward to ImGui, for each event let through.
+    const auto deliver = [&](const SDL_Event& e) {
+        if (!filter.reaches_ui(e)) return;
+        if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) {
+            io.AddKeyEvent(e.key.scancode == SDL_SCANCODE_W ? ImGuiKey_W : ImGuiKey_A,
+                           e.type == SDL_EVENT_KEY_DOWN);
+        } else if (e.type == SDL_EVENT_TEXT_INPUT) {
+            io.AddInputCharactersUTF8(e.text.text);
+        }
+    };
+    SDL_Event text{};
+    text.type = SDL_EVENT_TEXT_INPUT;
+    text.text.text = "w";
+    for (int i = 0; i < 3; ++i) {
+        deliver(key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W, true));
+        deliver(text);
+        ImGui::NewFrame();
+        EXPECT_FALSE(ImGui::IsKeyPressed(ImGuiKey_W)) << "repeat " << i;
+        EXPECT_TRUE(io.InputQueueCharacters.empty()) << "repeat " << i;
+        ImGui::Render();
+    }
+    // Another key pressed meanwhile is a real press.
+    deliver(key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_A, false));
+    ImGui::NewFrame();
+    EXPECT_TRUE(ImGui::IsKeyPressed(ImGuiKey_A));
+    ImGui::Render();
+    // W released, then pressed again: a real press.
+    deliver(key(SDL_EVENT_KEY_UP, SDL_SCANCODE_W, false));
+    (void)frame();
+    deliver(key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W, false));
+    ImGui::NewFrame();
+    EXPECT_TRUE(ImGui::IsKeyPressed(ImGuiKey_W));
+    ImGui::Render();
 }
 
 TEST_F(MouseLook, LookDragAcrossPanelsHoversNothing) {
@@ -134,13 +198,15 @@ TEST_F(MouseLook, LookDragAcrossPanelsHoversNothing) {
     EXPECT_FALSE(r.any_item_hovered);
     EXPECT_TRUE(r.key_w_down);
 
+    LookInputFilter filter;
+    filter.begin();
     const int saved = begin_mouse_look(io);
     // Sweep the hidden cursor across both panels. The look's motion events
     // are filtered, but the backend's global-mouse poll still reports each
     // position: ImGui must ignore it.
     for (float x = 0.0F; x <= 1600.0F; x += 50.0F) {
         const SDL_Event e = motion(x, 300.0F);
-        ASSERT_FALSE(event_reaches_ui(e, true));
+        ASSERT_FALSE(filter.reaches_ui(e));
         io.AddMousePosEvent(x, 300.0F); // the leak
         r = frame();
         EXPECT_FALSE(r.any_item_hovered) << "x=" << x;

@@ -7,7 +7,9 @@
 #    and Alt-Tab show it.
 #  - `cmake --install` of an editor build that is not a package build (the
 #    installed editor still finds its data in this source tree) installs the
-#    editor as a desktop application, install component `desktop`:
+#    editor as a desktop application, install component `desktop` (excluded
+#    from a plain `cmake --install`, which makes an SDK prefix:
+#    `cmake --install <build> --component desktop`):
 #      Linux    bin/quat-3d, share/applications/quat-3d.desktop and
 #               share/icons/hicolor/<size>x<size>/apps/quat-3d.png (+ scalable SVG)
 #      macOS    quat-3d.app: Contents/MacOS/quat-3d, Contents/Info.plist
@@ -71,25 +73,25 @@ if(APPLE)
     add_custom_target(quat_app_icon ALL DEPENDS ${quat_icns})
 
     install(PROGRAMS $<TARGET_FILE:game> DESTINATION ${quat_app_contents}/MacOS
-        RENAME quat-3d COMPONENT desktop)
+        RENAME quat-3d COMPONENT desktop EXCLUDE_FROM_ALL)
     install(FILES ${PROJECT_BINARY_DIR}/packaging/Info.plist
-        DESTINATION ${quat_app_contents} COMPONENT desktop)
-    install(FILES ${quat_icns} DESTINATION ${quat_app_contents}/Resources COMPONENT desktop)
+        DESTINATION ${quat_app_contents} COMPONENT desktop EXCLUDE_FROM_ALL)
+    install(FILES ${quat_icns} DESTINATION ${quat_app_contents}/Resources COMPONENT desktop EXCLUDE_FROM_ALL)
 elseif(WIN32)
-    install(PROGRAMS $<TARGET_FILE:game> DESTINATION bin RENAME quat-3d.exe COMPONENT desktop)
-    install(FILES $<TARGET_RUNTIME_DLLS:game> DESTINATION bin COMPONENT desktop)
+    install(PROGRAMS $<TARGET_FILE:game> DESTINATION bin RENAME quat-3d.exe COMPONENT desktop EXCLUDE_FROM_ALL)
+    install(FILES $<TARGET_RUNTIME_DLLS:game> DESTINATION bin COMPONENT desktop EXCLUDE_FROM_ALL)
 else()
-    install(PROGRAMS $<TARGET_FILE:game> DESTINATION bin RENAME quat-3d COMPONENT desktop)
+    install(PROGRAMS $<TARGET_FILE:game> DESTINATION bin RENAME quat-3d COMPONENT desktop EXCLUDE_FROM_ALL)
     set(EXEC quat-3d)
     configure_file(${PROJECT_SOURCE_DIR}/packaging/linux/quat-3d.desktop.in
         ${PROJECT_BINARY_DIR}/packaging/quat-3d.desktop @ONLY)
     install(FILES ${PROJECT_BINARY_DIR}/packaging/quat-3d.desktop
-        DESTINATION share/applications COMPONENT desktop)
+        DESTINATION share/applications COMPONENT desktop EXCLUDE_FROM_ALL)
     foreach(size IN LISTS QUAT_ICON_SIZES)
         install(FILES ${QUAT_BRANDING_DIR}/png/quat-3d-${size}.png
             DESTINATION share/icons/hicolor/${size}x${size}/apps
-            RENAME quat-3d.png COMPONENT desktop)
+            RENAME quat-3d.png COMPONENT desktop EXCLUDE_FROM_ALL)
     endforeach()
     install(FILES ${QUAT_BRANDING_DIR}/quat-3d.svg
-        DESTINATION share/icons/hicolor/scalable/apps COMPONENT desktop)
+        DESTINATION share/icons/hicolor/scalable/apps COMPONENT desktop EXCLUDE_FROM_ALL)
 endif()

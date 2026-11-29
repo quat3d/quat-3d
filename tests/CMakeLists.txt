@@ -18,9 +18,13 @@ add_executable(engine_tests
     support/alloc_probe.cpp
     support/gpu_context.cpp
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${ENGINE_TEST_SOURCES})
+# SDL3: the fly-look tests (#235) build SDL events and run the camera's event
+# handling, without SDL_Init (calls on a null window fail harmlessly).
+target_link_libraries(engine_tests PRIVATE SDL3::SDL3)
 target_link_libraries(engine_tests PRIVATE
     engine_flags engine_editor_build engine_core engine_input engine_rhi engine_asset engine_scene
     engine_renderer engine_physics engine_animation engine_terrain engine_nav engine_net
@@ -39,8 +43,7 @@ target_compile_definitions(engine_tests PRIVATE
     $<TARGET_PROPERTY:KTX::ktx,INTERFACE_COMPILE_DEFINITIONS>)
 if(ENGINE_EDITOR)
     # imgui: the ImGui pass test builds its draw data in a private context.
-    # SDL3: the fly-look capture test (#235) builds SDL events (no SDL_Init).
-    target_link_libraries(engine_tests PRIVATE engine_editor imgui::imgui SDL3::SDL3)
+    target_link_libraries(engine_tests PRIVATE engine_editor imgui::imgui)
 endif()
 target_include_directories(engine_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}

@@ -56,6 +56,7 @@ class ScriptRuntime;
 namespace engine::editor {
 
 class BehaviorPanel;
+class LookInputFilter;
 namespace shell {
 class EditorShell;
 }
@@ -244,7 +245,7 @@ public:
     // then the mouse is handed back at (`x`, `y`), window coordinates, where
     // the app warps the cursor back to. Idempotent.
     void set_mouse_look(bool active, float x, float y);
-    [[nodiscard]] bool mouse_look() const { return mouse_look_; }
+    [[nodiscard]] bool mouse_look() const;
     [[nodiscard]] bool wants_mouse() const;
     [[nodiscard]] bool wants_keyboard() const;
     // True only while a text field is being edited — gates game movement keys
@@ -295,8 +296,8 @@ private:
 
     bool initialized_ = false;
     bool font_atlas_changed_ = false;
-    bool mouse_look_ = false;         // set_mouse_look
     int  mouse_look_saved_flags_ = 0; // ImGui config flags before the look
+    std::unique_ptr<LookInputFilter> look_filter_; // set_mouse_look, process_event
     // Everything the UI keeps between frames (src/editor/shell/editor_shell.hpp).
     std::unique_ptr<shell::EditorShell> shell_;
 };

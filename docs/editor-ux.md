@@ -262,7 +262,9 @@ there, Shift+click adds a patrol waypoint. While right-drag looks, the mouse
 and keyboard belong to the camera: panels do not highlight or show tooltips
 under the hidden cursor, the press opens no context menu, WASD flies even if
 a text field had focus, and on release the cursor returns to where the drag
-began.
+began (Wayland may leave it where it is). Keys still held when the button
+comes up (W while flying) do not then act as UI shortcuts; switching to
+another application mid-drag ends the look without moving the pointer.
 
 ## Panels
 

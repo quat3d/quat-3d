@@ -73,17 +73,12 @@ void EditorBridge::process_event(const SDL_Event& event) {
 }
 
 FlyInputGate EditorBridge::input_gate(bool looking, bool character_mode) const {
-    // A text field focused before the look does not get its keys during it
-    // (EditorLayer filters them): WASD flies (#235).
-    const bool typing = editor_.wants_text_input() && !looking;
-    FlyInputGate gate;
-    gate.wasd = !typing && (!editor_.active() || looking || character_mode);
-    gate.arrows = !typing && (!editor_.active() || looking || editor_.viewport_hovered());
-    return gate;
+    return editor_fly_gate(editor_.active(), editor_.wants_text_input(), looking, character_mode,
+                           editor_.viewport_hovered());
 }
 
 bool EditorBridge::keyboard_captured() const {
-    return editor_.wants_text_input() && !editor_.mouse_look();
+    return editor_keyboard_captured(editor_.wants_text_input(), editor_.mouse_look());
 }
 
 VkExtent2D EditorBridge::scene_extent(VkExtent2D present_extent) const {
