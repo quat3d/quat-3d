@@ -25,6 +25,7 @@
 #include "engine/core/sim_clock.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "scene_actions.hpp"
 
 namespace engine::editor::shell {
@@ -451,6 +452,17 @@ void EditorShell::draw_panels() {
                           open(Panel::profiler));
 }
 
+// The selection, as seen by remote readers (events.poll, MCP subscriptions):
+// reported to the scene change log when it differs from the last report, so
+// every way of selecting (hierarchy, viewport, shortcuts, remote) is covered.
+void EditorShell::report_selection() {
+    if (!has_scene() || selected == reported_selected_) return;
+    reported_selected_ = selected;
+    if (auto* log = scene::change_log(ctx->scene->registry()); log != nullptr) {
+        log->selection_changed(selected);
+    }
+}
+
 void EditorShell::draw(const EditorContext& context) {
     ctx = &context;
     last_dt_ = context.dt;
@@ -458,6 +470,7 @@ void EditorShell::draw(const EditorContext& context) {
         selected = entt::null;
     }
     dispatch_shortcuts();
+    report_selection();
     draw_main_menu(*this);
     draw_main_toolbar(*this);
     draw_status_bar(*this);

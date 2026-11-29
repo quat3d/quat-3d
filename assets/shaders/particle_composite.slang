@@ -4,6 +4,8 @@
 // revealage (product of 1 - alpha) and outputs the weighted average colour
 // with alpha 1 - revealage, blended SRC_ALPHA, ONE_MINUS_SRC_ALPHA.
 
+import instancing; // vertex_index(): Vulkan VertexIndex (no DrawParameters)
+
 Texture2D<float4> g_accum;
 Texture2D<float>  g_reveal;
 
@@ -12,7 +14,8 @@ struct VsOut {
 }
 
 [shader("vertex")]
-VsOut vertex_main(uint vertex_id : SV_VertexID) {
+VsOut vertex_main() {
+    const uint vertex_id = vertex_index();
     float2 uv = float2(float((vertex_id << 1u) & 2u), float(vertex_id & 2u));
     VsOut o;
     o.position = float4(uv * 2.0 - 1.0, 0.0, 1.0);

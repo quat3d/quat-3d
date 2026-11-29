@@ -124,6 +124,8 @@ protected:
     // scene camera, so camera.get reports that camera's lens and camera.set
     // writes the merged lens back into it (src/app/remote_bridge.cpp).
     bool                   through_scene_camera = false;
+    // A packaged game owns its camera (app/view_owner.hpp): camera.set fails.
+    bool                   view_locked = false;
     std::vector<fs::path>  saved;
     std::vector<fs::path>  loaded;
     std::vector<fs::path>  spawned;
@@ -153,13 +155,15 @@ protected:
             if (through_scene_camera) p.lens = s::active_camera_lens(reg(), p.lens);
             return p;
         };
-        services.camera_set = [this](const CameraPose& p) {
+        services.camera_set = [this](const CameraPose& p) -> std::expected<void, engine::core::Error> {
+            if (view_locked) return std::unexpected(engine::core::Error{"the game owns the view"});
             camera = p;
             camera.lens = engine::renderer::sanitized(p.lens);
-            if (!through_scene_camera) return;
+            if (!through_scene_camera) return {};
             if (const entt::entity cam = s::find_active_camera(reg()); cam != entt::null) {
                 reg().get<s::Camera>(cam).lens = camera.lens;
             }
+            return {};
         };
         services.render_settings = &settings;
         // Terrain tiles: height lx + 2 lz above the anchor where lx >= 0.
@@ -316,6 +320,19 @@ TEST_F(WorldWithServices, CameraSetLookAtAndFrame) {
     EXPECT_LT(dist, 10.0F);
     ok("camera.frame"); // whole scene
     err("camera.frame", {{"entity", "missing"}}, code::not_found);
+}
+
+TEST_F(WorldWithServices, CameraSetFailsWhileTheGameOwnsTheView) {
+    // The services' refusal reaches the caller as `unavailable` with its
+    // message, and the view is left exactly as it was (issue #179).
+    view_locked = true;
+    const CameraPose before = camera;
+    const std::string msg = err("camera.set", {{"position", {1, 2, 3}}}, code::unavailable);
+    EXPECT_NE(msg.find("the game owns the view"), std::string::npos) << msg;
+    err("camera.frame", Json::object(), code::unavailable);
+    EXPECT_EQ(camera.position, before.position);
+    EXPECT_EQ(camera.fov_deg, before.fov_deg);
+    ok("camera.get"); // reading the view still works
 }
 
 TEST_F(WorldWithServices, CameraClipPlanesAndCuts) {

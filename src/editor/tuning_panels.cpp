@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
@@ -23,6 +24,7 @@
 #include "engine/scene/scene.hpp"
 #include "engine/scene/sun_source.hpp"
 #include "time_of_day_panel.hpp"
+#include "edit_reporting.hpp"
 #include "shell/panels.hpp"
 #include "ui/icons.hpp"
 #include "ui/widgets.hpp"
@@ -276,6 +278,17 @@ bool lens_slider(const char* label, const char* hint, float& v, float min, float
     return changed;
 }
 
+// The Sun, Time of Day and Weather sections write the environment in place:
+// report their edits to the scene change log (A11.2).
+template <class Draw>
+void report_environment(scene::Scene* scene, Draw&& draw) {
+    if (scene == nullptr) {
+        draw();
+        return;
+    }
+    report_environment_edits(scene->registry(), std::forward<Draw>(draw));
+}
+
 } // namespace
 
 bool draw_lens_controls(renderer::PhysicalCamera& lens, float fov_y) {
@@ -321,17 +334,17 @@ void draw_renderer_panel(RenderSettings& settings, scene::Scene* scene, const Hd
     // and bloom's "Intensity") stay distinct.
     if (ui::section_header(ui::label(icon::sun, "Sun").c_str())) {
         ImGui::PushID("sun");
-        draw_sun(settings, scene, hdri.sun);
+        report_environment(scene, [&] { draw_sun(settings, scene, hdri.sun); });
         ImGui::PopID();
     }
     if (ui::section_header(ui::label(icon::clock_3, "Time of Day").c_str())) {
         ImGui::PushID("time_of_day");
-        draw_time_of_day_section(scene);
+        report_environment(scene, [&] { draw_time_of_day_section(scene); });
         ImGui::PopID();
     }
     if (ui::section_header(ui::label(icon::cloud, "Weather").c_str())) {
         ImGui::PushID("weather");
-        draw_weather_section(scene); // R13.1
+        report_environment(scene, [&] { draw_weather_section(scene); }); // R13.1
         ImGui::PopID();
     }
     if (view_lens != nullptr) {

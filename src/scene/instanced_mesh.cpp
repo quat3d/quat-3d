@@ -94,7 +94,7 @@ std::uint64_t instanced_mesh_source_hash(const InstancedMesh& mesh) {
         for (int i = 0; i < 4; ++i) h.f32(p.color[i]);
         h.f32(p.metallic);
         h.f32(p.roughness);
-        for (int i = 0; i < 3; ++i) h.f32(p.emissive[i]);
+        for (int i = 0; i < 3; ++i) h.f32(p.emissive_nits[i]);
         h.str(p.shader);
         for (const glm::vec4& v : p.shader_params) {
             for (int i = 0; i < 4; ++i) h.f32(v[i]);

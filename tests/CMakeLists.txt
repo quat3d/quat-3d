@@ -112,6 +112,31 @@ add_test(NAME registration_generator
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/registration_generator
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/registration_generator_test.cmake)
 
+# The cook-time SPIR-V gate (#136) rejects VUID-StandaloneSpirv-None-10684 and
+# accepts the fixed module; runs the real quat_spirv_validate_command.
+if(ENGINE_VALIDATE_SHADERS)
+    get_filename_component(spirv_tools_dir "${SPIRV_VAL_EXECUTABLE}" DIRECTORY)
+    find_program(SPIRV_AS_EXECUTABLE spirv-as HINTS ${spirv_tools_dir} REQUIRED)
+    add_test(NAME spirv_val_gate
+        COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
+                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/spirv_val_gate
+                -DSLANGC_EXECUTABLE=${SLANGC_EXECUTABLE}
+                -DSPIRV_VAL_EXECUTABLE=${SPIRV_VAL_EXECUTABLE}
+                -DSPIRV_AS_EXECUTABLE=${SPIRV_AS_EXECUTABLE}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/spirv_val_gate_test.cmake)
+endif()
+
+# The CI capture guards (#166) reject the frames they were written for:
+# scripts/check_capture.py against synthetic copies of the reported night
+# and twilight renders.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME check_capture_guards
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capture_test.py)
+else()
+    message(WARNING "check_capture_guards: no Python 3 interpreter; not registered")
+endif()
+
 # Game packages carry the engine's LICENSE and THIRD_PARTY_NOTICES.md (#122):
 # scripts/package-release.sh with a real player (Linux: the layout under test
 # runs ldd / patchelf on it). Skipped (77) without patchelf.

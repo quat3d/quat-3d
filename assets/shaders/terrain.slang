@@ -16,6 +16,7 @@
 
 import velocity;
 import terrain_grid;
+import instancing; // vertex_index(): Vulkan VertexIndex (no DrawParameters)
 
 struct PushConstants {
     float4x4 view_proj;      // jittered
@@ -48,7 +49,8 @@ void decode_vertex(uint id, out float2 g, out bool skirt) {
 }
 
 [shader("vertex")]
-VsOut vertex_main(uint id : SV_VertexID) {
+VsOut vertex_main() {
+    const uint id = vertex_index();
     float2 g;
     bool skirt;
     decode_vertex(id, g, skirt);

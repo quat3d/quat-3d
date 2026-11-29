@@ -31,13 +31,18 @@ std::expected<void, core::Error> register_point_light(ComponentRegistry& registr
         const PointLight& l = r.get<PointLight>(e);
         return json({{"color", vec3_json(l.color)},
                      {"radius", l.radius},
-                     {"intensity", l.intensity}});
+                     {"lumens", l.lumens}});
     };
     codec.apply = [](entt::registry& r, entt::entity e, const json& v, bool strict)
         -> std::expected<void, core::Error> {
         constexpr std::string_view name = "point_light";
+        if (v.is_object() && v.contains("intensity")) {
+            return std::unexpected(core::Error{
+                "point_light.intensity was replaced by lumens (luminous power in lm) in "
+                "R22.2.1: a 60 W-equivalent bulb is ~800 lm"});
+        }
         return merge<PointLight>(r, e, v, name, strict, [](JsonFields& f, PointLight& l) {
-            f.color3("color", l.color).number("radius", l.radius, 0.01F).number("intensity", l.intensity, 0.0F);
+            f.color3("color", l.color).number("radius", l.radius, 0.01F).number("lumens", l.lumens, 0.0F);
         });
     };
     return registry.add(typed_codec<PointLight>(std::move(codec)));
