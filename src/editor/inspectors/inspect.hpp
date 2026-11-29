@@ -28,12 +28,16 @@
 #include <entt/entity/registry.hpp>
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <nlohmann/json.hpp>
 
+#include "../edit_reporting.hpp"
 #include "../panels/inspector_parts.hpp"
 #include "../ui/icons.hpp"
 #include "../ui/metrics.hpp"
 #include "../ui/widgets.hpp"
+#include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/scene_changes.hpp"
 
 namespace engine::editor {
 
@@ -88,11 +92,27 @@ bool inspect(panels::InspectorState& state, entt::registry& registry, entt::enti
             I::draw(registry, entity, *component);
         }
     };
+    // In-place widget edits bypass the codec, so report them to the scene
+    // change log here (A11.2; see edit_reporting.hpp for the input frames).
+    const bool input_frame = codec_name != nullptr && edit_input_frame();
+    const std::string only[] = {codec_name != nullptr ? codec_name : ""};
+    const auto encoded = [&] {
+        return scene::encode_components(registry, entity, {.only = only});
+    };
+    const nlohmann::json before = input_frame ? encoded() : nlohmann::json();
+    ImGui::BeginGroup();
     if (grid && ui::begin_property_grid("##grid")) {
         draw_fields();
         ui::end_property_grid();
     } else if (!grid) {
         draw_fields();
+    }
+    ImGui::EndGroup();
+    if (ImGui::IsItemEdited() || (input_frame && encoded() != before)) {
+        scene::mark_component_changed(registry, entity, codec_name != nullptr ? codec_name : "");
+        // An environment component's editor moves the other environment
+        // parts too (the clock drives the sun, the season the weather).
+        if constexpr (requires { I::environment; }) scene::mark_environment_changed(registry);
     }
     ImGui::Unindent(ui::scaled(ui::Spacing::xxs));
     ImGui::Dummy(ImVec2(0.0F, ui::scaled(ui::Spacing::xxs)));

@@ -189,6 +189,13 @@ Details the contract leaves open, as implemented:
   turns more than 30° or changes its field of view by more than 30°.
   `camera.frame` is always a cut. The flag reaches the frame loop as
   `FrameInputs::camera_cut`, which invalidates the TAA history.
+- **A game that owns its camera** (issue #179, `src/app/view_owner.hpp`): in
+  builds without the editor, while a game's own camera is the view (a game
+  project, or a camera with a script, camera rig or parent), `camera.set` and
+  `camera.frame` fail with `unavailable` and change nothing, and `camera.get`
+  reports that camera (its pose, lens and authored clip planes). Run with
+  `QUAT_FREE_CAMERA=1` (or `"debug_free_camera": true` in `game.json`) to fly
+  a debug view, or pass a `camera` to `render.screenshot`.
 - **Camera lens** (R20): the view's physical lens — `aperture_f` [0.7, 64],
   `shutter_s` [1/16000, 30] s, `iso` [25, 409600], `sensor_height_mm`
   [1, 100], `focal_length_mm` 0 or [1, 2000] (0 = `fov_deg` applies; otherwise it
@@ -757,7 +764,7 @@ cooked/shaders/materials/<name>.gbuffer.spv (+ .json reflection)
 - **Link-time specialisation, one program per material.** A material is
   compiled with one slangc run per pass variant: the material source plus the
   variant's cooked driver module
-  (`slangc <name>.slang cooked/material_pass_gbuffer.slang-module -I lib -I cooked ...`).
+  (`slangc -I lib -I cooked <name>.slang cooked/material_pass_gbuffer.slang-module ...`; the search paths must come first).
   The driver declares `extern struct SurfaceMaterial : IMaterial` and the
   material exports it, so the program is linked and specialised by Slang — no
   source splicing, no `#ifdef`s, and the generated code is what a hand-written
@@ -999,7 +1006,7 @@ hint to call `sim.play`. Entities are ids or unique names.
 
 | Method | Params | Result |
 |---|---|---|
-| `events.poll` | `{since?=0, max?=200 (1..2000), kinds?:[contact_added\|contact_removed\|trigger_enter\|trigger_exit], entity?}` | `{events:[{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?}], cursor, more, dropped, oldest_seq, last_seq, capacity}` |
+| `events.poll` | `{stream?="physics"\|"scene", since?=0, max?=200 (1..2000), kinds?:[<kind>, ...], entity?}`; physics kinds `contact_added\|contact_removed\|trigger_enter\|trigger_exit`, scene kinds (A11.2) `entity_created\|entity_destroyed\|component_changed\|scene_changed\|scene_loaded\|selection_changed\|script_changed\|shader_changed` | `{events:[{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?}], cursor, more, dropped, oldest_seq, last_seq, capacity, stream, run}` |
 | `physics.get` | `{entity}` | body: `{entity, name, kind:"body", motion_type, layer, sensor, sleeping, mass, linear_velocity, angular_velocity (deg/s), speed, position, friction, restitution, gravity_factor, linear_damping, angular_damping}`; character: `{kind:"character", position, velocity, on_ground, move, speed, layer}` |
 | `physics.set` | `{entity, linear_velocity?, angular_velocity? (deg/s), motion_type?, gravity_factor? [-10,10], friction? [0,10], restitution? [0,1], linear_damping? [0,100], angular_damping? [0,100], wake?}` | the body as `physics.get`, or `{entity, rebuilt:true, motion_type}` when the change rebuilds it |
 | `physics.apply` | `{entity, impulse \| force \| angular_impulse \| torque, at_point?, duration_s? (force/torque, 0.0001..10, default 1/60)}` | the body as `physics.get` plus `applied` (and `duration_s`) |
@@ -1027,6 +1034,39 @@ hint to call `sim.play`. Entities are ids or unique names.
   can no longer be read: overwritten by the ring, or lost because a step
   produced more than 4096 callbacks. Filters apply before `max`, and the
   cursor stops after the last event returned when `more` is true.
+- **Scene changes (A11.2).** The scene's change log
+  (`engine/scene/scene_changes.hpp`) records what changed during a frame
+  and flushes it once per frame, before the remote poll, into a ring of its
+  own (`core::scene_event_ring()`, read with `stream: "scene"`), so heavy
+  scene editing or scripted writes never evict physics events and each
+  stream's `dropped` counts only its own losses. A kind of the other stream
+  is refused. `run` is the ring's random id (16 hex digits): a reader whose
+  cursor came from another run (an engine restart) starts again from 0. Entity creation and removal come from entt signals on `Transform`,
+  component writes from the codec (`apply_component` / `remove_component`:
+  scene files, remote requests, batches) and from the editor inspector,
+  and viewport gizmo, where an edit names no component (gizmo moves name
+  `transform`). `Scene::set_parent` reports the child and both parents,
+  renames (`Name` updates, editor renames) report the entity. The
+  environment writes (`time.set` / `time.skip`, `season.set`,
+  `weather.set`, the Lua `time` / `season` tables, and the editor's World
+  Clock / Season / Climate inspectors and Sun / Time of Day / Weather
+  sections) can move the world clock, its sun light, the season and the
+  weather together, so they report all of them; `environment.set` reports
+  the sun it sets. Not reported, by design: the simulation's own writes
+  (physics and animation syncing `Transform`, script `set_position` /
+  velocities, the world clock, season and weather systems advancing time),
+  which change every frame and are read with `debug_watch` /
+  `physics_get` / `time.get` / `season.get`. Events are coalesced: at most one per
+  entity and frame (`entity_created` wins over edits, an entity created and
+  destroyed in the same frame is not reported), `component_changed` lists
+  the codec names it knows in `components`, and a frame that touches more
+  than 256 entities pushes one `scene_changed` with the `count` instead.
+  `scene_loaded` (a scene file loaded, a new scene, Stop restoring the
+  edit scene) replaces the frame's entity events. `selection_changed` has
+  the editor selection as `entity_a` (null: none). `script_changed` and
+  `shader_changed` follow `script.*` / `shader.*` writes and deletions.
+  `time_s` of scene events is engine run time. quat-mcp turns these events
+  into MCP resource updates.
 - **Bodies.** `physics.*` resolve the entity's `RigidBody`. An entity
   with only a `character` is pointed to `character.move` (`physics.get`
   reads characters). One without a body is told to add `collider` +

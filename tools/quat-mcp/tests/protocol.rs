@@ -331,6 +331,26 @@ async fn templates_read_and_complete() {
             };
             assert!(text.contains(want), "{v} {uri}: {text}");
         }
+        // Connected now, so the project's scripts and authored shaders are
+        // listed as resources (built-in shaders are not).
+        let listed: Vec<String> = client
+            .list_all_resources()
+            .await
+            .expect("resources/list")
+            .into_iter()
+            .map(|r| r.uri.clone())
+            .collect();
+        for uri in [
+            "quat://script/ai/patrol.lua",
+            "quat://script/coin.lua",
+            "quat://shader/lava",
+        ] {
+            assert!(listed.contains(&uri.to_owned()), "{v}: {listed:?}");
+        }
+        assert!(
+            !listed.contains(&"quat://shader/standard".to_owned()),
+            "{v}"
+        );
         assert_eq!(
             engine.last_params("script.get"),
             Some(json!({"path": "ai/patrol.lua"}))
