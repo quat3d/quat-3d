@@ -382,6 +382,7 @@ bool FrameRenderer::create_frame_sync(std::uint64_t gpu_timeout_ns) {
 
 void FrameRenderer::destroy_frame_sync() {
     material_overrides_.clear(); // the device is idle: no frame reads them
+    dynamic_meshes_.clear();
     gpu_profiler_.destroy();
     if (device_ == nullptr || command_pool_ == VK_NULL_HANDLE) return;
     const VkDevice vk_device = device_->handle();

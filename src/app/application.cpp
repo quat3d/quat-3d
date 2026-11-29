@@ -291,6 +291,7 @@ bool Application::init_subsystems() {
     load_startup_hdri();
     // Terrain, networking (QUAT_HOST / QUAT_JOIN) and the QUAT_TERRAIN tile.
     world_.init(device_, allocator_, pipeline_cache_, shader_dir_, project_root(), scene_);
+    world_.set_dynamic_meshes(&renderer_.dynamic_meshes());
 
     // Free-fly view camera, seeded by framing the scene.
     // Issue #8: frame the demo content (not its ground plate) for the view it
@@ -420,6 +421,7 @@ void Application::connect_remote() {
     remote_targets.render_settings = &renderer_.render_settings();
     remote_targets.wind_clock = [this] { return renderer_.wind_clock(); };
     remote_targets.material_overrides = &renderer_.material_overrides();
+    remote_targets.dynamic_meshes = &renderer_.dynamic_meshes();
     remote_targets.reset_temporal = [this] { renderer_.reset_temporal(); };
     remote_targets.input = &input_runtime_;
     remote_targets.view_aspect = [this] {
@@ -550,6 +552,7 @@ bool Application::run_frame() {
     const auto waited = renderer_.wait_for_slot();
     if (!waited) return false; // GPU fault: run() takes the device-loss path
     const std::uint32_t slot = *waited;
+    remote_->release_retired(); // the slot's frame is done: free what it read
     if (shader_reload_) shader_reload_->update(presented_); // R2: swap rebuilt pipelines
     remote_->on_frame_complete(slot); // the slot's screenshot readback landed
     switch (renderer_.acquire_and_begin()) {

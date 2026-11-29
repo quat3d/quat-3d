@@ -27,6 +27,7 @@ add_library(engine_geometry STATIC
     skeleton_wavefront.cpp
     roof.cpp
     weld_normals.cpp
+    normals_update.cpp
     tangents.cpp
     uv.cpp
     optimize.cpp

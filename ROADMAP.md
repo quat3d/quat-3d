@@ -299,7 +299,7 @@ JSON-RPC over loopback TCP to the engine.
       Aaltonen 2015) on R12's pyramid (shared with R6).
     - [ ] R9.4.4 Far-cascade caching / staggered updates, if correct with
       moving casters.
-  - **R9.5 Placement along curves, on surfaces, masks and brushes**
+  - ✅ **R9.5 Placement along curves, on surfaces, masks and brushes**
     (design: [`docs/design/cozy-builder.md` §4.5](docs/design/cozy-builder.md#45-placement-along-curves-on-surfaces-and-brushes-r95)).
     Scatter domains beyond rect / circle: along a G18 spline or curve
     network (1D spacing with jitter, bands across the curve, tangent / normal
@@ -308,7 +308,11 @@ JSON-RPC over loopback TCP to the engine.
     (distance to curves, polygons, volumes; G19 paint channels); a
     `ScatterBrush` of replayable add / erase strokes, each seeded, so undo
     is popping a stroke. Deterministic as R9.2. *(needs G18.1, G19.1 for
-    paint masks)*
+    paint masks)* Done: `docs/scatter.md`; bit-identical on every platform.
+    The paint-mask input (`ScatterGround::paint`) and the surface resolver
+    (`ScatterSources::mesh`, for `DynamicMesh` ids) are in place; G19.1 and
+    R23.2 wire them to their stores when they land (`RemoteBridge`).
+    Raycast projection onto colliders (design §4.5) is not part of it.
 - [ ] **R10 — GPU compute migration.** Move data-parallel work to compute
   passes (CLAUDE.md "GPU compute first"):
   - ✅ **R10.1 Clustered light culling on the GPU.** (cycle 1) Phase 7.2 shipped a flat
@@ -594,6 +598,24 @@ JSON-RPC over loopback TCP to the engine.
     static colliders (boxes / convex / mesh, built on the job pool,
     owner = entity); navmesh dirty regions. No Vulkan types in the public
     API (P2). *(needs R9.2, R17; A6 #19 for emissive custom data)*
+    - [x] **R23.2.1** The store, staging-ring uploads with a per-frame
+      budget, frame-boundary swaps, region (vertex-range) updates, deferred
+      retirement; `DynamicMesh` resolved to a `MeshRenderer` (batching,
+      shadows, velocity, bounds, picking); generator specs in scene files;
+      static mesh colliders owned by the entity; codec, remote `geometry.*` /
+      `mesh.dynamic.*`, MCP tools, Lua `geometry`; the `village` showcase
+      scene ([`docs/geometry.md`](docs/geometry.md#dynamic-meshes)).
+    - [ ] **R23.2.2** Per-instance custom data (`vec4`) on `InstancedMesh`
+      and `DynamicMesh` for the material interface; stable instance ranges
+      per source key; box / convex collider modes and collider builds on
+      the job pool (mesh colliders build on the main thread today,
+      debounced until a mesh settles); per-vertex motion vectors across
+      version swaps and region updates; navmesh dirty regions; per-submesh
+      materials; generator-spec editing in the Inspector (its section shows
+      the mesh id, material and collider today); a per-poll work budget for
+      geometry requests (each is bounded, but many in one poll still add up
+      on the main thread); `SnapshotComponents` into the S9 registration
+      layout.
   - [ ] **R23.3 GPU-generated meshes.** Generator-registered Slang compute
     modules (A6 interface rules) writing vertex / index / instance buffers
     and indirect args from pooled buffers in a render-graph compute pass,

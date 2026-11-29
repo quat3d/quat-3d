@@ -169,7 +169,8 @@ Children follow their parent immediately.
 ### Components
 
 Every component of the engine's codec can be read and written as a Lua
-table: `transform`, `primitive`, `instanced_mesh`, `scatter`, `point_light`,
+table: `transform`, `primitive`, `dynamic_mesh`, `instanced_mesh`, `scatter`, `scatter_masks`,
+`scatter_brush`, `point_light`,
 `dir_light`, `camera`, `collider`, `rigidbody`, `character`, `nav_agent`,
 `behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `audio_source`,
 `audio_listener`, `animator` (edit only) and `mesh` (read only). Field names
@@ -326,6 +327,28 @@ for _, s in ipairs(spline.sample(self.entity, 6, { fit_to_ends = true })) do
 end
 ```
 
+## `scatter`
+
+Paint scatter-brush layers (R9.5, [`scatter.md`](scatter.md)). The
+`scatter`, `scatter_masks` and `scatter_brush` components are edited through
+the codec like any other (`e:set("scatter", { area = "curve", curve = {...} })`).
+
+| Call | Notes |
+|---|---|
+| `scatter.stroke(e, centre, opts?)` | Appends a stroke to `e`'s `scatter_brush` (added when missing); `centre` is a world `vec3` (its y is ignored). `opts`: `op` (`"add"` or `"erase"`), `radius`, `density`, `strength`, `seed` (default: derived from the strokes so far). Returns the seed. Placements regenerate next frame. |
+| `scatter.undo(e, count?)` | Removes the last `count` (1) strokes; returns how many. The layer regenerates exactly as before them. |
+| `scatter.info(e)` | `{ instances, strokes, generation, warning? }`, or `nil` without a scatter or brush. |
+
+```lua
+-- A ring of flower clumps around this entity, then thin the middle one.
+local p = self.entity:position()
+for i = 0, 7 do
+    local a = i * math.pi / 4
+    scatter.stroke(self.entity, p + vec3(math.cos(a) * 6, 0, math.sin(a) * 6), { radius = 1.5, density = 2 })
+end
+scatter.stroke(self.entity, p, { op = "erase", radius = 3, strength = 0.5 })
+```
+
 ## `time`, `log`, `print`
 
 | Call | Returns |
@@ -345,6 +368,25 @@ end
 Arguments are converted with `tostring` and separated by tabs, as Lua's
 `print` does. Read the log with quat-mcp's `debug_log` (`category:
 "script"`).
+
+## `geometry`
+
+Runtime procedural geometry (ROADMAP R23.2): the same calls and tables as
+the remote `geometry.*` / `mesh.dynamic.*` methods
+([`remote-control.md`](remote-control.md#runtime-geometry-roadmap-r232)),
+with generator specs as in [`geometry.md`](geometry.md#generator-specs).
+
+| Call | Returns |
+|---|---|
+| `geometry.generate{spec = {...}, id = "name"}` | Runs a generator (`roof`, `sweep`, `extrude`, `stone`) and stores the mesh under `id` (info table); without `id` it only measures the result. |
+| `geometry.polygon{op = "offset", subject = {...}, delta = -0.5}` | 2D polygon operations: `{polygons, area}`. |
+| `geometry.set_mesh{id, positions, indices, normals?, uvs?}` | Stores raw triangles. |
+| `geometry.update_vertices{id, first, positions, normals?, crease_angle?}` | Region update of a stored mesh (normals recomputed around the moved vertices when omitted). |
+| `geometry.mesh_info{id = "name"}` / `geometry.remove_mesh{id = "name"}` | Info / removal. |
+
+Show a stored mesh by giving an entity a `dynamic_mesh` component naming the
+id (`e:set("dynamic_mesh", {mesh = "name"})`). Errors raise a Lua error
+naming the field.
 
 ## Properties
 
