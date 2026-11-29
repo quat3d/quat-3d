@@ -276,7 +276,30 @@ LayerWeights layer_weights(const TerrainMaterial& material, const SurfacePoint& 
         const float norm = 1.0F / std::max(paint_sum, 1.0F);
         for (std::size_t i = 0; i < n; ++i) w[i] = w[i] * (1.0F - cover) + painted[i] * norm;
     }
+    cap_layer_weights(w, max_sampled_layers);
     return w;
+}
+
+void cap_layer_weights(LayerWeights& w, std::size_t keep) {
+    bool dropped = false;
+    for (;;) {
+        std::size_t count = 0;
+        std::size_t weakest = w.size();
+        for (std::size_t i = 0; i < w.size(); ++i) {
+            if (w[i] <= 0.0F) continue;
+            ++count;
+            if (weakest == w.size() || w[i] < w[weakest]) weakest = i;
+        }
+        if (count <= keep) break;
+        w[weakest] = 0.0F;
+        dropped = true;
+    }
+    if (!dropped) return;
+    float sum = 0.0F;
+    for (const float v : w) sum += v;
+    if (sum > 0.0F) {
+        for (float& v : w) v /= sum;
+    }
 }
 
 LayerWeights height_blend(const LayerWeights& weights, std::span<const float> heights,

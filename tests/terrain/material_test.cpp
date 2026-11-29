@@ -248,4 +248,37 @@ TEST(TerrainMaterial, MeadowPeaksKeepTheirSnow) {
     EXPECT_GT(engine::terrain::layer_weights(m, p)[2], 0.99F);
 }
 
+// The per-pixel texture budget (review of #150): at most
+// max_sampled_layers layers survive, the strongest, renormalised.
+TEST(TerrainMaterial, LayerWeightsKeepTheStrongestFour) {
+    LayerWeights w{};
+    w = {0.30F, 0.05F, 0.20F, 0.02F, 0.15F, 0.18F, 0.10F, 0.0F};
+    engine::terrain::cap_layer_weights(w, engine::terrain::max_sampled_layers);
+    EXPECT_EQ(std::count_if(w.begin(), w.end(), [](float v) { return v > 0.0F; }), 4);
+    EXPECT_EQ(w[1], 0.0F);
+    EXPECT_EQ(w[3], 0.0F);
+    EXPECT_EQ(w[6], 0.0F);
+    EXPECT_NEAR(sum(w), 1.0F, 1e-6F);
+    EXPECT_NEAR(w[0] / w[2], 0.30F / 0.20F, 1e-5F); // proportions kept
+
+    // Within budget: untouched.
+    LayerWeights few{};
+    few[0] = 0.6F;
+    few[2] = 0.4F;
+    const LayerWeights before = few;
+    engine::terrain::cap_layer_weights(few, engine::terrain::max_sampled_layers);
+    EXPECT_EQ(few, before);
+
+    // Through layer_weights: eight overlapping layers sample four.
+    TerrainMaterial m;
+    m.layers.resize(8);
+    for (std::size_t i = 1; i < m.layers.size(); ++i) {
+        m.layers[i].rule.strength = 0.3F;
+        m.layers[i].rule.noise = 0.0F;
+    }
+    const LayerWeights lw = engine::terrain::layer_weights(m, flat_point());
+    EXPECT_LE(std::count_if(lw.begin(), lw.end(), [](float v) { return v > 0.0F; }), 4);
+    EXPECT_NEAR(sum(lw), 1.0F, 1e-5F);
+}
+
 } // namespace

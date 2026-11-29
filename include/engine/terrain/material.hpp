@@ -146,10 +146,20 @@ using LayerWeights = std::array<float, max_material_layers>;
 // Coverage of one layer's rule at `p`, in [0, 1] (before compositing).
 [[nodiscard]] float rule_coverage(const LayerRule& rule, const SurfacePoint& p);
 
+// Layers a pixel samples at most: the per-pixel texture budget (UE Landscape
+// and Frostbite budget about four). Up to 8 layers can be defined; where
+// more than this overlap, the weakest drop out.
+inline constexpr std::size_t max_sampled_layers = 4;
+
 // Final layer weights at `p`: rule coverages composited bottom to top (layer
-// 0 covers everything), then painted weights laid over them. Sums to 1 when
-// the material has layers; unused entries are 0.
+// 0 covers everything), then painted weights laid over them, then capped to
+// the max_sampled_layers strongest (renormalised). Sums to 1 when the
+// material has layers; unused entries are 0.
 [[nodiscard]] LayerWeights layer_weights(const TerrainMaterial& material, const SurfacePoint& p);
+
+// Zeroes the weakest non-zero weights (lowest index first on ties) until at
+// most `keep` remain, then renormalises to the old sum's share (sum 1).
+void cap_layer_weights(LayerWeights& w, std::size_t keep);
 
 // Height blending of `weights` with per-layer texture heights (0..1, offset
 // already applied): layers within `depth` of the highest (height + weight)

@@ -8,7 +8,9 @@
 //
 // Per pixel:
 //   1. rule coverage of every layer (slope, altitude, curvature, flow, noise
-//      jitter), composited bottom to top, painted weights laid over them;
+//      jitter), composited bottom to top, painted weights laid over them,
+//      capped to the TERRAIN_SAMPLED_LAYERS strongest (the texture budget:
+//      at most 4 x 17 fetches a pixel on a triplanar cliff);
 //   2. each covering layer's texture height, then height blending (Mittring,
 //      "Finding Next Gen: CryEngine 2", SIGGRAPH 2007 course; Mishkinis,
 //      "Advanced Terrain Texture Splatting", 2013): layers within
@@ -26,6 +28,8 @@
 //      tiling or moire far away, and four texture reads instead of dozens.
 
 public static const uint TERRAIN_MAX_LAYERS = 8;
+// Layers one pixel samples at most (engine::terrain::max_sampled_layers).
+public static const uint TERRAIN_SAMPLED_LAYERS = 4;
 
 // Mirrors engine::renderer::TerrainLayerGpu (112 bytes).
 public struct TerrainLayerGpu {
@@ -215,6 +219,40 @@ public void terrain_layer_weights<S : ITerrainLayerSource>(S src, TerrainSurface
             w[i] = w[i] * (1.0 - cover) + painted[i] * norm;
         }
     }
+    terrain_cap_layers(w);
+}
+
+// Mirrors engine::terrain::cap_layer_weights(w, max_sampled_layers): the
+// per-pixel texture budget keeps the strongest TERRAIN_SAMPLED_LAYERS.
+public void terrain_cap_layers(inout float w[TERRAIN_MAX_LAYERS]) {
+    bool dropped = false;
+    [unroll]
+    for (uint round = 0; round < TERRAIN_MAX_LAYERS - TERRAIN_SAMPLED_LAYERS; ++round) {
+        uint count = 0;
+        uint weakest = TERRAIN_MAX_LAYERS;
+        [unroll]
+        for (uint i = 0; i < TERRAIN_MAX_LAYERS; ++i) {
+            if (w[i] <= 0.0) continue;
+            ++count;
+            if (weakest == TERRAIN_MAX_LAYERS || w[i] < w[weakest]) weakest = i;
+        }
+        if (count > TERRAIN_SAMPLED_LAYERS) {
+            [unroll]
+            for (uint i = 0; i < TERRAIN_MAX_LAYERS; ++i) {
+                if (i == weakest) w[i] = 0.0;
+            }
+            dropped = true;
+        }
+    }
+    if (dropped) {
+        float sum = 0.0;
+        [unroll]
+        for (uint i = 0; i < TERRAIN_MAX_LAYERS; ++i) sum += w[i];
+        if (sum > 0.0) {
+            [unroll]
+            for (uint i = 0; i < TERRAIN_MAX_LAYERS; ++i) w[i] /= sum;
+        }
+    }
 }
 
 // Height blending: layers within `depth` of the highest height + weight.
@@ -340,7 +378,7 @@ LayerTexel sample_layer<S : ITerrainLayerSource>(S src, TerrainLayerGpu l, Terra
         float2 flip = float2(sgn.x, 1.0);
         LayerTexel t = src.sample(l, wp.zy * flip, dx.zy * flip, dy.zy * flip);
         float2 tn = t.normal_xy * l.surface.x * float2(sgn.x, 1.0);
-        float3 tnx = float3(tn + n.zy, sqrt(saturate(1.0 - dot(t.normal_xy, t.normal_xy))) * n.x);
+        float3 tnx = float3(tn + n.zy, sqrt(saturate(1.0 - dot(tn, tn))) * n.x);
         nsum += tnx.zyx * p.plane_w.x;
         acc = texel_add(acc, t, p.plane_w.x);
     }
@@ -350,7 +388,7 @@ LayerTexel sample_layer<S : ITerrainLayerSource>(S src, TerrainLayerGpu l, Terra
         LayerTexel t = p.hex > 0.5 ? sample_hex(src, l, uv, dx.xz * flip, dy.xz * flip)
                                    : src.sample(l, uv, dx.xz * flip, dy.xz * flip);
         float2 tn = t.normal_xy * l.surface.x * float2(sgn.y, 1.0);
-        float3 tny = float3(tn + n.xz, sqrt(saturate(1.0 - dot(t.normal_xy, t.normal_xy))) * n.y);
+        float3 tny = float3(tn + n.xz, sqrt(saturate(1.0 - dot(tn, tn))) * n.y);
         nsum += tny.xzy * p.plane_w.y;
         acc = texel_add(acc, t, p.plane_w.y);
     }
@@ -358,7 +396,7 @@ LayerTexel sample_layer<S : ITerrainLayerSource>(S src, TerrainLayerGpu l, Terra
         float2 flip = float2(-sgn.z, 1.0);
         LayerTexel t = src.sample(l, wp.xy * flip, dx.xy * flip, dy.xy * flip);
         float2 tn = t.normal_xy * l.surface.x * float2(-sgn.z, 1.0);
-        float3 tnz = float3(tn + n.xy, sqrt(saturate(1.0 - dot(t.normal_xy, t.normal_xy))) * n.z);
+        float3 tnz = float3(tn + n.xy, sqrt(saturate(1.0 - dot(tn, tn))) * n.z);
         nsum += tnz * p.plane_w.z;
         acc = texel_add(acc, t, p.plane_w.z);
     }
@@ -405,13 +443,18 @@ public struct LayeredTerrainMaterial<S : ITerrainLayerSource> : ITerrainMaterial
             h[i] = 0.0;
             if (i < n && w[i] > 0.001) {
                 TerrainLayerGpu l = source.layer(i);
-                LayerTexel mean = source.mean(l);
-                LayerTexel t = mean;
+                LayerTexel t;
                 if (detail) {
                     float3 ln;
                     t = sample_layer(source, l, s, proj, ln);
                     normals[i] = normalize(lerp(ln, s.normal, far));
-                    t = texel_lerp3(t, mean, mean, float3(1.0 - far, far, 0.0));
+                    if (far > 0.0) {
+                        // Only the fade band reads the mean as well.
+                        LayerTexel mean = source.mean(l);
+                        t = texel_lerp3(t, mean, mean, float3(1.0 - far, far, 0.0));
+                    }
+                } else {
+                    t = source.mean(l);
                 }
                 t.albedo *= l.tint_uv.rgb;
                 t.roughness *= l.surface.y;
