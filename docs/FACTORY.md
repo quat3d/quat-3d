@@ -84,8 +84,9 @@ Code review can't see what the engine draws. Visual QA looks at real renders.
   each issue with the worker branch.
 - Opens a PR per worker branch (or per cycle where items are interdependent),
   `Fixes #N` in the body, creates its Reviewer session, addresses blocking
-  review comments (or sends them back to the worker), merges once CI is fully
-  green and no blocking comment is open (CYCLE.md merge rule).
+  review comments (or sends them back to the worker), and once CI is fully
+  green and no blocking comment is open (CYCLE.md merge rule) merges it, or,
+  once the merge queue is on, enqueues it (see "Merging through the queue").
 - Records process failures in docs/LEARNINGS.md and carries workers'
   "Lessons for LEARNINGS" from their PR bodies into it. It is the only role
   that edits docs/LEARNINGS.md and docs/STATUS.md.
@@ -170,9 +171,11 @@ Each check-in:
    what is open.
 3. Reviewers: after pushes that address review, message the reviewer to
    re-review. Address blocking comments (fix, or send back to the worker).
-4. CI: fix failures at the root cause. Merge a PR with a merge commit once every
-   CI job on its head is green on all OSes and no blocking review comment is
-   open. Retarget stacked PRs to master after their base merges.
+4. CI: fix failures at the root cause. Once every CI job on a PR's head is
+   green on all OSes and no blocking review comment is open, merge it with a
+   merge commit, or, once the merge queue is on, enqueue it
+   (`enable_pr_auto_merge`, method MERGE). Retarget stacked PRs to master
+   after their base merges.
 5. Triage new `factory` issues from the Scanner and Visual QA sessions: verify
    against the code or the renders; label and comment them; fan them out to
    worker agents (up to 8 running in total).
@@ -210,3 +213,34 @@ sessions. Those are not recreated: the PR body's next steps replace them.
 - Scanner: ≤ 5 issues/run, hourly. Reviewer: one review pass per push.
 - Agents never merge non-cycle PRs from people, never force-push, never push
   to `master` directly, never skip or disable tests to get green.
+
+## Merging through the queue
+Once the owner enables the merge queue for `master` (after #125, which makes
+`ci.yml` run on `merge_group`), nobody merges a PR directly. Until then, the
+orchestrator merges with a merge commit under the merge rule above, as
+before.
+
+With the queue on, the orchestrator enqueues a PR once the merge rule holds:
+the GitHub MCP tool `enable_pr_auto_merge` with merge method `MERGE` (factory
+sessions have no `gh` CLI; a person can use "Merge when ready" or
+`gh pr merge <N> --merge --auto`). The queue then:
+1. builds the PR on top of current master plus every PR ahead of it, as a
+   `merge_group` run of `ci.yml` on a `gh-readonly-queue/master/pr-<N>-<sha>`
+   ref (never cancelled, no path filters, no screenshot publish);
+2. merges it with a merge commit when the four required checks pass there —
+   `Linux (clang + libc++, lavapipe)`, `Windows (MSVC, lavapipe)`,
+   `macOS (Apple clang, MoltenVK)` and `quat-mcp (Rust fmt, clippy, tests)`;
+3. drops it from the queue when one fails. The PR stays open; fix the cause on
+   its branch (usually an interaction with a PR merged ahead of it) and
+   enqueue it again.
+
+Docs-only PRs (the orchestrator's LEARNINGS/STATUS PRs, README fixes) go
+through the same way: their `pull_request` run's `changes` job finds no code,
+the four required jobs skip, and a skipped job reports success. The queue
+itself builds them in full, since `merge_group` runs have no path filters, so
+batch docs changes rather than queueing many tiny PRs.
+
+This is what keeps master green: a PR that was green against an older master
+can no longer break it (for example by adding a warning that `ENGINE_WERROR`
+then rejects on every other branch). Renaming a required job breaks branch
+protection; change the protection rule in the same step.

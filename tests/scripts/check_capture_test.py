@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for scripts/check_capture.py's night and dusk guards (#166).
+"""Tests for scripts/check_capture.py's night and dusk guards (#166) and its
+results-table check (a crashed or missing capture fails CI).
 
 The frames are synthetic, built to match the statistics of the CI renders
 the owner reported broken, so the guards are calibrated against the frames
@@ -200,6 +201,35 @@ class TimeOfDayOrder(unittest.TestCase):
         self.assertIsNone(check_capture_order.check_order(
             {"noon": 141.5, "sunset": 104.0, "twilight": 68.0}))
         self.assertIsNone(check_capture_order.check_order({"noon": 141.5}))
+
+
+class ResultsTable(unittest.TestCase):
+    OK = "showcase\tok\t41\tShowcase scene, no UI\n"
+
+    def test_accepts_ok_and_unfetched_asset_skips(self):
+        lines = [self.OK, "cinematic\tskipped (assets not fetched)\t0\tCinematic\n"]
+        self.assertEqual(check_capture.check_results(lines, ["showcase", "cinematic"]), [])
+
+    def test_rejects_a_crashed_scene(self):
+        # PR #169 run 46231221277: a rejected scene-JSON key, exit 1 at load.
+        lines = [self.OK, "season-spring\tcrashed (exit 1)\t3\tSeasons\n"]
+        self.assertEqual(check_capture.check_results(lines),
+                         ["season-spring: crashed (exit 1)"])
+
+    def test_rejects_timeouts_missing_images_and_bad_captures(self):
+        for status in ("timed out", "no image", "no image (PPM conversion failed)",
+                       "bad capture: exact-black rectangle"):
+            failures = check_capture.check_results([self.OK, f"night\t{status}\t9\tNight\n"])
+            self.assertEqual(failures, [f"night: {status}"])
+
+    def test_rejects_an_expected_scene_without_a_row(self):
+        failures = check_capture.check_results([self.OK], ["showcase", "physics"])
+        self.assertEqual(len(failures), 1)
+        self.assertIn("physics", failures[0])
+
+    def test_rejects_an_empty_table_and_malformed_rows(self):
+        self.assertEqual(check_capture.check_results([]), ["no capture results"])
+        self.assertEqual(len(check_capture.check_results(["garbage\n"])), 2)
 
 
 if __name__ == "__main__":

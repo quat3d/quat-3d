@@ -135,6 +135,10 @@ engine::renderer::CloudSettings FrameRenderer::current_clouds() const {
 
 void FrameRenderer::advance_time(float dt) {
     cloud_time_s_ += dt;
+    material_time_s_ += static_cast<double>(dt);
+    for (DeferredFrame& frame : frames_) {
+        frame.mesh.set_material_time(static_cast<float>(material_time_s_));
+    }
     if (has_weather_) {
         cloud_drift_km_ += engine::scene::cloud_wind(weather_, settings_.clouds) * (dt * 0.001F);
     }
@@ -553,7 +557,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // previous shot.
     engine::renderer::ExposureMetering metering =
         engine::renderer::ExposureMetering::from(settings.exposure, pre_exposure_);
-    metering.reset = fs.reset_history;
+    // A cut restarts from this frame's metering; so does every frame of a
+    // bounded capture, which then shows the settled exposure.
+    metering.reset = fs.reset_history || settle_exposure_;
     metering.sun = fs.sun_illumination;
     if (auto r = fr.exposure.add_to_graph(graph, *hdr, draw_extent, in.dt, metering);
         !r) {
