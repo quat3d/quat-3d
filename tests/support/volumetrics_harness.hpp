@@ -247,6 +247,11 @@ public:
 
     void reset_history() { has_prev_ = false; }
 
+    // The last frame's aerial perspective volume and the atmosphere's LUTs
+    // (idle in SHADER_READ_ONLY_OPTIMAL after render()), for readback.
+    [[nodiscard]] VkImage aerial_perspective_image() const { return ap_.volume_image(); }
+    [[nodiscard]] const engine::renderer::AtmospherePass& atmosphere() const { return *atmosphere_; }
+
 private:
     GpuContext*                                    g_;
     std::optional<engine::renderer::AtmospherePass> atmosphere_;

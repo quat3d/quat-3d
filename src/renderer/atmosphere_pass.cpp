@@ -22,7 +22,7 @@ constexpr VkFormat kLutFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
 constexpr std::uint32_t kTransmittanceW = AtmospherePass::transmittance_extent.width;
 constexpr std::uint32_t kTransmittanceH = AtmospherePass::transmittance_extent.height;
-constexpr std::uint32_t kMultiScatterSize = 32;
+constexpr std::uint32_t kMultiScatterSize = AtmospherePass::multiscatter_extent.width;
 constexpr std::uint32_t kSkyViewW = AtmospherePass::skyview_extent.width;
 constexpr std::uint32_t kSkyViewH = AtmospherePass::skyview_extent.height;
 
