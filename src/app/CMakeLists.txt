@@ -28,7 +28,9 @@ set(GAME_WORLD_SOURCES
     grass_runtime.cpp
     particle_runtime.cpp
     nav_bake.cpp
-    input_runtime.cpp)
+    input_runtime.cpp
+    fly_camera.cpp
+    view_owner.cpp)
 set(GAME_WORLD_LIBRARIES
     engine_flags engine_core engine_input engine_rhi engine_asset engine_scene engine_renderer engine_physics
     engine_terrain engine_nav engine_net engine_audio engine_script)
@@ -52,10 +54,11 @@ set(QUAT_APP_SOURCES
     application.cpp
     app_config.cpp
     build_service.cpp
-    fly_camera.cpp
+    fly_camera_events.cpp
     frame_graph.cpp
     frame_temporal.cpp
     frame_post.cpp
+    frame_night_sky.cpp
     frame_environment.cpp
     frame_renderer.cpp
     frame_screenshot.cpp

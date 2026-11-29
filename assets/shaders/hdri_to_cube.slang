@@ -66,5 +66,6 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         }
         sum += c;
     }
-    g_out[tid] = float4(hdr_store(sum * 0.25 * pc.rotation.z), 1.0);
+    // Alpha 0: the IBL exponent (decode_ibl); the HDRI is stored unscaled.
+    g_out[tid] = float4(hdr_store(sum * 0.25 * pc.rotation.z), 0.0);
 }

@@ -56,6 +56,7 @@
 #include <vulkan/vulkan.h>
 
 #include "app/screenshot_capture.hpp" // CaptureSource
+#include "app/view_owner.hpp"
 #include "engine/core/stderr_capture.hpp"
 #include "engine/remote/world_commands.hpp" // HdriInfo, TerrainStatus
 #include "engine/scene/scene.hpp"     // GroundHeightFn
@@ -126,6 +127,9 @@ struct RemoteBridgeTargets {
     std::optional<float>*           cam_near_override = nullptr;
     std::optional<float>*           cam_far_override = nullptr;
     const engine::scene::ClipRange* cam_derived_clip = nullptr;
+    // Who owns the view (FlyCamera::owner, app/view_owner.hpp): camera.set
+    // fails while the game does, and camera.get reports the game's camera.
+    const ViewOwner* cam_owner = nullptr;
 
     // Terrain heights above the anchor and generation state (world runtime).
     std::function<std::optional<float>(float local_x, float local_z)> terrain_height;

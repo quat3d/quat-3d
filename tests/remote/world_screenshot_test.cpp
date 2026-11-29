@@ -44,9 +44,10 @@ protected:
         server.emplace(std::move(*listened));
         engine::remote::WorldServices s;
         s.camera_get = [this] { return viewport; };
-        s.camera_set = [this](const CameraPose& p) {
+        s.camera_set = [this](const CameraPose& p) -> std::expected<void, engine::core::Error> {
             viewport = p;
             ++camera_sets;
+            return {};
         };
         // The application would render the frame from request.camera; the
         // fake records the request and answers at once.
