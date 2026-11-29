@@ -148,6 +148,10 @@ bake the combined layer.
   through `scene_update`.
 - Lua: `scatter.stroke`, `scatter.undo`, `scatter.info`
   ([`scripting.md`](scripting.md)).
+- Scene change events (A11.2): a stroke or an undo that changes a brush,
+  from the remote API or Lua, reports a `component_changed` for its
+  `scatter_brush` (the Inspector's edits are reported like any component's);
+  regenerating the placements is not reported separately.
 - Inspector: the Scatter section shows the curve / surface settings; Scatter
   masks and Scatter brush have their own sections.
 

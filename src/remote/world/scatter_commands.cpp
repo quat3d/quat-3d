@@ -60,13 +60,14 @@ RpcResult scatter_undo(Context& ctx, const Json& params) {
     std::uint32_t count = 1;
     f.integer("count", count, 1, static_cast<std::int64_t>(scene::k_scatter_max_strokes));
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
-    auto* brush = r.try_get<scene::ScatterBrush>(*e);
-    if (brush == nullptr) {
-        return rpc_fail(rpc_code::not_found, "entity: entity " + std::to_string(entt::to_integral(*e)) +
-                                                 " has no scatter_brush (paint one: scatter.stroke)");
+    auto removed = scene::undo_brush_strokes(r, *e, count);
+    if (!removed) {
+        return rpc_fail(rpc_code::not_found,
+                        "entity: entity " + std::to_string(entt::to_integral(*e)) + " " + removed.error().message);
     }
-    const std::size_t removed = scene::undo_strokes(*brush, count);
-    return Json{{"entity", entity_json(*e)}, {"removed", removed}, {"strokes", brush->strokes.size()}};
+    return Json{{"entity", entity_json(*e)},
+                {"removed", *removed},
+                {"strokes", r.get<scene::ScatterBrush>(*e).strokes.size()}};
 }
 
 // {entity}: what the last generation produced.

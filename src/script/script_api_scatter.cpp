@@ -55,11 +55,11 @@ void register_scatter(LuaVm& vm, ApiContext& c) {
     t.set("undo", bind(L, [ctx](const ScriptEntity& e, sol::optional<int> count) -> Result<int> {
               auto r = live_entity(*ctx, e);
               if (!r.value) return std::unexpected(r.value.error());
-              auto* brush = (*r.value)->try_get<scene::ScatterBrush>(e.id);
-              if (brush == nullptr) return 0;
+              if (!(*r.value)->all_of<scene::ScatterBrush>(e.id)) return 0;
               const int n = count.value_or(1);
               if (n < 1) return fail("scatter.undo: count must be >= 1");
-              return static_cast<int>(scene::undo_strokes(*brush, static_cast<std::size_t>(n)));
+              auto removed = scene::undo_brush_strokes(**r.value, e.id, static_cast<std::size_t>(n));
+              return removed ? static_cast<int>(*removed) : 0;
           }));
 
     // scatter.info(e) -> {instances, strokes, generation, warning?} or nil.

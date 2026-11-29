@@ -1,9 +1,13 @@
 // scatter.* world commands (ROADMAP R9.5): strokes in world coordinates,
 // undo, info, and their parameter errors.
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
+#include "engine/core/event_ring.hpp"
 #include "engine/scene/scatter.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "world_fixture.hpp"
 
 namespace quat::test {
@@ -66,6 +70,43 @@ TEST_F(WorldScatter, ErrorsNameTheField) {
     EXPECT_NE(err("scatter.undo", {{"entity", id}}, rc::not_found).find("has no scatter_brush"), std::string::npos);
     EXPECT_NE(err("scatter.info", {{"entity", id}}, rc::not_found).find("has no scatter"), std::string::npos);
     err("scatter.stroke", {{"centre", {1, 2}}}, rc::invalid_params);
+}
+
+// A11.2: scatter.stroke / scatter.undo write the brush in place (not through
+// the codec), so they report it to the scene change log themselves: one
+// component_changed per edit, none for a refused stroke or an empty undo.
+TEST_F(WorldScatter, StrokesAndUndoAreReportedOnce) {
+    engine::core::EventRing ring(64);
+    const auto drain = [&] {
+        auto* log = s::change_log(reg());
+        EXPECT_NE(log, nullptr);
+        const std::uint64_t before = ring.last_seq();
+        if (log != nullptr) (void)log->flush(ring, 1.0);
+        return ring.query(before, 1000).events;
+    };
+    const Json id = make_bed();
+    (void)drain(); // the load and the creation
+    const auto expect_brush_change = [&](const std::vector<engine::core::Event>& events) {
+        ASSERT_EQ(events.size(), 1U);
+        EXPECT_EQ(events[0].kind, engine::core::EventKind::component_changed);
+        EXPECT_EQ(events[0].entity_a, static_cast<std::uint32_t>(entt::to_integral(entity(id))));
+        EXPECT_NE(s::SceneChangeLog::component_bit("scatter_brush"), 0U);
+        EXPECT_EQ(events[0].components, s::SceneChangeLog::component_bit("scatter_brush"));
+    };
+
+    (void)ok("scatter.stroke", {{"entity", id}, {"centre", {12, 5}}});
+    expect_brush_change(drain());
+    (void)ok("scatter.undo", {{"entity", id}});
+    expect_brush_change(drain());
+
+    // Nothing written, nothing reported.
+    EXPECT_EQ(ok("scatter.undo", {{"entity", id}})["removed"], 0);
+    (void)err("scatter.stroke", {{"entity", id}, {"centre", {12, 5}}, {"radius", -1}}, rc::invalid_params);
+    (void)ok("scatter.info", {{"entity", id}});
+    const Json bare = ok("scene.create", {{"name", "bare"}})["id"];
+    (void)drain();
+    (void)err("scatter.undo", {{"entity", bare}}, rc::not_found);
+    EXPECT_TRUE(drain().empty());
 }
 
 } // namespace

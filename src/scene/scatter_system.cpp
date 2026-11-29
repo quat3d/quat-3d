@@ -17,6 +17,7 @@
 #include "engine/scene/primitives.hpp"
 #include "engine/scene/scatter.hpp"
 #include "engine/scene/scatter_edit.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/spline.hpp"
 #include "scatter_hash.hpp"
 
@@ -328,7 +329,18 @@ std::expected<std::uint32_t, core::Error> append_stroke(entt::registry& registry
     const glm::vec3 origin(world_of(registry, e)[3]);
     stroke.centre = centre_world - glm::vec2(origin.x, origin.z);
     brush.strokes.push_back(stroke);
+    // A request edit bypassing the codec: report it to the change log (A11.2).
+    mark_component_changed(registry, e, "scatter_brush");
     return stroke.seed;
+}
+
+std::expected<std::size_t, core::Error> undo_brush_strokes(entt::registry& registry, entt::entity e,
+                                                           std::size_t count) {
+    auto* brush = registry.try_get<ScatterBrush>(e);
+    if (brush == nullptr) return std::unexpected(core::Error{"has no scatter_brush (paint one: scatter.stroke)"});
+    const std::size_t removed = undo_strokes(*brush, count);
+    if (removed > 0) mark_component_changed(registry, e, "scatter_brush");
+    return removed;
 }
 
 std::size_t undo_strokes(ScatterBrush& brush, std::size_t count) {

@@ -1052,7 +1052,11 @@ hint to call `sim.play`. Entities are ids or unique names.
   Clock / Season / Climate inspectors and Sun / Time of Day / Weather
   sections) can move the world clock, its sun light, the season and the
   weather together, so they report all of them; `environment.set` reports
-  the sun it sets. Not reported, by design: the simulation's own writes
+  the sun it sets. Scatter brush strokes (`scatter.stroke` /
+  `scatter.undo`, the Lua `scatter` table) report the entity's
+  `scatter_brush` once per stroke or undo that changes it; the placements
+  they regenerate on the next frame are derived output and are not reported
+  separately, like any scatter regeneration. Not reported, by design: the simulation's own writes
   (physics and animation syncing `Transform`, script `set_position` /
   velocities, the world clock, season and weather systems advancing time),
   which change every frame and are read with `debug_watch` /
