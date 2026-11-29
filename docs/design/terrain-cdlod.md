@@ -73,7 +73,11 @@ emptied (count 0) made the terrain casters after it draw nothing, and the
 (`GpuTerrainShadow.RidgeStillShadowsAfterAnEmptiedCasterDraw` guards it).
 The shadow cascades declare the selection's outputs as graph reads
 (`ShadowCaster::reads`), so they are ordered after, and synchronised with,
-`terrain_lod_select`.
+`terrain_lod_select`. The rain-occlusion map (R13.2) draws the same casters
+and declares the same reads. They are the sun-shadow selection, culled
+against the cascades' caster volume, which holds the on-screen part of the
+96 m map; terrain off screen is not in it
+(`GpuPrecipitation.NothingFallsUnderATerrainRoof`).
 
 `terrain::cdlod_roots` / `cdlod_select` is the deterministic CPU reference the
 GPU selection is tested against (`GpuTerrainCdlod.SelectionMatchesTheCpuReference`).

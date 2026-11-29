@@ -1,5 +1,5 @@
-//! Weather tools (ROADMAP R13.1): wind, clouds, rain / snow, wet and snowy
-//! surfaces. Descriptions live in `content/tools/<tool>.md`; the engine
+//! Weather tools (ROADMAP R13.1 / R13.2): wind, clouds, rain / snow / sleet,
+//! lightning, wet and snowy surfaces, eased transitions. Descriptions live in `content/tools/<tool>.md`; the engine
 //! methods are documented in docs/remote-control.md ("Weather").
 
 use rmcp::handler::server::wrapper::Parameters;
@@ -8,7 +8,7 @@ use rmcp::{tool, tool_router};
 
 use super::QuatServer;
 use super::results::{invalid_input, to_params};
-use crate::params::{WeatherGetParams, WeatherSetParams};
+use crate::params::{WeatherGetParams, WeatherSetParams, WeatherStrikeParams};
 
 /// Most `wind_at` points one `weather_get` call may carry (contract limit).
 const MAX_WIND_POINTS: usize = 1024;
@@ -39,6 +39,12 @@ impl QuatServer {
         }
         self.run("weather.set", Some(to_params(&params.0))).await
     }
+
+    #[doc = include_str!("../../content/tools/weather_strike.md")]
+    #[tool]
+    async fn weather_strike(&self, params: Parameters<WeatherStrikeParams>) -> CallToolResult {
+        self.run("weather.strike", Some(to_params(&params.0))).await
+    }
 }
 
 // ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
@@ -50,4 +56,5 @@ use super::policy::{Policy, read, write};
 pub(super) const POLICIES: &[Policy] = &[
     read("weather_get", "Read weather", World),
     write("weather_set", "Set weather", World, true),
+    write("weather_strike", "Strike lightning", World, false),
 ];

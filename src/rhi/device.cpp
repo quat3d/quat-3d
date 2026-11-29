@@ -10,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "engine/core/log.hpp"
@@ -262,6 +263,27 @@ constexpr std::uint32_t k_vendor_apple = 0x106B;
     return best;
 }
 
+// Adds VK_KHR_get_surface_capabilities2 + VK_EXT_surface_maintenance1 to
+// `extensions` when the loader offers both. Whether it did.
+[[nodiscard]] bool enable_surface_maintenance1(std::vector<const char*>& extensions) {
+    std::uint32_t count = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> available(count);
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data());
+    if (!has_extension(available, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) ||
+        !has_extension(available, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME)) {
+        return false;
+    }
+    for (const char* name : {VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
+                             VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME}) {
+        const bool listed = std::any_of(extensions.begin(), extensions.end(), [name](const char* e) {
+            return std::string_view(e) == name;
+        });
+        if (!listed) extensions.push_back(name);
+    }
+    return true;
+}
+
 } // namespace
 
 std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
@@ -285,6 +307,11 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         layers.push_back(k_validation_layer);
     }
+    // Present fences (VK_EXT_swapchain_maintenance1, #234) need
+    // VK_EXT_surface_maintenance1 and VK_KHR_get_surface_capabilities2 on the
+    // instance; enabled whenever a surface device can use them.
+    const bool instance_surface_maintenance1 =
+        info.create_surface && enable_surface_maintenance1(extensions);
 
 #ifdef ENGINE_DESCRIPTOR_SETS_FALLBACK
     // Portability (non-conformant) ICDs such as MoltenVK are only enumerated
@@ -347,6 +374,7 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
         if (!surface) return std::unexpected(surface.error());
         if (*surface == VK_NULL_HANDLE) return fail("create_surface returned a null surface");
         dev.surface_ = *surface;
+        dev.create_surface_ = info.create_surface;
     }
 
     // ---- Physical device ------------------------------------------------
@@ -516,9 +544,24 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     if (candidate.has_descriptor_buffer) {
         device_exts.push_back(VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
     }
+    const auto available_device_exts = device_extensions(dev.physical_device_);
+    // Present fences (#234): a swapchain is destroyed only once its presents
+    // are done, known from a fence on each present.
+    VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT swapchain_m1{};
+    swapchain_m1.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT;
+    if (dev.surface_ != VK_NULL_HANDLE && instance_surface_maintenance1 &&
+        has_extension(available_device_exts, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 query{};
+        query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        query.pNext = &swapchain_m1;
+        vkGetPhysicalDeviceFeatures2(dev.physical_device_, &query);
+        if (swapchain_m1.swapchainMaintenance1 == VK_TRUE) {
+            device_exts.push_back(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+            dev.swapchain_maintenance1_ = true;
+        }
+    }
     // Profiling (R4), each enabled whenever offered: the driver's memory
     // budget for VMA, and calibrated timestamps for GPU zones in Tracy.
-    const auto available_device_exts = device_extensions(dev.physical_device_);
     if (has_extension(available_device_exts, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) {
         device_exts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
         dev.memory_budget_ = true;
@@ -560,6 +603,10 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     device_info.pNext = dev.device_fault_ ? static_cast<const void*>(&fault_features)
                                           : static_cast<const void*>(&features13);
+    if (dev.swapchain_maintenance1_) {
+        swapchain_m1.pNext = const_cast<void*>(device_info.pNext);
+        device_info.pNext = &swapchain_m1;
+    }
     device_info.queueCreateInfoCount = static_cast<std::uint32_t>(queue_infos.size());
     device_info.pQueueCreateInfos = queue_infos.data();
     device_info.enabledExtensionCount = static_cast<std::uint32_t>(device_exts.size());
@@ -680,6 +727,7 @@ Device& Device::operator=(Device&& other) noexcept {
         debug_messenger_ = std::exchange(other.debug_messenger_, VK_NULL_HANDLE);
         debug_message_fn_ = std::move(other.debug_message_fn_);
         surface_         = std::exchange(other.surface_, VK_NULL_HANDLE);
+        create_surface_  = std::exchange(other.create_surface_, CreateSurfaceFn{});
         physical_device_ = std::exchange(other.physical_device_, VK_NULL_HANDLE);
         device_          = std::exchange(other.device_, VK_NULL_HANDLE);
         queue_families_  = other.queue_families_;
@@ -703,6 +751,7 @@ Device& Device::operator=(Device&& other) noexcept {
         depth_clamp_ = other.depth_clamp_;
         simulate_missing_depth_clamp_ = other.simulate_missing_depth_clamp_;
         swapchain_mutable_format_ = other.swapchain_mutable_format_;
+        swapchain_maintenance1_ = other.swapchain_maintenance1_;
         simulate_missing_swapchain_mutable_format_ =
             other.simulate_missing_swapchain_mutable_format_;
         memory_budget_ = other.memory_budget_;

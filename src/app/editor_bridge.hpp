@@ -140,6 +140,9 @@ public:
 
     // ---- Frame hooks -------------------------------------------------------
     void begin_frame();
+    // The frame begun above will not be drawn (minimised, paused surface, no
+    // swapchain image): closes the UI frame so the next one can start.
+    void abandon_frame() { editor_.abandon_frame(); }
     void handle_ground_click();
     // `render` / `output`: the scene's render extent and the extent it is
     // upscaled to this frame (pixels), for the stats overlay and profiler.

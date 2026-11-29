@@ -60,8 +60,8 @@ only the GitHub repos do. To resume:
    [`FACTORY.md`](FACTORY.md), [`CYCLE.md`](CYCLE.md), `ROADMAP.md`, and
    [`RELEASING.md`](RELEASING.md) before any release work.
 2. List the open PRs and issues (REST works; `gh` GraphQL is refused in
-   cloud sessions): `gh api 'repos/tomerab1/quat-3d/pulls?state=open&per_page=100'`
-   and `gh api 'repos/tomerab1/quat-3d/issues?state=open&per_page=100'`
+   cloud sessions): `gh api 'repos/quat3d/quat-3d/pulls?state=open&per_page=100'`
+   and `gh api 'repos/quat3d/quat-3d/issues?state=open&per_page=100'`
    (the GitHub MCP `list_pull_requests` / `pull_request_read` tools work
    too). Same for `tomerab1/cozy-builder`.
 3. Resume each PR from **its branch and its PR body**: every body has

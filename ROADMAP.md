@@ -299,7 +299,7 @@ JSON-RPC over loopback TCP to the engine.
       Aaltonen 2015) on R12's pyramid (shared with R6).
     - [ ] R9.4.4 Far-cascade caching / staggered updates, if correct with
       moving casters.
-  - **R9.5 Placement along curves, on surfaces, masks and brushes**
+  - ✅ **R9.5 Placement along curves, on surfaces, masks and brushes**
     (design: [`docs/design/cozy-builder.md` §4.5](docs/design/cozy-builder.md#45-placement-along-curves-on-surfaces-and-brushes-r95)).
     Scatter domains beyond rect / circle: along a G18 spline or curve
     network (1D spacing with jitter, bands across the curve, tangent / normal
@@ -308,7 +308,11 @@ JSON-RPC over loopback TCP to the engine.
     (distance to curves, polygons, volumes; G19 paint channels); a
     `ScatterBrush` of replayable add / erase strokes, each seeded, so undo
     is popping a stroke. Deterministic as R9.2. *(needs G18.1, G19.1 for
-    paint masks)*
+    paint masks)* Done: `docs/scatter.md`; bit-identical on every platform.
+    The paint-mask input (`ScatterGround::paint`) and the surface resolver
+    (`ScatterSources::mesh`, for `DynamicMesh` ids) are in place; G19.1 and
+    R23.2 wire them to their stores when they land (`RemoteBridge`).
+    Raycast projection onto colliders (design §4.5) is not part of it.
 - [ ] **R10 — GPU compute migration.** Move data-parallel work to compute
   passes (CLAUDE.md "GPU compute first"):
   - ✅ **R10.1 Clustered light culling on the GPU.** (cycle 1) Phase 7.2 shipped a flat
@@ -365,14 +369,38 @@ JSON-RPC over loopback TCP to the engine.
     snow accumulation on upward-facing surfaces (normal + height, lowering
     the terrain's snowline) and cloud shadows on the sun (a cloud shadow
     map computed on the GPU), composed with R12's CSM, all in the deferred lighting path through Slang interfaces.
-  - [ ] **R13.2 Precipitation.** Rain / snow particles with an occlusion
+  - [x] **R13.2 Precipitation.** Rain / snow particles with an occlusion
     (rain-shadow) map, wind on particles, Lua `set_weather`, splashes and
     ripples, lightning. *(after R10.3 GPU particles and G7 Lua)* Also:
     weather transitions (eased changes), and with them anchor the wind
     lattice to the advected air: today a heading change rotates the gust /
     swirl lattices about the world origin, so far from it the gust fronts
     sweep sideways (integrate a 2D displacement in `WindAdvection` and keep
-    the along / across anisotropy local).
+    the along / across anisotropy local). Done: a camera-anchored toroidal
+    volume (near + mid layers) simulated in compute, Garg & Nayar streaks,
+    tumbling flakes, sleet from Dai's phase split, Tatarchuk's rain-occlusion
+    map (particles, wetness, puddles and snow stay out from under cover),
+    stateless splashes / snow puffs, puddle ripples, far sheets + haze,
+    Reed & Wyvill bolts with a flash through the lighting and thunder, eased
+    `WeatherTransition`s, Lua `weather.set` / remote `weather.strike` / MCP,
+    the `precipitation` render settings and per-camera `precipitation_view`;
+    the gust lattice is anchored to the advected air and cross-faded on
+    turns.
+    - [ ] **R13.2.1 Precipitation cost and cover history** (review of #169).
+      (a) Light each particle once: compute its radiance and occlusion in
+      `simulate_main` (or a parallel buffer) instead of in all six vertices
+      of its quad, and draw indexed 4-vertex quads; measure the draw, the
+      simulation and the 512² occlusion pass on real GPUs (a discrete GPU
+      and Apple silicon) against the 0.8 ms budget in
+      `precipitation_pass.hpp`. (b) A persistent, camera-scrolled
+      world-space cover / accumulation texture: integrate exposure × rate
+      with R13.1's wetting and drying time constants, so dry patches keep
+      their history when the wind turns, covered ground stays dry while
+      precipitation is disabled, and the map need not render once rain has
+      stopped (Ohlsson & Seipel 2004's accumulation buffer; shared with
+      R25.3's snow masks). (c) The occlusion map covers ±48 m: mid-layer
+      particles beyond it are never under cover. Grow it, or cascade it.
+      *(needs R13.2)*
   - [ ] **R13.3 Volumetrics.** Froxel volumetric fog + local fog volumes on
     R10.1's clusters, and a 2.5D volumetric cloud layer.
 - [ ] **R14 — Foliage.** Main + detail wind bending, two-sided foliage shading
@@ -575,6 +603,24 @@ JSON-RPC over loopback TCP to the engine.
     static colliders (boxes / convex / mesh, built on the job pool,
     owner = entity); navmesh dirty regions. No Vulkan types in the public
     API (P2). *(needs R9.2, R17; A6 #19 for emissive custom data)*
+    - [x] **R23.2.1** The store, staging-ring uploads with a per-frame
+      budget, frame-boundary swaps, region (vertex-range) updates, deferred
+      retirement; `DynamicMesh` resolved to a `MeshRenderer` (batching,
+      shadows, velocity, bounds, picking); generator specs in scene files;
+      static mesh colliders owned by the entity; codec, remote `geometry.*` /
+      `mesh.dynamic.*`, MCP tools, Lua `geometry`; the `village` showcase
+      scene ([`docs/geometry.md`](docs/geometry.md#dynamic-meshes)).
+    - [ ] **R23.2.2** Per-instance custom data (`vec4`) on `InstancedMesh`
+      and `DynamicMesh` for the material interface; stable instance ranges
+      per source key; box / convex collider modes and collider builds on
+      the job pool (mesh colliders build on the main thread today,
+      debounced until a mesh settles); per-vertex motion vectors across
+      version swaps and region updates; navmesh dirty regions; per-submesh
+      materials; generator-spec editing in the Inspector (its section shows
+      the mesh id, material and collider today); a per-poll work budget for
+      geometry requests (each is bounded, but many in one poll still add up
+      on the main thread); `SnapshotComponents` into the S9 registration
+      layout.
   - [ ] **R23.3 GPU-generated meshes.** Generator-registered Slang compute
     modules (A6 interface rules) writing vertex / index / instance buffers
     and indirect args from pooled buffers in a render-graph compute pass,
