@@ -393,6 +393,9 @@ values. Unknown fields are errors (they name the known fields).
 | `spline.offset` | `{entity, distance?, width_factor?, spacing?=0.25, trim?=true}` | `{closed, points:[[x,y,z]]}` |
 | `spline.network` | `{network, snap_radius?=0.25, straight_deg?=15}` | `{network, nodes:[{id, kind, position, ends:[{edge, at_start, direction:[x,z]}]}], edges:[{id, entity, spline_id, t0, t1, length, from, to}]}`; ids are 16 hex digits |
 | `spline.fit` | `{points:[[x,y,z] \| {position, straight?}], entity?, output?: "catmull_rom" \| "cubic_bezier", fit_tolerance?=0.1, jitter_tolerance?=0.05, sample_spacing?=0.25, corner_cos?=0.5, close_radius?=0.75, min_length?=0.25, width?=1, ground?=false}` | `{spline, closed, pieces}`, or with `entity` (written there, entity-local; network / id kept) the `spline.get` result plus `pieces` |
+| `scatter.stroke` | `{entity, centre:[x,z] (world), op?: "add" \| "erase", radius?=2, density?=0.5, strength?=1, seed?}` (adds a `scatter_brush` when absent; the centre is stored relative to the entity) | `{entity, strokes, seed}` — see [`scatter.md`](scatter.md) |
+| `scatter.undo` | `{entity, count?=1}` | `{entity, removed, strokes}` |
+| `scatter.info` | `{entity}` | `{entity, instances, generation, from_scatter, after_brush, masks, strokes, recent_strokes?, warning?}` (the last frame's generation) |
 | `input.actions` | `{action?}` | `{contexts:[{name, on_stack, exclusive, consume}], stack:[names], actions:[{name, type, context, trigger, bindings, value:[x,y], active, actuated, held_s}]}` — see [`input.md`](input.md) |
 | `input.inject` | `{action, value: bool \| number \| [x,y], frames?=1}` or `{action, clear:true}` | `{action, value, frames}`; the value replaces the bindings' for those frames and goes through the trigger |
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |
@@ -1059,7 +1062,11 @@ hint to call `sim.play`. Entities are ids or unique names.
   a new season (the dominant weight), season year or local day marks the
   season entity, and a new weather period (`weather_auto`: say clear to
   rain) marks the weather entity and the season. That is a few events per
-  in-game day. Not reported, by design: the simulation's continuous writes
+  in-game day. Scatter brush strokes (`scatter.stroke` /
+  `scatter.undo`, the Lua `scatter` table) report the entity's
+  `scatter_brush` once per stroke or undo that changes it; the placements
+  they regenerate on the next frame are derived output and are not reported
+  separately, like any scatter regeneration. Not reported, by design: the simulation's continuous writes
   (physics and animation syncing `Transform`, script `set_position` /
   velocities, the world clock, season and weather systems advancing time),
   which change every frame and are read with `debug_watch` /
