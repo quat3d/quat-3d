@@ -235,6 +235,14 @@ entt::entity find_season(const entt::registry& registry) {
     return entt::null;
 }
 
+std::optional<FrameSeason> frame_season(const entt::registry& r) {
+    const entt::entity e = find_season(r);
+    if (e == entt::null || !r.get<SeasonState>(e).enabled) return std::nullopt;
+    const SeasonSample* smp = r.try_get<SeasonSample>(e);
+    if (smp == nullptr) return std::nullopt;
+    return FrameSeason{.year_phase = static_cast<float>(smp->year_phase), .weights = smp->weights};
+}
+
 void season_system(entt::registry& r, float dt) {
     const entt::entity e = find_season(r);
     // Samples without an enabled season are stale (collected first: no

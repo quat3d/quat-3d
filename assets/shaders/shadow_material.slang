@@ -6,6 +6,8 @@
 //   * fragment_masked — glTF MASK casters into the depth cascades: the same
 //     alpha test as the GBuffer (lib/alpha_test.slang), so leaf cut-outs let
 //     the sun through;
+//   * fragment_seasonal — seasonal foliage casters (R25.2): the GBuffer's
+//     leaf drop (lib/seasonal.slang), so fallen leaves cast no shadow;
 //   * fragment_translucent — transmissive (glass) and alpha-blended casters
 //     into the translucency map instead of the depth cascades: each surface
 //     the light crosses multiplies its transmittance into rgb, alpha keeps the
@@ -34,6 +36,7 @@ import alpha_test;
 import csm;
 import instancing;
 import material;
+import seasonal;
 
 // Mirrors engine::renderer::ShadowMaterialPushConstants (64 bytes).
 struct PushConstants {
@@ -44,7 +47,7 @@ struct PushConstants {
     uint             pad_b;
     float4           to_light;  // xyz = unit direction toward the sun
     uint          cascade;
-    uint          pad0;
+    float         season_phase; // year phase for seasonal casters (< 0: no season)
     uint          pad1;
     uint          pad2;
 }
@@ -109,6 +112,40 @@ MaskedVsOut vertex_masked(MaskedVsIn input) {
 void fragment_masked(MaskedVsOut input) {
     float alpha = material_base_color(g_params, g_base_color, g_samp, input.uv).a;
     AlphaMasked::test(alpha, g_params.alpha_cutoff);
+}
+
+// Seasonal foliage casters (R25.2, lib/seasonal.slang): the alpha test, then
+// the same leaf drop as the GBuffer's fragment_seasonal, so fallen leaves
+// cast no shadow.
+struct SeasonalVsOut {
+    float4 clip : SV_Position;
+    float2 uv   : TEXCOORD0;
+    float3 object_pos : TEXCOORD1;
+    nointerpolation float instance_hash : TEXCOORD2;
+}
+
+[shader("vertex")]
+SeasonalVsOut vertex_seasonal(MaskedVsIn input) {
+    InstanceData inst = pc.instances[pc.visible[instance_index()].index];
+    SeasonalVsOut o;
+    o.clip = csm_mul(pc.cascades[0], pc.cascade, inst.world_position(input.position));
+    o.uv = input.uv;
+    o.object_pos = input.position;
+    o.instance_hash = seasonal_instance_hash(inst.world_position(float3(0.0, 0.0, 0.0)).xyz);
+    return o;
+}
+
+[shader("fragment")]
+void fragment_seasonal(SeasonalVsOut input) {
+    float alpha = material_base_color(g_params, g_base_color, g_samp, input.uv).a;
+    if ((g_params.flags & MATERIAL_ALPHA_MASK) != 0) {
+        AlphaMasked::test(alpha, g_params.alpha_cutoff);
+    }
+    SeasonInput s;
+    s.phase = pc.season_phase;
+    s.object_pos = input.object_pos;
+    s.instance_hash = input.instance_hash;
+    SeasonalFoliage::drop(g_params, s);
 }
 
 // Cosine-weighted hemispherical average of the dielectric Fresnel
