@@ -9,6 +9,7 @@
 #include <ImGuizmo.h> // must follow imgui.h
 
 #include "behavior_panel.hpp"
+#include "editor/mouse_look.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "shell/editor_shell.hpp"
 #include "vendor/imgui_impl_sdl3.h"
@@ -69,6 +70,8 @@ EditorLayer& EditorLayer::operator=(EditorLayer&& other) noexcept {
         destroy();
         initialized_ = std::exchange(other.initialized_, false);
         font_atlas_changed_ = other.font_atlas_changed_;
+        mouse_look_ = std::exchange(other.mouse_look_, false);
+        mouse_look_saved_flags_ = other.mouse_look_saved_flags_;
         shell_ = std::move(other.shell_);
     }
     return *this;
@@ -90,7 +93,18 @@ void EditorLayer::destroy() noexcept {
 }
 
 void EditorLayer::process_event(const SDL_Event& event) {
-    if (initialized_) ImGui_ImplSDL3_ProcessEvent(&event);
+    if (initialized_ && event_reaches_ui(event, mouse_look_)) ImGui_ImplSDL3_ProcessEvent(&event);
+}
+
+void EditorLayer::set_mouse_look(bool active, float x, float y) {
+    if (!initialized_ || active == mouse_look_) return;
+    mouse_look_ = active;
+    ImGuiIO& io = ImGui::GetIO();
+    if (active) {
+        mouse_look_saved_flags_ = begin_mouse_look(io);
+    } else {
+        end_mouse_look(io, mouse_look_saved_flags_, x, y);
+    }
 }
 
 void EditorLayer::set_theme(std::string_view name) {

@@ -23,6 +23,7 @@
 // fly_camera_events.cpp with the app's SDL code; keys come from the frame's
 // sampled engine::input::DeviceState, so tests hold keys without SDL.
 
+#include <array>
 #include <optional>
 
 #include <entt/entity/entity.hpp>
@@ -135,6 +136,9 @@ public:
     [[nodiscard]] engine::scene::CameraMatrices matrices(float aspect) const;
 
     [[nodiscard]] bool looking() const { return looking_; }
+    // Where the cursor was (window coordinates) when the current or last
+    // look began; the cursor is put back there when the look ends (#235).
+    [[nodiscard]] std::array<float, 2> look_anchor() const { return look_anchor_; }
 
     glm::vec3 pos{0.0F};
     float     yaw = 0.0F;
@@ -150,11 +154,15 @@ public:
     float     speed_scale = 1.0F; // editor toolbar's camera speed multiplier
 
 private:
+    // Leaves relative mouse mode and warps the cursor back to look_anchor_.
+    void end_look(SDL_Window* window);
+
     engine::scene::ClipRange auto_clip_{};
     float move_speed_ = 3.0F;
     bool  looking_ = false; // right mouse button held -> mouse-look active
     float look_dx_ = 0.0F;  // per-frame accumulated mouse-look delta
     float look_dy_ = 0.0F;
+    std::array<float, 2> look_anchor_{0.0F, 0.0F};
     ViewOwner    owner_ = ViewOwner::free_camera;
     entt::entity camera_entity_ = entt::null; // written by fly / follow / clip
 };

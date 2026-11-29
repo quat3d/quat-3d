@@ -458,8 +458,33 @@ bool Application::pump_events() {
     bool running = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        // Mouse look first: the right-button press that starts a look over
+        // the viewport, and everything until its release, belong to the
+        // camera, not to the UI (#235).
+        [[maybe_unused]] const bool was_looking = camera_.looking();
+        switch (event.type) {
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+        case SDL_EVENT_MOUSE_MOTION:
+        case SDL_EVENT_WINDOW_FOCUS_LOST: {
+            bool accept_clicks = true;
 #ifdef ENGINE_EDITOR
+            accept_clicks = editor_.camera_accepts_clicks();
+#endif
+            camera_.handle_event(event, platform_.window, accept_clicks);
+            break;
+        }
+        default:
+            break;
+        }
+#ifdef ENGINE_EDITOR
+        // The look owns the mouse from the press that starts it through the
+        // release that ends it: both stay off the UI (EditorLayer filters
+        // while its mouse look is set).
+        const auto anchor = camera_.look_anchor();
+        if (camera_.looking()) editor_.set_mouse_look(true, anchor[0], anchor[1]);
         editor_.process_event(event);
+        if (was_looking && !camera_.looking()) editor_.set_mouse_look(false, anchor[0], anchor[1]);
 #endif
         input_.process_event(event);
         switch (event.type) {
@@ -477,16 +502,6 @@ bool Application::pump_events() {
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             renderer_.request_swapchain_recreate();
             break;
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        case SDL_EVENT_MOUSE_BUTTON_UP:
-        case SDL_EVENT_MOUSE_MOTION: {
-            bool accept_clicks = true;
-#ifdef ENGINE_EDITOR
-            accept_clicks = editor_.camera_accepts_clicks();
-#endif
-            camera_.handle_event(event, platform_.window, accept_clicks);
-            break;
-        }
         default:
             break;
         }

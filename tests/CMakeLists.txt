@@ -39,7 +39,8 @@ target_compile_definitions(engine_tests PRIVATE
     $<TARGET_PROPERTY:KTX::ktx,INTERFACE_COMPILE_DEFINITIONS>)
 if(ENGINE_EDITOR)
     # imgui: the ImGui pass test builds its draw data in a private context.
-    target_link_libraries(engine_tests PRIVATE engine_editor imgui::imgui)
+    # SDL3: the fly-look capture test (#235) builds SDL events (no SDL_Init).
+    target_link_libraries(engine_tests PRIVATE engine_editor imgui::imgui SDL3::SDL3)
 endif()
 target_include_directories(engine_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
