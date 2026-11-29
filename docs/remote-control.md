@@ -1053,7 +1053,11 @@ hint to call `sim.play`. Entities are ids or unique names.
   Clock / Season / Climate inspectors and Sun / Time of Day / Weather
   sections) can move the world clock, its sun light, the season and the
   weather together, so they report all of them; `environment.set` reports
-  the sun it sets. Not reported, by design: the simulation's own writes
+  the sun it sets. The season system reports its discrete transitions:
+  a new season (the dominant weight), season year or local day marks the
+  season entity, and a new weather period (`weather_auto`: say clear to
+  rain) marks the weather entity and the season. That is a few events per
+  in-game day. Not reported, by design: the simulation's continuous writes
   (physics and animation syncing `Transform`, script `set_position` /
   velocities, the world clock, season and weather systems advancing time),
   which change every frame and are read with `debug_watch` /

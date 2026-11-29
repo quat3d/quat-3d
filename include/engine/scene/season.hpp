@@ -92,7 +92,8 @@ inline constexpr std::array<std::string_view, 4> k_season_names = {"spring", "su
 
 // Derived each tick (not saved).
 struct SeasonSample {
-    double year_phase = 0.0;
+    double       year_phase = 0.0;
+    std::int32_t year = 0; // the season year this sample is of
     // spring, summer, autumn, winter: Hann windows one season wide centred
     // on each season's middle; they overlap pairwise and sum to 1.
     std::array<float, 4> weights{};
@@ -138,6 +139,8 @@ struct SeasonSample {
 [[nodiscard]] double season_days(std::int32_t year, double phase);
 
 [[nodiscard]] std::array<float, 4> season_weights(double phase);
+// The season with the largest weight (the first on a tie).
+[[nodiscard]] Season dominant_season(const std::array<float, 4>& weights);
 
 // `clock.utc` moved to the local date whose Sun is at `phase` of season year
 // `year`, keeping the local time of day. Clamped to the supported years.

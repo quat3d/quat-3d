@@ -185,6 +185,9 @@ JSON-RPC over loopback TCP to the engine.
     `quat://` resources driven by them, rate limited (legacy
     `resources/subscribe` + `subscriptions/listen`, `list_changed` for the
     listed scripts and shaders).
+    - [x] **A11.2.1 Season transitions** (#206): the season system reports
+      its discrete transitions (season, year, local day, weather period) to
+      the change log; its continuous ticks stay unreported.
   - [ ] **A11.3 Jobs.** Engine `jobs.*` (list / get / cancel, progress) over
     the existing background work (`project.build`, `profile.capture`, nav
     bake), mapped to MCP tasks (SEP-2663) and progress notifications.
