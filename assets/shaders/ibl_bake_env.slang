@@ -6,6 +6,7 @@
 // background. The result feeds the irradiance + prefilter convolutions.
 
 import atmosphere;
+import hdr;        // hdr_store
 import ibl_common;
 import sky;
 
@@ -76,5 +77,6 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     } else {
         radiance = sky(dir, sun);
     }
-    g_out[uint3(px, face)] = float4(radiance * exp2(-e), e);
+    // The sun disc and bright emitters can exceed half range even scaled.
+    g_out[uint3(px, face)] = float4(hdr_store(radiance * exp2(-e)), e);
 }
