@@ -51,6 +51,8 @@
 #include "engine/renderer/gtao_pass.hpp"
 #include "engine/renderer/hdri_environment.hpp"
 #include "engine/renderer/hiz_pass.hpp"
+#include "engine/renderer/instance_lod.hpp"
+#include "engine/renderer/instance_lod_history.hpp"
 #include "engine/renderer/light_clusters.hpp"
 #include "engine/renderer/light_cull_pass.hpp"
 #include "engine/renderer/jitter.hpp"
@@ -502,6 +504,11 @@ private:
     std::shared_ptr<engine::renderer::ExposureState> exposure_state_;
     // The cascaded shadow map + GPU fit state, shared by both slots (R12).
     std::shared_ptr<engine::renderer::CsmShared>     csm_shared_;
+    // R9.4.2: stable LOD history slots of the instanced placements and the
+    // camera cull's history, shared by both slots (the casters' history is
+    // in csm_shared_).
+    engine::renderer::LodSlots                          lod_slots_;
+    std::shared_ptr<engine::renderer::InstanceLodHistory> mesh_lod_history_;
     std::array<DeferredFrame, k_frames_in_flight>    frames_;
 
     std::optional<engine::renderer::AtmospherePass> atmosphere_;

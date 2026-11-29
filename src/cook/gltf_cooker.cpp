@@ -1,6 +1,7 @@
 // glTF cook: parse + validate (the runtime's parse_gltf) -> material
 // rewrites -> meshes (mesh_cook.cpp) -> images (KTX2) -> one compacted binary buffer plus an
-// EXT_meshopt_compression fallback buffer -> export.
+// EXT_meshopt_compression fallback buffer -> export (+ QUAT_mesh_lod,
+// lod_extension.cpp).
 
 #include <algorithm>
 #include <cstring>
@@ -330,6 +331,7 @@ std::expected<CookStats, core::Error> cook_gltf(const fs::path& input, const fs:
     stats.primitives_skipped = geo->skipped;
     stats.triangles_before = geo->triangles_before;
     stats.triangles_after = geo->triangles_after;
+    stats.lod_triangles = geo->lod_triangles;
     if (auto ok = assemble(asset, *geo, *images, options.meshes, stats, extras.textures); !ok) {
         return std::unexpected(ok.error());
     }
@@ -344,6 +346,9 @@ std::expected<CookStats, core::Error> cook_gltf(const fs::path& input, const fs:
     if (written != fastgltf::Error::None) {
         return fail("writing '" + core::path_to_utf8(output) + "' failed: " +
                     std::string(fastgltf::getErrorMessage(written)));
+    }
+    if (auto ok = detail::write_lod_extension(output, binary, geo->lods); !ok) {
+        return std::unexpected(ok.error());
     }
     stats.output_bytes = file_bytes(output);
     if (!binary) stats.output_bytes += file_bytes(output.parent_path() / (std::filesystem::path(output.stem()) += ".bin"));
