@@ -566,6 +566,19 @@ JSON-RPC over loopback TCP to the engine.
     selection and culling, camera-relative precision, and a coarse far-field
     ring out to ≥ 30 km fed by R26.1's whole-world pass. Near tiles keep
     full detail and physics height fields; far rings are render-only.
+    - [x] **R26.2.1** CDLOD core (#183): CPU reference (selection, morph,
+      composite height over near tiles + camera-centred far-field levels,
+      `terrain::FarFieldSource` for R26.1), GPU selection + per-page min/max
+      pyramids in compute, one instanced patch mesh drawn indirectly per
+      bucket, camera-relative positions, shadow casters at the camera's
+      LOD, streamed tiles fading in/out, `horizon` CI scene. Grass now
+      samples tiles with the texel convention physics and the terrain use.
+    - [ ] **R26.2.2** Hi-Z occlusion of terrain patches against the previous
+      frame's pyramid (two-phase, Haar & Aaltonen 2015); today patches are
+      frustum- and distance-culled only.
+    - [ ] **R26.2.3** Reversed-Z (infinite far, D32F) engine-wide: with a
+      40 km horizon the standard-Z near plane (`view_clip.hpp`, far/50000)
+      grows to ~0.9 m for streamed worlds.
   - [ ] **R26.3 Terrain material layering.** Rule-based layer weights from
     slope, altitude, aspect, curvature, flow and deposition (R26.1 maps):
     bedrock with strata colour bands and triplanar projection on steep

@@ -135,7 +135,10 @@ public:
 
     // The frame's lattice origin and eye (tests, tools): set by prepare().
     [[nodiscard]] glm::ivec2 frame_origin() const { return frame_origin_; }
-    // Readback buffers of ring slot `slot` (tests): patches / offsets.
+    // Camera patches selected two frames ago (16x16 quads, 512 triangles
+    // each); nothing before the first frames or on a read failure.
+    [[nodiscard]] std::optional<std::uint32_t> patch_count() const;
+    // This frame's selection buffers (tests): patches / offsets.
     [[nodiscard]] const rhi::GpuBuffer& patches_buffer() const;
     [[nodiscard]] const rhi::GpuBuffer& offsets_buffer() const;
 

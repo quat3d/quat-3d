@@ -185,7 +185,8 @@ std::expected<void, core::Error> TerrainCdlod::create_slot(rhi::GpuAllocator& al
         !r) {
         return r;
     }
-    if (auto r = make(slot.offsets, views * sizeof(gpu::ViewOffsetsGpu), 0, false); !r) return r;
+    // Host-visible: patch_count() reads it back two frames later (1 KB).
+    if (auto r = make(slot.offsets, views * sizeof(gpu::ViewOffsetsGpu), 0, true); !r) return r;
     auto sel = detail::make_descriptor(*device_, allocator, *db_fns_, *select_);
     if (!sel) return std::unexpected(sel.error());
     slot.select_set = std::move(*sel);
@@ -433,6 +434,15 @@ void TerrainCdlod::draw(VkCommandBuffer cmd, std::uint32_t view, std::uint32_t b
         VkDeviceSize{view} * sizeof(gpu::ViewDrawsGpu) + VkDeviceSize{bucket} * sizeof(gpu::DrawCommandGpu);
     vkCmdDrawIndexedIndirect(cmd, ring_[ring_index_].draws.handle(), offset, 1,
                              sizeof(gpu::DrawCommandGpu));
+}
+
+std::optional<std::uint32_t> TerrainCdlod::patch_count() const {
+    // The oldest ring slot: its frame has completed (frames in flight < ring size).
+    const Slot& s = ring_[(ring_index_ + 1) % ring_.size()];
+    if (s.offsets.mapped() == nullptr || !s.offsets.invalidate_mapped()) return std::nullopt;
+    gpu::ViewOffsetsGpu out{};
+    std::memcpy(&out, s.offsets.mapped(), sizeof(out));
+    return out.total;
 }
 
 const rhi::GpuBuffer& TerrainCdlod::patches_buffer() const { return ring_[ring_index_].patches; }

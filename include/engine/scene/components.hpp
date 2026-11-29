@@ -25,7 +25,7 @@
 #include "engine/animation/inertialization.hpp"
 #include "engine/animation/skeleton.hpp"
 #include "engine/asset/asset_manager.hpp"
-#include "engine/terrain/cdlod.hpp"
+#include "engine/terrain/cdlod_config.hpp"
 #include "engine/terrain/generator.hpp"
 #include "engine/asset/material_params.hpp"
 #include "engine/core/error.hpp"

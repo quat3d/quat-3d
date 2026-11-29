@@ -124,7 +124,9 @@ RpcResult terrain_status(Context& ctx, const Json& params) {
                 {"bounds", std::move(bounds)},
                 {"far_field", Json{{"levels_loaded", s.far_levels_loaded},
                                    {"levels_wanted", s.far_levels_wanted},
-                                   {"horizon", s.horizon_m}}}};
+                                   {"horizon", s.horizon_m}}},
+                {"patches", s.patches},
+                {"triangles", static_cast<std::uint64_t>(s.patches) * 512U}};
 }
 
 } // namespace
@@ -138,7 +140,7 @@ void register_terrain_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_method("terrain.status",
                       "Terrain generation state: {present, entity, streaming, generating, "
                       "tiles_loaded, tiles_wanted, anchor, tile_size, bounds:{min, max} | null, "
-                      "far_field:{levels_loaded, levels_wanted, horizon}}.",
+                      "far_field:{levels_loaded, levels_wanted, horizon}, patches, triangles}.",
                       [ctx](const Json& p) { return terrain_status(*ctx, p); });
 }
 

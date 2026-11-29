@@ -11,6 +11,7 @@
 #include "engine/scene/component_registry.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/terrain/budget.hpp"
+#include "engine/terrain/cdlod.hpp"
 #include "engine/terrain/talus_relax.hpp"
 #include "scene/component_json_internal.hpp"
 

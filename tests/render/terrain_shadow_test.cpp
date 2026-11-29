@@ -78,13 +78,14 @@ std::expected<Pair, Error> render(quat::test::GpuContext& g) {
         rhi::RenderGraph graph(pool);
         auto gbuffer = mesh->add_to_graph(graph, k_extent, cam.view_proj, draws);
         if (!gbuffer) return std::unexpected(gbuffer.error());
+        // R26.2: the terrain selects its casters with the frame's selection,
+        // so the caster volume goes to add_to_graph.
+        const glm::mat4 cull = r::caster_cull_view_proj(view, csm, r::shadow_map_size);
         terrain->add_to_graph(graph, *gbuffer, k_extent, cam.view_proj, cam.position, k_anchor,
-                              1000.0F);
+                              1000.0F, glm::radians(60.0F), &cull);
         std::vector<r::ShadowCasterFn> extra;
         if (with == 1) {
-            extra.push_back(terrain->shadow_casters(r::caster_cull_view_proj(view, csm,
-                                                                             r::shadow_map_size),
-                                                    cam.position, k_anchor));
+            extra.push_back(terrain->shadow_casters(cull, cam.position, k_anchor));
             if (!extra.back()) return std::unexpected(Error{"terrain produced no casters"});
         }
         auto shadows = shadow->add_to_graph(graph, view, csm, nullptr, r::batch_draws(draws),

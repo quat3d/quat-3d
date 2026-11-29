@@ -7,6 +7,10 @@
 // 128 km at 1025², with 2 km tiles), placed on the CDLOD lattice
 // (height_pages.hpp) so their texels line up with the near tiles'. They are
 // render-only: physics, navigation and grass keep reading the near tiles.
+// The nested camera-centred levels, each a fixed texel count over a larger
+// extent and blended into the next at its border, follow geometry clipmaps
+// (F. Losasso & H. Hoppe, "Geometry Clipmaps: Terrain Rendering Using Nested
+// Regular Grids", SIGGRAPH 2004), here as the height source of CDLOD.
 //
 // Where the heights come from is a FarFieldSource. R26.1's whole-world pass
 // plugs in there; until it lands, GeneratorFarField evaluates the existing

@@ -161,6 +161,7 @@ struct TerrainStatus {
     std::uint32_t far_levels_loaded = 0;
     std::uint32_t far_levels_wanted = 0;
     float         horizon_m = 0.0F;
+    std::uint32_t patches = 0; // CDLOD patches drawn for the camera (512 triangles each)
 };
 
 // A render.screenshot request. With `camera`, the application renders one

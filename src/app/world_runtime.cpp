@@ -102,6 +102,7 @@ std::optional<float> WorldRuntime::local_ground_height(float lx, float lz) const
 
 engine::remote::TerrainStatus WorldRuntime::terrain_status() const {
     engine::remote::TerrainStatus s;
+    if (terrain_pass_.cdlod().valid()) s.patches = terrain_pass_.cdlod().patch_count().value_or(0);
     const auto grow = [&s](const glm::vec3& lo, const glm::vec3& hi) {
         s.bounds_min = s.has_bounds ? glm::min(s.bounds_min, lo) : lo;
         s.bounds_max = s.has_bounds ? glm::max(s.bounds_max, hi) : hi;

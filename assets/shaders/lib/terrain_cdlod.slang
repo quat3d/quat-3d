@@ -223,13 +223,41 @@ public float cdlod_source_step<D : ICdlodData>(D d, CdlodHeader h, float2 p) {
     return h.far_count > 0 ? d.page(d.far_page(h.far_count - 1)).step : 1.0;
 }
 
-// World-space normal of H at `p` from central differences `e` lattice units apart.
+// Central differences (h(p - e x) - h(p + e x), h(p - e z) - h(p + e z)) of one page.
+float2 cdlod_page_diff<D : ICdlodData>(D d, CdlodHeader h, uint slot, float2 p, float e) {
+    return float2(cdlod_page_sample(d, h, slot, p - float2(e, 0.0)) -
+                      cdlod_page_sample(d, h, slot, p + float2(e, 0.0)),
+                  cdlod_page_sample(d, h, slot, p - float2(0.0, e)) -
+                      cdlod_page_sample(d, h, slot, p + float2(0.0, e)));
+}
+
+// World-space normal of H at `p` from central differences `e` lattice units
+// apart. The blend weights (near window, far levels) are taken at `p` and held
+// over the stencil — they vary over hundreds of metres, the stencil spans a
+// few texels — so each source is differenced once instead of evaluating the
+// whole composite four times.
 public float3 cdlod_normal<D : ICdlodData>(D d, CdlodHeader h, float2 p, float e) {
-    const float hl = cdlod_height(d, h, p - float2(e, 0.0));
-    const float hr = cdlod_height(d, h, p + float2(e, 0.0));
-    const float hd = cdlod_height(d, h, p - float2(0.0, e));
-    const float hu = cdlod_height(d, h, p + float2(0.0, e));
-    return normalize(float3(hl - hr, 2.0 * e * h.quad_m, hd - hu));
+    const bool far = (h.flags & CDLOD_FLAG_FAR_FIELD) != 0 && h.far_count > 0;
+    const float w = far ? cdlod_near_weight(d, h, p) : 1.0;
+    float2 g = float2(0.0);
+    if (w > 0.0) {
+        const int slot = cdlod_tile_slot(d, h, cdlod_tile_of(h, p));
+        if (slot >= 0) g = cdlod_page_diff(d, h, uint(slot), p, e);
+    }
+    if (w < 1.0) {
+        float2 gf = cdlod_page_diff(d, h, d.far_page(h.far_count - 1), p, e);
+        for (int k = int(h.far_count) - 2; k >= 0; --k) {
+            const uint slot = d.far_page(uint(k));
+            const CdlodPage pg = d.page(slot);
+            const float2 lo = float2(pg.origin - h.origin);
+            const float2 inside = min(p - lo, (lo + pg.extent) - p);
+            const float v = cdlod_smooth01(pg.extent * h.far_band_fraction, min(inside.x, inside.y));
+            if (v <= 0.0) continue;
+            gf = lerp(gf, cdlod_page_diff(d, h, slot, p, e), v);
+        }
+        g = lerp(gf, g, w);
+    }
+    return normalize(float3(g.x, 2.0 * e * h.quad_m, g.y));
 }
 
 public struct CdlodVertex {

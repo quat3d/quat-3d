@@ -115,7 +115,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   thermal erosion, with steep faces relaxed to the talus angle by a multigrid
   solver) are synthesised on the GPU in milliseconds, with the deterministic
   CPU generator as fallback and reference; one memory budget bounds the
-  resolution x streaming radius of a world
+  resolution x streaming radius of a world;
+  CDLOD rendering (GPU quadtree selection, distance morphing, one instanced
+  patch mesh drawn indirectly) with a far field of coarse levels that takes
+  streamed worlds out to a 40 km horizon
 - Dense grass generated on the GPU every frame around the camera (slope /
   height limits, distance level of detail, no popping); with weather it bends
   in a global wind field computed on the GPU: gust fronts sweep across the

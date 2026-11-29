@@ -121,6 +121,12 @@ pub struct TerrainStatus {
     /// Far-field levels `{levels_loaded, levels_wanted, horizon}` (R26.2).
     #[serde(default)]
     pub far_field: Option<Value>,
+    /// Terrain patches drawn for the camera (CDLOD).
+    #[serde(default)]
+    pub patches: Option<u64>,
+    /// Terrain triangles drawn for the camera.
+    #[serde(default)]
+    pub triangles: Option<u64>,
 }
 
 /// `physics_get_gravity` and `physics_set_gravity`.
