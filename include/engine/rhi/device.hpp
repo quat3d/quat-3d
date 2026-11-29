@@ -97,10 +97,18 @@ public:
         bool count = false;
     };
     [[nodiscard]] IndirectCaps indirect_caps() const {
-        return simulate_no_indirect_ ? IndirectCaps{} : indirect_caps_;
+        if (!simulate_indirect_) return indirect_caps_;
+        return {indirect_caps_.first_instance && simulated_indirect_.first_instance,
+                indirect_caps_.multi_draw && simulated_indirect_.multi_draw,
+                indirect_caps_.count && simulated_indirect_.count};
     }
-    // Tests: behave as a device without any of the indirect-draw features.
-    void simulate_missing_indirect(bool missing) { simulate_no_indirect_ = missing; }
+    // Tests: behave as a device offering only the indirect-draw features set
+    // in `caps` (of those it has); simulate_all_indirect() restores them.
+    void simulate_indirect_caps(const IndirectCaps& caps) {
+        simulated_indirect_ = caps;
+        simulate_indirect_ = true;
+    }
+    void simulate_all_indirect() { simulate_indirect_ = false; }
     // Sampled-texture capabilities of this device (see TransferContext).
     [[nodiscard]] const TextureCaps& texture_caps() const {
         return texture_caps_;
@@ -139,6 +147,10 @@ public:
     // VK_EXT_memory_budget, enabled whenever offered: VMA then reports the
     // driver's per-heap budget and usage instead of estimates (R4).
     [[nodiscard]] bool memory_budget() const { return memory_budget_; }
+    // VK_EXT_device_fault with its deviceFault feature, enabled whenever
+    // offered: after VK_ERROR_DEVICE_LOST, vkGetDeviceFaultInfoEXT describes
+    // what faulted (issue #110; optional diagnostics only).
+    [[nodiscard]] bool device_fault() const { return device_fault_; }
     // Which calibrated-timestamps extension is enabled (whenever offered),
     // for correlating GPU and CPU timestamps (R4 GPU profiling).
     enum class CalibratedTimestamps : std::uint8_t { none, khr, ext };
@@ -185,7 +197,8 @@ private:
     float                    max_sampler_anisotropy_ = 0.0F;
     bool                     independent_blend_ = false;
     IndirectCaps             indirect_caps_{};
-    bool                     simulate_no_indirect_ = false;
+    IndirectCaps             simulated_indirect_{};
+    bool                     simulate_indirect_ = false;
     TextureCaps              texture_caps_{};
     DescriptorBackend        descriptor_backend_ = DescriptorBackend::ext_descriptor_buffer;
     bool                     storage_image_extended_formats_ = false;
@@ -195,6 +208,7 @@ private:
     bool                     swapchain_mutable_format_ = false;
     bool                     simulate_missing_swapchain_mutable_format_ = false;
     bool                     memory_budget_ = false;
+    bool                     device_fault_ = false;
     CalibratedTimestamps     calibrated_timestamps_ = CalibratedTimestamps::none;
 };
 

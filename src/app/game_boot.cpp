@@ -163,6 +163,11 @@ void apply_game_boot(const GameBoot& boot, AppConfig& config) {
     config.shader_hot_reload = false;
     config.remote_allowed = boot.config == PackageConfig::development;
     config.editor_ui = false;
+    // The game owns its camera. The debug free camera (game.json, or
+    // QUAT_FREE_CAMERA already in `config`) is a development aid: a shipping
+    // package never hands the view to it.
+    config.debug_free_camera = boot.config == PackageConfig::development &&
+                               (p.debug_free_camera || config.debug_free_camera);
     config.game = boot.game;
 }
 

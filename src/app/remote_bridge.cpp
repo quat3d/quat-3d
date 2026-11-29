@@ -25,6 +25,7 @@
 #include "app/app_config.hpp"
 #include "app/asset_root.hpp"
 #include "app/build_service.hpp"
+#include "app/module_methods.hpp"
 #include "app/nav_bake.hpp"
 #include "engine/asset/asset_manager.hpp"
 #include "engine/core/event_ring.hpp"
@@ -129,6 +130,7 @@ struct RemoteBridge::Impl {
     std::size_t                            frame_next = 0;
     float                                  frame_last_ms = 0.0F;
     std::optional<std::uint32_t>           draws;
+    std::array<std::uint32_t, 4>           resolution{}; // render w/h, output w/h
 
     // ---- Helpers ------------------------------------------------------------
 
@@ -172,18 +174,39 @@ struct RemoteBridge::Impl {
 #if !defined(QUAT_SHIPPING)
     // ---- WorldServices ----------------------------------------------------------
 
+    [[nodiscard]] ViewOwner view_owner() const {
+        return t.cam_owner != nullptr ? *t.cam_owner : ViewOwner::free_camera;
+    }
+
     [[nodiscard]] remote::CameraPose camera_get() const {
         remote::CameraPose p;
+        if (view_owner() == ViewOwner::game) {
+            // The game's camera as it renders: its own pose, lens and authored
+            // clip planes (the fly camera is not the view).
+            if (const auto view = active_camera_view(t.scene->registry())) {
+                p.position = view->position;
+                p.yaw_deg = glm::degrees(view->yaw);
+                p.pitch_deg = glm::degrees(view->pitch);
+                p.fov_deg = glm::degrees(view->fov_y);
+                p.lens = view->lens;
+                p.near_m = view->near_z;
+                p.far_m = view->far_z;
+                return p;
+            }
+        }
         p.position = *t.cam_pos;
         p.yaw_deg = glm::degrees(*t.cam_yaw);
         p.pitch_deg = glm::degrees(*t.cam_pitch);
         p.fov_deg = glm::degrees(*t.cam_fov_y);
         if (t.cam_lens != nullptr) p.lens = *t.cam_lens;
 #ifndef ENGINE_EDITOR
-        // Without the editor the view renders through the scene camera: report
-        // its lens, so camera.set (which merges into this pose) writes the
-        // authored lens back instead of the fly camera's defaults.
-        p.lens = engine::scene::active_camera_lens(t.scene->registry(), p.lens);
+        // Without the editor the view renders through the scene camera the fly
+        // camera drives: report its lens, so camera.set (which merges into
+        // this pose) writes the authored lens back instead of the fly camera's
+        // defaults. The debug free view renders with the fly camera's lens.
+        if (view_owner() == ViewOwner::free_camera) {
+            p.lens = engine::scene::active_camera_lens(t.scene->registry(), p.lens);
+        }
 #endif
         if (t.cam_near_override != nullptr) p.near_override = *t.cam_near_override;
         if (t.cam_far_override != nullptr) p.far_override = *t.cam_far_override;
@@ -196,7 +219,8 @@ struct RemoteBridge::Impl {
         return p;
     }
 
-    void camera_set(const remote::CameraPose& p) {
+    std::expected<void, Error> camera_set(const remote::CameraPose& p) {
+        if (auto ok = check_remote_view_control(view_owner()); !ok) return ok;
         *t.cam_pos = p.position;
         *t.cam_yaw = glm::radians(p.yaw_deg);
         *t.cam_pitch = glm::radians(glm::clamp(p.pitch_deg, -89.0F, 89.0F));
@@ -209,13 +233,12 @@ struct RemoteBridge::Impl {
         // (take_camera_cut) and resets it before the next gather.
         camera_cut = camera_cut || p.cut;
 #ifndef ENGINE_EDITOR
-        // Without the editor the view renders through the scene camera.
-        entt::registry& r = t.scene->registry();
-        if (const entt::entity cam = engine::scene::find_active_camera(r); cam != entt::null) {
-            r.get<engine::scene::Camera>(cam).fov_y = *t.cam_fov_y;
-            if (t.cam_lens != nullptr) r.get<engine::scene::Camera>(cam).lens = *t.cam_lens;
+        // Without the editor the view may render through the scene camera.
+        if (t.cam_lens != nullptr) {
+            sync_remote_view_to_scene(t.scene->registry(), view_owner(), *t.cam_fov_y, *t.cam_lens);
         }
 #endif
+        return {};
     }
 
     std::expected<void, Error> load_scene(const std::filesystem::path& path) {
@@ -264,6 +287,10 @@ struct RemoteBridge::Impl {
         }
         fs.avg_ms = frame_count > 0 ? sum / static_cast<float>(frame_count) : 0.0F;
         fs.draws = draws;
+        fs.render_width = resolution[0];
+        fs.render_height = resolution[1];
+        fs.output_width = resolution[2];
+        fs.output_height = resolution[3];
         fs.resident_bytes = resident_bytes();
         return fs;
     }
@@ -315,7 +342,7 @@ struct RemoteBridge::Impl {
         remote::WorldServices s;
         s.project_root = [this] { return t.project_root; };
         s.camera_get = [this] { return camera_get(); };
-        s.camera_set = [this](const remote::CameraPose& p) { camera_set(p); };
+        s.camera_set = [this](const remote::CameraPose& p) { return camera_set(p); };
         s.render_settings = t.render_settings;
         s.wind_clock = t.wind_clock;
         if (t.play != nullptr) {
@@ -353,6 +380,7 @@ struct RemoteBridge::Impl {
         };
         s.physics_control = [this] { return physics_world(); };
         s.event_ring = &engine::core::event_ring();
+        s.scene_event_ring = &engine::core::scene_event_ring();
         s.game_project = [this]() -> std::optional<remote::GameProjectInfo> {
             if (t.game == nullptr) return std::nullopt;
             return remote::GameProjectInfo{t.game->root, t.game->project};
@@ -488,6 +516,10 @@ struct RemoteBridge::Impl {
         open_material_shaders();
         // The server lives in this Impl (stable address), as batching requires.
         remote::register_world_commands(*server, *t.scene, services());
+        if (t.modules != nullptr) {
+            install_module_methods(*server, *t.modules, *t.scene, [this] { return physics_world(); },
+                                   t.frame_counter);
+        }
     }
 
 #endif // !QUAT_SHIPPING
@@ -651,6 +683,10 @@ std::optional<engine::remote::CameraPose> RemoteBridge::screenshot_view() {
 
 void RemoteBridge::note_draws(std::size_t draws) {
     impl_->draws = static_cast<std::uint32_t>(std::min<std::size_t>(draws, UINT32_MAX));
+}
+
+void RemoteBridge::note_resolution(VkExtent2D render, VkExtent2D output) {
+    impl_->resolution = {render.width, render.height, output.width, output.height};
 }
 
 engine::core::StderrCapture capture_stderr_for_remote(bool editor_console) {

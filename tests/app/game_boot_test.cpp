@@ -77,6 +77,36 @@ TEST(GameBoot, DevelopmentPackagesAllowRemoteControl) {
     EXPECT_TRUE(config.remote_allowed);
 }
 
+TEST(GameBoot, TheGameOwnsItsCameraUnlessADevelopmentBuildAsks) {
+    // Default: the free-fly camera never takes a game's view.
+    quat::test::TempProject data("quat_boot_cam");
+    write_game(data);
+    write_manifest(data, project::PackageConfig::development);
+    auto boot = resolve_game_boot({.game_override = std::nullopt, .data_root = data.path()});
+    ASSERT_OK(boot);
+    quat::app::AppConfig config;
+    quat::app::apply_game_boot(*boot, config);
+    EXPECT_FALSE(config.debug_free_camera);
+
+    // QUAT_FREE_CAMERA (already in the config) or game.json turn it on in
+    // a development package ...
+    config = {};
+    config.debug_free_camera = true;
+    quat::app::apply_game_boot(*boot, config);
+    EXPECT_TRUE(config.debug_free_camera);
+    boot->game.project.debug_free_camera = true;
+    config = {};
+    quat::app::apply_game_boot(*boot, config);
+    EXPECT_TRUE(config.debug_free_camera);
+
+    // ... and a shipping package ignores both.
+    boot->config = project::PackageConfig::shipping;
+    config = {};
+    config.debug_free_camera = true;
+    quat::app::apply_game_boot(*boot, config);
+    EXPECT_FALSE(config.debug_free_camera);
+}
+
 TEST(GameBoot, QuatGameOverridesTheDataRoot) {
     quat::test::TempProject engine_root("quat_boot_engine");
     quat::test::TempProject game("quat_boot_game");

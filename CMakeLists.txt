@@ -30,6 +30,18 @@ if(ENGINE_PROFILE)
     list(APPEND VCPKG_MANIFEST_FEATURES "profiling")
 endif()
 
+# Cook-time SPIR-V validation (#136): every cooked .spv goes through
+# `spirv-val --target-env vulkan1.3` and an invalid module fails the build,
+# on every OS, instead of only where a recent validation layer runs. spirv-val
+# comes from the vcpkg manifest feature `shader-validation` (SPIRV-Tools at
+# the baseline, a host tool), so all platforms check with the same version.
+# CI turns it on; see cmake/CompileShaders.cmake.
+option(ENGINE_VALIDATE_SHADERS
+    "Run spirv-val --target-env vulkan1.3 on every cooked shader (fails the build)" OFF)
+if(ENGINE_VALIDATE_SHADERS)
+    list(APPEND VCPKG_MANIFEST_FEATURES "shader-validation")
+endif()
+
 project(quat_3d
     VERSION 0.1.0
     DESCRIPTION "Modular data-driven C++23 game engine"
@@ -142,6 +154,7 @@ find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(fastgltf CONFIG REQUIRED)
+find_package(simdjson CONFIG REQUIRED)   # glTF extras (fastgltf's parser; R25.2)
 find_package(Ktx CONFIG REQUIRED)            # KTX2 + Basis Universal (R17)
 find_package(meshoptimizer CONFIG REQUIRED)  # mesh codecs / optimisation (R17)
 find_package(Stb REQUIRED)
@@ -211,9 +224,11 @@ add_subdirectory(src/rhi)
 add_subdirectory(src/asset)
 add_subdirectory(src/animation)
 add_subdirectory(src/astro)
+add_subdirectory(src/geometry)
 add_subdirectory(src/physics)
 add_subdirectory(src/scene)
 add_subdirectory(src/script)
+add_subdirectory(src/game)
 add_subdirectory(src/cook)
 add_subdirectory(src/terrain)
 add_subdirectory(src/weather)
@@ -234,13 +249,14 @@ add_subdirectory(tools/asset-gen)
 # ---------------------------------------------------------------------------
 # Tests (GoogleTest) — see tests/CMakeLists.txt. `ctest --test-dir build/<preset>`.
 # ---------------------------------------------------------------------------
+# Included before tests/: it finds slangc / spirv-val, which tests/ uses too.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompileShaders.cmake)
 enable_testing()
 add_subdirectory(tests)
 
 # ---------------------------------------------------------------------------
 # Offline shader cooking: assets/shaders/*.slang -> cooked/shaders/*.{spv,json}
 # ---------------------------------------------------------------------------
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompileShaders.cmake)
 add_shader_compilation(shaders)
 add_dependencies(game shaders)
 add_dependencies(quat-player shaders)
@@ -256,3 +272,14 @@ endif()
 # package, the toolchain file and the SDK tools. See docs/sdk.md.
 # ---------------------------------------------------------------------------
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Quat3dInstall.cmake)
+
+# ---------------------------------------------------------------------------
+# In-tree samples (ROADMAP P4 / G17.1): leaves built like games in their own
+# repositories, against the quat3d:: targets and Quat3dGame.cmake only. The
+# engine never depends on them (layering_check); CI also configures with
+# QUAT_BUILD_SAMPLES=OFF to prove it.
+# ---------------------------------------------------------------------------
+option(QUAT_BUILD_SAMPLES "Build the in-tree sample games" ${PROJECT_IS_TOP_LEVEL})
+if(QUAT_BUILD_SAMPLES)
+    add_subdirectory(games/coin-collector)
+endif()

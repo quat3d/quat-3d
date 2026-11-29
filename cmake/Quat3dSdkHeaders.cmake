@@ -31,6 +31,18 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/core/sim_clock.hpp
     engine/core/spring.hpp
     engine/core/utf8_path.hpp
+    engine/game/fields.hpp
+    engine/game/json_schema.hpp
+    engine/game/module.hpp
+    engine/game/module_set.hpp
+    engine/game/player.hpp
+    engine/geometry/mesh_data.hpp
+    engine/geometry/mesh_ops.hpp
+    engine/geometry/polygon.hpp
+    engine/geometry/stone.hpp
+    engine/geometry/straight_skeleton.hpp
+    engine/geometry/sweep.hpp
+    engine/geometry/triangulate.hpp
     engine/input/action_map.hpp
     engine/input/actions.hpp
     engine/input/device_state.hpp
@@ -41,6 +53,7 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/scene/camera_rig.hpp
     engine/scene/component_json.hpp
     engine/scene/component_registry.hpp
+    engine/scene/field_table.hpp
     engine/scene/components.hpp
     engine/scene/ground_placement.hpp
     engine/scene/navigation.hpp
@@ -48,6 +61,8 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/scene/scene.hpp
     engine/scene/scene_io.hpp
     engine/scene/spline.hpp
+    engine/scene/terrain_edits.hpp
+    engine/script/module_bind.hpp
     engine/spline/curve.hpp
     engine/spline/frames.hpp
     engine/spline/ground.hpp
@@ -55,6 +70,7 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/spline/queries.hpp
     engine/spline/spline.hpp
     engine/spline/stroke.hpp
+    engine/terrain/edits.hpp
     engine/terrain/heightmap.hpp)
 
 set(QUAT3D_SDK_SUPPORT_HEADERS
@@ -65,6 +81,7 @@ set(QUAT3D_SDK_SUPPORT_HEADERS
     engine/animation/skeleton.hpp
     engine/animation/two_bone_ik.hpp
     engine/asset/asset_manager.hpp
+    engine/asset/mesh_types.hpp
     engine/asset/material_params.hpp
     engine/audio/audio_types.hpp
     engine/nav/navmesh.hpp

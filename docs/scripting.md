@@ -43,6 +43,9 @@ the remote API / MCP, `scene.update {entity, components: {script: {path:
   on `self` is per-entity state. Callbacks not defined on `self` are looked up
   on the script's table.
 - Paths are relative to `assets/scripts/` and use `/`: `"coin_collector/coin.lua"`.
+- `require("<name>")` of a game's native Lua module (G17.1,
+  [`game-modules.md`](game-modules.md)) returns the module's functions instead
+  of loading a file.
 - `require("lib.util")` (or `"lib/util"`) loads `assets/scripts/lib/util.lua`
   once and returns what it returns. Nothing outside `assets/scripts/` can be
   loaded.
@@ -181,7 +184,7 @@ and values are exactly those of the remote API / MCP component reference
 | `e:remove(name)` | Remove it (`transform` cannot be removed); returns whether it was there. |
 
 ```lua
-e:set("point_light", { color = vec3(1, 0.6, 0.2), radius = 6, intensity = 4 })
+e:set("point_light", { color = vec3(1, 0.6, 0.2), radius = 6, lumens = 800 })
 e:set("primitive", { color = "#ff0000" })        -- recolour
 local body = e:get("rigidbody")                   -- { motion = "dynamic", mass = 1.0 }
 ```
@@ -243,6 +246,32 @@ local coin = scene.spawn({
 the closest hit as `{ entity, point, normal, distance, sensor }` (`entity` is
 `nil` for terrain and other unowned bodies) or `nil`. `max_distance`
 defaults to 1000 m; sensors are skipped unless `include_sensors` is true.
+
+## `terrain`
+
+The terrain's edit stamps (G19.1, [`terrain-edits.md`](terrain-edits.md)),
+world space, the same fields as the remote `terrain.edit.*` commands:
+
+```lua
+local plinth = terrain.edit.add({ shape = "polygon",
+    points = { {10, 4}, {18, 4}, {18, 10}, {10, 10} }, radius = 1, falloff = 3,
+    op = "flatten", height = 22.5 })
+local path = terrain.edit.add({ shape = "capsule", points = { {0, 0}, {12, 3}, {25, 2} },
+    radius = 1.2, op = "paint", channel = "grass", value = 0 })
+terrain.edit.update(plinth, { height = 23 })
+```
+
+| Function | Returns |
+|---|---|
+| `terrain.edit.add(stamp, before?)` | the new stamp's id (inserted before stamp `before` when given) |
+| `terrain.edit.update(id, fields)` | nothing; the other fields are kept |
+| `terrain.edit.remove(id)` | `true` when a stamp was removed |
+| `terrain.edit.list()` | the stamps in order, each with its `id` |
+| `terrain.edit.clear()` | how many stamps were removed |
+
+A bad field raises an error naming it (`shape: expected one of circle,
+capsule, polygon`); without a terrain every call errors. Edits apply on the
+next frame.
 
 ## `input`
 
@@ -307,6 +336,8 @@ end
 | `time.fixed_delta()` | The fixed step of `on_fixed_update` (1/60). |
 | `time.clock()` | The scene's world clock and sky as a table: `datetime`, `latitude_deg`, `longitude_deg`, `time_scale`, `enabled`, …, `sun` / `moon` (`azimuth_deg` compass bearing, `elevation_deg`, `direction` vec3, `illuminated_fraction`, `phase`, sunrise / sunset / moonrise / moonset times). The same fields as the remote `time.get` ([`remote-control.md`](remote-control.md#world-clock-roadmap-r221)); `in_scene` is false while the scene has no clock. |
 | `time.set_clock{...}` | Change the clock (creating it if needed): any of `datetime`, `local_time` (`"hh:mm"`), `utc_offset_h`, `latitude_deg`, `longitude_deg`, `north_offset_deg`, `time_scale`, `fixed_day`, `enabled`, `drive_sun`, `sun_intensity`. Unknown or out-of-range fields raise an error; nothing changes then. Returns `time.clock()`. |
+| `season.get()` | The scene's season as a table: `mode`, `year_phase` (0 = local spring equinox), `season`, `weights`, `day_length_h`, `climate`, `weather`, … The same fields as the remote `season.get` ([`remote-control.md`](remote-control.md#seasons-roadmap-r251)); `in_scene` is false while the scene has no season. |
+| `season.set{...}` | Change the season (creating it if needed): any `season.set` field, e.g. `{mode = "manual", season = "autumn"}` or `{weather_preset = "storm"}`. Unknown or out-of-range fields raise an error; nothing changes then. Returns `season.get()`. |
 | `time.skip(hours)` | Move the clock by `hours` (negative goes back, at most ten years). Raises an error without a clock. Returns `time.clock()`. |
 | `print(...)` | Log at level `info`, category `script`, prefixed with the script path. |
 | `log.debug(...)`, `log.info(...)`, `log.warn(...)`, `log.error(...)` | Log at that level. |

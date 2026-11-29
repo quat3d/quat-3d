@@ -54,9 +54,32 @@ SCENE_TABLE=(
   "sunrise|30|QUAT_NO_UI=1 QUAT_TIME=2026-06-21T06:10:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, June solstice, 06:10 (sun 2.5° up, north-east)"
   "noon|30|QUAT_NO_UI=1 QUAT_TIME=2026-06-21T13:52:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, June solstice, solar noon (sun 64.6° up, south)"
   "sunset|30|QUAT_NO_UI=1 QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, June solstice, 21:35 (sun 2.5° up, north-west)"
+  # Night sky (R22.2.1): civil twilight with the first stars and a half moon,
+  # and a moonless night (new moon below the horizon). A moonlit row comes
+  # with the Moon as a light (R22.2.2). The night row is the mountain scene
+  # file (sky light only), so the frame shows what the night sky alone lights;
+  # the showcase's 800 lm fill lamps would set its exposure instead.
+  "twilight|30|QUAT_NO_UI=1 QUAT_TIME=2026-06-21T22:30:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, June solstice, 22:30 (civil twilight, sun 4.8° down; half moon 27° up)"
+  "night|30|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/mountain_forest.json QUAT_TIME=2026-12-09T23:00:00+01:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, 2026-12-09 23:00, moonless night (new moon below the horizon) over the mountain scene: stars, night-sky ground"
   "editor-time-of-day|30|QUAT_WINDOW_SIZE=1600x900 QUAT_EDITOR_LAYOUT=default QUAT_EDITOR_SELECT=world_clock QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_TIME_SCALE=0|Editor: the world clock in the Inspector at sunset"
   "showcase-hdri|40|QUAT_NO_UI=1 QUAT_HDRI=hdri-cache/kloofendal_48d_partly_cloudy_2k.hdr|Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR)"
   "mountain-forest|30|QUAT_NO_UI=1 QUAT_DEMO=mountain|Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass"
+  # Terrain edits (G19.1): a plinth flattened into a hillside, a gravel apron,
+  # a garden patch and a dirt path with the grass mask cleared and smoothed.
+  "terrain-edits|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/terrain_edits.json|Terrain edits: flattened plinth, painted path and garden, grass mask over the slope fade"
+  # Seasons (R25.1): the same mountain forest at 11:00 in Paris in the middle
+  # of each season, held (QUAT_SEASON), with weather seed 29: the season
+  # writes the clock's date (sun height, day length) and drives the weather,
+  # and five simulated minutes of a 12-minute day are lived through first so
+  # the surfaces show it. R25.2 turns the deciduous trees and the grass with
+  # the season; snow masks on objects are R25.3.
+  # The sky does not draw WeatherState's cloud cover or falling precipitation
+  # yet, so the captions name only what the image shows: the date and sun
+  # height the season drove, and the ground's wetness and snow.
+  "season-spring|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=spring QUAT_SEASON_SEED=29|Seasons: mid-spring (5 May; sun 43° up, south-east): fresh green grass and leaves, wet ground and puddles after rain"
+  "season-summer|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=summer QUAT_SEASON_SEED=29|Seasons: midsummer (7 August; sun 42° up, south-east): full green canopies, dry ground"
+  "season-autumn|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=autumn QUAT_SEASON_SEED=29|Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, wet ground after showers"
+  "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, snow lying"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")
@@ -157,6 +180,15 @@ for row in "${SCENE_TABLE[@]}"; do
     # drawn (not blank, uniform or a 3D view without ImGui).
     check_args=()
     [[ "$name" == *editor* ]] && check_args=(--editor)
+    # Exposure guards (issue #166): the night row's ground is lit by the
+    # night sky (not exact black), and the dusk row is not blown out by its
+    # lamps and emitters.
+    case "$name" in
+      night) check_args+=(--min-ground-luma 2) ;;
+      # Thresholds calibrated in tests/scripts/check_capture_test.py against
+      # the frames #166 reported (keep in sync).
+      twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02) ;;
+    esac
     if ! python3 "$ROOT/scripts/check_capture.py" "${check_args[@]}" "$ppm" >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"
     fi

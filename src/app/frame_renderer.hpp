@@ -22,6 +22,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -35,7 +36,9 @@
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
 
+#include "app/frame_sync.hpp"
 #include "app/screenshot_capture.hpp" // CaptureSource
+#include "engine/astro/sky_state.hpp"
 #include "engine/renderer/atmosphere_pass.hpp"
 #include "engine/renderer/bloom_pass.hpp"
 #include "engine/renderer/color_lut.hpp"
@@ -58,6 +61,7 @@
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/renderer/shadow_pass.hpp"
+#include "engine/renderer/star_field_pass.hpp"
 #include "engine/renderer/skinning_pass.hpp"
 #include "engine/renderer/ssr_pass.hpp"
 #include "engine/renderer/tonemap_pass.hpp"
@@ -72,6 +76,7 @@
 #include "engine/rhi/gpu_profiler.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/scene/material_override.hpp"
+#include "engine/scene/season.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/weather/wind_field.hpp"
 #ifdef ENGINE_EDITOR
@@ -161,6 +166,8 @@ struct DeferredFrame {
     // R20 cinematic post (optional: they need extended storage formats).
     engine::renderer::DofPass        dof;
     engine::renderer::MotionBlurPass motion_blur;
+    // R22.2.1 bright stars (invalid without the catalogue or the atmosphere).
+    engine::renderer::StarFieldPass  stars;
     // The look LUT this slot's last frame sampled: kept alive until the slot
     // records again (its fence has then been waited), so swapping the LUT
     // never frees one a frame in flight still reads.
@@ -204,6 +211,10 @@ struct FrameScene {
     // (wind heading from the grass, when it has some) without one.
     engine::weather::WeatherState weather{};
     bool                          has_weather = false;
+    // The season seasonal materials and grass draw with (R25.2).
+    std::optional<engine::scene::FrameSeason> season;
+    // R22.1: the world clock's sky (none without an enabled clock).
+    std::optional<engine::astro::SkyState> sky;
 };
 
 // Everything record() draws besides the gathered scene.
@@ -285,6 +296,12 @@ public:
     // renders without them.
     void create_reflections(engine::rhi::PipelineCache& pipeline_cache,
                             const std::string& shader_dir);
+    // R22.2.1: loads the bright star catalogue (`catalogue`, cooked
+    // assets/sky/bright_stars.qsc) and creates each slot's star pass. A
+    // missing or invalid file only warns: the sky renders without stars.
+    void create_star_field(engine::rhi::PipelineCache& pipeline_cache,
+                           const std::string& shader_dir,
+                           const std::filesystem::path& catalogue);
     // Loads `relative` (a project-relative Radiance .hdr confined to
     // `project_root`; empty clears it) as the environment's HDRI, used while
     // render_settings().environment.source is hdri. A failed load keeps the
@@ -295,8 +312,10 @@ public:
     // The loaded HDRI's sun analysis; null while no HDRI is loaded. With the
     // render settings it decides who owns the sun (scene::resolve_sun).
     [[nodiscard]] const engine::renderer::HdriSun* hdri_sun() const;
-    // Command buffers and frame synchronisation.
-    void create_frame_sync();
+    // Command buffers and frame synchronisation. Fence waits give up after
+    // `gpu_timeout_ns` (a GPU hang, issue #110). False on failure (logged).
+    [[nodiscard]] bool create_frame_sync(
+        std::uint64_t gpu_timeout_ns = FrameFences::k_default_timeout_ns);
     // QUAT_SCREENSHOT: the final frame is written to `path` as binary PPM.
     void set_screenshot_path(std::optional<std::filesystem::path> path) {
         screenshot_path_ = std::move(path);
@@ -308,10 +327,12 @@ public:
     void request_swapchain_recreate() { needs_recreate_ = true; }
     // Recreates the swapchain if requested. False on failure (logged).
     [[nodiscard]] bool ensure_swapchain(VkExtent2D pixel_extent);
-    // Waits for the next slot's previous submission; returns the slot index.
-    // With NaN/Inf counting on (debug builds, or QUAT_NON_FINITE_CHECK=1),
-    // also logs once when that frame's guards replaced non-finite values.
-    std::uint32_t wait_for_slot();
+    // Waits for the next slot's previous submission; returns the slot index,
+    // or the GPU fault that ended the wait (device lost, hang: see
+    // gpu_fault()). With NaN/Inf counting on (debug builds, or
+    // QUAT_NON_FINITE_CHECK=1), also logs once when that frame's guards
+    // replaced non-finite values.
+    [[nodiscard]] std::expected<std::uint32_t, GpuFault> wait_for_slot();
     [[nodiscard]] Acquire acquire_and_begin();
     // Accumulates the time that drives the clouds' drift (with the scene's
     // weather: integrates its wind at cloud height, R13.1).
@@ -332,14 +353,26 @@ public:
     // (opaque + shadow + transparent, InstancedMesh batches included). Valid
     // from inside build_ui on.
     [[nodiscard]] std::size_t draw_count() const { return draw_count_; }
+    // The scene's render extent (before upscaling) and the draw extent it is
+    // resolved to (the editor viewport image, or the swapchain), in pixels,
+    // for the frame record() is building. Valid from inside build_ui on.
+    [[nodiscard]] VkExtent2D render_extent() const { return render_extent_; }
+    // The window's pixel density (SDL_GetWindowPixelDensity), which the
+    // upscaler's `auto` mode resolves against; call before record().
+    void set_pixel_density(float density) { pixel_density_ = density; }
+    [[nodiscard]] VkExtent2D draw_extent() const { return draw_extent_; }
 
     [[nodiscard]] VkCommandBuffer command_buffer() const { return command_buffers_[frame_]; }
     [[nodiscard]] std::uint32_t frame_slot() const { return frame_; }
     // The final scene image (no editor UI), for remote screenshots.
     [[nodiscard]] CaptureSource capture_source() const;
     // `screenshot_frame`: copy this frame to the QUAT_SCREENSHOT file. False
-    // on a fatal present error (logged).
+    // on a fatal submit / present error (logged; gpu_fault() says which).
     [[nodiscard]] bool submit_and_present(bool screenshot_frame);
+    // The GPU fault that stopped the frame loop (issue #110): any failed
+    // submit, fence wait / reset, acquire or present. Rendering cannot
+    // continue once it is set.
+    [[nodiscard]] const std::optional<GpuFault>& gpu_fault() const { return fences_.fault(); }
 
 private:
     [[nodiscard]] engine::renderer::CloudSettings current_clouds() const;
@@ -394,6 +427,16 @@ private:
     [[nodiscard]] engine::renderer::LightingTuning
     lighting_tuning(engine::rhi::ResourceHandle reflections, VkImageView background) const;
     // The editor's R12 settings (defaults in headless builds).
+    // R22.2.1 night sky (frame_night_sky.cpp): the exposure this frame's
+    // HDR is pre-exposed with, the sky-view LUT's extra lights, and the star
+    // field over the lit HDR.
+    [[nodiscard]] float choose_pre_exposure(const FrameInputs& in, const DeferredFrame& fr) const;
+    [[nodiscard]] engine::renderer::SkyLights sky_lights(const FrameScene& scene) const;
+    void add_star_field(engine::rhi::RenderGraph& graph, const FrameInputs& in,
+                        const engine::renderer::GBufferTargets& gbuffer,
+                        engine::rhi::ResourceHandle hdr,
+                        const engine::renderer::CloudSettings& clouds);
+
     [[nodiscard]] engine::renderer::CsmSettings current_csm() const;
     [[nodiscard]] engine::renderer::GtaoSettings current_gtao() const;
     [[nodiscard]] engine::renderer::ContactShadowSettings current_contact_shadows() const;
@@ -449,6 +492,10 @@ private:
     std::array<DeferredFrame, k_frames_in_flight>    frames_;
 
     std::optional<engine::renderer::AtmospherePass> atmosphere_;
+    std::shared_ptr<const engine::renderer::StarCatalogueGpu> star_catalogue_;
+    // The frame being recorded is pre-exposed with this (choose_pre_exposure).
+    float pre_exposure_ = 1.0F;
+    float previous_pre_exposure_ = 1.0F; // the last frame's pre_exposure_
     std::optional<engine::renderer::DynamicIbl>     dynamic_ibl_;
     // R21: the HDRI panorama's maps and the screen-space reflections (shared
     // by both slots; each owns its own cross-frame state).
@@ -466,13 +513,15 @@ private:
     VkCommandPool                                   command_pool_ = VK_NULL_HANDLE;
     std::array<VkCommandBuffer, k_frames_in_flight> command_buffers_{};
     std::array<VkSemaphore, k_frames_in_flight>     image_available_{};
-    std::array<VkFence, k_frames_in_flight>         in_flight_{};
+    FrameFences                                     fences_; // in-flight fence per slot
     std::vector<VkSemaphore>                        render_finished_;
     bool                                            needs_recreate_ = false;
 
     std::uint32_t frame_ = 0;       // current frame-in-flight slot
     std::uint32_t image_index_ = 0; // acquired swapchain image
     VkExtent2D    draw_extent_{0, 0};
+    VkExtent2D    render_extent_{0, 0}; // draw_extent_ x the upscaler's render scale
+    float         pixel_density_ = 1.0F; // the window's (resolves upscaler `auto`)
     std::size_t   draw_count_ = 0;
 
     // R20 look LUT: the settings path it was loaded for (also after a failed

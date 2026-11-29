@@ -161,6 +161,8 @@ Windows the command ends in `quat-mcp.exe`.
 | `time_get` / `time_set` / `time_skip` | `time.*` | World clock: date, time, place and speed; the real Sun and Moon, sunrise / sunset, Moon phase |
 | `world_ground_height` | `world.ground_height` | Terrain height under `[x, z]` points |
 | `terrain_status` | `terrain.status` | Whether terrain tiles are still generating; loaded tiles and bounds |
+| `terrain_edit_add` / `terrain_edit_update` | `terrain.edit.add` / `terrain.edit.update` | Add or change an edit stamp (circle / capsule / polygon in world space) that flattens, raises, lowers, smooths or paints the terrain |
+| `terrain_edit_remove` / `terrain_edit_list` / `terrain_edit_clear` | `terrain.edit.remove` / `.list` / `.clear` | Remove stamps by stable id, list them in order, remove all |
 | `world_place_on_ground` | `world.place_on_ground` | Rest an entity's bounds on the terrain or colliders below it, optionally tilted to the slope |
 | `camera_get` / `camera_set` / `camera_frame` | `camera.*` | Read, place or auto-frame the viewport camera |
 | `camera_rig_get` / `camera_rig_set` / `camera_rig_frame` | `camera.rig.*` | Read, drive (optionally snapping) or frame an entity's orbit / strategy camera rig |
@@ -320,6 +322,27 @@ with `server/discover`, and 2025-11-25 clients (and older) with the
   cannot skip the question. A legacy question waits at most 5 minutes and
   is dropped when the call is cancelled. A declined or unanswered
   confirmation changes nothing.
+- **Subscriptions.** `quat://scene/summary`, `quat://entity/…`,
+  `quat://script/…` and `quat://shader/…` can be subscribed to, with
+  `resources/subscribe` (2025-11-25) or a `subscriptions/listen` stream
+  (2026-07-28). The stream position is taken before `resources/subscribe`
+  returns, so a change right after it is reported; a listen stream starts
+  with one update per subscribed URI (its acknowledgment precedes the
+  registration, and that update covers changes in between). URIs match
+  however they are escaped (`quat://entity/My Tower` and
+  `quat://entity/My%20Tower` are one subscription) and notifications carry
+  the URI as the client wrote it. While anyone is subscribed, quat-mcp
+  tails the engine's scene events (`events.poll` `stream: "scene"`, see
+  [Scene changes](../../docs/remote-control.md#physics-control-roadmap-a101))
+  every 250 ms and sends `notifications/resources/updated` for the URIs they
+  touch: an entity by id or name when it is created, destroyed or edited,
+  the summary on any entity change, every entity on a scene load, scripts
+  and shaders when they are written. Each URI is notified at most once per
+  500 ms, with the changes in between coalesced. The resource list names
+  the project's scripts and authored shaders while quat-mcp is connected to
+  the engine; `notifications/resources/list_changed` follows their changes.
+  After an engine restart (the ring's `run` id changes) or lost events,
+  every subscribed URI is notified.
 - **Icons.** The server and every tool group have an SVG icon (`icons/`),
   served as data URIs in a light- and a dark-theme colour.
 
@@ -360,7 +383,7 @@ Layout:
 |---|---|
 | `content/` | **Everything the model reads**, as Markdown: server instructions, one file per tool description, the component reference, the workflow skills and their prompt templates ([MiniJinja](https://docs.rs/minijinja)). See `content/README.md`. |
 | `src/client/` | Engine JSON-RPC client: `mod.rs` (calls, reconnects, handshake), `connection.rs` (socket, reader task, in-flight calls), `error.rs` (error codes, `EngineError`), `token_file.rs` (the engine's session token file) |
-| `src/server/` | MCP server: `mod.rs` (handler, resource), tools grouped by area (`scene_tools.rs`, `world_tools.rs`, `sim_tools.rs`, `debug_tools.rs`, `behavior_tools.rs`, `tuning_tools.rs`, `script_tools.rs`, `shader_tools.rs`, `project_tools.rs`, each its own rmcp router), `bt_outline.rs` (behaviour-tree outlines), `results.rs`; `policy.rs` (the policy row type and its rule tests: title, hints, icon group, result size, output contract, link, confirmation; each group's rows are its `POLICIES`), `outputs.rs` (typed results of the stable tools), `confirm.rs` (confirmations), `resources.rs` (resources, templates, completions, links), `icons.rs` |
+| `src/server/` | MCP server: `mod.rs` (handler, resource), tools grouped by area (`scene_tools.rs`, `world_tools.rs`, `sim_tools.rs`, `debug_tools.rs`, `behavior_tools.rs`, `tuning_tools.rs`, `script_tools.rs`, `shader_tools.rs`, `project_tools.rs`, each its own rmcp router), `bt_outline.rs` (behaviour-tree outlines), `results.rs`; `policy.rs` (the policy row type and its rule tests: title, hints, icon group, result size, output contract, link, confirmation; each group's rows are its `POLICIES`), `outputs.rs` (typed results of the stable tools), `confirm.rs` (confirmations), `resources.rs` (resources, templates, completions, links), `subscriptions.rs` (resource subscriptions over the engine events), `icons.rs` |
 | `icons/` | SVG icons of the server and the tool groups |
 | `src/skills/` | The workflows: `mod.rs` (skill catalog: `skills/list`, `skills/get`, `skill://` resources), `frontmatter.rs` (Agent Skills rules), `prompts.rs` (prompts generated from the skills), `embedded.rs` (the compiled-in files), `tests.rs` (sync tests) |
 | `plugin/` | The Claude Code plugin: `.claude-plugin/plugin.json`, `.mcp.json`, and `skills/`, a copy of `content/skills/` |

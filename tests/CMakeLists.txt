@@ -11,20 +11,22 @@ find_package(GTest CONFIG REQUIRED)
 file(GLOB_RECURSE ENGINE_TEST_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/*_test.cpp)
 
-# GameBoot (P4) is graphics-free application-layer logic: compiled in directly.
+# GameBoot (P4) and the module method installer (G17.1) are graphics-free
+# application-layer logic: compiled in directly.
 add_executable(engine_tests
     test_main.cpp
     support/alloc_probe.cpp
     support/gpu_context.cpp
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${ENGINE_TEST_SOURCES})
 target_link_libraries(engine_tests PRIVATE
     engine_flags engine_editor_build engine_core engine_input engine_rhi engine_asset engine_scene
     engine_renderer engine_physics engine_animation engine_terrain engine_nav engine_net
-    engine_remote engine_remote_world engine_audio engine_weather engine_script engine_cook
+    engine_remote engine_remote_world engine_audio engine_weather engine_geometry engine_script engine_cook
     engine_gltf_io game_world # gltf_io.hpp internals (fastgltf)
-    engine_project engine_pack
+    engine_project engine_pack engine_game
     quat_asset_gen
     GTest::gtest)
 # Full libktx in this program (engine_cook encodes; the tests decode ASTC
@@ -57,6 +59,16 @@ target_compile_definitions(engine_tests PRIVATE
     # Shipped / vendored assets: the G7 demo scripts, editor fonts, icon table.
     QUAT_PROJECT_ROOT="${PROJECT_SOURCE_DIR}")
 add_dependencies(engine_tests shaders)
+
+# The geometry tests compare generated meshes with golden hashes that must
+# hold on every platform, so the inputs they compute follow engine_geometry's
+# floating-point rules too (no contraction; root CMakeLists.txt).
+file(GLOB ENGINE_GEOMETRY_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/geometry/*_test.cpp)
+if(MSVC)
+    set_source_files_properties(${ENGINE_GEOMETRY_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS /fp:precise)
+else()
+    set_source_files_properties(${ENGINE_GEOMETRY_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
 
 add_test(NAME engine_tests_cpu COMMAND engine_tests "--gtest_filter=-Gpu*")
 add_test(NAME engine_tests_gpu COMMAND engine_tests "--gtest_filter=Gpu*" --require-gpu)
@@ -101,6 +113,31 @@ add_test(NAME registration_generator
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/registration_generator
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/registration_generator_test.cmake)
+
+# The cook-time SPIR-V gate (#136) rejects VUID-StandaloneSpirv-None-10684 and
+# accepts the fixed module; runs the real quat_spirv_validate_command.
+if(ENGINE_VALIDATE_SHADERS)
+    get_filename_component(spirv_tools_dir "${SPIRV_VAL_EXECUTABLE}" DIRECTORY)
+    find_program(SPIRV_AS_EXECUTABLE spirv-as HINTS ${spirv_tools_dir} REQUIRED)
+    add_test(NAME spirv_val_gate
+        COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
+                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/spirv_val_gate
+                -DSLANGC_EXECUTABLE=${SLANGC_EXECUTABLE}
+                -DSPIRV_VAL_EXECUTABLE=${SPIRV_VAL_EXECUTABLE}
+                -DSPIRV_AS_EXECUTABLE=${SPIRV_AS_EXECUTABLE}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/spirv_val_gate_test.cmake)
+endif()
+
+# The CI capture guards (#166) reject the frames they were written for:
+# scripts/check_capture.py against synthetic copies of the reported night
+# and twilight renders.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME check_capture_guards
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capture_test.py)
+else()
+    message(WARNING "check_capture_guards: no Python 3 interpreter; not registered")
+endif()
 
 # Game packages carry the engine's LICENSE and THIRD_PARTY_NOTICES.md (#122):
 # scripts/package-release.sh with a real player (Linux: the layout under test

@@ -153,8 +153,8 @@ JSON-RPC over loopback TCP to the engine.
     gravity, `raycast_all` / `overlap` / `shape_cast`, friction /
     restitution / gravity factor / damping, the `joint` component (fixed,
     point, hinge, slider, distance; limits, motors), `character.move`, the
-    quat-mcp tools. Still open: script-error / sim-state / scene-change
-    events, `physics.contacts` (current contacts), CCD and axis locks, joint
+    quat-mcp tools. Scene-change events landed with A11.2. Still open:
+    script-error / sim-state events, `physics.contacts` (current contacts), CCD and axis locks, joint
     break force.
   - **A10.2 Behaviour runtime** *(M)*: a blackboard (component, `bb_*`
     leaves, Lua access); `bt.blackboard.*`, per-tick trace, breakpoints that
@@ -178,12 +178,21 @@ JSON-RPC over loopback TCP to the engine.
     elicitation confirms for destructive tools (MRTR on 2026-07-28,
     `elicitation/create` on 2025-11-25, `confirm: true` fallback); icons;
     the end-to-end suite run on both protocol versions.
-  - [ ] **A11.2 Subscriptions** over the A10.1 event ring: resource updates
-    for subscribed `quat://` resources (legacy `resources/subscribe` +
-    `subscriptions/listen`).
+  - [x] **A11.2 Subscriptions** over the A10.1 event ring: scene-change
+    events in the engine (`SceneChangeLog`: entity created / destroyed,
+    component changed, scene loaded, selection, script / shader changes;
+    coalesced per frame, bounded), and resource updates for subscribed
+    `quat://` resources driven by them, rate limited (legacy
+    `resources/subscribe` + `subscriptions/listen`, `list_changed` for the
+    listed scripts and shaders).
+    - [x] **A11.2.1 Season transitions** (#206): the season system reports
+      its discrete transitions (season, year, local day, weather period) to
+      the change log; its continuous ticks stay unreported.
   - [ ] **A11.3 Jobs.** Engine `jobs.*` (list / get / cancel, progress) over
     the existing background work (`project.build`, `profile.capture`, nav
     bake), mapped to MCP tasks (SEP-2663) and progress notifications.
+    Waits for the engine `jobs.*` API, which does not exist yet: that API
+    is the first part of this item.
 - [ ] **A12 — Skills** *(M)*: quat-3d workflows as Agent Skills
   (research: [`docs/research/mcp-skills.md`](docs/research/mcp-skills.md)).
   - [x] **A12.1 Skills, serving, plugin.** `tools/quat-mcp/content/skills/`
@@ -279,7 +288,9 @@ JSON-RPC over loopback TCP to the engine.
       (`instanced_mesh.shadow_distance`). CPU reference + GPU tests.
     - [ ] R9.4.2 Instance LOD: distance / screen-size selection with a
       hysteresis band and a dithered crossfade, from R17.1's mesh LODs
-      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters.
+      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters; the
+      same dithered fade over the last metres of `shadow_distance`, which
+      cuts shadows off abruptly until then.
     - [ ] R9.4.3 Two-pass Hi-Z occlusion culling for the main view (Haar &
       Aaltonen 2015) on R12's pyramid (shared with R6).
     - [ ] R9.4.4 Far-cascade caching / staggered updates, if correct with
@@ -458,44 +469,97 @@ JSON-RPC over loopback TCP to the engine.
     quat-mcp tools, an editor Time of Day section and CI sunrise / noon /
     sunset screenshots and the Lua `time.clock` / `set_clock` / `skip` (#87).
   - [ ] **R22.2 Night sky rendering** (after #80 lighting realism and #64
-    weather land; state of the art, physical units throughout):
-    - *Atmosphere:* Hillaire 2020 with the Moon as a second light; airglow and
-      zodiacal light (Jensen et al. 2001); a light-pollution skyglow parameter
-      (Garstang model).
-    - *Stars:* a tiered catalogue — bright stars (Hipparcos or Yale BSC) as
-      energy-conserving, TAA-stable sub-pixel PSF splats in physical units,
-      B−V → colour, airmass extinction from the transmittance LUT, refraction
-      near the horizon, scintillation; faint stars and the Milky Way as an HDR
-      sky texture (ESA Gaia sky map, CC BY-SA 3.0 IGO, or NASA SVS Deep Star
-      Maps, public domain — licences verified before import) rotated by
-      `SkyState`'s sidereal matrix.
-    - *Moon:* NASA CGI Moon Kit textures; a Hapke / Lommel-Seeliger BRDF with
-      the opposition surge; correct phase and libration (from `SkyState`);
-      earthshine; moonlight as the shadow caster with a twilight hand-off
-      from the sun.
-    - *Perception:* wide-range histogram auto-exposure (R22.1's sunrise /
-      sunset captures come out washed out: the current exposure over-brightens
-      a low sun); scotopic / mesopic
-      response with the Purkinje shift; night acuity loss and noise
-      (Thompson, Shirley & Ferwerda 2002; Kirk & O'Brien 2011).
-    - *Integration:* time-sliced IBL rebakes; moonlit volumetric clouds and
-      fog; optional aurora and meteors.
-    - *Validation:* photometric reference checks (full-moon ground
-      illuminance ≈ 0.1–0.3 lux, moonless clear sky ≈ 0.001 lux, Sirius at
-      magnitude −1.46) and twilight / night golden screenshots.
+    weather land; state of the art, physical units throughout). Too large for
+    one change: delivered in the slices below, each with its acceptance
+    criteria. Photometric calibration shared by every slice: one HDR unit is
+    16 000 cd/m² (the sky-view LUT's ×8 stands for the ≈128 klux
+    extra-atmospheric Sun), so sky, stars, Moon and ground share one scale.
+    - [x] **R22.2.1 Exposure, ground and bright stars.**
+      - *Lights and emitters in photometric units (#166):* point lights in
+        lumens (`point_light.lumens`, I = Φ / 4π cd), primitive / material
+        emission in cd/m² (`emissive_nits`), on the same scale as the sun
+        and sky; the IBL maps carry the sky-view LUT's exponent so the
+        night sky lights opaque surfaces. Acceptance: the `night` capture's
+        ground mean luma > 2 and the `twilight` capture under 2 % clipped
+        (`scripts/check_capture.py`). Breaking: see CHANGELOG.md.
+      - *Wide-range auto-exposure:* pre-exposed HDR (Lagarde & de Rousiers
+        2014; the frame's exposure is applied where light is written so
+        RGBA16F holds 10⁻⁴ lux nights and 10⁵ lux noons), a 256-bin
+        log-luminance compute histogram over ~40 EV with percentile
+        metering, a temporally smoothed (log-domain) adapted luminance and
+        an adaptive key (Krawczyk, Myszkowski & Seidel 2005), clamped in
+        EV100 (`exposure.min_ev100` / `max_ev100` replace the multiplier
+        clamps). R20's physical camera and manual EV stay available and use
+        the same calibration. Fixes R22.1's washed-out low-sun frames.
+      - *Ground (#98, #13):* the below-horizon ground is a Lambertian planet
+        surface lit by the transmitted Sun and Moon and by a precomputed
+        sky-irradiance LUT (Bruneton & Neyret 2008), seen through the
+        camera-to-ground transmittance and in-scattering (aerial
+        perspective), so it meets the sky without a step.
+      - *Stars:* the Yale Bright Star Catalogue (cooked offline into
+        `assets/sky/bright_stars.qsc`; licence recorded) as energy-conserving
+        sub-pixel Gaussian PSF splats in physical units (a compute pass),
+        B−V → colour, extinction from the transmittance LUT, scintillation
+        growing with airmass, rotated by `SkyState::world_from_celestial`,
+        dimmed by clouds; daylight hides them through exposure alone.
+      - *Acceptance:* GPU tests — exposure converges for 0.001 lux and
+        100 000 lux scenes; Sirius renders 1.49 mag brighter than Vega
+        (energy ratio 3.94 ± 3 %); stars change no tonemapped pixel at noon;
+        the sky just above the horizon is at most 2.5× the ground just below
+        for sun elevations −6° … 90° (#98's step was ~10×; a 1.6–2× step is
+        physical: the farthest ground seen from 200 m is ~50 km away). CI golden rows `twilight` and `night`.
+    - [ ] **R22.2.2 Moon.** NASA CGI Moon Kit albedo + elevation (public
+      domain), a Hapke / Lommel-Seeliger BRDF with the opposition surge,
+      phase and libration from `SkyState`, earthshine; the Moon as a second
+      light in the sky-view LUT (Hillaire 2020) and as the directional
+      shadow caster with a twilight hand-off from the Sun; IBL / irradiance
+      baked with a normalisation so night ambient survives RGBA16F.
+      *Acceptance:* full-moon ground illuminance 0.1–0.3 lux, the lit
+      fraction and bright-limb angle match `SkyState` in a render, a
+      `night-moonlit` golden row (Paris, 2026-12-24 22:00: full moon 41° up)
+      with the foreground moonlit as the ground beyond it already is.
+    - [ ] **R22.2.3 Milky Way and faint stars.** An HDR celestial texture
+      (ESA Gaia sky map CC BY-SA 3.0 IGO, or NASA SVS Deep Star Maps, public
+      domain — licence verified first) for stars below the catalogue limit
+      and the galactic band, in physical units with the bright catalogue
+      stars removed, rotated by the sidereal matrix; refraction of star
+      positions near the horizon. *Acceptance:* integrated star-field
+      illuminance ≈ 3·10⁻⁴ lux; no double-counted bright stars.
+    - [ ] **R22.2.4 Night-sky glow.** Airglow and zodiacal light (Jensen et
+      al. 2001) and a light-pollution skyglow parameter (Garstang 1986).
+      *Acceptance:* moonless clear-sky ground illuminance ≈ 0.001 lux;
+      zenith sky ≈ 21.5 mag/arcsec² without pollution.
+    - [ ] **R22.2.5 Night perception.** Scotopic / mesopic response with the
+      Purkinje shift, night acuity loss and noise (Thompson, Shirley &
+      Ferwerda 2002; Kirk & O'Brien 2011). *Acceptance:* photopic output
+      unchanged above ~3 cd/m²; a test of the mesopic blend.
+    - [ ] **R22.2.6 Integration.** Time-sliced IBL rebakes as the sky
+      changes; moonlit volumetric clouds and fog; optional aurora and
+      meteors. *Acceptance:* a time-lapse from noon to midnight without
+      pops; golden rows for a moonlit cloudy night.
 - [ ] **R23 — Runtime procedural geometry** (design:
   [`docs/design/cozy-builder.md` §4.4](docs/design/cozy-builder.md#44-runtime-procedural-geometry-r23)).
   Generic: any game that builds meshes at runtime (builders, roads, rivers,
   destruction debris).
-  - [ ] **R23.1 Geometry kernel** (`engine_geometry`, CPU, deterministic,
-    no graphics dependency): Clipper2 polygon offset / booleans / repair,
+  - [x] **R23.1 Geometry kernel** (`engine_geometry`, CPU, deterministic,
+    no graphics dependency): Clipper2 polygon offset / booleans / repair
+    (vendored, so its round joins use the deterministic trig),
     earcut triangulation with holes, a weighted straight skeleton (own
     implementation; CGAL's is GPL) per Aichholzer et al. 1995, Felkel &
     Obdržálek 1998 with Eder / Held / Palfrader 2020's robustness lessons and
     Kelly & Wonka 2011 weights; profile sweeps along G18 frames, lofts,
     tapered extrusion; a `MeshData` builder (welding, crease normals,
     MikkTSpace tangents, box / planar / along-curve UVs, meshopt); seeded
-    procedural stone meshes. Fixture + fuzz property tests.
+    procedural stone meshes. Fixture + fuzz property tests. Bit-identical
+    across OSes, Clipper2 included (no FP contraction, deterministic trig,
+    golden hashes for meshes and polygon operations; bounded work per call;
+    [`docs/geometry.md`](docs/geometry.md)). R23 ships as two PRs: R23.1
+    first, then R23.2. Sweeps take polylines with rotation-minimising
+    frames until G18 (#131) lands; the `engine_spline` adapter is a G18
+    follow-up (TODO in `sweep.hpp`). The optional simplified LOD is left to
+    R23.2's upload path. Follow-up: a real work budget in the skeleton (a
+    cap on total vertex scans, so a non-converging input fails in fixed
+    milliseconds rather than at the `64·V` event guard).
   - [ ] **R23.2 Dynamic meshes.** `DynamicMesh` component + a
     `DynamicMeshStore` service: CPU `MeshData` uploaded through a staging
     ring with a per-frame byte budget, swapped at a frame boundary (old mesh
@@ -520,7 +584,7 @@ JSON-RPC over loopback TCP to the engine.
 - [ ] **R25 — Seasons** (design:
   [`docs/design/cozy-builder.md` §4.14](docs/design/cozy-builder.md#414-seasons-r25)).
   Generic season machinery; games supply per-asset content.
-  - [ ] **R25.1 Season state + climate.** A `SeasonState` singleton:
+  - [x] **R25.1 Season state + climate.** A `SeasonState` singleton:
     `year_phase` from the R22.1 Sun's ecliptic longitude (by hemisphere), or
     an independent phase rate, or manual. Season weights, and an option to
     drive the `WorldClock` date from the season (day length follows it while
@@ -528,14 +592,50 @@ JSON-RPC over loopback TCP to the engine.
     precipitation and cloud curves over the year) drives `WeatherState`
     through a seeded daily sequence, so R13's accumulation brings and melts
     snow. `season.*` remote / MCP / Lua. *(needs R22.1 #87, R13.1 #64)*
-  - [ ] **R25.2 Seasonal materials and variants.** A Slang `ISeasonal`
-    interface (no `#ifdef`): `ColourRamp` (1D ramp at phase + per-instance
-    spread), `LeafDrop` (hashed alpha over a phase interval, applied in
-    depth / shadow / velocity passes too), `Blossom`, and `SeasonalGrass` for
-    R9.3. A material JSON `season` block. `SeasonalVariants` mesh sets per
-    phase interval, chosen per instance. A particle-rate hook over the phase
-    (falling leaves). *(needs R25.1, A6 #19, R12.11, R9.3)*
-  - [ ] **R25.3 Snow accumulation masks.** A top-down precipitation
+    Done: clock / independent / manual modes with `year_minutes` /
+    `day_minutes` (the cozy 40-minute year and 12-minute day) and a
+    `real_calendar` switch; climate curves with Dai's (2008) rain / snow
+    split and a Parton & Logan (1981) diurnal course; season-aware weather
+    presets; wetness and snow accumulate in world-clock time
+    (`weather_clock_time`), so a fast day snows and thaws at its sun's pace;
+    `season` / `climate` codec components, inspector sections, and the
+    `season-*` CI screenshot strip (`QUAT_SEASON`). Moved to R25.2: the
+    per-frame season constant block for shaders (its first consumer).
+  - [ ] **R25.2 Seasonal materials and variants** *(next, with R25.3)*.
+    - [x] **R25.2.1 Seasonal foliage and grass.** The season reaches the
+      passes (`frame_season`: the year phase in the GBuffer and shadow
+      push constants, the weights in the grass constants) and a Slang
+      `ISeasonal` interface (no `#ifdef`, `lib/seasonal.slang`):
+      `SeasonalFoliage` = a four-key colour ramp (tint + foliage density per
+      season, Hann-blended) at the instance's phase (per-tree spread) and a
+      leaf drop that thins leaf-cluster cells by hash, in the GBuffer and the
+      shadow casters alike (no depth prepass exists; velocity is written by
+      the GBuffer). Authored in glTF material extras (`quat_seasonal`, read
+      through fastgltf's extras callback, kept by the cooker); the generated
+      oak, birch and bush carry ramps (russet, golden, red; bare in winter).
+      Only materials on the built-in program are seasonal
+      (`material_is_seasonal`, shared by both passes); authored A6 material
+      shaders draw by their alpha mode until R25.2.2. Seasonal materials keep
+      their glTF alpha mode (OPAQUE ignores alpha, MASK cuts) in both passes.
+      `SeasonalGrass` for R9.3 / grass v2 is **not** an `ISeasonal`
+      implementation: grass takes the season through its parameters
+      (`grass_seasonal_settings`, a CPU remap of `GrassSettings` uploaded in
+      the grass constants): per-season dryness raising the share of dry
+      clumps (grass v2's dry ramp, clump by clump), and fresher spring
+      growth. The planned material JSON `season` block became glTF material
+      extras; the per-entity override is R25.2.2. CPU reference
+      (`engine/asset/material_season.hpp`) tested against the GPU; the
+      `season-*` CI rows show bare winter trees, autumn straw and colour,
+      fresh spring.
+    - [ ] **R25.2.2 Blossom, variants and leaf litter.** `Blossom` (an
+      emissive-free petal tint over a spring interval), `SeasonalVariants`
+      mesh sets per phase interval chosen per instance, a particle-rate hook
+      over the phase (falling leaves), and a per-entity `season` override on
+      the `material` component (MaterialOverride, incl. instanced meshes).
+      Seasons for authored A6 material shaders (`lib/material_pass_gbuffer`
+      applying `SeasonalFoliage`, with the shadow casters following).
+    *(needs R25.1, A6 #19, R12.11, R9.3)*
+  - [ ] **R25.3 Snow accumulation masks** *(next, with R25.2)*. A top-down precipitation
     occlusion map shared with R13's rain occlusion (Ohlsson & Seipel 2004;
     Reynolds, Laycock & Day 2015), re-rendered on geometry change. Coverage
     from accumulation × exposure × slope × material `snow_affinity` with
@@ -665,9 +765,10 @@ JSON-RPC over loopback TCP to the engine.
   - promote a Vulkan-free `instanced_mesh.hpp` seam into the stable set;
   - `CHANGELOG.md` "Breaking" sections per the policy, once #96's CHANGELOG
     lands;
-  - `quat_add_game_module()` and module registration (G17.1);
-  - `quat3d::editor` is exported as a placeholder: install the editor
-    headers a per-game editor needs (with G17.1);
+  - ~~`quat_add_game_module()` and module registration (G17.1)~~ (done in G17.1);
+  - ~~`quat3d::editor` placeholder~~: G17.1 exports `quat3d::player_editor`
+    (the editor with a game's modules); editor headers stay uninstalled
+    until a game needs to extend the editor itself;
   - trim the Windows SDK (104 MB packed / 583 MB unpacked against ~50 MB
     on Linux and macOS): MSVC static libraries without embedded debug info,
     and no gmock / protoc / upb in `deps/`;
@@ -784,7 +885,7 @@ Everything here is engine code with generic names; game rules never enter
 the engine.
 
 - [ ] **G17 — Game modules (extension points).**
-  - [ ] **G17.1 Native game modules.** A game registers its own components
+  - [x] **G17.1 Native game modules.** A game registers its own components
     (field tables → codec, remote schema, Lua, inspector rows; no ImGui in
     games), stateless systems in named phases (input / pre_physics /
     post_physics / post_transform / pre_render) with ordering, remote
@@ -802,6 +903,12 @@ the engine.
     on the in-tree samples, enforced by a `layering_check` CTest and a
     `QUAT_BUILD_SAMPLES=OFF` CI entry. Games build only against the
     installed SDK (P8). *(needs P8, S9, P4 #55, G7 #22)*
+    *Done:* `engine/game/{module, fields, module_set, json_schema, player}.hpp`,
+    the player libraries (`quat3d::player*`), `quat_add_game_module()`,
+    format 2, coin-collector ported (guide: docs/game-modules.md, which
+    lists the differences from the design sketch). UI screens and save
+    chunks fail the boot until G6.1 / G11.1; `Services` grows as E1, G19,
+    R23.2 and R25 land.
   - [ ] **G17.2 Declared game MCP tools and skills.** Module methods carry
     MCP metadata (tool name, Markdown description from the project's `mcp/`
     folder, annotations); `rpc.methods` returns schemas + metadata and
@@ -825,7 +932,7 @@ the engine.
     closing, straight segments; shared by games and the editor's spline
     gizmo. *(needs G18.1, G5.1)*
 - [ ] **G19 — Terrain editing.**
-  - [ ] **G19.1 Edit layers**: an ordered, serialised list of stamps
+  - [x] **G19.1 Edit layers**: an ordered, serialised list of stamps
     (polygon / curve capsule / circle with falloff): flatten to a height or
     plane, raise / lower, smooth, paint material channels and a grass mask;
     applied after generation per tile, deterministic (CPU reference + GPU

@@ -21,9 +21,11 @@
 #include "../tuning_panels.hpp"
 #include "../ui/icons.hpp"
 #include "../ui/toasts.hpp"
+#include "../ui/resolution_text.hpp"
 #include "engine/core/sim_clock.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "scene_actions.hpp"
 
 namespace engine::editor::shell {
@@ -422,7 +424,7 @@ void EditorShell::draw_panels() {
         draw_renderer_panel(*c.renderer, c.scene,
                             {c.hdri_path, c.hdri_status, c.project_root, c.hdri_request,
                              c.hdri_sun ? &*c.hdri_sun : nullptr},
-                            c.view_lens, c.view_fov_y);
+                            c.view_lens, c.view_fov_y, ui::resolution_text(c.resolution));
     }
     if (c.scene != nullptr) {
         if (rename_pending) {
@@ -445,8 +447,20 @@ void EditorShell::draw_panels() {
                            c.build_navmesh_request, c.nav_edges, c.nav_status);
     }
     draw_stats_panel(*this);
+    if (!profiler->frozen) profiler->resolution = ui::resolution_text(c.resolution);
     panels::draw_profiler(c.profiler, *profiler, panel_window_name(Panel::profiler).c_str(),
                           open(Panel::profiler));
+}
+
+// The selection, as seen by remote readers (events.poll, MCP subscriptions):
+// reported to the scene change log when it differs from the last report, so
+// every way of selecting (hierarchy, viewport, shortcuts, remote) is covered.
+void EditorShell::report_selection() {
+    if (!has_scene() || selected == reported_selected_) return;
+    reported_selected_ = selected;
+    if (auto* log = scene::change_log(ctx->scene->registry()); log != nullptr) {
+        log->selection_changed(selected);
+    }
 }
 
 void EditorShell::draw(const EditorContext& context) {
@@ -456,6 +470,7 @@ void EditorShell::draw(const EditorContext& context) {
         selected = entt::null;
     }
     dispatch_shortcuts();
+    report_selection();
     draw_main_menu(*this);
     draw_main_toolbar(*this);
     draw_status_bar(*this);

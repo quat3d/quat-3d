@@ -44,6 +44,8 @@ add_library(engine_renderer STATIC
     ssr_pass.cpp
     bloom_pass.cpp
     exposure_pass.cpp
+    photometry.cpp
+    star_field_pass.cpp
     taa_pass.cpp
     jitter.cpp
     velocity.cpp
@@ -54,12 +56,14 @@ add_library(engine_renderer STATIC
     terrain_pass.cpp
     terrain_gpu_tiles.cpp
     terrain_synth_pass.cpp
+    terrain_edit_pass.cpp
+    terrain_synth_edits.cpp
     terrain_shadow.cpp
     wind_field_pass.cpp
     cloud_shadow_pass.cpp
     cloud_shadow_reference.cpp)
 target_link_libraries(engine_renderer PUBLIC
-    engine_flags engine_rhi engine_asset engine_terrain engine_weather glm::glm)
+    engine_flags engine_rhi engine_asset engine_terrain engine_weather engine_astro glm::glm)
 target_include_directories(engine_renderer PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 
 # The ImGui overlay pass is editor-only. It is a from-scratch renderer on the

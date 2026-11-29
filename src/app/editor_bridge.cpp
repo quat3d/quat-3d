@@ -87,8 +87,17 @@ bool EditorBridge::keyboard_captured() const {
 VkExtent2D EditorBridge::scene_extent(VkExtent2D present_extent) const {
     VkExtent2D draw_extent = present_extent;
     if (editor_.active() && editor_.viewport_width() > 0 && editor_.viewport_height() > 0) {
-        draw_extent.width = std::clamp(editor_.viewport_width(), 16U, 4096U);
-        draw_extent.height = std::clamp(editor_.viewport_height(), 16U, 4096U);
+        // The panel's size in framebuffer pixels (EditorLayer::viewport_width),
+        // within what the device can create (Vulkan guarantees only 4096).
+        using engine::editor::k_max_viewport_pixels;
+        using engine::editor::k_min_viewport_pixels;
+        std::uint32_t max_dim = k_max_viewport_pixels;
+        if (t_.device != nullptr) {
+            max_dim = std::min(max_dim, t_.device->properties().limits.maxImageDimension2D);
+        }
+        max_dim = std::max(max_dim, k_min_viewport_pixels);
+        draw_extent.width = std::clamp(editor_.viewport_width(), k_min_viewport_pixels, max_dim);
+        draw_extent.height = std::clamp(editor_.viewport_height(), k_min_viewport_pixels, max_dim);
     }
     return draw_extent;
 }
@@ -275,13 +284,15 @@ void EditorBridge::handle_ground_click() {
     }
 }
 
-const ImDrawData* EditorBridge::build_ui(float dt, int draw_count,
+const ImDrawData* EditorBridge::build_ui(float dt, int draw_count, VkExtent2D render,
+                                         VkExtent2D output,
                                          const engine::scene::CameraMatrices& cam) {
     engine::scene::Scene& scene = *t_.scene;
     WorldRuntime& world = *t_.world;
     engine::editor::EditorContext ui_ctx;
     ui_ctx.frame_ms = dt * 1000.0F;
     ui_ctx.draw_count = draw_count;
+    ui_ctx.resolution = {render.width, render.height, output.width, output.height};
     ui_ctx.entity_count =
         static_cast<int>(scene.registry().view<engine::scene::Transform>().size());
     ui_ctx.shader_statuses = t_.shader_reload != nullptr ? &t_.shader_reload->statuses() : nullptr;

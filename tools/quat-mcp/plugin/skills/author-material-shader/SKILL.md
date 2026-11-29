@@ -66,8 +66,8 @@ MCP there are two ways to author it:
      value-noise helpers: there are no textures);
    - `input.time` (seconds) for animation;
    - `input.view_dir` and `input.normal` for rim or fresnel effects;
-   - `emissive` (linear HDR; above 1 glows through bloom) for parts that
-     emit light;
+   - `emissive` (linear HDR units, 1 = 16 000 cd/m²; brighter than the lit
+     surroundings glows through bloom) for parts that emit light;
    - `input.params.shader_params[0]` / `[1]` for knobs to tune per entity.
 
    Keep colours in 0..1 linear and roughness in the ranges of the reference
@@ -80,8 +80,8 @@ MCP there are two ways to author it:
    `scene_create` a `primitive` sphere or cube in front of the camera), then
    `scene_update` it with
    `{"components": {"primitive": {"shader": "<name>", "shader_params": [...]}}}`.
-   The primitive's `color`, `metallic`, `roughness` and `emissive` arrive in
-   `input.params` too.
+   The primitive's `color`, `metallic`, `roughness` and `emissive_nits`
+   (cd/m², converted to HDR units) arrive in `input.params` too.
 5. **Look at it.** Control the lighting as in step 3 of the factors
    workflow, `camera_frame` the entity, then `screenshot`. Compare with the
    goal: colour, scale of the pattern, brightness of the glow, motion
@@ -110,7 +110,7 @@ for blends such as dusty or partly painted metal.
 | Rubber, fabric | `metallic` 0, `roughness` 0.85-1 |
 | Clear glass | `transmission` 1, `ior` 1.5, `roughness` 0-0.05, `thickness` a few cm |
 | Tinted glass, liquids | as glass plus `attenuation_color` (the tint) and `attenuation_distance` (how deep until it is reached); water `ior` 1.33 |
-| Emissive sign or lamp | `emissive` linear [r, g, b] above 1 (e.g. [8, 3, 1]); base colour dark |
+| Emissive sign or lamp | `emissive_nits` in cd/m² (a lit shop sign is e.g. [400, 150, 50]); base colour dark |
 
 ## Verify
 
@@ -125,15 +125,16 @@ for blends such as dusty or partly painted metal.
 
 ## Pitfalls
 
-- On a primitive, `base_color`, `metallic`, `roughness` and `emissive`
+- On a primitive, `base_color`, `metallic`, `roughness` and `emissive_nits`
   edit the primitive itself (as `scene_update` would); every other factor,
   and every factor of a glTF material, becomes an override on this entity
   only. Other entities sharing the asset keep their look.
 - Instanced meshes (`instanced_mesh`) have no per-entity material: change
-  their primitive fields (`color`, `metallic`, `roughness`, `emissive`) with
+  their primitive fields (`color`, `metallic`, `roughness`, `emissive_nits`) with
   `scene_update`.
-- Emission above 1 only glows through bloom; if a glowing surface looks
-  flat, check that bloom is enabled.
+- Emission glows through bloom only when it is brighter than the exposed
+  scene (a few hundred cd/m² at night, thousands by day); if a glowing
+  surface looks flat, raise `emissive_nits` or check that bloom is enabled.
 - Transparency of a primitive comes from the alpha of its colour
   (`"#rrggbbaa"`); `alpha_cutoff` only affects textured, alpha-masked
   materials. Glass should use `transmission`, not alpha.
@@ -141,7 +142,13 @@ for blends such as dusty or partly painted metal.
   wrong; the error names it.
 - A material shader cannot use `#include` or other preprocessor
   directives, import files by path, or declare textures, buffers or global
-  parameters: everything comes in through `MaterialInput`. A compile error
+  parameters: everything comes in through `MaterialInput`. Inline SPIR-V
+  (`spirv_asm`), `vk::` intrinsics, pointers and buffer device addresses
+  are refused too.
+- Give every loop a compile-time bound (`for (int i = 0; i < 4; ++i)`).
+  The shader runs for every pixel, and a loop that never ends hangs the GPU:
+  the device is lost and the engine exits after writing a recovery save.
+  `for (;;)` and `while (true)` are refused. A compile error
   without a location usually means the `export struct SurfaceMaterial`
   line is missing or the module declares its own parameters.
 - With a shader the object stays opaque: glass and liquids need
