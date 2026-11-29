@@ -5,13 +5,29 @@ name: CI
 # platforms). Cycle branches (claude/**)
 # are built through their PR; building them on push too ran every commit twice.
 # Docs-only changes need no build: nothing in the build or tests reads them.
-# The Markdown under tools/quat-mcp/content/ is compiled into quat-mcp
-# (include_str!), so it still counts as code, and THIRD_PARTY_NOTICES.md is
-# checked against vcpkg.json; later patterns win. Pushes filter by path.
+# Everything under tools/quat-mcp/ (its content/ Markdown is compiled in
+# with include_str!, its tests read plugin/skills/*/SKILL.md) and
+# docs/scripting.md (include_str!) belong to quat-mcp, docs/sdk.md and
+# docs/design/cozy-builder.md are read by the sdk_docs_check test, and
+# THIRD_PARTY_NOTICES.md is checked against vcpkg.json, so they still count as
+# code; later patterns win. Pushes filter by path.
 # Pull requests always start a run, because branch protection (and the merge
 # queue) needs the four required checks to report even for a docs-only PR:
 # the `changes` job applies the same rules (scripts/ci-changes.sh) and the
 # required jobs skip, which reports success, when nothing is code.
+#
+# Two tiers, selected by the `changes` job's `full` output (step conditions,
+# never separate jobs, so the four required check names stay the same):
+# - pull_request: the build and CPU tests on every OS, a GPU smoke subset on
+#   Linux (ctest label gpu-smoke, tests/CMakeLists.txt), and the screenshots
+#   and capture checks only when the PR touches something that can change a
+#   frame (`render`); quat-mcp only when it is affected (`rust`).
+# - merge_group, push and workflow_dispatch: everything, including the whole
+#   GPU suite on Linux and Windows, every screenshot, the determinism render
+#   and the informational MoltenVK GPU runs. A PR labelled `ci:full` gets this
+#   tier too (add the label, then push or re-run the workflow).
+# Every C/C++ and Rust compile goes through sccache (.github/actions/setup-sccache):
+# master pushes and manual runs fill its cache, every other run reads it.
 on:
   push:
     branches: [main, master]
@@ -20,14 +36,17 @@ on:
       - '!**/*.md'
       - '!docs/**'
       - '!.gitattributes'
-      - 'tools/quat-mcp/content/**'
+      - 'tools/quat-mcp/**'
+      - 'docs/scripting.md'
+      - 'docs/sdk.md'
+      - 'docs/design/cozy-builder.md'
       - 'THIRD_PARTY_NOTICES.md'
   pull_request:
   # The merge queue builds each queued PR on top of master (and of the PRs
   # ahead of it) under a unique gh-readonly-queue/master/pr-<N>-<sha> ref, and
   # merges only if the required jobs (linux, windows, macos, rust; their
   # names are what branch protection requires) pass there. Path filters do not
-  # apply to merge_group, and no required job is gated on the event type.
+  # apply to merge_group, and it always runs the full tier.
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -56,9 +75,11 @@ permissions:
 # .github/actions/setup-build action, also used by release.yml.
 
 jobs:
-  # Whether a pull request changes anything the build reads (push,
-  # merge_group and manual runs always build). Fails open: if this job fails,
-  # `code` is empty and the required jobs run.
+  # What a pull request requires (scripts/ci-changes.sh): `code` (anything
+  # the build reads), `render` (anything that can change a CI capture), `rust`
+  # (anything quat-mcp reads), and `full` (the full tier: every event but
+  # pull_request, and PRs labelled ci:full). Fails open: if this job fails,
+  # every output is empty, and the jobs treat empty as true.
   changes:
     name: Changes
     runs-on: ubuntu-24.04
@@ -68,6 +89,9 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      render: ${{ steps.classify.outputs.render }}
+      rust: ${{ steps.classify.outputs.rust }}
+      full: ${{ steps.classify.outputs.full }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -78,15 +102,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+        # The labels are read from the API, not the event payload: a re-run
+        # replays the original payload, so it would miss a label added since.
         run: |
           scripts/ci-changes.sh --self-test
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            echo code=true >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrender=true\nrust=true\nfull=true\n' >> "$GITHUB_OUTPUT"
+            echo "$GITHUB_EVENT_NAME run: full tier"
             exit 0
           fi
+          # A rename counts at both its old and its new path.
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
-            --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed-files.txt"
           scripts/ci-changes.sh < "$RUNNER_TEMP/changed-files.txt" >> "$GITHUB_OUTPUT"
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name')
+          if grep -qxF 'ci:full' <<<"$labels"; then
+            echo full=true >> "$GITHUB_OUTPUT"
+            echo "labelled ci:full: full tier"
+          else
+            echo full=false >> "$GITHUB_OUTPUT"
+            echo "pull request tier (label the PR ci:full for the full suite)"
+          fi
 
   linux:
     name: Linux (clang + libc++, lavapipe)
@@ -98,6 +134,9 @@ jobs:
     # checkout. Publishing screenshots happens in publish-screenshots below.
     permissions:
       contents: read
+    env:
+      # 'true' unless the changes job said this is a pull-request tier run.
+      CI_FULL: ${{ needs.changes.outputs.full != 'false' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -118,21 +157,43 @@ jobs:
         with:
           extra-apt-packages: xvfb patchelf vulkan-validationlayers
 
+      - name: Set up sccache
+        uses: ./.github/actions/setup-sccache
+
       # The release preset compiles the Tracy client in (ENGINE_PROFILE=ON,
       # on demand: it costs nothing without a viewer), so the tests run with
       # it; the no-editor game below keeps ENGINE_PROFILE=OFF compiling.
       # ENGINE_WERROR: first-party warnings fail the build (every OS).
       # ENGINE_VALIDATE_SHADERS: every cooked .spv must pass
       # spirv-val --target-env vulkan1.3 (#136), on all three OSes.
+      # sccache wraps the first-party compiles only: the launcher is a cache
+      # variable of this build, so vcpkg's port builds (cached by vcpkg
+      # itself) do not see it.
       - name: Configure
         id: configure
-        run: cmake --preset release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON
+        run: |
+          cmake --preset release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       # Saved right after configure (where vcpkg builds the dependencies) and
       # even when configure fails, so neither a dependency failure nor a later
       # engine compile/test failure discards the dependencies already built.
-      - name: Save vcpkg binary cache
+      # Only when configure built something: every entry is a full copy of
+      # the archives, and an unchanged copy per run crowded the repository's
+      # 10 GB cache (and evicted sccache's entries).
+      - name: Look for new vcpkg archives
+        id: vcpkg-new
         if: always() && steps.setup.outputs.cache-key != ''
+        shell: bash
+        run: |
+          shopt -s nullglob # no globstar: macOS ships bash 3.2
+          archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
+          n=${#archives[@]}
+          echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
+          if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
+
+      - name: Save vcpkg binary cache
+        if: always() && steps.vcpkg-new.outputs.new == 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ github.workspace }}/.vcpkg-archives
@@ -148,17 +209,28 @@ jobs:
       # elsewhere), so find it instead of hard-coding it. QUAT_VALIDATION: the
       # GPU tests run under the validation layer, and any error-severity
       # message fails the test that caused it (tests/support/gpu_context.hpp).
-      - name: Tests (CPU + GPU on lavapipe, validation layer)
+      # Full tier: every test but the smoke subset (a subset of
+      # engine_tests_gpu). Pull-request tier: every test without a GPU label,
+      # then the smoke subset (tests/CMakeLists.txt, ENGINE_GPU_SMOKE_SUITES).
+      - name: Tests (CPU + GPU on lavapipe, validation layer; GPU smoke subset on PRs)
         env:
           QUAT_VALIDATION: 1
         run: |
-          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n1)
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | sort | head -n1)
           echo "Using Vulkan ICD: $icd"
           export VK_ICD_FILENAMES="$icd"
           # Includes the engine SDK guards (label sdk, ROADMAP P8): install
           # into a fresh prefix, build + test examples/sdk-consumer against
           # it alone, self-contained public headers, refusals, layering.
-          ctest --test-dir build/release --output-on-failure --timeout 1800
+          if [ "$CI_FULL" = true ]; then
+            ctest --test-dir build/release --output-on-failure --timeout 1800 -LE '^gpu-smoke$'
+          else
+            # -LE is a regular expression: 'gpu' excludes gpu and gpu-smoke.
+            status=0
+            ctest --test-dir build/release --output-on-failure --timeout 1800 -LE gpu || status=1
+            ctest --test-dir build/release --output-on-failure --timeout 1800 -L '^gpu-smoke$' || status=1
+            exit "$status"
+          fi
 
       # The game without the editor layer (and without Tracy) compiles other
       # code paths (it broke once unnoticed). Shares the release build's vcpkg_installed tree, so
@@ -175,9 +247,17 @@ jobs:
         run: |
           cmake --preset release -B build/release-noeditor -DENGINE_WERROR=ON \
             -DENGINE_PROFILE=OFF -DENGINE_EDITOR=OFF -DQUAT_BUILD_SAMPLES=OFF -DVCPKG_MANIFEST_INSTALL=OFF \
-            -DVCPKG_INSTALLED_DIR="${{ github.workspace }}/build/release/vcpkg_installed"
+            -DVCPKG_INSTALLED_DIR="${{ github.workspace }}/build/release/vcpkg_installed" \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           cmake --build build/release-noeditor --target game quat-player
           ctest --test-dir build/release-noeditor -R "^layering_check$" --output-on-failure
+
+      # Hits and misses of both builds above (one sccache server per job).
+      # Pull requests only read the cache master's pushes write, so their
+      # misses are the translation units the PR changed or invalidated.
+      - name: sccache stats
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: bash scripts/ci-sccache-stats.sh
 
       # CC0 Poly Haven assets of the showcase scenes (assets/showcase/*/assets.json),
       # downloaded and cooked with this build's quat-cook. Two caches: the
@@ -187,9 +267,13 @@ jobs:
       # Most runs only verify checksums. A Poly Haven outage or a slow cook
       # does not fail the job (continue-on-error, timeout): ci-screenshots.sh
       # then skips the scenes whose assets are missing.
+      # These steps, the screenshots and the capture checks run on a pull
+      # request only when it changes something a capture can show (the
+      # changes job's `render`, scripts/ci-changes.sh) or carries ci:full:
+      # the orchestrator diffs those PRs' published renders before merging.
       - name: Restore showcase downloads
         id: showcase-downloads
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -202,7 +286,7 @@ jobs:
 
       - name: Restore showcase cooked models
         id: showcase-cooked
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -212,7 +296,7 @@ jobs:
 
       - name: Fetch showcase assets
         id: showcase-fetch
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
         continue-on-error: true
         timeout-minutes: 25
         run: |
@@ -248,7 +332,7 @@ jobs:
       # KEEP_PPM: the full-resolution frames the determinism check compares.
       - name: Screenshots
         id: shots
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
         continue-on-error: true
         env:
           KEEP_PPM: mountain-forest showcase
@@ -259,9 +343,12 @@ jobs:
       # must be bit-identical to the Screenshots step's. mountain-forest has
       # the most time-driven content (grass wind, foliage, clouds); showcase
       # is the control. Fails the job; the PPMs are uploaded for diffing.
+      # Full tier only (merge queue, master, ci:full): a PR that breaks
+      # determinism is caught before it merges, without every PR push paying
+      # for a second render.
       - name: Determinism check (second render must be identical)
         id: determinism
-        if: ${{ !cancelled() && steps.shots.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.shots.outcome != 'skipped' && env.CI_FULL == 'true' }}
         run: |
           scenes="mountain-forest showcase"
           GITHUB_STEP_SUMMARY="" KEEP_PPM="$scenes" SCENES="$scenes" \
@@ -344,14 +431,18 @@ jobs:
   # never for fork PRs, and never for merge-queue runs (their temporary
   # gh-readonly-queue refs have no PR key; the PR's own run already published
   # its captures). Runs also when the linux job failed (a bad capture is
-  # exactly what needs looking at).
+  # exactly what needs looking at); skips PR runs whose linux job rendered
+  # nothing (no render-affecting change). The fork check compares repository
+  # ids, not names: a PR event stored before the repository moved names the
+  # old repository, so a re-run of it compared unequal and never published.
   publish-screenshots:
     name: Publish screenshots
-    needs: linux
+    needs: [changes, linux]
     if: >-
       ${{ !cancelled() && needs.linux.result != 'skipped' &&
+      (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') &&
       (github.event_name == 'push' ||
-      github.event.pull_request.head.repo.full_name == github.repository) }}
+      github.event.pull_request.head.repo.id == github.event.repository.id) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -385,6 +476,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          BASE_REPO_ID: ${{ github.event.repository.id }}
         run: scripts/ci-publish-screenshots.sh screenshots
 
   windows:
@@ -403,12 +496,38 @@ jobs:
         id: setup
         uses: ./.github/actions/setup-build
 
+      - name: Set up sccache
+        uses: ./.github/actions/setup-sccache
+
+      # sccache cannot cache a compile that writes a shared PDB (/Zi), so CI
+      # puts any debug info into the objects (/Z7; CMP0141's
+      # CMAKE_MSVC_DEBUG_INFORMATION_FORMAT). The release preset has none
+      # today; this keeps a future RelWithDebInfo / Debug CI build cacheable.
+      # Local builds keep CMake's defaults.
       - name: Configure
         id: configure
-        run: cmake --preset windows-release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON
+        run: >-
+          cmake --preset windows-release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DCMAKE_POLICY_DEFAULT_CMP0141=NEW
+          '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>'
+
+      # Only when configure built something: every entry is a full copy of
+      # the archives, and an unchanged copy per run crowded the repository's
+      # 10 GB cache (and evicted sccache's entries).
+      - name: Look for new vcpkg archives
+        id: vcpkg-new
+        if: always() && steps.setup.outputs.cache-key != ''
+        shell: bash
+        run: |
+          shopt -s nullglob # no globstar: macOS ships bash 3.2
+          archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
+          n=${#archives[@]}
+          echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
+          if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
 
       - name: Save vcpkg binary cache
-        if: always() && steps.setup.outputs.cache-key != ''
+        if: always() && steps.vcpkg-new.outputs.new == 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ github.workspace }}/.vcpkg-archives
@@ -420,22 +539,28 @@ jobs:
         if: steps.configure.outcome == 'success'
         run: cmake --build --preset windows-release -- -k 0
 
+      - name: sccache stats
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: bash scripts/ci-sccache-stats.sh
+
       # -V + GTEST_BRIEF: per-binary summary (passed / skipped counts) in the log.
       - name: Tests (CPU)
         env:
           GTEST_BRIEF: 1
-        run: ctest --test-dir build/windows-release -R engine_tests_cpu -V --timeout 900
+        run: ctest --test-dir build/windows-release -R '^engine_tests_cpu$' -V --timeout 900
 
       # Under the SDK's validation layer (registered by setup-build),
-      # failing on any error-severity message as on Linux.
+      # failing on any error-severity message as on Linux. Full tier only
+      # (merge queue, master, ci:full): pull requests run the GPU smoke
+      # subset on Linux's lavapipe.
       - name: Tests (GPU on lavapipe, validation layer)
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
         env:
           GTEST_BRIEF: 1
           QUAT_VALIDATION: 1
         run: |
           vulkaninfoSDK --summary
-          ctest --test-dir build/windows-release -R engine_tests_gpu -V --timeout 1800
+          ctest --test-dir build/windows-release -R '^engine_tests_gpu$' -V --timeout 1800
 
       # Engine SDK (P8): install into a fresh prefix, then build and test
       # examples/sdk-consumer and the public headers against it alone.
@@ -470,12 +595,31 @@ jobs:
         id: setup
         uses: ./.github/actions/setup-build
 
+      - name: Set up sccache
+        uses: ./.github/actions/setup-sccache
+
       - name: Configure
         id: configure
-        run: cmake --preset macos-release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON
+        run: |
+          cmake --preset macos-release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      # Only when configure built something: every entry is a full copy of
+      # the archives, and an unchanged copy per run crowded the repository's
+      # 10 GB cache (and evicted sccache's entries).
+      - name: Look for new vcpkg archives
+        id: vcpkg-new
+        if: always() && steps.setup.outputs.cache-key != ''
+        shell: bash
+        run: |
+          shopt -s nullglob # no globstar: macOS ships bash 3.2
+          archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
+          n=${#archives[@]}
+          echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
+          if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
 
       - name: Save vcpkg binary cache
-        if: always() && steps.setup.outputs.cache-key != ''
+        if: always() && steps.vcpkg-new.outputs.new == 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ github.workspace }}/.vcpkg-archives
@@ -486,10 +630,14 @@ jobs:
         if: steps.configure.outcome == 'success'
         run: cmake --build --preset macos-release -- -k 0
 
+      - name: sccache stats
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: bash scripts/ci-sccache-stats.sh
+
       - name: Tests (CPU)
         env:
           GTEST_BRIEF: 1
-        run: ctest --test-dir build/macos-release -R engine_tests_cpu -V --timeout 900
+        run: ctest --test-dir build/macos-release -R '^engine_tests_cpu$' -V --timeout 900
 
       # Engine SDK (P8): install into a fresh prefix, then build and test
       # examples/sdk-consumer and the public headers against it alone.
@@ -515,9 +663,11 @@ jobs:
           latest=$(gh release view -R KhronosGroup/MoltenVK --json tagName -q .tagName)
           tags=$(printf '%s\n' "v$brew_ver" "$latest" v1.4.1 v1.4.0 spirv-cross@vulkan-sdk-1.4.341.0 | awk 'NF && !seen[$0]++' | tr '\n' ' ' | sed 's/ *$//')
           echo "Homebrew MoltenVK v$brew_ver, latest release $latest; checking: $tags"
-          echo "brew=v$brew_ver" >> "$GITHUB_OUTPUT"
-          echo "latest=$latest" >> "$GITHUB_OUTPUT"
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          {
+            echo "brew=v$brew_ver"
+            echo "latest=$latest"
+            echo "tags=$tags"
+          } >> "$GITHUB_OUTPUT"
 
       # Restored and saved explicitly (save with always()): a red MSL step,
       # exactly when iterating on a translation failure, keeps the builds.
@@ -571,16 +721,21 @@ jobs:
       # Apple Silicon runners expose a paravirtualised Metal device, so the GPU
       # suites run through MoltenVK (all of them passed on the first S4 runs).
       # Informational for now (not a gate) while MoltenVK on the runner's
-      # virtual GPU builds a track record; ROADMAP P1 makes it a gate.
+      # virtual GPU builds a track record; ROADMAP P1 makes it a gate. Both
+      # informational GPU steps run in the full tier only (merge queue,
+      # master, manual runs, ci:full); the MSL check above stays on PRs.
       - name: Tests (GPU on MoltenVK, informational)
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
         continue-on-error: true
         env:
           GTEST_BRIEF: 1
           MVK_DEBUG_REQUESTED: ${{ inputs.mvk_debug }}
         run: |
           prefix="$(brew --prefix molten-vk)"
-          icd=$(ls "$prefix"/etc/vulkan/icd.d/MoltenVK_icd.json "$prefix"/share/vulkan/icd.d/MoltenVK_icd.json 2>/dev/null | head -n1)
+          icd=""
+          for f in "$prefix"/etc/vulkan/icd.d/MoltenVK_icd.json "$prefix"/share/vulkan/icd.d/MoltenVK_icd.json; do
+            if [ -f "$f" ]; then icd=$f; break; fi
+          done
           echo "Using Vulkan ICD: $icd"
           export VK_ICD_FILENAMES="$icd"
           vulkaninfo --summary || true
@@ -591,12 +746,12 @@ jobs:
             export MVK_CONFIG_LOG_LEVEL=4 MVK_CONFIG_DEBUG=1
             export MVK_CONFIG_SHADER_DUMP_DIR="$RUNNER_TEMP/mvk-debug/shaders"
             mkdir -p "$RUNNER_TEMP/mvk-debug"
-            ctest --test-dir build/macos-release -R engine_tests_gpu -V --timeout 900 \
+            ctest --test-dir build/macos-release -R '^engine_tests_gpu$' -V --timeout 900 \
               > "$RUNNER_TEMP/mvk-debug/gpu-tests.log" 2>&1 || status=$?
             grep -E '^\[ *(FAILED|PASSED) *\]|mvk-error' "$RUNNER_TEMP/mvk-debug/gpu-tests.log" | head -n 200
             exit "${status:-0}"
           fi
-          ctest --test-dir build/macos-release -R engine_tests_gpu -V --timeout 900
+          ctest --test-dir build/macos-release -R '^engine_tests_gpu$' -V --timeout 900
 
       # The GPU suites again on MoltenVK release builds other than
       # Homebrew's: every tag scripts/fetch-moltenvk-release.sh pins (by
@@ -606,7 +761,7 @@ jobs:
       # digest is added. Informational like the Homebrew step until #109's
       # remaining failures are fixed; each leg prints its failed tests.
       - name: Tests (GPU on MoltenVK release builds, informational)
-        if: always() && steps.mvk.outcome == 'success'
+        if: always() && steps.mvk.outcome == 'success' && needs.changes.outputs.full != 'false'
         continue-on-error: true
         env:
           GTEST_BRIEF: 1
@@ -616,7 +771,7 @@ jobs:
           status=0
           pinned=$(scripts/fetch-moltenvk-release.sh --list)
           if ! grep -qxF "$LATEST_TAG" <<<"$pinned"; then
-            echo "::notice title=MoltenVK::$LATEST_TAG is newer than the pinned releases ($(echo $pinned)); add its SHA-256 to scripts/fetch-moltenvk-release.sh to test it"
+            echo "::notice title=MoltenVK::$LATEST_TAG is newer than the pinned releases (${pinned//$'\n'/ }); add its SHA-256 to scripts/fetch-moltenvk-release.sh to test it"
           fi
           for tag in $pinned; do
             if [ "$tag" = "$BREW_TAG" ]; then
@@ -625,7 +780,7 @@ jobs:
             fi
             icd=$(scripts/fetch-moltenvk-release.sh "$tag" "$RUNNER_TEMP/moltenvk" | tail -n1)
             echo "== GPU tests on MoltenVK $tag ($icd)"
-            VK_ICD_FILENAMES="$icd" ctest --test-dir build/macos-release -R engine_tests_gpu -V \
+            VK_ICD_FILENAMES="$icd" ctest --test-dir build/macos-release -R '^engine_tests_gpu$' -V \
               --timeout 900 > "$RUNNER_TEMP/gpu-$tag.log" 2>&1 || status=1
             log="$RUNNER_TEMP/gpu-$tag.log"
             # Test summary first; MoltenVK errors counted and de-duplicated
@@ -656,10 +811,15 @@ jobs:
             build/macos-release/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: ignore
 
+  # Skips (reporting success) on a PR that changes nothing quat-mcp reads
+  # (the changes job's `rust`, scripts/ci-changes.sh); always runs in the
+  # full tier.
   rust:
     name: quat-mcp (Rust fmt, clippy, tests)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
+      (needs.changes.outputs.full != 'false' || needs.changes.outputs.rust != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Runs crates' build scripts and proc-macros: read-only token, not
@@ -669,10 +829,18 @@ jobs:
     defaults:
       run:
         working-directory: tools/quat-mcp
+    # sccache wraps rustc; it cannot cache incremental compilation.
+    env:
+      RUSTC_WRAPPER: sccache
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      # Before anything runs cargo: RUSTC_WRAPPER names it.
+      - name: Set up sccache
+        uses: ./.github/actions/setup-sccache
 
       - name: Rust toolchain
         # Same version as tools/quat-mcp/rust-toolchain.toml. The action's
@@ -682,15 +850,23 @@ jobs:
           toolchain: 1.97.0
           components: rustfmt, clippy
 
+      # Saved by master pushes only, like sccache: PR-scoped entries are
+      # unreadable elsewhere and crowd the 10 GB cache.
       - name: Cargo cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tools/quat-mcp
+          save-if: ${{ github.event_name == 'push' }}
 
       - name: Format
         run: cargo fmt --check
 
+      # Not through sccache: clippy's findings depend on clippy.toml and the
+      # clippy-driver, which sccache does not hash, so a cached result could
+      # hide a new lint.
       - name: Clippy
+        env:
+          RUSTC_WRAPPER: ""
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Tests
@@ -700,6 +876,10 @@ jobs:
         env:
           QUAT_MCP_TEST_PROTOCOL: "2026-07-28"
         run: cargo test --locked --tests
+
+      - name: sccache stats
+        if: ${{ !cancelled() }}
+        run: bash ../../scripts/ci-sccache-stats.sh
 
       # Every crate in Cargo.lock declares an accepted licence; release
       # archives ship quat-mcp with its crates' licence texts.

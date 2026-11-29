@@ -227,7 +227,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 ## Platforms
 
 Every push to `master` and every pull request is built and tested on all
-three platforms (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
+three platforms (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml));
+pull requests run a faster subset (CPU tests everywhere, a GPU smoke suite on
+Linux) and the merge queue runs everything below before a PR lands
+([what runs when](docs/DEVELOPMENT.md#what-runs-when)):
 
 | Platform | Status | CI |
 |---|---|---|
