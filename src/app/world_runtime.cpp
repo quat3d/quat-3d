@@ -202,6 +202,11 @@ void WorldRuntime::init_scripts(const std::filesystem::path& project_root,
     if (const engine::game::ModuleSet* m = modules_.modules(); m != nullptr) {
         options.modules.assign(m->lua_modules().begin(), m->lua_modules().end());
     }
+    // Module Lua functions run with the same SystemContext as module systems.
+    options.module_call = [this](engine::scene::Scene& scene, std::uint64_t frame,
+                                 const engine::script::LuaFunction& fn, const nlohmann::json& args) {
+        return modules_.call_lua(fn, scene, simulated_physics(), frame, args);
+    };
     services.project_root = project_root;
     script_services_ = std::move(services);
     scripts_.emplace(std::move(options));
@@ -302,8 +307,7 @@ void WorldRuntime::simulate(engine::scene::Scene& scene, std::uint64_t frame_num
     // Game module systems (G17.1) are gameplay: they run in play.
     using engine::game::Phase;
     const bool run_modules = play != nullptr && modules_.active();
-    engine::physics::PhysicsWorld* const physics =
-        play_physics_ ? &*play_physics_ : (demo_.physics_world ? &*demo_.physics_world : nullptr);
+    engine::physics::PhysicsWorld* const physics = simulated_physics();
     if (run_modules) modules_.run(Phase::input, scene, physics, frame_number, sim_dt);
     engine::core::SimSlices slices =
         engine::core::slice_sim_dt(sim_dt, engine::physics::PhysicsWorld::max_update_dt);

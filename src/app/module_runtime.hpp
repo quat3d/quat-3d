@@ -6,10 +6,14 @@
 // systems are gameplay.
 
 #include <cstdint>
+#include <expected>
 #include <filesystem>
+
+#include <nlohmann/json.hpp>
 
 #include "engine/game/module_set.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/script/module_bind.hpp"
 
 namespace engine::input {
 class Actions;
@@ -35,6 +39,11 @@ public:
     [[nodiscard]] engine::scene::SceneTickHooks hooks(engine::scene::Scene& scene,
                                                       engine::physics::PhysicsWorld* physics,
                                                       std::uint64_t frame) const;
+    // Runs a module's Lua function (engine/script/module_bind.hpp) with the
+    // context systems get: `scene`, the services, `frame`.
+    [[nodiscard]] std::expected<nlohmann::json, engine::core::Error> call_lua(
+        const engine::script::LuaFunction& fn, engine::scene::Scene& scene,
+        engine::physics::PhysicsWorld* physics, std::uint64_t frame, const nlohmann::json& args) const;
     // The services a method handler or system sees.
     [[nodiscard]] engine::game::Services services(engine::physics::PhysicsWorld* physics) const;
 

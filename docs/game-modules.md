@@ -163,6 +163,10 @@ registers, so a schema is never weaker than it reads.
 `lua_module({.name = "my_game", .functions = {...}})` lets scripts call
 `require("my_game").fn(a, b)`.
 
+- The function gets the same `SystemContext` as systems and remote methods
+  (the calling script's scene, its registry and the module services), so
+  Lua glue can read and change the world: `fn(SystemContext&, const json&
+  args)`.
 - The arguments arrive as one JSON array, converted the way the component
   codec converts tables.
 - The function returns JSON, which goes back to Lua as a value.
@@ -216,7 +220,7 @@ See `games/coin-collector/tests/coin_module_test.cpp`.
 | Design §3.6 | Here | Why |
 |---|---|---|
 | `component(name, ComponentFields<T>)` | `component<T>(name, summary, fields)` | listings need a summary |
-| `lua_module(name, LuaBindFn)` | `lua_module(LuaModuleDesc)` (JSON in, JSON out) | keeps games free of Lua and sol2 headers, and failures run through the sandbox's checked calls |
+| `lua_module(name, LuaBindFn)` | `lua_module(LuaModuleDesc)` (JSON in, JSON out, with the `SystemContext`) | keeps games free of Lua and sol2 headers, and failures run through the sandbox's checked calls |
 | `ui_screen(name, path)`, `save_chunk(desc)` | the same shapes, with descriptor structs | G6.1 and G11.1 do not exist yet; registering fails with a message naming them |
 | `Registrar::services()` | `SystemContext::services()` | services belong to the running world, not to boot-time registration |
 | a player entry point | `engine::game::run_player` / `run_editor` (`engine/game/player.hpp`) | also callable from a hand-written `main()` |

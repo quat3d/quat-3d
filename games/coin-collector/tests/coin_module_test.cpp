@@ -81,12 +81,12 @@ TEST_F(CoinModule, MethodAndLuaFunction) {
     EXPECT_NE(bad.error().message.find("params.x: unknown field"), std::string::npos) << bad.error().message;
 
     const auto& fn = set.lua_modules()[0].functions[0];
-    auto p = fn.fn(json::array({2, 8, 8.0}));
+    auto p = fn.fn(context, json::array({2, 8, 8.0}));
     ASSERT_TRUE(p) << p.error().message;
     EXPECT_NEAR((*p)[0].get<double>(), std::cos(0.5 * 3.14159265358979) * 8.0, 1e-5);
     EXPECT_EQ((*p)[1], 1.0);
-    EXPECT_FALSE(fn.fn(json::array({9, 8, 8.0})));
-    EXPECT_FALSE(fn.fn(json::array({"a"})));
+    EXPECT_FALSE(fn.fn(context, json::array({9, 8, 8.0})));
+    EXPECT_FALSE(fn.fn(context, json::array({"a"})));
 }
 
 } // namespace

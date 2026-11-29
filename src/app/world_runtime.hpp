@@ -187,6 +187,10 @@ public:
         if (play_physics_) return &*play_physics_;
         return demo_.physics_world ? &*demo_.physics_world : nullptr;
     }
+    [[nodiscard]] engine::physics::PhysicsWorld* simulated_physics() {
+        if (play_physics_) return &*play_physics_;
+        return demo_.physics_world ? &*demo_.physics_world : nullptr;
+    }
 
     // ---- Navmesh / terrain -------------------------------------------------
     // A navmesh describes the geometry it was baked from: drop it when that

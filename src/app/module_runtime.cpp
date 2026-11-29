@@ -19,6 +19,14 @@ engine::game::Services ModuleRuntime::services(engine::physics::PhysicsWorld* ph
     return engine::game::Services{.physics = physics, .actions = actions_, .project_root = project_root_};
 }
 
+std::expected<nlohmann::json, engine::core::Error> ModuleRuntime::call_lua(
+    const engine::script::LuaFunction& fn, engine::scene::Scene& scene,
+    engine::physics::PhysicsWorld* physics, std::uint64_t frame, const nlohmann::json& args) const {
+    engine::game::Services s = services(physics);
+    engine::game::SystemContext context(scene, s, frame);
+    return fn(context, args);
+}
+
 void ModuleRuntime::run(engine::game::Phase phase, engine::scene::Scene& scene,
                         engine::physics::PhysicsWorld* physics, std::uint64_t frame, float dt) const {
     if (!active() || modules_->systems(phase).empty()) return;

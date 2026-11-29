@@ -92,7 +92,8 @@ std::expected<void, engine::core::Error> register_module(engine::game::Registrar
     registrar.lua_module(
         {.name = "coin_collector",
          .functions = {{.name = "ring_position",
-                        .fn = [](const json& args) -> std::expected<json, engine::core::Error> {
+                        .fn = [](engine::game::SystemContext&, const json& args)
+                            -> std::expected<json, engine::core::Error> {
                             // Script arguments are untrusted: checked reads only.
                             std::int64_t index = 0;
                             std::int64_t count = 0;

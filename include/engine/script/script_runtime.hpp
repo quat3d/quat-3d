@@ -103,6 +103,9 @@ public:
         bool                  watch = false; // hot reload through a FileWatcher
         // Native Lua modules (G17.1): require("<name>") in every session.
         std::vector<LuaModuleDesc> modules{};
+        // Builds the SystemContext a module function runs with; without it,
+        // calling one fails with an error naming the missing runtime.
+        LuaModuleCall module_call{};
     };
 
     explicit ScriptRuntime(Options options);
