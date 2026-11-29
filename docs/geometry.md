@@ -122,7 +122,9 @@ networked or replayed games can regenerate rather than transfer geometry.
   and `atan2` that size Clipper2's round joins. A prebuilt Clipper2 would
   follow each C library there, and when `ceil(steps * angle)` lands near an
   integer one platform emits one more arc vertex per corner than another,
-  which changes every point after it.
+  which changes every point after it. `VendoredMathRule` (a CPU test)
+  scans the vendored sources and fails if an upgrade brings a libm
+  transcendental back.
 - Random numbers are SplitMix64 (integers only); noise is integer-hashed.
 - `tests/geometry/golden_test.cpp` pins hashes of roofs (flat-topped ones
   too), a swept wall, stones, a tapered extrusion, offsets with each join
