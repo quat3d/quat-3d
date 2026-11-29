@@ -10,6 +10,7 @@
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/component_registry.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/dynamic_mesh.hpp"
 #include "scene/component_json_internal.hpp"
 
 namespace engine::scene::codec {
@@ -35,6 +36,10 @@ std::expected<void, core::Error> register_primitive(ComponentRegistry& registry)
     codec.apply = [](entt::registry& r, entt::entity e, const json& v, bool strict)
         -> std::expected<void, core::Error> {
         constexpr std::string_view name = "primitive";
+        if (r.all_of<DynamicMesh>(e)) {
+            return std::unexpected(core::Error{
+                "primitive: the entity has a dynamic_mesh; remove it first (both would build its MeshRenderer)"});
+        }
         auto ok = merge<Primitive>(r, e, v, name, strict, [](JsonFields& f, Primitive& p) {
             read_primitive_fields(f, p);
             p.resolved = 0; // rebuild the MeshRenderer

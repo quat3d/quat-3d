@@ -8,7 +8,8 @@
 add_library(engine_game STATIC
     registrar.cpp
     module_set.cpp
-    json_schema.cpp)
+    json_schema.cpp
+    dynamic_meshes.cpp)
 target_link_libraries(engine_game PUBLIC
     engine_flags engine_core engine_input engine_scene nlohmann_json::nlohmann_json EnTT::EnTT)
 target_include_directories(engine_game PUBLIC ${ENGINE_PUBLIC_INCLUDE})

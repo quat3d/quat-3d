@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "engine/core/profile.hpp"
+#include "engine/game/dynamic_meshes_store.hpp"
 
 namespace quat::app {
 
@@ -16,9 +17,17 @@ void ModuleRuntime::bind(const engine::game::ModuleSet* modules, engine::input::
     project_root_ = std::move(project_root);
 }
 
+void ModuleRuntime::set_dynamic_meshes(engine::scene::DynamicMeshStore* store) {
+    dynamic_meshes_ = store != nullptr ? engine::game::make_dynamic_meshes(*store) : nullptr;
+}
+
 engine::game::Services ModuleRuntime::services(engine::physics::PhysicsWorld* physics) const {
     return engine::game::Services{
-        .physics = physics, .actions = actions_, .project_root = project_root_, .assets = assets_};
+        .physics = physics,
+        .actions = actions_,
+        .project_root = project_root_,
+        .assets = assets_,
+        .dynamic_meshes = dynamic_meshes_.get()};
 }
 
 std::expected<nlohmann::json, engine::core::Error> ModuleRuntime::call_lua(
