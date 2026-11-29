@@ -125,6 +125,22 @@ std::expected<void, GpuFault> FrameFences::submit(std::uint32_t slot, const VkSu
     return report(classify_gpu_fault(r, "vkQueueSubmit2", GpuFaultKind::submit_failed));
 }
 
+AcquireVerdict FrameFences::after_acquire(VkResult result, std::uint32_t last_slot) {
+    if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) return AcquireVerdict::ok;
+    if (result == VK_ERROR_OUT_OF_DATE_KHR) return AcquireVerdict::recreate;
+    if (result == VK_TIMEOUT || result == VK_NOT_READY) {
+        // Is the GPU still working on the last frame? wait() reports a hang
+        // (or a device loss) itself when it is.
+        if (!wait(last_slot)) return AcquireVerdict::fault;
+        std::fprintf(stderr,
+                     "[warn] vkAcquireNextImageKHR timed out with the GPU idle (presentation "
+                     "blocked, e.g. a hidden window); skipping the frame\n");
+        return AcquireVerdict::retry;
+    }
+    (void)report(classify_gpu_fault(result, "vkAcquireNextImageKHR"));
+    return AcquireVerdict::fault;
+}
+
 void FrameFences::resignal(std::uint32_t slot) {
     // A fence-only submit signals once the queue's earlier work is done.
     if (ops_->submit({}, fences_[slot]) == VK_SUCCESS) return;

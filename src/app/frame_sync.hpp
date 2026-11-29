@@ -50,6 +50,14 @@ struct GpuFault {
 // One line for the log: kind, call and VkResult.
 [[nodiscard]] std::string describe_gpu_fault(const GpuFault& fault);
 
+// What the frame loop does after vkAcquireNextImageKHR (FrameFences::after_acquire).
+enum class AcquireVerdict : std::uint8_t {
+    ok,       // an image was acquired (VK_SUCCESS / VK_SUBOPTIMAL_KHR)
+    recreate, // VK_ERROR_OUT_OF_DATE_KHR: rebuild the swapchain, skip the frame
+    retry,    // timed out while the GPU is idle: presentation is blocked, try again
+    fault,    // a GPU fault (fault() holds it): stop rendering
+};
+
 // The Vulkan calls FrameFences makes, overridable by tests (fault injection).
 class QueueSyncOps {
 public:
@@ -101,6 +109,17 @@ public:
     // signalled (see the header comment) and the fault returned.
     [[nodiscard]] std::expected<void, GpuFault> submit(std::uint32_t slot,
                                                        const VkSubmitInfo2& info);
+
+    // Classifies vkAcquireNextImageKHR's `result`. The acquire must use
+    // timeout_ns() as its timeout: with a hung GPU and a two-image FIFO
+    // swapchain, the loop would otherwise block in acquire (waiting for an
+    // image the presentation engine never releases) before it reaches a
+    // bounded fence wait. A timeout is ambiguous, though: a compositor that
+    // stopped presenting (a hidden Wayland window) withholds images too. The
+    // fence of the last submitted frame (`last_slot`) decides: still running
+    // after another timeout_ns() is a GPU hang; finished means the GPU is
+    // fine and presentation is blocked, so the frame is skipped (retry).
+    [[nodiscard]] AcquireVerdict after_acquire(VkResult result, std::uint32_t last_slot);
 
     // Records a fault found outside these calls (acquire, present) so it is
     // reported like the others. Returns it.

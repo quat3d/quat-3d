@@ -426,17 +426,18 @@ FrameRenderer::Acquire FrameRenderer::acquire_and_begin() {
     VkResult acquire = VK_SUCCESS;
     {
         QUAT_ZONE_C("acquire_image", engine::core::ProfileCategory::wait);
-        acquire = vkAcquireNextImageKHR(vk_device, swapchain_->handle(), UINT64_MAX,
+        // Bounded like the fence waits: a hung GPU never releases an image
+        // (see FrameFences::after_acquire).
+        acquire = vkAcquireNextImageKHR(vk_device, swapchain_->handle(), fences_.timeout_ns(),
                                         image_available_[frame_], VK_NULL_HANDLE, &image_index_);
     }
-    if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
-        needs_recreate_ = true;
-        return Acquire::retry;
-    }
-    if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR) {
-        const GpuFault fault =
-            fences_.report(classify_gpu_fault(acquire, "vkAcquireNextImageKHR")).error();
-        std::fprintf(stderr, "[fatal] %s\n", describe_gpu_fault(fault).c_str());
+    const std::uint32_t last_slot = (frame_ + k_frames_in_flight - 1) % k_frames_in_flight;
+    switch (fences_.after_acquire(acquire, last_slot)) {
+    case AcquireVerdict::ok: break;
+    case AcquireVerdict::recreate: needs_recreate_ = true; return Acquire::retry;
+    case AcquireVerdict::retry: return Acquire::retry;
+    case AcquireVerdict::fault:
+        std::fprintf(stderr, "[fatal] %s\n", describe_gpu_fault(*fences_.fault()).c_str());
         return Acquire::failed;
     }
 

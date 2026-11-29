@@ -39,9 +39,28 @@ namespace fs = std::filesystem;
     }
 }
 
+// Writes `path` atomically: the scene goes to `<path>.tmp` in the same
+// directory, which is renamed over `path` once complete. A process killed
+// mid-write (drivers and watchdogs often abort shortly after a device loss)
+// leaves at most a stray .tmp, never a truncated recovery file that looks
+// valid.
 [[nodiscard]] std::expected<void, engine::core::Error>
 save_to(const engine::scene::Scene& scene, const fs::path& path, const RecoveryInputs& in) {
-    return engine::scene::save_scene(scene, path, in.render_settings, in.environment);
+    fs::path tmp = path;
+    tmp += ".tmp";
+    std::error_code ec;
+    if (auto saved = engine::scene::save_scene(scene, tmp, in.render_settings, in.environment);
+        !saved) {
+        fs::remove(tmp, ec);
+        return std::unexpected(saved.error());
+    }
+    fs::rename(tmp, path, ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        return std::unexpected(engine::core::Error{
+            "recovery save: cannot move " + engine::core::path_to_utf8(tmp) + " into place"});
+    }
+    return {};
 }
 
 } // namespace

@@ -184,6 +184,7 @@ std::expected<void, core::Error> save_scene(const Scene& scene, const std::files
     if (!out) return fail("save_scene: cannot open '" + core::path_to_utf8(path) + "' for writing");
     // Replace (not throw on) invalid UTF-8: names from glTF files are untrusted.
     out << root.dump(2, ' ', false, json::error_handler_t::replace);
+    out.close(); // flush now, so a failed flush is reported, not lost in the destructor
     if (!out.good()) return fail("save_scene: write failed for '" + core::path_to_utf8(path) + "'");
     return {};
 }

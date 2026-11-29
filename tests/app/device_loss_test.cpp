@@ -57,6 +57,10 @@ TEST(DeviceLoss, RecoverySaveWritesTheEditScene) {
     EXPECT_EQ(files->edit, project.path() / "recovery" / "device-lost-1.scene.json");
     EXPECT_FALSE(files->play.has_value());
     EXPECT_TRUE(names(read_file(files->edit), "authored crate"));
+    // Written atomically: a temporary file renamed into place, none left over.
+    const std::vector<fs::path> written = recovery_files(project.path());
+    ASSERT_EQ(written.size(), 1U);
+    EXPECT_EQ(written.front(), files->edit);
 }
 
 TEST(DeviceLoss, WhilePlayingTheEditSceneComesFromThePlaySnapshot) {
@@ -79,6 +83,9 @@ TEST(DeviceLoss, WhilePlayingTheEditSceneComesFromThePlaySnapshot) {
     EXPECT_FALSE(names(edit, "spawned during play")) << "the edit scene is the snapshot";
     EXPECT_TRUE(names(played, "authored crate"));
     EXPECT_TRUE(names(played, "spawned during play"));
+    for (const fs::path& f : recovery_files(project.path())) {
+        EXPECT_NE(f.extension(), ".tmp") << f;
+    }
 
     *play.request() = false;
     ASSERT_TRUE(play.apply(scene, {}));

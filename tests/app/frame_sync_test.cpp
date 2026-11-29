@@ -213,6 +213,53 @@ TEST(FrameFences, TheFirstFaultIsKept) {
     EXPECT_EQ(fences.fault()->call, "vkQueuePresentKHR");
 }
 
+// Review of #123: the swapchain acquire is bounded too. With a hung GPU and a
+// two-image FIFO swapchain the loop would block in acquire before reaching a
+// fence wait; a timeout there is a hang only if the last frame is still on
+// the GPU (a hidden window also withholds images, with the GPU idle).
+TEST(FrameFences, AcquireTimeoutWithTheLastFrameStillRunningIsAHang) {
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    begin_frame(fences, 0);
+    ASSERT_TRUE(fences.submit(0, frame_submit()).has_value());
+    gpu.hung = true;
+    EXPECT_EQ(fences.after_acquire(VK_TIMEOUT, 0), quat::app::AcquireVerdict::fault);
+    ASSERT_TRUE(fences.fault().has_value());
+    EXPECT_EQ(fences.fault()->kind, GpuFaultKind::hang);
+    EXPECT_EQ(gpu.last_timeout, k_timeout);
+}
+
+TEST(FrameFences, AcquireTimeoutWithTheGpuIdleRetries) {
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    begin_frame(fences, 0);
+    ASSERT_TRUE(fences.submit(0, frame_submit()).has_value()); // finishes normally
+    EXPECT_EQ(fences.after_acquire(VK_TIMEOUT, 0), quat::app::AcquireVerdict::retry);
+    EXPECT_EQ(fences.after_acquire(VK_NOT_READY, 0), quat::app::AcquireVerdict::retry);
+    EXPECT_FALSE(fences.fault().has_value()) << "blocked presentation is not a GPU fault";
+}
+
+TEST(FrameFences, AcquireResultsMapToTheirVerdicts) {
+    using quat::app::AcquireVerdict;
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    EXPECT_EQ(fences.after_acquire(VK_SUCCESS, 1), AcquireVerdict::ok);
+    EXPECT_EQ(fences.after_acquire(VK_SUBOPTIMAL_KHR, 1), AcquireVerdict::ok);
+    EXPECT_EQ(fences.after_acquire(VK_ERROR_OUT_OF_DATE_KHR, 1), AcquireVerdict::recreate);
+    EXPECT_FALSE(fences.fault().has_value());
+    EXPECT_EQ(fences.after_acquire(VK_ERROR_DEVICE_LOST, 1), AcquireVerdict::fault);
+    ASSERT_TRUE(fences.fault().has_value());
+    EXPECT_EQ(fences.fault()->kind, GpuFaultKind::device_lost);
+    EXPECT_EQ(fences.fault()->call, "vkAcquireNextImageKHR");
+    // After a device loss even a timeout is not waited on again.
+    const int waits = gpu.waits;
+    EXPECT_EQ(fences.after_acquire(VK_TIMEOUT, 1), AcquireVerdict::fault);
+    EXPECT_EQ(gpu.waits, waits);
+}
+
 TEST(GpuFault, ClassifiesAndDescribesResults) {
     using quat::app::classify_gpu_fault;
     EXPECT_EQ(classify_gpu_fault(VK_ERROR_DEVICE_LOST, "x").kind, GpuFaultKind::device_lost);
