@@ -364,6 +364,45 @@ TEST(GpuTerrainMaterial, AttributeBakeIsSeamlessAcrossTiles) {
     }
     EXPECT_LE(worst, 2.0F / 255.0F) << "a tile drifts from the whole-field bake";
 
+    // And each matches its CPU mirror with the same neighbourhood.
+    std::vector<std::vector<float>> host_heights;
+    for (std::uint32_t tz = 0; tz < 2; ++tz) {
+        for (std::uint32_t tx = 0; tx < 2; ++tx) {
+            std::vector<float> h(static_cast<std::size_t>(res) * res);
+            for (std::uint32_t z = 0; z < res; ++z) {
+                for (std::uint32_t x = 0; x < res; ++x) {
+                    h[z * res + x] = whole[(tz * (res - 1) + z) * big + tx * (res - 1) + x];
+                }
+            }
+            host_heights.push_back(std::move(h));
+        }
+    }
+    float worst_tile = 0.0F;
+    for (int tz = 0; tz < 2; ++tz) {
+        for (int tx = 0; tx < 2; ++tx) {
+            r::TerrainTileHeights n{};
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int x = tx + dx;
+                    const int z = tz + dz;
+                    if (x < 0 || x > 1 || z < 0 || z > 1) continue;
+                    n[static_cast<std::size_t>((dz + 1) * 3 + dx + 1)] =
+                        host_heights[static_cast<std::size_t>(z * 2 + x)];
+                }
+            }
+            const auto cpu = r::terrain_attributes_reference_tile(n, res, mpt, sweeps);
+            const HostImage& img = out[static_cast<std::size_t>(tz * 2 + tx)];
+            for (std::uint32_t z = 0; z < res; ++z) {
+                for (std::uint32_t x = 0; x < res; ++x) {
+                    const glm::vec2 gpu = glm::vec2(glm::ivec2(img.rgba8(x, z))) / 255.0F;
+                    const glm::vec2 c = cpu[z * res + x];
+                    worst_tile = std::max({worst_tile, std::abs(gpu.x - c.x), std::abs(gpu.y - c.y)});
+                }
+            }
+        }
+    }
+    EXPECT_LE(worst_tile, 2.0F / 255.0F) << "the GPU apron bake drifts from its CPU mirror";
+
     // Shared edges agree exactly (the same heights, the same arithmetic).
     int mismatched = 0;
     for (std::uint32_t i = 0; i < res; ++i) {

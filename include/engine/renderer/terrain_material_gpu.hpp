@@ -53,6 +53,19 @@ static_assert(sizeof(TerrainMaterialGpu) == 944, "must match terrain_material.sl
 terrain_attributes_reference(std::span<const float> heights, std::uint32_t resolution,
                              float metres_per_texel, std::uint32_t sweeps);
 
+// A tile and its loaded neighbours (resolution² heights each, sharing edge
+// texels), row-major from tile (-1, -1): index (dz + 1) * 3 + (dx + 1), [4]
+// = the tile; an empty span = not loaded. Mirrors
+// TerrainAttributeBaker::Neighbourhood.
+using TerrainTileHeights = std::array<std::span<const float>, 9>;
+
+// CPU reference of the GPU bake with neighbours (the apron): the tile's
+// attributes, the same as the whole-field reference of the loaded tiles over
+// the tile's texels. terrain_attributes_reference is this with no neighbours.
+[[nodiscard]] std::vector<glm::vec2>
+terrain_attributes_reference_tile(const TerrainTileHeights& tiles, std::uint32_t resolution,
+                                  float metres_per_texel, std::uint32_t sweeps);
+
 // Flow sweeps the GPU bake runs per tile.
 inline constexpr std::uint32_t terrain_flow_sweeps = 48;
 
