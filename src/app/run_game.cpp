@@ -37,24 +37,7 @@ std::expected<void, core::Error> attach_modules(AppConfig& config,
                                                 std::span<const ModuleEntry> modules, bool named) {
     const std::vector<std::string> none;
     const std::vector<std::string>& required = config.game ? config.game->project.modules : none;
-    if (named) {
-        for (const std::string& name : required) {
-            if (std::ranges::none_of(modules, [&](const ModuleEntry& m) { return m.name == name; })) {
-                return std::unexpected(core::Error{
-                    "game.json needs the native module '" + name +
-                    "', which this executable was not built with (quat_add_game(... MODULES " +
-                    name + "))"});
-            }
-        }
-    } else if (!required.empty()) {
-        if (modules.size() < required.size()) {
-            return std::unexpected(core::Error{
-                "game.json lists " + std::to_string(required.size()) + " native modules; this "
-                "executable registers " + std::to_string(modules.size())});
-        }
-        core::log(core::LogLevel::warn, "game",
-                  "modules registered without names; game.json's \"modules\" is not checked by name");
-    }
+    if (auto ok = check_required_modules(required, modules, named); !ok) return ok;
     if (modules.empty()) return {};
     ModuleSet::Options options;
     options.project_root = config.game ? config.game->root : quat::app::data_root();

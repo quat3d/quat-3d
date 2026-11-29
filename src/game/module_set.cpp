@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <string>
 #include <utility>
 
+#include "engine/core/log.hpp"
 #include "engine/core/profile.hpp"
 #include "engine/game/json_schema.hpp"
 #include "engine/input/actions.hpp"
@@ -21,6 +23,39 @@ constexpr std::array<std::string_view, 26> k_engine_namespaces = {
     "events",  "game",    "input",   "material",  "nav",    "physics", "profile",
     "project", "render",  "rpc",     "scene",     "script", "session", "shader",
     "sim",     "terrain", "time",    "weather",   "world"};
+
+// One cycle among the systems Kahn's algorithm could not schedule, as a path
+// ("'a' runs after 'b', which runs after 'a'"), leaving out systems that are
+// only downstream of it. Every unscheduled system waits on an unscheduled one
+// it names in `after`, so walking those links from any of them revisits a
+// system; the walk from that system back to itself is the cycle.
+std::string describe_cycle(const std::vector<OwnedSystem>& systems, const std::vector<bool>& done) {
+    const std::size_t n = systems.size();
+    const auto waits_on = [&](std::size_t b) {
+        for (const std::string& name : systems[b].after) {
+            for (std::size_t a = 0; a < n; ++a) {
+                if (!done[a] && systems[a].name == name) return a;
+            }
+        }
+        return n;
+    };
+    std::size_t start = 0;
+    while (start < n && done[start]) ++start;
+    std::vector<std::size_t> walk;
+    std::vector<bool>        seen(n, false);
+    std::size_t              at = start;
+    for (; at < n && !seen[at]; at = waits_on(at)) {
+        seen[at] = true;
+        walk.push_back(at);
+    }
+    if (at == n) return "systems ordered in a cycle with `after`"; // unreachable: see above
+    const std::vector<std::size_t> cycle(std::ranges::find(walk, at), walk.end());
+    std::string path = "'" + systems[cycle[0]].name + "'";
+    for (std::size_t k = 1; k <= cycle.size(); ++k) {
+        path += (k == 1 ? " runs after '" : ", which runs after '") + systems[cycle[k % cycle.size()]].name + "'";
+    }
+    return "systems ordered in a cycle with `after`: " + path;
+}
 
 // Orders one phase's systems so each runs after the ones it names (Kahn's
 // algorithm, ties in registration order). Unknown names and cycles are errors.
@@ -48,13 +83,7 @@ schedule(const std::vector<OwnedSystem>& systems) {
         for (std::size_t i = 0; i < n && next == n; ++i) {
             if (!done[i] && waiting[i] == 0) next = i;
         }
-        if (next == n) {
-            std::string cycle;
-            for (std::size_t i = 0; i < n; ++i) {
-                if (!done[i]) cycle += (cycle.empty() ? "" : ", ") + systems[i].name;
-            }
-            return std::unexpected("systems ordered in a cycle with `after`: " + cycle);
-        }
+        if (next == n) return std::unexpected(describe_cycle(systems, done));
         done[next] = true;
         for (const std::size_t b : before[next]) --waiting[b];
         out.push_back({systems[next].name, systems[next].phase, systems[next].run});
@@ -65,6 +94,29 @@ schedule(const std::vector<OwnedSystem>& systems) {
 } // namespace
 
 std::span<const std::string_view> engine_method_namespaces() { return k_engine_namespaces; }
+
+std::expected<void, core::Error> check_required_modules(std::span<const std::string> required,
+                                                        std::span<const ModuleEntry> modules, bool named) {
+    if (named) {
+        for (const std::string& name : required) {
+            if (std::ranges::none_of(modules, [&](const ModuleEntry& m) { return m.name == name; })) {
+                return std::unexpected(core::Error{
+                    "game.json needs the native module '" + name +
+                    "', which this executable was not built with (quat_add_game(... MODULES " + name + "))"});
+            }
+        }
+        return {};
+    }
+    if (required.empty()) return {};
+    if (modules.size() < required.size()) {
+        return std::unexpected(core::Error{"game.json lists " + std::to_string(required.size()) +
+                                           " native modules; this executable registers " +
+                                           std::to_string(modules.size())});
+    }
+    core::log(core::LogLevel::warn, "game",
+              "modules registered without names; game.json's \"modules\" is not checked by name");
+    return {};
+}
 
 std::expected<ModuleSet, core::Error> ModuleSet::load(std::span<const ModuleEntry> modules,
                                                       scene::ComponentRegistry& components,

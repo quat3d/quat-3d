@@ -190,7 +190,9 @@ module's map may not redefine an action or context: a clash is an error.
 - `physics`: the running `PhysicsWorld` (null outside play), for queries,
   bodies and characters;
 - `actions`: the G5 actions, evaluated this frame;
-- `project_root`.
+- `project_root`;
+- `assets`: the application's `AssetManager` (meshes, materials,
+  textures).
 
 The world clock and the weather are scene components, read through the
 registry. The job pool, command stack (E1), terrain edits (G19), dynamic

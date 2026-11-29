@@ -48,11 +48,16 @@ class PhysicsWorld;
 namespace engine::input {
 class Actions;
 }
+namespace engine::asset {
+class AssetManager;
+}
 namespace engine::scene {
 class Scene;
 }
 
 namespace engine::game {
+
+class ModuleSet;
 
 // Where module systems run in the frame, in this order.
 enum class Phase : std::uint8_t {
@@ -75,6 +80,7 @@ struct Services {
     physics::PhysicsWorld*  physics = nullptr; // the running physics world (queries, bodies)
     input::Actions*         actions = nullptr; // G5 actions, evaluated this frame
     std::filesystem::path   project_root{};    // the game project (holds game.json)
+    asset::AssetManager*    assets = nullptr;  // the game's meshes, materials, textures
 };
 
 // Handed to systems and method handlers: the world they act on.
@@ -158,10 +164,10 @@ public:
     // Records a problem against this module (also for the module's own checks).
     void fail(std::string message);
 
+private:
+    friend class ModuleSet; // reads what the module registered
     struct Impl;
     [[nodiscard]] Impl& impl() { return *impl_; }
-
-private:
     void add_component(scene::ComponentCodec codec);
 
     std::string           module_;

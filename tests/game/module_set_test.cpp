@@ -54,6 +54,12 @@ std::expected<void, engine::core::Error> good_module(game::Registrar& r) {
 
 std::expected<void, engine::core::Error> bad_module(game::Registrar& r) {
     r.component<Marker>("test_marker2", "x", game::ComponentFields<Marker>().field("level", &Marker::level));
+    r.component<Marker>("Test Marker", "x", game::ComponentFields<Marker>().field("level", &Marker::level));
+    r.component<Marker>("test_fields", "x",
+                        game::ComponentFields<Marker>()
+                            .field("Range", &Marker::level)
+                            .field("level", &Marker::level)
+                            .field("level", &Marker::level));
     r.system({.name = "Bad Name", .phase = game::Phase::input, .run = &sys_a});
     r.system({.name = "test.lonely", .phase = game::Phase::input, .run = &sys_a, .after = k_after_x});
     r.method({.name = "scene.mine", .summary = "", .handler = [](game::SystemContext&, const json&)
@@ -110,13 +116,19 @@ TEST(ModuleSet, ReportsEveryProblemAndRegistersNothing) {
                              "params_schema pattern: unsupported keyword",
                              "UI screens need ROADMAP G6.1",
                              "save chunks need ROADMAP G11.1",
-                             "input actions '../outside.json'"}) {
+                             "input actions '../outside.json'",
+                             "component 'Test Marker': a name is lowercase",
+                             "component 'test_fields' field 'Range': a name is lowercase",
+                             "component 'test_fields' field 'level': listed twice"}) {
         EXPECT_NE(e.find(part), std::string::npos) << part << "\n" << e;
     }
     EXPECT_EQ(components.find("test_marker2"), nullptr) << "a failed load unregisters its components";
+    EXPECT_EQ(components.find("test_fields"), nullptr) << "a component with bad fields never registers";
 }
 
+// test.a and test.c form the cycle; test.b only waits on it.
 std::expected<void, engine::core::Error> cyclic(game::Registrar& r) {
+    r.system({.name = "test.b", .phase = game::Phase::pre_render, .run = &sys_b, .after = k_after_a});
     r.system({.name = "test.a", .phase = game::Phase::pre_render, .run = &sys_a, .after = k_after_c});
     r.system({.name = "test.c", .phase = game::Phase::pre_render, .run = &sys_c, .after = k_after_a});
     return {};
@@ -127,7 +139,11 @@ TEST(ModuleSet, RefusesCyclesDuplicatesAndMissingModules) {
     const game::ModuleEntry cycle[] = {{"cyclic", &cyclic}};
     auto c = game::ModuleSet::load(cycle, components, {});
     ASSERT_FALSE(c);
-    EXPECT_NE(c.error().message.find("cycle"), std::string::npos) << c.error().message;
+    // The cycle as a path, without the system downstream of it.
+    EXPECT_NE(c.error().message.find("cycle with `after`: 'test.a' runs after 'test.c', which runs after 'test.a'"),
+              std::string::npos)
+        << c.error().message;
+    EXPECT_EQ(c.error().message.find("test.b"), std::string::npos) << c.error().message;
 
     const game::ModuleEntry twice[] = {{"m", &good_module}, {"m", &good_module}};
     auto t = game::ModuleSet::load(twice, components, {});
@@ -137,6 +153,28 @@ TEST(ModuleSet, RefusesCyclesDuplicatesAndMissingModules) {
 
     const game::ModuleEntry none[] = {{"empty", nullptr}};
     EXPECT_FALSE(game::ModuleSet::load(none, components, {}));
+}
+
+// game.json's "modules" must all be linked (design §3.6): by name when the
+// entry points carry names, else by count.
+TEST(ModuleSet, RequiredModulesMustBeLinked) {
+    const std::vector<std::string> required{"town", "roads"};
+    const game::ModuleEntry both[] = {{"roads", &good_module}, {"town", &good_module}};
+    const game::ModuleEntry one[] = {{"town", &good_module}};
+    EXPECT_OK(game::check_required_modules(required, both, true));
+    auto missing = game::check_required_modules(required, one, true);
+    ASSERT_FALSE(missing);
+    EXPECT_NE(missing.error().message.find("native module 'roads'"), std::string::npos) << missing.error().message;
+    EXPECT_OK(game::check_required_modules({}, one, true));
+
+    // Unnamed (run_player's RegisterFn overload): only the count is known.
+    const game::ModuleEntry unnamed_one[] = {{"", &good_module}};
+    const game::ModuleEntry unnamed_two[] = {{"", &good_module}, {"", &good_module}};
+    auto fewer = game::check_required_modules(required, unnamed_one, false);
+    ASSERT_FALSE(fewer);
+    EXPECT_NE(fewer.error().message.find("lists 2 native modules; this executable registers 1"), std::string::npos)
+        << fewer.error().message;
+    EXPECT_OK(game::check_required_modules(required, unnamed_two, false));
 }
 
 TEST(ModuleSet, ModuleActionMapsMergeStrictly) {

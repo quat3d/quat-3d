@@ -3,7 +3,10 @@
 #include "engine/game/module.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "engine/core/path_confine.hpp"
 #include "engine/game/json_schema.hpp"
@@ -62,6 +65,27 @@ void Registrar::fail(std::string message) { impl_->errors.push_back(std::move(me
 
 void Registrar::add_component(scene::ComponentCodec codec) {
     const std::string name = codec.name;
+    if (!valid_name(name, false)) {
+        fail("component '" + name + "': a name is lowercase letters, digits and '_'");
+        return;
+    }
+    // Field names are the JSON keys and schema properties: two fields with one
+    // name would encode over each other.
+    bool fields_ok = true;
+    static const std::vector<scene::FieldDesc> k_no_fields;
+    const std::vector<scene::FieldDesc>& fields = codec.fields ? codec.fields->fields : k_no_fields;
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        const std::string& field = fields[i].name;
+        if (!valid_name(field, false)) {
+            fail("component '" + name + "' field '" + field + "': a name is lowercase letters, digits and '_'");
+            fields_ok = false;
+        } else if (std::ranges::any_of(fields.begin(), fields.begin() + static_cast<std::ptrdiff_t>(i),
+                                       [&](const scene::FieldDesc& d) { return d.name == field; })) {
+            fail("component '" + name + "' field '" + field + "': listed twice");
+            fields_ok = false;
+        }
+    }
+    if (!fields_ok) return;
     if (auto ok = impl_->components->add(std::move(codec)); !ok) {
         fail("component: " + ok.error().message);
         return;

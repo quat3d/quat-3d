@@ -1,12 +1,16 @@
 // game.json format 2 (ROADMAP G17.1): native modules, the MCP folder and the
 // engine version range; format 1 files stay valid and may not use them.
 
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
 #include "engine/project/game_project.hpp"
+#include "engine/version.hpp"
 #include "support/expect_ok.hpp"
 
 namespace {
@@ -93,6 +97,30 @@ TEST(EngineRange, ComparatorsMustAllHold) {
         << e.error().message;
     for (const char* bad : {"", "0", ">=x.1", ">=0.4,", "~0.4", "0.4.1.2", "=>0.4"}) {
         EXPECT_FALSE(project::validate_engine_range(bad)) << bad;
+    }
+}
+
+// The in-tree games always build with the engine they sit in, so their
+// "engine" range must accept its version: a version bump that the ranges do
+// not follow would stop the samples (and the release's packaged
+// coin-collector) from booting. docs/RELEASING.md lists the ranges as a bump step.
+TEST(GameProjectFormat2, InTreeGamesAcceptThisEngine) {
+    const std::filesystem::path root = QUAT_PROJECT_ROOT;
+    std::vector<std::filesystem::path> games{root / "examples" / "sdk-consumer"};
+    for (const auto& entry : std::filesystem::directory_iterator(root / "games")) {
+        if (std::filesystem::is_regular_file(entry.path() / "game.json")) games.push_back(entry.path());
+    }
+    ASSERT_GE(games.size(), 2U) << "coin-collector and sdk-consumer";
+    for (const std::filesystem::path& game : games) {
+        std::ifstream in(game / "game.json");
+        ASSERT_TRUE(in) << game;
+        const json doc = json::parse(in, nullptr, false);
+        ASSERT_FALSE(doc.is_discarded()) << game;
+        auto p = project::parse_game_project(doc);
+        ASSERT_OK(p) << game;
+        EXPECT_OK(project::check_engine_range(p->engine, QUAT3D_VERSION_MAJOR, QUAT3D_VERSION_MINOR,
+                                              QUAT3D_VERSION_PATCH))
+            << game << ": \"engine\": \"" << p->engine << "\" must accept " << QUAT3D_VERSION_STRING;
     }
 }
 

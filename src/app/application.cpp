@@ -297,7 +297,7 @@ void Application::init_scripts() {
             engine::core::log(engine::core::LogLevel::error, "game", "module input actions: {}",
                               ok.error().message);
         }
-        world_.modules().bind(config_.modules.get(), &input_runtime_.actions(), project_root());
+        world_.modules().bind(config_.modules.get(), &input_runtime_.actions(), &assets_, project_root());
     }
     engine::script::ScriptServices services;
     services.input = &input_.state();

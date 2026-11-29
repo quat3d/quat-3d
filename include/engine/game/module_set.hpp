@@ -1,8 +1,10 @@
 #pragma once
 
 // ModuleSet (ROADMAP G17.1): what a game's modules registered, loaded once at
-// boot and used by the application each frame. Engine-side: games use
-// module.hpp; this header is not part of the SDK's stable set.
+// boot and used by the application each frame. Part of the SDK's stable set:
+// besides the player, a game's own tests use it to load their modules without
+// a player, run a phase's systems and call their remote methods
+// (examples/sdk-consumer/tests, games/coin-collector/tests).
 
 #include <array>
 #include <expected>
@@ -26,6 +28,14 @@ namespace engine::game {
 
 // Remote namespaces the engine owns: a module method may not use them.
 [[nodiscard]] std::span<const std::string_view> engine_method_namespaces();
+
+// The guarantee that a game never runs on an executable built without its
+// modules (design §3.6): every native module game.json's "modules" lists
+// (`required`) must be among `modules`. `named`: the entries carry
+// game.json's names (quat_add_game's generated entry points); otherwise only
+// their count can be checked, and a warning says so.
+[[nodiscard]] std::expected<void, core::Error> check_required_modules(
+    std::span<const std::string> required, std::span<const ModuleEntry> modules, bool named);
 
 struct ScheduledSystem {
     std::string name;

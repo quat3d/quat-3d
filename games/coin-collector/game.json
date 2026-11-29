@@ -13,5 +13,5 @@
   "modules": [
     "coin_collector"
   ],
-  "engine": ">=0.1,<0.2"
+  "engine": ">=0.1,<0.3"
 }

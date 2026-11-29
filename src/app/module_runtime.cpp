@@ -9,14 +9,16 @@
 namespace quat::app {
 
 void ModuleRuntime::bind(const engine::game::ModuleSet* modules, engine::input::Actions* actions,
-                         std::filesystem::path project_root) {
+                         engine::asset::AssetManager* assets, std::filesystem::path project_root) {
     modules_ = modules;
     actions_ = actions;
+    assets_ = assets;
     project_root_ = std::move(project_root);
 }
 
 engine::game::Services ModuleRuntime::services(engine::physics::PhysicsWorld* physics) const {
-    return engine::game::Services{.physics = physics, .actions = actions_, .project_root = project_root_};
+    return engine::game::Services{
+        .physics = physics, .actions = actions_, .project_root = project_root_, .assets = assets_};
 }
 
 std::expected<nlohmann::json, engine::core::Error> ModuleRuntime::call_lua(

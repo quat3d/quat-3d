@@ -15,6 +15,9 @@
 #include "engine/scene/scene.hpp"
 #include "engine/script/module_bind.hpp"
 
+namespace engine::asset {
+class AssetManager;
+}
 namespace engine::input {
 class Actions;
 }
@@ -26,9 +29,10 @@ namespace quat::app {
 
 class ModuleRuntime {
 public:
-    // `modules` (null: none) outlives this; `actions` are the game's G5 actions.
+    // `modules` (null: none) outlives this; `actions` are the game's G5
+    // actions, `assets` the application's asset manager.
     void bind(const engine::game::ModuleSet* modules, engine::input::Actions* actions,
-              std::filesystem::path project_root);
+              engine::asset::AssetManager* assets, std::filesystem::path project_root);
     [[nodiscard]] const engine::game::ModuleSet* modules() const { return modules_; }
     [[nodiscard]] bool active() const { return modules_ != nullptr && !modules_->empty(); }
 
@@ -50,6 +54,7 @@ public:
 private:
     const engine::game::ModuleSet* modules_ = nullptr;
     engine::input::Actions*        actions_ = nullptr;
+    engine::asset::AssetManager*   assets_ = nullptr;
     std::filesystem::path          project_root_;
 };
 
