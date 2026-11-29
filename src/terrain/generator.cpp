@@ -6,10 +6,13 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <utility>
 #include <vector>
 
+#include "engine/terrain/world_map.hpp"
+#include "noise.hpp"
 #include "parallel_rows.hpp"
 #include "engine/core/profile.hpp"
 
@@ -17,93 +20,9 @@ namespace engine::terrain {
 
 namespace {
 
-// --------------------------------------------------------------------------
-// Deterministic RNG (PCG32) — never std::rand or hardware entropy: a saved
-// seed must rebuild the identical world on every platform.
-// --------------------------------------------------------------------------
-struct Pcg32 {
-    std::uint64_t state = 0x853c49e6748fea9bULL;
-
-    explicit Pcg32(std::uint64_t seed) { state = seed * 6364136223846793005ULL + 1442695040888963407ULL; }
-
-    std::uint32_t next() {
-        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
-        const auto xorshifted =
-            static_cast<std::uint32_t>(((state >> 18U) ^ state) >> 27U);
-        const auto rot = static_cast<std::uint32_t>(state >> 59U);
-        return (xorshifted >> rot) | (xorshifted << ((32U - rot) & 31U));
-    }
-
-    // Uniform float in [0, 1).
-    float next_float() { return static_cast<float>(next() >> 8) * (1.0F / 16777216.0F); }
-};
-
-// --------------------------------------------------------------------------
-// Seeded gradient (Perlin) noise. The permutation table is shuffled from the
-// seed; gradients are 8 fixed unit-ish directions (classic Perlin quality is
-// ample for terrain FBM and far cheaper than simplex with analytic grads).
-// --------------------------------------------------------------------------
-class GradientNoise {
-public:
-    explicit GradientNoise(const std::array<std::uint8_t, 256>& permutation) {
-        for (std::size_t i = 0; i < 256; ++i) {
-            perm_[i] = permutation[i];
-            perm_[i + 256] = permutation[i];
-        }
-    }
-
-    // Value in [-1, 1].
-    [[nodiscard]] float sample(glm::vec2 p) const {
-        const glm::vec2 pf = glm::floor(p);
-        const auto xi = static_cast<std::int32_t>(pf.x) & 255;
-        const auto zi = static_cast<std::int32_t>(pf.y) & 255;
-        const glm::vec2 f = p - pf;
-        const glm::vec2 u = f * f * (3.0F - 2.0F * f);
-
-        const float g00 = dot_grad(hash(xi, zi), f);
-        const float g10 = dot_grad(hash(xi + 1, zi), f - glm::vec2(1.0F, 0.0F));
-        const float g01 = dot_grad(hash(xi, zi + 1), f - glm::vec2(0.0F, 1.0F));
-        const float g11 = dot_grad(hash(xi + 1, zi + 1), f - glm::vec2(1.0F, 1.0F));
-        // Perlin's gradient dot spans ~[-0.7, 0.7]; rescale toward [-1, 1].
-        return glm::mix(glm::mix(g00, g10, u.x), glm::mix(g01, g11, u.x), u.y) * 1.42F;
-    }
-
-private:
-    [[nodiscard]] std::uint8_t hash(std::int32_t x, std::int32_t z) const {
-        return perm_[static_cast<std::size_t>(
-            perm_[static_cast<std::size_t>(x & 255)] + (z & 255))];
-    }
-
-    [[nodiscard]] static float dot_grad(std::uint8_t h, glm::vec2 d) {
-        // 8 gradient directions: axis + diagonal.
-        constexpr std::array<glm::vec2, 8> grads{{{1.0F, 0.0F},
-                                                  {-1.0F, 0.0F},
-                                                  {0.0F, 1.0F},
-                                                  {0.0F, -1.0F},
-                                                  {0.70710678F, 0.70710678F},
-                                                  {-0.70710678F, 0.70710678F},
-                                                  {0.70710678F, -0.70710678F},
-                                                  {-0.70710678F, -0.70710678F}}};
-        return glm::dot(grads[h & 7U], d);
-    }
-
-    std::array<std::uint8_t, 512> perm_{};
-};
-
-// Standard FBM in [-1, 1]-ish.
-[[nodiscard]] float fbm(const GradientNoise& noise, glm::vec2 p, int octaves, float lacunarity,
-                        float gain) {
-    float value = 0.0F;
-    float amplitude = 0.5F;
-    float total = 0.0F;
-    for (int i = 0; i < octaves; ++i) {
-        value += amplitude * noise.sample(p);
-        total += amplitude;
-        p *= lacunarity;
-        amplitude *= gain;
-    }
-    return value / total;
-}
+using detail::fbm;
+using detail::GradientNoise;
+using detail::Pcg32;
 
 // Ridged FBM in [0, 1]: sharp crests, the classic mountain profile.
 [[nodiscard]] float ridged_fbm(const GradientNoise& noise, glm::vec2 p, int octaves,
@@ -310,7 +229,14 @@ bool erosion_enabled(const TerrainParams& params) {
 // too (or a shape edit would silently skip regeneration). These sizes trip
 // when the structs change.
 static_assert(sizeof(GridErosionParams) == 48, "GridErosionParams changed: update same_shape");
-static_assert(sizeof(TerrainParams) == 124, "TerrainParams changed: update same_shape");
+static_assert(sizeof(VistaParams) == 40, "VistaParams changed: update same_shape");
+static_assert(sizeof(TerrainParams) == 168, "TerrainParams changed: update same_shape");
+
+// Vista fields that shape a tile: the world's, plus the refinement.
+[[nodiscard]] static bool same_vista(const VistaParams& a, const VistaParams& b) {
+    return same_world(a, b) && a.ridge_sharpness == b.ridge_sharpness && a.detail == b.detail &&
+           a.gullies == b.gullies;
+}
 
 bool same_shape(const TerrainParams& a, const TerrainParams& b) {
     const GridErosionParams& ga = a.grid;
@@ -328,7 +254,9 @@ bool same_shape(const TerrainParams& a, const TerrainParams& b) {
            ga.erode_rate == gb.erode_rate && ga.deposit_rate == gb.deposit_rate &&
            ga.evaporate == gb.evaporate && ga.min_tilt == gb.min_tilt &&
            ga.max_depth == gb.max_depth && ga.talus == gb.talus &&
-           ga.thermal_rate == gb.thermal_rate && ga.relax_cycles == gb.relax_cycles;
+           ga.thermal_rate == gb.thermal_rate && ga.relax_cycles == gb.relax_cycles &&
+           a.synthesis == b.synthesis &&
+           (a.synthesis != Synthesis::vista || same_vista(a.vista, b.vista));
 }
 
 std::array<std::uint8_t, 256> noise_permutation(std::uint32_t seed) {
@@ -368,6 +296,11 @@ Heightmap generate(const TerrainParams& params, const std::atomic<bool>* cancel)
         return cancel != nullptr && cancel->load(std::memory_order_relaxed);
     };
     if (cancelled()) return {}; // given up before it started (#78)
+    if (params.synthesis == Synthesis::vista) {
+        const std::shared_ptr<const WorldMap> world = world_map_for(params.vista, cancel);
+        if (!world) return {};
+        return generate_vista(params, *world, cancel);
+    }
     Heightmap map;
     map.resolution = glm::max(params.resolution, 2U);
     map.tile_size_m = params.tile_size_m;

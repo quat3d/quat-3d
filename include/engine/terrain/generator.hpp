@@ -33,8 +33,11 @@
 #include <glm/glm.hpp>
 
 #include "engine/terrain/heightmap.hpp"
+#include "engine/terrain/vista_params.hpp"
 
 namespace engine::terrain {
+
+struct WorldMap; // world_map.hpp (vista synthesis)
 
 // Limits on grid erosion, enforced where parameters enter the engine (the
 // component codec): the GPU synthesis pass's largest tile, the editor's step
@@ -115,6 +118,13 @@ struct TerrainParams {
 
     // Grid erosion.
     GridErosionParams grid{};
+
+    // R26.1: which synthesis builds the tile; vista reads `vista` (and
+    // octaves / lacunarity / gain / base_frequency / warp_strength for its
+    // detail, `grid` for its erosion; height_m is unused, relief is
+    // vista.relief_m). Vista always erodes with the grid model.
+    Synthesis   synthesis = Synthesis::classic;
+    VistaParams vista{};
 };
 
 // True when `params` erodes at all (with its selected model).
@@ -182,8 +192,18 @@ struct GridErosionStep {
 // Grid erosion of `heights_m` (resolution² metres, cells `cell_m` apart) in
 // place, without the border fade: the simulation steps, sediment settling,
 // then the talus relaxation.
+// `water_m` (optional) receives the water depth after the last step (the
+// vista flow map's local term).
 // Returns false (leaving `heights_m` partly eroded) when `cancel` was set.
 bool erode_grid(std::vector<float>& heights_m, std::uint32_t resolution, float cell_m,
-                const GridErosionParams& params, const std::atomic<bool>* cancel = nullptr);
+                const GridErosionParams& params, const std::atomic<bool>* cancel = nullptr,
+                std::vector<float>* water_m = nullptr);
+
+// Vista synthesis (R26.1): the tile `params` describe, on the CPU, sampling
+// `world` (world_map_for(params.vista)). Called by generate() for
+// Synthesis::vista; exposed so a caller holding the world map (the GPU
+// backend's CPU fallback, tests) can skip the cache.
+[[nodiscard]] Heightmap generate_vista(const TerrainParams& params, const WorldMap& world,
+                                       const std::atomic<bool>* cancel = nullptr);
 
 } // namespace engine::terrain

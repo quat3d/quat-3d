@@ -8,7 +8,12 @@ add_library(engine_terrain STATIC
     generator.cpp
     grid_erosion.cpp
     streamer.cpp
-    talus_relax.cpp)
+    talus_relax.cpp
+    threads.cpp
+    vista_generate.cpp
+    vista_synth.cpp
+    world_map.cpp
+    world_map_cache.cpp)
 target_link_libraries(engine_terrain PUBLIC engine_flags glm::glm)
 target_link_libraries(engine_terrain PRIVATE engine_core) # profiler zones + thread names (R4)
 target_include_directories(engine_terrain PUBLIC ${ENGINE_PUBLIC_INCLUDE})

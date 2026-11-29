@@ -13,6 +13,8 @@
 
 #include <glm/glm.hpp>
 
+#include "engine/terrain/terrain_fields.hpp"
+
 namespace engine::terrain {
 
 struct Heightmap {
@@ -25,6 +27,9 @@ struct Heightmap {
     // image, already on the GPU, which renderer::TerrainPass::set_tile adopts
     // instead of uploading `heights` again.
     std::uint64_t      gpu_tile = 0;
+    // Vista tiles (R26.1): flow, deposition, wear and curvature maps on the
+    // same grid (terrain_fields.hpp); empty for classic tiles.
+    TerrainFields      fields;
 
     [[nodiscard]] bool valid() const {
         return resolution > 1 &&
