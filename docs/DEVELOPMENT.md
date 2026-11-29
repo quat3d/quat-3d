@@ -636,6 +636,8 @@ git clone --depth 1 --branch v1.92.8-docking https://github.com/ocornut/imgui.gi
 git clone --depth 1 --branch v0.9.3 https://github.com/thedmd/imgui-node-editor.git
 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch v4.4.2 https://github.com/KhronosGroup/KTX-Software.git ktx
 git clone --depth 1 --branch v1.1.1 https://github.com/zeux/meshoptimizer.git
+# simdjson: fastgltf's parser, read directly for glTF extras (R25.2)
+git clone --depth 1 https://github.com/simdjson/simdjson.git
 # engine_geometry (R23.1): triangulation (Clipper2 is vendored in src/geometry/vendor)
 git clone --depth 1 --branch v2.2.4 https://github.com/mapbox/earcut.hpp.git earcut
 for p in fix-vec2-math-operators remove-getkeyindex fix-imgui-v1.92.5; do

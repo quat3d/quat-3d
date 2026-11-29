@@ -80,7 +80,8 @@ std::expected<void, core::Error> validate_skin_bindings(const fastgltf::Asset& a
 std::expected<std::vector<entt::entity>, core::Error>
 assemble_scene(const fastgltf::Asset& a, const std::string& key_prefix,
                rhi::GpuAllocator& allocator, const rhi::TransferContext& transfer,
-               asset::AssetManager& assets, Scene& scene, const MeshLodTable& lods) {
+               asset::AssetManager& assets, Scene& scene, const GltfExtras* extras,
+               const MeshLodTable& lods) {
     // Checked before anything is uploaded or cached.
     if (auto ok = validate_skin_bindings(a); !ok) return std::unexpected(ok.error());
 
@@ -100,7 +101,7 @@ assemble_scene(const fastgltf::Asset& a, const std::string& key_prefix,
     }
 
     // Materials: wire the decoded textures into each material's slots, upload.
-    const std::vector<MaterialData> mat_datas = extract_materials(a);
+    const std::vector<MaterialData> mat_datas = extract_materials(a, extras);
     const auto tex_or_null = [&](std::size_t image) {
         return image != no_texture ? tex_handles[image]
                                    : asset::AssetHandle<asset::TextureAsset>{};
@@ -304,10 +305,11 @@ GltfLoader::instantiate(const std::filesystem::path& path, rhi::GpuAllocator& al
         return fail("fastgltf: could not read '" + core::path_to_utf8(path) + "': " +
                     std::string(fastgltf::getErrorMessage(data.error())));
     }
-    auto parsed = parse_gltf(data.get(), path.parent_path());
+    GltfExtras extras;
+    auto parsed = parse_gltf(data.get(), path.parent_path(), &extras);
     if (!parsed) return std::unexpected(parsed.error());
     return assemble_scene(*parsed, core::path_to_generic_utf8(path), allocator, transfer, assets,
-                          scene, read_mesh_lods(file_bytes(data.get()), *parsed));
+                          scene, &extras, read_mesh_lods(file_bytes(data.get()), *parsed));
 }
 
 // ---------------------------------------------------------------------------

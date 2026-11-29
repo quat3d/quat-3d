@@ -14,6 +14,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "engine/asset/material_season.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/material_shader_names.hpp"
@@ -50,14 +51,18 @@ constexpr std::uint32_t kMaterialMaxLod = material_sampler_max_lod;
 // Fragment entry point of each alpha mode in a GBuffer program, and of its
 // LOD-crossfade twin (R9.4.2).
 [[nodiscard]] const char* fragment_entry(GBufferAlphaMode alpha, bool dithered) {
-    if (alpha == GBufferAlphaMode::masked) {
+    switch (alpha) {
+    case GBufferAlphaMode::masked:
         return dithered ? "fragment_masked_dithered" : "fragment_masked";
+    case GBufferAlphaMode::seasonal:
+        return dithered ? "fragment_seasonal_dithered" : "fragment_seasonal";
+    case GBufferAlphaMode::opaque: break;
     }
     return dithered ? "fragment_dithered" : "fragment_main";
 }
 
-constexpr std::array<GBufferAlphaMode, 2> kAlphaModes{GBufferAlphaMode::opaque,
-                                                      GBufferAlphaMode::masked};
+constexpr std::array<GBufferAlphaMode, 3> kAlphaModes{
+    GBufferAlphaMode::opaque, GBufferAlphaMode::masked, GBufferAlphaMode::seasonal};
 
 // The GBuffer pipeline for `program` (the built-in gbuffer.spv, one per alpha
 // mode, or an authored material's variant, whose only fragment entry point is
@@ -117,9 +122,15 @@ create_gbuffer_pipeline(rhi::PipelineCache& cache, const rhi::LoadedShader& prog
 GBufferVariant gbuffer_variant(const asset::MaterialAsset& material) {
     GBufferVariant v;
     v.module = material.shader; // empty: the built-in program
-    v.alpha = (material.params.flags & asset::material_alpha_mask) != 0
-                  ? GBufferAlphaMode::masked
-                  : GBufferAlphaMode::opaque;
+    const std::uint32_t flags = material.params.flags;
+    // Seasonal only on the built-in program (asset::material_is_seasonal, the
+    // shadow casters' test too): an authored program draws by its alpha mode.
+    if (asset::material_is_seasonal(material)) {
+        v.alpha = GBufferAlphaMode::seasonal;
+    } else {
+        v.alpha = (flags & asset::material_alpha_mask) != 0 ? GBufferAlphaMode::masked
+                                                            : GBufferAlphaMode::opaque;
+    }
     return v;
 }
 
@@ -269,6 +280,7 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     frame_push_.view_proj = view_proj;
     frame_push_.instances = frame_instances_;
     frame_push_.time = material_time();
+    frame_push_.season_phase = season_phase_.value_or(-1.0F);
     frame_push_.camera = camera_from_view_proj(view_proj);
     frame_push_.prev_view_proj = motion.prev_view_proj;
     frame_push_.motion = frame_motion_;

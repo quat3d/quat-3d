@@ -96,11 +96,12 @@ struct GBufferTargets {
 
 // How a material is drawn into the GBuffer. `module` names its material
 // shader module (empty = the built-in gbuffer.slang program; an authored
-// material shader, ROADMAP A6, otherwise); `alpha` picks the opaque or the
-// alpha-tested (glTF MASK) entry point of the built-in program; `dithered`
-// its LOD-crossfade twin (R9.4.2), which draws the instances blending
-// between two levels.
-enum class GBufferAlphaMode : std::uint8_t { opaque, masked };
+// material shader, ROADMAP A6, otherwise); `alpha` picks the opaque, the
+// alpha-tested (glTF MASK) or the seasonal-foliage (alpha test + leaf drop and
+// colour ramp, R25.2) entry point of the built-in program. The two cut-out
+// modes draw after the opaque one. `dithered` picks its LOD-crossfade twin
+// (R9.4.2), which draws the instances blending between two levels.
+enum class GBufferAlphaMode : std::uint8_t { opaque, masked, seasonal };
 struct GBufferVariant {
     std::string      module;
     GBufferAlphaMode alpha = GBufferAlphaMode::opaque;
@@ -127,9 +128,10 @@ struct GBufferPushConstants {
     std::uint32_t   has_motion = 0;
     std::uint32_t   has_prev_positions = 0; // per draw
     float           time = 0.0F; // material clock, seconds
-    std::uint32_t   frame = 0;   // frame counter: the LOD crossfade dither
+    float           season_phase = -1.0F; // year phase (seasonal materials); < 0: no season
     VkDeviceAddress prev_positions = 0; // per draw
-    std::array<std::uint32_t, 2> pad2{}; // camera is 16-byte aligned
+    std::uint32_t   frame = 0;   // frame counter: the LOD crossfade dither (R9.4.2)
+    std::uint32_t   pad2 = 0;    // camera is 16-byte aligned
     // xyz = camera position, w = 1; orthographic: xyz = unit direction toward
     // the camera, w = 0.
     glm::vec4       camera{0.0F, 0.0F, 0.0F, 1.0F};
@@ -140,8 +142,11 @@ static_assert(offsetof(GBufferPushConstants, visible) == 144, "must match gbuffe
 static_assert(offsetof(GBufferPushConstants, has_prev_positions) == 164,
               "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, time) == 168, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, season_phase) == 172,
+              "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, prev_positions) == 176,
               "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, frame) == 184, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, camera) == 192, "must match gbuffer_common.slang");
 
 class MeshPass {
@@ -202,6 +207,10 @@ public:
     // created, or a fixed value (deterministic captures, tests); nullopt
     // returns to the running clock.
     void set_material_time(std::optional<float> seconds) { fixed_time_ = seconds; }
+    // The scene's year phase for seasonal materials (R25.2); nullopt when the
+    // scene has no season: seasonal materials then draw their base colour in
+    // full foliage.
+    void set_season_phase(std::optional<float> phase) { season_phase_ = phase; }
     [[nodiscard]] float material_time() const;
 
     // This frame's camera cull (tests and tools read its outputs back).
@@ -248,6 +257,7 @@ private:
 
     std::chrono::steady_clock::time_point epoch_{};
     std::optional<float>                  fixed_time_;
+    std::optional<float>                  season_phase_;
 
     rhi::Sampler         sampler_;            // shared sampler (binding 6)
     float                lod_bias_ = 0.0F;    // the sampler's mipLodBias

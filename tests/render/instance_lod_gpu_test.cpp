@@ -12,6 +12,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -20,6 +21,7 @@
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
+#include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/renderer/csm.hpp"
 #include "engine/renderer/draw_batching.hpp"
@@ -373,6 +375,102 @@ TEST(GpuInstanceLod, CrossfadeCoversEveryPixelOnce) {
     ASSERT_GT(covered, 1000U);
     EXPECT_EQ(reference->bytes, settled->bytes);
     EXPECT_EQ(reference->bytes, mid->bytes);
+}
+
+// A seasonal material (R25.2) mid-crossfade: the leaf drop and the dither
+// compose (either discards), so the image is exactly the one without LODs —
+// the kept leaves are covered once, the dropped ones by neither level. The
+// shadow casters compose the same discards (GpuShadowDither.
+// SeasonalCasterFadeKeepsTheLeafDrop), and GpuSeasonalFoliage checks both
+// passes' leaf drop against the CPU reference, so the two passes keep the
+// same coverage through a crossfade.
+TEST(GpuInstanceLod, SeasonalCrossfadeKeepsTheLeafDrop) {
+    QUAT_REQUIRE_GPU(g);
+    if (!g->device.indirect_caps().first_instance) GTEST_SKIP() << "no drawIndirectFirstInstance";
+    auto box = unit_box(*g, false);
+    ASSERT_OK(box);
+    add_levels(*box, 2, true);
+    asset::PbrMaterialParams leaves;
+    leaves.base_color_factor = {0.1F, 0.5F, 0.1F, 1.0F};
+    leaves.flags = asset::material_seasonal;
+    leaves.season_ramp.fill(glm::vec4(1.0F, 1.0F, 1.0F, 0.5F)); // half the leaves all year
+    auto material = asset::upload_material(leaves, {}, g->allocator, g->transfer);
+    ASSERT_OK(material);
+    r::InstancedDrawList list;
+    r::InstancedDraw d;
+    d.mesh = &*box;
+    d.material = &*material;
+    for (int i = 0; i < 12; ++i) {
+        const glm::vec3 p(static_cast<float>(i % 4) * 3.0F - 4.5F, 1.0F,
+                          -6.0F - static_cast<float>(i / 4) * 3.0F);
+        list.instances.push_back(r::make_instance_data(
+            glm::scale(glm::translate(glm::mat4(1.0F), p), glm::vec3(2.5F))));
+    }
+    d.instance_count = static_cast<std::uint32_t>(list.instances.size());
+    list.draws.push_back(d);
+    key_instances(list);
+    constexpr VkExtent2D extent{320, 240};
+    const occ::Camera cam = occ::look_at(k_eye, k_target, 60.0F, 4.0F / 3.0F, 0.1F, 150.0F);
+
+    std::uint32_t frame_number = 0;
+    const auto render = [&](r::MeshPass& pass, const r::LodSettings& settings,
+                            std::uint32_t* fading, std::optional<float> phase = 0.375F)
+        -> std::expected<quat::test::HostImage, Error> {
+        pass.set_lod(settings, static_cast<std::uint32_t>(list.instances.size()), frame_number++);
+        pass.set_season_phase(phase); // summer by default
+        rhi::TransientImagePool pool(g->device, g->allocator);
+        rhi::RenderGraph graph(pool);
+        auto targets = pass.add_to_graph(graph, extent, cam.view_proj, list);
+        if (!targets) return std::unexpected(targets.error());
+        std::expected<rhi::GpuBuffer, Error> counts = std::unexpected(Error{"unused"});
+        if (fading != nullptr) {
+            counts = read_back(*g, graph, pass.culler().outputs().draw_counts, 2 * 4, "t_dc");
+            if (!counts) return std::unexpected(counts.error());
+        }
+        auto img = quat::test::render_to_host(*g, graph, targets->albedo, extent, 4);
+        if (img && fading != nullptr) *fading = host_u32(*counts, 2)[1];
+        return img;
+    };
+
+    r::LodSettings off;
+    off.enabled = false;
+    auto plain = r::MeshPass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir);
+    ASSERT_OK(plain);
+    auto reference = render(*plain, off, nullptr);
+    ASSERT_OK(reference);
+    auto pass = r::MeshPass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir,
+                                    std::make_shared<r::InstanceLodHistory>(g->device.handle(),
+                                                                            g->allocator));
+    ASSERT_OK(pass);
+    r::LodSettings fine;
+    fine.screen_threshold_1 = 0.0F;
+    fine.crossfade_frames = 4;
+    r::LodSettings coarse = fine;
+    coarse.screen_threshold_1 = 4.0F;
+    std::uint32_t fading = 0;
+    ASSERT_OK(render(*pass, fine, &fading));
+    auto mid = render(*pass, coarse, &fading);
+    ASSERT_OK(mid);
+    EXPECT_GT(fading, 0U) << "the switch must crossfade";
+
+    // The leaf drop is active: without a season every box pixel is a leaf;
+    // in summer at density 0.5 some of them are dropped (the cells are in
+    // object space, so a unit box has few and the kept share is noisy).
+    auto unseasoned = render(*plain, off, nullptr, std::nullopt);
+    ASSERT_OK(unseasoned);
+    const auto leaves_in = [](const quat::test::HostImage& img) {
+        std::size_t n = 0;
+        for (std::size_t i = 0; i + 3 < img.bytes.size(); i += 4) {
+            n += img.bytes[i + 1] > 2 * img.bytes[i] ? 1U : 0U;
+        }
+        return n;
+    };
+    const std::size_t all = leaves_in(*unseasoned);
+    const std::size_t kept = leaves_in(*reference);
+    ASSERT_GT(all, 2000U);
+    EXPECT_GT(kept, all / 10);
+    EXPECT_LT(kept, 19 * all / 20);
+    EXPECT_EQ(reference->bytes, mid->bytes) << "the crossfade changed the seasonal coverage";
 }
 
 // Grass drawn after the GBuffer must not depend on its LOD buckets. On

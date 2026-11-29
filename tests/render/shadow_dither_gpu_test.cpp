@@ -4,6 +4,9 @@
 // fragment_dithered), so it writes about `fade` of the shadow-map texels it
 // covers; a caster short of the band writes all of them, one past
 // shadow_distance none; and the app's frame number steps the dither mask.
+// A seasonal caster (R25.2) in the band composes the fade with its leaf drop
+// (shadow_material.slang fragment_seasonal_dithered): it writes only texels
+// its leaf drop keeps, about `fade` of them.
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +20,7 @@
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
+#include "engine/asset/material_asset.hpp"
 #include "engine/renderer/csm.hpp"
 #include "engine/renderer/draw_batching.hpp"
 #include "engine/renderer/instance_cull.hpp"
@@ -83,6 +87,64 @@ std::size_t count(const std::vector<bool>& texels) {
     return c;
 }
 
+// One slab caster rendered into cascade 0, read back as the set of texels
+// it wrote.
+struct SlabCaster {
+    quat::test::GpuContext& g;
+    r::ShadowPass&          shadow;
+    const asset::MeshAsset& slab;
+    VkFormat                format;
+    const occ::Camera       cam = occ::look_at(k_eye, k_target, 60.0F, 1.0F, 0.1F, 150.0F);
+    const glm::vec3         half{6.0F, 0.1F, 6.0F};
+
+    // The cull's sphere: the unit box's (half its diagonal) times the
+    // largest axis scale (instance_cull.cpp world_sphere).
+    [[nodiscard]] float radius() const {
+        return 0.5F * std::sqrt(3.0F) * 2.0F * std::max(half.x, half.z);
+    }
+
+    // The slab on the ground straight ahead, its sphere's near edge `edge`
+    // metres from the eye, casting up to `shadow_distance` (0: no limit).
+    std::expected<std::vector<bool>, Error> render(const asset::MaterialAsset& material,
+                                                   float edge, float shadow_distance,
+                                                   std::uint32_t frame) {
+        const glm::vec3 forward = glm::normalize(k_target - k_eye);
+        const glm::vec3 ground_fwd = glm::normalize(glm::vec3(forward.x, 0.0F, forward.z));
+        const float reach = edge + radius();
+        const float flat = std::sqrt(std::max(0.0F, reach * reach - k_eye.y * k_eye.y));
+        const glm::vec3 centre = glm::vec3(k_eye.x, 0.0F, k_eye.z) + ground_fwd * flat;
+        r::InstancedDrawList list;
+        list.instances.push_back(r::make_instance_data(
+            glm::scale(glm::translate(glm::mat4(1.0F), centre), 2.0F * half)));
+        r::InstancedDraw draw;
+        draw.mesh = &slab;
+        draw.material = &material;
+        draw.instance_count = 1;
+        draw.shadow_distance = shadow_distance;
+        list.draws.push_back(draw);
+
+        r::CsmSettings csm = cpu_fit_settings();
+        csm.cascade_count = 1; // one layer covers the slab wherever it sits
+        shadow.set_lod(r::LodSettings{}, 0, 720.0F, frame);
+        rhi::TransientImagePool pool(g.device, g.allocator);
+        rhi::RenderGraph graph(pool);
+        auto out = shadow.add_to_graph(graph, csm_view(cam), csm, nullptr, list);
+        if (!out) return std::unexpected(out.error());
+        const std::uint32_t texel_bytes = format == VK_FORMAT_D16_UNORM ? 2U : 4U;
+        auto host = read_layer(g, graph, out->shadow_map, texel_bytes);
+        if (!host) return std::unexpected(host.error());
+        if (auto r = run(g, graph); !r) return std::unexpected(r.error());
+        return written_texels(*host, format);
+    }
+};
+
+// The shadow_distance that puts a caster whose edge is `edge` metres away
+// `share` of the way into its fade (shadow_fade_band: 10 % of the distance
+// for these distances).
+float distance_for_share(float edge, float share) {
+    return edge / (1.0F - share * r::shadow_fade_fraction);
+}
+
 TEST(GpuShadowDither, CasterFadeWritesItsShareOfTexels) {
     QUAT_REQUIRE_GPU(g);
     if (!g->device.indirect_caps().first_instance) GTEST_SKIP() << "no drawIndirectFirstInstance";
@@ -92,46 +154,9 @@ TEST(GpuShadowDither, CasterFadeWritesItsShareOfTexels) {
     ASSERT_OK(grey);
     auto shadow = r::ShadowPass::create(g->device, g->allocator, g->cache, g->shader_dir);
     ASSERT_OK(shadow);
-    const VkFormat format = shadow->shared().format();
-    const std::uint32_t texel_bytes = format == VK_FORMAT_D16_UNORM ? 2U : 4U;
-
-    // A flat slab ahead of the camera, one instance: its bounding sphere's
-    // near edge sits `edge` metres from the camera.
-    const occ::Camera cam = occ::look_at(k_eye, k_target, 60.0F, 1.0F, 0.1F, 150.0F);
-    const glm::vec3 forward = glm::normalize(k_target - k_eye);
-    const glm::vec3 ground_fwd = glm::normalize(glm::vec3(forward.x, 0.0F, forward.z));
-    const glm::vec3 half(6.0F, 0.1F, 6.0F);
-    // The cull's sphere: the unit box's (half its diagonal) times the
-    // largest axis scale (instance_cull.cpp world_sphere).
-    const float radius = 0.5F * std::sqrt(3.0F) * 2.0F * std::max(half.x, half.z);
-    r::CsmSettings csm = cpu_fit_settings();
-    csm.cascade_count = 1; // one layer covers the slab wherever it sits
-
-    const auto render = [&](float edge, std::uint32_t frame)
-        -> std::expected<std::vector<bool>, Error> {
-        // On the ground straight ahead, its centre edge + radius from the eye.
-        const float flat = std::sqrt(std::max(0.0F, (edge + radius) * (edge + radius) -
-                                                        k_eye.y * k_eye.y));
-        const glm::vec3 centre = glm::vec3(k_eye.x, 0.0F, k_eye.z) + ground_fwd * flat;
-        r::InstancedDrawList list;
-        list.instances.push_back(r::make_instance_data(
-            glm::scale(glm::translate(glm::mat4(1.0F), centre), 2.0F * half)));
-        r::InstancedDraw draw;
-        draw.mesh = &*slab;
-        draw.material = &*grey;
-        draw.instance_count = 1;
-        draw.shadow_distance = k_shadow_distance;
-        list.draws.push_back(draw);
-
-        shadow->set_lod(r::LodSettings{}, 0, 720.0F, frame);
-        rhi::TransientImagePool pool(g->device, g->allocator);
-        rhi::RenderGraph graph(pool);
-        auto out = shadow->add_to_graph(graph, csm_view(cam), csm, nullptr, list);
-        if (!out) return std::unexpected(out.error());
-        auto host = read_layer(*g, graph, out->shadow_map, texel_bytes);
-        if (!host) return std::unexpected(host.error());
-        if (auto r = run(*g, graph); !r) return std::unexpected(r.error());
-        return written_texels(*host, format);
+    SlabCaster caster{*g, *shadow, *slab, shadow->shared().format()};
+    const auto render = [&](float edge, std::uint32_t frame) {
+        return caster.render(*grey, edge, k_shadow_distance, frame);
     };
 
     // Short of the band: every texel the slab covers.
@@ -167,6 +192,52 @@ TEST(GpuShadowDither, CasterFadeWritesItsShareOfTexels) {
     std::size_t differ = 0;
     for (std::size_t i = 0; i < f0->size(); ++i) differ += (*f0)[i] != (*f1)[i] ? 1U : 0U;
     EXPECT_GT(differ, count(*f0) / 4) << "frames 0 and 1 dither the same mask";
+}
+
+
+// A seasonal caster (R25.2) inside its fade band: the dither and the leaf
+// drop compose. Held still (the leaf hash follows the instance position), it
+// fades by its shadow_distance: half-way into the band it writes only texels
+// its leaf drop keeps at full strength, and about half of them.
+TEST(GpuShadowDither, SeasonalCasterFadeKeepsTheLeafDrop) {
+    QUAT_REQUIRE_GPU(g);
+    if (!g->device.indirect_caps().first_instance) GTEST_SKIP() << "no drawIndirectFirstInstance";
+    auto slab = unit_box(*g, false);
+    ASSERT_OK(slab);
+    auto grey = occ::upload_grey(*g);
+    ASSERT_OK(grey);
+    asset::PbrMaterialParams params;
+    params.flags = asset::material_seasonal;
+    params.season_ramp.fill(glm::vec4(1.0F, 1.0F, 1.0F, 0.5F)); // half the leaves all year
+    auto leaves = asset::upload_material(params, {}, g->allocator, g->transfer);
+    ASSERT_OK(leaves);
+    auto shadow = r::ShadowPass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(shadow);
+    shadow->set_season_phase(0.375F); // summer
+    SlabCaster caster{*g, *shadow, *slab, shadow->shared().format()};
+    constexpr float edge = 30.0F;
+
+    auto whole = caster.render(*grey, edge, 0.0F, 0);
+    ASSERT_OK(whole);
+    auto kept = caster.render(*leaves, edge, 0.0F, 0);
+    ASSERT_OK(kept);
+    const std::size_t n_whole = count(*whole);
+    const std::size_t n_kept = count(*kept);
+    ASSERT_GT(n_whole, 5000U);
+    // Some cells dropped (object-space cells: a unit box has few, so the
+    // kept share is noisy around the density).
+    EXPECT_GT(n_kept, n_whole / 10);
+    EXPECT_LT(n_kept, 19 * n_whole / 20) << "the leaf drop keeps only part of the slab";
+
+    auto faded = caster.render(*leaves, edge, distance_for_share(edge, 0.5F), 0);
+    ASSERT_OK(faded);
+    std::size_t outside = 0;
+    for (std::size_t i = 0; i < faded->size(); ++i) {
+        outside += (*faded)[i] && !(*kept)[i] ? 1U : 0U;
+    }
+    EXPECT_EQ(outside, 0U) << "the fade drew a texel the leaf drop hides";
+    const float fraction = static_cast<float>(count(*faded)) / static_cast<float>(n_kept);
+    EXPECT_NEAR(fraction, 0.5F, 0.1F);
 }
 
 } // namespace

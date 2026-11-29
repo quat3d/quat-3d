@@ -30,6 +30,7 @@ param_groups! {
     season,
     shader,
     spline,
+    terrain,
     time,
     tuning,
     weather,

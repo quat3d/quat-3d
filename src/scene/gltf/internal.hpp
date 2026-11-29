@@ -121,7 +121,11 @@ extract_textures(const fastgltf::Asset& asset, const rhi::TextureCaps& caps = {}
 // material.cpp
 [[nodiscard]] std::expected<std::vector<TextureData>, core::Error>
 parse_and_extract_textures(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir);
-[[nodiscard]] std::vector<MaterialData> extract_materials(const fastgltf::Asset& asset);
+// With `extras` (parse_gltf's), a material's quat_seasonal block makes it
+// seasonal (R25.2, engine/asset/material_season.hpp); a malformed block is
+// reported on stderr and ignored.
+[[nodiscard]] std::vector<MaterialData> extract_materials(const fastgltf::Asset& asset,
+                                                          const GltfExtras* extras = nullptr);
 [[nodiscard]] std::expected<std::vector<MaterialData>, core::Error>
 parse_and_extract_materials(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir);
 
@@ -136,7 +140,7 @@ parse_and_extract_materials(fastgltf::GltfDataBuffer& data, const std::filesyste
 [[nodiscard]] std::expected<std::vector<entt::entity>, core::Error>
 assemble_scene(const fastgltf::Asset& a, const std::string& key_prefix,
                rhi::GpuAllocator& allocator, const rhi::TransferContext& transfer,
-               asset::AssetManager& assets, Scene& scene,
+               asset::AssetManager& assets, Scene& scene, const GltfExtras* extras = nullptr,
                const MeshLodTable& lods = MeshLodTable{});
 
 } // namespace engine::scene::gltf_detail

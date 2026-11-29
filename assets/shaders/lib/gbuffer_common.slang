@@ -18,6 +18,7 @@
 // layout serves every material.
 
 __exported import material;
+__exported import seasonal;
 import instancing;
 import pbr;
 import velocity;
@@ -51,10 +52,12 @@ public struct GBufferPushConstants {
     // flag rather than a null test, which would need shaderInt64).
     public uint            has_prev_positions;
     public float           time;           // material clock, seconds
-    public uint            frame;          // frame counter: the LOD crossfade dither
+    // The scene's year phase for seasonal materials (lib/seasonal.slang);
+    // negative when the scene has no season.
+    public float           season_phase;
     public PrevPosition*   prev_positions; // per draw: one per vertex (skinned draws)
-    public uint            pad2a;          // camera is 16-byte aligned
-    public uint            pad2b;
+    public uint            frame;          // frame counter: the LOD crossfade dither (R9.4.2)
+    public uint            pad2b;          // camera is 16-byte aligned
     // xyz = camera position, w = 1; for an orthographic view w = 0 and xyz is
     // the unit direction toward the camera.
     public float4          camera;
@@ -85,6 +88,10 @@ public struct GBufferVsOut {
     // R9.4.2) as unorm16, bit 1 its sign. One varying every pipeline reads
     // (a crossfade-only one would go unread by the solid pipelines).
     public nointerpolation uint instance_flags : TEXCOORD1;
+    // Seasonal foliage (lib/seasonal.slang): the object-space position (leaf
+    // cells) and the instance's hash (its phase spread and leaf salt).
+    public float3 object_pos : TEXCOORD2;
+    public nointerpolation float instance_hash : TEXCOORD3;
 
     public bool mirrored() { return (instance_flags & 1u) != 0; }
     public float lod_fade() {
@@ -129,6 +136,8 @@ public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
     o.instance_flags = (inst.normal_c0.w < 0.0 ? 1u : 0u) |
                        ((asuint(visible.fade) >> 31) << 1) |
                        (uint(round(saturate(abs(visible.fade)) * 65535.0)) << 16);
+    o.object_pos = input.position;
+    o.instance_hash = seasonal_instance_hash(inst.world_position(float3(0.0, 0.0, 0.0)).xyz);
     return o;
 }
 
@@ -182,6 +191,15 @@ public MaterialInput gbuffer_material_input(GBufferVsOut input) {
     m.params = g_material.params;
     m.standard = g_material.evaluate(input.uv);
     return m;
+}
+
+// The seasonal inputs at this fragment.
+public SeasonInput gbuffer_season_input(GBufferVsOut input) {
+    SeasonInput s;
+    s.phase = pc.season_phase;
+    s.object_pos = input.object_pos;
+    s.instance_hash = input.instance_hash;
+    return s;
 }
 
 // Evaluates material M at this fragment.
