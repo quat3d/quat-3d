@@ -47,3 +47,18 @@ fn groups_contribute_distinct_tools_and_merge_into_the_router() {
         .collect();
     assert_eq!(merged, seen);
 }
+
+#[test]
+fn each_group_declares_the_policy_of_its_own_tools() {
+    let policies: std::collections::BTreeMap<_, _> =
+        QuatServer::group_policies().into_iter().collect();
+    for (group, router) in QuatServer::tool_groups() {
+        let tools: BTreeSet<String> = router
+            .list_all()
+            .into_iter()
+            .map(|t| t.name.to_string())
+            .collect();
+        let rows: BTreeSet<String> = policies[group].iter().map(|p| p.name.to_owned()).collect();
+        assert_eq!(tools, rows, "{group}: POLICIES must list exactly its tools");
+    }
+}
