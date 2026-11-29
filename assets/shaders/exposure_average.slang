@@ -110,8 +110,13 @@ void compute_main(uint gi : SV_GroupIndex) {
             // 2^-14, over the pre-exposure), UNDEREXPOSED_STEP_EV further; the
             // EV100 clamp bounds the climb, and a genuinely black frame stays
             // black at any exposure. photometry::k_underexposed_step_ev.
-            state = min(seeded ? state : 0.0, -14.0 + pc.log_inv_pre_exposure) -
-                    UNDEREXPOSED_STEP_EV;
+            // Unseeded (a load or a cut) jumps there; seeded adapts toward
+            // it at the usual rate, so a fade to black darkens the exposure
+            // gently and the next bright frame does not flash white.
+            const float guess = min(seeded ? state : 0.0, -14.0 + pc.log_inv_pre_exposure) -
+                                UNDEREXPOSED_STEP_EV;
+            const float rate = 1.0 - exp(-pc.dt / max(pc.tau, 1e-3));
+            state = seeded ? state + (guess - state) * rate : guess;
         }
         // Never adapt far beyond the EV100 range (the exposure clamps there
         // anyway; this keeps the state from drifting off while a frame stays

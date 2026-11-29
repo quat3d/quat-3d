@@ -115,7 +115,9 @@ struct MeteringParams {
 // When a frame holds nothing measurable (all black: the scene may be darker
 // than the pre-exposure lets RGBA16F hold), exposure_average.slang jumps the
 // adapted luminance this many EV below the darkest luminance the frame could
-// have shown; the EV100 clamp bounds the climb.
+// have shown (seeded, it adapts toward that guess at the adaptation rate
+// instead, so a fade to black does not end in a white flash); the EV100
+// clamp bounds the climb.
 inline constexpr float k_underexposed_step_ev = 4.0F;
 
 // Exponential adaptation in the log domain: `previous` moved toward

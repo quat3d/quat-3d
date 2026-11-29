@@ -190,6 +190,34 @@ TEST(GpuExposure, BrightSceneRaisesTheAdaptedLuminance) {
     EXPECT_GT(*bright, *dim + 0.5F);
 }
 
+// R22.2.1 review: a fade to black after a seeded scene must not jump the
+// exposure to the underexposure guess (a white flash when the picture
+// returns). Black frames adapt toward it with the usual time constant: the
+// guess is k_underexposed_step_ev below the darkest luminance the frame
+// could have held (2^-14 at pre-exposure 1).
+TEST(GpuExposure, BlackFramesAfterASeededSceneAdaptAtTheUsualRate) {
+    QUAT_REQUIRE_GPU(g);
+    auto hdr = HdrImage::create(*g);
+    ASSERT_OK(hdr);
+    auto pass = r::ExposurePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(pass);
+    auto seeded = hdr->frame(*pass, 0.25F, 1000.0F);
+    ASSERT_OK(seeded);
+    const float start = std::log2(*seeded);
+    const float guess = -14.0F - r::photometry::k_underexposed_step_ev;
+    constexpr float k_dt = 1.0F / 30.0F;
+    for (int n = 1; n <= 10; ++n) {
+        auto adapted = hdr->frame(*pass, 0.0F, k_dt);
+        ASSERT_OK(adapted) << "frame " << n;
+        const float expected =
+            guess + (start - guess) * std::exp(-static_cast<float>(n) * k_dt /
+                                               r::ExposurePass::k_adaptation_tau);
+        EXPECT_NEAR(std::log2(*adapted), expected, 0.01F) << "frame " << n;
+    }
+    // A third of a second of black darkens by a few EV, not the 16 EV jump.
+    EXPECT_LT(start - std::log2(pass->adapted_luminance()), 5.0F);
+}
+
 // R22.2.1: the engine's loop — each frame's HDR is pre-exposed with the
 // previous frame's exposure — converges from a fresh state on a grey card
 // under a 10⁻³ lux night and under a 10⁵ lux noon: the exposure reaches the
