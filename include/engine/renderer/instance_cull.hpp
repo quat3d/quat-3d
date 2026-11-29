@@ -96,7 +96,7 @@ struct CullViewGpu {
 static_assert(sizeof(CullViewGpu) == 112, "must match instance_cull.slang CullView");
 
 // The cull dispatch's constants; mirrors CullParams in instance_cull.slang
-// (std140, 608 bytes).
+// (std140, 688 bytes).
 struct CullParamsGpu {
     glm::vec4     camera{0.0F}; // xyz camera position (caster distance)
     std::uint32_t view_count = 0;
@@ -106,7 +106,7 @@ struct CullParamsGpu {
     std::uint32_t instance_count = 0; // per view (visible list stride)
     std::uint32_t groups_x = 0;       // dispatch width (chunks fold into y beyond it)
     std::uint32_t has_receiver = 0;   // 1: cascade views test the receiver slices below
-    std::uint32_t pad1 = 0;
+    float         receiver_margin_texels = 0.0F; // CullReceiver::margin_texels
     // The camera whose pixels receive the shadows: its four side planes
     // (inward, normalised) and its view depth as a plane (xyz forward, w
     // offset: depth(x) = dot(xyz, x) + w), the distance the cascades split.
@@ -118,11 +118,24 @@ static_assert(sizeof(CullParamsGpu) == 688, "must match instance_cull.slang Cull
 
 // The receiver camera of shadow views (CullParamsGpu::receiver_*), from its
 // unjittered view and projection.
+// Shadow-filter footprint around a receiver, in shadow texels of the
+// cascade, that the receiver-slice test must keep casters for: the widest
+// PCF / PCSS kernel (csm_max_filter_texels), the largest normal offset
+// (CsmSettings::k_normal_bias), the bilinear compare tap, and one texel of
+// the translucency map, which is `main_per_translucent_texel` shadow-map
+// texels wide (shadow_map_size / translucent_shadow_map_size).
+[[nodiscard]] constexpr float cull_receiver_margin_texels(float main_per_translucent_texel) {
+    return csm_max_filter_texels + CsmSettings::k_normal_bias.max + 1.0F +
+           main_per_translucent_texel;
+}
+
 struct CullReceiver {
     std::array<glm::vec4, 4> sides{};
     glm::vec4                depth{0.0F};
+    float                    margin_texels = 0.0F; // cull_receiver_margin_texels()
 };
-[[nodiscard]] CullReceiver cull_receiver(const glm::mat4& view, const glm::mat4& projection);
+[[nodiscard]] CullReceiver cull_receiver(const glm::mat4& view, const glm::mat4& projection,
+                                         float margin_texels);
 
 // A view resolved to what the per-instance test needs (CPU reference; the
 // shader resolves cascade views the same way from the GPU-fitted buffer).
@@ -174,9 +187,5 @@ reference_cull(std::span<const CullViewGpu> views, const GpuCascades& cascades,
                std::span<const CullDrawGpu> draws, std::span<const glm::mat4> models,
                const glm::vec3& camera, const CullReceiver* receiver = nullptr);
 
-// Shadow-filter margin around a receiver, in shadow texels of the cascade
-// (PCF / PCSS kernel, normal offset, blocker search), used by the
-// receiver-slice test.
-inline constexpr float cull_receiver_margin_texels = 32.0F;
 
 } // namespace engine::renderer

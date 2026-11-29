@@ -19,7 +19,9 @@
 namespace quat::app {
 
 engine::renderer::UpscalerSettings FrameRenderer::current_upscaler() const {
-    engine::renderer::UpscalerSettings s = settings_.upscaler;
+    // `auto` resolves for the window's pixel density (set_pixel_density).
+    engine::renderer::UpscalerSettings s =
+        engine::renderer::resolve_upscaler_settings(settings_.upscaler, pixel_density_);
     if (!settings_.taa.enabled) {
         s.mode = static_cast<int>(engine::renderer::UpscalerMode::native_aa);
         s.render_scale = 0.0F;
