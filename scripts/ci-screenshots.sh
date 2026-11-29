@@ -122,6 +122,7 @@ selected() {
 results="$OUT/results.tsv"
 summary="$OUT/summary.md"
 : >"$results"
+: >"$OUT/luma.tsv"
 {
   echo "## Screenshots"
   echo
@@ -184,10 +185,18 @@ for row in "${SCENE_TABLE[@]}"; do
       # Thresholds calibrated in tests/scripts/check_capture_test.py against
       # the frames #166 reported (keep in sync).
       twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02) ;;
+      # #211: at sunset the showcase's emissive cube (an LED sign, ~10 800
+      # cd/m²) still glows; the box is around it in the showcase camera.
+      sunset) check_args+=(--glow-box 0.156,0.361,0.375,0.694 --min-glow-peak 235
+                           --min-halo 1.03) ;;
     esac
-    if ! python3 "$ROOT/scripts/check_capture.py" "${check_args[@]}" "$ppm" >>"$log" 2>&1; then
+    if ! python3 "$ROOT/scripts/check_capture.py" --print-mean "${check_args[@]}" "$ppm" \
+        >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"
     fi
+    # Mean luma per row for the time-of-day order check after the loop.
+    mean="$(grep '^mean_luma ' "$log" | tail -n1 | cut -d' ' -f2)"
+    [ -n "$mean" ] && printf '%s\t%s\n' "$name" "$mean" >>"$OUT/luma.tsv"
     width="$(ppm_width "$ppm")" || width=0
     factor=1
     # Editor captures stay at full size: halved, the panels' text is
@@ -219,6 +228,18 @@ for row in "${SCENE_TABLE[@]}"; do
   fi
   echo "| \`$name\` | $status | ${elapsed} s | \`${scene_env:-(defaults)}\` |" >>"$summary"
 done
+
+# #211: the day must read as a day across rows (noon > sunset >= twilight
+# in mean luma; scripts/check_capture_order.py, calibrated in
+# tests/scripts/check_capture_test.py). A failure is a bad capture of its own.
+if ! order_reason="$(python3 "$ROOT/scripts/check_capture_order.py" "$OUT/luma.tsv" 2>&1)"; then
+  status="bad capture: ${order_reason#check_capture_order: }"
+  printf '%s\t%s\t%s\t%s\n' "time-of-day-order" "$status" 0 \
+    "Mean luma must order noon > sunset >= twilight" >>"$results"
+  echo "::error title=Screenshot time-of-day-order::$status"
+  echo "| \`time-of-day-order\` | $status | 0 s | — |" >>"$summary"
+  failed=1
+fi
 
 [ -n "$failures" ] && printf '%s\n' "$failures" >>"$summary"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$summary" >>"$GITHUB_STEP_SUMMARY"

@@ -7,6 +7,9 @@ they exist to reject:
   - night 6dfeb146: ground exact black (mean 0.00): the ambient was lost;
   - twilight 67d9876c: ground mean 183 (p90 225), washed out by lights of
     ~2.8 Mlm;
+  - sunset dca5a19b (#211): the emissive cube a flat yellow hexagon (peak
+    luma 215, halo ratio 1.00) and the frame brighter than noon (145.6 vs
+    141.5);
 and against plausible good frames (a starlit ground a few luma above black;
 a dusk ground darker than noon's ~134). ci-screenshots.sh passes the same
 thresholds; keep them in sync.
@@ -20,10 +23,14 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
                                 "scripts"))
 import check_capture  # noqa: E402
+import check_capture_order  # noqa: E402
 
 WIDTH, HEIGHT = 640, 360
 NIGHT_MIN_GROUND = 2.0      # ci-screenshots.sh night) --min-ground-luma
 TWILIGHT_MAX_GROUND = 120.0  # ci-screenshots.sh twilight) --max-ground-luma
+SUNSET_GLOW_BOX = (0.156, 0.361, 0.375, 0.694)  # ci-screenshots.sh sunset) --glow-box
+SUNSET_MIN_PEAK = 235.0  # ...--min-glow-peak
+SUNSET_MIN_HALO = 1.03   # ...--min-halo
 
 
 def frame(sky, ground, spread, seed=1):
@@ -71,6 +78,64 @@ class TwilightGuard(unittest.TestCase):
 
     def test_accepts_a_dusk_ground_darker_than_noon(self):
         self.assertIsNone(twilight(frame(sky=60, ground=70, spread=30)))
+
+
+def cube_frame(peak, halo_gain, floor=140, seed=2):
+    """A sunset-like frame: a floor of luma `floor` with an emitter blob of
+    luma `peak` at the showcase cube's place and the floor within 10 px of
+    it lifted by `halo_gain` (bloom): the measured halo ratio is `halo_gain`."""
+    rng = random.Random(seed)
+    cx, cy, r = 0.27 * WIDTH, 0.53 * HEIGHT, 0.035 * WIDTH
+    data = bytearray()
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            # Chebyshev distance: a square emitter, so the ring check (around
+            # the emitter's bounds) measures exactly `halo_gain`.
+            d = max(abs(x - cx), abs(y - cy))
+            if d <= r:
+                v = peak - rng.uniform(0, 8)
+            else:
+                v = floor * (halo_gain if d - r < 10 else 1.0)
+                v += rng.uniform(-3, 3)
+            v = int(round(min(max(v, 0), 255)))
+            data += bytes((v, v, v))
+    return bytes(data)
+
+
+def sunset_glow(data):
+    return check_capture.check(WIDTH, HEIGHT, data, False, glow_box=SUNSET_GLOW_BOX,
+                               min_glow_peak=SUNSET_MIN_PEAK, min_halo=SUNSET_MIN_HALO)
+
+
+class SunsetGlowGuard(unittest.TestCase):
+    def test_rejects_the_flat_cube_of_dca5a19b(self):
+        reason = sunset_glow(cube_frame(peak=215, halo_gain=1.0))
+        self.assertIsNotNone(reason)
+        self.assertIn("does not glow", reason)
+
+    def test_rejects_a_bright_cube_without_bloom(self):
+        self.assertIn("no bloom", sunset_glow(cube_frame(peak=250, halo_gain=1.0)))
+
+    def test_accepts_the_glowing_cube_of_725a4fb1(self):
+        # Pre-#127 sunset: peak 254, halo ratio 1.06.
+        self.assertIsNone(sunset_glow(cube_frame(peak=254, halo_gain=1.06)))
+
+
+class TimeOfDayOrder(unittest.TestCase):
+    def test_rejects_the_noon_bright_sunset_of_dca5a19b(self):
+        reason = check_capture_order.check_order(
+            {"noon": 141.5, "sunset": 145.6, "twilight": 96.4})
+        self.assertIsNotNone(reason)
+        self.assertIn("reads as midday", reason)
+
+    def test_rejects_a_sunset_darker_than_twilight(self):
+        self.assertIsNotNone(check_capture_order.check_order(
+            {"noon": 141.0, "sunset": 80.0, "twilight": 96.0}))
+
+    def test_accepts_a_darkening_day_and_missing_rows(self):
+        self.assertIsNone(check_capture_order.check_order(
+            {"noon": 141.5, "sunset": 104.0, "twilight": 68.0}))
+        self.assertIsNone(check_capture_order.check_order({"noon": 141.5}))
 
 
 if __name__ == "__main__":
