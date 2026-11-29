@@ -21,6 +21,7 @@ set(GAME_WORLD_SOURCES
     world_runtime.cpp
     world_terrain_far.cpp
     demo_scenes.cpp
+    demo_season_env.cpp
     audio_runtime.cpp
     play_mode.cpp
     grass_runtime.cpp
