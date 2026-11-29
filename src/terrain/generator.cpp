@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/terrain/vista_synth.hpp"
 #include "engine/terrain/world_map.hpp"
 #include "noise.hpp"
 #include "parallel_rows.hpp"
@@ -213,14 +214,22 @@ bool erode(std::vector<float>& h, std::uint32_t res, const TerrainParams& tp,
 } // namespace
 
 bool grid_erosion_within_limits(const TerrainParams& params) {
-    if (params.erosion_model != ErosionModel::grid || params.grid.iterations == 0) return true;
-    const std::uint64_t texels = static_cast<std::uint64_t>(params.resolution) * params.resolution;
-    return params.resolution <= max_grid_erosion_resolution &&
+    if ((params.erosion_model != ErosionModel::grid && params.synthesis != Synthesis::vista) ||
+        params.grid.iterations == 0) {
+        return true;
+    }
+    // Vista erodes the corner blocks, which are larger than the tile.
+    const std::uint32_t res = params.synthesis == Synthesis::vista
+                                  ? vista_block_layout(params.resolution).block_resolution
+                                  : params.resolution;
+    const std::uint64_t texels = static_cast<std::uint64_t>(res) * res;
+    return res <= max_grid_erosion_resolution &&
            params.grid.iterations <= max_grid_erosion_steps &&
            texels * params.grid.iterations <= max_grid_erosion_texel_steps;
 }
 
 bool erosion_enabled(const TerrainParams& params) {
+    if (params.synthesis == Synthesis::vista) return params.grid.iterations > 0;
     return params.erosion_model == ErosionModel::grid ? params.grid.iterations > 0
                                                       : params.erosion_droplets > 0;
 }

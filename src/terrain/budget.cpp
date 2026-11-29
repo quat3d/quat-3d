@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
+
+#include "engine/terrain/vista_synth.hpp"
 
 namespace engine::terrain {
 
@@ -50,6 +53,17 @@ TerrainFootprint terrain_footprint(const TerrainParams& params, std::uint32_t ti
     f.tiles = tiles;
     f.resident_bytes = static_cast<std::uint64_t>(tiles) * texels * terrain_resident_bytes_per_texel;
     f.scratch_bytes = texels * scratch;
+    if (params.synthesis == Synthesis::vista) {
+        // Vista (R26.1): the field maps stay resident beside the heights,
+        // erosion runs on the larger corner blocks, and the blocks the
+        // window shares stay cached ((side + 1)² for side² tiles, eroded
+        // heights + water).
+        const std::uint64_t block = vista_block_layout(static_cast<std::uint32_t>(res)).block_resolution;
+        const std::uint64_t block_texels = block * block;
+        const auto side = static_cast<std::uint64_t>(std::sqrt(static_cast<double>(tiles)) + 0.5);
+        f.resident_bytes += static_cast<std::uint64_t>(tiles) * texels * terrain_field_bytes_per_texel;
+        f.scratch_bytes = block_texels * scratch + (side + 1) * (side + 1) * block_texels * 8;
+    }
     return f;
 }
 

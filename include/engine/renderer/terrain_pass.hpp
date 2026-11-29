@@ -91,6 +91,15 @@ public:
     // by add_to_graph, so their futures only progress while frames run.
     [[nodiscard]] terrain::TileGenerator* tile_generator() const { return gpu_tiles_.get(); }
 
+    // The field-map image of a loaded vista tile (R26.1: flow, deposition,
+    // wear, curvature; RGBA16 UNORM, SHADER_READ_ONLY_OPTIMAL, the heights'
+    // grid), for terrain materials (R26.3) and vegetation (R26.6);
+    // VK_NULL_HANDLE for classic tiles and tiles not loaded.
+    [[nodiscard]] VkImage tile_fields(const glm::ivec2& coord) const {
+        const auto it = tiles_.find(coord);
+        return it == tiles_.end() ? VK_NULL_HANDLE : it->second.fields.handle();
+    }
+
     // Retire a tile (streaming unload). No-op for unknown coordinates.
     void remove_tile(const glm::ivec2& coord);
 
@@ -159,6 +168,7 @@ private:
 
     struct Tile {
         rhi::GpuImage         image;
+        rhi::GpuImage         fields; // vista tiles: RGBA16 UNORM field maps (terrain_fields.hpp)
         rhi::ImageView        view;
         rhi::DescriptorBuffer descriptor;
         std::uint32_t         resolution = 0;

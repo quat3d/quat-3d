@@ -156,9 +156,10 @@ float vista_block_weight(std::int32_t x, const VistaBlockLayout& l) {
     // edge blocks with weight exactly 1.
     const auto middle = static_cast<std::int32_t>((l.tile_resolution - 1) / 2);
     const auto start = middle - static_cast<std::int32_t>(l.overlap);
-    const float a = glm::clamp(static_cast<float>(x - start) /
-                                   static_cast<float>(2 * l.overlap),
-                               0.0F, 1.0F);
+    // A multiply by the reciprocal, as the GPU (terrain_vista_compose.slang)
+    // gets it.
+    const float inv_zone = 1.0F / static_cast<float>(2 * l.overlap);
+    const float a = glm::clamp(static_cast<float>(x - start) * inv_zone, 0.0F, 1.0F);
     return a * a * (3.0F - 2.0F * a);
 }
 

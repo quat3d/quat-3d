@@ -58,14 +58,14 @@ constexpr float k_belt_wavelength_m = 20000.0F;
 // combs on uniform slopes; MFD drains isotropically. A fixed per-texel,
 // per-direction jitter of the slopes (an integer hash, the same on every
 // device) breaks the remaining ties.
-[[nodiscard]] float flow_weight(const StreamPowerState& s, std::size_t i, std::int32_t x,
-                                std::int32_t z, std::uint32_t k) {
+[[nodiscard]] float flow_weight(const StreamPowerState& s, float jitter_scale, std::size_t i,
+                                std::int32_t x, std::int32_t z, std::uint32_t k) {
     const glm::ivec2 o = stream_power_offsets[k];
     const float inv_d = (o.x != 0 && o.y != 0) ? 0.70710678F : 1.0F;
     const float drop = s.height[i] - s.height[idx(s.resolution, x + o.x, z + o.y)];
     if (!(drop > 0.0F)) return 0.0F;
     const std::uint32_t seed = detail::hash_u32(static_cast<std::uint32_t>(i) ^ 0x9E3779B9U);
-    const float jitter = 1.0F + k_receiver_jitter * detail::hash_unit(detail::hash_u32(seed + k));
+    const float jitter = 1.0F + jitter_scale * detail::hash_unit(detail::hash_u32(seed + k));
     const float slope = drop * (inv_d * jitter);
     return slope * slope;
 }
@@ -77,14 +77,14 @@ constexpr float k_belt_wavelength_m = 20000.0F;
 
 // 1. The reciprocal of each texel's total outflow weight (0: a pit, a flat
 // or an outlet, which routes nothing on).
-void flow_row(StreamPowerState& s, std::int32_t z) {
+void flow_row(StreamPowerState& s, const StreamPowerStep& step, std::int32_t z) {
     const std::uint32_t res = s.resolution;
     const auto n = static_cast<std::int32_t>(res);
     for (std::int32_t x = 0; x < n; ++x) {
         const std::size_t i = idx(res, x, z);
         float total = 0.0F;
         if (!is_outlet(s, i, x, z)) {
-            for (std::uint32_t k = 0; k < 8; ++k) total += flow_weight(s, i, x, z, k);
+            for (std::uint32_t k = 0; k < 8; ++k) total += flow_weight(s, step.jitter, i, x, z, k);
         }
         s.inv_flow[i] = total > 0.0F ? 1.0F / total : 0.0F;
     }
@@ -92,7 +92,7 @@ void flow_row(StreamPowerState& s, std::int32_t z) {
 
 // 2. One drainage sweep: each texel's own area plus its donors' shares of
 // what they drained on the previous sweep (read `area`, write `scratch`).
-void drainage_row(StreamPowerState& s, std::int32_t z) {
+void drainage_row(StreamPowerState& s, const StreamPowerStep& step, std::int32_t z) {
     const std::uint32_t res = s.resolution;
     const auto n = static_cast<std::int32_t>(res);
     for (std::int32_t x = 0; x < n; ++x) {
@@ -106,7 +106,7 @@ void drainage_row(StreamPowerState& s, std::int32_t z) {
             // offset (codes k and 7 - k are negatives).
             const std::size_t j = idx(res, nx, nz);
             if (s.inv_flow[j] == 0.0F) continue;
-            const float w = flow_weight(s, j, nx, nz, 7U - k);
+            const float w = flow_weight(s, step.jitter, j, nx, nz, 7U - k);
             a += s.area[j] * (w * s.inv_flow[j]);
         }
         s.scratch[idx(res, x, z)] = a;
@@ -151,7 +151,7 @@ void height_row(StreamPowerState& s, const StreamPowerStep& k, std::int32_t z) {
             for (std::uint32_t d = 0; d < 8; ++d) {
                 const glm::ivec2 o = stream_power_offsets[d];
                 const float inv_d = (o.x != 0 && o.y != 0) ? 0.70710678F : 1.0F;
-                const float c = scale * flow_weight(s, i, x, z, d) * inv_d;
+                const float c = scale * flow_weight(s, k.jitter, i, x, z, d) * inv_d;
                 sum_c += c;
                 sum_ch += c * s.height[idx(res, x + o.x, z + o.y)];
             }
@@ -189,6 +189,7 @@ StreamPowerStep stream_power_step(const VistaParams& params) {
     k.diffusion = k_dt * k_hillslope_diffusion;
     k.uplift_dt = k_dt;
     k.fill = k_fill;
+    k.jitter = k_receiver_jitter;
     return k;
 }
 
@@ -243,11 +244,11 @@ StreamPowerState world_initial_state(const VistaParams& params) {
 void stream_power_iterate(StreamPowerState& s, const StreamPowerStep& k) {
     const std::uint32_t res = s.resolution;
     detail::parallel_rows(res, [&](std::uint32_t z) {
-        flow_row(s, static_cast<std::int32_t>(z));
+        flow_row(s, k, static_cast<std::int32_t>(z));
     });
     for (std::uint32_t sweep = 0; sweep < stream_power_drainage_sweeps; ++sweep) {
         detail::parallel_rows(res, [&](std::uint32_t z) {
-            drainage_row(s, static_cast<std::int32_t>(z));
+            drainage_row(s, k, static_cast<std::int32_t>(z));
         });
         std::swap(s.area, s.scratch);
     }

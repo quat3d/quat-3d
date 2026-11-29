@@ -26,6 +26,9 @@ namespace engine::terrain {
 // (R32F) + Jolt height field (8-bit samples, range blocks and the material
 // table, rounded up).
 inline constexpr std::uint64_t terrain_resident_bytes_per_texel = 4 + 4 + 2;
+// Vista tiles also keep their field maps (terrain_fields.hpp): RGBA16 on the
+// CPU and on the GPU.
+inline constexpr std::uint64_t terrain_field_bytes_per_texel = 8 + 8;
 // Working set per texel of the one tile being generated. Grid erosion: the
 // eroded copy, the simulation state (water, 2x sediment, flux, velocity) and
 // the talus-relaxation pyramid on the CPU, or the synthesis scratch, readback

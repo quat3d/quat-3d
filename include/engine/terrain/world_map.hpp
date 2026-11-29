@@ -82,6 +82,7 @@ struct StreamPowerStep {
     float diffusion = 0.0F; // dt x D (<= 0.2: the explicit Laplacian is stable)
     float uplift_dt = 0.0F; // dt x U_max (the mask scales it)
     float fill = 0.0F;      // a filled depression's rise above its spill point
+    float jitter = 0.0F;    // relative jitter of the routing slopes
 };
 // Drainage-accumulation sweeps per stream-power step.
 inline constexpr std::uint32_t stream_power_drainage_sweeps = 2;
