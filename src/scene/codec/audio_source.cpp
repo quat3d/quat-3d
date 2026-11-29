@@ -96,7 +96,8 @@ std::expected<void, core::Error> register_audio_source(ComponentRegistry& regist
             if (a.max_distance < a.min_distance) f.fail("max_distance", "must be >= min_distance");
         });
     };
-    return registry.add(typed_codec<AudioSource>(std::move(codec), {.snapshot = clear_playback, .duplicate = clear_playback}));
+    return registry.add(typed_codec<AudioSource>(
+        std::move(codec), {.snapshot = clear_playback, .duplicate = clear_playback}));
 }
 
 } // namespace engine::scene::codec

@@ -63,7 +63,8 @@ std::set<std::string> string_keys(lua_State* L, int table) {
     return keys;
 }
 
-std::set<std::string> added(const std::set<std::string>& before, const std::set<std::string>& after) {
+std::set<std::string> added(const std::set<std::string>& before,
+                            const std::set<std::string>& after) {
     std::set<std::string> out;
     std::ranges::set_difference(after, before, std::inserter(out, out.end()));
     return out;
@@ -72,6 +73,11 @@ std::set<std::string> added(const std::set<std::string>& before, const std::set<
 // A strict __index on `table` that records each undefined key read into the
 // `log` table at `log_index` (rather than raising, which registration code
 // running outside a protected call could not survive).
+//
+// Limits of the probe: a read with rawget (lua_rawget / sol's raw_get)
+// bypasses __index, and a read deferred to call time (a binding that looks
+// up another group's global when a script calls it) happens after
+// registration; neither is caught here.
 void make_strict(lua_State* L, int table, int log_index) {
     lua_newtable(L);
     lua_pushvalue(L, log_index);
@@ -80,7 +86,8 @@ void make_strict(lua_State* L, int table, int log_index) {
         [](lua_State* S) -> int {
             // sol2 probes the globals for its own "sol."-prefixed
             // bookkeeping names while binding a usertype: not API globals.
-            if (lua_type(S, 2) == LUA_TSTRING && std::string_view(lua_tostring(S, 2)).rfind("sol.", 0) != 0) {
+            if (lua_type(S, 2) == LUA_TSTRING &&
+                std::string_view(lua_tostring(S, 2)).rfind("sol.", 0) != 0) {
                 lua_pushvalue(S, lua_upvalueindex(1));
                 lua_pushvalue(S, 2);
                 lua_pushboolean(S, 1);
@@ -152,10 +159,12 @@ TEST(ScriptApiGroups, GroupsAddDistinctNames) {
     std::map<std::string, std::string> globals_owner;
     for (const detail::ApiGroup& group : detail::api_groups()) {
         const Registered r = register_alone(group, dir.path());
-        for (const auto& [names, owner] : {std::pair{&r.sandbox, &sandbox_owner}, std::pair{&r.globals, &globals_owner}}) {
+        for (const auto& [names, owner] :
+             {std::pair{&r.sandbox, &sandbox_owner}, std::pair{&r.globals, &globals_owner}}) {
             for (const std::string& name : *names) {
                 const auto [it, fresh] = owner->emplace(name, std::string(group.name));
-                EXPECT_TRUE(fresh) << "'" << name << "' is added by both " << it->second << " and " << group.name;
+                EXPECT_TRUE(fresh) << "'" << name << "' is added by both " << it->second
+                                   << " and " << group.name;
             }
         }
     }

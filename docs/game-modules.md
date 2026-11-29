@@ -122,9 +122,13 @@ read back from it. Prefix component names with the game's name (`cozy_wall`).
 A registered component is part of the editor's Play/Stop snapshot and its
 Duplicate with no further step: what Play changes comes back at Stop. A
 component holding session state, such as a handle a system created, resets
-it on the copy. Register it with `add_component(scene::typed_codec<T>(codec,
-resets))`, where `resets` is a `scene::CopyResets<T>`
-(`src/scene/codec/README.md`).
+it on the copy: pass a `scene::CopyResets<T>` as `component`'s last argument.
+`.snapshot` runs on the Play snapshot's copy, `.duplicate` on a duplicate's.
+
+```cpp
+r.component<Lamp>("cozy_lamp", "A lamp", fields,
+                  {.duplicate = [](Lamp& l) { l.light = 0; }}); // the copy makes its own light
+```
 
 ### Systems and phases
 

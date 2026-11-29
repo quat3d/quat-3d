@@ -51,7 +51,8 @@ void restore_scene(scene::Scene& scene, const SceneSnapshot& snapshot);
 // state a copy must not share reset by each codec's duplicate hook — physics
 // body / character / dynamic-mesh handles (the systems create its own),
 // audio sound handles and playback state, and the network id (reassigned on
-// the next session start). Children are not cloned. Returns the copy (entt::null if `source` is invalid).
+// the next session start). Children are not cloned. Returns the copy
+// (entt::null if `source` is invalid).
 entt::entity duplicate_entity(scene::Scene& scene, entt::entity source);
 
 // Round-trip self-test: capture, mutate/destroy/create, restore, verify the

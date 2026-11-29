@@ -145,6 +145,7 @@ TEST(EditorDuplicate, CopiesComponentsAndResetsSessionState) {
     (void)r.get_or_emplace<s::Collider>(e);
     (void)r.get_or_emplace<s::RigidBody>(e);
     (void)r.get_or_emplace<s::CharacterController>(e);
+    (void)r.get_or_emplace<s::Joint>(e);
     (void)r.get_or_emplace<s::AudioSource>(e);
     (void)r.get_or_emplace<s::NetReplicated>(e);
     (void)r.get_or_emplace<s::PatrolRoute>(e);
@@ -155,6 +156,11 @@ TEST(EditorDuplicate, CopiesComponentsAndResetsSessionState) {
     r.get<s::RigidBody>(e) = {s::BodyMotion::kinematic, 3.0F, 17U};
     r.get<s::CharacterController>(e).speed = 9.0F;
     r.get<s::CharacterController>(e).character = 5U;
+    r.get<s::CharacterController>(e).velocity = glm::vec3(0.0F, -4.0F, 1.0F);
+    r.get<s::CharacterController>(e).on_ground = true;
+    r.get<s::Joint>(e).target = parent;
+    r.get<s::Joint>(e).motor_target = 30.0F;
+    r.get<s::Joint>(e).constraint = 11U;
     r.get<s::AudioSource>(e).clip = "assets/audio/hum.wav";
     r.get<s::AudioSource>(e).sound = 42;
     r.get<s::AudioSource>(e).started = true;
@@ -181,6 +187,12 @@ TEST(EditorDuplicate, CopiesComponentsAndResetsSessionState) {
     // Session state is the copy's own.
     EXPECT_EQ(r.get<s::RigidBody>(copy).body, s::RigidBody{}.body);
     EXPECT_EQ(r.get<s::CharacterController>(copy).character, s::CharacterController{}.character);
+    EXPECT_EQ(r.get<s::CharacterController>(copy).velocity, glm::vec3(0.0F));
+    EXPECT_FALSE(r.get<s::CharacterController>(copy).on_ground);
+    EXPECT_EQ(r.get<s::Joint>(copy).target, parent); // authored
+    EXPECT_FLOAT_EQ(r.get<s::Joint>(copy).motor_target, 30.0F);
+    EXPECT_EQ(r.get<s::Joint>(copy).constraint, s::Joint{}.constraint);
+    EXPECT_EQ(r.get<s::Joint>(e).constraint, 11U);
     EXPECT_EQ(r.get<s::AudioSource>(copy).sound, engine::audio::invalid_sound);
     EXPECT_FALSE(r.get<s::AudioSource>(copy).started);
     EXPECT_EQ(r.get<s::NetReplicated>(copy).net_id, 0U);

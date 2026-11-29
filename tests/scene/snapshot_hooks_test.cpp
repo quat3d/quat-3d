@@ -40,7 +40,8 @@ EveryComponent add_every_component(s::Scene& scene) {
         if (!codec.addable || !codec.writable) continue;
         const entt::entity e = scene.create_entity(codec.name);
         const auto added = codec.apply(scene.registry(), e, json::object(), /*strict=*/false);
-        EXPECT_TRUE(added.has_value()) << codec.name << ": " << (added ? "" : added.error().message);
+        EXPECT_TRUE(added.has_value())
+            << codec.name << ": " << (added ? "" : added.error().message);
         // A component whose defaults count as absent (an empty material
         // override) is not added from `{}`: nothing to copy.
         if (codec.has(scene.registry(), e)) all.entities.emplace_back(&codec, e);
@@ -219,7 +220,8 @@ TEST(SnapshotHooks, GameModuleComponentsAreCovered) {
     codec.encode = [](const entt::registry& r, entt::entity e, const s::EncodeOptions&) {
         return json{{"brightness", r.get<Lantern>(e).brightness}};
     };
-    codec.apply = [](entt::registry& r, entt::entity e, const json&, bool) -> std::expected<void, engine::core::Error> {
+    codec.apply = [](entt::registry& r, entt::entity e, const json&,
+                     bool) -> std::expected<void, engine::core::Error> {
         (void)r.get_or_emplace<Lantern>(e);
         return {};
     };
