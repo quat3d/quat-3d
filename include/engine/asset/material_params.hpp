@@ -64,13 +64,15 @@ struct PbrMaterialParams {
     // (0 = no attenuation; the spec default of +inf is stored as 0).
     glm::vec4     attenuation{1.0F, 1.0F, 1.0F, 0.0F};
     float         thickness = 0.0F;           // KHR_materials_volume thicknessFactor
-    // KHR_materials_clearcoat (factors only; coat textures are a later slice).
-    // Together with pad they fill bytes 84..96 as three scalar floats — the
-    // shader must mirror them as scalars (a slang float3 would be std140-aligned
-    // to offset 96 and shift the arrays below).
-    float         clearcoat_factor    = 0.0F;
-    float         clearcoat_roughness = 0.0F;
-    float         pad                 = 0.0F;
+    // KHR_materials_clearcoat (factors only; coat textures are a later slice)
+    // and KHR_materials_diffuse_transmission (the factor: the share of the
+    // diffuse lobe that leaves through the back face; thin foliage). The three
+    // fill bytes 84..96 as scalar floats — the shader must mirror them as
+    // scalars (a slang float3 would be std140-aligned to offset 96 and shift
+    // the arrays below).
+    float         clearcoat_factor     = 0.0F;
+    float         clearcoat_roughness  = 0.0F;
+    float         diffuse_transmission = 0.0F;
     // KHR_texture_transform, one affine UV transform per texture slot (indexed
     // by MaterialTextureSlot): uv' = M * uv + offset. Each uv_mat entry packs
     // the 2x2 rotation*scale matrix rows as (m00, m01, m10, m11); offsets are
