@@ -105,7 +105,7 @@ declare_particle_draws(ParticlePass::State& s, ParticleSlot& slot, rhi::RenderGr
         if (!media) return std::unexpected(media.error());
         slot.media = std::move(*media);
     }
-    auto media = slot.media->prepare(graph, targets.media);
+    auto media = slot.media->prepare(graph, targets.media, frame.extent);
     if (!media) return std::unexpected(media.error());
     const detail::MediaBinding::Frame media_frame = *media;
     const detail::MediaSlots media_slots{b[d_media].binding, b[d_media_ap].binding,

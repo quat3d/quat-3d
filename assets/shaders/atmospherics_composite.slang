@@ -21,7 +21,7 @@ import fog;
 import hdr; // hdr_store
 import media;
 
-// std140, 208 bytes; engine::renderer::AtmosphericsGpu. The media terms are
+// std140, 224 bytes; engine::renderer::AtmosphericsGpu. The media terms are
 // lib/media.slang's MediaFrame, shared with the transparents and particles.
 struct Atmospherics {
     float4     inv_view_proj[4]; // clip -> world (jittered, as the HDR was rendered)

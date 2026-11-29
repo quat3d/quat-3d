@@ -353,7 +353,7 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
     detail::MediaBinding::Frame media_frame{};
     const bool with_media = !frame_draws_.empty();
     if (with_media) {
-        auto mf = media_->prepare(graph, media);
+        auto mf = media_->prepare(graph, media, extent);
         if (!mf) return std::unexpected(mf.error());
         media_frame = *mf;
         for (rhi::DescriptorBuffer& d : frame_descriptors_) {
@@ -365,10 +365,11 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
     push.view_proj = view_proj;
     push.instances = *instances;
     push.camera_pos = glm::vec4(camera_pos, std::max(ibl_intensity, 0.0F)); // w: IBL scale
-    // light_direction.w / ambient.w carry the render extent (for screen UVs).
+    // light_direction.w: the HDR pre-exposure (R22.2.1). The media's screen
+    // uv comes from MediaFrame.viewport (R27.4), not from the push constants.
     push.light_direction = glm::vec4(glm::vec3(light.direction), pre_exposure_);
     push.light_color = light.color;
-    push.ambient = glm::vec4(glm::vec3(light.ambient), static_cast<float>(extent.height));
+    push.ambient = glm::vec4(glm::vec3(light.ambient), 0.0F);
 
     // Snapshot the opaque HDR into the persistent scene-colour image and build
     // its blurred mip chain, so transmissive (glass) surfaces can sample what is

@@ -52,12 +52,12 @@ constexpr std::array<rhi::BindingRequest, s_count> k_sky_bindings{{
 // fog over the sky varies smoothly with the view direction).
 constexpr std::uint32_t k_sky_fog_divisor = 4;
 
-// Mirrors Atmospherics in atmospherics_composite.slang (std140, 208 bytes).
+// Mirrors Atmospherics in atmospherics_composite.slang (std140, 224 bytes).
 struct AtmosphericsGpu {
     glm::mat4     inv_view_proj{1.0F};
     MediaFrameGpu media{};
 };
-static_assert(sizeof(AtmosphericsGpu) == 208, "must match atmospherics_composite.slang");
+static_assert(sizeof(AtmosphericsGpu) == 224, "must match atmospherics_composite.slang");
 
 [[nodiscard]] float flag(bool b) { return b ? 1.0F : 0.0F; }
 
@@ -155,6 +155,8 @@ AtmosphericsPass::add_to_graph(rhi::RenderGraph& graph, const AtmosphericsInputs
     m.ambient = glm::vec4(in.media.ambient, 0.0F);
     m.atmosphere = {in.transmittance != VK_NULL_HANDLE ? 1.0F : 0.0F,
                     std::max(in.media.camera_radius_km, 0.0F), 0.0F, 0.0F};
+    m.viewport = {1.0F / static_cast<float>(std::max(in.extent.width, 1U)),
+                  1.0F / static_cast<float>(std::max(in.extent.height, 1U)), 0.0F, 0.0F};
     std::memcpy(constants_.mapped(), &c, sizeof(c));
     if (auto f = constants_.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
 

@@ -5,6 +5,7 @@
 // transmit); and media of their own never replace the glass's IBL.
 
 #include <cmath>
+#include <cstdint>
 #include <expected>
 #include <optional>
 
@@ -65,11 +66,20 @@ struct Rig {
     return rig;
 }
 
-// Draws the panel (material `mat`) over black; `media_value` set: a
-// constant aerial perspective (rgb S, a T) in front of it.
+// The aerial perspective drawn in front of the panel: none, a constant
+// (rgb S, a T), or S growing with the screen's x (rgb S at the right edge).
+struct Media {
+    glm::vec4 value{0.0F};
+    bool      ramp = false;
+};
+
+// Draws the panel (material `mat`) over black with `media` in front of it
+// and returns the pixel `px` (the centre by default). `pre_exposure` is the
+// HDR's (R22.2.1), which the pass also takes.
 [[nodiscard]] std::expected<glm::vec3, engine::core::Error>
 draw(quat::test::GpuContext& g, Rig& rig, const asset::MaterialAsset& mat,
-     std::optional<glm::vec4> media_value, r::IblViewSet ibl = {}) {
+     std::optional<Media> media_value, r::IblViewSet ibl = {}, glm::uvec2 px = {32, 32},
+     float pre_exposure = 1.0F) {
     rhi::TransientImagePool pool(g.device, g.allocator);
     rhi::RenderGraph graph(pool);
     const rhi::ResourceHandle hdr = graph.create_transient_image(
@@ -93,18 +103,23 @@ draw(quat::test::GpuContext& g, Rig& rig, const asset::MaterialAsset& mat,
             vkCmdClearDepthStencilImage(ctx.cmd(), ctx.resolve(depth).image,
                                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &d, 1, &range);
         });
-    const r::FrameMedia media =
-        media_value ? rig.media->add(graph, *media_value) : r::FrameMedia{};
+    r::FrameMedia media{};
+    if (media_value) {
+        media = media_value->ramp
+                    ? rig.media->add_column_ramp(graph, glm::vec3(media_value->value),
+                                                 media_value->value.a)
+                    : rig.media->add(graph, media_value->value);
+    }
     const r::DrawItem item{&*rig.panel, &mat,
                            glm::translate(glm::mat4(1.0F), glm::vec3(0.0F, 0.0F, -k_distance))};
     if (auto ok = rig.pass->add_to_graph(graph, hdr, depth, k_extent, rig.view_proj, rig.light,
-                                         rig.eye, {&item, 1}, ibl, {}, 1.0F, media);
+                                         rig.eye, {&item, 1}, ibl, {}, pre_exposure, media);
         !ok) {
         return std::unexpected(ok.error());
     }
     auto img = quat::test::render_to_host(g, graph, hdr, k_extent, 8);
     if (!img) return std::unexpected(img.error());
-    return glm::vec3(img->rgba16f(32, 32));
+    return glm::vec3(img->rgba16f(px.x, px.y));
 }
 
 [[nodiscard]] std::expected<asset::MaterialAsset, engine::core::Error>
@@ -137,11 +152,11 @@ TEST(GpuTransparentMedia, BlendedSurfacesTakeTheMediaInFront) {
     const float t = 0.5F;
     auto plain = draw(*g, *rig, *mat, std::nullopt);
     ASSERT_OK(plain);
-    auto dimmed = draw(*g, *rig, *mat, glm::vec4(0.0F, 0.0F, 0.0F, t));
+    auto dimmed = draw(*g, *rig, *mat, Media{glm::vec4(0.0F, 0.0F, 0.0F, t)});
     ASSERT_OK(dimmed);
-    auto hazed = draw(*g, *rig, *mat, glm::vec4(s, 1.0F));
+    auto hazed = draw(*g, *rig, *mat, Media{glm::vec4(s, 1.0F)});
     ASSERT_OK(hazed);
-    auto both = draw(*g, *rig, *mat, glm::vec4(s, t));
+    auto both = draw(*g, *rig, *mat, Media{glm::vec4(s, t)});
     ASSERT_OK(both);
     const glm::vec3 l = *plain;
     ASSERT_GT(l.r, 0.02F);
@@ -165,7 +180,7 @@ TEST(GpuTransparentMedia, GlassHazesOnlyItsOwnLight) {
     const glm::vec3 s(0.2F, 0.2F, 0.2F);
     auto plain = draw(*g, *rig, *mat, std::nullopt);
     ASSERT_OK(plain);
-    auto hazed = draw(*g, *rig, *mat, glm::vec4(s, 1.0F));
+    auto hazed = draw(*g, *rig, *mat, Media{glm::vec4(s, 1.0F)});
     ASSERT_OK(hazed);
     const float added = (*hazed).g - (*plain).g;
     // F at normal incidence for ior 1.5 is 0.04 (rough: a little more);
@@ -192,4 +207,31 @@ TEST(GpuTransparentMedia, GlassKeepsItsIblWithoutMedia) {
     ASSERT_OK(unlit);
     // The sky's irradiance reaches the glass's diffuse and reflection terms.
     EXPECT_GT((*lit).b, (*unlit).b + 0.01F);
+}
+
+// Each surface takes the media of its own screen position (round-3 review):
+// with the haze growing across the screen, a blended panel's pixel at x
+// takes S(u) at its own u = (x + 0.5) / width, also with a pre-exposure that
+// is not 1 (the pass's push constants carry it, not the render extent).
+TEST(GpuTransparentMedia, SurfacesTakeTheMediaOfTheirOwnScreenPosition) {
+    QUAT_REQUIRE_GPU(g);
+    auto rig = make_rig(*g);
+    ASSERT_OK(rig);
+    auto mat = material(*g, false);
+    ASSERT_OK(mat);
+    const glm::vec3 s_max(0.4F, 0.4F, 0.4F);
+    const float cover = 1.0F - 0.5F * 0.5F;
+    for (const float pre : {1.0F, 0.37F}) {
+        for (const std::uint32_t x : {8U, 56U}) {
+            auto plain = draw(*g, *rig, *mat, std::nullopt, {}, {x, 32}, pre);
+            ASSERT_OK(plain);
+            auto hazed =
+                draw(*g, *rig, *mat, Media{glm::vec4(s_max, 1.0F), true}, {}, {x, 32}, pre);
+            ASSERT_OK(hazed);
+            const float u = (static_cast<float>(x) + 0.5F) / static_cast<float>(k_extent.width);
+            const float want = cover * s_max.g * u;
+            EXPECT_NEAR((*hazed).g - (*plain).g, want, 0.05F * want + 2e-3F)
+                << "pixel x " << x << ", pre-exposure " << pre;
+        }
+    }
 }

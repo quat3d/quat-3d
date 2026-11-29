@@ -36,7 +36,7 @@ struct PushConstants {
     float4   camera_pos;      // xyz, w = IBL intensity
     float4   light_direction; // xyz = to light, w = the HDR pre-exposure (R22.2.1)
     float4   light_color;     // rgb, w intensity
-    float4   ambient;         // rgb, w = screen height (unused)
+    float4   ambient;         // rgb, w unused
 }
 [[vk::push_constant]] PushConstants pc;
 
@@ -71,7 +71,9 @@ struct PushConstants {
 // and R22.2.1 (#127), which makes it live, pre-exposes this pass's output
 // too (as it does the composite's surfaces).
 float4 media_at(VsOut input) {
-    float2 uv = input.clip.xy / float2(pc.light_direction.w, pc.ambient.w);
+    // SV_Position is in pixels; MediaFrame.viewport holds 1 / the render
+    // extent (pc.light_direction.w is the pre-exposure since R22.2.1).
+    float2 uv = input.clip.xy * g_media.viewport.xy;
     return media_in_front(g_media, g_media_ap, g_media_fog, g_media_irradiance, g_media_transmittance,
                           g_ibl_sampler, uv, input.world_pos);
 }

@@ -29,8 +29,10 @@ MediaBinding::create(const rhi::Device& device, rhi::GpuAllocator& allocator) {
 }
 
 std::expected<MediaBinding::Frame, core::Error>
-MediaBinding::prepare(rhi::RenderGraph& graph, const FrameMedia& media) {
+MediaBinding::prepare(rhi::RenderGraph& graph, const FrameMedia& media, VkExtent2D extent) {
     MediaFrameGpu frame = media.frame;
+    frame.viewport = {1.0F / static_cast<float>(std::max(extent.width, 1U)),
+                      1.0F / static_cast<float>(std::max(extent.height, 1U)), 0.0F, 0.0F};
     const bool ap = media.aerial_perspective.valid() && frame.flags.x > 0.5F;
     const bool fog = media.fog.valid() && frame.flags.z > 0.5F;
     frame.flags.x = ap ? 1.0F : 0.0F;

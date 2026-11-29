@@ -13,7 +13,7 @@
 
 namespace engine::renderer {
 
-// lib/media.slang MediaFrame (std140, 144 bytes).
+// lib/media.slang MediaFrame (std140, 160 bytes).
 struct MediaFrameGpu {
     glm::vec4 camera{0.0F};
     glm::vec4 flags{0.0F}; // x AP, y clouds, z froxel fog, w analytic fog (0 / 1 all / 2 sky)
@@ -24,8 +24,9 @@ struct MediaFrameGpu {
     glm::vec4 sun_radiance{0.0F};
     glm::vec4 ambient{0.0F};
     glm::vec4 atmosphere{0.0F};
+    glm::vec4 viewport{0.0F}; // xy 1 / the consuming pass's render extent (MediaBinding::prepare)
 };
-static_assert(sizeof(MediaFrameGpu) == 144, "must match lib/media.slang MediaFrame");
+static_assert(sizeof(MediaFrameGpu) == 160, "must match lib/media.slang MediaFrame");
 
 // This frame's media for the passes after the composite. Invalid handles
 // mean "none" (flags say so too); the views may be null (no IBL / no LUT sky).

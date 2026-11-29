@@ -50,8 +50,11 @@ public:
         VkImageView         transmittance = VK_NULL_HANDLE;
         VkImageView         irradiance = VK_NULL_HANDLE;
     };
+    // `extent`: the consuming pass's render extent (MediaFrame.viewport, for
+    // screen uv from SV_Position).
     [[nodiscard]] std::expected<Frame, core::Error> prepare(rhi::RenderGraph& graph,
-                                                            const FrameMedia& media);
+                                                            const FrameMedia& media,
+                                                            VkExtent2D extent);
 
     // Declares the volumes as `usage` reads of `pass`.
     static void declare(rhi::RenderGraph::PassBuilder& pass, const Frame& f,

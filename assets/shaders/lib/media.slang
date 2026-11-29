@@ -18,7 +18,7 @@ import aerial_perspective;
 import atmosphere;
 import fog;
 
-// std140, 144 bytes; engine::renderer::MediaFrameGpu.
+// std140, 160 bytes; engine::renderer::MediaFrameGpu.
 public struct MediaFrame {
     public float4 camera;       // xyz world (m), w unused
     public float4 flags;        // x aerial perspective, y clouds, z froxel fog,
@@ -32,6 +32,8 @@ public struct MediaFrame {
     public float4 ambient;      // rgb flat ambient radiance
     public float4 atmosphere;   // x: 1 = the sun reaches the fog through the transmittance LUT,
                                 // y: the camera's radius (km; 0 = the reference height)
+    public float4 viewport;     // xy: 1 / the consuming pass's render extent (px), for screen
+                                // uv from SV_Position; zw unused
 }
 
 // Distance (m) at which a ray from the camera at zenith cosine `mu` meets
