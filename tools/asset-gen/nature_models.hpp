@@ -47,6 +47,7 @@ struct BroadleafParams {
     glm::vec3 bark{0.12F, 0.09F, 0.065F};
     glm::vec3 leaves_a{0.05F, 0.10F, 0.025F};
     glm::vec3 leaves_b{0.075F, 0.13F, 0.03F};
+    std::optional<SeasonRamp> leaves_season; // deciduous: turns and drops
 };
 
 struct RockParams {
@@ -64,6 +65,7 @@ struct BushParams {
     float     spread = 0.65F; // blob centres within this distance of the axis
     glm::vec3 leaves_a{0.04F, 0.085F, 0.022F};
     glm::vec3 leaves_b{0.06F, 0.11F, 0.028F};
+    std::optional<SeasonRamp> leaves_season; // deciduous: turns and drops
 };
 
 [[nodiscard]] Model build_conifer(std::string_view name, const ConiferParams& params,

@@ -3,15 +3,20 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 
+#include "engine/core/log.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "engine/renderer/terrain_edit_pass.hpp"
 #include "engine/terrain/talus_relax.hpp"
+#include "terrain_synth_job.hpp"
 #include "terrain_synth_layout.hpp"
 
 namespace engine::renderer {
@@ -43,79 +48,6 @@ void compute_barrier(VkCommandBuffer cmd) {
 }
 
 } // namespace
-
-// ---------------------------------------------------------------------------
-// Job / State
-// ---------------------------------------------------------------------------
-// A job's erosion is a list of units, recorded in order and sliced across
-// frames: `steps` simulation steps, then (talus relaxation on) relax_load and
-// the ops of terrain::talus_schedule.
-struct TerrainSynthPass::Job {
-    std::uint64_t          id = 0;
-    terrain::TerrainParams params{};
-    std::uint32_t          res = 0;
-    std::uint32_t          steps = 0;     // erosion steps in total
-    terrain::TalusPyramid  pyramid;       // talus relaxation layout of g_relax
-    std::vector<terrain::TalusOp> talus;  // its ops; empty: no relaxation
-    std::uint32_t          next_unit = 0; // first unit not yet recorded
-    bool                   initialised = false;
-
-    VkDevice device = VK_NULL_HANDLE;
-    VkEvent  done = VK_NULL_HANDLE; // set by the GPU after the readback copy
-
-    rhi::GpuBuffer        uniforms; // host-visible SynthUniforms
-    rhi::GpuBuffer        perm;     // host-visible uint[512]
-    rhi::GpuBuffer        height, water, sediment, flux, flow, out, relax;
-    rhi::GpuBuffer        readback; // host-visible float[n]
-    rhi::GpuImage         image;
-    rhi::DescriptorBuffer descriptor;
-
-    Job() = default;
-    Job(const Job&) = delete;
-    Job& operator=(const Job&) = delete;
-    ~Job() {
-        if (done != VK_NULL_HANDLE) vkDestroyEvent(device, done, nullptr);
-    }
-
-    [[nodiscard]] std::size_t texels() const { return static_cast<std::size_t>(res) * res; }
-    [[nodiscard]] bool relaxes() const { return !talus.empty(); }
-    [[nodiscard]] std::uint32_t units() const {
-        return steps + (relaxes() ? 1 + static_cast<std::uint32_t>(talus.size()) : 0);
-    }
-    // Texel-steps a unit costs against the per-frame budget (a relaxation
-    // dispatch counts as a whole step over its level: conservative).
-    [[nodiscard]] std::uint64_t cost(std::uint32_t unit) const {
-        if (unit <= steps) return texels(); // a simulation step, or relax_load
-        const std::uint64_t r = talus[unit - steps - 1].resolution;
-        return r * r;
-    }
-    [[nodiscard]] VkDeviceSize relax_bytes() const {
-        return std::max<VkDeviceSize>(pyramid.floats, 1) * sizeof(float);
-    }
-};
-
-struct TerrainSynthPass::State {
-    const rhi::Device*                    device = nullptr;
-    rhi::GpuAllocator*                    allocator = nullptr;
-    rhi::DescriptorBufferFunctions        fns{};
-    rhi::DescriptorSetLayout              layout;
-    std::array<std::uint32_t, r_count>    slots{}; // binding of each Resource (reflected)
-    std::array<rhi::ManagedPipeline, k_count> pipelines; // hot-reloadable (R2)
-    VkDeviceSize                          max_storage_range = 0;
-
-    std::uint64_t cell_budget = default_cell_budget;
-    std::uint64_t next_id = 1;
-
-    std::deque<std::unique_ptr<Job>>  queued;
-    std::unique_ptr<Job>              active;   // started; slices being recorded
-    std::vector<std::unique_ptr<Job>> awaiting; // fully recorded; readback pending
-    std::vector<std::unique_ptr<Job>> failed;   // could not start
-    std::vector<std::pair<int, std::unique_ptr<Job>>> retired;
-
-    [[nodiscard]] std::expected<void, core::Error> start(Job& job);
-    void record_slice(VkCommandBuffer cmd, Job& job, bool init, std::uint32_t first_unit,
-                      std::uint32_t unit_count, bool finalize) const;
-};
 
 std::expected<void, core::Error> TerrainSynthPass::State::start(Job& job) {
     const std::size_t n = job.texels();
@@ -164,8 +96,9 @@ std::expected<void, core::Error> TerrainSynthPass::State::start(Job& job) {
     if (auto r = local(job.out, scalar, VK_BUFFER_USAGE_TRANSFER_SRC_BIT); !r) return r;
     if (auto r = local(job.relax, job.relax_bytes(), 0); !r) return r; // 1 float when unused
 
+    if (auto r = start_edits(job, scalar); !r) return r;
     auto readback = allocator->create_buffer(
-        scalar, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO,
+        job.edit ? 3 * scalar : scalar, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO,
         VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
     if (!readback) return std::unexpected(readback.error());
     job.readback = std::move(*readback);
@@ -315,6 +248,14 @@ TerrainSynthPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator
         if (!pipeline) return std::unexpected(pipeline.error());
         s.pipelines[k] = std::move(*pipeline);
     }
+    // Edits on the GPU are optional: without them the CPU applies them to
+    // the delivered tile.
+    if (auto edit = TerrainEditPass::create(device, allocator, cache, cooked_shader_dir); edit) {
+        s.edit = std::move(*edit);
+    } else {
+        core::log(core::LogLevel::warn, "terrain",
+                  "GPU terrain edits unavailable ({}); applied on the CPU", edit.error().message);
+    }
     return out;
 }
 
@@ -330,11 +271,15 @@ bool TerrainSynthPass::supports(const terrain::TerrainParams& params) const {
     return widest <= state_->max_storage_range;
 }
 
-std::uint64_t TerrainSynthPass::enqueue(const terrain::TerrainParams& params) {
+bool TerrainSynthPass::edits_supported() const { return state_ && state_->edit.valid(); }
+
+std::uint64_t TerrainSynthPass::enqueue(const terrain::TerrainParams& params,
+                                        EditRequest edits) {
     if (!supports(params)) return 0;
     auto job = std::make_unique<Job>();
     job->id = state_->next_id++;
     job->params = params;
+    job->edit_request = std::move(edits);
     job->res = params.resolution;
     // terrain::erode_grid skips grids smaller than 3x3; so do we.
     const bool erodes = params.erosion_model == terrain::ErosionModel::grid && job->res >= 3;
@@ -462,28 +407,35 @@ std::expected<void, core::Error> TerrainSynthPass::add_to_graph(rhi::RenderGraph
         graph.import_image("terrain_synth_image", job->image.handle(), VK_NULL_HANDLE,
                            VK_FORMAT_R32_SFLOAT, extent, VK_IMAGE_LAYOUT_UNDEFINED,
                            VK_IMAGE_LAYOUT_UNDEFINED);
-    const rhi::ResourceHandle readback =
-        graph.import_buffer("terrain_synth_readback", job->readback.handle(), scalar);
+    const rhi::ResourceHandle readback = graph.import_buffer(
+        "terrain_synth_readback", job->readback.handle(), job->edit ? 3 * scalar : scalar);
 
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {extent.width, extent.height, 1};
+    // Terrain edits (G19.1) on the finished heights, before they leave.
+    const State::EditHandles edits = s.add_edit_passes(graph, job, out, scalar, extent);
     (void)graph.add_pass("terrain_synth_upload", rhi::PassType::transfer)
         .reads(out, rhi::ResourceUsage::transfer_src)
         .writes(image, rhi::ResourceUsage::transfer_dst)
-        .execute([out, image, extent](rhi::PassContext& ctx) {
-            VkBufferImageCopy region{};
-            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            region.imageExtent = {extent.width, extent.height, 1};
+        .execute([out, image, region](rhi::PassContext& ctx) {
             vkCmdCopyBufferToImage(ctx.cmd(), ctx.resolve(out).buffer, ctx.resolve(image).image,
                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         });
-
-    (void)graph.add_pass("terrain_synth_publish", rhi::PassType::transfer)
-        .reads(image, rhi::ResourceUsage::sampled_graphics)
+    auto publish = graph.add_pass("terrain_synth_publish", rhi::PassType::transfer);
+    publish.reads(image, rhi::ResourceUsage::sampled_graphics)
         .reads(out, rhi::ResourceUsage::transfer_src)
-        .writes(readback, rhi::ResourceUsage::transfer_dst)
-        .execute([job, out, readback, scalar](rhi::PassContext& ctx) {
+        .writes(readback, rhi::ResourceUsage::transfer_dst);
+    if (job->edit) {
+        publish.reads(edits.paint_image, rhi::ResourceUsage::sampled_graphics)
+            .reads(edits.base, rhi::ResourceUsage::transfer_src)
+            .reads(edits.paint, rhi::ResourceUsage::transfer_src);
+    }
+    publish.execute([job, out, readback, scalar, edits](rhi::PassContext& ctx) {
             const VkCommandBuffer cmd = ctx.cmd();
             const VkBufferCopy copy{0, 0, scalar};
             vkCmdCopyBuffer(cmd, ctx.resolve(out).buffer, ctx.resolve(readback).buffer, 1, &copy);
+            if (job->edit) State::copy_edit_readback(ctx, *job, edits, readback, scalar);
 
             VkMemoryBarrier2 to_host{};
             to_host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
@@ -547,6 +499,8 @@ std::vector<TerrainSynthPass::Result> TerrainSynthPass::collect() {
                 map.min_height = std::min(map.min_height, v);
                 map.max_height = std::max(map.max_height, v);
             }
+            map.edit_revision = job.edit_request.revision;
+            if (job.edit) State::unpack_edits(job, map, r.paint);
             r.image = std::move(job.image);
         }
         results.push_back(std::move(r));

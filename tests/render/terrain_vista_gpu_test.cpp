@@ -19,14 +19,18 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <future>
 #include <map>
 #include <vector>
 
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
+#include "engine/renderer/terrain_gpu_tiles.hpp"
 #include "engine/renderer/terrain_vista_synth.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "engine/terrain/edit_sync.hpp"
+#include "engine/terrain/edits.hpp"
 #include "engine/terrain/generator.hpp"
 #include "engine/terrain/vista_synth.hpp"
 #include "engine/terrain/world_map.hpp"
@@ -219,6 +223,72 @@ TEST(GpuTerrainVista, FrameSlicingGivesTheSameBits) {
     EXPECT_GT(frames, 20) << "the budget did not slice the work";
     EXPECT_EQ(results.at(id).heights.heights, once.heights);
     EXPECT_EQ(results.at(id).heights.fields.texels, once.fields.texels);
+}
+
+// Terrain edits (#135) on GPU vista tiles: the tile source hands the tile
+// over unedited (edit_revision 0: vista jobs apply no stamps) with its height
+// and field images parked, and EditSync applies the stamps on the CPU — the
+// same when the shape changes and the tile is synthesised again.
+TEST(GpuTerrainVista, EditsApplyOnGpuVistaTilesAcrossAShapeChange) {
+    using namespace std::chrono_literals;
+    QUAT_REQUIRE_GPU(g);
+    t::clear_world_map_cache();
+    auto created = r::GpuTileSource::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(created);
+    r::GpuTileSource& src = **created;
+    t::TerrainEditList list;
+    t::TerrainStamp pad;
+    pad.points = {glm::vec2(-400.0F, 300.0F)};
+    pad.radius = 300.0F;
+    pad.falloff = 100.0F;
+    pad.op = t::StampOp::flatten;
+    pad.height = 500.0F;
+    ASSERT_TRUE(list.add(pad));
+    src.set_edits(list.stamps(), list.revision());
+    t::EditSync sync;
+    (void)sync.sync(list.stamps(), list.revision(), {});
+
+    const auto synthesize_tile = [&](const t::TerrainParams& p) {
+        EXPECT_TRUE(src.supports(p));
+        std::future<t::Heightmap> f = src.generate(p, {});
+        for (int frame = 0; frame < 2000 && f.wait_for(0s) != std::future_status::ready; ++frame) {
+            src.tick();
+            rhi::RenderGraph graph;
+            src.add_to_graph(graph);
+            EXPECT_OK(graph.compile());
+            EXPECT_OK(quat::test::submit_and_wait(g->device,
+                                                  [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
+            src.tick();
+        }
+        EXPECT_EQ(f.wait_for(0s), std::future_status::ready);
+        return f.get();
+    };
+    const auto pad_height = [](const t::Heightmap& m) {
+        const float cell = m.metres_per_texel();
+        const auto x = static_cast<std::int32_t>(std::lround((-400.0F + 0.5F * m.tile_size_m) / cell));
+        const auto z = static_cast<std::int32_t>(std::lround((300.0F + 0.5F * m.tile_size_m) / cell));
+        return m.at(x, z);
+    };
+
+    t::TerrainParams p = params({0, 0}, 20);
+    t::Heightmap first = synthesize_tile(p);
+    ASSERT_TRUE(first.valid());
+    EXPECT_EQ(first.edit_revision, 0U) << "vista jobs apply no stamps on the GPU";
+    EXPECT_NE(first.gpu_tile, 0U);
+    EXPECT_TRUE(first.fields.valid());
+    EXPECT_FALSE(sync.prepare_tile({{0, 0}, &first}).empty());
+    EXPECT_NEAR(pad_height(first), 500.0F, 0.01F);
+    // The images left parked once the CPU took over: the field map is still
+    // there for TerrainPass to adopt or replace.
+    EXPECT_TRUE(src.take_fields(first.gpu_tile).has_value());
+
+    p.vista.relief_m = 1800.0F; // a shape change: synthesised again
+    t::Heightmap second = synthesize_tile(p);
+    ASSERT_TRUE(second.valid());
+    EXPECT_FALSE(sync.prepare_tile({{0, 0}, &second}).empty());
+    EXPECT_EQ(second.edit_revision, list.revision());
+    EXPECT_NEAR(pad_height(second), 500.0F, 0.01F);
+    EXPECT_NE(second.heights, first.heights);
 }
 
 TEST(GpuTerrainVista, Timing) {

@@ -5,6 +5,9 @@
 add_library(engine_terrain STATIC
     budget.cpp
     cpu_tile_jobs.cpp
+    edits.cpp
+    edits_apply.cpp
+    edit_sync.cpp
     generator.cpp
     grid_erosion.cpp
     streamer.cpp
@@ -18,3 +21,9 @@ add_library(engine_terrain STATIC
 target_link_libraries(engine_terrain PUBLIC engine_flags glm::glm)
 target_link_libraries(engine_terrain PRIVATE engine_core) # profiler zones + thread names (R4)
 target_include_directories(engine_terrain PUBLIC ${ENGINE_PUBLIC_INCLUDE})
+# Terrain edits (G19.1) must round exactly like their GPU mirror
+# (terrain_edit.slang, NoContraction) on every platform: no fused
+# multiply-adds (clang contracts by default on arm64, GCC with -mfma; MSVC
+# only under /fp:contract or /fp:fast).
+set_source_files_properties(edits.cpp edits_apply.cpp PROPERTIES
+    COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")
