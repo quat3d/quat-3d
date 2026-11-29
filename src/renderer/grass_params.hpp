@@ -41,7 +41,7 @@ struct GrassParamsGpu {
     glm::vec4  look{0.0F};        // x colour variation, y dry fraction, z root tint, w GBuffer bound
     glm::vec4  dry_color{0.0F};   // rgb, w min blade px
     glm::vec4  footprint{0.0F};   // x pixels per metre at 1 m, y mean width, z/w ground cover near/far
-    glm::vec4  cover_color{0.0F}; // rgb thatch colour
+    glm::vec4  cover_color{0.0F}; // rgb thatch colour, w blade translucency
     glm::vec4  far_color{0.0F};   // rgb the blades' mean colour
     glm::mat4  inv_view_proj{1.0F};
     glm::vec4  screen{0.0F};      // xy extent, zw 1 / extent

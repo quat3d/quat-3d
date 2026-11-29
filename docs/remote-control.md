@@ -336,7 +336,7 @@ also flat ground at `ground_y` where no terrain is loaded), `lod_start`
 radius, `min_blade_px` 0..8 projected width below which blades thin out and
 widen (0 = off); grass v2 look: `clump_size` m 0..8 (0 = no clumps),
 `clump_strength` 0..0.9, `color_variation` 0..1, `dry_color`, `dry_fraction`
-0..1, `root_tint` 0..1, `ground_cover_color`, `ground_cover` 0..1 near the
+0..1, `root_tint` 0..1, `translucency` 0..1, `ground_cover_color`, `ground_cover` 0..1 near the
 camera and `far_ground_cover` 0..1 from the thinning start outwards; seasons
 (R25.2, while the scene has a `season`): `season_dryness` [spring, summer,
 autumn, winter] 0..1 (how far the field has dried at the middle of each
