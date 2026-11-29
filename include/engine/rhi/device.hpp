@@ -95,7 +95,9 @@ public:
     // it. The caller has released every swapchain on the old surface
     // (Swapchain::release). Fails on a surface-less device, when the window
     // cannot make a surface, or when the selected GPU cannot present to the
-    // new one (the window moved to a display only another GPU drives).
+    // new one (the window moved to a display only another GPU drives). A new
+    // surface that is already lost again is returned, not an error: the
+    // swapchain build reports it (SwapchainStatus::surface_lost).
     [[nodiscard]] std::expected<VkSurfaceKHR, core::Error> recreate_surface();
     [[nodiscard]] const VkPhysicalDeviceProperties& properties() const { return properties_; }
     // The driver behind the selected device (logged at creation; driver_info.hpp).
@@ -193,6 +195,11 @@ public:
     [[nodiscard]] bool swapchain_mutable_format() const {
         return swapchain_mutable_format_ && !simulate_missing_swapchain_mutable_format_;
     }
+    // Whether VK_EXT_swapchain_maintenance1 is enabled (surface devices whose
+    // driver offers it; MoltenVK, Mesa and desktop drivers do): presents can
+    // carry a fence (VkSwapchainPresentFenceInfoEXT), so a retired swapchain
+    // is destroyed only after its presents are done (#234).
+    [[nodiscard]] bool swapchain_maintenance1() const { return swapchain_maintenance1_; }
     // Behave as a device without it (tests; QUAT_NO_MUTABLE_SWAPCHAIN=1
     // exercises the editor UI's copy-composite fallback in the real game).
     void simulate_missing_swapchain_mutable_format(bool missing) {
@@ -229,6 +236,7 @@ private:
     bool                     simulate_missing_depth_clamp_ = false;
     bool                     swapchain_mutable_format_ = false;
     bool                     simulate_missing_swapchain_mutable_format_ = false;
+    bool                     swapchain_maintenance1_ = false;
     bool                     memory_budget_ = false;
     bool                     device_fault_ = false;
     CalibratedTimestamps     calibrated_timestamps_ = CalibratedTimestamps::none;

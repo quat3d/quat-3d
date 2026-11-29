@@ -19,21 +19,34 @@ namespace {
     return std::unexpected(core::Error{std::move(what)});
 }
 
-[[nodiscard]] VkSurfaceFormatKHR choose_format(VkPhysicalDevice gpu, VkSurfaceKHR surface) {
+// The surface format to build with: `keep` (the format of the swapchain
+// being replaced) when the surface still offers it, so the pipelines built
+// for it stay valid across a rebuild; else B8G8R8A8_SRGB / sRGB nonlinear;
+// else the first offered. The query's error when it fails (a lost surface).
+[[nodiscard]] std::expected<VkSurfaceFormatKHR, VkResult>
+choose_format(VkPhysicalDevice gpu, VkSurfaceKHR surface, VkSurfaceFormatKHR keep) {
     std::uint32_t count = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &count, nullptr);
-    std::vector<VkSurfaceFormatKHR> formats(count);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &count, formats.data());
-
-    for (const VkSurfaceFormatKHR& f : formats) {
-        if (f.format == VK_FORMAT_B8G8R8A8_SRGB &&
-            f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-            return f;
-        }
+    if (const VkResult r = vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &count, nullptr);
+        r != VK_SUCCESS) {
+        return std::unexpected(r);
     }
-    return formats.empty() ? VkSurfaceFormatKHR{VK_FORMAT_B8G8R8A8_SRGB,
-                                                VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}
-                           : formats.front();
+    std::vector<VkSurfaceFormatKHR> formats(count);
+    if (const VkResult r =
+            vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &count, formats.data());
+        r != VK_SUCCESS && r != VK_INCOMPLETE) {
+        return std::unexpected(r);
+    }
+    formats.resize(count);
+    const auto offered = [&](VkFormat format, VkColorSpaceKHR space) {
+        return std::any_of(formats.begin(), formats.end(), [&](const VkSurfaceFormatKHR& f) {
+            return f.format == format && f.colorSpace == space;
+        });
+    };
+    if (keep.format != VK_FORMAT_UNDEFINED && offered(keep.format, keep.colorSpace)) return keep;
+    if (offered(VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) || formats.empty()) {
+        return VkSurfaceFormatKHR{VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+    }
+    return formats.front();
 }
 
 // Whether swapchain images of `format` + `usage` can be created mutable-format
@@ -94,8 +107,12 @@ Swapchain::create(const Device& device, VkSurfaceKHR surface, VkExtent2D window_
     Swapchain sc;
     sc.device_  = &device;
     sc.surface_ = surface;
-    if (auto r = sc.build(window_extent, VK_NULL_HANDLE); !r) {
-        return std::unexpected(r.error());
+    auto built = sc.build(window_extent, VK_NULL_HANDLE);
+    if (!built) return std::unexpected(built.error());
+    // Without a surface format nothing can be built for the swapchain's
+    // images; a 0x0 surface still reports one.
+    if (*built == SwapchainStatus::surface_lost) {
+        return fail("swapchain: the window surface was lost before the first swapchain");
     }
     return sc;
 }
@@ -140,8 +157,15 @@ std::expected<SwapchainStatus, core::Error> Swapchain::build(VkExtent2D window_e
                                         r));
     }
 
-    const VkSurfaceFormatKHR surface_format = choose_format(gpu, surface_);
+    const auto chosen = choose_format(gpu, surface_, {format_, color_space_});
+    if (!chosen) {
+        if (chosen.error() == VK_ERROR_SURFACE_LOST_KHR) return SwapchainStatus::surface_lost;
+        return fail(queue_error_message("swapchain", "vkGetPhysicalDeviceSurfaceFormatsKHR",
+                                        chosen.error()));
+    }
+    const VkSurfaceFormatKHR surface_format = *chosen;
     format_ = surface_format.format;
+    color_space_ = surface_format.colorSpace;
     // 0x0 (a minimised window, or a window between displays): a swapchain of
     // that size is invalid (VUID-VkSwapchainCreateInfoKHR-imageExtent-01689),
     // so there is none until the surface has an area again.
@@ -316,6 +340,7 @@ Swapchain& Swapchain::operator=(Swapchain&& other) noexcept {
         surface_     = std::exchange(other.surface_, VK_NULL_HANDLE);
         swapchain_   = std::exchange(other.swapchain_, VK_NULL_HANDLE);
         format_      = std::exchange(other.format_, VK_FORMAT_UNDEFINED);
+        color_space_ = other.color_space_;
         extent_      = other.extent_;
         requested_extent_ = other.requested_extent_;
         images_      = std::move(other.images_);

@@ -33,6 +33,13 @@ std::expected<VkSurfaceKHR, core::Error> Device::recreate_surface() {
     VkBool32 supported = VK_FALSE;
     const VkResult r = vkGetPhysicalDeviceSurfaceSupportKHR(
         physical_device_, queue_families_.present, surface_, &supported);
+    if (r == VK_ERROR_SURFACE_LOST_KHR) {
+        // Lost again already (the window moved on mid-recreate): hand the
+        // surface back anyway. The swapchain build on it reports
+        // SwapchainStatus::surface_lost, which the frame loop counts against
+        // its bound on consecutive surface rebuilds, instead of failing here.
+        return surface_;
+    }
     if (r != VK_SUCCESS) {
         return std::unexpected(core::Error{
             queue_error_message("recreate_surface", "vkGetPhysicalDeviceSurfaceSupportKHR", r)});

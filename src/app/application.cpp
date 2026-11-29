@@ -553,6 +553,9 @@ bool Application::run_frame() {
     // Minimised, or a surface with no area (mid-move between displays):
     // nothing to draw.
     const auto skip_unrendered = [this] {
+#ifdef ENGINE_EDITOR
+        editor_.abandon_frame(); // the UI frame begun above is not drawn
+#endif
         SDL_Delay(10);
         // Time spent minimised is not frame time (#61): without this the first
         // frame after restore would advance everything by the whole gap.
@@ -574,7 +577,12 @@ bool Application::run_frame() {
     if (shader_reload_) shader_reload_->update(presented_); // R2: swap rebuilt pipelines
     remote_->on_frame_complete(slot); // the slot's screenshot readback landed
     switch (renderer_.acquire_and_begin()) {
-    case FrameRenderer::Acquire::retry: frame_timer_.skip(SDL_GetTicksNS()); return true;
+    case FrameRenderer::Acquire::retry:
+#ifdef ENGINE_EDITOR
+        editor_.abandon_frame();
+#endif
+        frame_timer_.skip(SDL_GetTicksNS());
+        return true;
     case FrameRenderer::Acquire::failed: return false;
     case FrameRenderer::Acquire::ok: break;
     }

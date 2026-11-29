@@ -47,6 +47,9 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
     allocator_ = &allocator;
     swapchain_ = &swapchain;
     editor_active_ = with_ui;
+    pipeline_cache_ = &pipeline_cache;
+    shader_dir_ = shader_dir;
+    built_format_ = swapchain.format();
 
     const VkFormat swap_format = swapchain.format();
     // The swapchain is usually sRGB, which would double-encode if the tonemap
@@ -347,12 +350,21 @@ bool FrameRenderer::create_frame_sync(std::uint64_t gpu_timeout_ns) {
     for (std::uint32_t i = 0; i < k_frames_in_flight; ++i) {
         image_available_[i] = make_semaphore(vk_device);
     }
-    if (auto fences = fences_.create(
-            make_vulkan_queue_sync_ops(vk_device, device_->graphics_queue()), k_frames_in_flight,
-            gpu_timeout_ns);
+    if (auto fences = fences_.create(make_vulkan_queue_sync_ops(vk_device,
+                                                                device_->graphics_queue(),
+                                                                device_->present_queue()),
+                                     k_frames_in_flight, gpu_timeout_ns);
         !fences) {
         std::fprintf(stderr, "[fatal] frame fence creation failed: %s\n",
                      describe_gpu_fault(fences.error()).c_str());
+        return false;
+    }
+    // Present fences (VK_EXT_swapchain_maintenance1): a swapchain rebuild
+    // waits its presents out with the finite timeout (#234).
+    if (auto present = fences_.enable_present_fences(device_->swapchain_maintenance1());
+        !present) {
+        std::fprintf(stderr, "[fatal] present fence creation failed: %s\n",
+                     describe_gpu_fault(present.error()).c_str());
         return false;
     }
     render_finished_.assign(swapchain_->image_count(), VK_NULL_HANDLE);
@@ -382,11 +394,10 @@ void FrameRenderer::destroy_frame_sync() {
 }
 
 void FrameRenderer::recreate_render_finished() {
-    // One render-finished semaphore per swapchain image. Existing ones are
-    // kept across a rebuild: a present still waiting on one may not have
-    // run yet (the frame fences only cover the queue submits), so destroying
-    // it would race the presentation engine. A rebuild with more images adds
-    // semaphores; fewer images leave the extra ones unused until teardown.
+    // One render-finished semaphore per swapchain image. The rebuild drained
+    // every present before this (FrameFences::drain_presents), so none is in
+    // use; existing ones are kept and only more are added for a swapchain
+    // with more images (fewer leave the extra ones unused until teardown).
     const VkDevice vk_device = device_->handle();
     while (render_finished_.size() < swapchain_->image_count()) {
         render_finished_.push_back(make_semaphore(vk_device));
@@ -532,8 +543,20 @@ bool FrameRenderer::submit_and_present(bool screenshot_frame) {
     }
 
     VkSwapchainKHR sc = swapchain_->handle();
+    // The present's own fence (VK_EXT_swapchain_maintenance1), so a rebuild
+    // can tell when this present is done (#234).
+    const auto present_fence = fences_.present_fence(frame_);
+    if (!present_fence) {
+        std::fprintf(stderr, "[fatal] %s\n", describe_gpu_fault(present_fence.error()).c_str());
+        return false;
+    }
+    VkSwapchainPresentFenceInfoEXT fence_info{};
+    fence_info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT;
+    fence_info.swapchainCount = 1;
+    fence_info.pFences = &*present_fence;
     VkPresentInfoKHR present{};
     present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    if (*present_fence != VK_NULL_HANDLE) present.pNext = &fence_info;
     present.waitSemaphoreCount = 1;
     present.pWaitSemaphores = &render_finished_[image_index_];
     present.swapchainCount = 1;
@@ -544,14 +567,14 @@ bool FrameRenderer::submit_and_present(bool screenshot_frame) {
         QUAT_ZONE_C("present", engine::core::ProfileCategory::wait);
         present_result = vkQueuePresentKHR(device_->present_queue(), &present);
     }
-    switch (classify_present_result(present_result)) {
-    case PresentVerdict::ok: surface_health_.presented(); break;
-    case PresentVerdict::rebuild_swapchain: surface_health_.request_swapchain(); break;
+    fences_.presented(frame_, present_result);
+    switch (surface_health_.after_present(present_result)) {
+    case PresentVerdict::ok:
+    case PresentVerdict::rebuild_swapchain: break;
     case PresentVerdict::rebuild_surface:
         // The present's semaphore wait still runs (only device loss and
         // out-of-memory leave it unexecuted), so the frame slot is reusable.
         std::fprintf(stderr, "[rhi] vkQueuePresentKHR: surface lost; recreating it\n");
-        surface_health_.request_surface();
         break;
     case PresentVerdict::fault: {
         const GpuFault fault =

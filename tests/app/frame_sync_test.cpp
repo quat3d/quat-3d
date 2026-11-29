@@ -37,6 +37,11 @@ struct FakeGpu {
     int           waits = 0;
     bool          waited_forever = false; // a wait no submit would ever end
     std::uint64_t last_timeout = 0;
+    std::vector<VkFence> waited;          // every fence waited, in order
+
+    int      queue_idles = 0;              // present_queue_wait_idle calls
+    VkResult queue_idle_result = VK_SUCCESS;
+    int      created_unsignalled = 0;      // fences created unsignalled (present fences)
 };
 
 // Fake handles are fence indices + 1 (a non-dispatchable handle is 64 bits:
@@ -54,6 +59,7 @@ public:
     explicit FakeOps(FakeGpu& gpu) : gpu_(gpu) {}
 
     VkResult create_fence(bool signaled, VkFence* out) override {
+        if (!signaled) ++gpu_.created_unsignalled;
         gpu_.fences.push_back({.signaled = signaled});
         *out = to_handle(gpu_.fences.size() - 1);
         return VK_SUCCESS;
@@ -61,6 +67,7 @@ public:
     void destroy_fence(VkFence fence) override { gpu_.fences[to_index(fence)].alive = false; }
     VkResult wait_fence(VkFence fence, std::uint64_t timeout_ns) override {
         ++gpu_.waits;
+        gpu_.waited.push_back(fence);
         gpu_.last_timeout = timeout_ns;
         if (gpu_.wait_result != VK_SUCCESS) return gpu_.wait_result;
         FakeGpu::Fence& f = gpu_.fences[to_index(fence)];
@@ -82,6 +89,17 @@ public:
         const VkResult r = submits.empty() ? gpu_.empty_submit_result : gpu_.submit_result;
         if (r == VK_SUCCESS) gpu_.fences[to_index(fence)].pending = true;
         return r;
+    }
+    VkResult present_queue_wait_idle() override {
+        ++gpu_.queue_idles;
+        if (gpu_.queue_idle_result != VK_SUCCESS) return gpu_.queue_idle_result;
+        for (FakeGpu::Fence& f : gpu_.fences) { // every queued present completes
+            if (f.pending) {
+                f.signaled = true;
+                f.pending = false;
+            }
+        }
+        return VK_SUCCESS;
     }
 
 private:
@@ -314,6 +332,133 @@ TEST(GpuFault, ClassifiesAndDescribesResults) {
     EXPECT_NE(line.find("GPU device lost"), std::string::npos) << line;
     EXPECT_NE(line.find("vkQueueSubmit2"), std::string::npos) << line;
     EXPECT_NE(line.find("-4"), std::string::npos) << line;
+}
+
+// ---- Present fences (#234) -------------------------------------------------
+// A swapchain may only be destroyed once its presents are done; the frame
+// fences do not cover presents. Lavapipe presents synchronously, so these
+// assert on the wiring with the fake queue: the fence is created, handed to
+// the present, and waited (bounded) before a rebuild.
+
+// The fake's presentation engine queues a present that will signal `fence`.
+void queue_present(FakeGpu& gpu, VkFence fence) {
+    gpu.fences[to_index(fence)].pending = true;
+}
+
+TEST(PresentFences, OneUnsignalledFencePerSlotIsHandedToEachPresent) {
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    ASSERT_TRUE(fences.enable_present_fences(true).has_value());
+    EXPECT_TRUE(fences.present_fences_enabled());
+    EXPECT_EQ(gpu.created_unsignalled, 2);
+    const auto f0 = fences.present_fence(0);
+    const auto f1 = fences.present_fence(1);
+    ASSERT_TRUE(f0.has_value());
+    ASSERT_TRUE(f1.has_value());
+    EXPECT_NE(*f0, VK_NULL_HANDLE);
+    EXPECT_NE(*f1, VK_NULL_HANDLE);
+    EXPECT_NE(*f0, *f1);
+    EXPECT_EQ(gpu.waits, 0) << "nothing presented yet: nothing to wait for";
+}
+
+TEST(PresentFences, ReusingASlotWaitsItsLastPresentWithTheTimeout) {
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    ASSERT_TRUE(fences.enable_present_fences(true).has_value());
+    const VkFence fence = *fences.present_fence(0);
+    queue_present(gpu, fence);
+    fences.presented(0, VK_SUCCESS);
+    const auto again = fences.present_fence(0);
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ(*again, fence);
+    ASSERT_FALSE(gpu.waited.empty());
+    EXPECT_EQ(gpu.waited.back(), fence);
+    EXPECT_EQ(gpu.last_timeout, k_timeout);
+    EXPECT_FALSE(gpu.fences[to_index(fence)].signaled) << "reset for the next present";
+}
+
+TEST(PresentFences, DrainWaitsEveryPendingPresentFenceBeforeARebuild) {
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    ASSERT_TRUE(fences.enable_present_fences(true).has_value());
+    const VkFence f0 = *fences.present_fence(0);
+    const VkFence f1 = *fences.present_fence(1);
+    queue_present(gpu, f0);
+    fences.presented(0, VK_SUCCESS);
+    queue_present(gpu, f1);
+    fences.presented(1, VK_SUBOPTIMAL_KHR); // presented all the same
+    gpu.waited.clear();
+    ASSERT_TRUE(fences.drain_presents().has_value());
+    ASSERT_EQ(gpu.waited.size(), 2U);
+    EXPECT_EQ(gpu.waited[0], f0);
+    EXPECT_EQ(gpu.waited[1], f1);
+    EXPECT_EQ(gpu.queue_idles, 0) << "fenced presents need no queue idle";
+    // Drained: a second drain waits for nothing.
+    gpu.waited.clear();
+    ASSERT_TRUE(fences.drain_presents().has_value());
+    EXPECT_TRUE(gpu.waited.empty());
+}
+
+TEST(PresentFences, AFailedPresentIsSettledByIdlingThePresentQueue) {
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    ASSERT_TRUE(fences.enable_present_fences(true).has_value());
+    (void)fences.present_fence(0);
+    // Out of date / surface lost: whether the fence signals is not known, so
+    // it is never waited on (that could block until the timeout).
+    fences.presented(0, VK_ERROR_SURFACE_LOST_KHR);
+    gpu.waited.clear();
+    ASSERT_TRUE(fences.drain_presents().has_value());
+    EXPECT_EQ(gpu.queue_idles, 1);
+    EXPECT_TRUE(gpu.waited.empty());
+    EXPECT_FALSE(gpu.waited_forever);
+}
+
+TEST(PresentFences, WithoutTheExtensionTheDrainIdlesThePresentQueue) {
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    ASSERT_TRUE(fences.enable_present_fences(false).has_value());
+    EXPECT_FALSE(fences.present_fences_enabled());
+    const auto none = fences.present_fence(0);
+    ASSERT_TRUE(none.has_value());
+    EXPECT_EQ(*none, VK_NULL_HANDLE);
+    fences.presented(0, VK_SUCCESS);
+    ASSERT_TRUE(fences.drain_presents().has_value());
+    EXPECT_EQ(gpu.queue_idles, 1);
+    ASSERT_TRUE(fences.drain_presents().has_value());
+    EXPECT_EQ(gpu.queue_idles, 1) << "no present since the last idle";
+}
+
+TEST(PresentFences, AHungPresentIsReportedAsAHang) {
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    ASSERT_TRUE(fences.enable_present_fences(true).has_value());
+    const VkFence fence = *fences.present_fence(0);
+    queue_present(gpu, fence);
+    fences.presented(0, VK_SUCCESS);
+    gpu.hung = true;
+    const auto drained = fences.drain_presents();
+    ASSERT_FALSE(drained.has_value());
+    EXPECT_EQ(drained.error().kind, GpuFaultKind::hang);
+    ASSERT_TRUE(fences.fault().has_value());
+}
+
+TEST(PresentFences, ALostDeviceWhileIdlingThePresentQueueIsReported) {
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    ASSERT_TRUE(fences.enable_present_fences(false).has_value());
+    fences.presented(0, VK_SUCCESS);
+    gpu.queue_idle_result = VK_ERROR_DEVICE_LOST;
+    const auto drained = fences.drain_presents();
+    ASSERT_FALSE(drained.has_value());
+    EXPECT_EQ(drained.error().kind, GpuFaultKind::device_lost);
 }
 
 } // namespace

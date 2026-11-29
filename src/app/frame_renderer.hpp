@@ -40,6 +40,7 @@
 
 #include "app/frame_sync.hpp"
 #include "app/surface_health.hpp"
+#include "app/swapchain_rebuild.hpp"
 #include "app/screenshot_capture.hpp" // CaptureSource
 #include "engine/astro/sky_state.hpp"
 #include "engine/renderer/atmosphere_pass.hpp"
@@ -252,7 +253,7 @@ class FrameRenderer {
 public:
     enum class Acquire { ok, retry, failed };
     // ensure_swapchain's outcome: draw, skip the frame (0x0 surface), or stop.
-    enum class SwapchainState { ready, paused, failed };
+    using SwapchainState = quat::app::SwapchainState;
     // Makes a new window surface after VK_ERROR_SURFACE_LOST_KHR
     // (Device::recreate_surface; the device is the application's).
     using SurfaceRecreateFn = std::function<std::expected<VkSurfaceKHR, engine::core::Error>()>;
@@ -462,6 +463,11 @@ private:
     [[nodiscard]] engine::renderer::GtaoSettings current_gtao() const;
     [[nodiscard]] engine::renderer::ContactShadowSettings current_contact_shadows() const;
     void recreate_render_finished();
+    // After a ready swapchain rebuild (frame_swapchain.cpp): grows the
+    // render-finished semaphores and, when the format changed, recreates the
+    // passes built for the old one (tonemap, UI) and the viewport targets.
+    [[nodiscard]] std::expected<void, std::string> after_swapchain_rebuild();
+    friend class FrameSwapchainOps;
     [[nodiscard]] bool record_screenshot_copy(VkCommandBuffer cmd);
 
     // ---- R4 profiling (frame_profiling.cpp) -------------------------------------
@@ -545,6 +551,11 @@ private:
     std::vector<VkSemaphore>                        render_finished_;
     SurfaceHealth                                   surface_health_;
     SurfaceRecreateFn                               recreate_surface_;
+    // What the format-dependent passes (tonemap, UI) are recreated with when
+    // a swapchain rebuild changes format (frame_swapchain.cpp).
+    engine::rhi::PipelineCache* pipeline_cache_ = nullptr;
+    std::string                 shader_dir_;
+    VkFormat                    built_format_ = VK_FORMAT_UNDEFINED;
 
     std::uint32_t frame_ = 0;       // current frame-in-flight slot
     std::uint32_t image_index_ = 0; // acquired swapchain image

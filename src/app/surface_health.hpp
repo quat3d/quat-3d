@@ -100,6 +100,11 @@ public:
     [[nodiscard]] bool surface_rebuilt();
     // A frame was presented: the surface works again.
     void presented() { surface_rebuilds_ = 0; }
+    // vkQueuePresentKHR's result, booked: a present that reached the screen
+    // (SUCCESS, or SUBOPTIMAL, which still presented) resets the surface-loss
+    // count; SUBOPTIMAL / OUT_OF_DATE request a swapchain rebuild and
+    // SURFACE_LOST a surface rebuild. Returns the verdict (fault: stop).
+    PresentVerdict after_present(VkResult result);
 
     [[nodiscard]] bool paused() const { return paused_; }
     [[nodiscard]] std::uint32_t consecutive_surface_rebuilds() const { return surface_rebuilds_; }

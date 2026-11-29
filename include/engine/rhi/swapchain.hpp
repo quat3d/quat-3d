@@ -57,9 +57,10 @@ enum class SwapchainStatus : std::uint8_t {
 // in gamma space.
 class Swapchain {
 public:
-    // Builds the first swapchain. A zero-extent or lost surface is not an
-    // error: the swapchain is returned without images (ready() false) and
-    // the frame loop rebuilds it.
+    // Builds the first swapchain. A zero-extent surface is not an error: the
+    // swapchain is returned without images (ready() false, format() set) and
+    // the frame loop rebuilds it. A surface lost before the first build is:
+    // the pipelines built against format() need a real one.
     [[nodiscard]] static std::expected<Swapchain, core::Error>
     create(const Device& device, VkSurfaceKHR surface, VkExtent2D window_extent);
 
@@ -72,11 +73,14 @@ public:
     Swapchain& operator=(const Swapchain&) = delete;
 
     // Rebuilds the swapchain against the surface's current capabilities (a
-    // resize, a display or scale change, an out-of-date acquire / present).
-    // The old swapchain is handed over as oldSwapchain and destroyed after.
-    // Does not idle the device: the caller has waited for every frame that
-    // used the old images with a bounded wait (FrameFences::wait_all), so a
-    // hung GPU is reported as a hang instead of blocking here (#110, #184).
+    // resize, a display or scale change, an out-of-date acquire / present),
+    // keeping format() whenever the surface still offers it. The old
+    // swapchain is handed over as oldSwapchain and destroyed after. The
+    // caller has waited for every frame AND every present that used the old
+    // images (FrameFences::wait_all + drain_presents): the frame fences
+    // cover queue submits only, and destroying a swapchain with a present in
+    // flight is undefined (VUID-vkDestroySwapchainKHR-swapchain-01282).
+    // Does not idle the device itself (#110, #184).
     [[nodiscard]] std::expected<SwapchainStatus, core::Error> recreate(VkExtent2D window_extent);
     // Destroys the swapchain and its views, keeping the device and surface
     // references: a lost surface may only be destroyed once no swapchain
@@ -120,6 +124,7 @@ private:
     VkSurfaceKHR               surface_ = VK_NULL_HANDLE; // non-owning
     VkSwapchainKHR             swapchain_ = VK_NULL_HANDLE;
     VkFormat                   format_ = VK_FORMAT_UNDEFINED;
+    VkColorSpaceKHR            color_space_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     VkExtent2D                 extent_{};
     VkExtent2D                 requested_extent_{};
     std::vector<VkImage>       images_;

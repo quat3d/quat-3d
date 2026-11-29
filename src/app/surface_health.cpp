@@ -61,6 +61,14 @@ void SurfaceHealth::swapchain_rebuilt(bool zero_extent) {
     paused_ = zero_extent;
 }
 
+PresentVerdict SurfaceHealth::after_present(VkResult result) {
+    if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) presented();
+    const PresentVerdict verdict = classify_present_result(result);
+    if (verdict == PresentVerdict::rebuild_swapchain) request_swapchain();
+    if (verdict == PresentVerdict::rebuild_surface) request_surface();
+    return verdict;
+}
+
 bool SurfaceHealth::surface_rebuilt() {
     surface_wanted_ = false;
     swapchain_wanted_ = true; // a new surface always needs a new swapchain

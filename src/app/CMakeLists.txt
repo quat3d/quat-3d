@@ -27,6 +27,7 @@ set(GAME_WORLD_SOURCES
     play_mode.cpp
     frame_sync.cpp
     surface_health.cpp
+    swapchain_rebuild.cpp
     device_loss.cpp
     grass_runtime.cpp
     particle_runtime.cpp

@@ -8,7 +8,8 @@ namespace {
 
 class VulkanQueueSyncOps final : public QueueSyncOps {
 public:
-    VulkanQueueSyncOps(VkDevice device, VkQueue queue) : device_(device), queue_(queue) {}
+    VulkanQueueSyncOps(VkDevice device, VkQueue queue, VkQueue present_queue)
+        : device_(device), queue_(queue), present_queue_(present_queue) {}
 
     VkResult create_fence(bool signaled, VkFence* out) override {
         VkFenceCreateInfo info{};
@@ -25,10 +26,14 @@ public:
         return vkQueueSubmit2(queue_, static_cast<std::uint32_t>(submits.size()),
                               submits.empty() ? nullptr : submits.data(), fence);
     }
+    VkResult present_queue_wait_idle() override {
+        return present_queue_ == VK_NULL_HANDLE ? VK_SUCCESS : vkQueueWaitIdle(present_queue_);
+    }
 
 private:
     VkDevice device_;
     VkQueue  queue_;
+    VkQueue  present_queue_;
 };
 
 } // namespace
@@ -58,8 +63,9 @@ std::string describe_gpu_fault(const GpuFault& fault) {
            std::to_string(static_cast<int>(fault.result));
 }
 
-std::unique_ptr<QueueSyncOps> make_vulkan_queue_sync_ops(VkDevice device, VkQueue queue) {
-    return std::make_unique<VulkanQueueSyncOps>(device, queue);
+std::unique_ptr<QueueSyncOps> make_vulkan_queue_sync_ops(VkDevice device, VkQueue queue,
+                                                        VkQueue present_queue) {
+    return std::make_unique<VulkanQueueSyncOps>(device, queue, present_queue);
 }
 
 FrameFences::~FrameFences() {
@@ -88,8 +94,90 @@ void FrameFences::destroy() {
         for (VkFence f : fences_) {
             if (f != VK_NULL_HANDLE) ops_->destroy_fence(f);
         }
+        for (VkFence f : present_fences_) {
+            if (f != VK_NULL_HANDLE) ops_->destroy_fence(f);
+        }
     }
     fences_.clear();
+    present_fences_.clear();
+    present_states_.clear();
+    unfenced_presents_ = false;
+}
+
+std::expected<void, GpuFault> FrameFences::enable_present_fences(bool enabled) {
+    for (VkFence f : present_fences_) {
+        if (f != VK_NULL_HANDLE) ops_->destroy_fence(f);
+    }
+    present_fences_.clear();
+    present_states_.clear();
+    if (!enabled) return {};
+    // Unsignalled: a present fence is signalled by its present.
+    present_fences_.assign(fences_.size(), VK_NULL_HANDLE);
+    present_states_.assign(fences_.size(), PresentState::idle);
+    for (VkFence& f : present_fences_) {
+        if (const VkResult r = ops_->create_fence(false, &f); r != VK_SUCCESS) {
+            f = VK_NULL_HANDLE;
+            return std::unexpected(classify_gpu_fault(r, "vkCreateFence"));
+        }
+    }
+    return {};
+}
+
+std::expected<void, GpuFault> FrameFences::idle_present_queue() {
+    if (gpu_unusable()) return std::unexpected(*fault_);
+    const VkResult r = ops_->present_queue_wait_idle();
+    if (r != VK_SUCCESS) return report(classify_gpu_fault(r, "vkQueueWaitIdle (present)"));
+    unfenced_presents_ = false;
+    return {};
+}
+
+std::expected<void, GpuFault> FrameFences::settle_present(std::uint32_t slot) {
+    switch (present_states_[slot]) {
+    case PresentState::idle: return {};
+    case PresentState::fenced:
+        if (gpu_unusable()) return std::unexpected(*fault_);
+        if (const VkResult r = ops_->wait_fence(present_fences_[slot], timeout_ns_);
+            r != VK_SUCCESS) {
+            return report(classify_gpu_fault(r, "vkWaitForFences (present)"));
+        }
+        break;
+    case PresentState::unknown:
+        // The fence may or may not signal: once the queue is idle it is
+        // settled either way, and resetting it is valid.
+        if (auto idle = idle_present_queue(); !idle) return idle;
+        break;
+    }
+    if (const VkResult r = ops_->reset_fence(present_fences_[slot]); r != VK_SUCCESS) {
+        return report(classify_gpu_fault(r, "vkResetFences (present)"));
+    }
+    present_states_[slot] = PresentState::idle;
+    return {};
+}
+
+std::expected<VkFence, GpuFault> FrameFences::present_fence(std::uint32_t slot) {
+    if (present_fences_.empty()) return VkFence{VK_NULL_HANDLE};
+    if (auto settled = settle_present(slot); !settled) return std::unexpected(settled.error());
+    return present_fences_[slot];
+}
+
+void FrameFences::presented(std::uint32_t slot, VkResult result) {
+    if (present_fences_.empty()) {
+        unfenced_presents_ = true;
+        return;
+    }
+    present_states_[slot] = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR
+                                ? PresentState::fenced
+                                : PresentState::unknown;
+}
+
+std::expected<void, GpuFault> FrameFences::drain_presents() {
+    if (unfenced_presents_) {
+        if (auto idle = idle_present_queue(); !idle) return idle;
+    }
+    for (std::uint32_t slot = 0; slot < present_states_.size(); ++slot) {
+        if (auto settled = settle_present(slot); !settled) return settled;
+    }
+    return {};
 }
 
 bool FrameFences::gpu_unusable() const {

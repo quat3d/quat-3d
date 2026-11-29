@@ -94,6 +94,34 @@ TEST(SurfaceHealth, RepeatedSurfaceLossWithoutAPresentGivesUp) {
     }
 }
 
+// A slow drag across two screens on MoltenVK can alternate lost surface,
+// rebuild, suboptimal presents, lost surface. Suboptimal frames did reach the
+// screen, so they reset the count of losses without a frame presented.
+TEST(SurfaceHealth, SuboptimalPresentsCountAsPresentedFrames) {
+    SurfaceHealth health;
+    for (std::uint32_t i = 0; i < 3 * SurfaceHealth::k_max_surface_rebuilds; ++i) {
+        EXPECT_EQ(health.after_present(VK_ERROR_SURFACE_LOST_KHR), PresentVerdict::rebuild_surface);
+        EXPECT_EQ(health.pending({1280, 800}, {1280, 800}), Step::rebuild_surface);
+        ASSERT_TRUE(health.surface_rebuilt()) << i;
+        health.swapchain_rebuilt(false);
+        EXPECT_EQ(health.after_present(VK_SUBOPTIMAL_KHR), PresentVerdict::rebuild_swapchain);
+        EXPECT_EQ(health.consecutive_surface_rebuilds(), 0U);
+        EXPECT_EQ(health.pending({1280, 800}, {1280, 800}), Step::rebuild_swapchain);
+        health.swapchain_rebuilt(false);
+    }
+}
+
+TEST(SurfaceHealth, AfterPresentBooksEachResult) {
+    SurfaceHealth health;
+    EXPECT_EQ(health.after_present(VK_SUCCESS), PresentVerdict::ok);
+    EXPECT_EQ(health.pending({1, 1}, {1, 1}), Step::none);
+    EXPECT_EQ(health.after_present(VK_ERROR_OUT_OF_DATE_KHR), PresentVerdict::rebuild_swapchain);
+    EXPECT_EQ(health.pending({1, 1}, {1, 1}), Step::rebuild_swapchain);
+    health.swapchain_rebuilt(false);
+    EXPECT_EQ(health.after_present(VK_ERROR_DEVICE_LOST), PresentVerdict::fault);
+    EXPECT_EQ(health.pending({1, 1}, {1, 1}), Step::none) << "device loss is not a rebuild";
+}
+
 TEST(DisplayWatch, DisplayAndScaleChangesLogOnceAndRebuild) {
     DisplayWatch watch;
     watch.reset(display(1, "Built-in Retina Display", 2.0F, {2560, 1600}));
