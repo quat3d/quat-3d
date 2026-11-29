@@ -1,7 +1,8 @@
 name: CI
 
-# Pushes to master, pull requests, and manual runs (workflow_dispatch, e.g. to
-# build a feature branch on all three platforms). Cycle branches (claude/**)
+# Pushes to master, pull requests, merge-queue runs (merge_group) and manual
+# runs (workflow_dispatch, e.g. to build a feature branch on all three
+# platforms). Cycle branches (claude/**)
 # are built through their PR; building them on push too ran every commit twice.
 # Docs-only changes skip CI: nothing in the build or tests reads them. The
 # Markdown under tools/quat-mcp/content/ is compiled into quat-mcp
@@ -25,6 +26,13 @@ on:
       - '!.gitattributes'
       - 'tools/quat-mcp/content/**'
       - 'THIRD_PARTY_NOTICES.md'
+  # The merge queue builds each queued PR on top of master (and of the PRs
+  # ahead of it) under a unique gh-readonly-queue/master/pr-<N>-<sha> ref, and
+  # merges only if the required jobs (linux, windows, macos, rust; their
+  # names are what branch protection requires) pass there. Path filters do not
+  # apply to merge_group, and no required job is gated on the event type.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       mvk_debug:
@@ -33,9 +41,10 @@ on:
         default: false
 
 # Pull requests: a new push cancels the PR's running build, whose result no
-# longer matters. Pushes to master (and manual runs) are never cancelled: a
-# new push waits for the running build (GitHub keeps only the newest pending
-# run per group), so every merged state finishes building.
+# longer matters. Nothing else is ever cancelled: pushes to master and manual
+# runs wait for the running build (GitHub keeps only the newest pending run per
+# group), and merge-queue runs each have their own unique ref, so a queue
+# entry's result is never thrown away.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -292,7 +301,9 @@ jobs:
   # (runs/<pr-N|branch>/<sha>/, index.md newest first) and shows them inline
   # in the step summary, so they can be viewed without downloading the
   # artifact. The only job with a write token; it runs no build output, and
-  # never for fork PRs. Runs also when the linux job failed (a bad capture is
+  # never for fork PRs, and never for merge-queue runs (their temporary
+  # gh-readonly-queue refs have no PR key; the PR's own run already published
+  # its captures). Runs also when the linux job failed (a bad capture is
   # exactly what needs looking at).
   publish-screenshots:
     name: Publish screenshots

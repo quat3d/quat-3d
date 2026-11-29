@@ -343,8 +343,16 @@ Gates and policies:
   `dt`, not a clock.
 - **Cancelling superseded runs:** runs share a concurrency group per pull
   request (`ci-pr-<N>`) or per ref. A new push to a PR cancels its running
-  build. Pushes to `master`, manual runs and tags (`release.yml`) are never
-  cancelled: a new push waits, and GitHub keeps only the newest pending run.
+  build (only `pull_request` runs are ever cancelled). Pushes to `master`,
+  manual runs and tags (`release.yml`) are never cancelled: a new push waits,
+  and GitHub keeps only the newest pending run.
+- **Merge queue:** `ci.yml` also runs on `merge_group`. The queue builds each
+  entry on top of master under a unique `gh-readonly-queue/master/pr-<N>-<sha>`
+  ref (its own concurrency group, never cancelled), without path filters, and
+  merges it only when the required checks pass: `Linux (clang + libc++,
+  lavapipe)`, `Windows (MSVC, lavapipe)`, `macOS (Apple clang, MoltenVK)` and
+  `quat-mcp (Rust fmt, clippy, tests)`. Renaming one of those jobs breaks
+  branch protection. `publish-screenshots` skips queue runs.
 - **`publish-screenshots` has one concurrency group per PR or branch**
   (`ci-screenshots-<N|ref>`, never cancelling a running job). A shared
   group dropped other PRs' queued publishes; per PR, only a superseded head's
