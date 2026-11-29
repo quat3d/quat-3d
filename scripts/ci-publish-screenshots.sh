@@ -23,9 +23,12 @@
 # git credential; the job needs `permissions: contents: write`). Required
 # environment: GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_RUN_ID, GITHUB_EVENT_NAME,
 # GITHUB_REF_NAME. For pull requests also PR_NUMBER, HEAD_SHA (the PR head,
-# not the merge commit), HEAD_REF (the PR branch) and HEAD_REPO (the head
-# repository): pull requests from forks are never published (their token is
-# read-only and their content untrusted) — the workflow gates on it too.
+# not the merge commit), HEAD_REF (the PR branch), HEAD_REPO_ID and
+# BASE_REPO_ID (the head and base repositories' numeric ids) and optionally
+# HEAD_REPO (the head repository's name, for messages): pull requests from
+# forks are never published (their token is read-only and their content
+# untrusted) — the workflow gates on it too. Ids, not names: an event stored
+# before the repository was renamed or transferred carries the old name.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,8 +50,8 @@ sanitize() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '-' | sed 's/^[-.]*//' | cu
 
 if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
   [ -n "${PR_NUMBER:-}" ] || die "PR_NUMBER is not set"
-  if [ "${HEAD_REPO:-}" != "$GITHUB_REPOSITORY" ]; then
-    echo "ci-publish-screenshots: pull request from ${HEAD_REPO:-an unknown repository}; not publishing"
+  if [ -z "${HEAD_REPO_ID:-}" ] || [ "$HEAD_REPO_ID" != "${BASE_REPO_ID:-}" ]; then
+    echo "ci-publish-screenshots: pull request from ${HEAD_REPO:-another repository} (id ${HEAD_REPO_ID:-unknown}, this one ${BASE_REPO_ID:-unknown}); not publishing"
     exit 0
   fi
   key="pr-$(sanitize "$PR_NUMBER")"

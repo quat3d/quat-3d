@@ -254,6 +254,15 @@ runs:
           vcpkg-${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'windows' || 'macos' }}-${{ inputs.vcpkg-commit }}-${{ hashFiles('vcpkg.json', 'triplets/**', 'ports/**') }}-
           vcpkg-${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'windows' || 'macos' }}-${{ inputs.vcpkg-commit }}-
 
+    # How many archives the restore brought: ci.yml saves the cache again only
+    # when configure added some.
+    - name: Count restored vcpkg archives
+      shell: bash
+      run: |
+        shopt -s nullglob globstar
+        archives=(.vcpkg-archives/**/*.zip)
+        echo "VCPKG_ARCHIVES_RESTORED=${#archives[@]}" >> "$GITHUB_ENV"
+
     # Last PATH-changing step: it snapshots PATH (SDK, runtime, slangc) and
     # puts MSVC's tools ahead of Git's link.exe. (It also points VCPKG_ROOT at
     # Visual Studio's bundled vcpkg; the presets' CMAKE_TOOLCHAIN_FILE wins.)
