@@ -72,4 +72,9 @@ runs:
           # One server for the whole job, so the final --show-stats covers
           # every build step.
           echo "SCCACHE_IDLE_TIMEOUT=0"
+          # Why a read or write failed: the stats only count errors. The
+          # `sccache stats` steps print this file's tail
+          # (scripts/ci-sccache-stats.sh).
+          echo "SCCACHE_ERROR_LOG=$RUNNER_TEMP/sccache-server.log"
+          echo "SCCACHE_LOG=warn"
         } >> "$GITHUB_ENV"

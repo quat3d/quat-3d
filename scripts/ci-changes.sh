@@ -54,7 +54,8 @@ is_render() {
         # The CI workflow, its shared actions and the capture scripts: a
         # change to them must show it still renders and publishes.
         .github/workflows/ci.yml|.github/actions/*) return 0 ;;
-        scripts/ci-changes.sh|scripts/ci-screenshots.sh|scripts/ci-publish-screenshots.sh) return 0 ;;
+        scripts/ci-changes.sh|scripts/ci-sccache-stats.sh) return 0 ;;
+        scripts/ci-screenshots.sh|scripts/ci-publish-screenshots.sh) return 0 ;;
         scripts/check_capture.py|scripts/compare_ppm.py|scripts/ppm_to_png.py) return 0 ;;
         scripts/fetch-polyhaven.py|scripts/fetch-hdri.sh) return 0 ;;
         # Not reachable from a capture: other workflows and repository
@@ -83,6 +84,7 @@ is_rust() {
         tools/quat-mcp/*|src/remote/*|include/engine/remote/*) return 0 ;;
         docs/scripting.md|.claude-plugin/*|scripts/rust-notices.py) return 0 ;;
         .github/workflows/ci.yml|.github/actions/*|scripts/ci-changes.sh) return 0 ;;
+        scripts/ci-sccache-stats.sh) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -161,6 +163,8 @@ if [ "${1:-}" = --self-test ]; then
     check is_rust 0 .claude-plugin/marketplace.json
     check is_rust 0 scripts/rust-notices.py
     check is_rust 0 .github/workflows/ci.yml
+    check is_rust 0 scripts/ci-sccache-stats.sh
+    check is_render 0 scripts/ci-sccache-stats.sh
     check is_rust 1 src/renderer/mesh_pass.cpp
     check is_rust 1 src/app/remote_bridge.cpp
     check is_rust 1 docs/remote-control.md

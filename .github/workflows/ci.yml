@@ -184,8 +184,8 @@ jobs:
         if: always() && steps.setup.outputs.cache-key != ''
         shell: bash
         run: |
-          shopt -s nullglob globstar
-          archives=(.vcpkg-archives/**/*.zip)
+          shopt -s nullglob # no globstar: macOS ships bash 3.2
+          archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
           n=${#archives[@]}
           echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
           if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
@@ -255,7 +255,7 @@ jobs:
       # misses are the translation units the PR changed or invalidated.
       - name: sccache stats
         if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-        run: sccache --show-stats
+        run: bash scripts/ci-sccache-stats.sh
 
       # CC0 Poly Haven assets of the showcase scenes (assets/showcase/*/assets.json),
       # downloaded and cooked with this build's quat-cook. Two caches: the
@@ -525,8 +525,8 @@ jobs:
         if: always() && steps.setup.outputs.cache-key != ''
         shell: bash
         run: |
-          shopt -s nullglob globstar
-          archives=(.vcpkg-archives/**/*.zip)
+          shopt -s nullglob # no globstar: macOS ships bash 3.2
+          archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
           n=${#archives[@]}
           echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
           if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
@@ -546,7 +546,7 @@ jobs:
 
       - name: sccache stats
         if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-        run: sccache --show-stats
+        run: bash scripts/ci-sccache-stats.sh
 
       # -V + GTEST_BRIEF: per-binary summary (passed / skipped counts) in the log.
       - name: Tests (CPU)
@@ -617,8 +617,8 @@ jobs:
         if: always() && steps.setup.outputs.cache-key != ''
         shell: bash
         run: |
-          shopt -s nullglob globstar
-          archives=(.vcpkg-archives/**/*.zip)
+          shopt -s nullglob # no globstar: macOS ships bash 3.2
+          archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
           n=${#archives[@]}
           echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
           if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
@@ -637,7 +637,7 @@ jobs:
 
       - name: sccache stats
         if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-        run: sccache --show-stats
+        run: bash scripts/ci-sccache-stats.sh
 
       - name: Tests (CPU)
         env:
@@ -879,7 +879,7 @@ jobs:
 
       - name: sccache stats
         if: ${{ !cancelled() }}
-        run: sccache --show-stats
+        run: bash ../../scripts/ci-sccache-stats.sh
 
       # Every crate in Cargo.lock declares an accepted licence; release
       # archives ship quat-mcp with its crates' licence texts.
