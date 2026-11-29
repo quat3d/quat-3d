@@ -149,7 +149,10 @@ foreach(header IN LISTS QUAT3D_SDK_HEADERS)
     get_filename_component(header_dir ${header} DIRECTORY)
     install(FILES ${PROJECT_SOURCE_DIR}/include/${header} DESTINATION include/${header_dir})
 endforeach()
-install(FILES ${ENGINE_GENERATED_INCLUDE}/engine/version.hpp DESTINATION include/engine)
+foreach(header IN LISTS QUAT3D_SDK_GENERATED_STABLE_HEADERS)
+    get_filename_component(header_dir ${header} DIRECTORY)
+    install(FILES ${ENGINE_GENERATED_INCLUDE}/${header} DESTINATION include/${header_dir})
+endforeach()
 
 install(EXPORT quat3dTargets
     NAMESPACE quat3d::

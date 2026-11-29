@@ -8,6 +8,7 @@
 
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/renderer/csm.hpp"
+#include "engine/renderer/instance_cull.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 
@@ -105,15 +106,17 @@ RainOcclusionPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_inde
     if (count > slot.visible_capacity) {
         const std::uint32_t capacity = std::max(count, std::max(slot.visible_capacity * 2U, 256U));
         auto buffer = allocator_->create_buffer(
-            VkDeviceSize{capacity} * sizeof(std::uint32_t),
+            VkDeviceSize{capacity} * sizeof(VisibleInstanceGpu),
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
             VMA_MEMORY_USAGE_AUTO,
             VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
         if (!buffer) return std::unexpected(buffer.error());
         slot.visible = std::move(*buffer);
         slot.visible_capacity = capacity;
-        auto* ids = static_cast<std::uint32_t*>(slot.visible.mapped());
-        for (std::uint32_t i = 0; i < capacity; ++i) ids[i] = i;
+        // Fully faded in (no LOD crossfade: these casters are not culled
+        // by distance on the GPU).
+        auto* entries = static_cast<VisibleInstanceGpu*>(slot.visible.mapped());
+        for (std::uint32_t i = 0; i < capacity; ++i) entries[i] = {i, 1.0F};
         if (auto f = slot.visible.flush(); !f) return std::unexpected(f.error());
     }
     const VkDeviceAddress visible_address =

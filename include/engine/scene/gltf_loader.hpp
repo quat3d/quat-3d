@@ -7,6 +7,7 @@
 // device-local memory as a MeshAsset. Scene-graph nodes, skinning, and
 // materials are deferred to later slices; this slice handles geometry only.
 
+#include <array>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -42,6 +43,11 @@ struct MeshData {
     std::vector<std::uint32_t>     indices;
     asset::Aabb                    bounds{};
     std::vector<asset::SubMesh>    submeshes;
+    // Levels of detail, as on asset::MeshAsset (lod_count, lods, lod_error);
+    // read from the cooker's QUAT_mesh_lod primitive extension.
+    std::uint32_t                  lod_count = 1;
+    std::vector<asset::SubMeshLod> lods;
+    std::array<float, asset::max_mesh_lods> lod_error{};
     // Per-vertex skin influences, parallel to `vertices`, present only when the
     // glTF primitive(s) carry JOINTS_0/WEIGHTS_0. Empty for static meshes.
     std::vector<asset::SkinVertex> skin;

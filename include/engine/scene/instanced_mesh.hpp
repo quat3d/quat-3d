@@ -37,6 +37,9 @@
 namespace engine::asset {
 class AssetManager;
 }
+namespace engine::renderer {
+class LodSlots;
+}
 namespace engine::rhi {
 class GpuAllocator;
 struct TransferContext;
@@ -89,10 +92,19 @@ enum class InstancedPass : std::uint8_t {
 // record is appended per instance — each instance's previous model is the
 // entity's previous world transform (from `motion`, keyed by the entity id;
 // null or unseen: the current one) times its placement.
+//
+// Levels of detail (R9.4.2): placements of entities with different
+// `lod_bias` never share a draw (the GPU reads the bias per draw); with
+// `lod_slots`, every entity gets a stable range of LOD history slots (one
+// per placement and part, keyed by the entity id) and each instance record
+// carries its slot (renderer::set_lod_key), so its level's hysteresis and
+// crossfade survive the list reordering as placements enter and leave the
+// view.
 std::size_t append_instanced_draws(const entt::registry& registry,
                                    const glm::mat4& cull_view_proj, InstancedPass pass,
                                    renderer::InstancedDrawList& out,
-                                   renderer::MotionHistory* motion = nullptr);
+                                   renderer::MotionHistory* motion = nullptr,
+                                   renderer::LodSlots* lod_slots = nullptr);
 
 // Appends one DrawItem per visible placement of every alpha-blended or
 // transmissive part (for the forward pass, which sorts them back to front).
@@ -107,7 +119,8 @@ std::size_t append_instanced_transparent_items(const entt::registry& registry,
 // culled against the camera and the shadow casters' volume respectively,
 // e.g. renderer::caster_cull_view_proj). `opaque_motion`, when set, records
 // each opaque placement's previous transform for the velocity target
-// (append_instanced_draws' `motion`).
+// (append_instanced_draws' `motion`); `lod_slots`, when set, keys both
+// lists' instances for LOD history (append_instanced_draws).
 struct FrameDrawLists {
     renderer::InstancedDrawList opaque;
     renderer::InstancedDrawList shadow;
@@ -117,7 +130,8 @@ struct FrameDrawLists {
                                                     std::span<const renderer::DrawItem> shadow_items,
                                                     const glm::mat4& camera_view_proj,
                                                     const glm::mat4& shadow_cull_view_proj,
-                                                    renderer::MotionHistory* opaque_motion = nullptr);
+                                                    renderer::MotionHistory* opaque_motion = nullptr,
+                                                    renderer::LodSlots* lod_slots = nullptr);
 
 // Draws the frame submits for its scene geometry (debug.stats, the editor's
 // Stats panel): one per batched opaque and shadow draw — instanced batches
