@@ -607,12 +607,17 @@ and a per-scene timeout (`SCENE_TIMEOUT`, default 300 s; a scene row can raise i
 own) so a hang fails that scene instead of the job. Each final frame is converted to PNG
 (`scripts/ppm_to_png.py`, halved when 1280 px or wider, except the editor capture, kept full size so its UI stays readable). A crash, timeout or
 missing image is listed in the step summary with the log tail and an
-`::error` annotation. The step is `continue-on-error` for now (temporary,
-until the headless scenes have proven stable). Rendered captures are
-checked by `scripts/check_capture.py`: no large exact-black rectangle in any
-scene (a NaN/Inf spreading through the HDR chain), and the editor scene must
-show the docked editor UI; a failed check fails the job (`Capture checks`
-step).
+`::error` annotation. The step itself is `continue-on-error`, so every scene
+still renders and publishes; the **`Capture checks` step fails the job**
+for it (`scripts/check_capture.py --results`, tested in
+`tests/scripts/check_capture_test.py`): any scene that crashed, timed out,
+produced no image or failed its frame checks, any scene in
+`ci-screenshots.sh --list` without a row, and a missing results table. Only
+a scene skipped because its downloaded assets are missing passes. The frame
+checks (`scripts/check_capture.py`, per scene): no large exact-black
+rectangle (a NaN/Inf spreading through the HDR chain), the editor scenes
+must show the docked editor UI, and the night/dusk rows have ground-luma
+bounds.
 
 Where the images land:
 

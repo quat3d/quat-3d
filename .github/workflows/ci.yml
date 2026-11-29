@@ -297,23 +297,27 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      # Not covered by the Screenshots step's continue-on-error: a capture that
-      # rendered but is wrong fails the job — an exact-black block (a NaN/Inf
-      # spreading through the HDR chain, issue #45) in any scene, or an editor
-      # capture without the docked editor UI (scripts/check_capture.py, run by
-      # ci-screenshots.sh).
+      # The Screenshots step keeps going (continue-on-error) so every scene is
+      # rendered, the determinism check runs and publish-screenshots shows the
+      # whole table; this step is what fails the job for it. Any row that is
+      # not "ok" (or skipped for unfetched assets) fails: a crash (e.g. a
+      # scene JSON the loader rejects), a timeout, no image, or a bad capture
+      # (scripts/check_capture.py, run per scene by ci-screenshots.sh: an
+      # exact-black block from a NaN/Inf, an editor capture without the UI).
+      # So does a scene with no row, or no results table at all.
       - name: Capture checks
         if: ${{ !cancelled() && steps.shots.outcome != 'skipped' }}
         run: |
           if [ ! -f screenshots/results.tsv ]; then
-            echo "::warning title=Capture checks::no screenshots/results.tsv (the Screenshots step did not get as far as rendering)"
-            exit 0
+            echo "::error title=Capture checks::no screenshots/results.tsv (the Screenshots step stopped before rendering)"
+            exit 1
           fi
-          bad=$(awk -F'\t' '$2 ~ /^bad capture/ {print $1 ": " $2}' screenshots/results.tsv)
-          if [ -n "$bad" ]; then
-            while IFS= read -r line; do
-              echo "::error title=Bad capture::$line"
-            done <<<"$bad"
+          # shellcheck disable=SC2046 # one word per scene name
+          if ! python3 scripts/check_capture.py --results screenshots/results.tsv \
+                 --expect $(scripts/ci-screenshots.sh --list) 2> "$RUNNER_TEMP/capture-checks.txt"; then
+            sed 's/^check_capture: //' "$RUNNER_TEMP/capture-checks.txt" | while IFS= read -r line; do
+              echo "::error title=Capture failed::$line"
+            done
             exit 1
           fi
 

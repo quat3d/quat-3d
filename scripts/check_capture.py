@@ -22,9 +22,16 @@ single exact colour, and in the outer quarters some column is (a docked side
 panel). A rendered 3D scene, a gradient or noise has no such runs; a uniform
 image is caught by its colour count.
 
+With --results RESULTS.TSV (ci-screenshots.sh's table: scene, status,
+seconds, description), the run as a whole: every row's status is "ok" or a
+skip for assets that were not fetched; a crashed, timed-out, imageless or
+bad capture fails, as does a scene named with --expect that has no row (the
+script stopped before reaching it) and an empty table.
+
 Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
                         [--max-clipped F] INPUT.ppm
-Exit 0 = passed, 1 = failed (reason on stderr), 2 = unreadable input.
+       check_capture.py --results RESULTS.TSV [--expect SCENE ...]
+Exit 0 = passed, 1 = failed (reasons on stderr), 2 = unreadable input.
 """
 
 import argparse
@@ -133,7 +140,53 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
     return check_editor(width, height, data) if editor else None
 
 
+def check_results(lines, expected=()):
+    """Failures of a ci-screenshots.sh results table, one string per problem
+    (empty when every expected scene rendered or was skipped for missing
+    assets)."""
+    failures = []
+    seen = set()
+    for number, line in enumerate(lines, 1):
+        line = line.rstrip("\n")
+        if not line:
+            continue
+        fields = line.split("\t")
+        if len(fields) < 2:
+            failures.append(f"line {number}: malformed row {line!r}")
+            continue
+        scene, status = fields[0], fields[1]
+        seen.add(scene)
+        if status != "ok" and not status.startswith("skipped"):
+            failures.append(f"{scene}: {status}")
+    for scene in expected:
+        if scene not in seen:
+            failures.append(f"{scene}: no result (the capture run stopped before it)")
+    if not seen and not expected:
+        failures.append("no capture results")
+    return failures
+
+
+def main_results(path, expected):
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError as e:
+        print(f"check_capture: {e}", file=sys.stderr)
+        return 2
+    failures = check_results(lines, expected)
+    for failure in failures:
+        print(f"check_capture: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--results":
+        parser = argparse.ArgumentParser(description="check a capture run's results table")
+        parser.add_argument("--results", required=True, metavar="RESULTS.TSV")
+        parser.add_argument("--expect", nargs="*", default=[], metavar="SCENE",
+                            help="scenes that must have a row")
+        args = parser.parse_args()
+        return main_results(args.results, args.expect)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--editor", action="store_true", help="the frame must show the editor UI")
     parser.add_argument("--min-ground-luma", type=float, default=None,

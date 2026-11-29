@@ -3,6 +3,7 @@
 # frame to PNG (CI's `Screenshots` step; runs locally too).
 #
 #   scripts/ci-screenshots.sh [GAME_BINARY] [OUT_DIR]
+#   scripts/ci-screenshots.sh --list    # the scene names it would render
 #
 # GAME_BINARY defaults to build/release/game, OUT_DIR to screenshots/. Each
 # scene runs the game under Xvfb (xvfb-run) on Mesa's lavapipe with audio
@@ -27,8 +28,8 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GAME="$(realpath -m "${1:-$ROOT/build/release/game}")"
-OUT="$(realpath -m "${2:-$ROOT/screenshots}")"
+GAME="$(realpath -m -- "${1:-$ROOT/build/release/game}")"
+OUT="$(realpath -m -- "${2:-$ROOT/screenshots}")"
 TIMEOUT="${SCENE_TIMEOUT:-300}"
 # Simulated time per frame. Captures run with a fixed frame time so they are
 # reproducible (#128); the engine's default for bounded runs is 1/60 s, but
@@ -91,6 +92,22 @@ SCENE_TABLE=(
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")
 
+selected() {
+  [ -z "${SCENES:-}" ] && return 0
+  case " $SCENES " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
+# --list: the selected scene names, one per line (CI's Capture checks expect
+# a results.tsv row for each).
+if [ "${1:-}" = --list ]; then
+  for row in "${SCENE_TABLE[@]}"; do
+    name=${row%%|*}
+    if selected "$name"; then echo "$name"; fi
+  done
+  exit 0
+fi
+
 die() { echo "ci-screenshots: $*" >&2; exit 2; }
 
 [ -x "$GAME" ] || die "game binary not found or not executable: $GAME"
@@ -122,12 +139,6 @@ ppm_width() {
   { read -r magic && read -r w _; } <"$1" || return 1
   [ "$magic" = "P6" ] || return 1
   printf '%s' "$w"
-}
-
-selected() {
-  [ -z "${SCENES:-}" ] && return 0
-  case " $SCENES " in *" $1 "*) return 0 ;; esac
-  return 1
 }
 
 results="$OUT/results.tsv"
