@@ -76,9 +76,9 @@ inline constexpr std::size_t k_phase_count = 5;
 // The job pool and command stack (E1) join as their items land. The world clock, weather and season are scene components
 // (engine/scene/world_clock.hpp, engine/weather/weather_state.hpp,
 // engine/scene/season.hpp), read through the registry; precipitation and
-// lightning (R13.2) follow WeatherState, and a module requests a strike by
-// emplacing engine::scene::LightningRequest (engine/scene/precipitation_view.hpp),
-// collected after the module phases, before rendering. Terrain edits (G19.1)
+// lightning (R13.2) follow WeatherState, and a module requests a strike with
+// engine::scene::request_lightning (engine/scene/weather_api.hpp), collected
+// after the module phases, before rendering. Terrain edits (G19.1)
 // go through engine::scene::TerrainEdits(context.registry())
 // (engine/scene/terrain_edits.hpp); the application applies them after every
 // module phase of the frame, before rendering.
