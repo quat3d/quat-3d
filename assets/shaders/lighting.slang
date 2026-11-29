@@ -430,6 +430,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     surface.dielectric_f0 = 0.04;
     surface.transmission = saturate(emission.a);
     surface.hidden = 0.0;
+    surface.hidden_lift = 0.0;
     // R13.2: under cover in the rain-occlusion map the surface stays dry and
     // bare (a porch, the ground under a tree).
     float exposure = 1.0;
@@ -485,8 +486,13 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // shadow-casting leaf would shadow itself. The front reflection is 0 then,
     // so one lookup serves both terms.
     const float3 n_shadow = (transmission > 0.0 && dot(n, ldir) < 0.0) ? -n : n;
+    // R13.2: where snow buries the geometry, the lit surface is the snow's,
+    // `hidden_lift` above it: geometry buried under it (a step's top beside
+    // its riser) casts no shadow on it.
+    const float3 shadow_pos =
+        world_pos + float3(0.0, 1.0, 0.0) * (surface.hidden_lift * surface.hidden);
     float3 shadow =
-        sun_visibility(coord, uint2(width, height), world_pos, n_shadow, ldir, cascade);
+        sun_visibility(coord, uint2(width, height), shadow_pos, n_shadow, ldir, cascade);
     if (g_frame.weather_b.x > 0.5 && max(shadow.r, max(shadow.g, shadow.b)) > 0.0) {
         // Cloud shadows: the sun through the cloud layer above this point
         // (grey: composes with the coloured transmissive-caster shadow).

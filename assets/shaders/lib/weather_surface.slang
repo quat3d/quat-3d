@@ -47,6 +47,10 @@ public struct ShadingSurface {
     // the lighting derives from the geometry (GTAO's bent normal, the depth
     // normal of horizon occlusion) give way to `normal`. 0 when nothing hides it.
     public float  hidden;
+    // How far above the GBuffer point the hiding layer's surface lies (m,
+    // world up): where the shaded surface really is, so visibility (the sun's
+    // shadow lookup and contact march) is taken there, not under the snow.
+    public float  hidden_lift;
 }
 
 public interface ISurfaceLayer {
@@ -281,6 +285,7 @@ public struct SnowLayer : ISurfaceLayer {
         s.dielectric_f0 = lerp(s.dielectric_f0, 0.04, mask);
         s.transmission *= 1.0 - mask;
         s.hidden = max(s.hidden, buried);
+        if (buried > 0.0) s.hidden_lift = max(s.hidden_lift, depth - max(bed_height, 0.0));
         // Snow fills the surface's small relief; where it buries the face,
         // the snow surface's (flat) normal replaces it.
         s.normal = normalize(lerp(s.normal, float3(0.0, 1.0, 0.0), max(0.5 * mask, buried)));
