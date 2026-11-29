@@ -125,7 +125,7 @@ DrawOut draw_out(float4 premultiplied, float reactive) {
     return o;
 }
 
-// Corner (0..1, 0..1) of a two-triangle quad from SV_VertexID 0..5.
+// Corner (0..1, 0..1) of a two-triangle quad from vertex index 0..5.
 float2 quad_corner(uint vid) {
     uint i = vid < 3u ? vid : vid - 2u;              // 0 1 2 | 1 2 3
     i = vid == 3u ? 1u : (vid == 4u ? 3u : i);
@@ -147,7 +147,8 @@ struct FarOut {
 }
 
 [shader("vertex")]
-FarOut vertex_far(uint vid : SV_VertexID) {
+FarOut vertex_far() {
+    uint vid = vertex_index();
     float2 uv = float2(float((vid << 1u) & 2u), float(vid & 2u));
     FarOut o;
     o.position = float4(uv * 2.0 - 1.0, 0.0, 1.0);
@@ -262,7 +263,8 @@ static const float BOLT_RADIANCE = 3000.0;  // core, at full flash (HDR units, ~
 static const float BOLT_HALO = 0.004;       // halo peak per unit scattered light, relative to the core
 
 [shader("vertex")]
-BoltOut vertex_bolt(uint vid : SV_VertexID) {
+BoltOut vertex_bolt() {
+    uint vid = vertex_index();
     uint seg = instance_index();
     float4 a = g_bolt[seg * 2u];
     float4 b = g_bolt[seg * 2u + 1u];
@@ -310,7 +312,8 @@ DrawOut fragment_bolt(BoltOut input) {
 float phase_of(PrecipParticle p) { return frac(p.diameter_mm * 7.31); }
 
 [shader("vertex")]
-VsOut vertex_particles(uint vid : SV_VertexID) {
+VsOut vertex_particles() {
+    uint vid = vertex_index();
     VsOut o;
     o.position = HIDDEN;
     o.uv = float4(0.0, 0.0, 0.0, 0.0);
@@ -425,7 +428,8 @@ DrawOut fragment_particles(VsOut input) {
 // ---- Splashes and puffs ---------------------------------------------------------------
 
 [shader("vertex")]
-VsOut vertex_splash(uint vid : SV_VertexID) {
+VsOut vertex_splash() {
+    uint vid = vertex_index();
     VsOut o;
     o.position = HIDDEN;
     o.uv = float4(0.0, 0.0, 0.0, 0.0);
