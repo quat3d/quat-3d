@@ -308,6 +308,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // R11: the scene renders at render_extent; the upscaler resolves to
     // draw_extent, where post-processing and the UI run.
     const VkExtent2D render_extent = fs.render_extent;
+    render_extent_ = render_extent;
     apply_texture_lod_bias(fr, render_extent, draw_extent);
     // R22.2.1: every light this frame writes into the HDR is pre-exposed.
     // SSR reads the previous frame's HDR, pre-exposed with the previous value.
