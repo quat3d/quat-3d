@@ -142,18 +142,19 @@ TEST_F(PhysicsCommands, SceneTrafficNeverEvictsPhysicsEvents) {
     // A script writing many components every frame floods only the scene
     // ring: the physics poll window keeps its contacts and reports no loss.
     for (std::uint32_t i = 0; i < 4; ++i) push(core::EventKind::contact_added, i, 9);
-    engine::scene::Scene scene;
-    auto* log = engine::scene::change_log(scene.registry());
+    // A scene of its own (the fixture's `scene` backs the server).
+    engine::scene::Scene flooded;
+    auto* log = engine::scene::change_log(flooded.registry());
     ASSERT_NE(log, nullptr);
     std::vector<entt::entity> movers;
-    for (int i = 0; i < 20; ++i) movers.push_back(scene.create_entity());
+    for (int i = 0; i < 20; ++i) movers.push_back(flooded.create_entity());
     for (int frame = 0; frame < 30; ++frame) {
         for (const entt::entity e : movers) log->component_changed(e, "transform");
         (void)log->flush(scene_ring, frame);
     }
-    const Json physics = ok("events.poll");
-    EXPECT_EQ(physics["events"].size(), 4U);
-    EXPECT_EQ(physics["dropped"], 0);
+    const Json physics_poll = ok("events.poll");
+    EXPECT_EQ(physics_poll["events"].size(), 4U);
+    EXPECT_EQ(physics_poll["dropped"], 0);
     EXPECT_GT(ok("events.poll", {{"stream", "scene"}})["dropped"], 0)
         << "the scene ring overflowed on its own";
 }
