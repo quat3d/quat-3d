@@ -521,7 +521,10 @@ JSON-RPC over loopback TCP to the engine.
       debounced until a mesh settles); per-vertex motion vectors across
       version swaps and region updates; navmesh dirty regions; per-submesh
       materials; generator-spec editing in the Inspector (its section shows
-      the mesh id, material and collider today).
+      the mesh id, material and collider today); a per-poll work budget for
+      geometry requests (each is bounded, but many in one poll still add up
+      on the main thread); `SnapshotComponents` into the S9 registration
+      layout.
   - [ ] **R23.3 GPU-generated meshes.** Generator-registered Slang compute
     modules (A6 interface rules) writing vertex / index / instance buffers
     and indirect args from pooled buffers in a render-graph compute pass,
