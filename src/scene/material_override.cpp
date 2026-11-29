@@ -1,6 +1,6 @@
 // Material tuning — see include/engine/scene/material_override.hpp.
 
-#include "engine/renderer/photometry.hpp"
+#include "engine/core/photometric_units.hpp"
 #include "engine/scene/material_override.hpp"
 
 #include <algorithm>
@@ -147,7 +147,7 @@ glm::vec4 material_field_value(const asset::PbrMaterialParams& p, const Material
     switch (field_index(field)) {
     case f_base_color: return p.base_color_factor;
     case f_emissive: // stored in HDR units, authored in cd/m²
-        return {glm::vec3(p.emissive_factor) * renderer::photometry::k_nits_per_unit, 0.0F};
+        return {glm::vec3(p.emissive_factor) * core::photometry::k_nits_per_unit, 0.0F};
     case f_metallic: return {p.metallic_factor, 0.0F, 0.0F, 0.0F};
     case f_roughness: return {p.roughness_factor, 0.0F, 0.0F, 0.0F};
     case f_occlusion_strength: return {p.occlusion_strength, 0.0F, 0.0F, 0.0F};
@@ -170,7 +170,7 @@ void set_material_field_value(asset::PbrMaterialParams& p, const MaterialFieldIn
     switch (field_index(field)) {
     case f_base_color: p.base_color_factor = v; break;
     case f_emissive:
-        p.emissive_factor = glm::vec4(glm::vec3(v) / renderer::photometry::k_nits_per_unit,
+        p.emissive_factor = glm::vec4(glm::vec3(v) / core::photometry::k_nits_per_unit,
                                       p.emissive_factor.w);
         break;
     case f_metallic: p.metallic_factor = v.x; break;
