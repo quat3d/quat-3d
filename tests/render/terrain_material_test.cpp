@@ -221,7 +221,9 @@ TEST(GpuTerrainMaterial, AttributeBakeMatchesCpuReference) {
     auto baker = r::TerrainAttributeBaker::create(g->device, g->allocator, g->cache, g->shader_dir);
     ASSERT_OK(baker);
     constexpr std::uint32_t sweeps = 24;
-    auto target = baker->schedule(view->handle(), res, mpt, sweeps);
+    r::TerrainAttributeBaker::Neighbourhood heights{};
+    heights[4] = view->handle();
+    auto target = baker->schedule(heights, res, mpt, sweeps);
     ASSERT_OK(target);
 
     rhi::TransientImagePool pool(g->device, g->allocator);
@@ -252,4 +254,128 @@ TEST(GpuTerrainMaterial, AttributeBakeMatchesCpuReference) {
     EXPECT_GT(ref[40 * res + 32].y, 0.5F);
     EXPECT_GT(ref[40 * res + 32].y, ref[40 * res + 8].y + 0.15F);
     EXPECT_GT(ref[40 * res + 32].x, 0.55F);
+}
+
+namespace {
+
+// A valley field across tiles: ridges, a winding gully and noise-free relief
+// whose flow crosses every tile border.
+float field_height(std::uint32_t x, std::uint32_t z) {
+    const float fx = static_cast<float>(x);
+    const float fz = static_cast<float>(z);
+    return 0.35F * fz + 6.0F * std::sin(fx * 0.09F) * std::cos(fz * 0.07F) +
+           std::abs(fx - 64.0F - 10.0F * std::sin(fz * 0.05F)) * 0.6F;
+}
+
+} // namespace
+
+// Review of #150: the attributes agree across tile borders. Four tiles cut
+// from one field (sharing their edge texels) are baked with their loaded
+// neighbours. Each matches the CPU reference of the whole field over its own
+// texels, and neighbours agree exactly on their shared edges.
+TEST(GpuTerrainMaterial, AttributeBakeIsSeamlessAcrossTiles) {
+    QUAT_REQUIRE_GPU(g);
+    constexpr std::uint32_t res = 65;
+    constexpr std::uint32_t big = 2 * res - 1; // 2 x 2 tiles sharing a row / column
+    constexpr float mpt = 2.0F;
+    constexpr std::uint32_t sweeps = 24;
+    std::vector<float> whole(static_cast<std::size_t>(big) * big);
+    for (std::uint32_t z = 0; z < big; ++z) {
+        for (std::uint32_t x = 0; x < big; ++x) whole[z * big + x] = field_height(x, z);
+    }
+    const std::vector<glm::vec2> ref = r::terrain_attributes_reference(whole, big, mpt, sweeps);
+
+    struct TileGpu {
+        rhi::GpuImage  image;
+        rhi::ImageView view;
+    };
+    std::vector<TileGpu> tiles;
+    for (std::uint32_t tz = 0; tz < 2; ++tz) {
+        for (std::uint32_t tx = 0; tx < 2; ++tx) {
+            std::vector<float> h(static_cast<std::size_t>(res) * res);
+            for (std::uint32_t z = 0; z < res; ++z) {
+                for (std::uint32_t x = 0; x < res; ++x) {
+                    h[z * res + x] = whole[(tz * (res - 1) + z) * big + tx * (res - 1) + x];
+                }
+            }
+            auto image = rhi::upload_device_image(g->allocator, g->transfer, h.data(),
+                                                  h.size() * sizeof(float), {res, res},
+                                                  VK_FORMAT_R32_SFLOAT);
+            ASSERT_OK(image);
+            auto view = rhi::create_image_view(g->device.handle(), image->handle(),
+                                               VK_FORMAT_R32_SFLOAT);
+            ASSERT_OK(view);
+            tiles.push_back({std::move(*image), std::move(*view)});
+        }
+    }
+    auto baker = r::TerrainAttributeBaker::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(baker);
+    std::vector<r::TerrainAttributeBaker::Target> targets;
+    for (int tz = 0; tz < 2; ++tz) {
+        for (int tx = 0; tx < 2; ++tx) {
+            r::TerrainAttributeBaker::Neighbourhood n{};
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int x = tx + dx;
+                    const int z = tz + dz;
+                    if (x < 0 || x > 1 || z < 0 || z > 1) continue;
+                    n[static_cast<std::size_t>((dz + 1) * 3 + dx + 1)] =
+                        tiles[static_cast<std::size_t>(z * 2 + x)].view.handle();
+                }
+            }
+            auto t = baker->schedule(n, res, mpt, sweeps);
+            ASSERT_OK(t);
+            targets.push_back(std::move(*t));
+        }
+    }
+
+    std::vector<HostImage> out;
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        rhi::TransientImagePool pool(g->device, g->allocator);
+        rhi::RenderGraph graph(pool);
+        if (i == 0) {
+            graph.add_pass("bake", rhi::PassType::compute)
+                .execute([&](rhi::PassContext& ctx) { baker->record(ctx.cmd()); });
+        }
+        const rhi::ResourceHandle handle = graph.import_image(
+            "attributes", targets[i].image.handle(), targets[i].view.handle(),
+            VK_FORMAT_R8G8B8A8_UNORM, {res, res}, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        auto host = quat::test::render_to_host(*g, graph, handle, {res, res}, 4);
+        ASSERT_OK(host);
+        out.push_back(std::move(*host));
+    }
+
+    // Every tile matches the whole-field reference over its own texels.
+    float worst = 0.0F;
+    for (std::uint32_t tz = 0; tz < 2; ++tz) {
+        for (std::uint32_t tx = 0; tx < 2; ++tx) {
+            const HostImage& img = out[tz * 2 + tx];
+            for (std::uint32_t z = 0; z < res; ++z) {
+                for (std::uint32_t x = 0; x < res; ++x) {
+                    const glm::vec2 gpu = glm::vec2(glm::ivec2(img.rgba8(x, z))) / 255.0F;
+                    const glm::vec2 cpu =
+                        ref[(tz * (res - 1) + z) * big + tx * (res - 1) + x];
+                    worst = std::max({worst, std::abs(gpu.x - cpu.x), std::abs(gpu.y - cpu.y)});
+                }
+            }
+        }
+    }
+    EXPECT_LE(worst, 2.0F / 255.0F) << "a tile drifts from the whole-field bake";
+
+    // Shared edges agree exactly (the same heights, the same arithmetic).
+    int mismatched = 0;
+    for (std::uint32_t i = 0; i < res; ++i) {
+        mismatched += out[0].rgba8(res - 1, i) != out[1].rgba8(0, i);       // vertical edge, top
+        mismatched += out[2].rgba8(res - 1, i) != out[3].rgba8(0, i);       // vertical edge, bottom
+        mismatched += out[0].rgba8(i, res - 1) != out[2].rgba8(i, 0);       // horizontal, left
+        mismatched += out[1].rgba8(i, res - 1) != out[3].rgba8(i, 0);       // horizontal, right
+    }
+    EXPECT_EQ(mismatched, 0) << "texels differ across shared tile edges";
+    // The field carries water across the borders (the case a per-tile bake
+    // gets wrong): the shared edges are not dry.
+    float wettest = 0.0F;
+    for (std::uint32_t i = 0; i < res; ++i) wettest = std::max(wettest, ref[i * big + res - 1].y);
+    EXPECT_GT(wettest, 0.4F);
 }

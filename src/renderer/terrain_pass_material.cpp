@@ -143,4 +143,46 @@ void TerrainPass::wait_for_textures() {
     if (textures_ && textures_->wait()) refresh_material(true);
 }
 
+TerrainAttributeBaker::Neighbourhood
+TerrainPass::neighbourhood(const glm::ivec2& coord, VkImageView centre, std::uint32_t resolution,
+                           float tile_size_m) const {
+    TerrainAttributeBaker::Neighbourhood out{};
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const auto k = static_cast<std::size_t>((dz + 1) * 3 + (dx + 1));
+            if (dx == 0 && dz == 0) {
+                out[k] = centre;
+                continue;
+            }
+            const auto it = tiles_.find(coord + glm::ivec2(dx, dz));
+            if (it == tiles_.end()) continue;
+            const Tile& n = it->second;
+            // Only a neighbour on the same texel lattice continues this tile.
+            if (n.resolution == resolution && n.tile_size_m == tile_size_m) {
+                out[k] = n.view.handle();
+            }
+        }
+    }
+    return out;
+}
+
+void TerrainPass::rebake_neighbours(const glm::ivec2& coord) {
+    if (!attributes_.valid()) return;
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dz == 0) continue;
+            const glm::ivec2 c = coord + glm::ivec2(dx, dz);
+            const auto it = tiles_.find(c);
+            if (it == tiles_.end() || it->second.attributes.handle() == VK_NULL_HANDLE) continue;
+            const Tile& t = it->second;
+            const float metres = t.tile_size_m / static_cast<float>(t.resolution - 1);
+            auto r = attributes_.rebake(t.attributes.handle(), t.attributes_view.handle(),
+                                        neighbourhood(c, t.view.handle(), t.resolution,
+                                                      t.tile_size_m),
+                                        t.resolution, metres, terrain_flow_sweeps);
+            if (!r) std::fprintf(stderr, "[terrain] attributes: %s\n", r.error().message.c_str());
+        }
+    }
+}
+
 } // namespace engine::renderer

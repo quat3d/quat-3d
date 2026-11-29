@@ -229,8 +229,9 @@ std::expected<void, core::Error> TerrainPass::set_tile(const glm::ivec2& coord,
 
     // Curvature / flow for the material, baked by the next frame's graph.
     if (attributes_.valid() && map.resolution <= TerrainAttributeBaker::max_resolution) {
-        auto attr = attributes_.schedule(tile.view.handle(), map.resolution,
-                                         map.metres_per_texel(), terrain_flow_sweeps);
+        auto attr = attributes_.schedule(
+            neighbourhood(coord, tile.view.handle(), map.resolution, map.tile_size_m),
+            map.resolution, map.metres_per_texel(), terrain_flow_sweeps);
         if (attr) {
             tile.attributes = std::move(attr->image);
             tile.attributes_view = std::move(attr->view);
@@ -248,6 +249,7 @@ std::expected<void, core::Error> TerrainPass::set_tile(const glm::ivec2& coord,
         tiles_.erase(it);
     }
     tiles_.emplace(coord, std::move(tile));
+    rebake_neighbours(coord);
     return {};
 }
 

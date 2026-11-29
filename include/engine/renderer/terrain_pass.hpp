@@ -241,6 +241,14 @@ private:
     make_tile_descriptor(const Tile& tile) const;
     void rewrite_descriptors();
     void retire_tile(Tile&& tile);
+    // Height views of the tile at `coord` (`centre`) and its loaded
+    // neighbours of the same resolution and size (attribute bake aprons).
+    [[nodiscard]] TerrainAttributeBaker::Neighbourhood
+    neighbourhood(const glm::ivec2& coord, VkImageView centre, std::uint32_t resolution,
+                  float tile_size_m) const;
+    // Re-bakes the attributes of the loaded neighbours of `coord` (a tile
+    // arrived there: their aprons changed).
+    void rebake_neighbours(const glm::ivec2& coord);
 };
 
 } // namespace engine::renderer

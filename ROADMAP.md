@@ -545,11 +545,14 @@ JSON-RPC over loopback TCP to the engine.
   - [x] **R26.1 Layered terrain material.** A `terrain.material` of up to 8
     PBR layers (albedo, normal, packed roughness / AO / height) placed by
     slope, altitude (world or snowline-relative), curvature and flow
-    (GPU-computed per tile from the heightmap) and painted weights (G19
+    (GPU-computed per tile from the heightmap, with an apron gathered from
+    loaded neighbours so streamed tiles agree on their borders) and painted
+    weights (G19
     paint channels), composited bottom to top and height-blended (Mittring
     2007; Mishkinis 2013). Triplanar projection on steep slopes only,
     hex-tiled stochastic texturing (Heitz & Neyret 2018; Mikkelsen 2022),
-    macro variation and a distance-dependent macro colour; evaluated in
+    macro variation and a distance-dependent macro colour, at most four
+    layers sampled per pixel; evaluated in
     terrain.slang through a Slang `ITerrainMaterial`. Presets
     `temperate_meadow` (the default), `alpine`, `desert`, `forest_floor`;
     codec, inspector, remote / MCP docs.
