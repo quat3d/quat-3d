@@ -23,6 +23,7 @@
 #include "engine/core/sim_clock.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "engine/scene/dynamic_mesh.hpp"
 #include "engine/scene/behavior.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/ground_placement.hpp"
@@ -102,6 +103,7 @@ std::optional<float> WorldRuntime::local_ground_height(float lx, float lz) const
 
 engine::remote::TerrainStatus WorldRuntime::terrain_status() const {
     engine::remote::TerrainStatus s;
+    if (terrain_pass_.cdlod().valid()) s.patches = terrain_pass_.cdlod().patch_count().value_or(0);
     const auto grow = [&s](const glm::vec3& lo, const glm::vec3& hi) {
         s.bounds_min = s.has_bounds ? glm::min(s.bounds_min, lo) : lo;
         s.bounds_max = s.has_bounds ? glm::max(s.bounds_max, hi) : hi;
@@ -117,6 +119,13 @@ engine::remote::TerrainStatus WorldRuntime::terrain_status() const {
             const glm::vec3 org = terrain_streamer_->tile_origin(coord, glm::vec3(0.0F));
             grow(glm::vec3(org.x, map.min_height, org.z),
                  glm::vec3(org.x + t, map.max_height, org.z + t));
+        }
+        if (terrain_far_) { // R27.2
+            s.far_levels_wanted = terrain_far_->level_count();
+            for (const auto& level : terrain_far_->levels()) {
+                s.far_levels_loaded += level.map.valid() ? 1U : 0U;
+            }
+            s.horizon_m = terrain_far_reach_;
         }
         return s;
     }
@@ -178,6 +187,7 @@ void WorldRuntime::init(const engine::rhi::Device& device, engine::rhi::GpuAlloc
                    k_frames_in_flight);
     particles_.emplace(device, allocator, pipeline_cache, terrain_transfer_, shader_dir,
                        project_root, k_frames_in_flight);
+    precipitation_.emplace(device, allocator, pipeline_cache, shader_dir, k_frames_in_flight);
 
     net_ = engine::net::NetSession::from_environment(scene.registry());
 
@@ -189,6 +199,7 @@ void WorldRuntime::init(const engine::rhi::Device& device, engine::rhi::GpuAlloc
 
 void WorldRuntime::init_audio(const std::filesystem::path& asset_root) {
     audio_.emplace(AudioRuntime::create(asset_root));
+    if (precipitation_) precipitation_->set_audio(audio_->engine()); // thunder (R13.2)
 }
 
 void WorldRuntime::init_scripts(const std::filesystem::path& project_root,
@@ -199,6 +210,14 @@ void WorldRuntime::init_scripts(const std::filesystem::path& project_root,
     options.watch = true;
 #endif
     options.watch = engine::core::env_flag("QUAT_SCRIPT_HOT_RELOAD", options.watch);
+    if (const engine::game::ModuleSet* m = modules_.modules(); m != nullptr) {
+        options.modules.assign(m->lua_modules().begin(), m->lua_modules().end());
+    }
+    // Module Lua functions run with the same SystemContext as module systems.
+    options.module_call = [this](engine::scene::Scene& scene, std::uint64_t frame,
+                                 const engine::script::LuaFunction& fn, const nlohmann::json& args) {
+        return modules_.call_lua(fn, scene, simulated_physics(), frame, args);
+    };
     services.project_root = project_root;
     script_services_ = std::move(services);
     scripts_.emplace(std::move(options));
@@ -211,6 +230,7 @@ void WorldRuntime::fill_remote_targets(RemoteBridgeTargets& targets) {
     targets.terrain_heightmap = &terrain_heightmap_;
     targets.terrain_anchor = &terrain_anchor_;
     targets.navmesh = &nav_.mesh;
+    targets.modules = &modules_;
     targets.spin_entity = &demo_.spin_entity;
     targets.demo_physics = &demo_.physics_world;
     targets.scripts = scripts();
@@ -295,6 +315,11 @@ void WorldRuntime::simulate(engine::scene::Scene& scene, std::uint64_t frame_num
     // still resolves transforms and animates).
     const bool simulates = demo_.physics_world.has_value() ||
                            (play != nullptr && play_physics_.has_value());
+    // Game module systems (G17.1) are gameplay: they run in play.
+    using engine::game::Phase;
+    const bool run_modules = play != nullptr && modules_.active();
+    engine::physics::PhysicsWorld* const physics = simulated_physics();
+    if (run_modules) modules_.run(Phase::input, scene, physics, frame_number, sim_dt);
     engine::core::SimSlices slices =
         engine::core::slice_sim_dt(sim_dt, engine::physics::PhysicsWorld::max_update_dt);
     if (slices.count == 0) slices = {.count = 1, .dt = 0.0F};
@@ -303,12 +328,25 @@ void WorldRuntime::simulate(engine::scene::Scene& scene, std::uint64_t frame_num
             QUAT_ZONE_C("transform_system", engine::core::ProfileCategory::system);
             engine::scene::transform_system(scene.registry());
         }
+        if (run_modules) modules_.run(Phase::pre_physics, scene, physics, frame_number, slices.dt);
         simulate_slice(scene, slices.dt, play);
+        if (run_modules) modules_.run(Phase::post_physics, scene, physics, frame_number, slices.dt);
     }
-    scene.tick(sim_dt, foot_probe_); // advances any Animators by simulated time
-    // Splines (G18): world-space curves and ground-draped samples for the
-    // edits and transforms resolved above.
-    engine::scene::update_spline_caches(scene.registry(), ground_height_at_);
+    if (run_modules && !simulates) { // no physics this frame: once, on the frame's time
+        modules_.run(Phase::pre_physics, scene, physics, frame_number, sim_dt);
+        modules_.run(Phase::post_physics, scene, physics, frame_number, sim_dt);
+    }
+    // Advances any Animators by simulated time; modules' post_transform and
+    // pre_render phases run inside it. Splines (G18): world-space curves and
+    // ground-draped samples for the edits and transforms resolved above,
+    // rebuilt before pre_render so module systems read this frame's caches.
+    engine::scene::SceneTickHooks hooks =
+        run_modules ? modules_.hooks(scene, physics, frame_number) : engine::scene::SceneTickHooks{};
+    hooks.pre_render = [&scene, this, modules_pre_render = std::move(hooks.pre_render)](float dt) {
+        engine::scene::update_spline_caches(scene.registry(), ground_height_at_);
+        if (modules_pre_render) modules_pre_render(dt);
+    };
+    scene.tick(sim_dt, foot_probe_, hooks);
 
     // Replication: the host broadcasts moved entities (fresh world poses).
     QUAT_ZONE_C("net_publish", engine::core::ProfileCategory::system);
@@ -324,6 +362,10 @@ void WorldRuntime::simulate_slice(engine::scene::Scene& scene, float sim_dt,
             engine::scene::character_system(scene.registry(), *demo_.physics_world, sim_dt);
         } else {
             QUAT_ZONE_C("physics_system", ProfileCategory::system);
+            if (dynamic_meshes_ != nullptr) {
+                engine::scene::dynamic_mesh_collider_system(scene.registry(), *demo_.physics_world,
+                                                            *dynamic_meshes_);
+            }
             engine::scene::physics_system(scene.registry(), *demo_.physics_world, sim_dt);
             engine::scene::publish_physics_events(*demo_.physics_world,
                                                   engine::core::event_ring());
@@ -360,6 +402,10 @@ void WorldRuntime::simulate_slice(engine::scene::Scene& scene, float sim_dt,
         }
         {
             QUAT_ZONE_C("physics_system", ProfileCategory::system);
+            if (dynamic_meshes_ != nullptr) {
+                engine::scene::dynamic_mesh_collider_system(scene.registry(), *play_physics_,
+                                                            *dynamic_meshes_);
+            }
             engine::scene::physics_system(scene.registry(), *play_physics_, sim_dt);
         }
         engine::scene::publish_physics_events(*play_physics_, engine::core::event_ring());
@@ -380,14 +426,15 @@ void WorldRuntime::update_audio(engine::scene::Scene& scene, const glm::mat4& vi
     audio_->update(scene.registry(), view, live, dt);
 }
 
-void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& camera_pos) {
+void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& camera_pos,
+                                  float dt) {
     QUAT_ZONE_N("terrain_update");
     // Terrain upkeep: single-tile mode generates async on demand; streaming
     // mode keeps a seamless tile window centred on the camera (12.4). Both
     // upload before this frame's graph builds, without pipeline stalls.
     // The pass's upkeep runs every frame, terrain or not: it frees retired
     // tiles and finished GPU jobs, and stops GPU work nobody wants any more.
-    terrain_pass_.tick();
+    terrain_pass_.tick(dt);
     terrain_anchor_ = glm::vec3(0.0F);
     terrain_snowline_ = 110.0F;
     terrain_present_ = false;
@@ -398,6 +445,7 @@ void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& 
         const auto* tf = scene.registry().try_get<engine::scene::Transform>(te);
         terrain_anchor_ = tf != nullptr ? glm::vec3(tf->world[3]) : glm::vec3(0.0F);
         terrain_snowline_ = tcomp.snowline_m;
+        terrain_pass_.set_material(tcomp.material);
 
         // #67: a configuration over the memory / droplet budget is not
         // generated (the codec rejects it; editor edits bypass the codec).
@@ -495,6 +543,7 @@ void WorldRuntime::update_terrain(engine::scene::Scene& scene, const glm::vec3& 
             }
         }
     }
+    update_terrain_far(scene, camera_pos); // R27.2
     // The Terrain entity went away mid-generation: nothing wants the tile,
     // and a GPU job would not progress without the terrain pass (audit D1).
     if (!terrain_present_ && terrain_job_.valid()) abandon_terrain_job();
@@ -581,8 +630,19 @@ std::optional<engine::asset::Aabb> WorldRuntime::terrain_view_bounds(const glm::
                 hi = std::max(hi, map.max_height);
             }
         }
-        return engine::scene::streaming_window_bounds(eye, terrain_anchor_, base.tile_size_m,
-                                                      terrain_streamer_->radius(), lo, hi);
+        engine::asset::Aabb box = engine::scene::streaming_window_bounds(
+            eye, terrain_anchor_, base.tile_size_m, terrain_streamer_->radius(), lo, hi);
+        if (terrain_far_reach_ > 0.0F) {
+            // R27.2: the far field reaches the horizon. derive_clip_range takes
+            // the farthest corner, so a square of half-side reach/sqrt(2) puts
+            // the far plane just past the horizon distance.
+            const float r = terrain_far_reach_ * 0.70711F;
+            box.min = glm::min(box.min, glm::vec3(eye.x - r, box.min.y,
+                                                  eye.z - r));
+            box.max = glm::max(box.max, glm::vec3(eye.x + r, box.max.y,
+                                                  eye.z + r));
+        }
+        return box;
     }
     if (!terrain_heightmap_.valid()) return std::nullopt;
     const float half = terrain_heightmap_.tile_size_m * 0.5F;
@@ -618,6 +678,7 @@ std::expected<void, engine::core::Error> WorldRuntime::begin_play(engine::scene:
     auto world = engine::physics::PhysicsWorld::create();
     if (!world) return std::unexpected(world.error());
     play_physics_ = std::move(*world);
+    if (dynamic_meshes_ != nullptr) play_meshes_ = dynamic_meshes_->snapshot(); // restored at Stop
     // Terrain joins the simulation as static Jolt height
     // fields matching the rendered surface (12.3/12.4).
     if (terrain_streamer_) {
@@ -646,6 +707,7 @@ std::expected<void, engine::core::Error> WorldRuntime::begin_play(engine::scene:
     if (scripts_) {
         engine::script::ScriptServices services = script_services_;
         services.physics = &*play_physics_;
+        services.dynamic_meshes = dynamic_meshes_;
         scripts_->set_services(std::move(services));
         if (auto started = scripts_->start(scene); !started) {
             std::fprintf(stderr, "[script][warn] scripts disabled: %s\n",
@@ -672,6 +734,10 @@ void WorldRuntime::end_play() {
     play_physics_.reset();
     terrain_bodies_.clear(); // died with the play world
     terrain_body_ = engine::physics::PhysicsWorld::invalid_body;
+    // Meshes the session added, changed or removed (scripts, remote) go back
+    // to how they were, as the restored components expect.
+    if (dynamic_meshes_ != nullptr && play_meshes_) dynamic_meshes_->restore(*play_meshes_);
+    play_meshes_.reset();
 }
 
 void WorldRuntime::invalidate_navmesh(const char* why) {

@@ -5,6 +5,10 @@
 #
 #   QUAT3D_SDK_STABLE_HEADERS   the stable API, covered by the versioning
 #                               policy in docs/sdk.md.
+#   QUAT3D_SDK_GENERATED_STABLE_HEADERS
+#                               stable API generated at configure time into
+#                               ENGINE_GENERATED_INCLUDE (engine/version.hpp,
+#                               from cmake/version.hpp.in), installed from there.
 #   QUAT3D_SDK_SUPPORT_HEADERS  headers the stable ones include (their types
 #                               appear in stable signatures and components).
 #                               Installed and versioned like the stable set;
@@ -17,7 +21,8 @@
 # Graphics-API headers (engine/rhi/*, engine/renderer/*_pass.hpp,
 # vulkan/vulkan.h, vk_mem_alloc.h) are never installed: a game that needs
 # rendering access gets a minimal Vulkan-free interface promoted into this set.
-# engine/version.hpp is generated (cmake/version.hpp.in) and installed too.
+# docs/sdk.md's "What is stable" table lists the same sets (sdk_docs_check,
+# cmake/CheckSdkDocs.cmake).
 set(QUAT3D_SDK_STABLE_HEADERS
     engine/core/error.hpp
     engine/core/json_fields.hpp
@@ -26,6 +31,12 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/core/sim_clock.hpp
     engine/core/spring.hpp
     engine/core/utf8_path.hpp
+    engine/game/dynamic_meshes.hpp
+    engine/game/fields.hpp
+    engine/game/json_schema.hpp
+    engine/game/module.hpp
+    engine/game/module_set.hpp
+    engine/game/player.hpp
     engine/geometry/mesh_data.hpp
     engine/geometry/mesh_ops.hpp
     engine/geometry/polygon.hpp
@@ -43,14 +54,17 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/scene/camera_rig.hpp
     engine/scene/component_json.hpp
     engine/scene/component_registry.hpp
+    engine/scene/field_table.hpp
     engine/scene/components.hpp
     engine/scene/ground_placement.hpp
     engine/scene/navigation.hpp
     engine/scene/scatter.hpp
+    engine/scene/scatter_domains.hpp
     engine/scene/scene.hpp
     engine/scene/scene_io.hpp
     engine/scene/spline.hpp
     engine/scene/terrain_edits.hpp
+    engine/script/module_bind.hpp
     engine/spline/curve.hpp
     engine/spline/frames.hpp
     engine/spline/ground.hpp
@@ -77,8 +91,14 @@ set(QUAT3D_SDK_SUPPORT_HEADERS
     engine/renderer/particles.hpp
     engine/renderer/physical_camera.hpp
     engine/scene/animation_system.hpp
+    engine/terrain/cdlod_config.hpp
     engine/terrain/generator.hpp
+    engine/terrain/material.hpp
     engine/terrain/terrain_fields.hpp
     engine/terrain/vista_params.hpp)
 
+set(QUAT3D_SDK_GENERATED_STABLE_HEADERS
+    engine/version.hpp)
+
+# The headers under include/ (the generated ones are installed separately).
 set(QUAT3D_SDK_HEADERS ${QUAT3D_SDK_STABLE_HEADERS} ${QUAT3D_SDK_SUPPORT_HEADERS})

@@ -9,7 +9,9 @@
 // and frame synchronisation, and the QUAT_SCREENSHOT capture.
 //
 // A frame, in order (main thread):
-//   ensure_swapchain()     recreate after a resize / out-of-date present
+//   ensure_swapchain()     rebuild after a resize, a display / scale change,
+//                          an out-of-date present or a lost surface
+//                          (frame_swapchain.cpp, #234)
 //   wait_for_slot()        the slot's fence — its resources are free again
 //   acquire_and_begin()    acquire the swapchain image, begin the command buffer
 //   gather()               light, point lights, draw lists, skinning work and
@@ -22,6 +24,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -35,6 +38,9 @@
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
 
+#include "app/frame_sync.hpp"
+#include "app/surface_health.hpp"
+#include "app/swapchain_rebuild.hpp"
 #include "app/screenshot_capture.hpp" // CaptureSource
 #include "engine/astro/sky_state.hpp"
 #include "engine/renderer/atmosphere_pass.hpp"
@@ -48,6 +54,8 @@
 #include "engine/renderer/gtao_pass.hpp"
 #include "engine/renderer/hdri_environment.hpp"
 #include "engine/renderer/hiz_pass.hpp"
+#include "engine/renderer/instance_lod.hpp"
+#include "engine/renderer/instance_lod_history.hpp"
 #include "engine/renderer/light_clusters.hpp"
 #include "engine/renderer/light_cull_pass.hpp"
 #include "engine/renderer/jitter.hpp"
@@ -74,6 +82,7 @@
 #include "engine/rhi/gpu_profiler.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/scene/material_override.hpp"
+#include "engine/scene/dynamic_mesh.hpp"
 #include "engine/scene/season.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/weather/wind_field.hpp"
@@ -100,6 +109,7 @@ namespace quat::app {
 
 class GrassRuntime;
 class ParticleRuntime;
+class PrecipitationRuntime;
 
 // The scene's HDRI panorama (R21): its project-relative path and whether it
 // loaded (`error` says why not).
@@ -234,6 +244,8 @@ struct FrameInputs {
     float         sim_dt = 0.0F;
     // GPU particles (null: none); simulated on `sim_dt` (frozen while paused).
     ParticleRuntime* particles = nullptr;
+    // Rain / snow / lightning and the rain-occlusion map (R13.2; null: none).
+    PrecipitationRuntime* precipitation = nullptr;
 #ifdef ENGINE_EDITOR
     // Builds the editor UI (after the scene passes are declared) and returns
     // its draw data, drawn over the swapchain as the last pass.
@@ -244,6 +256,11 @@ struct FrameInputs {
 class FrameRenderer {
 public:
     enum class Acquire { ok, retry, failed };
+    // ensure_swapchain's outcome: draw, skip the frame (0x0 surface), or stop.
+    using SwapchainState = quat::app::SwapchainState;
+    // Makes a new window surface after VK_ERROR_SURFACE_LOST_KHR
+    // (Device::recreate_surface; the device is the application's).
+    using SurfaceRecreateFn = std::function<std::expected<VkSurfaceKHR, engine::core::Error>()>;
 
     FrameRenderer() = default;
     ~FrameRenderer();
@@ -271,6 +288,10 @@ public:
     [[nodiscard]] engine::scene::MaterialOverrideStore& material_overrides() {
         return material_overrides_;
     }
+    // Runtime-generated meshes (R23.2): games, remote tools and scripts
+    // submit; the remote bridge resolves DynamicMesh components, record()
+    // stages the uploads.
+    [[nodiscard]] engine::scene::DynamicMeshStore& dynamic_meshes() { return dynamic_meshes_; }
     // Camera cut (scene load, play enter / exit, active-camera change,
     // teleport): the next frame drops the motion history and previous view
     // (velocity 0) and resolves without the TAA / upscaler history.
@@ -310,26 +331,41 @@ public:
     // The loaded HDRI's sun analysis; null while no HDRI is loaded. With the
     // render settings it decides who owns the sun (scene::resolve_sun).
     [[nodiscard]] const engine::renderer::HdriSun* hdri_sun() const;
-    // Command buffers and frame synchronisation.
-    void create_frame_sync();
+    // Command buffers and frame synchronisation. Fence waits give up after
+    // `gpu_timeout_ns` (a GPU hang, issue #110). False on failure (logged).
+    [[nodiscard]] bool create_frame_sync(
+        std::uint64_t gpu_timeout_ns = FrameFences::k_default_timeout_ns);
     // QUAT_SCREENSHOT: the final frame is written to `path` as binary PPM.
     void set_screenshot_path(std::optional<std::filesystem::path> path) {
         screenshot_path_ = std::move(path);
     }
+    // Bounded captures (AppConfig::settle_exposure): auto exposure seeds from
+    // each frame's metering instead of adapting toward it.
+    void set_settle_exposure(bool settle) { settle_exposure_ = settle; }
     // Teardown, after the device went idle. Idempotent.
     void destroy_frame_sync();
 
     // ---- Per frame ---------------------------------------------------------
-    void request_swapchain_recreate() { needs_recreate_ = true; }
-    // Recreates the swapchain if requested. False on failure (logged).
-    [[nodiscard]] bool ensure_swapchain(VkExtent2D pixel_extent);
-    // Waits for the next slot's previous submission; returns the slot index.
-    // With NaN/Inf counting on (debug builds, or QUAT_NON_FINITE_CHECK=1),
-    // also logs once when that frame's guards replaced non-finite values.
-    std::uint32_t wait_for_slot();
+    void request_swapchain_recreate() { surface_health_.request_swapchain(); }
+    void set_surface_recreate(SurfaceRecreateFn fn) { recreate_surface_ = std::move(fn); }
+    // Rebuilds the surface and / or swapchain when due (requested, stale
+    // against `pixel_extent`, lost, or paused on a 0x0 surface), after a
+    // bounded wait for the frames in flight. `paused` while the surface has
+    // no area: skip the frame. `failed` (logged) stops the loop; a GPU fault
+    // found while waiting is in gpu_fault().
+    [[nodiscard]] SwapchainState ensure_swapchain(VkExtent2D pixel_extent);
+    // Waits for the next slot's previous submission; returns the slot index,
+    // or the GPU fault that ended the wait (device lost, hang: see
+    // gpu_fault()). With NaN/Inf counting on (debug builds, or
+    // QUAT_NON_FINITE_CHECK=1), also logs once when that frame's guards
+    // replaced non-finite values.
+    [[nodiscard]] std::expected<std::uint32_t, GpuFault> wait_for_slot();
     [[nodiscard]] Acquire acquire_and_begin();
-    // Accumulates the time that drives the clouds' drift (with the scene's
-    // weather: integrates its wind at cloud height, R13.1).
+    // Accumulates the frame clock: the clouds' drift (with the scene's
+    // weather: integrates its wind at cloud height, R13.1) and the material
+    // clock (MaterialInput::time), so animated materials follow frame time
+    // like everything else instead of the wall clock (deterministic captures,
+    // #128).
     void advance_time(float dt);
     // The global wind field's clock (advanced by simulated time in record()):
     // CPU wind queries use it to match what the frame draws.
@@ -361,8 +397,12 @@ public:
     // The final scene image (no editor UI), for remote screenshots.
     [[nodiscard]] CaptureSource capture_source() const;
     // `screenshot_frame`: copy this frame to the QUAT_SCREENSHOT file. False
-    // on a fatal present error (logged).
+    // on a fatal submit / present error (logged; gpu_fault() says which).
     [[nodiscard]] bool submit_and_present(bool screenshot_frame);
+    // The GPU fault that stopped the frame loop (issue #110): any failed
+    // submit, fence wait / reset, acquire or present. Rendering cannot
+    // continue once it is set.
+    [[nodiscard]] const std::optional<GpuFault>& gpu_fault() const { return fences_.fault(); }
 
 private:
     [[nodiscard]] engine::renderer::CloudSettings current_clouds() const;
@@ -382,7 +422,7 @@ private:
     [[nodiscard]] std::expected<engine::rhi::ResourceHandle, engine::core::Error>
     add_upscale(engine::rhi::RenderGraph& graph, const FrameScene& scene,
                 engine::rhi::ResourceHandle hdr, const engine::renderer::GBufferTargets& gbuffer,
-                VkExtent2D display);
+                VkExtent2D display, engine::rhi::ResourceHandle reactive = {});
     // ---- R20 cinematic post (frame_post.cpp) ------------------------------------
     // Depth of field and motion blur on the display-extent `hdr` (after the
     // upscaler); returns the image bloom and the tonemap continue from.
@@ -431,6 +471,11 @@ private:
     [[nodiscard]] engine::renderer::GtaoSettings current_gtao() const;
     [[nodiscard]] engine::renderer::ContactShadowSettings current_contact_shadows() const;
     void recreate_render_finished();
+    // After a ready swapchain rebuild (frame_swapchain.cpp): grows the
+    // render-finished semaphores and, when the format changed, recreates the
+    // passes built for the old one (tonemap, UI) and the viewport targets.
+    [[nodiscard]] std::expected<void, std::string> after_swapchain_rebuild();
+    friend class FrameSwapchainOps;
     [[nodiscard]] bool record_screenshot_copy(VkCommandBuffer cmd);
 
     // ---- R4 profiling (frame_profiling.cpp) -------------------------------------
@@ -453,11 +498,15 @@ private:
     engine::renderer::RenderSettings settings_;
     // Destroyed (cleared) with the frame sync, after the device went idle.
     engine::scene::MaterialOverrideStore material_overrides_{k_frames_in_flight};
+    engine::scene::DynamicMeshStore dynamic_meshes_{
+        engine::scene::DynamicMeshStore::Config{std::size_t{8} << 20, k_frames_in_flight, std::size_t{256} << 20}};
 
     // Drives the clouds' wind drift (settings_.clouds.time_s is ignored). The
     // frame loop accumulates it always, like the animated sky in other engines
     // — not gated on play mode.
     float cloud_time_s_ = 0.0F;
+    double material_time_s_ = 0.0; // double: no precision loss over long sessions
+    bool   settle_exposure_ = false; // set_settle_exposure()
     // R13.1: while the scene has weather, the clouds' drift integrated from
     // its wind (km), and the weather / camera of the last gathered frame.
     glm::vec2                     cloud_drift_km_{0.0F};
@@ -479,6 +528,11 @@ private:
     std::shared_ptr<engine::renderer::ExposureState> exposure_state_;
     // The cascaded shadow map + GPU fit state, shared by both slots (R12).
     std::shared_ptr<engine::renderer::CsmShared>     csm_shared_;
+    // R9.4.2: stable LOD history slots of the instanced placements and the
+    // camera cull's history, shared by both slots (the casters' history is
+    // in csm_shared_).
+    engine::renderer::LodSlots                          lod_slots_;
+    std::shared_ptr<engine::renderer::InstanceLodHistory> mesh_lod_history_;
     std::array<DeferredFrame, k_frames_in_flight>    frames_;
 
     std::optional<engine::renderer::AtmospherePass> atmosphere_;
@@ -503,9 +557,15 @@ private:
     VkCommandPool                                   command_pool_ = VK_NULL_HANDLE;
     std::array<VkCommandBuffer, k_frames_in_flight> command_buffers_{};
     std::array<VkSemaphore, k_frames_in_flight>     image_available_{};
-    std::array<VkFence, k_frames_in_flight>         in_flight_{};
+    FrameFences                                     fences_; // in-flight fence per slot
     std::vector<VkSemaphore>                        render_finished_;
-    bool                                            needs_recreate_ = false;
+    SurfaceHealth                                   surface_health_;
+    SurfaceRecreateFn                               recreate_surface_;
+    // What the format-dependent passes (tonemap, UI) are recreated with when
+    // a swapchain rebuild changes format (frame_swapchain.cpp).
+    engine::rhi::PipelineCache* pipeline_cache_ = nullptr;
+    std::string                 shader_dir_;
+    VkFormat                    built_format_ = VK_FORMAT_UNDEFINED;
 
     std::uint32_t frame_ = 0;       // current frame-in-flight slot
     std::uint32_t image_index_ = 0; // acquired swapchain image

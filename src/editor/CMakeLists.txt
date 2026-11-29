@@ -18,6 +18,7 @@ if(ENGINE_EDITOR)
         asset_browser.cpp
         animation_preview.cpp
         physics_debug.cpp
+        mouse_look.cpp
         picking.cpp
         audio_inspector.cpp
         script_inspector.cpp
@@ -29,6 +30,8 @@ if(ENGINE_EDITOR)
         behavior_panel.cpp
         behavior_canvas.cpp
         inspector_world.cpp
+        scatter_inspector.cpp
+        terrain_material_inspector.cpp
         panels/console.cpp
         panels/inspector_parts.cpp
         panels/profiler.cpp
@@ -76,7 +79,8 @@ if(ENGINE_EDITOR)
         TEMPLATE  ${CMAKE_CURRENT_SOURCE_DIR}/inspectors.cpp.in
         OUTPUT    ${CMAKE_CURRENT_BINARY_DIR}/generated/inspectors.cpp
         DECLARE   "void register_@NAME@_inspector(InspectorRegistry& registry)"
-        CALL      "    register_@NAME@_inspector(registry)")
+        CALL      "    register_@NAME@_inspector(registry)"
+        INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/src)
     # Vendored third-party backend: not warning-clean under our strict flags.
     set_source_files_properties(vendor/imgui_impl_sdl3.cpp
         PROPERTIES COMPILE_OPTIONS "${ENGINE_THIRD_PARTY_TU_FLAGS}")

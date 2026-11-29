@@ -24,91 +24,19 @@ namespace {
     return std::unexpected(core::Error{std::move(what)});
 }
 
-// Mirrors PushConstants in terrain.slang (208 bytes).
-struct TerrainPushConstants {
-    glm::mat4 view_proj{1.0F};
-    glm::vec4 chunk{0.0F};  // origin xz, chunk size m, skirt depth m
-    glm::vec4 region{0.0F}; // uv offset, uv scale, metres per texel
-    glm::vec4 shade{0.0F};  // grid_n, heightmap texel uv, snowline m, rock slope
-    glm::vec4 misc{0.0F};   // x = origin y, yzw unused
-    glm::mat4 prev_view_proj{1.0F}; // velocity: last frame, unjittered
-    glm::vec4 motion{0.0F};         // xy = this frame's jitter (NDC)
+// Mirrors PushConstants in terrain.slang (192 bytes).
+struct TerrainDrawPush {
+    glm::mat4  view_proj{1.0F};      // jittered, camera-relative
+    glm::mat4  prev_view_proj{1.0F}; // last frame, unjittered, camera-relative
+    glm::vec4  camera{0.0F};         // xyz camera world position, w snowline m
+    glm::vec4  shade{0.0F};          // x rock slope (n.y), y radians per pixel
+    glm::vec4  motion{0.0F};         // xy this frame's jitter (NDC)
+    glm::uvec4 draw{0U};             // x view, y bucket
 };
-static_assert(sizeof(TerrainPushConstants) == 208, "must match terrain.slang PushConstants");
+static_assert(sizeof(TerrainDrawPush) == 192, "must match terrain.slang PushConstants");
 
 constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-
-// Vertex-id helpers matching decode_vertex() in terrain.slang.
-[[nodiscard]] std::uint32_t grid_id(std::uint32_t x, std::uint32_t z) {
-    return z * (chunk_quads + 1) + x;
-}
-
-// Ring slot of a perimeter grid vertex (corners belong to the following side).
-[[nodiscard]] std::uint32_t ring_slot(std::uint32_t x, std::uint32_t z) {
-    const std::uint32_t n = chunk_quads;
-    if (z == 0 && x < n) return x;            // -z edge, left to right
-    if (x == n && z < n) return n + z;        // +x edge
-    if (z == n && x > 0) return 2 * n + (n - x); // +z edge, right to left
-    return 3 * n + (n - z);                   // -x edge (and the (0,0) wrap)
-}
-
-[[nodiscard]] std::uint32_t skirt_id(std::uint32_t x, std::uint32_t z) {
-    const std::uint32_t grid_count = (chunk_quads + 1) * (chunk_quads + 1);
-    return grid_count + (ring_slot(x, z) % (4 * chunk_quads));
-}
-
-// Index buffer for one geomipmap level: the decimated grid plus the skirt.
-[[nodiscard]] std::vector<std::uint32_t> build_lod_indices(std::uint32_t step) {
-    const std::uint32_t n = chunk_quads;
-    std::vector<std::uint32_t> idx;
-    idx.reserve(static_cast<std::size_t>(n / step) * (n / step) * 6 + (n / step) * 4 * 6);
-
-    for (std::uint32_t z = 0; z < n; z += step) {
-        for (std::uint32_t x = 0; x < n; x += step) {
-            const std::uint32_t i00 = grid_id(x, z);
-            const std::uint32_t i10 = grid_id(x + step, z);
-            const std::uint32_t i01 = grid_id(x, z + step);
-            const std::uint32_t i11 = grid_id(x + step, z + step);
-            idx.insert(idx.end(), {i00, i01, i10, i10, i01, i11});
-        }
-    }
-
-    // Skirt quads around the perimeter (pipeline culls nothing, so winding is
-    // free; the quads connect each edge vertex to its dropped twin).
-    const auto edge_quad = [&](std::uint32_t ax, std::uint32_t az, std::uint32_t bx,
-                               std::uint32_t bz) {
-        const std::uint32_t ga = grid_id(ax, az);
-        const std::uint32_t gb = grid_id(bx, bz);
-        const std::uint32_t sa = skirt_id(ax, az);
-        const std::uint32_t sb = skirt_id(bx, bz);
-        idx.insert(idx.end(), {ga, gb, sb, ga, sb, sa});
-    };
-    for (std::uint32_t t = 0; t < n; t += step) {
-        edge_quad(t, 0, t + step, 0);         // -z
-        edge_quad(n, t, n, t + step);         // +x
-        edge_quad(t + step, n, t, n);         // +z
-        edge_quad(0, t + step, 0, t);         // -x
-    }
-    return idx;
-}
-
-// Gribb–Hartmann frustum planes from a view-projection matrix (Vulkan depth
-// [0, 1]); planes point inward, w is the distance term.
-[[nodiscard]] std::array<glm::vec4, 6> frustum_planes(const glm::mat4& vp) {
-    const glm::mat4 m = glm::transpose(vp);
-    return {m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[2], m[3] - m[2]};
-}
-
-[[nodiscard]] bool aabb_visible(const std::array<glm::vec4, 6>& planes, const glm::vec3& mn,
-                                const glm::vec3& mx) {
-    for (const glm::vec4& p : planes) {
-        // Positive vertex: the AABB corner furthest along the plane normal.
-        const glm::vec3 v(p.x >= 0.0F ? mx.x : mn.x, p.y >= 0.0F ? mx.y : mn.y,
-                          p.z >= 0.0F ? mx.z : mn.z);
-        if (glm::dot(glm::vec3(p), v) + p.w < 0.0F) return false;
-    }
-    return true;
-}
+constexpr float k_rock_slope = 0.72F;
 
 } // namespace
 
@@ -124,33 +52,22 @@ TerrainPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!out.db_fns_.valid()) return fail("terrain pass: descriptor buffer functions unavailable");
 
     using rhi::DescriptorBinding;
-    const std::array<DescriptorBinding, 3> bindings{{
+    // terrain.slang's bindings: heightmap, clamp sampler, edit paint (G19),
+    // attributes, material constants, the three layer arrays, wrap sampler.
+    const std::array<DescriptorBinding, 9> bindings{{
         {0, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
         {0, 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kStages},
-        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages}, // edit paint (G19.1)
+        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
+        {0, 3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
+        {0, 4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kStages},
+        {0, 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
+        {0, 6, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
+        {0, 7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
+        {0, 8, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kStages},
     }};
     auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, bindings);
     if (!layout) return std::unexpected(layout.error());
     out.layout_ = std::move(*layout);
-
-    auto shader = cache.load(cooked_shader_dir + "/terrain.spv");
-    if (!shader) return std::unexpected(shader.error());
-
-    const VkPushConstantRange pc{kStages, 0, sizeof(TerrainPushConstants)};
-    const VkDescriptorSetLayout set_layout = out.layout_.handle();
-
-    rhi::GraphicsPipeline::CreateInfo info{};
-    info.vertex = *shader;
-    info.fragment = *shader;
-    info.color_formats = gbuffer_color_formats;
-    info.depth_format = gbuffer_depth_format;
-    info.depth_compare_op = VK_COMPARE_OP_LESS_OR_EQUAL; // standard [0,1] depth
-    info.cull_mode = VK_CULL_MODE_NONE;                  // top faces + skirts
-    info.set_layouts = {&set_layout, 1};
-    info.push_constants = {&pc, 1};
-    auto pipeline = cache.create_graphics_pipeline(info);
-    if (!pipeline) return std::unexpected(pipeline.error());
-    out.pipeline_ = std::move(*pipeline);
 
     auto sampler = rhi::create_sampler(device.handle(), rhi::SamplerAddress::clamp_to_edge);
     if (!sampler) return std::unexpected(sampler.error());
@@ -166,19 +83,41 @@ TerrainPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!paint_view) return std::unexpected(paint_view.error());
     out.default_paint_view_ = std::move(*paint_view);
 
-    out.lods_.reserve(lod_count);
-    for (std::uint32_t lod = 0; lod < lod_count; ++lod) {
-        const std::vector<std::uint32_t> indices = build_lod_indices(1U << lod);
-        auto buf = rhi::upload_device_buffer(allocator, transfer, indices.data(),
-                                             indices.size() * sizeof(std::uint32_t),
-                                             VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
-        if (!buf) return std::unexpected(buf.error());
-        out.lods_.push_back({std::move(*buf), static_cast<std::uint32_t>(indices.size())});
-    }
+    auto cdlod = TerrainCdlod::create(device, allocator, cache, transfer, cooked_shader_dir);
+    if (!cdlod) return std::unexpected(cdlod.error());
+    out.cdlod_ = std::move(*cdlod);
+    out.lod_levels_ = terrain::cdlod_levels(out.lod_config_);
 
+    if (auto p = out.create_pipelines(cache, cooked_shader_dir); !p) {
+        return std::unexpected(p.error());
+    }
     if (auto shadow = out.create_shadow_pipeline(cache, cooked_shader_dir); !shadow) {
         return std::unexpected(shadow.error());
     }
+
+    if (auto material = out.create_material_resources(transfer); !material) {
+        return std::unexpected(material.error());
+    }
+    // Curvature / flow attributes are optional: without them every tile reads
+    // flat, dry ground.
+    if (auto baker = TerrainAttributeBaker::create(device, allocator, cache, cooked_shader_dir);
+        baker) {
+        out.attributes_ = std::move(*baker);
+    } else {
+        std::fprintf(stderr, "[terrain] attribute bake unavailable (%s)\n",
+                     baker.error().message.c_str());
+    }
+    // The far bucket's set 0: no tile, a 1x1 heightmap (its descriptor is
+    // written once the pass sits where it stays, see prepare_frame).
+    const float zero = 0.0F;
+    auto far_image = rhi::upload_device_image(allocator, transfer, &zero, sizeof(zero), {1, 1},
+                                              VK_FORMAT_R32_SFLOAT);
+    if (!far_image) return std::unexpected(far_image.error());
+    out.far_image_ = std::move(*far_image);
+    auto far_view = rhi::create_image_view(device.handle(), out.far_image_.handle(),
+                                           VK_FORMAT_R32_SFLOAT);
+    if (!far_view) return std::unexpected(far_view.error());
+    out.far_view_ = std::move(*far_view);
 
     // GPU synthesis is optional: without it tiles generate on the CPU.
     if (auto gpu = GpuTileSource::create(device, allocator, cache, cooked_shader_dir); gpu) {
@@ -194,6 +133,7 @@ TerrainPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
 std::expected<void, core::Error> TerrainPass::set_tile(const glm::ivec2& coord,
                                                        const terrain::Heightmap& map,
                                                        const rhi::TransferContext& transfer) {
+    if (device_ == nullptr) return fail("terrain pass: not created");
     if (!map.valid()) return fail("terrain pass: invalid heightmap");
 
     Tile tile;
@@ -250,38 +190,187 @@ std::expected<void, core::Error> TerrainPass::set_tile(const glm::ivec2& coord,
     tile.min_height = map.min_height;
     tile.max_height = map.max_height;
 
-    auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, layout_);
+    // Curvature / flow for the material, baked by the next frame's graph.
+    if (attributes_.valid() && map.resolution <= TerrainAttributeBaker::max_resolution) {
+        auto attr = attributes_.schedule(
+            neighbourhood(coord, tile.view.handle(), map.resolution, map.tile_size_m),
+            map.resolution, map.metres_per_texel(), terrain_flow_sweeps);
+        if (attr) {
+            tile.attributes = std::move(attr->image);
+            tile.attributes_view = std::move(attr->view);
+        } else {
+            std::fprintf(stderr, "[terrain] attributes: %s\n", attr.error().message.c_str());
+        }
+    }
+
+    auto db = make_tile_descriptor(tile);
     if (!db) return std::unexpected(db.error());
-    db->write_sampled_image(0, tile.view.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    db->write_sampler(1, sampler_.handle());
-    db->write_sampled_image(2, tile_paint_view(tile), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     tile.descriptor = std::move(*db);
 
+    // The tile's height page on the CDLOD lattice (tile c spans [c Q, (c+1) Q)).
+    if (map.tile_size_m != lod_config_.tile_size_m || map.resolution != lod_config_.tile_resolution) {
+        lod_config_.tile_size_m = map.tile_size_m;
+        lod_config_.tile_resolution = map.resolution;
+        lod_levels_ = terrain::cdlod_levels(lod_config_);
+    }
+    tile.presence = far_drawn() ? 0.0F : 1.0F;
     if (auto it = tiles_.find(coord); it != tiles_.end()) {
-        retired_.emplace_back(3, std::move(it->second)); // outlive in-flight frames
+        tile.presence = it->second.presence; // a replaced tile (an edit) does not fade again
+        // The tile it replaces stays drawn until the new page is ready; when
+        // one is already waiting, the unready middle one goes.
+        if (it->second.page && !replaced_.contains(coord)) {
+            replaced_.emplace(coord, std::move(it->second));
+        } else {
+            retire_tile(std::move(it->second)); // outlive in-flight frames
+        }
         tiles_.erase(it);
     }
+    // A tile still fading out at this coordinate comes back.
+    for (auto it = fading_.begin(); it != fading_.end(); ++it) {
+        if (it->first != coord) continue;
+        tile.presence = it->second.presence;
+        retire_tile(std::move(it->second));
+        fading_.erase(it);
+        break;
+    }
+    tile.page = cdlod_.acquire_page(tile.view.handle(), coord * lod_levels_.quads_per_tile,
+                                    lod_levels_.tile_texel_step, map.resolution);
+    if (!tile.page) {
+        std::fprintf(stderr, "[terrain] no free height page for tile (%d,%d)\n", coord.x, coord.y);
+    }
     tiles_.emplace(coord, std::move(tile));
+    rebake_neighbours(coord);
     return {};
 }
 
-void TerrainPass::tick() {
+void TerrainPass::retire_tile(Tile&& tile) {
+    attributes_.cancel(tile.attributes.handle()); // a pending bake must not write it
+    if (tile.page) cdlod_.release_page(*tile.page);
+    tile.page.reset();
+    retired_.emplace_back(3, std::move(tile));
+}
+
+bool TerrainPass::far_drawn() const {
+    return lod_config_.far_field &&
+           std::ranges::any_of(far_, [](const std::optional<FarLevel>& f) { return f.has_value(); });
+}
+
+void TerrainPass::tick(float dt_s) {
     // Destroy retired tiles once every frame that could have referenced them
     // has left the GPU.
-    for (auto it = retired_.begin(); it != retired_.end();) {
-        if (--it->first <= 0) {
-            it = retired_.erase(it);
+    std::erase_if(retired_, [](auto& r) { return --r.first <= 0; });
+    std::erase_if(retired_far_, [](auto& r) { return --r.first <= 0; });
+    if (cdlod_.valid()) cdlod_.begin_frame();
+    // Replaced tiles and far levels go once their replacement is drawable.
+    for (auto it = replaced_.begin(); it != replaced_.end();) {
+        const auto now = tiles_.find(it->first);
+        if (now == tiles_.end() || !now->second.page || cdlod_.page_ready(*now->second.page)) {
+            retire_tile(std::move(it->second));
+            it = replaced_.erase(it);
         } else {
             ++it;
         }
     }
+    for (std::size_t i = 0; i < far_previous_.size(); ++i) {
+        if (far_previous_[i] && (i >= far_.size() || !far_[i] || cdlod_.page_ready(far_[i]->page))) {
+            retire_far(std::move(*far_previous_[i]));
+            far_previous_[i].reset();
+        }
+    }
+    // Stream fades: new tiles fade in, removed ones out (then retire).
+    const float step = std::max(dt_s, 0.0F) / terrain_fade_seconds;
+    const bool blend = far_drawn();
+    for (auto& [coord, tile] : tiles_) {
+        tile.presence = blend ? std::min(tile.presence + step, 1.0F) : 1.0F;
+    }
+    for (auto it = fading_.begin(); it != fading_.end();) {
+        it->second.presence -= step;
+        if (!blend || it->second.presence <= 0.0F) {
+            retire_tile(std::move(it->second));
+            it = fading_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::erase_if(retired_buffers_, [](auto& b) { return --b.first <= 0; });
+    std::erase_if(retired_descriptors_, [](auto& d) { return --d.first <= 0; });
+    attributes_.tick();
+    // New texture arrays: new views and slices.
+    if (textures_ && textures_->poll()) refresh_material(true);
     if (gpu_tiles_) gpu_tiles_->tick();
 }
 
 void TerrainPass::remove_tile(const glm::ivec2& coord) {
     if (auto it = tiles_.find(coord); it != tiles_.end()) {
-        retired_.emplace_back(3, std::move(it->second));
+        if (far_drawn() && it->second.page) {
+            fading_.emplace_back(coord, std::move(it->second));
+        } else {
+            retire_tile(std::move(it->second));
+        }
         tiles_.erase(it);
+    }
+}
+
+void TerrainPass::set_lod(const terrain::CdlodConfig& config) {
+    terrain::CdlodConfig c = config;
+    // The lattice follows the tiles actually loaded.
+    c.tile_size_m = lod_config_.tile_size_m;
+    c.tile_resolution = lod_config_.tile_resolution;
+    if (c.lod_distance_ratio == lod_config_.lod_distance_ratio &&
+        c.morph_start == lod_config_.morph_start &&
+        c.view_distance_m == lod_config_.view_distance_m && c.far_field == lod_config_.far_field) {
+        return;
+    }
+    lod_config_ = c;
+    lod_levels_ = terrain::cdlod_levels(lod_config_);
+}
+
+std::expected<void, core::Error>
+TerrainPass::set_far_level(std::uint32_t index, const terrain::FarFieldStreamer::Level& level,
+                           const rhi::TransferContext& transfer) {
+    const terrain::Heightmap& map = level.map;
+    if (device_ == nullptr) return fail("terrain pass: not created");
+    if (!map.valid()) return fail("terrain pass: invalid far-field level");
+    if (index >= 4) return fail("terrain pass: far-field level index out of range");
+    FarLevel far;
+    auto image = rhi::upload_device_image(*allocator_, transfer, map.heights.data(),
+                                          map.heights.size() * sizeof(float),
+                                          {map.resolution, map.resolution}, VK_FORMAT_R32_SFLOAT);
+    if (!image) return std::unexpected(image.error());
+    far.image = std::move(*image);
+    auto view = rhi::create_image_view(device_->handle(), far.image.handle(), VK_FORMAT_R32_SFLOAT);
+    if (!view) return std::unexpected(view.error());
+    far.view = std::move(*view);
+    const auto page = cdlod_.acquire_page(far.view.handle(), level.placement.origin,
+                                          static_cast<float>(level.placement.step),
+                                          map.resolution);
+    if (!page) return fail("terrain pass: no free height page for a far-field level");
+    far.page = *page;
+    if (far_.size() <= index) far_.resize(index + 1);
+    if (far_previous_.size() <= index) far_previous_.resize(index + 1);
+    if (far_[index]) {
+        // Drawn until the new level is ready (an unready middle one goes).
+        if (!far_previous_[index]) {
+            far_previous_[index] = std::move(far_[index]);
+        } else {
+            retire_far(std::move(*far_[index]));
+        }
+    }
+    far_[index] = std::move(far);
+    return {};
+}
+
+void TerrainPass::retire_far(FarLevel&& level) {
+    cdlod_.release_page(level.page);
+    retired_far_.emplace_back(3, std::move(level));
+}
+
+void TerrainPass::clear_far_levels() {
+    for (auto* levels : {&far_, &far_previous_}) {
+        for (std::optional<FarLevel>& f : *levels) {
+            if (f) retire_far(std::move(*f));
+        }
+        levels->clear();
     }
 }
 
@@ -317,67 +406,95 @@ std::vector<TerrainHeightTile> TerrainPass::height_tiles(const glm::vec2& centre
     return out;
 }
 
-void TerrainPass::collect_chunks(const glm::mat4& cull_view_proj, const glm::vec3& camera_pos,
-                                 const glm::vec3& anchor, std::vector<TileDraws>& out) const {
-    const auto planes = frustum_planes(cull_view_proj);
-    out.clear();
-    for (const auto& [coord, tile] : tiles_) {
-        // Tile (0,0) is centred on the anchor; neighbours continue the grid.
-        const float tsize = tile.tile_size_m;
-        const glm::vec3 origin(anchor.x + (static_cast<float>(coord.x) - 0.5F) * tsize, anchor.y,
-                               anchor.z + (static_cast<float>(coord.y) - 0.5F) * tsize);
-
-        const std::uint32_t chunks = glm::max((tile.resolution - 1) / chunk_quads, 1U);
-        const float chunk_size = tsize / static_cast<float>(chunks);
-        const float skirt = glm::max((tile.max_height - tile.min_height) * 0.05F, 1.0F);
-
-        TileDraws draws;
-        draws.tile = &tile;
-        for (std::uint32_t cz = 0; cz < chunks; ++cz) {
-            for (std::uint32_t cx = 0; cx < chunks; ++cx) {
-                const glm::vec2 corner(origin.x + static_cast<float>(cx) * chunk_size,
-                                       origin.z + static_cast<float>(cz) * chunk_size);
-                const glm::vec3 mn(corner.x, origin.y + tile.min_height - skirt, corner.y);
-                const glm::vec3 mx(corner.x + chunk_size, origin.y + tile.max_height,
-                                   corner.y + chunk_size);
-                if (!aabb_visible(planes, mn, mx)) continue;
-
-                const glm::vec2 centre = corner + chunk_size * 0.5F;
-                const float dist = glm::length(centre - glm::vec2(camera_pos.x, camera_pos.z));
-                const float ratio = glm::max(dist / (chunk_size * 2.0F), 1.0F);
-                const auto lod = glm::min(static_cast<std::uint32_t>(std::log2(ratio)),
-                                          lod_count - 1);
-
-                ChunkDraw draw;
-                draw.chunk = glm::vec4(corner, chunk_size, skirt);
-                const float uv_scale = 1.0F / static_cast<float>(chunks);
-                draw.region = glm::vec4(static_cast<float>(cx) * uv_scale,
-                                        static_cast<float>(cz) * uv_scale, uv_scale,
-                                        tsize / static_cast<float>(tile.resolution - 1));
-                draw.lod = lod;
-                draws.chunks.push_back(draw);
-            }
-        }
-        if (!draws.chunks.empty()) out.push_back(std::move(draws));
+bool TerrainPass::prepare_frame(const glm::mat4& view_proj, const glm::vec3& camera_pos,
+                                const glm::vec3& anchor, const glm::mat4* shadow_cull) {
+    buckets_.clear();
+    if (!far_descriptor_ready_) {
+        // Descriptor buffers keep pointers to this pass's functions and
+        // layout, so they are made once the pass is in its final place.
+        // The far field shades with the layered material too (set 0 like a
+        // tile's: the shared material and texture arrays, default paint and
+        // attributes).
+        auto db = make_far_descriptor();
+        if (!db) return false;
+        far_descriptor_ = std::move(*db);
+        far_descriptor_ready_ = true;
     }
+    cdlod_.pick_builds(); // pages acquired since tick() build this frame too
+    std::vector<TerrainCdlod::NearTile> near;
+    for (const auto& [coord, tile] : tiles_) {
+        if (!tile.page) continue;
+        const Tile* drawn = &tile; // the replaced tile until this one's page is ready
+        if (const auto old = replaced_.find(coord);
+            !cdlod_.page_ready(*tile.page) && old != replaced_.end()) {
+            drawn = &old->second;
+        }
+        near.push_back({coord, *drawn->page, tile.presence});
+        buckets_.emplace_back(*drawn->page, &drawn->descriptor);
+    }
+    for (const auto& [coord, tile] : fading_) {
+        if (!tile.page) continue;
+        near.push_back({coord, *tile.page, tile.presence});
+        buckets_.emplace_back(*tile.page, &tile.descriptor);
+    }
+    std::vector<std::uint32_t> far_slots;
+    if (lod_config_.far_field) {
+        for (std::size_t i = 0; i < far_.size(); ++i) {
+            if (!far_[i]) continue;
+            const bool fallback = !cdlod_.page_ready(far_[i]->page) &&
+                                  i < far_previous_.size() && far_previous_[i];
+            far_slots.push_back(fallback ? far_previous_[i]->page : far_[i]->page);
+        }
+    }
+    TerrainCdlod::FrameDesc desc;
+    desc.levels = lod_levels_;
+    desc.near_band = static_cast<float>(lod_levels_.quads_per_tile) * 0.25F;
+    desc.far_band_fraction = 0.125F;
+    desc.camera = camera_pos;
+    desc.anchor = anchor;
+    desc.tiles = near;
+    desc.far_slots = far_slots;
+    desc.view_proj = view_proj;
+    if (shadow_cull != nullptr) desc.shadow_cull_view_proj = *shadow_cull;
+    if (!cdlod_.prepare(desc)) return false;
+    buckets_.emplace_back(cdlod_far_bucket, &far_descriptor_);
+    return true;
 }
 
 void TerrainPass::add_to_graph(rhi::RenderGraph& graph, const renderer::GBufferTargets& gbuffer,
                                VkExtent2D extent, const glm::mat4& view_proj,
                                const glm::vec3& camera_pos, const glm::vec3& anchor,
-                               float snowline_m) {
+                               float snowline_m, float fov_y, const glm::mat4* shadow_cull) {
+    shadow_selected_ = false;
+    if (device_ == nullptr) return; // creation failed (logged)
     // GPU tile synthesis records its compute work into this frame (it is
     // independent of the draws below and of the GBuffer).
     if (gpu_tiles_) gpu_tiles_->add_to_graph(graph);
-    if (tiles_.empty()) return;
-
-    collect_chunks(view_proj, camera_pos, anchor, frame_draws_);
-    if (frame_draws_.empty()) return;
+    // Attribute bakes of newly adopted tiles, recorded before the draws that
+    // sample them (the bake leaves its images shader-readable).
+    if (attributes_.pending()) {
+        graph.add_pass("terrain_attributes", rhi::PassType::compute)
+            .execute([this](rhi::PassContext& ctx) { attributes_.record(ctx.cmd()); });
+    }
+    if (tiles_.empty() && !far_drawn()) return;
+    if (!prepare_frame(view_proj, camera_pos, anchor, shadow_cull)) return;
+    cdlod_.add_select(graph);
+    shadow_selected_ = shadow_cull != nullptr;
 
     const GBufferTargets t = gbuffer;
-    const glm::mat4 vp = view_proj;
-    const float origin_y = anchor.y;
+    const TerrainCdlod::Outputs out = cdlod_.outputs();
+    TerrainDrawPush base{};
+    base.view_proj = TerrainCdlod::relative(view_proj, camera_pos);
+    base.prev_view_proj = TerrainCdlod::relative(t.motion.prev_view_proj, camera_pos);
+    base.camera = glm::vec4(camera_pos, snowline_m);
+    const float pixel_angle =
+        2.0F * std::tan(0.5F * fov_y) / static_cast<float>(std::max(extent.height, 1U));
+    base.shade = glm::vec4(k_rock_slope, pixel_angle, 0.0F, 0.0F);
+    base.motion = glm::vec4(t.motion.jitter_ndc, 0.0F, 0.0F);
     graph.add_pass("terrain", rhi::PassType::graphics)
+        .reads(out.draws, rhi::ResourceUsage::buffer_read_indirect)
+        .reads(out.patches, rhi::ResourceUsage::buffer_read_vertex)
+        .reads(out.offsets, rhi::ResourceUsage::buffer_read_vertex)
         .writes(t.albedo, rhi::ResourceUsage::color_attachment)
         .writes(t.normal, rhi::ResourceUsage::color_attachment)
         .writes(t.material, rhi::ResourceUsage::color_attachment)
@@ -385,7 +502,7 @@ void TerrainPass::add_to_graph(rhi::RenderGraph& graph, const renderer::GBufferT
         .writes(t.emissive, rhi::ResourceUsage::color_attachment)
         .writes(t.velocity, rhi::ResourceUsage::color_attachment)
         .writes(t.depth, rhi::ResourceUsage::depth_attachment)
-        .execute([this, t, extent, vp, origin_y, snowline_m](rhi::PassContext& ctx) {
+        .execute([this, t, extent, base](rhi::PassContext& ctx) {
             const VkCommandBuffer cmd = ctx.cmd();
             const auto color_attachment = [](VkImageView view) {
                 VkRenderingAttachmentInfo ai{};
@@ -429,26 +546,12 @@ void TerrainPass::add_to_graph(rhi::RenderGraph& graph, const renderer::GBufferT
             vkCmdSetScissor(cmd, 0, 1, &scissor);
 
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_.handle());
-
-            for (const TileDraws& draws : frame_draws_) {
-                draws.tile->descriptor.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                            pipeline_.layout(), 0);
-                const float texel_uv = 1.0F / static_cast<float>(draws.tile->resolution);
-                for (const ChunkDraw& draw : draws.chunks) {
-                    TerrainPushConstants push{};
-                    push.view_proj = vp;
-                    push.chunk = draw.chunk;
-                    push.region = draw.region;
-                    push.shade = glm::vec4(static_cast<float>(chunk_quads), texel_uv,
-                                           snowline_m, 0.72F);
-                    push.misc = glm::vec4(origin_y, 0.0F, 0.0F, 0.0F);
-                    push.prev_view_proj = t.motion.prev_view_proj;
-                    push.motion = glm::vec4(t.motion.jitter_ndc, 0.0F, 0.0F);
-                    vkCmdPushConstants(cmd, pipeline_.layout(), kStages, 0, sizeof(push), &push);
-                    vkCmdBindIndexBuffer(cmd, lods_[draw.lod].buffer.handle(), 0,
-                                         VK_INDEX_TYPE_UINT32);
-                    vkCmdDrawIndexed(cmd, lods_[draw.lod].count, 1, 0, 0, 0);
-                }
+            for (const auto& [bucket, set] : buckets_) {
+                cdlod_.bind(cmd, pipeline_.layout(), *set);
+                TerrainDrawPush push = base;
+                push.draw = glm::uvec4(cdlod_view_camera, bucket, 0U, 0U);
+                vkCmdPushConstants(cmd, pipeline_.layout(), kStages, 0, sizeof(push), &push);
+                cdlod_.draw(cmd, cdlod_view_camera, bucket);
             }
             vkCmdEndRendering(cmd);
         });

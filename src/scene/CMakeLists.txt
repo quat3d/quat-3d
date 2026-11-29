@@ -5,6 +5,7 @@
 # ---------------------------------------------------------------------------
 add_library(engine_scene STATIC
     gltf/mesh.cpp
+    gltf/mesh_lod.cpp
     gltf/material.cpp
     gltf/skin_animation.cpp
     gltf/clip_compression.cpp
@@ -29,7 +30,9 @@ add_library(engine_scene STATIC
     component_json.cpp
     component_json_common.cpp
     component_registry.cpp
+    field_table.cpp
     lens_json.cpp
+    terrain_material_json.cpp
     particle_json.cpp
     script_component.cpp
     scene_snapshot.cpp
@@ -37,12 +40,20 @@ add_library(engine_scene STATIC
     material_override.cpp
     render_settings_json.cpp
     physics_settings.cpp
+    weather_api.cpp
     weather_json.cpp
     weather_frame.cpp
     audio_system.cpp
     primitives.cpp
     primitive_resolve.cpp
     scatter.cpp
+    scatter_place.cpp
+    scatter_curve.cpp
+    scatter_surface.cpp
+    scatter_mask.cpp
+    scatter_brush.cpp
+    scatter_system.cpp
+    scatter_json.cpp
     terrain_edits.cpp
     instanced_mesh.cpp
     instanced_mesh_resolve.cpp
@@ -61,7 +72,13 @@ add_library(engine_scene STATIC
     season_api.cpp
     sun_source.cpp
     bounds.cpp
-    view_clip.cpp)
+    view_clip.cpp
+    dynamic_mesh_store.cpp
+    dynamic_mesh_upload.cpp
+    dynamic_mesh_resolve.cpp
+    dynamic_mesh_api.cpp
+    dynamic_mesh_physics.cpp
+    geometry_spec.cpp)
 # EnTT is PUBLIC: components.hpp exposes entt types (Parent/Children) to consumers.
 # engine_renderer is PUBLIC: scene.hpp's RenderCollectSystem fills a renderer
 # DrawItem list (no cycle — the renderer does not depend on the scene).
@@ -69,7 +86,7 @@ add_library(engine_scene STATIC
 # handle and the glTF loader extracts skins.
 target_link_libraries(engine_scene PUBLIC
     engine_flags engine_input engine_asset engine_rhi engine_renderer engine_animation engine_physics
-    engine_terrain engine_nav engine_audio engine_weather engine_astro engine_spline EnTT::EnTT)
+    engine_terrain engine_nav engine_audio engine_weather engine_astro engine_spline engine_geometry EnTT::EnTT)
 # fastgltf and stb (image decode) are implementation details of the loader.
 # nlohmann_json is PUBLIC: component_json.hpp exposes JSON values (the codec
 # shared by scene files and the remote-control API).
@@ -78,6 +95,14 @@ target_link_libraries(engine_scene PRIVATE fastgltf::fastgltf engine_gltf_io)
 target_include_directories(engine_scene SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 target_include_directories(engine_scene PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_include_directories(engine_scene PUBLIC ${ENGINE_PUBLIC_INCLUDE})
+# Scatter placement (R9.2 / R9.5) is bit-identical on every platform, like
+# engine_spline: no floating-point contraction (FMA fusion, which clang
+# enables by default on arm64). MSVC's default /fp:precise does not contract.
+if(NOT MSVC)
+    set_source_files_properties(scatter.cpp scatter_place.cpp scatter_curve.cpp scatter_surface.cpp
+        scatter_mask.cpp scatter_brush.cpp scatter_system.cpp
+        PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
 # Codec components (ROADMAP S9): one file per component in codec/, each
 # defining engine::scene::codec::register_<file stem>(ComponentRegistry&). The
 # call list is generated from the directory: a new component is a new file.
@@ -87,7 +112,8 @@ quat_generate_registration(engine_scene
     TEMPLATE  ${CMAKE_CURRENT_SOURCE_DIR}/engine_components.cpp.in
     OUTPUT    ${CMAKE_CURRENT_BINARY_DIR}/generated/engine_components.cpp
     DECLARE   "[[nodiscard]] std::expected<void, core::Error> register_@NAME@(ComponentRegistry& registry)"
-    CALL      "    keep_first(codec::register_@NAME@(registry))")
+    CALL      "    keep_first(codec::register_@NAME@(registry))"
+    INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/src)
 
 # engine_gltf_io — glTF parse + validation, EXT_meshopt_compression decoding
 # and buffer access (src/scene/gltf/gltf_io.hpp): fastgltf only, no ECS or

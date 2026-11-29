@@ -27,6 +27,12 @@ The version is written in three places, and all three match the tag:
 - `version` in `tools/quat-mcp/Cargo.toml`, plus `Cargo.lock`. Run
   `cargo update -p quat-mcp` after the edit.
 
+The in-tree games' `"engine"` ranges (`games/*/game.json`,
+`examples/sdk-consumer/game.json`) must accept the new version, or the
+samples and the packaged coin-collector refuse to boot. Widen them in the
+same PR. `GameProjectFormat2.InTreeGamesAcceptThisEngine` fails when one
+does not.
+
 ## Tags
 
 | Tag | Meaning |
@@ -124,7 +130,7 @@ notes. A prerelease without a notes file gets the generated notes only.
    4. Validates the tag.
    5. Packages the build with `scripts/package-release.sh`:
       - `quat-mcp` goes next to the game, or into
-        `Quat3D.app/Contents/MacOS/` on macOS;
+        `quat-3d.app/Contents/MacOS/` on macOS;
       - `LICENSE` goes in every archive;
       - so does a `THIRD_PARTY_NOTICES.md`, written by
         `scripts/third-party-notices.sh`. It is the repository's summary,

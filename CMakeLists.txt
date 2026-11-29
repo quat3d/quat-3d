@@ -43,7 +43,7 @@ if(ENGINE_VALIDATE_SHADERS)
 endif()
 
 project(quat_3d
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Modular data-driven C++23 game engine"
     LANGUAGES CXX)
 
@@ -101,6 +101,18 @@ else()
     target_compile_options(engine_flags INTERFACE
         $<BUILD_INTERFACE:-Wall -Wextra -Wshadow>
         -fno-exceptions -fno-rtti)
+endif()
+
+# Warnings as errors for first-party code (CI turns it on on every OS; see
+# docs/DEVELOPMENT.md, "CI"). Only engine_flags carries it, so vcpkg ports,
+# FetchContent dependencies and the third-party TUs below (-w) are unaffected.
+# Off by default so a newer local compiler's new warning never blocks a build.
+option(ENGINE_WERROR "Treat compiler warnings as errors in first-party targets" OFF)
+if(ENGINE_WERROR)
+    # BUILD_INTERFACE, like the warning levels above: never exported to SDK
+    # consumers (their code is not ours to fail on warnings).
+    target_compile_options(engine_flags INTERFACE
+        $<BUILD_INTERFACE:$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>>)
 endif()
 
 # Third-party implementation TUs (VMA, stb, miniaudio, vendored backends) are
@@ -228,6 +240,7 @@ add_subdirectory(src/geometry)
 add_subdirectory(src/physics)
 add_subdirectory(src/scene)
 add_subdirectory(src/script)
+add_subdirectory(src/game)
 add_subdirectory(src/cook)
 add_subdirectory(src/terrain)
 add_subdirectory(src/weather)
@@ -271,3 +284,14 @@ endif()
 # package, the toolchain file and the SDK tools. See docs/sdk.md.
 # ---------------------------------------------------------------------------
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Quat3dInstall.cmake)
+
+# ---------------------------------------------------------------------------
+# In-tree samples (ROADMAP P4 / G17.1): leaves built like games in their own
+# repositories, against the quat3d:: targets and Quat3dGame.cmake only. The
+# engine never depends on them (layering_check); CI also configures with
+# QUAT_BUILD_SAMPLES=OFF to prove it.
+# ---------------------------------------------------------------------------
+option(QUAT_BUILD_SAMPLES "Build the in-tree sample games" ${PROJECT_IS_TOP_LEVEL})
+if(QUAT_BUILD_SAMPLES)
+    add_subdirectory(games/coin-collector)
+endif()

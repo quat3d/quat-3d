@@ -43,8 +43,13 @@ Paint channels, one RGBA8 texel per height texel:
 | `soil` | garden soil (blue) |
 | `grass` | grass-density mask (alpha; 1 = full density, the default; 0 = none) |
 
-The terrain shader blends the painted materials over its procedural grass /
-rock splat (under the snow). The grass pass multiplies the mask into its
+The layered terrain material (R26.1, `terrain` component `material`) gives
+each channel a painted-only layer in every preset: `dirt` the path dirt,
+`gravel` the rock texture set at pebble scale, `soil` dark garden loam. Paint
+replaces the rule-placed layers below its topmost painted layer, so painted
+ground stays under the snow. A height edit re-bakes the tile's curvature /
+flow attributes (and its neighbours'), so a carved ditch collects water and
+bare ground the way a natural gully does. The grass pass multiplies the mask into its
 slope fade (`grass_ground_keep` = slope keep × mask): a painted-out path thins
 the way a steep slope does — blades shrink, then drop, with no hard edge —
 and ground a `flatten` levels regains the density its slope had faded away.

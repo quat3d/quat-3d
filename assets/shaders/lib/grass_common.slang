@@ -33,7 +33,7 @@ public struct GrassParams {
     public float4   look;           // x colour variation, y dry fraction, z root tint, w 1 = GBuffer bound (root tint)
     public float4   dry_color;      // rgb dry tip colour, w min blade width (px)
     public float4   footprint;      // x pixels per metre at 1 m (0 = off), y mean blade width, z ground cover near, w far
-    public float4   cover_color;    // rgb thatch colour (ground cover near the camera)
+    public float4   cover_color;    // rgb thatch colour (ground cover near the camera), w blade translucency
     public float4   far_color;      // rgb the blades' mean colour (ground cover at the radius)
     public float4x4 inv_view_proj;  // inverse of view_proj (GBuffer depth -> world)
     public float4   screen;         // xy render extent (px), zw 1 / extent
@@ -139,8 +139,9 @@ public Clump grass_clump(GrassParams p, float2 xz) {
 }
 
 // Ground height + normal at world XZ from up to four terrain height tiles
-// (the terrain pass's uv convention and central-difference normal), else the
-// flat ground. False where there is no ground to grow on.
+// (texel i at i * metres-per-texel, as engine::terrain::Heightmap::sample,
+// physics and the CDLOD terrain place them, and a central-difference
+// normal), else the flat ground. False where there is no ground to grow on.
 float sample_height_tile(Texture2D h0, Texture2D h1, Texture2D h2, Texture2D h3,
                          SamplerState s, uint tile, float2 uv) {
     switch (tile) {
@@ -173,8 +174,9 @@ public bool grass_ground_at(GrassParams p, Texture2D h0, Texture2D h1, Texture2D
         const float4 rect = p.tile_rect[k];
         const float2 local = xz - rect.xy;
         if (all(local >= 0.0) && all(local <= rect.z)) {
-            const float2 uv = local / rect.z;
-            const float du = p.tile_info[k].x;
+            // Texel centres: texel i of the res texels sits at i * size / (res - 1).
+            const float du = p.tile_info[k].x; // 1 / res
+            const float2 uv = local / rect.z * (1.0 - du) + 0.5 * du;
             const float mpt = p.tile_info[k].y;
             height = rect.w + sample_height_tile(h0, h1, h2, h3, s, k, uv);
             const float hl = sample_height_tile(h0, h1, h2, h3, s, k, uv - float2(du, 0.0));

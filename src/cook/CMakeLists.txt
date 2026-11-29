@@ -6,13 +6,17 @@
 add_library(engine_cook STATIC
     gltf_access.cpp
     gltf_cooker.cpp
+    lod_extension.cpp
     mesh_cook.cpp
+    mesh_lods.cpp
     mesh_simplify.cpp
     mesh_streams.cpp
+    terrain_layer.cpp
     texture_encode.cpp)
 target_link_libraries(engine_cook PUBLIC engine_flags)
 target_link_libraries(engine_cook PRIVATE
-    engine_image engine_gltf_io fastgltf::fastgltf KTX::ktx meshoptimizer::meshoptimizer)
+    engine_image engine_gltf_io fastgltf::fastgltf KTX::ktx meshoptimizer::meshoptimizer glm::glm
+    nlohmann_json::nlohmann_json)
 target_include_directories(engine_cook PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 target_include_directories(engine_cook PRIVATE ${PROJECT_SOURCE_DIR}/src)
 

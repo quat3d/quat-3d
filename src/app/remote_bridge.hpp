@@ -34,6 +34,9 @@
 //                        to render this frame from, if one is pending
 //   record_capture()     after the frame's graph is recorded: copies the
 //                        final scene image for pending screenshots
+//   release_retired()    right after the frame slot's fence wait: frees the
+//                        material and dynamic-mesh buffers no frame in
+//                        flight reads any more
 //   on_frame_complete()  right after the frame slot's fence wait: hands the
 //                        slot's readback to a background PNG encoder
 //
@@ -88,6 +91,7 @@ class ShaderHotReload;
 } // namespace engine::rhi
 namespace engine::scene {
 class MaterialOverrideStore;
+class DynamicMeshStore;
 }
 namespace engine::script {
 class ScriptRuntime;
@@ -103,6 +107,8 @@ class EditorLayer;
 #endif
 
 namespace quat::app {
+
+class ModuleRuntime;
 
 class InputRuntime;
 struct OpenGame;
@@ -154,6 +160,8 @@ struct RemoteBridgeTargets {
     engine::renderer::RenderSettings* render_settings = nullptr;
     // The renderer's per-entity derived materials (A8), resolved in poll().
     engine::scene::MaterialOverrideStore* material_overrides = nullptr;
+    // The renderer's runtime-generated meshes (R23.2), resolved in poll().
+    engine::scene::DynamicMeshStore* dynamic_meshes = nullptr;
     // The renderer's wind clock (R13.1): weather.get wind queries match the
     // field the frame draws.
     std::function<engine::weather::WindAdvection()> wind_clock;
@@ -162,6 +170,8 @@ struct RemoteBridgeTargets {
     std::function<void()> reset_temporal;
     // Input actions and the user's rebinding file (G5): input.* (may be null).
     InputRuntime* input = nullptr;
+    // Game modules (G17.1): their methods join the endpoint (may be null).
+    const ModuleRuntime* modules = nullptr;
     // Width / height of the scene view (camera.rig.frame).
     std::function<float()> view_aspect;
     // Gameplay scripts (G7): script.* statuses and reloads (may be null).
@@ -204,6 +214,7 @@ public:
     ~RemoteBridge();
 
     void poll();
+    void release_retired();
     void record_capture(VkCommandBuffer cmd, std::uint32_t frame_slot, const CaptureSource& source);
     void on_frame_complete(std::uint32_t frame_slot);
 

@@ -25,7 +25,7 @@ constexpr std::uint32_t      kGroupSize = 8; // numthreads of both shaders
 // would over-occlude with the nearest-depth reduction.
 constexpr float kMaxDepthMip = 4.0F;
 
-// Mirrors GtaoConstants in gtao.slang (std140, 224 bytes).
+// Mirrors GtaoConstants in gtao.slang (std140, 288 bytes).
 struct GtaoConstants {
     glm::mat4 view{1.0F};
     glm::mat4 inv_view{1.0F};
@@ -34,9 +34,14 @@ struct GtaoConstants {
     glm::vec4 params0{0.0F};
     glm::vec4 params1{0.0F};
     glm::vec4 params2{0.0F};
-    glm::vec4 params3{0.0F};
+    glm::vec4 params3{0.0F};   // x bent normals, y snow (0 = off)
+    // R13.2: the rain-occlusion map's frame, packed as in lighting.slang.
+    glm::vec4 rain_origin{0.0F}; // xyz origin, w half extent (m)
+    glm::vec4 rain_u{0.0F};      // xyz axis u, w depth range (m)
+    glm::vec4 rain_v{0.0F};      // xyz axis v, w depth bias
+    glm::vec4 rain_fall{0.0F};   // xyz fall direction, w resolution
 };
-static_assert(sizeof(GtaoConstants) == 224, "must match gtao.slang GtaoConstants");
+static_assert(sizeof(GtaoConstants) == 288, "must match gtao.slang GtaoConstants");
 
 // Mirrors DenoiseParams in gtao_denoise.slang.
 struct GtaoDenoisePush {
@@ -44,13 +49,14 @@ struct GtaoDenoisePush {
     float unused = 0.0F;
 };
 
-constexpr std::array<rhi::BindingRequest, 6> kMainResources{{
+constexpr std::array<rhi::BindingRequest, 7> kMainResources{{
     {"g_consts", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_hiz", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_normal", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_point", VK_DESCRIPTOR_TYPE_SAMPLER},
     {"g_ao_out", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_edges_out", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {"g_rain_occlusion", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
 constexpr std::array<rhi::BindingRequest, 3> kDenoiseResources{{
     {"g_ao_in", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
@@ -115,6 +121,19 @@ build_pipeline(const rhi::Device& device, const rhi::DescriptorBufferFunctions& 
     return c;
 }
 
+// R13.2: the snow cover's share of the constants; snow stays 0 (off) without
+// a map or any snow.
+void pack_snow(GtaoConstants& c, const GtaoSnowCover& snow) {
+    const float amount = std::isfinite(snow.snow) ? std::clamp(snow.snow, 0.0F, 1.0F) : 0.0F;
+    if (!snow.occlusion.valid() || amount <= 0.0F) return;
+    const weather::RainOcclusionFrame& f = snow.frame;
+    c.params3.y = amount;
+    c.rain_origin = {f.origin, f.half_extent_m};
+    c.rain_u = {f.axis_u, f.depth_m};
+    c.rain_v = {f.axis_v, weather::rain_occlusion_bias(f)};
+    c.rain_fall = {f.fall, static_cast<float>(f.resolution)};
+}
+
 } // namespace
 
 std::expected<GtaoPass, core::Error> GtaoPass::create(const rhi::Device& device,
@@ -138,8 +157,8 @@ std::expected<GtaoPass, core::Error> GtaoPass::create(const rhi::Device& device,
     out.main_layout_ = std::move(main->layout);
     out.main_pipeline_ = std::move(main->pipeline);
     const auto& mb = main->bindings;
-    out.main_slots_ = {mb[0].binding, mb[1].binding, mb[2].binding,
-                       mb[3].binding, mb[4].binding, mb[5].binding};
+    out.main_slots_ = {mb[0].binding, mb[1].binding, mb[2].binding, mb[3].binding,
+                       mb[4].binding, mb[5].binding, mb[6].binding};
 
     auto denoise = build_pipeline(device, out.db_fns_, cache,
                                   cooked_shader_dir + "/gtao_denoise.spv", kDenoiseResources,
@@ -170,7 +189,8 @@ std::expected<GtaoPass, core::Error> GtaoPass::create(const rhi::Device& device,
 std::expected<rhi::ResourceHandle, core::Error>
 GtaoPass::add_to_graph(rhi::RenderGraph& graph, const HiZTargets& hiz, rhi::ResourceHandle normal,
                        VkExtent2D extent, const glm::mat4& view, const glm::mat4& projection,
-                       const GtaoSettings& settings, std::uint32_t frame_index) {
+                       const GtaoSettings& settings, std::uint32_t frame_index,
+                       const GtaoSnowCover& snow) {
     if (device_ == nullptr) return fail("gtao pass: not created");
     const GtaoSettings s = settings.sanitized();
     const bool perspective = projection[2][3] == -1.0F && projection[3][3] == 0.0F;
@@ -195,7 +215,12 @@ GtaoPass::add_to_graph(rhi::RenderGraph& graph, const HiZTargets& hiz, rhi::Reso
             dd = std::move(*dn);
         }
     }
-    const GtaoConstants c = make_constants(view, projection, extent, s, frame_index);
+    GtaoConstants c = make_constants(view, projection, extent, s, frame_index);
+    pack_snow(c, snow);
+    // Without snow the rain-map slot holds the pyramid, never sampled then
+    // (as the lighting pass binds a stand-in for an absent map).
+    const bool has_snow = c.params3.y > 0.0F;
+    const rhi::ResourceHandle rain = has_snow ? snow.occlusion : hiz.pyramid;
     std::memcpy(constants_.mapped(), &c, sizeof(c));
     if (auto f = constants_.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
 
@@ -208,16 +233,19 @@ GtaoPass::add_to_graph(rhi::RenderGraph& graph, const HiZTargets& hiz, rhi::Reso
     const std::uint32_t gx = (extent.width + kGroupSize - 1) / kGroupSize;
     const std::uint32_t gy = (extent.height + kGroupSize - 1) / kGroupSize;
 
-    (void)graph.add_pass("gtao", rhi::PassType::compute)
-        .reads(hiz.pyramid, rhi::ResourceUsage::sampled_compute)
+    auto main = graph.add_pass("gtao", rhi::PassType::compute);
+    main.reads(hiz.pyramid, rhi::ResourceUsage::sampled_compute)
         .reads(normal, rhi::ResourceUsage::sampled_compute)
         .writes(raw, rhi::ResourceUsage::storage_write)
-        .writes(edges, rhi::ResourceUsage::storage_write)
-        .execute([this, pyramid = hiz.pyramid, normal, raw, edges, gx, gy](rhi::PassContext& ctx) {
+        .writes(edges, rhi::ResourceUsage::storage_write);
+    if (has_snow) main.reads(rain, rhi::ResourceUsage::sampled_compute);
+    (void)main.execute([this, pyramid = hiz.pyramid, normal, raw, edges, rain, gx,
+                        gy](rhi::PassContext& ctx) {
             constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             rhi::DescriptorBuffer& d = main_descriptor_;
             d.write_sampled_image(main_slots_.hiz, ctx.resolve(pyramid).view, ro);
             d.write_sampled_image(main_slots_.normal, ctx.resolve(normal).view, ro);
+            d.write_sampled_image(main_slots_.rain, ctx.resolve(rain).view, ro);
             d.write_storage_image(main_slots_.ao_out, ctx.resolve(raw).view,
                                   VK_IMAGE_LAYOUT_GENERAL);
             d.write_storage_image(main_slots_.edges_out, ctx.resolve(edges).view,

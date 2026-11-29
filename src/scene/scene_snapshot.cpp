@@ -1,12 +1,14 @@
 #include "engine/scene/scene_snapshot.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
-#include <type_traits>
+#include <utility>
 
-#include <entt/entity/registry.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "engine/scene/component_registry.hpp"
+#include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_changes.hpp"
 
@@ -18,19 +20,35 @@ namespace {
     return std::unexpected(core::Error{std::move(what)});
 }
 
-template <typename... Ts, typename F>
-void for_each_component(ComponentList<Ts...> /*list*/, F&& f) {
-    (f.template operator()<Ts>(), ...);
+// The scene structure no codec owns: the hierarchy (Name is set and
+// Parent / Children rebuilt by Duplicate itself), and the bindings the mesh,
+// primitive and dynamic-mesh components resolve to (MeshRenderer, and
+// SkinnedMesh for a skinned glTF mesh).
+template <typename T>
+void copy_all(const entt::registry& from, entt::registry& to) {
+    for (const auto [e, component] : from.view<const T>().each()) to.emplace<T>(e, component);
 }
 
-// Clears what belongs to the session that created it, not to the authored
-// scene (see capture_scene / duplicate_entity).
-void clear_audio_runtime(scene::AudioSource& src) {
-    src.command = scene::AudioCommand::none;
-    src.state = audio::Playback::stopped;
-    src.started = false;
-    src.sound = audio::invalid_sound;
-    src.resolved = 0;
+void copy_structure(const entt::registry& from, entt::registry& to) {
+    copy_all<scene::Name>(from, to);
+    copy_all<scene::Parent>(from, to);
+    copy_all<scene::Children>(from, to);
+    copy_all<scene::MeshRenderer>(from, to);
+    copy_all<scene::SkinnedMesh>(from, to);
+}
+
+template <typename T>
+void duplicate_one(entt::registry& r, entt::entity source, entt::entity copy) {
+    if (const T* c = r.try_get<T>(source)) {
+        const T value = *c; // copy first: emplacing may move the pool
+        r.emplace_or_replace<T>(copy, value);
+    }
+}
+
+// Every registered component, through its codec's snapshot hook.
+void copy_components(const entt::registry& from, entt::registry& to) {
+    const ComponentRegistry& components = component_registry();
+    for (std::size_t i = 0; i < components.size(); ++i) components.at(i).snapshot(from, to);
 }
 
 } // namespace
@@ -39,21 +57,14 @@ SceneSnapshot capture_scene(const scene::Scene& scene) {
     const entt::registry& r = scene.registry();
     SceneSnapshot snap;
 
-    // Every live entity, so even component-less ones survive the round trip.
+    // Every live entity, so even component-less ones survive the round trip,
+    // created with the same identifiers in the snapshot's registry.
     for (const entt::entity e : r.view<entt::entity>()) {
         snap.entities.push_back(e);
+        (void)snap.components.create(e);
     }
-
-    for_each_component(SnapshotComponents{}, [&]<typename T>() {
-        auto& out = snap.stored<T>();
-        for (const auto [e, component] : r.view<const T>().each()) {
-            out.emplace_back(e, component);
-        }
-    });
-    // Sounds belong to the session that made them: restored sources start
-    // without one (the audio system's sweep frees the play session's sounds)
-    // and play_on_start fires again on the next Play.
-    for (auto& [e, src] : snap.stored<scene::AudioSource>()) clear_audio_runtime(src);
+    copy_structure(r, snap.components);
+    copy_components(r, snap.components);
     snap.physics_settings = scene::physics_settings(r);
     return snap;
 }
@@ -70,12 +81,8 @@ void restore_scene(scene::Scene& scene, const SceneSnapshot& snapshot) {
     for (const entt::entity e : snapshot.entities) {
         (void)r.create(e);
     }
-
-    for_each_component(SnapshotComponents{}, [&]<typename T>() {
-        for (const auto& [e, component] : snapshot.stored<T>()) {
-            r.emplace<T>(e, component);
-        }
-    });
+    copy_structure(snapshot.components, r);
+    copy_components(snapshot.components, r);
     scene::physics_settings_mut(r) = snapshot.physics_settings; // gravity set during play reverts
 }
 
@@ -90,29 +97,12 @@ entt::entity duplicate_entity(scene::Scene& scene, entt::entity source) {
     }
     const entt::entity copy = scene.create_entity(label + " copy");
 
-    for_each_component(SnapshotComponents{}, [&]<typename T>() {
-        // Name is set above; hierarchy links are rebuilt through set_parent
-        // (the copy has no children of its own).
-        if constexpr (!std::is_same_v<T, scene::Name> && !std::is_same_v<T, scene::Parent> &&
-                      !std::is_same_v<T, scene::Children>) {
-            if (const T* c = r.try_get<T>(source)) {
-                const T value = *c; // copy first: emplacing may reallocate the pool
-                r.emplace_or_replace<T>(copy, value);
-            }
-        }
-    });
-
-    // Runtime state the copy must not share with its source.
-    if (auto* rb = r.try_get<scene::RigidBody>(copy)) rb->body = scene::RigidBody{}.body;
-    if (auto* j = r.try_get<scene::Joint>(copy)) j->constraint = scene::Joint{}.constraint;
-    if (auto* cc = r.try_get<scene::CharacterController>(copy)) {
-        const scene::CharacterController fresh;
-        cc->character = fresh.character;
-        cc->velocity = fresh.velocity;
-        cc->on_ground = fresh.on_ground;
-    }
-    if (auto* src = r.try_get<scene::AudioSource>(copy)) clear_audio_runtime(*src);
-    if (auto* net = r.try_get<scene::NetReplicated>(copy)) net->net_id = 0;
+    duplicate_one<scene::MeshRenderer>(r, source, copy);
+    duplicate_one<scene::SkinnedMesh>(r, source, copy);
+    // Every registered component; each codec resets what the copy must not
+    // share with its source.
+    const ComponentRegistry& components = component_registry();
+    for (std::size_t i = 0; i < components.size(); ++i) components.at(i).duplicate(r, source, copy);
 
     if (const auto* p = r.try_get<scene::Parent>(source); p != nullptr && p->entity != entt::null) {
         scene.set_parent(copy, p->entity);

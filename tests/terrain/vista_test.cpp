@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include "engine/terrain/far_field.hpp"
 #include "engine/terrain/generator.hpp"
 #include "engine/terrain/threads.hpp"
 #include "engine/terrain/vista_synth.hpp"
@@ -201,6 +202,16 @@ TEST_F(VistaTile, FarFieldRegionMatchesTheUnerodedTile) {
         ASSERT_TRUE(std::isfinite(h));
         ASSERT_LT(h, 1.3F * p.vista.relief_m);
     }
+    // The far field's default source (GeneratorFarField, through
+    // generate_region) draws the vista field for vista terrains.
+    const Heightmap via_region = generate_region(p, glm::vec2(-16000.0F), 32000.0F, 33);
+    EXPECT_EQ(via_region.heights, far.heights);
+    GeneratorFarField source;
+    FarFieldRequest request;
+    request.origin_m = glm::vec2(-16000.0F);
+    request.extent_m = 32000.0F;
+    request.resolution = 33;
+    EXPECT_EQ(source.generate(p, request, make_cancel_token()).get().heights, far.heights);
     // Classic params have no far field from this path.
     EXPECT_FALSE(generate_vista_region(TerrainParams{}, glm::vec2(0.0F), 100.0F, 9).valid());
 }

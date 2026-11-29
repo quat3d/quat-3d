@@ -8,12 +8,15 @@
 // precomputed from the CPU (WindFieldGpu.scales), so both sides evaluate the
 // same float operations; tests compare them. Keep the two in sync.
 
-// Mirrors engine::renderer::WindFieldGpu (std140 / push constants, 64 bytes).
+// Mirrors engine::renderer::WindFieldGpu (std140 / push constants, 112 bytes).
 public struct WindFieldGpu {
-    public float4 flow;   // xy unit heading (XZ), z mean speed m/s, w gustiness
-    public float4 layers; // x turbulence, y gust offset, z swirl offset, w swirl phase (wrapped)
-    public float4 scales; // x 1 / gust cell along, y 1 / gust cell across, z 1 / swirl cell, w unused
-    public float4 grid;   // xy world XZ of texel (0, 0)'s corner, z texel size m, w unused
+    public float4 flow;      // xy unit heading (XZ), z mean speed m/s, w gustiness
+    public float4 layers;    // x turbulence, yz swirl offset (cells, world X / Z), w swirl phase
+    public float4 lattice_a; // gust lattice fading out: xy heading, zw offset (cells along / across)
+    public float4 lattice_b; // gust lattice fading in
+    public float4 blend;     // x weight of lattice b, y 1 / sqrt((1 - x)^2 + x^2), zw unused
+    public float4 scales;    // x 1 / gust cell along, y 1 / gust cell across, z 1 / swirl cell, w unused
+    public float4 grid;      // xy world XZ of texel (0, 0)'s corner, z texel size m, w unused
 }
 
 static const uint WIND_WRAP = 1023u; // lattice period 1024 (k_wind_lattice_period)
@@ -77,6 +80,15 @@ float wind_value_noise3(float3 p, uint seed) {
     return wind_mix(lo, hi, w);
 }
 
+// The gust noise of one lattice (heading xy, offset zw), in [0, 1).
+float wind_gust_noise(WindFieldGpu p, float4 lattice, float2 xz) {
+    float along = xz.x * lattice.x + xz.y * lattice.y;
+    float across = xz.y * lattice.x - xz.x * lattice.y;
+    float2 g = float2(along * p.scales.x - lattice.z, across * p.scales.y - lattice.w);
+    return 0.65 * wind_value_noise2(g, 1u) +
+           0.35 * wind_value_noise2(g * 2.0 + float2(17.0, 29.0), 2u);
+}
+
 // The field at world (x, z), reference height: xyz = velocity m/s (y up),
 // w = gust multiplier on the mean wind.
 public float4 wind_field_sample(WindFieldGpu p, float2 xz) {
@@ -84,17 +96,20 @@ public float4 wind_field_sample(WindFieldGpu p, float2 xz) {
     float speed = p.flow.z;
     float gustiness = p.flow.w;
     float turbulence = p.layers.x;
-    float along = xz.x * dir.x + xz.y * dir.y;
-    float across = xz.y * dir.x - xz.x * dir.y;
 
-    float2 g = float2(along * p.scales.x - p.layers.y, across * p.scales.y);
-    float n = 0.65 * wind_value_noise2(g, 1u) +
-              0.35 * wind_value_noise2(g * 2.0 + float2(17.0, 29.0), 2u);
+    // Gust lattices anchored to the air (variance-preserving blend while a
+    // new heading fades in; R13.2).
+    float w = p.blend.x;
+    float dn = wind_gust_noise(p, p.lattice_b, xz) - 0.5;
+    if (w < 1.0) {
+        dn = ((wind_gust_noise(p, p.lattice_a, xz) - 0.5) * (1.0 - w) + dn * w) * p.blend.y;
+    }
+    float n = 0.5 + dn;
     float t = clamp((n - 0.5) * 3.5714286, 0.0, 1.0);
     float front = t * t * (3.0 - 2.0 * t);
     float gust = 1.0 + gustiness * (1.6 * front - 0.35);
 
-    float3 q = float3(along * p.scales.z - p.layers.z, across * p.scales.z, p.layers.w);
+    float3 q = float3(xz.x * p.scales.z - p.layers.y, xz.y * p.scales.z - p.layers.z, p.layers.w);
     float sx = wind_value_noise3(q, 3u) * 2.0 - 1.0;
     float sz = wind_value_noise3(q, 4u) * 2.0 - 1.0;
     float sv = wind_value_noise3(q, 5u) * 2.0 - 1.0;

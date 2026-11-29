@@ -22,9 +22,20 @@ single exact colour, and in the outer quarters some column is (a docked side
 panel). A rendered 3D scene, a gradient or noise has no such runs; a uniform
 image is caught by its colour count.
 
+With --near-white X0,Y0,X1,Y1,SHARE (fractions of the frame), at least SHARE
+of the region's pixels must be near-white and not sky-blue: lit or shaded snow
+(a scene whose peaks must keep their snow caps, issue #156).
+
+With --results RESULTS.TSV (ci-screenshots.sh's table: scene, status,
+seconds, description), the run as a whole: every row's status is "ok" or a
+skip for assets that were not fetched; a crashed, timed-out, imageless or
+bad capture fails, as does a scene named with --expect that has no row (the
+script stopped before reaching it) and an empty table.
+
 Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
-                        [--max-clipped F] INPUT.ppm
-Exit 0 = passed, 1 = failed (reason on stderr), 2 = unreadable input.
+                        [--max-clipped F] [--near-white X0,Y0,X1,Y1,SHARE] INPUT.ppm
+       check_capture.py --results RESULTS.TSV [--expect SCENE ...]
+Exit 0 = passed, 1 = failed (reasons on stderr), 2 = unreadable input.
 """
 
 import argparse
@@ -107,8 +118,41 @@ def clipped_share(width, height, data):
     return clipped / (width * height)
 
 
+NEAR_WHITE_MIN = 185      # brightest channel (8-bit, display-referred)
+NEAR_WHITE_FLAT = 0.78    # darkest channel at least this share of the brightest
+NEAR_WHITE_MAX_BLUE = 25  # blue above red by at most this much (sky is bluer)
+
+
+def parse_region(text):
+    """x0, y0, x1, y1, share: five fractions in 0..1, x0 < x1, y0 < y1."""
+    try:
+        v = [float(t) for t in text.split(",")]
+    except ValueError:
+        v = []
+    if len(v) != 5 or not all(0.0 <= t <= 1.0 for t in v) or v[0] >= v[2] or v[1] >= v[3]:
+        raise argparse.ArgumentTypeError(f"expected X0,Y0,X1,Y1,SHARE fractions, got {text!r}")
+    return v
+
+
+def near_white_share(width, height, data, region):
+    """Share of the region's pixels that are near-white (snow), not sky."""
+    x0, y0, x1, y1 = (int(region[0] * width), int(region[1] * height),
+                      int(region[2] * width), int(region[3] * height))
+    hits = total = 0
+    for y in range(y0, y1):
+        row = y * width * 3
+        for x in range(x0, x1):
+            r, g, b = data[row + 3 * x], data[row + 3 * x + 1], data[row + 3 * x + 2]
+            hi = max(r, g, b)
+            total += 1
+            if hi >= NEAR_WHITE_MIN and min(r, g, b) >= NEAR_WHITE_FLAT * hi \
+                    and b - r <= NEAR_WHITE_MAX_BLUE:
+                hits += 1
+    return hits / total if total else 0.0
+
+
 def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
-          max_ground_luma=None):
+          max_ground_luma=None, near_white=None):
     area, box = largest_black_rectangle(width, height, data)
     if area > MAX_BLACK_SHARE * width * height:
         x0, y0, x1, y1 = box
@@ -130,10 +174,61 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
         if share > max_clipped:
             return (f"{100.0 * share:.1f}% of the pixels clipped to white "
                     f"(> {100.0 * max_clipped:g}%): overexposed")
+    if near_white is not None:
+        share = near_white_share(width, height, data, near_white)
+        if share < near_white[4]:
+            return (f"only {100.0 * share:.1f}% near-white pixels in region "
+                    f"{near_white[:4]} (want >= {100.0 * near_white[4]:.1f}%): snow missing?")
     return check_editor(width, height, data) if editor else None
 
 
+def check_results(lines, expected=()):
+    """Failures of a ci-screenshots.sh results table, one string per problem
+    (empty when every expected scene rendered or was skipped for missing
+    assets)."""
+    failures = []
+    seen = set()
+    for number, line in enumerate(lines, 1):
+        line = line.rstrip("\n")
+        if not line:
+            continue
+        fields = line.split("\t")
+        if len(fields) < 2:
+            failures.append(f"line {number}: malformed row {line!r}")
+            continue
+        scene, status = fields[0], fields[1]
+        seen.add(scene)
+        if status != "ok" and not status.startswith("skipped"):
+            failures.append(f"{scene}: {status}")
+    for scene in expected:
+        if scene not in seen:
+            failures.append(f"{scene}: no result (the capture run stopped before it)")
+    if not seen and not expected:
+        failures.append("no capture results")
+    return failures
+
+
+def main_results(path, expected):
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError as e:
+        print(f"check_capture: {e}", file=sys.stderr)
+        return 2
+    failures = check_results(lines, expected)
+    for failure in failures:
+        print(f"check_capture: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--results":
+        parser = argparse.ArgumentParser(description="check a capture run's results table")
+        parser.add_argument("--results", required=True, metavar="RESULTS.TSV")
+        parser.add_argument("--expect", nargs="*", default=[], metavar="SCENE",
+                            help="scenes that must have a row")
+        args = parser.parse_args()
+        return main_results(args.results, args.expect)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--editor", action="store_true", help="the frame must show the editor UI")
     parser.add_argument("--min-ground-luma", type=float, default=None,
@@ -142,6 +237,8 @@ def main():
                         help="mean luma of the bottom 40%% of the rows must not exceed this")
     parser.add_argument("--max-clipped", type=float, default=None,
                         help="at most this fraction of the pixels may be clipped to white")
+    parser.add_argument("--near-white", type=parse_region, metavar="X0,Y0,X1,Y1,SHARE",
+                        help="region (fractions) that must hold at least SHARE near-white pixels")
     parser.add_argument("input")
     args = parser.parse_args()
     try:
@@ -150,7 +247,7 @@ def main():
         print(f"check_capture: {e}", file=sys.stderr)
         return 2
     reason = check(width, height, data, args.editor, args.min_ground_luma, args.max_clipped,
-                   args.max_ground_luma)
+                   args.max_ground_luma, args.near_white)
     if reason is not None:
         print(f"check_capture: {args.input}: {reason}", file=sys.stderr)
         return 1

@@ -155,6 +155,7 @@ std::expected<GameBoot, engine::core::Error> resolve_game_boot(const GameBootInp
 void apply_game_boot(const GameBoot& boot, AppConfig& config) {
     const project::GameProject& p = boot.game.project;
     config.window_title = project::window_title(p);
+    if (!p.id.empty()) config.app_id = p.id;
     config.window_width = p.window.width;
     config.window_height = p.window.height;
     config.fullscreen = p.window.fullscreen;

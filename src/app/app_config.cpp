@@ -2,8 +2,10 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 
 #include "engine/core/env.hpp"
+#include "engine/core/utf8_path.hpp"
 
 namespace quat::app {
 
@@ -13,6 +15,34 @@ AppConfig app_config_from_environment() {
     // Used for headless smoke tests so clean teardown can be verified.
     if (const char* env = std::getenv("QUAT_MAX_FRAMES"); env != nullptr) {
         config.max_frames = std::strtoull(env, nullptr, 10);
+    }
+    // A bounded run is a capture or a smoke test: fixed 1/60 s frames make it
+    // reproducible. QUAT_FIXED_DT overrides (0 = measured frame time).
+    if (config.max_frames != 0) config.fixed_dt = 1.0F / 60.0F;
+    if (const char* env = std::getenv("QUAT_FIXED_DT"); env != nullptr) {
+        char*       end = nullptr;
+        const float dt = std::strtof(env, &end);
+        if (end == env || *end != '\0' || !(dt >= 0.0F) || dt > 1.0F) {
+            std::fprintf(stderr, "[app] QUAT_FIXED_DT='%s': expected seconds in [0, 1]; ignored\n",
+                         env);
+        } else if (dt == 0.0F) {
+            config.fixed_dt.reset();
+        } else {
+            config.fixed_dt = dt;
+        }
+    }
+    // A capture shows the settled exposure, not the adaptation in progress.
+    config.settle_exposure = config.max_frames != 0;
+    if (const char* env = std::getenv("QUAT_SETTLE_EXPOSURE"); env != nullptr) {
+        const std::string_view v{env};
+        if (v == "1") {
+            config.settle_exposure = true;
+        } else if (v == "0") {
+            config.settle_exposure = false;
+        } else {
+            std::fprintf(stderr, "[app] QUAT_SETTLE_EXPOSURE='%s': expected 0 or 1; ignored\n",
+                         env);
+        }
     }
     // QUAT_SCREENSHOT, combined with QUAT_MAX_FRAMES, writes the final presented
     // frame to the given path as binary PPM — headless visual verification.
@@ -33,7 +63,43 @@ AppConfig app_config_from_environment() {
             config.window_height = h;
         }
     }
+    config.pipeline_cache_persist = engine::core::env_flag("QUAT_PIPELINE_CACHE", true);
+    config.pipeline_cache_dir = engine::core::env_path("QUAT_PIPELINE_CACHE_DIR");
+    if (config.pipeline_cache_dir && !config.pipeline_cache_dir->is_absolute()) {
+        // A relative directory would follow the working directory from run
+        // to run: refuse it rather than scatter caches (or write into a
+        // project tree).
+        std::fprintf(stderr,
+                     "[app] QUAT_PIPELINE_CACHE_DIR='%s': expected an absolute directory; "
+                     "the pipeline cache is not kept on disk this run\n",
+                     engine::core::path_to_utf8(*config.pipeline_cache_dir).c_str());
+        config.pipeline_cache_dir.reset();
+        config.pipeline_cache_persist = false;
+    }
+    if (const char* env = std::getenv("QUAT_GPU_TIMEOUT_MS"); env != nullptr) {
+        config.gpu_timeout_ns = parse_gpu_timeout_ms(env);
+        if (!config.gpu_timeout_ns) {
+            std::fprintf(stderr,
+                         "[warn] QUAT_GPU_TIMEOUT_MS=%s ignored: expected milliseconds from "
+                         "100 to 3600000\n",
+                         env);
+        }
+    }
     return config;
+}
+
+std::optional<std::uint64_t> parse_gpu_timeout_ms(const char* text) {
+    constexpr std::uint64_t k_min_ms = 100;
+    constexpr std::uint64_t k_max_ms = 3'600'000;
+    if (text == nullptr || *text == '\0') return std::nullopt;
+    std::uint64_t ms = 0;
+    for (const char* c = text; *c != '\0'; ++c) {
+        if (*c < '0' || *c > '9') return std::nullopt;
+        ms = ms * 10 + static_cast<std::uint64_t>(*c - '0');
+        if (ms > k_max_ms) return std::nullopt;
+    }
+    if (ms < k_min_ms) return std::nullopt;
+    return ms * 1'000'000ULL;
 }
 
 } // namespace quat::app

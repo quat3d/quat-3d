@@ -37,6 +37,7 @@ import hdr; // hdr_store
 import weather_surface;
 import cloud_shadow_common;
 import brdf_energy;
+import diffuse_transmission; // thin-surface translucency (emissive.a)
 
 static const float PI = 3.14159265358979;
 
@@ -48,7 +49,7 @@ static const float SKY_LUT_BRIGHTNESS = 8.0;
 // match prefilter_mip_count in ibl_pass.cpp.
 static const float PREFILTER_MAX_LOD = 4.0;
 
-// Per-frame values (std140, 384 bytes; LightingConstants in lighting_pass.cpp).
+// Per-frame values (std140, 480 bytes; LightingConstants in lighting_pass.cpp).
 // Matrices are glm columns (applied with mul_cols).
 struct LightingConstants {
     float4 inv_view_proj[4]; // clip -> world (jittered), reconstructs positions
@@ -70,6 +71,13 @@ struct LightingConstants {
     float4 cloud_shadow_v;
     float4 realism;          // x multiscatter, y horizon occlusion, z reflections bound,
                              // w HDRI sun disc 1 - cos(radius) (0 = none) (R21)
+    // R13.2: the rain-occlusion map (g_rain_occlusion), ripples and lightning.
+    float4 rain_origin;      // xyz top-plane centre, w half extent m
+    float4 rain_u;           // xyz axis, w depth range m
+    float4 rain_v;           // xyz axis, w depth bias (map units)
+    float4 rain_fall;        // xyz fall direction, w resolution
+    float4 rain_misc;        // x map bound, y ripple strength, z ripple time s, w unused
+    float4 flash;            // xyz toward the lightning flash, w brightness (0 = none)
     float4 exposure;         // x pre-exposure: every value written to g_hdr is
                              // multiplied by it (R22.2.1, lib photometry);
                              // z 1 / the pre-exposure g_reflections was
@@ -112,11 +120,16 @@ StructuredBuffer<uint2>       g_cluster_grid;    // offset, count
 StructuredBuffer<uint>        g_cluster_indices;
 // Cloud shadow map (CloudShadowPass; sampled when weather_b.x > 0.5).
 Texture2D                     g_cloud_shadow;
-Texture2D                     g_emissive; // GBuffer emission: rgb emitted radiance (A6)
+Texture2D                     g_emissive; // GBuffer emission: rgb emitted radiance (A6), a diffuse transmission
 // R21: screen-space reflections (SsrPass; rgb radiance, a weight; read when
 // realism.z > 0.5) and the HDRI environment cube (sky mode 3 background).
 Texture2D                     g_reflections;
 TextureCube                   g_environment;
+// R13.2: rain-occlusion map depth (RainOcclusionPass; read when rain_misc.x > 0.5).
+Texture2D<float>              g_rain_occlusion;
+
+// Lightning: the lit cloud deck's light at full flash (HDR units, bluish).
+static const float3 FLASH_LIGHT = float3(2.2, 2.4, 3.0);
 
 // Schlick Fresnel with a roughness term, for the ambient/environment specular
 // (the view-independent IBL term, unlike the per-light f_schlick).
@@ -132,21 +145,33 @@ float3 fresnel_schlick_roughness(float ndotv, float3 f0, float roughness) {
 // per lobe. R21: the multiple-scattering lobe and the energy left to diffuse
 // follow lib/brdf_energy.slang, and `reflection` (screen-space hits: rgb
 // radiance, a weight) replaces the occluded environment radiance.
+// `transmission` (KHR_materials_diffuse_transmission) is the share of the
+// diffuse lobe that leaves through the back face: that share is lit by the
+// irradiance behind the surface, E(-N), the rest by E(diffuse_n) — the same
+// split as the punctual lights (surface_brdf + diffuse_transmission). The
+// specular lobes are one-sided.
 float3 ibl_ambient(float3 N, float3 diffuse_n, float3 V, float3 albedo, float metallic,
                    float roughness, float dielectric_f0, float3 diffuse_occlusion,
-                   float specular_occlusion, float2 dfg, float4 reflection) {
+                   float specular_occlusion, float2 dfg, float4 reflection, float transmission) {
     float ndotv = max(dot(N, V), 1e-4);
     float3 f0 = lerp(float3(dielectric_f0), albedo, metallic);
     float3 F = fresnel_schlick_roughness(ndotv, f0, roughness);
     IblEnergy e = ibl_energy(f0, F, dfg, albedo * (1.0 - metallic), g_frame.realism.x > 0.5);
 
     float3 irradiance = decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, diffuse_n, 0.0));
+    float3 diffuse_irradiance = irradiance;
+    if (transmission > 0.0) {
+        diffuse_irradiance =
+            lerp(irradiance, decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, -N, 0.0)),
+                 transmission);
+    }
     float3 R = reflect(-V, N);
     float3 prefiltered =
         decode_ibl(g_prefiltered.SampleLevel(g_ibl_sampler, R, roughness * PREFILTER_MAX_LOD));
     float3 radiance = lerp(prefiltered * specular_occlusion,
                            reflection.rgb * g_frame.exposure.z, reflection.a);
-    return e.single * radiance + (e.multi + e.diffuse) * irradiance * diffuse_occlusion;
+    return e.single * radiance +
+           (e.multi * irradiance + e.diffuse * diffuse_irradiance) * diffuse_occlusion;
 }
 
 // Reconstruct world position from the pixel's screen UV + sampled depth. The
@@ -214,7 +239,7 @@ float3 f_schlick(float vdoth, float3 f0) {
 // non-metal reflectance (0.04; still water 0.02). `energy` scales the
 // specular lobe (R21 multiple-scattering compensation; 1 = single scatter).
 float3 surface_brdf(float3 N, float3 V, float3 L, float3 albedo, float metallic, float roughness,
-                    float dielectric_f0, float3 energy) {
+                    float dielectric_f0, float3 energy, float transmission) {
     float3 h = normalize(V + L);
     float ndotl = max(dot(N, L), 0.0);
     float ndotv = max(dot(N, V), 1e-4);
@@ -230,7 +255,9 @@ float3 surface_brdf(float3 N, float3 V, float3 L, float3 albedo, float metallic,
 
     float3 spec    = D * Vis * F * energy;
     float3 kd      = (1.0 - F) * (1.0 - metallic);
-    float3 diffuse = kd * albedo / PI;
+    // KHR_materials_diffuse_transmission: the transmitted share of the
+    // diffuse lobe leaves through the back face (diffuse_transmission()).
+    float3 diffuse = kd * albedo * (1.0 - transmission) / PI;
     return (diffuse + spec) * ndotl;
 }
 
@@ -368,6 +395,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             } else {
                 bg = sky(ray, sun);
             }
+            // R13.2: a lightning flash lights the cloud deck from inside,
+            // brightest toward the flash.
+            if (g_frame.flash.w > 0.0) {
+                float toward = pow(saturate(dot(ray, g_frame.flash.xyz)), 6.0);
+                bg += FLASH_LIGHT * g_frame.flash.w * (0.25 + 1.5 * toward) * saturate(ray.y * 4.0 + 0.2);
+            }
         }
         g_hdr[coord] = float4(hdr_store(bg * g_frame.exposure.x), 1.0);
         return;
@@ -378,6 +411,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float  depth  = g_depth.Load(int3(coord, 0)).r;
 
     float occlusion = mat.b;
+    // GBuffer emissive: rgb emitted radiance, a = diffuse transmission
+    // (KHR_materials_diffuse_transmission; 0 for opaque surfaces).
+    const float4 emission = g_emissive.Load(int3(coord, 0));
     float2 coat     = g_clearcoat.Load(int3(coord, 0)).rg;
     float  cc       = coat.r;
     float  ccr      = max(coat.g, 0.03); // floor keeps the smooth-coat GGX finite
@@ -392,18 +428,38 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     surface.metallic = mat.r;
     surface.roughness = mat.g;
     surface.dielectric_f0 = 0.04;
+    surface.transmission = saturate(emission.a);
+    surface.hidden = 0.0;
+    surface.hidden_lift = 0.0;
+    // R13.2: under cover in the rain-occlusion map the surface stays dry and
+    // bare (a porch, the ground under a tree).
+    float exposure = 1.0;
+    if (g_frame.rain_misc.x > 0.5) {
+        exposure = rain_exposure(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
+                                 g_frame.rain_v, g_frame.rain_fall, world_pos, surface.normal);
+    }
     WetLayer wet;
-    wet.wetness = g_frame.weather.x;
-    wet.water = g_frame.weather.y;
+    wet.wetness = g_frame.weather.x * exposure;
+    wet.water = g_frame.weather.y * exposure;
+    wet.ripples = g_frame.rain_misc.y * exposure;
+    wet.time = g_frame.rain_misc.z;
     apply_surface_layer(wet, surface, world_pos);
     SnowLayer snow;
-    snow.amount = g_frame.weather.z;
+    snow.amount = g_frame.weather.z * exposure;
     snow.snowline = g_frame.weather.w;
+    snow.bed_height = NO_SNOW_BED;
+    if (g_frame.rain_misc.x > 0.5 && snow.amount > 0.0) {
+        snow.bed_height = snow_bed_height(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
+                                          g_frame.rain_v, g_frame.rain_fall, world_pos,
+                                          surface.normal);
+    }
     apply_surface_layer(snow, surface, world_pos);
     float3 n = surface.normal;
     float3 base_color = surface.albedo;
     float metallic = surface.metallic;
     float roughness = surface.roughness;
+    // After the snow: a snow-covered thin surface lets no light through.
+    const float transmission = surface.transmission;
     float f0 = surface.dielectric_f0;
 
     // Directional light (shadowed). With the atmosphere active, the sun's
@@ -424,7 +480,19 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 energy = punctual_energy_compensation(lerp(float3(f0), base_color, metallic), dfg,
                                                  g_frame.realism.x > 0.5);
     uint   cascade = CSM_MAX_CASCADES;
-    float3 shadow = sun_visibility(coord, uint2(width, height), world_pos, n, ldir, cascade);
+    // A thin surface lit from behind is shadowed on its lit (back) side: bias
+    // the shadow lookup and the contact march along -n there, or the CSM
+    // normal offset would push the lookup behind the surface's own depth and a
+    // shadow-casting leaf would shadow itself. The front reflection is 0 then,
+    // so one lookup serves both terms.
+    const float3 n_shadow = (transmission > 0.0 && dot(n, ldir) < 0.0) ? -n : n;
+    // R13.2: where snow buries the geometry, the lit surface is the snow's,
+    // `hidden_lift` above it: geometry buried under it (a step's top beside
+    // its riser) casts no shadow on it.
+    const float3 shadow_pos =
+        world_pos + float3(0.0, 1.0, 0.0) * (surface.hidden_lift * surface.hidden);
+    float3 shadow =
+        sun_visibility(coord, uint2(width, height), shadow_pos, n_shadow, ldir, cascade);
     if (g_frame.weather_b.x > 0.5 && max(shadow.r, max(shadow.g, shadow.b)) > 0.0) {
         // Cloud shadows: the sun through the cloud layer above this point
         // (grey: composes with the coloured transmissive-caster shadow).
@@ -433,8 +501,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         csp.v_axis = g_frame.cloud_shadow_v;
         shadow *= cloud_shadow_sample(g_cloud_shadow, g_ibl_sampler, csp, world_pos);
     }
-    float3 sun    = surface_brdf(n, v, ldir, base_color, metallic, roughness, f0, energy);
+    float3 sun    = surface_brdf(n, v, ldir, base_color, metallic, roughness, f0, energy,
+                                 transmission);
     float3 color  = layer_clearcoat_direct(sun, n, v, ldir, cc, ccr) * sun_radiance * shadow;
+    // Thin surfaces lit from behind (leaves, grass): the same visibility.
+    color += diffuse_transmission(n, v, ldir, base_color * (1.0 - metallic), transmission) *
+             sun_radiance * shadow;
 
     // Clustered point/spot lights (no shadows): only this pixel's froxel list.
     if (g_cluster_params.dims.w > 0) {
@@ -446,8 +518,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             if (!light_incident(light, world_pos, lp, radiance)) {
                 continue;
             }
-            float3 base = surface_brdf(n, v, lp, base_color, metallic, roughness, f0, energy);
+            float3 base = surface_brdf(n, v, lp, base_color, metallic, roughness, f0, energy,
+                                       transmission);
             color += layer_clearcoat_direct(base, n, v, lp, cc, ccr) * radiance;
+            color += diffuse_transmission(n, v, lp, base_color * (1.0 - metallic), transmission) *
+                     radiance;
         }
     }
 
@@ -462,6 +537,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float4 ao = g_ao.Load(int3(coord, 0));
         float visibility = min(ao.a, occlusion);
         float3 bent = g_frame.ao.y > 0.5 ? normalize(ao.rgb * 2.0 - 1.0) : n;
+        // R13.2: where snow buries the geometry, the snow surface's normal
+        // (GTAO bent its geometry's, e.g. a riser's).
+        bent = normalize(lerp(bent, n, surface.hidden));
         diffuse_n = bent;
         diffuse_occ = g_frame.ao.w > 0.5 ? gtao_multi_bounce(visibility, base_color)
                                          : float3(visibility, visibility, visibility);
@@ -474,19 +552,37 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     if (g_frame.direction.w > 0.5) {
         if (g_frame.realism.y > 0.5) {
             float3 ng = geometric_normal(coord, width, height, depth, world_pos, v, n);
+            ng = normalize(lerp(ng, n, surface.hidden)); // R13.2: the snow surface's
             specular_occ *= horizon_occlusion(reflect(-v, n), ng);
         }
         float4 reflection = g_frame.realism.z > 0.5 ? g_reflections.Load(int3(coord, 0))
                                                     : float4(0.0, 0.0, 0.0, 0.0);
         float3 ambient = ibl_ambient(n, diffuse_n, v, base_color, metallic, roughness, f0,
-                                     diffuse_occ, specular_occ, dfg, reflection);
+                                     diffuse_occ, specular_occ, dfg, reflection, transmission);
         color += layer_clearcoat_ibl(ambient, n, v, cc, ccr) * g_frame.ambient.w;
     } else {
+        // Uniform ambient: the transmitted share sees the same light from
+        // behind as the reflected share from the front, so no split.
         color += g_frame.ambient.rgb * base_color * diffuse_occ;
+    }
+    // R13.2: a lightning flash — the lit cloud deck above (an ambient boost,
+    // weaker under cover) and its light from the flash's direction.
+    if (g_frame.flash.w > 0.0) {
+        float sky_open = lerp(0.35, 1.0, exposure) * (0.6 + 0.4 * saturate(n.y));
+        float3 deck = FLASH_LIGHT * g_frame.flash.w;
+        color += base_color * (1.0 - metallic) * diffuse_occ * deck * sky_open * 0.5;
+        // The flash's direct light, like the punctual lights: the reflected
+        // share plus, on a thin surface lit from behind, the transmitted one.
+        float3 flash_l = g_frame.flash.xyz;
+        color += (surface_brdf(n, v, flash_l, base_color, metallic, roughness, f0, energy,
+                               transmission) +
+                  diffuse_transmission(n, v, flash_l, base_color * (1.0 - metallic),
+                                       transmission)) *
+                 deck * exposure;
     }
     if (g_frame.csm_misc.x > 0.5) {
         color *= csm_debug_color(cascade);
     }
-    color += g_emissive.Load(int3(coord, 0)).rgb; // self-emission, unlit (after AO and the debug tint)
+    color += emission.rgb; // self-emission, unlit (after AO and the debug tint)
     g_hdr[coord] = float4(hdr_store(color * g_frame.exposure.x), 1.0);
 }

@@ -42,12 +42,14 @@
 #include <entt/entity/entity.hpp>
 
 #include "engine/core/error.hpp"
+#include "engine/script/module_bind.hpp"
 #include "engine/scene/components.hpp"
 
 namespace engine::physics {
 class PhysicsWorld;
 }
 namespace engine::scene {
+class DynamicMeshStore;
 class Scene;
 }
 namespace engine::input {
@@ -92,6 +94,8 @@ struct ScriptServices {
         const std::filesystem::path& absolute)>
         spawn_model;
     std::filesystem::path project_root; // spawn_model paths are relative to it
+    // Runtime-generated meshes (R23.2): the `geometry` table submits here.
+    scene::DynamicMeshStore* dynamic_meshes = nullptr;
 };
 
 class ScriptRuntime {
@@ -100,6 +104,11 @@ public:
         std::filesystem::path scripts_root; // absolute path of assets/scripts/
         ScriptLimits          limits;
         bool                  watch = false; // hot reload through a FileWatcher
+        // Native Lua modules (G17.1): require("<name>") in every session.
+        std::vector<LuaModuleDesc> modules{};
+        // Builds the SystemContext a module function runs with; without it,
+        // calling one fails with an error naming the missing runtime.
+        LuaModuleCall module_call{};
     };
 
     explicit ScriptRuntime(Options options);

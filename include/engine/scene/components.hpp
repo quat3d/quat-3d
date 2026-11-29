@@ -25,12 +25,15 @@
 #include "engine/animation/inertialization.hpp"
 #include "engine/animation/skeleton.hpp"
 #include "engine/asset/asset_manager.hpp"
+#include "engine/terrain/cdlod_config.hpp"
 #include "engine/terrain/generator.hpp"
+#include "engine/terrain/material.hpp"
 #include "engine/asset/material_params.hpp"
 #include "engine/core/error.hpp"
 #include "engine/renderer/grass.hpp"
 #include "engine/renderer/physical_camera.hpp"
 #include "engine/renderer/particles.hpp"
+#include "engine/scene/scatter_domains.hpp"
 
 // The GPU-owning assets are only named here (through AssetHandle), so this
 // header stays free of the graphics API (P8: it is part of the installed SDK).
@@ -138,6 +141,9 @@ struct InstancedMesh {
     // edge) cast no sun shadow (R9.4: distant foliage stops costing shadow
     // passes); 0 = no limit.
     float                          shadow_distance = 0.0F;
+    // R9.4.2: bias of the model's level-of-detail selection — each unit
+    // halves the projected size it sees (positive = coarser sooner).
+    float                          lod_bias = 0.0F;
 };
 
 // One (mesh, material) of an InstancedMesh's model; `local` places it in the
@@ -177,8 +183,20 @@ struct InstancedMeshParts {
 // scatter_system (scatter.hpp) regenerates whenever the parameters, the
 // entity's transform or the terrain under the area change; `generated` (key
 // of the last generation) and `generation` (count) are system-managed.
-// Removing the Scatter keeps the current instances (baked).
-enum class ScatterArea : std::uint8_t { rect, circle };
+// Removing the Scatter keeps the current instances (baked), unless the
+// entity also has a ScatterBrush: that layer then regenerates without the
+// Scatter's placements (and removing the brush likewise regenerates the
+// Scatter alone). Remove both to bake the combined layer.
+//
+// R9.5 domains (scatter_domains.hpp): `area` curve places along G18 splines
+// or a curve network per `curve` (spacing, bands across the curve, tangent /
+// frame alignment, tag skips); `area` surface samples the mesh `surface`
+// names (in the entity's frame) by area. density / min_spacing / pattern /
+// size / radius are rect and circle settings; the style fields (scale, yaw,
+// align, offset, mirror, slope, height, max_instances) apply to every
+// domain. A ScatterMasks on the entity filters every domain and brush; a
+// ScatterBrush adds its strokes on top.
+enum class ScatterArea : std::uint8_t { rect, circle, curve, surface };
 enum class ScatterPattern : std::uint8_t { poisson, jittered_grid };
 struct Scatter {
     std::uint32_t  seed = 1;
@@ -195,6 +213,37 @@ struct Scatter {
     float          mirror = 0.0F;                 // fraction of mirrored placements, 0..1
     glm::vec2      slope_deg{0.0F, 35.0F};       // keep ground slopes in [x, y]
     glm::vec2      height_m{-10000.0F, 10000.0F}; // keep ground heights in [x, y]
+    std::uint32_t  max_instances = 20000;
+    ScatterCurve   curve{};   // area == curve
+    ScatterSurface surface{}; // area == surface
+    // System-managed.
+    std::uint64_t  generated = 0;
+    std::uint32_t  generation = 0;
+};
+
+// Inclusion / exclusion masks (R9.5) for the entity's Scatter and
+// ScatterBrush: a placement is kept when it is inside no exclude mask and,
+// when any include mask exists, inside one. Geometry is in world space
+// (curves are referenced splines; see ScatterMask).
+struct ScatterMasks {
+    std::vector<ScatterMask> masks{};
+};
+
+// A painted scatter layer (R9.5): an ordered list of seeded add / erase
+// strokes. scatter_system replays them on top of the entity's Scatter output
+// (if any), so the same list always gives the same placements and undo is
+// popping the last stroke. Adds keep `min_spacing` (XZ) from every placement
+// and use the style fields below (the R9.2 Scatter fields of the same names).
+struct ScatterBrush {
+    std::vector<ScatterStroke> strokes{};
+    float          min_spacing = 1.0F;
+    glm::vec2      scale_range{0.8F, 1.2F};
+    bool           random_yaw = true;
+    float          align_to_normal = 0.0F;
+    float          base_offset = 0.0F;
+    float          mirror = 0.0F;
+    glm::vec2      slope_deg{0.0F, 35.0F};
+    glm::vec2      height_m{-10000.0F, 10000.0F};
     std::uint32_t  max_instances = 20000;
     // System-managed.
     std::uint64_t  generated = 0;
@@ -464,6 +513,10 @@ struct Terrain {
         return p;
     }();
     float snowline_m = 110.0F; // world height where snow takes over
+    // Layered PBR material (R26.1): texture-set layers placed by slope,
+    // altitude, curvature / flow and painted weights. Shading only — edits
+    // never regenerate the terrain.
+    terrain::TerrainMaterial material = terrain::default_terrain_material();
     bool  regenerate = true;   // consumed by the frame loop
     // Streaming (12.4): keep a (2*radius+1)² window of seamless tiles loaded
     // around the camera instead of one fixed tile.
@@ -473,6 +526,11 @@ struct Terrain {
     // noise and grid erosion; droplet erosion and oversized tiles fall back
     // to the CPU generator. Physics/navmesh use the read-back heights.
     bool gpu_generate = true;
+    // R27.2 far-field LOD: CDLOD quality and, for streamed worlds, coarse
+    // far-field levels out to lod.view_distance_m (render-only; physics and
+    // navigation keep the streamed tiles). A single tile is drawn bounded.
+    terrain::CdlodConfig lod{};
+    std::uint32_t        far_levels = 4; // 0: no far field
 };
 
 // Dense, wind-animated grass around the camera (R9.3), generated and drawn

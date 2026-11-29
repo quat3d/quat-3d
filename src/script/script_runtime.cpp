@@ -56,13 +56,7 @@ Instance* Session::find(entt::entity e) {
 }
 
 void register_api(LuaVm& vm, ApiContext& ctx) {
-    register_math(vm);
-    register_entity(vm, ctx);
-    register_scene(vm, ctx);
-    register_services(vm, ctx);
-    register_input(vm, ctx);
-    register_spline(vm, ctx);
-    register_terrain(vm, ctx);
+    for (const ApiGroup& group : api_groups()) group.register_fn(vm, ctx);
 }
 
 } // namespace detail
@@ -115,6 +109,8 @@ std::expected<void, core::Error> ScriptRuntime::start(scene::Scene& scene) {
         return sol::make_object(s->vm->state(), sol::lua_nil);
     };
     detail::register_api(*session->vm, session->ctx);
+    detail::register_modules(*session->vm, session->ctx, impl_->options.modules,
+                             impl_->options.module_call);
     impl_->session = std::move(session);
     return {};
 }

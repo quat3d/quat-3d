@@ -2,7 +2,7 @@
 
 // The world clock's control surface (ROADMAP R22.1), shared by the remote
 // time.* commands (src/remote/world/time_commands.cpp) and the Lua `time`
-// table (src/script/script_api_services.cpp), so both validate and report
+// table (src/script/api/services.cpp), so both validate and report
 // alike. The reply shape is docs/remote-control.md "World clock".
 
 #include <expected>

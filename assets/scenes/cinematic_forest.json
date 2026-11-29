@@ -111,14 +111,14 @@
           0.016
         ],
         "base_color": [
-          0.02,
-          0.035,
-          0.01
+          0.016,
+          0.04,
+          0.008
         ],
         "tip_color": [
+          0.21,
           0.3,
-          0.27,
-          0.09
+          0.05
         ],
         "wind_strength": 0.25,
         "wind_direction": [
@@ -141,6 +141,7 @@
         ],
         "dry_fraction": 0.15,
         "root_tint": 0.6,
+        "translucency": 0.5,
         "ground_cover_color": [
           0.05,
           0.05,

@@ -24,6 +24,17 @@ namespace engine::renderer {
 
 namespace {
 
+// Push-constant layout shared by every GBuffer program. The per-draw range
+// [k_draw_push_begin, k_draw_push_end) (last frame's skinned positions) is
+// re-pushed on its own when only it changes between draws. Namespace scope
+// rather than locals of the record lambda's enclosing function: MSVC reports
+// constexpr locals read only inside a [&] lambda as unreferenced (C4189).
+constexpr VkShaderStageFlags k_push_stages =
+    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+constexpr std::uint32_t k_draw_push_begin = offsetof(GBufferPushConstants, has_prev_positions);
+constexpr std::uint32_t k_draw_push_end = offsetof(GBufferPushConstants, camera);
+static_assert(k_draw_push_begin < k_draw_push_end);
+
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{std::move(what)});
 }
@@ -48,14 +59,17 @@ constexpr std::uint32_t kMaterialMaxLod = material_sampler_max_lod;
     }};
 }
 
-// Fragment entry point of each alpha mode in a GBuffer program.
-[[nodiscard]] const char* fragment_entry(GBufferAlphaMode alpha) {
+// Fragment entry point of each alpha mode in a GBuffer program, and of its
+// LOD-crossfade twin (R9.4.2).
+[[nodiscard]] const char* fragment_entry(GBufferAlphaMode alpha, bool dithered) {
     switch (alpha) {
-    case GBufferAlphaMode::masked: return "fragment_masked";
-    case GBufferAlphaMode::seasonal: return "fragment_seasonal";
+    case GBufferAlphaMode::masked:
+        return dithered ? "fragment_masked_dithered" : "fragment_masked";
+    case GBufferAlphaMode::seasonal:
+        return dithered ? "fragment_seasonal_dithered" : "fragment_seasonal";
     case GBufferAlphaMode::opaque: break;
     }
-    return "fragment_main";
+    return dithered ? "fragment_dithered" : "fragment_main";
 }
 
 constexpr std::array<GBufferAlphaMode, 3> kAlphaModes{
@@ -67,7 +81,8 @@ constexpr std::array<GBufferAlphaMode, 3> kAlphaModes{
 [[nodiscard]] std::expected<rhi::ManagedPipeline, core::Error>
 create_gbuffer_pipeline(rhi::PipelineCache& cache, const rhi::LoadedShader& program,
                         VkDescriptorSetLayout set_layout,
-                        GBufferAlphaMode alpha = GBufferAlphaMode::opaque) {
+                        GBufferAlphaMode alpha = GBufferAlphaMode::opaque,
+                        bool dithered = false) {
     // Vertex input mirrors asset::Vertex.
     const VkVertexInputBindingDescription vbind{0, sizeof(asset::Vertex),
                                                 VK_VERTEX_INPUT_RATE_VERTEX};
@@ -77,13 +92,12 @@ create_gbuffer_pipeline(rhi::PipelineCache& cache, const rhi::LoadedShader& prog
         {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(asset::Vertex, uv)},
         {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(asset::Vertex, tangent)},
     }};
-    const VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                                 sizeof(GBufferPushConstants)};
+    const VkPushConstantRange pc{k_push_stages, 0, sizeof(GBufferPushConstants)};
 
     rhi::GraphicsPipeline::CreateInfo info{};
     info.vertex = &program;
     info.fragment = &program;
-    info.fragment_entry = fragment_entry(alpha);
+    info.fragment_entry = fragment_entry(alpha, dithered);
     info.color_formats = gbuffer_color_formats; // every variant writes every GBuffer target
     info.depth_format = gbuffer_depth_format;
     info.depth_compare_op = VK_COMPARE_OP_LESS_OR_EQUAL; // standard [0,1] depth
@@ -134,9 +148,13 @@ std::expected<void, core::Error> MeshPass::create_variants(rhi::PipelineCache& c
                                                            const std::string& module,
                                                            const rhi::LoadedShader& shader) {
     for (const GBufferAlphaMode alpha : kAlphaModes) {
-        auto pipeline = create_gbuffer_pipeline(cache, shader, material_layout_.handle(), alpha);
-        if (!pipeline) return std::unexpected(pipeline.error());
-        pipelines_.insert_or_assign(GBufferVariant{module, alpha}, std::move(*pipeline));
+        for (const bool dithered : {false, true}) {
+            auto pipeline = create_gbuffer_pipeline(cache, shader, material_layout_.handle(),
+                                                    alpha, dithered);
+            if (!pipeline) return std::unexpected(pipeline.error());
+            pipelines_.insert_or_assign(GBufferVariant{module, alpha, dithered},
+                                        std::move(*pipeline));
+        }
     }
     return {};
 }
@@ -150,8 +168,10 @@ float MeshPass::material_time() const {
 std::expected<MeshPass, core::Error>
 MeshPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                  rhi::PipelineCache& cache, const rhi::TransferContext& transfer,
-                 const std::string& cooked_shader_dir) {
+                 const std::string& cooked_shader_dir,
+                 std::shared_ptr<InstanceLodHistory> lod_history) {
     MeshPass out;
+    out.lod_history_ = std::move(lod_history);
     out.device_ = &device;
     VkFormatProperties albedo_props{};
     vkGetPhysicalDeviceFormatProperties(device.physical_device(), gbuffer_albedo_format,
@@ -270,20 +290,27 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     frame_push_.view_proj = view_proj;
     frame_push_.instances = frame_instances_;
     frame_push_.time = material_time();
+    frame_push_.alpha_hash = alpha_hash_;
     frame_push_.season_phase = season_phase_.value_or(-1.0F);
     frame_push_.camera = camera_from_view_proj(view_proj);
     frame_push_.prev_view_proj = motion.prev_view_proj;
     frame_push_.motion = frame_motion_;
     frame_push_.jitter_ndc = motion.jitter_ndc;
     frame_push_.has_motion = frame_motion_ != 0 ? 1U : 0U;
+    frame_push_.frame = dither_frame_;
 
-    // R6 / R9.4: cull the instances against the camera on the GPU; the draws
-    // below read the survivors through the visible list.
+    // R6 / R9.4: cull the instances against the camera on the GPU, and pick
+    // their levels of detail (R9.4.2); the draws below read the survivors
+    // through the visible list.
     const std::array<CullViewGpu, 1> views{camera_cull_view(view_proj)};
     InstanceCullInput cull;
     cull.instances = frame_instances_;
     cull.views = views;
     cull.camera = glm::vec3(frame_push_.camera);
+    cull.lod.settings = lod_settings_;
+    cull.lod.frame = frame_push_.frame;
+    cull.history = lod_history_.get();
+    cull.lod_slots = lod_slots_;
     if (auto r = culler_.add_to_graph(graph, list, cull); !r) return std::unexpected(r.error());
     frame_push_.visible = culler_.visible_address(0);
 
@@ -363,8 +390,10 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
             variant.module.empty() ? nullptr : materials_.find(variant.module);
         if (custom != nullptr) {
             // Authored programs cut out below alpha 0.5 themselves (discard):
-            // they draw with the alpha-tested group.
+            // they draw with the alpha-tested group, and test the crossfade
+            // dither in every draw.
             fd.pipeline = custom;
+            fd.fade_pipeline = custom;
             fd.alpha = GBufferAlphaMode::masked;
         } else {
             // The built-in program (also for a material shader not compiled yet).
@@ -374,6 +403,12 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
             }
             fd.pipeline = &pipeline->second;
             fd.alpha = variant.alpha;
+            const auto fade = pipelines_.find(GBufferVariant{{}, variant.alpha, true});
+            if (fade != pipelines_.end()) fd.fade_pipeline = &fade->second;
+        }
+        if (!culler_.may_fade(fd.draw) || lod_settings_.crossfade_frames <= 0 ||
+            !lod_settings_.enabled) {
+            fd.fade_pipeline = nullptr;
         }
         frame_draws_.push_back(fd);
     }
@@ -451,20 +486,16 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
             // re-push the (shared) constants and re-bind the material set.
             // The per-draw range (last frame's skinned positions) is re-pushed
             // when it changes.
-            constexpr VkShaderStageFlags k_push_stages =
-                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-            constexpr std::uint32_t k_draw_push_begin =
-                offsetof(GBufferPushConstants, has_prev_positions);
-            constexpr std::uint32_t k_draw_push_end = offsetof(GBufferPushConstants, camera);
             GBufferPushConstants push = frame_push_;
             const rhi::ManagedPipeline* bound_pipeline = nullptr;
             std::uint32_t bound_descriptor = std::numeric_limits<std::uint32_t>::max();
-            for (const FrameDraw& fd : frame_draws_) {
+            const auto record = [&](const FrameDraw& fd, const rhi::ManagedPipeline* pipeline,
+                                    CullHalf half) {
                 const bool draw_push_changed = fd.prev_positions != push.prev_positions;
                 push.prev_positions = fd.prev_positions;
                 push.has_prev_positions = fd.prev_positions != 0 ? 1U : 0U;
-                if (fd.pipeline != bound_pipeline) {
-                    bound_pipeline = fd.pipeline;
+                if (pipeline != bound_pipeline) {
+                    bound_pipeline = pipeline;
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                       bound_pipeline->handle());
                     vkCmdPushConstants(cmd, bound_pipeline->layout(), k_push_stages, 0,
@@ -486,10 +517,17 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
                 vkCmdBindVertexBuffers(cmd, 0, 1, &fd.vertex_buffer, &offset);
                 vkCmdBindIndexBuffer(cmd, fd.index_buffer, 0, VK_INDEX_TYPE_UINT32);
 
-                // The camera's surviving instances (one indirect command per
-                // submesh): firstInstance starts the draw's range of the
-                // visible list, which the shader indexes with InstanceIndex.
-                culler_.draw(cmd, 0, fd.draw);
+                // The camera's surviving instances (indirect commands per
+                // level and submesh): firstInstance starts their bucket of
+                // the visible list, which the shader indexes with
+                // InstanceIndex.
+                culler_.draw(cmd, 0, fd.draw, half);
+            };
+            for (const FrameDraw& fd : frame_draws_) record(fd, fd.pipeline, CullHalf::solid);
+            // Then the instances crossfading between two levels (R9.4.2),
+            // dithered; the solid draws' depth rejects most of them early.
+            for (const FrameDraw& fd : frame_draws_) {
+                if (fd.fade_pipeline != nullptr) record(fd, fd.fade_pipeline, CullHalf::fading);
             }
 
             vkCmdEndRendering(cmd);

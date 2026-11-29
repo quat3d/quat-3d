@@ -13,6 +13,8 @@ add_library(engine_renderer STATIC
     hiz_pass.cpp
     instance_buffer.cpp
     instance_cull.cpp
+    instance_lod.cpp
+    instance_lod_history.cpp
     instance_cull_pass.cpp
     non_finite_counters.cpp
     mesh_pass.cpp
@@ -23,6 +25,8 @@ add_library(engine_renderer STATIC
     particles.cpp
     particle_emitters.cpp
     particle_pass.cpp
+    precipitation_draw.cpp
+    precipitation_pass.cpp
     particle_sort.cpp
     particle_draw.cpp
     tonemap_pass.cpp
@@ -53,7 +57,12 @@ add_library(engine_renderer STATIC
     motion_history.cpp
     upscaler.cpp
     atmosphere_pass.cpp
+    terrain_attributes.cpp
+    terrain_cdlod.cpp
+    terrain_material_gpu.cpp
     terrain_pass.cpp
+    terrain_pass_material.cpp
+    terrain_textures.cpp
     terrain_gpu_tiles.cpp
     terrain_synth_pass.cpp
     terrain_edit_pass.cpp
@@ -61,6 +70,7 @@ add_library(engine_renderer STATIC
     terrain_vista_jobs.cpp
     terrain_vista_synth.cpp
     terrain_shadow.cpp
+    rain_occlusion_pass.cpp
     wind_field_pass.cpp
     cloud_shadow_pass.cpp
     cloud_shadow_reference.cpp)

@@ -9,9 +9,10 @@ never a crash. The design is in
 [`design/cozy-builder.md` §4.4](design/cozy-builder.md#44-runtime-procedural-geometry-r23);
 the papers are in the [reading list](reading/README.md#procedural-building-curves--geometry).
 
-R23.2 (next) adds the `DynamicMesh` component, its GPU upload path,
-colliders, picking, and remote / MCP / Lua access. Until then a game uploads
-`MeshData` the way it uploads any mesh.
+R23.2 adds the runtime side: the `DynamicMesh` component and the dynamic
+mesh store that uploads generated meshes in the background (see
+[Dynamic meshes](#dynamic-meshes)), generator specs that scene files, remote
+tools, MCP and Lua share, and static mesh colliders.
 
 ## Pieces
 
@@ -144,6 +145,92 @@ error.
 | `kPolygonMaxArcSteps` | 1024 round-join segments per full turn | a fine `arc_tolerance` on a large delta asks for `pi / acos(1 - tol / delta)` segments |
 | `kPolygonMaxOffsetPoints` | about 4 M points from a round offset | estimated from the input's corners before any work |
 | `kSkeletonMaxVertices` | 4096 vertices | the event simulation is super-quadratic in the worst case |
+
+## Dynamic meshes
+
+`engine/scene/dynamic_mesh.hpp` (ROADMAP R23.2). A game submits `MeshData`
+to the `DynamicMeshStore` under a string id. Entities show it with a
+`DynamicMesh` component naming the id:
+
+```cpp
+auto roof = geometry::roof_mesh(*geometry::straight_skeleton(footprint, weights), {});
+store.submit("house_3/roof", std::move(*roof));      // version 1, 2, ... per id
+registry.emplace<scene::DynamicMesh>(house, scene::DynamicMesh{.mesh = "house_3/roof"});
+```
+
+- **Uploads** go through a staging ring (`rhi::StagingRing`) with a per-frame
+  byte budget (8 MiB by default). They are recorded as one transfer pass in
+  the frame's render graph, and a mesh larger than the budget takes several
+  frames. Nothing on the CPU waits for the GPU.
+- **Swaps** happen at a frame boundary, the frame after the last copy was
+  recorded. The previous version keeps drawing until then, so edits never
+  pop or flicker. Replaced buffers are retired as of the frame being
+  prepared (the frame loop starts the store's frame before any request or
+  script runs) and freed after the fence wait of a later frame, once no
+  frame in flight can read them.
+- **Resubmitting** (a wall regenerated every frame while it is dragged): an
+  upload that has started is never dropped. It finishes and is drawn while
+  the newest version queues behind it (one queued version per id), so what
+  is drawn trails the latest submit by a frame or two and never stalls.
+- **Region updates**: `update_vertices(id, first, vertices)` changes a range
+  of vertices and keeps the topology. Only those bytes are staged; the rest
+  of the new version is copied on the GPU from the resident one. The remote
+  and Lua forms recompute the normals around the moved vertices when none
+  are given (`geometry::update_normals`: compute_normals' rule without
+  splitting vertices) and re-orthonormalise tangents, widening the range to
+  the vertices that changed.
+- **Budgets**: one mesh at most `Config::max_mesh_bytes` (256 MiB), all
+  meshes' latest versions together at most `Config::max_total_bytes` (1 GiB);
+  a submit past either is refused.
+- **Play mode**: the store is snapshotted at Play (sharing the data) and
+  restored at Stop, so meshes a session generated, changed or removed are
+  back as they were.
+- **Motion vectors**: a mesh swapped for a new version, or region-updated,
+  has no per-vertex history, so its motion vectors on the swap frame are the
+  entity's transform motion only and TAA may show a one-frame ghost on a
+  large jump. Per-vertex previous positions (as skinning has) are R23.2.2
+  work if a game needs them.
+- **Drawing**: a resolved `DynamicMesh` gets an ordinary `MeshRenderer`.
+  Batching, shadows, motion vectors, culling, bounds and editor picking work
+  as for any mesh. Its material is the flat `Primitive` material (colour,
+  metallic, roughness, emissive_nits, material shader), shared between entities
+  with equal materials. All submeshes draw with the entity's material: split
+  a mesh by material into entities if it needs several.
+- **Colliders**: `collider = mesh` builds a static Jolt `MeshShape` from the
+  latest CPU version, with the entity's world scale baked in and the entity
+  as the body's owner. After a change of mesh or transform the old body stays
+  until the new state has held for six physics steps (50 ms), so a mesh
+  regenerated every frame costs one BVH build when it settles. Moving
+  dynamic bodies need primitive colliders.
+- **Editor**: the Inspector's "Dynamic mesh" section edits the mesh id,
+  the flat material and the collider; generator specs are edited through
+  the geometry tools (remote, MCP, Lua).
+- **Generators**: a `DynamicMesh` can carry a generator spec. When the store
+  has no mesh under the id, or the spec changes, the spec runs and its
+  output is submitted. A scene file therefore stores the recipe, not the
+  triangles: `assets/scenes/procedural_village.json` (`QUAT_DEMO=village`)
+  builds a walled village this way.
+
+Remote control (`geometry.*`, `mesh.dynamic.*`), MCP (`geometry_generate`,
+`geometry_polygon`, `mesh_dynamic_*`) and Lua (`geometry`) share one JSON
+surface (`engine/scene/dynamic_mesh_api.hpp`).
+
+## Generator specs
+
+`engine/scene/geometry_spec.hpp`: one JSON object naming a generator. Unknown
+fields and out-of-range values are refused, and the error names the field.
+Point lists are bounded, so one request cannot stall the main thread: a
+footprint's rings hold 2048 points together (at most 64 holes; half the
+skeleton's own limit), a path 4096 points, a profile 1024, and path x
+profile is checked against the output limit (2^20 vertices) before
+generating. The kernel's own limits ("Limits" above) apply too.
+
+| `type` | Fields (defaults) |
+|---|---|
+| `roof` | `polygon` [[x, z]] counter-clockwise; `holes` [[[x, z]]]; `weights` (one per edge, all 1); `base_height` (0); `height_scale` (1); `max_height` (0: none); `uv_scale` (1) |
+| `sweep` | `path` [[x, y, z]]; `profile` [[x, y]]; `closed_path` (false); `closed_profile` (false); `caps` (true, closed profiles on open paths); `miter_limit` (4); `uv_scale` (1); `crease_angle` (40) |
+| `extrude` | `polygon`; `holes`; `height` (1); `base_height` (0); `taper` (0); `caps` (true); `uv_scale` (1) |
+| `stone` | `seed` (1); `size` [x, y, z] (0.4, 0.25, 0.3); `subdivisions` (3); `roundness` (0.6); `noise` (0.08); `chips` (3); `chip_depth` (0.15); `uv_scale` (0.5) |
 
 ## Cost
 

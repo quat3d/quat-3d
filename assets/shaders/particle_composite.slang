@@ -5,6 +5,7 @@
 // with alpha 1 - revealage, blended SRC_ALPHA, ONE_MINUS_SRC_ALPHA.
 
 import instancing; // vertex_index(): Vulkan VertexIndex (no DrawParameters)
+import demote;
 
 Texture2D<float4> g_accum;
 Texture2D<float>  g_reveal;
@@ -27,7 +28,7 @@ float4 fragment_main(VsOut input) : SV_Target0 {
     int3 px = int3(int2(input.position.xy), 0);
     float reveal = g_reveal.Load(px);
     if (reveal >= 0.9999) {
-        discard; // nothing transparent covers this pixel
+        demote_fragment(); // nothing transparent covers this pixel
     }
     float4 accum = g_accum.Load(px);
     // Overflowing half floats: fall back to the alpha sum (paper, sec. 5).

@@ -1,6 +1,6 @@
 # quat-3d
 
-[![CI](https://github.com/tomerab1/quat-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/tomerab1/quat-3d/actions/workflows/ci.yml)
+[![CI](https://github.com/quat3d/quat-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/quat3d/quat-3d/actions/workflows/ci.yml)
 
 quat-3d is a game engine and editor written in modern C++ (C++23). It renders
 with Vulkan, loads standard glTF 2.0 models, simulates physics with Jolt, and
@@ -8,11 +8,11 @@ ships with an editor for building scenes. The long-term goal is an engine you
 can ship real games with — including on Steam — and that AI assistants can
 drive directly to build and debug worlds from a prompt.
 
-> **Project status:** v0.1.0 is the first release. The core engine
+> **Project status:** v0.2.0 is the latest release. The core engine
 > (rendering, animation, physics, terrain, NPCs, basic multiplayer, audio,
 > Lua scripting, editor) works on Linux, Windows and macOS, AI assistants can
 > drive it over the Model Context Protocol, and games made with it can be
-> packaged. See [Roadmap](#roadmap) and [`docs/STATUS.md`](docs/STATUS.md)
+> packaged. v0.2.0 adds a night sky, seasons, splines and a geometry kernel. See [Roadmap](#roadmap) and [`docs/STATUS.md`](docs/STATUS.md)
 > for what is in progress right now.
 
 ## Screenshots
@@ -90,7 +90,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - HiDPI: the window gets every physical pixel on Retina Macs and scaled
   Wayland / Windows displays; the scene, the editor viewport and the UI render
   at the framebuffer's pixel size (the viewport's stats overlay shows the
-  render and output resolutions)
+  render and output resolutions). Moving the window to another display
+  (another density, a DisplayLink screen, a lost Metal surface) rebuilds the
+  surface and swapchain; the log's `[rhi]` lines name the display and scale
 - Cinematic camera and post: a physical lens on every camera (aperture,
   shutter, ISO, focal length, focus distance) driving exposure (EV100),
   bokeh depth of field and motion blur (both off by default); AgX, ACES and
@@ -102,6 +104,11 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   crates) are drawn together in one instanced draw, culled per instance on
   the GPU for the camera and for each shadow cascade (tiny casters skip the
   coarse far cascades; a per-model shadow distance stops far foliage casting)
+- Mesh levels of detail: models cooked with `quat-cook --lods` switch to
+  coarser levels as they shrink on screen (shadow casters by the texels they
+  cover), on the GPU, with a hysteresis band so nothing flickers between two
+  levels and a dithered crossfade instead of a pop; tunable live
+  (`lod.*`, `shadows.lod_bias`, per model `instanced_mesh.lod_bias`)
 - GPU particles for sparks, fire, smoke and dust: simulated in compute
   shaders (collisions with what the camera sees), soft edges, flipbook
   animation, lit by the sun and point lights, order-independent transparency
@@ -123,12 +130,25 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   0.1 mm of the source animation
 
 **World**
+- Layered terrain material: up to eight photo-scanned CC0 PBR layers
+  (grass, dirt, rock, cliff, forest floor, sand, snow) placed by slope,
+  altitude, curvature, water flow and painted weights, height-blended, with
+  triplanar cliffs, hex-tiled stochastic texturing and distance colour;
+  presets `temperate_meadow` (default), `alpine`, `desert`, `forest_floor`.
+  Fetch the textures with `python3 scripts/fetch-polyhaven.py
+  assets/terrain/layers.json --cook-with build/release/quat-cook`.
+- Foliage: hashed alpha testing on coverage-preserving mips, resolved by TAA
+  (no single-pixel leaf speckle), with matching shadow coverage.
 - Procedural terrain: seeded generation with erosion, level of detail, and
   seamless streaming for kilometre-scale worlds; tiles (noise + hydraulic /
   thermal erosion, with steep faces relaxed to the talus angle by a multigrid
   solver) are synthesised on the GPU in milliseconds, with the deterministic
   CPU generator as fallback and reference; one memory budget bounds the
-  resolution x streaming radius of a world
+  resolution x streaming radius of a world;
+  CDLOD rendering (GPU quadtree selection, distance morphing, one instanced
+  patch mesh drawn indirectly) with a far field of coarse levels that takes
+  streamed worlds out to the geometric horizon on a curved planet (hundreds
+  of kilometres from altitude)
 - Terrain edit layers: an ordered list of stamps (circle, capsule along a
   curve, polygon; flatten to a height or plane, raise, lower, smooth, paint
   dirt / gravel / soil and a grass mask) applied per tile on the CPU or the
@@ -146,6 +166,13 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   height limits, distance level of detail, no popping); with weather it bends
   in a global wind field computed on the GPU: gust fronts sweep across the
   field and eddies swirl through it
+- Weather you can see from a third-person camera: rain streaks, tumbling
+  snowflakes and sleet falling around the camera (simulated on the GPU,
+  blown by the wind), splashes and snow puffs where they land, rippling
+  puddles, distant rain sheets and haze, and thunderstorms with branching
+  lightning, flashes that light the scene and thunder; a rain-occlusion map
+  keeps everything under roofs and trees dry; weather changes can ease in
+  over time (`weather.set` with `transition_s`, Lua `weather.set`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity
@@ -155,7 +182,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   gable, shed, flat-topped), wall sweeps along paths with mitred corners,
   lofts, tapered extrusions and seeded stones, with crease normals, UVs and
   MikkTSpace tangents. Output is bit-identical on every OS, so a hash can key
-  caches — see [`docs/geometry.md`](docs/geometry.md)
+  caches — see [`docs/geometry.md`](docs/geometry.md); dynamic meshes stream to the GPU in
+  the background (per-frame budget, no pops), with static mesh colliders and
+  generator specs saved in scene files (`QUAT_DEMO=village`)
 
 **Audio**
 - miniaudio-based mixer with music / sfx / ui / ambience buses, 3D positional
@@ -178,6 +207,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   rotation-minimising frames, closest point, crossings, offsets, junction
   graphs with stable ids, and freehand stroke capture (Schneider fit) —
   see [`docs/splines.md`](docs/splines.md)
+- Scatter placement beyond terrain areas: along splines and curve networks
+  (spacing with jitter or 1D Poisson, bands across the curve, tangent /
+  frame alignment, gates skipped by spline tags), on mesh surfaces (by area,
+  with a face-normal filter), inclusion / exclusion masks, and painted brush
+  layers whose seeded strokes replay exactly (undo = pop a stroke); placements
+  are bit-identical on every platform — see [`docs/scatter.md`](docs/scatter.md)
 - NPC navigation (Recast/Detour navmesh), path following, patrol routes
 - Data-driven behaviour trees (JSON)
 - Multiplayer foundations: client/server transport, state replication,
@@ -212,13 +247,26 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 ## Platforms
 
 Every push to `master` and every pull request is built and tested on all
-three platforms (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
+three platforms (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml));
+pull requests run a faster subset (CPU tests everywhere, a GPU smoke suite on
+Linux) and the merge queue runs everything below before a PR lands
+([what runs when](docs/DEVELOPMENT.md#what-runs-when)):
 
 | Platform | Status | CI |
 |---|---|---|
 | Linux | Supported (primary development platform) | clang + libc++, CPU and GPU tests on Mesa lavapipe |
 | Windows | Supported | MSVC 2022, CPU and GPU tests on Mesa lavapipe |
 | macOS (Apple Silicon) | Runs through MoltenVK (Vulkan on Metal) with the descriptor-set compatibility path; native Metal is on the roadmap | Apple clang, CPU tests; GPU tests on MoltenVK (informational) |
+
+A Vulkan 1.3 GPU is required; the terrain also needs non-uniform indexing of
+sampled-image arrays, which every current desktop driver and MoltenVK provide
+(details in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#gpu-requirements)).
+Streamed worlds draw their terrain to the geometric horizon (up to about
+190 km from altitude) with standard depth, so the near clip plane grows with
+the far one: about 0.8 m with a 40 km far plane and up to 2 m beyond 100 km.
+That includes cameras standing on the ground, since distant peaks stay
+visible from a valley floor (about 160 km for 2 km of relief). Very close
+objects then clip; reversed-Z (ROADMAP R27.2.3) removes that.
 
 ## Download a build
 
@@ -241,10 +289,17 @@ the sample game, `coin-collector-<version>-<os>`, packaged with `quat-pack`
 |---|---|
 | `quat-3d-<version>-linux-x64.tar.gz` | `tar xzf quat-3d-*-linux-x64.tar.gz && ./quat-3d-*/game`. Needs the system Vulkan loader and a Vulkan 1.3 driver (Mesa or NVIDIA; `sudo apt install libvulkan1 mesa-vulkan-drivers`); the C++ runtime ships in `lib/`. Built on Ubuntu 24.04: needs glibc 2.39+ (Ubuntu 24.04, Debian 13, Fedora 40 or newer). |
 | `quat-3d-<version>-windows-x64.zip` | Unzip, run `game.exe`. Needs a current GPU driver (it provides `vulkan-1.dll`); the libraries and MSVC runtime are in the folder. The build is not code-signed: SmartScreen → *More info* → *Run anyway*. |
-| `quat-3d-<version>-macos-arm64.zip` | Unzip and double-click `Quat3D.app`. The app is ad-hoc signed but not notarized (signing is ROADMAP P7), so Gatekeeper blocks the first launch: dismiss the dialog, then **System Settings → Privacy & Security → *Open Anyway*** (macOS 15+; on macOS 14 right-click → Open also works) — or run `xattr -dr com.apple.quarantine Quat3D.app` once. MoltenVK and the Vulkan loader are inside the app. Apple Silicon, macOS 15 or later today (the bundled Vulkan libraries come from Homebrew; the engine itself targets macOS 14). |
+| `quat-3d-<version>-macos-arm64.zip` | Unzip and double-click `quat-3d.app`. The app is ad-hoc signed but not notarized (signing is ROADMAP P7), so Gatekeeper blocks the first launch: dismiss the dialog, then **System Settings → Privacy & Security → *Open Anyway*** (macOS 15+; on macOS 14 right-click → Open also works) — or run `xattr -dr com.apple.quarantine quat-3d.app` once. MoltenVK and the Vulkan loader are inside the app. Apple Silicon, macOS 15 or later today (the bundled Vulkan libraries come from Homebrew; the engine itself targets macOS 14). |
+
+Every build carries the quat-3d icon (one source,
+[`assets/branding/quat-3d.svg`](assets/branding/quat-3d.svg)): the macOS app
+has it in the Dock, Finder and Launchpad, the Windows executables in
+Explorer, the taskbar and Alt-Tab, and the window shows it at runtime. On
+Linux, `./install-desktop-entry.sh` in the unpacked folder adds quat-3d with
+its icon to your application menu.
 
 Environment variables (see [Running](#running)) work with the packaged game
-too; on macOS launch `Quat3D.app/Contents/MacOS/game` from Terminal to set
+too; on macOS launch `quat-3d.app/Contents/MacOS/game` from Terminal to set
 them. The game looks for its data (`assets/`, `cooked/shaders/`) next to the
 executable — or in `QUAT_ASSET_ROOT` — so keep the unpacked folder together.
 
@@ -279,6 +334,16 @@ CMake options:
 | `ENGINE_VALIDATE_SHADERS` | `OFF` (CI: `ON`) | Run `spirv-val --target-env vulkan1.3` on every cooked shader and fail the build on invalid SPIR-V; spirv-val comes from vcpkg (manifest feature `shader-validation`) |
 | `ENGINE_PROFILE` | `ON` for Debug / RelWithDebInfo and the `release` preset, else `OFF` | Compile in the [Tracy](https://github.com/wolfpld/tracy) profiler client (on demand: no cost until a viewer connects) — see [Profiling](#profiling) |
 | `ENGINE_PACKAGE_BUILD` | `OFF` | Release archives: no source-tree paths compiled in |
+| `ENGINE_WERROR` | `OFF` (CI: `ON`) | Treat compiler warnings in the engine's own code as errors |
+
+`cmake --install build/<preset> --prefix <dir> --component desktop` installs
+an editor build as a desktop application (a plain `cmake --install`, which
+makes an SDK prefix, leaves it out):
+`quat-3d.app` with its icon on macOS, `bin/quat-3d` plus
+`share/applications/quat-3d.desktop` and hicolor icons on Linux,
+`bin/quat-3d.exe` on Windows. The icon PNGs and `.ico` are generated from the
+SVG with `python3 -I scripts/gen-branding-icons.py` (needs `rsvg-convert`);
+the `branding_icons` test fails when they no longer match it.
 
 ### Linux
 
@@ -365,6 +430,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 |---|---|
 | `QUAT_DEMO=mountain` | Open the mountain-forest showcase (`assets/scenes/mountain_forest.json`) instead of the material showcase |
 | `QUAT_DEMO=vista` | Open the vista-terrain showcase (`assets/scenes/vista.json`): a streamed, eroded mountain range ([docs/terrain-synthesis.md](docs/terrain-synthesis.md)) |
+| `QUAT_DEMO=village` | Open the procedural village (`assets/scenes/procedural_village.json`): walls, roofs and stones generated at load time |
 | `QUAT_CAMERA=<name>` | With `QUAT_SCENE` / `QUAT_DEMO`: look through the scene's Camera entity with that name |
 | `QUAT_SCENE=<file>` | Load a scene file (project-relative) instead of the showcase scene |
 | `QUAT_INPUT_USER_FILE=<path>` | The player's input rebinding file (default `input.json` in the per-user preferences directory; empty = none) — see [`docs/input.md`](docs/input.md) |
@@ -378,6 +444,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_TERRAIN=1` | Add a procedural terrain tile (with a grass field) |
 | `QUAT_SEASON=<season or phase>` | Hold a season (`spring` … `winter`, or a year phase 0..1) that sets the world clock's date and drives the weather from the climate; `QUAT_SEASON_SEED=<n>` picks the weather sequence. Five simulated minutes of weather are run first so wet ground and snow show |
 | `QUAT_TIME=<ISO-8601>` | Start with a world clock at this date and time (e.g. `2026-06-21T21:30+02:00`) driving the sun; `QUAT_LATLON=<lat>,<lon>` sets the place (default Paris), `QUAT_TIME_SCALE=<n>` the clock speed (default 1, 0 = frozen) |
+| `QUAT_STRIKE=<frame>[:<seed>]` | Strike lightning ahead of the camera on that frame (captures that must show a flash; needs weather) |
 | `QUAT_PHYSICS=1` / `QUAT_CHARACTER=1` | Physics (with sparks and smoke) / character-controller demo scenes |
 | `QUAT_HOST=<port>` / `QUAT_JOIN=<ip:port>` | Host or join a networked session (host listens on 127.0.0.1 only unless `QUAT_NET_BIND` says otherwise) — see [Networking](#networking) |
 | `QUAT_NET_BIND=<ipv4>` | Host: interface to listen on (default `127.0.0.1`; `0.0.0.0` = every interface, for LAN/internet play) |
@@ -398,10 +465,25 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NO_MUTABLE_SWAPCHAIN=1` | Act as a driver without `VK_KHR_swapchain_mutable_format`: the editor UI composites through a scratch image and a copy instead of a UNORM view of the swapchain (same pixels; for checking that fallback, which MoltenVK older than 1.4.3 always uses) |
 | `QUAT_NO_AUDIO=1` | Mute: run audio without opening a playback device |
 | `QUAT_NON_FINITE_CHECK=1` | Count NaN/Inf values the bloom / TAA guards replace and log them per frame (always on in debug builds) |
-| `QUAT_MAX_FRAMES=<n>` + `QUAT_SCREENSHOT=<file.ppm>` | Render n frames, save the last one, exit (headless checks) |
+| `QUAT_MAX_FRAMES=<n>` + `QUAT_SCREENSHOT=<file.ppm>` | Render n frames, save the last one, exit (headless checks). Frames then advance by a fixed 1/60 s, so the capture is the same on every machine |
+| `QUAT_FIXED_DT=<seconds>` | Advance every frame by this fixed time instead of the measured one (`0`: measured, also in `QUAT_MAX_FRAMES` runs). CI's captures use 1/15 s |
+| `QUAT_SETTLE_EXPOSURE=0\|1` | Auto exposure takes each frame's metered value at once instead of adapting over time (default: on in `QUAT_MAX_FRAMES` runs, so a short capture shows the settled exposure) |
+| `QUAT_GPU_TIMEOUT_MS=<ms>` | How long a frame may run on the GPU before it counts as a GPU hang (default 10000, range 100 to 3600000) |
+| `QUAT_PIPELINE_CACHE=0` | Don't keep compiled pipelines between runs. By default the driver's pipeline cache is saved per GPU and driver (`$XDG_CACHE_HOME/quat-3d/pipeline-cache/`, by default `~/.cache/quat-3d/pipeline-cache/`, on Linux, `~/Library/Caches/quat-3d/pipeline-cache/` on macOS, `%LOCALAPPDATA%\quat-3d\pipeline-cache\` on Windows) at exit and every minute while new pipelines appear, so later launches start faster. A file from another GPU, driver or build, or a damaged one (its contents are checksummed), is ignored rather than handed to the driver |
+| `QUAT_PIPELINE_CACHE_DIR=<dir>` | Keep the pipeline cache in this directory instead (an absolute path; a relative one is refused and the cache is not kept that run) |
 | `QUAT_ASSET_ROOT=<dir>` | Data directory holding `assets/` and `cooked/shaders/` (default: next to the executable — inside a macOS app, `Contents/Resources` — then, in development builds, the source tree) |
 | `TRACY_PORT=<port>` | `ENGINE_PROFILE` builds: the port the Tracy client listens on (default 8086, loopback only) |
 | `TRACY_NO_SYS_TRACE=1` | `ENGINE_PROFILE` builds run as root / administrator: do not start Tracy's kernel sampling and context-switch tracing |
+
+### When the GPU fails
+
+If the GPU is lost (`VK_ERROR_DEVICE_LOST`), a frame hangs for longer than `QUAT_GPU_TIMEOUT_MS`, or a submit or present fails, the engine stops rendering. It does not freeze. It then:
+
+- logs a `[fatal] GPU device lost` line (or "GPU hang" / "GPU submit failed"), the last pipeline created or hot-reloaded, and the driver's `VK_EXT_device_fault` report when the driver offers one;
+- writes a recovery save of the scene to `recovery/` in the project. While playing, it writes two files: the edit scene as `<stem>.scene.json` and the play state as `<stem>.play.scene.json`;
+- exits with status 3.
+
+Open the recovery file with **File > Open Scene...** in the editor, or with `scene.load` over remote control. A material shader that loops forever is the usual cause, so remote-authored materials are checked before they compile (see [material shaders](docs/DEVELOPMENT.md#material-shaders)).
 
 ### Networking
 
@@ -517,6 +599,9 @@ faster and needs about a quarter of the texture memory:
 
 Cooked files are meant for the engine: normal maps are stored in a two-channel
 layout other glTF viewers do not expect (`--normal-layout rgb` avoids that).
+`--lods 4` also stores up to three coarser levels of detail in the same file
+(simplified rocks and trunks, thinned foliage that keeps its coverage); other
+viewers ignore them and show the full mesh.
 Options (codecs, quality) are listed in
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#cooking-assets).
 
@@ -544,8 +629,8 @@ validation messages, frame statistics, pause / single-step / slow down the
 simulation, watch entities, cast physics rays and query navmesh paths — and
 tune the look: exposure, bloom, anti-aliasing, shadows, sky light, clouds and
 per-entity materials, with the same values the editor's Renderer panel and
-Material inspector show — set the weather (wind, clouds, rain or snow,
-wetness, snow cover) — author NPC behaviour trees: build, inspect and
+Material inspector show — set the weather (wind, clouds, falling rain,
+snow or sleet, lightning, wetness, snow cover, eased transitions) — author NPC behaviour trees: build, inspect and
 edit the same graph the editor's Behaviour panel shows, with per-node
 validation errors, and see what each node did on the last tick — write
 material shaders: Slang modules the engine compiles (returning the compiler
@@ -590,7 +675,7 @@ Start the engine with `QUAT_REMOTE=7878` and install the server:
   ```
 
   ```
-  /plugin marketplace add tomerab1/quat-3d
+  /plugin marketplace add quat3d/quat-3d
   /plugin install quat-3d@quat-3d
   ```
 
@@ -621,15 +706,15 @@ enough to drive the engine from Claude Code; no Rust toolchain is needed.
 
 1. Unpack the archive. `quat-mcp` is next to the game on Linux
    (`quat-mcp`) and Windows (`quat-mcp.exe`). On macOS it is inside the app,
-   at `Quat3D.app/Contents/MacOS/quat-mcp`; run
-   `xattr -dr com.apple.quarantine Quat3D.app` once so it may start.
+   at `quat-3d.app/Contents/MacOS/quat-mcp`; run
+   `xattr -dr com.apple.quarantine quat-3d.app` once so it may start.
 2. Start the game with the remote-control endpoint on port 7878:
 
    | OS | Command |
    |---|---|
    | Linux | `QUAT_REMOTE=1 ./game` |
    | Windows (PowerShell) | `$env:QUAT_REMOTE=1; .\game.exe` |
-   | macOS | `QUAT_REMOTE=1 ./Quat3D.app/Contents/MacOS/game` |
+   | macOS | `QUAT_REMOTE=1 ./quat-3d.app/Contents/MacOS/game` |
 
 3. Connect Claude Code to the bundled server, in one of two ways:
 
@@ -637,7 +722,7 @@ enough to drive the engine from Claude Code; no Rust toolchain is needed.
      installs the workflow skills. In Claude Code:
 
      ```
-     /plugin marketplace add tomerab1/quat-3d
+     /plugin marketplace add quat3d/quat-3d
      /plugin install quat-3d@quat-3d
      ```
 
@@ -645,7 +730,7 @@ enough to drive the engine from Claude Code; no Rust toolchain is needed.
      - `quat_mcp_command`: the absolute path of the bundled `quat-mcp`;
      - `engine_port`: `7878`;
      - `project_root`: the game's data folder. That is the unpacked folder,
-       or `Quat3D.app/Contents/Resources` on macOS. `asset_fetch` saves the
+       or `quat-3d.app/Contents/Resources` on macOS. `asset_fetch` saves the
        models it downloads there, so the game can load them.
 
      The skills appear as `/quat-3d:build-level`, `/quat-3d:tune-look` and
@@ -718,7 +803,7 @@ or you can install one from a build with
 `cmake --install build/release --prefix <sdk>`. Then:
 
 ```cmake
-find_package(quat3d 0.1 CONFIG REQUIRED)
+find_package(quat3d 0.2 CONFIG REQUIRED)
 quat_add_game(my_game SOURCES src/main.cpp ASSETS assets)
 ```
 
@@ -747,7 +832,7 @@ GPU tests run on any Vulkan device; without a GPU, Mesa's software driver
 (lavapipe) works — that is what CI uses. Every push is built and tested on
 Linux by [GitHub Actions](.github/workflows/ci.yml), which also renders a few
 scenes headlessly and publishes the screenshots on the run page and on the
-[`ci-screenshots`](https://github.com/tomerab1/quat-3d/blob/ci-screenshots/index.md)
+[`ci-screenshots`](https://github.com/quat3d/quat-3d/blob/ci-screenshots/index.md)
 branch. `scripts/ci-screenshots.sh build/release/game` renders the same set
 locally (needs `xvfb`).
 
@@ -778,6 +863,7 @@ The plan lives in [`ROADMAP.md`](ROADMAP.md), grouped into tracks:
 | [`docs/camera-rig.md`](docs/camera-rig.md) | The orbit / strategy camera rig and its input |
 | [`docs/geometry.md`](docs/geometry.md) | Runtime procedural geometry: polygons, straight-skeleton roofs, sweeps, stones, determinism |
 | [`docs/splines.md`](docs/splines.md) | Splines, curve networks and stroke capture (library, component, editor, remote, Lua) |
+| [`docs/scatter.md`](docs/scatter.md) | Scatter: terrain areas, curves, surfaces, masks and brush layers (components, determinism, remote, MCP, Lua) |
 | [`docs/cinematic-showcase.md`](docs/cinematic-showcase.md) | The CC0 cinematic forest scene: assets and credits, fetching, renders, the MCP recipe |
 | [`docs/reading/README.md`](docs/reading/README.md) | Reading list: the papers and talks behind the engine's techniques, with where each lives in the code |
 | [`docs/remote-control.md`](docs/remote-control.md) | The remote-control protocol AI tools use to drive the engine |

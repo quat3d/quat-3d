@@ -1,4 +1,5 @@
 #include "engine/rhi/device.hpp"
+#include "engine/rhi/push_constants.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "engine/core/log.hpp"
@@ -54,19 +56,24 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(
     VkDebugUtilsMessageSeverityFlagBitsEXT severity,
     VkDebugUtilsMessageTypeFlagsEXT /*types*/,
     const VkDebugUtilsMessengerCallbackDataEXT* data,
-    void* /*user*/) {
+    void* user) {
     // Routed into the engine log ring (category "vulkan") so remote debugging
     // (debug.log) sees validation messages; log() also echoes to stderr.
+    const bool is_error = (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0;
     core::LogLevel level = core::LogLevel::info;
-    if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)        level = core::LogLevel::error;
+    if (is_error)                                                        level = core::LogLevel::error;
     else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) level = core::LogLevel::warn;
-    core::log(level, "vulkan", "{}", data != nullptr && data->pMessage != nullptr
-                                         ? data->pMessage
-                                         : "(no message)");
+    const char* message = data != nullptr && data->pMessage != nullptr ? data->pMessage
+                                                                       : "(no message)";
+    core::log(level, "vulkan", "{}", message);
+    if (user != nullptr) {
+        const auto& sink = *static_cast<const DebugMessageFn*>(user);
+        sink(is_error ? DebugMessageSeverity::error : DebugMessageSeverity::warning, message);
+    }
     return VK_FALSE;
 }
 
-VkDebugUtilsMessengerCreateInfoEXT make_debug_messenger_info() {
+VkDebugUtilsMessengerCreateInfoEXT make_debug_messenger_info(DebugMessageFn* sink) {
     VkDebugUtilsMessengerCreateInfoEXT info{};
     info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
     info.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT
@@ -75,6 +82,7 @@ VkDebugUtilsMessengerCreateInfoEXT make_debug_messenger_info() {
                      | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT
                      | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
     info.pfnUserCallback = debug_callback;
+    info.pUserData = sink;
     return info;
 }
 
@@ -189,12 +197,19 @@ constexpr std::uint32_t k_vendor_apple = 0x106B;
             reject("Vulkan 1.3 not supported");
             continue;
         }
-        if (!features13.dynamicRendering || !features13.synchronization2) {
-            reject("no dynamicRendering / synchronization2");
+        // shaderDemoteToHelperInvocation is required by Vulkan 1.3; every
+        // shader discards by demote (assets/shaders/lib/demote.slang).
+        if (!features13.dynamicRendering || !features13.synchronization2 ||
+            !features13.shaderDemoteToHelperInvocation) {
+            reject("no dynamicRendering / synchronization2 / shaderDemoteToHelperInvocation");
             continue;
         }
         if (!features12.bufferDeviceAddress) {
             reject("no bufferDeviceAddress");
+            continue;
+        }
+        if (props.limits.maxPushConstantsSize < required_push_constant_bytes) {
+            reject("maxPushConstantsSize below 256 bytes");
             continue;
         }
 
@@ -253,6 +268,27 @@ constexpr std::uint32_t k_vendor_apple = 0x106B;
     return best;
 }
 
+// Adds VK_KHR_get_surface_capabilities2 + VK_EXT_surface_maintenance1 to
+// `extensions` when the loader offers both. Whether it did.
+[[nodiscard]] bool enable_surface_maintenance1(std::vector<const char*>& extensions) {
+    std::uint32_t count = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> available(count);
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data());
+    if (!has_extension(available, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) ||
+        !has_extension(available, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME)) {
+        return false;
+    }
+    for (const char* name : {VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
+                             VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME}) {
+        const bool listed = std::any_of(extensions.begin(), extensions.end(), [name](const char* e) {
+            return std::string_view(e) == name;
+        });
+        if (!listed) extensions.push_back(name);
+    }
+    return true;
+}
+
 } // namespace
 
 std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
@@ -276,6 +312,11 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         layers.push_back(k_validation_layer);
     }
+    // Present fences (VK_EXT_swapchain_maintenance1, #234) need
+    // VK_EXT_surface_maintenance1 and VK_KHR_get_surface_capabilities2 on the
+    // instance; enabled whenever a surface device can use them.
+    const bool instance_surface_maintenance1 =
+        info.create_surface && enable_surface_maintenance1(extensions);
 
 #ifdef ENGINE_DESCRIPTOR_SETS_FALLBACK
     // Portability (non-conformant) ICDs such as MoltenVK are only enumerated
@@ -295,7 +336,11 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     }
 #endif
 
-    VkDebugUtilsMessengerCreateInfoEXT debug_info = make_debug_messenger_info();
+    if (want_validation && info.on_debug_message) {
+        dev.debug_message_fn_ = std::make_unique<DebugMessageFn>(info.on_debug_message);
+    }
+    VkDebugUtilsMessengerCreateInfoEXT debug_info =
+        make_debug_messenger_info(dev.debug_message_fn_.get());
 
     VkInstanceCreateInfo instance_info{};
     instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -334,6 +379,7 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
         if (!surface) return std::unexpected(surface.error());
         if (*surface == VK_NULL_HANDLE) return fail("create_surface returned a null surface");
         dev.surface_ = *surface;
+        dev.create_surface_ = info.create_surface;
     }
 
     // ---- Physical device ------------------------------------------------
@@ -451,7 +497,17 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     features12.bufferDeviceAddress = VK_TRUE;
     features12.drawIndirectCount = supported12.drawIndirectCount;
-    dev.indirect_caps_.count = supported12.drawIndirectCount == VK_TRUE;
+    // R27.2 CDLOD terrain: one draw samples whichever height page a vertex
+    // falls in (an array of sampled images indexed per vertex). Core 1.2,
+    // offered by desktop drivers, lavapipe and MoltenVK (argument buffers).
+    features12.shaderSampledImageArrayNonUniformIndexing =
+        supported12.shaderSampledImageArrayNonUniformIndexing;
+    dev.non_uniform_image_indexing_ =
+        supported12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
+    // The feature stays enabled; only its use is withheld on a driver whose
+    // count state leaks into later plain indirect draws (driver_info.hpp).
+    dev.indirect_caps_.count =
+        supported12.drawIndirectCount == VK_TRUE && indirect_count_state_is_per_draw(dev.driver_);
     // Only chain the descriptor-buffer feature struct when the extension is
     // actually enabled; requesting it otherwise is a spec violation.
     features12.pNext = candidate.has_descriptor_buffer ? &db_features : nullptr;
@@ -460,6 +516,8 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     features13.dynamicRendering = VK_TRUE;
     features13.synchronization2 = VK_TRUE;
+    // Discards demote to helper invocations (assets/shaders/lib/demote.slang).
+    features13.shaderDemoteToHelperInvocation = VK_TRUE;
     features13.pNext = &features12;
 
     // VK_KHR_swapchain requires the instance's VK_KHR_surface, so a
@@ -491,9 +549,24 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     if (candidate.has_descriptor_buffer) {
         device_exts.push_back(VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
     }
+    const auto available_device_exts = device_extensions(dev.physical_device_);
+    // Present fences (#234): a swapchain is destroyed only once its presents
+    // are done, known from a fence on each present.
+    VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT swapchain_m1{};
+    swapchain_m1.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT;
+    if (dev.surface_ != VK_NULL_HANDLE && instance_surface_maintenance1 &&
+        has_extension(available_device_exts, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 query{};
+        query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        query.pNext = &swapchain_m1;
+        vkGetPhysicalDeviceFeatures2(dev.physical_device_, &query);
+        if (swapchain_m1.swapchainMaintenance1 == VK_TRUE) {
+            device_exts.push_back(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+            dev.swapchain_maintenance1_ = true;
+        }
+    }
     // Profiling (R4), each enabled whenever offered: the driver's memory
     // budget for VMA, and calibrated timestamps for GPU zones in Tracy.
-    const auto available_device_exts = device_extensions(dev.physical_device_);
     if (has_extension(available_device_exts, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) {
         device_exts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
         dev.memory_budget_ = true;
@@ -506,6 +579,22 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
         device_exts.push_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
         dev.calibrated_timestamps_ = CalibratedTimestamps::ext;
     }
+    // Fault reports after a device loss (issue #110): extension and feature
+    // both optional, enabled whenever offered.
+    VkPhysicalDeviceFaultFeaturesEXT fault_features{};
+    fault_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+    if (has_extension(available_device_exts, VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 query{};
+        query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        query.pNext = &fault_features;
+        vkGetPhysicalDeviceFeatures2(dev.physical_device_, &query);
+        if (fault_features.deviceFault == VK_TRUE) {
+            device_exts.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+            fault_features.deviceFaultVendorBinary = VK_FALSE; // not read
+            fault_features.pNext = &features13;
+            dev.device_fault_ = true;
+        }
+    }
 #ifdef ENGINE_DESCRIPTOR_SETS_FALLBACK
     // Portability-subset ICDs advertise VK_KHR_portability_subset, and the spec
     // requires it to be enabled whenever present. String spelled out to avoid
@@ -517,7 +606,12 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
 
     VkDeviceCreateInfo device_info{};
     device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    device_info.pNext = &features13;
+    device_info.pNext = dev.device_fault_ ? static_cast<const void*>(&fault_features)
+                                          : static_cast<const void*>(&features13);
+    if (dev.swapchain_maintenance1_) {
+        swapchain_m1.pNext = const_cast<void*>(device_info.pNext);
+        device_info.pNext = &swapchain_m1;
+    }
     device_info.queueCreateInfoCount = static_cast<std::uint32_t>(queue_infos.size());
     device_info.pQueueCreateInfos = queue_infos.data();
     device_info.enabledExtensionCount = static_cast<std::uint32_t>(device_exts.size());
@@ -616,6 +710,9 @@ void Device::destroy() noexcept {
         vkDestroyInstance(instance_, nullptr);
         instance_ = VK_NULL_HANDLE;
     }
+    // Only now: vkDestroyInstance still reports through the instance's
+    // pNext-chained messenger, whose user data is this function.
+    debug_message_fn_.reset();
     physical_device_ = VK_NULL_HANDLE;
     graphics_queue_ = compute_queue_ = transfer_queue_ = present_queue_ = VK_NULL_HANDLE;
 }
@@ -633,7 +730,9 @@ Device& Device::operator=(Device&& other) noexcept {
         destroy();
         instance_        = std::exchange(other.instance_, VK_NULL_HANDLE);
         debug_messenger_ = std::exchange(other.debug_messenger_, VK_NULL_HANDLE);
+        debug_message_fn_ = std::move(other.debug_message_fn_);
         surface_         = std::exchange(other.surface_, VK_NULL_HANDLE);
+        create_surface_  = std::exchange(other.create_surface_, CreateSurfaceFn{});
         physical_device_ = std::exchange(other.physical_device_, VK_NULL_HANDLE);
         device_          = std::exchange(other.device_, VK_NULL_HANDLE);
         queue_families_  = other.queue_families_;
@@ -647,6 +746,7 @@ Device& Device::operator=(Device&& other) noexcept {
         max_sampler_anisotropy_  = other.max_sampler_anisotropy_;
         independent_blend_       = other.independent_blend_;
         indirect_caps_           = other.indirect_caps_;
+        non_uniform_image_indexing_ = other.non_uniform_image_indexing_;
         simulated_indirect_      = other.simulated_indirect_;
         simulate_indirect_       = other.simulate_indirect_;
         texture_caps_            = other.texture_caps_;
@@ -656,9 +756,11 @@ Device& Device::operator=(Device&& other) noexcept {
         depth_clamp_ = other.depth_clamp_;
         simulate_missing_depth_clamp_ = other.simulate_missing_depth_clamp_;
         swapchain_mutable_format_ = other.swapchain_mutable_format_;
+        swapchain_maintenance1_ = other.swapchain_maintenance1_;
         simulate_missing_swapchain_mutable_format_ =
             other.simulate_missing_swapchain_mutable_format_;
         memory_budget_ = other.memory_budget_;
+        device_fault_ = other.device_fault_;
         calibrated_timestamps_ = other.calibrated_timestamps_;
     }
     return *this;

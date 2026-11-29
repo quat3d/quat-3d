@@ -9,12 +9,19 @@
 #include <utility>
 #include <vector>
 
+#include "engine/core/log.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/rhi/device.hpp"
 
 namespace engine::rhi {
 
 namespace {
+
+// A shader for the log: its cache path, or a placeholder for one created
+// outside the cache.
+[[nodiscard]] std::string shader_label(const LoadedShader& shader) {
+    return shader.path.empty() ? std::string("<uncached shader>") : shader.path;
+}
 
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{std::move(what)});
@@ -133,19 +140,7 @@ std::uint32_t ManagedPipeline::generation() const { return slot_ ? slot_->genera
 // PipelineCache
 // ---------------------------------------------------------------------------
 
-std::expected<PipelineCache, core::Error> PipelineCache::create(const Device& device) {
-    PipelineCache out;
-    out.device_ptr_ = &device;
-    out.device_ = device.handle();
-
-    VkPipelineCacheCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-    if (VkResult r = vkCreatePipelineCache(out.device_, &info, nullptr, &out.cache_);
-        r != VK_SUCCESS) {
-        return fail("vkCreatePipelineCache failed");
-    }
-    return out;
-}
+// Persistence (create, save, autosave): pipeline_cache_persist.cpp.
 
 std::expected<LoadedShader, core::Error>
 PipelineCache::read_shader(const std::string& key, ShaderLoadOptions options) const {
@@ -230,6 +225,9 @@ PipelineCache::create_compute_pipeline(const ComputePipeline::CreateInfo& info) 
         slot->shaders.push_back({info.shader->path, {slot->entry_a}, info.shader->reflection});
         register_slot(slot);
     }
+    last_change_ = PipelineChange{"created compute pipeline from " + shader_label(*info.shader),
+                                  frame_};
+    dirty_ = true;
     return ManagedPipeline(std::move(slot));
 }
 
@@ -288,6 +286,10 @@ PipelineCache::create_graphics_pipeline(const GraphicsPipeline::CreateInfo& info
         }
         register_slot(slot);
     }
+    std::string from = shader_label(*info.vertex);
+    if (info.fragment != info.vertex) from += " + " + shader_label(*info.fragment);
+    last_change_ = PipelineChange{"created graphics pipeline from " + from, frame_};
+    dirty_ = true;
     return ManagedPipeline(std::move(slot));
 }
 
@@ -336,6 +338,7 @@ std::expected<void, core::Error> PipelineCache::rebuild(detail::PipelineSlot& sl
         slot.graphics = std::move(*pipeline);
     }
     ++slot.generation;
+    dirty_ = true;
     return {};
 }
 
@@ -402,6 +405,11 @@ PipelineCache::reload(const std::string& spv_path) {
             ++report.rebuilt;
         }
     }
+    if (report.rebuilt > 0) {
+        last_change_ = PipelineChange{"rebuilt " + std::to_string(report.rebuilt) +
+                                          " pipeline(s) after reloading " + key,
+                                      frame_};
+    }
     return report;
 }
 
@@ -423,6 +431,7 @@ void PipelineCache::destroy() noexcept {
     if (device_ == VK_NULL_HANDLE) {
         return;
     }
+    finish_persistence();
     for (auto& [key, shader] : modules_) {
         if (shader.module != VK_NULL_HANDLE) {
             vkDestroyShaderModule(device_, shader.module, nullptr);
@@ -453,6 +462,14 @@ PipelineCache& PipelineCache::operator=(PipelineCache&& other) noexcept {
         other.slots_.clear();
         retired_    = std::move(other.retired_);
         frame_      = std::exchange(other.frame_, 0);
+        last_change_ = std::exchange(other.last_change_, std::nullopt);
+        options_    = std::exchange(other.options_, {});
+        load_       = std::exchange(other.load_, {});
+        persist_    = std::exchange(other.persist_, false);
+        dirty_      = std::exchange(other.dirty_, false);
+        last_save_  = other.last_save_;
+        pending_write_ = std::move(other.pending_write_);
+        save_failure_logged_ = std::exchange(other.save_failure_logged_, false);
     }
     return *this;
 }

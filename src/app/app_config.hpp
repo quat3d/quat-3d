@@ -6,10 +6,16 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "engine/project/game_project.hpp"
+
+namespace engine::game {
+class ModuleSet;
+}
 
 namespace quat::app {
 
@@ -21,19 +27,42 @@ struct OpenGame {
     engine::project::GameProject project;
 };
 
+// The engine's own application id (see AppConfig::app_id).
+inline constexpr std::string_view k_app_id = "quat-3d";
+
 struct AppConfig {
     // QUAT_MAX_FRAMES: auto-quit after this many presented frames (0 = run
     // until the window closes). Headless smoke tests verify clean teardown.
     std::uint64_t max_frames = 0;
+    // Fixed frame time in seconds, instead of the measured one: every
+    // time-dependent system (wind, weather, particles, water, materials, TAA
+    // history) then advances identically on every machine, so a capture after
+    // N frames is reproducible (#128). Set for QUAT_MAX_FRAMES runs (1/60 s);
+    // QUAT_FIXED_DT=<seconds> sets it explicitly, QUAT_FIXED_DT=0 turns it off.
+    std::optional<float> fixed_dt;
+    // Auto exposure seeds from every frame's own metering instead of adapting
+    // over adaptation_s (a camera cut each frame): a bounded capture then shows
+    // the exposure the scene settles at, however few frames it runs. On for
+    // QUAT_MAX_FRAMES runs; QUAT_SETTLE_EXPOSURE=0/1 overrides.
+    bool settle_exposure = false;
     // QUAT_SCREENSHOT (with QUAT_MAX_FRAMES): the final frame as binary PPM.
     std::optional<std::filesystem::path> screenshot_path;
     // False with QUAT_NO_UI=1: no editor shell (deterministic headless renders).
     bool editor_ui = true;
+    // QUAT_GPU_TIMEOUT_MS: how long a frame may run on the GPU before the
+    // frame loop reports a GPU hang (issue #110); none = the default
+    // (FrameFences::k_default_timeout_ns, 10 s).
+    std::optional<std::uint64_t> gpu_timeout_ns;
 
     // The window (a game's game.json sets these for the player;
     // QUAT_WINDOW_SIZE=<w>x<h> sets the initial size, e.g. for headless
     // captures of the editor).
     std::string                          window_title = "quat-3d";
+    // The application identifier the desktop sees (#236): the Wayland app_id
+    // and X11 WM_CLASS (SDL_SetAppMetadata), which must equal the .desktop
+    // entry's name (packaging/linux/quat-3d.desktop.in, StartupWMClass) for
+    // the dock to show its icon. A game uses its game.json id.
+    std::string                          app_id = std::string(k_app_id);
     int                                  window_width = 1280;
     int                                  window_height = 720;
     bool                                 fullscreen = false;
@@ -45,6 +74,12 @@ struct AppConfig {
     // Shader hot reload (R2) as the environment asks; the player never
     // watches shader sources.
     bool shader_hot_reload = true;
+    // The VkPipelineCache is kept on disk between runs (issue #76;
+    // engine/rhi/pipeline_cache_store.hpp); QUAT_PIPELINE_CACHE=0 turns it
+    // off. QUAT_PIPELINE_CACHE_DIR replaces the per-user directory (CI shares
+    // one across its screenshot scenes).
+    bool                                 pipeline_cache_persist = true;
+    std::optional<std::filesystem::path> pipeline_cache_dir;
     // False: QUAT_REMOTE is ignored (shipping game packages).
     bool remote_allowed = true;
     // Builds without the editor: the free-fly camera renders the view even
@@ -55,10 +90,18 @@ struct AppConfig {
     bool debug_free_camera = false;
 
     std::optional<OpenGame> game;
+    // The game's native modules (G17.1), registered before the start scene
+    // loads; null: none (the stock players).
+    std::shared_ptr<const engine::game::ModuleSet> modules;
 };
 
-// QUAT_MAX_FRAMES, QUAT_SCREENSHOT, QUAT_NO_UI, QUAT_WINDOW_SIZE and
-// QUAT_FREE_CAMERA.
+// QUAT_MAX_FRAMES, QUAT_FIXED_DT, QUAT_SETTLE_EXPOSURE, QUAT_SCREENSHOT,
+// QUAT_NO_UI, QUAT_WINDOW_SIZE, QUAT_FREE_CAMERA and QUAT_GPU_TIMEOUT_MS.
 [[nodiscard]] AppConfig app_config_from_environment();
+
+// QUAT_GPU_TIMEOUT_MS's value in nanoseconds: a whole number of milliseconds
+// from 100 to 3600000 (one hour). None for anything else (the default
+// applies).
+[[nodiscard]] std::optional<std::uint64_t> parse_gpu_timeout_ms(const char* text);
 
 } // namespace quat::app
