@@ -376,13 +376,14 @@ GpuAllocator::create_image(VkFormat format, VkExtent2D extent, VkImageUsageFlags
 }
 
 std::expected<GpuImage, core::Error>
-GpuAllocator::create_image_3d(VkFormat format, VkExtent3D extent, VkImageUsageFlags usage) {
+GpuAllocator::create_image_3d(VkFormat format, VkExtent3D extent, VkImageUsageFlags usage,
+                              std::uint32_t mip_levels) {
     VkImageCreateInfo image_info{};
     image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     image_info.imageType = VK_IMAGE_TYPE_3D;
     image_info.format = format;
     image_info.extent = extent;
-    image_info.mipLevels = 1;
+    image_info.mipLevels = std::max(mip_levels, 1U);
     image_info.arrayLayers = 1;
     image_info.samples = VK_SAMPLE_COUNT_1_BIT;
     image_info.tiling = VK_IMAGE_TILING_OPTIMAL;

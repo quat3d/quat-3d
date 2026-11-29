@@ -75,7 +75,8 @@ public:
 
     // Builds this frame's cloud layer (clouds = scene::frame_clouds result;
     // `world_anchored` when it has the weather's world anchor) and the
-    // lights it is lit by (the sun, and the moon of the scene's SkyState).
+    // lights it is lit by (the sun, and the moon of the scene's SkyState)
+    // and the ground under it (its albedo follows the weather's snow).
     void begin_frame(const engine::renderer::CloudSettings& clouds, bool world_anchored,
                      const glm::vec3& camera, const glm::vec3& sun_to,
                      const entt::registry* registry);

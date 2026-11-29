@@ -22,7 +22,7 @@
 
 namespace engine::renderer {
 
-// Mirrors CloudLayer in lib/clouds.slang (std140, 160 bytes).
+// Mirrors CloudLayer in lib/clouds.slang (std140, 176 bytes).
 struct CloudLayerGpu {
     glm::vec4 shell{0.0F};         // base km, thickness km, coverage, type
     glm::vec4 medium{0.0F};        // extinction /km, albedo, detail erosion, precipitation
@@ -34,8 +34,9 @@ struct CloudLayerGpu {
     glm::vec4 phase{0.0F};         // forward g, backward g, backward weight, ambient scale
     glm::vec4 sun{0.0F};           // toward the sun, extra-atmospheric irradiance (rel.)
     glm::vec4 moon{0.0F};          // toward the moon, irradiance (rel., 0 = none)
+    glm::vec4 ground{0.0F};        // ground albedo (rgb; the bounce light), unused
 };
-static_assert(sizeof(CloudLayerGpu) == 160, "must match CloudLayer in lib/clouds.slang");
+static_assert(sizeof(CloudLayerGpu) == 176, "must match CloudLayer in lib/clouds.slang");
 
 // Multiple-scattering octaves (Wrenninge et al. 2013; Hillaire 2016 uses the
 // same values): energy-conserving because a <= b.
@@ -46,12 +47,23 @@ inline constexpr int   k_cloud_octaves = 3;
 // Single-scattering albedo of cloud droplets in the visible (absorption is
 // negligible; Hillaire 2016).
 inline constexpr float k_cloud_albedo = 0.99F;
+// Diffuse albedo of the ground under the clouds, which lights their bases
+// (lib/clouds.slang cloud_ground_radiance): vegetated land when bare (~0.15
+// broadband, greener than it is red or blue), the weather surface layer's
+// snow (lib/weather_surface.slang SNOW_ALBEDO) when covered.
+inline constexpr glm::vec3 k_cloud_ground_albedo{0.13F, 0.16F, 0.09F};
+inline constexpr glm::vec3 k_cloud_snow_albedo{0.83F, 0.86F, 0.90F};
+
+// The ground albedo for a weather's accumulated snow cover (0..1).
+[[nodiscard]] glm::vec3 cloud_ground_albedo(float snow);
 
 struct CloudLights {
     glm::vec3 sun_to{0.0F, 1.0F, 0.0F}; // unit, toward the sun
     float     sun_irradiance = 1.0F;     // extra-atmospheric, relative to the reference sun
     glm::vec3 moon_to{0.0F, -1.0F, 0.0F};
     float     moon_irradiance = 0.0F;    // 0 = no moon
+    // The ground below, which reflects the lights back up into the bases.
+    glm::vec3 ground_albedo = k_cloud_ground_albedo;
 };
 
 // The frame's layer. `clouds` is the frame's CloudSettings (frame_clouds);
@@ -75,19 +87,43 @@ namespace cloud_reference {
 [[nodiscard]] glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance,
                                          float sigma_s, float tau, float cos_theta);
 
-// lib/clouds.slang cirrus_transmitted: single scattering transmitted through
+// lib/cirrus.slang cirrus_transmitted: single scattering transmitted through
 // a slab of optical depth tau lit from above (cosine mu_s) and seen from
 // below (cosine mu_v), per unit of E w p (Chandrasekhar 1960).
 [[nodiscard]] float cirrus_transmitted(float tau, float mu_s, float mu_v);
 
-// Density at camera-relative p (xz km, y altitude km) from CPU-baked noise.
-[[nodiscard]] float density(const CloudLayerGpu& l, const cloud_noise::Volumes& noise,
-                            const glm::vec3& p, bool cheap);
+// lib/clouds.slang cloud_detail_lod: the detail volume's mip level for a
+// sample whose footprint is `footprint_km` wide.
+[[nodiscard]] float detail_lod(const CloudLayerGpu& l, float footprint_km);
 
-// lib/clouds.slang cloud_shadow_transmittance.
+// Density at camera-relative p (xz km, y altitude km) from CPU-baked noise,
+// the detail read at mip level `detail_lod`.
+[[nodiscard]] float density(const CloudLayerGpu& l, const cloud_noise::Volumes& noise,
+                            const glm::vec3& p, bool cheap, float detail_lod = 0.0F);
+
+// lib/clouds.slang cloud_shadow_transmittance (`footprint_km`: the width
+// each sample stands for, e.g. the shadow map's texel).
 [[nodiscard]] float shadow_transmittance(const CloudLayerGpu& l, const cloud_noise::Volumes& noise,
                                          const glm::vec3& offset_km, const glm::vec3& sun_dir,
-                                         int steps);
+                                         int steps, float footprint_km);
+
+// lib/clouds.slang cloud_ambient_transmittance: the share of a diffuse
+// field crossing optical depth tau (diffusivity 1.66) that reaches a
+// sample, summed over the multiple-scattering octaves and normalised to 1
+// at tau = 0.
+[[nodiscard]] float ambient_transmittance(const CloudLayerGpu& l, float tau);
+
+// lib/clouds.slang cloud_ambient: the ambient radiance a sample scatters
+// from the sky above (through tau_up) and the ground below (tau_down).
+[[nodiscard]] glm::vec3 ambient_scattering(const CloudLayerGpu& l, const glm::vec3& sky,
+                                           const glm::vec3& ground, float tau_up, float tau_down);
+
+// lib/clouds.slang cloud_ground_radiance: the Lambertian ground's radiance
+// under sky radiance `sky` through the layer (`sky_trans`) and sun
+// irradiance `e_sun` at cosine `mu_sun` through its shadow (`sun_trans`).
+[[nodiscard]] glm::vec3 ground_radiance(const CloudLayerGpu& l, const glm::vec3& sky,
+                                        float sky_trans, const glm::vec3& e_sun, float mu_sun,
+                                        float sun_trans);
 
 } // namespace cloud_reference
 

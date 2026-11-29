@@ -22,17 +22,19 @@
 
 namespace quat::test {
 
-// Blocking read-back of an RGBA8 image (2D or 3D) idle in SHADER_READ_ONLY.
+// Blocking read-back of an RGBA8 image level (2D or 3D; `extent` is that
+// level's) idle in SHADER_READ_ONLY.
 [[nodiscard]] inline std::expected<std::vector<glm::u8vec4>, engine::core::Error>
-read_rgba8(quat::test::GpuContext& g, VkImage image, VkExtent3D extent) {
-    auto bytes = read_image_bytes(g, image, extent, 4);
+read_rgba8(quat::test::GpuContext& g, VkImage image, VkExtent3D extent, std::uint32_t mip = 0) {
+    auto bytes = read_image_bytes(g, image, extent, 4, mip);
     if (!bytes) return std::unexpected(bytes.error());
     std::vector<glm::u8vec4> out(bytes->size() / 4);
     std::memcpy(out.data(), bytes->data(), bytes->size());
     return out;
 }
 
-// Every texture of `pass`, read back as a cloud_noise::Volumes.
+// Every texture of `pass` (the detail's whole mip chain), read back as a
+// cloud_noise::Volumes.
 [[nodiscard]] inline std::expected<engine::renderer::cloud_noise::Volumes, engine::core::Error>
 read_back_noise(GpuContext& g, const engine::renderer::CloudNoisePass& pass) {
     namespace cn = engine::renderer::cloud_noise;
@@ -51,6 +53,12 @@ read_back_noise(GpuContext& g, const engine::renderer::CloudNoisePass& pass) {
     v.detail = std::move(*detail);
     v.curl = std::move(*curl);
     v.weather = std::move(*weather);
+    for (std::uint32_t m = 1; m < cn::k_detail_mips; ++m) {
+        const std::uint32_t e = d >> m;
+        auto level = read_rgba8(g, pass.detail_image(), {e, e, e}, m);
+        if (!level) return std::unexpected(level.error());
+        v.detail_mips.push_back(std::move(*level));
+    }
     return v;
 }
 

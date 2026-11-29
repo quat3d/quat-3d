@@ -72,7 +72,13 @@ CloudLayerGpu make_cloud_layer(const CloudSettings& c, bool world_anchored,
                                                                 : glm::vec3(0.0F, -1.0F, 0.0F);
     l.sun = {sun, std::max(lights.sun_irradiance, 0.0F)};
     l.moon = {moon, std::max(lights.moon_irradiance, 0.0F)};
+    l.ground = {glm::clamp(lights.ground_albedo, glm::vec3(0.0F), glm::vec3(1.0F)), 0.0F};
     return l;
+}
+
+glm::vec3 cloud_ground_albedo(float snow) {
+    const float s = std::isfinite(snow) ? saturate(snow) : 0.0F;
+    return glm::mix(k_cloud_ground_albedo, k_cloud_snow_albedo, s);
 }
 
 namespace cloud_reference {
@@ -152,8 +158,14 @@ namespace {
 
 } // namespace
 
+float detail_lod(const CloudLayerGpu& l, float footprint_km) {
+    const float texel_km = 1.0F / (l.scale.y * static_cast<float>(cloud_noise::k_detail_size));
+    const float max_lod = static_cast<float>(cloud_noise::k_detail_mips - 1);
+    return std::clamp(std::log2(std::max(footprint_km, 1e-6F) / texel_km), 0.0F, max_lod);
+}
+
 float density(const CloudLayerGpu& l, const cloud_noise::Volumes& n, const glm::vec3& p,
-              bool cheap) {
+              bool cheap, float detail_lod) {
     using cloud_noise::remap;
     const float h = (p.y - l.shell.x) / l.shell.y;
     if (h <= 0.0F || h >= 1.0F) return 0.0F;
@@ -178,8 +190,7 @@ float density(const CloudLayerGpu& l, const cloud_noise::Volumes& n, const glm::
     glm::vec3 q(anchored.x + l.offset.z, p.y, anchored.z + l.offset.w);
     q.x += c.x * l.scale.w * (1.0F - h);
     q.z += c.y * l.scale.w * (1.0F - h);
-    const glm::vec4 dn = cloud_noise::sample3d(n.detail, cloud_noise::k_detail_size, q * l.scale.y,
-                                                 n.sub_texel_bits, n.filter_bias);
+    const glm::vec4 dn = cloud_noise::sample_detail(n, q * l.scale.y, detail_lod);
     const float high_fbm = dn.r * 0.625F + dn.g * 0.25F + dn.b * 0.125F;
     const float erode = mix(high_fbm, 1.0F - high_fbm, saturate(h * 6.0F));
     d = saturate(remap(d, erode * l.medium.z, 1.0F, 0.0F, 1.0F));
@@ -187,7 +198,8 @@ float density(const CloudLayerGpu& l, const cloud_noise::Volumes& n, const glm::
 }
 
 float shadow_transmittance(const CloudLayerGpu& l, const cloud_noise::Volumes& n,
-                           const glm::vec3& offset_km, const glm::vec3& sun_dir, int steps) {
+                           const glm::vec3& offset_km, const glm::vec3& sun_dir, int steps,
+                           float footprint_km) {
     if (l.shell.z <= 0.001F) return 1.0F;
     const float y0 = offset_km.y;
     const float bottom = l.shell.x;
@@ -199,10 +211,11 @@ float shadow_transmittance(const CloudLayerGpu& l, const cloud_noise::Volumes& n
     const float len = std::min(t_out - t_in, k_path_km);
     if (len <= 0.0F) return 1.0F;
     const float dt = len / static_cast<float>(steps);
+    const float lod = detail_lod(l, std::max(footprint_km, dt));
     float depth = 0.0F;
     for (int i = 0; i < steps; ++i) {
         const glm::vec3 p = offset_km + sun_dir * (t_in + (static_cast<float>(i) + 0.5F) * dt);
-        depth += density(l, n, p, false) * dt;
+        depth += density(l, n, p, false, lod) * dt;
     }
     const float tau = depth * l.medium.x;
     float t = 0.0F;
@@ -218,6 +231,35 @@ float shadow_transmittance(const CloudLayerGpu& l, const cloud_noise::Volumes& n
         b *= l.octaves.y;
     }
     return t / std::max(norm, 1e-6F);
+}
+
+float ambient_transmittance(const CloudLayerGpu& l, float tau) {
+    constexpr float k_diffusivity = 1.66F; // CLOUD_DIFFUSIVITY
+    float t = 0.0F;
+    float a = 1.0F;
+    float b = 1.0F;
+    float norm = 0.0F;
+    const int octaves = static_cast<int>(l.octaves.w);
+    for (int i = 0; i < 4; ++i) {
+        if (i >= octaves) break;
+        t += a * std::exp(-k_diffusivity * tau * b);
+        norm += a;
+        a *= l.octaves.x;
+        b *= l.octaves.y;
+    }
+    return t / std::max(norm, 1e-6F);
+}
+
+glm::vec3 ambient_scattering(const CloudLayerGpu& l, const glm::vec3& sky, const glm::vec3& ground,
+                             float tau_up, float tau_down) {
+    return l.phase.w *
+           (sky * ambient_transmittance(l, tau_up) + ground * ambient_transmittance(l, tau_down));
+}
+
+glm::vec3 ground_radiance(const CloudLayerGpu& l, const glm::vec3& sky, float sky_trans,
+                          const glm::vec3& e_sun, float mu_sun, float sun_trans) {
+    return glm::vec3(l.ground) * (sky * sky_trans + e_sun * (std::max(mu_sun, 0.0F) * sun_trans /
+                                                              std::numbers::pi_v<float>));
 }
 
 } // namespace cloud_reference

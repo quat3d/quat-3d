@@ -34,10 +34,11 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
 
 - **Noise** (`lib/cloud_noise.slang`), baked once by compute at startup
   (`CloudNoisePass`): a 128³ base volume (Perlin-Worley in r, Worley fBm in
-  gba), a 32³ detail volume (Worley fBm), a 128² curl-noise texture and a
-  512² weather-noise texture. The lattices use an integer hash (pcg3d), so
-  the CPU mirror (`src/renderer/cloud_noise.cpp`) bakes the same texels;
-  tests compare them.
+  gba), a 32³ detail volume (Worley fBm) with a box-filtered mip chain
+  (`cloud_noise_mip.slang`), a 128² curl-noise texture and a 512²
+  weather-noise texture. The lattices use an integer hash (pcg3d), so the
+  CPU mirror (`src/renderer/cloud_noise.cpp`) bakes the same texels and
+  mips; tests compare them.
 - **Shape** (`lib/clouds.slang`): coverage, cloud type (stratus,
   stratocumulus, cumulus) and precipitation come from the weather
   (`weather.cloud_cover`, `weather.precipitation`) and the `clouds` render
@@ -48,13 +49,26 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   all of it), so only the strongest noise cores tower into rounded tops.
   What survives is renormalised, so cores are optically thick (dark bases)
   whatever the coverage. Curl-distorted detail erodes the edges (wisps at
-  the base, billows at the top). A closing sky turns toward
+  the base, billows at the top), read at the mip level its sample's
+  footprint covers (the cone of a cloud texel at that distance; a light
+  march or shadow step's length), so distant erosion is the filtered noise
+  rather than an aliased point sample that the temporal pass would average
+  away. A closing sky turns toward
   layered cloud; rain clouds are thicker. A thin **cirrus** layer sits at
   `cirrus_altitude_km`, lit by the single scattering a slab transmits
   (Chandrasekhar 1960: light above, viewer below).
 - **Light**: energy-conserving integration of each step, a dual-lobe
   Henyey-Greenstein phase function, multiple scattering by Wrenninge's
-  octaves, the sky's ambient light. The **sun and the moon** (R22.1
+  octaves. The **ambient** comes from the sky above and the ground below,
+  each through the cloud between the sample and the layer's top or base
+  (one cheap density probe up and one down give the optical depths; the
+  diffusivity factor 1.66 and the same octaves give the diffuse
+  transmittance): tops see the sky, bases see the ground. The ground is
+  Lambertian, lit by the sun through the layer's shadow and by the sky
+  through the column above it, spread by the coverage to the area mean a
+  broken field gives; its albedo is vegetated land, mixed toward the
+  surface layers' snow by the weather's snow cover, so cloud bases over a
+  snowfield are bright and white. The **sun and the moon** (R22.1
   `SkyState`, when the scene has a world clock) each light the clouds
   through the atmosphere's transmittance LUT with their own irradiance, so
   sunsets redden and a full moon lights the clouds at night.
@@ -274,7 +288,10 @@ without it, so it includes the AP volume's fog. Marched per pixel at full
 resolution (64 segments of 6.25 km) the same frame cost ~93 ms.
 
 Lavapipe runs these compute passes 50-200x slower than a desktop GPU; the
-ratios between passes are the useful part. The cloud march scales with
+ratios between passes are the useful part. The ambient's two column probes
+per in-cloud step and the ground light's two 8-sample shadow lookups per
+ray did not move the cloud figure measurably (median ~26 ms before and
+after). The cloud march scales with
 `march_steps` and the covered fraction (empty space is skipped on the cheap
 density); the fog with the number of fog volumes and clustered lights per
 froxel.
@@ -282,9 +299,17 @@ froxel.
 ## Tests
 
 - `tests/renderer/cloud_noise_test.cpp`, `cloud_reference_test.cpp` (CPU):
-  noise tiling and ranges, GPU bake = CPU bake, exact step integration,
+  noise tiling and ranges, GPU bake = CPU bake (the detail's mips: each
+  level the box mean of the device's level above), exact step integration,
   normalised phase functions, octave energy bounds, a lit slab against its
   closed form, the layer the frame builds.
+- `tests/renderer/cloud_ambient_test.cpp` (CPU): the detail's mip level
+  follows the footprint, the chain ends in the mean, the ambient's diffuse
+  transmittance (1 at an edge, falling, above single scattering), tops see
+  the sky and bases the ground, the ground's Lambertian radiance and its
+  snow albedo.
+- `tests/render/volumetric_clouds_ground_test.cpp`: cumulus bases over snow
+  are brighter and less blue than over a black ground.
 - `tests/render/volumetric_clouds_test.cpp`: clouds appear where coverage
   puts them, a static camera converges, bit-identical runs (fixed dt),
   coverage / overcast ordering.

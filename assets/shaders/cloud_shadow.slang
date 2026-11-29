@@ -52,5 +52,6 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     rel.y += ATMOS_VIEW_HEIGHT - ATMOS_GROUND_RADIUS;
     g_cloud_shadow[int2(tid.xy)] =
         cloud_shadow_transmittance(g_layer, g_base, g_detail, g_curl, g_weather,
-                                   g_noise_sampler, rel, s, CLOUD_SHADOW_MAP_STEPS);
+                                   g_noise_sampler, rel, s, CLOUD_SHADOW_MAP_STEPS,
+                                   pc.sun.w * 0.001);
 }

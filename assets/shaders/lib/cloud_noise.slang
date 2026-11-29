@@ -126,6 +126,11 @@ public float perlin_fbm(float3 uvw, int freq, int octaves, uint seed) {
 }
 
 // Seeds of the baked volumes (the CPU mirror uses the same).
+// The detail volume's edge and mip count (cloud_noise::k_detail_size /
+// k_detail_mips): 32, 16, 8, 4, 2, 1.
+public static const float CLOUD_DETAIL_SIZE = 32.0;
+public static const float CLOUD_DETAIL_MIPS = 6.0;
+
 public static const uint CLOUD_SEED_PERLIN = 3u;
 public static const uint CLOUD_SEED_WORLEY = 11u;
 public static const uint CLOUD_SEED_DETAIL = 29u;

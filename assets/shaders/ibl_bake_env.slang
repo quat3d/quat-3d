@@ -11,6 +11,7 @@
 import atmosphere;
 import cloud_noise;
 import clouds;
+import cirrus;
 import hdr;        // hdr_store
 import ibl_common;
 import sky;
@@ -82,7 +83,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             CloudRay ray = march_cloud_layer(L, g_base, g_detail, g_curl, g_weather,
                                              g_noise_sampler, g_transmittance, g_samp, dir, 1.0e9,
                                              jitter, ambient_top, pc.cloud_a.x,
-                                             ATMOS_VIEW_HEIGHT - ATMOS_GROUND_RADIUS);
+                                             ATMOS_VIEW_HEIGHT - ATMOS_GROUND_RADIUS,
+                                             // A cube texel's angle at the face centre.
+                                             1.5707963 / float(pc.face_size));
             float4 ci = cirrus_layer(L, g_weather, g_curl, g_noise_sampler, g_transmittance, g_samp,
                                      dir, ambient_top);
             float3 lum = ray.lum + ray.trans * ci.rgb;

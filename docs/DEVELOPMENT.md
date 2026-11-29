@@ -94,6 +94,22 @@ ctest --test-dir build/release --output-on-failure
 ./build/release/engine_tests --require-gpu             # fail (not skip) GPU tests without a device
 ```
 
+**Validation (`--validation` / `QUAT_VALIDATION=1`).** The shared GPU
+device runs under `VK_LAYER_KHRONOS_validation`, and every error-severity
+message fails the test that was running when it arrived, as
+`Vulkan validation error in <Suite>.<Test>: <message>` (the fixture's sink,
+`quat::test::report_validation_message`, passed as
+`Device::CreateInfo::on_debug_message`). Errors outside any test (objects
+leaked at device destruction, after the last test) fail the run. Warnings
+are only logged. Asking for validation without the layer installed is an
+error: there is no device, so GPU tests skip, or fail under
+`--require-gpu` — a run never silently loses validation. Install the layer
+with `apt-get install vulkan-validationlayers` (Linux) or the Vulkan SDK
+(Windows; CI registers the SDK's `VkLayer_khronos_validation.json` under
+`HKLM\SOFTWARE\Khronos\Vulkan\ExplicitLayers`, since the loader ignores
+`VK_LAYER_PATH` in an elevated process). A test that creates its
+own validated `Device` passes `quat::test::report_validation_message` too.
+
 Without a GPU, point the Vulkan loader at Mesa's software driver:
 
 ```sh
@@ -321,8 +337,8 @@ demand (`workflow_dispatch`):
 
 | Job | Runner | Preset | Tests |
 |---|---|---|---|
-| `linux` | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe; then `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree) |
-| `windows` | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (Windows build, from `jakoch/install-vulkan-sdk-action`) |
+| `linux` | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; then `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree) |
+| `windows` | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (Windows build, from `jakoch/install-vulkan-sdk-action`) under the SDK's validation layer |
 | `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate |
 | `rust` | ubuntu-24.04 | — | `tools/quat-mcp` fmt, clippy, tests |
 
@@ -332,6 +348,92 @@ so only the first run (or a dependency change) pays for the full dependency
 build (cold: ~17 min macOS, ~28 min Windows). Logs are uploaded as an artifact when
 a run fails. The Windows and macOS test steps print GoogleTest's brief summary
 (`GTEST_BRIEF=1`), so skipped GPU tests are visible in the log.
+
+Gates and policies:
+
+- **Warnings are errors** on every OS: CI configures with
+  `-DENGINE_WERROR=ON`, which adds `-Werror` (`/WX` on MSVC) to
+  `engine_flags`, i.e. first-party targets only. vcpkg ports, the
+  FetchContent headers and the third-party translation units compiled with
+  `ENGINE_THIRD_PARTY_TU_FLAGS` are unaffected. Local builds leave it off
+  (a newer compiler's new warning should not block work); turn it on with
+  the same flag before pushing. Fix a warning at its cause, never by
+  silencing it. `release.yml` deliberately configures without it: a tag
+  builds code CI already gated, and its package configuration
+  (`ENGINE_PACKAGE_BUILD=ON`) is not otherwise exercised, so a warning only a
+  newer runner compiler emits must not block a release. A pull request
+  changing the build or `release.yml` is checked with a manual
+  `release.yml` run, which does not publish.
+- **Validation:** the Linux and Windows GPU tests run with
+  `QUAT_VALIDATION=1` (see Testing): a validation error fails the test that
+  caused it. macOS (MoltenVK, informational) runs without the layer.
+- **Deterministic captures (#128):** a `QUAT_MAX_FRAMES` run advances
+  every frame by a fixed 1/60 s (`QUAT_FIXED_DT` overrides; the CI capture
+  scripts use 1/15 s, the span their frame counts were tuned for), and its
+  auto exposure settles every frame (`QUAT_SETTLE_EXPOSURE`). The
+  simulation, wind, weather, water, clouds, the material clock and TAA
+  history follow that frame clock. Not yet: async asset loads and particle
+  flipbook decoding finish when their worker thread does, so a scene that
+  depends on them can differ between runs (#215). The `Determinism check`
+  step renders `mountain-forest` and `showcase` a second time and requires
+  the PPM to be bit-identical to the Screenshots step's
+  (`scripts/compare_ppm.py`); on failure the PPMs are uploaded as
+  `linux-determinism`. New per-frame state must read the frame
+  `dt`, not a clock.
+- **Docs-only pull requests:** pushes skip CI by path, but every pull
+  request starts a run, so the required checks always report (branch
+  protection and the merge queue wait for them). Its `changes` job
+  classifies the PR's files with `scripts/ci-changes.sh` (the same rules as
+  the push filter); when none is code, the four required jobs skip, which
+  counts as success. If `changes` itself fails, everything builds.
+- **Cancelling superseded runs:** runs share a concurrency group per pull
+  request (`ci-pr-<N>`) or per ref. A new push to a PR cancels its running
+  build (only `pull_request` runs are ever cancelled). Pushes to `master`,
+  manual runs and tags (`release.yml`) are never cancelled: a new push waits,
+  and GitHub keeps only the newest pending run.
+- **Merge queue:** `ci.yml` also runs on `merge_group`. The queue builds each
+  entry on top of master under a unique `gh-readonly-queue/master/pr-<N>-<sha>`
+  ref (its own concurrency group, never cancelled), without path filters, and
+  merges it only when the required checks pass: `Linux (clang + libc++,
+  lavapipe)`, `Windows (MSVC, lavapipe)`, `macOS (Apple clang, MoltenVK)` and
+  `quat-mcp (Rust fmt, clippy, tests)`. Renaming one of those jobs breaks
+  branch protection. `publish-screenshots` skips queue runs.
+- **`publish-screenshots` has one concurrency group per PR or branch**
+  (`ci-screenshots-<N|ref>`, never cancelling a running job). A shared
+  group dropped other PRs' queued publishes; per PR, only a superseded head's
+  pending publish is replaced. Publishes of different PRs run concurrently
+  and stay safe: each one commits on the tip it fetched and pushes without
+  force, and a rejected push re-applies the run on the new tip (up to 12
+  attempts, with jittered back-off).
+- **Supply chain:** every workflow defaults to `permissions: contents:
+  read`; only `publish-screenshots` (pushes `ci-screenshots`) and the
+  release `publish` job have `contents: write`. Jobs that run build output
+  or third-party build scripts check out with `persist-credentials: false`.
+  Every third-party action is pinned to a full commit SHA (version in a
+  comment) and `.github/dependabot.yml` proposes weekly updates.
+  **Every downloaded binary is checked against a pinned SHA-256 before it
+  runs**, and a version bump updates its digest in the same change:
+  - Slang, every OS: `slang-sha256-*` next to `slang-version` in
+    `.github/actions/setup-build/action.yml`.
+  - Windows Vulkan SDK installer (headers, import library, loader, validation
+    layer): `vulkan-sdk-sha256` next to `vulkan-sdk-version`. LunarG's
+    digest, as winget's `KhronosGroup.VulkanSDK` manifest publishes it.
+  - Windows lavapipe: `lavapipe-url` (a fixed `jakoch/rasterizers` release,
+    never "latest") and `lavapipe-sha256`.
+  - MoltenVK release tarballs (macOS): the tag table in
+    `scripts/fetch-moltenvk-release.sh`; unpinned tags are refused.
+  - The verified Windows downloads are cached by digest and re-checked after
+    every restore, so a cache entry cannot swap a file.
+
+  vcpkg is pinned by commit (its ports check each source's SHA-512). What is
+  **not** version-pinned, by design: apt packages on Linux (clang, libc++,
+  Mesa's lavapipe, `vulkan-validationlayers`; signed Ubuntu archive) and
+  Homebrew on macOS (MoltenVK, the Vulkan loader, CMake; bottle SHA-256s
+  from Homebrew's signed API). Both are integrity-checked by their package
+  managers but follow the runner image's repositories, so their versions
+  move with them. The macOS job's MSL check builds SPIRV-Cross from source at
+  the commits MoltenVK's release names, including the newest upstream
+  release.
 
 ### Debugging MoltenVK
 
@@ -355,10 +457,12 @@ the shader and the error:
   `spirv-cross` and Ubuntu's 2021 package are not MoltenVK's revisions and
   both miss real failures. `mvk_debug` (below) shows MoltenVK's own
   translation.
-- **`scripts/fetch-moltenvk-release.sh <tag|latest> <work-dir>`** downloads a
-  MoltenVK release's macOS dylib and prints an ICD manifest for
-  `VK_ICD_FILENAMES`, to run the GPU tests on a MoltenVK other than
-  Homebrew's (the `macos` job does this for the latest release and 1.4.1).
+- **`scripts/fetch-moltenvk-release.sh <tag> <work-dir>`** downloads a
+  MoltenVK release's macOS dylib, checks it against the SHA-256 the script
+  pins for that tag (`--list` prints the pinned tags; any other tag is
+  refused), and prints an ICD manifest for `VK_ICD_FILENAMES`, to run the GPU
+  tests on a MoltenVK other than Homebrew's (the `macos` job does this for
+  every pinned tag, and reports a newer upstream release until it is pinned).
 - **`mvk_debug` workflow input:** `gh workflow run ci.yml --ref <branch> -f
   mvk_debug=true` runs the macOS GPU tests with `MVK_CONFIG_LOG_LEVEL=4`
   (debug), `MVK_CONFIG_DEBUG=1` (the generated MSL of each converted shader)
@@ -531,18 +635,23 @@ CC0 panorama fetched by `scripts/fetch-hdri.sh`), the world clock at sunrise, so
 noon and sunset (`QUAT_TIME`, frozen), the editor's world-clock Inspector, the
 volumetric clouds under the clear / cumulus / overcast weather presets, at
 sunset (`QUAT_WEATHER`, `assets/scenes/sky_clouds.json`) and from inside the
-layer at cloud-base height (`assets/scenes/sky_clouds_inside.json`), and a foggy valley in the
+top of an overcast deck (`assets/scenes/sky_clouds_inside.json`), and a foggy valley in the
 mountain scene (`QUAT_WEATHER=valley_fog`), each with a frame budget, muted audio
 and a per-scene timeout (`SCENE_TIMEOUT`, default 300 s; a scene row can raise its
 own) so a hang fails that scene instead of the job. Each final frame is converted to PNG
 (`scripts/ppm_to_png.py`, halved when 1280 px or wider, except the editor capture, kept full size so its UI stays readable). A crash, timeout or
 missing image is listed in the step summary with the log tail and an
-`::error` annotation. The step is `continue-on-error` for now (temporary,
-until the headless scenes have proven stable). Rendered captures are
-checked by `scripts/check_capture.py`: no large exact-black rectangle in any
-scene (a NaN/Inf spreading through the HDR chain), and the editor scene must
-show the docked editor UI; a failed check fails the job (`Capture checks`
-step).
+`::error` annotation. The step itself is `continue-on-error`, so every scene
+still renders and publishes; the **`Capture checks` step fails the job**
+for it (`scripts/check_capture.py --results`, tested in
+`tests/scripts/check_capture_test.py`): any scene that crashed, timed out,
+produced no image or failed its frame checks, any scene in
+`ci-screenshots.sh --list` without a row, and a missing results table. Only
+a scene skipped because its downloaded assets are missing passes. The frame
+checks (`scripts/check_capture.py`, per scene): no large exact-black
+rectangle (a NaN/Inf spreading through the HDR chain), the editor scenes
+must show the docked editor UI, and the night/dusk rows have ground-luma
+bounds.
 
 Where the images land:
 
@@ -615,8 +724,9 @@ git clone https://github.com/microsoft/vcpkg.git ~/vcpkg
 git -C ~/vcpkg checkout 10ceb139a610ebf3c6aa49cdc4a4b7f3db5d3f2b
 ~/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
-# slangc (GitHub release downloads are reachable)
-curl -sSLo /tmp/slang.tgz https://github.com/shader-slang/slang/releases/download/v2025.12/slang-2025.12-linux-x86_64.tar.gz
+# slangc (GitHub release downloads are reachable), checked against the
+# SHA-256 that .github/actions/setup-build/action.yml pins
+curl -fsSLo /tmp/slang.tgz https://github.com/shader-slang/slang/releases/download/v2025.12/slang-2025.12-linux-x86_64.tar.gz
 echo "8ff27feb4355bcdb5749e8c2156dd79e3756c452d9fe30836da111470568ed0f  /tmp/slang.tgz" | sha256sum -c -
 mkdir -p ~/slang && tar xzf /tmp/slang.tgz -C ~/slang
 export PATH="$HOME/slang/bin:$PATH"
