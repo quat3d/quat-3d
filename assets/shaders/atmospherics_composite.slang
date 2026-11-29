@@ -81,24 +81,21 @@ float4 sample_clouds(float2 uv, float pixel_km, out float cloud_km) {
     float2 p = uv * float2(size) - 0.5;
     int2 i0 = int2(floor(p));
     float2 f = p - float2(i0);
-    float4 c = float4(0.0, 0.0, 0.0, 0.0);
-    float km = 0.0;
-    float wsum = 0.0;
+    int2 t[4];
+    float4 tap_km;
+    float4 tap_depth;
     for (int k = 0; k < 4; ++k) {
-        int2 o = int2(k & 1, k >> 1);
-        int2 t = clamp(i0 + o, int2(0, 0), size - 1);
-        float2 dc = g_cloud_depth.Load(int3(t, 0)).rg;
-        float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y) *
-                  cloud_class_weight(dc.g, pixel_km);
-        if (w > 0.0) {
-            c += w * g_cloud.Load(int3(t, 0));
-            km += w * dc.r;
-            wsum += w;
-        }
+        t[k] = clamp(i0 + int2(k & 1, k >> 1), int2(0, 0), size - 1);
+        float2 dc = g_cloud_depth.Load(int3(t[k], 0)).rg;
+        tap_depth[k] = dc.r;
+        tap_km[k] = dc.g;
     }
-    if (wsum > 1e-4) {
-        cloud_km = km / wsum;
-        return c / wsum;
+    float4 w = cloud_class_tap_weights(f, tap_km, pixel_km);
+    if (any(w > 0.0)) {
+        float4 c = float4(0.0, 0.0, 0.0, 0.0);
+        for (int k = 0; k < 4; ++k) c += w[k] * g_cloud.Load(int3(t[k], 0));
+        cloud_km = dot(w, tap_depth);
+        return c;
     }
     int2 centre = clamp(int2(floor(uv * float2(size))), int2(0, 0), size - 1);
     int2 best = centre;

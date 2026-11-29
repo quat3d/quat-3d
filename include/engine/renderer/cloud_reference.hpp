@@ -132,6 +132,11 @@ namespace cloud_reference {
 inline constexpr float k_cloud_sky_limit_km = 6.0e4F;
 inline constexpr float k_cloud_class_range = 0.25F;
 [[nodiscard]] float class_weight(float texel_km, float pixel_km);
+// lib/cloud_upsample.slang cloud_class_tap_weights: the four bilinear taps'
+// weights at fractional position `f` (taps (0,0), (1,0), (0,1), (1,1), with
+// depth classes `tap_km`), each times its class match with `pixel_km`,
+// renormalised; all zero when none matches.
+[[nodiscard]] glm::vec4 class_tap_weights(glm::vec2 f, glm::vec4 tap_km, float pixel_km);
 
 } // namespace cloud_reference
 

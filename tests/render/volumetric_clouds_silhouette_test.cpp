@@ -134,3 +134,51 @@ TEST(GpuVolumetricCloudsSilhouette, UncoveredSkyDropsTheWallsHistory) {
     EXPECT_LT(err, 0.01) << "the wall's history leaks into the uncovered sky";
 }
 
+// A history lookup half a cloud texel from the silhouette (#157 review): the
+// view yaws by one full-resolution pixel, so the sky texel at the edge
+// reprojects exactly between last frame's sky texel and the wall's (no
+// cloud). Only the sky texel's history may count. Filtering the history
+// bilinearly blends half of the wall's in (the nearest texel's class alone
+// does not tell). The band must match the same camera path without the wall.
+TEST(GpuVolumetricCloudsSilhouette, HistoryHalfATexelFromTheEdgeKeepsItsClass) {
+    QUAT_REQUIRE_GPU(g);
+    constexpr std::uint32_t k_edge = 160; // on a block boundary
+    constexpr std::uint64_t k_frames = 8;
+    // One full-resolution pixel at the image centre: the yaw that shifts the
+    // view's content right by half a cloud texel.
+    const VolumetricsScene base = deck_behind_wall(k_edge, true, true);
+    const float tan_half_h = std::tan(glm::radians(base.fov_deg) * 0.5F) *
+                             static_cast<float>(base.extent.width) /
+                             static_cast<float>(base.extent.height);
+    const float yaw = std::atan(2.0F * tan_half_h / static_cast<float>(base.extent.width));
+    auto yawed = [&](VolumetricsScene s) {
+        const glm::vec3 d = s.target - s.camera;
+        const float c = std::cos(yaw);
+        const float sn = std::sin(yaw);
+        s.target = s.camera + glm::vec3(c * d.x + sn * d.z, d.y, -sn * d.x + c * d.z);
+        return s;
+    };
+    auto run = [&](bool wall) -> HostImage {
+        auto h = VolumetricsHarness::create(*g);
+        EXPECT_TRUE(h.has_value());
+        if (!h) return {};
+        const VolumetricsScene s = deck_behind_wall(k_edge, wall, true);
+        for (std::uint64_t f = 0; f < k_frames; ++f) {
+            EXPECT_TRUE((*h)->render(s, f, 0.0F).has_value());
+        }
+        auto out = (*h)->render(yawed(s), k_frames, 0.0F);
+        EXPECT_TRUE(out.has_value());
+        return out ? out->composite : HostImage{};
+    };
+    const HostImage with_wall = run(true);
+    const HostImage without = run(false);
+    ASSERT_EQ(with_wall.extent.width, 320U);
+    const double err = band_error(with_wall, without, k_edge, k_edge + k_band);
+    std::printf("[silhouette] half-texel history band %.4f\n", err);
+    // The class-matched history comes from the sky side of the lookup only,
+    // where the reference interpolates across it: the remainder is the
+    // deck's own gradient over half a texel (measured ~0.01). Blending the
+    // wall's history in (the nearest-texel class gate) gives ~0.1.
+    EXPECT_LT(err, 0.03) << "the wall's history blends into the sky beside it";
+}
+

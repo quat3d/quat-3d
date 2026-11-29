@@ -39,3 +39,18 @@ public float cloud_class_weight(float texel_km, float pixel_km) {
     float rel = abs(texel_km - pixel_km) / max(pixel_km, 1e-3);
     return saturate(1.0 - rel / CLOUD_CLASS_RANGE);
 }
+
+// The weights of the four bilinear taps (order (0,0), (1,0), (0,1), (1,1))
+// at fractional position `f` between them, each multiplied by its class
+// match with `pixel_km` and renormalised to sum to 1; all zero when no tap
+// matches (the caller falls back or rejects). Used by the composite's
+// upsample and by the temporal pass's history lookup, so neither blends a
+// texel of another class at a silhouette. CPU twin:
+// cloud_reference::class_tap_weights.
+public float4 cloud_class_tap_weights(float2 f, float4 tap_km, float pixel_km) {
+    float4 w = float4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    w *= float4(cloud_class_weight(tap_km.x, pixel_km), cloud_class_weight(tap_km.y, pixel_km),
+                cloud_class_weight(tap_km.z, pixel_km), cloud_class_weight(tap_km.w, pixel_km));
+    float sum = w.x + w.y + w.z + w.w;
+    return sum > 1e-4 ? w / sum : float4(0.0, 0.0, 0.0, 0.0);
+}

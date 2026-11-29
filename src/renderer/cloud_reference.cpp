@@ -272,6 +272,13 @@ float class_weight(float texel_km, float pixel_km) {
     return saturate(1.0F - rel / k_cloud_class_range);
 }
 
+glm::vec4 class_tap_weights(glm::vec2 f, glm::vec4 tap_km, float pixel_km) {
+    glm::vec4 w{(1.0F - f.x) * (1.0F - f.y), f.x * (1.0F - f.y), (1.0F - f.x) * f.y, f.x * f.y};
+    for (int k = 0; k < 4; ++k) w[k] *= class_weight(tap_km[k], pixel_km);
+    const float sum = w.x + w.y + w.z + w.w;
+    return sum > 1e-4F ? w / sum : glm::vec4(0.0F);
+}
+
 } // namespace cloud_reference
 
 } // namespace engine::renderer

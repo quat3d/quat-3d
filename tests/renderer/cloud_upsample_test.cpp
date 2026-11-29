@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <glm/glm.hpp>
+
 #include "engine/renderer/cloud_reference.hpp"
 
 namespace {
@@ -33,3 +35,28 @@ TEST(CloudUpsample, SurfaceWeightFallsWithRelativeDistance) {
     // Scale-free: the same ratio weighs the same near and far.
     EXPECT_NEAR(cr::class_weight(0.33F, 0.3F), cr::class_weight(33.0F, 30.0F), 1e-5F);
 }
+
+// A lookup half a texel from a silhouette (f = 0.5 between a texel of the
+// pixel's class and one of another) takes the matching texel alone: no
+// share of the other class survives the renormalisation, as plain bilinear
+// filtering would give it half.
+TEST(CloudUpsample, TapWeightsDropTheOtherClass) {
+    const float sky = cr::k_cloud_sky_limit_km;
+    const glm::vec4 classes{0.3F, sky, 0.3F, sky}; // left column a wall, right the sky
+    const glm::vec4 for_sky = cr::class_tap_weights({0.5F, 0.25F}, classes, sky);
+    EXPECT_FLOAT_EQ(for_sky.x, 0.0F);
+    EXPECT_FLOAT_EQ(for_sky.z, 0.0F);
+    EXPECT_NEAR(for_sky.y, 0.75F, 1e-6F); // the right column's own bilinear split
+    EXPECT_NEAR(for_sky.w, 0.25F, 1e-6F);
+    const glm::vec4 for_wall = cr::class_tap_weights({0.5F, 0.25F}, classes, 0.3F);
+    EXPECT_FLOAT_EQ(for_wall.y + for_wall.w, 0.0F);
+    EXPECT_NEAR(for_wall.x + for_wall.z, 1.0F, 1e-6F);
+    // Matching everywhere: plain bilinear weights.
+    const glm::vec4 all_sky = cr::class_tap_weights({0.5F, 0.25F}, glm::vec4(sky), sky);
+    EXPECT_NEAR(all_sky.x, 0.375F, 1e-6F);
+    EXPECT_NEAR(all_sky.w, 0.125F, 1e-6F);
+    // Nothing matches: all zero (the caller rejects the history or falls
+    // back to the nearest texel of the class).
+    EXPECT_EQ(cr::class_tap_weights({0.5F, 0.5F}, glm::vec4(0.3F), sky), glm::vec4(0.0F));
+}
+

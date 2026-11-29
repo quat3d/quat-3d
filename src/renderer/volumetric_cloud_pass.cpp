@@ -52,8 +52,8 @@ constexpr std::array<rhi::BindingRequest, m_count> k_march_bindings{{
 }};
 
 enum TemporalSlot : std::uint8_t {
-    t_frame, t_current, t_current_depth, t_history, t_history_depth, t_sampler, t_out,
-    t_out_depth, t_count
+    t_frame, t_current, t_current_depth, t_history, t_history_depth, t_out, t_out_depth,
+    t_count
 };
 constexpr std::array<rhi::BindingRequest, t_count> k_temporal_bindings{{
     {"g_temporal", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -61,7 +61,6 @@ constexpr std::array<rhi::BindingRequest, t_count> k_temporal_bindings{{
     {"g_current_depth", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_history", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_history_depth", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-    {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
     {"g_out", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_out_depth", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
 }};
@@ -254,7 +253,6 @@ VolumetricCloudPass::add_to_graph(rhi::RenderGraph& graph, const VolumetricCloud
         rhi::DescriptorBuffer& d = temporal_descriptor_;
         d.write_uniform_buffer(temporal_slots_[t_frame], base + k_temporal_offset,
                                sizeof(CloudTemporalGpu));
-        d.write_sampler(temporal_slots_[t_sampler], clamp_sampler_.handle());
     }
 
     // Images: this frame's march (transients), the history pair.

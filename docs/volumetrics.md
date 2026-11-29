@@ -85,8 +85,10 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   takes only the bilinear taps of its own class (joint bilateral, Kopf et
   al. 2007), else the nearest texel of its class in the 3x3 around it. A
   silhouette against a cloud is therefore not outlined by texels that
-  marched to the mountain (no cloud), and the temporal pass rejects history
-  of another class when a silhouette moves across a texel. The march starts at
+  marched to the mountain (no cloud). The temporal pass weights its four
+  bilinear history taps the same way (a lookup half a texel from a
+  silhouette takes the matching texel alone) and rejects the history when
+  none matches, so a moving silhouette leaves no trail. The march starts at
   the camera's altitude (at least the sky's 200 m view height), so a camera
   in the layer is surrounded by cloud and one above it looks down on the
   tops.
@@ -202,8 +204,10 @@ froxel.
 - `tests/render/volumetric_clouds_silhouette_test.cpp`: a wall in front of a
   cloud deck: the pixels along its silhouette (edge on and inside a 2x2
   block) match the view without the wall (sky side) and without clouds
-  (wall side), and uncovered sky drops the wall's history.
-  `tests/renderer/cloud_upsample_test.cpp`: the depth classes.
+  (wall side), uncovered sky drops the wall's history, and a history
+  lookup half a texel from the edge keeps its class.
+  `tests/renderer/cloud_upsample_test.cpp`: the depth classes and the
+  class-weighted tap weights.
 - `tests/render/volumetric_clouds_test.cpp`: clouds appear where coverage
   puts them, a static camera converges, bit-identical runs (fixed dt),
   coverage / overcast ordering.
