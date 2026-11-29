@@ -426,6 +426,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     SnowLayer snow;
     snow.amount = g_frame.weather.z * exposure;
     snow.snowline = g_frame.weather.w;
+    snow.bed_height = NO_SNOW_BED;
+    if (g_frame.rain_misc.x > 0.5 && snow.amount > 0.0) {
+        snow.bed_height = snow_bed_height(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
+                                          g_frame.rain_v, g_frame.rain_fall, world_pos,
+                                          surface.normal);
+    }
     apply_surface_layer(snow, surface, world_pos);
     float3 n = surface.normal;
     float3 base_color = surface.albedo;

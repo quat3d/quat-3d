@@ -1,8 +1,10 @@
 // R13.2 in the deferred lighting pass: the rain-occlusion map keeps covered
-// ground dry and bare, rain rings the puddles, and a lightning flash lights
-// the scene. A flat floor (normal +Y) seen from straight above; the "roof"
-// is drawn into the rain-occlusion map only, so the camera still sees the
-// floor beneath it.
+// ground dry and bare, snow buries faces lower than the snowpack, rain rings
+// the puddles, and a lightning flash lights the scene. A flat floor (normal
+// +Y) seen from straight above; the "roof" is drawn into the rain-occlusion
+// map only, so the camera still sees the floor beneath it. The surface the
+// camera sees can be given another height and normal (a step's riser, a wall
+// face) while the map keeps the flat floor as the bed.
 
 #include <algorithm>
 #include <array>
@@ -59,17 +61,23 @@ struct Scene {
     float              flash = 0.0F;
     glm::vec3          camera{0.0F, 50.0F, 0.0F};
     float              view_half_m = k_half_m; // the view's half-width
+    float              surface_y = 0.0F;                  // height of the surface seen
+    glm::vec3          surface_normal{0.0F, 1.0F, 0.0F};  // its shading normal
+    glm::vec3          sun = k_sun;                       // toward the sun
 };
 
-[[nodiscard]] std::vector<asset::Vertex> quad(float x0, float x1, float y, float z0, float z1) {
+[[nodiscard]] std::vector<asset::Vertex> quad(float x0, float x1, float y, float z0, float z1,
+                                              glm::vec3 normal = {0.0F, 1.0F, 0.0F}) {
     std::vector<asset::Vertex> v(4);
     v[0].position = {x0, y, z0};
     v[1].position = {x1, y, z0};
     v[2].position = {x1, y, z1};
     v[3].position = {x0, y, z1};
+    // A tangent perpendicular to the normal.
+    const glm::vec3 t = std::abs(normal.x) > 0.9F ? glm::vec3(0.0F, 0.0F, 1.0F) : glm::vec3(1.0F, 0.0F, 0.0F);
     for (asset::Vertex& p : v) {
-        p.normal = {0.0F, 1.0F, 0.0F};
-        p.tangent = {1.0F, 0.0F, 0.0F, 1.0F};
+        p.normal = normal;
+        p.tangent = {glm::normalize(t - normal * glm::dot(t, normal)), 1.0F};
     }
     return v;
 }
@@ -81,6 +89,9 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const Scene& s
     auto floor = quat::test::upload_mesh(g, floor_verts, indices);
     if (!floor) return std::unexpected(floor.error());
     const auto roof_verts = quad(-h, 0.0F, 3.0F, -h, h);
+    const auto seen_verts = quad(-h, h, sc.surface_y, -h, h, glm::normalize(sc.surface_normal));
+    auto seen = quat::test::upload_mesh(g, seen_verts, indices);
+    if (!seen) return std::unexpected(seen.error());
     auto roof = quat::test::upload_mesh(g, roof_verts, indices);
     if (!roof) return std::unexpected(roof.error());
     asset::PbrMaterialParams params;
@@ -97,7 +108,7 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const Scene& s
     if (!occlusion) return std::unexpected(occlusion.error());
 
     r::DirectionalLightParams light;
-    light.direction = glm::vec4(k_sun, 0.0F);
+    light.direction = glm::vec4(glm::normalize(sc.sun), 0.0F);
     light.color = {1.0F, 1.0F, 1.0F, 1.0F};
     light.ambient = {0.0F, 0.0F, 0.0F, 0.0F};
     r::LightingTuning tuning;
@@ -132,7 +143,7 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const Scene& s
     tuning.precipitation.flash_direction = glm::normalize(glm::vec3(-0.5F, 0.6F, 0.2F));
 
     const glm::mat4 vp = top_down_view_proj(sc.view_half_m);
-    const r::DrawItem item{&*floor, &*material, glm::mat4(1.0F)};
+    const r::DrawItem item{&*seen, &*material, glm::mat4(1.0F)};
     auto targets = mesh_pass->add_to_graph(graph, k_extent, vp, {&item, 1});
     if (!targets) return std::unexpected(targets.error());
     auto hdr = lighting->add_to_graph(graph, *targets, k_extent, light, glm::inverse(vp), sc.camera,
@@ -222,6 +233,51 @@ TEST(GpuRainCover, CoverFadesOutAtTheMapEdge) {
     EXPECT_GT(wet_share(-44.5F), 0.05F * open_ground) << "the cover is fading near the edge";
     EXPECT_LT(wet_share(-44.5F), 0.95F * open_ground);
     EXPECT_GT(wet_share(-47.8F), 0.8F * open_ground) << "almost open at the edge";
+}
+
+// Snow buries what is lower than the snowpack (R13.2): a 3 cm riser (a path
+// or kerb edge facing -x) over the flat bed shows the same snow surface as
+// the ground in front of it, so no bare line runs along the edge; a wall
+// face 1.5 m up stays bare. The sun lights -x faces so a bare face is not
+// black. Without the bed, the riser kept its material (the snowfall
+// screenshot's dark line along the buried path).
+TEST(GpuRainCover, SnowBuriesALowStep) {
+    QUAT_REQUIRE_GPU(g);
+    Scene ground;
+    ground.weather.snow = 0.75F; // the snowfall scene: 0.225 m deep
+    ground.sun = {-0.6F, 0.8F, 0.2F};
+    Scene riser = ground;
+    riser.surface_y = 0.03F;
+    riser.surface_normal = {-1.0F, 0.0F, 0.0F};
+    Scene bare_riser = riser;
+    bare_riser.weather.snow = 0.0F;
+    Scene wall = riser;
+    wall.surface_y = 1.5F;
+    Scene bare_wall = wall;
+    bare_wall.weather.snow = 0.0F;
+    auto snowy_ground = render(*g, ground);
+    ASSERT_OK(snowy_ground);
+    auto snowy_riser = render(*g, riser);
+    ASSERT_OK(snowy_riser);
+    auto bare_r = render(*g, bare_riser);
+    ASSERT_OK(bare_r);
+    auto snowy_wall = render(*g, wall);
+    ASSERT_OK(snowy_wall);
+    auto bare_w = render(*g, bare_wall);
+    ASSERT_OK(bare_w);
+    for (const std::uint32_t y : {16U, 32U, 48U}) {
+        for (const float x : {-10.0F, 5.0F}) {
+            const std::uint32_t col = column_at(x);
+            const float snow_g = snowy_ground->rgba16f(col, y).g;
+            ASSERT_GT(snow_g, 1.3F * bare_r->rgba16f(col, y).g) << "snow is brighter than the bare riser";
+            EXPECT_NEAR(snowy_riser->rgba16f(col, y).g, snow_g, 0.05F * snow_g)
+                << "the buried riser matches the snow in front of it, x " << x << " row " << y;
+            const float wall_g = bare_w->rgba16f(col, y).g;
+            ASSERT_GT(wall_g, 0.0F) << "the sun lights the wall face";
+            EXPECT_NEAR(snowy_wall->rgba16f(col, y).g, wall_g, 0.03F * wall_g)
+                << "1.5 m up, above the snowpack, the wall stays bare";
+        }
+    }
 }
 
 TEST(GpuRainCover, WithoutTheMapEverythingIsWet) {
