@@ -83,27 +83,76 @@ game with a weather preset (the CI screenshot rows use it).
 
 Hillaire 2020's camera-frustum volume (`atmos_aerial.slang`): in-scattering
 and transmittance of the atmosphere integrated along 32x32 view rays into 32
-slices up to 96 km (quadratic spacing), for the sun and the moon. Opaque
-pixels take the haze of the air in front of them at their distance; the
-clouds at their transmittance-weighted depth. The sky already holds its own.
+slices up to 96 km (quadratic spacing), for the sun and the moon. Opaque,
+transparent and particle surfaces take the haze in front of them at their
+distance; the clouds at their transmittance-weighted depth. The sky already
+holds its own.
 
-### At range (R26.4, in progress)
+### At range (R26.4)
 
-Design (R26.4 builds on the volume above):
+What makes distant ranges recede layer by layer into blue haze, from the
+ground or from a camera kilometres up:
 
-1. **Camera altitude.** The volume and the sky-view LUT integrate from the
-   camera's real altitude (world y plus `atmosphere.world_origin_altitude_m`)
-   over a curved planet, so a camera kilometres up sees the haze below it.
-2. **Height fog in the volume.** The exponential height fog joins the air in
-   the same march (sun and moon through the transmittance LUT at each
-   sample, Henyey-Greenstein phase, the multiple-scattering LUT as its
-   ambient). It starts where the froxel grid ends, so nothing is counted
-   twice. A 2D companion holds the fog along each sky ray; the sky-view LUT
-   already holds the air.
-3. **Parameters.** An `atmosphere` settings group (Rayleigh and Mie density
-   and scale height, Mie anisotropy, ozone) drives every LUT; a change
-   rebakes the static ones.
-4. **Coverage.** Transparents and particles sample the volume too.
+- **The camera's altitude.** The volume and the sky-view LUT integrate from
+  the camera's own altitude over the curved planet: its world height plus
+  `atmosphere.world_origin_altitude_m` (default 200 m, so world height 0 sits
+  where the sky was evaluated before). Each sample sees the sun and the moon
+  at its own zenith angle (Hillaire 2020's `IntegrateScatteredLuminance`), so
+  long rays from altitude stay correct. The sky-view LUT keeps the reference
+  height's uv mapping, because its consumers sample with it. Texels between
+  the two horizons hold rays of the other half, and each texel is still exact
+  for its direction.
+- **The medium is a setting.** The `atmosphere` render-settings group scales
+  Earth's Rayleigh, Mie and ozone coefficients and sets the scale heights and
+  the Mie anisotropy (table below). Every LUT and the volume take it as an
+  `AtmosphereMedium`. A change rebakes the transmittance and
+  multiple-scattering LUTs in the graph, ahead of the sky view, on the next
+  frame. It is in `render.settings.*`, `environment.get` / `environment.set`
+  and quat-mcp's `render_settings_set` / `environment_set`, all range-checked.
+- **Height fog in the same march.** The exponential height fog (`fog`
+  group) is a medium of the volume's march. Each step takes its exact
+  optical depth (`height_fog_optical_depth`: closed form, split at the base
+  height). The fog is lit exactly as the froxel fog lights it: the scene's
+  directional light through the transmittance LUT (here at each sample's
+  altitude) with the Henyey-Greenstein phase, plus the irradiance cube's
+  ambient, converted to the volume's units. The volume holds it from the
+  froxel grid's range on (from 0 without the grid), so near fog keeps its CSM
+  shafts and local volumes and no distance counts twice. Sky pixels take the
+  closed-form fog, because the sky-view LUT holds the air but not the fog.
+  They take it before the clouds, which carry the fog in front of them
+  through the volume: `(sky T + S) T_c + L_c`.
+- **Range.** Slices run quadratically to 96 km, well past R26.2's 30 km far
+  ring. Past the last slice its value holds.
+- **Everything that composites.** `lib/media.slang` is the one description
+  of the media in front of a surface (`MediaFrame`, `media_in_front`), and
+  three passes use it:
+  - the composite, for opaque pixels and the sky;
+  - the transparent pass: blended surfaces take `L T + S`; glass takes the
+    media only on the light it sends itself, because the background it
+    refracts is already hazed;
+  - the particles, per vertex as Hillaire suggests: alpha particles take
+    `L T + S`, additive ones only `L T`.
+  The clouds sample the volume at their depth, as before.
+- **Night.** The moon's light (R22.1 `SkyState`) scatters in the volume like
+  the sun's, so moonlit valleys keep a faint haze. #127's night-sky floor
+  joins it when #127 lands (its sky-view push carries it).
+
+CPU reference: `engine/renderer/atmosphere_reference.hpp` integrates the
+same air and fog along a ray in double precision. It takes any light field:
+the analytic transmittance, or the device's read-back LUTs.
+
+### Settings (`atmosphere` group)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `aerial_perspective` | true | Haze over surfaces (the clouds always take it) |
+| `rayleigh_density` | 1 | Molecular scattering relative to Earth (0..10) |
+| `rayleigh_scale_height_km` | 8 | Height over which the air thins by e (1..20) |
+| `mie_density` | 1 | Aerosol scattering and absorption relative to Earth: turbidity (0..40) |
+| `mie_scale_height_km` | 1.2 | Height over which the aerosols thin by e (0.2..10) |
+| `mie_anisotropy` | 0.8 | Cornette-Shanks g: the glow around the sun (0..0.95) |
+| `ozone_density` | 1 | Ozone absorption relative to Earth (0..5) |
+| `world_origin_altitude_m` | 200 | Altitude of world height 0 above the planet's surface |
 
 ## Volumetric fog
 
@@ -182,8 +231,10 @@ Set `QUAT_TEST_DUMP_DIR=<dir>` to write the tests' images as PPM.
 
 ## Limitations (follow-ups)
 
-- Transparents and particles are drawn after the composite, so they are
-  not fogged yet.
+- The volume's in-scattering is not shadowed (no CSM or terrain shadow in
+  the AP march): far valleys in a mountain's shadow are as hazy as lit ones.
+  Hillaire 2020 treats this as optional; R26.5's far terrain shadows are the
+  natural input.
 - Clouds are a 2.5D layer seen from below; flying through them works
   (density is volumetric) but the march starts at the camera height of the
   sky model (200 m).
