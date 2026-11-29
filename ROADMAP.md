@@ -153,8 +153,8 @@ JSON-RPC over loopback TCP to the engine.
     gravity, `raycast_all` / `overlap` / `shape_cast`, friction /
     restitution / gravity factor / damping, the `joint` component (fixed,
     point, hinge, slider, distance; limits, motors), `character.move`, the
-    quat-mcp tools. Still open: script-error / sim-state / scene-change
-    events, `physics.contacts` (current contacts), CCD and axis locks, joint
+    quat-mcp tools. Scene-change events landed with A11.2. Still open:
+    script-error / sim-state events, `physics.contacts` (current contacts), CCD and axis locks, joint
     break force.
   - **A10.2 Behaviour runtime** *(M)*: a blackboard (component, `bb_*`
     leaves, Lua access); `bt.blackboard.*`, per-tick trace, breakpoints that
@@ -178,12 +178,18 @@ JSON-RPC over loopback TCP to the engine.
     elicitation confirms for destructive tools (MRTR on 2026-07-28,
     `elicitation/create` on 2025-11-25, `confirm: true` fallback); icons;
     the end-to-end suite run on both protocol versions.
-  - [ ] **A11.2 Subscriptions** over the A10.1 event ring: resource updates
-    for subscribed `quat://` resources (legacy `resources/subscribe` +
-    `subscriptions/listen`).
+  - [x] **A11.2 Subscriptions** over the A10.1 event ring: scene-change
+    events in the engine (`SceneChangeLog`: entity created / destroyed,
+    component changed, scene loaded, selection, script / shader changes;
+    coalesced per frame, bounded), and resource updates for subscribed
+    `quat://` resources driven by them, rate limited (legacy
+    `resources/subscribe` + `subscriptions/listen`, `list_changed` for the
+    listed scripts and shaders).
   - [ ] **A11.3 Jobs.** Engine `jobs.*` (list / get / cancel, progress) over
     the existing background work (`project.build`, `profile.capture`, nav
     bake), mapped to MCP tasks (SEP-2663) and progress notifications.
+    Waits for the engine `jobs.*` API, which does not exist yet: that API
+    is the first part of this item.
 - [ ] **A12 — Skills** *(M)*: quat-3d workflows as Agent Skills
   (research: [`docs/research/mcp-skills.md`](docs/research/mcp-skills.md)).
   - [x] **A12.1 Skills, serving, plugin.** `tools/quat-mcp/content/skills/`

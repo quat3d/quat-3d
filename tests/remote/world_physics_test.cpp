@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <glm/glm.hpp>
 #include <gtest/gtest.h>
@@ -12,6 +13,7 @@
 #include "engine/core/event_ring.hpp"
 #include "engine/physics/physics_world.hpp"
 #include "engine/scene/physics_settings.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/scene.hpp"
 #include "remote/world_fixture.hpp"
 #include "support/expect_ok.hpp"
@@ -26,10 +28,12 @@ using quat::test::Json;
 class PhysicsCommands : public quat::test::WorldCommands {
 protected:
     core::EventRing             ring{8};
+    core::EventRing             scene_ring{8};
     std::optional<PhysicsWorld> physics;
 
     void SetUp() override {
         services.event_ring = &ring;
+        services.scene_event_ring = &scene_ring;
         services.physics_control = [this]() -> PhysicsWorld* {
             return physics ? &*physics : nullptr;
         };
@@ -101,6 +105,59 @@ TEST_F(PhysicsCommands, EventsPollReportsDroppedEvents) {
     EXPECT_EQ(r["oldest_seq"], 5);
 }
 
+// A11.2: scene changes have their own stream (ring); component_changed
+// names its components and scene_changed carries the count.
+TEST_F(PhysicsCommands, EventsPollReadsTheSceneStream) {
+    core::Event changed;
+    changed.kind = core::EventKind::component_changed;
+    changed.entity_a = 3;
+    changed.components = engine::scene::SceneChangeLog::component_bit("point_light") |
+                         engine::scene::SceneChangeLog::component_bit("transform");
+    scene_ring.push(changed);
+    core::Event many;
+    many.kind = core::EventKind::scene_changed;
+    many.components = 900;
+    scene_ring.push(many);
+    push(core::EventKind::contact_added, 1, 2);
+
+    Json r = ok("events.poll", {{"stream", "scene"}});
+    ASSERT_EQ(r["events"].size(), 2U);
+    EXPECT_EQ(r["stream"], "scene");
+    EXPECT_EQ(r["events"][0]["kind"], "component_changed");
+    EXPECT_EQ(r["events"][0]["components"], Json::array({"transform", "point_light"}));
+    EXPECT_FALSE(r["events"][0].contains("count"));
+    EXPECT_EQ(r["events"][1]["kind"], "scene_changed");
+    EXPECT_EQ(r["events"][1]["count"], 900);
+    EXPECT_EQ(r["run"].get<std::string>().size(), 16U);
+    EXPECT_NE(r["run"], ok("events.poll")["run"]) << "each ring has its own run id";
+
+    // The physics stream (the default) is unchanged by scene traffic.
+    r = ok("events.poll");
+    ASSERT_EQ(r["events"].size(), 1U);
+    EXPECT_EQ(r["events"][0]["kind"], "contact_added");
+    EXPECT_EQ(r["stream"], "physics");
+}
+
+TEST_F(PhysicsCommands, SceneTrafficNeverEvictsPhysicsEvents) {
+    // A script writing many components every frame floods only the scene
+    // ring: the physics poll window keeps its contacts and reports no loss.
+    for (std::uint32_t i = 0; i < 4; ++i) push(core::EventKind::contact_added, i, 9);
+    engine::scene::Scene scene;
+    auto* log = engine::scene::change_log(scene.registry());
+    ASSERT_NE(log, nullptr);
+    std::vector<entt::entity> movers;
+    for (int i = 0; i < 20; ++i) movers.push_back(scene.create_entity());
+    for (int frame = 0; frame < 30; ++frame) {
+        for (const entt::entity e : movers) log->component_changed(e, "transform");
+        (void)log->flush(scene_ring, frame);
+    }
+    const Json physics = ok("events.poll");
+    EXPECT_EQ(physics["events"].size(), 4U);
+    EXPECT_EQ(physics["dropped"], 0);
+    EXPECT_GT(ok("events.poll", {{"stream", "scene"}})["dropped"], 0)
+        << "the scene ring overflowed on its own";
+}
+
 TEST_F(PhysicsCommands, EventsPollValidatesItsParameters) {
     EXPECT_NE(err("events.poll", {{"kinds", {"explosion"}}}, rpc_code::invalid_params)
                   .find("contact_added"),
@@ -109,6 +166,15 @@ TEST_F(PhysicsCommands, EventsPollValidatesItsParameters) {
     err("events.poll", {{"since", -1}}, rpc_code::invalid_params);
     err("events.poll", {{"sinse", 3}}, rpc_code::invalid_params);
     err("events.poll", {{"entity", "Nobody"}}, rpc_code::not_found);
+    EXPECT_NE(err("events.poll", {{"stream", "audio"}}, rpc_code::invalid_params).find("scene"),
+              std::string::npos);
+    EXPECT_NE(err("events.poll", {{"kinds", {"entity_created"}}}, rpc_code::invalid_params)
+                  .find("stream \"scene\""),
+              std::string::npos);
+    EXPECT_NE(err("events.poll", {{"stream", "scene"}, {"kinds", {"contact_added"}}},
+                  rpc_code::invalid_params)
+                  .find("physics"),
+              std::string::npos);
 }
 
 // ---- physics.get / set / apply ---------------------------------------------
