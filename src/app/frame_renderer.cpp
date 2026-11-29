@@ -377,6 +377,11 @@ void FrameRenderer::recreate_render_finished() {
 }
 
 bool FrameRenderer::ensure_swapchain(VkExtent2D pixel_extent) {
+    // Also rebuild when the window's pixel size moved without an event the
+    // loop saw (a density change can arrive before or without one).
+    if (engine::rhi::swapchain_is_stale(swapchain_->requested_extent(), pixel_extent)) {
+        needs_recreate_ = true;
+    }
     if (!needs_recreate_) return true;
     if (auto r = swapchain_->recreate(pixel_extent); !r) {
         std::fprintf(stderr, "[fatal] swapchain recreate failed: %s\n",
@@ -385,6 +390,9 @@ bool FrameRenderer::ensure_swapchain(VkExtent2D pixel_extent) {
     }
     recreate_render_finished();
     needs_recreate_ = false;
+    std::fprintf(stderr, "[app] swapchain recreated: %ux%u px (window %ux%u px)\n",
+                 swapchain_->extent().width, swapchain_->extent().height, pixel_extent.width,
+                 pixel_extent.height);
     return true;
 }
 
