@@ -32,6 +32,7 @@ add_library(engine_scene STATIC
     component_registry.cpp
     field_table.cpp
     lens_json.cpp
+    terrain_material_json.cpp
     particle_json.cpp
     script_component.cpp
     scene_snapshot.cpp

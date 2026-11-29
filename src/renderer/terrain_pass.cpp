@@ -52,10 +52,18 @@ TerrainPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!out.db_fns_.valid()) return fail("terrain pass: descriptor buffer functions unavailable");
 
     using rhi::DescriptorBinding;
-    const std::array<DescriptorBinding, 3> bindings{{
+    // terrain.slang's bindings: heightmap, clamp sampler, edit paint (G19),
+    // attributes, material constants, the three layer arrays, wrap sampler.
+    const std::array<DescriptorBinding, 9> bindings{{
         {0, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
         {0, 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kStages},
-        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages}, // edit paint (G19.1)
+        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
+        {0, 3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
+        {0, 4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kStages},
+        {0, 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
+        {0, 6, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
+        {0, 7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
+        {0, 8, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kStages},
     }};
     auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, bindings);
     if (!layout) return std::unexpected(layout.error());
@@ -87,6 +95,18 @@ TerrainPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         return std::unexpected(shadow.error());
     }
 
+    if (auto material = out.create_material_resources(transfer); !material) {
+        return std::unexpected(material.error());
+    }
+    // Curvature / flow attributes are optional: without them every tile reads
+    // flat, dry ground.
+    if (auto baker = TerrainAttributeBaker::create(device, allocator, cache, cooked_shader_dir);
+        baker) {
+        out.attributes_ = std::move(*baker);
+    } else {
+        std::fprintf(stderr, "[terrain] attribute bake unavailable (%s)\n",
+                     baker.error().message.c_str());
+    }
     // The far bucket's set 0: no tile, a 1x1 heightmap (its descriptor is
     // written once the pass sits where it stays, see prepare_frame).
     const float zero = 0.0F;
@@ -156,11 +176,21 @@ std::expected<void, core::Error> TerrainPass::set_tile(const glm::ivec2& coord,
     tile.min_height = map.min_height;
     tile.max_height = map.max_height;
 
-    auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, layout_);
+    // Curvature / flow for the material, baked by the next frame's graph.
+    if (attributes_.valid() && map.resolution <= TerrainAttributeBaker::max_resolution) {
+        auto attr = attributes_.schedule(
+            neighbourhood(coord, tile.view.handle(), map.resolution, map.tile_size_m),
+            map.resolution, map.metres_per_texel(), terrain_flow_sweeps);
+        if (attr) {
+            tile.attributes = std::move(attr->image);
+            tile.attributes_view = std::move(attr->view);
+        } else {
+            std::fprintf(stderr, "[terrain] attributes: %s\n", attr.error().message.c_str());
+        }
+    }
+
+    auto db = make_tile_descriptor(tile);
     if (!db) return std::unexpected(db.error());
-    db->write_sampled_image(0, tile.view.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    db->write_sampler(1, sampler_.handle());
-    db->write_sampled_image(2, tile_paint_view(tile), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     tile.descriptor = std::move(*db);
 
     // The tile's height page on the CDLOD lattice (tile c spans [c Q, (c+1) Q)).
@@ -195,10 +225,12 @@ std::expected<void, core::Error> TerrainPass::set_tile(const glm::ivec2& coord,
         std::fprintf(stderr, "[terrain] no free height page for tile (%d,%d)\n", coord.x, coord.y);
     }
     tiles_.emplace(coord, std::move(tile));
+    rebake_neighbours(coord);
     return {};
 }
 
 void TerrainPass::retire_tile(Tile&& tile) {
+    attributes_.cancel(tile.attributes.handle()); // a pending bake must not write it
     if (tile.page) cdlod_.release_page(*tile.page);
     tile.page.reset();
     retired_.emplace_back(3, std::move(tile));
@@ -246,6 +278,11 @@ void TerrainPass::tick(float dt_s) {
             ++it;
         }
     }
+    std::erase_if(retired_buffers_, [](auto& b) { return --b.first <= 0; });
+    std::erase_if(retired_descriptors_, [](auto& d) { return --d.first <= 0; });
+    attributes_.tick();
+    // New texture arrays: new views and slices.
+    if (textures_ && textures_->poll()) refresh_material(true);
     if (gpu_tiles_) gpu_tiles_->tick();
 }
 
@@ -361,13 +398,11 @@ bool TerrainPass::prepare_frame(const glm::mat4& view_proj, const glm::vec3& cam
     if (!far_descriptor_ready_) {
         // Descriptor buffers keep pointers to this pass's functions and
         // layout, so they are made once the pass is in its final place.
-        auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, layout_);
+        // The far field shades with the layered material too (set 0 like a
+        // tile's: the shared material and texture arrays, default paint and
+        // attributes).
+        auto db = make_far_descriptor();
         if (!db) return false;
-        db->write_sampled_image(0, far_view_.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        db->write_sampler(1, sampler_.handle());
-        // The far field carries no edits: the shared unpainted texel.
-        db->write_sampled_image(2, default_paint_view_.handle(),
-                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         far_descriptor_ = std::move(*db);
         far_descriptor_ready_ = true;
     }
@@ -421,6 +456,12 @@ void TerrainPass::add_to_graph(rhi::RenderGraph& graph, const renderer::GBufferT
     // GPU tile synthesis records its compute work into this frame (it is
     // independent of the draws below and of the GBuffer).
     if (gpu_tiles_) gpu_tiles_->add_to_graph(graph);
+    // Attribute bakes of newly adopted tiles, recorded before the draws that
+    // sample them (the bake leaves its images shader-readable).
+    if (attributes_.pending()) {
+        graph.add_pass("terrain_attributes", rhi::PassType::compute)
+            .execute([this](rhi::PassContext& ctx) { attributes_.record(ctx.cmd()); });
+    }
     if (tiles_.empty() && !far_drawn()) return;
     if (!prepare_frame(view_proj, camera_pos, anchor, shadow_cull)) return;
     cdlod_.add_select(graph);

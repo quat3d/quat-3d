@@ -76,6 +76,13 @@ SCENE_TABLE=(
   "editor-time-of-day|30|QUAT_WINDOW_SIZE=1600x900 QUAT_EDITOR_LAYOUT=default QUAT_EDITOR_SELECT=world_clock QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_TIME_SCALE=0|Editor: the world clock in the Inspector at sunset"
   "showcase-hdri|40|QUAT_NO_UI=1 QUAT_HDRI=hdri-cache/kloofendal_48d_partly_cloudy_2k.hdr|Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR)"
   "mountain-forest|30|QUAT_NO_UI=1 QUAT_DEMO=mountain|Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass"
+  # Layered terrain material (R26): a meadow valley under scree, rock and
+  # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,
+  # side-lit by a low sun; and a fir forest on forest-floor ground (hashed alpha
+  # foliage, R26.3). The texture sets come from assets/terrain/layers.json
+  # (untextured layers fall back to their tinted colour).
+  "terrain-materials|40|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_materials.json|Terrain materials (R26.1): meadow valley floor, scree and rock flanks, snow above the snowline, dirt in wet gullies, side-lit to show the normal detail; GPU grass"
+  "terrain-forest|30|SCENE_TIMEOUT=900 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_WINDOW_SIZE=960x540 QUAT_SCENE=assets/scenes/terrain_forest.json|Fir forest on forest-floor terrain (R26.1 + hashed alpha foliage R26.3)|assets/showcase/cinematic/assets.json"
   # Precipitation (R13.2), third-person camera behind a capsule character.
   # storm-lightning forces a strike on its last frame (QUAT_STRIKE=<frame>:<seed>)
   # so the capture shows the bolt and its flash.
@@ -109,6 +116,13 @@ SCENE_TABLE=(
   # gate, topiary, flower bands with a mask cut-out at the well), a brushed
   # wildflower patch kept off the path, moss on the wall top (surface).
   "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)"
+)
+# Extra scripts/check_capture.py checks per scene: a render that runs but is
+# wrong fails the job (Capture checks step).
+declare -A CAPTURE_CHECKS=(
+  # The peaks keep their snow caps (issue #156): master's procedural splat
+  # shows ~3.5% snow-white pixels here, the regression 0.7%.
+  [mountain-forest]="--near-white 0.35,0.33,0.66,0.52,0.015"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")
@@ -228,6 +242,8 @@ for row in "${SCENE_TABLE[@]}"; do
       # the frames #166 reported (keep in sync).
       twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02) ;;
     esac
+    # shellcheck disable=SC2206 # the checks are option words
+    [ -n "${CAPTURE_CHECKS[$name]:-}" ] && check_args+=(${CAPTURE_CHECKS[$name]})
     if ! python3 "$ROOT/scripts/check_capture.py" "${check_args[@]}" "$ppm" >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"
     fi

@@ -39,7 +39,10 @@ GBufferOut gbuffer_shade<A : IAlphaMode, S : ISeasonal, F : ILodFade>(GBufferVsO
     // (lib/demote.slang), so derivatives stay defined whatever the order;
     // the order is kept for drivers' sake and readability.
     SurfaceSample s = gbuffer_evaluate<StandardMaterial>(input);
-    A::test(s.alpha, g_material.params.alpha_cutoff);
+    AlphaTestInput alpha_input;
+    alpha_input.object_pos = input.object_pos;
+    alpha_input.seed = pc.alpha_hash;
+    A::test(s.alpha, g_material.params.alpha_cutoff, alpha_input);
     SeasonInput season = gbuffer_season_input(input);
     S::drop(g_material.params, season);
     F::test(input);
@@ -62,9 +65,9 @@ GBufferOut fragment_masked(GBufferVsOut input, bool front_face : SV_IsFrontFace)
 // draw, and the shadow casters' fragment_seasonal makes the same test, so a
 // seasonal surface has the same coverage in both passes.
 struct AlphaFromMaterialFlags : IAlphaMode {
-    static void test(float alpha, float cutoff) {
+    static void test(float alpha, float cutoff, AlphaTestInput input) {
         if ((g_material.params.flags & MATERIAL_ALPHA_MASK) != 0) {
-            AlphaMasked::test(alpha, cutoff);
+            AlphaMasked::test(alpha, cutoff, input); // hashed when the pass hashes
         }
     }
 }

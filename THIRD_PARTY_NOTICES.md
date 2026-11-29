@@ -97,3 +97,9 @@ crates.io.
 
 - **Poly Haven models** that `asset_fetch` downloads are CC0. Each is saved
   with a `LICENSE.md` in the gitignored `assets/meshes/polyhaven/<id>/`.
+- **Terrain layer texture sets** (`assets/terrain/layers.json`) are CC0 Poly
+  Haven textures. `scripts/fetch-polyhaven.py` downloads them, with a
+  `LICENSE.md` each, into the gitignored `assets/textures/polyhaven/<id>/`,
+  and cooks them into the gitignored `assets/terrain/sets/<set>/`. Neither
+  directory is in the archives yet: packaged games use the untextured
+  fallback.

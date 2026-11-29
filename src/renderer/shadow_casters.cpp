@@ -281,6 +281,7 @@ void ShadowPass::draw_material_casters(VkCommandBuffer cmd, const rhi::ManagedPi
     push.visible = culler_.visible_address(cascade);
     push.to_light = frame_to_light_;
     push.cascade = cascade;
+    push.alpha_hash = alpha_hash_ ? 1U : 0U;
     push.season_phase = season_phase_.value_or(-1.0F);
     push.frame = frame_dither_;
     vkCmdPushConstants(cmd, pipeline.layout(), kPushStages, 0, sizeof(push), &push);

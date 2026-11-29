@@ -58,7 +58,9 @@ public struct GBufferPushConstants {
     public float           season_phase;
     public PrevPosition*   prev_positions; // per draw: one per vertex (skinned draws)
     public uint            frame;          // frame counter: the LOD crossfade dither (R9.4.2)
-    public uint            pad2b;          // camera is 16-byte aligned
+    // Hashed alpha test seed (lib/alpha_test.slang): < 0 plain cutoff test,
+    // >= 0 hashed with this per-frame seed (a temporal resolve is on).
+    public float           alpha_hash;     // camera is 16-byte aligned after it
     // xyz = camera position, w = 1; for an orthographic view w = 0 and xyz is
     // the unit direction toward the camera.
     public float4          camera;
@@ -89,8 +91,10 @@ public struct GBufferVsOut {
     // R9.4.2) as unorm16, bit 1 its sign. One varying every pipeline reads
     // (a crossfade-only one would go unread by the solid pipelines).
     public nointerpolation uint instance_flags : TEXCOORD1;
-    // Seasonal foliage (lib/seasonal.slang): the object-space position (leaf
-    // cells) and the instance's hash (its phase spread and leaf salt).
+    // The object-space position: the hashed alpha test's domain
+    // (lib/alpha_test.slang) and seasonal foliage's leaf cells
+    // (lib/seasonal.slang); and the instance's hash (its phase spread and
+    // leaf salt).
     public float3 object_pos : TEXCOORD2;
     public nointerpolation float instance_hash : TEXCOORD3;
 

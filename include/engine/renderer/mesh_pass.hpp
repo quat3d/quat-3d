@@ -50,6 +50,7 @@
 #include "engine/renderer/velocity.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
+#include "engine/rhi/push_constants.hpp"
 #include "engine/rhi/render_graph.hpp"
 
 namespace engine::rhi {
@@ -112,7 +113,7 @@ struct GBufferVariant {
 [[nodiscard]] GBufferVariant gbuffer_variant(const asset::MaterialAsset& material);
 
 // Push-constant block, mirrors GBufferPushConstants in lib/gbuffer_common.slang
-// (192 bytes): the jittered view-projection, last frame's unjittered one, the
+// (208 bytes): the jittered view-projection, last frame's unjittered one, the
 // device addresses of the InstanceData and InstanceMotion arrays, this frame's
 // jitter, the material clock and the camera (materials' view direction), all
 // per pass; and, per draw, the address of last frame's skinned positions
@@ -131,17 +132,22 @@ struct GBufferPushConstants {
     float           season_phase = -1.0F; // year phase (seasonal materials); < 0: no season
     VkDeviceAddress prev_positions = 0; // per draw
     std::uint32_t   frame = 0;   // frame counter: the LOD crossfade dither (R9.4.2)
-    std::uint32_t   pad2 = 0;    // camera is 16-byte aligned
+    // Hashed alpha test (lib/alpha_test.slang, R26.3): < 0 plain cutoff,
+    // >= 0 hashed with this per-frame seed.
+    float           alpha_hash = -1.0F; // camera is 16-byte aligned after it
     // xyz = camera position, w = 1; orthographic: xyz = unit direction toward
     // the camera, w = 0.
     glm::vec4       camera{0.0F, 0.0F, 0.0F, 1.0F};
 };
+static_assert(sizeof(GBufferPushConstants) <= rhi::required_push_constant_bytes,
+              "over the push-constant budget (engine/rhi/push_constants.hpp)");
 static_assert(sizeof(GBufferPushConstants) == 208, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, instances) == 128, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, visible) == 144, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, has_prev_positions) == 164,
               "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, time) == 168, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, alpha_hash) == 188, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, season_phase) == 172,
               "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, prev_positions) == 176,
@@ -207,6 +213,13 @@ public:
     // created, or a fixed value (deterministic captures, tests); nullopt
     // returns to the running clock.
     void set_material_time(std::optional<float> seconds) { fixed_time_ = seconds; }
+
+    // Hashed alpha testing of MASK materials (R26.3): on when a temporal
+    // resolve integrates the dither (TAA), seeded per frame by `frame`; off
+    // is the plain alpha cutoff.
+    void set_alpha_hash(bool hashed, std::uint64_t frame) {
+        alpha_hash_ = hashed ? static_cast<float>(frame % 64U) : -1.0F;
+    }
     // The scene's year phase for seasonal materials (R25.2); nullopt when the
     // scene has no season: seasonal materials then draw their base colour in
     // full foliage.
@@ -276,6 +289,7 @@ private:
     VkDeviceAddress                    frame_instances_ = 0;
     VkDeviceAddress                    frame_motion_ = 0;
     GBufferPushConstants               frame_push_{};
+    float                              alpha_hash_ = -1.0F; // set_alpha_hash
     std::vector<rhi::DescriptorBuffer> frame_descriptors_;
     std::vector<FrameDraw>             frame_draws_; // opaque variants first, then masked
 };

@@ -13,6 +13,7 @@ add_library(engine_terrain STATIC
     generator.cpp
     grid_erosion.cpp
     height_pages.cpp
+    material.cpp
     streamer.cpp
     talus_relax.cpp)
 target_link_libraries(engine_terrain PUBLIC engine_flags glm::glm)
