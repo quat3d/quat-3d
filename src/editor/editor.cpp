@@ -9,7 +9,7 @@
 #include <ImGuizmo.h> // must follow imgui.h
 
 #include "behavior_panel.hpp"
-#include "editor/mouse_look.hpp"
+#include "mouse_look.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "shell/editor_shell.hpp"
 #include "vendor/imgui_impl_sdl3.h"
