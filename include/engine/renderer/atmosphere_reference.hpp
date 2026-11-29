@@ -83,8 +83,8 @@ struct ApValue {
 // top of the atmosphere or to the ground, single scattering with the real
 // phase functions plus the multiple-scattering term, each sample seeing the
 // sun at its own zenith; ground rays add the medium's ground albedo lit by
-// the transmitted sun and the sky irradiance (at the camera's sun zenith, as
-// the shader does), per unit sun irradiance, before the LUT's storage scale.
+// the transmitted sun and the sky irradiance at the sun's zenith where the
+// ray lands, per unit sun irradiance, before the LUT's storage scale.
 // `steps` midpoint steps (the LUT uses 32).
 [[nodiscard]] glm::vec3 integrate_sky_ray(const AtmosphereMediumGpu& a, float r, const glm::vec3& dir,
                                           const glm::vec3& sun_to, const LightField& light,

@@ -235,6 +235,76 @@ public float3 sample_skyview(Texture2D lut, SamplerState samp, float3 view_dir,
     return decode_skyview(lut.SampleLevel(samp, uv, 0.0));
 }
 
+// The planet's shadow along a ray (R27.4): the interval [x, y] of t (km)
+// on the ray from radius r along zenith cosine mu, with the sun at zenith
+// cosine mu_sun and cos_theta to the ray, whose points the planet hides
+// from the sun (x >= y: none). For parallel light the shadow is the
+// cylinder of radius R_ground behind the planet: |p|^2 - (p.s)^2 < Rg^2 and
+// p.s < 0, quadratic and linear in t. Marching the sun's visibility at step
+// midpoints aliases where this edge crosses a long near-horizon ray (a 0 deg
+// sun: 17 % at 64 steps); the exact interval gives each step its lit
+// fraction instead.
+public float2 planet_shadow_interval(float r, float mu, float mu_sun, float cos_theta) {
+    float a_s = r * mu_sun;     // p(0).s
+    float b_s = cos_theta;      // dp/dt . s
+    float qa = 1.0 - b_s * b_s;
+    float qb = 2.0 * (r * mu - a_s * b_s);
+    float qc = r * r - a_s * a_s - ATMOS_GROUND_RADIUS * ATMOS_GROUND_RADIUS;
+    float lo = -1e30;
+    float hi = 1e30;
+    if (qa < 1e-6) {
+        // Along the light: the distance to its axis is constant.
+        if (qc >= 0.0) return float2(1.0, 0.0);
+    } else {
+        float disc = qb * qb - 4.0 * qa * qc;
+        if (disc <= 0.0) return float2(1.0, 0.0);
+        float sq = sqrt(disc);
+        lo = (-qb - sq) / (2.0 * qa);
+        hi = (-qb + sq) / (2.0 * qa);
+    }
+    // Behind the planet: p.s = a_s + t b_s < 0.
+    if (abs(b_s) < 1e-6) {
+        if (a_s >= 0.0) return float2(1.0, 0.0);
+    } else if (b_s > 0.0) {
+        hi = min(hi, -a_s / b_s);
+    } else {
+        lo = max(lo, -a_s / b_s);
+    }
+    return float2(max(lo, 0.0), hi);
+}
+
+// The sun's transmittance over the step [t0, t0 + dt] of the ray, weighted
+// by its lit fraction (outside `shadow`, planet_shadow_interval), taken at
+// the middle of its (largest) lit part.
+public float3 lit_step_transmittance(Texture2D lut, SamplerState samp, float r, float mu,
+                                     float mu_sun, float cos_theta, float t0, float dt,
+                                     float2 shadow) {
+    float t1 = t0 + dt;
+    float s0 = max(t0, shadow.x);
+    float s1 = min(t1, shadow.y);
+    float shade = max(s1 - s0, 0.0);
+    float lit = dt - shade;
+    if (lit <= 1e-6 * dt) return float3(0.0, 0.0, 0.0);
+    float tl = 0.5 * (t0 + t1);
+    if (shade > 0.0) {
+        if (s0 <= t0) {
+            tl = 0.5 * (s1 + t1); // the shadow covers the start
+        } else if (s1 >= t1) {
+            tl = 0.5 * (t0 + s0); // the end
+        } else {
+            tl = s0 - t0 >= t1 - s1 ? 0.5 * (t0 + s0) : 0.5 * (s1 + t1); // inside
+        }
+    }
+    float rl = clamp(sqrt(r * r + tl * tl + 2.0 * r * tl * mu), ATMOS_GROUND_RADIUS + 1e-4,
+                     ATMOS_TOP_RADIUS);
+    float mul = clamp((r * mu_sun + tl * cos_theta) / rl, -1.0, 1.0);
+    // A lit point sees the sun at or above its horizon; keep the LUT lookup
+    // there (the edge of a step's lit part sits on the shadow boundary).
+    float mu_horizon =
+        -sqrt(max(1.0 - (ATMOS_GROUND_RADIUS * ATMOS_GROUND_RADIUS) / (rl * rl), 0.0));
+    return sample_transmittance(lut, samp, rl, max(mul, mu_horizon)) * (lit / dt);
+}
+
 // ---------------------------------------------------------------------------
 // In-scattering along a ray (Hillaire 2020, sec. 5): single scattering with
 // the real phase functions through the transmittance LUT plus the
@@ -244,32 +314,47 @@ public float3 sample_skyview(Texture2D lut, SamplerState samp, float3 view_dir,
 // cos_theta to the ray: each sample sees the sun at its own zenith on the
 // curved planet (Hillaire's IntegrateScatteredLuminance; R27.4 — a camera
 // kilometres up sees rays long enough for the sun's elevation to change
-// along them). Returns luminance per unit sun irradiance; `throughput` is
-// the ray's transmittance.
+// along them), and each step lit by its exact fraction outside the planet's
+// shadow (planet_shadow_interval); rays to space step quadratically. Returns
+// luminance per unit sun irradiance; `throughput` is the ray's
+// transmittance.
 // ---------------------------------------------------------------------------
 public float3 integrate_inscattering(AtmosphereMedium a, Texture2D transmittance_lut,
                                      Texture2D multiscatter_lut, SamplerState samp, float r,
                                      float mu, float mu_sun, float cos_theta, float length,
                                      int steps, out float3 throughput) {
-    float dt = length / float(steps);
     float phase_r = rayleigh_phase(cos_theta);
     float phase_m = mie_phase(cos_theta, a.mie.w);
     float3 luminance = float3(0.0, 0.0, 0.0);
     throughput = float3(1.0, 1.0, 1.0);
+    float2 shadow = planet_shadow_interval(r, mu, mu_sun, cos_theta);
+    // Rays that leave the atmosphere thin out along their length (a ray
+    // grazing the horizon runs ~1000 km, nearly all its air in the first
+    // tens): their steps grow quadratically, t_i = L (i / N)^2, as in
+    // Hillaire 2020's reference IntegrateScatteredLuminance. Rays that end
+    // on the ground grow denser toward it and keep uniform steps.
+    bool quadratic = !intersects_ground(r, mu);
+    float inv_n = 1.0 / float(steps);
+    float t_prev = 0.0;
     for (int i = 0; i < steps; ++i) {
-        float t = (float(i) + 0.5) * dt;
+        float f1 = float(i + 1) * inv_n;
+        float t_next = length * (quadratic ? f1 * f1 : f1);
+        float dt = t_next - t_prev;
+        float t = t_prev + 0.5 * dt;
         float rt = sqrt(r * r + t * t + 2.0 * r * t * mu);
         rt = clamp(rt, ATMOS_GROUND_RADIUS + 1e-4, ATMOS_TOP_RADIUS);
         MediumSample m = sample_medium(a, rt - ATMOS_GROUND_RADIUS);
         float3 step_trans = exp(-m.extinction * dt);
         float mu_sun_t = clamp((r * mu_sun + t * cos_theta) / rt, -1.0, 1.0);
-        float3 sun_trans = sun_transmittance_above_ground(transmittance_lut, samp, rt, mu_sun_t);
+        float3 sun_trans = lit_step_transmittance(transmittance_lut, samp, r, mu, mu_sun,
+                                                  cos_theta, t_prev, dt, shadow);
         float3 multi = sample_multiscatter(multiscatter_lut, samp, rt, mu_sun_t);
         float3 scatter_phased = m.rayleigh_scatter * phase_r + m.mie_scatter.xxx * phase_m;
         float3 scatter_total = m.rayleigh_scatter + m.mie_scatter.xxx;
         float3 s = scatter_phased * sun_trans + scatter_total * multi;
         luminance += throughput * (s - s * step_trans) / max(m.extinction, 1e-6);
         throughput *= step_trans;
+        t_prev = t_next;
     }
     return luminance;
 }

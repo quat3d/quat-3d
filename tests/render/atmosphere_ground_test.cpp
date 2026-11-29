@@ -11,21 +11,25 @@
 //     ground: each sample sees the sun at its own zenith (R27.4, Hillaire
 //     2020's IntegrateScatteredLuminance), so the air hundreds of km along
 //     the ray toward the sun is still sunlit while the near ground has only
-//     skylight (3x at 0 deg, 14x at -6 deg; the integral itself is checked
-//     against the CPU reference in a twilight case, aerial_perspective_test).
+//     skylight. There both sides of the horizon are checked against the CPU
+//     reference (atmosphere_ref::integrate_sky_ray through the device's
+//     LUTs) at five azimuths, within 3 %: a seam or band of any size fails.
 //   - At a 2.5 deg sun it is not the saturated rust of #98: skylight keeps
 //     it bluish-neutral.
 //   - Under a moon alone, the ground straight down has the luminance of an
 //     albedo-0.24 surface under the moon's (transmitted) illuminance.
 //   - The LUT's per-update scale keeps a moonlit night inside RGBA16F.
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <expected>
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/constants.hpp>
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
@@ -34,6 +38,7 @@
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
 #include "support/render_readback.hpp"
+#include "support/sky_reference.hpp"
 
 namespace {
 
@@ -90,16 +95,63 @@ TEST(GpuAtmosphereGround, MeetsTheSkyWithoutAStepAtEverySunElevation) {
             const float ground = luminance(texel(*lut, x, below));
             ASSERT_GT(sky, 0.0F) << elevation << " deg, column " << x;
             ASSERT_GT(ground, 0.0F) << elevation << " deg, column " << x;
-            if (elevation <= 0.0F) {
-                // Twilight: the glow sits above the shadowed ground, never below.
-                EXPECT_GT(sky, ground) << "sun " << elevation << " deg, column " << x;
-                continue;
-            }
+            if (elevation <= 0.0F) continue; // checked against the reference below
             const float ratio = std::max(sky, ground) / std::min(sky, ground);
             EXPECT_LT(ratio, 2.5F) << "sun " << elevation << " deg, column " << x << " sky "
                                    << sky << " ground " << ground;
         }
     }
+}
+
+// The twilight half of the test above: with the sun at or below the
+// horizon, the sky-view texels of the 200 m view's rows just above and just
+// below the horizon (they meet at v = 0.5), and of a row ~3 deg down, at
+// every 16th column (azimuths from the sun to anti-solar), equal the CPU
+// reference within 3 %. Texel centres: between texels the LUT is bilinear,
+// which cannot follow the Earth's shadow's edge sweeping along near-horizon
+// rays at a 0 deg sun (5 % at 160 deg azimuth) — a resolution limit of the
+// 192x108 LUT, not a seam.
+TEST(GpuAtmosphereGround, TwilightHorizonMatchesTheReference) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::AtmospherePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(pass);
+    const r::AtmosphereView view{}; // the default medium at the 200 m reference height
+    auto light = quat::test::read_light_field(*g, *pass);
+    ASSERT_OK(light);
+    const float r_view = view.camera_radius_km;
+    const std::uint32_t above = k_sky.height / 2 - 1;
+    const std::uint32_t below = k_sky.height / 2;
+    // The first row at least 3 deg below the horizon.
+    std::uint32_t down = below;
+    while (quat::test::skyview_texel_direction(0, down, r_view).x <
+           quat::test::horizon_zenith(r_view) + glm::radians(3.0F)) {
+        ++down;
+    }
+    ASSERT_LT(quat::test::skyview_texel_direction(0, above, r_view).x,
+              quat::test::horizon_zenith(r_view));
+    ASSERT_GT(quat::test::skyview_texel_direction(0, below, r_view).x,
+              quat::test::horizon_zenith(r_view));
+    float worst = 0.0F;
+    for (const float elevation : {-6.0F, -3.0F, 0.0F}) {
+        const glm::vec3 sun = toward(elevation, 0.0F);
+        ASSERT_OK(pass->ensure_skyview(sun, {}, view));
+        auto lut = quat::test::read_skyview(*g, *pass);
+        ASSERT_OK(lut);
+        for (std::uint32_t x = 0; x < k_sky.width; x += 16) {
+            for (const std::uint32_t y : {above, below, down}) {
+                const glm::vec2 d = quat::test::skyview_texel_direction(x, y, r_view);
+                const quat::test::SkyViewCheck k = quat::test::skyview_check(
+                    lut->texel(x, y), *light, view.medium, r_view, sun, d.x, d.y);
+                worst = std::max(worst, k.error);
+                EXPECT_LT(k.error, 0.03F)
+                    << "sun " << elevation << " deg, texel " << x << "," << y << " (azimuth "
+                    << glm::degrees(d.y) << ", zenith " << glm::degrees(d.x) << "): got "
+                    << k.got.r << "," << k.got.g << "," << k.got.b << " want " << k.want.r << ","
+                    << k.want.g << "," << k.want.b;
+            }
+        }
+    }
+    std::printf("[skyview] worst twilight error at the 200 m horizon: %.4f\n", worst);
 }
 
 // #98: at a 2.5 deg sun the old ground was RGB ~(110, 40, 10): reddened

@@ -35,14 +35,21 @@ struct PushConstants {
 
 static const int STEPS = 32;
 
-// Irradiance on the ground from every light (relative to the unit sun).
-float3 ground_irradiance(float3 sun) {
-    float3 e = ground_irradiance_from(g_transmittance, g_sky_irradiance, g_samp, sun.y,
+// Irradiance on the ground from every light (relative to the unit sun),
+// with the sun and the Moon at zenith cosines mu_sun and mu_moon.
+float3 ground_irradiance(float mu_sun, float mu_moon) {
+    float3 e = ground_irradiance_from(g_transmittance, g_sky_irradiance, g_samp, mu_sun,
                                       pc.sun_direction.w);
-    float3 moon = normalize(pc.moon_direction.xyz);
-    e += ground_irradiance_from(g_transmittance, g_sky_irradiance, g_samp, moon.y,
+    e += ground_irradiance_from(g_transmittance, g_sky_irradiance, g_samp, mu_moon,
                                 pc.moon_direction.w);
     return e + pc.night.x;
+}
+
+// A light's zenith cosine at the point a ray from radius r along `dir` (the
+// LUT's frame) meets the ground `d` km away (R27.4): the ground seen near
+// the horizon lies 50-200 km out, where the light stands higher or lower.
+float zenith_cos_at_ground(float r, float d, float3 dir, float3 light_local) {
+    return clamp((r * light_local.y + d * dot(dir, light_local)) / ATMOS_GROUND_RADIUS, -1.0, 1.0);
 }
 
 [shader("compute")]
@@ -81,16 +88,27 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // 1 whatever the light level (RGBA16F keeps ~11 bits from 6e-5 up): the
     // ground irradiance is the reference. Every thread computes the same
     // scale; alpha carries log2(1 / scale) for decode_skyview.
-    float3 e_ground = ground_irradiance(sun);
+    float3 moon = normalize(pc.moon_direction.xyz);
+    float3 e_ground = ground_irradiance(sun.y, moon.y);
     float reference = max(max(e_ground.r, max(e_ground.g, e_ground.b)), 1e-30);
     float log_inv_scale = round(log2(reference)); // whole stops: exact in fp16
 
     // Ground-hitting rays: the Lambertian planet surface (the medium's
-    // ground albedo: the far terrain's average) seen through the
-    // transmittance accumulated to it (its in-scattering is already in
-    // `luminance`: aerial perspective).
+    // ground albedo: the far terrain's average), lit where the ray lands and
+    // seen through the transmittance accumulated to it (its in-scattering is
+    // already in `luminance`: aerial perspective).
     if (ground) {
-        luminance += throughput * e_ground * pc.medium.ground.rgb / ATMOS_PI;
+        // The Moon in the LUT's frame (azimuth from the sun's; the LUT is
+        // symmetric about the sun's vertical plane, so its side is folded).
+        float2 sun_h = normalize(float2(sun.x, sun.z) + float2(1e-5, 0.0));
+        float2 moon_h = normalize(float2(moon.x, moon.z) + float2(1e-5, 0.0));
+        float cos_phi = dot(sun_h, moon_h);
+        float moon_sin = sqrt(saturate(1.0 - moon.y * moon.y));
+        float3 moon_local = float3(moon_sin * cos_phi, moon.y,
+                                   moon_sin * sqrt(saturate(1.0 - cos_phi * cos_phi)));
+        float3 e_hit = ground_irradiance(zenith_cos_at_ground(r, d, dir, sun_local),
+                                         zenith_cos_at_ground(r, d, dir, moon_local));
+        luminance += throughput * e_hit * pc.medium.ground.rgb / ATMOS_PI;
     } else {
         // The natural night sky (stars below the catalogue, airglow,
         // zodiacal light) as the uniform dome that puts the night floor's

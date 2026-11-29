@@ -119,7 +119,12 @@ ground or from a camera kilometres up:
   sun and the sky irradiance LUT (#127) and seen through the haze to it.
   The sky irradiance LUT is rebaked with the medium. In twilight the
   horizon glows above the ground (the air far along the ray still sees the
-  sun).
+  sun). Each sky-view step is lit by its exact fraction outside the planet's
+  shadow (a cylinder behind the planet for parallel light), and rays to
+  space step quadratically (Hillaire's reference march): near-horizon rays
+  run ~1000 km and the shadow's edge crosses them at sunset, which midpoint
+  visibility on uniform steps aliased (17 % off at 64 steps). The distant
+  ground is lit at the sun's zenith where the ray lands.
 - **The medium is a setting.** The `atmosphere` render-settings group scales
   Earth's Rayleigh, Mie and ozone coefficients and sets the scale heights and
   the Mie anisotropy (table below). Every LUT and the volume take it as an
