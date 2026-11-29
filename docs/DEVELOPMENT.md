@@ -383,15 +383,19 @@ tests)`) always keep their names; the tiers are step conditions inside them.
 | Publish screenshots | when the Linux job rendered (same-repository PRs only) | pushes only |
 
 - **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
-  label is enough: `.github/workflows/ci-full-label.yml` re-runs the CI run
-  of the PR's head commit (cancelling it first if it is already past the
-  `changes` job; `scripts/ci-full-rerun.sh`), and the `changes` job reads the
-  labels from the API, so the re-run sees the label. It re-runs the same run
+  label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
+  CI run for the PR's current head, read from the API
+  (`scripts/ci-full-rerun.sh`). If that run's `changes` job is still
+  deciding, the script waits for it. If it already chose the full tier, or
+  a newer push has moved the head (that push's run reads the label), nothing
+  happens. If the run is still building, it is cancelled first. The
+  `changes` job reads the labels from the API, so the re-run sees the label. It re-runs the same run
   rather than adding a `labeled` trigger to ci.yml, because a second run for
   the commit whose jobs skip for other labels would report the required
   checks as skipped (which counts as success) over a real failure. Other
-  labels cost one skipped job. PRs from forks get a read-only token, so for
-  them push or have a maintainer re-run CI. Use it for changes whose risk
+  labels cost two skipped jobs. PRs from forks get a read-only token: for
+  them the workflow prints a notice instead, so push or have a maintainer
+  re-run CI. Use it for changes whose risk
   lives in what the PR tier leaves out: Windows or MoltenVK GPU behaviour,
   determinism, or a GPU suite outside the smoke subset.
 - **Render-affecting PRs** (the `render` output of

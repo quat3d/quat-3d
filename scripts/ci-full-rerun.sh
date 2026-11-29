@@ -2,84 +2,130 @@
 # ci-full-rerun.sh: after a pull request is labelled ci:full, make its CI run
 # use the full tier (.github/workflows/ci-full-label.yml runs this).
 #
-#   GH_TOKEN=... GITHUB_REPOSITORY=owner/repo HEAD_SHA=<sha> scripts/ci-full-rerun.sh
+#   GH_TOKEN=... GITHUB_REPOSITORY=owner/repo PR_NUMBER=<n> HEAD_SHA=<sha> \
+#       scripts/ci-full-rerun.sh
 #   scripts/ci-full-rerun.sh --self-test
 #
 # The tier is decided once per run, by ci.yml's `changes` job, which reads
-# the PR's labels from the API. So a label only needs action when that job has
-# already run for the PR's head commit:
-#   - no CI run for the commit yet, or its Changes job has not finished:
-#     nothing to do, because that run will see the label;
+# the PR's labels from the API and logs "labelled ci:full: full tier" when it
+# picks the full tier. The script works on the PR's current head (read from
+# the API, not the event: a push after the label makes the event's head
+# stale, and that push's own run reads the label anyway), and on that head's
+# ci.yml run for this PR:
+#   - no run yet: nothing to do, the run will read the label;
+#   - its Changes job still running: wait for it, then decide;
+#   - Changes chose the full tier already: nothing to do;
 #   - the run has finished: re-run all of it (a re-run replays the original
 #     event, so it is still a pull_request run with the same required check
 #     names, and `changes` reads the labels again);
-#   - the run is still going past Changes: cancel it, wait for the cancel to
-#     land, then re-run it.
+#   - the run is still going: cancel it, wait for the cancel to land, then
+#     re-run it.
 # Re-running the same run is why this is not a `labeled` trigger on ci.yml
 # itself: a second run for the same commit whose jobs skip (for every other
 # label) would report "skipped", which counts as success, under the required
 # check names, and could hide the real run's failure.
 set -euo pipefail
 
-# What to do about the head commit's CI run: none | rerun | cancel-then-rerun.
-# <run status> is empty when there is no run; <changes status> is the status
-# of its Changes job (empty when it has none yet).
-decide() { # <run status> <changes status>
-    local run=$1 changes=$2
+# What to do: none | wait | already-full | rerun | cancel-then-rerun.
+#   <run status>      the run's status; empty when there is no run
+#   <changes status>  its Changes job's status; empty when it has none yet
+#   <changes full>    yes when that Changes job chose the full tier
+decide() { # <run status> <changes status> <changes full>
+    local run=$1 changes=$2 full=$3
     if [ -z "$run" ]; then echo none; return; fi
+    if [ "$changes" = completed ] && [ "$full" = yes ]; then echo already-full; return; fi
     if [ "$run" = completed ]; then echo rerun; return; fi
-    if [ "$changes" != completed ]; then echo none; return; fi
+    if [ "$changes" != completed ]; then echo wait; return; fi
     echo cancel-then-rerun
 }
 
 if [ "${1:-}" = --self-test ]; then
     fail=0
-    expect() { # <want> <run status> <changes status>
+    expect() { # <want> <run status> <changes status> <changes full>
         local got
-        got=$(decide "$2" "$3")
-        [ "$got" = "$1" ] || { echo "self-test: decide '$2' '$3': got $got, want $1" >&2; fail=1; }
+        got=$(decide "$2" "$3" "$4")
+        [ "$got" = "$1" ] || { echo "self-test: decide '$2' '$3' '$4': got $got, want $1" >&2; fail=1; }
     }
-    expect none "" ""
-    expect rerun completed completed
-    expect rerun completed "" # finished without classifying (e.g. cancelled early)
-    expect none queued ""
-    expect none in_progress queued
-    expect none in_progress in_progress
-    expect cancel-then-rerun in_progress completed
-    expect cancel-then-rerun waiting completed
+    expect none "" "" ""
+    expect wait queued "" ""
+    expect wait in_progress queued ""
+    expect wait in_progress in_progress ""
+    expect cancel-then-rerun in_progress completed no
+    expect cancel-then-rerun waiting completed no
+    expect already-full in_progress completed yes
+    expect already-full completed completed yes
+    expect rerun completed completed no
+    expect rerun completed "" no # finished without classifying (cancelled early)
     [ "$fail" = 0 ] && echo "ci-full-rerun self-test: ok" >&2
     exit "$fail"
 fi
 
-: "${GITHUB_REPOSITORY:?}" "${HEAD_SHA:?}"
-api="repos/$GITHUB_REPOSITORY/actions"
+: "${GITHUB_REPOSITORY:?}" "${PR_NUMBER:?}" "${HEAD_SHA:?}"
+repo="repos/$GITHUB_REPOSITORY"
+api="$repo/actions"
 
-# An API error fails the job (set -e): it must not read as "no run".
-latest=$(gh api "$api/workflows/ci.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=1" \
-    --jq '.workflow_runs[0] // {} | "\(.id // "") \(.status // "")"')
-run_id="" run_status=""
-read -r run_id run_status <<<"$latest" || true
-changes_status=""
-if [ -n "$run_id" ]; then
-    changes_status=$(gh api "$api/runs/$run_id/jobs?per_page=100" \
-        --jq '[.jobs[] | select(.name == "Changes") | .status][0] // ""')
+# Every API call below fails the job on error (set -e): an error must never
+# read as "no run".
+head=$(gh api "$repo/pulls/$PR_NUMBER" --jq .head.sha)
+if [ "$head" != "$HEAD_SHA" ]; then
+    echo "The PR's head moved to $head after the label (event head $HEAD_SHA): that push's run reads the label itself."
+    exit 0
 fi
 
-action=$(decide "$run_status" "$changes_status")
-echo "CI run for $HEAD_SHA: ${run_id:-none} (${run_status:-}, Changes ${changes_status:-not started}): $action"
+run_id="" run_status="" changes_id="" changes_status="" changes_full=no
+lookup() {
+    local latest
+    latest=$(gh api "$api/workflows/ci.yml/runs?event=pull_request&head_sha=$head&per_page=20" \
+        --jq "[.workflow_runs[] | select(any(.pull_requests[]?; .number == $PR_NUMBER))][0] // {}
+              | \"\(.id // \"\") \(.status // \"\")\"")
+    run_id="" run_status=""
+    read -r run_id run_status <<<"$latest" || true
+    changes_id="" changes_status="" changes_full=no
+    [ -n "$run_id" ] || return 0
+    local job
+    job=$(gh api "$api/runs/$run_id/jobs?per_page=100" \
+        --jq '[.jobs[] | select(.name == "Changes")][0] // {} | "\(.id // "") \(.status // "")"')
+    read -r changes_id changes_status <<<"$job" || true
+    if [ "$changes_status" = completed ] &&
+        gh api "$api/jobs/$changes_id/logs" 2>/dev/null | grep -qF 'labelled ci:full: full tier'; then
+        changes_full=yes
+    fi
+}
+
+# Wait (up to 5 minutes) while the run's Changes job has not decided yet.
+for _ in $(seq 60); do
+    lookup
+    action=$(decide "$run_status" "$changes_status" "$changes_full")
+    [ "$action" = wait ] || break
+    sleep 5
+done
+echo "CI run for $head (PR #$PR_NUMBER): ${run_id:-none} (${run_status:-}, Changes ${changes_status:-not started}, full tier: $changes_full): $action"
 case "$action" in
     none)
-        echo "That run reads the ci:full label itself."
+        echo "No run yet: it reads the ci:full label itself."
         exit 0
         ;;
+    already-full)
+        echo "That run already uses the full tier."
+        exit 0
+        ;;
+    wait)
+        echo "::error::run $run_id did not finish classifying within 5 minutes; re-run it by hand"
+        exit 1
+        ;;
     cancel-then-rerun)
-        gh api -X POST "$api/runs/$run_id/cancel" >/dev/null
+        # 409: the run finished between the lookup and the cancel; it can be
+        # re-run as it is.
+        if ! out=$(gh api -X POST "$api/runs/$run_id/cancel" 2>&1); then
+            grep -q 'HTTP 409' <<<"$out" || { echo "$out" >&2; exit 1; }
+            echo "Run $run_id finished before it could be cancelled."
+        fi
         # A cancel takes effect when each job stops; a re-run is refused
         # until the whole run has completed.
         for _ in $(seq 60); do
-            sleep 5
             run_status=$(gh api "$api/runs/$run_id" --jq .status)
             [ "$run_status" = completed ] && break
+            sleep 5
         done
         if [ "$run_status" != completed ]; then
             echo "::error::run $run_id did not finish cancelling within 5 minutes; re-run it by hand"
