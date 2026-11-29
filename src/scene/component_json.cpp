@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/scene/component_registry.hpp"
+#include "engine/scene/scene_changes.hpp"
 
 namespace engine::scene {
 
@@ -75,14 +76,21 @@ std::expected<void, core::Error> apply_component(entt::registry& r, entt::entity
     if (!codec->writable) {
         return std::unexpected(core::Error{"component '" + std::string(name) + "' is read-only"});
     }
-    return codec->apply(r, e, v, strict);
+    // The codec is the funnel for component writes from scene files, remote
+    // requests and batches: each successful write is reported to the
+    // scene's change log (A11.2, scene_changes.hpp).
+    auto result = codec->apply(r, e, v, strict);
+    if (result) mark_component_changed(r, e, name);
+    return result;
 }
 
 bool remove_component(entt::registry& r, entt::entity e, std::string_view name) {
     if (!r.valid(e)) return false;
     const ComponentCodec* codec = component_registry().find(name);
     if (codec == nullptr || !codec->remove) return false; // unknown, or transform
-    return codec->remove(r, e);
+    const bool removed = codec->remove(r, e);
+    if (removed) mark_component_changed(r, e, name);
+    return removed;
 }
 
 } // namespace engine::scene
