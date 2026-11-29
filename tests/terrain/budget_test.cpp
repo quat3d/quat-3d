@@ -78,6 +78,26 @@ TEST(TerrainBudget, RejectsTheIssuesConfigurationsAndKeepsTheSupportedOnes) {
     EXPECT_TRUE(t::terrain_budget_problem(def, true, 1, 64ULL << 20U));
 }
 
+TEST(TerrainBudget, VistaCountsTheWorldPass) {
+    t::TerrainParams p = params(257, t::ErosionModel::grid);
+    p.synthesis = t::Synthesis::vista;
+    p.vista.world_resolution = 1025;
+    p.vista.stream_power_steps = 1000;
+    const t::TerrainFootprint small = t::terrain_footprint(p, 1);
+    p.vista.world_resolution = 65;
+    const t::TerrainFootprint tiny = t::terrain_footprint(p, 1);
+    EXPECT_EQ(small.resident_bytes - tiny.resident_bytes,
+              (1025ULL * 1025ULL - 65ULL * 65ULL) * t::terrain_world_resident_bytes_per_texel);
+    EXPECT_GE(small.scratch_bytes, 1025ULL * 1025ULL * t::terrain_world_build_bytes_per_texel);
+    p.vista.world_resolution = 1025;
+    EXPECT_FALSE(t::terrain_budget_problem(p, true, 1));
+    p.vista.stream_power_steps = 4000;
+    const auto over = t::terrain_budget_problem(p, true, 1);
+    ASSERT_TRUE(over.has_value());
+    EXPECT_EQ(over->kind, Kind::world);
+    EXPECT_NE(over->message.find("stream_power_steps <= 1000"), std::string::npos) << over->message;
+}
+
 TEST(TerrainBudget, BoundsDropletsAcrossTheWindow) {
     t::TerrainParams p = params(257, t::ErosionModel::droplets);
     p.erosion_droplets = 5'000'000;

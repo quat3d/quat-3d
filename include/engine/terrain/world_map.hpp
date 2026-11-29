@@ -22,17 +22,25 @@
 //      computes multiple-flow-direction routing weights (Freeman 1991),
 //      drainage-accumulation sweeps (A converges along the network over
 //      successive steps), then the height update against the receivers'
-//      previous heights. Depressions
-//      fill to their spill height (lakes become alluvial flats); the world
-//      border is the base level. Every sweep reads only the previous state,
-//      so the result is independent of the thread count, and the GPU runs
-//      the same sweeps (terrain_world.slang).
+//      previous heights. Depressions fill to their spill height (lakes
+//      become alluvial flats); the world border and low continent are the
+//      base level. Every sweep reads only the previous state, so the result
+//      is independent of the thread count.
 //   3. Normalisation to relief_m, then the masks tiles read: uplift,
 //      normalised log drainage, ridge.
 //
 // Units inside the simulation are texels (cell = 1, a texel's own drainage
 // area = 1); heights are rescaled to metres afterwards, so the stream-power
 // constants do not depend on world_size_m.
+//
+// Determinism: this CPU solve is the only one. GPU tiles (TerrainVistaSynth)
+// and CPU tiles take the same map from world_map_for, so tiles of one world
+// share it bit for bit on any device. It uses only correctly rounded IEEE
+// operations (+ - * / sqrt, min / max, frexp; its log2 is a series on top
+// of those) and an integer hash, and
+// engine_terrain builds with floating-point contraction off, so the same
+// build of the same seed gives the same bits on every platform
+// (docs/terrain-synthesis.md, "Determinism").
 
 #include <array>
 #include <atomic>
@@ -74,30 +82,31 @@ struct WorldSample {
     float     ridge = 0.0F;
 };
 
-// --- Stream-power simulation (shared with the GPU world pass) ---------------
+// --- Stream-power simulation ------------------------------------------------
 
-// Per-step constants, computed once on the CPU and fed to both sides.
+// Per-step constants.
 struct StreamPowerStep {
     float erode_dt = 0.0F;  // dt x K
     float diffusion = 0.0F; // dt x D (<= 0.2: the explicit Laplacian is stable)
     float uplift_dt = 0.0F; // dt x U_max (the mask scales it)
     float fill = 0.0F;      // a filled depression's rise above its spill point
-    float jitter = 0.0F;    // relative jitter of the routing slopes
 };
 // Drainage-accumulation sweeps per stream-power step.
 inline constexpr std::uint32_t stream_power_drainage_sweeps = 2;
 [[nodiscard]] StreamPowerStep stream_power_step(const VistaParams& params);
 
 // The simulation state, texel units: heights, the uplift mask, drainage
-// area and the reciprocal of each texel's total multiple-flow-direction
-// weight (0: a pit, flat or outlet).
+// area, the reciprocal of each texel's total multiple-flow-direction weight
+// (0: a pit, flat or outlet) and the routing weights themselves.
 struct StreamPowerState {
     std::uint32_t      resolution = 0;
     std::vector<float> height;
     std::vector<float> uplift;  // [0, 1] mask (rate uplift_dt x mask); < 0: base level
     std::vector<float> area;
     std::vector<float> inv_flow;
-    std::vector<float> scratch; // ping-pong half of area / height
+    std::vector<float> weights;     // 8 per texel: normalised MFD outflow weights (this step)
+    std::vector<float> slope_scale; // 8 per texel: 1 / distance x the fixed routing jitter
+    std::vector<float> scratch;     // ping-pong half of area / height
 };
 
 // Neighbour order of the routing directions: (dx, dz); k and 7 - k are
@@ -123,16 +132,13 @@ void stream_power_iterate(StreamPowerState& state, const StreamPowerStep& step);
 [[nodiscard]] bool same_world(const VistaParams& a, const VistaParams& b);
 
 // The world `params` describe, from a process-wide cache (the last few
-// worlds): built on the calling thread on a miss (concurrent callers for the
-// same world wait for one build), or the map a GPU backend supplied with
-// provide_world_map. Null when `cancel` stopped the build.
+// worlds): built on the calling thread on a miss; concurrent callers for the
+// same world, CPU tiles and the GPU backend alike, wait for that one build.
+// Null when `cancel` stopped the build.
 [[nodiscard]] std::shared_ptr<const WorldMap> world_map_for(const VistaParams& params,
                                                             const std::atomic<bool>* cancel = nullptr);
 // Without building: the cached map, or null.
 [[nodiscard]] std::shared_ptr<const WorldMap> cached_world_map(const VistaParams& params);
-// Supplies a map built elsewhere (the GPU world pass) for `params`' world,
-// so CPU tiles (physics, fallbacks) sample the same bits as GPU tiles.
-void provide_world_map(const VistaParams& params, std::shared_ptr<const WorldMap> map);
 // Empties the cache (tests).
 void clear_world_map_cache();
 

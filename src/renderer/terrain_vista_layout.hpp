@@ -1,8 +1,7 @@
 #pragma once
 
 // The C++ side of the vista shaders' interfaces (TerrainVistaSynth, R27.1):
-// terrain_world.slang, terrain_vista_block.slang and
-// terrain_vista_compose.slang — uniform blocks, push constants, entry
+// terrain_vista_block.slang and terrain_vista_compose.slang — uniform blocks, push constants, entry
 // points and resources, mirrored field for field. Private to the renderer.
 
 #include <array>
@@ -15,7 +14,6 @@
 #include "engine/terrain/generator.hpp"
 #include "engine/terrain/terrain_fields.hpp"
 #include "engine/terrain/vista_synth.hpp"
-#include "engine/terrain/world_map.hpp"
 
 namespace engine::renderer::terrain_vista {
 
@@ -30,17 +28,6 @@ struct VistaShapeGpu {
     glm::ivec4 e{0};      // octaves, world resolution
 };
 static_assert(sizeof(VistaShapeGpu) == 112);
-
-// terrain_world.slang WorldParams / Push.
-struct WorldUniforms {
-    glm::ivec4 grid{0}; // resolution
-    glm::vec4  step{0}; // erode_dt, diffusion, uplift_dt, fill
-    glm::vec4  misc{0}; // jitter
-};
-static_assert(sizeof(WorldUniforms) == 48);
-struct WorldPush {
-    std::uint32_t cur = 0; // bit 1: height half, bit 0: area half
-};
 
 // terrain_vista_block.slang BlockParams / Push.
 struct BlockUniforms {
@@ -64,18 +51,6 @@ struct ComposeUniforms {
     glm::vec4     fields{0}; // 1 / deposition scale, 1 / wear scale, 1 / curvature scale
 };
 static_assert(sizeof(ComposeUniforms) == 176);
-
-enum WorldKernel : std::uint8_t { kw_flow, kw_drainage, kw_height, kw_count };
-constexpr std::array<const char*, kw_count> kWorldEntries{"world_flow", "world_drainage",
-                                                          "world_height"};
-enum WorldResource : std::uint8_t { rw_params, rw_uplift, rw_height, rw_area, rw_inv, rw_count };
-constexpr std::array<rhi::BindingRequest, rw_count> kWorldResources{{
-    {"g_world_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
-    {"g_uplift", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
-    {"g_height", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
-    {"g_area", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
-    {"g_inv", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
-}};
 
 enum BlockKernel : std::uint8_t { kb_init, kb_store, kb_count };
 constexpr std::array<const char*, kb_count> kBlockEntries{"vista_block_init", "vista_block_store"};
@@ -124,16 +99,6 @@ constexpr std::array<rhi::BindingRequest, rc_count> kComposeResources{{
     u.igully = glm::vec4(k.gully_inv_wavelength[0], k.gully_inv_wavelength[1],
                          k.gully_inv_wavelength[2], 0.0F);
     u.e = glm::ivec4(k.octaves, static_cast<std::int32_t>(world_resolution), 0, 0);
-    return u;
-}
-
-[[nodiscard]] inline WorldUniforms world_uniforms(const terrain::VistaParams& p,
-                                                  std::uint32_t resolution) {
-    const terrain::StreamPowerStep k = terrain::stream_power_step(p);
-    WorldUniforms u;
-    u.grid = glm::ivec4(static_cast<std::int32_t>(resolution), 0, 0, 0);
-    u.step = glm::vec4(k.erode_dt, k.diffusion, k.uplift_dt, k.fill);
-    u.misc = glm::vec4(k.jitter, 0.0F, 0.0F, 0.0F);
     return u;
 }
 

@@ -4,8 +4,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <future>
 #include <memory>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -75,6 +78,29 @@ TEST_F(WorldMapTest, OneThreadAndManyThreadsAgreeBitForBit) {
     EXPECT_TRUE(same_bits(one.ridge, seven.ridge));
 }
 
+// The world is the same bits on every platform and compiler (Linux, macOS,
+// Windows CI): only correctly rounded IEEE operations, no FMA contraction
+// (world_map.hpp, "Determinism"). A change to the world pass changes these
+// on purpose; update them then.
+TEST_F(WorldMapTest, GoldenBitsMatchOnEveryPlatform) {
+    const auto fnv = [](const std::vector<float>& v) {
+        std::uint64_t h = 1469598103934665603ULL;
+        for (const float f : v) {
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, &f, sizeof bits);
+            for (int b = 0; b < 4; ++b) {
+                h ^= (bits >> (8 * b)) & 0xFFU;
+                h *= 1099511628211ULL;
+            }
+        }
+        return h;
+    };
+    const WorldMap& m = reference();
+    EXPECT_EQ(fnv(m.height), 0xf07c861100d83294ULL);
+    EXPECT_EQ(fnv(m.drainage), 0xf868969f32bc077bULL);
+    EXPECT_EQ(fnv(m.ridge), 0xc40c707a3728bee8ULL);
+}
+
 TEST_F(WorldMapTest, WorldSeedChangesTheWorld) {
     VistaParams p = small_world();
     p.world_seed += 1;
@@ -119,7 +145,7 @@ TEST_F(WorldMapTest, UpliftZeroGivesNoRanges) {
     for (const float u : s.uplift) EXPECT_LE(u, 0.0F);
 }
 
-TEST_F(WorldMapTest, CacheSharesOneBuildAndAcceptsProvidedMaps) {
+TEST_F(WorldMapTest, CacheSharesOneBuildBetweenConcurrentCallers) {
     clear_world_map_cache();
     VistaParams p = small_world();
     p.stream_power_steps = 20;
@@ -129,11 +155,17 @@ TEST_F(WorldMapTest, CacheSharesOneBuildAndAcceptsProvidedMaps) {
     EXPECT_EQ(world_map_for(p), a);
     EXPECT_EQ(cached_world_map(p), a);
 
-    // A map supplied from elsewhere (the GPU world pass) replaces it.
-    auto provided = std::make_shared<WorldMap>(*a);
-    provided->height[0] = 1.0F;
-    provide_world_map(p, provided);
-    EXPECT_EQ(world_map_for(p), provided);
+    // Callers racing on an uncached world (a GPU synth worker and CPU
+    // tiles) all get the one build.
+    VistaParams r = p;
+    r.world_seed += 1;
+    std::vector<std::future<std::shared_ptr<const WorldMap>>> racing;
+    for (int i = 0; i < 4; ++i) {
+        racing.push_back(std::async(std::launch::async, [r] { return world_map_for(r); }));
+    }
+    const std::shared_ptr<const WorldMap> first = racing.front().get();
+    ASSERT_TRUE(first);
+    for (std::size_t i = 1; i < racing.size(); ++i) EXPECT_EQ(racing[i].get(), first);
 
     // A cancelled build leaves nothing behind.
     VistaParams q = p;

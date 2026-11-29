@@ -57,6 +57,19 @@ void apply_vista(JsonFields& f, terrain::VistaParams& v) {
     f.number("uplift", v.uplift, 0.0F, 4.0F);
     f.integer("stream_power_steps", v.stream_power_steps, 0, terrain::max_stream_power_steps);
     f.number("stream_power_k", v.stream_power_k, 0.05F, 8.0F);
+    // Each field is bounded above; the world pass's cost is their product.
+    if (!terrain::world_pass_within_limits(v)) {
+        const std::uint64_t cost =
+            static_cast<std::uint64_t>(v.world_resolution) * v.world_resolution * v.stream_power_steps;
+        f.fail(f.has("world_resolution") && !f.has("stream_power_steps") ? "world_resolution"
+                                                                          : "stream_power_steps",
+               "the world pass costs world_resolution^2 x stream_power_steps = " +
+                   std::to_string(cost) + "; the limit is " +
+                   std::to_string(terrain::max_world_texel_steps) + ". At world_resolution " +
+                   std::to_string(v.world_resolution) + " use stream_power_steps <= " +
+                   std::to_string(terrain::max_stream_power_steps_at(v.world_resolution)) +
+                   " (or a smaller world_resolution)");
+    }
 }
 
 } // namespace

@@ -684,6 +684,11 @@ Vista fields (`"synthesis": "vista"`):
 | `stream_power_steps` | 0..4000 | 1000 | world-pass erosion steps |
 | `stream_power_k` | 0.05..8 | 1 | fluvial erodibility |
 
+The world pass is solved once per world on the CPU, and its cost is
+`world_resolution² × stream_power_steps`, capped at 1025² × 1000. A request
+over the cap fails, and the error names both fields and the largest
+`stream_power_steps` that fits, e.g. 3992 at 513.
+
 Erosion strength and iterations are the existing `erosion_rate`,
 `erosion_capacity` and `erosion_steps` fields; both modes use them. A vista
 tile erodes blocks about 1.4 times its resolution, so `resolution² ×

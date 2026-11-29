@@ -81,6 +81,27 @@ TEST_F(TerrainVistaCodec, RejectsOutOfRangeValuesWithTheFieldName) {
     EXPECT_NE(error_of({{"world_size", "big"}}).find("world_size"), std::string::npos);
 }
 
+// The world pass costs world_resolution² x stream_power_steps; each is in
+// range on its own at 1025 and 4000, but not together (the reviewer's case).
+TEST_F(TerrainVistaCodec, BoundsTheWorldPassProduct) {
+    const auto error_of = [&](const json& v) {
+        auto result = apply(v);
+        return result ? std::string() : result.error().message;
+    };
+    ASSERT_OK(apply({{"synthesis", "vista"}, {"world_resolution", 1025}, {"stream_power_steps", 1000}}));
+    const std::string both = error_of({{"world_resolution", 1025}, {"stream_power_steps", 4000}});
+    EXPECT_NE(both.find("stream_power_steps"), std::string::npos) << both;
+    EXPECT_NE(both.find("world_resolution"), std::string::npos) << both;
+    EXPECT_NE(both.find("stream_power_steps <= 1000"), std::string::npos) << both;
+    // Raising the resolution alone blames it, with the steps that fit there.
+    ASSERT_OK(apply({{"world_resolution", 513}, {"stream_power_steps", 3992}}));
+    const std::string res = error_of({{"world_resolution", 1025}});
+    EXPECT_NE(res.find("world_resolution: "), std::string::npos) << res;
+    EXPECT_NE(res.find("stream_power_steps <= 1000"), std::string::npos) << res;
+    EXPECT_EQ(t::max_stream_power_steps_at(513), 3992U);
+    EXPECT_EQ(t::max_stream_power_steps_at(257), t::max_stream_power_steps);
+}
+
 TEST_F(TerrainVistaCodec, ShapeChangesRegenerate) {
     ASSERT_OK(apply({{"synthesis", "vista"}}));
     r.get<s::Terrain>(e).regenerate = false;

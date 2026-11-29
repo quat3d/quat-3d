@@ -97,15 +97,6 @@ std::shared_ptr<const WorldMap> cached_world_map(const VistaParams& params) {
     return pending.get();
 }
 
-void provide_world_map(const VistaParams& params, std::shared_ptr<const WorldMap> map) {
-    if (!map || !map->valid()) return;
-    std::promise<std::shared_ptr<const WorldMap>> ready;
-    ready.set_value(std::move(map));
-    const std::lock_guard lock(cache_mutex());
-    std::erase_if(cache(), [&](const Entry& e) { return same_world(e.params, params); });
-    insert(Entry{params, ready.get_future().share()});
-}
-
 void clear_world_map_cache() {
     const std::lock_guard lock(cache_mutex());
     cache().clear();

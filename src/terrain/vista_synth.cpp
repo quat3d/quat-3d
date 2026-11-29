@@ -1,6 +1,6 @@
 // Vista tile refinement on the CPU (ROADMAP R27.1): world map + ridged
 // multifractal detail with derivative damping + the gully filter. The
-// reference assets/shaders/lib/terrain_vista.slang mirrors op for op.
+// reference assets/shaders/lib/terrain_vista_common.slang mirrors op for op.
 
 #include "engine/terrain/vista_synth.hpp"
 

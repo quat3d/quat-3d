@@ -1,16 +1,13 @@
 // GPU vista synthesis (R27.1): TerrainVistaSynth against the CPU reference.
 //
-// Accuracy contract (terrain_vista_synth.hpp):
-//   * World pass: stream power is iterated hundreds of times and a routing
-//     tie can resolve differently once GPU sqrt / division round
-//     differently, so the GPU world is compared statistically: mean |GPU -
-//     CPU| under k_world_mean of the relief, 99th percentile under
-//     k_world_p99.
-//   * Tiles are compared on the SAME world (the GPU world is handed to the
-//     CPU through terrain::provide_world_map, as in the engine): the
-//     pre-erosion field within k_base_tolerance of the relief (pow / sin /
-//     cos are not correctly rounded on GPUs); eroded tiles statistically
-//     (erode-vs-deposit branches flip on last bits).
+// Accuracy contract (terrain_vista_synth.hpp, docs/terrain-synthesis.md
+// "Determinism"):
+//   * World: there is one solve per world, on the CPU (world_map_for); GPU
+//     and CPU tiles share the same map object, so the world is identical.
+//   * Tiles: the pre-erosion field within k_base_max_m (pow / sin / cos are
+//     not correctly rounded on GPUs); eroded tiles within k_eroded_mean_m on
+//     average and k_eroded_max_m everywhere (erode-vs-deposit branches can
+//     flip on last bits) — also across a seam between a GPU and a CPU tile.
 //   * Edges between GPU tiles, heights and fields, are bit-identical, and so
 //     are results with and without frame slicing.
 
@@ -44,11 +41,11 @@ namespace r = engine::renderer;
 namespace rhi = engine::rhi;
 namespace t = engine::terrain;
 
-constexpr float k_world_mean = 0.01F;  // of the relief
-constexpr float k_world_p99 = 0.06F;
-constexpr float k_base_tolerance = 1e-3F;
-constexpr float k_eroded_mean = 0.01F;
-constexpr float k_eroded_p99 = 0.06F;
+// Metres, on 2600 m of relief (lavapipe measures 0.5 mm base and 1 mm
+// eroded maximum).
+constexpr float k_base_max_m = 0.01F;
+constexpr float k_eroded_mean_m = 1e-3F;
+constexpr float k_eroded_max_m = 0.05F;
 
 [[nodiscard]] t::TerrainParams params(glm::ivec2 tile = {0, 0}, std::uint32_t steps = 30) {
     t::TerrainParams p;
@@ -128,7 +125,7 @@ struct Stats {
     return s;
 }
 
-TEST(GpuTerrainVista, WorldPassTracksTheCpuReference) {
+TEST(GpuTerrainVista, GpuTilesUseTheOneSharedCpuWorld) {
     QUAT_REQUIRE_GPU(g);
     t::clear_world_map_cache();
     r::TerrainVistaSynth synth = make(*g);
@@ -136,23 +133,21 @@ TEST(GpuTerrainVista, WorldPassTracksTheCpuReference) {
     ASSERT_TRUE(synth.supports(p));
     const t::Heightmap tile = synthesize(*g, synth, p);
     ASSERT_TRUE(tile.valid());
-    const auto gpu_world = t::cached_world_map(p.vista);
-    ASSERT_TRUE(gpu_world) << "the GPU world was not handed to the CPU cache";
+    // The GPU synth took its world from the shared cache: a CPU tile gets
+    // the very same map, and it is the CPU solve, bit for bit.
+    const auto shared = t::cached_world_map(p.vista);
+    ASSERT_TRUE(shared) << "the GPU synth did not build the world through world_map_for";
+    EXPECT_EQ(t::world_map_for(p.vista), shared);
     const t::WorldMap cpu_world = t::build_world_map(p.vista);
-    const Stats s = compare(gpu_world->height, cpu_world.height);
-    const float relief = p.vista.relief_m;
-    std::printf("[vista] world GPU vs CPU: mean %.3f m, p99 %.3f m, max %.3f m (relief %.0f m)\n",
-                s.mean, s.p99, s.max, relief);
-    EXPECT_LT(s.mean, k_world_mean * relief);
-    EXPECT_LT(s.p99, k_world_p99 * relief);
+    EXPECT_EQ(shared->height, cpu_world.height);
+    EXPECT_EQ(shared->drainage, cpu_world.drainage);
+    EXPECT_EQ(shared->ridge, cpu_world.ridge);
 }
 
 TEST(GpuTerrainVista, TilesTrackTheCpuReferenceOnTheSameWorld) {
     QUAT_REQUIRE_GPU(g);
     t::clear_world_map_cache();
     r::TerrainVistaSynth synth = make(*g);
-    const float relief = params().vista.relief_m;
-
     // Un-eroded: the refinement alone.
     const t::TerrainParams base = params({0, 0}, 0);
     const t::Heightmap gpu_base = synthesize(*g, synth, base);
@@ -161,7 +156,7 @@ TEST(GpuTerrainVista, TilesTrackTheCpuReferenceOnTheSameWorld) {
     ASSERT_TRUE(cpu_base.valid());
     const Stats sb = compare(gpu_base.heights, cpu_base.heights);
     std::printf("[vista] base GPU vs CPU: mean %.2e m, max %.2e m\n", sb.mean, sb.max);
-    EXPECT_LT(sb.max, k_base_tolerance * relief);
+    EXPECT_LT(sb.max, k_base_max_m);
 
     // Eroded.
     const t::TerrainParams eroded = params({0, 0}, 30);
@@ -172,8 +167,8 @@ TEST(GpuTerrainVista, TilesTrackTheCpuReferenceOnTheSameWorld) {
     const Stats se = compare(gpu.heights, cpu.heights);
     std::printf("[vista] eroded GPU vs CPU: mean %.3f m, p99 %.3f m, max %.3f m\n", se.mean, se.p99,
                 se.max);
-    EXPECT_LT(se.mean, k_eroded_mean * relief);
-    EXPECT_LT(se.p99, k_eroded_p99 * relief);
+    EXPECT_LT(se.mean, k_eroded_mean_m);
+    EXPECT_LT(se.max, k_eroded_max_m);
     ASSERT_TRUE(gpu.fields.valid());
     // Fields: decoded flow / wear agree on average.
     double flow = 0.0;
@@ -207,6 +202,30 @@ TEST(GpuTerrainVista, NeighbouringGpuTilesShareBitIdenticalEdges) {
     EXPECT_EQ(synth.cached_blocks(), 8U);
     EXPECT_NE(results.at(a).image.handle(), static_cast<VkImage>(VK_NULL_HANDLE));
     EXPECT_NE(results.at(a).fields.handle(), static_cast<VkImage>(VK_NULL_HANDLE));
+}
+
+// A GPU tile next to a CPU tile (a CPU fallback, or physics generating its
+// own copy) meets it at the seam within the eroded tolerance, whichever of
+// the two asked for the world first.
+TEST(GpuTerrainVista, GpuTileMeetsACpuNeighbourAtTheSeam) {
+    QUAT_REQUIRE_GPU(g);
+    for (const bool cpu_first : {false, true}) {
+        SCOPED_TRACE(cpu_first ? "CPU tile first" : "GPU tile first");
+        t::clear_world_map_cache();
+        r::TerrainVistaSynth synth = make(*g);
+        t::Heightmap cpu;
+        if (cpu_first) cpu = t::generate(params({1, 0}));
+        const t::Heightmap gpu = synthesize(*g, synth, params({0, 0}));
+        if (!cpu_first) cpu = t::generate(params({1, 0}));
+        ASSERT_TRUE(gpu.valid());
+        ASSERT_TRUE(cpu.valid());
+        float worst = 0.0F;
+        for (std::int32_t i = 0; i < 129; ++i) {
+            worst = std::max(worst, std::abs(gpu.at(128, i) - cpu.at(0, i)));
+        }
+        std::printf("[vista] GPU | CPU seam: max %.2e m\n", worst);
+        EXPECT_LT(worst, k_eroded_max_m);
+    }
 }
 
 TEST(GpuTerrainVista, FrameSlicingGivesTheSameBits) {
@@ -301,7 +320,7 @@ TEST(GpuTerrainVista, Timing) {
     const t::Heightmap m = synthesize(*g, synth, p);
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     ASSERT_TRUE(m.valid());
-    std::printf("[vista] GPU: world 129^2 x 150 steps + 4 blocks of %u^2 x 100 steps + compose "
+    std::printf("[vista] GPU tile (CPU world 129^2 x 150 steps) + 4 blocks of %u^2 x 100 steps + compose "
                 "257^2: %.2f s\n",
                 t::vista_block_layout(257).block_resolution, s);
 }

@@ -3,16 +3,15 @@
 // TerrainVistaSynth — vista terrain synthesis on the GPU (ROADMAP R27.1;
 // docs/terrain-synthesis.md).
 //
-// Three kinds of work, all render-graph compute passes sliced across frames
-// by a per-frame texel budget (set_cell_budget), so streaming never stalls a
-// frame:
+// Three kinds of work; blocks and compositions are render-graph compute
+// passes sliced across frames by a per-frame texel budget
+// (set_cell_budget), so streaming never stalls a frame:
 //
-//   world    the stream-power world pass (terrain_world.slang) for the
-//            world a tile needs: initial state from the CPU (a worker
-//            thread), the sweeps on the GPU, the result read back and
-//            finished on a worker (terrain::finish_world_map) and handed to
-//            terrain::provide_world_map, so CPU tiles (physics fallbacks)
-//            sample the same world bits.
+//   world    the world a tile needs, from terrain::world_map_for on a
+//            worker thread — the one CPU stream-power solve every tile of
+//            that world shares, GPU or CPU, so the world is identical on
+//            every device (docs/terrain-synthesis.md, "Determinism") — then
+//            uploaded once.
 //   block    an erosion block centred on a tile corner: its refined base
 //            (terrain_vista_block.slang), terrain_synth.slang's grid
 //            erosion and talus relaxation over it, then the eroded heights
@@ -25,7 +24,8 @@
 //
 // The CPU generator (terrain::generate with Synthesis::vista) is the
 // reference: GPU tiles agree with it within the tolerance the
-// GpuTerrainVista tests state, and GPU tiles share bit-identical edges.
+// GpuTerrainVista tests state (sub-millimetre, from the same world), and GPU
+// tiles share bit-identical edges.
 // Requests are served in order; a block or world still needed by a queued
 // tile is never evicted.
 

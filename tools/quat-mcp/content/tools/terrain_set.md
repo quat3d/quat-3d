@@ -21,6 +21,6 @@ Erosion fields (both modes):
 - `erosion_talus`: the steepest slope that survives; 1 is 45°.
 - `erosion_relax`: number of thermal relaxation cycles.
 
-Big changes (`resolution`, `world_resolution`, `stream_power_steps`) cost generation time.
+Big changes (`resolution`, `world_resolution`, `stream_power_steps`) cost generation time. `world_resolution² × stream_power_steps` is capped at 1025² × 1000; the error gives the largest step count that fits.
 
 Example: `{"fields": {"synthesis": "vista", "relief": 2500, "ridge_sharpness": 0.7, "world_seed": 42}}`.

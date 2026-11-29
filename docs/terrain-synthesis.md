@@ -52,10 +52,20 @@ nearby lowlands. Then `stream_power_steps` steps of
 - **Finishing:** the result is normalised to `relief`, lightly smoothed
   (binomial filter; it removes one-texel grid channels), and given a
   normalised log-drainage mask and a ridge mask.
-- **Where it runs:** on the GPU (`terrain_world.slang`), read back and
-  finished on a worker thread, then handed to `terrain::provide_world_map`.
-  CPU tiles (physics, fallbacks) therefore sample the same bits as GPU tiles.
-  The CPU reference is `world_map.cpp`.
+- **Where it runs:** on the CPU (`world_map.cpp`), once per world, on a
+  worker thread. `terrain::world_map_for` caches it, and GPU tiles
+  (`TerrainVistaSynth` uploads the map) and CPU tiles (physics, fallbacks)
+  all take that one map. See "Determinism" below for why it is not on the
+  GPU.
+- **Budget.** The cost is `world_resolution² × stream_power_steps`, capped at
+  1025² × 1000 (`max_world_texel_steps`). The codec and `terrain.set`
+  reject more, naming both fields and the largest step count that fits. The
+  footprint (`terrain_footprint`) counts the map (CPU + GPU) and the solve's
+  working state.
+- **Cost.** On 4 CPU cores: 513² × 1000 steps (the `vista` scene) takes
+  3.7 s, and 1025² × 1000 (the cap) takes 13.7 s. Each step computes the
+  routing weights once and reuses them for the drainage sweeps and the
+  height update.
 
 ### Tile refinement — `vista_synth.cpp` / `lib/terrain_vista_common.slang`
 
@@ -132,30 +142,56 @@ tile edges too.
   fields, seams and tests. Every grid pass is a Jacobi update over rows, so
   1 thread and N threads give the same bits (`*OneThreadAndManyThreads*`
   tests). `terrain::set_generator_threads` pins the count.
-- **GPU vs CPU.** The GPU mirrors the CPU arithmetic, with every constant
-  computed once on the CPU (`VistaShape`, `StreamPowerStep`). The tolerances
-  `GpuTerrainVista` asserts, against measured values on lavapipe:
+- **The world: one CPU solve, identical everywhere.** Each world (seed and
+  parameters) is solved once, by `world_map.cpp`, and every tile of it, GPU
+  or CPU, samples that same map object. No tile builds a private world,
+  so a GPU tile and a CPU tile meet at a seam on the same world. A GPU
+  stream-power pass was tried and dropped: hundreds of iterated steps let
+  one routing tie, resolved differently after a last-bit difference in GPU
+  sqrt or division, grow into a different valley (mean 1.4 m, p99 22 m,
+  max 90 m on 2600 m of relief, lavapipe vs CPU). That made the world
+  per-device, and a CPU fallback tile that built its own world before the
+  GPU one arrived would not match its GPU neighbour.
+
+  The solve is also the same bits on every platform:
+  - It uses only correctly rounded IEEE operations: + − × ÷ √, min/max and
+    frexp. Its log2 is a series built from those, because `std::log2`
+    differs between C libraries.
+  - It uses an integer hash for the routing jitter.
+  - `world_map.cpp` builds without FMA contraction (`-ffp-contract=off`,
+    `/fp:precise`).
+  - Every sweep reads only the previous state, so the thread count does not
+    matter.
+
+  `WorldMapTest.GoldenBitsMatchOnEveryPlatform` pins the bits on the Linux,
+  macOS and Windows CI.
+- **Tiles: GPU vs CPU.** The GPU mirrors the CPU arithmetic, with every
+  constant computed once on the CPU (`VistaShape`, the grid-erosion step).
+  The tolerances `GpuTerrainVista` asserts, on 2600 m of relief, against
+  values measured on lavapipe:
 
   | Compared | Tolerance asserted | Measured on lavapipe |
   |---|---|---|
-  | Pre-erosion field, same world | < 0.1 % of relief | max 0.5 mm |
-  | Eroded tile, same world | mean < 1 %, p99 < 6 % | max 1 mm |
-  | World pass | mean < 1 %, p99 < 6 % of relief | mean 1.4 m, p99 22 m on 2600 m |
+  | World | the same map object, the same bits as `build_world_map` | identical |
+  | Pre-erosion field | max < 1 cm | max 0.6 mm |
+  | Eroded tile | mean < 1 mm, max < 5 cm | mean < 0.1 mm, max 1 mm |
+  | Seam between a GPU tile and a CPU tile | max < 5 cm | max 0.5 mm |
 
-  The world pass can resolve a routing tie differently, because sqrt and
-  division are not correctly rounded on GPUs. That is harmless: the engine
-  uses one world (GPU-built when a device exists) for both paths.
+  The tile kernels use pow, sin and cos, which are not correctly rounded on
+  GPUs, and erosion's erode-versus-deposit branch can flip on a last bit.
+  The 5 cm bound leaves room for devices less exact than lavapipe.
 - **Seams and slicing.** GPU tiles share bit-identical edges, heights and
   fields alike. Frame-sliced and unsliced runs give the same bits.
 
 ## Cost and streaming
 
-- **Scheduling.** All GPU work is render-graph compute, sliced across frames
-  by `TerrainVistaSynth`'s texel budget (16 × 1025² texel-steps a frame by
+- **Scheduling.** The world solve runs on a worker thread; blocks and
+  compositions are render-graph compute, sliced across frames by
+  `TerrainVistaSynth`'s texel budget (16 × 1025² texel-steps a frame by
   default), so streaming never stalls a frame.
-- **Lavapipe** (4 CPU cores): a 257² tile with a 129² world (150 steps) and
-  4 blocks of 353² at 100 erosion steps takes 1.5 s.
+- **Lavapipe** (4 CPU cores): a 257² tile with a 129² world (150 steps, CPU)
+  and 4 blocks of 353² at 100 erosion steps takes 1.5 s.
 - **Discrete GPUs (estimate).** Simple bandwidth-bound kernels at roughly
   100× lavapipe's throughput put the showcase window (16 blocks of 705² ×
-  120 steps, plus the 513² world) at well under a second of GPU time,
-  spread over the frames the budget allows.
+  120 steps) at well under a second of GPU time, spread over the frames the
+  budget allows, after the world's 3.7 s on worker threads.

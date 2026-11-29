@@ -29,6 +29,12 @@ inline constexpr std::uint64_t terrain_resident_bytes_per_texel = 4 + 4 + 2;
 // Vista tiles also keep their field maps (terrain_fields.hpp): RGBA16 on the
 // CPU and on the GPU.
 inline constexpr std::uint64_t terrain_field_bytes_per_texel = 8 + 8;
+// The vista world (R27.1), per world texel: the map kept for the world's
+// lifetime (height, uplift, drainage, ridge — float each, on the CPU and on
+// the GPU), and the stream-power solve's state while it is built (heights,
+// uplift, area, flow, scratch, then 8 routing weights and 8 slope scales).
+inline constexpr std::uint64_t terrain_world_resident_bytes_per_texel = 16 + 16;
+inline constexpr std::uint64_t terrain_world_build_bytes_per_texel = 4 * (5 + 8 + 8);
 // Working set per texel of the one tile being generated. Grid erosion: the
 // eroded copy, the simulation state (water, 2x sediment, flux, velocity) and
 // the talus-relaxation pyramid on the CPU, or the synthesis scratch, readback
@@ -62,13 +68,15 @@ struct TerrainBudgetProblem {
     enum class Kind : std::uint8_t {
         memory,   // resolution x tiles: shrink resolution or stream_radius
         droplets, // droplets x tiles: fewer droplets or a smaller radius
+        world,    // vista world_resolution² x stream_power_steps
     };
     Kind        kind = Kind::memory;
     std::string message; // what is over, by how much, and the largest values that fit
 };
 
 // nullopt when `params` with `streaming` / `stream_radius` fits
-// `memory_budget` bytes and the droplet window cap.
+// `memory_budget` bytes, the droplet window cap and (vista) the world-pass
+// cap (world_pass_within_limits).
 [[nodiscard]] std::optional<TerrainBudgetProblem>
 terrain_budget_problem(const TerrainParams& params, bool streaming, int stream_radius,
                        std::uint64_t memory_budget = max_terrain_memory_bytes);

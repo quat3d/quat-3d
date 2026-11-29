@@ -1,10 +1,12 @@
 #pragma once
 
-// Private: the GPU jobs of TerrainVistaSynth (R27.1) — the world pass, an
-// erosion block and a tile composition — their resources and how each
-// records its dispatches. terrain_vista_synth.cpp schedules them.
+// Private: the jobs of TerrainVistaSynth (R27.1) — a world (the shared CPU
+// solve, uploaded), an erosion block and a tile composition — their
+// resources and how each records its dispatches. terrain_vista_synth.cpp
+// schedules them.
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -52,7 +54,6 @@ struct Context {
     const rhi::Device*             device = nullptr;
     rhi::GpuAllocator*             allocator = nullptr;
     rhi::DescriptorBufferFunctions fns{};
-    KernelSet                      world;   // terrain_world.slang
     KernelSet                      block;   // terrain_vista_block.slang
     KernelSet                      compose; // terrain_vista_compose.slang
     KernelSet                      synth;   // terrain_synth.slang (erosion + relaxation)
@@ -75,49 +76,33 @@ struct Touch {
 
 // --- World ------------------------------------------------------------------
 struct WorldJob {
-    enum class Phase : std::uint8_t { initialising, simulating, reading, finishing, ready, failed };
+    enum class Phase : std::uint8_t { building, ready, failed };
 
     terrain::VistaParams params{};
-    Phase                phase = Phase::initialising;
+    Phase                phase = Phase::building;
     std::uint32_t        res = 0;
-    std::uint32_t        next_step = 0;
-    std::uint32_t        cur = 0; // bit 1 height half, bit 0 area half
 
-    std::future<terrain::StreamPowerState> init;   // CPU worker
-    std::vector<float>                     uplift; // the initial state's mask (finishing needs it)
-    std::future<terrain::WorldMap>         finish; // CPU worker
-    std::shared_ptr<const terrain::WorldMap> map;
+    // The world comes from terrain::world_map_for — the one CPU solve every
+    // tile of this world shares, GPU or CPU (docs/terrain-synthesis.md,
+    // "Determinism") — on a worker thread.
+    std::shared_ptr<std::atomic<bool>>                    cancel = std::make_shared<std::atomic<bool>>(false);
+    std::future<std::shared_ptr<const terrain::WorldMap>> build;
+    std::shared_ptr<const terrain::WorldMap>              map;
 
-    VkDevice              device = VK_NULL_HANDLE;
-    VkEvent               done = VK_NULL_HANDLE;
-    rhi::GpuBuffer        uniforms, height, area, uplift_buffer, inv, result;
-    rhi::DescriptorBuffer descriptor;
-    rhi::GpuBuffer        staging;       // host -> device: initial heights + uplift, then the map
-    rhi::GpuBuffer        world;         // device-local float4 per texel: the finished map
-    bool                  world_pending = false; // the map's staging copy is not recorded yet
+    rhi::GpuBuffer staging;               // host -> device: the map
+    rhi::GpuBuffer world;                 // device-local float4 per texel
+    bool           world_pending = false; // the staging copy is not recorded yet
 
     WorldJob() = default;
     WorldJob(const WorldJob&) = delete;
     WorldJob& operator=(const WorldJob&) = delete;
-    ~WorldJob();
+    ~WorldJob(); // stops a build in flight (the future then waits for it)
 
     [[nodiscard]] std::size_t texels() const { return static_cast<std::size_t>(res) * res; }
-    // Starts the GPU side from the finished initial state.
-    [[nodiscard]] std::expected<void, core::Error> start(const Context& ctx,
-                                                         const terrain::StreamPowerState& s);
-    // Uploads a finished map for the blocks and compositions.
+    // Uploads the finished map for the blocks and compositions.
     [[nodiscard]] std::expected<void, core::Error> upload_map(const Context& ctx);
-    // Records stream-power steps [first, first + steps) starting from the
-    // ping-pong halves `cur` (the initial upload before step 0, the readback
-    // after the last step). Arguments, not members: recording runs when the
-    // graph executes, after the scheduler has moved the job along.
-    void record(const Context& ctx, VkCommandBuffer cmd, std::uint32_t first, std::uint32_t steps,
-                std::uint32_t cur_at_start) const;
-    // The ping-pong halves after `steps` more steps from `c`.
-    [[nodiscard]] static std::uint32_t advance(std::uint32_t c, std::uint32_t steps);
-    // Records the finished map's staging copy (once, before its first use).
+    // Records the map's staging copy (once, before its first use).
     void record_map_upload(VkCommandBuffer cmd) const;
-    void touches(std::vector<Touch>& out) const;
 };
 
 // --- Erosion block ----------------------------------------------------------

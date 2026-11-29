@@ -1,5 +1,5 @@
-// TerrainVistaSynth's GPU jobs (R27.1): resources and command recording for
-// the world pass, erosion blocks and tile compositions.
+// TerrainVistaSynth's jobs (R27.1): resources and command recording for the
+// world upload, erosion blocks and tile compositions.
 
 #include "terrain_vista_jobs.hpp"
 
@@ -186,58 +186,7 @@ std::expected<rhi::GpuBuffer, core::Error> permutation_buffer(const Context& ctx
 
 // --- World ------------------------------------------------------------------
 
-WorldJob::~WorldJob() {
-    if (done != VK_NULL_HANDLE) vkDestroyEvent(device, done, nullptr);
-}
-
-std::expected<void, core::Error> WorldJob::start(const Context& ctx,
-                                                 const terrain::StreamPowerState& s) {
-    res = s.resolution;
-    const std::size_t n = texels();
-    const VkDeviceSize scalar = n * sizeof(float);
-    auto u = uniform(ctx, world_uniforms(params, res));
-    if (!u) return std::unexpected(u.error());
-    uniforms = std::move(*u);
-    // Initial heights and the uplift mask go through a staging buffer into
-    // device-local buffers on the first slice (record).
-    auto st = ctx.host(2 * scalar, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-    auto h = ctx.local(2 * scalar, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-    auto a = ctx.local(2 * scalar, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-    auto up = ctx.local(scalar, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-    auto i = ctx.local(scalar);
-    auto r = ctx.readback(2 * scalar);
-    if (!st || !h || !a || !up || !i || !r) {
-        return fail("terrain vista: world buffers could not be allocated");
-    }
-    staging = std::move(*st);
-    height = std::move(*h);
-    area = std::move(*a);
-    uplift_buffer = std::move(*up);
-    inv = std::move(*i);
-    result = std::move(*r);
-    std::memcpy(staging.mapped(), s.height.data(), scalar);
-    std::memcpy(static_cast<char*>(staging.mapped()) + scalar, s.uplift.data(), scalar);
-    if (auto f = staging.flush(); !f) return f;
-    uplift = s.uplift;
-
-    auto d = rhi::DescriptorBuffer::create(*ctx.device, *ctx.allocator, ctx.fns, ctx.world.layout);
-    if (!d) return std::unexpected(d.error());
-    descriptor = std::move(*d);
-    descriptor.write_uniform_buffer(ctx.world.slots[rw_params], address(ctx, uniforms),
-                                    sizeof(WorldUniforms));
-    descriptor.write_storage_buffer(ctx.world.slots[rw_uplift], address(ctx, uplift_buffer), scalar);
-    descriptor.write_storage_buffer(ctx.world.slots[rw_height], address(ctx, height), 2 * scalar);
-    descriptor.write_storage_buffer(ctx.world.slots[rw_area], address(ctx, area), 2 * scalar);
-    descriptor.write_storage_buffer(ctx.world.slots[rw_inv], address(ctx, inv), scalar);
-    device = ctx.device->handle();
-    auto e = ctx.event();
-    if (!e) return std::unexpected(e.error());
-    done = *e;
-    cur = 0;
-    next_step = 0;
-    phase = Phase::simulating;
-    return {};
-}
+WorldJob::~WorldJob() { cancel->store(true, std::memory_order_relaxed); }
 
 std::expected<void, core::Error> WorldJob::upload_map(const Context& ctx) {
     const std::size_t n = static_cast<std::size_t>(map->resolution) * map->resolution;
@@ -258,12 +207,6 @@ std::expected<void, core::Error> WorldJob::upload_map(const Context& ctx) {
     res = map->resolution;
     world_pending = true;
     phase = Phase::ready;
-    // The simulation's buffers are done with.
-    height = {};
-    area = {};
-    uplift_buffer = {};
-    inv = {};
-    result = {};
     return {};
 }
 
@@ -272,68 +215,6 @@ void WorldJob::record_map_upload(VkCommandBuffer cmd) const {
     vkCmdCopyBuffer(cmd, staging.handle(), world.handle(), 1, &all);
     barrier(cmd, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-}
-
-std::uint32_t WorldJob::advance(std::uint32_t c, std::uint32_t steps) {
-    for (std::uint32_t s = 0; s < steps; ++s) {
-        for (std::uint32_t sweep = 0; sweep < terrain::stream_power_drainage_sweeps; ++sweep) c ^= 1U;
-        c ^= 2U;
-    }
-    return c;
-}
-
-void WorldJob::record(const Context& ctx, VkCommandBuffer cmd, std::uint32_t first,
-                      std::uint32_t steps, std::uint32_t cur_at_start) const {
-    const VkDeviceSize scalar = texels() * sizeof(float);
-    if (first == 0) {
-        // Heights into half 0, the mask, and area 1.0 (0x3F800000) in half 0.
-        const VkBufferCopy heights{0, 0, scalar};
-        const VkBufferCopy mask{scalar, 0, scalar};
-        vkCmdCopyBuffer(cmd, staging.handle(), height.handle(), 1, &heights);
-        vkCmdCopyBuffer(cmd, staging.handle(), uplift_buffer.handle(), 1, &mask);
-        vkCmdFillBuffer(cmd, area.handle(), 0, scalar, 0x3F800000U);
-        barrier(cmd, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-    }
-    bind(cmd, ctx.world, descriptor);
-    std::uint32_t c = cur_at_start;
-    WorldPush push;
-    for (std::uint32_t s = 0; s < steps; ++s) {
-        push.cur = c;
-        dispatch(cmd, ctx.world, kw_flow, &push, res);
-        compute_barrier(cmd);
-        for (std::uint32_t sweep = 0; sweep < terrain::stream_power_drainage_sweeps; ++sweep) {
-            push.cur = c;
-            dispatch(cmd, ctx.world, kw_drainage, &push, res);
-            compute_barrier(cmd);
-            c ^= 1U;
-        }
-        push.cur = c;
-        dispatch(cmd, ctx.world, kw_height, &push, res);
-        compute_barrier(cmd);
-        c ^= 2U;
-    }
-    if (first + steps < params.stream_power_steps) return;
-    // Last slice: the current heights and areas -> the readback, then signal.
-    barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-    const VkBufferCopy heights{((c >> 1U) & 1U) * scalar, 0, scalar};
-    const VkBufferCopy areas{(c & 1U) * scalar, scalar, scalar};
-    vkCmdCopyBuffer(cmd, height.handle(), result.handle(), 1, &heights);
-    vkCmdCopyBuffer(cmd, area.handle(), result.handle(), 1, &areas);
-    barrier(cmd, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
-    signal(cmd, done);
-}
-
-void WorldJob::touches(std::vector<Touch>& out) const {
-    const VkDeviceSize scalar = texels() * sizeof(float);
-    out.push_back({height.handle(), 2 * scalar, true});
-    out.push_back({area.handle(), 2 * scalar, true});
-    out.push_back({uplift_buffer.handle(), scalar, true});
-    out.push_back({inv.handle(), scalar, true});
 }
 
 // --- Erosion block ----------------------------------------------------------

@@ -1,7 +1,7 @@
-// The vista world pass on the CPU (ROADMAP R27.1): continental noise, uplift
-// belts and stream-power erosion — the reference the GPU world pass
-// (assets/shaders/terrain_world.slang) mirrors sweep for sweep. See
-// include/engine/terrain/world_map.hpp for the model and its citations.
+// The vista world pass (ROADMAP R27.1): continental noise, uplift belts and
+// stream-power erosion — the one solve every tile of a world shares, GPU or
+// CPU. See include/engine/terrain/world_map.hpp for the model, its
+// citations and why it is deterministic.
 
 #include "engine/terrain/world_map.hpp"
 
@@ -35,12 +35,30 @@ constexpr float k_hillslope_diffusion = 0.4F;
 constexpr float k_fill = 1e-3F;
 // Continental noise below this is the base level (an outlet).
 constexpr float k_base_level_continent = -0.3F;
-// Relative jitter of the routing slopes (see flow_weight).
+// Relative jitter of the routing slopes (see flow_row).
 constexpr float k_receiver_jitter = 0.6F;
 
 // Continental noise wavelength and the uplift belts' (metres).
 constexpr float k_continent_wavelength_m = 24000.0F;
 constexpr float k_belt_wavelength_m = 20000.0F;
+
+// log2 from IEEE arithmetic only (std::log2 is not correctly rounded and
+// differs between C libraries): x = m 2^e exactly (frexp), m in
+// [sqrt(1/2), sqrt(2)), then ln m = 2 atanh(t), t = (m - 1) / (m + 1), as
+// an odd series to t^9 (|t| < 0.172: error < 1e-8, below float precision).
+[[nodiscard]] float exact_log2(float x) {
+    int e = 0;
+    float m = std::frexp(x, &e); // exact
+    if (m < 0.70710678F) {
+        m *= 2.0F; // exact
+        --e;
+    }
+    const float t = (m - 1.0F) / (m + 1.0F);
+    const float t2 = t * t;
+    const float series =
+        t * (1.0F + t2 * (1.0F / 3.0F + t2 * (0.2F + t2 * (1.0F / 7.0F + t2 * (1.0F / 9.0F)))));
+    return static_cast<float>(e) + 2.0F * series * 1.44269504F;
+}
 
 [[nodiscard]] std::size_t idx(std::uint32_t res, std::int32_t x, std::int32_t z) {
     return static_cast<std::size_t>(z) * res + static_cast<std::size_t>(x);
@@ -53,46 +71,48 @@ constexpr float k_belt_wavelength_m = 20000.0F;
 
 // Multiple-flow-direction routing (Freeman 1991, "Calculating catchment
 // area with divergent flow based on a regular grid"; Holmgren 1994): water
-// leaves a texel toward every lower neighbour, in proportion to slope^2. D8
-// (one steepest receiver) draws straight, axis-aligned channels and parallel
-// combs on uniform slopes; MFD drains isotropically. A fixed per-texel,
-// per-direction jitter of the slopes (an integer hash, the same on every
-// device) breaks the remaining ties.
-[[nodiscard]] float flow_weight(const StreamPowerState& s, float jitter_scale, std::size_t i,
-                                std::int32_t x, std::int32_t z, std::uint32_t k) {
-    const glm::ivec2 o = stream_power_offsets[k];
-    const float inv_d = (o.x != 0 && o.y != 0) ? 0.70710678F : 1.0F;
-    const float drop = s.height[i] - s.height[idx(s.resolution, x + o.x, z + o.y)];
-    if (!(drop > 0.0F)) return 0.0F;
-    const std::uint32_t seed = detail::hash_u32(static_cast<std::uint32_t>(i) ^ 0x9E3779B9U);
-    const float jitter = 1.0F + jitter_scale * detail::hash_unit(detail::hash_u32(seed + k));
-    const float slope = drop * (inv_d * jitter);
-    return slope * slope;
-}
+// leaves a texel toward every lower neighbour, in proportion to slope^2.
+// Single-receiver D8 routing draws straight, axis-aligned channels and
+// parallel combs on uniform slopes; MFD drains isotropically. A fixed
+// per-texel, per-direction jitter of the slopes (an integer hash) breaks the
+// remaining ties; it does not change over time, so it is folded with the
+// direction's 1 / distance into `slope_scale` once (world_initial_state).
 
 [[nodiscard]] bool is_outlet(const StreamPowerState& s, std::size_t i, std::int32_t x,
                              std::int32_t z) {
     return on_border(s.resolution, x, z) || s.uplift[i] < 0.0F;
 }
 
-// 1. The reciprocal of each texel's total outflow weight (0: a pit, a flat
-// or an outlet, which routes nothing on).
-void flow_row(StreamPowerState& s, const StreamPowerStep& step, std::int32_t z) {
+// 1. Each texel's normalised outflow weights (8 per texel, summing to 1)
+// and the reciprocal of their raw total (0: a pit, a flat or an outlet,
+// which routes nothing on).
+void flow_row(StreamPowerState& s, std::int32_t z) {
     const std::uint32_t res = s.resolution;
     const auto n = static_cast<std::int32_t>(res);
     for (std::int32_t x = 0; x < n; ++x) {
         const std::size_t i = idx(res, x, z);
+        float* w = &s.weights[i * 8];
         float total = 0.0F;
-        if (!is_outlet(s, i, x, z)) {
-            for (std::uint32_t k = 0; k < 8; ++k) total += flow_weight(s, step.jitter, i, x, z, k);
+        const bool outlet = is_outlet(s, i, x, z);
+        for (std::uint32_t k = 0; k < 8; ++k) {
+            w[k] = 0.0F;
+            if (outlet) continue;
+            const glm::ivec2 o = stream_power_offsets[k];
+            const float drop = s.height[i] - s.height[idx(res, x + o.x, z + o.y)];
+            if (!(drop > 0.0F)) continue;
+            const float slope = drop * s.slope_scale[i * 8 + k];
+            w[k] = slope * slope;
+            total += w[k];
         }
-        s.inv_flow[i] = total > 0.0F ? 1.0F / total : 0.0F;
+        const float inv = total > 0.0F ? 1.0F / total : 0.0F;
+        for (std::uint32_t k = 0; k < 8; ++k) w[k] *= inv;
+        s.inv_flow[i] = inv;
     }
 }
 
 // 2. One drainage sweep: each texel's own area plus its donors' shares of
 // what they drained on the previous sweep (read `area`, write `scratch`).
-void drainage_row(StreamPowerState& s, const StreamPowerStep& step, std::int32_t z) {
+void drainage_row(StreamPowerState& s, std::int32_t z) {
     const std::uint32_t res = s.resolution;
     const auto n = static_cast<std::int32_t>(res);
     for (std::int32_t x = 0; x < n; ++x) {
@@ -105,9 +125,7 @@ void drainage_row(StreamPowerState& s, const StreamPowerStep& step, std::int32_t
             // The neighbour's direction toward this texel is the opposite
             // offset (codes k and 7 - k are negatives).
             const std::size_t j = idx(res, nx, nz);
-            if (s.inv_flow[j] == 0.0F) continue;
-            const float w = flow_weight(s, step.jitter, j, nx, nz, 7U - k);
-            a += s.area[j] * (w * s.inv_flow[j]);
+            a += s.area[j] * s.weights[j * 8 + (7U - k)];
         }
         s.scratch[idx(res, x, z)] = a;
     }
@@ -145,13 +163,13 @@ void height_row(StreamPowerState& s, const StreamPowerStep& k, std::int32_t z) {
             }
             out = std::max(base, lowest + k.fill);
         } else {
-            const float scale = k.erode_dt * std::sqrt(s.area[i]) * s.inv_flow[i];
+            const float scale = k.erode_dt * std::sqrt(s.area[i]);
             float sum_c = 0.0F;
             float sum_ch = 0.0F;
             for (std::uint32_t d = 0; d < 8; ++d) {
                 const glm::ivec2 o = stream_power_offsets[d];
                 const float inv_d = (o.x != 0 && o.y != 0) ? 0.70710678F : 1.0F;
-                const float c = scale * flow_weight(s, k.jitter, i, x, z, d) * inv_d;
+                const float c = scale * s.weights[i * 8 + d] * inv_d;
                 sum_c += c;
                 sum_ch += c * s.height[idx(res, x + o.x, z + o.y)];
             }
@@ -189,7 +207,6 @@ StreamPowerStep stream_power_step(const VistaParams& params) {
     k.diffusion = k_dt * k_hillslope_diffusion;
     k.uplift_dt = k_dt;
     k.fill = k_fill;
-    k.jitter = k_receiver_jitter;
     return k;
 }
 
@@ -202,6 +219,18 @@ StreamPowerState world_initial_state(const VistaParams& params) {
     s.uplift.assign(n, 0.0F);
     s.area.assign(n, 1.0F);
     s.inv_flow.assign(n, 0.0F);
+    s.weights.assign(n * 8, 0.0F);
+    s.slope_scale.resize(n * 8);
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::uint32_t seed = detail::hash_u32(static_cast<std::uint32_t>(i) ^ 0x9E3779B9U);
+        for (std::uint32_t k = 0; k < 8; ++k) {
+            const glm::ivec2 o = stream_power_offsets[k];
+            const float inv_d = (o.x != 0 && o.y != 0) ? 0.70710678F : 1.0F;
+            const float jitter =
+                1.0F + k_receiver_jitter * detail::hash_unit(detail::hash_u32(seed + k));
+            s.slope_scale[i * 8 + k] = inv_d * jitter;
+        }
+    }
     s.scratch.assign(n, 0.0F);
 
     const GradientNoise noise(noise_permutation(params.world_seed));
@@ -244,11 +273,11 @@ StreamPowerState world_initial_state(const VistaParams& params) {
 void stream_power_iterate(StreamPowerState& s, const StreamPowerStep& k) {
     const std::uint32_t res = s.resolution;
     detail::parallel_rows(res, [&](std::uint32_t z) {
-        flow_row(s, k, static_cast<std::int32_t>(z));
+        flow_row(s, static_cast<std::int32_t>(z));
     });
     for (std::uint32_t sweep = 0; sweep < stream_power_drainage_sweeps; ++sweep) {
         detail::parallel_rows(res, [&](std::uint32_t z) {
-            drainage_row(s, k, static_cast<std::int32_t>(z));
+            drainage_row(s, static_cast<std::int32_t>(z));
         });
         std::swap(s.area, s.scratch);
     }
@@ -276,19 +305,19 @@ WorldMap finish_world_map(const VistaParams& params, const StreamPowerState& s) 
         wettest = std::max(wettest, s.area[i]);
     }
     const float scale = top > 0.0F ? params.relief_m / top : 0.0F;
-    const float inv_log_area = 1.0F / std::max(std::log2(wettest), 1.0F);
+    const float inv_log_area = 1.0F / std::max(exact_log2(wettest), 1.0F);
     for (std::size_t i = 0; i < n; ++i) {
         map.height[i] = std::max(s.height[i], 0.0F) * scale;
         map.uplift[i] = std::max(s.uplift[i], 0.0F); // outlets are < 0
-        map.drainage[i] = glm::clamp(std::log2(s.area[i]) * inv_log_area, 0.0F, 1.0F);
+        map.drainage[i] = glm::clamp(exact_log2(s.area[i]) * inv_log_area, 0.0F, 1.0F);
     }
     map.max_height = top * scale;
 
-    // D8 routing leaves one-texel, axis-aligned channels and flat,
-    // rectangular lake fills; at tile scale the bicubic would draw them as
-    // straight grooves and terraces. A separable binomial [1 4 6 4 1] / 16
-    // filter (~1 texel sigma; tiles sample with a cubic B-spline, which smooths a little more) keeps the valleys and divides and
-    // leaves the fine channels to the tile's own erosion.
+    // The simulation leaves one-texel channels and flat lake fills; at tile
+    // scale a cubic would draw them as grooves and terraces. A separable
+    // binomial [1 4 6 4 1] / 16 filter (~1 texel sigma; tiles then sample
+    // with a cubic B-spline, which smooths a little more) keeps the valleys
+    // and divides and leaves the fine channels to the tile's own erosion.
     smooth_binomial(map.height, res, true);
     smooth_binomial(map.height, res, false);
     smooth_binomial(map.drainage, res, true);

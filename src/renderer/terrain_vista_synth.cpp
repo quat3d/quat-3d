@@ -1,6 +1,7 @@
-// TerrainVistaSynth (R27.1): schedules the vista GPU jobs
-// (terrain_vista_jobs.cpp) — worlds, erosion blocks and tile compositions —
-// in request order under a per-frame texel budget.
+// TerrainVistaSynth (R27.1): schedules the vista jobs
+// (terrain_vista_jobs.cpp) — worlds (the shared CPU solve, uploaded),
+// erosion blocks and tile compositions — in request order under a per-frame
+// texel budget.
 
 #include "engine/renderer/terrain_vista_synth.hpp"
 
@@ -82,13 +83,11 @@ std::shared_ptr<WorldJob> TerrainVistaSynth::State::world_for(const terrain::Vis
     }
     auto w = std::make_shared<WorldJob>();
     w->params = v;
-    if (std::shared_ptr<const terrain::WorldMap> map = terrain::cached_world_map(v)) {
-        // Built already (a CPU tile, an earlier GPU world): upload it.
-        w->map = std::move(map);
-        if (!w->upload_map(ctx)) w->phase = WorldJob::Phase::failed;
-    } else {
-        w->init = std::async(std::launch::async, [v] { return terrain::world_initial_state(v); });
-    }
+    // The one solve of this world, shared with CPU tiles (the cache builds
+    // it once; a CPU tile asking meanwhile waits for the same build).
+    w->build = std::async(std::launch::async, [v, cancel = w->cancel] {
+        return terrain::world_map_for(v, cancel.get());
+    });
     worlds.push_back(w);
     return w;
 }
@@ -129,48 +128,9 @@ void TerrainVistaSynth::State::fail_request(const Request& r, const std::string&
 
 void TerrainVistaSynth::State::advance_worlds() {
     for (const auto& w : worlds) {
-        using Phase = WorldJob::Phase;
-        if (w->phase == Phase::initialising && ready(w->init)) {
-            terrain::StreamPowerState s = w->init.get();
-            if (w->params.stream_power_steps == 0) {
-                w->map = std::make_shared<const terrain::WorldMap>(terrain::finish_world_map(w->params, s));
-                terrain::provide_world_map(w->params, w->map);
-                if (!w->upload_map(ctx)) w->phase = Phase::failed;
-            } else if (!w->start(ctx, s)) {
-                w->phase = Phase::failed;
-            }
-        } else if (w->phase == Phase::reading && vkGetEventStatus(w->device, w->done) == VK_EVENT_SET) {
-            if (!w->result.invalidate_mapped()) {
-                w->phase = Phase::failed;
-                continue;
-            }
-            const std::size_t n = w->texels();
-            terrain::StreamPowerState s;
-            s.resolution = w->res;
-            const auto* words = static_cast<const float*>(w->result.mapped());
-            s.height.assign(words, words + n);
-            s.area.assign(words + n, words + 2 * n);
-            s.uplift = std::move(w->uplift);
-            const terrain::VistaParams v = w->params;
-            w->finish = std::async(std::launch::async, [v, st = std::move(s)] {
-                return terrain::finish_world_map(v, st);
-            });
-            w->phase = Phase::finishing;
-        } else if (w->phase == Phase::finishing && ready(w->finish)) {
-            w->map = std::make_shared<const terrain::WorldMap>(w->finish.get());
-            // CPU tiles of this world (physics fallbacks) sample these bits too.
-            terrain::provide_world_map(w->params, w->map);
-            // The simulation buffers retire with the frames that used them.
-            auto old = std::make_shared<WorldJob>();
-            std::swap(old->height, w->height);
-            std::swap(old->area, w->area);
-            std::swap(old->uplift_buffer, w->uplift_buffer);
-            std::swap(old->inv, w->inv);
-            std::swap(old->result, w->result);
-            std::swap(old->staging, w->staging);
-            retired.emplace_back(kRetireFrames, std::move(old));
-            if (!w->upload_map(ctx)) w->phase = Phase::failed;
-        }
+        if (w->phase != WorldJob::Phase::building || !ready(w->build)) continue;
+        w->map = w->build.get();
+        if (!w->map || !w->upload_map(ctx)) w->phase = WorldJob::Phase::failed;
     }
 }
 
@@ -216,11 +176,6 @@ TerrainVistaSynth::create(const rhi::Device& device, rhi::GpuAllocator& allocato
         set = std::move(*s);
         return {};
     };
-    if (auto r = kernels(ctx.world, "terrain_world.spv", std::span(kWorldResources),
-                         std::span(kWorldEntries), sizeof(WorldPush));
-        !r) {
-        return std::unexpected(r.error());
-    }
     if (auto r = kernels(ctx.block, "terrain_vista_block.spv", std::span(kBlockResources),
                          std::span(kBlockEntries), sizeof(BlockPush));
         !r) {
@@ -290,9 +245,7 @@ void TerrainVistaSynth::tick() {
         const bool needed = std::ranges::any_of(s.requests, [&](const State::Request& r) {
             return r.world == w;
         }) || std::ranges::any_of(s.blocks, [&](const auto& b) { return b->world == w; });
-        const bool busy = w->phase == WorldJob::Phase::initialising ||
-                          w->phase == WorldJob::Phase::finishing;
-        if (needed || busy) return false;
+        if (needed) return false;
         s.retired.emplace_back(kRetireFrames, w);
         return true;
     });
@@ -317,33 +270,12 @@ std::expected<void, core::Error> TerrainVistaSynth::add_to_graph(rhi::RenderGrap
     std::uint64_t spent = 0;
     const auto room = [&] { return s.budget == 0 || spent < s.budget; };
 
-    // Worlds: the staging copy of finished maps, then stream-power steps.
+    // Worlds: the staging copy of finished maps.
     for (const auto& w : s.worlds) {
         if (w->phase == WorldJob::Phase::ready && w->world_pending) {
             work.emplace_back([w](VkCommandBuffer cmd) { w->record_map_upload(cmd); });
             w->world_pending = false;
         }
-        const bool wanted = std::ranges::any_of(s.requests, [&](const State::Request& r) {
-            return r.world == w;
-        });
-        if (w->phase != WorldJob::Phase::simulating || !wanted || !room()) continue;
-        const std::uint64_t per_step = 4ULL * w->texels();
-        const std::uint32_t left = w->params.stream_power_steps - w->next_step;
-        std::uint32_t steps = left;
-        if (s.budget > 0) {
-            const std::uint64_t fit = (s.budget - spent) / per_step;
-            steps = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(fit, 1, left));
-        }
-        const std::uint32_t first = w->next_step;
-        const std::uint32_t cur = w->cur;
-        work.emplace_back([w, ctx, first, steps, cur](VkCommandBuffer cmd) {
-            w->record(*ctx, cmd, first, steps, cur);
-        });
-        w->touches(touched);
-        w->next_step += steps;
-        w->cur = WorldJob::advance(w->cur, steps);
-        spent += per_step * steps;
-        if (w->next_step >= w->params.stream_power_steps) w->phase = WorldJob::Phase::reading;
     }
 
     // Requests in order: their blocks, then the composition.
