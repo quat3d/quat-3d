@@ -26,7 +26,7 @@
 // the codec (editor widgets, the viewport gizmo, in-place renames) report
 // themselves with mark_component_changed. Not reported, by design: the
 // simulation's own writes (physics and animation syncing Transform, script
-// set_position / velocity) — they change every frame of Play and are read
+// set_position / velocity, the world clock / season / weather systems) — they change every frame of Play and are read
 // with debug_watch / physics_get. Main thread only, like the registry.
 
 #include <cstddef>
@@ -98,5 +98,23 @@ void attach_change_log(entt::registry& registry);
 // known) was written, when the registry has a change log.
 void mark_component_changed(entt::registry& registry, entt::entity entity,
                             std::string_view component = {});
+
+// One part of the scene's environment: an entity and the codec name of the
+// component an environment write can move on it.
+struct EnvironmentPart {
+    entt::entity     entity;
+    std::string_view component;
+};
+
+// The world clock, its sun light, the season (and its climate) and the
+// weather, those that exist.
+[[nodiscard]] std::vector<EnvironmentPart> environment_parts(const entt::registry& registry);
+
+// Record an environment write: time.set / time.skip, season.set,
+// weather.set, the Lua tables sharing their control surface and the editor's
+// environment panels write directly and can move every environment part, so
+// all of them are reported. The clock, season and weather systems advancing
+// time are simulation and stay unreported, like physics.
+void mark_environment_changed(entt::registry& registry);
 
 } // namespace engine::scene

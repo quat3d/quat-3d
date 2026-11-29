@@ -30,6 +30,7 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
+#include "../edit_reporting.hpp"
 #include "../panels/inspector_parts.hpp"
 #include "../ui/icons.hpp"
 #include "../ui/metrics.hpp"
@@ -92,16 +93,8 @@ bool inspect(panels::InspectorState& state, entt::registry& registry, entt::enti
         }
     };
     // In-place widget edits bypass the codec, so report them to the scene
-    // change log here (A11.2). A group is marked edited only while an edited
-    // widget holds the active id; checkboxes and combo selections finish
-    // their edit after it is cleared (or in a popup), so on frames with
-    // click or key input the component's codec encoding is compared too.
-    const ImGuiIO& io = ImGui::GetIO();
-    const bool input_frame = codec_name != nullptr &&
-                             (io.MouseReleased[ImGuiMouseButton_Left] ||
-                              ImGui::IsKeyPressed(ImGuiKey_Space, false) ||
-                              ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
-                              ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+    // change log here (A11.2; see edit_reporting.hpp for the input frames).
+    const bool input_frame = codec_name != nullptr && edit_input_frame();
     const std::string only[] = {codec_name != nullptr ? codec_name : ""};
     const auto encoded = [&] {
         return scene::encode_components(registry, entity, {.only = only});
@@ -117,6 +110,9 @@ bool inspect(panels::InspectorState& state, entt::registry& registry, entt::enti
     ImGui::EndGroup();
     if (ImGui::IsItemEdited() || (input_frame && encoded() != before)) {
         scene::mark_component_changed(registry, entity, codec_name != nullptr ? codec_name : "");
+        // An environment component's editor moves the other environment
+        // parts too (the clock drives the sun, the season the weather).
+        if constexpr (requires { I::environment; }) scene::mark_environment_changed(registry);
     }
     ImGui::Unindent(ui::scaled(ui::Spacing::xxs));
     ImGui::Dummy(ImVec2(0.0F, ui::scaled(ui::Spacing::xxs)));

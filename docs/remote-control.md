@@ -1033,10 +1033,17 @@ hint to call `sim.play`. Entities are ids or unique names.
   scene files, remote requests, batches) and from the editor inspector,
   and viewport gizmo, where an edit names no component (gizmo moves name
   `transform`). `Scene::set_parent` reports the child and both parents,
-  renames (`Name` updates, editor renames) report the entity. Not reported,
-  by design: the simulation's own writes during Play (physics and animation
-  syncing `Transform`, script `set_position` / velocities), which change
-  every frame and are read with `debug_watch` / `physics_get`. Events are coalesced: at most one per
+  renames (`Name` updates, editor renames) report the entity. The
+  environment writes (`time.set` / `time.skip`, `season.set`,
+  `weather.set`, the Lua `time` / `season` tables, and the editor's World
+  Clock / Season / Climate inspectors and Sun / Time of Day / Weather
+  sections) can move the world clock, its sun light, the season and the
+  weather together, so they report all of them; `environment.set` reports
+  the sun it sets. Not reported, by design: the simulation's own writes
+  (physics and animation syncing `Transform`, script `set_position` /
+  velocities, the world clock, season and weather systems advancing time),
+  which change every frame and are read with `debug_watch` /
+  `physics_get` / `time.get` / `season.get`. Events are coalesced: at most one per
   entity and frame (`entity_created` wins over edits, an entity created and
   destroyed in the same frame is not reported), `component_changed` lists
   the codec names it knows in `components`, and a frame that touches more
