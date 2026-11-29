@@ -7,6 +7,26 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Agents and orchestration
 
+- **Semantic merge conflicts between green PRs.** #133 made every quat-mcp
+  tool group declare `POLICIES`; #131 added a spline group without one. Both
+  PRs were green on their own, and after both merged master's quat-mcp no
+  longer compiled (`cannot find value POLICIES in module spline_tools`;
+  fixed by #170). → Before merging a PR that changes a shared contract (a
+  trait or registration requirement, a schema, a central rule), make sure
+  its CI ran against the current master (merge master or re-run CI), not
+  the master it branched from.
+- **Pinned "canonical order" tests are themselves central lists.** S9 (#129)
+  removed the central registration lists but left the `EngineComponents` /
+  `InspectorSections` order tests, which every component PR edited, so they
+  conflicted again. S9.1 (#158) replaced them with per-file `order` /
+  `after` constraints. → When removing central lists, also look for tests
+  and docs that enumerate the same set.
+- **A PR merged minutes before its worker's review-fix push strands the
+  fixes.** #151 merged while its worker was still writing the review fixes,
+  so they missed the merge and were cherry-picked onto master as #168.
+  → Before merging, check that the PR's head is the worker's final commit, or ask. If
+  fixes are stranded, cherry-pick them onto a fresh branch from master and
+  open a follow-up PR.
 - **CI runner saturation stalls a release.** With ~15 parallel workers
   pushing, GitHub's runners queued jobs for 40+ minutes, and the release PRs
   waited behind feature runs (v0.1.0, 2026-11-28). → Freeze feature pushes
