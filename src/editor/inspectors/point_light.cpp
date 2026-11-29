@@ -23,6 +23,7 @@ struct ComponentInspector<scene::PointLight> {
 void register_point_light_inspector(InspectorRegistry& registry) {
     registry.add({.name = "point_light",
                   .order = 600,
+                  .icon = icon::lightbulb,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
             inspect<scene::PointLight>(state, r, e, true);
         }});

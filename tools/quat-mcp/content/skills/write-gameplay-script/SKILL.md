@@ -70,9 +70,11 @@ read the log, fix one thing at a time.
    at a time and re-read the log after each change.
 7. **Finish.** `sim_stop` restores the scene as it was before Play (what
    scripts spawned or moved disappears; the script components stay).
-   `scene_save` keeps the setup if asked. `script_delete` the drafts you
-   wrote and no longer use (it reports `entities_still_using`: detach those
-   first with `scene_remove_components`). Summarise what the script does,
+   `scene_save` keeps the setup if asked. Drafts you wrote and no longer
+   use: list them and ask the user once whether to delete them, since every
+   `script_delete` asks the user to confirm. Delete the ones they agree to
+   (it reports `entities_still_using`: detach those first with
+   `scene_remove_components`). Summarise what the script does,
    its properties, and how to play it (controls).
 
 ## Verify
