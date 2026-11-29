@@ -62,8 +62,10 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/scene/scatter_domains.hpp
     engine/scene/scene.hpp
     engine/scene/scene_io.hpp
+    engine/scene/season_view.hpp
     engine/scene/spline.hpp
     engine/scene/terrain_edits.hpp
+    engine/scene/world_clock_view.hpp
     engine/script/module_bind.hpp
     engine/spline/curve.hpp
     engine/spline/frames.hpp
@@ -84,6 +86,7 @@ set(QUAT3D_SDK_SUPPORT_HEADERS
     engine/animation/two_bone_ik.hpp
     engine/asset/asset_manager.hpp
     engine/asset/mesh_types.hpp
+    engine/astro/time.hpp
     engine/asset/material_params.hpp
     engine/audio/audio_types.hpp
     engine/nav/navmesh.hpp

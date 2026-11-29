@@ -50,7 +50,7 @@ quat_add_game(sdk_consumer_game
     REMOTE)
 
 enable_testing()
-add_executable(sdk_consumer_tests tests/spinner_test.cpp)
+add_executable(sdk_consumer_tests tests/spinner_test.cpp tests/world_time_test.cpp)
 target_link_libraries(sdk_consumer_tests PRIVATE sdk_consumer_game_module GTest::gtest GTest::gtest_main)
 quat_copy_runtime_dlls(sdk_consumer_tests) # Windows: the SDK's dependency DLLs
 add_test(NAME sdk_consumer_tests COMMAND sdk_consumer_tests)

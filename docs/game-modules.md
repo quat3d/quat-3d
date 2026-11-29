@@ -229,8 +229,39 @@ module's map may not redefine an action or context: a clash is an error.
                                        {{"mesh", "wall.12"}, {"collider", "mesh"}}, true);
   ```
 
-The world clock, the weather and the season are scene components, read
-through the registry. Terrain edits (G19.1, [`terrain-edits.md`](terrain-edits.md))
+### World clock and season
+
+The world clock (R22.1) and the season (R25.1) are scene components that the
+engine advances; a module reads them, through the registry, with the
+read-only views in `engine/scene/world_clock_view.hpp` and
+`engine/scene/season_view.hpp`:
+
+| Call | Returns (nullopt when…) |
+|---|---|
+| `read_world_clock(registry)` | `WorldClockView`: UTC and local date/time, `local_hours`, observer, `time_scale`, `day_seconds` (one clock day in simulated seconds) (the scene has no clock) |
+| `read_sun(registry)` | `SunView`: world `direction` toward the Sun, apparent `elevation_deg`, `azimuth_deg`, `disc_visible` (no enabled clock) |
+| `read_daylight(registry)` | `DaylightView`: sunrise, sunset, solar noon, civil dawn and dusk, `day_length_h` (no enabled clock). It costs a few hundred ephemeris evaluations, so compute it once per local day (`day_start` changes) and keep it in a component |
+| `read_season(registry)` | `SeasonView`: `year_phase`, `year`, dominant `season`, the four `weights`, `day_length_h`, the climate's `temperature_c` (no enabled season, or not derived yet) |
+
+The values are the ones `time.get` and `season.get` report. To change the
+clock or the season, use the scene, Lua (`time`, `season`) or the remote
+`time.*` / `season.*` methods. Lamps that light at dusk:
+
+```cpp
+#include "engine/scene/world_clock_view.hpp"
+
+struct Lamp { bool lit = false; };
+
+void lamps(engine::game::SystemContext& context, float) {
+    const auto sun = engine::scene::read_sun(context.registry());
+    // Civil dusk is at -6 degrees; lamps come on a little before.
+    const bool dark = sun && sun->elevation_deg < -4.0F;
+    for (auto [entity, lamp] : context.registry().view<Lamp>().each()) lamp.lit = dark;
+}
+```
+
+The weather is a scene component too (`engine/weather/weather_state.hpp`),
+read through the registry; its header is not installed yet. Terrain edits (G19.1, [`terrain-edits.md`](terrain-edits.md))
 go through `engine::scene::TerrainEdits(context.registry())`: a stamp added
 in any phase is applied by the application's terrain runtime later in the
 same frame, after every module phase and before rendering, so the height

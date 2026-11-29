@@ -75,6 +75,10 @@ struct DayAlmanac {
     bool                          polar_night = false; // the Sun never rises
 };
 [[nodiscard]] DayAlmanac day_almanac(const WorldClock& clock);
+// Hours from sunrise to sunset of the almanac's day, [0, 24] (a Sun that set
+// before it rose that local day counts the wrap); 24 on a polar day, 0 on a
+// polar night, 12 when an event is missing otherwise.
+[[nodiscard]] double daylight_hours(const DayAlmanac& day);
 
 // Advances the enabled clock by `dt` (simulated seconds) × time_scale, then
 // apply_world_clock(). Called from Scene::tick.
