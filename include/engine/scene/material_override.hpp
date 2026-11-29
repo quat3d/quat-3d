@@ -65,6 +65,12 @@ struct MaterialFieldInfo {
 
 // Every tunable factor, in display order.
 [[nodiscard]] std::span<const MaterialFieldInfo> material_fields();
+// R22.2.1 renamed the `emissive` field to `emissive_nits` (cd/m²); requests
+// and files still using it get this message.
+inline constexpr std::string_view k_emissive_renamed =
+    "replaced by emissive_nits (luminance in cd/m², linear [r,g,b]) in R22.2.1: the old "
+    "value times 16000 gives the same look";
+
 [[nodiscard]] const MaterialFieldInfo* find_material_field(std::string_view name);
 
 // A field's value as a vec4 (colour3: w = 0, scalar: x).

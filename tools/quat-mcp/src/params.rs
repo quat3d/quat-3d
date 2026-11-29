@@ -27,6 +27,7 @@ param_groups! {
     project,
     scatter,
     script,
+    season,
     shader,
     spline,
     time,

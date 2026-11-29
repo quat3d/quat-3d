@@ -15,8 +15,8 @@ struct ComponentInspector<scene::PointLight> {
         (void)ui::prop_color3("Colour", light.color, {.reset = glm::vec3(1.0F)});
         (void)ui::prop_float("Radius", light.radius,
                              {.speed = 0.1F, .min = 0.01F, .max = 1000.0F, .format = "%.2f m"});
-        (void)ui::prop_float("Intensity", light.intensity,
-                             {.speed = 0.05F, .min = 0.0F, .max = 100.0F});
+        (void)ui::prop_float("Luminous power", light.lumens,
+                             {.speed = 10.0F, .min = 0.0F, .max = 1.0e6F, .format = "%.0f lm"});
     }
 };
 

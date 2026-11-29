@@ -2,6 +2,8 @@
 // have the expected JSON type (CLAUDE.md: never call get<> on request data).
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -37,6 +39,36 @@ TEST(JsonFieldsScalars, ReadFloatAndIntRejectOtherTypes) {
     EXPECT_TRUE(JsonFields::read_int(Json(7), i));
     EXPECT_EQ(i, 7);
     EXPECT_FALSE(JsonFields::read_int(Json(7.5), i));
+}
+
+// numbers(): a bounded array of bounded numbers; nothing changes on error.
+TEST(JsonFieldsScalars, NumbersReadsABoundedArray) {
+    std::vector<float> out = {9.0F};
+    {
+        const Json  v = {{"curve", {0.5, 1, -2}}};
+        JsonFields f(v, "climate");
+        f.numbers("curve", out, 1, 4, -5.0, 5.0);
+        ASSERT_TRUE(f.finish()) << f.finish().error().message;
+        EXPECT_EQ(out, (std::vector<float>{0.5F, 1.0F, -2.0F}));
+    }
+    for (const Json& bad : {Json::array(), Json::array({1, 2, 3, 4, 5}), Json::array({1, "2"}),
+                            Json::array({1, 6}), Json::array({true}), Json(3), Json::object()}) {
+        std::vector<float> kept = {7.0F};
+        const Json         v = {{"curve", bad}};
+        JsonFields         f(v, "climate");
+        f.numbers("curve", kept, 1, 4, -5.0, 5.0);
+        const auto r = f.finish();
+        ASSERT_FALSE(r) << bad.dump();
+        EXPECT_NE(r.error().message.find("climate.curve: expected an array of 1..4 numbers in [-5, 5]"),
+                  std::string::npos)
+            << r.error().message;
+        EXPECT_EQ(kept, std::vector<float>{7.0F}) << bad.dump();
+    }
+    // A caller's own message.
+    const Json v = {{"curve", "x"}};
+    JsonFields f(v, "");
+    f.numbers("curve", out, 1, 4, 0.0, 1.0, "expected keys");
+    EXPECT_EQ(f.finish().error().message, "curve: expected keys");
 }
 
 } // namespace
