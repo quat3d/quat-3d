@@ -4,6 +4,9 @@
 //   - At the table's elevations the cooked values match within 2 %: the
 //     LUTs are stored in RGBA16F / RGBA32F and computed by the driver's
 //     shader precision, so a re-bake on another device differs by ~0.1 %.
+//     Below -8 deg the skylight is ~10^-6 of noon's and MoltenVK's
+//     fast-math Metal moves it by ~2.5 % (-10 deg: 0.0116 vs 0.0113 lux);
+//     there 5 %: the dusk curve is 0 below ~0.5 lux and does not read it.
 //   - Between them (sun -6..90 deg) the CPU interpolation (linear for the
 //     transmittance, geometric for the sky) stays within 6 % of the LUTs:
 //     the curves are smooth over the 1-15 deg spacing. Deeper twilight drops
@@ -110,7 +113,7 @@ TEST(GpuAmbientIlluminance, TableMatchesTheAtmosphereLuts) {
         const bool sample = e == std::round(e) && e != 64.6F && e != 2.5F && e != 5.5F;
         const bool smooth = e >= -6.0F;
         if (!sample && !smooth) continue;
-        const float tolerance = sample ? 0.02F : 0.06F;
+        const float tolerance = !sample ? 0.06F : (e < -8.0F ? 0.05F : 0.02F);
         expect_close(ph::atmosphere_sun_transmittance(e), lut_transmittance(*trans, e),
                      tolerance, "transmittance", e);
         expect_close(ph::atmosphere_sky_illuminance_lux(e), lut_sky_lux(*sky, e), tolerance,
