@@ -439,7 +439,7 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
             // from civil twilight on; against a ~500 cd/m² sunset it is only ~3x
             // the scene and does not bloom, as a real lightbox would not (#211).
             // A daylight-bright sign would flood twilight with glare instead:
-            // signs that do both dim with the ambient light (#215).
+            // signs that do both dim with the ambient light (#225).
             const entt::entity glow = add("glow_cube");
             scene.registry().get<Transform>(glow).local =
                 glm::translate(glm::mat4(1.0F), glm::vec3(-5.5F, 0.5F, 4.0F)) *
