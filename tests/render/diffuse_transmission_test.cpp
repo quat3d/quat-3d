@@ -6,7 +6,8 @@
 //
 // A camera-facing clip-space triangle (identity view_proj, camera at +Z,
 // normal +Z), a rough dielectric, no ambient and no sky: the centre pixel's
-// HDR value is the direct light alone.
+// HDR value is the direct light alone. The environment case turns the normal
+// and the camera to +Y and lights the triangle with the baked sky alone.
 
 #include <algorithm>
 #include <array>
@@ -20,6 +21,7 @@
 
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
+#include "engine/renderer/ibl_pass.hpp"
 #include "engine/renderer/lighting_pass.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/rhi/render_graph.hpp"
@@ -43,6 +45,8 @@ constexpr glm::vec3 k_albedo{0.2F, 0.6F, 0.4F};
 constexpr float k_pi = 3.14159265358979F;
 constexpr float k_distortion = 0.3F;
 constexpr float k_power = 4.0F;
+constexpr std::uint32_t k_up_face = 2;   // +Y cube face
+constexpr std::uint32_t k_down_face = 3; // -Y cube face
 constexpr float k_forward_share = 0.5F;
 
 // CPU reference of diffuse_transmission() for one pixel.
@@ -51,27 +55,38 @@ glm::vec3 reference(glm::vec3 n, glm::vec3 v, glm::vec3 l, glm::vec3 albedo, flo
     if (t <= 0.0F || back <= 0.0F) return glm::vec3(0.0F);
     const glm::vec3 h = glm::normalize(l + n * k_distortion);
     const float forward =
-        std::pow(std::clamp(glm::dot(v, -h), 0.0F, 1.0F), k_power) * (k_power + 1.0F) * 0.5F;
+        std::pow(std::clamp(glm::dot(v, -h), 0.0F, 1.0F), k_power) * (k_power + 2.0F) * 0.5F;
     const float exitance = 1.0F + (forward - 1.0F) * k_forward_share;
     return t * albedo * (back * exitance / k_pi);
 }
 
-// The lit HDR image of the triangle with diffuse transmission `t`, under a
-// white directional light of intensity 1 toward `to_light`.
-std::expected<HostImage, Error> render(quat::test::GpuContext& g, float t, glm::vec3 to_light) {
+// One lighting setup for the triangle.
+struct LitSetup {
+    float     transmission = 0.0F;
+    glm::vec3 albedo = k_albedo;
+    glm::vec3 normal{0.0F, 0.0F, 1.0F};
+    glm::vec3 camera{0.0F, 0.0F, 1.0F};
+    glm::vec3 to_light{0.0F, 0.0F, 1.0F};
+    float     sun_intensity = 1.0F;
+    r::IblViewSet ibl{}; // the environment (sky on) when valid
+};
+
+// The lit HDR image of the triangle under a white directional light toward
+// `to_light` (no ambient), and the environment when given.
+std::expected<HostImage, Error> render(quat::test::GpuContext& g, const LitSetup& s) {
     std::array<asset::Vertex, 3> verts{};
     verts[0].position = {-0.8F, -0.8F, 0.0F};
     verts[1].position = {0.8F, -0.8F, 0.0F};
     verts[2].position = {0.0F, 0.8F, 0.0F};
-    for (auto& v : verts) v.normal = {0.0F, 0.0F, 1.0F};
+    for (auto& v : verts) v.normal = s.normal;
     const std::array<std::uint32_t, 3> indices{0, 1, 2};
     auto mesh = quat::test::upload_mesh(g, verts, indices);
     if (!mesh) return std::unexpected(mesh.error());
     asset::PbrMaterialParams params;
-    params.base_color_factor = glm::vec4(k_albedo, 1.0F);
+    params.base_color_factor = glm::vec4(s.albedo, 1.0F);
     params.metallic_factor = 0.0F;
     params.roughness_factor = 1.0F;
-    params.diffuse_transmission = t;
+    params.diffuse_transmission = s.transmission;
     auto material =
         asset::upload_material(params, asset::MaterialTextures{}, g.allocator, g.transfer);
     if (!material) return std::unexpected(material.error());
@@ -81,8 +96,8 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, float t, glm::
     if (!lighting) return std::unexpected(lighting.error());
 
     r::DirectionalLightParams light;
-    light.direction = glm::vec4(glm::normalize(to_light), 0.0F);
-    light.color = {1.0F, 1.0F, 1.0F, 1.0F};
+    light.direction = glm::vec4(glm::normalize(s.to_light), 0.0F);
+    light.color = {1.0F, 1.0F, 1.0F, s.sun_intensity};
     light.ambient = {0.0F, 0.0F, 0.0F, 0.0F};
 
     rhi::TransientImagePool pool(g.device, g.allocator);
@@ -90,11 +105,18 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, float t, glm::
     const r::DrawItem item{&*mesh, &*material, glm::mat4(1.0F)};
     auto targets = mesh_pass->add_to_graph(graph, k_extent, glm::mat4(1.0F), {&item, 1});
     if (!targets) return std::unexpected(targets.error());
-    auto hdr = lighting->add_to_graph(graph, *targets, k_extent, light, glm::mat4(1.0F),
-                                      glm::vec3(0.0F, 0.0F, 1.0F), {}, {}, false, {},
-                                      VK_NULL_HANDLE, VK_NULL_HANDLE, {}, {});
+    auto hdr = lighting->add_to_graph(graph, *targets, k_extent, light, glm::mat4(1.0F), s.camera,
+                                      {}, {}, s.ibl.valid(), s.ibl, VK_NULL_HANDLE,
+                                      VK_NULL_HANDLE, {}, {});
     if (!hdr) return std::unexpected(hdr.error());
     return quat::test::render_to_host(g, graph, *hdr, k_extent, 8);
+}
+
+std::expected<HostImage, Error> render(quat::test::GpuContext& g, float t, glm::vec3 to_light) {
+    LitSetup s;
+    s.transmission = t;
+    s.to_light = to_light;
+    return render(g, s);
 }
 
 // The centre pixel's lit value and its view vector, reconstructed as the
@@ -167,4 +189,63 @@ TEST(GpuDiffuseTransmission, FrontLitDiffuseLosesTheTransmittedShare) {
     // What remains at t = 1 is the achromatic dielectric specular.
     EXPECT_NEAR(lit1.r, lit1.g, 2e-3F);
     EXPECT_NEAR(lit1.g, lit1.b, 2e-3F);
+}
+
+// The image-based diffuse splits the same way (#165 review): the transmitted
+// share is lit by the irradiance behind the surface. An up-facing surface
+// seen from above, lit by the baked sky alone: its diffuse part (the lit value
+// minus that of a black surface, which keeps the identical specular) goes from
+// albedo * E(up) at t = 0 to albedo * E(down) at t = 1, linearly in between.
+TEST(GpuDiffuseTransmission, EnvironmentDiffuseSeesTheIrradianceBehind) {
+    QUAT_REQUIRE_GPU(g);
+    auto baker = r::IblBaker::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(baker);
+    auto maps = baker->bake(glm::normalize(glm::vec3(0.3F, 1.0F, 0.3F)));
+    ASSERT_OK(maps);
+    const auto face = [&](std::uint32_t f) -> glm::vec3 {
+        auto texels = quat::test::read_rgba16f(*g, maps->irradiance.handle(), 0, f,
+                                               r::ibl_irradiance_size, r::ibl_irradiance_size);
+        if (!texels) return glm::vec3(-1.0F);
+        // Mean of the four texels around the face centre (what a lookup along
+        // the face axis filters).
+        const std::uint32_t n = r::ibl_irradiance_size;
+        glm::vec3 sum(0.0F);
+        for (std::uint32_t y = n / 2 - 1; y <= n / 2; ++y) {
+            for (std::uint32_t x = n / 2 - 1; x <= n / 2; ++x) {
+                sum += glm::vec3((*texels)[static_cast<std::size_t>(y) * n + x]);
+            }
+        }
+        return sum * 0.25F;
+    };
+    const glm::vec3 e_up = face(k_up_face);
+    const glm::vec3 e_down = face(k_down_face);
+    ASSERT_GT(e_up.b, 0.0F);
+    ASSERT_GT(e_down.g, 0.0F);
+    // A two-tone environment: sky above, darker ground below.
+    ASSERT_GT(e_up.b, 1.2F * e_down.b);
+
+    LitSetup s;
+    s.normal = {0.0F, 1.0F, 0.0F};
+    s.camera = {0.0F, 10.0F, 0.0F}; // straight above the centre: N = V
+    s.sun_intensity = 0.0F;
+    s.ibl = maps->views();
+    const auto diffuse = [&](float t) -> glm::vec3 {
+        s.transmission = t;
+        s.albedo = k_albedo;
+        auto lit = render(*g, s);
+        s.albedo = glm::vec3(0.0F);
+        auto black = render(*g, s);
+        if (!lit || !black) return glm::vec3(-1.0F);
+        return centre(*lit).rgb - centre(*black).rgb;
+    };
+    const glm::vec3 d0 = diffuse(0.0F);
+    const glm::vec3 d_half = diffuse(0.5F);
+    const glm::vec3 d1 = diffuse(1.0F);
+    for (int k = 0; k < 3; ++k) {
+        ASSERT_GT(d0[k], 1e-3F) << "channel " << k;
+        // Same diffuse weight, irradiance from the other side.
+        EXPECT_NEAR(d1[k] / d0[k], e_down[k] / e_up[k], 0.05F * e_down[k] / e_up[k])
+            << "channel " << k;
+        EXPECT_NEAR(d_half[k], 0.5F * (d0[k] + d1[k]), 0.02F * d0[k] + 1e-3F) << "channel " << k;
+    }
 }

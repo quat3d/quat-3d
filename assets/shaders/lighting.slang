@@ -129,20 +129,32 @@ float3 fresnel_schlick_roughness(float ndotv, float3 f0, float roughness) {
 // per lobe. R21: the multiple-scattering lobe and the energy left to diffuse
 // follow lib/brdf_energy.slang, and `reflection` (screen-space hits: rgb
 // radiance, a weight) replaces the occluded environment radiance.
+// `transmission` (KHR_materials_diffuse_transmission) is the share of the
+// diffuse lobe that leaves through the back face: that share is lit by the
+// irradiance behind the surface, E(-N), the rest by E(diffuse_n) — the same
+// split as the punctual lights (surface_brdf + diffuse_transmission). The
+// specular lobes are one-sided.
 float3 ibl_ambient(float3 N, float3 diffuse_n, float3 V, float3 albedo, float metallic,
                    float roughness, float dielectric_f0, float3 diffuse_occlusion,
-                   float specular_occlusion, float2 dfg, float4 reflection) {
+                   float specular_occlusion, float2 dfg, float4 reflection, float transmission) {
     float ndotv = max(dot(N, V), 1e-4);
     float3 f0 = lerp(float3(dielectric_f0), albedo, metallic);
     float3 F = fresnel_schlick_roughness(ndotv, f0, roughness);
     IblEnergy e = ibl_energy(f0, F, dfg, albedo * (1.0 - metallic), g_frame.realism.x > 0.5);
 
     float3 irradiance = g_irradiance.SampleLevel(g_ibl_sampler, diffuse_n, 0.0).rgb;
+    float3 diffuse_irradiance = irradiance;
+    if (transmission > 0.0) {
+        diffuse_irradiance = lerp(irradiance,
+                                  g_irradiance.SampleLevel(g_ibl_sampler, -N, 0.0).rgb,
+                                  transmission);
+    }
     float3 R = reflect(-V, N);
     float3 prefiltered =
         g_prefiltered.SampleLevel(g_ibl_sampler, R, roughness * PREFILTER_MAX_LOD).rgb;
     float3 radiance = lerp(prefiltered * specular_occlusion, reflection.rgb, reflection.a);
-    return e.single * radiance + (e.multi + e.diffuse) * irradiance * diffuse_occlusion;
+    return e.single * radiance +
+           (e.multi * irradiance + e.diffuse * diffuse_irradiance) * diffuse_occlusion;
 }
 
 // Reconstruct world position from the pixel's screen UV + sampled depth. The
@@ -427,7 +439,14 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 energy = punctual_energy_compensation(lerp(float3(f0), base_color, metallic), dfg,
                                                  g_frame.realism.x > 0.5);
     uint   cascade = CSM_MAX_CASCADES;
-    float3 shadow = sun_visibility(coord, uint2(width, height), world_pos, n, ldir, cascade);
+    // A thin surface lit from behind is shadowed on its lit (back) side: bias
+    // the shadow lookup and the contact march along -n there, or the CSM
+    // normal offset would push the lookup behind the surface's own depth and a
+    // shadow-casting leaf would shadow itself. The front reflection is 0 then,
+    // so one lookup serves both terms.
+    const float3 n_shadow = (transmission > 0.0 && dot(n, ldir) < 0.0) ? -n : n;
+    float3 shadow =
+        sun_visibility(coord, uint2(width, height), world_pos, n_shadow, ldir, cascade);
     if (g_frame.weather_b.x > 0.5 && max(shadow.r, max(shadow.g, shadow.b)) > 0.0) {
         // Cloud shadows: the sun through the cloud layer above this point
         // (grey: composes with the coloured transmissive-caster shadow).
@@ -489,9 +508,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float4 reflection = g_frame.realism.z > 0.5 ? g_reflections.Load(int3(coord, 0))
                                                     : float4(0.0, 0.0, 0.0, 0.0);
         float3 ambient = ibl_ambient(n, diffuse_n, v, base_color, metallic, roughness, f0,
-                                     diffuse_occ, specular_occ, dfg, reflection);
+                                     diffuse_occ, specular_occ, dfg, reflection, transmission);
         color += layer_clearcoat_ibl(ambient, n, v, cc, ccr) * g_frame.ambient.w;
     } else {
+        // Uniform ambient: the transmitted share sees the same light from
+        // behind as the reflected share from the front, so no split.
         color += g_frame.ambient.rgb * base_color * diffuse_occ;
     }
     if (g_frame.csm_misc.x > 0.5) {
