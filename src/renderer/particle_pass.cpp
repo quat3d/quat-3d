@@ -43,11 +43,13 @@ constexpr std::array<rhi::BindingRequest, 6> kSortResources{{
     {"g_frame", kUniform}, {"g_emitters", kStorage}, {"g_particles", kStorage},
     {"g_alive", kStorage}, {"g_counters", kStorage}, {"g_keys", kStorage},
 }};
-constexpr std::array<rhi::BindingRequest, 12> kDrawResources{{
+constexpr std::array<rhi::BindingRequest, 17> kDrawResources{{
     {"g_frame", kUniform}, {"g_emitters", kStorage}, {"g_particles", kStorage},
     {"g_alive", kStorage}, {"g_counters", kStorage}, {"g_depth", kImage}, {"g_texture", kImage},
     {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER}, {"g_cluster_params", kUniform},
     {"g_lights", kStorage}, {"g_cluster_grid", kStorage}, {"g_cluster_indices", kStorage},
+    {"g_media", kUniform}, {"g_media_ap", kImage}, {"g_media_fog", kImage},
+    {"g_media_transmittance", kImage}, {"g_media_irradiance", kImage},
 }};
 constexpr std::array<rhi::BindingRequest, 2> kCompositeResources{{
     {"g_accum", kImage}, {"g_reveal", kImage},

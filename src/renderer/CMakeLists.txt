@@ -66,7 +66,8 @@ add_library(engine_renderer STATIC
     aerial_perspective_pass.cpp
     aerial_perspective_frame.cpp
     fog_pass.cpp
-    atmospherics_pass.cpp)
+    atmospherics_pass.cpp
+    media_binding.cpp)
 target_link_libraries(engine_renderer PUBLIC
     engine_flags engine_rhi engine_asset engine_terrain engine_weather glm::glm)
 target_include_directories(engine_renderer PUBLIC ${ENGINE_PUBLIC_INCLUDE})

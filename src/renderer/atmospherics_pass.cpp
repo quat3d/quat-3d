@@ -36,16 +36,8 @@ constexpr std::array<rhi::BindingRequest, a_count> k_bindings{{
 
 // Mirrors Atmospherics in atmospherics_composite.slang (std140, 208 bytes).
 struct AtmosphericsGpu {
-    glm::mat4 inv_view_proj{1.0F};
-    glm::vec4 camera{0.0F};
-    glm::vec4 flags{0.0F};
-    glm::vec4 scale{0.0F};
-    glm::vec4 height_fog{0.0F};
-    glm::vec4 fog_albedo{0.0F};
-    glm::vec4 sun{0.0F};
-    glm::vec4 sun_radiance{0.0F};
-    glm::vec4 ambient{0.0F};
-    glm::vec4 atmosphere{0.0F};
+    glm::mat4     inv_view_proj{1.0F};
+    MediaFrameGpu media{};
 };
 static_assert(sizeof(AtmosphericsGpu) == 208, "must match atmospherics_composite.slang");
 
@@ -110,32 +102,33 @@ AtmosphericsPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator
     return out;
 }
 
-std::expected<void, core::Error> AtmosphericsPass::add_to_graph(rhi::RenderGraph& graph,
-                                                                const AtmosphericsInputs& in) {
+std::expected<FrameMedia, core::Error>
+AtmosphericsPass::add_to_graph(rhi::RenderGraph& graph, const AtmosphericsInputs& in) {
     if (!valid()) return fail("atmospherics: not created");
     const bool has_ap = in.aerial_perspective.valid();
     const bool has_clouds = in.clouds.valid();
     const bool has_fog = in.fog.valid();
     const bool height_fog = in.height_fog && in.media.extinction > 0.0F;
-    if (!has_ap && !has_clouds && !has_fog && !height_fog) return {};
+    if (!has_ap && !has_clouds && !has_fog && !height_fog) return FrameMedia{};
     if (!in.hdr.valid() || !in.depth.valid()) return fail("atmospherics: hdr and depth required");
 
     AtmosphericsGpu c;
     c.inv_view_proj = in.inv_view_proj;
-    c.camera = glm::vec4(in.camera, 0.0F);
+    MediaFrameGpu& m = c.media;
+    m.camera = glm::vec4(in.camera, 0.0F);
     // flags.w: 0 no analytic height fog, 1 on every pixel, 2 on sky pixels
     // only (the AP volume carries it for surfaces, R26.4).
     const float analytic_fog = !height_fog ? 0.0F : (in.height_fog_sky_only && has_ap ? 2.0F : 1.0F);
-    c.flags = {flag(has_ap), flag(has_clouds), flag(has_fog), analytic_fog};
-    c.scale = {in.sky_scale * in.pre_exposure, in.pre_exposure, in.media.max_distance_m,
+    m.flags = {flag(has_ap), flag(has_clouds), flag(has_fog), analytic_fog};
+    m.scale = {in.sky_scale * in.pre_exposure, in.pre_exposure, in.media.max_distance_m,
                in.irradiance != VK_NULL_HANDLE ? in.media.ibl_intensity : 0.0F};
-    c.height_fog = {in.media.extinction, in.media.height_falloff, in.media.base_height_m,
+    m.height_fog = {in.media.extinction, in.media.height_falloff, in.media.base_height_m,
                     in.media.anisotropy};
-    c.fog_albedo = glm::vec4(in.media.albedo, 0.0F);
-    c.sun = glm::vec4(in.media.sun_to, 0.0F);
-    c.sun_radiance = glm::vec4(in.media.sun_radiance, 0.0F);
-    c.ambient = glm::vec4(in.media.ambient, 0.0F);
-    c.atmosphere = {in.transmittance != VK_NULL_HANDLE ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
+    m.fog_albedo = glm::vec4(in.media.albedo, 0.0F);
+    m.sun = glm::vec4(in.media.sun_to, 0.0F);
+    m.sun_radiance = glm::vec4(in.media.sun_radiance, 0.0F);
+    m.ambient = glm::vec4(in.media.ambient, 0.0F);
+    m.atmosphere = {in.transmittance != VK_NULL_HANDLE ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
     std::memcpy(constants_.mapped(), &c, sizeof(c));
     if (auto f = constants_.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
 
@@ -191,7 +184,15 @@ std::expected<void, core::Error> AtmosphericsPass::add_to_graph(rhi::RenderGraph
         desc.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.layout(), 0);
         vkCmdDispatch(cmd, detail::groups_of(extent.width), detail::groups_of(extent.height), 1);
     });
-    return {};
+    // The same media for what is drawn over the composite (R26.4).
+    FrameMedia out;
+    out.aerial_perspective = has_ap ? in.aerial_perspective : rhi::ResourceHandle{};
+    out.fog = has_fog ? in.fog : rhi::ResourceHandle{};
+    out.frame = c.media;
+    out.frame.flags.y = 0.0F; // no clouds in front of surfaces drawn later
+    out.irradiance = in.irradiance;
+    out.transmittance = in.transmittance;
+    return out;
 }
 
 } // namespace engine::renderer

@@ -47,4 +47,8 @@ void FrameRenderer::add_volumetrics(engine::rhi::RenderGraph& graph, const Frame
     }
 }
 
+engine::renderer::FrameMedia FrameRenderer::frame_media() const {
+    return volumetrics_ ? volumetrics_->frame_media() : engine::renderer::FrameMedia{};
+}
+
 } // namespace quat::app

@@ -4,11 +4,13 @@
 // particle_draw.cpp (draw passes): the pass state and the draw entry point.
 
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
 #include "engine/renderer/light_cull_pass.hpp"
 #include "engine/renderer/particle_pass.hpp"
+#include "media_binding.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
@@ -37,6 +39,7 @@ struct ParticleSlot {
     rhi::DescriptorBuffer              sort_set;
     rhi::DescriptorBuffer              composite_set;
     std::vector<rhi::DescriptorBuffer> draw_sets; // one per drawn emitter (its texture)
+    std::shared_ptr<detail::MediaBinding> media;  // R26.4: created on the first draw
 };
 
 // Heap-held so descriptor buffers' pointers to the layouts stay valid when

@@ -19,6 +19,7 @@
 
 #include "engine/core/error.hpp"
 #include "engine/renderer/fog_pass.hpp"
+#include "engine/renderer/media_frame.hpp"
 #include "engine/renderer/volumetric_cloud_pass.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -68,9 +69,10 @@ public:
     [[nodiscard]] bool valid() const { return pipeline_.handle() != VK_NULL_HANDLE; }
 
     // Declares the composite. Does nothing (and succeeds) when no input is
-    // valid and the height fog is off.
-    [[nodiscard]] std::expected<void, core::Error> add_to_graph(rhi::RenderGraph& graph,
-                                                                const AtmosphericsInputs& in);
+    // valid and the height fog is off. Returns the frame's media for the
+    // passes drawn over the composite (transparents, particles; R26.4).
+    [[nodiscard]] std::expected<FrameMedia, core::Error> add_to_graph(rhi::RenderGraph& graph,
+                                                                      const AtmosphericsInputs& in);
 
 private:
     struct Fallbacks;

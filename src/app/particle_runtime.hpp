@@ -56,6 +56,7 @@ struct ParticleFrameInputs {
     engine::renderer::DirectionalLightParams     sun{};
     VkExtent2D                                   extent{0, 0};
     float                                        sim_dt = 0.0F; // 0 = paused
+    engine::renderer::FrameMedia                 media{};       // R26.4: haze in front
 };
 
 class ParticleRuntime {

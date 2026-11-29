@@ -14,10 +14,16 @@
 //                       (R16F, ZERO, ONE_MINUS_SRC_COLOR) for the composite.
 // Depth is tested read-only against the scene, so particles hide behind
 // geometry and never occlude each other.
+//
+// R26.4: each corner takes the frame's participating media in front of it
+// (lib/media.slang: aerial perspective, fog), per vertex as Hillaire 2020
+// suggests for particles. Alpha particles become L T + S; additive ones,
+// light added on top of what is already hazed, only L T.
 
 import particle_common;
 import clustered_lights;
 import instancing; // instance_index(): Vulkan InstanceIndex (no DrawParameters)
+import media;
 
 ConstantBuffer<ParticleFrame> g_frame;
 StructuredBuffer<Emitter>     g_emitters;
@@ -31,6 +37,11 @@ ConstantBuffer<ClusterParams> g_cluster_params;
 StructuredBuffer<GpuLight>    g_lights;
 StructuredBuffer<uint2>       g_cluster_grid;
 StructuredBuffer<uint>        g_cluster_indices;
+ConstantBuffer<MediaFrame>    g_media;
+Texture3D                     g_media_ap;
+Texture3D                     g_media_fog;
+Texture2D                     g_media_transmittance;
+TextureCube                   g_media_irradiance;
 
 // Mirrors engine::renderer ParticlePush (particle_pass.cpp).
 struct PushConstants {
@@ -49,6 +60,7 @@ struct VsOut {
     float4 color : COLOR0;                     // rgb light (premultiplied by nothing), a alpha
     float  view_depth : TEXCOORD1;
     nointerpolation float frame_blend : TEXCOORD2;
+    float4 media : TEXCOORD3; // rgb in-scattering in front of the corner, a transmittance
 }
 
 // Light arriving at a world position from the clustered lights.
@@ -123,6 +135,9 @@ VsOut vertex_main(uint vertex_id : SV_VertexID) {
         rgb *= e.render.y;
     }
     o.color = float4(rgb, color.a);
+    float2 screen_uv = saturate(o.position.xy / max(o.position.w, 1e-4) * 0.5 + 0.5);
+    o.media = media_in_front(g_media, g_media_ap, g_media_fog, g_media_irradiance,
+                             g_media_transmittance, g_sampler, screen_uv, world_pos);
     return o;
 }
 
@@ -146,7 +161,7 @@ float4 shade(VsOut input) {
 [shader("fragment")]
 float4 fragment_additive(VsOut input) : SV_Target0 {
     float4 s = shade(input);
-    return float4(s.rgb * s.a, 0.0);
+    return float4(s.rgb * input.media.a * s.a, 0.0);
 }
 
 struct WboitOut {
@@ -157,6 +172,7 @@ struct WboitOut {
 [shader("fragment")]
 WboitOut fragment_wboit(VsOut input) {
     float4 s = shade(input);
+    s.rgb = s.rgb * input.media.a + input.media.rgb;
     float z = input.view_depth / 5.0;
     float far = input.view_depth / 200.0;
     float far2 = far * far;

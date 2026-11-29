@@ -102,6 +102,7 @@ std::expected<void, engine::core::Error>
 VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t slot,
                                  const VolumetricsFrame& in, int march_steps) {
     QUAT_ZONE_N("volumetrics");
+    media_ = {};
     if (slot >= k_slots) return std::unexpected(engine::core::Error{"volumetrics: bad slot"});
     Slot& s = slots_[slot];
     const glm::mat4 inv_vp = glm::inverse(in.view_proj);
@@ -229,7 +230,10 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
         if (!volume) return std::unexpected(volume.error());
         comp.fog = *volume;
     }
-    return s.composite.add_to_graph(graph, comp);
+    auto composited = s.composite.add_to_graph(graph, comp);
+    if (!composited) return std::unexpected(composited.error());
+    media_ = *composited;
+    return {};
 }
 
 } // namespace quat::app

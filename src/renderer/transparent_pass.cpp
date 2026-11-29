@@ -11,6 +11,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "media_binding.hpp"
 
 namespace engine::renderer {
 
@@ -25,10 +26,12 @@ constexpr VkShaderStageFlags kMaterialStages = VK_SHADER_STAGE_FRAGMENT_BIT;
 // Material (uniform params at 0, five textures at 1..5, sampler at 6), the
 // scene-colour mip chain at 7 + its sampler at 8 (glass transmission), the
 // IBL maps at 9..12 (environment reflection on glass), the volume
-// thickness texture at 13 and the clustered lights at 14..17.
+// thickness texture at 13, the clustered lights at 14..17 and the frame's
+// participating media at 18..21 (R26.4; the fog's IBL cube is the one at 9).
 constexpr std::uint32_t kClusterBinding = 14;
+constexpr detail::MediaSlots kMediaSlots{18, 19, 20, 21, 9};
 
-[[nodiscard]] std::array<rhi::DescriptorBinding, 18> material_bindings() {
+[[nodiscard]] std::array<rhi::DescriptorBinding, 22> material_bindings() {
     using rhi::DescriptorBinding;
     const auto clusters = clustered_light_bindings(kClusterBinding, kMaterialStages);
     return {{
@@ -47,6 +50,10 @@ constexpr std::uint32_t kClusterBinding = 14;
         {0, 12, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kMaterialStages},
         {0, 13, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
         clusters[0], clusters[1], clusters[2], clusters[3],
+        {0, 18, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kMaterialStages},
+        {0, 19, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
+        {0, 20, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
+        {0, 21, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
     }};
 }
 
@@ -92,6 +99,10 @@ TransparentPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!out.db_fns_.valid()) {
         return fail("transparent pass: descriptor buffer functions unavailable");
     }
+
+    auto media = detail::MediaBinding::create(device, allocator);
+    if (!media) return std::unexpected(media.error());
+    out.media_ = std::move(*media);
 
     const auto bindings = material_bindings();
     auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, bindings);
@@ -232,9 +243,9 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
                               const glm::mat4& view_proj, const DirectionalLightParams& light,
                               const glm::vec3& camera_pos, std::span<const DrawItem> draws,
                               IblViewSet ibl, const ClusteredLights& lights,
-                              float ibl_intensity) {
+                              float ibl_intensity, const FrameMedia& media) {
     return add_to_graph(graph, hdr, depth, extent, view_proj, light, camera_pos,
-                        unbatched_draws(draws), ibl, lights, ibl_intensity);
+                        unbatched_draws(draws), ibl, lights, ibl_intensity, media);
 }
 
 std::expected<void, core::Error>
@@ -243,7 +254,7 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
                               const glm::mat4& view_proj, const DirectionalLightParams& light,
                               const glm::vec3& camera_pos, const InstancedDrawList& list,
                               IblViewSet ibl, const ClusteredLights& lights,
-                              float ibl_intensity) {
+                              float ibl_intensity, const FrameMedia& media) {
     frame_descriptors_.clear();
     frame_draws_.clear();
 
@@ -326,6 +337,19 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
             fd.instance_count = ranges[mirrored][1];
             fd.cull_mode = transparent_cull_mode(double_sided, mirrored != 0);
             frame_draws_.push_back(fd);
+        }
+    }
+
+    // The media in front of what this pass draws (R26.4): the same aerial
+    // perspective and fog the composite gave the opaque image behind it.
+    detail::MediaBinding::Frame media_frame{};
+    const bool with_media = !frame_draws_.empty();
+    if (with_media) {
+        auto mf = media_->prepare(graph, media);
+        if (!mf) return std::unexpected(mf.error());
+        media_frame = *mf;
+        for (rhi::DescriptorBuffer& d : frame_descriptors_) {
+            media_->write_static(d, kMediaSlots, media_frame);
         }
     }
 
@@ -420,8 +444,14 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
     }
     // Cluster lists written by the cull compute pass, read per fragment.
     read_clustered_lights(pass, lights, rhi::ResourceUsage::buffer_read_fragment);
-    pass.execute([this, hdr, depth, extent, push](rhi::PassContext& ctx) {
+    if (with_media) detail::MediaBinding::declare(pass, media_frame, rhi::ResourceUsage::sampled);
+    pass.execute([this, hdr, depth, extent, push, with_media, media_frame](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
+        if (with_media) {
+            for (rhi::DescriptorBuffer& d : frame_descriptors_) {
+                detail::MediaBinding::write_volumes(d, kMediaSlots, media_frame, ctx);
+            }
+        }
         const rhi::ResourceBinding color = ctx.resolve(hdr);
         const rhi::ResourceBinding depth_b = ctx.resolve(depth);
 

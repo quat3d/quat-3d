@@ -10,12 +10,17 @@
 // fragment loops only over its froxel's list from the light_cull pass.
 // Material textures are bound explicitly (b0..6) so the scene-colour snapshot
 // (b7..8), IBL maps (b9..12) and clustered lights (b14..17) can share set 0.
+// The frame's participating media (b18..21, lib/media.slang; R26.4) go in
+// front of every surface, as the composite put them in front of the opaque
+// image: blended surfaces take L T + S, glass only on the light it does not
+// transmit (the background it refracts is already hazed).
 
 import instancing;
 import material; // PbrMaterialParams, MATERIAL_* flags, material_transform_uv
 import clustered_lights;
 import pbr;
 import hdr;
+import media;
 
 // Prefiltered specular cubemap mip count - 1. Must match ibl_pass.cpp.
 static const float PREFILTER_MAX_LOD = 4.0;
@@ -53,6 +58,18 @@ struct PushConstants {
 [[vk::binding(15)]] StructuredBuffer<GpuLight>    g_lights;
 [[vk::binding(16)]] StructuredBuffer<uint2>       g_cluster_grid;    // offset, count
 [[vk::binding(17)]] StructuredBuffer<uint>        g_cluster_indices;
+[[vk::binding(18)]] ConstantBuffer<MediaFrame>    g_media;
+[[vk::binding(19)]] Texture3D                     g_media_ap;
+[[vk::binding(20)]] Texture3D                     g_media_fog;
+[[vk::binding(21)]] Texture2D                     g_media_transmittance;
+
+// The media between the camera and this fragment (rgb in-scattering, a
+// transmittance).
+float4 media_at(VsOut input) {
+    float2 uv = input.clip.xy / float2(pc.light_direction.w, pc.ambient.w);
+    return media_in_front(g_media, g_media_ap, g_media_fog, g_irradiance, g_media_transmittance,
+                          g_ibl_sampler, uv, input.world_pos);
+}
 
 struct VsIn {
     float3 position : POSITION;
@@ -238,12 +255,20 @@ float4 fragment_main(VsOut input) : SV_Target0 {
         float3 irradiance =
             g_irradiance.SampleLevel(g_ibl_sampler, world_n, 0.0).rgb * pc.camera_pos.w;
         float3 diffuse = irradiance * albedo * occ;
-        float3 base_diffuse = lerp(diffuse, transmitted, g_params.transmission_factor);
 
         float3 point_spec = clustered_lighting(input.world_pos, world_n, V, albedo, metallic,
                                                roughness, f0, true);
 
-        float3 color = (1.0 - F) * base_diffuse + spec_ibl + sun_spec + point_spec + emissive;
+        // The refracted background already holds the media in front of it;
+        // the light the glass itself sends (reflection, diffuse, emission)
+        // takes them now, and the in-scattering covers what the transmitted
+        // part does not already carry.
+        float3 through = (1.0 - F) * g_params.transmission_factor * transmitted;
+        float3 own = (1.0 - F) * diffuse * (1.0 - g_params.transmission_factor) +
+                     spec_ibl + sun_spec + point_spec + emissive;
+        float4 m = media_at(input);
+        float cover = 1.0 - saturate((1.0 - max(F.r, max(F.g, F.b))) * g_params.transmission_factor);
+        float3 color = through + own * m.a + m.rgb * cover;
         return float4(hdr_store(color), 1.0); // background already composited
     }
 
@@ -252,5 +277,6 @@ float4 fragment_main(VsOut input) : SV_Target0 {
     lit += clustered_lighting(input.world_pos, world_n, V, albedo, metallic, roughness,
                               float3(0.04, 0.04, 0.04), false);
     float3 ambient = pc.ambient.rgb * albedo * occ;
-    return float4(hdr_store(lit + ambient + emissive), alpha);
+    float4 m = media_at(input);
+    return float4(hdr_store((lit + ambient + emissive) * m.a + m.rgb), alpha);
 }

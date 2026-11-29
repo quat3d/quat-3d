@@ -486,7 +486,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
         if (auto r = fr.transparent.add_to_graph(graph, *hdr, gbuffer->depth, render_extent,
                                                  fs.jittered_vp, fs.light, cam.position,
                                                  fs.transparent_draws, ibl_views, clustered,
-                                                 settings.ibl.intensity);
+                                                 settings.ibl.intensity, frame_media());
             !r) {
             std::fprintf(stderr, "[fatal] transparent pass: %s\n", r.error().message.c_str());
             return false;
@@ -498,7 +498,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     if (in.particles != nullptr) {
         in.particles->add_to_graph(graph, *in.registry,
                                    {frame_, &*gbuffer, *hdr, &clustered, &cam, fs.jittered_vp,
-                                    fs.light, render_extent, in.sim_dt});
+                                    fs.light, render_extent, in.sim_dt, frame_media()});
     }
     // R21: this frame's lit HDR is what next frame's reflections show.
     add_reflection_color(graph, *hdr);

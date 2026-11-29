@@ -407,6 +407,9 @@ private:
                          const engine::renderer::ClusteredLights& lights,
                          const engine::renderer::IblViewSet& ibl,
                          const entt::registry* registry);
+    // The media add_volumetrics composited this frame (none without
+    // volumetrics), for the passes drawn over the composite (R26.4).
+    [[nodiscard]] engine::renderer::FrameMedia frame_media() const;
     // The editor's R12 settings (defaults in headless builds).
     [[nodiscard]] engine::renderer::CsmSettings current_csm() const;
     [[nodiscard]] engine::renderer::GtaoSettings current_gtao() const;

@@ -10,6 +10,7 @@
 
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/rhi/device.hpp"
+#include "media_binding.hpp"
 #include "particle_internal.hpp"
 
 namespace engine::renderer {
@@ -19,7 +20,9 @@ namespace {
 // particle_draw.slang's resources, in ParticlePass's request order.
 enum DrawSlot : std::uint8_t { d_frame, d_emitters, d_particles, d_alive, d_counters, d_depth,
                                d_texture,
-                               d_sampler, d_cluster_params, d_lights, d_grid, d_indices };
+                               d_sampler, d_cluster_params, d_lights, d_grid, d_indices,
+                               d_media, d_media_ap, d_media_fog, d_media_transmittance,
+                               d_media_irradiance };
 enum CompositeSlot : std::uint8_t { c_accum, c_reveal };
 
 constexpr VkShaderStageFlags kDrawStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -96,6 +99,18 @@ declare_particle_draws(ParticlePass::State& s, ParticleSlot& slot, rhi::RenderGr
     const ClusteredLightBuffers lights =
         targets.lights.valid() ? targets.lights.buffers : s.empty_lights.buffers();
     const auto& b = s.draw_slots;
+    // R26.4: the frame's media in front of the particles.
+    if (!slot.media) {
+        auto media = detail::MediaBinding::create(*s.device, *s.allocator);
+        if (!media) return std::unexpected(media.error());
+        slot.media = std::move(*media);
+    }
+    auto media = slot.media->prepare(graph, targets.media);
+    if (!media) return std::unexpected(media.error());
+    const detail::MediaBinding::Frame media_frame = *media;
+    const detail::MediaSlots media_slots{b[d_media].binding, b[d_media_ap].binding,
+                                         b[d_media_fog].binding, b[d_media_transmittance].binding,
+                                         b[d_media_irradiance].binding};
     const VkDeviceSize pool = s.pool;
     const VkDevice vk = s.device->handle();
     for (std::uint32_t i = 0; i < context.emitter_count; ++i) {
@@ -115,6 +130,7 @@ declare_particle_draws(ParticlePass::State& s, ParticleSlot& slot, rhi::RenderGr
         set.write_storage_buffer(b[d_lights].binding, lights.lights, lights.lights_size);
         set.write_storage_buffer(b[d_grid].binding, lights.grid, lights.grid_size);
         set.write_storage_buffer(b[d_indices].binding, lights.indices, lights.indices_size);
+        slot.media->write_static(set, media_slots, media_frame);
     }
     for (const auto* list : {&alpha, &additive}) {
         for (const EmitterDraw& item : *list) {
@@ -131,10 +147,12 @@ declare_particle_draws(ParticlePass::State& s, ParticleSlot& slot, rhi::RenderGr
             .reads(context.draw_args, U::buffer_read_indirect)
             .reads(targets.depth, U::depth_read);
         read_clustered_lights(pass, targets.lights, U::buffer_read_vertex);
+        detail::MediaBinding::declare(pass, media_frame, U::sampled_graphics);
     };
     // Records `items` with `pipeline` inside an active rendering scope.
     const auto record = [state = &s, sets = &slot.draw_sets, depth = targets.depth,
-                         args = context.draw_args](rhi::PassContext& ctx,
+                         args = context.draw_args, media_frame,
+                         media_slots](rhi::PassContext& ctx,
                                                    const rhi::ManagedPipeline& pipeline,
                                                    const std::vector<EmitterDraw>& items) {
         const VkCommandBuffer cmd = ctx.cmd();
@@ -146,6 +164,7 @@ declare_particle_draws(ParticlePass::State& s, ParticleSlot& slot, rhi::RenderGr
             rhi::DescriptorBuffer& set = (*sets)[item.emitter];
             set.write_sampled_image(state->draw_slots[d_depth].binding, depth_view,
                                     VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL);
+            detail::MediaBinding::write_volumes(set, media_slots, media_frame, ctx);
             set.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.layout(), 0);
             const ParticlePush push{item.emitter, 0, 0, 0};
             vkCmdPushConstants(cmd, pipeline.layout(), kDrawStages, 0, sizeof(push), &push);

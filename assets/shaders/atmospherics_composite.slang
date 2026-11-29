@@ -19,20 +19,13 @@ import aerial_perspective;
 import atmosphere;
 import fog;
 import hdr; // hdr_store
+import media;
 
-// std140, 208 bytes; engine::renderer::AtmosphericsGpu.
+// std140, 208 bytes; engine::renderer::AtmosphericsGpu. The media terms are
+// lib/media.slang's MediaFrame, shared with the transparents and particles.
 struct Atmospherics {
-    float4 inv_view_proj[4]; // clip -> world (jittered, as the HDR was rendered)
-    float4 camera;           // xyz world (m), w unused
-    float4 flags;            // x aerial perspective, y clouds, z froxel fog,
-                             // w analytic height fog (1 every pixel, 2 sky pixels only)
-    float4 scale;            // x sky-unit -> HDR scale (incl. pre-exposure), y pre-exposure, z fog far (m), w IBL intensity
-    float4 height_fog;       // as FogFrame.height_fog
-    float4 fog_albedo;       // rgb albedo
-    float4 sun;              // xyz unit toward the light, w unused
-    float4 sun_radiance;     // rgb (scene units)
-    float4 ambient;          // rgb flat ambient radiance
-    float4 atmosphere;       // x: 1 = the sun reaches the fog through the transmittance LUT
+    float4     inv_view_proj[4]; // clip -> world (jittered, as the HDR was rendered)
+    MediaFrame media;
 }
 ConstantBuffer<Atmospherics> g_comp;
 
@@ -50,24 +43,6 @@ float4 mul_cols4(float4 cols[4], float4 v) {
     return cols[0] * v.x + cols[1] * v.y + cols[2] * v.z + cols[3] * v.w;
 }
 
-// The exponential height fog in closed form along `dir` to `dist` (m),
-// beyond the froxel grid when it runs: rgb in-scattered radiance
-// (pre-exposed), a transmittance.
-float4 analytic_height_fog(float3 dir, float dist, float far_m) {
-    float t0 = g_comp.flags.z > 0.5 ? far_m : 0.0;
-    float t1 = min(dist, 2.0e5);
-    float tau = height_fog_optical_depth(g_comp.height_fog, g_comp.camera.y, dir.y, t0, t1);
-    if (tau <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
-    float trans = exp(-tau);
-    float3 sun_rad = g_comp.sun_radiance.rgb;
-    if (g_comp.atmosphere.x > 0.5) {
-        sun_rad *= fog_sun_transmittance(g_transmittance, g_linear, g_comp.sun.y);
-    }
-    float3 lin = fog_ambient(g_irradiance, g_linear, g_comp.ambient.rgb, g_comp.scale.w) +
-                 sun_rad * fog_hg_phase(dot(dir, g_comp.sun.xyz), g_comp.height_fog.w);
-    return float4(g_comp.fog_albedo.rgb * lin * (1.0 - trans) * g_comp.scale.y, trans);
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void compute_main(uint3 tid : SV_DispatchThreadID) {
@@ -80,25 +55,26 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float depth = g_depth.Load(int3(coord, 0)).r;
     bool sky = depth >= 1.0;
     float4 far_h = mul_cols4(g_comp.inv_view_proj, float4(uv * 2.0 - 1.0, sky ? 1.0 : depth, 1.0));
-    float3 to_p = far_h.xyz / far_h.w - g_comp.camera.xyz;
+    float3 to_p = far_h.xyz / far_h.w - g_comp.media.camera.xyz;
     float dist = sky ? 1.0e9 : length(to_p);
     float3 dir = normalize(to_p);
     float3 col = g_hdr[coord].rgb;
-    float sky_scale = g_comp.scale.x;
+    float sky_scale = g_comp.media.scale.x;
 
-    if (g_comp.flags.x > 0.5 && !sky) {
+    if (g_comp.media.flags.x > 0.5 && !sky) {
         float4 ap = sample_aerial_perspective(g_ap, g_linear, uv, dist * 0.001);
         col = col * ap.a + ap.rgb * sky_scale;
     }
-    float far_m = g_comp.scale.z;
-    bool analytic = g_comp.flags.w > 0.5 && (sky || g_comp.flags.w < 1.5);
-    float4 hf = analytic ? analytic_height_fog(dir, dist, far_m) : float4(0.0, 0.0, 0.0, 1.0);
+    float far_m = g_comp.media.scale.z;
+    bool analytic = g_comp.media.flags.w > 0.5 && (sky || g_comp.media.flags.w < 1.5);
+    float4 hf = analytic ? media_analytic_height_fog(g_comp.media, g_irradiance, g_transmittance, g_linear,
+                                                       dir, dist) : float4(0.0, 0.0, 0.0, 1.0);
     // Sky pixels with the fog in the AP volume (flags.w = 2): the clouds
     // carry the fog in front of them through that volume, so the fog goes
     // over the sky first and the clouds over it, (sky T + S) cT + L_c.
-    bool fog_before_clouds = sky && g_comp.flags.w > 1.5;
+    bool fog_before_clouds = sky && g_comp.media.flags.w > 1.5;
     if (analytic && fog_before_clouds) col = col * hf.a + hf.rgb;
-    if (g_comp.flags.y > 0.5) {
+    if (g_comp.media.flags.y > 0.5) {
         float cloud_km = g_cloud_depth.SampleLevel(g_linear, uv, 0.0).r;
         if (sky || cloud_km * 1000.0 < dist) {
             float4 c = g_cloud.SampleLevel(g_linear, uv, 0.0);
@@ -106,7 +82,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         }
     }
     if (analytic && !fog_before_clouds) col = col * hf.a + hf.rgb;
-    if (g_comp.flags.z > 0.5) {
+    if (g_comp.media.flags.z > 0.5) {
         float4 f = sample_fog(g_fog, g_linear, uv, dist, far_m);
         col = col * f.a + f.rgb; // pre-exposed by the integration
     }
