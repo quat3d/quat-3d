@@ -127,9 +127,20 @@ submit_blocking(const rhi::Device& device, const char* what,
     VkCommandBufferBeginInfo bi{};
     bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &bi);
+    if (vkBeginCommandBuffer(cmd, &bi) != VK_SUCCESS) {
+        vkDestroyCommandPool(device.handle(), pool, nullptr);
+        return fail("vkBeginCommandBuffer failed");
+    }
     record(cmd);
-    vkEndCommandBuffer(cmd);
+    // MoltenVK reports encoding failures (e.g. a compute pipeline whose MSL
+    // did not compile, whose dispatches are then skipped) through the result
+    // of vkEndCommandBuffer.
+    if (const VkResult end = vkEndCommandBuffer(cmd); end != VK_SUCCESS) {
+        vkDestroyCommandPool(device.handle(), pool, nullptr);
+        return std::unexpected(core::Error{std::string(what) +
+                                           ": vkEndCommandBuffer failed (VkResult " +
+                                           std::to_string(static_cast<int>(end)) + ")"});
+    }
     VkCommandBufferSubmitInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
     ci.commandBuffer = cmd;

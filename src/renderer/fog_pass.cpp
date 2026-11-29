@@ -1,6 +1,7 @@
 #include "engine/renderer/fog_pass.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -110,6 +111,48 @@ float fog_slice_depth(float w, float far_m) {
 float fog_slice_w(float depth_m, float far_m) {
     return std::log2(std::max(depth_m, 0.0F) / fog_depth_offset_m + 1.0F) /
            std::log2(far_m / fog_depth_offset_m + 1.0F);
+}
+
+std::vector<FogVolumeGpu> select_fog_volumes(std::span<const FogVolumeCandidate> candidates,
+                                             const glm::mat4& view_proj, const glm::vec3& camera,
+                                             float max_distance_m) {
+    // Frustum planes from the view-projection's rows (Gribb & Hartmann 2001;
+    // clip depth [0, 1]: near is row 2 alone). Inside when dot(n, p) + d >= 0.
+    const glm::mat4 m = glm::transpose(view_proj);
+    const std::array<glm::vec4, 6> planes{m[3] + m[0], m[3] - m[0], m[3] + m[1],
+                                          m[3] - m[1], m[2],        m[3] - m[2]};
+    struct Ranked {
+        float        near_m;
+        FogVolumeGpu gpu;
+    };
+    std::vector<Ranked> kept;
+    kept.reserve(candidates.size());
+    for (const FogVolumeCandidate& c : candidates) {
+        const glm::vec3 centre(c.world[3]);
+        // The unit volume lies within |x|, |y|, |z| <= 1: its image within
+        // the sum of the axis lengths of the centre.
+        const float radius = glm::length(glm::vec3(c.world[0])) +
+                             glm::length(glm::vec3(c.world[1])) +
+                             glm::length(glm::vec3(c.world[2]));
+        const float near_m = std::max(glm::length(centre - camera) - radius, 0.0F);
+        if (!(near_m <= max_distance_m)) continue;
+        bool outside = false;
+        for (const glm::vec4& p : planes) {
+            const float len = glm::length(glm::vec3(p));
+            if (len > 0.0F && glm::dot(glm::vec3(p), centre) + p.w < -radius * len) outside = true;
+        }
+        if (outside && near_m > 0.0F) continue;
+        kept.push_back({near_m, c.gpu});
+    }
+    std::stable_sort(kept.begin(), kept.end(),
+                     [](const Ranked& a, const Ranked& b) { return a.near_m < b.near_m; });
+    std::vector<FogVolumeGpu> out;
+    out.reserve(std::min<std::size_t>(kept.size(), fog_max_volumes));
+    for (const Ranked& r : kept) {
+        if (out.size() >= fog_max_volumes) break;
+        out.push_back(r.gpu);
+    }
+    return out;
 }
 
 FogVolumeGpu make_fog_volume(const glm::mat4& world, bool ellipsoid, float extinction,

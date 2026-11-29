@@ -116,8 +116,7 @@ std::expected<glm::vec3, Error> furnace_pixel(quat::test::GpuContext& g, Furnace
     tuning.horizon_occlusion = horizon_occlusion; // off: the furnace measures the BRDF alone
     auto hdr = f.lighting->add_to_graph(graph, *targets, k_extent, light, glm::mat4(1.0F),
                                         glm::vec3(0.0F, 0.0F, 1.0F), {}, {}, /*enable_sky=*/true,
-                                        f.env->views(), VK_NULL_HANDLE, VK_NULL_HANDLE, {},
-                                        tuning);
+                                        f.env->views(), VK_NULL_HANDLE, VK_NULL_HANDLE, tuning);
     if (!hdr) return std::unexpected(hdr.error());
     auto image = quat::test::render_to_host(g, graph, *hdr, k_extent, 8);
     if (!image) return std::unexpected(image.error());
@@ -240,7 +239,7 @@ TEST(GpuSpecularEnergy, HdriSunDiscCarriesTheSunsIrradiance) {
         auto hdr = f->lighting->add_to_graph(graph, *targets, k_extent, light, glm::mat4(1.0F),
                                              glm::vec3(0.0F, 0.0F, -1.0F), occlusion, {},
                                              /*enable_sky=*/true, f->env->views(), VK_NULL_HANDLE,
-                                             VK_NULL_HANDLE, {}, tuning);
+                                             VK_NULL_HANDLE, tuning);
         if (!hdr) return std::unexpected(hdr.error());
         return quat::test::render_to_host(*g, graph, *hdr, k_extent, 8);
     };

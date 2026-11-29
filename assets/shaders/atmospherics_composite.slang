@@ -64,26 +64,46 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float4 ap = sample_aerial_perspective(g_ap, g_linear, uv, dist * 0.001);
         col = col * ap.a + ap.rgb;
     }
+    // The analytic height fog beyond the froxel grid covers [fog_t0, fog_t1]
+    // (to the surface, or to where the ray meets the planet). A cloud in
+    // front of the surface splits it: the part behind the cloud is applied
+    // before the cloud, the part in front after it, so fog behind a cloud
+    // never veils it.
     float far_m = g_comp.media.scale.z;
     bool analytic = g_comp.media.flags.w > 0.5 && (sky || g_comp.media.flags.w < 1.5);
-    float4 hf = analytic ? media_analytic_height_fog(g_comp.media, g_irradiance, g_transmittance, g_linear,
-                                                       dir, dist) : float4(0.0, 0.0, 0.0, 1.0);
     // Sky pixels with the fog in the AP volume (flags.w = 2): the clouds
     // carry the fog in front of them through that volume, so the fog goes
-    // over the sky first and the clouds over it, (sky T + S) cT + L_c, and
-    // the fog sits at its depth behind the air in front of it.
+    // over the sky first, at its depth behind the air in front of it, and
+    // the clouds over it: (sky T + S) cT + L_c.
     bool fog_before_clouds = sky && g_comp.media.flags.w > 1.5;
-    if (analytic && fog_before_clouds) {
-        col = media_fog_over_sky(g_comp.media, g_ap, g_linear, uv, dir, col, hf);
-    }
+    float fog_t0 = g_comp.media.flags.z > 0.5 ? far_m : 0.0;
+    float fog_t1 = min(dist, media_ground_distance_m(g_comp.media, dir.y));
+    bool cloud = false;
+    float4 c = float4(0.0, 0.0, 0.0, 1.0);
+    float cloud_m = fog_t1;
     if (g_comp.media.flags.y > 0.5) {
         float cloud_km = g_cloud_depth.SampleLevel(g_linear, uv, 0.0).r;
         if (sky || cloud_km * 1000.0 < dist) {
-            float4 c = g_cloud.SampleLevel(g_linear, uv, 0.0);
-            col = col * c.a + c.rgb;
+            cloud = true;
+            c = g_cloud.SampleLevel(g_linear, uv, 0.0);
+            cloud_m = clamp(cloud_km * 1000.0, fog_t0, fog_t1);
         }
     }
-    if (analytic && !fog_before_clouds) col = col * hf.a + hf.rgb;
+    if (analytic && fog_before_clouds) {
+        float4 hf = media_analytic_height_fog(g_comp.media, g_irradiance, g_transmittance,
+                                              g_linear, dir, dist);
+        col = media_fog_over_sky(g_comp.media, g_ap, g_linear, uv, dir, col, hf);
+    } else if (analytic && cloud) {
+        float4 hf = media_analytic_height_fog_range(g_comp.media, g_irradiance, g_transmittance,
+                                                    g_linear, dir, cloud_m, fog_t1);
+        col = col * hf.a + hf.rgb;
+    }
+    if (cloud) col = col * c.a + c.rgb;
+    if (analytic && !fog_before_clouds) {
+        float4 hf = media_analytic_height_fog_range(g_comp.media, g_irradiance, g_transmittance,
+                                                    g_linear, dir, fog_t0, cloud_m);
+        col = col * hf.a + hf.rgb;
+    }
     if (g_comp.media.flags.z > 0.5) {
         float4 f = sample_fog(g_fog, g_linear, uv, dist, far_m);
         col = col * f.a + f.rgb;

@@ -49,8 +49,9 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   What survives is renormalised, so cores are optically thick (dark bases)
   whatever the coverage. Curl-distorted detail erodes the edges (wisps at
   the base, billows at the top). A closing sky turns toward
-  layered cloud; rain clouds are thicker. A thin **cirrus** layer (single
-  scattering of a slab) sits at `cirrus_altitude_km`.
+  layered cloud; rain clouds are thicker. A thin **cirrus** layer sits at
+  `cirrus_altitude_km`, lit by the single scattering a slab transmits
+  (Chandrasekhar 1960: light above, viewer below).
 - **Light**: energy-conserving integration of each step, a dual-lobe
   Henyey-Greenstein phase function, multiple scattering by Wrenninge's
   octaves, the sky's ambient light. The **sun and the moon** (R22.1
@@ -202,7 +203,8 @@ the analytic transmittance, or the device's read-back LUTs.
   and height falloff. In scene files, `scene.*` remote calls, Lua and the
   editor it is the `fog_volume` component: `shape` (`box` / `ellipsoid`),
   `density` (0..1 /m), `albedo` (rgb), `edge_fade` (0..1) and
-  `height_falloff` (0..20).
+  `height_falloff` (0..20). Each frame the volumes whose bounds are in view and
+  within `fog.max_distance_m` are kept, nearest first, up to 64.
 - **Light**: the directional light through the cascaded shadow map and the
   cloud shadow map (light shafts), the clustered point and spot lights of
   R10.1 (each froxel reads its cluster's list), the sky's ambient (the IBL

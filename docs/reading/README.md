@@ -55,7 +55,7 @@ If you read only a few things, read these. They underpin most of the engine.
 | ✅ | **ECS back and forth** (series) — Caini (author of entt), 2019. [part 1](https://skypjack.github.io/2019-02-14-ecs-baf-part-1/) | ECS on entt: `src/scene/` |
 | 🔧 | **GPU-Driven Rendering Pipelines** — Haar & Aaltonen, SIGGRAPH 2015. [PDF](https://advances.realtimerendering.com/s2015/aaltonenhaar_siggraph2015_combined_final_footer_220dpi.pdf) | Per-view GPU instance culling with compacted visible lists and indirect draws (R6 / R9.4): `assets/shaders/instance_cull.slang`, `src/renderer/instance_cull_pass.cpp`; two-pass Hi-Z occlusion next. R5 GPU-driven rendering |
 | 🔧 | **Shadow Caster Culling for Efficient Shadow Mapping** — Bittner, Mattausch, Silvennoinen & Wimmer, I3D 2011. [paper](https://www.cg.tuwien.ac.at/research/publications/2011/bittner-2011-scc/) | Per-cascade receiver-slice caster culling (the receiver-volume form, without the visibility mask): `src/renderer/instance_cull.cpp`, `assets/shaders/instance_cull.slang` |
-| 🔧 | **Fast Extraction of Viewing Frustum Planes from the World-View-Projection Matrix** — Gribb & Hartmann, 2001. [PDF](https://www.gamedevs.org/uploads/fast-extraction-viewing-frustum-planes-from-world-view-projection-matrix.pdf) | Camera and shadow-cascade cull planes: `src/renderer/instance_cull.cpp`, `assets/shaders/instance_cull.slang` |
+| 🔧 | **Fast Extraction of Viewing Frustum Planes from the World-View-Projection Matrix** — Gribb & Hartmann, 2001. [PDF](https://www.gamedevs.org/uploads/fast-extraction-viewing-frustum-planes-from-world-view-projection-matrix.pdf) | Camera and shadow-cascade cull planes: `src/renderer/instance_cull.cpp`, `assets/shaders/instance_cull.slang`; fog volume culling (`select_fog_volumes`, `src/renderer/fog_pass.cpp`) |
 | 🗺 | **Nanite: A Deep Dive** — Karis, Stubbe, Wihlidal, SIGGRAPH 2021. [PDF](https://advances.realtimerendering.com/s2021/Karis_Nanite_SIGGRAPH_Advances_2021_final.pdf) | R19 virtual geometry |
 
 ## Vulkan & GPU architecture
@@ -150,7 +150,7 @@ If you read only a few things, read these. They underpin most of the engine.
 | 🔧 | **Curl-Noise for Procedural Fluid Flow** — Bridson, Hourihan & Nordenstam, SIGGRAPH 2007. [PDF](https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph2007-curlnoise.pdf) | Detail distortion (`cloud_curl_noise`) |
 | 🔧 | **Volumetric Fog: Unified Compute Shader-Based Solution to Atmospheric Scattering** — Wronski, SIGGRAPH 2014. [PDF](https://www.advances.realtimerendering.com/s2014/wronski/bwronski_volumetric_fog_siggraph2014.pdf) | R13.3 froxel fog: `lib/fog.slang`, `fog_scatter.slang`, `fog_integrate.slang` |
 | 🔧 | **Physically Based and Unified Volumetric Rendering in Frostbite** — Hillaire, SIGGRAPH 2015. [EA](https://www.ea.com/news/physically-based-unified-volumetric-rendering-in-frostbite) | R13.3 froxel fog (energy-conserving integration, temporal jitter), and the clouds' step integration (`integrate_step`) |
-| 🔧 | **Radiative Transfer** — Chandrasekhar, 1960 (Dover). | Single scattering of the thin cirrus slab (`cirrus_layer`, `lib/clouds.slang`) |
+| 🔧 | **Radiative Transfer** — Chandrasekhar, 1960 (Dover). | Single scattering transmitted through the thin cirrus slab (`cirrus_transmitted`, `lib/clouds.slang`) |
 
 ## Astronomy & time of day
 

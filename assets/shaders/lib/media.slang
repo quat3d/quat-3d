@@ -43,6 +43,23 @@ public float media_ground_distance_m(MediaFrame m, float mu) {
     return d > 0.0 ? min(d * 1000.0, 2.0e5) : 2.0e5;
 }
 
+// The exponential height fog in closed form along `dir` over [t0, t1] (m)
+// from the camera: rgb in-scattered radiance (pre-exposed), a transmittance.
+public float4 media_analytic_height_fog_range(MediaFrame m, TextureCube irradiance,
+                                              Texture2D transmittance, SamplerState samp,
+                                              float3 dir, float t0, float t1) {
+    float tau = height_fog_optical_depth(m.height_fog, m.camera.y, dir.y, t0, t1);
+    if (tau <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
+    float trans = exp(-tau);
+    float3 sun_rad = m.sun_radiance.rgb;
+    if (m.atmosphere.x > 0.5) {
+        sun_rad *= fog_sun_transmittance(transmittance, samp, m.sun.y, m.atmosphere.y);
+    }
+    float3 lin = fog_ambient(irradiance, samp, m.ambient.rgb, m.scale.w) +
+                 sun_rad * fog_hg_phase(dot(dir, m.sun.xyz), m.height_fog.w);
+    return float4(m.fog_albedo.rgb * lin * (1.0 - trans) * m.scale.y, trans);
+}
+
 // The exponential height fog in closed form along `dir` to `dist` (m), from
 // the froxel grid's range when it runs: rgb in-scattered radiance
 // (pre-exposed), a transmittance.
@@ -55,16 +72,7 @@ public float4 media_analytic_height_fog(MediaFrame m, TextureCube irradiance,
     // fog layer (which would turn the band below the horizon into flat,
     // fully fogged colour from a camera kilometres up).
     float t1 = min(dist, media_ground_distance_m(m, dir.y));
-    float tau = height_fog_optical_depth(m.height_fog, m.camera.y, dir.y, t0, t1);
-    if (tau <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
-    float trans = exp(-tau);
-    float3 sun_rad = m.sun_radiance.rgb;
-    if (m.atmosphere.x > 0.5) {
-        sun_rad *= fog_sun_transmittance(transmittance, samp, m.sun.y, m.atmosphere.y);
-    }
-    float3 lin = fog_ambient(irradiance, samp, m.ambient.rgb, m.scale.w) +
-                 sun_rad * fog_hg_phase(dot(dir, m.sun.xyz), m.height_fog.w);
-    return float4(m.fog_albedo.rgb * lin * (1.0 - trans) * m.scale.y, trans);
+    return media_analytic_height_fog_range(m, irradiance, transmittance, samp, dir, t0, t1);
 }
 
 // Where the analytic fog along `dir` begins (m): the depth by which 5 % of

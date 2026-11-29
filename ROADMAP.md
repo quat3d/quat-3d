@@ -366,16 +366,19 @@ JSON-RPC over loopback TCP to the engine.
     swirl lattices about the world origin, so far from it the gust fronts
     sweep sideways (integrate a 2D displacement in `WindAdvection` and keep
     the along / across anisotropy local).
-  - [ ] **R13.3 Volumetrics.** Froxel volumetric fog + local fog volumes on
-    R10.1's clusters (Wronski 2014; Hillaire 2015): exponential height fog
-    and box / ellipsoid `FogVolume`s voxelised into a 160x90x64 froxel
-    grid, lit by the sun through the CSM and the cloud shadow map, by the
-    clustered point / spot lights and the sky's ambient, temporally
-    filtered and integrated energy-conservingly; the analytic height fog
-    continues it beyond the grid's range; Hillaire 2020's aerial
-    perspective volume on opaque pixels and clouds. Remaining: the
-    `FogVolume` codec / editor / remote (after S9's per-module
-    registration), fog on transparents and particles.
+  - [ ] **R13.3 Volumetrics.** Froxel volumetric fog + local fog volumes
+    (Wronski 2014; Hillaire 2015): exponential height fog and box /
+    ellipsoid `FogVolume`s voxelised into a 160x90x64 froxel grid, lit by
+    the sun through the CSM and the cloud shadow map, by R10.1's clustered
+    point / spot lights (each froxel reads its cluster's light list) and
+    the sky's ambient, temporally filtered and integrated
+    energy-conservingly; the analytic height fog continues it beyond the
+    grid's range; Hillaire 2020's aerial perspective volume on opaque
+    pixels and clouds; the `fog_volume` codec, Inspector and remote/MCP
+    docs. Volumes are frustum- and range-culled on the CPU and the nearest
+    64 kept. Remaining: fog on transparents and particles, and binning the
+    volumes into the clustered grid (or per-tile lists) so a froxel tests
+    only its cluster's volumes.
   - [ ] **R13.4 Volumetric clouds v2** *(owner request: "clouds are nice but
     would like them to be better")*: Nubis-style (Schneider 2015 / 2017)
     weather-driven coverage and type, Perlin-Worley base + curl-distorted

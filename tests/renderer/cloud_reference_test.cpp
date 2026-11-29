@@ -115,6 +115,31 @@ TEST(CloudReference, LitSlabMatchesItsClosedForm) {
     EXPECT_NEAR(lum.x, exact, 0.005F * exact);
 }
 
+// The cirrus is lit from above and seen from below: single scattering
+// transmitted through the slab. Integrate it directly (light attenuated
+// down to optical depth x, scattered, then attenuated from x to the bottom
+// along the view) and compare with the closed form, including equal cosines
+// (its limit) and the thick, low-sun case the reflection form overstated.
+TEST(CloudReference, CirrusTransmissionMatchesTheSlabIntegral) {
+    struct Case {
+        float tau, mu_s, mu_v;
+    };
+    for (const Case c : {Case{0.05F, 0.8F, 0.6F}, Case{0.5F, 0.5F, 0.5F}, Case{3.0F, 0.1F, 0.7F},
+                         Case{1.0F, 0.9F, 0.3F}, Case{2.0F, 0.6F, 0.6006F}}) {
+        constexpr int steps = 20000;
+        double sum = 0.0;
+        const double dx = static_cast<double>(c.tau) / steps;
+        for (int i = 0; i < steps; ++i) {
+            const double x = (i + 0.5) * dx;
+            sum += std::exp(-x / c.mu_s) * std::exp(-(c.tau - x) / c.mu_v) * dx / c.mu_v;
+        }
+        EXPECT_NEAR(cr::cirrus_transmitted(c.tau, c.mu_s, c.mu_v), sum, 1e-4 + 1e-3 * sum)
+            << "tau " << c.tau << " mu_s " << c.mu_s << " mu_v " << c.mu_v;
+    }
+    // Thin: the slant optical depth along the view.
+    EXPECT_NEAR(cr::cirrus_transmitted(1e-3F, 0.7F, 0.4F), 1e-3F / 0.4F, 1e-5F);
+}
+
 TEST(CloudLayer, FollowsSettingsWeatherAndLights) {
     r::CloudSettings c;
     c.coverage = 0.5F;

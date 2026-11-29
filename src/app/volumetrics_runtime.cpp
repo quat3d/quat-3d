@@ -22,21 +22,23 @@ namespace {
 constexpr float k_sun_reference_lux = engine::renderer::photometry::k_sun_reference_lux;
 constexpr float k_sky_lut_scale = engine::renderer::photometry::k_sky_lut_scale;
 
+// The scene's fog volumes, culled and ranked by distance (select_fog_volumes).
 [[nodiscard]] std::vector<engine::renderer::FogVolumeGpu>
-gather_fog_volumes(const entt::registry* registry) {
-    std::vector<engine::renderer::FogVolumeGpu> out;
-    if (registry == nullptr) return out;
+gather_fog_volumes(const entt::registry* registry, const glm::mat4& view_proj,
+                   const glm::vec3& camera, float max_distance_m) {
+    if (registry == nullptr) return {};
+    std::vector<engine::renderer::FogVolumeCandidate> candidates;
     for (const auto [e, t, v] :
          registry->view<const engine::scene::Transform, const engine::scene::FogVolume>().each()) {
-        if (out.size() >= engine::renderer::fog_max_volumes) break;
         if (!(v.density > 0.0F) || glm::abs(glm::determinant(glm::mat3(t.world))) < 1e-9F) {
             continue;
         }
-        out.push_back(engine::renderer::make_fog_volume(
-            t.world, v.shape == engine::scene::FogVolumeShape::ellipsoid, v.density, v.albedo,
-            v.edge_fade, v.height_falloff));
+        candidates.push_back({t.world, engine::renderer::make_fog_volume(
+                                           t.world,
+                                           v.shape == engine::scene::FogVolumeShape::ellipsoid,
+                                           v.density, v.albedo, v.edge_fade, v.height_falloff)});
     }
-    return out;
+    return engine::renderer::select_fog_volumes(candidates, view_proj, camera, max_distance_m);
 }
 
 } // namespace
@@ -139,12 +141,14 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
         in.atmosphere_settings != nullptr ? *in.atmosphere_settings
                                           : engine::renderer::AtmosphereSettings{};
     const bool height_fog = fog.enabled && fog.density > 0.0F;
-    std::vector<engine::renderer::FogVolumeGpu> volumes = gather_fog_volumes(in.registry);
+    std::vector<engine::renderer::FogVolumeGpu> volumes =
+        gather_fog_volumes(in.registry, in.view_proj, in.camera, fog.max_distance_m);
     const bool froxel_fog = fog.enabled && (fog.density > 0.0F || !volumes.empty());
     // R27.4: with the aerial perspective on, the height fog past the froxel
     // grid (all of it without the grid) is integrated in the AP volume with
     // the air; the composite's analytic fog then only covers sky pixels.
     bool fog_in_ap = false;
+    bool clouds_ran = false;
 
     // Aerial perspective and clouds need the LUT atmosphere.
     if (in.atmosphere != nullptr && in.atmosphere->valid()) {
@@ -187,7 +191,7 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
             ci.camera = in.camera;
             ci.drift_m = (drift_now - drift_prev) * 1000.0F;
             ci.frame_index = in.frame_number;
-            ci.reset = reset;
+            ci.reset = reset || !clouds_ran_; // the history is stale after skipped frames
             ci.march_steps = march_steps;
             ci.depth = in.depth;
             ci.render_extent = in.render_extent;
@@ -200,8 +204,10 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
             auto clouds = s.clouds.add_to_graph(graph, ci, noise_);
             if (!clouds) return std::unexpected(clouds.error());
             comp.clouds = *clouds;
+            clouds_ran = true;
         }
     }
+    clouds_ran_ = clouds_ran;
 
     // Fog: the height fog and every FogVolume, lit like the scene.
     engine::renderer::FogMedia media;
@@ -228,7 +234,7 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
         fi.camera = in.camera;
         fi.prev_camera = prev_camera;
         fi.frame_index = in.frame_number;
-        fi.reset = reset;
+        fi.reset = reset || !fog_ran_; // the history is stale after skipped frames
         fi.shadows = in.shadows;
         fi.cloud_shadow = in.cloud_shadow;
         fi.lights = in.lights;
@@ -240,6 +246,7 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
         if (!volume) return std::unexpected(volume.error());
         comp.fog = *volume;
     }
+    fog_ran_ = comp.fog.valid();
     auto composited = s.composite.add_to_graph(graph, comp);
     if (!composited) return std::unexpected(composited.error());
     media_ = *composited;

@@ -14,6 +14,7 @@
 
 #include "engine/renderer/fog_pass.hpp"
 #include "support/expect_ok.hpp"
+#include "support/fog_scene.hpp"
 #include "support/gpu_context.hpp"
 #include "support/volumetrics_harness.hpp"
 
@@ -23,55 +24,16 @@ namespace r = engine::renderer;
 using quat::test::HostImage;
 using quat::test::VolumetricsHarness;
 using quat::test::VolumetricsScene;
-
-constexpr glm::vec3 k_background{0.2F, 0.5F, 1.0F};
-constexpr glm::vec3 k_ambient{0.6F, 0.6F, 0.6F};
-
-// A camera looking straight down -Z at a wall (constant depth buffer).
-[[nodiscard]] VolumetricsScene fog_scene(float density, float depth) {
-    VolumetricsScene s;
-    s.atmosphere = false;
-    s.fog = true;
-    s.camera = {0.0F, 2.0F, 0.0F};
-    s.target = {0.0F, 2.0F, -10.0F};
-    s.scene_depth = depth;
-    s.background = glm::vec4(k_background, 1.0F);
-    s.media.extinction = density;
-    s.media.height_falloff = 0.0F; // uniform
-    s.media.base_height_m = 1000.0F;
-    s.media.albedo = glm::vec3(0.9F);
-    s.media.ambient = k_ambient;
-    s.media.max_distance_m = 400.0F;
-    s.media.sun_radiance = glm::vec3(0.0F);
-    return s;
-}
-
-// Distance from the camera to the wall at the image centre for depth `z`
-// (the harness's projection: 70 deg, near 0.1, far 5000).
-[[nodiscard]] float wall_distance(float z) {
-    const float n = 0.1F;
-    const float f = 5000.0F;
-    return n * f / (f - z * (f - n)); // inverse of the [0, 1] perspective depth
-}
-
-[[nodiscard]] glm::vec3 centre(const HostImage& img) {
-    glm::vec3 sum(0.0F);
-    const glm::uvec2 c = img.centre();
-    for (std::uint32_t y = c.y - 2; y <= c.y + 2; ++y) {
-        for (std::uint32_t x = c.x - 2; x <= c.x + 2; ++x) sum += glm::vec3(img.rgba16f(x, y));
-    }
-    return sum / 25.0F;
-}
+using quat::test::centre;
+using quat::test::depth_at;
+using quat::test::fog_scene;
+using quat::test::wall_distance;
+constexpr glm::vec3 k_background = quat::test::k_fog_background;
+constexpr glm::vec3 k_ambient = quat::test::k_fog_ambient;
 
 [[nodiscard]] glm::vec3 expected(float sigma, float d, float albedo) {
     const float t = std::exp(-sigma * d);
     return k_background * t + albedo * k_ambient * (1.0F - t);
-}
-
-[[nodiscard]] float depth_at(float d) {
-    const float n = 0.1F;
-    const float f = 5000.0F;
-    return (f - n * f / d) / (f - n);
 }
 
 TEST(FogSlices, DepthMappingRoundTrips) {
