@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -18,6 +19,7 @@
 #include "engine/renderer/precipitation_pass.hpp"
 #include "engine/renderer/rain_occlusion_pass.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "engine/weather/lightning.hpp"
 #include "engine/weather/precipitation.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -211,63 +213,134 @@ TEST(GpuPrecipitation, NothingFallsUnderTheRoof) {
     EXPECT_GT(beside, 300);
 }
 
+// The draw pass at kExtent over a cleared (black) HDR and a depth buffer
+// cleared to `scene_depth` (1 = sky; 0.99 = a wall ~10 m away, nearer than
+// the haze starts), with `bolt` drawn at full flash when given; reads back
+// the HDR (RGBA16F) or, with `reactive`, the reactive mask (R8).
+[[nodiscard]] std::expected<quat::test::HostImage, Error>
+render_precipitation(quat::test::GpuContext& g, r::PrecipitationPass& pass, float intensity,
+                     std::span<const w::BoltSegment> bolt, bool reactive,
+                     float scene_depth = 1.0F) {
+    rhi::TransientImagePool pool(g.device, g.allocator);
+    rhi::RenderGraph graph(pool);
+    const rhi::ResourceHandle hdr = graph.create_transient_image(
+        "hdr", r::hdr_color_format, kExtent,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+            VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    const rhi::ResourceHandle depth = graph.create_transient_image(
+        "depth", r::gbuffer_depth_format, kExtent,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+            VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    (void)graph.add_pass("clear", rhi::PassType::transfer)
+        .writes(hdr, rhi::ResourceUsage::transfer_dst)
+        .writes(depth, rhi::ResourceUsage::transfer_dst)
+        .execute([=](rhi::PassContext& ctx) {
+            const VkClearColorValue black{};
+            const VkImageSubresourceRange cr{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(ctx.cmd(), ctx.resolve(hdr).image,
+                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &cr);
+            const VkClearDepthStencilValue far{scene_depth, 0};
+            const VkImageSubresourceRange dr{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+            vkCmdClearDepthStencilImage(ctx.cmd(), ctx.resolve(depth).image,
+                                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1, &dr);
+        });
+    r::PrecipitationFrame f = rain_frame(0.0F, intensity);
+    f.far_layer = false;
+    f.bolt = bolt;
+    f.bolt_flash = bolt.empty() ? 0.0F : 1.0F;
+    r::PrecipitationTargets t;
+    t.hdr = hdr;
+    t.depth = depth;
+    auto out = pass.add_to_graph(graph, 0, f, t);
+    if (!out) return std::unexpected(out.error());
+    if (reactive) {
+        if (!out->reactive.valid()) return std::unexpected(Error{"no reactive mask"});
+        return quat::test::render_to_host(g, graph, out->reactive, kExtent, 1);
+    }
+    return quat::test::render_to_host(g, graph, hdr, kExtent, 8);
+}
+
+[[nodiscard]] float brightness(const glm::vec4& c) { return c.r + c.g + c.b; }
+
 TEST(GpuPrecipitation, DrawsLitStreaksIntoTheHdr) {
     QUAT_REQUIRE_GPU(g);
     auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
     ASSERT_OK(pass);
-    const auto render = [&](float intensity) -> std::expected<quat::test::HostImage, Error> {
-        rhi::TransientImagePool pool(g->device, g->allocator);
-        rhi::RenderGraph graph(pool);
-        const rhi::ResourceHandle hdr = graph.create_transient_image(
-            "hdr", r::hdr_color_format, kExtent,
-            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-        const rhi::ResourceHandle depth = graph.create_transient_image(
-            "depth", r::gbuffer_depth_format, kExtent,
-            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-        (void)graph.add_pass("clear", rhi::PassType::transfer)
-            .writes(hdr, rhi::ResourceUsage::transfer_dst)
-            .writes(depth, rhi::ResourceUsage::transfer_dst)
-            .execute([=](rhi::PassContext& ctx) {
-                const VkClearColorValue black{};
-                const VkImageSubresourceRange cr{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-                vkCmdClearColorImage(ctx.cmd(), ctx.resolve(hdr).image,
-                                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &cr);
-                const VkClearDepthStencilValue far{1.0F, 0};
-                const VkImageSubresourceRange dr{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
-                vkCmdClearDepthStencilImage(ctx.cmd(), ctx.resolve(depth).image,
-                                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1, &dr);
-            });
-        r::PrecipitationFrame f = rain_frame(0.0F, intensity);
-        f.far_layer = false;
-        r::PrecipitationTargets t;
-        t.hdr = hdr;
-        t.depth = depth;
-        auto out = pass->add_to_graph(graph, 0, f, t);
-        if (!out) return std::unexpected(out.error());
-        return quat::test::render_to_host(*g, graph, hdr, kExtent, 8);
-    };
-    auto dry = render(0.0F);
+    auto dry = render_precipitation(*g, *pass, 0.0F, {}, false);
     ASSERT_OK(dry);
-    auto wet = render(1.0F);
+    auto wet = render_precipitation(*g, *pass, 1.0F, {}, false);
     ASSERT_OK(wet);
     int lit_dry = 0;
     int lit_wet = 0;
     float brightest = 0.0F;
     for (std::uint32_t y = 0; y < kExtent.height; ++y) {
         for (std::uint32_t x = 0; x < kExtent.width; ++x) {
-            const glm::vec4 a = dry->rgba16f(x, y);
             const glm::vec4 b = wet->rgba16f(x, y);
             ASSERT_TRUE(std::isfinite(b.r) && std::isfinite(b.g) && std::isfinite(b.b));
-            lit_dry += a.r + a.g + a.b > 1e-4F;
-            lit_wet += b.r + b.g + b.b > 1e-4F;
-            brightest = std::max(brightest, b.r + b.g + b.b);
+            lit_dry += brightness(dry->rgba16f(x, y)) > 1e-4F;
+            lit_wet += brightness(b) > 1e-4F;
+            brightest = std::max(brightest, brightness(b));
         }
     }
     EXPECT_EQ(lit_dry, 0) << "no precipitation draws nothing";
     EXPECT_GT(lit_wet, static_cast<int>(kExtent.width * kExtent.height / 20));
     EXPECT_GT(brightest, 0.01F);
+}
+
+TEST(GpuPrecipitation, MarksItsPixelsReactiveForTaa) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    // In front of a wall ~10 m away (no haze that near).
+    auto hdr = render_precipitation(*g, *pass, 1.0F, {}, false, 0.99F);
+    ASSERT_OK(hdr);
+    auto mask = render_precipitation(*g, *pass, 1.0F, {}, true, 0.99F);
+    ASSERT_OK(mask);
+    int marked = 0;
+    double marked_sum = 0.0;
+    double unmarked_sum = 0.0;
+    for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+        for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+            const float v = brightness(hdr->rgba16f(x, y));
+            if (*mask->at(x, y) > 0) {
+                ++marked;
+                marked_sum += v;
+            } else {
+                unmarked_sum += v;
+            }
+        }
+    }
+    const int total = static_cast<int>(kExtent.width * kExtent.height);
+    ASSERT_GT(marked, total / 10) << "streak pixels carry a reactive value";
+    if (marked < total) {
+        EXPECT_GT(marked_sum / marked, unmarked_sum / (total - marked))
+            << "the marked pixels are the drawn streaks";
+    }
+}
+
+TEST(GpuPrecipitation, DrawsTheLightningBolt) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::PrecipitationPass::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    // A strike 1.2 km ahead of the camera (rain_frame looks down -Z).
+    const w::LightningStrike strike = w::make_strike(3, 0, 0.0, {0.0F, 1.7F, 0.0F}, 0.0F, 1200.0F,
+                                                     glm::vec2(0.0F, -1.0F));
+    std::vector<w::BoltSegment> bolt = w::build_bolt(strike);
+    ASSERT_FALSE(bolt.empty());
+    auto img = render_precipitation(*g, *pass, 0.0F, bolt, false);
+    ASSERT_OK(img);
+    float brightest = 0.0F;
+    int glowing = 0;
+    for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+        for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+            const float v = brightness(img->rgba16f(x, y));
+            ASSERT_TRUE(std::isfinite(v));
+            brightest = std::max(brightest, v);
+            glowing += v > 1.0F;
+        }
+    }
+    EXPECT_GT(brightest, 10.0F) << "an emissive channel, far brighter than the sky";
+    EXPECT_GT(glowing, 3);
 }
 
 } // namespace

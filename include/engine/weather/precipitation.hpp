@@ -22,7 +22,9 @@
 //   - raindrop sizes: Marshall & Palmer (1948), J. Meteor. 5, 165-166;
 //   - raindrop fall speed: Atlas, Srivastava & Sekhon (1973), Rev. Geophys.
 //     11(1), the fit to Gunn & Kinzer (1949);
-//   - snowflake sizes: Sekhon & Srivastava (1970), J. Atmos. Sci. 27;
+//   - snowflake sizes: Sekhon & Srivastava (1970), J. Atmos. Sci. 27
+//     (melted-equivalent diameters, widened to flake sizes after Magono &
+//     Nakamura 1965);
 //   - snowflake fall speed: Locatelli & Hobbs (1974), J. Geophys. Res. 79,
 //     the dry-aggregate fit v = 0.8 D^0.16 (m/s, D in mm); wet (sleet)
 //     flakes fall up to 2.5x faster.
@@ -77,6 +79,10 @@ inline constexpr float k_drop_min_mm = 0.5F; // smaller drops are invisible as s
 inline constexpr float k_drop_max_mm = 6.0F; // larger ones break up
 inline constexpr float k_flake_min_mm = 1.0F;
 inline constexpr float k_flake_max_mm = 14.0F;
+// Sekhon & Srivastava's sizes are melted-equivalent diameters; a dry
+// aggregate is about four times wider than the drop it melts into
+// (Magono & Nakamura 1965; Locatelli & Hobbs' speeds use the flake's own size).
+inline constexpr float k_flake_per_melted = 4.0F;
 
 // Terminal fall speeds (m/s) by diameter (mm): Atlas et al. (1973) for drops
 // (9.65 - 10.3 exp(-0.6 D), floored at 0.3 m/s); dry snow aggregates

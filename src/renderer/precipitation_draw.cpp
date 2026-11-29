@@ -23,7 +23,7 @@ void push(VkCommandBuffer cmd, const rhi::ManagedPipeline& p, const Precipitatio
 
 } // namespace
 
-std::expected<void, core::Error>
+std::expected<rhi::ResourceHandle, core::Error>
 declare_precipitation_draw(PrecipitationPass::State& s, PrecipitationSlot& slot,
                            rhi::RenderGraph& graph, const PrecipitationFrame& frame,
                            const PrecipitationTargets& targets, rhi::ResourceHandle particles,
@@ -53,16 +53,21 @@ declare_precipitation_draw(PrecipitationPass::State& s, PrecipitationSlot& slot,
     const bool splashes = intensity > 0.0F && frame.splash_density > 0.0F;
     const bool far_layer = intensity > 0.0F; // haze always; sheets per frame.far_layer
     const bool bolt = bolt_segments > 0 && frame.bolt_flash > 0.0F;
-    if (!far_layer && !bolt && active[0] == 0 && active[1] == 0) return {};
+    if (!far_layer && !bolt && active[0] == 0 && active[1] == 0) return rhi::ResourceHandle{};
 
     using U = rhi::ResourceUsage;
+    const rhi::ResourceHandle reactive = graph.create_transient_image(
+        "precipitation_reactive", precipitation_reactive_format, frame.extent,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+            VK_IMAGE_USAGE_TRANSFER_SRC_BIT); // read back by tools and tests
     auto pass = graph.add_pass("precipitation_draw", rhi::PassType::graphics);
     pass.reads(particles, U::buffer_read_vertex)
         .reads(occlusion, U::sampled_graphics)
         .reads(targets.depth, U::depth_read)
-        .writes(targets.hdr, U::color_attachment);
+        .writes(targets.hdr, U::color_attachment)
+        .writes(reactive, U::color_attachment);
     read_clustered_lights(pass, targets.lights, U::buffer_read_vertex);
-    pass.execute([&s, &set, depth = targets.depth, hdr = targets.hdr, occlusion,
+    pass.execute([&s, &set, depth = targets.depth, hdr = targets.hdr, reactive, occlusion,
                   extent = frame.extent, active, base, splashes, far_layer, bolt, bolt_segments,
                   flash = frame.bolt_flash](rhi::PassContext& ctx) {
         constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -78,6 +83,10 @@ declare_precipitation_draw(PrecipitationPass::State& s, PrecipitationSlot& slot,
         color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        std::array<VkRenderingAttachmentInfo, 2> colors{color, color};
+        colors[1].imageView = ctx.resolve(reactive).view;
+        colors[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        colors[1].clearValue.color = {{0.0F, 0.0F, 0.0F, 0.0F}};
         VkRenderingAttachmentInfo depth_att{};
         depth_att.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         depth_att.imageView = depth_view;
@@ -88,8 +97,8 @@ declare_precipitation_draw(PrecipitationPass::State& s, PrecipitationSlot& slot,
         info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
         info.renderArea = {{0, 0}, extent};
         info.layerCount = 1;
-        info.colorAttachmentCount = 1;
-        info.pColorAttachments = &color;
+        info.colorAttachmentCount = static_cast<std::uint32_t>(colors.size());
+        info.pColorAttachments = colors.data();
         info.pDepthAttachment = &depth_att;
         vkCmdBeginRendering(cmd, &info);
         VkViewport viewport{};
@@ -128,7 +137,7 @@ declare_precipitation_draw(PrecipitationPass::State& s, PrecipitationSlot& slot,
         }
         vkCmdEndRendering(cmd);
     });
-    return {};
+    return reactive;
 }
 
 } // namespace engine::renderer

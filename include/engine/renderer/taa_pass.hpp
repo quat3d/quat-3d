@@ -129,8 +129,9 @@ public:
     TaaPass& operator=(const TaaPass&) = delete;
 
     // Resolves `in` against the shared history and returns the display-extent
-    // result (see Upscaler::add_to_graph). Advances the history. The reactive
-    // mask is not consumed yet (transparents and particles do not write one).
+    // result (see Upscaler::add_to_graph). Advances the history. Where the
+    // reactive mask is given, the kept history scales by 1 - reactive
+    // (precipitation writes one, R13.2).
     [[nodiscard]] std::expected<rhi::ResourceHandle, core::Error>
     add_to_graph(rhi::RenderGraph& graph, const UpscalerInputs& in);
 

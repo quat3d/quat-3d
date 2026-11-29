@@ -499,14 +499,15 @@ bool FrameRenderer::record(const FrameInputs& in) {
     }
     // R13.2: rain / snow, splashes, far sheets and lightning over the lit
     // HDR, depth-tested against the GBuffer (before the upscaler).
+    engine::rhi::ResourceHandle reactive{};
     if (in.precipitation != nullptr) {
-        in.precipitation->draw(graph, {gbuffer->depth, *hdr, clustered, ibl_views});
+        reactive = in.precipitation->draw(graph, {gbuffer->depth, *hdr, clustered, ibl_views});
     }
     // R21: this frame's lit HDR is what next frame's reflections show.
     add_reflection_color(graph, *hdr);
     // R11: temporal resolve / upscale of the pre-tonemap HDR to the display
     // extent (frame_temporal.cpp); post-processing runs on its output.
-    auto upscaled = add_upscale(graph, fs, *hdr, *gbuffer, draw_extent);
+    auto upscaled = add_upscale(graph, fs, *hdr, *gbuffer, draw_extent, reactive);
     if (!upscaled) {
         std::fprintf(stderr, "[fatal] upscaler: %s\n", upscaled.error().message.c_str());
         return false;

@@ -118,6 +118,13 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   height limits, distance level of detail, no popping); with weather it bends
   in a global wind field computed on the GPU: gust fronts sweep across the
   field and eddies swirl through it
+- Weather you can see from a third-person camera: rain streaks, tumbling
+  snowflakes and sleet falling around the camera (simulated on the GPU,
+  blown by the wind), splashes and snow puffs where they land, rippling
+  puddles, distant rain sheets and haze, and thunderstorms with branching
+  lightning, flashes that light the scene and thunder; a rain-occlusion map
+  keeps everything under roofs and trees dry; weather changes can ease in
+  over time (`weather.set` with `transition_s`, Lua `weather.set`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity
@@ -337,6 +344,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_GLTF=<file>` | Load a glTF/GLB model instead of the showcase scene |
 | `QUAT_TERRAIN=1` | Add a procedural terrain tile (with a grass field) |
 | `QUAT_TIME=<ISO-8601>` | Start with a world clock at this date and time (e.g. `2026-06-21T21:30+02:00`) driving the sun; `QUAT_LATLON=<lat>,<lon>` sets the place (default Paris), `QUAT_TIME_SCALE=<n>` the clock speed (default 1, 0 = frozen) |
+| `QUAT_STRIKE=<frame>[:<seed>]` | Strike lightning ahead of the camera on that frame (captures that must show a flash; needs weather) |
 | `QUAT_PHYSICS=1` / `QUAT_CHARACTER=1` | Physics (with sparks and smoke) / character-controller demo scenes |
 | `QUAT_HOST=<port>` / `QUAT_JOIN=<ip:port>` | Host or join a networked session (host listens on 127.0.0.1 only unless `QUAT_NET_BIND` says otherwise) — see [Networking](#networking) |
 | `QUAT_NET_BIND=<ipv4>` | Host: interface to listen on (default `127.0.0.1`; `0.0.0.0` = every interface, for LAN/internet play) |
@@ -503,8 +511,8 @@ validation messages, frame statistics, pause / single-step / slow down the
 simulation, watch entities, cast physics rays and query navmesh paths — and
 tune the look: exposure, bloom, anti-aliasing, shadows, sky light, clouds and
 per-entity materials, with the same values the editor's Renderer panel and
-Material inspector show — set the weather (wind, clouds, rain or snow,
-wetness, snow cover) — author NPC behaviour trees: build, inspect and
+Material inspector show — set the weather (wind, clouds, falling rain,
+snow or sleet, lightning, wetness, snow cover, eased transitions) — author NPC behaviour trees: build, inspect and
 edit the same graph the editor's Behaviour panel shows, with per-node
 validation errors, and see what each node did on the last tick — write
 material shaders: Slang modules the engine compiles (returning the compiler

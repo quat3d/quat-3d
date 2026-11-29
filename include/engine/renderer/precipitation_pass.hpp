@@ -39,6 +39,11 @@
 //   splashes     stateless crowns of droplets (rain) and snow puffs at the
 //                rain-occlusion map's first surface (rain_occlusion.hpp).
 //
+// The draw pass also writes a reactive mask (precipitation_reactive_format,
+// blended MAX): precipitation lands somewhere new every frame, so the TAA
+// resolve keeps less history there (as FSR 2's reactive mask does) instead
+// of averaging thin streaks away.
+//
 // Per-frame state (constants, descriptors, the bolt's segments) lives in
 // frame-in-flight slots: the caller passes the slot and must have waited for
 // its previous frame. The particle buffer persists (imported with the
@@ -186,8 +191,14 @@ struct PrecipitationTargets {
     IblViewSet          ibl{};       // sky irradiance (invalid: black fallback)
 };
 
+// R8 UNORM: the draw pass's reactive mask for TAA (UpscalerInputs::reactive).
+inline constexpr VkFormat precipitation_reactive_format = VK_FORMAT_R8_UNORM;
+
 struct PrecipitationOutput {
     rhi::ResourceHandle particles{}; // weather::PrecipitationParticle[capacity]
+    // How much each pixel's TAA history is unreliable (render extent; invalid
+    // when nothing was drawn): feed it to the upscaler as its reactive mask.
+    rhi::ResourceHandle reactive{};
 };
 
 class PrecipitationPass {

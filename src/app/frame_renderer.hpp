@@ -362,7 +362,7 @@ private:
     [[nodiscard]] std::expected<engine::rhi::ResourceHandle, engine::core::Error>
     add_upscale(engine::rhi::RenderGraph& graph, const FrameScene& scene,
                 engine::rhi::ResourceHandle hdr, const engine::renderer::GBufferTargets& gbuffer,
-                VkExtent2D display);
+                VkExtent2D display, engine::rhi::ResourceHandle reactive = {});
     // ---- R20 cinematic post (frame_post.cpp) ------------------------------------
     // Depth of field and motion blur on the display-extent `hdr` (after the
     // upscaler); returns the image bloom and the tonemap continue from.

@@ -105,7 +105,9 @@ public:
     [[nodiscard]] engine::renderer::PrecipitationLighting
     prepare(engine::rhi::RenderGraph& graph, const PrecipitationPrepareInputs& in);
 
-    void draw(engine::rhi::RenderGraph& graph, const PrecipitationDrawInputs& in);
+    // Returns the reactive mask for the upscaler (invalid: none this frame).
+    [[nodiscard]] engine::rhi::ResourceHandle draw(engine::rhi::RenderGraph& graph,
+                                                   const PrecipitationDrawInputs& in);
 
     // The strikes the runtime has seen (tests, debug).
     [[nodiscard]] std::size_t strike_count() const { return strike_count_; }

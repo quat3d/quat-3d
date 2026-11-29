@@ -130,6 +130,7 @@ async fn tuning_tools_and_prompt_are_listed() {
         "shadows",
         "ibl",
         "clouds",
+        "precipitation",
         "dof",
         "motion_blur",
         "tonemap",
@@ -141,6 +142,7 @@ async fn tuning_tools_and_prompt_are_listed() {
     assert!(schema.contains("compensation_ev") && schema.contains("pcf_radius"));
     assert!(schema.contains("performance") && schema.contains("render_scale"));
     assert!(schema.contains("pbr_neutral") && schema.contains("temperature_k"));
+    assert!(schema.contains("streak_ms") && schema.contains("far_layer"));
     let material = tools.iter().find(|t| t.name == "material_set").unwrap();
     let schema = serde_json::to_string(&material.input_schema).unwrap();
     assert!(schema.contains("clearcoat_roughness") && schema.contains("revert"));

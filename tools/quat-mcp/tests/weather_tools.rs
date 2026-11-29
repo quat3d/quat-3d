@@ -1,4 +1,4 @@
-//! The weather tools (`weather_get`, `weather_set`) and the `set-weather`
+//! The weather tools (`weather_get`, `weather_set`, `weather_strike`) and the `set-weather`
 //! prompt, end to end against the mock engine.
 
 mod common;
@@ -33,6 +33,7 @@ fn weather_handler(method: &str, params: &Value) -> Action {
             }
             Action::Reply(weather())
         }
+        "weather.strike" => Action::Reply(json!({"queued": true, "seed": 1})),
         _ => Action::Error(-32601, format!("unknown method '{method}'")),
     }
 }
@@ -82,7 +83,7 @@ async fn weather_tools_and_prompt_are_listed() {
     let engine = MockEngine::start(None, weather_handler).await;
     let client = connect(&engine.addr_string()).await;
     let tools = client.list_all_tools().await.unwrap();
-    for name in ["weather_get", "weather_set"] {
+    for name in ["weather_get", "weather_set", "weather_strike"] {
         let tool = tools
             .iter()
             .find(|t| t.name == name)
@@ -103,6 +104,8 @@ async fn weather_tools_and_prompt_are_listed() {
         "snow",
         "temperature_c",
         "accumulate",
+        "lightning",
+        "transition_s",
     ] {
         assert!(schema.contains(field), "weather_set lacks {field}");
     }
@@ -135,6 +138,31 @@ async fn weather_tools_forward_to_the_engine() {
         engine.last_params("weather.set"),
         Some(json!({"precipitation": 0.5, "precipitation_type": "snow", "temperature_c": -3.0}))
     );
+
+    let r = call(
+        &client,
+        "weather_set",
+        json!({"lightning": 0.7, "transition_s": 45}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("weather.set"),
+        Some(json!({"lightning": 0.7, "transition_s": 45.0}))
+    );
+
+    let r = call(
+        &client,
+        "weather_strike",
+        json!({"seed": 9, "distance_m": 900}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("weather.strike"),
+        Some(json!({"seed": 9, "distance_m": 900.0}))
+    );
+    assert!(rejected(&client, "weather_strike", json!({"colour": "blue"})).await);
     client.cancel().await.unwrap();
 }
 

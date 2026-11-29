@@ -58,6 +58,7 @@ public static const float DROP_MIN_MM = 0.5;
 public static const float DROP_MAX_MM = 6.0;
 public static const float FLAKE_MIN_MM = 1.0;
 public static const float FLAKE_MAX_MM = 14.0;
+public static const float FLAKE_PER_MELTED = 4.0; // flake / melted-equivalent diameter
 public static const float SPLASH_CELL_M = 0.5;
 public static const uint  SPLASH_GRID = 48;
 
@@ -135,7 +136,8 @@ public PrecipParticle respawn_particle(LayerStep l, uint index, uint gen, bool i
     bool flake = u3 < l.micro.x;
     PrecipParticle p;
     p.state = (gen << 1u) | (flake ? 1u : 0u);
-    p.diameter_mm = flake ? sample_diameter(l.micro.w, u4, FLAKE_MIN_MM, FLAKE_MAX_MM)
+    p.diameter_mm = flake ? FLAKE_PER_MELTED * sample_diameter(l.micro.w, u4, FLAKE_MIN_MM / FLAKE_PER_MELTED,
+                                                               FLAKE_MAX_MM / FLAKE_PER_MELTED)
                           : sample_diameter(l.micro.z, u4, DROP_MIN_MM, DROP_MAX_MM);
     float fall = particle_fall_speed(p, l.micro.y);
     float3 c = l.centre;

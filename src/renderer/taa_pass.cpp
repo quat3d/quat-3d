@@ -36,7 +36,8 @@ struct TaaPushConstants {
     glm::vec4 exposure{0.0F};     // x read the exposure buffer, y key, z min, w max
     glm::vec4 blend{0.0F};        // x max weight, y sample falloff, z clip rejection, w frame
     std::uint32_t count_non_finite = 0; // 1: the shader counts into g_non_finite
-    std::uint32_t pad0 = 0, pad1 = 0, pad2 = 0;
+    std::uint32_t has_reactive = 0;     // 1: g_reactive holds the reactive mask (R13.2)
+    std::uint32_t pad1 = 0, pad2 = 0;
 };
 static_assert(sizeof(TaaPushConstants) == 96, "must match taa.slang Params");
 static_assert(offsetof(TaaPushConstants, count_non_finite) == 80, "must match taa.slang Params");
@@ -72,6 +73,7 @@ enum Resource : std::uint8_t {
     r_history_out,
     r_out,
     r_non_finite,
+    r_reactive,
     r_count
 };
 constexpr std::array<rhi::BindingRequest, r_count> kResources{{
@@ -84,6 +86,7 @@ constexpr std::array<rhi::BindingRequest, r_count> kResources{{
     {"g_history_out", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_out", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_non_finite", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_reactive", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
 
 [[nodiscard]] glm::vec4 size_vec(VkExtent2D e) {
@@ -261,6 +264,7 @@ TaaPass::add_to_graph(rhi::RenderGraph& graph, const UpscalerInputs& in) {
     push.blend = glm::vec4(max_weight(in.feedback), k_sample_falloff, k_clip_rejection,
                            static_cast<float>(hist.frame_ % (1U << 24))); // dither seed
     push.count_non_finite = in.non_finite_counter != 0 ? 1U : 0U;
+    push.has_reactive = in.reactive.valid() ? 1U : 0U;
     const VkDeviceAddress non_finite =
         in.non_finite_counter != 0 ? in.non_finite_counter : unused_counter_address_;
     const VkDeviceAddress exposure = in.exposure != 0 ? in.exposure : unit_exposure_address_;
@@ -269,15 +273,19 @@ TaaPass::add_to_graph(rhi::RenderGraph& graph, const UpscalerInputs& in) {
     const rhi::ResourceHandle color = in.color;
     const rhi::ResourceHandle depth = in.depth;
     const rhi::ResourceHandle velocity = in.velocity;
-    graph.add_pass("taa_resolve", rhi::PassType::compute)
-        .reads(color, rhi::ResourceUsage::sampled_compute)
+    // R13.2: the reactive mask (precipitation) where it is given; otherwise
+    // the velocity image stands in (never read: has_reactive is 0).
+    const rhi::ResourceHandle reactive = in.reactive.valid() ? in.reactive : in.velocity;
+    auto resolve = graph.add_pass("taa_resolve", rhi::PassType::compute);
+    if (in.reactive.valid()) resolve.reads(in.reactive, rhi::ResourceUsage::sampled_compute);
+    resolve.reads(color, rhi::ResourceUsage::sampled_compute)
         .reads(depth, rhi::ResourceUsage::sampled_compute)
         .reads(velocity, rhi::ResourceUsage::sampled_compute)
         .reads(h_prev, rhi::ResourceUsage::sampled_compute)
         .writes(h_cur, rhi::ResourceUsage::storage_write)
         .writes(h_out, rhi::ResourceUsage::storage_write)
         .execute([this, color, depth, velocity, h_prev, h_cur, h_out, display, push, exposure,
-                  exposure_from_gpu, non_finite](rhi::PassContext& ctx) {
+                  exposure_from_gpu, non_finite, reactive](rhi::PassContext& ctx) {
             const VkCommandBuffer cmd = ctx.cmd();
             if (exposure_from_gpu) {
                 // The adapted luminance was written by the previous frame's
@@ -308,6 +316,7 @@ TaaPass::add_to_graph(rhi::RenderGraph& graph, const UpscalerInputs& in) {
                                                   VK_IMAGE_LAYOUT_GENERAL);
             frame_descriptor_.write_storage_buffer(s[r_non_finite], non_finite,
                                                    NonFiniteCounters::k_counter_range);
+            frame_descriptor_.write_sampled_image(s[r_reactive], ctx.resolve(reactive).view, ro);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.handle());
             frame_descriptor_.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.layout(), 0);
             vkCmdPushConstants(cmd, pipeline_.layout(), kComputeStage, 0, sizeof(push), &push);

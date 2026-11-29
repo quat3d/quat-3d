@@ -103,7 +103,7 @@ float mean_fall_speed(float intensity, float share, float melt) {
     // lambda (half the water falls in larger drops), speaks for the rain.
     const float rain_d = std::clamp(3.67F / marshall_palmer_lambda(rain_rate_mm_h(intensity)),
                                     k_drop_min_mm, k_drop_max_mm);
-    const float flake_d = std::clamp(3.67F / snow_size_lambda(snow_rate_mm_h(intensity)),
+    const float flake_d = std::clamp(k_flake_per_melted * 3.67F / snow_size_lambda(snow_rate_mm_h(intensity)),
                                      k_flake_min_mm, k_flake_max_mm);
     const float s = std::clamp(share, 0.0F, 1.0F);
     return drop_terminal_velocity(rain_d) * (1.0F - s) + flake_terminal_velocity(flake_d, melt) * s;
@@ -150,7 +150,9 @@ PrecipitationParticle respawn_particle(const PrecipitationStepParams& prm, std::
     const float u4 = precipitation_random01(prm.seed, index, gen, 4);
     const bool flake = u3 < prm.snow_share;
     p.state = (gen << 1U) | (flake ? 1U : 0U);
-    p.diameter_mm = flake ? sample_diameter(prm.snow_lambda, u4, k_flake_min_mm, k_flake_max_mm)
+    p.diameter_mm = flake ? k_flake_per_melted *
+                                sample_diameter(prm.snow_lambda, u4, k_flake_min_mm / k_flake_per_melted,
+                                                k_flake_max_mm / k_flake_per_melted)
                           : sample_diameter(prm.rain_lambda, u4, k_drop_min_mm, k_drop_max_mm);
     const float fall = particle_fall_speed(p, prm.melt);
     const glm::vec3 h = prm.half_extents;

@@ -8,6 +8,9 @@
 //   vertex_bolt / fragment_bolt           lightning channel ribbons (emissive);
 //   vertex_particles / fragment_particles rain streaks and snow flakes;
 //   vertex_splash / fragment_splash       splash crowns and snow puffs.
+// Every entry point also writes the reactive mask (SV_Target1, R8, blended
+// MAX): how much the pixel's TAA history should be distrusted, since
+// precipitation lands somewhere new every frame (taa.slang g_reactive).
 // Models and citations: engine/renderer/precipitation_pass.hpp.
 
 import precipitation_common;
@@ -36,6 +39,7 @@ struct PushConstants {
 [[vk::push_constant]] PushConstants pc;
 
 static const float INV_PI = 0.31830988618;
+static const float RAIN_STREAK_WIDTH = 4.0; // drawn streak width / drop diameter
 static const float4 HIDDEN = float4(2.0, 2.0, 2.0, 1.0); // outside the clip volume
 
 struct VsOut {
@@ -65,9 +69,10 @@ float scene_view_depth(float2 ndc, float depth) {
     return -v.z / v.w;
 }
 
-// World size of one pixel at view distance `d`.
+// World size of one pixel at view distance `d` (|inv_proj[1][1]| = tan(fov / 2):
+// the Vulkan projection's y axis is flipped, so the element is negative).
 float pixel_size_m(float d) {
-    return 2.0 * d * g_frame.inv_proj[1].y * g_frame.screen.w;
+    return 2.0 * d * abs(g_frame.inv_proj[1].y) * g_frame.screen.w;
 }
 
 OccFrame occ_frame() {
@@ -103,6 +108,19 @@ float3 clustered_radiance(float3 world_pos) {
         }
     }
     return sum;
+}
+
+// The HDR colour (premultiplied) and the reactive mask.
+struct DrawOut {
+    float4 color : SV_Target0;
+    float4 reactive : SV_Target1;
+}
+
+DrawOut draw_out(float4 premultiplied, float reactive) {
+    DrawOut o;
+    o.color = premultiplied;
+    o.reactive = float4(saturate(reactive), 0.0, 0.0, 0.0);
+    return o;
 }
 
 // Corner (0..1, 0..1) of a two-triangle quad from SV_VertexID 0..5.
@@ -159,7 +177,7 @@ float sheet_pattern(float arc, float height, uint k, float snow, float px) {
 }
 
 [shader("fragment")]
-float4 fragment_far(FarOut input) : SV_Target0 {
+DrawOut fragment_far(FarOut input) {
     float2 frag = input.position.xy;
     float depth = g_depth.Load(int3(int2(frag), 0));
     float2 ndc = frag * g_frame.screen.zw * 2.0 - 1.0;
@@ -190,6 +208,7 @@ float4 fragment_far(FarOut input) : SV_Target0 {
         haze *= saturate(1.0 - dir.y * 2.5);
     }
     float4 result = float4(haze_light * haze, haze);
+    float sheet_alpha = 0.0;
 
     // Sheets in front of the scene, beyond the near box.
     float h = length(dir.xz);
@@ -218,8 +237,9 @@ float4 fragment_far(FarOut input) : SV_Target0 {
             sheets.a += a * (1.0 - sheets.a);
         }
         result = float4(sheets.rgb + result.rgb * (1.0 - sheets.a), sheets.a + result.a * (1.0 - sheets.a));
+        sheet_alpha = sheets.a;
     }
-    return result;
+    return draw_out(result, sheet_alpha * 2.0); // the haze is steady; the sheets scroll
 }
 
 // ---- Lightning bolt -------------------------------------------------------------
@@ -250,17 +270,19 @@ BoltOut vertex_bolt(uint vid : SV_VertexID) {
     clip.z = min(clip.z, clip.w * 0.999999);
     o.position = clip;
     o.uv = float4(c.x * 2.0 - 1.0, c.y, a.w / halo, 0.0);
-    float glow = pc.flash * b.w * exp(-g_frame.far.x * d);
-    o.color = float3(0.78, 0.84, 1.0) * glow * 400.0;
+    // The channel outshines the haze's visibility limit (defined for dark
+    // objects): only part of the extinction applies to it.
+    float glow = pc.flash * b.w * exp(-0.3 * g_frame.far.x * d);
+    o.color = float3(0.78, 0.84, 1.0) * glow * 3000.0;
     return o;
 }
 
 [shader("fragment")]
-float4 fragment_bolt(BoltOut input) : SV_Target0 {
+DrawOut fragment_bolt(BoltOut input) {
     float x = abs(input.uv.x);
     float core = input.uv.z;
     float profile = exp(-(x * x) / max(core * core, 1e-6)) + 0.08 * exp(-x * 6.0);
-    return float4(input.color.rgb * profile, 0.0); // additive (alpha 0)
+    return draw_out(float4(input.color.rgb * profile, 0.0), profile * 4.0); // additive (alpha 0)
 }
 
 // ---- Particles --------------------------------------------------------------------
@@ -308,7 +330,10 @@ VsOut vertex_particles(uint vid : SV_VertexID) {
     float3 lights = clustered_radiance(p.position);
     if (!flake) {
         // A streak from where the drop was a shutter time ago to where it is.
-        float width_m = p.diameter_mm * 1e-3 * scale;
+        // Drawn wider than the drop (RAIN_STREAK_WIDTH): an oscillating,
+        // defocused drop smears wider than its diameter, and true-width
+        // streaks are invisible from a third-person camera.
+        float width_m = p.diameter_mm * 1e-3 * scale * RAIN_STREAK_WIDTH;
         float width = max(width_m, px);
         float3 trail = v_rel * g_frame.camera_velocity.w;
         float len = max(length(trail), px * 2.0);
@@ -317,10 +342,10 @@ VsOut vertex_particles(uint vid : SV_VertexID) {
         side = length(side) > 1e-5 ? normalize(side) : float3(1.0, 0.0, 0.0);
         world = p.position + axis * (len * c.y) + side * ((c.x - 0.5) * width);
         // Garg & Nayar: a drop's streak is as bright as the fraction of the
-        // exposure it spends in a pixel; the width clamp moves coverage into
-        // alpha (phone-wire AA).
+        // exposure it spends in a pixel (softened, ^1/4, so long streaks stay
+        // readable); the width clamp moves coverage into alpha (phone-wire AA).
         float in_pixel = saturate((width_m + px) / (len + px));
-        alpha = g_frame.look.x * (width_m / width) * sqrt(in_pixel) * fade;
+        alpha = g_frame.look.x * (width_m / width) * pow(in_pixel, 0.25) * fade;
         // A drop refracts a wide view of the environment and glints toward
         // the sun when backlit.
         float forward = pow(saturate(dot(view_dir, sun_dir)), 8.0);
@@ -341,7 +366,9 @@ VsOut vertex_particles(uint vid : SV_VertexID) {
         r.y *= squash;
         float3 trail = v_rel * g_frame.camera_velocity.w * 0.5;
         world = p.position + (right * r.x + up * r.y) * (0.5 * size) + trail * (c.y - 0.5);
-        alpha = 0.9 * (size_m / size) * (size_m / size) * fade;
+        // Sub-pixel flakes keep their coverage linearly (not by area), so
+        // the near snowfall reads at third-person distances.
+        alpha = 0.9 * (size_m / size) * fade;
         rgb = 0.92 * (sky_light(float3(0.0, 1.0, 0.0)) + (sun + lights) * INV_PI);
         o.kind = 1u;
         o.uv.z = size / px; // pixels across
@@ -355,7 +382,7 @@ VsOut vertex_particles(uint vid : SV_VertexID) {
 }
 
 [shader("fragment")]
-float4 fragment_particles(VsOut input) : SV_Target0 {
+DrawOut fragment_particles(VsOut input) {
     float2 q = input.uv.xy;
     float a = input.color.a;
     if (input.kind == 0u) {
@@ -374,7 +401,7 @@ float4 fragment_particles(VsOut input) : SV_Target0 {
         a *= saturate((shape - r) * max(input.uv.z, 2.0) * 0.5);
         a *= soft_fade(input.position.xy, input.view_depth, 0.3);
     }
-    return float4(input.color.rgb * a, a);
+    return draw_out(float4(input.color.rgb * a, a), a * 3.0);
 }
 
 // ---- Splashes and puffs ---------------------------------------------------------------
@@ -427,7 +454,7 @@ VsOut vertex_splash(uint vid : SV_VertexID) {
 }
 
 [shader("fragment")]
-float4 fragment_splash(VsOut input) : SV_Target0 {
+DrawOut fragment_splash(VsOut input) {
     float2 q = input.uv.xy;    // x across -1..1, y up 0..1
     float age = input.uv.z;
     float a = 0.0;
@@ -449,5 +476,5 @@ float4 fragment_splash(VsOut input) : SV_Target0 {
         a = saturate(1.0 - r) * (1.0 - age) * (1.0 - age) * 0.6;
     }
     a *= input.color.a * soft_fade(input.position.xy, input.view_depth, 0.05);
-    return float4(input.color.rgb * a, a);
+    return draw_out(float4(input.color.rgb * a, a), a * 2.0);
 }

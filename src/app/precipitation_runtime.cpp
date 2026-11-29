@@ -197,18 +197,22 @@ r::PrecipitationLighting PrecipitationRuntime::prepare(engine::rhi::RenderGraph&
     return lighting;
 }
 
-void PrecipitationRuntime::draw(engine::rhi::RenderGraph& graph, const PrecipitationDrawInputs& in) {
-    if (!active_ || !pass_) return;
+engine::rhi::ResourceHandle PrecipitationRuntime::draw(engine::rhi::RenderGraph& graph,
+                                                       const PrecipitationDrawInputs& in) {
+    if (!active_ || !pass_) return {};
     r::PrecipitationTargets t;
     t.depth = in.depth;
     t.hdr = in.hdr;
     t.occlusion = map_.depth;
     t.lights = in.lights;
     t.ibl = in.ibl;
-    if (auto out = pass_->add_to_graph(graph, slot_, frame_, t); !out) {
-        std::fprintf(stderr, "[warn] precipitation: %s\n", out.error().message.c_str());
-    }
     active_ = false;
+    auto out = pass_->add_to_graph(graph, slot_, frame_, t);
+    if (!out) {
+        std::fprintf(stderr, "[warn] precipitation: %s\n", out.error().message.c_str());
+        return {};
+    }
+    return out->reactive;
 }
 
 } // namespace quat::app

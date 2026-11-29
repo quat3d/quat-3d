@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use super::{
     CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams, MotionBlurParams,
-    SkySource, TonemapParams,
+    PrecipitationParams, SkySource, TonemapParams,
 };
 
 /// A render-settings group.
@@ -28,6 +28,7 @@ pub enum SettingsGroup {
     Environment,
     Ssr,
     Clouds,
+    Precipitation,
     Dof,
     #[serde(rename = "motion_blur")]
     MotionBlur,
@@ -346,6 +347,9 @@ pub struct RenderSettingsSetParams {
     /// Volumetric clouds (same fields as `environment_set`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clouds: Option<CloudParams>,
+    /// Falling rain / snow, splashes, sheets and lightning (the weather decides what falls).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precipitation: Option<PrecipitationParams>,
     /// Depth of field from the active camera's lens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dof: Option<DofParams>,
@@ -378,6 +382,7 @@ impl RenderSettingsSetParams {
             && self.environment.is_none()
             && self.ssr.is_none()
             && self.clouds.is_none()
+            && self.precipitation.is_none()
             && self.dof.is_none()
             && self.motion_blur.is_none()
             && self.tonemap.is_none()

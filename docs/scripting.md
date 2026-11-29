@@ -315,6 +315,22 @@ Arguments are converted with `tostring` and separated by tabs, as Lua's
 `print` does. Read the log with quat-mcp's `debug_log` (`category:
 "script"`).
 
+## `weather`
+
+The scene's weather (R13.1, R13.2): the same surface as the remote
+`weather.*` methods ([`remote-control.md`](remote-control.md#weather-roadmap-r131-r132)).
+
+| Call | Returns |
+|---|---|
+| `weather.get()` | `{present, entity, weather = {wind_speed, precipitation, precipitation_type, lightning, wetness, ...}, transition = {duration_s, elapsed_s, target}?}`. |
+| `weather.set(fields[, seconds])` | Merge weather fields (creating the weather if needed); with `seconds`, ease the named fields there over that much simulated time (the roadmap's `set_weather`). Bad fields raise an error and change nothing. Returns `weather.get()`. |
+| `weather.strike([options])` | A lightning strike on the next frame: `{seed = n, bearing = {x, z}, distance_m = d}`, all optional. |
+
+```lua
+-- A storm rolls in over a minute when the player reaches the gate.
+weather.set({ precipitation = 0.95, cloud_cover = 1, wind_speed = 16, lightning = 0.7 }, 60)
+```
+
 ## Properties
 
 A script declares tunable values in its `properties` table (numbers,

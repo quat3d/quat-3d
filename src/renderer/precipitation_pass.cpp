@@ -188,9 +188,9 @@ PrecipitationFrameGpu pack_precipitation_frame(const PrecipitationFrame& f,
                      static_cast<int>(w::k_splash_slots)};
     g.splash = {wrapped(f.time_s / w::k_rain_splash_life_s, kSplashCycleWrap),
                 wrapped(f.time_s / w::k_snow_puff_life_s, kSplashCycleWrap), rate, p0.snow_share};
-    // Look: drop opacity, flake size (drawn ~2.5x true size: true-size flakes
+    // Look: drop opacity, flake size (drawn 5x true size: true-size flakes
     // vanish at third-person distances), splash opacity, far sheets.
-    g.look = {0.45F, 2.5F, 0.8F, f.far_layer ? 1.0F : 0.0F};
+    g.look = {0.6F, 5.0F, 0.8F, f.far_layer ? 1.0F : 0.0F};
     const float mean_fall = w::mean_fall_speed(intensity, p0.snow_share, p0.melt);
     g.far = {precipitation_extinction(intensity, p0.snow_share), w::k_near_layer.half_extents.x,
              0.35F, mean_fall};
@@ -252,8 +252,25 @@ PrecipitationPass::create(const rhi::Device& device, rhi::GpuAllocator& allocato
     s.draw_layout = std::move(*draw_layout);
     const VkDescriptorSetLayout draw_set = s.draw_layout.handle();
     const VkPushConstantRange draw_push{stages, 0, sizeof(PrecipitationDrawPush)};
-    const std::array<VkFormat, 1> formats{hdr_color_format};
-    const std::array<VkPipelineColorBlendAttachmentState, 1> blends{premultiplied()};
+    // The reactive mask is rendered to and blended (MAX).
+    VkFormatProperties reactive_props{};
+    vkGetPhysicalDeviceFormatProperties(device.physical_device(), precipitation_reactive_format,
+                                        &reactive_props);
+    if ((reactive_props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) == 0 ||
+        (reactive_props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0) {
+        return fail("R8_UNORM cannot be blended into and sampled");
+    }
+    const std::array<VkFormat, 2> formats{hdr_color_format, precipitation_reactive_format};
+    VkPipelineColorBlendAttachmentState max_blend{};
+    max_blend.blendEnable = VK_TRUE;
+    max_blend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    max_blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    max_blend.colorBlendOp = VK_BLEND_OP_MAX;
+    max_blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    max_blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    max_blend.alphaBlendOp = VK_BLEND_OP_MAX;
+    max_blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
+    const std::array<VkPipelineColorBlendAttachmentState, 2> blends{premultiplied(), max_blend};
     struct Entry {
         const char*           vertex;
         const char*           fragment;
@@ -404,11 +421,10 @@ PrecipitationPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_inde
     PrecipitationOutput out;
     out.particles = particles;
     if (!targets.hdr.valid() || !targets.depth.valid()) return out;
-    if (auto r = declare_precipitation_draw(s, slot, graph, frame, targets, particles, occlusion,
-                                            segments);
-        !r) {
-        return std::unexpected(r.error());
-    }
+    auto reactive = declare_precipitation_draw(s, slot, graph, frame, targets, particles, occlusion,
+                                               segments);
+    if (!reactive) return std::unexpected(reactive.error());
+    out.reactive = *reactive;
     return out;
 }
 

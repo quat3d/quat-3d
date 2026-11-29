@@ -65,10 +65,11 @@ struct PrecipitationPass::State {
     std::vector<PrecipitationSlot> slots;
 };
 
-// Declares the draw pass (precipitation_draw.cpp). `particles` is the
-// buffer's graph handle, `occlusion` the map to read (always valid here: a
-// stand-in when the frame has none).
-[[nodiscard]] std::expected<void, core::Error>
+// Declares the draw pass (precipitation_draw.cpp) and returns its reactive
+// mask (invalid when nothing is drawn). `particles` is the buffer's graph
+// handle, `occlusion` the map to read (always valid here: a stand-in when
+// the frame has none).
+[[nodiscard]] std::expected<rhi::ResourceHandle, core::Error>
 declare_precipitation_draw(PrecipitationPass::State& state, PrecipitationSlot& slot,
                            rhi::RenderGraph& graph, const PrecipitationFrame& frame,
                            const PrecipitationTargets& targets, rhi::ResourceHandle particles,
