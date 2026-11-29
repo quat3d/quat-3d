@@ -29,7 +29,7 @@ makes every other judgement misleading, so it always comes first.
    brightness range auto exposure follows) or `adaptive_key` only if auto
    exposure pumps or overreacts. For a back-lit subject against a bright
    sky, raise `center_weight` (or add compensation) rather than lowering
-   `key`. Golden hour and dusk (sun +6° to -6°) are exposed
+   `key`. Golden hour and dusk (by the scene's light: full from sunset to the end of civil twilight) are exposed
    `dusk_compensation_ev` (default -0.75 EV) under noon so the time of day
    reads; set it closer to 0 for a
    brighter sunset, lower for a moodier one. Turn `auto` off for a fixed, repeatable

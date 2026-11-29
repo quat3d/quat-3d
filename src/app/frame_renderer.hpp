@@ -40,6 +40,7 @@
 #include "app/frame_sync.hpp"
 #include "app/screenshot_capture.hpp" // CaptureSource
 #include "engine/astro/sky_state.hpp"
+#include "engine/renderer/ambient_illuminance.hpp"
 #include "engine/renderer/atmosphere_pass.hpp"
 #include "engine/renderer/bloom_pass.hpp"
 #include "engine/renderer/color_lut.hpp"
@@ -200,9 +201,10 @@ struct FrameScene {
     glm::mat4 jittered_vp{1.0F};     // jittered view-projection
     glm::mat4 jittered_inv_vp{1.0F};
     engine::renderer::DirectionalLightParams       light;
-    // The sun's elevation in degrees (the HDRI's, world clock's or scene's
-    // sun); NaN without one. Drives the dusk exposure compensation (#211).
-    float sun_elevation_deg = std::numeric_limits<float>::quiet_NaN();
+    // The sun (the HDRI's, world clock's or scene's) as the renderer lights
+    // with it; its ambient illuminance drives the dusk exposure
+    // compensation (#211).
+    engine::renderer::photometry::SunIllumination sun_illumination;
     std::vector<engine::renderer::GpuLight>        point_lights;
     std::vector<engine::renderer::DrawItem>        draws;             // opaque
     std::vector<engine::renderer::DrawItem>        transparent_draws; // back-to-front

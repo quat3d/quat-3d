@@ -42,7 +42,7 @@ struct ExposureSettings {
     // `key` (photometry.hpp); off = always `key`.
     bool  adaptive_key    = true;
     // Golden hour / dusk exposure compensation (EV, <= 0), applied by a
-    // curve over the sun's elevation (photometry::dusk_weight): low-sun
+    // curve over the ambient illuminance (photometry::dusk_weight): low-sun
     // scenes are exposed darker than noon, as photographers expose them.
     float dusk_compensation_ev = -0.75F;
     // Centre-weighted metering (photometry::metering_weight): 0 meters the

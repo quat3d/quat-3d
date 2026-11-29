@@ -172,8 +172,12 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
     if (sun.light) {
         light.direction = glm::vec4(-glm::normalize(sun.light->direction), 0.0F);
         light.color = glm::vec4(sun.light->color, sun.light->intensity);
-        out.sun_elevation_deg =
+        out.sun_illumination.elevation_deg =
             glm::degrees(std::asin(std::clamp(light.direction.y, -1.0F, 1.0F)));
+        out.sun_illumination.intensity_units = sun.light->intensity;
+        // As lighting.slang: the atmosphere attenuates the sun and draws the
+        // sky unless an HDRI environment does.
+        out.sun_illumination.through_atmosphere = atmosphere_.has_value() && !hdri_active();
     }
 
     // Gather point lights from the ECS (world position from Transform); the
@@ -550,7 +554,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     engine::renderer::ExposureMetering metering =
         engine::renderer::ExposureMetering::from(settings.exposure, pre_exposure_);
     metering.reset = fs.reset_history;
-    metering.sun_elevation_deg = fs.sun_elevation_deg;
+    metering.sun = fs.sun_illumination;
     if (auto r = fr.exposure.add_to_graph(graph, *hdr, draw_extent, in.dt, metering);
         !r) {
         std::fprintf(stderr, "[fatal] exposure pass: %s\n", r.error().message.c_str());

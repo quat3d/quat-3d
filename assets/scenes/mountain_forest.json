@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "render_settings": {"version": 1, "shadows": {"max_distance": 600, "caster_distance": 250}, "clouds": {"coverage": 0.55}},
+  "render_settings": {"version": 1, "shadows": {"max_distance": 600, "caster_distance": 250}, "clouds": {"coverage": 0.55}, "exposure": {"dusk_compensation_ev": 0, "_comment": "Artistic choice, not a physics exception: the showcase keeps a bright golden-hour exposure (as Unreal's per-volume exposure compensation would), #211"}},
   "entities": [
     {
       "name": "terrain",

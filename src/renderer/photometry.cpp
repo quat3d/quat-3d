@@ -91,11 +91,15 @@ float adaptive_key(float adapted_units, float user_key, bool adaptive) {
     return user_key * std::clamp(ratio, 0.0F, 1.0F);
 }
 
-float dusk_weight(float sun_elevation_deg) {
-    if (!std::isfinite(sun_elevation_deg)) return 0.0F;
-    const auto& k = k_dusk_sun_elevation_deg;
-    const float above_night = std::clamp((sun_elevation_deg - k[0]) / (k[1] - k[0]), 0.0F, 1.0F);
-    const float below_day = std::clamp((k[3] - sun_elevation_deg) / (k[3] - k[2]), 0.0F, 1.0F);
+float dusk_weight(float ambient_lux) {
+    if (!std::isfinite(ambient_lux) || ambient_lux <= 0.0F) return 0.0F;
+    // In log2(lux): illuminance spans decades from day to night.
+    const auto& k = k_dusk_illuminance_lux;
+    const float ev = std::log2(ambient_lux);
+    const float above_night =
+        std::clamp((ev - std::log2(k[0])) / (std::log2(k[1]) - std::log2(k[0])), 0.0F, 1.0F);
+    const float below_day =
+        std::clamp((std::log2(k[3]) - ev) / (std::log2(k[3]) - std::log2(k[2])), 0.0F, 1.0F);
     return std::min(above_night, below_day);
 }
 

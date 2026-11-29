@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
+#include "engine/renderer/ambient_illuminance.hpp"
 #include "engine/renderer/exposure_pass.hpp"
 #include "engine/renderer/photometry.hpp"
 #include "engine/renderer/render_settings.hpp"
@@ -58,7 +59,8 @@ public:
 
     // Fill with grey `value`, run one exposure frame advancing by `dt` and
     // return the shared adapted luminance afterwards.
-    [[nodiscard]] std::expected<float, Error> frame(r::ExposurePass& pass, float value, float dt) {
+    [[nodiscard]] std::expected<float, Error> frame(r::ExposurePass& pass, float value, float dt,
+                                                    r::ExposureMetering metering = {}) {
         const VkImage image = image_.handle();
         const bool filled = quat::test::submit_blocking(g_->device, [&](VkCommandBuffer cmd) {
             quat::test::image_barrier(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -87,7 +89,6 @@ public:
         constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         const rhi::ResourceHandle hdr = graph.import_image("test_hdr", image, view_.handle(),
                                                            k_hdr_format, k_extent, ro, ro);
-        r::ExposureMetering metering;
         metering.pre_exposure = pre_exposure_;
         if (auto a = pass.add_to_graph(graph, hdr, k_extent, dt, metering); !a) {
             return std::unexpected(a.error());
@@ -282,4 +283,47 @@ TEST(GpuExposure, ConvergesFromAMillilxNightToAHundredKiloluxNoon) {
         EXPECT_GT(scene * pre, 0.002F) << lux << " lux";
         EXPECT_LT(scene * pre, 0.25F) << lux << " lux";
     }
+}
+
+// #211: the dusk compensation runs from the sun to the exposure. A
+// world-clock sunset (sun_intensity 3, 2.5 deg up through the atmosphere)
+// is exposed darker than the same frame without the compensation by the
+// curve's amount (dusk_compensation_ev x dusk_weight of the estimated
+// illuminance), and a noon sun is not compensated. Breaking the estimate,
+// the curve or its wiring into the pass fails here.
+TEST(GpuExposure, DuskCompensationDarkensTheWorldClockSunset) {
+    QUAT_REQUIRE_GPU(g);
+    auto hdr = HdrImage::create(*g);
+    ASSERT_OK(hdr);
+    const auto exposure = [&](r::photometry::SunIllumination sun,
+                              float dusk_ev) -> std::expected<float, Error> {
+        auto pass = r::ExposurePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+        if (!pass) return std::unexpected(pass.error());
+        r::ExposureMetering m;
+        m.sun = sun;
+        m.dusk_compensation_ev = dusk_ev;
+        m.reset = true;
+        auto adapted = hdr->frame(*pass, 0.05F, 1000.0F, m);
+        if (!adapted) return std::unexpected(adapted.error());
+        return pass->exposure();
+    };
+    const float dusk_ev = r::RenderSettings{}.exposure.dusk_compensation_ev;
+    ASSERT_LT(dusk_ev, 0.0F);
+
+    const r::photometry::SunIllumination sunset{2.5F, 3.0F, true};
+    const float weight =
+        r::photometry::dusk_weight(r::photometry::estimate_ambient_illuminance_lux(sunset));
+    ASSERT_GT(weight, 0.5F);
+    auto compensated = exposure(sunset, dusk_ev);
+    ASSERT_OK(compensated);
+    auto plain = exposure(sunset, 0.0F);
+    ASSERT_OK(plain);
+    EXPECT_NEAR(std::log2(*compensated / *plain), dusk_ev * weight, 0.02F);
+
+    const r::photometry::SunIllumination noon{64.6F, 3.0F, true};
+    auto noon_compensated = exposure(noon, dusk_ev);
+    ASSERT_OK(noon_compensated);
+    auto noon_plain = exposure(noon, 0.0F);
+    ASSERT_OK(noon_plain);
+    EXPECT_NEAR(std::log2(*noon_compensated / *noon_plain), 0.0F, 0.02F);
 }

@@ -19,13 +19,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <memory>
 #include <string>
 
 #include <vulkan/vulkan.h>
 
 #include "engine/core/error.hpp"
+#include "engine/renderer/ambient_illuminance.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -83,9 +83,10 @@ struct ExposureMetering {
     float key            = 0.18F;
     bool  adaptive_key   = true;
     float dusk_compensation_ev = -0.75F; // weighted by photometry::dusk_weight
-    // The sun's elevation (degrees) this frame; NaN without a sun (no dusk
-    // compensation).
-    float sun_elevation_deg = std::numeric_limits<float>::quiet_NaN();
+    // The frame's sun, whose ambient illuminance on open ground
+    // (photometry::estimate_ambient_illuminance_lux) drives the dusk
+    // compensation. Default: no sun.
+    photometry::SunIllumination sun;
     float min_ev100      = -14.0F;
     float max_ev100      = 20.0F;
     float low_percent    = 0.10F;
