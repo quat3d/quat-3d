@@ -13,6 +13,7 @@
 #include "engine/astro/time.hpp"
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/season.hpp"
 #include "engine/scene/season_json.hpp"
 #include "engine/scene/world_clock.hpp"
@@ -254,6 +255,7 @@ std::expected<void, core::Error> set_season(Scene& scene, const Json& params) {
         apply_season(r);
     }
     if (x.preset) apply_weather_preset(r, *x.preset);
+    mark_environment_changed(r); // a direct write: report it to subscribers (A11.2)
     return {};
 }
 

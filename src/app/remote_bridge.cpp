@@ -379,6 +379,7 @@ struct RemoteBridge::Impl {
         };
         s.physics_control = [this] { return physics_world(); };
         s.event_ring = &engine::core::event_ring();
+        s.scene_event_ring = &engine::core::scene_event_ring();
         s.game_project = [this]() -> std::optional<remote::GameProjectInfo> {
             if (t.game == nullptr) return std::nullopt;
             return remote::GameProjectInfo{t.game->root, t.game->project};

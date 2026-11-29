@@ -23,6 +23,7 @@
 #include "engine/scene/physics_settings.hpp"
 #include "engine/scene/render_settings_json.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 
 namespace engine::scene {
 
@@ -193,6 +194,8 @@ std::expected<void, core::Error>
 load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& allocator,
            const rhi::TransferContext& transfer, asset::AssetManager& assets,
            renderer::RenderSettings* render_settings, SceneEnvironment* environment) {
+    // Loading replaces the scene: readers re-read it (A11.2).
+    if (auto* log = change_log(scene.registry())) log->scene_loaded();
     std::ifstream in(path);
     if (!in) return fail("load_scene: cannot open '" + core::path_to_utf8(path) + "'");
     const json root = json::parse(in, nullptr, /*allow_exceptions=*/false);
