@@ -57,7 +57,8 @@ TEST_F(GrassCodec, RoundTripsEveryField) {
                            {"ground_cover_color", {0.04, 0.05, 0.01}},
                            {"ground_cover", 0.2},
                            {"far_ground_cover", 0.9},
-                           {"min_blade_px", 1.5}};
+                           {"min_blade_px", 1.5},
+                           {"translucency", 0.6}};
     ASSERT_OK(apply(authored));
     EXPECT_EQ(grass().seed, 99U);
     EXPECT_FLOAT_EQ(grass().density, 55.5F);
@@ -72,6 +73,7 @@ TEST_F(GrassCodec, RoundTripsEveryField) {
     EXPECT_EQ(grass().ground_cover_color, glm::vec3(0.04F, 0.05F, 0.01F));
     EXPECT_FLOAT_EQ(grass().far_ground_cover, 0.9F);
     EXPECT_FLOAT_EQ(grass().min_blade_px, 1.5F);
+    EXPECT_FLOAT_EQ(grass().translucency, 0.6F);
 
     const json encoded = s::encode_components(r, e).at("grass");
     EXPECT_EQ(encoded.size(), authored.size());
