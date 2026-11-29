@@ -38,6 +38,9 @@ struct WeatherState {
     // ---- precipitation ----
     float             precipitation = 0.0F; // 0 = dry, 1 = downpour / blizzard
     PrecipitationType precipitation_type = PrecipitationType::rain;
+    // Thunderstorm activity: 0 = none, 1 = ~12 strikes a minute within 4 km
+    // (R13.2, lightning.hpp).
+    float lightning = 0.0F;
     // ---- surfaces ----
     float wetness = 0.0F;        // 0 = dry, 1 = soaked (puddles from ~0.55)
     float snow = 0.0F;           // snow accumulation (0 = none, 1 = deep cover)

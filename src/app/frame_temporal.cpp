@@ -62,7 +62,8 @@ void FrameRenderer::apply_texture_lod_bias(DeferredFrame& frame, VkExtent2D rend
 std::expected<engine::rhi::ResourceHandle, engine::core::Error>
 FrameRenderer::add_upscale(engine::rhi::RenderGraph& graph, const FrameScene& scene,
                            engine::rhi::ResourceHandle hdr,
-                           const engine::renderer::GBufferTargets& gbuffer, VkExtent2D display) {
+                           const engine::renderer::GBufferTargets& gbuffer, VkExtent2D display,
+                           engine::rhi::ResourceHandle reactive) {
     QUAT_ZONE_N("upscaler"); // backend choice + TAAU history / resolve declaration
     const engine::renderer::UpscalerSettings upscale = current_upscaler();
     const engine::renderer::UpscalerBackend wanted = engine::renderer::upscaler_backend(upscale);
@@ -76,6 +77,7 @@ FrameRenderer::add_upscale(engine::rhi::RenderGraph& graph, const FrameScene& sc
     in.color = hdr;
     in.depth = gbuffer.depth;
     in.velocity = gbuffer.velocity;
+    in.reactive = reactive; // R13.2: precipitation (invalid: none)
     // The exposure the previous frame's exposure pass left, and this
     // frame's pre-exposure (R22.2.1: the history is rescaled by the ratio).
     in.exposure = exposure_state_->address();

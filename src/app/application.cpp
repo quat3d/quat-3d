@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include <SDL3/SDL.h>
@@ -18,6 +19,7 @@
 #include "app/asset_root.hpp"
 #include "app/demo_scenes.hpp"
 #include "app/device_loss.hpp"
+#include "app/window_display.hpp"
 #include "app/window_icon.hpp"
 #include "engine/core/event_ring.hpp"
 #include "engine/core/log.hpp"
@@ -25,6 +27,7 @@
 #include "engine/core/utf8_path.hpp"
 #include "engine/scene/bounds.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/precipitation_view.hpp"
 #include "engine/scene/scene_changes.hpp"
 #include "engine/scene/scene_io.hpp"
 #include "engine/scene/view_clip.hpp"
@@ -58,6 +61,21 @@ std::optional<std::filesystem::path> user_input_file() {
     SDL_free(pref);
     return out;
 }
+
+#ifdef ENGINE_EDITOR
+// The editor as route_look_event's UI side.
+class EditorLookUi final : public LookUi {
+public:
+    explicit EditorLookUi(EditorBridge& editor) : editor_(editor) {}
+    void set_mouse_look(bool active, float x, float y) override {
+        editor_.set_mouse_look(active, x, y);
+    }
+    void process_event(const SDL_Event& event) override { editor_.process_event(event); }
+
+private:
+    EditorBridge& editor_;
+};
+#endif
 
 } // namespace
 
@@ -118,6 +136,11 @@ int Application::handle_gpu_fault_exit(const GpuFault& fault) {
 }
 
 bool Application::init_platform() {
+    // Before SDL_Init: the window's Wayland app_id / X11 WM_CLASS come from
+    // it, and the desktop matches them to the .desktop entry for the icon.
+    if (!SDL_SetAppMetadata(config_.window_title.c_str(), nullptr, config_.app_id.c_str())) {
+        std::fprintf(stderr, "[warn] SDL_SetAppMetadata failed: %s\n", SDL_GetError());
+    }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return false;
@@ -140,6 +163,14 @@ bool Application::init_platform() {
     }
     if (config_.window_icon) {
         if (auto icon = set_window_icon(platform_.window, *config_.window_icon); !icon) {
+            std::fprintf(stderr, "[warn] %s\n", icon.error().message.c_str());
+        }
+    } else if (std::error_code ec;
+               std::filesystem::is_regular_file(default_window_icon(data_root()), ec)) {
+        // The quat-3d icon, as on the executable and the app bundle (#236). A
+        // game package without the engine's assets simply has none.
+        if (auto icon = set_window_icon(platform_.window, default_window_icon(data_root()));
+            !icon) {
             std::fprintf(stderr, "[warn] %s\n", icon.error().message.c_str());
         }
     }
@@ -292,6 +323,7 @@ bool Application::init_subsystems() {
     world_.init(device_, allocator_, pipeline_cache_, shader_dir_, project_root(), scene_);
     // Terrain layer texture sets are engine data (R26.2), whatever game is open.
     world_.terrain_pass().set_texture_root(data_root());
+    world_.set_dynamic_meshes(&renderer_.dynamic_meshes());
 
     // Free-fly view camera, seeded by framing the scene.
     // Issue #8: frame the demo content (not its ground plate) for the view it
@@ -321,6 +353,10 @@ bool Application::init_subsystems() {
         return false;
     }
     renderer_.set_screenshot_path(config_.screenshot_path);
+    // VK_ERROR_SURFACE_LOST_KHR: a new surface from the same window (#234).
+    renderer_.set_surface_recreate([this] { return device_.recreate_surface(); });
+    display_watch_.reset(query_window_display(platform_.window));
+    renderer_.set_settle_exposure(config_.settle_exposure);
 
     frame_timer_.skip(SDL_GetTicksNS()); // setup time is not frame time
     init_scripts();
@@ -420,6 +456,7 @@ void Application::connect_remote() {
     remote_targets.render_settings = &renderer_.render_settings();
     remote_targets.wind_clock = [this] { return renderer_.wind_clock(); };
     remote_targets.material_overrides = &renderer_.material_overrides();
+    remote_targets.dynamic_meshes = &renderer_.dynamic_meshes();
     remote_targets.reset_temporal = [this] { renderer_.reset_temporal(); };
     remote_targets.input = &input_runtime_;
     remote_targets.view_aspect = [this] {
@@ -460,9 +497,17 @@ bool Application::pump_events() {
     bool running = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        // Mouse look first: the right-button press that starts a look over
+        // the viewport, and everything until its release, belong to the
+        // camera, not to the UI (#235; the order is route_look_event's).
+        bool    accept_clicks = true;
+        LookUi* look_ui = nullptr;
 #ifdef ENGINE_EDITOR
-        editor_.process_event(event);
+        accept_clicks = editor_.camera_accepts_clicks();
+        EditorLookUi editor_look_ui(editor_);
+        look_ui = &editor_look_ui;
 #endif
+        route_look_event(camera_, look_ui, event, platform_.window, accept_clicks);
         input_.process_event(event);
         switch (event.type) {
         case SDL_EVENT_QUIT:
@@ -471,24 +516,16 @@ bool Application::pump_events() {
         case SDL_EVENT_KEY_DOWN:
             if (event.key.key == SDLK_ESCAPE) running = false;
             break;
-        // A resize, or a move between displays of different density (Retina
-        // <-> standard), which changes the framebuffer's pixel size even when
-        // the window's point size does not. A display change that keeps the
-        // pixel size needs no new swapchain; ensure_swapchain also compares
-        // the window's pixel size every frame (rhi::swapchain_is_stale).
+        // A resize, a move to another display, or a change of its scale
+        // (Retina <-> standard, a DisplayLink screen): the surface's
+        // capabilities, extent and scale are queried again (#234).
+        // ensure_swapchain also compares the window's pixel size every frame
+        // (rhi::swapchain_is_stale).
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-            renderer_.request_swapchain_recreate();
+        case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+        case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+            on_surface_event(event);
             break;
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        case SDL_EVENT_MOUSE_BUTTON_UP:
-        case SDL_EVENT_MOUSE_MOTION: {
-            bool accept_clicks = true;
-#ifdef ENGINE_EDITOR
-            accept_clicks = editor_.camera_accepts_clicks();
-#endif
-            camera_.handle_event(event, platform_.window, accept_clicks);
-            break;
-        }
         default:
             break;
         }
@@ -507,6 +544,15 @@ bool Application::pump_events() {
     }
 #endif
     return running;
+}
+
+void Application::on_surface_event(const SDL_Event& event) {
+    const std::optional<SurfaceEventKind> kind = surface_event_kind(event);
+    if (!kind) return;
+    const DisplayWatch::Outcome out =
+        display_watch_.on_event(*kind, query_window_display(platform_.window));
+    if (out.log_line) std::fprintf(stderr, "%s\n", out.log_line->c_str());
+    if (out.rebuild_swapchain) renderer_.request_swapchain_recreate();
 }
 
 bool Application::run_frame() {
@@ -536,24 +582,40 @@ bool Application::run_frame() {
 #endif
 
     const VkExtent2D pixel_extent = window_pixel_extent(platform_.window);
-    if (pixel_extent.width == 0 || pixel_extent.height == 0) {
-        SDL_Delay(10); // minimized — nothing to draw
+    // Minimised, or a surface with no area (mid-move between displays):
+    // nothing to draw.
+    const auto skip_unrendered = [this] {
+#ifdef ENGINE_EDITOR
+        editor_.abandon_frame(); // the UI frame begun above is not drawn
+#endif
+        SDL_Delay(10);
         // Time spent minimised is not frame time (#61): without this the first
         // frame after restore would advance everything by the whole gap.
         frame_timer_.skip(SDL_GetTicksNS());
         run_unrendered_step();
         return true;
+    };
+    if (pixel_extent.width == 0 || pixel_extent.height == 0) return skip_unrendered();
+    switch (renderer_.ensure_swapchain(pixel_extent)) {
+    case FrameRenderer::SwapchainState::ready: break;
+    case FrameRenderer::SwapchainState::paused: return skip_unrendered();
+    case FrameRenderer::SwapchainState::failed: return false;
     }
-    if (!renderer_.ensure_swapchain(pixel_extent)) return false;
     renderer_.set_pixel_density(SDL_GetWindowPixelDensity(platform_.window));
 
     const auto waited = renderer_.wait_for_slot();
     if (!waited) return false; // GPU fault: run() takes the device-loss path
     const std::uint32_t slot = *waited;
+    remote_->release_retired(); // the slot's frame is done: free what it read
     if (shader_reload_) shader_reload_->update(presented_); // R2: swap rebuilt pipelines
     remote_->on_frame_complete(slot); // the slot's screenshot readback landed
     switch (renderer_.acquire_and_begin()) {
-    case FrameRenderer::Acquire::retry: frame_timer_.skip(SDL_GetTicksNS()); return true;
+    case FrameRenderer::Acquire::retry:
+#ifdef ENGINE_EDITOR
+        editor_.abandon_frame();
+#endif
+        frame_timer_.skip(SDL_GetTicksNS());
+        return true;
     case FrameRenderer::Acquire::failed: return false;
     case FrameRenderer::Acquire::ok: break;
     }
@@ -571,7 +633,10 @@ bool Application::run_frame() {
             ? 1.0F
             : static_cast<float>(draw_extent.width) / static_cast<float>(draw_extent.height);
 
-    const float dt = frame_timer_.tick(SDL_GetTicksNS());
+    // Measured frame time, or the fixed one of a reproducible run (#128); the
+    // timer keeps ticking either way so switching modes never sees a gap.
+    const float measured_dt = frame_timer_.tick(SDL_GetTicksNS());
+    const float dt = config_.fixed_dt.value_or(measured_dt);
     renderer_.advance_time(dt);
     const float sim_dt = remote_->advance_sim(dt); // A5: pause / step / time scale
 
@@ -590,7 +655,7 @@ bool Application::run_frame() {
     if (remote_->take_camera_cut()) renderer_.reset_temporal();
     const FrameScene frame_scene = renderer_.gather(scene_, view, draw_extent, presented_);
 
-    world_.update_terrain(scene_, cam.position);
+    world_.update_terrain(scene_, cam.position, dt);
     camera_.pos.y += world_.take_demo_shift(); // the content moved onto the terrain (#7)
 #ifdef ENGINE_EDITOR
     editor_.handle_ground_click();
@@ -611,6 +676,14 @@ bool Application::run_frame() {
 #endif
     frame_inputs.grass = world_.grass();
     frame_inputs.particles = world_.particles();
+    if (PrecipitationRuntime* precipitation = world_.precipitation()) {
+        precipitation->collect_requests(scene_.registry()); // weather.strike (R13.2)
+        frame_inputs.precipitation = precipitation;
+    } else {
+        // No precipitation runtime (headless): drop weather.strike requests
+        // rather than let them pile up and all fire once one exists.
+        scene_.registry().clear<engine::scene::LightningRequest>();
+    }
     frame_inputs.sim_dt = sim_dt;
     if (world_.terrain_drawable()) {
         frame_inputs.terrain = &world_.terrain_pass();
@@ -641,7 +714,7 @@ bool Application::run_frame() {
     // Average frame time over the run, skipping the first frame (it carries
     // one-time pipeline/descriptor warmup). Reported at exit.
     if (presented_ > 0) {
-        frame_time_sum_ += dt;
+        frame_time_sum_ += measured_dt; // real cost, also in fixed-dt runs
         frame_time_samples_ += 1;
     }
     // Advances every frame (audit A1): drives TAA jitter, the demo cube,

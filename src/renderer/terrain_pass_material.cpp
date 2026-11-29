@@ -98,18 +98,14 @@ void TerrainPass::refresh_material(bool force) {
 }
 
 std::expected<rhi::DescriptorBuffer, core::Error>
-TerrainPass::make_tile_descriptor(const Tile& tile) const {
+TerrainPass::make_set0(VkImageView heights, VkImageView paint, VkImageView attributes) const {
     auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, layout_);
     if (!db) return std::unexpected(db.error());
     constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    db->write_sampled_image(0, tile.view.handle(), ro);
+    db->write_sampled_image(0, heights, ro);
     db->write_sampler(1, sampler_.handle());
-    db->write_sampled_image(2, tile_paint_view(tile), ro);
-    db->write_sampled_image(3,
-                            tile.attributes_view.handle() != VK_NULL_HANDLE
-                                ? tile.attributes_view.handle()
-                                : default_attributes_view_.handle(),
-                            ro);
+    db->write_sampled_image(2, paint, ro);
+    db->write_sampled_image(3, attributes, ro);
     db->write_uniform_buffer(4, rhi::buffer_device_address(device_->handle(), material_buffer_),
                              sizeof(TerrainMaterialGpu));
     db->write_sampled_image(5, textures_->albedo_view(), ro);
@@ -119,22 +115,49 @@ TerrainPass::make_tile_descriptor(const Tile& tile) const {
     return std::move(*db);
 }
 
+std::expected<rhi::DescriptorBuffer, core::Error>
+TerrainPass::make_tile_descriptor(const Tile& tile) const {
+    return make_set0(tile.view.handle(), tile_paint_view(tile),
+                     tile.attributes_view.handle() != VK_NULL_HANDLE
+                         ? tile.attributes_view.handle()
+                         : default_attributes_view_.handle());
+}
+
+// The far bucket (R27.2) shades with the same material: its 1x1 heightmap
+// (the far field's heights come from the height pages), no edits and flat,
+// dry ground (no tile attributes reach that far).
+std::expected<rhi::DescriptorBuffer, core::Error> TerrainPass::make_far_descriptor() const {
+    return make_set0(far_view_.handle(), default_paint_view_.handle(),
+                     default_attributes_view_.handle());
+}
+
 void TerrainPass::rewrite_descriptors() {
-    for (auto& [coord, tile] : tiles_) {
+    const auto rewrite = [this](Tile& tile) {
         auto db = make_tile_descriptor(tile);
         if (!db) {
             std::fprintf(stderr, "[terrain] descriptor: %s\n", db.error().message.c_str());
-            continue;
+            return;
         }
         retired_descriptors_.emplace_back(k_retire_frames, std::move(tile.descriptor));
         tile.descriptor = std::move(*db);
+    };
+    // Every bucket that can draw this frame: loaded tiles, the tiles an edit
+    // replaced (drawn until the new page is ready), fading-out tiles and the
+    // far field.
+    for (auto& [coord, tile] : tiles_) rewrite(tile);
+    for (auto& [coord, tile] : replaced_) rewrite(tile);
+    for (auto& [coord, tile] : fading_) rewrite(tile);
+    if (far_descriptor_ready_) {
+        auto db = make_far_descriptor();
+        if (!db) {
+            std::fprintf(stderr, "[terrain] far descriptor: %s\n", db.error().message.c_str());
+            return;
+        }
+        retired_descriptors_.emplace_back(k_retire_frames, std::move(far_descriptor_));
+        far_descriptor_ = std::move(*db);
     }
 }
 
-void TerrainPass::retire_tile(Tile&& tile) {
-    attributes_.cancel(tile.attributes.handle());
-    retired_.emplace_back(k_retire_frames, std::move(tile));
-}
 
 void TerrainPass::wait_for_textures() {
     if (textures_ && textures_->wait()) refresh_material(true);

@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include <glm/glm.hpp>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -39,6 +40,18 @@ TEST(JsonFieldsScalars, ReadFloatAndIntRejectOtherTypes) {
     EXPECT_TRUE(JsonFields::read_int(Json(7), i));
     EXPECT_EQ(i, 7);
     EXPECT_FALSE(JsonFields::read_int(Json(7.5), i));
+}
+
+TEST(JsonFieldsScalars, ReadVec2TakesExactlyTwoFiniteNumbers) {
+    glm::vec2 v{9.0F};
+    EXPECT_TRUE(JsonFields::read_vec2(Json::array({1.5, -2}), v));
+    EXPECT_EQ(v, glm::vec2(1.5F, -2.0F));
+    for (const Json& bad : {Json::array({1}), Json::array({1, 2, 3}), Json::array({1, "x"}),
+                            Json("1,2"), Json::object(), Json::array({1e300, 0})}) {
+        glm::vec2 out{7.0F};
+        EXPECT_FALSE(JsonFields::read_vec2(bad, out)) << bad.dump();
+        EXPECT_EQ(out, glm::vec2(7.0F)) << "untouched on failure";
+    }
 }
 
 // numbers(): a bounded array of bounded numbers; nothing changes on error.

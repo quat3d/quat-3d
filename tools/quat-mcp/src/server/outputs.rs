@@ -89,6 +89,18 @@ pub struct GroundHeights {
     pub generating: bool,
 }
 
+/// `terrain_status.far_field`: the coarse levels drawn out to the horizon.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FarFieldStatus {
+    /// Levels generated and drawn.
+    pub levels_loaded: u64,
+    /// Levels configured (`far_levels`).
+    pub levels_wanted: u64,
+    /// Distance drawn this frame, metres: the geometric horizon, capped by
+    /// `view_distance` and the far field's coverage.
+    pub horizon: f64,
+}
+
 /// `terrain_status`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct TerrainStatus {
@@ -118,6 +130,15 @@ pub struct TerrainStatus {
     /// Loaded bounds `{min, max}`, or null.
     #[serde(default)]
     pub bounds: Option<Value>,
+    /// The far field (R27.2): streamed worlds only.
+    #[serde(default)]
+    pub far_field: Option<FarFieldStatus>,
+    /// Terrain patches drawn for the camera (CDLOD).
+    #[serde(default)]
+    pub patches: Option<u64>,
+    /// Terrain triangles drawn for the camera.
+    #[serde(default)]
+    pub triangles: Option<u64>,
 }
 
 /// `physics_get_gravity` and `physics_set_gravity`.
@@ -231,6 +252,53 @@ pub struct BuildStatus {
     pub elapsed_s: f64,
     /// Log tail.
     pub log: Vec<String>,
+}
+
+/// `scatter_stroke`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ScatterStroke {
+    /// The painted entity's id.
+    pub entity: u64,
+    /// Strokes in its brush now.
+    pub strokes: u64,
+    /// The stroke's seed (given or derived).
+    pub seed: u32,
+}
+
+/// `scatter_undo`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ScatterUndo {
+    /// The entity's id.
+    pub entity: u64,
+    /// Strokes removed.
+    pub removed: u64,
+    /// Strokes left.
+    pub strokes: u64,
+}
+
+/// `scatter_info`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ScatterInfo {
+    /// The entity's id.
+    pub entity: u64,
+    /// Placements in its instanced mesh.
+    pub instances: u64,
+    /// Generations so far.
+    pub generation: u64,
+    /// Placements from the scatter's area, curve or surface.
+    pub from_scatter: u64,
+    /// Placements after the brush strokes.
+    pub after_brush: u64,
+    /// Masks on the entity.
+    pub masks: u64,
+    /// Strokes in its brush.
+    pub strokes: u64,
+    /// The newest strokes, as the scene file stores them.
+    #[serde(default)]
+    pub recent_strokes: Option<Vec<Value>>,
+    /// Why the scatter placed nothing it was asked to.
+    #[serde(default)]
+    pub warning: Option<String>,
 }
 
 /// A stable tool's output contract: its `outputSchema` and the check that

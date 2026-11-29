@@ -18,6 +18,7 @@ if(ENGINE_EDITOR)
         asset_browser.cpp
         animation_preview.cpp
         physics_debug.cpp
+        mouse_look.cpp
         picking.cpp
         audio_inspector.cpp
         script_inspector.cpp
@@ -29,6 +30,7 @@ if(ENGINE_EDITOR)
         behavior_panel.cpp
         behavior_canvas.cpp
         inspector_world.cpp
+        scatter_inspector.cpp
         terrain_material_inspector.cpp
         panels/console.cpp
         panels/inspector_parts.cpp

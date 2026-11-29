@@ -55,6 +55,9 @@ TEST(GameBoot, PackagedGameNextToTheExecutable) {
     quat::app::AppConfig config;
     quat::app::apply_game_boot(*boot, config);
     EXPECT_EQ(config.window_title, "Test Game");
+    // The window's desktop app id is the game's (#236), not the engine's.
+    EXPECT_EQ(config.app_id, boot->game.project.id);
+    EXPECT_NE(config.app_id, quat::app::k_app_id);
     EXPECT_EQ(config.window_width, 800);
     EXPECT_EQ(config.window_height, 600);
     EXPECT_EQ(config.start_scene, boot->start_scene);

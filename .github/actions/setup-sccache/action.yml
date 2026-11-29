@@ -1,0 +1,87 @@
+name: Set up sccache
+description: >
+  sccache on the GitHub Actions cache backend, for ci.yml's build jobs. The
+  binary comes from mozilla-actions/sccache-action at a pinned version and is
+  checked against a pinned SHA-256 before anything runs it (#73). Pushes to
+  master and manual runs write the cache (a manual run on master warms it
+  for every PR; one on a branch, for that branch's later manual runs); every
+  other run only reads it (pull_request and merge_group caches are scoped to
+  their own ref, so writes from them would fill the repository's 10 GB with
+  entries nobody else can read). The C/C++
+  jobs hand `sccache` to CMake as CMAKE_<LANG>_COMPILER_LAUNCHER on their
+  configure line (not through the environment, which vcpkg's port builds
+  would inherit); the Rust job sets RUSTC_WRAPPER itself.
+
+inputs:
+  sccache-version:
+    description: sccache release (update the SHA-256s with it).
+    default: v0.20.1
+  # SHA-256 of the sccache binary inside each release archive (the archives'
+  # own digests are what the release's .sha256 files publish, and the action
+  # checks those; these pin the executable that actually runs).
+  sccache-sha256-linux:
+    description: SHA-256 of sccache in sccache-<version>-x86_64-unknown-linux-musl.tar.gz.
+    default: 95a676b5cc0370237c747e6200d0b671c36d812e1b5dd1fdca171ece9398ac74
+  sccache-sha256-macos:
+    description: SHA-256 of sccache in sccache-<version>-aarch64-apple-darwin.tar.gz.
+    default: 743aa27e3aacab245b23ce5b3e98715326e1cb24a8bf65a71470f48de9880913
+  sccache-sha256-windows:
+    description: SHA-256 of sccache.exe in sccache-<version>-x86_64-pc-windows-msvc.tar.gz.
+    default: c609e61c08458517b4549272548d1eb915edecab60cf91cef78d0af069be1855
+
+runs:
+  using: composite
+  steps:
+    - name: Install sccache
+      uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      with:
+        version: ${{ inputs.sccache-version }}
+
+    - name: Verify sccache and select the cache mode
+      shell: bash
+      env:
+        SHA_LINUX: ${{ inputs.sccache-sha256-linux }}
+        SHA_MACOS: ${{ inputs.sccache-sha256-macos }}
+        SHA_WINDOWS: ${{ inputs.sccache-sha256-windows }}
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+      run: |
+        bin="$SCCACHE_PATH"
+        case "$RUNNER_OS" in
+          Linux) want="$SHA_LINUX"; got=$(sha256sum "$bin" | cut -d' ' -f1) ;;
+          macOS) want="$SHA_MACOS"; got=$(shasum -a 256 "$bin" | cut -d' ' -f1) ;;
+          Windows) bin="$(cygpath -u "$bin").exe"; want="$SHA_WINDOWS"; got=$(sha256sum "$bin" | cut -d' ' -f1) ;;
+          *) echo "::error::no pinned sccache for $RUNNER_OS"; exit 1 ;;
+        esac
+        if [ "$got" != "$want" ]; then
+          echo "::error title=sccache::$bin SHA-256 mismatch: got $got, pinned $want"
+          rm -f "$bin"
+          exit 1
+        fi
+        echo "sccache $("$bin" --version) verified ($got)"
+        if [ "$EVENT" = workflow_dispatch ] ||
+           { [ "$EVENT" = push ] && { [ "$REF" = refs/heads/master ] || [ "$REF" = refs/heads/main ]; }; }; then
+          mode=READ_WRITE
+        else
+          mode=READ_ONLY
+        fi
+        echo "sccache cache mode: $mode"
+        {
+          echo "SCCACHE_GHA_ENABLED=true"
+          echo "SCCACHE_GHA_RW_MODE=$mode"
+          # One server for the whole job, so the final --show-stats covers
+          # every build step.
+          echo "SCCACHE_IDLE_TIMEOUT=0"
+          # No start-up probe of the cache: when the cache service answers it
+          # with HTTP 429 (rate limited, common while many jobs run), sccache
+          # 0.20 falls back to read-only for the whole job, and that job's
+          # objects are never stored. Without the probe, a rate-limited store
+          # fails on its own and the rest still land. The mode set above is
+          # used as is.
+          echo "SCCACHE_SKIP_CACHE_CHECK=true"
+          # Why a read or write failed: the stats only count errors. The
+          # `sccache stats` steps print this file's tail
+          # (scripts/ci-sccache-stats.sh).
+          echo "SCCACHE_ERROR_LOG=$RUNNER_TEMP/sccache-server.log"
+          echo "SCCACHE_LOG=warn"
+        } >> "$GITHUB_ENV"

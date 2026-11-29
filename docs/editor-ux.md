@@ -258,7 +258,13 @@ Help > Keyboard Shortcuts generates this from the command registry:
 
 Viewport navigation: right-drag looks, WASD / arrows fly, Q/E down/up, Shift
 fast; click selects (empty space clears), Ctrl+click walks the selected agent
-there, Shift+click adds a patrol waypoint.
+there, Shift+click adds a patrol waypoint. While right-drag looks, the mouse
+and keyboard belong to the camera: panels do not highlight or show tooltips
+under the hidden cursor, the press opens no context menu, WASD flies even if
+a text field had focus, and on release the cursor returns to where the drag
+began (Wayland may leave it where it is). Keys still held when the button
+comes up (W while flying) do not then act as UI shortcuts; switching to
+another application mid-drag ends the look without moving the pointer.
 
 ## Panels
 

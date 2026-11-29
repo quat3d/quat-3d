@@ -21,6 +21,12 @@
 //              weather's snow continues the terrain's own snow cap with the
 //              same albedo and roughness). Facing up: the threshold on the
 //              normal's y falls as coverage grows; value noise breaks the edge.
+//              Snow also has depth (R13.2): a face lower above the bed beside
+//              it than the snowpack is buried, whatever way it faces, and
+//              shows the snow surface — a kerb or a step's riser disappears
+//              under snow instead of drawing a bare line along the edge. The
+//              bed comes from the rain-occlusion map, the depth-map view of
+//              the top surfaces a snowpack lies on (Tatarchuk 2006).
 //              Snow is optically thick next to a leaf or a grass blade: where
 //              it covers a thin surface, that surface stops transmitting
 //              (its diffuse transmission falls with the cover) and the snow's
@@ -36,6 +42,15 @@ public struct ShadingSurface {
     // KHR_materials_diffuse_transmission share of a thin surface (leaves,
     // grass blades; lib/diffuse_transmission.slang), 0 for opaque ones.
     public float  transmission;
+    // R13.2: share of the GBuffer geometry a layer hides (snow burying a
+    // step's riser). There the layer's surface is what is shaded, so terms
+    // the lighting derives from the geometry (GTAO's bent normal, the depth
+    // normal of horizon occlusion) give way to `normal`. 0 when nothing hides it.
+    public float  hidden;
+    // How far above the GBuffer point the hiding layer's surface lies (m,
+    // world up): where the shaded surface really is, so visibility (the sun's
+    // shadow lookup and contact march) is taken there, not under the snow.
+    public float  hidden_lift;
 }
 
 public interface ISurfaceLayer {
@@ -52,9 +67,13 @@ public static const float3 SNOW_ALBEDO = float3(0.83, 0.86, 0.90);
 public static const float  SNOW_ROUGHNESS = 0.55;
 // How far the snowline descends at full accumulation (m).
 public static const float SNOWLINE_DROP_M = 400.0;
+// Depth of lying snow at full accumulation (m): a deep snowpack.
+public static const float SNOW_DEPTH_M = 0.3;
+// A bed height meaning "no bed known": nothing is buried.
+public static const float NO_SNOW_BED = 1.0e6;
 
 static const float WATER_F0 = 0.02;        // IOR 1.33
-static const float WATER_ROUGHNESS = 0.03; // calm water (ripples arrive with rain, R13.2)
+static const float WATER_ROUGHNESS = 0.03; // calm water (rain rings it: rain_ripple_slope)
 
 // Sin-free hash12 + value noise (as terrain.slang / atmosphere.slang).
 float weather_hash(float2 p) {
@@ -80,9 +99,55 @@ float puddle_height(float2 xz) {
     return saturate(0.5 + (local * 0.65 + macro * 0.35 - 0.5) * 2.0);
 }
 
+// Rain ripples on still water (R13.2), after Lagarde, "Water drop 2b -
+// Dynamic rain and its effects" (2013): each drop landing on a puddle sends
+// out a ring that widens and fades over its lifetime; drops land at random
+// points of a lattice of cells, one per cell per cycle, with a random phase
+// per cell. Evaluated procedurally (two offset lattices, each cell's ring
+// may reach into its neighbours): returns the water surface's slope
+// (dh/dx, dh/dz). `strength` is the share of cells struck per cycle.
+public float2 rain_ripple_slope(float2 xz, float time, float strength) {
+    float2 slope = float2(0.0, 0.0);
+    [unroll]
+    for (uint layer = 0; layer < 2; ++layer) {
+        float cell = 0.42 + 0.21 * float(layer);
+        float2 p = xz / cell + float2(0.37, 0.71) * float(layer);
+        float2 base = floor(p);
+        [unroll]
+        for (int dz = -1; dz <= 1; ++dz) {
+            [unroll]
+            for (int dx = -1; dx <= 1; ++dx) {
+                float2 c = base + float2(float(dx), float(dz));
+                float t = time * (1.1 + 0.3 * float(layer)) + weather_hash(c + 13.1 * float(layer));
+                float cycle = floor(t);
+                float age = t - cycle;
+                if (weather_hash(c + float2(cycle * 1.13, 9.1)) > strength) {
+                    continue;
+                }
+                float2 centre = c + float2(weather_hash(c + float2(cycle * 0.37, 1.7)),
+                                           weather_hash(c + float2(5.3, cycle * 0.61)));
+                float2 d2 = p - centre;
+                float d = length(d2);
+                if (d < 1e-4) {
+                    continue;
+                }
+                // A damped ring travelling outward: h = sin(x) exp(-x^2/8),
+                // x = k (d - r); its slope along the radius.
+                float x = (d - age * 0.9) * 24.0;
+                float fade = (1.0 - age) * (1.0 - age);
+                float dh = (cos(x) - 0.25 * x * sin(x)) * exp(-x * x * 0.125) * fade;
+                slope += dh * (d2 / d) * 0.12;
+            }
+        }
+    }
+    return slope;
+}
+
 public struct WetLayer : ISurfaceLayer {
     public float wetness; // 0..1, soaking of porous surfaces
     public float water;   // 0..1, puddle water level on flat ground
+    public float ripples; // 0..1, rain landing on the puddles (R13.2)
+    public float time;    // ripple clock, seconds
 
     public void apply(inout ShadingSurface s, float3 world_pos) {
         if (wetness <= 0.0) return;
@@ -104,13 +169,94 @@ public struct WetLayer : ISurfaceLayer {
         s.roughness = lerp(s.roughness, WATER_ROUGHNESS, a);
         s.metallic = lerp(s.metallic, 0.0, a);
         s.dielectric_f0 = lerp(s.dielectric_f0, WATER_F0, a);
-        s.normal = normalize(lerp(s.normal, float3(0.0, 1.0, 0.0), a));
+        float3 still = float3(0.0, 1.0, 0.0);
+        if (ripples > 0.0 && a > 0.0) {
+            float2 g = rain_ripple_slope(world_pos.xz, time, ripples);
+            still = normalize(float3(-g.x, 1.0, -g.y));
+        }
+        s.normal = normalize(lerp(s.normal, still, a));
     }
 }
 
+// The share of rain reaching a surface point (R13.2): 1 in the open, 0
+// under cover in the rain-occlusion map (Tatarchuk 2006). The point is
+// offset along its normal (walls facing the rain are not their own cover)
+// and filtered over 4x4 texels, which softens the edge of a dry patch.
+// `origin`, `u`, `v`, `fall`: the map's frame (RainOcclusionFrame, packed as
+// in lighting.slang's constants).
+public float rain_exposure(Texture2D<float> map, float4 origin, float4 u, float4 v, float4 fall,
+                           float3 world_pos, float3 normal) {
+    float3 q = world_pos + normal * 0.15;
+    float3 d = q - origin.xyz;
+    float inv = 0.5 / origin.w;
+    float3 m = float3(dot(d, u.xyz) * inv + 0.5, dot(d, v.xyz) * inv + 0.5, dot(d, fall.xyz) / u.w);
+    if (any(m.xy < 0.0) || any(m.xy >= 1.0)) {
+        return 1.0;
+    }
+    // A 3x3-texel tent filter, bilinearly weighted by the sub-texel position
+    // (the shadow-map "bilinear PCF" of Castano, Shadow Mapping Summary, 2013;
+    // GPU Gems ch. 11): the open fraction ramps smoothly across a cover edge
+    // instead of stepping a third of the way at every texel boundary.
+    int res = int(fall.w);
+    float2 st = m.xy * float(res) - 0.5;
+    int2 base = int2(floor(st));
+    float2 f = st - float2(base);
+    float wx[4] = { 1.0 - f.x, 1.0, 1.0, f.x };
+    float wy[4] = { 1.0 - f.y, 1.0, 1.0, f.y };
+    float open = 0.0;
+    [unroll]
+    for (int y = 0; y < 4; ++y) {
+        [unroll]
+        for (int x = 0; x < 4; ++x) {
+            int2 t = clamp(base + int2(x - 1, y - 1), int2(0, 0), int2(res - 1, res - 1));
+            float lit = m.z <= map.Load(int3(t, 0)) + v.w ? 1.0 : 0.0;
+            open += lit * wx[x] * wy[y];
+        }
+    }
+    // Toward the map's edge the cover fades out (outside it nothing is under
+    // cover), so distant cover does not flip at a square boundary as the
+    // camera moves.
+    float2 r = abs(m.xy * 2.0 - 1.0);
+    return lerp(open / 9.0, 1.0, smoothstep(0.9, 1.0, max(r.x, r.y)));
+}
+
+// How far a surface point sits above the bed a snowpack beside it would lie
+// on (m, along the fall direction), from the rain-occlusion map: the lowest
+// top surface within a texel of a point stepped 0.15 m out along the
+// normal's horizontal part. A step's riser is its height above the ground in
+// front of it; a flat top is its own bed (0); a point under a roof has its bed
+// above it (negative). The lowest of the 2x2 texels, not their bilinear
+// blend: beside a tall wall the blend would raise the bed onto the wall top.
+// NO_SNOW_BED outside the map. Arguments as rain_exposure's.
+public float snow_bed_height(Texture2D<float> map, float4 origin, float4 u, float4 v,
+                             float4 fall, float3 world_pos, float3 normal) {
+    float3 q = world_pos;
+    float side = length(normal.xz);
+    if (side > 1e-3) q.xz += normal.xz / side * 0.15;
+    float3 d = q - origin.xyz;
+    float inv = 0.5 / origin.w;
+    float2 m = float2(dot(d, u.xyz) * inv + 0.5, dot(d, v.xyz) * inv + 0.5);
+    if (any(m < 0.0) || any(m >= 1.0)) {
+        return NO_SNOW_BED;
+    }
+    int res = int(fall.w);
+    int2 base = int2(floor(m * float(res) - 0.5));
+    float lowest = 0.0;
+    [unroll]
+    for (int y = 0; y < 2; ++y) {
+        [unroll]
+        for (int x = 0; x < 2; ++x) {
+            int2 t = clamp(base + int2(x, y), int2(0, 0), int2(res - 1, res - 1));
+            lowest = max(lowest, map.Load(int3(t, 0)));
+        }
+    }
+    return lowest * u.w - dot(world_pos - origin.xyz, fall.xyz);
+}
+
 public struct SnowLayer : ISurfaceLayer {
-    public float amount;   // 0..1 accumulated snow
-    public float snowline; // the terrain's snowline (m); very high without terrain
+    public float amount;     // 0..1 accumulated snow
+    public float snowline;   // the terrain's snowline (m); very high without terrain
+    public float bed_height; // m above the snow bed beside the point (snow_bed_height)
 
     public void apply(inout ShadingSurface s, float3 world_pos) {
         if (amount <= 0.0) return;
@@ -121,15 +267,27 @@ public struct SnowLayer : ISurfaceLayer {
         float cover = saturate(amount + high * saturate(amount * 4.0) * 0.6);
         // Facing up: steeper faces hold snow as the cover deepens.
         float threshold = 1.0 - 0.8 * cover;
-        float mask = saturate((s.normal.y - threshold) / 0.12 + (n - 0.5) * 0.8) *
-                     saturate(cover * 3.0);
+        float noise = (n - 0.5) * 0.8;
+        float settle = saturate(cover * 3.0);
+        float mask = saturate((s.normal.y - threshold) / 0.12 + noise) * settle;
+        // Buried below the snowpack's surface: the point shows that surface,
+        // which lies flat on the bed and has the cover of flat ground here,
+        // so a buried riser matches the ground in front of it.
+        float depth = amount * SNOW_DEPTH_M;
+        float surface = saturate((1.0 - threshold) / 0.12 + noise) * settle;
+        float buried = (1.0 - smoothstep(0.6 * depth, depth, bed_height)) *
+                       smoothstep(-0.1, -0.02, bed_height) * surface;
+        mask = max(mask, buried);
         if (mask <= 0.0) return;
         s.albedo = lerp(s.albedo, SNOW_ALBEDO, mask);
         s.roughness = lerp(s.roughness, SNOW_ROUGHNESS, mask);
         s.metallic = lerp(s.metallic, 0.0, mask);
         s.dielectric_f0 = lerp(s.dielectric_f0, 0.04, mask);
         s.transmission *= 1.0 - mask;
-        // Snow fills the surface's small relief.
-        s.normal = normalize(lerp(s.normal, float3(0.0, 1.0, 0.0), 0.5 * mask));
+        s.hidden = max(s.hidden, buried);
+        if (buried > 0.0) s.hidden_lift = max(s.hidden_lift, depth - max(bed_height, 0.0));
+        // Snow fills the surface's small relief; where it buries the face,
+        // the snow surface's (flat) normal replaces it.
+        s.normal = normalize(lerp(s.normal, float3(0.0, 1.0, 0.0), max(0.5 * mask, buried)));
     }
 }

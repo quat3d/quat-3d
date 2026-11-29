@@ -400,6 +400,9 @@ values. Unknown fields are errors (they name the known fields).
 | `spline.offset` | `{entity, distance?, width_factor?, spacing?=0.25, trim?=true}` | `{closed, points:[[x,y,z]]}` |
 | `spline.network` | `{network, snap_radius?=0.25, straight_deg?=15}` | `{network, nodes:[{id, kind, position, ends:[{edge, at_start, direction:[x,z]}]}], edges:[{id, entity, spline_id, t0, t1, length, from, to}]}`; ids are 16 hex digits |
 | `spline.fit` | `{points:[[x,y,z] \| {position, straight?}], entity?, output?: "catmull_rom" \| "cubic_bezier", fit_tolerance?=0.1, jitter_tolerance?=0.05, sample_spacing?=0.25, corner_cos?=0.5, close_radius?=0.75, min_length?=0.25, width?=1, ground?=false}` | `{spline, closed, pieces}`, or with `entity` (written there, entity-local; network / id kept) the `spline.get` result plus `pieces` |
+| `scatter.stroke` | `{entity, centre:[x,z] (world), op?: "add" \| "erase", radius?=2, density?=0.5, strength?=1, seed?}` (adds a `scatter_brush` when absent; the centre is stored relative to the entity) | `{entity, strokes, seed}` — see [`scatter.md`](scatter.md) |
+| `scatter.undo` | `{entity, count?=1}` | `{entity, removed, strokes}` |
+| `scatter.info` | `{entity}` | `{entity, instances, generation, from_scatter, after_brush, masks, strokes, recent_strokes?, warning?}` (the last frame's generation) |
 | `input.actions` | `{action?}` | `{contexts:[{name, on_stack, exclusive, consume}], stack:[names], actions:[{name, type, context, trigger, bindings, value:[x,y], active, actuated, held_s}]}` — see [`input.md`](input.md) |
 | `input.inject` | `{action, value: bool \| number \| [x,y], frames?=1}` or `{action, clear:true}` | `{action, value, frames}`; the value replaces the bindings' for those frames and goes through the trigger |
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |
@@ -611,7 +614,7 @@ scene data: `environment.*`. Field types in the schema: `boolean`, `number`,
   overrides). A block whose `version` is newer than the build reads, or a
   malformed one, fails the load and leaves the scene and settings untouched.
 
-## Weather (ROADMAP R13.1)
+## Weather (ROADMAP R13.1, R13.2)
 
 The scene's weather is one `weather` component on a single entity (the
 codec refuses a second one). Its fields come from one table
@@ -621,7 +624,8 @@ these methods, the quat-mcp `weather_*` tools and the editor's Renderer panel.
 | Method | Params | Result |
 |---|---|---|
 | `weather.get` | `{schema?: bool, wind_at?: [[x, y, z], ...]}` (≤ 1024 points) | `{present, entity, weather: {<field>: value}, schema?: [{name, group, label, type, min?, max?, default, unit?, hint, values?}], wind_at?: [[vx, vy, vz], ...]}` |
-| `weather.set` | `{reset?: bool, <field>: value, ...}` | `weather.get` result; turns the season's `weather_auto` off (R25.1) |
+| `weather.set` | `{reset?: bool, transition_s?: seconds, <field>: value, ...}` | `weather.get` result, plus `transition: {duration_s, elapsed_s, target}` while one runs; turns the season's `weather_auto` off (R25.1) |
+| `weather.strike` | `{seed?: uint (omitted: a new one per call), bearing?: [x, z] or [x, y, z], distance_m?: [0, 4000]}` | `{queued: true, seed}` (the seed used; pass it back to repeat the bolt) |
 
 Fields:
 
@@ -633,7 +637,8 @@ Fields:
 | `turbulence` | [0, 1] | small-scale swirl |
 | `cloud_cover` | [0, 1] | sky fraction covered; overrides `clouds.coverage` while the scene has weather |
 | `precipitation` | [0, 1] | 0 dry, 1 downpour or blizzard |
-| `precipitation_type` | `"rain"` \| `"snow"` | what falls |
+| `precipitation_type` | `"rain"` \| `"snow"` | what falls; near freezing (about -2..+6 C) the other phase mixes in (sleet, Dai 2008) |
+| `lightning` | [0, 1] | thunderstorm activity: 1 = about 12 strikes a minute within 4 km |
 | `wetness` | [0, 1] | surface wetness; puddles on flat ground from about 0.55 |
 | `snow` | [0, 1] | snow lying on upward-facing surfaces |
 | `temperature_c` | [-40, 45] C | snow settles at or below 1 C and melts above 0 C |
@@ -661,6 +666,31 @@ Fields:
   grass, when the scene has grass).
 - **Scene files** store it as the `weather` component (lenient decode:
   unknown fields ignored, numbers clamped).
+- **Transitions (R13.2).** `transition_s` (0..3600 s of simulated time)
+  eases the fields the call names (every field after `reset`) from their
+  current values, with a smoothstep ease (no jump in the rate at either
+  end); the other fields keep evolving (wetness keeps accumulating unless
+  named). Headings take the shorter arc; a type change flips at the midpoint
+  while the falling mix turns from rain to snow through sleet across the
+  whole transition. A later `weather.set` without `transition_s` sets its
+  fields at once and cancels the transition. Pausing holds it.
+- **Precipitation (R13.2)** falls around the camera while `precipitation`
+  is above 0: rain streaks, snowflakes or sleet in two nested volumes (near
+  and mid) that follow the camera, blown by the wind field; splashes and
+  snow puffs where it lands; ripples on puddles; distant sheets and haze.
+  A rain-occlusion map (a depth map along the fall direction) keeps
+  particles, wetness, puddles and fresh snow out from under roofs, trees and
+  overhangs. How it is drawn is the render settings' `precipitation` group
+  (`enabled`, `intensity`, `splashes`, `ripples`, `far_layer`, `lightning`,
+  `streak_ms`), scaled per camera by its `precipitation_view` component
+  (`enabled`, `intensity`, `splashes`).
+- **Lightning (R13.2).** While `lightning` is above 0, strikes follow a
+  seeded schedule on the simulation clock; `weather.strike` adds one on the
+  next frame (ahead of the camera unless `bearing` says otherwise; random
+  distance unless `distance_m`). A strike draws a branching bolt, lights the
+  scene and the sky for a few return strokes, and its thunder plays after
+  distance / 343 m/s. `QUAT_STRIKE=<frame>[:<seed>]` forces one onto a given
+  frame (renders that must catch a flash).
 
 ## Behaviour-tree authoring (ROADMAP A7)
 
@@ -1062,13 +1092,23 @@ hint to call `sim.play`. Entities are ids or unique names.
   Clock / Season / Climate inspectors and Sun / Time of Day / Weather
   sections) can move the world clock, its sun light, the season and the
   weather together, so they report all of them; `environment.set` reports
-  the sun it sets. The season system reports its discrete transitions:
+  the sun it sets. A remote dynamic mesh store write that succeeds
+  (`geometry.generate` with an `id`, `mesh.dynamic.set` /
+  `update_vertices` / `remove`) changes what every entity showing that mesh
+  draws, so it reports each of them as a `dynamic_mesh` change; a refused
+  write, or a remove that removed nothing, reports nothing. The same writes
+  from gameplay (the Lua `geometry` table, game modules) are not reported.
+  The season system reports its discrete transitions:
   a new season (the dominant weight), season year or local day marks the
   season entity, and a new weather period (`weather_auto`: say clear to
   rain) marks the weather entity and the season. That is a few events per
-  in-game day. Not reported, by design: the simulation's continuous writes
+  in-game day. Scatter brush strokes (`scatter.stroke` /
+  `scatter.undo`, the Lua `scatter` table) report the entity's
+  `scatter_brush` once per stroke or undo that changes it; the placements
+  they regenerate on the next frame are derived output and are not reported
+  separately, like any scatter regeneration. Not reported, by design: the simulation's continuous writes
   (physics and animation syncing `Transform`, script `set_position` /
-  velocities, the world clock, season and weather systems advancing time),
+  velocities, script and game-module dynamic mesh writes, the world clock, season and weather systems advancing time),
   which change every frame and are read with `debug_watch` /
   `physics_get` / `time.get` / `season.get`. Events are coalesced: at most one per
   entity and frame (`entity_created` wins over edits, an entity created and
@@ -1188,6 +1228,55 @@ apparent (refracted), topocentric. Event times are local ISO-8601 strings
 `"night"` when the Sun stays up / down). Illuminances are outside the
 atmosphere, at normal incidence (Sun: 133 334 lx / R²; Moon: Krisciunas &
 Schaefer 1991).
+
+## Runtime geometry (ROADMAP R23.2)
+
+Meshes generated at runtime live in the renderer's dynamic mesh store under
+string ids (1-128 printable ASCII characters, no spaces). An entity shows one
+with a `dynamic_mesh` component: `{mesh, generator?, material?, collider?}`.
+- `generator` is a generator spec (below). It runs when the store has no mesh
+  under `mesh`, and again whenever it is edited, so scene files keep it.
+- `material` holds the flat material fields of `primitive`: `color`,
+  `metallic`, `roughness`, `emissive_nits` (cd/m²), `shader`, `shader_params`.
+- `collider` is `none` or `mesh`: a static triangle-mesh body owned by the
+  entity, so ray casts return the entity.
+
+An entity cannot carry both `primitive` and `dynamic_mesh`.
+
+Uploads are spread over frames: at most a byte budget (8 MiB) is copied per
+frame. A mesh is drawn from the frame after its last copy, and until then the
+previous version keeps drawing. `resident` tells whether the latest version
+is the one being drawn. The same JSON surface is the Lua `geometry` table
+([`scripting.md`](scripting.md#geometry)), and docs/geometry.md has the
+generator spec schema.
+
+| Method | Params | Result |
+|---|---|---|
+| `geometry.generate` | `{spec, id?}` | with `id`: the stored mesh's info; without: `{vertices, triangles, bounds, hash}` only |
+| `geometry.polygon` | `{op, subject, clip?, delta?, join?, miter_limit?, arc_tolerance?, epsilon?, fill?}` | `{polygons: [{outer, holes}], area}` |
+| `mesh.dynamic.list` | — | `{meshes: [info], stats: {meshes, pending_uploads, pending_bytes, uploaded_bytes_last_frame, resident_bytes, frame_byte_budget}}` |
+| `mesh.dynamic.get` | `{id}` | info |
+| `mesh.dynamic.set` | `{id, positions, indices, normals?, uvs?, crease_angle?}` | info; normals (by crease angle, default 40°), box UVs and tangents are computed when absent |
+| `mesh.dynamic.update_vertices` | `{id, first, positions, normals?, crease_angle?=40}` | info; a region update: only the changed vertices' bytes are uploaded (without `normals`, they are recomputed around the moved vertices and tangents follow) |
+| `mesh.dynamic.remove` | `{id}` | `{removed}` |
+
+Info is `{id, version, resident_version, resident, vertices, triangles,
+bytes, bounds: {min, max}, hash}`. `hash` is a 16-hex-digit `mesh_hash`, and
+the same input gives the same hash on every platform.
+
+`geometry.polygon` takes polygons as `{outer: [[x, z], ...], holes: [[[x, z], ...], ...]}`.
+Its ops are `offset`, `union`, `intersect`, `subtract`, `xor`, `repair`
+(with `fill` `non_zero` or `even_odd`) and `simplify` (`epsilon` metres).
+`join` is `miter`, `round` or `square`. Results are canonical: outer rings
+counter-clockwise, holes clockwise, snapped to a 2^-16 m grid. Rings hold at
+most 4096 points, lists at most 64 polygons, and `subject` and `clip` at most
+16384 points together; a round
+offset whose `arc_tolerance` is too fine for its `delta` (over 1024 segments
+per turn) is refused, and the error names the finest tolerance allowed.
+
+Errors are `invalid_params` naming the field (`spec.polygon: ring 0 has 2
+points, needs at least 3`). The methods that need the store return
+`unavailable` when the engine runs without a renderer.
 
 ## Terrain edits (ROADMAP G19.1)
 

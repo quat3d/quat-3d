@@ -83,7 +83,7 @@ std::expected<HostImage, Error> baked_attributes(quat::test::GpuContext& g, r::M
     if (auto set = pass.set_tile(glm::ivec2(0, 0), map, g.transfer); !set) {
         return std::unexpected(set.error());
     }
-    pass.tick();
+    pass.tick(1.0F / 60.0F);
     constexpr VkExtent2D extent{64, 64};
     const glm::vec3 eye(0.0F, 200.0F, 0.0F);
     const glm::mat4 view = glm::lookAt(eye, glm::vec3(0.0F), glm::vec3(0.0F, 0.0F, 1.0F));

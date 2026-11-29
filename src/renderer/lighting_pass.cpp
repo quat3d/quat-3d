@@ -46,10 +46,17 @@ struct LightingConstants {
     glm::vec4 cloud_shadow_u{0.0F}; // CloudShadowProjection
     glm::vec4 cloud_shadow_v{0.0F};
     glm::vec4 realism{0.0F};    // multiscatter, horizon occlusion, reflections bound, sun disc 1 - cos r (R21)
+    // R13.2: the rain-occlusion map's frame, ripples and the lightning flash.
+    glm::vec4 rain_origin{0.0F}; // top-plane centre, half extent
+    glm::vec4 rain_u{0.0F};      // axis, depth range m
+    glm::vec4 rain_v{0.0F};      // axis, depth bias
+    glm::vec4 rain_fall{0.0F};   // fall direction, resolution
+    glm::vec4 rain_misc{0.0F};   // map bound, ripple strength, ripple time, -
+    glm::vec4 flash{0.0F};       // direction toward the flash, brightness
     glm::vec4 exposure{1.0F, 0.0F, 1.0F, 0.0F}; // x pre-exposure, z 1 / the
                                                 // reflections' pre-exposure
 };
-static_assert(sizeof(LightingConstants) == 384, "must match lighting.slang LightingConstants");
+static_assert(sizeof(LightingConstants) == 480, "must match lighting.slang LightingConstants");
 
 // lighting.slang's resources by name; slots_ holds their reflected bindings
 // in this order.
@@ -58,7 +65,7 @@ enum Slot : std::uint8_t {
     s_shadow_cmp, s_point, s_cascades, s_ao, s_irradiance, s_prefiltered, s_brdf_lut,
     s_ibl_sampler, s_skyview, s_transmittance, s_cluster_params, s_lights, s_cluster_grid,
     s_cluster_indices, s_cloud_shadow, s_emissive, s_shadow_transmittance, s_reflections,
-    s_environment, s_count
+    s_environment, s_rain_occlusion, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_frame", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -88,6 +95,7 @@ constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_shadow_transmittance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_reflections", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_environment", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_rain_occlusion", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
 
 [[nodiscard]] std::expected<rhi::GpuBuffer, core::Error>
@@ -269,6 +277,17 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     }
     c.realism = {flag(tuning.multiscatter && ibl.valid()), flag(tuning.horizon_occlusion),
                  flag(reflections.valid()), disc_one_minus_cos};
+    const PrecipitationLighting& rain = tuning.precipitation;
+    const rhi::ResourceHandle rain_map = rain.occlusion;
+    const weather::RainOcclusionFrame& rf = rain.frame;
+    c.rain_origin = {rf.origin, rf.half_extent_m};
+    c.rain_u = {rf.axis_u, rf.depth_m};
+    c.rain_v = {rf.axis_v, weather::rain_occlusion_bias(rf)};
+    c.rain_fall = {rf.fall, static_cast<float>(rf.resolution)};
+    c.rain_misc = {flag(rain_map.valid()), std::clamp(rain.ripples, 0.0F, 1.0F), rain.time_s, 0.0F};
+    const float flash_len = glm::length(rain.flash_direction);
+    c.flash = {flash_len > 1e-6F ? rain.flash_direction / flash_len : glm::vec3(0.0F, 1.0F, 0.0F),
+               std::clamp(rain.flash, 0.0F, 1.0F)};
     const bool pre_ok = std::isfinite(tuning.pre_exposure) && tuning.pre_exposure > 0.0F;
     const auto inverse = [](float v) {
         return std::isfinite(v) && v > 0.0F ? 1.0F / v : 1.0F;
@@ -316,6 +335,7 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     const rhi::ResourceHandle cloud_map = tuning.cloud_shadow.texture;
     if (cloud_map.valid()) pass.reads(cloud_map, rhi::ResourceUsage::sampled_compute);
     if (reflections.valid()) pass.reads(reflections, rhi::ResourceUsage::sampled_compute);
+    if (rain_map.valid()) pass.reads(rain_map, rhi::ResourceUsage::sampled_compute);
     // The cull pass's grid/index writes reach this pass through the graph's
     // compute -> compute buffer barriers.
     read_clustered_lights(pass, lights, rhi::ResourceUsage::buffer_read_compute);
@@ -330,7 +350,7 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     const VkImageView environment = has_hdri ? tuning.environment : maps.prefiltered;
     pass.execute([this, gbuffer, hdr, shadow_map, transmittance, cascades, ao, extent, maps,
                   skyview_view, transmittance_view, cl, constants_address, cloud_map,
-                  reflections, environment](rhi::PassContext& ctx) {
+                  reflections, environment, rain_map](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
         constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         rhi::DescriptorBuffer& d = frame_descriptor_;
@@ -374,6 +394,10 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
                               reflections.valid() ? ctx.resolve(reflections).view : maps.brdf_lut,
                               ro);
         d.write_sampled_image(s[s_environment], environment, ro);
+        // R13.2: without a rain-occlusion map the fallback BRDF LUT stands in
+        // (never read).
+        d.write_sampled_image(s[s_rain_occlusion],
+                              rain_map.valid() ? ctx.resolve(rain_map).view : maps.brdf_lut, ro);
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.handle());
         d.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.layout(), 0);

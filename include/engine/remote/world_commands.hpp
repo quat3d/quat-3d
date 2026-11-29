@@ -73,6 +73,7 @@ namespace engine::rhi {
 class MaterialShaderRegistry;
 }
 namespace engine::scene {
+class DynamicMeshStore;
 class Scene;
 }
 namespace engine::script {
@@ -162,6 +163,12 @@ struct TerrainStatus {
     bool          has_bounds = false;  // some tile is loaded
     glm::vec3     bounds_min{0.0F};    // loaded tiles, anchor-relative
     glm::vec3     bounds_max{0.0F};
+    // R27.2 far field (streamed worlds): levels loaded / configured, and the
+    // distance the terrain is drawn to (0 without a far field).
+    std::uint32_t far_levels_loaded = 0;
+    std::uint32_t far_levels_wanted = 0;
+    float         horizon_m = 0.0F;
+    std::uint32_t patches = 0; // CDLOD patches drawn for the camera (512 triangles each)
 };
 
 // A render.screenshot request. With `camera`, the application renders one
@@ -197,6 +204,10 @@ struct WorldServices {
     // The renderer's settings (non-owning): render.settings.* and the clouds
     // of environment.* read and write them; the next frame renders with them.
     renderer::RenderSettings* render_settings = nullptr;
+
+    // Runtime-generated meshes (R23.2, non-owning): geometry.* and
+    // mesh.dynamic.* submit to it. Null: those methods report it unavailable.
+    scene::DynamicMeshStore* dynamic_meshes = nullptr;
 
     // Height of the loaded terrain above its anchor at anchor-relative (x, z)
     // (tile (0,0) is centred on the anchor); nullopt where no tile is loaded.

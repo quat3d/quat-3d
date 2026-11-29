@@ -27,6 +27,7 @@ foreach(required
         lib/cmake/quat3d/Quat3dGame.cmake
         include/engine/version.hpp
         include/engine/scene/scene.hpp
+        include/engine/game/dynamic_meshes.hpp
         share/quat3d/cooked/shaders
         share/quat3d/assets/shaders/lib/material.slang
         share/quat3d/assets/fonts
@@ -44,7 +45,10 @@ foreach(required
         # quat-pack's engine root (P4).
         share/quat3d/scripts/package-release.sh
         share/quat3d/scripts/smoke-test-package.sh
-        share/quat3d/packaging/game)
+        share/quat3d/scripts/make-icns.sh
+        share/quat3d/packaging/game
+        # The quat-3d icon set games' bundles default to (#236).
+        share/quat3d/assets/branding/png/quat-3d-1024.png)
     if(NOT EXISTS "${PREFIX}/${required}")
         message(FATAL_ERROR "the installed SDK lacks ${required}")
     endif()
@@ -57,8 +61,10 @@ if(NOT cook OR NOT slangc OR NOT pack OR NOT player)
     message(FATAL_ERROR "the installed SDK lacks one of bin/quat-cook, bin/slangc, bin/quat-pack, bin/quat-player")
 endif()
 # Private and graphics-API headers stay out of the SDK.
+# The dynamic mesh store's internals stay out too: games use engine/game/dynamic_meshes.hpp.
 foreach(forbidden engine/rhi engine/cook engine/editor engine/renderer/mesh_pass.hpp
-        engine/asset/mesh_asset.hpp engine/asset/material_asset.hpp)
+        engine/asset/mesh_asset.hpp engine/asset/material_asset.hpp
+        engine/scene/dynamic_mesh.hpp engine/game/dynamic_meshes_store.hpp)
     if(EXISTS "${PREFIX}/include/${forbidden}")
         message(FATAL_ERROR "the SDK installs ${forbidden}, which is not part of the stable API")
     endif()

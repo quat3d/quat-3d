@@ -230,9 +230,9 @@ TEST(GpuGrassWind, FieldMotionReachesTheVelocityTarget) {
     s.gustiness = 1.0F;
     s.turbulence = 1.0F;
     w::WindAdvection clock;
-    clock.advance(s.wind_speed, 40.0F);
+    clock.advance(s, 40.0F);
     const w::WindFieldParams before = w::wind_field_params(s, clock);
-    clock.advance(s.wind_speed, 0.5F);
+    clock.advance(s, 0.5F);
     const w::WindFieldParams now = w::wind_field_params(s, clock);
 
     const auto moving_pixels =

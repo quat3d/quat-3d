@@ -27,8 +27,19 @@ inputs:
     description: SHA-256 of slang-<version>-windows-x86_64.zip.
     default: 2adc95e76cbe07c0caf669a373997382772f589bc7f164347a79b429e4c41208
   vulkan-sdk-version:
-    description: Windows only (headers, import library, loader runtime, lavapipe).
+    description: Windows only (headers, import library, loader runtime, validation layer).
     default: 1.4.321.1
+  vulkan-sdk-sha256:
+    description: >
+      SHA-256 of vulkansdk-windows-X64-<version>.exe (LunarG's; winget's
+      KhronosGroup.VulkanSDK manifest publishes it). Update with the version.
+    default: baaa4f7ca11ed3d82aa1c102b21208915485bbaa473068c763daa425cca468bd
+  lavapipe-url:
+    description: Windows lavapipe build (a fixed jakoch/rasterizers release).
+    default: https://github.com/jakoch/rasterizers/releases/download/20260413/lavapipe-win64-25.2.5.zip
+  lavapipe-sha256:
+    description: SHA-256 of lavapipe-url. Update with the URL.
+    default: 41abababf99235a47828e54af6d86f47cbea9c5b5baafecc4f20120dc969b6bd
   extra-apt-packages:
     description: Additional Ubuntu packages (e.g. xvfb patchelf for packaging).
     default: ""
@@ -61,27 +72,101 @@ runs:
     # ---- Windows: full SDK (headers, vulkan-1.lib) + loader runtime --------
     # engine_tests links vulkan-1.dll, so even the CPU tests need it, and the
     # runner image is not relied on for it. Lavapipe is registered as an ICD
-    # for the GPU suites and the packaged-game smoke test.
+    # for the GPU suites and the packaged-game smoke test. Both downloads are
+    # checked against pinned SHA-256s before use (#73): the SDK installer's
+    # is LunarG's, as published in winget's KhronosGroup.VulkanSDK manifest;
+    # lavapipe is a fixed jakoch/rasterizers release, not "latest". The
+    # verified downloads are cached by hash and re-checked after a restore,
+    # so a cache entry can never substitute a different file.
+    - name: Restore Vulkan SDK + lavapipe downloads (Windows)
+      id: vulkan-downloads
+      if: runner.os == 'Windows'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/vulkan-downloads
+        key: vulkan-downloads-${{ inputs.vulkan-sdk-sha256 }}-${{ inputs.lavapipe-sha256 }}
+
     - name: Vulkan SDK + lavapipe (Windows)
       if: runner.os == 'Windows'
-      uses: jakoch/install-vulkan-sdk-action@7fe84289ddbf750f7eff9f8e4588e600e1dd06c8 # v1.8.1
-      with:
-        vulkan_version: ${{ inputs.vulkan-sdk-version }}
-        install_runtime: true
-        install_lavapipe: true
-        cache: true
-        stripdown: true
-        # Authenticated release lookups: the action's anonymous GitHub API
-        # calls share the runner IP's 60/hour limit and failed with "API rate
-        # limit exceeded" on busy days (#73).
-        github_token: ${{ github.token }}
+      shell: pwsh
+      env:
+        SDK_VERSION: ${{ inputs.vulkan-sdk-version }}
+        SDK_SHA256: ${{ inputs.vulkan-sdk-sha256 }}
+        LVP_URL: ${{ inputs.lavapipe-url }}
+        LVP_SHA256: ${{ inputs.lavapipe-sha256 }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $dl = Join-Path $env:RUNNER_TEMP 'vulkan-downloads'
+        New-Item -ItemType Directory -Force $dl | Out-Null
+        # Downloads (unless cached) and verifies; a mismatch deletes the file.
+        function Get-Pinned([string]$Url, [string]$Sha256) {
+          $out = Join-Path $dl ([IO.Path]::GetFileName($Url))
+          if (-not (Test-Path $out)) { Invoke-WebRequest -Uri $Url -OutFile $out }
+          $hash = (Get-FileHash -Algorithm SHA256 $out).Hash
+          if ($hash -ne $Sha256.ToUpperInvariant()) {
+            Remove-Item $out
+            throw "$Url SHA-256 mismatch: got $hash, pinned $Sha256"
+          }
+          return $out
+        }
 
-    - name: Vulkan runtime on PATH (Windows)
+        # SDK: the installer also runs the bundled VulkanRT installer (since
+        # 1.4.313.1), which puts the loader into System32; it is copied to
+        # <SDK>\runtime\x64, where the PATH and the package smoke test look.
+        $root = "C:\VulkanSDK\$env:SDK_VERSION"
+        $exe = Get-Pinned "https://sdk.lunarg.com/sdk/download/$env:SDK_VERSION/windows/vulkansdk-windows-X64-$env:SDK_VERSION.exe" $env:SDK_SHA256
+        $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList @(
+          '--root', $root, '--accept-licenses', '--default-answer', '--confirm-command', 'install')
+        if ($p.ExitCode -ne 0) { throw "Vulkan SDK installer exited with $($p.ExitCode)" }
+        $runtime = Join-Path $root 'runtime\x64'
+        New-Item -ItemType Directory -Force $runtime | Out-Null
+        foreach ($f in 'vulkan-1.dll', 'vulkaninfo.exe') {
+          $src = Join-Path $env:SystemRoot "System32\$f"
+          if (-not (Test-Path $src)) { throw "the SDK installer did not install $src" }
+          Copy-Item $src $runtime
+        }
+        Write-Output "Vulkan loader: $((Get-Item (Join-Path $runtime 'vulkan-1.dll')).VersionInfo.FileVersion)"
+        if (-not (Test-Path (Join-Path $root 'Lib\vulkan-1.lib'))) { throw "no Lib\vulkan-1.lib under $root" }
+        "VULKAN_SDK=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+        # Lavapipe: unpacked and registered as an ICD under HKLM (the loader
+        # ignores VK_ICD_FILENAMES / VK_DRIVER_FILES in an elevated process).
+        $zip = Get-Pinned $env:LVP_URL $env:LVP_SHA256
+        Expand-Archive $zip -DestinationPath 'C:\Lavapipe' -Force
+        $icd = 'C:\Lavapipe\share\vulkan\icd.d\lvp_icd.x86_64.json'
+        if (-not (Test-Path $icd)) { throw "no lavapipe ICD manifest at $icd" }
+        $key = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+        if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+        New-ItemProperty -Path $key -Name $icd -PropertyType DWord -Value 0 -Force | Out-Null
+        Write-Output "Vulkan SDK $env:SDK_VERSION at $root; lavapipe ICD: $icd"
+
+    # Saved here, once verified (composite actions have no post step).
+    - name: Save Vulkan SDK + lavapipe downloads (Windows)
+      if: runner.os == 'Windows' && steps.vulkan-downloads.outputs.cache-hit != 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ runner.temp }}/vulkan-downloads
+        key: ${{ steps.vulkan-downloads.outputs.cache-primary-key }}
+
+    # Register the SDK's validation layer explicitly (idempotent if the
+    # installer already did): the loader ignores VK_LAYER_PATH in an elevated
+    # process, which the runner's is, and only reads the HKLM list. Tests that
+    # ask for validation fail when the layer is missing.
+    - name: Vulkan runtime on PATH, validation layer (Windows)
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
         "$env:VULKAN_SDK\runtime\x64" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
         "$env:VULKAN_SDK\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+        $layer = Join-Path $env:VULKAN_SDK "Bin\VkLayer_khronos_validation.json"
+        if (Test-Path $layer) {
+          $key = "HKLM:\SOFTWARE\Khronos\Vulkan\ExplicitLayers"
+          if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+          New-ItemProperty -Path $key -Name $layer -PropertyType DWord -Value 0 -Force | Out-Null
+          Write-Output "Registered validation layer: $layer"
+        } else {
+          Write-Output "::warning title=Vulkan SDK::no validation layer at $layer"
+        }
 
     # ---- macOS: Homebrew's loader + MoltenVK ICD ---------------------------
     # VULKAN_SDK points CMake's FindVulkan at the Homebrew prefix.
@@ -161,13 +246,22 @@ runs:
     # (a failed run) is kept and completed next time.
     - name: Restore vcpkg binary cache
       id: vcpkg-cache
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ github.workspace }}/.vcpkg-archives
         key: vcpkg-${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'windows' || 'macos' }}-${{ inputs.vcpkg-commit }}-${{ hashFiles('vcpkg.json', 'triplets/**', 'ports/**') }}-${{ github.run_id }}
         restore-keys: |
           vcpkg-${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'windows' || 'macos' }}-${{ inputs.vcpkg-commit }}-${{ hashFiles('vcpkg.json', 'triplets/**', 'ports/**') }}-
           vcpkg-${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'windows' || 'macos' }}-${{ inputs.vcpkg-commit }}-
+
+    # How many archives the restore brought: ci.yml saves the cache again only
+    # when configure added some.
+    - name: Count restored vcpkg archives
+      shell: bash
+      run: |
+        shopt -s nullglob # no globstar: macOS ships bash 3.2
+        archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
+        echo "VCPKG_ARCHIVES_RESTORED=${#archives[@]}" >> "$GITHUB_ENV"
 
     # Last PATH-changing step: it snapshots PATH (SDK, runtime, slangc) and
     # puts MSVC's tools ahead of Git's link.exe. (It also points VCPKG_ROOT at

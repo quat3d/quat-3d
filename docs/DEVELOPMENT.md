@@ -30,6 +30,7 @@ conflict on shared tables (`cmake/QuatRegistration.cmake`, and the
 | A scene-codec component (scene files, remote API, Lua) | `src/scene/codec/<name>.cpp` defining `engine::scene::codec::register_<name>(ComponentRegistry&)` | generated from the directory; its `order` and `after` (what it must follow) are in the same file, see `src/scene/codec/README.md` |
 | A remote command module | `src/remote/world/<name>_commands.cpp` defining `register_<file stem>(RpcServer&, const ContextPtr&)` (`*_command*.cpp` names are reserved for modules) | generated from the directory; a method name registered twice fails `CommandModules` tests |
 | An Inspector section, or a component's icon | `src/editor/inspectors/<name>.cpp` specialising `ComponentInspector<T>` and defining `register_<name>_inspector(InspectorRegistry&)`, whose entry declares its `order`, `after` and the component's Add Component `icon` (an entry without `draw` only declares the icon) | generated from the directory |
+| A Lua API group (a global table scripts see) | `src/script/api/<name>.cpp` defining `engine::script::detail::register_<name>(LuaVm&, ApiContext&)`, which exposes its globals with `vm.expose` | generated from the directory; groups register independently, and two groups exposing one name fail `ScriptApiGroups` tests |
 | A quat-mcp tool group | `tools/quat-mcp/src/server/<area>_tools.rs` with `#[tool_router(router = <area>_tools)]` | one line in `tool_groups!` (`server/mod.rs`); parameters in `params/<area>.rs` with one line in `param_groups!` |
 
 The registered name is the file's stem. Tests check that each generated
@@ -81,6 +82,17 @@ one editor build produces both executables from the same application sources
 (`game_world` / `game_world_runtime` are the two builds of the window-free
 world layer).
 
+## GPU requirements
+
+Vulkan 1.3 with dynamic rendering and synchronization2, plus
+`VK_EXT_descriptor_buffer` (or the `ENGINE_DESCRIPTOR_SETS_FALLBACK` build).
+The CDLOD terrain (R27.2) also needs `shaderSampledImageArrayNonUniformIndexing`:
+its height pages are one sampled-image array indexed per patch. NVIDIA, AMD,
+Intel, Mesa (lavapipe included) and MoltenVK have it; without it the terrain
+pass fails to create and no terrain is drawn (the GPU terrain tests skip). A
+uniform-index fallback is ROADMAP R27.2.5. Startup logs the device and driver
+(`[rhi] selected GPU:` / `[rhi] driver:`), the lines to quote in a GPU bug report.
+
 ## Testing
 
 ```sh
@@ -90,7 +102,38 @@ ctest --test-dir build/release --output-on-failure
 ./build/release/engine_tests --gtest_filter='Nav.*:Ai.*'
 ./build/release/engine_tests --validation              # GPU tests under the validation layer
 ./build/release/engine_tests --require-gpu             # fail (not skip) GPU tests without a device
+ctest --test-dir build/release -L '^gpu-smoke$'        # the GPU smoke subset pull-request CI runs
 ```
+
+**GPU smoke subset (label `gpu-smoke`).** `engine_tests_gpu_smoke` runs a
+few `Gpu*` suites per area (device creation, memory, descriptor buffers, the
+validation message path, the render graph, and one or two suites per pass
+family: skinning, shadows, GBuffer, lighting, sky, particles, bloom,
+tonemapping, ImGui, terrain, instance culling, a material shader, the whole
+deferred scene). Pull-request CI runs it on lavapipe instead of the whole GPU
+suite (see "CI"). The list is `ENGINE_GPU_SMOKE_SUITES` in
+`tests/CMakeLists.txt`; configure fails if it names a suite no `TEST` /
+`TEST_F` defines (a `TEST_P` suite's names carry an instantiation prefix),
+and `engine_tests_gpu_smoke_matches` fails if any suite selects no test of
+the built binary (e.g. compiled out).
+Add a suite there when a new pass family has no smoke coverage, and keep it
+cheap: the whole GPU suite still runs in the merge queue and on master.
+
+**Validation (`--validation` / `QUAT_VALIDATION=1`).** The shared GPU
+device runs under `VK_LAYER_KHRONOS_validation`, and every error-severity
+message fails the test that was running when it arrived, as
+`Vulkan validation error in <Suite>.<Test>: <message>` (the fixture's sink,
+`quat::test::report_validation_message`, passed as
+`Device::CreateInfo::on_debug_message`). Errors outside any test (objects
+leaked at device destruction, after the last test) fail the run. Warnings
+are only logged. Asking for validation without the layer installed is an
+error: there is no device, so GPU tests skip, or fail under
+`--require-gpu` — a run never silently loses validation. Install the layer
+with `apt-get install vulkan-validationlayers` (Linux) or the Vulkan SDK
+(Windows; CI registers the SDK's `VkLayer_khronos_validation.json` under
+`HKLM\SOFTWARE\Khronos\Vulkan\ExplicitLayers`, since the loader ignores
+`VK_LAYER_PATH` in an elevated process). A test that creates its
+own validated `Device` passes `quat::test::report_validation_message` too.
 
 Without a GPU, point the Vulkan loader at Mesa's software driver:
 
@@ -338,17 +381,208 @@ demand (`workflow_dispatch`):
 
 | Job | Runner | Preset | Tests |
 |---|---|---|---|
-| `linux` | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe; then `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree) |
-| `windows` | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (Windows build, from `jakoch/install-vulkan-sdk-action`) |
+| `linux` | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; then `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree); screenshots, capture checks, determinism render |
+| `windows` | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer |
 | `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate |
 | `rust` | ubuntu-24.04 | — | `tools/quat-mcp` fmt, clippy, tests |
 
+### What runs when
+
+Not every run does all of that. The `changes` job decides, and the four
+required jobs (`Linux (clang + libc++, lavapipe)`, `Windows (MSVC,
+lavapipe)`, `macOS (Apple clang, MoltenVK)`, `quat-mcp (Rust fmt, clippy,
+tests)`) always keep their names; the tiers are step conditions inside them.
+
+| | Pull request | Merge queue, push to master, manual run, PR labelled `ci:full` |
+|---|---|---|
+| Linux | build; every test without a GPU label; the GPU smoke subset (`gpu-smoke`); the no-editor build; screenshots + capture checks **only if the PR can change a frame** | build; every test, including the whole GPU suite; the no-editor build; screenshots, capture checks, determinism render |
+| Windows | build; CPU tests; SDK | + GPU tests on lavapipe |
+| macOS | build; CPU tests; SDK; MSL check | + the informational MoltenVK GPU runs |
+| quat-mcp | **only if the PR changes something quat-mcp reads** | always |
+| Publish screenshots | when the Linux job rendered (same-repository PRs only) | pushes only |
+
+- **`ci:full`:** a PR labelled `ci:full` runs the full tier. Labelling does
+  not start a run: add the label, then push or re-run the workflow (the
+  `changes` job reads the labels from the API, so a re-run sees a label
+  added after the push). Use it for changes whose risk lives in what the PR
+  tier leaves out: Windows or MoltenVK GPU behaviour, determinism, or a GPU
+  suite outside the smoke subset.
+- **Render-affecting PRs** (the `render` output of
+  `scripts/ci-changes.sh`): everything except a short list of paths no CI
+  scene can reach (the remote endpoint and quat-mcp, networking, audio,
+  packaging and the player executables, samples, `examples/`, `tests/`,
+  docs, CMake's `Check*.cmake` scripts and scripts no capture runs). Unknown
+  paths count as render-affecting. They still publish their screenshots, so
+  their renders can be diffed before merging.
+- **quat-mcp PRs** (`rust`): `tools/quat-mcp/**`, the remote protocol
+  (`src/remote/**`, `include/engine/remote/**`), what quat-mcp reads from
+  outside its crate (`docs/scripting.md`, `.claude-plugin/**`),
+  `scripts/rust-notices.py` and CI's own files.
+- `scripts/ci-changes.sh --self-test` runs first in every `changes` job;
+  extend its cases with the rules. Every output fails open: an empty file
+  list, the API's 3000-file cap or a failed `changes` job runs everything.
+
+### Compiler cache (sccache)
+
+Every first-party C/C++ compile (Linux clang, Windows MSVC, macOS Apple
+clang) and every quat-mcp `rustc` goes through sccache, set up by
+`.github/actions/setup-sccache`: the pinned sccache release, whose binary is
+checked against a pinned SHA-256 per OS before anything runs it, on the
+GitHub Actions cache backend. CMake gets it as
+`-DCMAKE_<LANG>_COMPILER_LAUNCHER=sccache` on CI's configure line only, so
+local builds and vcpkg's port builds (cached by vcpkg itself) are unchanged;
+the Rust job sets `RUSTC_WRAPPER=sccache` and `CARGO_INCREMENTAL=0`.
+
+- **Who writes:** pushes to `master` and manual runs
+  (`SCCACHE_GHA_RW_MODE=READ_WRITE`). Pull request and merge-queue caches
+  are scoped to their own ref, which no other run can read, so those runs
+  only read master's entries. A manual run on `master` warms the cache for
+  every PR (e.g. after a cache eviction); one on a branch warms only that
+  branch's later manual runs. A PR's
+  first run therefore compiles what it changed (and what includes it); a
+  `master` that has not been pushed since a widely included header changed
+  gives every PR misses until it is.
+- **MSVC:** sccache cannot cache a compile that writes a shared PDB (`/Zi`).
+  CI's Windows configure sets CMP0141 and puts any debug info in the
+  objects (`/Z7`) for Debug / RelWithDebInfo; the release preset it builds
+  has none. Local Windows builds keep CMake's defaults.
+- **Reading the stats:** each job prints `sccache --show-stats` after its
+  builds (the `sccache stats` step; one server per job, so Linux's line
+  covers both builds) and the action adds a summary at the end. "Cache
+  hits" against "Compile requests executed" is the hit rate; "Cache misses"
+  are compiles that ran; "Non-cacheable calls" are links, configure probes
+  and the like. A PR that touches only a few files should show most of the
+  engine as hits. A hit rate near zero on a PR means master's cache is
+  missing or was evicted (see below); near zero on a master push means its
+  writes failed (look for "cache write errors", e.g. rate limiting by the
+  cache service, which sccache survives by compiling). The step
+  (`scripts/ci-sccache-stats.sh`) then also prints the tail of sccache's
+  server log (`SCCACHE_ERROR_LOG`, warnings and errors only), which names
+  the failing request.
+- **Rate limiting:** the cache service answers bursts with HTTP 429. sccache
+  then compiles and counts a write (or read) error; it keeps going. Its
+  start-up probe is skipped (`SCCACHE_SKIP_CACHE_CHECK`): a rate-limited
+  probe used to turn a whole job read-only, so nothing it compiled was
+  stored (seen on the first CI runs, all 941 Windows objects).
+- **The 10 GB budget:** the repository's caches share 10 GB and GitHub
+  evicts the least recently used. Master's sccache entries (one per
+  object, per OS) compete with the vcpkg binary caches, the showcase assets,
+  the SPIRV-Cross builds and the Cargo cache. To leave room, the vcpkg cache
+  is now saved only when configure built new archives (before, every run
+  saved a full copy under a new key), and the Cargo cache is saved by
+  master pushes only.
+
 Each C++ job pins vcpkg to the manifest baseline and Slang to the same
-release. The vcpkg binary cache (one per OS) is saved right after configure,
-so only the first run (or a dependency change) pays for the full dependency
-build (cold: ~17 min macOS, ~28 min Windows). Logs are uploaded as an artifact when
+release. The vcpkg binary cache (one per OS) is saved right after configure
+whenever configure built new archives, so only the first run (or a
+dependency change) pays for the full dependency build (cold: ~17 min macOS,
+~28 min Windows). Logs are uploaded as an artifact when
 a run fails. The Windows and macOS test steps print GoogleTest's brief summary
 (`GTEST_BRIEF=1`), so skipped GPU tests are visible in the log.
+
+Gates and policies:
+
+- **Warnings are errors** on every OS: CI configures with
+  `-DENGINE_WERROR=ON`, which adds `-Werror` (`/WX` on MSVC) to
+  `engine_flags`, i.e. first-party targets only. vcpkg ports, the
+  FetchContent headers and the third-party translation units compiled with
+  `ENGINE_THIRD_PARTY_TU_FLAGS` are unaffected. Local builds leave it off
+  (a newer compiler's new warning should not block work); turn it on with
+  the same flag before pushing. Fix a warning at its cause, never by
+  silencing it. `release.yml` deliberately configures without it: a tag
+  builds code CI already gated, and its package configuration
+  (`ENGINE_PACKAGE_BUILD=ON`) is not otherwise exercised, so a warning only a
+  newer runner compiler emits must not block a release. A pull request
+  changing the build or `release.yml` is checked with a manual
+  `release.yml` run, which does not publish.
+- **Validation:** the Linux and Windows GPU tests run with
+  `QUAT_VALIDATION=1` (see Testing): a validation error fails the test that
+  caused it. macOS (MoltenVK, informational) runs without the layer.
+- **Deterministic captures (#128):** a `QUAT_MAX_FRAMES` run advances
+  every frame by a fixed 1/60 s (`QUAT_FIXED_DT` overrides; the CI capture
+  scripts use 1/15 s, the span their frame counts were tuned for), and its
+  auto exposure settles every frame (`QUAT_SETTLE_EXPOSURE`). The
+  simulation, wind, weather, water, clouds, the material clock and TAA
+  history follow that frame clock. Not yet: async asset loads and particle
+  flipbook decoding finish when their worker thread does, so a scene that
+  depends on them can differ between runs (#215). The `Determinism check`
+  step renders `mountain-forest` and `showcase` a second time and requires
+  the PPM to be bit-identical to the Screenshots step's
+  (`scripts/compare_ppm.py`); on failure the PPMs are uploaded as
+  `linux-determinism`. New per-frame state must read the frame
+  `dt`, not a clock.
+- **Docs-only pull requests:** pushes skip CI by path, but every pull
+  request starts a run, so the required checks always report (branch
+  protection and the merge queue wait for them). Its `changes` job
+  classifies the PR's files with `scripts/ci-changes.sh` (the same rules as
+  the push filter); when none is code, the four required jobs skip, which
+  counts as success. If `changes` itself fails, everything builds. A
+  renamed file counts at both its old and its new path. Markdown that the
+  build or quat-mcp reads counts as code: everything under
+  `tools/quat-mcp/` (its `content/` is compiled in, and its tests read the
+  plugin's `skills/*/SKILL.md`), `docs/scripting.md` (compiled into
+  quat-mcp), `docs/sdk.md` and `docs/design/cozy-builder.md` (the
+  `sdk_docs_check` test).
+- **Cancelling superseded runs:** runs share a concurrency group per pull
+  request (`ci-pr-<N>`) or per ref. A new push to a PR cancels its running
+  build (only `pull_request` runs are ever cancelled). Pushes to `master`,
+  manual runs and tags (`release.yml`) are never cancelled: a new push waits,
+  and GitHub keeps only the newest pending run.
+- **Merge queue:** `ci.yml` also runs on `merge_group`. The queue builds each
+  entry on top of master under a unique `gh-readonly-queue/master/pr-<N>-<sha>`
+  ref (its own concurrency group, never cancelled), without path filters, and
+  merges it only when the required checks pass: `Linux (clang + libc++,
+  lavapipe)`, `Windows (MSVC, lavapipe)`, `macOS (Apple clang, MoltenVK)` and
+  `quat-mcp (Rust fmt, clippy, tests)`. Renaming one of those jobs breaks
+  branch protection. Queue runs are always the full tier.
+  `publish-screenshots` skips queue runs. A queued PR is built on top of
+  master, so a PR merges `master` into its branch only when GitHub reports
+  a conflict (docs/FACTORY.md).
+- **`publish-screenshots` publishes same-repository PRs only**, compared by
+  repository id (`head.repo.id == repository.id`, also checked in
+  `scripts/ci-publish-screenshots.sh`), not by name: after the repository
+  moved to `quat3d/quat-3d`, a re-run of a PR event recorded before the
+  move still named `tomerab1/quat-3d` and silently skipped publishing.
+- **`publish-screenshots` has one concurrency group per PR or branch**
+  (`ci-screenshots-<N|ref>`, never cancelling a running job). A shared
+  group dropped other PRs' queued publishes; per PR, only a superseded head's
+  pending publish is replaced. Publishes of different PRs run concurrently
+  and stay safe: each one commits on the tip it fetched and pushes without
+  force, and a rejected push re-applies the run on the new tip (up to 12
+  attempts, with jittered back-off).
+- **Supply chain:** every workflow defaults to `permissions: contents:
+  read`; only `publish-screenshots` (pushes `ci-screenshots`) and the
+  release `publish` job have `contents: write`. Jobs that run build output
+  or third-party build scripts check out with `persist-credentials: false`.
+  Every third-party action is pinned to a full commit SHA (version in a
+  comment) and `.github/dependabot.yml` proposes weekly updates.
+  **Every downloaded binary is checked against a pinned SHA-256 before it
+  runs**, and a version bump updates its digest in the same change:
+  - Slang, every OS: `slang-sha256-*` next to `slang-version` in
+    `.github/actions/setup-build/action.yml`.
+  - Windows Vulkan SDK installer (headers, import library, loader, validation
+    layer): `vulkan-sdk-sha256` next to `vulkan-sdk-version`. LunarG's
+    digest, as winget's `KhronosGroup.VulkanSDK` manifest publishes it.
+  - Windows lavapipe: `lavapipe-url` (a fixed `jakoch/rasterizers` release,
+    never "latest") and `lavapipe-sha256`.
+  - MoltenVK release tarballs (macOS): the tag table in
+    `scripts/fetch-moltenvk-release.sh`; unpinned tags are refused.
+  - sccache (every OS): `sccache-sha256-*` next to `sccache-version` in
+    `.github/actions/setup-sccache/action.yml`, the digests of the
+    executables inside the release archives (the action itself only checks
+    the archives against the release's own `.sha256` files).
+  - The verified Windows downloads are cached by digest and re-checked after
+    every restore, so a cache entry cannot swap a file.
+
+  vcpkg is pinned by commit (its ports check each source's SHA-512). What is
+  **not** version-pinned, by design: apt packages on Linux (clang, libc++,
+  Mesa's lavapipe, `vulkan-validationlayers`; signed Ubuntu archive) and
+  Homebrew on macOS (MoltenVK, the Vulkan loader, CMake; bottle SHA-256s
+  from Homebrew's signed API). Both are integrity-checked by their package
+  managers but follow the runner image's repositories, so their versions
+  move with them. The macOS job's MSL check builds SPIRV-Cross from source at
+  the commits MoltenVK's release names, including the newest upstream
+  release.
 
 ### Debugging MoltenVK
 
@@ -372,10 +606,12 @@ the shader and the error:
   `spirv-cross` and Ubuntu's 2021 package are not MoltenVK's revisions and
   both miss real failures. `mvk_debug` (below) shows MoltenVK's own
   translation.
-- **`scripts/fetch-moltenvk-release.sh <tag|latest> <work-dir>`** downloads a
-  MoltenVK release's macOS dylib and prints an ICD manifest for
-  `VK_ICD_FILENAMES`, to run the GPU tests on a MoltenVK other than
-  Homebrew's (the `macos` job does this for the latest release and 1.4.1).
+- **`scripts/fetch-moltenvk-release.sh <tag> <work-dir>`** downloads a
+  MoltenVK release's macOS dylib, checks it against the SHA-256 the script
+  pins for that tag (`--list` prints the pinned tags; any other tag is
+  refused), and prints an ICD manifest for `VK_ICD_FILENAMES`, to run the GPU
+  tests on a MoltenVK other than Homebrew's (the `macos` job does this for
+  every pinned tag, and reports a newer upstream release until it is pinned).
 - **`mvk_debug` workflow input:** `gh workflow run ci.yml --ref <branch> -f
   mvk_debug=true` runs the macOS GPU tests with `MVK_CONFIG_LOG_LEVEL=4`
   (debug), `MVK_CONFIG_DEBUG=1` (the generated MSL of each converted shader)
@@ -386,7 +622,7 @@ the shader and the error:
 
 ### Which MoltenVK runs (macOS)
 
-`Quat3D.app` bundles the Vulkan loader and MoltenVK (`Frameworks/`, ICD
+`quat-3d.app` bundles the Vulkan loader and MoltenVK (`Frameworks/`, ICD
 manifest in `Resources/vulkan/icd.d`), but the loader honours the standard
 driver variables first, as it does for every Vulkan application, and the
 engine does not override them:
@@ -395,7 +631,7 @@ engine does not override them:
   SDK's `setup-env.sh` exports `VK_DRIVER_FILES` / `VK_ICD_FILENAMES` (and
   `VK_LAYER_PATH`) pointing at the SDK's own MoltenVK. The executable
   started from a shell that sourced it (directly or from a login profile),
-  e.g. `Quat3D.app/Contents/MacOS/<exe>` or the packaged smoke test, runs on
+  e.g. `quat-3d.app/Contents/MacOS/<exe>` or the packaged smoke test, runs on
   the SDK's MoltenVK. A Finder or `open` launch does not inherit the shell's
   environment, unless `launchctl setenv` or `open --env` passes the
   variables on.
@@ -435,7 +671,7 @@ engine does not override them:
 - To run on the bundled MoltenVK from an SDK shell, unset the variables
   first: `env -u VK_DRIVER_FILES -u VK_ICD_FILENAMES -u VK_ADD_DRIVER_FILES
   -u VK_LOADER_DRIVERS_SELECT -u VK_LOADER_DRIVERS_DISABLE
-  Quat3D.app/Contents/MacOS/game`.
+  quat-3d.app/Contents/MacOS/game`.
 
 ## Engine SDK
 
@@ -472,7 +708,7 @@ a clean exit, a screenshot, and data resolved next to the executable):
 |---|---|---|
 | `quat-3d-<v>-linux-x64.tar.gz` | `game` (RUNPATH `$ORIGIN/lib`), `quat-mcp`, `lib/` libc++ runtime, data | Xvfb + lavapipe |
 | `quat-3d-<v>-windows-x64.zip` | `game.exe`, `quat-mcp.exe`, vcpkg DLLs (applocal), MSVC runtime DLLs, data | lavapipe |
-| `quat-3d-<v>-macos-arm64.zip` | `Quat3D.app`: `game` and `quat-mcp` in `MacOS/` (both signed with the bundle), Vulkan loader + MoltenVK in `Frameworks/` (ICD manifest in `Resources/vulkan/icd.d`), data in `Resources/`, ad-hoc signed | MoltenVK, with Homebrew's Vulkan uninstalled first |
+| `quat-3d-<v>-macos-arm64.zip` | `quat-3d.app`: `game` and `quat-mcp` in `MacOS/` (both signed with the bundle), Vulkan loader + MoltenVK in `Frameworks/` (ICD manifest in `Resources/vulkan/icd.d`), data in `Resources/`, ad-hoc signed | MoltenVK, with Homebrew's Vulkan uninstalled first |
 | `coin-collector-<v>[-dev.<sha>]-<os>.{tar.gz,zip}` | The sample game through `quat-pack`: `coin-collector` / `coin-collector.exe` / `Coin Collector.app` (Info.plist and icon from `game.json`) next to `game.json`, `manifest.json` and only the data it uses | as above, plus the start scene must load |
 
 `quat-mcp` is built with `cargo build --release --locked` in
@@ -550,12 +786,17 @@ and a per-scene timeout (`SCENE_TIMEOUT`, default 300 s; a scene row can raise i
 own) so a hang fails that scene instead of the job. Each final frame is converted to PNG
 (`scripts/ppm_to_png.py`, halved when 1280 px or wider, except the editor capture, kept full size so its UI stays readable). A crash, timeout or
 missing image is listed in the step summary with the log tail and an
-`::error` annotation. The step is `continue-on-error` for now (temporary,
-until the headless scenes have proven stable). Rendered captures are
-checked by `scripts/check_capture.py`: no large exact-black rectangle in any
-scene (a NaN/Inf spreading through the HDR chain), and the editor scene must
-show the docked editor UI; a failed check fails the job (`Capture checks`
-step).
+`::error` annotation. The step itself is `continue-on-error`, so every scene
+still renders and publishes; the **`Capture checks` step fails the job**
+for it (`scripts/check_capture.py --results`, tested in
+`tests/scripts/check_capture_test.py`): any scene that crashed, timed out,
+produced no image or failed its frame checks, any scene in
+`ci-screenshots.sh --list` without a row, and a missing results table. Only
+a scene skipped because its downloaded assets are missing passes. The frame
+checks (`scripts/check_capture.py`, per scene): no large exact-black
+rectangle (a NaN/Inf spreading through the HDR chain), the editor scenes
+must show the docked editor UI, and the night/dusk rows have ground-luma
+bounds.
 
 Where the images land:
 
@@ -628,8 +869,9 @@ git clone https://github.com/microsoft/vcpkg.git ~/vcpkg
 git -C ~/vcpkg checkout 10ceb139a610ebf3c6aa49cdc4a4b7f3db5d3f2b
 ~/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
-# slangc (GitHub release downloads are reachable)
-curl -sSLo /tmp/slang.tgz https://github.com/shader-slang/slang/releases/download/v2025.12/slang-2025.12-linux-x86_64.tar.gz
+# slangc (GitHub release downloads are reachable), checked against the
+# SHA-256 that .github/actions/setup-build/action.yml pins
+curl -fsSLo /tmp/slang.tgz https://github.com/shader-slang/slang/releases/download/v2025.12/slang-2025.12-linux-x86_64.tar.gz
 echo "8ff27feb4355bcdb5749e8c2156dd79e3756c452d9fe30836da111470568ed0f  /tmp/slang.tgz" | sha256sum -c -
 mkdir -p ~/slang && tar xzf /tmp/slang.tgz -C ~/slang
 export PATH="$HOME/slang/bin:$PATH"

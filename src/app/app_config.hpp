@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "engine/project/game_project.hpp"
 
@@ -26,10 +27,24 @@ struct OpenGame {
     engine::project::GameProject project;
 };
 
+// The engine's own application id (see AppConfig::app_id).
+inline constexpr std::string_view k_app_id = "quat-3d";
+
 struct AppConfig {
     // QUAT_MAX_FRAMES: auto-quit after this many presented frames (0 = run
     // until the window closes). Headless smoke tests verify clean teardown.
     std::uint64_t max_frames = 0;
+    // Fixed frame time in seconds, instead of the measured one: every
+    // time-dependent system (wind, weather, particles, water, materials, TAA
+    // history) then advances identically on every machine, so a capture after
+    // N frames is reproducible (#128). Set for QUAT_MAX_FRAMES runs (1/60 s);
+    // QUAT_FIXED_DT=<seconds> sets it explicitly, QUAT_FIXED_DT=0 turns it off.
+    std::optional<float> fixed_dt;
+    // Auto exposure seeds from every frame's own metering instead of adapting
+    // over adaptation_s (a camera cut each frame): a bounded capture then shows
+    // the exposure the scene settles at, however few frames it runs. On for
+    // QUAT_MAX_FRAMES runs; QUAT_SETTLE_EXPOSURE=0/1 overrides.
+    bool settle_exposure = false;
     // QUAT_SCREENSHOT (with QUAT_MAX_FRAMES): the final frame as binary PPM.
     std::optional<std::filesystem::path> screenshot_path;
     // False with QUAT_NO_UI=1: no editor shell (deterministic headless renders).
@@ -43,6 +58,11 @@ struct AppConfig {
     // QUAT_WINDOW_SIZE=<w>x<h> sets the initial size, e.g. for headless
     // captures of the editor).
     std::string                          window_title = "quat-3d";
+    // The application identifier the desktop sees (#236): the Wayland app_id
+    // and X11 WM_CLASS (SDL_SetAppMetadata), which must equal the .desktop
+    // entry's name (packaging/linux/quat-3d.desktop.in, StartupWMClass) for
+    // the dock to show its icon. A game uses its game.json id.
+    std::string                          app_id = std::string(k_app_id);
     int                                  window_width = 1280;
     int                                  window_height = 720;
     bool                                 fullscreen = false;
@@ -69,8 +89,8 @@ struct AppConfig {
     std::shared_ptr<const engine::game::ModuleSet> modules;
 };
 
-// QUAT_MAX_FRAMES, QUAT_SCREENSHOT, QUAT_NO_UI, QUAT_WINDOW_SIZE,
-// QUAT_FREE_CAMERA and QUAT_GPU_TIMEOUT_MS.
+// QUAT_MAX_FRAMES, QUAT_FIXED_DT, QUAT_SETTLE_EXPOSURE, QUAT_SCREENSHOT,
+// QUAT_NO_UI, QUAT_WINDOW_SIZE, QUAT_FREE_CAMERA and QUAT_GPU_TIMEOUT_MS.
 [[nodiscard]] AppConfig app_config_from_environment();
 
 // QUAT_GPU_TIMEOUT_MS's value in nanoseconds: a whole number of milliseconds

@@ -4,28 +4,58 @@
 # MoltenVK other than Homebrew's (VK_ICD_FILENAMES=<printed path>).
 #
 # Usage: scripts/fetch-moltenvk-release.sh <tag> <work-dir>
-#   <tag>       e.g. v1.4.1, or "latest"
+#        scripts/fetch-moltenvk-release.sh --list
+#   <tag>       a pinned tag (--list prints them), e.g. v1.4.1
 #   <work-dir>  the release is unpacked into <work-dir>/<tag>
-# Prints the ICD manifest path on the last line of stdout. Needs `gh`
-# (GH_TOKEN set) and tar.
+# Prints the ICD manifest path on the last line of stdout. Needs curl, tar
+# and shasum (or sha256sum).
+#
+# The downloaded tarball must match the SHA-256 pinned below (#73): the
+# dylib runs inside the GPU test process, so an unknown tag or a replaced
+# release asset is refused. To test a new release, add its tag, asset and
+# digest here (the digest GitHub's release API reports for the asset).
 set -euo pipefail
 
-tag=${1:?usage: fetch-moltenvk-release.sh <tag> <work-dir>}
-work=${2:?usage: fetch-moltenvk-release.sh <tag> <work-dir>}
 repo=KhronosGroup/MoltenVK
+# tag | asset | sha256
+PINNED=(
+  "v1.4.2|MoltenVK-macos.tar|f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e"
+  "v1.4.1|MoltenVK-macos.tar|5ea0c259df7ded9a275444820f09cced54d6e5a7c7a31d262de62a5cdb7e15cf"
+)
 
-if [ "$tag" = latest ]; then
-    tag=$(gh release view -R "$repo" --json tagName -q .tagName)
+if [ "${1:-}" = --list ]; then
+    for p in "${PINNED[@]}"; do echo "${p%%|*}"; done
+    exit 0
 fi
+tag=${1:?usage: fetch-moltenvk-release.sh <tag> <work-dir> | --list}
+work=${2:?usage: fetch-moltenvk-release.sh <tag> <work-dir> | --list}
+
+asset="" sha=""
+for p in "${PINNED[@]}"; do
+    IFS='|' read -r t a h <<<"$p"
+    if [ "$t" = "$tag" ]; then asset=$a sha=$h; fi
+done
+if [ -z "$asset" ]; then
+    echo "fetch-moltenvk-release: $tag is not pinned (pinned: $("$0" --list | tr '\n' ' '))" >&2
+    exit 2
+fi
+
 dir="$work/$tag"
 rm -rf "$dir"
 mkdir -p "$dir"
 
-# Recent releases ship MoltenVK-macos.tar; older ones only MoltenVK-all.tar.
-if ! gh release download "$tag" -R "$repo" -D "$dir" -p 'MoltenVK-macos.tar' >&2; then
-    gh release download "$tag" -R "$repo" -D "$dir" -p 'MoltenVK-all.tar' >&2
+curl -fsSL -o "$dir/$asset" "https://github.com/$repo/releases/download/$tag/$asset"
+if command -v sha256sum >/dev/null; then
+    got=$(sha256sum "$dir/$asset" | cut -d' ' -f1)
+else
+    got=$(shasum -a 256 "$dir/$asset" | cut -d' ' -f1)
 fi
-for t in "$dir"/*.tar; do tar -xf "$t" -C "$dir"; done
+if [ "$got" != "$sha" ]; then
+    echo "fetch-moltenvk-release: $tag $asset SHA-256 mismatch: got $got, pinned $sha" >&2
+    rm -f "$dir/$asset"
+    exit 1
+fi
+tar -xf "$dir/$asset" -C "$dir"
 
 dylib=$(find "$dir" -path '*macOS*' -name libMoltenVK.dylib -type f | head -n1)
 if [ -z "$dylib" ]; then

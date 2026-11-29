@@ -235,6 +235,58 @@ public:
         return *this;
     }
 
+    // Array of [x, y] (double) points (at most `max_count`), e.g. polygons.
+    JsonFields& dvec2_list(std::string_view key, std::vector<glm::dvec2>& out,
+                           std::size_t max_count = 4096) {
+        if (const Json* v = take(key)) {
+            if (!read_dvec2_list(*v, out, max_count)) {
+                fail(key, "expected an array of [x, y] points (at most " + std::to_string(max_count) + ")");
+            }
+        }
+        return *this;
+    }
+
+    // Array of [x, y, z] (double) points (at most `max_count`), e.g. paths.
+    JsonFields& dvec3_list(std::string_view key, std::vector<glm::dvec3>& out,
+                           std::size_t max_count = 4096) {
+        if (const Json* v = take(key)) {
+            bool ok = v->is_array() && v->size() <= max_count;
+            std::vector<glm::dvec3> pts;
+            for (std::size_t i = 0; ok && i < v->size(); ++i) {
+                const Json& p = (*v)[i];
+                glm::dvec3 q{};
+                ok = p.is_array() && p.size() == 3 && read_double(p[0], q.x) && read_double(p[1], q.y) &&
+                     read_double(p[2], q.z);
+                pts.push_back(q);
+            }
+            if (ok) {
+                out = std::move(pts);
+            } else {
+                fail(key, "expected an array of [x, y, z] points (at most " + std::to_string(max_count) + ")");
+            }
+        }
+        return *this;
+    }
+
+    // Array of finite numbers (at most `max_count`).
+    JsonFields& number_list(std::string_view key, std::vector<double>& out, std::size_t max_count = 4096) {
+        if (const Json* v = take(key)) {
+            bool ok = v->is_array() && v->size() <= max_count;
+            std::vector<double> values;
+            for (std::size_t i = 0; ok && i < v->size(); ++i) {
+                double d = 0.0;
+                ok = read_double((*v)[i], d);
+                values.push_back(d);
+            }
+            if (ok) {
+                out = std::move(values);
+            } else {
+                fail(key, "expected an array of at most " + std::to_string(max_count) + " finite numbers");
+            }
+        }
+        return *this;
+    }
+
     // Array of `min_count`..`max_count` finite numbers within [lo, hi] (a
     // curve, a ramp). `out` changes only when every element is valid;
     // `expected` replaces the default error text.
@@ -305,6 +357,27 @@ public:
         out = static_cast<float>(d);
         return true;
     }
+    [[nodiscard]] static bool read_double(const Json& v, double& out) {
+        if (!v.is_number()) return false;
+        const double d = v.get<double>();
+        if (!std::isfinite(d)) return false;
+        out = d;
+        return true;
+    }
+    // [[x, y], ...] with at most `max_count` points; `out` is untouched on failure.
+    [[nodiscard]] static bool read_dvec2_list(const Json& v, std::vector<glm::dvec2>& out, std::size_t max_count) {
+        if (!v.is_array() || v.size() > max_count) return false;
+        std::vector<glm::dvec2> pts;
+        pts.reserve(v.size());
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            const Json& p = v[i];
+            glm::dvec2 q{};
+            if (!p.is_array() || p.size() != 2 || !read_double(p[0], q.x) || !read_double(p[1], q.y)) return false;
+            pts.push_back(q);
+        }
+        out = std::move(pts);
+        return true;
+    }
     [[nodiscard]] static bool read_bool(const Json& v, bool& out) {
         if (!v.is_boolean()) return false;
         out = v.get<bool>();
@@ -330,6 +403,15 @@ public:
     [[nodiscard]] static bool read_string(const Json& v, std::string& out) {
         if (!v.is_string()) return false;
         out = v.get_ref<const std::string&>();
+        return true;
+    }
+    [[nodiscard]] static bool read_vec2(const Json& v, glm::vec2& out) {
+        if (!v.is_array() || v.size() != 2) return false;
+        glm::vec2 r{};
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (!read_float(v[i], r[static_cast<glm::length_t>(i)])) return false;
+        }
+        out = r;
         return true;
     }
     [[nodiscard]] static bool read_vec3(const Json& v, glm::vec3& out) {

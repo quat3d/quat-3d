@@ -10,3 +10,9 @@ tests/data/** text eol=lf
 
 # Cooked binary star catalogue (R22.2.1): bytes, never line-ending converted.
 assets/sky/*.qsc binary
+
+# The icon set's source is hashed by scripts/gen-branding-icons.py --check:
+# the same bytes on every platform. The generated images are binary.
+assets/branding/*.svg text eol=lf
+assets/branding/png/*.png binary
+assets/branding/*.ico binary
