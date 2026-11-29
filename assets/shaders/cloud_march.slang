@@ -27,7 +27,7 @@ static const float CLOUD_NO_DEPTH = 1.0e4;
 // Per-frame march values (std140; engine::renderer::CloudMarchGpu).
 struct CloudMarch {
     float4 inv_view_proj[4]; // clip -> world (render jitter removed), glm columns
-    float4 camera;           // xyz world position (m), w unused
+    float4 camera;           // xyz world position (m), w camera altitude (km, >= the view height)
     float4 extent;           // xy cloud extent, zw full render extent
     float4 frame;            // x frame index, y base step count, z output scale, w unused
 }
@@ -98,7 +98,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float limit = scene_limit_km(tid.xy, dir);
     CloudRay ray = march_cloud_layer(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
                                      g_transmittance, g_lut_sampler, dir, limit, jitter,
-                                     ambient_top, g_march.frame.y);
+                                     ambient_top, g_march.frame.y, g_march.camera.w);
     float r = ATMOS_VIEW_HEIGHT;
     float mu = dir.y;
     float3 lum = ray.lum;

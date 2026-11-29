@@ -64,7 +64,10 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   frame's result through the camera motion and the wind drift and blends,
   so a still view converges to a clean image. The composite upsamples it
   over the lit image (the sun's disc is dimmed by the real transmittance)
-  with the aerial perspective in front of the clouds.
+  with the aerial perspective in front of the clouds. The march starts at
+  the camera's altitude (at least the sky's 200 m view height), so a camera
+  in the layer is surrounded by cloud and one above it looks down on the
+  tops.
 - **Shadows**: with a weather in the scene, the cloud shadow map (R13.1)
   integrates the same clouds, so shadows sit under the visible clouds.
 - **Reflections and ambient**: the dynamic IBL probe bakes the same layer

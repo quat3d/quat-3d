@@ -16,6 +16,9 @@ namespace engine::renderer {
 
 namespace {
 
+// lib/atmosphere.slang ATMOS_VIEW_HEIGHT - ATMOS_GROUND_RADIUS.
+constexpr float k_view_height_km = 0.2F;
+
 // A scale from the frame's exposure: anything but a finite positive value
 // (a frame without pre-exposure) is the identity.
 [[nodiscard]] float positive_or_one(float v) {
@@ -195,7 +198,11 @@ VolumetricCloudPass::add_to_graph(rhi::RenderGraph& graph, const VolumetricCloud
     // Constants.
     CloudMarchGpu march;
     march.inv_view_proj = in.inv_view_proj;
-    march.camera = glm::vec4(in.camera, 0.0F);
+    // The march starts at the camera's altitude, at least the sky's view
+    // height (lib/atmosphere.slang ATMOS_VIEW_HEIGHT, 200 m), so ground-level
+    // views keep the sky they share with the LUTs, and a camera in or above
+    // the layer sees it from there.
+    march.camera = glm::vec4(in.camera, std::max(in.camera.y * 0.001F, k_view_height_km));
     march.extent = {static_cast<float>(extent.width), static_cast<float>(extent.height),
                     static_cast<float>(in.render_extent.width),
                     static_cast<float>(in.render_extent.height)};
