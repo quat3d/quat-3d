@@ -24,6 +24,8 @@ set(GAME_WORLD_SOURCES
     demo_season_env.cpp
     audio_runtime.cpp
     play_mode.cpp
+    frame_sync.cpp
+    device_loss.cpp
     grass_runtime.cpp
     particle_runtime.cpp
     nav_bake.cpp
@@ -60,6 +62,7 @@ set(QUAT_APP_SOURCES
     frame_night_sky.cpp
     frame_environment.cpp
     frame_renderer.cpp
+    frame_screenshot.cpp
     frame_profiling.cpp
     game_boot.cpp
     game_startup.cpp
