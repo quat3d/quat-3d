@@ -134,6 +134,10 @@ engine::renderer::CloudSettings FrameRenderer::current_clouds() const {
 
 void FrameRenderer::advance_time(float dt) {
     cloud_time_s_ += dt;
+    material_time_s_ += static_cast<double>(dt);
+    for (DeferredFrame& frame : frames_) {
+        frame.mesh.set_material_time(static_cast<float>(material_time_s_));
+    }
     if (has_weather_) {
         cloud_drift_km_ += engine::scene::cloud_wind(weather_, settings_.clouds) * (dt * 0.001F);
     }
@@ -288,6 +292,8 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
     }
     weather_ = out.weather;
     has_weather_ = out.has_weather;
+    // R25.2: the season seasonal materials and grass draw with.
+    out.season = engine::scene::frame_season(scene.registry());
     camera_pos_ = cam.position;
     return out;
 }
@@ -365,12 +371,24 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // material), culled per instance (shadow casters against the cascades'
     // cull volume). R11: the opaque placements record their previous
     // transforms for the velocity target.
+    // R9.4.2: the placements keep stable LOD history slots across frames.
+    lod_slots_.begin_frame();
     const engine::scene::FrameDrawLists batches = engine::scene::build_frame_draw_lists(
         *in.registry, fs.draws, fs.shadow_draws, cam.view_proj, fs.shadow_cull_view_proj,
-        &temporal_.motion());
+        &temporal_.motion(), &lod_slots_);
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;
     const engine::renderer::InstancedDrawList& opaque_batches = batches.opaque;
     const engine::renderer::RenderSettings& settings = settings_;
+    // One dither sequence for the GBuffer crossfade and the cascades' caster
+    // fade, stepped by the app's frame (not per frame slot).
+    const auto dither_frame = static_cast<std::uint32_t>(fs.frame_number);
+    fr.mesh.set_lod(settings.lod, lod_slots_.capacity(), dither_frame);
+    fr.shadow.set_lod(settings.lod, lod_slots_.capacity(),
+                      static_cast<float>(render_extent.height), dither_frame);
+    const std::optional<float> season_phase =
+        fs.season ? std::optional<float>(fs.season->year_phase) : std::nullopt;
+    fr.mesh.set_season_phase(season_phase);
+    fr.shadow.set_season_phase(season_phase);
     auto gbuffer = fr.mesh.add_to_graph(graph, render_extent, fs.jittered_vp, opaque_batches,
                                         fs.motion);
     if (!gbuffer) {
@@ -532,7 +550,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // previous shot.
     engine::renderer::ExposureMetering metering =
         engine::renderer::ExposureMetering::from(settings.exposure, pre_exposure_);
-    metering.reset = fs.reset_history;
+    // A cut restarts from this frame's metering; so does every frame of a
+    // bounded capture, which then shows the settled exposure.
+    metering.reset = fs.reset_history || settle_exposure_;
     if (auto r = fr.exposure.add_to_graph(graph, *hdr, draw_extent, in.dt, metering);
         !r) {
         std::fprintf(stderr, "[fatal] exposure pass: %s\n", r.error().message.c_str());

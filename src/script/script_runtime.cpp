@@ -62,6 +62,8 @@ void register_api(LuaVm& vm, ApiContext& ctx) {
     register_services(vm, ctx);
     register_input(vm, ctx);
     register_spline(vm, ctx);
+    register_scatter(vm, ctx);
+    register_terrain(vm, ctx);
 }
 
 } // namespace detail
@@ -114,6 +116,8 @@ std::expected<void, core::Error> ScriptRuntime::start(scene::Scene& scene) {
         return sol::make_object(s->vm->state(), sol::lua_nil);
     };
     detail::register_api(*session->vm, session->ctx);
+    detail::register_modules(*session->vm, session->ctx, impl_->options.modules,
+                             impl_->options.module_call);
     impl_->session = std::move(session);
     return {};
 }

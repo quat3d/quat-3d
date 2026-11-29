@@ -22,6 +22,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -35,6 +36,7 @@
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
 
+#include "app/frame_sync.hpp"
 #include "app/screenshot_capture.hpp" // CaptureSource
 #include "engine/astro/sky_state.hpp"
 #include "engine/renderer/atmosphere_pass.hpp"
@@ -48,6 +50,8 @@
 #include "engine/renderer/gtao_pass.hpp"
 #include "engine/renderer/hdri_environment.hpp"
 #include "engine/renderer/hiz_pass.hpp"
+#include "engine/renderer/instance_lod.hpp"
+#include "engine/renderer/instance_lod_history.hpp"
 #include "engine/renderer/light_clusters.hpp"
 #include "engine/renderer/light_cull_pass.hpp"
 #include "engine/renderer/jitter.hpp"
@@ -74,6 +78,7 @@
 #include "engine/rhi/gpu_profiler.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/scene/material_override.hpp"
+#include "engine/scene/season.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/weather/wind_field.hpp"
 #ifdef ENGINE_EDITOR
@@ -208,6 +213,8 @@ struct FrameScene {
     // (wind heading from the grass, when it has some) without one.
     engine::weather::WeatherState weather{};
     bool                          has_weather = false;
+    // The season seasonal materials and grass draw with (R25.2).
+    std::optional<engine::scene::FrameSeason> season;
     // R22.1: the world clock's sky (none without an enabled clock).
     std::optional<engine::astro::SkyState> sky;
 };
@@ -307,12 +314,17 @@ public:
     // The loaded HDRI's sun analysis; null while no HDRI is loaded. With the
     // render settings it decides who owns the sun (scene::resolve_sun).
     [[nodiscard]] const engine::renderer::HdriSun* hdri_sun() const;
-    // Command buffers and frame synchronisation.
-    void create_frame_sync();
+    // Command buffers and frame synchronisation. Fence waits give up after
+    // `gpu_timeout_ns` (a GPU hang, issue #110). False on failure (logged).
+    [[nodiscard]] bool create_frame_sync(
+        std::uint64_t gpu_timeout_ns = FrameFences::k_default_timeout_ns);
     // QUAT_SCREENSHOT: the final frame is written to `path` as binary PPM.
     void set_screenshot_path(std::optional<std::filesystem::path> path) {
         screenshot_path_ = std::move(path);
     }
+    // Bounded captures (AppConfig::settle_exposure): auto exposure seeds from
+    // each frame's metering instead of adapting toward it.
+    void set_settle_exposure(bool settle) { settle_exposure_ = settle; }
     // Teardown, after the device went idle. Idempotent.
     void destroy_frame_sync();
 
@@ -320,13 +332,18 @@ public:
     void request_swapchain_recreate() { needs_recreate_ = true; }
     // Recreates the swapchain if requested. False on failure (logged).
     [[nodiscard]] bool ensure_swapchain(VkExtent2D pixel_extent);
-    // Waits for the next slot's previous submission; returns the slot index.
-    // With NaN/Inf counting on (debug builds, or QUAT_NON_FINITE_CHECK=1),
-    // also logs once when that frame's guards replaced non-finite values.
-    std::uint32_t wait_for_slot();
+    // Waits for the next slot's previous submission; returns the slot index,
+    // or the GPU fault that ended the wait (device lost, hang: see
+    // gpu_fault()). With NaN/Inf counting on (debug builds, or
+    // QUAT_NON_FINITE_CHECK=1), also logs once when that frame's guards
+    // replaced non-finite values.
+    [[nodiscard]] std::expected<std::uint32_t, GpuFault> wait_for_slot();
     [[nodiscard]] Acquire acquire_and_begin();
-    // Accumulates the time that drives the clouds' drift (with the scene's
-    // weather: integrates its wind at cloud height, R13.1).
+    // Accumulates the frame clock: the clouds' drift (with the scene's
+    // weather: integrates its wind at cloud height, R13.1) and the material
+    // clock (MaterialInput::time), so animated materials follow frame time
+    // like everything else instead of the wall clock (deterministic captures,
+    // #128).
     void advance_time(float dt);
     // The global wind field's clock (advanced by simulated time in record()):
     // CPU wind queries use it to match what the frame draws.
@@ -358,8 +375,12 @@ public:
     // The final scene image (no editor UI), for remote screenshots.
     [[nodiscard]] CaptureSource capture_source() const;
     // `screenshot_frame`: copy this frame to the QUAT_SCREENSHOT file. False
-    // on a fatal present error (logged).
+    // on a fatal submit / present error (logged; gpu_fault() says which).
     [[nodiscard]] bool submit_and_present(bool screenshot_frame);
+    // The GPU fault that stopped the frame loop (issue #110): any failed
+    // submit, fence wait / reset, acquire or present. Rendering cannot
+    // continue once it is set.
+    [[nodiscard]] const std::optional<GpuFault>& gpu_fault() const { return fences_.fault(); }
 
 private:
     [[nodiscard]] engine::renderer::CloudSettings current_clouds() const;
@@ -455,6 +476,8 @@ private:
     // frame loop accumulates it always, like the animated sky in other engines
     // — not gated on play mode.
     float cloud_time_s_ = 0.0F;
+    double material_time_s_ = 0.0; // double: no precision loss over long sessions
+    bool   settle_exposure_ = false; // set_settle_exposure()
     // R13.1: while the scene has weather, the clouds' drift integrated from
     // its wind (km), and the weather / camera of the last gathered frame.
     glm::vec2                     cloud_drift_km_{0.0F};
@@ -476,6 +499,11 @@ private:
     std::shared_ptr<engine::renderer::ExposureState> exposure_state_;
     // The cascaded shadow map + GPU fit state, shared by both slots (R12).
     std::shared_ptr<engine::renderer::CsmShared>     csm_shared_;
+    // R9.4.2: stable LOD history slots of the instanced placements and the
+    // camera cull's history, shared by both slots (the casters' history is
+    // in csm_shared_).
+    engine::renderer::LodSlots                          lod_slots_;
+    std::shared_ptr<engine::renderer::InstanceLodHistory> mesh_lod_history_;
     std::array<DeferredFrame, k_frames_in_flight>    frames_;
 
     std::optional<engine::renderer::AtmospherePass> atmosphere_;
@@ -500,7 +528,7 @@ private:
     VkCommandPool                                   command_pool_ = VK_NULL_HANDLE;
     std::array<VkCommandBuffer, k_frames_in_flight> command_buffers_{};
     std::array<VkSemaphore, k_frames_in_flight>     image_available_{};
-    std::array<VkFence, k_frames_in_flight>         in_flight_{};
+    FrameFences                                     fences_; // in-flight fence per slot
     std::vector<VkSemaphore>                        render_finished_;
     bool                                            needs_recreate_ = false;
 

@@ -150,12 +150,25 @@ TEST(AlphaVariantShaders, OpaqueEntryPointsNeverDiscard) {
     const Module gbuffer = load("gbuffer.spv");
     EXPECT_EQ(can_discard(gbuffer, "fragment_main"), 0);
     EXPECT_EQ(can_discard(gbuffer, "fragment_masked"), 1);
+    EXPECT_EQ(can_discard(gbuffer, "fragment_seasonal"), 1); // leaf drop (R25.2)
+    // LOD crossfade variants (R9.4.2) discard by dither.
+    EXPECT_EQ(can_discard(gbuffer, "fragment_dithered"), 1);
+    EXPECT_EQ(can_discard(gbuffer, "fragment_masked_dithered"), 1);
+    EXPECT_EQ(can_discard(gbuffer, "fragment_seasonal_dithered"), 1);
     const Module shadow = load("shadow.spv");
     EXPECT_EQ(can_discard(shadow, "fragment_main"), 0);
+    // The caster-distance fade (R9.4.2) discards by dither.
+    EXPECT_EQ(can_discard(shadow, "fragment_dithered"), 1);
     const Module material = load("shadow_material.spv");
     EXPECT_EQ(can_discard(material, "vertex_main"), 0);
     EXPECT_EQ(can_discard(material, "vertex_masked"), 0);
     EXPECT_EQ(can_discard(material, "fragment_masked"), 1);
+    EXPECT_EQ(can_discard(material, "vertex_seasonal"), 0);
+    EXPECT_EQ(can_discard(material, "fragment_seasonal"), 1);
+    EXPECT_EQ(can_discard(material, "vertex_masked_dithered"), 0);
+    EXPECT_EQ(can_discard(material, "fragment_masked_dithered"), 1);
+    EXPECT_EQ(can_discard(material, "vertex_seasonal_dithered"), 0);
+    EXPECT_EQ(can_discard(material, "fragment_seasonal_dithered"), 1);
     EXPECT_EQ(can_discard(material, "fragment_translucent"), 1);
 }
 
@@ -168,6 +181,10 @@ TEST(AlphaVariantShaders, GBufferEntryPointsWriteTheSameTargets) {
     // albedo, normal, material, coat, emission (A6), velocity (R11)
     EXPECT_EQ(opaque, (std::set<std::uint32_t>{0, 1, 2, 3, 4, 5}));
     EXPECT_EQ(output_locations(gbuffer, "fragment_masked"), opaque);
+    EXPECT_EQ(output_locations(gbuffer, "fragment_seasonal"), opaque);
+    EXPECT_EQ(output_locations(gbuffer, "fragment_dithered"), opaque);
+    EXPECT_EQ(output_locations(gbuffer, "fragment_masked_dithered"), opaque);
+    EXPECT_EQ(output_locations(gbuffer, "fragment_seasonal_dithered"), opaque);
 }
 
 } // namespace

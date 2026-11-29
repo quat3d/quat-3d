@@ -5,6 +5,7 @@
 # ---------------------------------------------------------------------------
 add_library(engine_scene STATIC
     gltf/mesh.cpp
+    gltf/mesh_lod.cpp
     gltf/material.cpp
     gltf/skin_animation.cpp
     gltf/clip_compression.cpp
@@ -29,6 +30,7 @@ add_library(engine_scene STATIC
     component_json.cpp
     component_json_common.cpp
     component_registry.cpp
+    field_table.cpp
     lens_json.cpp
     particle_json.cpp
     script_component.cpp
@@ -43,6 +45,14 @@ add_library(engine_scene STATIC
     primitives.cpp
     primitive_resolve.cpp
     scatter.cpp
+    scatter_place.cpp
+    scatter_curve.cpp
+    scatter_surface.cpp
+    scatter_mask.cpp
+    scatter_brush.cpp
+    scatter_system.cpp
+    scatter_json.cpp
+    terrain_edits.cpp
     instanced_mesh.cpp
     instanced_mesh_resolve.cpp
     ground_placement.cpp
@@ -77,6 +87,14 @@ target_link_libraries(engine_scene PRIVATE fastgltf::fastgltf engine_gltf_io)
 target_include_directories(engine_scene SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 target_include_directories(engine_scene PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_include_directories(engine_scene PUBLIC ${ENGINE_PUBLIC_INCLUDE})
+# Scatter placement (R9.2 / R9.5) is bit-identical on every platform, like
+# engine_spline: no floating-point contraction (FMA fusion, which clang
+# enables by default on arm64). MSVC's default /fp:precise does not contract.
+if(NOT MSVC)
+    set_source_files_properties(scatter.cpp scatter_place.cpp scatter_curve.cpp scatter_surface.cpp
+        scatter_mask.cpp scatter_brush.cpp scatter_system.cpp
+        PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
 # Codec components (ROADMAP S9): one file per component in codec/, each
 # defining engine::scene::codec::register_<file stem>(ComponentRegistry&). The
 # call list is generated from the directory: a new component is a new file.
@@ -86,7 +104,8 @@ quat_generate_registration(engine_scene
     TEMPLATE  ${CMAKE_CURRENT_SOURCE_DIR}/engine_components.cpp.in
     OUTPUT    ${CMAKE_CURRENT_BINARY_DIR}/generated/engine_components.cpp
     DECLARE   "[[nodiscard]] std::expected<void, core::Error> register_@NAME@(ComponentRegistry& registry)"
-    CALL      "    keep_first(codec::register_@NAME@(registry))")
+    CALL      "    keep_first(codec::register_@NAME@(registry))"
+    INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/src)
 
 # engine_gltf_io — glTF parse + validation, EXT_meshopt_compression decoding
 # and buffer access (src/scene/gltf/gltf_io.hpp): fastgltf only, no ECS or
@@ -96,7 +115,7 @@ add_library(engine_gltf_io STATIC
     gltf/meshopt_decode.cpp
     gltf/gltf_source.cpp)
 target_link_libraries(engine_gltf_io PUBLIC engine_flags engine_image fastgltf::fastgltf)
-target_link_libraries(engine_gltf_io PRIVATE meshoptimizer::meshoptimizer)
+target_link_libraries(engine_gltf_io PRIVATE meshoptimizer::meshoptimizer simdjson::simdjson)
 target_include_directories(engine_gltf_io PUBLIC
     ${ENGINE_PUBLIC_INCLUDE} $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>)
 

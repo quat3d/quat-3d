@@ -25,6 +25,7 @@
 #include "app/app_config.hpp"
 #include "app/asset_root.hpp"
 #include "app/build_service.hpp"
+#include "app/module_methods.hpp"
 #include "app/nav_bake.hpp"
 #include "engine/asset/asset_manager.hpp"
 #include "engine/core/event_ring.hpp"
@@ -515,6 +516,10 @@ struct RemoteBridge::Impl {
         open_material_shaders();
         // The server lives in this Impl (stable address), as batching requires.
         remote::register_world_commands(*server, *t.scene, services());
+        if (t.modules != nullptr) {
+            install_module_methods(*server, *t.modules, *t.scene, [this] { return physics_world(); },
+                                   t.frame_counter);
+        }
     }
 
 #endif // !QUAT_SHIPPING
@@ -586,13 +591,14 @@ struct RemoteBridge::Impl {
         return engine::scene::make_tile_ground(std::move(tiles));
     }
 
-    // R9.2: regenerate changed scatters, then (re)build the models of
+    // R9.2 / R9.5: regenerate changed scatters and brush layers, then (re)build the models of
     // instanced meshes whose source changed — opening an upload context
     // only when one did.
     void update_instanced_meshes() {
         entt::registry& r = t.scene->registry();
         const auto scatters = r.view<engine::scene::Scatter>();
-        if (scatters.begin() != scatters.end()) {
+        const auto brushes = r.view<engine::scene::ScatterBrush>();
+        if (scatters.begin() != scatters.end() || brushes.begin() != brushes.end()) {
             (void)engine::scene::scatter_system(r, scatter_ground());
         }
         if (!engine::scene::instanced_meshes_need_resolve(r)) return;

@@ -3,6 +3,7 @@
 # frame to PNG (CI's `Screenshots` step; runs locally too).
 #
 #   scripts/ci-screenshots.sh [GAME_BINARY] [OUT_DIR]
+#   scripts/ci-screenshots.sh --list    # the scene names it would render
 #
 # GAME_BINARY defaults to build/release/game, OUT_DIR to screenshots/. Each
 # scene runs the game under Xvfb (xvfb-run) on Mesa's lavapipe with audio
@@ -20,19 +21,30 @@
 # Environment: VK_ICD_FILENAMES (default: the first lavapipe manifest found),
 # SCENE_TIMEOUT (seconds per scene, default 300; a row may raise its own with
 # SCENE_TIMEOUT=<s> in its environment column), SCENES (space-separated
-# subset of the scene names below).
+# subset of the scene names below), KEEP_PPM (space-separated scene names
+# whose full-resolution <scene>.ppm is kept next to the PNG: CI's determinism
+# check compares them, scripts/compare_ppm.py), CAPTURE_DT (seconds each
+# frame advances, default 8/120 = 1/15 s; a row may set its own QUAT_FIXED_DT).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GAME="$(realpath -m "${1:-$ROOT/build/release/game}")"
-OUT="$(realpath -m "${2:-$ROOT/screenshots}")"
+GAME="$(realpath -m -- "${1:-$ROOT/build/release/game}")"
+OUT="$(realpath -m -- "${2:-$ROOT/screenshots}")"
 TIMEOUT="${SCENE_TIMEOUT:-300}"
+# Simulated time per frame. Captures run with a fixed frame time so they are
+# reproducible (#128); the engine's default for bounded runs is 1/60 s, but
+# these frame counts were chosen when each lavapipe frame (always slower than
+# 1/15 s) advanced the simulation by SimClock's 1/15 s cap, so the captures
+# keep that span: 90 frames of the physics scene are 6 simulated seconds.
+# Auto exposure settles every frame in bounded runs (QUAT_SETTLE_EXPOSURE).
+CAPTURE_DT="${CAPTURE_DT:-0.0666667}"
 
 # name | frames | environment (space-separated VAR=value) | description
 #      | asset manifest (optional)
-# Frame counts: TAA history and auto-exposure settle within ~30 frames; the
-# GPU terrain tile (513^2, 200 erosion steps, async readback) needs a few
-# frames to arrive, and the physics scene needs simulated seconds to fall.
+# Frame counts (each frame CAPTURE_DT = 1/15 s of simulated time): TAA history
+# settles within ~30 frames (auto exposure settles every frame); the GPU
+# terrain tile (513^2, 200 erosion steps, async readback) needs a few frames
+# to arrive, and the physics scene needs simulated seconds to fall.
 # mountain-forest: its tile (400 erosion steps + talus relaxation) lands by frame ~6, then ~11k
 # scattered instances + grass draw at ~2-3 s per frame on lavapipe (4 cores):
 # 60-100 s, inside the default timeout.
@@ -47,7 +59,7 @@ SCENE_TABLE=(
   "editor-inspector|30|QUAT_WINDOW_SIZE=1600x900 QUAT_EDITOR_LAYOUT=default QUAT_EDITOR_SELECT=metal_sphere|Editor with an entity selected (Inspector)"
   "showcase|30|QUAT_NO_UI=1|Showcase scene, no UI"
   "terrain|90|QUAT_NO_UI=1 QUAT_TERRAIN=1|Showcase + GPU-generated terrain tile"
-  "physics|90|QUAT_NO_UI=1 QUAT_PHYSICS=1|Physics demo (Jolt) after 90 frames"
+  "physics|90|QUAT_NO_UI=1 QUAT_PHYSICS=1|Physics demo (Jolt) after 6 simulated seconds (90 frames)"
   "cinematic|16|SCENE_TIMEOUT=900 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_WINDOW_SIZE=960x540 QUAT_SCENE=assets/scenes/cinematic_forest.json|Cinematic forest clearing at golden hour (CC0 Poly Haven assets), hero camera|assets/showcase/cinematic/assets.json"
   # World clock (R22.1): Paris on the 2026 June solstice, the clock frozen.
   # Sunrise 05:47, solar noon 13:52, sunset 21:58 local (UTC+2).
@@ -64,21 +76,45 @@ SCENE_TABLE=(
   "editor-time-of-day|30|QUAT_WINDOW_SIZE=1600x900 QUAT_EDITOR_LAYOUT=default QUAT_EDITOR_SELECT=world_clock QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_TIME_SCALE=0|Editor: the world clock in the Inspector at sunset"
   "showcase-hdri|40|QUAT_NO_UI=1 QUAT_HDRI=hdri-cache/kloofendal_48d_partly_cloudy_2k.hdr|Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR)"
   "mountain-forest|30|QUAT_NO_UI=1 QUAT_DEMO=mountain|Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass"
+  # Terrain edits (G19.1): a plinth flattened into a hillside, a gravel apron,
+  # a garden patch and a dirt path with the grass mask cleared and smoothed.
+  "terrain-edits|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/terrain_edits.json|Terrain edits: flattened plinth, painted path and garden, grass mask over the slope fade"
   # Seasons (R25.1): the same mountain forest at 11:00 in Paris in the middle
   # of each season, held (QUAT_SEASON), with weather seed 29: the season
   # writes the clock's date (sun height, day length) and drives the weather,
   # and five simulated minutes of a 12-minute day are lived through first so
-  # the surfaces show it. Seasonal materials and snow masks are R25.2 / R25.3.
+  # the surfaces show it. R25.2 turns the deciduous trees and the grass with
+  # the season; snow masks on objects are R25.3.
   # The sky does not draw WeatherState's cloud cover or falling precipitation
   # yet, so the captions name only what the image shows: the date and sun
   # height the season drove, and the ground's wetness and snow.
-  "season-spring|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=spring QUAT_SEASON_SEED=29|Seasons: mid-spring (5 May; sun 43° up, south-east), wet ground and puddles after rain"
-  "season-summer|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=summer QUAT_SEASON_SEED=29|Seasons: midsummer (7 August; sun 42° up, south-east), dry ground"
-  "season-autumn|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=autumn QUAT_SEASON_SEED=29|Seasons: mid-autumn (7 November; sun 16° up, south-east), wet ground after showers"
-  "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east), snow lying"
+  "season-spring|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=spring QUAT_SEASON_SEED=29|Seasons: mid-spring (5 May; sun 43° up, south-east): fresh green grass and leaves, wet ground and puddles after rain"
+  "season-summer|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=summer QUAT_SEASON_SEED=29|Seasons: midsummer (7 August; sun 42° up, south-east): full green canopies, dry ground"
+  "season-autumn|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=autumn QUAT_SEASON_SEED=29|Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, wet ground after showers"
+  "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, snow lying"
+  # R9.5: curve scatter (path stones, a hedge row with a gap at the tagged
+  # gate, topiary, flower bands with a mask cut-out at the well), a brushed
+  # wildflower patch kept off the path, moss on the wall top (surface).
+  "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")
+
+selected() {
+  [ -z "${SCENES:-}" ] && return 0
+  case " $SCENES " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
+# --list: the selected scene names, one per line (CI's Capture checks expect
+# a results.tsv row for each).
+if [ "${1:-}" = --list ]; then
+  for row in "${SCENE_TABLE[@]}"; do
+    name=${row%%|*}
+    if selected "$name"; then echo "$name"; fi
+  done
+  exit 0
+fi
 
 die() { echo "ci-screenshots: $*" >&2; exit 2; }
 
@@ -111,12 +147,6 @@ ppm_width() {
   { read -r magic && read -r w _; } <"$1" || return 1
   [ "$magic" = "P6" ] || return 1
   printf '%s' "$w"
-}
-
-selected() {
-  [ -z "${SCENES:-}" ] && return 0
-  case " $SCENES " in *" $1 "*) return 0 ;; esac
-  return 1
 }
 
 results="$OUT/results.tsv"
@@ -156,7 +186,7 @@ for row in "${SCENE_TABLE[@]}"; do
   # shellcheck disable=SC2086 # scene_env is a list of VAR=value words
   xvfb-run -a -s "-screen 0 1920x1080x24" \
     env SDL_VIDEO_DRIVER=x11 QUAT_NO_AUDIO=1 QUAT_NO_VSYNC=1 QUAT_NON_FINITE_CHECK=1 \
-        QUAT_MAX_FRAMES="$frames" QUAT_SCREENSHOT="$ppm" $scene_env \
+        QUAT_MAX_FRAMES="$frames" QUAT_FIXED_DT="$CAPTURE_DT" QUAT_SCREENSHOT="$ppm" $scene_env \
     timeout --kill-after=15 "$row_timeout" "$GAME" >"$log" 2>&1
   code=$?
   elapsed=$((SECONDS - start))
@@ -199,7 +229,7 @@ for row in "${SCENE_TABLE[@]}"; do
     if ! python3 "$ROOT/scripts/ppm_to_png.py" "$ppm" "$png" --downscale "$factor" >>"$log" 2>&1; then
       status="no image (PPM conversion failed)"
     fi
-    rm -f "$ppm"
+    case " ${KEEP_PPM:-} " in *" $name "*) ;; *) rm -f "$ppm" ;; esac
   fi
 
   # QUAT_NON_FINITE_CHECK=1: the engine logs when its bloom / TAA guards had

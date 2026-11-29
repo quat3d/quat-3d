@@ -30,6 +30,7 @@ public static const uint MATERIAL_BLEND        = 1u << 5; // glTF BLEND (forward
 public static const uint MATERIAL_TRANSMISSION = 1u << 6; // KHR_materials_transmission
 public static const uint MATERIAL_DOUBLE_SIDED = 1u << 7; // glTF doubleSided
 public static const uint MATERIAL_ALPHA_MASK   = 1u << 9; // glTF MASK (lib/alpha_test.slang)
+public static const uint MATERIAL_SEASONAL     = 1u << 10; // seasonal foliage (lib/seasonal.slang)
 
 // Texture slot indices for the per-slot KHR_texture_transform arrays. Mirrors
 // engine::asset::MaterialTextureSlot.
@@ -41,7 +42,7 @@ public static const uint MATERIAL_SLOT_OCCLUSION          = 4;
 public static const uint MATERIAL_SLOT_THICKNESS          = 5;
 
 // Scalar material parameters. Layout mirrors engine::asset::PbrMaterialParams
-// (std140, 272 bytes) exactly — keep the two definitions in sync.
+// (std140, 352 bytes) exactly — keep the two definitions in sync.
 public struct PbrMaterialParams {
     public float4 base_color_factor;
     public float4 emissive_factor;     // xyz used; w is padding
@@ -60,7 +61,7 @@ public struct PbrMaterialParams {
     // field from the C++ layout at offset 84.
     public float  clearcoat_factor;
     public float  clearcoat_roughness;
-    public float  pad;
+    public float  diffuse_transmission; // KHR_materials_diffuse_transmission factor
     // KHR_texture_transform per texture slot: uv' = M * uv + offset. uv_mat
     // packs the 2x2 matrix rows as (m00, m01, m10, m11); offsets are packed two
     // per float4 (slot 2k -> xy, slot 2k+1 -> zw). Identity when absent.
@@ -69,6 +70,10 @@ public struct PbrMaterialParams {
     // Free parameters for material shaders (Primitive::shader_params); the
     // built-in material ignores them.
     public float4 shader_params[2];
+    // Seasonal foliage (MATERIAL_SEASONAL, lib/seasonal.slang): one key per
+    // season at its middle, rgb = base-colour multiplier, a = foliage density.
+    public float4 season_ramp[4];
+    public float4 season; // x = per-instance phase spread (years)
 }
 
 // Applies the KHR_texture_transform of `slot` to `uv`.
@@ -103,6 +108,7 @@ public struct SurfaceSample {
     public float  alpha;
     public float  clearcoat;           // KHR_materials_clearcoat strength
     public float  clearcoat_roughness; // perceptual coat roughness
+    public float  transmission;        // KHR_materials_diffuse_transmission share (thin foliage)
 }
 
 // Everything a material sees at one shading point.
@@ -197,6 +203,7 @@ public struct PbrMaterial {
 
         s.clearcoat = params.clearcoat_factor;
         s.clearcoat_roughness = params.clearcoat_roughness;
+        s.transmission = params.diffuse_transmission;
 
         return s;
     }

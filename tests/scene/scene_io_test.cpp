@@ -165,6 +165,7 @@ TEST(GpuSceneIo, RoundTripsInstancedMeshAndScatter) {
     mesh.primitive.shape = s::PrimitiveShape::sphere;
     mesh.cast_shadows = false;
     mesh.shadow_distance = 45.0F;
+    mesh.lod_bias = -0.75F;
     for (int i = 0; i < 3; ++i) {
         s::InstanceTransform t;
         t.position = glm::vec3(static_cast<float>(i), 0.5F, -2.0F);
@@ -194,6 +195,7 @@ TEST(GpuSceneIo, RoundTripsInstancedMeshAndScatter) {
     EXPECT_EQ(lmesh.primitive.shape, s::PrimitiveShape::sphere);
     EXPECT_FALSE(lmesh.cast_shadows);
     EXPECT_EQ(lmesh.shadow_distance, 45.0F);
+    EXPECT_EQ(lmesh.lod_bias, -0.75F);
     ASSERT_EQ(lmesh.instances.size(), 3U);
     EXPECT_EQ(lmesh.instances[2].position, glm::vec3(2.0F, 0.5F, -2.0F));
     EXPECT_FLOAT_EQ(lmesh.instances[2].scale.x, 2.5F);

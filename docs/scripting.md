@@ -43,6 +43,9 @@ the remote API / MCP, `scene.update {entity, components: {script: {path:
   on `self` is per-entity state. Callbacks not defined on `self` are looked up
   on the script's table.
 - Paths are relative to `assets/scripts/` and use `/`: `"coin_collector/coin.lua"`.
+- `require("<name>")` of a game's native Lua module (G17.1,
+  [`game-modules.md`](game-modules.md)) returns the module's functions instead
+  of loading a file.
 - `require("lib.util")` (or `"lib/util"`) loads `assets/scripts/lib/util.lua`
   once and returns what it returns. Nothing outside `assets/scripts/` can be
   loaded.
@@ -166,7 +169,8 @@ Children follow their parent immediately.
 ### Components
 
 Every component of the engine's codec can be read and written as a Lua
-table: `transform`, `primitive`, `instanced_mesh`, `scatter`, `point_light`,
+table: `transform`, `primitive`, `instanced_mesh`, `scatter`, `scatter_masks`,
+`scatter_brush`, `point_light`,
 `dir_light`, `camera`, `collider`, `rigidbody`, `character`, `nav_agent`,
 `behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `audio_source`,
 `audio_listener`, `animator` (edit only) and `mesh` (read only). Field names
@@ -244,6 +248,32 @@ the closest hit as `{ entity, point, normal, distance, sensor }` (`entity` is
 `nil` for terrain and other unowned bodies) or `nil`. `max_distance`
 defaults to 1000 m; sensors are skipped unless `include_sensors` is true.
 
+## `terrain`
+
+The terrain's edit stamps (G19.1, [`terrain-edits.md`](terrain-edits.md)),
+world space, the same fields as the remote `terrain.edit.*` commands:
+
+```lua
+local plinth = terrain.edit.add({ shape = "polygon",
+    points = { {10, 4}, {18, 4}, {18, 10}, {10, 10} }, radius = 1, falloff = 3,
+    op = "flatten", height = 22.5 })
+local path = terrain.edit.add({ shape = "capsule", points = { {0, 0}, {12, 3}, {25, 2} },
+    radius = 1.2, op = "paint", channel = "grass", value = 0 })
+terrain.edit.update(plinth, { height = 23 })
+```
+
+| Function | Returns |
+|---|---|
+| `terrain.edit.add(stamp, before?)` | the new stamp's id (inserted before stamp `before` when given) |
+| `terrain.edit.update(id, fields)` | nothing; the other fields are kept |
+| `terrain.edit.remove(id)` | `true` when a stamp was removed |
+| `terrain.edit.list()` | the stamps in order, each with its `id` |
+| `terrain.edit.clear()` | how many stamps were removed |
+
+A bad field raises an error naming it (`shape: expected one of circle,
+capsule, polygon`); without a terrain every call errors. Edits apply on the
+next frame.
+
 ## `input`
 
 Keyboard, mouse and the first gamepad, sampled once per frame, plus the
@@ -295,6 +325,28 @@ for _, s in ipairs(spline.sample(self.entity, 6, { fit_to_ends = true })) do
     local lamp = scene.spawn({ name = "lamp", point_light = { radius = 8 } })
     lamp:set_position(s.position + s.right * (s.width * 0.5 + 0.3) + vec3(0, 2.5, 0))
 end
+```
+
+## `scatter`
+
+Paint scatter-brush layers (R9.5, [`scatter.md`](scatter.md)). The
+`scatter`, `scatter_masks` and `scatter_brush` components are edited through
+the codec like any other (`e:set("scatter", { area = "curve", curve = {...} })`).
+
+| Call | Notes |
+|---|---|
+| `scatter.stroke(e, centre, opts?)` | Appends a stroke to `e`'s `scatter_brush` (added when missing); `centre` is a world `vec3` (its y is ignored). `opts`: `op` (`"add"` or `"erase"`), `radius`, `density`, `strength`, `seed` (default: derived from the strokes so far). Returns the seed. Placements regenerate next frame. |
+| `scatter.undo(e, count?)` | Removes the last `count` (1) strokes; returns how many. The layer regenerates exactly as before them. |
+| `scatter.info(e)` | `{ instances, strokes, generation, warning? }`, or `nil` without a scatter or brush. |
+
+```lua
+-- A ring of flower clumps around this entity, then thin the middle one.
+local p = self.entity:position()
+for i = 0, 7 do
+    local a = i * math.pi / 4
+    scatter.stroke(self.entity, p + vec3(math.cos(a) * 6, 0, math.sin(a) * 6), { radius = 1.5, density = 2 })
+end
+scatter.stroke(self.entity, p, { op = "erase", radius = 3, strength = 0.5 })
 ```
 
 ## `time`, `log`, `print`

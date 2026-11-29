@@ -1,6 +1,7 @@
 // glTF cook: parse + validate (the runtime's parse_gltf) -> material
 // rewrites -> meshes (mesh_cook.cpp) -> images (KTX2) -> one compacted binary buffer plus an
-// EXT_meshopt_compression fallback buffer -> export.
+// EXT_meshopt_compression fallback buffer -> export (+ QUAT_mesh_lod,
+// lod_extension.cpp).
 
 #include <algorithm>
 #include <cstring>
@@ -271,14 +272,20 @@ assemble(fastgltf::Asset& asset, detail::GeometryResult& geo,
     return {};
 }
 
-std::optional<std::string> texture_extras(std::size_t index, fastgltf::Category category,
-                                          void* user) {
-    const auto& extras = *static_cast<const std::vector<std::string>*>(user);
-    if (category != fastgltf::Category::Textures || index >= extras.size() ||
-        extras[index].empty()) {
-        return std::nullopt;
-    }
-    return extras[index];
+// The extras the cooked file carries: the cooker's own on textures, and each
+// material's as authored (quat_seasonal, R25.2), which the runtime reads.
+struct CookedExtras {
+    std::vector<std::string> textures;
+    gltf::GltfExtras         source;
+};
+
+std::optional<std::string> cooked_extras(std::size_t index, fastgltf::Category category, void* user) {
+    const auto& extras = *static_cast<const CookedExtras*>(user);
+    const std::vector<std::string>* list = nullptr;
+    if (category == fastgltf::Category::Textures) list = &extras.textures;
+    if (category == fastgltf::Category::Materials) list = &extras.source.materials;
+    if (list == nullptr || index >= list->size() || (*list)[index].empty()) return std::nullopt;
+    return (*list)[index];
 }
 
 [[nodiscard]] std::uint64_t file_bytes(const fs::path& p) {
@@ -295,7 +302,8 @@ std::expected<CookStats, core::Error> cook_gltf(const fs::path& input, const fs:
     if (data.error() != fastgltf::Error::None) return fail("cannot read '" + core::path_to_utf8(input) + "'");
     // The runtime's own parse: extensions, EXT_meshopt_compression decoding
     // and validate_asset() (buffer / accessor ranges, references, hierarchy).
-    auto parsed = gltf::parse_gltf(data.get(), input.parent_path());
+    CookedExtras extras;
+    auto parsed = gltf::parse_gltf(data.get(), input.parent_path(), &extras.source);
     if (!parsed) return fail(parsed.error().message);
     fastgltf::Asset asset = std::move(*parsed);
 
@@ -323,14 +331,14 @@ std::expected<CookStats, core::Error> cook_gltf(const fs::path& input, const fs:
     stats.primitives_skipped = geo->skipped;
     stats.triangles_before = geo->triangles_before;
     stats.triangles_after = geo->triangles_after;
-    std::vector<std::string> extras;
-    if (auto ok = assemble(asset, *geo, *images, options.meshes, stats, extras); !ok) {
+    stats.lod_triangles = geo->lod_triangles;
+    if (auto ok = assemble(asset, *geo, *images, options.meshes, stats, extras.textures); !ok) {
         return std::unexpected(ok.error());
     }
 
     fastgltf::FileExporter exporter;
     exporter.setUserPointer(&extras);
-    exporter.setExtrasWriteCallback(&texture_extras);
+    exporter.setExtrasWriteCallback(&cooked_extras);
     const bool binary = output.extension() == ".glb";
     if (!binary) asset.buffers[0].name = core::path_to_utf8(output.stem());
     const fastgltf::Error written = binary ? exporter.writeGltfBinary(asset, output)
@@ -338,6 +346,9 @@ std::expected<CookStats, core::Error> cook_gltf(const fs::path& input, const fs:
     if (written != fastgltf::Error::None) {
         return fail("writing '" + core::path_to_utf8(output) + "' failed: " +
                     std::string(fastgltf::getErrorMessage(written)));
+    }
+    if (auto ok = detail::write_lod_extension(output, binary, geo->lods); !ok) {
+        return std::unexpected(ok.error());
     }
     stats.output_bytes = file_bytes(output);
     if (!binary) stats.output_bytes += file_bytes(output.parent_path() / (std::filesystem::path(output.stem()) += ".bin"));

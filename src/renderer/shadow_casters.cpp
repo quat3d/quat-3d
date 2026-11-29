@@ -3,6 +3,7 @@
 // (transmissive / alpha-blended) casters into the translucency map. See
 // shadow_pass.hpp and shadow_material.slang.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/asset/material_season.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/shadow_pass.hpp"
 #include "engine/rhi/device.hpp"
@@ -43,7 +45,7 @@ constexpr VkPipelineStageFlags2 kTranslucentPrevStages =
     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 constexpr VkAccessFlags2 kTranslucentPrevAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
 
-enum class CasterKind : std::uint8_t { opaque, masked, translucent };
+enum class CasterKind : std::uint8_t { opaque, masked, seasonal, translucent };
 
 [[nodiscard]] CasterKind caster_kind(const asset::MaterialAsset* material) {
     if (material == nullptr || !material->valid()) return CasterKind::opaque;
@@ -51,6 +53,9 @@ enum class CasterKind : std::uint8_t { opaque, masked, translucent };
     if ((flags & (asset::material_blend | asset::material_transmission)) != 0) {
         return CasterKind::translucent;
     }
+    // The GBuffer's test (gbuffer_variant), so the leaf drop shades and
+    // shadows the same surfaces.
+    if (asset::material_is_seasonal(*material)) return CasterKind::seasonal;
     return (flags & asset::material_alpha_mask) != 0 ? CasterKind::masked : CasterKind::opaque;
 }
 
@@ -128,6 +133,24 @@ ShadowPass::create_material_casters(rhi::PipelineCache& cache,
     auto masked = cache.create_graphics_pipeline(info);
     if (!masked) return std::unexpected(masked.error());
     masked_pipeline_ = std::move(*masked);
+    // R9.4.2: fading out over the caster distance's last metres, dithered.
+    info.vertex_entry = "vertex_masked_dithered";
+    info.fragment_entry = "fragment_masked_dithered";
+    auto masked_dithered = cache.create_graphics_pipeline(info);
+    if (!masked_dithered) return std::unexpected(masked_dithered.error());
+    masked_dithered_pipeline_ = std::move(*masked_dithered);
+
+    // Seasonal foliage casters (R25.2): the same state, with the leaf drop.
+    info.vertex_entry = "vertex_seasonal";
+    info.fragment_entry = "fragment_seasonal";
+    auto seasonal = cache.create_graphics_pipeline(info);
+    if (!seasonal) return std::unexpected(seasonal.error());
+    seasonal_pipeline_ = std::move(*seasonal);
+    info.vertex_entry = "vertex_seasonal_dithered";
+    info.fragment_entry = "fragment_seasonal_dithered";
+    auto seasonal_dithered = cache.create_graphics_pipeline(info);
+    if (!seasonal_dithered) return std::unexpected(seasonal_dithered.error());
+    seasonal_dithered_pipeline_ = std::move(*seasonal_dithered);
 
     // Translucent casters: colour only, transmittance blending; depth clamp
     // pancakes them like the depth casters (no near-plane clipping).
@@ -194,12 +217,20 @@ std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d,
         frame_descriptors_.push_back(std::move(*db));
     }
     fd.descriptor = slot->second;
-    (kind == CasterKind::masked ? frame_masked_ : frame_translucent_).push_back(fd);
+    switch (kind) {
+    case CasterKind::masked: frame_masked_.push_back(fd); break;
+    case CasterKind::seasonal: frame_seasonal_.push_back(fd); break;
+    case CasterKind::translucent: frame_translucent_.push_back(fd); break;
+    case CasterKind::opaque: break; // drawn above
+    }
     return {};
 }
 
 rhi::ResourceHandle ShadowPass::add_fallback_clear(rhi::RenderGraph& graph) {
-    if (fallback_ready_ || (frame_masked_.empty() && frame_translucent_.empty())) return {};
+    if (fallback_ready_ ||
+        (frame_masked_.empty() && frame_seasonal_.empty() && frame_translucent_.empty())) {
+        return {};
+    }
     fallback_ready_ = true;
     const rhi::ResourceHandle fallback = graph.import_image(
         "shadow_material_fallback", fallback_texture_.handle(), fallback_view_.handle(),
@@ -238,9 +269,11 @@ ShadowPass::add_translucent_pass(rhi::RenderGraph& graph, CascadedShadows& out,
 }
 
 void ShadowPass::draw_material_casters(VkCommandBuffer cmd, const rhi::ManagedPipeline& pipeline,
-                                       std::span<const FrameDraw> draws,
-                                       std::uint32_t cascade) const {
+                                       std::span<const FrameDraw> draws, std::uint32_t cascade,
+                                       CullHalf half) const {
+    const auto fades = [this](const FrameDraw& fd) { return culler_.may_fade(fd.draw); };
     if (draws.empty()) return;
+    if (half == CullHalf::fading && std::none_of(draws.begin(), draws.end(), fades)) return;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
     ShadowMaterialPushConstants push{};
     push.cascades = cascades_address_;
@@ -248,9 +281,12 @@ void ShadowPass::draw_material_casters(VkCommandBuffer cmd, const rhi::ManagedPi
     push.visible = culler_.visible_address(cascade);
     push.to_light = frame_to_light_;
     push.cascade = cascade;
+    push.season_phase = season_phase_.value_or(-1.0F);
+    push.frame = frame_dither_;
     vkCmdPushConstants(cmd, pipeline.layout(), kPushStages, 0, sizeof(push), &push);
     std::uint32_t bound = std::numeric_limits<std::uint32_t>::max();
     for (const FrameDraw& fd : draws) {
+        if (half == CullHalf::fading && !fades(fd)) continue;
         if (fd.descriptor != bound) {
             frame_descriptors_[fd.descriptor].bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                                    pipeline.layout(), 0);
@@ -259,8 +295,9 @@ void ShadowPass::draw_material_casters(VkCommandBuffer cmd, const rhi::ManagedPi
         const VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &fd.vertex_buffer, &offset);
         vkCmdBindIndexBuffer(cmd, fd.index_buffer, 0, VK_INDEX_TYPE_UINT32);
-        // The cascade's surviving instances, one indirect command per submesh.
-        culler_.draw(cmd, cascade, fd.draw);
+        // The cascade's surviving instances: indirect commands per level and
+        // submesh.
+        culler_.draw(cmd, cascade, fd.draw, half);
     }
 }
 

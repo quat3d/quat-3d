@@ -102,6 +102,11 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   crates) are drawn together in one instanced draw, culled per instance on
   the GPU for the camera and for each shadow cascade (tiny casters skip the
   coarse far cascades; a per-model shadow distance stops far foliage casting)
+- Mesh levels of detail: models cooked with `quat-cook --lods` switch to
+  coarser levels as they shrink on screen (shadow casters by the texels they
+  cover), on the GPU, with a hysteresis band so nothing flickers between two
+  levels and a dithered crossfade instead of a pop; tunable live
+  (`lod.*`, `shadows.lod_bias`, per model `instanced_mesh.lod_bias`)
 - GPU particles for sparks, fire, smoke and dust: simulated in compute
   shaders (collisions with what the camera sees), soft edges, flipbook
   animation, lit by the sun and point lights, order-independent transparency
@@ -129,6 +134,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   solver) are synthesised on the GPU in milliseconds, with the deterministic
   CPU generator as fallback and reference; one memory budget bounds the
   resolution x streaming radius of a world
+- Terrain edit layers: an ordered list of stamps (circle, capsule along a
+  curve, polygon; flatten to a height or plane, raise, lower, smooth, paint
+  dirt / gravel / soil and a grass mask) applied per tile on the CPU or the
+  GPU; an edit recomputes only the regions it touches and refreshes the
+  terrain, Jolt height fields, scatters, grass and the navmesh
+  ([docs/terrain-edits.md](docs/terrain-edits.md))
 - Dense grass generated on the GPU every frame around the camera (slope /
   height limits, distance level of detail, no popping); with weather it bends
   in a global wind field computed on the GPU: gust fronts sweep across the
@@ -165,6 +176,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   rotation-minimising frames, closest point, crossings, offsets, junction
   graphs with stable ids, and freehand stroke capture (Schneider fit) —
   see [`docs/splines.md`](docs/splines.md)
+- Scatter placement beyond terrain areas: along splines and curve networks
+  (spacing with jitter or 1D Poisson, bands across the curve, tangent /
+  frame alignment, gates skipped by spline tags), on mesh surfaces (by area,
+  with a face-normal filter), inclusion / exclusion masks, and painted brush
+  layers whose seeded strokes replay exactly (undo = pop a stroke); placements
+  are bit-identical on every platform — see [`docs/scatter.md`](docs/scatter.md)
 - NPC navigation (Recast/Detour navmesh), path following, patrol routes
 - Data-driven behaviour trees (JSON)
 - Multiplayer foundations: client/server transport, state replication,
@@ -266,6 +283,7 @@ CMake options:
 | `ENGINE_VALIDATE_SHADERS` | `OFF` (CI: `ON`) | Run `spirv-val --target-env vulkan1.3` on every cooked shader and fail the build on invalid SPIR-V; spirv-val comes from vcpkg (manifest feature `shader-validation`) |
 | `ENGINE_PROFILE` | `ON` for Debug / RelWithDebInfo and the `release` preset, else `OFF` | Compile in the [Tracy](https://github.com/wolfpld/tracy) profiler client (on demand: no cost until a viewer connects) — see [Profiling](#profiling) |
 | `ENGINE_PACKAGE_BUILD` | `OFF` | Release archives: no source-tree paths compiled in |
+| `ENGINE_WERROR` | `OFF` (CI: `ON`) | Treat compiler warnings in the engine's own code as errors |
 
 ### Linux
 
@@ -383,10 +401,23 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NO_MUTABLE_SWAPCHAIN=1` | Act as a driver without `VK_KHR_swapchain_mutable_format`: the editor UI composites through a scratch image and a copy instead of a UNORM view of the swapchain (same pixels; for checking that fallback, which MoltenVK older than 1.4.3 always uses) |
 | `QUAT_NO_AUDIO=1` | Mute: run audio without opening a playback device |
 | `QUAT_NON_FINITE_CHECK=1` | Count NaN/Inf values the bloom / TAA guards replace and log them per frame (always on in debug builds) |
-| `QUAT_MAX_FRAMES=<n>` + `QUAT_SCREENSHOT=<file.ppm>` | Render n frames, save the last one, exit (headless checks) |
+| `QUAT_MAX_FRAMES=<n>` + `QUAT_SCREENSHOT=<file.ppm>` | Render n frames, save the last one, exit (headless checks). Frames then advance by a fixed 1/60 s, so the capture is the same on every machine |
+| `QUAT_FIXED_DT=<seconds>` | Advance every frame by this fixed time instead of the measured one (`0`: measured, also in `QUAT_MAX_FRAMES` runs). CI's captures use 1/15 s |
+| `QUAT_SETTLE_EXPOSURE=0\|1` | Auto exposure takes each frame's metered value at once instead of adapting over time (default: on in `QUAT_MAX_FRAMES` runs, so a short capture shows the settled exposure) |
+| `QUAT_GPU_TIMEOUT_MS=<ms>` | How long a frame may run on the GPU before it counts as a GPU hang (default 10000, range 100 to 3600000) |
 | `QUAT_ASSET_ROOT=<dir>` | Data directory holding `assets/` and `cooked/shaders/` (default: next to the executable — inside a macOS app, `Contents/Resources` — then, in development builds, the source tree) |
 | `TRACY_PORT=<port>` | `ENGINE_PROFILE` builds: the port the Tracy client listens on (default 8086, loopback only) |
 | `TRACY_NO_SYS_TRACE=1` | `ENGINE_PROFILE` builds run as root / administrator: do not start Tracy's kernel sampling and context-switch tracing |
+
+### When the GPU fails
+
+If the GPU is lost (`VK_ERROR_DEVICE_LOST`), a frame hangs for longer than `QUAT_GPU_TIMEOUT_MS`, or a submit or present fails, the engine stops rendering. It does not freeze. It then:
+
+- logs a `[fatal] GPU device lost` line (or "GPU hang" / "GPU submit failed"), the last pipeline created or hot-reloaded, and the driver's `VK_EXT_device_fault` report when the driver offers one;
+- writes a recovery save of the scene to `recovery/` in the project. While playing, it writes two files: the edit scene as `<stem>.scene.json` and the play state as `<stem>.play.scene.json`;
+- exits with status 3.
+
+Open the recovery file with **File > Open Scene...** in the editor, or with `scene.load` over remote control. A material shader that loops forever is the usual cause, so remote-authored materials are checked before they compile (see [material shaders](docs/DEVELOPMENT.md#material-shaders)).
 
 ### Networking
 
@@ -502,6 +533,9 @@ faster and needs about a quarter of the texture memory:
 
 Cooked files are meant for the engine: normal maps are stored in a two-channel
 layout other glTF viewers do not expect (`--normal-layout rgb` avoids that).
+`--lods 4` also stores up to three coarser levels of detail in the same file
+(simplified rocks and trunks, thinned foliage that keeps its coverage); other
+viewers ignore them and show the full mesh.
 Options (codecs, quality) are listed in
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#cooking-assets).
 
@@ -763,6 +797,7 @@ The plan lives in [`ROADMAP.md`](ROADMAP.md), grouped into tracks:
 | [`docs/camera-rig.md`](docs/camera-rig.md) | The orbit / strategy camera rig and its input |
 | [`docs/geometry.md`](docs/geometry.md) | Runtime procedural geometry: polygons, straight-skeleton roofs, sweeps, stones, determinism |
 | [`docs/splines.md`](docs/splines.md) | Splines, curve networks and stroke capture (library, component, editor, remote, Lua) |
+| [`docs/scatter.md`](docs/scatter.md) | Scatter: terrain areas, curves, surfaces, masks and brush layers (components, determinism, remote, MCP, Lua) |
 | [`docs/cinematic-showcase.md`](docs/cinematic-showcase.md) | The CC0 cinematic forest scene: assets and credits, fetching, renders, the MCP recipe |
 | [`docs/reading/README.md`](docs/reading/README.md) | Reading list: the papers and talks behind the engine's techniques, with where each lives in the code |
 | [`docs/remote-control.md`](docs/remote-control.md) | The remote-control protocol AI tools use to drive the engine |

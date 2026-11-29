@@ -21,6 +21,8 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
+#include <string>
 #include <vector>
 
 #include <entt/entity/fwd.hpp>
@@ -37,21 +39,8 @@ namespace engine::scene {
 // Hard cap on one scatter's placements (Scatter::max_instances is clamped to it).
 inline constexpr std::uint32_t k_scatter_instance_limit = 100'000;
 
-struct GroundSample {
-    float     height = 0.0F;       // world Y, metres
-    glm::vec3 normal{0.0F, 1.0F, 0.0F};
-};
-
-// Where scatters put things. `sample` returns the ground at world (x, z), or
-// nullopt where no ground is known (an unloaded streamed tile: the candidate
-// is skipped). An empty `sample` means "no terrain": flat ground at the
-// scatter entity's own height. `revision` returns a value that changes
-// whenever the ground inside the world XZ rectangle [min, max] changes (a
-// tile loads, unloads or regenerates); empty means the ground never changes.
-struct ScatterGround {
-    std::function<std::optional<GroundSample>(float x, float z)>       sample;
-    std::function<std::uint64_t(glm::vec2 min_xz, glm::vec2 max_xz)> revision;
-};
+// GroundSample, ScatterGround and the R9.5 domains (curve, surface, masks,
+// brush) are declared in scatter_domains.hpp (included by components.hpp).
 
 // A terrain heightmap tile placed in the world: `origin` is its minimum
 // corner (heights are offset by origin.y), as TerrainStreamer::tile_origin
@@ -84,17 +73,59 @@ struct ScatterRect {
 // the entity (entity_world * instance = world placement). The entity's
 // translation is the area's centre; its rotation and scale are folded out of
 // the instances (scatter entities should be uniformly scaled: a non-uniform
-// scale would shear tilted placements).
+// scale would shear tilted placements). Rect and circle areas only (the
+// curve and surface domains read other entities: scatter_system).
 [[nodiscard]] std::vector<InstanceTransform>
 generate_scatter(const Scatter& scatter, const glm::mat4& entity_world, const ScatterGround& ground);
+
+// The same rect / circle placements in world space, filtered by `masks`.
+[[nodiscard]] std::vector<ScatterPlacement> scatter_area_placements(const Scatter& scatter,
+                                                                    const glm::mat4& entity_world,
+                                                                    const ScatterGround& ground,
+                                                                    const ScatterMaskSet& masks = {});
+
+// World placements as instances relative to an entity with world matrix
+// `entity_world` (empty for a singular or non-finite matrix).
+[[nodiscard]] std::vector<InstanceTransform> to_instances(std::span<const ScatterPlacement> placements,
+                                                          const glm::mat4& entity_world);
+
+// Inputs scatter_system cannot find in the registry. `mesh` resolves
+// ScatterSurface::mesh ids other than "primitive:<shape>" (R23.2's
+// DynamicMesh store); empty: those surfaces place nothing.
+struct ScatterSources {
+    SurfaceMeshResolver mesh;
+};
 
 // Key of everything a generation depends on (never 0).
 [[nodiscard]] std::uint64_t scatter_key(const Scatter& scatter, const glm::mat4& entity_world,
                                         std::uint64_t ground_revision);
 
-// Regenerates every Scatter (with a Transform) whose key changed, writing
-// InstancedMesh::instances. Reads Transform::world, so run it after
-// transform_system. Returns the number of scatters regenerated.
-std::size_t scatter_system(entt::registry& registry, const ScatterGround& ground);
+// Regenerates every Scatter and / or ScatterBrush (with a Transform) whose
+// key changed, writing InstancedMesh::instances: the Scatter's domain, then
+// the brush strokes in order, all filtered by the entity's ScatterMasks.
+// The key covers the components, the entity's world matrix, the ground under
+// the covered area, every spline a curve domain or mask reads (content and
+// world matrix) and the surface mesh revision. Reads Transform::world, so
+// run it after transform_system. Returns the number of entities regenerated.
+std::size_t scatter_system(entt::registry& registry, const ScatterGround& ground,
+                           const ScatterSources& sources = {});
+
+// The seed a new stroke gets when its caller gives none (remote, Lua,
+// editor): a hash of the brush's stroke count and last seed, never 0, so
+// repeating the same edits reproduces the same seeds.
+[[nodiscard]] std::uint32_t next_stroke_seed(const ScatterBrush& brush);
+
+// Removes the last `count` strokes (undo); returns how many were removed.
+// scatter_system regenerates the layer exactly as it was before them.
+std::size_t undo_strokes(ScatterBrush& brush, std::size_t count = 1);
+
+// Why an entity's scatter placed nothing it was asked to (a curve domain
+// with no matching spline, an unknown surface mesh, an invalid spline), or
+// empty. Set by scatter_system.
+struct ScatterStatus {
+    std::string   warning;
+    std::size_t   base = 0;    // placements from the Scatter's domain
+    std::size_t   brushed = 0; // after the strokes
+};
 
 } // namespace engine::scene

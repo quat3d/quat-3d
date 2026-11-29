@@ -54,6 +54,8 @@ void draw_grass(scene::Grass& grass) {
     ImGui::SetItemTooltip("Share of tufts that are dry");
     ImGui::SliderFloat("root tint", &g.root_tint, 0.0F, 1.0F);
     ImGui::SetItemTooltip("Blade bases take the colour of the ground they grow from");
+    ImGui::SliderFloat("translucency", &g.translucency, 0.0F, 1.0F);
+    ImGui::SetItemTooltip("Light let through the blades: grass lit from behind glows");
     color_srgb("ground cover colour", g.ground_cover_color);
     ImGui::SliderFloat("ground cover", &g.ground_cover, 0.0F, 1.0F);
     ImGui::SetItemTooltip("Tints the ground between tufts toward the cover colour");
@@ -79,6 +81,12 @@ void draw_grass(scene::Grass& grass) {
         ImGui::DragFloat("ground y", &g.ground_y, 0.05F, -100000.0F, 100000.0F, "%.2f m");
         ImGui::SetItemTooltip("Flat ground height where no terrain is loaded");
     }
+
+    ImGui::SeparatorText("Seasons");
+    ImGui::SliderFloat4("dryness", g.season_dryness.data(), 0.0F, 1.0F, "%.2f");
+    ImGui::SetItemTooltip("How far the field dries toward dry colour at mid-spring, summer, autumn, winter");
+    ImGui::SliderFloat("spring freshness", &g.spring_freshness, 0.0F, 1.0F);
+    ImGui::SetItemTooltip("How much lighter and fresher the green of spring growth is");
 
     ImGui::SeparatorText("Level of detail");
     ImGui::SliderFloat("lod start", &g.lod_start, 0.0F, 1.0F, "%.2f x radius");

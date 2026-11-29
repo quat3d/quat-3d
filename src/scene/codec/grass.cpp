@@ -2,11 +2,13 @@
 // Registered by the generated engine_components.cpp (ROADMAP S9); see
 // include/engine/scene/component_registry.hpp and src/scene/codec/README.md.
 
+#include <algorithm>
 #include <cmath>
 #include <expected>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/component_registry.hpp"
@@ -43,10 +45,14 @@ using core::JsonFields;
             {"dry_color", vec3_json(g.dry_color)},
             {"dry_fraction", g.dry_fraction},
             {"root_tint", g.root_tint},
+            {"translucency", g.translucency},
             {"ground_cover_color", vec3_json(g.ground_cover_color)},
             {"ground_cover", g.ground_cover},
             {"far_ground_cover", g.far_ground_cover},
-            {"min_blade_px", g.min_blade_px}};
+            {"min_blade_px", g.min_blade_px},
+            {"season_dryness",
+             {g.season_dryness[0], g.season_dryness[1], g.season_dryness[2], g.season_dryness[3]}},
+            {"spring_freshness", g.spring_freshness}};
 }
 
 void decode_grass(JsonFields& f, renderer::GrassSettings& g) {
@@ -79,10 +85,19 @@ void decode_grass(JsonFields& f, renderer::GrassSettings& g) {
         .number("color_variation", g.color_variation, 0.0F, 1.0F);
     read_color3(f, "dry_color", g.dry_color);
     f.number("dry_fraction", g.dry_fraction, 0.0F, 1.0F).number("root_tint", g.root_tint, 0.0F, 1.0F);
+    f.number("translucency", g.translucency, 0.0F, 1.0F);
     read_color3(f, "ground_cover_color", g.ground_cover_color);
     f.number("ground_cover", g.ground_cover, 0.0F, 1.0F)
         .number("far_ground_cover", g.far_ground_cover, 0.0F, 1.0F)
         .number("min_blade_px", g.min_blade_px, 0.0F, 8.0F);
+    // Seasons (R25.2): dryness at the middle of spring, summer, autumn, winter.
+    std::vector<float> dryness(g.season_dryness.begin(), g.season_dryness.end());
+    f.numbers("season_dryness", dryness, 4, 4, 0.0, 1.0,
+              "expected 4 numbers in [0, 1]: dryness at mid-spring, summer, autumn, winter");
+    if (dryness.size() == g.season_dryness.size()) {
+        std::copy(dryness.begin(), dryness.end(), g.season_dryness.begin());
+    }
+    f.number("spring_freshness", g.spring_freshness, 0.0F, 1.0F);
 }
 
 } // namespace

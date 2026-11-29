@@ -6,10 +6,15 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 
 #include "engine/project/game_project.hpp"
+
+namespace engine::game {
+class ModuleSet;
+}
 
 namespace quat::app {
 
@@ -25,10 +30,25 @@ struct AppConfig {
     // QUAT_MAX_FRAMES: auto-quit after this many presented frames (0 = run
     // until the window closes). Headless smoke tests verify clean teardown.
     std::uint64_t max_frames = 0;
+    // Fixed frame time in seconds, instead of the measured one: every
+    // time-dependent system (wind, weather, particles, water, materials, TAA
+    // history) then advances identically on every machine, so a capture after
+    // N frames is reproducible (#128). Set for QUAT_MAX_FRAMES runs (1/60 s);
+    // QUAT_FIXED_DT=<seconds> sets it explicitly, QUAT_FIXED_DT=0 turns it off.
+    std::optional<float> fixed_dt;
+    // Auto exposure seeds from every frame's own metering instead of adapting
+    // over adaptation_s (a camera cut each frame): a bounded capture then shows
+    // the exposure the scene settles at, however few frames it runs. On for
+    // QUAT_MAX_FRAMES runs; QUAT_SETTLE_EXPOSURE=0/1 overrides.
+    bool settle_exposure = false;
     // QUAT_SCREENSHOT (with QUAT_MAX_FRAMES): the final frame as binary PPM.
     std::optional<std::filesystem::path> screenshot_path;
     // False with QUAT_NO_UI=1: no editor shell (deterministic headless renders).
     bool editor_ui = true;
+    // QUAT_GPU_TIMEOUT_MS: how long a frame may run on the GPU before the
+    // frame loop reports a GPU hang (issue #110); none = the default
+    // (FrameFences::k_default_timeout_ns, 10 s).
+    std::optional<std::uint64_t> gpu_timeout_ns;
 
     // The window (a game's game.json sets these for the player;
     // QUAT_WINDOW_SIZE=<w>x<h> sets the initial size, e.g. for headless
@@ -55,10 +75,18 @@ struct AppConfig {
     bool debug_free_camera = false;
 
     std::optional<OpenGame> game;
+    // The game's native modules (G17.1), registered before the start scene
+    // loads; null: none (the stock players).
+    std::shared_ptr<const engine::game::ModuleSet> modules;
 };
 
-// QUAT_MAX_FRAMES, QUAT_SCREENSHOT, QUAT_NO_UI, QUAT_WINDOW_SIZE and
-// QUAT_FREE_CAMERA.
+// QUAT_MAX_FRAMES, QUAT_FIXED_DT, QUAT_SETTLE_EXPOSURE, QUAT_SCREENSHOT,
+// QUAT_NO_UI, QUAT_WINDOW_SIZE, QUAT_FREE_CAMERA and QUAT_GPU_TIMEOUT_MS.
 [[nodiscard]] AppConfig app_config_from_environment();
+
+// QUAT_GPU_TIMEOUT_MS's value in nanoseconds: a whole number of milliseconds
+// from 100 to 3600000 (one hour). None for anything else (the default
+// applies).
+[[nodiscard]] std::optional<std::uint64_t> parse_gpu_timeout_ms(const char* text);
 
 } // namespace quat::app

@@ -77,13 +77,17 @@ append_indices(const fastgltf::Asset& asset, const fastgltf::Primitive& prim,
 
 // Merge every triangle primitive of every mesh into one vertex/index stream.
 // Indices are rebased per primitive so the merged index buffer is self-contained.
-[[nodiscard]] std::expected<MeshData, core::Error> extract(const fastgltf::Asset& asset) {
+[[nodiscard]] std::expected<MeshData, core::Error> extract(const fastgltf::Asset& asset,
+                                                         const MeshLodTable& lods) {
     MeshData out;
+    std::vector<SubmeshLodSource> lod_sources;
     glm::vec3 bmin(std::numeric_limits<float>::max());
     glm::vec3 bmax(std::numeric_limits<float>::lowest());
 
-    for (const fastgltf::Mesh& mesh : asset.meshes) {
-        for (const fastgltf::Primitive& prim : mesh.primitives) {
+    for (std::size_t m = 0; m < asset.meshes.size(); ++m) {
+        const fastgltf::Mesh& mesh = asset.meshes[m];
+        for (std::size_t p = 0; p < mesh.primitives.size(); ++p) {
+            const fastgltf::Primitive& prim = mesh.primitives[p];
             if (prim.type != fastgltf::PrimitiveType::Triangles) continue;
 
             const auto* pos_attr = prim.findAttribute("POSITION");
@@ -138,6 +142,7 @@ append_indices(const fastgltf::Asset& asset, const fastgltf::Primitive& prim,
                                ? static_cast<std::uint32_t>(prim.materialIndex.value())
                                : 0U;
             out.submeshes.push_back(sub);
+            lod_sources.push_back({lods.of(m, p), pos_acc.count, base_vertex, m});
         }
     }
 
@@ -145,6 +150,7 @@ append_indices(const fastgltf::Asset& asset, const fastgltf::Primitive& prim,
         return fail("glTF contained no triangle geometry");
     }
     out.bounds = {bmin, bmax};
+    attach_lods(asset, lod_sources, out);
     return out;
 }
 
@@ -181,7 +187,8 @@ std::optional<std::uint32_t> max_weighted_joint(const fastgltf::Asset& asset,
 // primitive becomes one MeshAsset with its own material — the granularity the
 // one-material-per-draw renderer needs.
 [[nodiscard]] std::expected<MeshData, core::Error>
-extract_primitive(const fastgltf::Asset& asset, const fastgltf::Primitive& prim) {
+extract_primitive(const fastgltf::Asset& asset, const fastgltf::Primitive& prim,
+                  std::span<const LodLevelRef> lods) {
     if (prim.type != fastgltf::PrimitiveType::Triangles) {
         return fail("glTF primitive is not a triangle list");
     }
@@ -243,6 +250,8 @@ extract_primitive(const fastgltf::Asset& asset, const fastgltf::Primitive& prim)
     }
     out.bounds = {bmin, bmax};
     out.submeshes = {asset::SubMesh{0, static_cast<std::uint32_t>(out.indices.size()), 0}};
+    const SubmeshLodSource source{lods, pos_acc.count, 0, 0};
+    attach_lods(asset, std::span(&source, 1), out);
     return out;
 }
 
@@ -251,7 +260,7 @@ extract_primitive(const fastgltf::Asset& asset, const fastgltf::Primitive& prim)
 parse_and_extract(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir) {
     auto asset = parse_gltf(data, base_dir);
     if (!asset) return std::unexpected(asset.error());
-    return extract(*asset);
+    return extract(*asset, read_mesh_lods(file_bytes(data), *asset));
 }
 
 // -------------------------------------------------------------------------
@@ -325,6 +334,9 @@ upload_mesh(const MeshData& data, rhi::GpuAllocator& allocator,
     mesh.index_count = static_cast<std::uint32_t>(data.indices.size());
     mesh.bounds = data.bounds;
     mesh.submeshes = data.submeshes;
+    mesh.lod_count = data.lod_count;
+    mesh.lods = data.lods;
+    mesh.lod_error = data.lod_error;
     return mesh;
 }
 
