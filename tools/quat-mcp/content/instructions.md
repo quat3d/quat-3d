@@ -34,7 +34,7 @@ Engine errors name the offending field and what was expected — fix the call in
 
 Destructive whole-scene and file operations (`scene_clear`, `scene_load`, `script_delete`, `shader_delete`) ask the user first. If a tool says the user did not confirm, nothing changed: do not retry unless they ask.
 
-Entities, scripts and material shaders are also resources: `quat://entity/{entity}` (id or unique name), `quat://script/{+path}` and `quat://shader/{name}`. Tools that create one link to it.
+Entities, scripts and material shaders are also resources: `quat://entity/{entity}` (id or unique name), `quat://script/{+path}` and `quat://shader/{name}`. Tools that create one link to it. Subscribe to them (and to `quat://scene/summary`) to be told when they change, instead of polling.
 
 Step-by-step workflows for common tasks, with verification steps and pitfalls:
 {% for skill in skills %}

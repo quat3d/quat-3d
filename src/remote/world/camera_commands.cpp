@@ -149,7 +149,9 @@ RpcResult camera_set(Context& ctx, const Json& params) {
     f.boolean("cut", pose.cut);
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
     if (!has_cut) pose.cut = is_cut(ctx.services.camera_get(), pose);
-    ctx.services.camera_set(pose);
+    if (auto ok = ctx.services.camera_set(pose); !ok) {
+        return rpc_fail(rpc_code::unavailable, ok.error().message);
+    }
     return pose_json(ctx.services.camera_get());
 }
 
@@ -203,7 +205,9 @@ RpcResult camera_frame(Context& ctx, const Json& params) {
     CameraPose pose = ctx.services.camera_get();
     if (auto ok = frame_view(ctx, ref, "entity", pose); !ok) return std::unexpected(ok.error());
     pose.cut = true;
-    ctx.services.camera_set(pose);
+    if (auto ok = ctx.services.camera_set(pose); !ok) {
+        return rpc_fail(rpc_code::unavailable, ok.error().message);
+    }
     return pose_json(ctx.services.camera_get());
 }
 

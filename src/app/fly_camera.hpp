@@ -6,8 +6,10 @@
 // PageUp/PageDown mirror them). In editor builds the camera is editor state
 // (per CLAUDE.md it never lives in the ECS): scene Camera entities belong to
 // the user's scene and take over the view only in play mode. Builds without
-// the editor keep a scene "camera" entity that this camera drives, since
-// camera_system is their only view path.
+// the editor ask choose_view_owner (app/view_owner.hpp) who owns the view:
+// the fly camera drives a scene "camera" entity (camera_system is their view
+// path) only when nothing else moves the scene's camera; a camera the game
+// drives is never moved or written by it.
 //
 // The remote bridge's camera commands write pos / yaw / pitch / fov_y and
 // the clip overrides directly; all angles are radians.
@@ -16,18 +18,27 @@
 // every frame (engine/scene/view_clip.hpp: drawables + terrain streaming
 // window) and hands them to set_derived_clip(); near_override / far_override
 // (remote camera.set) replace either plane.
+//
+// Window-free (game_world library) apart from handle_event, which lives in
+// fly_camera_events.cpp with the app's SDL code; keys come from the frame's
+// sampled engine::input::DeviceState, so tests hold keys without SDL.
 
 #include <optional>
 
 #include <entt/entity/entity.hpp>
 #include <glm/glm.hpp>
 
+#include "app/view_owner.hpp"
 #include "engine/renderer/physical_camera.hpp"
 #include "engine/scene/scene.hpp"     // CameraMatrices
 #include "engine/scene/view_clip.hpp" // ClipRange
 
 struct SDL_Window;
 union SDL_Event;
+
+namespace engine::input {
+struct DeviceState;
+}
 
 namespace quat::app {
 
@@ -37,6 +48,16 @@ struct FlyInputGate {
     bool wasd = true;
     bool arrows = true;
 };
+
+// This frame's movement keys as axes in [-1, 1] (+forward, +right, +up) and
+// whether Shift is held. Keys outside the gate read as released.
+struct FlyAxes {
+    float forward = 0.0F; // W / Up
+    float right = 0.0F;   // D / Right
+    float up = 0.0F;      // E / PageUp
+    bool  fast = false;   // left Shift
+};
+[[nodiscard]] FlyAxes fly_axes(const engine::input::DeviceState& device, FlyInputGate gate);
 
 // View / projection of a camera at `pos` looking along (yaw, pitch) radians
 // (Vulkan Y flip, like camera_system). FlyCamera::matrices() and screenshot
@@ -54,6 +75,11 @@ public:
         float aspect = 16.0F / 9.0F; // of the view the scene renders into
         // Left out of the framed bounds (the showcase's pedestal).
         entt::entity exclude = entt::null;
+        // Editor build: the fly camera is editor state and never touches
+        // the ECS (`policy` is ignored).
+        bool editor = false;
+        // Builds without the editor: who owns the view (view_owner.hpp).
+        ViewPolicy policy{};
     };
     // Frames the scene's renderables (ticks the scene first so world
     // transforms are current) from a fixed heading, looking down 25 degrees,
@@ -62,7 +88,8 @@ public:
     // instead. A scene with an active Camera entity (a scene file) opens
     // looking through it: its pose and field of view (clip planes stay
     // derived, set_derived_clip). Builds without the editor drive that
-    // entity, or create the scene camera entity here when there is none.
+    // entity when choose_view_owner says the free camera owns it, or create
+    // the scene camera entity here when there is none.
     [[nodiscard]] static FlyCamera create(engine::scene::Scene& scene, const Start& start);
 
     // Per frame, before the event pump: clears the accumulated mouse look.
@@ -74,16 +101,32 @@ public:
     void apply_look();
 
     // Heading-relative character input (third-person mode): normalised, or
-    // zero when no key is held.
-    [[nodiscard]] glm::vec3 character_wish(FlyInputGate gate) const;
-    // Free-fly movement for this frame.
-    void fly(engine::scene::Scene& scene, FlyInputGate gate, float dt);
+    // zero when no key is held — and always zero while the game owns the
+    // view (its input actions are the only movement input).
+    [[nodiscard]] glm::vec3 character_wish(const FlyAxes& axes) const;
+    // Free-fly movement for this frame. While the game owns the view the
+    // keys are ignored and the camera only mirrors the pose of the scene's
+    // active camera (read-only; whichever camera the game made active), so
+    // pos / yaw / pitch report what is on screen.
+    void fly(engine::scene::Scene& scene, const FlyAxes& axes, float dt);
     // Third-person follow: orbit `target` (the character) at a fixed distance.
+    // Does nothing while the game owns the view.
     void follow(engine::scene::Scene& scene, entt::entity target);
 
+    // Builds without the editor: who owns the view (free_camera in editor
+    // builds, where the editor decides instead).
+    [[nodiscard]] const ViewOwner& owner() const { return owner_; }
+    // Builds without the editor: the view renders from matrices() and lens
+    // rather than through a scene Camera entity (debug_free).
+    [[nodiscard]] bool renders_own_view() const { return owner_ == ViewOwner::debug_free; }
+    // The scene camera entity this camera writes (null: none — editor
+    // builds, a game-owned view, the debug free view).
+    [[nodiscard]] entt::entity driven_entity() const { return camera_entity_; }
+
     [[nodiscard]] glm::vec3 forward() const;
-    // This frame's derived clip planes (before matrices()). Builds without
-    // the editor also write the effective planes into the camera entity.
+    // This frame's derived clip planes (before matrices()). The effective
+    // planes are also written into driven_entity(), if any; a game-owned
+    // camera keeps its authored planes.
     void set_derived_clip(engine::scene::Scene& scene, const engine::scene::ClipRange& derived);
     // The planes matrices() uses: derived, with the overrides applied.
     [[nodiscard]] engine::scene::ClipRange clip() const;
@@ -112,9 +155,8 @@ private:
     bool  looking_ = false; // right mouse button held -> mouse-look active
     float look_dx_ = 0.0F;  // per-frame accumulated mouse-look delta
     float look_dy_ = 0.0F;
-#ifndef ENGINE_EDITOR
-    entt::entity camera_entity_ = entt::null;
-#endif
+    ViewOwner    owner_ = ViewOwner::free_camera;
+    entt::entity camera_entity_ = entt::null; // written by fly / follow / clip
 };
 
 } // namespace quat::app

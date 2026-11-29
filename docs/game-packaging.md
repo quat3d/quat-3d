@@ -44,6 +44,7 @@ field. Read through `engine/core/json_fields.hpp`
 | `window` | no | `{title, width, height, fullscreen}`; defaults: the name, 1280×720, windowed. |
 | `icon` | no | Project-relative `.png`: window icon everywhere, `.icns` in the macOS bundle. |
 | `content` | no | Project-relative files or directories always shipped whole (see below). |
+| `debug_free_camera` | no | `false` (default): the game owns its camera — the engine's free-fly camera never moves or writes a camera the scene authors, and arrows / WASD reach only the game's input actions. `true`: the free-fly camera renders the view instead (the game's camera keeps running, untouched). For development; `QUAT_FREE_CAMERA=1` does the same without editing the file, and shipping packages ignore both. |
 
 Every path is project-relative with `/` separators, may not be absolute or
 contain `..`, and is confined to the project root again on disk (symlinks
