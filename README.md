@@ -215,12 +215,14 @@ executable — or in `QUAT_ASSET_ROOT` — so keep the unpacked folder together.
 
 ## Building
 
-You need CMake 3.22+, Ninja, a C++23 compiler, `slangc` (the
+You need CMake 3.22+, Ninja, a C++23 compiler, `slangc` and
+[vcpkg](https://github.com/microsoft/vcpkg). `slangc` is the
 [Slang](https://github.com/shader-slang/slang/releases) shader compiler,
-2025.12 or newer — CI uses Slang 2025.12; the [Vulkan SDK](https://vulkan.lunarg.com/)
-also ships one; older releases emit SPIR-V the Vulkan validation layer rejects), and [vcpkg](https://github.com/microsoft/vcpkg). vcpkg downloads and
-builds every C++ library the engine uses the first time you configure — expect
-that first configure to take a while (roughly 15–30 minutes); later ones are fast.
+2025.12 or newer (CI uses 2025.12; the [Vulkan SDK](https://vulkan.lunarg.com/)
+also ships one). Older releases emit SPIR-V that the Vulkan validation layer
+rejects. vcpkg downloads and builds every C++ library the engine uses the first
+time you configure — expect that first configure to take a while (roughly
+15–30 minutes); later ones are fast.
 
 Set up vcpkg once (the build expects it at `~/vcpkg`, or `%USERPROFILE%\vcpkg`
 on Windows; CI pins it to the manifest's `builtin-baseline`):

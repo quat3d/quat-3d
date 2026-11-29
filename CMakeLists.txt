@@ -246,13 +246,14 @@ add_subdirectory(tools/asset-gen)
 # ---------------------------------------------------------------------------
 # Tests (GoogleTest) — see tests/CMakeLists.txt. `ctest --test-dir build/<preset>`.
 # ---------------------------------------------------------------------------
+# Included before tests/: it finds slangc / spirv-val, which tests/ uses too.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompileShaders.cmake)
 enable_testing()
 add_subdirectory(tests)
 
 # ---------------------------------------------------------------------------
 # Offline shader cooking: assets/shaders/*.slang -> cooked/shaders/*.{spv,json}
 # ---------------------------------------------------------------------------
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompileShaders.cmake)
 add_shader_compilation(shaders)
 add_dependencies(game shaders)
 add_dependencies(quat-player shaders)

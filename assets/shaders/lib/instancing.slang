@@ -1,4 +1,5 @@
-// instancing.slang — per-instance transforms for instanced draws (R9.1).
+// instancing.slang — per-instance transforms for instanced draws (R9.1), and
+// the Vulkan draw builtins (instance_index(), vertex_index()).
 //
 // The CPU batches draws sharing a mesh + material into one instanced draw and
 // uploads a flat InstanceData array (engine::renderer::InstanceData); passes
@@ -12,6 +13,11 @@
 // drop the batch offset. Reading InstanceIndex keeps firstInstance the single
 // source of the offset, which is also what indirect draws (GPU culling, R9.4)
 // write per command.
+//
+// Likewise SV_VertexID: since Slang 2025.12 it lowers to VertexIndex -
+// BaseVertex (D3D semantics, DrawParameters again). vertex_index() reads
+// Vulkan's VertexIndex, which includes firstVertex / vertexOffset, so no
+// shader needs shaderDrawParameters (tests/rhi/spirv_capability_test.cpp).
 
 // Mirrors engine::renderer::InstanceData (112 bytes, column-major model).
 public struct InstanceData {
@@ -46,5 +52,13 @@ public struct InstanceData {
 public uint instance_index() {
     return spirv_asm {
         result:$$uint = OpLoad builtin(InstanceIndex:uint);
+    };
+}
+
+// Vulkan VertexIndex (includes the draw's firstVertex / vertexOffset). Vertex
+// stage only.
+public uint vertex_index() {
+    return spirv_asm {
+        result:$$uint = OpLoad builtin(VertexIndex:uint);
     };
 }

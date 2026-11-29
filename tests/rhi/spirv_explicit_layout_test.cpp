@@ -18,11 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <initializer_list>
-#include <iterator>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -30,9 +26,11 @@
 
 #include <gtest/gtest.h>
 
+#include "support/cooked_spirv.hpp"
+
 namespace {
 
-constexpr std::uint32_t k_magic = 0x07230203U;
+using quat_test::k_spirv_magic;
 
 enum Op : std::uint32_t {
     op_name = 5,
@@ -84,7 +82,7 @@ constexpr std::uint32_t k_physical = 5349; // PhysicalStorageBuffer
 // A malformed module yields nothing (the loader rejects it anyway).
 [[nodiscard]] std::vector<std::string> invalid_explicit_layouts(
     const std::vector<std::uint32_t>& words) {
-    if (words.size() < 5 || words[0] != k_magic) return {};
+    if (words.size() < 5 || words[0] != k_spirv_magic) return {};
 
     std::unordered_map<std::uint32_t, std::string>                names;
     std::unordered_map<std::uint32_t, std::uint32_t>              decorated; // type -> decoration
@@ -104,10 +102,7 @@ constexpr std::uint32_t k_physical = 5349; // PhysicalStorageBuffer
         const std::size_t    n = count - 1;
         switch (op) {
         case op_name:
-            if (n >= 2) {
-                const auto* text = reinterpret_cast<const char*>(o + 1);
-                names[o[0]] = std::string(text, strnlen(text, (n - 1) * 4U));
-            }
+            if (n >= 2) names[o[0]] = quat_test::spirv_literal(o + 1, n - 1);
             break;
         case op_capability:
             if (n >= 1 && o[0] == k_workgroup_explicit_layout) workgroup_layout = true;
@@ -207,7 +202,7 @@ public:
     void capability(std::uint32_t cap) { emit(op_capability, {cap}, {}); }
 
     [[nodiscard]] std::vector<std::uint32_t> words() const {
-        std::vector<std::uint32_t> out{k_magic, 0x00010600U, 0U, next_, 0U};
+        std::vector<std::uint32_t> out{k_spirv_magic, 0x00010600U, 0U, next_, 0U};
         out.insert(out.end(), body_.begin(), body_.end());
         return out;
     }
@@ -302,25 +297,16 @@ TEST(SpirvExplicitLayout, MalformedModulesYieldNothing) {
 // No cooked pass or material shader puts an explicit layout on a Function,
 // Private or Workgroup variable's type.
 TEST(SpirvExplicitLayout, NoCookedShaderHasExplicitLayoutOnLayoutFreeVariables) {
-    const std::filesystem::path dir = QUAT_COOKED_SHADER_DIR;
-    std::error_code             ec;
-    if (!std::filesystem::is_directory(dir, ec)) GTEST_SKIP() << "no cooked shaders at " << dir;
-    int checked = 0;
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir, ec)) {
-        if (entry.path().extension() != ".spv") continue;
-        std::ifstream     in(entry.path(), std::ios::binary);
-        std::vector<char> bytes((std::istreambuf_iterator<char>(in)), {});
-        ASSERT_EQ(bytes.size() % 4, 0U) << entry.path();
-        std::vector<std::uint32_t> words(bytes.size() / 4);
-        std::memcpy(words.data(), bytes.data(), bytes.size());
-        for (const std::string& v : invalid_explicit_layouts(words)) {
-            ADD_FAILURE() << entry.path().filename() << ": " << v
+    const auto modules = quat_test::load_cooked_spirv(QUAT_COOKED_SHADER_DIR);
+    if (modules.empty()) GTEST_SKIP() << "no cooked shaders at " << QUAT_COOKED_SHADER_DIR;
+    for (const auto& module : modules) {
+        ASSERT_FALSE(module.words.empty()) << module.path << " is not whole SPIR-V words";
+        for (const std::string& v : invalid_explicit_layouts(module.words)) {
+            ADD_FAILURE() << module.path.filename() << ": " << v
                           << " (VUID-StandaloneSpirv-None-10684; issue #136: the Slang "
                              "release must emit separate types per storage class)";
         }
-        ++checked;
     }
-    EXPECT_GT(checked, 0);
 }
 
 } // namespace

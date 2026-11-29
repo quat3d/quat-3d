@@ -15,6 +15,7 @@
 // sRGB encode is explicit.
 
 import color;
+import instancing; // vertex_index(): Vulkan VertexIndex (no DrawParameters)
 
 struct VsOut {
     float4 clip : SV_Position;
@@ -24,7 +25,8 @@ struct VsOut {
 // Fullscreen triangle from the vertex id — no vertex buffer. uv spans [0,2] so
 // the visible [-1,1] clip region maps to [0,1] texture space (Vulkan top-left).
 [shader("vertex")]
-VsOut vertex_main(uint id : SV_VertexID) {
+VsOut vertex_main() {
+    const uint id = vertex_index();
     VsOut o;
     float2 uv = float2(float((id << 1) & 2), float(id & 2));
     o.uv = uv;
