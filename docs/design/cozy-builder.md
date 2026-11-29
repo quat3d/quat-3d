@@ -301,7 +301,7 @@ changes. Game CI never uses this mode.
 
 | Area | Headers |
 |---|---|
-| Game modules | `engine/game/*` (`Registrar`, phases, services, field tables) |
+| Game modules | `engine/game/*` (`Registrar`, phases, services, field tables; `DynamicMeshes`, the runtime-mesh service, in `engine/game/dynamic_meshes.hpp`) |
 | Core | `engine/core/{error, json_fields, sim_clock, log, command_stack, path_confine, spring, utf8_path}.hpp` |
 | Input | `engine/input/{actions, action_map, device_state}.hpp` (G5) |
 | Scene and ECS | `engine/scene/{components, scene, scene_io, component_json, instanced_mesh, scatter, ground_placement, camera_framing, navigation, camera_rig, spline}.hpp`, plus the season, decal and dynamic-mesh components |

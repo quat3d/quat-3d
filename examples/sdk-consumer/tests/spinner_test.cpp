@@ -1,8 +1,10 @@
 // The sdk-consumer module's tests: GoogleTest from the SDK's bundled deps/,
 // engine types from the installed headers only.
 
+#include <expected>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <entt/entity/registry.hpp>
 #include <glm/glm.hpp>
@@ -112,27 +114,55 @@ TEST(SdkConsumer, ModuleRegistersThroughTheSdk) {
 
 namespace {
 
-// Runtime meshes through the stable service (R23.2): engine/game/dynamic_meshes.hpp
-// is installed, and its headless store works against the installed libraries.
+// Runtime meshes through the stable service (R23.2): a module method submits,
+// updates and removes a mesh through Services::dynamic_meshes
+// (engine/game/dynamic_meshes.hpp, installed), against the installed
+// libraries' headless store.
+std::expected<void, engine::core::Error> mesh_module(engine::game::Registrar& registrar) {
+    registrar.method({.name = "consumer_mesh.cycle",
+                      .summary = "Submit, update and remove a rock: {} -> {versions, vertices}.",
+                      .params_schema = {{"type", "object"}, {"additionalProperties", false}},
+                      .handler = [](engine::game::SystemContext& context, const nlohmann::json&)
+                          -> std::expected<nlohmann::json, engine::core::Error> {
+                          engine::game::DynamicMeshes* meshes = context.services().dynamic_meshes;
+                          if (meshes == nullptr) return std::unexpected(engine::core::Error{"no dynamic meshes"});
+                          auto stone = engine::geometry::generate_stone();
+                          if (!stone) return std::unexpected(stone.error());
+                          const std::vector<engine::asset::Vertex> moved(stone->vertices.begin(),
+                                                                         stone->vertices.begin() + 3);
+                          auto v1 = meshes->submit("consumer.rock", std::move(*stone));
+                          if (!v1) return std::unexpected(v1.error());
+                          auto v2 = meshes->update_vertices("consumer.rock", 0, moved);
+                          if (!v2) return std::unexpected(v2.error());
+                          const auto info = meshes->info("consumer.rock");
+                          const bool removed = meshes->remove("consumer.rock");
+                          return nlohmann::json{{"versions", {*v1, *v2}},
+                                                {"vertices", info ? info->vertices : 0},
+                                                {"removed", removed},
+                                                {"left", meshes->contains("consumer.rock")}};
+                      }});
+    return {};
+}
+
 TEST(SdkConsumer, DynamicMeshesThroughTheSdk) {
+    const engine::game::ModuleEntry modules[] = {{"consumer_mesh", &mesh_module}};
+    auto set = engine::game::ModuleSet::load(modules, engine::scene::component_registry(), {});
+    ASSERT_TRUE(set) << set.error().message;
     std::unique_ptr<engine::game::DynamicMeshes> store = engine::game::make_headless_dynamic_meshes();
     ASSERT_NE(store, nullptr);
     engine::scene::Scene scene;
     engine::game::Services services;
+    engine::game::SystemContext without(scene, services);
+    EXPECT_FALSE(set->call("consumer_mesh.cycle", without, nlohmann::json::object())) << "null without a store";
+
     services.dynamic_meshes = store.get();
     engine::game::SystemContext context(scene, services);
-
-    auto stone = engine::geometry::generate_stone();
-    ASSERT_TRUE(stone) << stone.error().message;
-    const std::size_t vertices = stone->vertices.size();
-    auto version = context.services().dynamic_meshes->submit("consumer.rock", std::move(*stone));
-    ASSERT_TRUE(version) << version.error().message;
-    EXPECT_EQ(*version, 1U);
-    const auto info = store->info("consumer.rock");
-    ASSERT_TRUE(info.has_value());
-    EXPECT_EQ(info->vertices, vertices);
-    EXPECT_TRUE(store->remove("consumer.rock"));
-    EXPECT_FALSE(store->contains("consumer.rock"));
+    auto out = set->call("consumer_mesh.cycle", context, nlohmann::json::object());
+    ASSERT_TRUE(out) << out.error().message;
+    EXPECT_EQ((*out)["versions"], nlohmann::json::array({1, 2}));
+    EXPECT_GT((*out)["vertices"].get<std::size_t>(), 3U);
+    EXPECT_EQ((*out)["removed"], true);
+    EXPECT_EQ((*out)["left"], false);
 }
 
 } // namespace
