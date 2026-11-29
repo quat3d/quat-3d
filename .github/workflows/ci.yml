@@ -184,8 +184,8 @@ jobs:
         if: always() && steps.setup.outputs.cache-key != ''
         shell: bash
         run: |
-          shopt -s nullglob globstar
-          archives=(.vcpkg-archives/**/*.zip)
+          shopt -s nullglob # no globstar: macOS ships bash 3.2
+          archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
           n=${#archives[@]}
           echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
           if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
@@ -518,8 +518,8 @@ jobs:
         if: always() && steps.setup.outputs.cache-key != ''
         shell: bash
         run: |
-          shopt -s nullglob globstar
-          archives=(.vcpkg-archives/**/*.zip)
+          shopt -s nullglob # no globstar: macOS ships bash 3.2
+          archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
           n=${#archives[@]}
           echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
           if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
@@ -610,8 +610,8 @@ jobs:
         if: always() && steps.setup.outputs.cache-key != ''
         shell: bash
         run: |
-          shopt -s nullglob globstar
-          archives=(.vcpkg-archives/**/*.zip)
+          shopt -s nullglob # no globstar: macOS ships bash 3.2
+          archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
           n=${#archives[@]}
           echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
           if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
