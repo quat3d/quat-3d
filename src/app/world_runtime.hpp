@@ -188,8 +188,7 @@ public:
         return demo_.physics_world ? &*demo_.physics_world : nullptr;
     }
     [[nodiscard]] engine::physics::PhysicsWorld* simulated_physics() {
-        if (play_physics_) return &*play_physics_;
-        return demo_.physics_world ? &*demo_.physics_world : nullptr;
+        return const_cast<engine::physics::PhysicsWorld*>(std::as_const(*this).simulated_physics());
     }
 
     // ---- Navmesh / terrain -------------------------------------------------
