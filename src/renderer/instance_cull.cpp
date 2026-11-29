@@ -56,8 +56,10 @@ CullViewGpu keep_all_cull_view() {
     return v;
 }
 
-CullReceiver cull_receiver(const glm::mat4& view, const glm::mat4& projection) {
+CullReceiver cull_receiver(const glm::mat4& view, const glm::mat4& projection,
+                           float margin_texels) {
     CullReceiver r;
+    r.margin_texels = margin_texels;
     const std::array<glm::vec4, 6> planes = cull_frustum_planes(projection * view);
     for (std::size_t i = 0; i < r.sides.size(); ++i) r.sides[i] = planes[i];
     // View depth = -z of view space (the cascades split along it).
@@ -94,7 +96,7 @@ ResolvedCullView resolve_cull_view(const CullViewGpu& view, const GpuCascades& c
             out.slice = {start, cascades.split_far[ci]};
             out.away = glm::vec3(out.planes[4]); // depth grows away from the sun
             out.sweep = cascades.depth_range[ci] + out.near_extrude;
-            out.margin = cull_receiver_margin_texels * out.texel_world;
+            out.margin = receiver->margin_texels * out.texel_world;
         }
         break;
     }
