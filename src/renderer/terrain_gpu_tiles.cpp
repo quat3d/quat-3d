@@ -1,10 +1,15 @@
 #include "engine/renderer/terrain_gpu_tiles.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <iterator>
 #include <utility>
 #include <vector>
 
+#include "engine/core/log.hpp"
+#include "engine/rhi/device.hpp"
+#include "engine/rhi/driver_info.hpp"
+#include "engine/terrain/edits.hpp"
 #include "engine/terrain/generator.hpp"
 
 namespace engine::renderer {
@@ -16,6 +21,12 @@ GpuTileSource::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!synth) return std::unexpected(synth.error());
     auto out = std::make_unique<GpuTileSource>(Key{});
     out->synth_ = std::move(*synth);
+    if (rhi::query_driver_info(device.physical_device()).driver_id == VK_DRIVER_ID_MOLTENVK) {
+        out->gpu_edits_enabled_ = false;
+        core::log(core::LogLevel::info, "terrain",
+                  "terrain edits run on the CPU: MoltenVK compiles Metal with fast-math, which "
+                  "does not reproduce the CPU reference exactly");
+    }
     return out;
 }
 
@@ -41,13 +52,35 @@ bool GpuTileSource::supports(const terrain::TerrainParams& params) const {
     return synth_.supports(params);
 }
 
+void GpuTileSource::set_edits(std::span<const terrain::TerrainStamp> stamps,
+                              std::uint64_t revision) {
+    // Without GPU edits the tiles arrive unedited (revision 0) and the CPU
+    // applies the edits on delivery.
+    if (!synth_.edits_supported() || !gpu_edits_enabled_) return;
+    edits_.assign(stamps.begin(), stamps.end());
+    edit_revision_ = revision;
+}
+
 std::future<terrain::Heightmap> GpuTileSource::generate(const terrain::TerrainParams& params,
                                                         terrain::CancelToken cancel) {
-    const std::uint64_t id = synth_.enqueue(params);
+    // The stamps that reach this tile, in order (G19.1).
+    TerrainSynthPass::EditRequest edits;
+    edits.revision = edit_revision_;
+    std::vector<terrain::TerrainStamp> reach;
+    if (!edits_.empty() && params.resolution >= 2) {
+        const terrain::TileFrame frame{params.world_tile, params.resolution, params.tile_size_m};
+        const terrain::EditRect bounds = frame.bounds();
+        for (const terrain::TerrainStamp& st : edits_) {
+            if (terrain::stamp_bounds(st).overlaps(bounds)) reach.push_back(st);
+        }
+        edits.packed = terrain::pack_stamps(reach);
+    }
+    const std::uint64_t id = synth_.enqueue(params, std::move(edits));
     if (id == 0) return terrain::generate_async(params, std::move(cancel)); // unsupported: CPU
     Pending& p = pending_[id];
     p.params = params;
     p.cancel = std::move(cancel);
+    p.stamps = std::move(reach);
     return p.promise.get_future();
 }
 
@@ -91,10 +124,61 @@ void GpuTileSource::deliver(TerrainSynthPass::Result result) {
     }
     const auto it = pending_.find(result.id);
     if (it == pending_.end()) return;
-    result.heights.gpu_tile = result.id;
-    parked_.emplace(result.id, Parked{std::move(result.image), unclaimed_frames});
+    if (verify_edits(result, it->second)) {
+        result.heights.gpu_tile = result.id;
+        parked_.emplace(result.id,
+                        Parked{std::move(result.image), std::move(result.paint), unclaimed_frames});
+    } // else: the CPU's heights and paint upload instead of the GPU's images
     it->second.promise.set_value(std::move(result.heights));
     pending_.erase(it);
+}
+
+bool GpuTileSource::verify_edits(TerrainSynthPass::Result& result, const Pending& pending) {
+    terrain::Heightmap& gpu = result.heights;
+    if (gpu.base_heights.empty()) return true; // no stamps reached the tile
+    if (gpu_edits_enabled_ && verified_texels_ >= edit_check_texels) return true;
+    terrain::Heightmap cpu;
+    cpu.resolution = gpu.resolution;
+    cpu.tile_size_m = gpu.tile_size_m;
+    cpu.heights = gpu.base_heights;
+    const terrain::TileFrame frame{result.tile, gpu.resolution, gpu.tile_size_m};
+    (void)terrain::apply_edits(cpu, frame, pending.stamps);
+    const auto take_cpu = [&] {
+        gpu.heights = std::move(cpu.heights);
+        gpu.paint = std::move(cpu.paint);
+        gpu.edit_cells = std::move(cpu.edit_cells);
+        gpu.min_height = cpu.min_height;
+        gpu.max_height = cpu.max_height;
+        return false; // the GPU's images are not adopted
+    };
+    // Already shown inexact: whatever was in flight takes the CPU result.
+    if (!gpu_edits_enabled_) return take_cpu();
+
+    std::size_t differing = 0;
+    std::size_t edited = 0;
+    const bool comparable =
+        cpu.heights.size() == gpu.heights.size() && cpu.paint.size() == gpu.paint.size();
+    for (std::size_t i = 0; comparable && i < cpu.heights.size(); ++i) {
+        if (std::memcmp(&cpu.heights[i], &gpu.heights[i], sizeof(float)) != 0 ||
+            cpu.paint[i] != gpu.paint[i]) {
+            ++differing;
+        }
+        if (cpu.heights[i] != gpu.base_heights[i] || cpu.paint[i] != terrain::paint_default_texel) {
+            ++edited;
+        }
+    }
+    if (comparable && differing == 0) {
+        verified_texels_ += edited;
+        return true;
+    }
+    core::log(core::LogLevel::warn, "terrain",
+              "GPU terrain edits differ from the CPU reference on this device ({} texels of tile "
+              "({},{})); edits run on the CPU from now on",
+              differing, result.tile.x, result.tile.y);
+    gpu_edits_enabled_ = false;
+    edits_.clear();
+    edit_revision_ = 0;
+    return take_cpu();
 }
 
 void GpuTileSource::fall_back_to_cpu(std::uint64_t id) {
@@ -109,10 +193,18 @@ void GpuTileSource::fall_back_to_cpu(std::uint64_t id) {
 
 std::optional<rhi::GpuImage> GpuTileSource::take_image(std::uint64_t gpu_tile) {
     const auto it = parked_.find(gpu_tile);
-    if (it == parked_.end()) return std::nullopt;
+    if (it == parked_.end() || it->second.image.handle() == VK_NULL_HANDLE) return std::nullopt;
     rhi::GpuImage image = std::move(it->second.image);
-    parked_.erase(it);
+    if (it->second.paint.handle() == VK_NULL_HANDLE) parked_.erase(it);
     return image;
+}
+
+std::optional<rhi::GpuImage> GpuTileSource::take_paint_image(std::uint64_t gpu_tile) {
+    const auto it = parked_.find(gpu_tile);
+    if (it == parked_.end() || it->second.paint.handle() == VK_NULL_HANDLE) return std::nullopt;
+    rhi::GpuImage paint = std::move(it->second.paint);
+    parked_.erase(it);
+    return paint;
 }
 
 } // namespace engine::renderer

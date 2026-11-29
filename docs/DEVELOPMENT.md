@@ -192,6 +192,15 @@ control (`shader.*` methods, see [`remote-control.md`](remote-control.md#materia
 - Sources sent over remote control may not read other files: no `#`
   directives, no `__include`, no `import "<path>"`, and `import` only names a
   library module (`rhi::check_material_source`).
+- Nor may they take the GPU down (issue #110). Inline SPIR-V (`spirv_asm`),
+  `vk::` attributes and intrinsics, pointers (`T*`, `Ptr<T>`, `*p`, `&x`,
+  `->`) and buffer device addresses (`ConstBufferPointer`, `RawBufferLoad`)
+  are refused, and so are loops without an end (`for (;;)`,
+  `while (true)`). Every loop needs a compile-time bound. Slang has no
+  attribute that caps loop iterations at run time (`[MaxIters]` and
+  `[unroll]` are only hints), so a loop bounded by data can still hang the
+  GPU. The frame loop then reports the hang or device loss, writes a
+  recovery save and exits (README, "When the GPU fails").
 - Test material sources live in `tests/data/materials/`;
   `tests/support/material_shader_tree.hpp` builds a scratch project with the
   library modules cooked.
@@ -727,6 +736,8 @@ git clone --depth 1 --branch v1.92.8-docking https://github.com/ocornut/imgui.gi
 git clone --depth 1 --branch v0.9.3 https://github.com/thedmd/imgui-node-editor.git
 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch v4.4.2 https://github.com/KhronosGroup/KTX-Software.git ktx
 git clone --depth 1 --branch v1.1.1 https://github.com/zeux/meshoptimizer.git
+# simdjson: fastgltf's parser, read directly for glTF extras (R25.2)
+git clone --depth 1 https://github.com/simdjson/simdjson.git
 # engine_geometry (R23.1): triangulation (Clipper2 is vendored in src/geometry/vendor)
 git clone --depth 1 --branch v2.2.4 https://github.com/mapbox/earcut.hpp.git earcut
 for p in fix-vec2-math-operators remove-getkeyindex fix-imgui-v1.92.5; do

@@ -9,6 +9,7 @@
 #include <fastgltf/core.hpp>
 #include <fastgltf/tools.hpp>
 #include <fastgltf/types.hpp>
+#include <simdjson.h>
 
 #include "scene/gltf/gltf_io.hpp"
 
@@ -203,9 +204,34 @@ namespace {
     return {};
 }
 
+namespace {
+
+// fastgltf's extras callback: keeps each material's extras as JSON text.
+void collect_material_extras(simdjson::dom::object* extras, std::size_t index,
+                             fastgltf::Category category, void* user) {
+    if (extras == nullptr || user == nullptr || category != fastgltf::Category::Materials) return;
+    // Material indices come from the document's own array: bound them so a
+    // hostile file cannot make this allocate without limit.
+    constexpr std::size_t k_max_materials = std::size_t{1} << 16;
+    if (index >= k_max_materials) return;
+    std::string text = simdjson::minify(*extras);
+    if (text.size() > k_max_extras_bytes) return;
+    auto& out = static_cast<GltfExtras*>(user)->materials;
+    if (out.size() <= index) out.resize(index + 1);
+    out[index] = std::move(text);
+}
+
+} // namespace
+
 std::expected<fastgltf::Asset, core::Error>
-parse_gltf(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir) {
+parse_gltf(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir,
+           GltfExtras* extras) {
     fastgltf::Parser parser(kParserExtensions);
+    if (extras != nullptr) {
+        extras->materials.clear();
+        parser.setUserPointer(extras);
+        parser.setExtrasParseCallback(&collect_material_extras);
+    }
     fastgltf::Expected<fastgltf::Asset> parsed = parser.loadGltf(data, base_dir, kLoadOptions);
     if (parsed.error() != fastgltf::Error::None) {
         return fail(std::string("fastgltf parse failed: ") +
@@ -216,6 +242,7 @@ parse_gltf(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir
         return std::unexpected(decoded.error());
     }
     if (auto valid = validate_asset(asset); !valid) return std::unexpected(valid.error());
+    if (extras != nullptr) extras->materials.resize(asset.materials.size());
     return asset;
 }
 
