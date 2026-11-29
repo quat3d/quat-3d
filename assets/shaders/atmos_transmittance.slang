@@ -3,7 +3,7 @@
 // For every (altitude, sun-zenith) pair: optical depth from the point to the
 // top of the atmosphere, integrated through the Rayleigh/Mie/ozone medium.
 // Static: baked at startup and again when the `atmosphere` settings change
-// (R26.4).
+// (R27.4).
 
 import atmosphere;
 

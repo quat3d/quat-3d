@@ -47,7 +47,7 @@ struct SunAngles {
     return *renderer::find_render_setting_group("clouds");
 }
 
-// R26.4: the air's medium and the height fog are render-settings groups too
+// R27.4: the air's medium and the height fog are render-settings groups too
 // (same codec and ranges as render.settings.*), shown with the sky they
 // colour.
 constexpr std::array<const char*, 2> k_medium_groups = {"atmosphere", "fog"};

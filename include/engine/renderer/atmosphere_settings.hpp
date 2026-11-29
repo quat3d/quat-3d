@@ -1,6 +1,6 @@
 #pragma once
 
-// The atmosphere's medium and the camera's place in it (ROADMAP R26.4): the
+// The atmosphere's medium and the camera's place in it (ROADMAP R27.4): the
 // `atmosphere` render settings. One authoritative POD drives every
 // atmosphere LUT (transmittance, multiple scattering, sky view) and the
 // aerial perspective volume, so the sky, the sun's colour and the haze over

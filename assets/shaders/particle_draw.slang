@@ -15,7 +15,7 @@
 // Depth is tested read-only against the scene, so particles hide behind
 // geometry and never occlude each other.
 //
-// R26.4: each corner takes the frame's participating media in front of it
+// R27.4: each corner takes the frame's participating media in front of it
 // (lib/media.slang: aerial perspective, fog), per vertex as Hillaire 2020
 // suggests for particles. Alpha particles become L T + S; additive ones,
 // light added on top of what is already hazed, only L T.

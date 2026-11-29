@@ -25,7 +25,7 @@ public static const float3 OZONE_ABSORB = float3(0.000650, 0.001881, 0.000085);
 
 public static const float ATMOS_PI = 3.14159265358979;
 
-// The atmosphere's medium (ROADMAP R26.4: the `atmosphere` render settings,
+// The atmosphere's medium (ROADMAP R27.4: the `atmosphere` render settings,
 // engine::renderer::AtmosphereMediumGpu, std140 / push-constant layout, 48
 // bytes). Every LUT and the aerial perspective volume take it, so a change
 // to the settings changes the sky, the haze and the sun's colour together.

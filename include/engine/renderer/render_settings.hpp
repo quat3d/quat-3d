@@ -82,7 +82,7 @@ struct RenderSettings {
     // overwrites it each frame and the table does not list it.
     CloudSettings    clouds;
     FogSettings      fog;            // R13.3: volumetric fog
-    AtmosphereSettings atmosphere;   // R26.4: the air's medium, aerial perspective
+    AtmosphereSettings atmosphere;   // R27.4: the air's medium, aerial perspective
     // R20: the cinematic post stack (post_settings.hpp).
     DofSettings        dof;
     MotionBlurSettings motion_blur;

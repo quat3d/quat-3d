@@ -1,7 +1,7 @@
 #pragma once
 
 // Binds the frame's participating media (FrameMedia, lib/media.slang) to a
-// pass drawn over the atmospherics composite (R26.4: transparents,
+// pass drawn over the atmospherics composite (R27.4: transparents,
 // particles): the MediaFrame constants, the aerial perspective and froxel
 // fog volumes (or a stand-in volume when a frame has none), and the
 // transmittance LUT and IBL cube the analytic height fog reads (or black

@@ -1,5 +1,5 @@
 // atmos_aerial.slang — fills the aerial perspective volume (ROADMAP
-// R13.3 / R26.4, AerialPerspectivePass; Hillaire 2020 sec. 5.3, see
+// R13.3 / R27.4, AerialPerspectivePass; Hillaire 2020 sec. 5.3, see
 // lib/aerial_perspective.slang). One thread per screen texel column: march
 // the view ray through the AP_SLICES depth slices (AP_SUBSTEPS sub-steps
 // each), accumulating single scattering of each light through the
@@ -7,7 +7,7 @@
 // integrated analytically per step (Hillaire 2015's energy-conserving form),
 // and write every slice on the way.
 //
-// R26.4:
+// R27.4:
 //   - the ray starts at the camera's own altitude over the curved planet
 //     (not a fixed view height), and each sample sees the lights at its own
 //     zenith angle (Hillaire 2020's IntegrateScatteredLuminance), so a

@@ -1,7 +1,7 @@
 #pragma once
 
 // The frame's participating media as everything that composites over the lit
-// image sees them (ROADMAP R13.3 / R26.4; lib/media.slang): the aerial
+// image sees them (ROADMAP R13.3 / R27.4; lib/media.slang): the aerial
 // perspective volume, the froxel fog volume and the terms of the analytic
 // height fog. AtmosphericsPass builds it for the opaque image; the
 // transparent and particle passes apply the same media to what they draw.

@@ -6,7 +6,7 @@
 
 import atmosphere;
 
-// Mirrors MediumPush in atmosphere_pass.cpp (R26.4).
+// Mirrors MediumPush in atmosphere_pass.cpp (R27.4).
 struct MediumPush {
     AtmosphereMedium medium;
 }

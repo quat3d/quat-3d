@@ -10,7 +10,7 @@
 // fragment loops only over its froxel's list from the light_cull pass.
 // Material textures are bound explicitly (b0..6) so the scene-colour snapshot
 // (b7..8), IBL maps (b9..12) and clustered lights (b14..17) can share set 0.
-// The frame's participating media (b18..21, lib/media.slang; R26.4) go in
+// The frame's participating media (b18..21, lib/media.slang; R27.4) go in
 // front of every surface, as the composite put them in front of the opaque
 // image: blended surfaces take L T + S, glass only on the light it does not
 // transmit (the background it refracts is already hazed).

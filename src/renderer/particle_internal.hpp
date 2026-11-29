@@ -39,7 +39,7 @@ struct ParticleSlot {
     rhi::DescriptorBuffer              sort_set;
     rhi::DescriptorBuffer              composite_set;
     std::vector<rhi::DescriptorBuffer> draw_sets; // one per drawn emitter (its texture)
-    std::shared_ptr<detail::MediaBinding> media;  // R26.4: created on the first draw
+    std::shared_ptr<detail::MediaBinding> media;  // R27.4: created on the first draw
 };
 
 // Heap-held so descriptor buffers' pointers to the layouts stay valid when

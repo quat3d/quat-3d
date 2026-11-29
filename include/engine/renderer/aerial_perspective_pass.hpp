@@ -11,7 +11,7 @@
 // it), and the cloud march to its clouds. One instance per frame in flight:
 // the volume is rewritten every frame and read only within it.
 //
-// R26.4: the march starts at the camera's altitude over the curved planet,
+// R27.4: the march starts at the camera's altitude over the curved planet,
 // takes the `atmosphere` settings' medium and carries the exponential
 // height fog from `fog_start_m` on (the froxel fog holds it nearer), so
 // distant terrain recedes into the same haze the sky shows.
@@ -51,7 +51,7 @@ struct AerialPerspectiveInputs {
     float       moon_irradiance = 0.0F;
     VkImageView transmittance = VK_NULL_HANDLE; // AtmospherePass LUTs
     VkImageView multiscatter = VK_NULL_HANDLE;
-    // R26.4: the medium the LUTs were baked with, the camera in it, and the
+    // R27.4: the medium the LUTs were baked with, the camera in it, and the
     // height fog (FogMedia's terms; extinction 0 = none).
     AtmosphereMediumGpu medium = make_atmosphere_medium(AtmosphereSettings{});
     float       camera_radius_km = atmosphere_camera_radius_km(AtmosphereSettings{}, 0.0F);

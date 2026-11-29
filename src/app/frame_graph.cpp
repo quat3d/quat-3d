@@ -320,7 +320,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // probe's (one step per frame, flipping when a cycle completes).
     const glm::vec3 sun_to = glm::vec3(fs.light.direction);
     if (atmosphere_) {
-        // R26.4: the LUTs follow the `atmosphere` settings and the sky view
+        // R27.4: the LUTs follow the `atmosphere` settings and the sky view
         // the camera's altitude.
         const engine::renderer::AtmosphereView atmos_view{
             engine::renderer::make_atmosphere_medium(settings_.atmosphere),

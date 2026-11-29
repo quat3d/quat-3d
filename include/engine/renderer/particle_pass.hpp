@@ -80,7 +80,7 @@ struct ParticleTargets {
     rhi::ResourceHandle normal{};
     rhi::ResourceHandle hdr{};
     ClusteredLights     lights{};
-    FrameMedia          media{}; // R26.4: the aerial perspective and fog in front (none: off)
+    FrameMedia          media{}; // R27.4: the aerial perspective and fog in front (none: off)
 };
 
 // Per-frame GPU frame constants (std140, 384 bytes; ParticleFrame in

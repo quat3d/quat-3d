@@ -1,4 +1,4 @@
-// The aerial perspective volume's per-frame constants (R26.4), apart from
+// The aerial perspective volume's per-frame constants (R27.4), apart from
 // the pass so the CPU reference tests can build them without a device.
 
 #include "engine/renderer/aerial_perspective_pass.hpp"

@@ -9,7 +9,7 @@
 //      the pixel);
 //   3. the exponential height fog beyond the froxel grid's range, in closed
 //      form (lit by the ambient and the unshadowed sun) — on sky pixels only
-//      when the aerial perspective volume integrates it for surfaces (R26.4);
+//      when the aerial perspective volume integrates it for surfaces (R27.4);
 //   4. the integrated froxel fog (Wronski 2014 / Hillaire 2015) at the
 //      pixel's distance.
 // Each step is L = L_behind * T + S. Sky-unit terms (aerial perspective,

@@ -384,7 +384,7 @@ pub struct RenderSettingsSetParams {
     /// Volumetric fog: the height fog and fog volumes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fog: Option<FogParams>,
-    /// The air's medium: sky colour and aerial perspective (R26.4).
+    /// The air's medium: sky colour and aerial perspective (R27.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atmosphere: Option<AtmosphereParams>,
     /// Depth of field from the active camera's lens.

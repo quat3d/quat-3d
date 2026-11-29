@@ -138,7 +138,7 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
     const bool height_fog = fog.enabled && fog.density > 0.0F;
     std::vector<engine::renderer::FogVolumeGpu> volumes = gather_fog_volumes(in.registry);
     const bool froxel_fog = fog.enabled && (fog.density > 0.0F || !volumes.empty());
-    // R26.4: with the aerial perspective on, the height fog past the froxel
+    // R27.4: with the aerial perspective on, the height fog past the froxel
     // grid (all of it without the grid) is integrated in the AP volume with
     // the air; the composite's analytic fog then only covers sky pixels.
     bool fog_in_ap = false;

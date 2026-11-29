@@ -46,7 +46,7 @@ struct AtmosphericsInputs {
     rhi::ResourceHandle fog;                 // FogPass volume; invalid: no froxel fog
     FogMedia            media{};             // height fog (analytic beyond the grid)
     bool                height_fog = false;  // apply the analytic height fog
-    // R26.4: the aerial perspective volume holds the height fog of opaque
+    // R27.4: the aerial perspective volume holds the height fog of opaque
     // pixels; the analytic fog then applies to sky pixels only.
     bool                height_fog_sky_only = false;
     VkImageView         irradiance = VK_NULL_HANDLE; // IBL diffuse cube (fog ambient)
@@ -70,7 +70,7 @@ public:
 
     // Declares the composite. Does nothing (and succeeds) when no input is
     // valid and the height fog is off. Returns the frame's media for the
-    // passes drawn over the composite (transparents, particles; R26.4).
+    // passes drawn over the composite (transparents, particles; R27.4).
     [[nodiscard]] std::expected<FrameMedia, core::Error> add_to_graph(rhi::RenderGraph& graph,
                                                                       const AtmosphericsInputs& in);
 

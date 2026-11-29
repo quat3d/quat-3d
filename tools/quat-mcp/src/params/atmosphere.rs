@@ -1,4 +1,4 @@
-//! The `atmosphere` render-settings group (ROADMAP R26.4): the air's medium
+//! The `atmosphere` render-settings group (ROADMAP R27.4): the air's medium
 //! behind the sky's colour and the aerial perspective, shared by
 //! `render_settings_set` and `environment_set`. Ranges here are summaries;
 //! the engine range-checks every value.

@@ -110,7 +110,7 @@ public float3 fog_ambient(TextureCube irradiance, SamplerState samp, float3 flat
 // closed form. The density is constant below the base and decays
 // exponentially above it; the integral is split at the base, so a ray that
 // climbs out of the uniform layer (a camera in a foggy valley looking up a
-// slope) is exact too (R26.4).
+// slope) is exact too (R27.4).
 public float height_fog_optical_depth(float4 height_fog, float y0, float dir_y, float t0, float t1) {
     if (height_fog.x <= 0.0 || t1 <= t0) return 0.0;
     float d0 = height_fog.x;

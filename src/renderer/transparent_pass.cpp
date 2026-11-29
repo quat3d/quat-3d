@@ -27,7 +27,7 @@ constexpr VkShaderStageFlags kMaterialStages = VK_SHADER_STAGE_FRAGMENT_BIT;
 // scene-colour mip chain at 7 + its sampler at 8 (glass transmission), the
 // IBL maps at 9..12 (environment reflection on glass), the volume
 // thickness texture at 13, the clustered lights at 14..17 and the frame's
-// participating media at 18..21 (R26.4; the fog's IBL cube is the one at 9).
+// participating media at 18..21 (R27.4; the fog's IBL cube is the one at 9).
 constexpr std::uint32_t kClusterBinding = 14;
 constexpr detail::MediaSlots kMediaSlots{18, 19, 20, 21, 9};
 
@@ -340,7 +340,7 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
         }
     }
 
-    // The media in front of what this pass draws (R26.4): the same aerial
+    // The media in front of what this pass draws (R27.4): the same aerial
     // perspective and fog the composite gave the opaque image behind it.
     detail::MediaBinding::Frame media_frame{};
     const bool with_media = !frame_draws_.empty();

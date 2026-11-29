@@ -155,7 +155,7 @@ private:
     asset::MaterialAsset           default_material_;
     IblMaps                        fallback_ibl_;
     EmptyLightClusters             empty_lights_; // bound when no culled lights are given
-    // R26.4: the aerial perspective and fog in front of what this pass draws
+    // R27.4: the aerial perspective and fog in front of what this pass draws
     // (shared_ptr: the type is renderer-internal).
     std::shared_ptr<detail::MediaBinding> media_;
 

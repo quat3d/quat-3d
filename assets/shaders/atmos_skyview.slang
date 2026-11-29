@@ -11,7 +11,7 @@ import atmosphere;
 // Mirrors SkyViewPush in atmosphere_pass.cpp.
 struct PushConstants {
     float4 sun_direction; // xyz: TOWARD the sun (y up), w unused
-    float4 view;          // x: the camera's distance from the planet centre (km; R26.4)
+    float4 view;          // x: the camera's distance from the planet centre (km; R27.4)
     AtmosphereMedium medium;
 }
 [[vk::push_constant]] PushConstants pc;
@@ -36,7 +36,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float light_azimuth = 0.0;
     skyview_params_from_uv(uv, view_zenith, light_azimuth);
 
-    // From the camera's own altitude (R26.4): a camera kilometres up looks
+    // From the camera's own altitude (R27.4): a camera kilometres up looks
     // down through less air and sees the horizon dip. The LUT's uv mapping
     // keeps the reference view height (consumers sample with it), so the
     // texels between the two horizons hold rays of the other half; each

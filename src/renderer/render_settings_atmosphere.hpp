@@ -1,6 +1,6 @@
 #pragma once
 
-// Private to render_settings.cpp: the R26.4 `atmosphere` rows of the
+// Private to render_settings.cpp: the R27.4 `atmosphere` rows of the
 // descriptor table (AtmosphereSettings, atmosphere_settings.hpp). Ranges
 // keep the medium physical and the LUT integrators in their accurate range:
 // a scale height of a few hundred metres to 20 km, up to 10x (Rayleigh) or

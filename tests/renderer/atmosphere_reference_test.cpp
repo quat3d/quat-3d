@@ -1,4 +1,4 @@
-// The atmosphere's CPU reference (R26.4, atmosphere_reference.hpp): the
+// The atmosphere's CPU reference (R27.4, atmosphere_reference.hpp): the
 // aerial perspective integration's invariants (transmittance in [0, 1] and
 // monotonic, in-scattering monotonic), closed forms it must reproduce, the
 // discretisation the GPU uses against a converged integration, the exact

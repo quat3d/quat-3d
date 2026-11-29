@@ -117,7 +117,7 @@ AtmosphericsPass::add_to_graph(rhi::RenderGraph& graph, const AtmosphericsInputs
     MediaFrameGpu& m = c.media;
     m.camera = glm::vec4(in.camera, 0.0F);
     // flags.w: 0 no analytic height fog, 1 on every pixel, 2 on sky pixels
-    // only (the AP volume carries it for surfaces, R26.4).
+    // only (the AP volume carries it for surfaces, R27.4).
     const float analytic_fog = !height_fog ? 0.0F : (in.height_fog_sky_only && has_ap ? 2.0F : 1.0F);
     m.flags = {flag(has_ap), flag(has_clouds), flag(has_fog), analytic_fog};
     m.scale = {in.sky_scale * in.pre_exposure, in.pre_exposure, in.media.max_distance_m,
@@ -184,7 +184,7 @@ AtmosphericsPass::add_to_graph(rhi::RenderGraph& graph, const AtmosphericsInputs
         desc.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.layout(), 0);
         vkCmdDispatch(cmd, detail::groups_of(extent.width), detail::groups_of(extent.height), 1);
     });
-    // The same media for what is drawn over the composite (R26.4).
+    // The same media for what is drawn over the composite (R27.4).
     FrameMedia out;
     out.aerial_perspective = has_ap ? in.aerial_perspective : rhi::ResourceHandle{};
     out.fog = has_fog ? in.fog : rhi::ResourceHandle{};

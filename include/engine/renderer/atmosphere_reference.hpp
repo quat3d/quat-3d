@@ -1,7 +1,7 @@
 #pragma once
 
 // CPU reference of the atmosphere's media and of the aerial perspective
-// integration (ROADMAP R26.4; lib/atmosphere.slang, lib/fog.slang and
+// integration (ROADMAP R27.4; lib/atmosphere.slang, lib/fog.slang and
 // atmos_aerial.slang mirror these). Tests use it to check the GPU volume
 // against an independent integration, and to bound the discretisation the
 // GPU march uses (two midpoint sub-steps per slice) against a converged one.

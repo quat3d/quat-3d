@@ -66,8 +66,8 @@ SCENE_TABLE=(
   "clouds-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=cumulus QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|Clouds v2: cumulus at sunset (world clock)"
   # R13.3: radiation fog filling the valley of the mountain scene at sunrise.
   "foggy-valley|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WEATHER=valley_fog QUAT_TIME=2026-06-21T07:10:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|Volumetric fog: a foggy valley in the mountain scene at sunrise"
-  # R26.4: aerial perspective and height fog over a 40 km range from 2.9 km
-  # up (assets/scenes/vista_haze.json; R26.1's vista scene replaces it), at
+  # R27.4: aerial perspective and height fog over a 40 km range from 2.9 km
+  # up (assets/scenes/vista_haze.json; R27.1's vista scene replaces it), at
   # midday and at sunset (the Bernese Alps' latitude, June solstice).
   "vista-haze-noon|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T13:30:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective: ranges receding into blue haze at midday, valley mist"
   "vista-haze-sunset|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T21:05:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective at sunset: warm haze toward the sun, layered ridges"

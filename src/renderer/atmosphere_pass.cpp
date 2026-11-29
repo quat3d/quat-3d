@@ -209,7 +209,7 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     // descriptor buffers live only inside this scope — written, used in one
     // blocking submit, discarded — so the buffers never dangle when `out`
     // moves (DescriptorBuffer keeps pointers into its creator). Rebakes
-    // (R26.4) use the members created by ensure_static_descriptors.
+    // (R27.4) use the members created by ensure_static_descriptors.
     auto trans_db =
         rhi::DescriptorBuffer::create(device, allocator, out.db_fns_, out.transmittance_layout_);
     if (!trans_db) return std::unexpected(trans_db.error());

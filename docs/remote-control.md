@@ -153,7 +153,7 @@ Details the contract leaves open, as implemented:
   `null` when the engine has no renderer settings (tests, headless tools). The
   clouds are the `clouds` group of the render settings (same fields, ranges
   and errors as `render.settings.*`).
-  `atmosphere` and `fog` (R26.4) are likewise the render settings' groups of
+  `atmosphere` and `fog` (R27.4) are likewise the render settings' groups of
   those names: the air's medium (Rayleigh and Mie density and scale height,
   Mie anisotropy, ozone, the world origin's altitude, aerial perspective on
   or off) and the exponential height fog. `environment.set` decodes every

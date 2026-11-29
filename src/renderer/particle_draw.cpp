@@ -99,7 +99,7 @@ declare_particle_draws(ParticlePass::State& s, ParticleSlot& slot, rhi::RenderGr
     const ClusteredLightBuffers lights =
         targets.lights.valid() ? targets.lights.buffers : s.empty_lights.buffers();
     const auto& b = s.draw_slots;
-    // R26.4: the frame's media in front of the particles.
+    // R27.4: the frame's media in front of the particles.
     if (!slot.media) {
         auto media = detail::MediaBinding::create(*s.device, *s.allocator);
         if (!media) return std::unexpected(media.error());

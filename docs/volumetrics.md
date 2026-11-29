@@ -88,7 +88,7 @@ transparent and particle surfaces take the haze in front of them at their
 distance; the clouds at their transmittance-weighted depth. The sky already
 holds its own.
 
-### At range (R26.4)
+### At range (R27.4)
 
 What makes distant ranges recede layer by layer into blue haze, from the
 ground or from a camera kilometres up:
@@ -121,7 +121,7 @@ ground or from a camera kilometres up:
   closed-form fog, because the sky-view LUT holds the air but not the fog.
   They take it before the clouds, which carry the fog in front of them
   through the volume: `(sky T + S) T_c + L_c`.
-- **Range.** Slices run quadratically to 96 km, well past R26.2's 30 km far
+- **Range.** Slices run quadratically to 96 km, well past R27.2's 30 km far
   ring. Past the last slice its value holds.
 - **Everything that composites.** `lib/media.slang` is the one description
   of the media in front of a surface (`MediaFrame`, `media_in_front`), and
@@ -233,7 +233,7 @@ Set `QUAT_TEST_DUMP_DIR=<dir>` to write the tests' images as PPM.
 
 - The volume's in-scattering is not shadowed (no CSM or terrain shadow in
   the AP march): far valleys in a mountain's shadow are as hazy as lit ones.
-  Hillaire 2020 treats this as optional; R26.5's far terrain shadows are the
+  Hillaire 2020 treats this as optional; R27.5's far terrain shadows are the
   natural input.
 - Clouds are a 2.5D layer seen from below; flying through them works
   (density is volumetric) but the march starts at the camera height of the

@@ -1,5 +1,5 @@
 // media.slang — the participating media between a surface and the camera
-// (ROADMAP R13.3 / R26.4), shared by everything that composites over the lit
+// (ROADMAP R13.3 / R27.4), shared by everything that composites over the lit
 // image: the atmospherics composite (opaque pixels and the sky), the
 // transparent pass and the particles. One description of the frame's media
 // (MediaFrame) and one function per term, so a glass pane, a smoke puff and
@@ -8,7 +8,7 @@
 // From the surface toward the camera:
 //   1. aerial perspective (Hillaire 2020's froxel volume at the surface's
 //      distance: the air and, from the froxel grid's range on, the height
-//      fog — R26.4);
+//      fog — R27.4);
 //   2. the exponential height fog in closed form where the volume does not
 //      carry it (no LUT atmosphere, or aerial perspective off);
 //   3. the integrated froxel fog (Wronski 2014 / Hillaire 2015).

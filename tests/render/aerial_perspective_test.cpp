@@ -1,4 +1,4 @@
-// The aerial perspective volume on the GPU (R26.4): read back after one
+// The aerial perspective volume on the GPU (R27.4): read back after one
 // pass and checked against the CPU reference integration
 // (atmosphere_reference.hpp) driven by the device's own read-back LUTs, so
 // the comparison isolates the march (its sub-steps, the height fog, the

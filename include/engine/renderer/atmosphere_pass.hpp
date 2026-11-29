@@ -10,7 +10,7 @@
 // lighting pass (and the IBL environment bake) sample the sky-view LUT for the
 // background and the transmittance LUT for sun-disc/direct-light tinting.
 //
-// R26.4: every LUT takes the `atmosphere` settings' medium; the static LUTs
+// R27.4: every LUT takes the `atmosphere` settings' medium; the static LUTs
 // are rebaked (in the graph, before the sky view) when it changes. The sky
 // view is integrated from the camera's altitude and refreshed when it moves.
 
@@ -36,7 +36,7 @@ class PipelineCache;
 
 namespace engine::renderer {
 
-// What the LUTs are computed for besides the sun (R26.4).
+// What the LUTs are computed for besides the sun (R27.4).
 struct AtmosphereView {
     AtmosphereMediumGpu medium = make_atmosphere_medium(AtmosphereSettings{});
     float camera_radius_km = atmosphere_camera_radius_km(AtmosphereSettings{}, 0.0F);
