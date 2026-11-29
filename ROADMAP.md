@@ -369,14 +369,38 @@ JSON-RPC over loopback TCP to the engine.
     snow accumulation on upward-facing surfaces (normal + height, lowering
     the terrain's snowline) and cloud shadows on the sun (a cloud shadow
     map computed on the GPU), composed with R12's CSM, all in the deferred lighting path through Slang interfaces.
-  - [ ] **R13.2 Precipitation.** Rain / snow particles with an occlusion
+  - [x] **R13.2 Precipitation.** Rain / snow particles with an occlusion
     (rain-shadow) map, wind on particles, Lua `set_weather`, splashes and
     ripples, lightning. *(after R10.3 GPU particles and G7 Lua)* Also:
     weather transitions (eased changes), and with them anchor the wind
     lattice to the advected air: today a heading change rotates the gust /
     swirl lattices about the world origin, so far from it the gust fronts
     sweep sideways (integrate a 2D displacement in `WindAdvection` and keep
-    the along / across anisotropy local).
+    the along / across anisotropy local). Done: a camera-anchored toroidal
+    volume (near + mid layers) simulated in compute, Garg & Nayar streaks,
+    tumbling flakes, sleet from Dai's phase split, Tatarchuk's rain-occlusion
+    map (particles, wetness, puddles and snow stay out from under cover),
+    stateless splashes / snow puffs, puddle ripples, far sheets + haze,
+    Reed & Wyvill bolts with a flash through the lighting and thunder, eased
+    `WeatherTransition`s, Lua `weather.set` / remote `weather.strike` / MCP,
+    the `precipitation` render settings and per-camera `precipitation_view`;
+    the gust lattice is anchored to the advected air and cross-faded on
+    turns.
+    - [ ] **R13.2.1 Precipitation cost and cover history** (review of #169).
+      (a) Light each particle once: compute its radiance and occlusion in
+      `simulate_main` (or a parallel buffer) instead of in all six vertices
+      of its quad, and draw indexed 4-vertex quads; measure the draw, the
+      simulation and the 512² occlusion pass on real GPUs (a discrete GPU
+      and Apple silicon) against the 0.8 ms budget in
+      `precipitation_pass.hpp`. (b) A persistent, camera-scrolled
+      world-space cover / accumulation texture: integrate exposure × rate
+      with R13.1's wetting and drying time constants, so dry patches keep
+      their history when the wind turns, covered ground stays dry while
+      precipitation is disabled, and the map need not render once rain has
+      stopped (Ohlsson & Seipel 2004's accumulation buffer; shared with
+      R25.3's snow masks). (c) The occlusion map covers ±48 m: mid-layer
+      particles beyond it are never under cover. Grow it, or cascade it.
+      *(needs R13.2)*
   - [ ] **R13.3 Volumetrics.** Froxel volumetric fog + local fog volumes
     (Wronski 2014; Hillaire 2015): exponential height fog and box /
     ellipsoid `FogVolume`s voxelised into a 160x90x64 froxel grid, lit by

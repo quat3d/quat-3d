@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use super::{
     CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams, LodParams,
-    MotionBlurParams, SkySource, TonemapParams,
+    MotionBlurParams, PrecipitationParams, SkySource, TonemapParams,
 };
 
 /// The `fog` group: froxel volumetric fog (ROADMAP R13.3).
@@ -57,6 +57,7 @@ pub enum SettingsGroup {
     Ssr,
     Clouds,
     Fog,
+    Precipitation,
     #[serde(rename = "night_sky")]
     NightSky,
     Dof,
@@ -412,6 +413,9 @@ pub struct RenderSettingsSetParams {
     /// Volumetric fog: the height fog and fog volumes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fog: Option<FogParams>,
+    /// Falling rain / snow, splashes, sheets and lightning (the weather decides what falls).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precipitation: Option<PrecipitationParams>,
     /// Stars of the world clock's night sky.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub night_sky: Option<NightSkyParams>,
@@ -441,6 +445,7 @@ impl RenderSettingsSetParams {
             && self.taa.is_none()
             && self.upscaler.is_none()
             && self.shadows.is_none()
+            && self.lod.is_none()
             && self.ao.is_none()
             && self.contact_shadows.is_none()
             && self.ibl.is_none()
@@ -448,6 +453,7 @@ impl RenderSettingsSetParams {
             && self.ssr.is_none()
             && self.clouds.is_none()
             && self.fog.is_none()
+            && self.precipitation.is_none()
             && self.night_sky.is_none()
             && self.dof.is_none()
             && self.motion_blur.is_none()

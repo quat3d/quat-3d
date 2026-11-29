@@ -81,6 +81,7 @@ void register_math(LuaVm& vm);
 void register_entity(LuaVm& vm, ApiContext& ctx);
 void register_scene(LuaVm& vm, ApiContext& ctx);
 void register_services(LuaVm& vm, ApiContext& ctx);
+void register_weather(LuaVm& vm, ApiContext& ctx); // R13.2 (script_api_weather.cpp)
 // Native Lua modules of game modules (G17.1), reached with require(name).
 void register_modules(LuaVm& vm, ApiContext& ctx, std::span<const LuaModuleDesc> modules,
                       const LuaModuleCall& call);

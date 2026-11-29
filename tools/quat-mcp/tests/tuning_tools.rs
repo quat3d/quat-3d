@@ -128,8 +128,10 @@ async fn tuning_tools_and_prompt_are_listed() {
         "taa",
         "upscaler",
         "shadows",
+        "lod",
         "ibl",
         "clouds",
+        "precipitation",
         "dof",
         "motion_blur",
         "tonemap",
@@ -141,6 +143,7 @@ async fn tuning_tools_and_prompt_are_listed() {
     assert!(schema.contains("compensation_ev") && schema.contains("pcf_radius"));
     assert!(schema.contains("performance") && schema.contains("render_scale"));
     assert!(schema.contains("pbr_neutral") && schema.contains("temperature_k"));
+    assert!(schema.contains("streak_ms") && schema.contains("far_layer"));
     let material = tools.iter().find(|t| t.name == "material_set").unwrap();
     let schema = serde_json::to_string(&material.input_schema).unwrap();
     assert!(schema.contains("clearcoat_roughness") && schema.contains("revert"));
@@ -177,6 +180,16 @@ async fn settings_tools_forward_to_the_engine() {
         Some(json!({"exposure": {"auto": false, "compensation_ev": 0.5},
                     "shadows": {"pcf_radius": 2.5}}))
     );
+
+    // A single group of any kind is something to change, the newest ones too.
+    for args in [
+        json!({"lod": {"crossfade_frames": 4}}),
+        json!({"precipitation": {"streak_ms": 20.0}}),
+    ] {
+        let r = call(&client, "render_settings_set", args.clone()).await;
+        assert_eq!(r.is_error, Some(false), "{args}: {}", text(&r));
+        assert_eq!(engine.last_params("render.settings.set"), Some(args));
+    }
 
     let r = call(&client, "render_settings_reset", json!({"group": "bloom"})).await;
     assert_eq!(r.is_error, Some(false), "{}", text(&r));

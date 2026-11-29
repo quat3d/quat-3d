@@ -69,6 +69,7 @@ EditorLayer& EditorLayer::operator=(EditorLayer&& other) noexcept {
         destroy();
         initialized_ = std::exchange(other.initialized_, false);
         font_atlas_changed_ = other.font_atlas_changed_;
+        frame_open_ = std::exchange(other.frame_open_, false);
         shell_ = std::move(other.shell_);
     }
     return *this;
@@ -151,6 +152,13 @@ void EditorLayer::begin_frame() {
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
+    frame_open_ = true;
+}
+
+void EditorLayer::abandon_frame() {
+    if (!initialized_ || !frame_open_) return;
+    ImGui::EndFrame();
+    frame_open_ = false;
 }
 
 void EditorLayer::build_ui(const EditorContext& ctx) {
@@ -160,6 +168,7 @@ void EditorLayer::build_ui(const EditorContext& ctx) {
 
 const ImDrawData* EditorLayer::end_frame() {
     if (!initialized_) return nullptr;
+    frame_open_ = false;
     ImGui::Render();
     return ImGui::GetDrawData();
 }

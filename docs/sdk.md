@@ -22,9 +22,9 @@ You can also build one from a checkout:
 cmake --preset release -DENGINE_PACKAGE_BUILD=ON
 cmake --build --preset release
 (cd tools/quat-mcp && cargo build --release --locked)   # optional: bin/quat-mcp
-cmake --install build/release --prefix ~/sdk/quat3d-0.1
+cmake --install build/release --prefix ~/sdk/quat3d-0.2
 # or, archived exactly as the release workflow does:
-scripts/package-sdk.sh build/release dist v0.1.0
+scripts/package-sdk.sh build/release dist v0.2.0
 ```
 
 `package-sdk.sh` also writes the generated licence notices
@@ -68,7 +68,7 @@ cmake_minimum_required(VERSION 3.22)
 project(my_game LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 
-find_package(quat3d 0.1 CONFIG REQUIRED)
+find_package(quat3d 0.2 CONFIG REQUIRED)
 
 quat_add_game(my_game
     SOURCES src/main.cpp src/my_systems.cpp

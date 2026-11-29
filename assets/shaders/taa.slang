@@ -56,6 +56,12 @@ StructuredBuffer<float> g_exposure; // ExposureState: [1] = auto exposure
 // MoltenVK's SPIRV-Cross into Metal that does not compile.
 // Always bound (a dummy when counting is off); written only under the flag.
 RWStructuredBuffer<uint> g_non_finite;
+// Reactive mask (R13.2; R8 UNORM, render extent; read when has_reactive):
+// 1 = the pixel's history is unreliable (precipitation streaks and flakes
+// land somewhere new every frame). The kept history weight scales by
+// 1 - reactive, as FSR 2's reactive mask does, so thin moving streaks stay
+// visible instead of being averaged away.
+Texture2D<float>         g_reactive;
 
 // Mirrors TaaPushConstants in taa_pass.cpp (96 bytes).
 struct Params {
@@ -68,7 +74,7 @@ struct Params {
                          // z clip rejection (weight lost per unit of clipping),
                          // w frame index (dither seed)
     uint   count_non_finite; // 1: count rejected values into g_non_finite[0]
-    uint   pad0;
+    uint   has_reactive;     // 1: g_reactive is bound (R13.2)
     uint   pad1;
     uint   pad2;
 }
@@ -248,7 +254,10 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             const float3 box_max = min(nmax, mean + CLIP_GAMMA * sigma);
             const float3 raw = to_resolve(h.rgb, exposure);
             const float3 history = clip_to_aabb(box_min, box_max, raw);
-            const float kept = saturate(1.0 - pc.blend.z * length(history - raw));
+            float kept = saturate(1.0 - pc.blend.z * length(history - raw));
+            if (pc.has_reactive != 0u) {
+                kept *= 1.0 - saturate(g_reactive.Load(int3(centre, 0)));
+            }
             accumulated = min(h.a * kept + confidence, pc.blend.x);
             result = lerp(history, current, confidence / max(accumulated, 1e-6));
         } else {

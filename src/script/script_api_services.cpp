@@ -294,6 +294,7 @@ void register_services(LuaVm& vm, ApiContext& ctx) {
     register_geometry(vm, ctx);
     register_physics(vm, ctx);
     register_audio(vm, ctx);
+    register_weather(vm, ctx);
     register_season(vm, ctx);
 }
 

@@ -22,7 +22,7 @@ installed SDK) are working examples.
 ## Building
 
 ```cmake
-find_package(quat3d 0.1 CONFIG REQUIRED)
+find_package(quat3d 0.2 CONFIG REQUIRED)
 
 quat_add_game_module(my_game_module          # a static library on quat3d::engine
     SOURCES module/register.cpp module/walls.cpp

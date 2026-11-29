@@ -8,6 +8,7 @@
 #include <type_traits>
 
 #include "render_settings_fields.hpp"
+#include "render_settings_precipitation.hpp"
 
 namespace engine::renderer {
 
@@ -38,6 +39,8 @@ constexpr std::array k_groups = {
     RenderSettingGroup{"clouds", "Clouds", "Volumetric cloud layer of the sky"},
     RenderSettingGroup{"fog", "Fog", "Volumetric height fog and fog volumes"},
     RenderSettingGroup{"night_sky", "Night sky", "Stars of the world clock's sky"},
+    RenderSettingGroup{"precipitation", "Precipitation",
+                       "Falling rain and snow, splashes, distant sheets and lightning"},
     RenderSettingGroup{"dof", "Depth of field", "Bokeh blur from the camera's lens and focus"},
     RenderSettingGroup{"motion_blur", "Motion blur", "Blur along motion over the camera's shutter"},
     RenderSettingGroup{"tonemap", "Tonemapping", "HDR to display mapping"},
@@ -426,7 +429,8 @@ constexpr std::array k_lod_fields = {
                       &field_ref<&S::lod, &Lod::crossfade_frames>},
 };
 
-constexpr auto k_fields = concat_fields(concat_fields(k_core_fields, k_lod_fields), k_post_fields);
+constexpr auto k_fields = concat_fields(
+    concat_fields(concat_fields(k_core_fields, k_lod_fields), k_precipitation_fields), k_post_fields);
 
 // Retired keys still accepted from older scene files and clients: the
 // pre-R12 single shadow map (one orthographic box) and the pre-R22.2.1

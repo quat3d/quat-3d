@@ -27,6 +27,7 @@
 #include "engine/renderer/cloud_settings.hpp"
 #include "engine/renderer/cloud_shadow_pass.hpp"
 #include "engine/renderer/weather_surfaces.hpp"
+#include "engine/weather/rain_occlusion.hpp"
 #include "engine/renderer/ibl_pass.hpp"
 #include "engine/renderer/light_cull_pass.hpp"
 #include "engine/renderer/mesh_pass.hpp"
@@ -78,6 +79,20 @@ struct LightingOcclusion {
 
 // Lighting terms tuned outside LightingOcclusion (RenderSettings::ibl). The
 // sun-shadow filter and biases are CsmSettings (LightingOcclusion::csm).
+// R13.2: what the lighting pass takes from precipitation. Under cover in the
+// rain-occlusion map (RainOcclusionPass) the wet, puddle and snow layers fade
+// out, so a porch stays dry; ripples ring the puddles while rain lands; a
+// lightning flash adds a brief light from its direction and the lit cloud
+// deck (an ambient boost), and brightens the sky.
+struct PrecipitationLighting {
+    rhi::ResourceHandle         occlusion{}; // invalid: nothing is under cover
+    weather::RainOcclusionFrame frame{};
+    float                       ripples = 0.0F; // 0..1, share of puddle cells struck per cycle
+    float                       time_s = 0.0F;  // ripple clock (wrapped by the caller)
+    glm::vec3                   flash_direction{0.0F, 1.0F, 0.0F}; // toward the flash
+    float                       flash = 0.0F;   // brightness 0..1 this frame
+};
+
 struct LightingTuning {
     float ibl_intensity = 1.0F; // scales image-based ambient + reflections
     WeatherSurfaces weather{};  // wet / snowy surfaces (R13.1); default: dry
@@ -97,6 +112,7 @@ struct LightingTuning {
     // directional light; the background draws it back as an analytic disc
     // (angular diameter = the shadows' sun size) carrying the light's energy.
     bool hdri_sun_disc = false;
+    PrecipitationLighting precipitation{}; // R13.2
     // R22.2.1: the HDR target's pre-exposure (photometry.hpp); every value
     // the pass writes is multiplied by it.
     float pre_exposure = 1.0F;
@@ -143,7 +159,7 @@ public:
 private:
     // Descriptor slots of lighting.slang's resources, from reflection (in
     // the order of kResources in lighting_pass.cpp).
-    static constexpr std::size_t k_slot_count = 27;
+    static constexpr std::size_t k_slot_count = 28;
 
     const rhi::Device* device_    = nullptr;   // non-owning
     rhi::GpuAllocator* allocator_ = nullptr;   // non-owning

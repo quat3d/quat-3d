@@ -16,6 +16,14 @@
 // bent-normal irradiance, multi-bounce, and cone-based specular occlusion,
 // combined with the material's baked occlusion.
 //
+// R13.2: lying snow (GtaoSnowCover). Geometry buried in the snowpack is no
+// longer what the camera sees, so it must not occlude: an occluder sample
+// lower than the snowpack's surface above the receiver is skipped. The
+// snowpack's depth at the receiver follows the rain-occlusion map (none under
+// cover; lib/weather_surface.slang's rain_exposure and snow_bed_height, as
+// the lighting pass's snow layer), so a step buried under snow leaves no
+// corner occlusion, while a tree trunk rising out of it still occludes.
+//
 // Extension point: the horizon search is the shared part of the
 // visibility-bitmask variant (SSILVB, Therrien et al. 2023), which replaces
 // the two horizon angles with a sector bitmask and adds short-range
@@ -37,6 +45,7 @@
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "engine/weather/rain_occlusion.hpp"
 
 namespace engine::rhi {
 class Device;
@@ -47,6 +56,14 @@ namespace engine::renderer {
 
 inline constexpr VkFormat gtao_format = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat gtao_edges_format = VK_FORMAT_R8_UNORM;
+
+// What GTAO needs to know about lying snow (R13.2). Off when `occlusion` is
+// invalid or `snow` is 0.
+struct GtaoSnowCover {
+    rhi::ResourceHandle         occlusion{}; // RainOcclusionPass depth map
+    weather::RainOcclusionFrame frame{};     // its frame
+    float                       snow = 0.0F; // 0..1 accumulated snow (WeatherSurfaces::snow)
+};
 
 class GtaoPass {
 public:
@@ -68,11 +85,12 @@ public:
     // the GBuffer's octahedral normal target, `hiz` this frame's pyramid
     // (same extent). `frame_index` advances the noise. Returns an invalid
     // handle when the settings disable GTAO or the projection is not a
-    // perspective one.
+    // perspective one. `snow`: occluders buried in lying snow are skipped.
     [[nodiscard]] std::expected<rhi::ResourceHandle, core::Error>
     add_to_graph(rhi::RenderGraph& graph, const HiZTargets& hiz, rhi::ResourceHandle normal,
                  VkExtent2D extent, const glm::mat4& view, const glm::mat4& projection,
-                 const GtaoSettings& settings, std::uint32_t frame_index);
+                 const GtaoSettings& settings, std::uint32_t frame_index,
+                 const GtaoSnowCover& snow = {});
 
 private:
     static constexpr std::uint32_t k_max_denoise = 3;
@@ -83,6 +101,7 @@ private:
         std::uint32_t point = 0;
         std::uint32_t ao_out = 0;
         std::uint32_t edges_out = 0;
+        std::uint32_t rain = 0;
     };
     struct DenoiseSlots {
         std::uint32_t ao_in = 0;

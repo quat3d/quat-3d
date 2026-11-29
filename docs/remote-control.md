@@ -609,7 +609,7 @@ scene data: `environment.*`. Field types in the schema: `boolean`, `number`,
   overrides). A block whose `version` is newer than the build reads, or a
   malformed one, fails the load and leaves the scene and settings untouched.
 
-## Weather (ROADMAP R13.1)
+## Weather (ROADMAP R13.1, R13.2)
 
 The scene's weather is one `weather` component on a single entity (the
 codec refuses a second one). Its fields come from one table
@@ -619,7 +619,8 @@ these methods, the quat-mcp `weather_*` tools and the editor's Renderer panel.
 | Method | Params | Result |
 |---|---|---|
 | `weather.get` | `{schema?: bool, wind_at?: [[x, y, z], ...]}` (≤ 1024 points) | `{present, entity, weather: {<field>: value}, schema?: [{name, group, label, type, min?, max?, default, unit?, hint, values?}], wind_at?: [[vx, vy, vz], ...]}` |
-| `weather.set` | `{reset?: bool, <field>: value, ...}` | `weather.get` result; turns the season's `weather_auto` off (R25.1) |
+| `weather.set` | `{reset?: bool, transition_s?: seconds, <field>: value, ...}` | `weather.get` result, plus `transition: {duration_s, elapsed_s, target}` while one runs; turns the season's `weather_auto` off (R25.1) |
+| `weather.strike` | `{seed?: uint (omitted: a new one per call), bearing?: [x, z] or [x, y, z], distance_m?: [0, 4000]}` | `{queued: true, seed}` (the seed used; pass it back to repeat the bolt) |
 
 Fields:
 
@@ -631,7 +632,8 @@ Fields:
 | `turbulence` | [0, 1] | small-scale swirl |
 | `cloud_cover` | [0, 1] | sky fraction covered; overrides `clouds.coverage` while the scene has weather |
 | `precipitation` | [0, 1] | 0 dry, 1 downpour or blizzard |
-| `precipitation_type` | `"rain"` \| `"snow"` | what falls |
+| `precipitation_type` | `"rain"` \| `"snow"` | what falls; near freezing (about -2..+6 C) the other phase mixes in (sleet, Dai 2008) |
+| `lightning` | [0, 1] | thunderstorm activity: 1 = about 12 strikes a minute within 4 km |
 | `wetness` | [0, 1] | surface wetness; puddles on flat ground from about 0.55 |
 | `snow` | [0, 1] | snow lying on upward-facing surfaces |
 | `temperature_c` | [-40, 45] C | snow settles at or below 1 C and melts above 0 C |
@@ -659,6 +661,31 @@ Fields:
   grass, when the scene has grass).
 - **Scene files** store it as the `weather` component (lenient decode:
   unknown fields ignored, numbers clamped).
+- **Transitions (R13.2).** `transition_s` (0..3600 s of simulated time)
+  eases the fields the call names (every field after `reset`) from their
+  current values, with a smoothstep ease (no jump in the rate at either
+  end); the other fields keep evolving (wetness keeps accumulating unless
+  named). Headings take the shorter arc; a type change flips at the midpoint
+  while the falling mix turns from rain to snow through sleet across the
+  whole transition. A later `weather.set` without `transition_s` sets its
+  fields at once and cancels the transition. Pausing holds it.
+- **Precipitation (R13.2)** falls around the camera while `precipitation`
+  is above 0: rain streaks, snowflakes or sleet in two nested volumes (near
+  and mid) that follow the camera, blown by the wind field; splashes and
+  snow puffs where it lands; ripples on puddles; distant sheets and haze.
+  A rain-occlusion map (a depth map along the fall direction) keeps
+  particles, wetness, puddles and fresh snow out from under roofs, trees and
+  overhangs. How it is drawn is the render settings' `precipitation` group
+  (`enabled`, `intensity`, `splashes`, `ripples`, `far_layer`, `lightning`,
+  `streak_ms`), scaled per camera by its `precipitation_view` component
+  (`enabled`, `intensity`, `splashes`).
+- **Lightning (R13.2).** While `lightning` is above 0, strikes follow a
+  seeded schedule on the simulation clock; `weather.strike` adds one on the
+  next frame (ahead of the camera unless `bearing` says otherwise; random
+  distance unless `distance_m`). A strike draws a branching bolt, lights the
+  scene and the sky for a few return strokes, and its thunder plays after
+  distance / 343 m/s. `QUAT_STRIKE=<frame>[:<seed>]` forces one onto a given
+  frame (renders that must catch a flash).
 
 ## Behaviour-tree authoring (ROADMAP A7)
 
