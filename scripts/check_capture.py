@@ -113,12 +113,17 @@ def check_editor(width, height, data):
     return None
 
 
+def pixel_luma(data, i):
+    """Rec. 709 luma of the RGB pixel starting at byte `i`."""
+    return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+
+
 def ground_luma(width, height, data):
     """Mean Rec. 709 luma of the bottom GROUND_SHARE of the rows (8-bit)."""
     first = height - max(1, int(height * GROUND_SHARE))
     total = 0.0
     for i in range(first * width * 3, height * width * 3, 3):
-        total += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+        total += pixel_luma(data, i)
     return total / ((height - first) * width)
 
 
@@ -133,7 +138,7 @@ def mean_luma(width, height, data):
     """Mean Rec. 709 luma of the whole frame (8-bit)."""
     total = 0.0
     for i in range(0, width * height * 3, 3):
-        total += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+        total += pixel_luma(data, i)
     return total / (width * height)
 
 
@@ -148,7 +153,7 @@ def glow(width, height, data, box):
 
     def luma(x, y):
         i = (y * width + x) * 3
-        return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+        return pixel_luma(data, i)
 
     region = [(luma(x, y), x, y) for y in range(y0, y1) for x in range(x0, x1)]
     peak = max(v for v, _, _ in region)
@@ -180,7 +185,7 @@ def glare_share(width, height, data, box):
     for y in range(y0, y1):
         for x in range(x0, x1):
             i = (y * width + x) * 3
-            if 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2] >= GLARE_LEVEL:
+            if pixel_luma(data, i) >= GLARE_LEVEL:
                 bright += 1
     return bright / max((x1 - x0) * (y1 - y0), 1)
 

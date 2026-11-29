@@ -66,7 +66,7 @@ constexpr std::array k_core_fields = {
                       "", "Show dim scenes dimmer, as the eye sees them (Krawczyk et al. 2005)",
                       &field_ref<&S::exposure, &ExposureSettings::adaptive_key>},
     RenderSettingDesc{"exposure", "dusk_compensation_ev", "dusk compensation", T::number, -3.0F,
-                      0.0F, -0.75F, "EV",
+                      0.0F, photometry::k_default_dusk_compensation_ev, "EV",
                       "Expose golden hour and dusk darker than noon, following the light; 0 = off",
                       &field_ref<&S::exposure, &ExposureSettings::dusk_compensation_ev>},
     RenderSettingDesc{"exposure", "center_weight", "centre weighting", T::number, 0.0F, 1.0F,

@@ -197,6 +197,24 @@ class TimeOfDayOrder(unittest.TestCase):
         self.assertIsNotNone(check_capture_order.check_order(
             {"noon": 141.0, "sunset": 80.0, "twilight": 96.0}))
 
+    def test_rejects_the_noon_bright_sunrise_of_dca5a19b(self):
+        reason = check_capture_order.check_order(
+            {"noon": 141.5, "sunrise": 145.0, "sunset": 104.0, "twilight": 68.0})
+        self.assertIsNotNone(reason)
+        self.assertIn("sunrise", reason)
+
+    def test_rejects_a_night_as_bright_as_twilight(self):
+        reason = check_capture_order.check_order(
+            {"noon": 141.5, "sunset": 104.0, "twilight": 68.0, "night": 70.0})
+        self.assertIsNotNone(reason)
+        self.assertIn("night", reason)
+
+    def test_accepts_master_night_under_twilight(self):
+        # fcdc005f: twilight 96.5, night 17.8.
+        self.assertIsNone(check_capture_order.check_order(
+            {"noon": 141.5, "sunrise": 120.0, "sunset": 120.0, "twilight": 96.5,
+             "night": 17.8}))
+
     def test_accepts_a_darkening_day_and_missing_rows(self):
         self.assertIsNone(check_capture_order.check_order(
             {"noon": 141.5, "sunset": 104.0, "twilight": 68.0}))

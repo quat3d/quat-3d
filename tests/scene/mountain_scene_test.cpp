@@ -164,11 +164,6 @@ TEST(MountainScene, FileDecodesStrictly) {
     // and the forest edge (the default 150 m ends before them).
     ASSERT_TRUE(d.has_render_settings);
     EXPECT_GE(d.render_settings.shadows.max_distance, 400.0F);
-    // An artistic choice, not a physics exception (#211): the showcase keeps
-    // a bright golden-hour exposure, as Unreal's per-volume exposure
-    // compensation would; its 5.5 deg sun (~6.5 klux) would otherwise get a
-    // little of the dusk compensation. Its CI row guards master's brightness.
-    EXPECT_EQ(d.render_settings.exposure.dusk_compensation_ev, 0.0F);
     ASSERT_TRUE(d.map.valid());
     EXPECT_GE(d.terrain.snowline_m, k_treeline) << "snow starts above the forest";
     EXPECT_LT(d.terrain.snowline_m, d.map.max_height) << "the peaks should carry snow";

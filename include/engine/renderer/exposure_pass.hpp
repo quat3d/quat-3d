@@ -62,7 +62,7 @@ public:
 
     [[nodiscard]] VkBuffer        buffer() const { return buffer_.handle(); }
     [[nodiscard]] VkDeviceAddress address() const { return address_; }
-    static constexpr std::size_t k_floats = 4;
+    static constexpr std::size_t k_floats = 5;
 
     // Current adapted average luminance (read from the mapped buffer).
     [[nodiscard]] float adapted_luminance() const;
@@ -70,6 +70,10 @@ public:
     // first frame).
     [[nodiscard]] float exposure() const;
     [[nodiscard]] float key() const;
+    // The dusk compensation currently applied (EV, adapted toward the
+    // frame's weighted target with the eye's time constant; 0 before the
+    // first frame).
+    [[nodiscard]] float dusk_ev() const;
 
 private:
     rhi::GpuBuffer  buffer_;
@@ -82,7 +86,8 @@ struct ExposureMetering {
     float adaptation_tau = 1.1F;    // seconds
     float key            = 0.18F;
     bool  adaptive_key   = true;
-    float dusk_compensation_ev = -0.75F; // weighted by photometry::dusk_weight
+    // Weighted by photometry::dusk_weight.
+    float dusk_compensation_ev = photometry::k_default_dusk_compensation_ev;
     // The frame's sun, whose ambient illuminance on open ground
     // (photometry::estimate_ambient_illuminance_lux) drives the dusk
     // compensation. Default: no sun.

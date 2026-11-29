@@ -21,6 +21,7 @@
 
 #include "engine/renderer/ambient_illuminance.hpp"
 #include "engine/renderer/atmosphere_pass.hpp"
+#include "engine/renderer/hdri_math.hpp"
 #include "engine/renderer/photometry.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -34,10 +35,6 @@ namespace ph = engine::renderer::photometry;
 // lib/atmosphere.slang ATMOS_GROUND_RADIUS / ATMOS_TOP_RADIUS (km).
 constexpr float k_ground = 6360.0F;
 constexpr float k_top = 6460.0F;
-
-[[nodiscard]] float luminance(const glm::vec3& c) {
-    return 0.2126F * c.r + 0.7152F * c.g + 0.0722F * c.b;
-}
 
 [[nodiscard]] glm::vec3 bilinear(const std::vector<glm::vec4>& t, int w, int h, float u, float v) {
     const float x = u * static_cast<float>(w) - 0.5F;
@@ -66,7 +63,7 @@ constexpr float k_top = 6460.0F;
     const float d_min = k_top - r;
     const float d_max = rho + h;
     const glm::vec2 uv{(d - d_min) / std::max(d_max - d_min, 1e-6F), rho / h};
-    return luminance(bilinear(t, static_cast<int>(r::AtmospherePass::transmittance_extent.width),
+    return r::luminance(bilinear(t, static_cast<int>(r::AtmospherePass::transmittance_extent.width),
                               static_cast<int>(r::AtmospherePass::transmittance_extent.height),
                               uv.x, uv.y));
 }
@@ -82,7 +79,7 @@ constexpr float k_top = 6460.0F;
     const glm::vec3 a = glm::max(glm::vec3(s[i0]), glm::vec3(1e-30F));
     const glm::vec3 b = glm::max(glm::vec3(s[i0 + 1]), glm::vec3(1e-30F));
     const glm::vec3 v = glm::exp2(glm::mix(glm::log2(a), glm::log2(b), f));
-    return luminance(v) * ph::k_sun_reference_lux;
+    return r::luminance(v) * ph::k_sun_reference_lux;
 }
 
 } // namespace

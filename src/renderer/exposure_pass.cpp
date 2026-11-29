@@ -100,7 +100,7 @@ void buffer_barrier(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize size,
 
 // Not seeded; exposure 1 until the first frame is measured.
 [[nodiscard]] std::expected<void, core::Error> write_initial_state(rhi::GpuBuffer& buffer) {
-    const std::array<float, ExposureState::k_floats> init{0.0F, 1.0F, 0.0F, 0.18F};
+    const std::array<float, ExposureState::k_floats> init{0.0F, 1.0F, 0.0F, 0.18F, 0.0F};
     std::memcpy(buffer.mapped(), init.data(), sizeof(init));
     return buffer.flush();
 }
@@ -139,6 +139,11 @@ namespace {
 } // namespace
 
 float ExposureState::adapted_luminance() const { return read_state(buffer_, 0, 0.0F); }
+
+float ExposureState::dusk_ev() const {
+    const float d = read_state(buffer_, 4, 0.0F);
+    return std::isfinite(d) ? d : 0.0F;
+}
 
 float ExposureState::exposure() const {
     const float e = read_state(buffer_, 1, 1.0F);

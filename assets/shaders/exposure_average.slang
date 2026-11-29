@@ -15,6 +15,7 @@
 //   [1] auto exposure (HDR units, before compensation)
 //   [2] adapted log2 luminance (the smoothed state)
 //   [3] key the adapted luminance maps to
+//   [4] dusk compensation applied (EV), adapted like the luminance
 
 [[vk::binding(0)]] RWStructuredBuffer<uint>  g_hist;
 [[vk::binding(1)]] RWStructuredBuffer<float> g_exposure;
@@ -130,7 +131,16 @@ void compute_main(uint gi : SV_GroupIndex) {
         if (pc.adaptive_key > 0.5) {
             key *= saturate(krawczyk_key(adapted * pc.nits_per_unit) / pc.key_reference);
         }
-        key *= exp2(pc.dusk_ev); // golden hour / dusk (photometry::dusk_weight)
+        // Golden hour / dusk (photometry::dusk_weight). The eye adapts to it
+        // like to the luminance: a time-of-day jump (time_set) eases in
+        // with the same time constant instead of stepping the exposure; a
+        // cut or a settled capture (reset) applies it at once.
+        float dusk = pc.dusk_ev;
+        if (seeded && isfinite(g_exposure[4])) {
+            const float dusk_rate = 1.0 - exp(-pc.dt / max(pc.tau, 1e-3));
+            dusk = g_exposure[4] + (pc.dusk_ev - g_exposure[4]) * dusk_rate;
+        }
+        key *= exp2(dusk);
         // Still unseeded after a black frame: stay so (adapted 0), so the
         // first frame with something measurable seeds directly instead of
         // adapting slowly from the underexposure guess.
@@ -138,5 +148,6 @@ void compute_main(uint gi : SV_GroupIndex) {
         g_exposure[1] = clamp(key / adapted, pc.min_exposure, pc.max_exposure);
         g_exposure[2] = state;
         g_exposure[3] = key;
+        g_exposure[4] = dusk;
     }
 }

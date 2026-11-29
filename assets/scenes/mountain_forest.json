@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "render_settings": {"version": 1, "shadows": {"max_distance": 600, "caster_distance": 250}, "clouds": {"coverage": 0.55}, "exposure": {"dusk_compensation_ev": 0}},
+  "render_settings": {"version": 1, "shadows": {"max_distance": 600, "caster_distance": 250}, "clouds": {"coverage": 0.55}},
   "entities": [
     {
       "name": "terrain",

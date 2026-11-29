@@ -3,10 +3,11 @@
 
 Reads `name<TAB>mean luma` lines (written by ci-screenshots.sh from
 check_capture.py --print-mean) and checks that the day reads as a day:
-noon is brighter than sunset by at least MIN_NOON_OVER_SUNSET, and sunset is
-at least as bright as civil twilight. Rows that were not rendered are
-skipped (nothing to compare). A frame normalised back to noon brightness
-(#211: sunset 146.9 over noon 141.3) fails.
+noon is brighter than sunrise and sunset by at least MIN_NOON_OVER_SUNSET,
+both are at least as bright as civil twilight, and twilight is brighter
+than the moonless night. Rows that were not rendered are skipped (nothing
+to compare). A frame normalised back to noon brightness (#211: sunset 145.6
+and sunrise 145.0 over noon 141.5) fails.
 
 Usage: check_capture_order.py LUMA.tsv
 Exit 0 = passed or nothing to check, 1 = failed (reason on stderr),
@@ -29,14 +30,22 @@ def read_means(path):
 
 
 def check_order(means):
-    """None if the rows order noon > sunset >= twilight, else the reason."""
-    noon, sunset, twilight = (means.get(k) for k in ("noon", "sunset", "twilight"))
-    if noon is not None and sunset is not None and noon < sunset + MIN_NOON_OVER_SUNSET:
-        return (f"sunset (mean luma {sunset:.1f}) is not darker than noon ({noon:.1f}) by "
-                f"{MIN_NOON_OVER_SUNSET:g}: the low sun reads as midday")
-    if sunset is not None and twilight is not None and sunset < twilight:
-        return (f"sunset (mean luma {sunset:.1f}) is darker than civil twilight "
-                f"({twilight:.1f})")
+    """None if the rows order noon > sunrise, sunset >= twilight > night,
+    else the reason."""
+    noon, twilight, night = (means.get(k) for k in ("noon", "twilight", "night"))
+    for low_sun in ("sunrise", "sunset"):
+        value = means.get(low_sun)
+        if value is None:
+            continue
+        if noon is not None and noon < value + MIN_NOON_OVER_SUNSET:
+            return (f"{low_sun} (mean luma {value:.1f}) is not darker than noon ({noon:.1f}) "
+                    f"by {MIN_NOON_OVER_SUNSET:g}: the low sun reads as midday")
+        if twilight is not None and value < twilight:
+            return (f"{low_sun} (mean luma {value:.1f}) is darker than civil twilight "
+                    f"({twilight:.1f})")
+    if twilight is not None and night is not None and night >= twilight:
+        return (f"the moonless night (mean luma {night:.1f}) is not darker than civil "
+                f"twilight ({twilight:.1f})")
     return None
 
 

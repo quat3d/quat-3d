@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <string>
 #include <span>
 #include <utility>
 #include <vector>
@@ -139,6 +140,11 @@ render_to_host(GpuContext& g, engine::rhi::RenderGraph& graph, engine::rhi::Reso
 [[nodiscard]] inline std::expected<std::vector<glm::vec4>, engine::core::Error>
 read_rgba(GpuContext& g, VkImage image, std::uint32_t mip, std::uint32_t layer, std::uint32_t w,
           std::uint32_t h, std::uint32_t texel_bytes) {
+    if (texel_bytes != 8 && texel_bytes != 16) {
+        return std::unexpected(engine::core::Error{
+            "read_rgba: texel_bytes must be 8 (RGBA16F) or 16 (RGBA32F), got " +
+            std::to_string(texel_bytes)});
+    }
     const VkDeviceSize size = static_cast<VkDeviceSize>(w) * h * texel_bytes;
     auto readback = host_readback_buffer(g.allocator, size);
     if (!readback) return std::unexpected(readback.error());
@@ -201,7 +207,5 @@ read_rgba16f(GpuContext& g, VkImage image, std::uint32_t mip, std::uint32_t laye
 read_rgba32f(GpuContext& g, VkImage image, std::uint32_t w, std::uint32_t h) {
     return read_rgba(g, image, 0, 0, w, h, 16);
 }
-
-
 
 } // namespace quat::test

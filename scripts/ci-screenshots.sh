@@ -75,7 +75,7 @@ SCENE_TABLE=(
   "night|30|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/mountain_forest.json QUAT_TIME=2026-12-09T23:00:00+01:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, 2026-12-09 23:00, moonless night (new moon below the horizon) over the mountain scene: stars, night-sky ground"
   "editor-time-of-day|30|QUAT_WINDOW_SIZE=1600x900 QUAT_EDITOR_LAYOUT=default QUAT_EDITOR_SELECT=world_clock QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_TIME_SCALE=0|Editor: the world clock in the Inspector at sunset"
   "showcase-hdri|40|QUAT_NO_UI=1 QUAT_HDRI=hdri-cache/kloofendal_48d_partly_cloudy_2k.hdr|Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR)"
-  "mountain-forest|30|QUAT_NO_UI=1 QUAT_DEMO=mountain|Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass (golden hour, sun 5.5° up; the scene turns the dusk exposure compensation off as an artistic choice)"
+  "mountain-forest|30|QUAT_NO_UI=1 QUAT_DEMO=mountain|Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass (golden hour, sun 5.5° up)"
   # Terrain edits (G19.1): a plinth flattened into a hillside, a gravel apron,
   # a garden patch and a dirt path with the grass mask cleared and smoothed.
   "terrain-edits|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/terrain_edits.json|Terrain edits: flattened plinth, painted path and garden, grass mask over the slope fade"
@@ -268,13 +268,13 @@ for row in "${SCENE_TABLE[@]}"; do
   echo "| \`$name\` | $status | ${elapsed} s | \`${scene_env:-(defaults)}\` |" >>"$summary"
 done
 
-# #211: the day must read as a day across rows (noon > sunset >= twilight
+# #211: the day must read as a day across rows (noon > sunrise, sunset >= twilight > night
 # in mean luma; scripts/check_capture_order.py, calibrated in
 # tests/scripts/check_capture_test.py). A failure is a bad capture of its own.
 if ! order_reason="$(python3 "$ROOT/scripts/check_capture_order.py" "$OUT/luma.tsv" 2>&1)"; then
   status="bad capture: ${order_reason#check_capture_order: }"
   printf '%s\t%s\t%s\t%s\n' "time-of-day-order" "$status" 0 \
-    "Mean luma must order noon > sunset >= twilight" >>"$results"
+    "Mean luma must order noon > sunrise, sunset >= twilight > night" >>"$results"
   echo "::error title=Screenshot time-of-day-order::$status"
   echo "| \`time-of-day-order\` | $status | 0 s | — |" >>"$summary"
   failed=1

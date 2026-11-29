@@ -327,3 +327,50 @@ TEST(GpuExposure, DuskCompensationDarkensTheWorldClockSunset) {
     ASSERT_OK(noon_plain);
     EXPECT_NEAR(std::log2(*noon_compensated / *noon_plain), 0.0F, 0.02F);
 }
+
+// #214 review: the eye adapts to the dusk compensation like to the
+// luminance. A time-of-day jump (time_set from noon to a world-clock sunset)
+// on a seeded meter eases the compensation in with the adaptation time
+// constant instead of stepping the exposure in one frame; a reset (a cut,
+// or every frame of a settled capture) applies it at once.
+TEST(GpuExposure, DuskCompensationAdaptsWithTheEye) {
+    QUAT_REQUIRE_GPU(g);
+    auto hdr = HdrImage::create(*g);
+    ASSERT_OK(hdr);
+    auto pass = r::ExposurePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(pass);
+    const float dusk_ev = r::photometry::k_default_dusk_compensation_ev;
+    const r::photometry::SunIllumination noon{64.6F, 3.0F, true};
+    const r::photometry::SunIllumination sunset{2.5F, 3.0F, true};
+    const float target =
+        dusk_ev *
+        r::photometry::dusk_weight(r::photometry::estimate_ambient_illuminance_lux(sunset));
+    ASSERT_LT(target, -0.3F);
+
+    r::ExposureMetering m;
+    m.dusk_compensation_ev = dusk_ev;
+    m.sun = noon;
+    m.reset = true;
+    ASSERT_OK(hdr->frame(*pass, 0.05F, 0.0F, m)); // seeded at noon: no compensation
+    EXPECT_NEAR(pass->state().dusk_ev(), 0.0F, 1e-4F);
+    const float noon_exposure = pass->exposure();
+
+    // time_set to sunset, one 0.1 s frame later: a tenth of a time constant.
+    m.reset = false;
+    m.sun = sunset;
+    constexpr float dt = 0.1F;
+    ASSERT_OK(hdr->frame(*pass, 0.05F, dt, m));
+    const float eased = target * (1.0F - std::exp(-dt / m.adaptation_tau));
+    EXPECT_NEAR(pass->state().dusk_ev(), eased, 0.01F);
+    EXPECT_NEAR(std::log2(pass->exposure() / noon_exposure), eased, 0.02F);
+
+    // Many time constants later it has arrived.
+    ASSERT_OK(hdr->frame(*pass, 0.05F, 100.0F, m));
+    EXPECT_NEAR(pass->state().dusk_ev(), target, 0.01F);
+
+    // A cut applies the compensation at once.
+    m.sun = noon;
+    m.reset = true;
+    ASSERT_OK(hdr->frame(*pass, 0.05F, dt, m));
+    EXPECT_NEAR(pass->state().dusk_ev(), 0.0F, 1e-4F);
+}
