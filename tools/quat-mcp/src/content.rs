@@ -51,6 +51,17 @@ pub fn render_document<S: Serialize>(name: &str, args: S) -> Result<String, mini
     TEMPLATES.get_template(name)?.render(args)
 }
 
+/// Render the `MiniJinja` template `source` with `args` (undefined
+/// variables are errors, as for the documents).
+///
+/// # Errors
+/// The template does not parse or refers to an argument `args` lacks.
+pub fn render_str<S: Serialize>(source: &str, args: S) -> Result<String, minijinja::Error> {
+    let mut env = Environment::new();
+    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    env.render_str(source, args)
+}
+
 /// The server instructions, listing the workflow `skills` and how this
 /// server offers them.
 #[must_use]

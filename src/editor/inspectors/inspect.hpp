@@ -8,7 +8,9 @@
 // calls from the directory (inspectors.cpp.in), so a new section is a new
 // file. The generic inspect<T> below finds the component on the entity and
 // draws its section header (ui::component_header) and, for editors that
-// declare `property_grid`, the label / value grid.
+// declare `property_grid`, the label / value grid. Its registration declares
+// the section's order, the sections it must follow (`after`), and its codec
+// component's icon: no central list holds any of them.
 //
 // ComponentInspector<T> members: `title`; `draw(registry, entity, T&)` or
 // `draw(registry, entity, T&, const InspectorState&)`. Optional: `codec`
@@ -19,6 +21,7 @@
 #include <cstdint>
 #include <functional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -99,20 +102,33 @@ bool inspect(panels::InspectorState& state, entt::registry& registry, entt::enti
 
 // One Inspector section, drawn for the selected entity in ascending `order`
 // (ties keep registration order). `draw` draws nothing when the entity lacks
-// the component.
+// the component. Everything about a section is declared in its own file:
+// the sections it must follow (`after`) and, when `name` is a codec
+// component, that component's icon in the Add Component list (null falls back
+// to a generic one). An entry without `draw` only declares an icon, for a
+// component the Inspector shows no section for.
 struct InspectorEntry {
-    std::string_view name{}; // the section's file stem (logs, tests)
-    std::int32_t     order = 0;
+    std::string_view              name{}; // the section's file stem (logs, tests)
+    std::int32_t                  order = 0;
+    std::vector<std::string_view> after{}; // sections drawn above this one
+    const char*                   icon = nullptr;
     std::function<void(panels::InspectorState&, entt::registry&, entt::entity)> draw{};
 };
 
 class InspectorRegistry {
 public:
+    // Adds `entry` in order. An order that contradicts an `after` (either
+    // way round) or a name added twice is recorded in violations(), and the
+    // entry is still added: the Inspector keeps working, the tests fail.
     void add(InspectorEntry entry);
     [[nodiscard]] std::span<const InspectorEntry> entries() const { return entries_; }
+    [[nodiscard]] std::span<const std::string> violations() const { return violations_; }
+    // The icon the entry named `codec` declares, or nullptr.
+    [[nodiscard]] const char* icon_for(std::string_view codec) const;
 
 private:
     std::vector<InspectorEntry> entries_;
+    std::vector<std::string>    violations_;
 };
 
 // The Inspector's sections: the engine's (inspectors/*.cpp) from the first call.
