@@ -29,6 +29,7 @@ metadata at the manifest's `builtin-baseline`.
 | `simdjson` | simdjson (fastgltf's JSON parser; glTF `extras`) | Apache-2.0 | https://github.com/simdjson/simdjson | linked |
 | `ktx` | KTX-Software (libktx, with the Basis Universal transcoder) | Apache-2.0, with component licences in its `LICENSES/` | https://github.com/KhronosGroup/KTX-Software | linked (the overlay port builds it without the non-open-source ETC decoder) |
 | `meshoptimizer` | meshoptimizer | MIT | https://github.com/zeux/meshoptimizer | linked |
+| `earcut-hpp` | earcut.hpp | ISC | https://github.com/mapbox/earcut.hpp | linked (header-only) |
 | `stb` | stb single-file libraries | MIT OR CC-PDDC | https://github.com/nothings/stb | linked |
 | `entt` | EnTT | MIT | https://github.com/skypjack/entt | linked |
 | `joltphysics` | Jolt Physics | MIT | https://github.com/jrouwe/JoltPhysics | linked |
@@ -60,6 +61,8 @@ in the archives. They include `protobuf` (BSD-3-Clause), `abseil`
 | ID | Component | Licence | Upstream | In the archives |
 |---|---|---|---|---|
 | `xegtao` | XeGTAO: `assets/shaders/gtao.slang` and `gtao_denoise.slang` are Slang ports of it | MIT | https://github.com/GameTechDev/XeGTAO | shader sources and compiled SPIR-V |
+| `mikktspace` | MikkTSpace, vendored in `src/geometry/vendor/mikktspace/` (altered: deterministic `cos` / `acos`, marked in the source) | Zlib | https://github.com/mmikk/MikkTSpace | linked |
+| `clipper2` | Clipper2 2.0.1, vendored in `src/geometry/vendor/clipper2/` (altered: deterministic `acos` / `sin` / `cos` / `atan2` in `clipper.offset.cpp`, marked in the source) | BSL-1.0 | https://github.com/AngusJohnson/Clipper2 | linked |
 
 ## Fonts and icons (`assets/fonts/`)
 

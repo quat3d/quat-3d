@@ -188,7 +188,10 @@ ShadowPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                                 VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     if (!params) return std::unexpected(params.error());
     out.setup_params_ = std::move(*params);
-    auto cascades = mapped_buffer(allocator, kCascadeBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    // TRANSFER_SRC: tests read the GPU-fitted cascades back.
+    auto cascades = mapped_buffer(
+        allocator, kCascadeBytes,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     if (!cascades) return std::unexpected(cascades.error());
     out.cascades_ = std::move(*cascades);
     const VkDevice vk = device.handle();
@@ -317,7 +320,9 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
     cull.camera = glm::vec3(glm::inverse(view.view)[3]);
     cull.cascades = out.cascades;
     cull.cascades_address = cascades_address_;
-    const CullReceiver receiver = cull_receiver(view.view, view.projection);
+    constexpr float margin_texels = cull_receiver_margin_texels(
+        static_cast<float>(shadow_map_size) / static_cast<float>(translucent_shadow_map_size));
+    const CullReceiver receiver = cull_receiver(view.view, view.projection, margin_texels);
     cull.receiver = &receiver;
     if (auto r = culler_.add_to_graph(graph, casters, cull); !r) {
         return std::unexpected(r.error());

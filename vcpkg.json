@@ -27,6 +27,7 @@
     "simdjson",
     "ktx",
     "meshoptimizer",
+    "earcut-hpp",
     "stb",
     "entt",
     "joltphysics",

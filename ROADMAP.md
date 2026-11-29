@@ -34,6 +34,9 @@ G/R/E work, in the order of
 P8 → G17.1 → G5.1 → G15.1 → G18.1 → R23.1 → R23.2 → G19.1 → R9.5 →
 G18.2/G18.3 → E1 → G6.1 → G11.1 → G17.2 → R25.1 → R25.2/R25.3 → R24 → R23.3.
 
+**R27 (vista terrain, owner request 2026-11-29)** runs in parallel with that
+chain on separate workers; it does not reorder it.
+
 ---
 
 ## S — Stability & quality *(current focus)*
@@ -165,15 +168,22 @@ JSON-RPC over loopback TCP to the engine.
     sampler, `camera.view`.
   - **A10.5** *(S each)*: animation state-machine params, audio bus mix,
     particle bursts, editor selection.
-- [ ] **A11 — MCP protocol upgrades** *(M–L)*: annotation audit (rule
-  test, `anthropic/maxResultSizeChars`); structured output (`outputSchema`)
-  for stable tools; resources, templates, resource links and completions;
-  subscriptions over the A10.1 event ring (legacy + `subscriptions/listen`);
-  engine jobs (`jobs.*`, progress, cancel) mapped to MCP tasks (SEP-2663)
-  and progress notifications; elicitation confirms for destructive tools
-  (MRTR + legacy, `confirm: true` fallback); icons; the test suite on
-  protocol 2025-11-25 and 2026-07-28. Roots / sampling / logging stay
-  unused (deprecated).
+- [ ] **A11 — MCP protocol upgrades** *(M–L)*: target MCP **2026-07-28**
+  (rmcp 3.12), still serving 2025-11-25 clients over `initialize`. Roots /
+  sampling / logging stay unused (deprecated in 2026-07-28). Three PRs:
+  - [x] **A11.1 Tool surface.** Annotation audit (one per-tool policy table,
+    a rule test, `anthropic/maxResultSizeChars` on large results);
+    structured output (`outputSchema` + `structuredContent`) for stable
+    tools; resources, resource templates, resource links and completions;
+    elicitation confirms for destructive tools (MRTR on 2026-07-28,
+    `elicitation/create` on 2025-11-25, `confirm: true` fallback); icons;
+    the end-to-end suite run on both protocol versions.
+  - [ ] **A11.2 Subscriptions** over the A10.1 event ring: resource updates
+    for subscribed `quat://` resources (legacy `resources/subscribe` +
+    `subscriptions/listen`).
+  - [ ] **A11.3 Jobs.** Engine `jobs.*` (list / get / cancel, progress) over
+    the existing background work (`project.build`, `profile.capture`, nav
+    bake), mapped to MCP tasks (SEP-2663) and progress notifications.
 - [ ] **A12 — Skills** *(M)*: quat-3d workflows as Agent Skills
   (research: [`docs/research/mcp-skills.md`](docs/research/mcp-skills.md)).
   - [x] **A12.1 Skills, serving, plugin.** `tools/quat-mcp/content/skills/`
@@ -269,7 +279,9 @@ JSON-RPC over loopback TCP to the engine.
       (`instanced_mesh.shadow_distance`). CPU reference + GPU tests.
     - [ ] R9.4.2 Instance LOD: distance / screen-size selection with a
       hysteresis band and a dithered crossfade, from R17.1's mesh LODs
-      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters.
+      (cooker LODs via meshoptimizer); a `shadow_lod` bias for casters; the
+      same dithered fade over the last metres of `shadow_distance`, which
+      cuts shadows off abruptly until then.
     - [ ] R9.4.3 Two-pass Hi-Z occlusion culling for the main view (Haar &
       Aaltonen 2015) on R12's pyramid (shared with R6).
     - [ ] R9.4.4 Far-cascade caching / staggered updates, if correct with
@@ -477,15 +489,25 @@ JSON-RPC over loopback TCP to the engine.
   [`docs/design/cozy-builder.md` §4.4](docs/design/cozy-builder.md#44-runtime-procedural-geometry-r23)).
   Generic: any game that builds meshes at runtime (builders, roads, rivers,
   destruction debris).
-  - [ ] **R23.1 Geometry kernel** (`engine_geometry`, CPU, deterministic,
-    no graphics dependency): Clipper2 polygon offset / booleans / repair,
+  - [x] **R23.1 Geometry kernel** (`engine_geometry`, CPU, deterministic,
+    no graphics dependency): Clipper2 polygon offset / booleans / repair
+    (vendored, so its round joins use the deterministic trig),
     earcut triangulation with holes, a weighted straight skeleton (own
     implementation; CGAL's is GPL) per Aichholzer et al. 1995, Felkel &
     Obdržálek 1998 with Eder / Held / Palfrader 2020's robustness lessons and
     Kelly & Wonka 2011 weights; profile sweeps along G18 frames, lofts,
     tapered extrusion; a `MeshData` builder (welding, crease normals,
     MikkTSpace tangents, box / planar / along-curve UVs, meshopt); seeded
-    procedural stone meshes. Fixture + fuzz property tests.
+    procedural stone meshes. Fixture + fuzz property tests. Bit-identical
+    across OSes, Clipper2 included (no FP contraction, deterministic trig,
+    golden hashes for meshes and polygon operations; bounded work per call;
+    [`docs/geometry.md`](docs/geometry.md)). R23 ships as two PRs: R23.1
+    first, then R23.2. Sweeps take polylines with rotation-minimising
+    frames until G18 (#131) lands; the `engine_spline` adapter is a G18
+    follow-up (TODO in `sweep.hpp`). The optional simplified LOD is left to
+    R23.2's upload path. Follow-up: a real work budget in the skeleton (a
+    cap on total vertex scans, so a non-converging input fails in fixed
+    milliseconds rather than at the `64·V` event guard).
   - [ ] **R23.2 Dynamic meshes.** `DynamicMesh` component + a
     `DynamicMeshStore` service: CPU `MeshData` uploaded through a staging
     ring with a per-frame byte budget, swapped at a frame boundary (old mesh
@@ -559,6 +581,52 @@ JSON-RPC over loopback TCP to the engine.
     and grass flattened under snow. *(needs R25.1, R13.1 #64, G19.1)*
   - [ ] **R25.4 Frozen water**: ice and frost on water below 0 °C. *(needs
     R16)*
+
+- [ ] **R27 — Vista terrain** *(owner request 2026-11-29: procedural terrain
+  that reads like a real mountain range from the air: kilometre-scale
+  eroded relief to a 30+ km horizon, layered rock, rule-based snow,
+  ecological forests, deep aerial perspective).* Runs in parallel with the
+  G16 chain; touches no SDK API the builder depends on. Each sub-item ships a
+  CI screenshot (`vista`, `vista-valley`, plus its own) for visual QA.
+  - [ ] **R27.1 Multi-scale synthesis + erosion.** Hierarchical world
+    generation: a whole-world low-resolution pass (continental shape, uplift
+    mask, ridge lines) refined per tile with ridged multifractal + domain
+    warp and derivative-aware ("erosion-like") noise, then GPU hydraulic
+    erosion (virtual-pipe model: Mei, Decaudin & Hu 2007; Šťava et al. 2008)
+    and stream-power uplift/erosion for large-scale drainage (Cordonnier et
+    al. 2016; Schott et al. 2023) plus thermal talus, run coarse-to-fine so
+    channels stay continuous across tiles. Relief up to ~3 km. Exports
+    flow, sediment/deposition, wear and curvature maps for R27.3/R27.6.
+    The CPU generator stays the deterministic reference (seams, physics,
+    tests); GPU vs CPU agree within a stated tolerance. *(builds on R10.2)*
+  - [ ] **R27.2 Far-field terrain LOD.** CDLOD (Strugar 2009) quadtree over
+    a streamed heightmap pyramid with vertex morphing, GPU-driven node
+    selection and culling, camera-relative precision, and a coarse far-field
+    ring out to ≥ 30 km fed by R27.1's whole-world pass. Near tiles keep
+    full detail and physics height fields; far rings are render-only.
+  - [ ] **R27.3 Vista material rules on R26's layered material.** R26.1
+    (#150) already provides the layered terrain material (slope, altitude,
+    curvature, flow, height blending, triplanar, hex tiling, macro
+    variation). R27.3 extends it rather than replacing it: feed R27.1's
+    deposition, wear and flow maps into the layer rules (scree and talus in
+    deposition zones, exposed bedrock where wear is high), add strata colour
+    bands on bedrock and an aspect term with wind-drift noise for snow, and
+    add an `alpine_vista` preset tuned against the owner's reference.
+  - [ ] **R27.4 Aerial perspective + height fog.** Hillaire 2020 camera
+    aerial-perspective froxel LUT (in-scattering + transmittance) applied to
+    all opaque and transparent surfaces in the lighting / forward passes,
+    exponential height fog with sun in-scattering, consistent with the sky
+    LUTs and R22 night sky and the photometric units of #127.
+  - [ ] **R27.5 Terrain lighting at range.** Heightfield self-shadowing
+    beyond the CSM range (horizon angles per texel, Timonen & Westerholm
+    2010, or a far terrain shadow map), heightfield sky visibility / ambient
+    occlusion for valleys and gullies, both blended with CSM and GTAO.
+  - [ ] **R27.6 Ecological vegetation distribution.** Forest and meadow
+    placement from moisture (flow), altitude tree line, slope, aspect and
+    soil depth with clustered density and competition (GDC 2017, van
+    Muijden, *GPU-based procedural placement in Horizon Zero Dawn*;
+    Cordonnier et al. 2017), feeding R9.2 scatter on the GPU; octahedral
+    impostors (R14) so whole forests render to the horizon.
 
 ## P — Platforms & shipping
 
