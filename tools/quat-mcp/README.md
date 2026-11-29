@@ -170,6 +170,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `camera_rig_get` / `camera_rig_set` / `camera_rig_frame` | `camera.rig.*` | Read, drive (optionally snapping) or frame an entity's orbit / strategy camera rig |
 | `spline_get` / `spline_set` / `spline_sample` / `spline_closest` / `spline_crossings` / `spline_offset` | `spline.*` | Read, edit and query an entity's spline (samples with frames, closest point, crossings, offsets) |
 | `spline_network` / `spline_fit` | `spline.network` / `spline.fit` | A curve network's junction graph; fit a drawn stroke into a spline |
+| `scatter_stroke` / `scatter_undo` / `scatter_info` | `scatter.*` | Paint and undo seeded scatter-brush strokes; read what a scatter or brush generated |
 | `input_actions` / `input_inject` / `input_bind` / `input_context` | `input.*` | List input actions and contexts; make an action read a value for N frames (playtests); rebind (saved per user); push / pop contexts |
 | `screenshot` | `render.screenshot` | The viewport (or an explicit camera, leaving the viewport alone) as an MCP **image** (PNG) plus a caption |
 | `asset_list_models` / `asset_spawn_model` | `asset.*` | Find and spawn glTF models |
@@ -306,7 +307,8 @@ with `server/discover`, and 2025-11-25 clients (and older) with the
   `scene_create`, `scene_destroy`, `scene_clear`, `scene_save`,
   `scene_load`, `world_ground_height`, `terrain_status`,
   `physics_get_gravity`, `physics_set_gravity`, `script_list`,
-  `shader_list`, `events_poll`, `project_build_status`. A reply that no
+  `shader_list`, `events_poll`, `project_build_status`, `scatter_stroke`,
+  `scatter_undo`, `scatter_info`. A reply that no
   longer matches its schema (an engine of another version) is a tool error
   that says so.
 - **Resource links.** `scene_create` and `asset_spawn_model` link to the new

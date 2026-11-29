@@ -27,6 +27,7 @@ param_groups! {
     post,
     profile,
     project,
+    scatter,
     script,
     season,
     shader,
