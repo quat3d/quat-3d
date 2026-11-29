@@ -64,7 +64,7 @@ namespace {
                            : 0.0F;
     for (std::size_t l = 1; l < o.lod_count; ++l) {
         const std::size_t target = target_index_count(lod0.size(), o.lod_ratio[l]);
-        const std::vector<std::uint8_t> keep = choose_elements(elements, lod0.size(), target);
+        const std::vector<std::uint8_t> keep = choose_elements(elements, lod0, target);
         std::vector<std::uint32_t> level = kept_triangles(lod0, elements, keep);
         const float growth = element_growth(lod0.size(), level.size());
         if (growth > 1.0F) {

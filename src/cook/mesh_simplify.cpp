@@ -155,23 +155,27 @@ bool is_aggregate(const Elements& e, std::size_t index_count) {
                k_element_triangles;
 }
 
-std::vector<std::uint8_t> choose_elements(const Elements& e, std::size_t index_count,
+std::vector<std::uint8_t> choose_elements(const Elements& e,
+                                          std::span<const std::uint32_t> indices,
                                           std::size_t target) {
-    const float keep_share = static_cast<float>(target) / static_cast<float>(index_count);
     std::vector<std::uint8_t> keep(e.count, 0);
-    std::size_t first_choice = 0; // the element kept when the draw keeps none
-    float lowest = 2.0F;
-    bool any = false;
-    for (std::size_t i = 0; i < e.count; ++i) {
-        const float h = element_hash(e.lowest_vertex[i]);
-        keep[i] = h < keep_share ? 1 : 0;
-        any = any || keep[i] != 0;
-        if (h < lowest) {
-            lowest = h;
-            first_choice = i;
-        }
+    if (e.count == 0) return keep;
+    std::vector<std::size_t> triangles(e.count, 0);
+    for (std::size_t t = 0; t + 2 < indices.size(); t += 3) ++triangles[e.element_of[indices[t]]];
+    std::vector<std::uint32_t> order(e.count);
+    std::iota(order.begin(), order.end(), 0U);
+    std::vector<float> hash(e.count);
+    for (std::size_t i = 0; i < e.count; ++i) hash[i] = element_hash(e.lowest_vertex[i]);
+    std::sort(order.begin(), order.end(), [&hash](std::uint32_t a, std::uint32_t b) {
+        return hash[a] != hash[b] ? hash[a] < hash[b] : a < b;
+    });
+    // At least one element survives (the draw never goes empty).
+    std::size_t kept = 0;
+    for (const std::uint32_t i : order) {
+        if (kept > 0 && kept * 3 >= target) break;
+        keep[i] = 1;
+        kept += triangles[i];
     }
-    if (!any && e.count > 0) keep[first_choice] = 1;
     return keep;
 }
 
@@ -289,7 +293,7 @@ std::size_t simplify_triangles(std::vector<std::uint32_t>& indices, Stream& posi
     if (is_aggregate(elements, indices.size())) {
         // Thinned in place: kept elements grow about their centre, except
         // those with a vertex another primitive also uses.
-        const std::vector<std::uint8_t> keep = choose_elements(elements, indices.size(), target);
+        const std::vector<std::uint8_t> keep = choose_elements(elements, indices, target);
         std::vector<std::uint32_t> out = kept_triangles(indices, elements, keep);
         const float growth = element_growth(indices.size(), out.size());
         const ElementShape shape = element_shapes(elements, positions);

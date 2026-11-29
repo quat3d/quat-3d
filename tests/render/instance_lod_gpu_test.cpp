@@ -23,6 +23,7 @@
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/renderer/csm.hpp"
 #include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/grass_pass.hpp"
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/instance_cull.hpp"
 #include "engine/renderer/instance_cull_pass.hpp"
@@ -371,6 +372,77 @@ TEST(GpuInstanceLod, CrossfadeCoversEveryPixelOnce) {
     ASSERT_GT(covered, 1000U);
     EXPECT_EQ(reference->bytes, settled->bytes);
     EXPECT_EQ(reference->bytes, mid->bytes);
+}
+
+// Grass drawn after the GBuffer must not depend on its LOD buckets. On
+// lavapipe a plain vkCmdDrawIndexedIndirect recorded after a
+// vkCmdDrawIndexedIndirectCount inherited that draw's count buffer: an empty
+// fading bucket (count 0, the usual case) made the cinematic grass vanish
+// (rhi/driver_info.hpp indirect_count_state_is_per_draw).
+TEST(GpuInstanceLod, GrassAfterAnEmptyFadingBucketStillDraws) {
+    QUAT_REQUIRE_GPU(g);
+    if (!g->device.indirect_caps().first_instance) GTEST_SKIP() << "no drawIndirectFirstInstance";
+    auto box = unit_box(*g, false);
+    ASSERT_OK(box);
+    add_levels(*box, 3, false);
+    auto grey = occ::upload_grey(*g);
+    ASSERT_OK(grey);
+    // One keyed box up in the sky corner (it never covers the grass).
+    r::InstancedDrawList list;
+    r::InstancedDraw d;
+    d.mesh = &*box;
+    d.material = &*grey;
+    d.instance_count = 1;
+    list.instances.push_back(r::make_instance_data(
+        glm::translate(glm::mat4(1.0F), glm::vec3(10.0F, 6.0F, 5.0F))));
+    r::set_lod_key(list.instances[0], 0, 1);
+    list.draws.push_back(d);
+
+    auto grass = r::GrassPass::create(g->device, g->allocator, g->cache, g->transfer,
+                                      g->shader_dir, 1);
+    ASSERT_OK(grass);
+    constexpr VkExtent2D extent{96, 96};
+    r::GrassFrame frame;
+    frame.settings.terrain_only = false;
+    frame.camera = glm::vec3(0.0F, 1.2F, 0.0F);
+    glm::mat4 proj = glm::perspective(glm::radians(70.0F), 1.0F, 0.1F, 200.0F);
+    proj[1][1] *= -1.0F;
+    frame.cull_view_proj = frame.draw_view_proj =
+        proj * glm::lookAt(frame.camera, glm::vec3(10.0F, 0.0F, 0.0F), glm::vec3(0.0F, 1.0F, 0.0F));
+    frame.time_s = 2.0F;
+
+    // Pixels the grass covers in the lower quarter (the box is far above).
+    const auto grass_pixels = [&](const r::LodSettings& lod) -> std::expected<std::size_t, Error> {
+        auto mesh = r::MeshPass::create(
+            g->device, g->allocator, g->cache, g->transfer, g->shader_dir,
+            std::make_shared<r::InstanceLodHistory>(g->device.handle(), g->allocator));
+        if (!mesh) return std::unexpected(mesh.error());
+        mesh->set_lod(lod, 1);
+        rhi::TransientImagePool pool(g->device, g->allocator);
+        rhi::RenderGraph graph(pool);
+        auto gbuffer = mesh->add_to_graph(graph, extent, frame.draw_view_proj, list);
+        if (!gbuffer) return std::unexpected(gbuffer.error());
+        auto out = grass->add_to_graph(graph, 0, frame, &*gbuffer, extent);
+        if (!out) return std::unexpected(out.error());
+        auto img = quat::test::render_to_host(*g, graph, gbuffer->albedo, extent, 4);
+        if (!img) return std::unexpected(img.error());
+        std::size_t covered = 0;
+        for (std::uint32_t y = extent.height * 3 / 4; y < extent.height; ++y) {
+            for (std::uint32_t x = 0; x < extent.width; ++x) covered += img->rgba8(x, y).a > 0;
+        }
+        return covered;
+    };
+    r::LodSettings off;
+    off.enabled = false;
+    r::LodSettings fading; // crossfade on: the fading half is drawn (and empty)
+    fading.crossfade_frames = 8;
+    auto reference = grass_pixels(off);
+    ASSERT_OK(reference);
+    ASSERT_GT(*reference, static_cast<std::size_t>(extent.width) * (extent.height / 4) / 4)
+        << "the grass must cover the ground";
+    auto with_lod = grass_pixels(fading);
+    ASSERT_OK(with_lod);
+    EXPECT_EQ(*with_lod, *reference);
 }
 
 } // namespace

@@ -122,11 +122,15 @@ struct Elements {
 // About `ratio` of `index_count`, a whole number of triangles (at least one).
 [[nodiscard]] std::size_t target_index_count(std::size_t index_count, float ratio);
 
-// Stochastic thinning: the elements kept to reach about `target` of
-// `indices` (one flag per element). The choice thresholds a fixed hash per
-// element, so a smaller target keeps a subset of a larger one's elements.
+// Stochastic thinning: the elements kept to reach about `target` indices of
+// `indices` (one flag per element). Elements are ranked by a fixed hash and
+// kept in rank order until their triangles reach the target, so a smaller
+// target keeps a subset of a larger one's elements, and each level gets its
+// share of whatever elements are present — also after an earlier thinning
+// with the same hash (`--simplify` before `--lods`), whose survivors all
+// hash low and would all pass an absolute threshold.
 [[nodiscard]] std::vector<std::uint8_t> choose_elements(const Elements& elements,
-                                                        std::size_t index_count,
+                                                        std::span<const std::uint32_t> indices,
                                                         std::size_t target);
 // The triangles of `indices` whose element is kept.
 [[nodiscard]] std::vector<std::uint32_t> kept_triangles(std::span<const std::uint32_t> indices,

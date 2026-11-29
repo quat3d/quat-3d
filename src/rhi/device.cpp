@@ -451,7 +451,10 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     features12.bufferDeviceAddress = VK_TRUE;
     features12.drawIndirectCount = supported12.drawIndirectCount;
-    dev.indirect_caps_.count = supported12.drawIndirectCount == VK_TRUE;
+    // The feature stays enabled; only its use is withheld on a driver whose
+    // count state leaks into later plain indirect draws (driver_info.hpp).
+    dev.indirect_caps_.count =
+        supported12.drawIndirectCount == VK_TRUE && indirect_count_state_is_per_draw(dev.driver_);
     // Only chain the descriptor-buffer feature struct when the extension is
     // actually enabled; requesting it otherwise is a spec violation.
     features12.pNext = candidate.has_descriptor_buffer ? &db_features : nullptr;

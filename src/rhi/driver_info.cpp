@@ -85,4 +85,8 @@ bool swapchain_format_views_track_images(const DriverInfo& driver) {
            driver.driver_version >= moltenvk_version(1, 4, 3);
 }
 
+bool indirect_count_state_is_per_draw(const DriverInfo& driver) {
+    return driver.driver_id != VK_DRIVER_ID_MESA_LLVMPIPE;
+}
+
 } // namespace engine::rhi

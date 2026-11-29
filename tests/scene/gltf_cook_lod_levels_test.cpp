@@ -265,6 +265,27 @@ TEST(GltfCookLodLevels, LevelsComposeWithSimplify) {
     EXPECT_EQ(stats->lod_triangles[3], 0U);
 }
 
+TEST(GltfCookLodLevels, FoliageLevelsShrinkAfterSimplify) {
+    // The Poly Haven foliage is cooked `--simplify 0.15 --lods 4`: the
+    // in-place thinning keeps the cards whose hash is lowest, and the levels
+    // must still take their share of those survivors (an absolute hash
+    // threshold kept all of them at 0.5 and 0.25 of LOD 0).
+    quat::test::TempDir dir("gltf-lod-levels-leaves-simplify");
+    const quat::test::LodGeometry g = quat::test::leaves();
+    const fs::path src = quat::test::write_gltf(dir.path(), g, "MASK");
+    engine::cook::CookOptions o = lod_options(4);
+    o.meshes.simplify_ratio = 0.15F;
+    auto stats = engine::cook::cook_gltf(src, dir.path() / "leaves.glb", o);
+    ASSERT_OK(stats);
+    const double lod0 = static_cast<double>(stats->lod_triangles[0]);
+    EXPECT_NEAR(lod0, 0.15 * static_cast<double>(g.indices.size() / 3), 0.03 * lod0 + 4.0);
+    for (std::size_t l = 1; l < 4; ++l) {
+        const double want = lod0 * static_cast<double>(o.meshes.lod_ratio[l]);
+        EXPECT_NEAR(static_cast<double>(stats->lod_triangles[l]), want, 0.1 * want + 4.0)
+            << "level " << l;
+    }
+}
+
 TEST(GltfCookLodLevels, LodCountOutOfRangeIsRejected) {
     quat::test::TempDir dir("gltf-lod-levels-range");
     const fs::path src = quat::test::write_gltf(dir.path(), quat::test::hill(16), "OPAQUE");
