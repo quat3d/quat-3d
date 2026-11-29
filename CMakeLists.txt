@@ -43,7 +43,7 @@ if(ENGINE_VALIDATE_SHADERS)
 endif()
 
 project(quat_3d
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Modular data-driven C++23 game engine"
     LANGUAGES CXX)
 

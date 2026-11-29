@@ -8,11 +8,11 @@ ships with an editor for building scenes. The long-term goal is an engine you
 can ship real games with — including on Steam — and that AI assistants can
 drive directly to build and debug worlds from a prompt.
 
-> **Project status:** v0.1.0 is the first release. The core engine
+> **Project status:** v0.2.0 is the latest release. The core engine
 > (rendering, animation, physics, terrain, NPCs, basic multiplayer, audio,
 > Lua scripting, editor) works on Linux, Windows and macOS, AI assistants can
 > drive it over the Model Context Protocol, and games made with it can be
-> packaged. See [Roadmap](#roadmap) and [`docs/STATUS.md`](docs/STATUS.md)
+> packaged. v0.2.0 adds a night sky, seasons, splines and a geometry kernel. See [Roadmap](#roadmap) and [`docs/STATUS.md`](docs/STATUS.md)
 > for what is in progress right now.
 
 ## Screenshots
