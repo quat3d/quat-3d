@@ -203,7 +203,8 @@ bool erode_grid(std::vector<float>& heights_m, std::uint32_t resolution, float c
 // `world` (world_map_for(params.vista)). Called by generate() for
 // Synthesis::vista; exposed so a caller holding the world map (the GPU
 // backend's CPU fallback, tests) can skip the cache.
-[[nodiscard]] Heightmap generate_vista(const TerrainParams& params, const WorldMap& world,
+[[nodiscard]] Heightmap generate_vista(const TerrainParams& params,
+                                       const std::shared_ptr<const WorldMap>& world,
                                        const std::atomic<bool>* cancel = nullptr);
 
 } // namespace engine::terrain

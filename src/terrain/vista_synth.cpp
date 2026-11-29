@@ -140,18 +140,31 @@ VistaShape vista_shape(const TerrainParams& params, const WorldMap& world) {
     return k;
 }
 
-std::uint32_t vista_halo(std::uint32_t resolution) {
-    return std::max((resolution - 1) / 8, 4U);
+VistaBlockLayout vista_block_layout(std::uint32_t tile_resolution) {
+    VistaBlockLayout l;
+    l.tile_resolution = std::max(tile_resolution, 3U);
+    l.overlap = std::max((l.tile_resolution - 1) / 8, 2U);
+    l.margin = std::max(l.overlap / 2, 2U);
+    l.block_resolution = l.tile_resolution + 2 * (l.overlap + l.margin);
+    l.half = static_cast<std::int32_t>((l.block_resolution - 1) / 2);
+    return l;
 }
 
-float vista_seam_fade(std::int32_t x, std::int32_t z, std::uint32_t resolution) {
-    // Zero on the 2 outermost texels (so a border texel's 3x3 neighbourhood
-    // is pure base field in both tiles: curvature agrees too), then a ramp
-    // over 2% of the tile (at least 4 texels).
-    const auto last = static_cast<std::int32_t>(resolution) - 1;
-    const std::int32_t edge = std::min(std::min(x, z), std::min(last - x, last - z)) - 2;
-    const float band = std::max(static_cast<float>(resolution) * 0.02F, 4.0F);
-    return glm::clamp(static_cast<float>(edge) / band, 0.0F, 1.0F);
+float vista_block_weight(std::int32_t x, const VistaBlockLayout& l) {
+    // a: 0 before the zone, 1 after it; the zone is centred on the tile's
+    // middle texel. Exact at both ends (0 and 1), so a tile edge takes its
+    // edge blocks with weight exactly 1.
+    const auto middle = static_cast<std::int32_t>((l.tile_resolution - 1) / 2);
+    const auto start = middle - static_cast<std::int32_t>(l.overlap);
+    const float a = glm::clamp(static_cast<float>(x - start) /
+                                   static_cast<float>(2 * l.overlap),
+                               0.0F, 1.0F);
+    return a * a * (3.0F - 2.0F * a);
+}
+
+glm::ivec2 vista_block_centre(const TerrainParams& params, glm::ivec2 corner) {
+    const auto last = static_cast<std::int32_t>(std::max(params.resolution, 3U) - 1);
+    return world_texel(params, corner * last);
 }
 
 namespace detail {

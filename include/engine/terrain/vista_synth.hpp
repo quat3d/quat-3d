@@ -3,8 +3,8 @@
 // Vista tile refinement (ROADMAP R26.1; docs/terrain-synthesis.md): the
 // pre-erosion height of a vista tile texel — the world map's height plus
 // derivative-damped ridged detail plus the gully filter — as a pure function
-// of the world texel lattice index, so neighbouring tiles agree exactly on
-// their shared edge. The evaluation itself is private to the generator
+// of the world texel lattice index; and the layout of the shared erosion
+// blocks that keep eroded tiles continuous. The evaluation itself is private to the generator
 // (src/terrain/vista_eval.hpp); assets/shaders/lib/terrain_vista.slang
 // mirrors it op for op.
 
@@ -47,13 +47,40 @@ struct VistaShape {
 };
 [[nodiscard]] VistaShape vista_shape(const TerrainParams& params, const WorldMap& world);
 
-// Halo of a vista tile's erosion domain, texels on each side.
-[[nodiscard]] std::uint32_t vista_halo(std::uint32_t resolution);
+// --- Erosion blocks ----------------------------------------------------------
+//
+// Grid erosion is not local, so a tile eroded on its own disagrees with its
+// neighbour at the shared edge. Vista tiles erode in shared blocks instead:
+// square domains centred on the tile *corners* (a lattice staggered half a
+// tile from the tiles), each block_resolution texels on a side. A tile texel
+// is the blend of the 4 blocks around the tile's corners with separable
+// smooth weights that sum to exactly 1 (a C1 partition of unity: s(a) and
+// 1 - s(a), s the cubic smoothstep), changing over the middle `overlap` x 2
+// texels of the tile and reaching 0 `margin` texels inside each block's
+// border, where a finite domain's boundary effects live. Every block is a
+// pure function of world coordinates and is shared by the 4 tiles around
+// its centre, so:
+//   * on a tile edge only the 2 blocks on that edge contribute (weight 1
+//     across the edge): neighbouring tiles compute the same bits;
+//   * nothing fades back to un-eroded ground: channels run across borders;
+//   * a streamed window erodes each block once ((n + 1)^2 blocks for n^2
+//     tiles; TerrainStreamer + the block cache).
+struct VistaBlockLayout {
+    std::uint32_t tile_resolution = 0;
+    std::uint32_t overlap = 0;          // half-width of the blend zone, texels
+    std::uint32_t margin = 0;           // block texels beyond the zone's far end
+    std::uint32_t block_resolution = 0; // tile_resolution + 2 (overlap + margin)
+    std::int32_t  half = 0;             // (block_resolution - 1) / 2: centre texel
+};
+[[nodiscard]] VistaBlockLayout vista_block_layout(std::uint32_t tile_resolution);
 
-// Tile-local erosion weight of a vista tile at texel (x, z) (may lie in the
-// halo, outside [0, resolution)): 0 on the outer border band of the tile
-// (and beyond), ramping to 1 inside. Narrower than grid_erosion_fade: the
-// halo already makes neighbours' erosion agree near the border.
-[[nodiscard]] float vista_seam_fade(std::int32_t x, std::int32_t z, std::uint32_t resolution);
+// Weight of the far block (the one centred on texel tile_resolution - 1) at
+// tile texel x along one axis; the near block (centred on texel 0) weighs
+// exactly 1 minus it. 0 at x = 0, 1 at x = tile_resolution - 1.
+[[nodiscard]] float vista_block_weight(std::int32_t x, const VistaBlockLayout& layout);
+
+// World texel lattice index of the centre of the block on corner (cx, cz)
+// (each 0 or 1) of params.world_tile.
+[[nodiscard]] glm::ivec2 vista_block_centre(const TerrainParams& params, glm::ivec2 corner);
 
 } // namespace engine::terrain

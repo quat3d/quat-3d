@@ -10,6 +10,7 @@ add_library(engine_terrain STATIC
     streamer.cpp
     talus_relax.cpp
     threads.cpp
+    vista_blocks.cpp
     vista_generate.cpp
     vista_synth.cpp
     world_map.cpp

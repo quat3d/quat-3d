@@ -23,10 +23,11 @@
 //                         > 0.5 concave (gullies, valley floors),
 //                         < 0.5 convex (ridges, crests). Laplacian in 1/m.
 //
-// Seams: deposition and wear fade to 0 over the same border band as the
-// erosion (vista_seam_fade), flow there is the world drainage alone, and the
-// curvature of the outermost texels sees only the pure base field, so
-// neighbouring tiles agree on their shared edge.
+// Seams: the eroded heights and simulated water of a tile are blends of the
+// erosion blocks it shares with its neighbours (vista_synth.hpp), and the
+// pre-erosion field and world drainage are pure functions of world
+// coordinates, so every channel agrees on a shared edge — curvature too, as
+// the blocks also cover the texel beyond the edge its stencil reads.
 
 #include <cstddef>
 #include <cstdint>

@@ -299,7 +299,7 @@ Heightmap generate(const TerrainParams& params, const std::atomic<bool>* cancel)
     if (params.synthesis == Synthesis::vista) {
         const std::shared_ptr<const WorldMap> world = world_map_for(params.vista, cancel);
         if (!world) return {};
-        return generate_vista(params, *world, cancel);
+        return generate_vista(params, world, cancel);
     }
     Heightmap map;
     map.resolution = glm::max(params.resolution, 2U);
