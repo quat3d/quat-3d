@@ -147,6 +147,12 @@ ground or from a camera kilometres up:
   the sun's, so moonlit valleys keep a faint haze. #127's night-sky floor
   joins it when #127 lands (its sky-view push carries it).
 
+Cost: the volume is one 32x32 dispatch of 64 steps whatever the resolution.
+On lavapipe (4 vCPU Xeon @ 2.1 GHz) it takes 1.1 ms without height fog and
+1.7 ms with it (median of 12, submit and wait included). On a current GPU
+that is a few hundredths of a millisecond (Hillaire 2020 reports 0.04 ms).
+Transparents and particles add trilinear fetches per fragment or vertex.
+
 CPU reference: `engine/renderer/atmosphere_reference.hpp` integrates the
 same air and fog along a ray in double precision. It takes any light field:
 the analytic transmittance, or the device's read-back LUTs.
