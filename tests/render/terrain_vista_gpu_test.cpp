@@ -77,7 +77,9 @@ constexpr float k_eroded_max_m = 0.05F;
 run(quat::test::GpuContext& g, r::TerrainVistaSynth& synth, int* frames = nullptr) {
     std::map<std::uint64_t, r::TerrainVistaSynth::Result> out;
     int count = 0;
-    while (!synth.idle() && count < 20'000) {
+    // By time, not frames: the world builds on a worker thread.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while (!synth.idle() && std::chrono::steady_clock::now() < deadline) {
         synth.tick();
         rhi::RenderGraph graph;
         EXPECT_OK(synth.add_to_graph(graph));
@@ -89,6 +91,7 @@ run(quat::test::GpuContext& g, r::TerrainVistaSynth& synth, int* frames = nullpt
         }
         ++count;
     }
+    EXPECT_TRUE(synth.idle()) << "requests still pending after 120 s";
     if (frames != nullptr) *frames = count;
     return out;
 }
@@ -270,7 +273,11 @@ TEST(GpuTerrainVista, EditsApplyOnGpuVistaTilesAcrossAShapeChange) {
     const auto synthesize_tile = [&](const t::TerrainParams& p) {
         EXPECT_TRUE(src.supports(p));
         std::future<t::Heightmap> f = src.generate(p, {});
-        for (int frame = 0; frame < 2000 && f.wait_for(0s) != std::future_status::ready; ++frame) {
+        // By time, not frames: the world builds on a worker thread while
+        // the frames stay nearly empty.
+        const auto deadline = std::chrono::steady_clock::now() + 120s;
+        while (f.wait_for(0s) != std::future_status::ready &&
+               std::chrono::steady_clock::now() < deadline) {
             src.tick();
             rhi::RenderGraph graph;
             src.add_to_graph(graph);
@@ -279,7 +286,10 @@ TEST(GpuTerrainVista, EditsApplyOnGpuVistaTilesAcrossAShapeChange) {
                                                   [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
             src.tick();
         }
-        EXPECT_EQ(f.wait_for(0s), std::future_status::ready);
+        if (f.wait_for(0s) != std::future_status::ready) {
+            ADD_FAILURE() << "the GPU tile source did not deliver within 120 s";
+            return t::Heightmap{};
+        }
         return f.get();
     };
     const auto pad_height = [](const t::Heightmap& m) {
