@@ -90,15 +90,20 @@ TEST_F(GrassCodec, RoundTripsEveryField) {
 
 // Seasons (R25.2): exactly four dryness keys in [0, 1]; nothing changes on error.
 TEST_F(GrassCodec, SeasonDrynessIsFourKeysInRange) {
+    // Author the component first: a rejected update must leave it as it was.
+    ASSERT_OK(apply({{"season_dryness", {0.0, 0.25, 0.5, 0.75}}}));
     const auto before = grass().season_dryness;
     for (const json& bad : {json::array({0.1, 0.2}), json::array({0, 0.5, 2, 1}),
                             json::array({0, 0.5, "x", 1}), json("dry")}) {
-        auto r = apply({{"season_dryness", bad}});
-        ASSERT_FALSE(r) << bad.dump();
-        EXPECT_NE(r.error().message.find("season_dryness"), std::string::npos) << r.error().message;
+        const auto result = apply({{"season_dryness", bad}});
+        ASSERT_FALSE(result) << bad.dump();
+        EXPECT_NE(result.error().message.find("season_dryness"), std::string::npos) << result.error().message;
+        ASSERT_TRUE(r.all_of<s::Grass>(e)) << "a rejected update removed the component: " << bad.dump();
         EXPECT_EQ(grass().season_dryness, before) << bad.dump();
     }
     EXPECT_FALSE(apply({{"spring_freshness", 3}}));
+    ASSERT_TRUE(r.all_of<s::Grass>(e));
+    EXPECT_FLOAT_EQ(grass().spring_freshness, engine::renderer::GrassSettings{}.spring_freshness);
 }
 
 TEST_F(GrassCodec, ColoursAcceptSrgbHexAndStoreLinear) {
