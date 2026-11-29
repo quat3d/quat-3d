@@ -292,13 +292,6 @@ jobs:
   # artifact. The only job with a write token; it runs no build output, and
   # never for fork PRs. Runs also when the linux job failed (a bad capture is
   # exactly what needs looking at).
-  #
-  # No concurrency group: a group holds one running and one pending job and
-  # cancels any older pending one, which dropped most PRs' publishes while
-  # runs overlapped. Concurrent publishes are safe without it: each commits
-  # on the branch tip it fetched and pushes without force, so a push that
-  # lost the race is rejected and the script re-applies its run on the new
-  # tip (scripts/ci-publish-screenshots.sh).
   publish-screenshots:
     name: Publish screenshots
     needs: linux
@@ -310,6 +303,15 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+    # One group per PR / branch, not one for the whole repository: GitHub keeps
+    # at most one *pending* job per concurrency group, so a shared group made
+    # each new publish replace (cancel) another PR's waiting one. Publishes of
+    # different PRs may run at once: scripts/ci-publish-screenshots.sh only
+    # appends commits and re-applies its run on the new tip when a push loses
+    # a race. Within one PR a newer head's publish supersedes the older one.
+    concurrency:
+      group: ci-screenshots-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
     steps:
       # Keeps the job token as the git credential: the publish script pushes
       # with it.
@@ -563,8 +565,12 @@ jobs:
             echo "== GPU tests on MoltenVK $tag ($icd)"
             VK_ICD_FILENAMES="$icd" ctest --test-dir build/macos-release -R engine_tests_gpu -V \
               --timeout 900 > "$RUNNER_TEMP/gpu-$tag.log" 2>&1 || status=1
-            grep -E '^\[ *(FAILED|PASSED) *\]|mvk-error|pipeline creation failed' \
-              "$RUNNER_TEMP/gpu-$tag.log" | head -n 100
+            log="$RUNNER_TEMP/gpu-$tag.log"
+            # Test summary first; MoltenVK errors counted and de-duplicated
+            # (a failed shader repeats one error per pipeline).
+            grep -E '^[0-9]*:? *\[ *(FAILED|PASSED) *\]' "$log" | head -n 60
+            echo "mvk-error lines: $(grep -c 'mvk-error' "$log")"
+            grep -E 'mvk-error|error: ' "$log" | sed 's/^[0-9]*: //' | sort | uniq -c | sort -rn | head -n 15
           done
           exit "$status"
 
@@ -625,6 +631,11 @@ jobs:
 
       - name: Tests
         run: cargo test --locked
+
+      - name: Tests (MCP 2026-07-28)
+        env:
+          QUAT_MCP_TEST_PROTOCOL: "2026-07-28"
+        run: cargo test --locked --tests
 
       # Every crate in Cargo.lock declares an accepted licence; release
       # archives ship quat-mcp with its crates' licence texts.

@@ -17,6 +17,37 @@ the current state is in [`STATUS.md`](STATUS.md).
 - Tick the roadmap checkbox in the commit that completes an item, and update
   `docs/STATUS.md` at the end of each work session.
 
+## Adding features without central lists (S9)
+
+A feature adds its own files. Each registration point is a directory, and
+the build generates the list of what it holds, so parallel branches do not
+conflict on shared tables (`cmake/QuatRegistration.cmake`, and the
+`registration_generator` CTest):
+
+| To add | Add a file | Registered by |
+|---|---|---|
+| A source file of a module | `src/<module>/…` and one line in `src/<module>/CMakeLists.txt` | the module's own CMake file (the root `CMakeLists.txt` only adds module directories) |
+| A scene-codec component (scene files, remote API, Lua) | `src/scene/codec/<name>.cpp` defining `engine::scene::codec::register_<name>(ComponentRegistry&)` | generated from the directory; its `order` and `after` (what it must follow) are in the same file, see `src/scene/codec/README.md` |
+| A remote command module | `src/remote/world/<name>_commands.cpp` defining `register_<file stem>(RpcServer&, const ContextPtr&)` (`*_command*.cpp` names are reserved for modules) | generated from the directory; a method name registered twice fails `CommandModules` tests |
+| An Inspector section, or a component's icon | `src/editor/inspectors/<name>.cpp` specialising `ComponentInspector<T>` and defining `register_<name>_inspector(InspectorRegistry&)`, whose entry declares its `order`, `after` and the component's Add Component `icon` (an entry without `draw` only declares the icon) | generated from the directory |
+| A quat-mcp tool group | `tools/quat-mcp/src/server/<area>_tools.rs` with `#[tool_router(router = <area>_tools)]` | one line in `tool_groups!` (`server/mod.rs`); parameters in `params/<area>.rs` with one line in `param_groups!` |
+
+The registered name is the file's stem. Tests check that each generated
+table matches its directory, so a file that registers under another name
+fails CI. The directories are globbed with `CONFIGURE_DEPENDS`, which Ninja,
+Makefiles and Visual Studio re-check on every build; with another generator
+(Xcode), re-run CMake's configure after adding or removing a registration
+file. Games do not use these directories: they register components and
+methods at boot (`ComponentRegistry::add`, or G17.1's game-module Registrar).
+The quat-mcp lists are kept alphabetical, so parallel additions land on
+different lines.
+
+No test pins a whole order. The order tests check what the order is for:
+each entry comes after what it lists in `after`, order values are distinct,
+and `transform` comes first. A new component edits only its own files. Two
+branches that pick the same order value fail CI; they don't conflict in a
+file.
+
 ## Build presets
 
 | Preset | Use |
@@ -314,10 +345,12 @@ Gates and policies:
   request (`ci-pr-<N>`) or per ref. A new push to a PR cancels its running
   build. Pushes to `master`, manual runs and tags (`release.yml`) are never
   cancelled: a new push waits, and GitHub keeps only the newest pending run.
-- **`publish-screenshots` has no concurrency group**, since a group cancels
-  queued jobs, which dropped most PRs' publishes. Concurrent publishes are
-  safe: each one commits on the tip it fetched and pushes without force,
-  and a rejected push re-applies the run on the new tip (up to 12
+- **`publish-screenshots` has one concurrency group per PR or branch**
+  (`ci-screenshots-<N|ref>`, never cancelling a running job). A shared
+  group dropped other PRs' queued publishes; per PR, only a superseded head's
+  pending publish is replaced. Publishes of different PRs run concurrently
+  and stay safe: each one commits on the tip it fetched and pushes without
+  force, and a rejected push re-applies the run on the new tip (up to 12
   attempts, with jittered back-off).
 - **Supply chain:** every workflow defaults to `permissions: contents:
   read`; only `publish-screenshots` (pushes `ci-screenshots`) and the

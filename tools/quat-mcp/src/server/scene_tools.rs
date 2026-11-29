@@ -18,13 +18,13 @@ impl QuatServer {
     // ---- engine -----------------------------------------------------------
 
     #[doc = include_str!("../../content/tools/engine_info.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn engine_info(&self) -> CallToolResult {
         self.run("engine.info", None).await
     }
 
     #[doc = include_str!("../../content/tools/engine_methods.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn engine_methods(&self) -> CallToolResult {
         self.run("rpc.methods", None).await
     }
@@ -47,19 +47,19 @@ impl QuatServer {
     // ---- scene: read ------------------------------------------------------
 
     #[doc = include_str!("../../content/tools/scene_components.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn scene_components(&self) -> CallToolResult {
         self.run("scene.components", None).await
     }
 
     #[doc = include_str!("../../content/tools/scene_list.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn scene_list(&self, params: Parameters<SceneListParams>) -> CallToolResult {
         self.run("scene.list", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/scene_get.md")]
-    #[tool(annotations(read_only_hint = true))]
+    #[tool]
     async fn scene_get(&self, params: Parameters<EntityParams>) -> CallToolResult {
         self.run("scene.get", Some(to_params(&params.0))).await
     }
@@ -75,13 +75,13 @@ impl QuatServer {
 
     #[doc = include_str!("../../content/tools/scene_update.md")]
     #[doc = include_str!("../../content/components.md")]
-    #[tool(annotations(idempotent_hint = true))]
+    #[tool]
     async fn scene_update(&self, params: Parameters<SceneUpdateParams>) -> CallToolResult {
         self.run("scene.update", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/scene_remove_components.md")]
-    #[tool(annotations(destructive_hint = true))]
+    #[tool]
     async fn scene_remove_components(
         &self,
         params: Parameters<RemoveComponentsParams>,
@@ -91,20 +91,20 @@ impl QuatServer {
     }
 
     #[doc = include_str!("../../content/tools/scene_destroy.md")]
-    #[tool(annotations(destructive_hint = true))]
+    #[tool]
     async fn scene_destroy(&self, params: Parameters<EntityParams>) -> CallToolResult {
         self.run("scene.destroy", Some(to_params(&params.0))).await
     }
 
     #[doc = include_str!("../../content/tools/scene_set_parent.md")]
-    #[tool(annotations(idempotent_hint = true))]
+    #[tool]
     async fn scene_set_parent(&self, params: Parameters<SetParentParams>) -> CallToolResult {
         self.run("scene.set_parent", Some(to_params(&params.0)))
             .await
     }
 
     #[doc = include_str!("../../content/tools/scene_clear.md")]
-    #[tool(annotations(destructive_hint = true))]
+    #[tool]
     async fn scene_clear(&self, params: Parameters<SceneClearParams>) -> CallToolResult {
         self.run_long("scene.clear", Some(to_params(&params.0)))
             .await
@@ -139,3 +139,32 @@ impl QuatServer {
         }
     }
 }
+
+// ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
+
+use super::icons::Group::{Engine, Scene};
+use super::outputs;
+use super::policy::{Link, Policy, destroy, read, write};
+
+/// The policy row of every tool in this group.
+pub(super) const POLICIES: &[Policy] = &[
+    read("engine_info", "Engine status", Engine)
+        .output(outputs::contract::<outputs::EngineInfo>()),
+    read("engine_methods", "Engine methods", Engine).large(),
+    destroy("engine_call", "Raw engine call", Engine, false).large(),
+    read("scene_components", "Component types", Scene).large(),
+    read("scene_list", "List entities", Scene).large()
+        .output(outputs::contract::<outputs::SceneList>()),
+    read("scene_get", "Inspect entity", Scene).large(),
+    write("scene_create", "Create entity", Scene, false)
+        .output(outputs::contract::<outputs::Created>())
+        .link(Link::Entity),
+    write("scene_update", "Update entity", Scene, true),
+    destroy("scene_remove_components", "Remove components", Scene, true),
+    destroy("scene_destroy", "Destroy entity", Scene, true)
+        .output(outputs::contract::<outputs::Destroyed>()),
+    write("scene_set_parent", "Re-parent entity", Scene, true),
+    destroy("scene_clear", "Clear scene", Scene, true).confirm(include_str!("../../content/confirm/scene_clear.md"))
+        .output(outputs::contract::<outputs::Destroyed>()),
+    destroy("scene_batch", "Batch scene edits", Scene, false).large(),
+];

@@ -156,9 +156,9 @@ apply_run() {
     commit --quiet -m "Screenshots: $key @ $short (run $GITHUB_RUN_ID)"
 }
 
-# The workflow runs publishes concurrently (no concurrency group: one would
-# cancel queued publishes), so losing a push race is normal: re-apply on the
-# new tip with a growing, jittered back-off so racing jobs spread out.
+# Publishes of different PRs run concurrently (the workflow's concurrency
+# group is per PR), so losing a push race is normal: re-apply on the new tip
+# with a growing, jittered back-off so racing jobs spread out.
 pushed=0
 for attempt in $(seq 1 12); do
   checkout_tip

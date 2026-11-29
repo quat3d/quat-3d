@@ -7,11 +7,59 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Agents and orchestration
 
+- **Semantic merge conflicts between green PRs.** #133 made every quat-mcp
+  tool group declare `POLICIES`; #131 added a spline group without one. Both
+  PRs were green on their own, and after both merged master's quat-mcp no
+  longer compiled (`cannot find value POLICIES in module spline_tools`;
+  fixed by #170). → Before merging a PR that changes a shared contract (a
+  trait or registration requirement, a schema, a central rule), make sure
+  its CI ran against the current master (merge master or re-run CI), not
+  the master it branched from.
+- **Pinned "canonical order" tests are themselves central lists.** S9 (#129)
+  removed the central registration lists but left the `EngineComponents` /
+  `InspectorSections` order tests, which every component PR edited, so they
+  conflicted again. S9.1 (#158) replaced them with per-file `order` /
+  `after` constraints. → When removing central lists, also look for tests
+  and docs that enumerate the same set.
+- **A PR merged minutes before its worker's review-fix push strands the
+  fixes.** #151 merged while its worker was still writing the review fixes,
+  so they missed the merge and were cherry-picked onto master as #168.
+  → Before merging, check that the PR's head is the worker's final commit, or ask. If
+  fixes are stranded, cherry-pick them onto a fresh branch from master and
+  open a follow-up PR.
+- **CI runner saturation stalls a release.** With ~15 parallel workers
+  pushing, GitHub's runners queued jobs for 40+ minutes, and the release PRs
+  waited behind feature runs (v0.1.0, 2026-11-28). → Freeze feature pushes
+  during a release window and batch commits; never re-run or dispatch extra
+  runs then.
+- **Cloud sessions cannot push tags.** The git proxy refuses tag pushes
+  (HTTP 403). → The owner creates release tags; the orchestrator prepares
+  the release commit and its dry run.
+- **`merge_pull_request` needs the exact 40-character head SHA.** → Read
+  `head.sha` from the API right before merging; never reconstruct it.
+- **A stacked fix PR can land the PRs it was built on.** #138 was built on a
+  preview branch that carried #126 and #132; once it was green, merging it
+  landed all three at once. → Then the original PRs merge `master` and land
+  only their leftover deltas.
+- **Workers' own permission checks may refuse pushes**, to branches outside
+  their brief and sometimes to their own branch. → Never push for a worker;
+  surface the refusal to the owner. (This replaces the older rule that the
+  orchestrator pushes a blocked worker's `feat/*` branch itself.)
+- **Two branches split the same file two ways (A10.1 × G7).** #54 and #22
+  each split `physics_world.cpp` into `physics_world_impl.hpp` +
+  `physics_queries.cpp`; the train merge hit add/add conflicts with a design
+  disagreement hidden inside. → A worker that splits a file another open PR
+  touches says so in its PR body; the orchestrator lands one split first and
+  the other branch merges it. Settle cross-PR design choices on one PR and
+  record them in the merge commit.
 - **The worktree isolation guard refuses complex shell commands** (heredocs
   with quotes, `cd` into computed paths, git on paths it cannot verify). A
   worker loses turns retrying them. → Write edit scripts / build scripts as
   files in the worker's scratch subdirectory and run them with one plain
-  command; run git only as simple commands inside the worktree.
+  command; run git only as simple commands inside the worktree. If writes
+  outside the worktree are refused too (P4), keep helper scripts and build
+  outputs under the worktree's ignored `build/` and run them as
+  `python3 build/...` / `bash build/...`.
 
 - **Interleaved work on several issues is costly to split into per-issue
   commits.** A9 built #37–#39 in one working tree; splitting needed
@@ -56,6 +104,132 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Build and CI
 
+- **A PR that conflicts with its base gets no `pull_request` CI run** (#87).
+  GitHub cannot build the merge commit, so it skips the workflow without
+  showing a failure. → When a push starts no run, check the PR's
+  `mergeable_state` (`dirty`) first.
+- **A concurrency group shared across PRs cancels their queued jobs**
+  (#147). GitHub holds one pending job per group and a newer one replaces
+  it, even with `cancel-in-progress: false`. → Scope groups to the PR or
+  ref; serialise a shared resource inside the job (append-only commits plus
+  a retry on a lost push race), not with a repository-wide group.
+- **Third-party actions that call the GitHub API need the job token**
+  (#147). Anonymous calls share the runner's 60/hour limit, which busy days
+  exhaust. → Give such actions the job's token.
+- **A vcpkg build hides missing PUBLIC link dependencies** (P8). vcpkg puts
+  every header in one include directory; installing against separate
+  prefixes showed `engine_physics` and `engine_core` using glm in public
+  headers without linking it. → A third-party include in a public header
+  means a PUBLIC link.
+- **`$<BUILD_INTERFACE:${LIST}>` splits on the list's `;`** (P8). → Wrap
+  path lists such as FindLua's in an imported target, and recreate it in the
+  package config.
+- **Hand-written export lists rot** (P8). Master added `engine_weather`, and
+  the SDK export would silently have lacked it. → Derive the list from the
+  build, and keep a configure-time link-graph check that refuses an engine
+  target linking a non-exported local target.
+- **Headers and the install can be checked without vcpkg** (P8). A stand-in
+  prefix of `INTERFACE IMPORTED` targets over the `~/deps` header clones is
+  enough to configure, generate the export, build the static libraries,
+  install and run the header test. Only linking needs the real libraries.
+- **A real configure + link also works without vcpkg** (R13.1). Point CMake
+  at a prefix of locally built libc++ dependencies (SDL3, Jolt, fastgltf,
+  recast, GNS, GTest, VMA, EnTT with their CMake configs) instead of the
+  vcpkg toolchain, with `FETCHCONTENT_FULLY_DISCONNECTED=ON` and
+  `FETCHCONTENT_SOURCE_DIR_ACL` / `_RTM`. It links `game` and
+  `engine_tests` as CI does, so missing CMake entries show up as link
+  errors. → Check `df` first, and rerun ninja after editing CMake lists
+  mid-build (the running build links the old target list).
+- **Shader and C++ checks without vcpkg or slangc** (R20). Ubuntu's
+  `libvulkan-memory-allocator-dev libgtest-dev libglm-dev
+  nlohmann-json3-dev libvulkan-dev` let `g++-13 -std=c++23 -fsyntax-only`
+  check RHI and renderer files (clang 18 with libstdc++ has no
+  `std::expected`); PyPI's `slangpy` bundles the Slang compiler
+  (`create_device` on lavapipe, `load_module`, `link_program`). → Prove the
+  check is real with a deliberately broken copy first; it never replaces
+  CI's build and GPU tests.
+- **Dependency headers for compile checks come from conda-forge** (R4). With
+  the GitHub proxy limited to this repository, conda-forge has entt, Jolt,
+  SDL3, VMA, gtest, Tracy, Lua and sol2; crates.io's `dear-imgui-sys` /
+  `dear-imguizmo-sys` vendor ImGui docking and ImGuizmo; apt's `googletest`
+  builds a libc++ GoogleTest. → Try these mirrors before calling a compile
+  check impossible, and say which versions differ from vcpkg's pins.
+- **Killing a wrapper orphans the game it started** (R20, R21, cinematic
+  showcase). `timeout` or a stopped task on a script running `xvfb-run game`
+  killed only the wrapper; about a dozen games kept rendering on lavapipe
+  for hours and held the 4-core container at load 50–70, so a full build
+  took two hours instead of twenty minutes. → Run the game under `timeout`
+  inside `xvfb-run`, in its own process group (`setsid` plus a `trap` that
+  signals the group, as `scripts/render-shots.py` does), and afterwards
+  check `pgrep -af build/game`, killing only your own leftovers.
+- **The shared container can be 15× oversubscribed** (R4: load 64 on 4
+  cores with about five agents building). → Start the real build in the
+  background first and get fast feedback from `scripts/check-compile.sh` on
+  the changed translation units meanwhile.
+- **`check-compile.sh` over the whole tree outlasts a background command's
+  time limit** (G5). → Batch the run, or rely on CI for the full tree.
+- **Tracy's `TRACY_ON_DEMAND` is not free in a privileged process** (R4).
+  The client starts kernel sampling and context-switch tracing at startup
+  whenever it may (root in containers, administrator on Windows). → Run
+  headless tests and benchmarks there with `TRACY_NO_SYS_TRACE=1`. vcpkg's
+  port has no loopback-only option, so the overlay `ports/tracy` builds the
+  client with `TRACY_ONLY_LOCALHOST`.
+- **A local editor build must compile `src/main.cpp` with `ENGINE_EDITOR`
+  too** (R14). `Application`'s members differ between the builds, so a
+  non-editor `main.o` in an editor binary corrupted it at startup
+  ("SDL_Init failed: No available video device"). → Recompile main,
+  `src/app/*`, `shader_hot_reload.cpp`, `imgui_pass.cpp`, `src/editor/**`,
+  ImGui, imgui-node-editor and ImGuizmo with the define; the rest is shared.
+- **Code compiled into several executables is checked in each
+  configuration** (P4). Train #93 grew `RemoteBridge` members that
+  `quat-player-shipping` compiles out (`QUAT_SHIPPING`), and
+  `check-compile.sh` (editor defines only) showed nothing. → It now also
+  compiles `src/app/` and `src/player/` without the editor and with
+  `QUAT_SHIPPING`; a library holding `#ifdef ENGINE_EDITOR` code is built
+  once per configuration.
+- **Remote-only wiring stays out of the shared world library** (P4).
+  `quat_player_shipping_has_no_remote` flagged remote data types
+  (`CameraPose`, a stored `TerrainStatus` callback) wired in the library the
+  shipping player shares. → Wire them per executable (`Application`,
+  `RemoteBridge`) under `!QUAT_SHIPPING`, and reproduce the check with
+  `nm -C` on the shipping objects before pushing (`DEVELOPMENT.md`).
+- **A conflicted list is resolved as the union of both sides** (P4). Taking
+  one side of `engine_editor`'s source list dropped the E8 shell's 24
+  sources, and `game` failed to link after a CI round-trip. → After the
+  merge, confirm every `src/` and `tools/` `.cpp` is in a CMake list and
+  nothing the other side added was dropped
+  (`git diff <other-parent> -- CMakeLists.txt | grep '^-'`).
+- **A signature changed while resolving a conflict has callers outside the
+  merge's file list** (R14). The train merge gave
+  `WorldRuntime::build_scene` a new parameter; every merged file compiled,
+  but `tests/app/world_runtime_physics_test.cpp` broke CI. → `grep -rn` the
+  name over `src/` and `tests/` and compile-check every caller.
+- **Tests must not call third-party functions the engine configures away**
+  (R21). `hdr_decode_test.cpp` used `stbi_write_hdr_to_func`, which the
+  engine's `STBI_WRITE_NO_STDIO` removes, so `engine_tests` failed to link
+  in CI. → Encode test inputs with a small encoder under `tests/support/`
+  (`rgbe_encode.hpp`).
+- **OS-dependent fakes derive "host" and "foreign" from `host_target()`**
+  (P4). A fake that refused `windows-x64` as "not the host OS" failed on
+  Windows, where it is the host. → Never name a fixed OS as foreign.
+- **A test deleted a file it still had open** (A10.1, Windows). Linux allows
+  it; Windows refused, the throwing `std::filesystem::remove` raised, and
+  with exceptions off MSVC aborted the whole CPU test binary (`0xc0000409`,
+  no test name under `GTEST_BRIEF`). → Scope streams before removing their
+  files, and use the `std::error_code` overloads of `std::filesystem`
+  everywhere. To find the aborting test, use the last log line plus the
+  alphabetical link order of `tests/**`.
+- **Budget landscape renders on lavapipe before art-directing them** (R14).
+  The mountain showcase costs ~2.5 s per 720p frame for terrain, lighting
+  and post; the distant forest stays cheap only with low-poly models, and
+  grass adds ~0.8 s. → Iterate composition on a CPU heightmap preview and a
+  few 12-frame renders; render 30 frames only for the keepers. Timings vary
+  ±30 % while other agents share the machine.
+- **Scene-level numbers can be checked locally without vcpkg** (R14).
+  Linking the real `src/terrain` and `src/scene/scatter.cpp` into a small
+  harness (header-only deps from conda-forge) reproduced CI's scatter counts
+  exactly. → Check counts and slope statistics there instead of spending a
+  CI round per guess.
 - **A clean auto-merge can still break the build.** Merging master (#20)
   into the E8 branch raised no conflict, but master had renamed
   `WorldRuntime::clear_spin_entity` while the branch added a new call to it;
@@ -212,10 +386,6 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
   that triggers CI.
 - **libc++ 18 (Ubuntu 24.04 clang) gates `std::jthread`/`stop_token`**
   behind `-fexperimental-library`. Use `std::thread` + explicit join.
-- **Subagent pushes can be blocked by the permission system** even when the
-  owner asked for pushes (the agent's own context lacks the owner's
-  instruction). The orchestrator pushes `feat/*` branches itself when a
-  worker reports a blocked push.
 - **Cloud containers can't fetch vcpkg sources** (codeload.github.com is
   blocked even when allowed in the environment, as of 2026-11-27). CI is the
   source of truth for linking and tests; locally use
@@ -258,8 +428,172 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
   above printed only "vkCreateGraphicsPipelines failed"; the RHI's errors
   now include the result code.
 
+## Releases, packaging and macOS
+
+- **Packaged-binary regressions are caught only by the release dry run.**
+  PR CI never launches the packaged `game` or players: both v0.1.0 blockers
+  (#126) passed every PR check. → Dispatch `release.yml`
+  (`workflow_dispatch`) on the merge result before merging a release train,
+  and again before tagging.
+- **Release steps after a smoke test inherit what it did** (P8). The macOS
+  smoke test uninstalls Homebrew's Vulkan; on Windows, `cargo` under Git
+  Bash found Git's coreutils `link`. → Run toolchain-sensitive steps under
+  the default shell, and restore what earlier steps removed.
+- **A crash in a CI-only environment needs its backtrace before any
+  guessing** (#126). ASan, UBSan, valgrind and validation were clean on
+  Linux; the macOS crash report named MoltenVK's swapchain teardown in
+  seconds. → The smoke test prints the crash report, and the real Windows
+  NTSTATUS (Git Bash reports nearly every crash as 127).
+- **Never `path::string()` / `generic_string()`** (#126). On Windows they
+  throw, and so abort, for any character outside the ANSI code page. → Use
+  `path_to_utf8`; `PathEncodingRule` enforces it. A fix that makes a path
+  correct can expose a `.string()` that a mangled path never reached.
+- **The LunarG Vulkan SDK environment overrides the bundled MoltenVK.**
+  `VK_DRIVER_FILES` / `VK_ICD_FILENAMES` from a sourced `setup-env.sh` make
+  a terminal launch use the SDK's MoltenVK; a Finder launch uses the one in
+  the .app (#132). → Ask for the `[rhi] driver:` startup line in every macOS
+  report.
+- **Byte copies never reinterpret a presentable image's format** (#126).
+  MoltenVK caches a per-format view of whichever drawable was current. →
+  Store the other side in the swapchain's format and view it as UNORM;
+  `rhi::add_byte_copy` enforces this.
+- **A view that reinterprets a swapchain image's format goes stale on
+  MoltenVK before 1.4.3** (#138). The editor UI's UNORM view of the sRGB
+  swapchain image kept the first drawable's Metal texture view (fixed
+  upstream by MoltenVK#2747). CI could not see it: the 1.4.1 GPU leg has no
+  window, and Homebrew's 1.4.2 has the fix. → On MoltenVK, touch a
+  swapchain image only in its own format unless the driver is known good
+  (`rhi::swapchain_format_views_track_images`); the UI's copy-composite
+  path exists for that.
+- **Never key a driver workaround on the version a release first fixed
+  something in** (#138). MoltenVK's main branch reports the next version for
+  months before it ships, so a pre-release build carries the fixed number
+  without the fix. → Require the version after it.
+- **No atomics through a buffer device address** (#132). MoltenVK ≤ 1.4.1's
+  and Vulkan SDK 1.4.341's SPIRV-Cross translate `InterlockedAdd(*pc.ptr, …)`
+  to the address of the push-constant member, and Metal rejects it. → An
+  atomic counter is a descriptor-bound `RWStructuredBuffer` /
+  `RWByteAddressBuffer`, never a pointer; `msl_portability_test` enforces
+  it. Per-counter buffers are laid out at `minStorageBufferOffsetAlignment`,
+  since a BDA counter at a 4-byte offset cannot just be rebound.
+- **One SPIRV-Cross is not enough, and CI ran the newest** (#132). Homebrew's
+  CLI and MoltenVK 1.4.2 translated the shader correctly; the owner's older
+  MoltenVK and SDK did not. → The MSL check runs SPIRV-Cross at the oldest
+  supported revision (MoltenVK 1.4.0, Vulkan SDK 1.4.341) as well as the
+  newest; only `xcrun metal` turns the bad MSL into an error.
+  `scripts/build-mvk-spirv-cross.sh` reproduces any revision on Linux in
+  under a minute.
+
 ## C++ in this codebase
 
+- **An sRGB attachment decides the blending space, and ImGui's is gamma**
+  (#92). Linearising ImGui's vertex colours round-tripped flat colours but
+  blended glyph coverage in linear space: black text on white topped out at
+  64/255, invisible to opaque-fill colour tests. → UI (and anything authored
+  for gamma blending) renders through a UNORM view of the sRGB target
+  (`RenderGraph::set_unorm_view`) or a UNORM scratch + byte copy; its pixel
+  tests cover partial coverage (half-alpha quads, black-on-white vs
+  white-on-black).
+- **Interpolated depth invents a surface at every silhouette** (#86). The
+  contact-shadow march's 2×2 depth interpolation is exact on planes but
+  blends an object with the floor behind it; floor rays hit that phantom
+  surface and the jitter drew a dotted halo. Nearest-texel tests are no cure
+  either. → A screen-space march reconstructs depth per surface: the nearest
+  texel extended along its own plane, with slopes from same-side neighbours
+  (smaller second difference). Test with a silhouette over a depth gap, not
+  only with planes.
+- **Check BRDF integrals against an independent quadrature before building
+  on them** (R21). The split-sum LUT used a k matching neither Karis's IBL k
+  nor the punctual lights' height-correlated Smith; multiple scattering
+  divides by A + B, so a mismatched LUT breaks energy conservation. → Two
+  estimators now agree on E_ss(μ = 1, α = 1) = 0.307, and a GPU
+  white-furnace test checks the shaded result.
+- **Pair an invariant test with a control that depends on its inputs**
+  (R21). White-furnace tests reach 1 at every angle with multiple
+  scattering on, so when #70 started shading back faces with the reversed
+  normal, the clockwise furnace quad was lit at NdotV ≈ 0 and only the
+  single-scatter control noticed. → Build test geometry front-facing and
+  single-sided unless the test is about back faces.
+- **A test must fail without the fix** (A10.1). The first #48 test passed
+  without the inner body, because an updated CharacterVirtual pushes
+  dynamic bodies itself; only an idle character showed the bug. → Revert the
+  fix locally once and watch the test fail.
+- **Jolt reports a sleeping body's contacts as removed** (A10.1), and
+  per-sub-shape callbacks arrive many times per body pair. → Never forward
+  raw Jolt contact callbacks as gameplay events; count sub-shape contacts
+  per body pair (adds before removals within a step) and park sleeping
+  pairs until they wake, as `ContactTracker` does.
+- **Jolt measures constraints as body 2 relative to body 1** (A10.1). A
+  slider built as (this body, world) reported -0.5 while moving +0.5, and a
+  [0, 1] limit locked it. → Create constraints as (target or world, this
+  body).
+- **Dry runs on a scratch registry cannot resolve references to other
+  entities** (A10.1). → Resolve cross-entity fields (a joint `target`)
+  against the live registry before the dry run, and dry-run the rest
+  without them.
+- **A `::testing::Test` subclass is abstract** (`TestBody` is pure), so a
+  fixture cannot be instantiated twice for a determinism test. → Keep the
+  state in a plain struct, derive the fixture from it, and instantiate the
+  struct.
+- **Two RNG draws in one expression are not deterministic across
+  compilers** (R14). `glm::vec3(rng.uniform(..), .., rng.uniform(..))`
+  evaluates right to left on MSVC and left to right on clang, so committed
+  generated models failed `AssetGen.CommittedAssetsAreCurrent` on Windows.
+  → Where output must be reproducible, take one draw per statement, into a
+  named local.
+- **libc++ 18 has no floating-point `std::from_chars`.** → Parse untrusted
+  decimal text with `std::strtof` on a bounded, NUL-terminated copy of a
+  character-checked token, and require the whole token to be consumed (R20's
+  `.cube` parser).
+- **Push and pop ImGui fonts and style inside the same window** (R4). A font
+  pushed before `BeginTable(... ScrollY)` and popped after `EndTable` broke
+  the font stack, because the table's scrolling child restores it. → Panel
+  tests install ImGui's error callback and assert zero errors
+  (`panel_sweep_test.cpp`).
+- **A feature must not change scenes that do not use it** (R13.1). The first
+  cut turned cloud shadows on, re-anchored clouds and swapped grass sway in
+  every scene, breaking the CI baselines and the owner's scenes. → Gate new
+  looks on the feature's presence, keep the old path verbatim, and test that
+  the absent-feature constants equal the old ones.
+- **A velocity input must exist for the previous frame too** (R13.1 × R11).
+  A textual merge would have evaluated grass's previous-frame bend in this
+  frame's wind field, so gusts produced no motion vectors. → An input added
+  to something the velocity pass evaluates twice gets a previous-frame copy
+  (`WindFieldPass` `prev_texture`) and a GPU test that its change reaches
+  the velocity target.
+- **Data constant over tens of metres belongs in a map, not a per-pixel
+  march** (R13.1). Cloud shadows first ray-marched 12 fBm per pixel. → A
+  cloud shadow map (one compute pass along the sun, texel-snapped) costs the
+  same at any resolution, needs no TAA and can be shared with fog and
+  transparents.
+- **Travelling-wave phases must not use a turbulent direction** (R13.1).
+  `dot(root, local_dir)` far from the origin jumps by radians when the local
+  wind turns slightly. → Use the mean heading (or a hash) for phases and the
+  local direction only for displacement.
+- **A Slang pass shader and a library module must not share a name**
+  (R13.1): `wind_field.slang` importing `lib/wind_field.slang` "recursively
+  imports itself", then slangc segfaults. → Name libraries `<topic>_common`.
+- **Per-pixel weather layers go in the lighting pass while A6 reshapes the
+  GBuffer** (R13.1). Wet and snow layers modify the decoded surface in
+  `lighting.slang` (`lib/weather_surface.slang`), so no GBuffer channel
+  changed; porosity derives from dry roughness / metallic, as Lagarde's
+  code does. → Per-material porosity needs a GBuffer channel later.
+- **Grid erosion's talus is a hard cap once relaxation is on** (R14, #90,
+  #116). The default talus (tan 0.5, ~27°) flattened peaks into mounds. With
+  `erosion_relax`, a 45° talus turned 55–65° cliffs into uniform planes; a
+  59° talus (1.65) restored them but left 40–55° micro-relief in the meadow,
+  which grass skips. → Set the talus to the steepest face to keep, and check
+  the slope histogram of both the peaks and the playable foreground on the
+  CPU heightmap before re-rendering. Relaxation needs a 2^n + 1
+  `resolution`.
+- **Edge-collapse simplification deletes small cards** (#99). quat-cook's
+  `--simplify` collapsed the fir's needle clusters and reached its triangle
+  target with ~10 % of the leaf area. → LOD tests check coverage (area), not
+  only the triangle count; aggregate foliage is thinned (Cook et al. 2007),
+  never collapsed.
+- **A frame-time regression can be a fix** (#99). The `cinematic` row got
+  slower only because the foliage came back. → Budget against logged
+  per-LOD triangle counts, not the last green timing.
 - **Optimising a fixed-step system must not change its floats (#84).** Nav
   feeds network prediction, so the separation grid had to match the
   all-pairs loop bit for bit. Two traps: float sums depend on order (sort

@@ -68,8 +68,9 @@ runs:
         install_lavapipe: true
         cache: true
         stripdown: true
-        # Authenticated GitHub API calls (the lavapipe download): anonymous
-        # ones share the runner IP's rate limit and failed at random.
+        # Authenticated release lookups: the action's anonymous GitHub API
+        # calls share the runner IP's 60/hour limit and failed with "API rate
+        # limit exceeded" on busy days (#73).
         github_token: ${{ github.token }}
 
     # The SDK's validation layer is not registered (the action runs no
