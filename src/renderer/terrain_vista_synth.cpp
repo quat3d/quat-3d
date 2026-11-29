@@ -67,6 +67,9 @@ struct TerrainVistaSynth::State {
     std::vector<Result>                     failed;
     std::vector<std::pair<int, std::shared_ptr<void>>> retired;
     std::vector<std::pair<int, std::shared_ptr<BlockJob>>> scratch_release;
+    // Builds of retired worlds, cancelled and left to finish: joined only
+    // once ready, so the main thread never waits on a solve.
+    std::vector<std::future<std::shared_ptr<const terrain::WorldMap>>> draining;
 
     [[nodiscard]] std::shared_ptr<WorldJob> world_for(const terrain::VistaParams& v);
     [[nodiscard]] std::shared_ptr<BlockJob> block_for(const terrain::TerrainParams& p,
@@ -135,6 +138,11 @@ void TerrainVistaSynth::State::advance_worlds() {
 }
 
 void TerrainVistaSynth::State::evict_blocks() {
+    // Blocks never started that no request holds any more (cancelled): drop
+    // them, so their world can retire too.
+    std::erase_if(blocks, [](const std::shared_ptr<BlockJob>& b) {
+        return b->phase == BlockJob::Phase::queued && b.use_count() == 1;
+    });
     std::size_t bytes = 0;
     for (const auto& b : blocks) bytes += b->texels() * 2 * sizeof(float);
     if (bytes <= kBlockCacheBytes) return;
@@ -238,6 +246,7 @@ void TerrainVistaSynth::tick() {
             ++it;
         }
     }
+    std::erase_if(s.draining, [](const auto& f) { return ready(f); });
     s.advance_worlds();
     s.evict_blocks();
     // Worlds no request needs any more go once the frames are done.
@@ -246,6 +255,10 @@ void TerrainVistaSynth::tick() {
             return r.world == w;
         }) || std::ranges::any_of(s.blocks, [&](const auto& b) { return b->world == w; });
         if (needed) return false;
+        if (w->build.valid()) {
+            w->cancel->store(true, std::memory_order_relaxed);
+            s.draining.push_back(std::move(w->build));
+        }
         s.retired.emplace_back(kRetireFrames, w);
         return true;
     });

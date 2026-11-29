@@ -3,11 +3,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <future>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -166,6 +168,24 @@ TEST_F(WorldMapTest, CacheSharesOneBuildBetweenConcurrentCallers) {
     const std::shared_ptr<const WorldMap> first = racing.front().get();
     ASSERT_TRUE(first);
     for (std::size_t i = 1; i < racing.size(); ++i) EXPECT_EQ(racing[i].get(), first);
+
+    // A caller waiting on another's build gives up as soon as it is
+    // cancelled, without waiting for that build.
+    VistaParams slow = p;
+    slow.world_seed += 2;
+    slow.world_resolution = 257;
+    slow.stream_power_steps = 2000; // a few seconds
+    std::atomic<bool> stop_builder{false};
+    auto builder = std::async(std::launch::async, [&] { return world_map_for(slow, &stop_builder); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(200)); // the builder registers first
+    std::atomic<bool> stop_waiter{false};
+    auto waiter = std::async(std::launch::async, [&] { return world_map_for(slow, &stop_waiter); });
+    stop_waiter = true;
+    EXPECT_EQ(waiter.wait_for(std::chrono::seconds(1)), std::future_status::ready)
+        << "a cancelled waiter must not wait for the other caller's build";
+    EXPECT_EQ(waiter.get(), nullptr);
+    stop_builder = true;
+    EXPECT_EQ(builder.get(), nullptr);
 
     // A cancelled build leaves nothing behind.
     VistaParams q = p;

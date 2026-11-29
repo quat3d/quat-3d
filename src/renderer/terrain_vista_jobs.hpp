@@ -96,7 +96,7 @@ struct WorldJob {
     WorldJob() = default;
     WorldJob(const WorldJob&) = delete;
     WorldJob& operator=(const WorldJob&) = delete;
-    ~WorldJob(); // stops a build in flight (the future then waits for it)
+    ~WorldJob(); // cancels a build in flight (the synth drains it, not this)
 
     [[nodiscard]] std::size_t texels() const { return static_cast<std::size_t>(res) * res; }
     // Uploads the finished map for the blocks and compositions.

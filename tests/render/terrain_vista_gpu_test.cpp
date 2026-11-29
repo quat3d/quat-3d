@@ -12,12 +12,14 @@
 //     are results with and without frame slicing.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <future>
 #include <map>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -229,6 +231,37 @@ TEST(GpuTerrainVista, GpuTileMeetsACpuNeighbourAtTheSeam) {
         std::printf("[vista] GPU | CPU seam: max %.2e m\n", worst);
         EXPECT_LT(worst, k_eroded_max_m);
     }
+}
+
+// Dropping a request whose world is still being solved retires the world
+// without the main thread waiting — also when the synth's worker is waiting
+// on another caller's build of that world (a CPU tile got there first).
+TEST(GpuTerrainVista, RetiringAWorldInFlightDoesNotBlockTheFrame) {
+    QUAT_REQUIRE_GPU(g);
+    t::clear_world_map_cache();
+    r::TerrainVistaSynth synth = make(*g);
+    t::TerrainParams p = params({0, 0});
+    p.vista.world_seed += 11;
+    p.vista.world_resolution = 513;
+    p.vista.stream_power_steps = 1000; // seconds of CPU solve
+    std::atomic<bool> stop_cpu{false};
+    auto cpu = std::async(std::launch::async, [&] { return t::world_map_for(p.vista, &stop_cpu); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(200)); // the CPU caller builds
+    const std::uint64_t id = synth.enqueue(p);
+    ASSERT_NE(id, 0U);
+    synth.tick();
+    synth.cancel(id);
+    double worst = 0.0;
+    for (int frame = 0; frame < 10; ++frame) {
+        const auto t0 = std::chrono::steady_clock::now();
+        synth.tick();
+        worst = std::max(worst, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    }
+    std::printf("[vista] retiring an in-flight world: slowest tick %.1f ms\n", worst * 1e3);
+    EXPECT_LT(worst, 0.1) << "tick() waited for the world solve";
+    EXPECT_TRUE(synth.idle());
+    stop_cpu = true;
+    EXPECT_EQ(cpu.get(), nullptr);
 }
 
 TEST(GpuTerrainVista, FrameSlicingGivesTheSameBits) {

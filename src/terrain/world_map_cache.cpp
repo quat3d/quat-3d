@@ -1,6 +1,7 @@
 // The process-wide WorldMap cache (ROADMAP R27.1).
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <future>
@@ -76,6 +77,11 @@ std::shared_ptr<const WorldMap> world_map_for(const VistaParams& params,
             }
             mine.set_value(result);
             return result;
+        }
+        // Wait for the other caller's build, but give up once cancelled (the
+        // GPU synth retires worlds it no longer needs without blocking).
+        while (pending.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+            if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) return nullptr;
         }
         std::shared_ptr<const WorldMap> result = pending.get();
         if (result) return result;
