@@ -131,8 +131,10 @@ TEST(GpuPipelineCachePersist, CorruptOrForeignFilesStartEmpty) {
     auto driver = good;
     driver[32] ^= std::byte{0x01}; // the same GPU after a driver update
     bad.push_back({driver, "driver version"});
-    // A bare driver blob, as the first version of #76 wrote.
-    bad.push_back({{good.begin() + k_env, good.end()}, "magic"});
+    // A bare driver blob, as the first version of #76 wrote: refused as not
+    // our format, by its magic, or, where the driver's blob is shorter than
+    // our header (lavapipe's is its 32-byte header alone), by its size.
+    bad.push_back({{good.begin() + k_env, good.end()}, "pipeline cache file"});
     bad.push_back({std::vector<std::byte>(good.size(), std::byte{0xCD}), "magic"}); // garbage
 
     for (std::size_t i = 0; i < bad.size(); ++i) {

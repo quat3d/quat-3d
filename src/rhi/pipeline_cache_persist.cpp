@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "engine/core/log.hpp"
+#include "engine/core/profile.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
@@ -196,6 +197,8 @@ void PipelineCache::autosave(std::chrono::steady_clock::time_point now) {
         std::launch::async,
         [file = options_.file, identity = pipeline_cache_identity(*device_ptr_),
          payload = std::move(*blob)]() -> std::expected<void, core::Error> {
+            QUAT_THREAD_NAME("pipeline cache save");
+            QUAT_ZONE_N("pipeline cache save");
             return write_pipeline_cache_file(file, payload, identity);
         });
 }
