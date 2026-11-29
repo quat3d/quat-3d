@@ -1,0 +1,20 @@
+; Known-bad module for the spirv_val_gate test (#136): an ArrayStride on the
+; type of a Function variable (VUID-StandaloneSpirv-None-10684), the shape
+; Slang 2025.6.1 emitted for locals sharing a buffer's array type.
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main"
+               OpExecutionMode %main LocalSize 1 1 1
+               OpDecorate %arr ArrayStride 4
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+      %float = OpTypeFloat 32
+       %uint = OpTypeInt 32 0
+     %uint_4 = OpConstant %uint 4
+        %arr = OpTypeArray %float %uint_4
+    %ptr_arr = OpTypePointer Function %arr
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+      %local = OpVariable %ptr_arr Function
+               OpReturn
+               OpFunctionEnd

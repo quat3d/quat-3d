@@ -21,7 +21,7 @@
 // motion vectors too).
 
 import grass_common;
-import instancing; // instance_index(): InstanceIndex including firstInstance
+import instancing; // instance_index() / vertex_index(): Vulkan builtins (no DrawParameters)
 import velocity;
 import wind_common;
 
@@ -127,7 +127,8 @@ float2 wind_offset(float3 root, float phase, float variation, float time, int fr
 }
 
 [shader("vertex")]
-VsOut vertex_main(uint vertex_id : SV_VertexID) {
+VsOut vertex_main() {
+    const uint vertex_id = vertex_index();
     const GrassBlade blade = g_blades[pc.base + instance_index()];
     const BladeShape shape = blade_shape(g_params, blade.packed & 0xFFFFu, blade.clump);
     const float height = shape.height * blade_fade(blade.packed);
