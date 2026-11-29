@@ -99,6 +99,7 @@ tool_groups! {
     project_tools,
     scene_tools,
     script_tools,
+    season_tools,
     shader_tools,
     sim_tools,
     spline_tools,
