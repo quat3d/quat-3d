@@ -222,6 +222,7 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
     frame_instances_ = *instances;
     frame_draws_.clear();
     frame_masked_.clear();
+    frame_seasonal_.clear();
     frame_translucent_.clear();
     frame_descriptors_.clear();
     frame_descriptor_of_.clear();
@@ -386,6 +387,7 @@ void ShadowPass::record_cascades(VkCommandBuffer cmd, std::uint32_t count) const
         }
         // Alpha-tested casters after the opaque ones (no early depth test).
         draw_material_casters(cmd, masked_pipeline_, frame_masked_, c);
+        draw_material_casters(cmd, seasonal_pipeline_, frame_seasonal_, c);
         vkCmdEndRendering(cmd);
     }
 }

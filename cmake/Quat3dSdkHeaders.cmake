@@ -56,6 +56,7 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/scene/scene.hpp
     engine/scene/scene_io.hpp
     engine/scene/spline.hpp
+    engine/scene/terrain_edits.hpp
     engine/script/module_bind.hpp
     engine/spline/curve.hpp
     engine/spline/frames.hpp
@@ -64,6 +65,7 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/spline/queries.hpp
     engine/spline/spline.hpp
     engine/spline/stroke.hpp
+    engine/terrain/edits.hpp
     engine/terrain/heightmap.hpp)
 
 set(QUAT3D_SDK_SUPPORT_HEADERS

@@ -72,10 +72,13 @@ inline constexpr std::size_t k_phase_count = 5;
 
 // What the application owns that modules may use. Each is null when the
 // running configuration lacks it (no physics world outside play mode, ...).
-// The job pool, command stack (E1), terrain edits (G19), dynamic meshes
-// (R23.2) and seasons (R25) join as their items land. The world clock and
-// weather are scene components (engine/scene/world_clock.hpp,
-// engine/weather/weather_state.hpp), read through the registry.
+// The job pool, command stack (E1) and dynamic meshes (R23.2) join as their
+// items land. The world clock, weather and season are scene components
+// (engine/scene/world_clock.hpp, engine/weather/weather_state.hpp,
+// engine/scene/season.hpp), read through the registry. Terrain edits (G19.1)
+// go through engine::scene::TerrainEdits(context.registry())
+// (engine/scene/terrain_edits.hpp); the application applies them after every
+// module phase of the frame, before rendering.
 struct Services {
     physics::PhysicsWorld*  physics = nullptr; // the running physics world (queries, bodies)
     input::Actions*         actions = nullptr; // G5 actions, evaluated this frame

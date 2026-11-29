@@ -194,9 +194,14 @@ module's map may not redefine an action or context: a clash is an error.
 - `assets`: the application's `AssetManager` (meshes, materials,
   textures).
 
-The world clock and the weather are scene components, read through the
-registry. The job pool, command stack (E1), terrain edits (G19), dynamic
-meshes (R23.2) and seasons (R25) join `Services` when those items land.
+The world clock, the weather and the season are scene components, read
+through the registry. Terrain edits (G19.1, [`terrain-edits.md`](terrain-edits.md))
+go through `engine::scene::TerrainEdits(context.registry())`: a stamp added
+in any phase is applied by the application's terrain runtime later in the
+same frame, after every module phase and before rendering, so the height
+field, physics and scatter see it from the next frame on. The job pool,
+command stack (E1) and dynamic meshes (R23.2) join `Services` when those
+items land.
 
 ### Not yet
 

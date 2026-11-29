@@ -20,6 +20,7 @@
 set(GAME_WORLD_SOURCES
     world_runtime.cpp
     module_runtime.cpp
+    world_terrain_edits.cpp
     demo_scenes.cpp
     demo_season_env.cpp
     audio_runtime.cpp
