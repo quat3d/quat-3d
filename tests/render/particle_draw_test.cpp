@@ -17,6 +17,7 @@
 #include "render/particle_harness.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
+#include "support/media_volume.hpp"
 #include "support/render_readback.hpp"
 
 namespace {
@@ -62,10 +63,12 @@ const Camera k_cam = quat::test::look_at({0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, -1.0F}
 }
 
 // Renders one frame of `inputs` over a black HDR with the depth cleared to
-// `depth`; returns the HDR.
+// `depth`; returns the HDR. With `media`, a constant aerial perspective
+// (rgb S, a T) lies in front of the particles (R27.4).
 [[nodiscard]] std::expected<quat::test::HostImage, engine::core::Error>
 render(quat::test::GpuContext& g, r::ParticlePass& pass,
-       std::span<const r::ParticleEmitterInput> inputs, float dt, float depth) {
+       std::span<const r::ParticleEmitterInput> inputs, float dt, float depth,
+       quat::test::ConstantMediaVolume* media = nullptr, glm::vec4 media_value = {}) {
     rhi::TransientImagePool images(g.device, g.allocator);
     rhi::RenderGraph graph(images);
     const rhi::ResourceHandle hdr = graph.create_transient_image(
@@ -92,6 +95,7 @@ render(quat::test::GpuContext& g, r::ParticlePass& pass,
     r::ParticleTargets targets;
     targets.depth = depth_image;
     targets.hdr = hdr;
+    if (media != nullptr) targets.media = media->add(graph, media_value);
     auto out = pass.add_to_graph(graph, 0, quat::test::make_frame(inputs, k_cam, dt, k_extent),
                                  targets);
     if (!out) return std::unexpected(out.error());
@@ -224,3 +228,59 @@ TEST(GpuParticleDraw, FlipbookAdvancesOverTheLifetime) {
 }
 
 } // namespace
+
+// R27.4: the media in front of a particle. Alpha (WBOIT) particles become
+// L T + S per channel of their coverage; additive ones, light added on top
+// of an already hazed image, only L T. A constant aerial perspective volume
+// (S, T) stands in front of a still particle 50 m away (past the volume's
+// first slice, so the value is exactly (S, T)).
+TEST(GpuParticleDraw, MediaInFrontOfParticles) {
+    QUAT_REQUIRE_GPU(g);
+    auto media = quat::test::ConstantMediaVolume::create(*g);
+    ASSERT_OK(media);
+    const auto big = [](TestEmitter e) {
+        e.settings.size = {40.0F, 40.0F};
+        e.settings = r::sanitize(e.settings);
+        return e;
+    };
+    const glm::vec3 s(0.05F, 0.1F, 0.2F);
+    const float t = 0.5F;
+    for (const r::ParticleBlend blend : {r::ParticleBlend::alpha, r::ParticleBlend::additive}) {
+        auto pass = make_pass(*g);
+        ASSERT_OK(pass);
+        TestEmitter e = big(still_particle(0, 0, 50.0F, {0.8F, 0.6F, 0.3F, 0.7F}, blend));
+        const std::vector<r::ParticleEmitterInput> spawn{e.input(k_dt)};
+        auto plain = render(*g, *pass, spawn, k_dt, 1.0F);
+        ASSERT_OK(plain);
+        const std::vector<r::ParticleEmitterInput> still{e.input(0.0F)};
+        auto dimmed = render(*g, *pass, still, 0.0F, 1.0F, &*media, glm::vec4(0.0F, 0.0F, 0.0F, t));
+        ASSERT_OK(dimmed);
+        auto hazed = render(*g, *pass, still, 0.0F, 1.0F, &*media, glm::vec4(s, 1.0F));
+        ASSERT_OK(hazed);
+        auto both = render(*g, *pass, still, 0.0F, 1.0F, &*media, glm::vec4(s, t));
+        ASSERT_OK(both);
+        const glm::vec3 l = glm::vec3(plain->rgba16f(32, 32));
+        ASSERT_GT(l.r, 0.05F);
+        // Transmittance scales what the particle sends.
+        const glm::vec3 d = glm::vec3(dimmed->rgba16f(32, 32));
+        for (int k = 0; k < 3; ++k) EXPECT_NEAR(d[k], l[k] * t, 0.01F * l[k] + 1e-3F);
+        const glm::vec3 h = glm::vec3(hazed->rgba16f(32, 32));
+        const glm::vec3 b = glm::vec3(both->rgba16f(32, 32));
+        if (blend == r::ParticleBlend::additive) {
+            // Additive light takes no in-scattering.
+            for (int k = 0; k < 3; ++k) EXPECT_NEAR(h[k], l[k], 0.01F * l[k] + 1e-3F);
+        } else {
+            // The in-scattering arrives weighted by the particle's coverage,
+            // the same in every channel: (h - l) / s is that coverage.
+            const glm::vec3 cover = (h - l) / s;
+            EXPECT_GT(cover.r, 0.2F);
+            EXPECT_LE(cover.r, 1.0F + 1e-2F);
+            EXPECT_NEAR(cover.g, cover.r, 0.03F);
+            EXPECT_NEAR(cover.b, cover.r, 0.03F);
+            // And the two compose as L T + S.
+            for (int k = 0; k < 3; ++k) {
+                EXPECT_NEAR(b[k], l[k] * t + (h[k] - l[k]), 0.01F * b[k] + 2e-3F) << k;
+            }
+        }
+    }
+}

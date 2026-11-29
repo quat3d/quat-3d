@@ -10,7 +10,7 @@
 // fragment loops only over its froxel's list from the light_cull pass.
 // Material textures are bound explicitly (b0..6) so the scene-colour snapshot
 // (b7..8), IBL maps (b9..12) and clustered lights (b14..17) can share set 0.
-// The frame's participating media (b18..21, lib/media.slang; R27.4) go in
+// The frame's participating media (b18..22, lib/media.slang; R27.4) go in
 // front of every surface, as the composite put them in front of the opaque
 // image: blended surfaces take L T + S, glass only on the light it does not
 // transmit (the background it refracts is already hazed).
@@ -62,12 +62,16 @@ struct PushConstants {
 [[vk::binding(19)]] Texture3D                     g_media_ap;
 [[vk::binding(20)]] Texture3D                     g_media_fog;
 [[vk::binding(21)]] Texture2D                     g_media_transmittance;
+[[vk::binding(22)]] TextureCube                   g_media_irradiance; // the fog's ambient
 
 // The media between the camera and this fragment (rgb in-scattering, a
-// transmittance).
+// transmittance). The in-scattering is stored pre-exposed (907fe58e) while
+// this pass shades in scene units: they agree while the pre-exposure is 1,
+// and R22.2.1 (#127), which makes it live, pre-exposes this pass's output
+// too (as it does the composite's surfaces).
 float4 media_at(VsOut input) {
     float2 uv = input.clip.xy / float2(pc.light_direction.w, pc.ambient.w);
-    return media_in_front(g_media, g_media_ap, g_media_fog, g_irradiance, g_media_transmittance,
+    return media_in_front(g_media, g_media_ap, g_media_fog, g_media_irradiance, g_media_transmittance,
                           g_ibl_sampler, uv, input.world_pos);
 }
 

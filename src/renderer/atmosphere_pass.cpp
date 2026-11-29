@@ -42,8 +42,18 @@ static_assert(sizeof(MediumPush) == 48, "must match the static LUT shaders");
 // A camera move smaller than this keeps the sky view (km).
 constexpr float k_skyview_radius_epsilon_km = 0.005F;
 
-constexpr VkPipelineStageFlags2 k_sample_stages =
-    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+// Every stage that samples the LUTs: compute (sky view, AP, fog, clouds),
+// fragment (sky, transparents) and vertex (particles' media, R27.4).
+constexpr VkPipelineStageFlags2 k_sample_stages = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                                                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+
+// The static LUTs depend on the medium's coefficients and scale heights, not
+// on the Mie phase g (transmittance has no phase; the multiple-scattering
+// LUT is isotropic): a g change refreshes only the sky view.
+[[nodiscard]] bool same_static_medium(const AtmosphereMediumGpu& a, const AtmosphereMediumGpu& b) {
+    return a.rayleigh == b.rayleigh && glm::vec3(a.mie) == glm::vec3(b.mie) && a.ozone == b.ozone;
+}
 
 [[nodiscard]] std::expected<rhi::ManagedPipeline, core::Error>
 make_pipeline(rhi::PipelineCache& cache, const std::string& spv,
@@ -332,7 +342,7 @@ std::expected<void, core::Error> AtmospherePass::ensure_skyview(const glm::vec3&
                                                                 const AtmosphereView& view) {
     const glm::vec3 sun = glm::normalize(sun_to);
     if (skyview_current(sun, view)) return {};
-    const bool rebake = !(view.medium == baked_medium_);
+    const bool rebake = !same_static_medium(view.medium, baked_medium_);
     if (rebake) {
         if (auto d = ensure_static_descriptors(); !d) return std::unexpected(d.error());
     }
@@ -367,7 +377,7 @@ AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::
                                             const AtmosphereView& view) {
     const glm::vec3 sun = glm::normalize(sun_to);
     if (skyview_current(sun, view)) return {};
-    const bool rebake = !(view.medium == baked_medium_);
+    const bool rebake = !same_static_medium(view.medium, baked_medium_);
     if (rebake) {
         if (auto d = ensure_static_descriptors(); !d) return std::unexpected(d.error());
     }

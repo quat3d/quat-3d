@@ -197,7 +197,9 @@ RpcResult environment_set(Context& ctx, const Json& params) {
     }
     for (std::size_t i = 0; i < k_medium_groups.size(); ++i) {
         if (medium_in[i] == nullptr || medium_in[i]->is_null()) continue;
-        if (ctx.services.render_settings == nullptr) return unavailable("atmosphere control");
+        if (ctx.services.render_settings == nullptr) {
+            return unavailable(std::string(k_medium_groups[i]) + " control");
+        }
         if (!settings) settings = *ctx.services.render_settings;
         if (auto ok = scene::apply_render_setting_group(
                 *settings, *renderer::find_render_setting_group(k_medium_groups[i]),

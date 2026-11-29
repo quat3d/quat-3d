@@ -87,7 +87,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         }
         float3 sun_rad = g_fog.sun_radiance.rgb;
         if (g_fog.atmosphere.x > 0.5) {
-            sun_rad *= fog_sun_transmittance(g_transmittance, g_linear, g_fog.sun.y);
+            sun_rad *= fog_sun_transmittance(
+                g_transmittance, g_linear, g_fog.sun.y,
+                fog_radius_at(g_fog.atmosphere.w, g_fog.camera.y, p.y));
         }
         radiance += sun_rad * (vis * fog_hg_phase(dot(dir, g_fog.sun.xyz), g));
     }

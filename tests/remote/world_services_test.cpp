@@ -72,12 +72,17 @@ TEST_F(WorldNoServices, AppCapabilitiesAreUnavailable) {
     err("scene.load", {{"path", "a.json"}}, code::unavailable);
     err("asset.spawn_model", {{"path", "assets/a.glb"}}, code::unavailable);
     err("environment.set", {{"clouds", {{"coverage", 0.5}}}}, code::unavailable);
+    std::string fog_msg = err("environment.set", {{"fog", {{"density", 0.01}}}}, code::unavailable);
+    EXPECT_TRUE(contains(fog_msg, "fog")) << fog_msg; // names the group asked for
+    err("environment.set", {{"atmosphere", {{"mie_density", 2}}}}, code::unavailable);
     // Deferred methods cannot run through call() (or inside a batch).
     err("render.screenshot", Json::object(), code::unavailable);
     // The sun works on any scene; clouds report null without the service.
     const Json env = ok("environment.get");
     EXPECT_TRUE(env["sun"].is_null());
     EXPECT_TRUE(env["clouds"].is_null());
+    EXPECT_TRUE(env["atmosphere"].is_null());
+    EXPECT_TRUE(env["fog"].is_null());
     // Bad parameters are still reported as such first where they are checked.
     err("world.ground_height", {{"points", {{0}}}}, code::invalid_params);
 }
@@ -194,6 +199,59 @@ protected:
         register_commands();
     }
 };
+
+// R27.4: the atmosphere's medium and the height fog are environment
+// groups: they round-trip, are validated whole (an out-of-range or unknown
+// field is refused, named, and nothing in the request applies, including
+// other groups), and null leaves a group alone.
+TEST_F(WorldWithServices, AtmosphereAndFog) {
+    Json env = ok("environment.get");
+    ASSERT_TRUE(env["atmosphere"].is_object());
+    EXPECT_FLOAT_EQ(env["atmosphere"]["mie_density"].get<float>(), 1.0F);
+    EXPECT_TRUE(env["atmosphere"]["aerial_perspective"].get<bool>());
+    EXPECT_FLOAT_EQ(env["fog"]["density"].get<float>(), 0.0F);
+
+    env = ok("environment.set",
+             {{"atmosphere", {{"mie_density", 3.5}, {"rayleigh_scale_height_km", 9}}},
+              {"fog", {{"density", 0.002}, {"base_height_m", 300}}}});
+    EXPECT_FLOAT_EQ(settings.atmosphere.mie_density, 3.5F);
+    EXPECT_FLOAT_EQ(settings.atmosphere.rayleigh_scale_height_km, 9.0F);
+    EXPECT_FLOAT_EQ(settings.atmosphere.ozone_density, 1.0F); // kept
+    EXPECT_FLOAT_EQ(settings.fog.density, 0.002F);
+    EXPECT_FLOAT_EQ(settings.fog.base_height_m, 300.0F);
+    EXPECT_FLOAT_EQ(env["atmosphere"]["mie_density"].get<float>(), 3.5F);
+    EXPECT_FLOAT_EQ(env["fog"]["base_height_m"].get<float>(), 300.0F);
+    EXPECT_EQ(ok("environment.get")["atmosphere"], env["atmosphere"]);
+
+    // Out of range: named, and nothing applies (not the valid clouds and
+    // sun edits of the same request either).
+    const engine::renderer::RenderSettings before = settings;
+    const Json sun_before = ok("environment.get")["sun"];
+    std::string msg = err("environment.set",
+                          {{"atmosphere", {{"mie_density", 41}}},
+                           {"clouds", {{"coverage", 0.9}}},
+                           {"sun", {{"elevation_deg", 12}}}},
+                          code::invalid_params);
+    EXPECT_TRUE(contains(msg, "atmosphere.mie_density")) << msg;
+    EXPECT_FLOAT_EQ(settings.atmosphere.mie_density, before.atmosphere.mie_density);
+    EXPECT_FLOAT_EQ(settings.clouds.coverage, before.clouds.coverage);
+    EXPECT_EQ(ok("environment.get")["sun"], sun_before);
+
+    // Unknown field: named, nothing applied.
+    msg = err("environment.set",
+              {{"fog", {{"density", 0.01}, {"thickness", 3}}},
+               {"atmosphere", {{"ozone_density", 2}}}},
+              code::invalid_params);
+    EXPECT_TRUE(contains(msg, "fog.thickness")) << msg;
+    EXPECT_FLOAT_EQ(settings.fog.density, 0.002F);
+    EXPECT_FLOAT_EQ(settings.atmosphere.ozone_density, 1.0F);
+
+    // A wrong type is refused too; null is a no-op.
+    err("environment.set", {{"atmosphere", {{"aerial_perspective", "yes"}}}}, code::invalid_params);
+    ok("environment.set", {{"atmosphere", nullptr}, {"fog", nullptr}});
+    EXPECT_FLOAT_EQ(settings.atmosphere.mie_density, 3.5F);
+    EXPECT_FLOAT_EQ(settings.fog.density, 0.002F);
+}
 
 TEST_F(WorldWithServices, CloudsAndGroundHeight) {
     const Json env = ok("environment.set", {{"clouds", {{"coverage", 0.8}, {"enabled", false}}}});

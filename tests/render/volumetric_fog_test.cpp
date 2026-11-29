@@ -138,6 +138,46 @@ TEST(GpuVolumetricFog, AnalyticFogContinuesTheGrid) {
     for (int k = 0; k < 3; ++k) EXPECT_NEAR(got[k], want[k], 0.03F * want[k] + 2e-3F);
 }
 
+// R27.4: with the fog past the grid integrated in the aerial perspective
+// volume, a camera 2.5 km up and a low sun (where the sun's transmittance
+// at 200 m and at 2.5 km differ most), the froxel fog and the AP fog meet
+// without a seam: both take the sun's transmittance at the fog's altitude.
+TEST(GpuVolumetricFog, ApFogContinuesTheGridAtAltitude) {
+    QUAT_REQUIRE_GPU(g);
+    auto h = VolumetricsHarness::create(*g);
+    ASSERT_OK(h);
+    const auto scene = [](float depth) {
+        VolumetricsScene s = fog_scene(0.004F, depth);
+        s.camera = {0.0F, 2500.0F, 0.0F};
+        s.target = {0.0F, 2500.0F, -10.0F};
+        s.media.base_height_m = 10000.0F; // uniform around the camera
+        s.atmosphere = true;
+        s.fog_in_ap = true;
+        s.atmosphere_settings.world_origin_altitude_m = 0.0F;
+        s.clouds.enabled = false;
+        s.clouds.coverage = 0.0F;
+        s.clouds.cirrus_coverage = 0.0F;
+        const float e = glm::radians(4.0F);
+        s.sun_to = glm::normalize(glm::vec3(0.6F * std::cos(e), std::sin(e), -0.8F * std::cos(e)));
+        s.media.sun_to = s.sun_to;
+        s.media.sun_radiance = glm::vec3(3.0F);
+        return s;
+    };
+    auto inside = (*h)->render(scene(depth_at(390.0F)), 0, 0.0F);
+    ASSERT_OK(inside);
+    (*h)->reset_history();
+    auto beyond = (*h)->render(scene(depth_at(410.0F)), 0, 0.0F);
+    ASSERT_OK(beyond);
+    const glm::vec3 a = centre(inside->composite);
+    const glm::vec3 b = centre(beyond->composite);
+    // Over 20 m of fog the image changes by ~8 % of the in-scattering step
+    // (e^{-0.004 x 20}); a lighting mismatch between the two fogs (the 200 m
+    // tint: ~2x redder at 4 deg) moves it by tens of percent.
+    EXPECT_LT(glm::length(a - b), 0.04F * glm::length(a))
+        << "seam at the grid's range: " << a.r << "," << a.g << "," << a.b << " vs " << b.r
+        << "," << b.g << "," << b.b;
+}
+
 TEST(GpuVolumetricFog, LocalVolumeOnlyTouchesItsRays) {
     QUAT_REQUIRE_GPU(g);
     auto h = VolumetricsHarness::create(*g);

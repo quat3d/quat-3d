@@ -1,5 +1,6 @@
 #include "engine/renderer/atmospherics_pass.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <utility>
 
@@ -128,7 +129,8 @@ AtmosphericsPass::add_to_graph(rhi::RenderGraph& graph, const AtmosphericsInputs
     m.sun = glm::vec4(in.media.sun_to, 0.0F);
     m.sun_radiance = glm::vec4(in.media.sun_radiance, 0.0F);
     m.ambient = glm::vec4(in.media.ambient, 0.0F);
-    m.atmosphere = {in.transmittance != VK_NULL_HANDLE ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
+    m.atmosphere = {in.transmittance != VK_NULL_HANDLE ? 1.0F : 0.0F,
+                    std::max(in.media.camera_radius_km, 0.0F), 0.0F, 0.0F};
     std::memcpy(constants_.mapped(), &c, sizeof(c));
     if (auto f = constants_.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
 

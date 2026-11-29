@@ -289,7 +289,8 @@ std::expected<rhi::ResourceHandle, core::Error> FogPass::add_to_graph(rhi::Rende
     }
     const float pre = positive_or_one(in.pre_exposure);
     f.atmosphere = {in.transmittance != VK_NULL_HANDLE ? 1.0F : 0.0F, pre,
-                    pre / positive_or_one(in.previous_pre_exposure), 0.0F};
+                    pre / positive_or_one(in.previous_pre_exposure),
+                    std::max(in.media.camera_radius_km, 0.0F)};
     std::memcpy(constants_.mapped(), &f, sizeof(f));
     if (auto r = constants_.flush(0, sizeof(f)); !r) return std::unexpected(r.error());
     if (count > 0) {

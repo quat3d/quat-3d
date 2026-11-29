@@ -30,7 +30,8 @@ public struct MediaFrame {
     public float4 sun;          // xyz unit toward the light, w unused
     public float4 sun_radiance; // rgb (scene units)
     public float4 ambient;      // rgb flat ambient radiance
-    public float4 atmosphere;   // x: 1 = the sun reaches the fog through the transmittance LUT
+    public float4 atmosphere;   // x: 1 = the sun reaches the fog through the transmittance LUT,
+                                // y: the camera's radius (km; 0 = the reference height)
 }
 
 // The exponential height fog in closed form along `dir` to `dist` (m), from
@@ -45,7 +46,9 @@ public float4 media_analytic_height_fog(MediaFrame m, TextureCube irradiance,
     if (tau <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
     float trans = exp(-tau);
     float3 sun_rad = m.sun_radiance.rgb;
-    if (m.atmosphere.x > 0.5) sun_rad *= fog_sun_transmittance(transmittance, samp, m.sun.y);
+    if (m.atmosphere.x > 0.5) {
+        sun_rad *= fog_sun_transmittance(transmittance, samp, m.sun.y, m.atmosphere.y);
+    }
     float3 lin = fog_ambient(irradiance, samp, m.ambient.rgb, m.scale.w) +
                  sun_rad * fog_hg_phase(dot(dir, m.sun.xyz), m.height_fog.w);
     return float4(m.fog_albedo.rgb * lin * (1.0 - trans) * m.scale.y, trans);

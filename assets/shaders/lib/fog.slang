@@ -43,7 +43,8 @@ public struct FogFrame {
     public float4 jitter;            // xyz froxel jitter (0..1), w IBL intensity (0 = no cube)
     public float4 cloud_shadow_u;    // CloudShadowProjection
     public float4 cloud_shadow_v;
-    public float4 atmosphere;        // x: 1 = the light reaches the fog through the
+    public float4 atmosphere;        // w: the camera's radius (km, R27.4; 0 = reference height)
+                                     // x: 1 = the light reaches the fog through the
                                      // transmittance LUT (as the lit surfaces do),
                                      // y pre-exposure, z pre-exposure / last frame's
 }
@@ -136,13 +137,21 @@ public float height_fog_optical_depth(float4 height_fog, float y0, float dir_y, 
     return (below + above) * len / dy;
 }
 
-// The sun's transmittance through the air down to the camera's view height
-// (0 below the horizon): the tint the lighting pass gives the sun on
-// surfaces, so lit fog matches lit ground at dawn and dusk.
-public float3 fog_sun_transmittance(Texture2D lut, SamplerState samp, float mu) {
-    return intersects_ground(ATMOS_VIEW_HEIGHT, mu)
-               ? float3(0.0, 0.0, 0.0)
-               : sample_transmittance(lut, samp, ATMOS_VIEW_HEIGHT, mu);
+// The sun's transmittance through the air down to radius `r` (km from the
+// planet's centre; 0 or less = the reference view height), 0 below the
+// horizon. R27.4: the froxel fog evaluates it at each sample's altitude and
+// the analytic fog at the camera's, as the aerial perspective volume lights
+// its fog, so the three meet without a step at any camera altitude.
+public float3 fog_sun_transmittance(Texture2D lut, SamplerState samp, float mu, float r) {
+    float rr = r > 0.0 ? clamp(r, ATMOS_GROUND_RADIUS + 1e-4, ATMOS_TOP_RADIUS) : ATMOS_VIEW_HEIGHT;
+    return intersects_ground(rr, mu) ? float3(0.0, 0.0, 0.0)
+                                     : sample_transmittance(lut, samp, rr, mu);
+}
+
+// Radius (km) of world height `y` (m) for a camera at radius `camera_r` and
+// world height `camera_y` (0 or less when unknown: the reference height).
+public float fog_radius_at(float camera_r, float camera_y, float y) {
+    return camera_r > 0.0 ? camera_r + (y - camera_y) * 0.001 : 0.0;
 }
 
 public float fog_hg_phase(float cos_theta, float g) {

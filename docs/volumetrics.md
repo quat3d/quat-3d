@@ -152,6 +152,11 @@ On lavapipe (4 vCPU Xeon @ 2.1 GHz) it takes 1.1 ms without height fog and
 1.7 ms with it (median of 12, submit and wait included). On a current GPU
 that is a few hundredths of a millisecond (Hillaire 2020 reports 0.04 ms).
 Transparents and particles add trilinear fetches per fragment or vertex.
+The sky-view LUT (192x108, 32 steps) is recomputed when the camera's
+altitude changes by 5 m or more, or the sun or the medium changes (Hillaire
+recomputes it every frame). A change to the medium's coefficients rebakes
+the transmittance and multiple-scattering LUTs once. A change to the Mie
+anisotropy does not, because neither LUT depends on it.
 
 CPU reference: `engine/renderer/atmosphere_reference.hpp` integrates the
 same air and fog along a ray in double precision. It takes any light field:

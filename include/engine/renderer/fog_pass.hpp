@@ -79,6 +79,10 @@ struct FogMedia {
     glm::vec3 sun_radiance{0.0F}; // directional light radiance (scene units)
     glm::vec3 ambient{0.0F};      // flat isotropic ambient radiance (scene units)
     float     ibl_intensity = 0.0F; // scale of the irradiance cube's ambient (0 = none)
+    // R27.4: the camera's distance from the planet's centre (km): the sun's
+    // transmittance is taken at the fog's altitude (0 = the reference view
+    // height, as before).
+    float     camera_radius_km = 0.0F;
 };
 
 struct FogInputs {

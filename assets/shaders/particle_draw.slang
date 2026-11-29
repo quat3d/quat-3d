@@ -18,7 +18,9 @@
 // R27.4: each corner takes the frame's participating media in front of it
 // (lib/media.slang: aerial perspective, fog), per vertex as Hillaire 2020
 // suggests for particles. Alpha particles become L T + S; additive ones,
-// light added on top of what is already hazed, only L T.
+// light added on top of what is already hazed, only L T. The media are
+// pre-exposed; the particles' light is in scene units until R22.2.1 (#127)
+// pre-exposes it, as for the transparents.
 
 import particle_common;
 import clustered_lights;

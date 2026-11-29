@@ -214,6 +214,7 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
     media.sun_radiance = in.sun_radiance;
     media.ambient = in.ambient;
     media.ibl_intensity = in.ibl_intensity;
+    media.camera_radius_km = engine::renderer::atmosphere_camera_radius_km(atmos, in.camera.y);
     comp.media = media;
     comp.height_fog = height_fog;
     comp.height_fog_sky_only = fog_in_ap;

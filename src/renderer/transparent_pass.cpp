@@ -27,11 +27,13 @@ constexpr VkShaderStageFlags kMaterialStages = VK_SHADER_STAGE_FRAGMENT_BIT;
 // scene-colour mip chain at 7 + its sampler at 8 (glass transmission), the
 // IBL maps at 9..12 (environment reflection on glass), the volume
 // thickness texture at 13, the clustered lights at 14..17 and the frame's
-// participating media at 18..21 (R27.4; the fog's IBL cube is the one at 9).
+// participating media at 18..22 (R27.4). The media's IBL cube (22) is the
+// one the volumetrics lit the fog with, so it is a binding of its own: the
+// glass's IBL at 9 is this call's `ibl`, whatever the media hold.
 constexpr std::uint32_t kClusterBinding = 14;
-constexpr detail::MediaSlots kMediaSlots{18, 19, 20, 21, 9};
+constexpr detail::MediaSlots kMediaSlots{18, 19, 20, 21, 22};
 
-[[nodiscard]] std::array<rhi::DescriptorBinding, 22> material_bindings() {
+[[nodiscard]] std::array<rhi::DescriptorBinding, 23> material_bindings() {
     using rhi::DescriptorBinding;
     const auto clusters = clustered_light_bindings(kClusterBinding, kMaterialStages);
     return {{
@@ -54,6 +56,7 @@ constexpr detail::MediaSlots kMediaSlots{18, 19, 20, 21, 9};
         {0, 19, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
         {0, 20, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
         {0, 21, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
+        {0, 22, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kMaterialStages},
     }};
 }
 
