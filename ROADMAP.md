@@ -590,7 +590,7 @@ JSON-RPC over loopback TCP to the engine.
     deposition zones, exposed bedrock where wear is high), add strata colour
     bands on bedrock and an aspect term with wind-drift noise for snow, and
     add an `alpine_vista` preset tuned against the owner's reference.
-  - [ ] **R27.4 Aerial perspective + height fog.** Hillaire 2020 camera
+  - [x] **R27.4 Aerial perspective + height fog.** Hillaire 2020 camera
     aerial-perspective froxel LUT (in-scattering + transmittance) applied to
     all opaque and transparent surfaces in the lighting / forward passes,
     exponential height fog with sun in-scattering, consistent with the sky
