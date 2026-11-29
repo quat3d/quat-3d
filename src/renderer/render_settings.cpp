@@ -356,10 +356,16 @@ constexpr std::array k_deprecated = {
     DeprecatedRenderSetting{"shadows", "depth_bias", "replaced by depth_bias_texels"},
     DeprecatedRenderSetting{"shadows", "slope_bias",
                             "replaced by the per-tap receiver-plane bias and normal_bias_texels"},
+    // R22.2.1: the old exposure-multiplier clamps were relative to the
+    // pre-photometric scale, so no value converts; reject them by name.
     DeprecatedRenderSetting{"exposure", "min_exposure",
-                            "replaced by max_ev100 (the auto exposure range in EV100)"},
+                            "was replaced by max_ev100 in R22.2.1 (the brightest scene auto "
+                            "exposure follows, in EV100, default 20; sunlit snow is ~16)",
+                            true},
     DeprecatedRenderSetting{"exposure", "max_exposure",
-                            "replaced by min_ev100 (the auto exposure range in EV100)"},
+                            "was replaced by min_ev100 in R22.2.1 (the darkest scene auto "
+                            "exposure follows, in EV100, default -14; a moonless night is ~-11)",
+                            true},
 };
 
 } // namespace

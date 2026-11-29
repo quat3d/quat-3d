@@ -148,12 +148,15 @@ struct RenderSettingDesc {
                                                              std::string_view name);
 
 // A key the table no longer lists but older scene files and clients may
-// still send: accepted and ignored (never written; listed in the schema as
-// deprecated with `note`).
+// still send. By default it is accepted and ignored (never written; listed
+// in the schema as deprecated with `note`). A `rejected` key's old value
+// would silently change the look if ignored and has no faithful conversion,
+// so decoding fails with `note` naming the replacement (strict or not).
 struct DeprecatedRenderSetting {
     std::string_view group;
     std::string_view name;
     std::string_view note;
+    bool             rejected = false;
 };
 
 // Groups in display order, and every field grouped in that order.
