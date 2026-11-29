@@ -103,6 +103,11 @@ public:
 
     // Waits for `slot`'s last submission to finish.
     [[nodiscard]] std::expected<void, GpuFault> wait(std::uint32_t slot);
+    // Waits for every slot (each with the finite timeout): all submitted frames
+    // are done. Call before an operation that idles the device without a
+    // timeout (vkDeviceWaitIdle in a swapchain recreate), so a hung GPU is
+    // reported as a hang instead of blocking there.
+    [[nodiscard]] std::expected<void, GpuFault> wait_all();
     // Unsignals `slot`'s fence before recording into it.
     [[nodiscard]] std::expected<void, GpuFault> reset(std::uint32_t slot);
     // Submits `info` signalling `slot`'s fence. On failure the fence is left

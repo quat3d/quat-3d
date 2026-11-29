@@ -201,6 +201,37 @@ TEST(FrameFences, AFrameThatNeverFinishesIsAHang) {
     EXPECT_EQ(gpu.waits, waits);
 }
 
+TEST(FrameFences, WaitAllWaitsForEverySlot) {
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    for (std::uint32_t slot = 0; slot < 2; ++slot) {
+        begin_frame(fences, slot);
+        ASSERT_TRUE(fences.submit(slot, frame_submit()).has_value());
+    }
+    ASSERT_TRUE(fences.wait_all().has_value());
+    for (const FakeGpu::Fence& f : gpu.fences) EXPECT_TRUE(f.signaled);
+    EXPECT_EQ(gpu.last_timeout, k_timeout);
+    EXPECT_FALSE(fences.fault().has_value());
+}
+
+// The wait before a swapchain recreate: a GPU that hangs during a resize is
+// reported as a hang (vkDeviceWaitIdle would block without a timeout).
+TEST(FrameFences, WaitAllReportsAHungFrame) {
+    FakeGpu gpu;
+    FrameFences fences;
+    ASSERT_TRUE(fences.create(std::make_unique<FakeOps>(gpu), 2, k_timeout).has_value());
+    begin_frame(fences, 1);
+    ASSERT_TRUE(fences.submit(1, frame_submit()).has_value());
+    gpu.hung = true;
+    const auto idle = fences.wait_all();
+    ASSERT_FALSE(idle.has_value());
+    EXPECT_EQ(idle.error().kind, GpuFaultKind::hang);
+    ASSERT_TRUE(fences.fault().has_value());
+    EXPECT_EQ(fences.fault()->kind, GpuFaultKind::hang);
+    EXPECT_FALSE(gpu.waited_forever);
+}
+
 TEST(FrameFences, TheFirstFaultIsKept) {
     FakeGpu gpu;
     FrameFences fences;

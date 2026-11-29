@@ -109,6 +109,13 @@ std::expected<void, GpuFault> FrameFences::wait(std::uint32_t slot) {
     return report(classify_gpu_fault(r, "vkWaitForFences"));
 }
 
+std::expected<void, GpuFault> FrameFences::wait_all() {
+    for (std::uint32_t slot = 0; slot < fences_.size(); ++slot) {
+        if (auto waited = wait(slot); !waited) return waited;
+    }
+    return {};
+}
+
 std::expected<void, GpuFault> FrameFences::reset(std::uint32_t slot) {
     if (gpu_unusable()) return std::unexpected(*fault_);
     const VkResult r = ops_->reset_fence(fences_[slot]);

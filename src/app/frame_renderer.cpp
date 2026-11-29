@@ -386,6 +386,14 @@ bool FrameRenderer::ensure_swapchain(VkExtent2D pixel_extent) {
         needs_recreate_ = true;
     }
     if (!needs_recreate_) return true;
+    // recreate() idles the device with vkDeviceWaitIdle, which has no
+    // timeout: wait out the frames in flight with the fence timeout first,
+    // so a GPU that hangs while the window is resized (or moves to a display
+    // of another density) is reported as a hang, not a frozen loop (#110).
+    if (auto idle = fences_.wait_all(); !idle) {
+        std::fprintf(stderr, "[fatal] %s\n", describe_gpu_fault(idle.error()).c_str());
+        return false; // run() takes the device-loss path
+    }
     if (auto r = swapchain_->recreate(pixel_extent); !r) {
         std::fprintf(stderr, "[fatal] swapchain recreate failed: %s\n",
                      r.error().message.c_str());
