@@ -14,3 +14,10 @@ public static const float HDR_MAX = 65504.0;
 public float3 hdr_store(float3 c) {
     return min(c, float3(HDR_MAX, HDR_MAX, HDR_MAX));
 }
+
+// IBL cube texel -> radiance: the maps store rgb * 2^-e with e in alpha
+// (ibl_bake_env.slang; 0 for HDRI and procedural maps), so night and day
+// skies both keep RGBA16F's precision (R22.2.1).
+public float3 decode_ibl(float4 texel) {
+    return texel.rgb * exp2(texel.a);
+}

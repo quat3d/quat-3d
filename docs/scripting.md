@@ -181,7 +181,7 @@ and values are exactly those of the remote API / MCP component reference
 | `e:remove(name)` | Remove it (`transform` cannot be removed); returns whether it was there. |
 
 ```lua
-e:set("point_light", { color = vec3(1, 0.6, 0.2), radius = 6, intensity = 4 })
+e:set("point_light", { color = vec3(1, 0.6, 0.2), radius = 6, lumens = 800 })
 e:set("primitive", { color = "#ff0000" })        -- recolour
 local body = e:get("rigidbody")                   -- { motion = "dynamic", mass = 1.0 }
 ```
@@ -307,6 +307,8 @@ end
 | `time.fixed_delta()` | The fixed step of `on_fixed_update` (1/60). |
 | `time.clock()` | The scene's world clock and sky as a table: `datetime`, `latitude_deg`, `longitude_deg`, `time_scale`, `enabled`, …, `sun` / `moon` (`azimuth_deg` compass bearing, `elevation_deg`, `direction` vec3, `illuminated_fraction`, `phase`, sunrise / sunset / moonrise / moonset times). The same fields as the remote `time.get` ([`remote-control.md`](remote-control.md#world-clock-roadmap-r221)); `in_scene` is false while the scene has no clock. |
 | `time.set_clock{...}` | Change the clock (creating it if needed): any of `datetime`, `local_time` (`"hh:mm"`), `utc_offset_h`, `latitude_deg`, `longitude_deg`, `north_offset_deg`, `time_scale`, `fixed_day`, `enabled`, `drive_sun`, `sun_intensity`. Unknown or out-of-range fields raise an error; nothing changes then. Returns `time.clock()`. |
+| `season.get()` | The scene's season as a table: `mode`, `year_phase` (0 = local spring equinox), `season`, `weights`, `day_length_h`, `climate`, `weather`, … The same fields as the remote `season.get` ([`remote-control.md`](remote-control.md#seasons-roadmap-r251)); `in_scene` is false while the scene has no season. |
+| `season.set{...}` | Change the season (creating it if needed): any `season.set` field, e.g. `{mode = "manual", season = "autumn"}` or `{weather_preset = "storm"}`. Unknown or out-of-range fields raise an error; nothing changes then. Returns `season.get()`. |
 | `time.skip(hours)` | Move the clock by `hours` (negative goes back, at most ten years). Raises an error without a clock. Returns `time.clock()`. |
 | `print(...)` | Log at level `info`, category `script`, prefixed with the script path. |
 | `log.debug(...)`, `log.info(...)`, `log.warn(...)`, `log.error(...)` | Log at that level. |

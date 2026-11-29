@@ -19,12 +19,12 @@ TEST_F(ScriptTest, ComponentsRoundTripThroughTheCodec) {
     write("codec.lua", R"(
         function on_start(self)
             local e = self.entity
-            e:set("point_light", { color = vec3(1, 0.5, 0.25), radius = 4, intensity = 2 })
+            e:set("point_light", { color = vec3(1, 0.5, 0.25), radius = 4, lumens = 2 })
             local light = e:get("point_light")
-            print("light", light.radius, light.intensity, tostring(light.color))
+            print("light", light.radius, light.lumens, tostring(light.color))
             print("has", e:has("point_light"), e:has("camera"))
             e:set("point_light", { radius = 9 })
-            print("merged", e:get("point_light").radius, e:get("point_light").intensity)
+            print("merged", e:get("point_light").radius, e:get("point_light").lumens)
             local ok, err = pcall(e.set, e, "point_light", { radius = "far" })
             print("bad", ok, err)
             ok, err = pcall(e.set, e, "point_light", { radius = 1, colour = vec3(1) })
