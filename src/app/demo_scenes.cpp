@@ -10,6 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <nlohmann/json.hpp>
 
+#include "engine/renderer/photometry.hpp"
 #include "engine/asset/asset_manager.hpp"
 #include "engine/core/env.hpp"
 #include "engine/core/utf8_path.hpp"
@@ -368,14 +369,15 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
         using engine::scene::MeshRenderer;
         using engine::scene::Transform;
         auto make_mat = [&](const std::string& id, glm::vec4 color, float metal, float rough,
-                            glm::vec3 emissive = glm::vec3(0.0F), std::uint32_t flags = 0) {
+                            glm::vec3 emissive_nits = glm::vec3(0.0F), std::uint32_t flags = 0) {
             return assets.load<engine::asset::MaterialAsset>(
                 id, [&](const std::filesystem::path&) {
                     engine::asset::PbrMaterialParams p;
                     p.base_color_factor = color;
                     p.metallic_factor = metal;
                     p.roughness_factor = rough;
-                    p.emissive_factor = glm::vec4(emissive, 0.0F);
+                    p.emissive_factor = glm::vec4(
+                        emissive_nits / engine::renderer::photometry::k_nits_per_unit, 0.0F);
                     if ((flags & engine::asset::material_transmission) != 0) {
                         p.transmission_factor = 1.0F;
                     }
@@ -453,7 +455,8 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
                                                      "show/diel" + std::to_string(i), "");
             }
 
-            // A warm emissive cube as a visible local light source.
+            // A warm emissive cube as a visible local light source: ~1500 cd/m²,
+            // a lit lamp shade (R22.2.1).
             const entt::entity glow = add("glow_cube");
             scene.registry().get<Transform>(glow).local =
                 glm::translate(glm::mat4(1.0F), glm::vec3(-5.5F, 0.5F, 4.0F)) *
@@ -461,7 +464,7 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
             scene.registry().emplace<MeshRenderer>(
                 glow, cube_mesh,
                 make_mat("show/glow_mat", {0.0F, 0.0F, 0.0F, 1.0F}, 0.0F, 1.0F,
-                         glm::vec3(3.0F, 1.2F, 0.3F)));
+                         glm::vec3(3000.0F, 1200.0F, 300.0F)));
             scene.registry().emplace<MeshSource>(glow, "show/cube", "show/glow_mat", "");
 
             // A clear glass sphere up front that refracts the spheres behind it.
@@ -505,18 +508,20 @@ scene.registry().emplace<engine::scene::DirectionalLight>(
     glm::vec3(1.0F, 0.98F, 0.95F), 3.0F);
 
 // Two coloured point lights for warmer/cooler fill (skipped for bare glTF
-// loads so a model is shown under just its own lighting setup).
+// loads so a model is shown under just its own lighting setup): household
+// lamps of 800 lm (a 60 W-equivalent bulb), lost in daylight like real ones
+// and pools of light at dusk and night (R22.2.1).
 if (fill_lights) {
     const entt::entity warm = scene.create_entity("point_warm");
     scene.registry().get<engine::scene::Transform>(warm).local =
         glm::translate(glm::mat4(1.0F), glm::vec3(-3.5F, 3.0F, 2.5F));
     scene.registry().emplace<engine::scene::PointLight>(warm, glm::vec3(1.0F, 0.55F, 0.2F),
-                                                        14.0F, 12.0F);
+                                                        14.0F, 800.0F);
     const entt::entity cool = scene.create_entity("point_cool");
     scene.registry().get<engine::scene::Transform>(cool).local =
         glm::translate(glm::mat4(1.0F), glm::vec3(3.5F, 3.0F, -2.5F));
     scene.registry().emplace<engine::scene::PointLight>(cool, glm::vec3(0.3F, 0.5F, 1.0F),
-                                                        14.0F, 12.0F);
+                                                        14.0F, 800.0F);
     if (root != entt::null) {
         scene.set_parent(warm, root);
         scene.set_parent(cool, root);

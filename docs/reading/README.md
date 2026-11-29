@@ -29,7 +29,14 @@ If you read only a few things, read these. They underpin most of the engine.
    SIGGRAPH 2014. The most complete practical PBR write-up: units, lights,
    materials, IBL. [course notes (PDF)](https://seblagarde.files.wordpress.com/2015/07/course_notes_moving_frostbite_to_pbr_v32.pdf)
    Its camera chapter (EV100 from aperture, shutter and ISO) is R20's
-   physical exposure: `src/renderer/physical_camera.cpp`.
+   physical exposure: `src/renderer/physical_camera.cpp`; R22.2.1 adds its
+   pre-exposure and a photometric calibration so auto exposure spans a
+   10⁻⁴ lux night to a 10⁵ lux noon (`include/engine/renderer/photometry.hpp`).
+   Its light-units section (4.1: lumens, candela, nits, I = Φ / 4π for a
+   point light) is how point lights (`point_light.lumens`) and emitters
+   (`emissive_nits`) are authored since #166, with Unreal Engine's
+   unit-aware light intensities as the model.
+   [Unreal: physical lighting units](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-physical-lighting-units-in-unreal-engine)
 4. **Physically Based Rendering: From Theory to Implementation, 4th ed.** —
    Pharr, Jakob, Humphreys. Free online; the theory behind microfacets,
    sampling and volumes. [pbr-book.org](https://pbr-book.org/4ed/contents)
@@ -142,7 +149,7 @@ If you read only a few things, read these. They underpin most of the engine.
 
 ## Astronomy & time of day
 
-The world clock and ephemerides of R22.1 (`src/astro/`, `src/scene/world_clock.cpp`) and the night sky planned for R22.2.
+The world clock and ephemerides of R22.1 (`src/astro/`, `src/scene/world_clock.cpp`) and the night sky of R22.2 (slice 1: exposure, ground, bright stars).
 
 | | Reading | In quat-3d |
 |---|---|---|
@@ -157,16 +164,37 @@ The world clock and ephemerides of R22.1 (`src/astro/`, `src/scene/world_clock.c
 | 🔧 | **A model of the brightness of moonlight** — Krisciunas & Schaefer, PASP 103, 1033, 1991. [DOI](https://doi.org/10.1086/132921) | Moon illuminance, `src/astro/moon.cpp` (#87) |
 | 🔧 | **Revised optical air mass tables and approximation formula** — Kasten & Young, Applied Optics 28(22), 4735, 1989. [DOI](https://doi.org/10.1364/AO.28.004735) | `airmass`, `src/astro/coords.cpp` (#87) |
 | 🔧 | **Reference luminous solar constant and solar luminance for illuminance calculations** — Darula, Kittler & Gueymard, Solar Energy 79(5), 559, 2005. [DOI](https://doi.org/10.1016/j.solener.2005.01.004) | Sun illuminance (133 334 lx), `src/astro/sun.cpp` (#87) |
-| 🗺 | **A Physically-Based Night Sky Model** — Jensen, Durand, Stark, Premože, Dorsey & Shirley, SIGGRAPH 2001. The canonical reference for R22.2: stars, moonlight, airglow, zodiacal light, scotopic viewing | R22.2 night sky |
+| 🔧 | **A Physically-Based Night Sky Model** — Jensen, Durand, Stark, Premože, Dorsey & Shirley, SIGGRAPH 2001. The canonical reference for R22.2: stars, moonlight, airglow, zodiacal light, scotopic viewing | Star field as physical point sources and the ~10⁻³ lux night-sky floor (`star_field.slang`, `photometry.hpp`, R22.2.1); airglow, zodiacal light, scotopic viewing in later slices |
+| 🔧 | **The Bright Star Catalogue, 5th revised ed.** — Hoffleit & Warren, Yale University Observatory, 1991 (CDS / NASA ADC catalogue V/50). [VizieR](https://cdsarc.cds.unistra.fr/viz-bin/cat/V/50) | `assets/sky/bright_stars.qsc`, `scripts/cook-star-catalogue.py` (R22.2.1) |
+| 🔧 | **New insights into black bodies** — Ballesteros, EPL 97, 34008, 2012 (B−V → effective temperature). [DOI](https://doi.org/10.1209/0295-5075/97/34008) | `star_temperature_k`, `src/astro/star_catalogue.cpp` (R22.2.1) |
+| 🔧 | **Simple Analytic Approximations to the CIE XYZ Color Matching Functions** — Wyman, Sloan & Shirley, JCGT 2(2), 2013. [paper](https://jcgt.org/published/0002/02/01/) | Star colours from black bodies, `blackbody_rgb` (R22.2.1) |
+| 🔧 | **Telescopic limiting magnitudes** — Schaefer, PASP 102, 212, 1990 (and Allen's *Astrophysical Quantities*): the magnitude zero point, 2.54 µlux at V = 0. [DOI](https://doi.org/10.1086/132629) | `star_illuminance_lux` (R22.2.1) |
+| 🔧 | **Scintillation of stars** — Young, AJ 72, 747, 1967; and **Atmospheric intensity scintillation of stars** — Dravins, Lindegren, Mezey & Young, PASP 109, 173, 1997. [DOI](https://doi.org/10.1086/133872) | Log-normal twinkling growing with airmass, `star_field.slang` (R22.2.1) |
+| 🔧 | **Precomputed Atmospheric Scattering** — Bruneton & Neyret, EGSR 2008 (the ground irradiance texture). [paper](https://inria.hal.science/inria-00288758) | Sky irradiance LUT and the lit ground below the horizon, `atmos_sky_irradiance.slang`, `lib/atmosphere.slang` (R22.2.1, #98, #13) |
 | 🗺 | **Model for artificial night-sky illumination** — Garstang, PASP 98, 1986 | R22.2 light-pollution skyglow |
 | 🗺 | **Theory of Reflectance and Emittance Spectroscopy** — Hapke, Cambridge University Press (2nd ed. 2012). Lunar BRDF and the opposition surge | R22.2 Moon shading |
 | 🗺 | **A Spatial Post-Processing Algorithm for Images of Night Scenes** — Thompson, Shirley & Ferwerda, Journal of Graphics Tools 7(1), 2002 | R22.2 night perception (blue shift, acuity loss, noise) |
 | 🗺 | **Perceptually Based Tone Mapping for Low-Light Conditions** — Kirk & O'Brien, SIGGRAPH 2011 | R22.2 scotopic / mesopic tone mapping |
 
+## Seasons & climate
+
+The season state and climate of R25.1 (`src/scene/season.cpp`, `src/weather/climate*.cpp`). The seasonal materials and snow masks planned for R25.2 / R25.3 are listed under their rendering topics.
+
+| | Reading | In quat-3d |
+|---|---|---|
+| 🔧 | **Temperature and pressure dependence of the rain-snow phase transition over land and ocean** — Dai, Geophysical Research Letters 35, L12802, 2008. [DOI](https://doi.org/10.1029/2008GL033295). The tanh fit of snow frequency against air temperature (land: 50 % near +1.2 °C) | `snow_fraction`, `src/weather/climate.cpp` (R25.1) |
+| 🔧 | **A model for diurnal variation in soil and air temperature** — Parton & Logan, Agricultural Meteorology 23, 205, 1981. [DOI](https://doi.org/10.1016/0002-1571(81)90105-9). The diurnal course: a day sine from the minimum at sunrise + c to sunset (maximum at solar noon + c + a), an exponential night decay (a = 1.86 h, b = 2.2, c = −0.17 h for air at 150 cm), shaped by the day length; the night form normalised to end exactly at the minimum | `diurnal_course`, `src/weather/climate.cpp` (R25.1) |
+| 🔧 | **What are the seasons?** — Trenberth, Bulletin of the AMS 64(11), 1276, 1983. [DOI](https://doi.org/10.1175/1520-0477(1983)064<1276:WATS>2.0.CO;2). Astronomical vs temperature seasons and the ~1-month lag of the annual cycle that shapes the default climate | `Climate` defaults, `include/engine/weather/climate.hpp` (R25.1) |
+| 🔧 | **A class of local interpolating splines** — Catmull & Rom, in Computer Aided Geometric Design, Academic Press, 1974. The uniform spline through the climate keys (periodic) | `sample_curve`, `src/weather/climate.cpp` (R25.1) |
+| 🔧 | **Fast splittable pseudorandom number generators** — Steele, Lea & Flood, OOPSLA 2014. [DOI](https://doi.org/10.1145/2660193.2660195). SplitMix64, a stateless hash per weather period | `weather_day`, `src/weather/climate_sequence.cpp` (R25.1) |
+
 ## Anti-aliasing, post-processing & camera
 
 | | Reading | In quat-3d |
 |---|---|---|
+| 🔧 | **Lightness Perception in Tone Reproduction for High Dynamic Range Images** — Krawczyk, Myszkowski & Seidel, Eurographics 2005 (the adaptive key). [DOI](https://doi.org/10.1111/j.1467-8659.2005.00888.x) | `adaptive_key`, `photometry.hpp`, `exposure_average.slang` (R22.2.1) |
+| 🔧 | **Automatic Exposure Using a Luminance Histogram** — Opsenica, 2019 (log-luminance histogram built and reduced in compute shaders), and Unreal Engine's histogram eye adaptation (percentile window, EV100 range). [blog](https://bruop.github.io/exposure/) · [Unreal docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/auto-exposure-in-unreal-engine) | `exposure_histogram.slang`, `exposure_average.slang` (percentile metering, R22.2.1) |
+| 🔧 | **Centre-weighted metering** — the metering mode of film and digital cameras (more weight on the centre of the frame, which holds the subject), as Unreal Engine's auto-exposure metering mask applies it. [Unreal docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/auto-exposure-in-unreal-engine) · [Cambridge in Colour: camera metering](https://www.cambridgeincolour.com/tutorials/camera-metering.htm) | `metering_weight` (`photometry.hpp`, `exposure_histogram.slang`; #142) |
 | ✅ | **High Quality Temporal Supersampling** — Karis, SIGGRAPH 2014. [course page](https://advances.realtimerendering.com/s2014/) | `assets/shaders/taa.slang`; its closest-depth (3x3) dilation is `lib/depth_footprint.slang`, shared with DoF and motion blur after TAAU (#115) |
 | ✅ | **An Excursion in Temporal Supersampling** — Salvi, GDC 2016 (variance clipping). [PDF](https://developer.download.nvidia.com/gameworks/events/GDC2016/msalvi_temporal_supersampling.pdf) | `taa.slang` |
 | ✅ | **Temporal AA and the Quest for the Holy Trail** — López, 2022. Approachable TAA overview. [blog](https://www.elopezr.com/temporal-aa-and-the-quest-for-the-holy-trail/) | `taa.slang`; TAAU upscaler (R11) |
@@ -236,22 +264,30 @@ items G18, R23, R9.5, G19, R24; the Cozy Builder game, G16).
 | 🗺 | **Tiny Glade Developers on Bevy, Proceduralism, Publishers & Cozy Games** — Opara & Stachowiak, 80.lv interview. Rule-authored, real-time (GPU) procedural generation; brush-painted paths. [80.lv](https://80.lv/articles/exclusive-tiny-glade-developers-discuss-bevy-proceduralism-publishers-cozy-games) · dev clips: [walls](https://80.lv/articles/anastasia-opara-s-procedural-wall-generator-upgraded), [glued buildings](https://80.lv/articles/this-upcoming-game-lets-you-procedurally-glue-buildings-together), [tower roofs](https://80.lv/articles/a-look-at-procedural-tower-roofs-in-tiny-glade), [windows](https://80.lv/articles/procedural-windows-in-pounce-light-s-tiny-glade-get-an-upgrade/) | G16 intent-vs-derived model and feature set |
 | 🗺 | **Functional Symbiosis of Art Direction and Proceduralism** — Opara (EA SEED), CEDEC 2018. [PDF](https://media.contentapi.ea.com/content/dam/ea/seed/presentations/cedec-2018-functional-symbiosis-of-art-direction-and-proceduralism.pdf) | G16 hand-authored rule philosophy |
 | 🗺 | **Organic Towns from Square Tiles** — Stålberg, IndieCade Europe 2019 (Townscaper's irregular grid and topology-driven module choice). [Game Developer summary](https://www.gamedeveloper.com/game-platforms/how-townscaper-works-a-story-four-games-in-the-making) | Considered for G16 and rejected (gridless); its idea survives in G16.2's junction rules on a curve graph |
-| 🗺 | **A Novel Type of Skeleton for Polygons** — Aichholzer, Aurenhammer, Alberts, Gärtner, J.UCS 1995. The straight skeleton, the canonical roof over a polygon. [J.UCS](https://doi.org/10.3217/jucs-001-12-0752) | R23.1 straight skeleton; G16.3 roofs |
-| 🗺 | **Straight Skeleton Implementation** — Felkel & Obdržálek, SCCG 1998 (the event algorithm; known to be incorrect in corner cases). [PDF](https://www.sthu.org/misc/SKRW14/papers/Felkel_1998_StraightSkeletonImplementation.pdf) | R23.1 |
-| 🗺 | **On Implementing Straight Skeletons: Challenges and Experiences** — Eder, Held, Palfrader, SoCG 2020. Robustness and exact arithmetic. [LIPIcs](https://doi.org/10.4230/LIPIcs.SoCG.2020.38) | R23.1 robustness and tests |
-| 🗺 | **Interactive Architectural Modeling with Procedural Extrusions** — Kelly & Wonka, ACM TOG 30(2), 2011. Weighted skeletons: gables, mixed pitches. [DOI](https://doi.org/10.1145/1944846.1944854) | R23.1 weights; G16.3 gable and mansard roofs |
+| 🔧 | **A Novel Type of Skeleton for Polygons** — Aichholzer, Aurenhammer, Alberts, Gärtner, J.UCS 1995. The straight skeleton, the canonical roof over a polygon. [J.UCS](https://doi.org/10.3217/jucs-001-12-0752) | R23.1 `src/geometry/straight_skeleton.cpp`, `roof.cpp`; G16.3 roofs |
+| 🔧 | **Straight Skeleton Implementation** — Felkel & Obdržálek, SCCG 1998 (the event algorithm; known to be incorrect in corner cases). [PDF](https://www.sthu.org/misc/SKRW14/papers/Felkel_1998_StraightSkeletonImplementation.pdf) | R23.1 edge / split events, `src/geometry/skeleton_wavefront.cpp` |
+| 🔧 | **On Implementing Straight Skeletons: Challenges and Experiences** — Eder, Held, Palfrader, SoCG 2020. Robustness and exact arithmetic. [LIPIcs](https://doi.org/10.4230/LIPIcs.SoCG.2020.38) | R23.1 simultaneous events, straight vertices, fuzz tests (`tests/geometry/straight_skeleton_test.cpp`) |
+| 🔧 | **Interactive Architectural Modeling with Procedural Extrusions** — Kelly & Wonka, ACM TOG 30(2), 2011. Weighted skeletons: gables, mixed pitches; the generalised intersection event. [DOI](https://doi.org/10.1145/1944846.1944854) | R23.1 weights and event resolution (`skeleton_wavefront.cpp`), roofs (`roof.cpp`); G16.3 gable and mansard roofs |
 | 🗺 | **Procedural Modeling of Buildings** — Müller, Wonka, Haegler, Ulmer, Van Gool, SIGGRAPH 2006 (CGA shape grammar). [DOI](https://doi.org/10.1145/1141911.1141931) | G16.3 façade split rules (bays, doors, windows) |
 | 🗺 | **Instant Architecture** — Wonka, Wimmer, Sillion, Ribarsky, SIGGRAPH 2003 (split grammars). [DOI](https://doi.org/10.1145/882262.882324) | G16.3 façade rules |
-| 🔧 | **Computation of Rotation Minimizing Frames** — Wang, Jüttler, Zheng, Liu, ACM TOG 27(1), 2008 (double reflection). [DOI](https://doi.org/10.1145/1330511.1330513) | G18.1 `rotation_minimising` frames: `src/spline/frames.cpp`; R23.1 sweeps (rails, ivy) |
+| 🔧 | **Computation of Rotation Minimizing Frames** — Wang, Jüttler, Zheng, Liu, ACM TOG 27(1), 2008 (double reflection). [DOI](https://doi.org/10.1145/1330511.1330513) | G18.1 `rotation_minimising` frames: `src/spline/frames.cpp`; R23.1 sweeps: `src/geometry/frames.cpp` |
 | 🔧 | **Parameterization and applications of Catmull-Rom curves** — Yuksel, Schaefer, Keyser, Computer-Aided Design 43(7), 2011 (centripetal Catmull-Rom). [project page](https://cemyuksel.com/research/catmullrom_param/) · [DOI](https://doi.org/10.1016/j.cad.2010.08.008) | G18.1 default spline kind: `src/spline/segments.cpp` |
 | 🔧 | **Moving Along a Curve with Specified Speed** — Eberly, Geometric Tools, 2008 (arc-length tables inverted by Newton steps with a bisection fallback). | G18.1 arc length and even spacing: `src/spline/curve.cpp` |
 | 🔧 | **Trimming local and global self-intersections in offset curves/surfaces using distance maps** — Seong, Elber, Kim, Computer-Aided Design 38(3), 2006. | G18.1 offset trimming (exact closest-point distance instead of a map): `src/spline/offset.cpp` |
 | 🔧 | **An Algorithm for Automatically Fitting Digitized Curves** — Schneider, Graphics Gems (1990). | G18.3 stroke capture: `src/spline/stroke_fit.cpp` |
 | 🔧 | **Algorithms for the Reduction of the Number of Points Required to Represent a Digitized Line or its Caricature** — Douglas & Peucker, The Canadian Cartographer 10(2), 1973 (with Ramer 1972: polyline simplification). | G18.3 stroke capture: `src/spline/stroke_fit.cpp`; G16.3 footprint simplification |
-| 🗺 | **Simulation of Wrinkled Surfaces Revisited** — Mikkelsen, 2008 (MikkTSpace tangents); the reference implementation is [mmikk/MikkTSpace](https://github.com/mmikk/MikkTSpace). | R23.1 mesh builder tangents |
+| 🔧 | **Simulation of Wrinkled Surfaces Revisited** — Mikkelsen, 2008 (MikkTSpace tangents); the reference implementation is [mmikk/MikkTSpace](https://github.com/mmikk/MikkTSpace). | R23.1 `src/geometry/tangents.cpp` (vendored in `src/geometry/vendor/mikktspace`) |
 | 🗺 | **An Ivy Generator** — Luft, 2007 (growth by direction, randomness and adhesion). [project page](https://graphics.uni-konstanz.de/~luft/ivy_generator/) | G16.4 ivy |
 | 🗺 | **Screen Space Decals in Warhammer 40,000: Space Marine** — Kim, SIGGRAPH 2012 talks. | R24 decals |
-| 🗺 | **Clipper2** — Johnson (polygon clipping and offsetting, Boost licence) and **earcut.hpp** — Mapbox (ear-clipping triangulation, ISC). [Clipper2](https://github.com/AngusJohnson/Clipper2) · [earcut.hpp](https://github.com/mapbox/earcut.hpp) | R23.1 polygon operations |
+| 🔧 | **Clipper2** — Johnson (polygon clipping and offsetting, Boost licence) and **earcut.hpp** — Mapbox (ear-clipping triangulation, ISC). [Clipper2](https://github.com/AngusJohnson/Clipper2) · [earcut.hpp](https://github.com/mapbox/earcut.hpp) | R23.1 `src/geometry/polygon.cpp`, `triangulate.cpp` |
+| 🔧 | **A Generic Solution to Polygon Clipping** — Vatti, CACM 35(7), 1992. The sweep-line clipping Clipper2 implements. [DOI](https://doi.org/10.1145/129902.129906) | R23.1 booleans / offsets via Clipper2 |
+| 🔧 | **Triangulation by Ear Clipping** — Eberly, Geometric Tools, 2002; and **FIST: Fast Industrial-Strength Triangulation of Polygons** — Held, Algorithmica 30(4), 2001. Ear clipping with hole bridging, as earcut does it. [Eberly (PDF)](https://www.geometrictools.com/Documentation/TriangulationByEarClipping.pdf) · [Held DOI](https://doi.org/10.1007/s00453-001-0028-4) | R23.1 `src/geometry/triangulate.cpp` |
+| 🔧 | **Weighted Straight Skeletons in the Plane** — Biedl, Held, Huber, Kaaser, Palfrader, CGTA 48(2), 2015. Where weighted skeletons are ambiguous (adjacent parallel edges of different weight): refused with an error. [DOI](https://doi.org/10.1016/j.comgeo.2014.08.006) | R23.1 `skeleton_wavefront.cpp` |
+| 🔧 | **Computing Vertex Normals from Polygonal Meshes** — Thürmer & Wüthrich, Journal of Graphics Tools 3(1), 1998 (angle-weighted normals). [DOI](https://doi.org/10.1080/10867651.1998.10487487) | R23.1 crease normals, `src/geometry/weld_normals.cpp` |
+| 🔧 | **Linear-Speed Vertex Cache Optimisation** — Forsyth, 2006, as implemented by meshoptimizer (Kapoulkine). [article](https://tomforsyth1000.github.io/papers/fast_vert_cache_opt.html) · [meshoptimizer](https://github.com/zeux/meshoptimizer) | R23.1 `src/geometry/optimize.cpp` |
+| 🔧 | **fdlibm** — Sun Microsystems, 1993 (k_sin, k_cos, s_atan kernels), with **Software Manual for the Elementary Functions** — Cody & Waite, 1980 (range reduction). Deterministic trigonometry instead of libm, so meshes hash the same on every OS. [netlib fdlibm](https://www.netlib.org/fdlibm/) | R23.1 `src/geometry/det_math.cpp` |
+| 🔧 | **An Image Synthesizer** — Perlin, SIGGRAPH 1985 (fractal noise sums) and **Improving Noise** — Perlin, SIGGRAPH 2002 (quintic fade). [DOI 1985](https://doi.org/10.1145/325165.325247) · [DOI 2002](https://doi.org/10.1145/566654.566636) | R23.1 stone displacement, `src/geometry/stone.cpp` |
+| 🔧 | **Fast Splittable Pseudorandom Number Generators** — Steele, Lea, Flood, OOPSLA 2014 (SplitMix64). [DOI](https://doi.org/10.1145/2660193.2660195) | R23.1 seeded stones |
 
 ## Seasons, snow & ambient life
 

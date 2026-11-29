@@ -53,6 +53,9 @@ add_library(engine_scene STATIC
     world_clock.cpp
     world_clock_json.cpp
     world_clock_api.cpp
+    season.cpp
+    season_json.cpp
+    season_api.cpp
     sun_source.cpp
     bounds.cpp
     view_clip.cpp)

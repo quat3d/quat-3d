@@ -6,6 +6,15 @@ in the HDR chain renders as exact black (0,0,0) and spreads as a block
 through bloom's mip chain or TAA history (issue #45); lit scenes never
 produce exact black over an area that size.
 
+With --min-ground-luma N, the bottom 40 % of the frame (the ground of an
+outdoor row) has a mean display luma (Rec. 709 weights on the 8-bit values)
+above N: a night row whose ground is exact black has lost its ambient light
+(issue #166). With --max-ground-luma N, that mean is at most N: a dusk row
+whose ground reads brighter than a sunlit noon ground (~134) is washed out
+by uncalibrated lights (#166's twilight, ground 183). With --max-clipped F,
+at most a fraction F of the pixels are clipped to white (every channel
+>= 250).
+
 With --editor, additionally that the frame shows the editor UI, not a blank,
 uniform or synthetic image. Theme-agnostic: editor panels and the main menu
 bar are filled with flat UI colours, so in the top band some row is mostly a
@@ -13,7 +22,8 @@ single exact colour, and in the outer quarters some column is (a docked side
 panel). A rendered 3D scene, a gradient or noise has no such runs; a uniform
 image is caught by its colour count.
 
-Usage: check_capture.py [--editor] INPUT.ppm
+Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
+                        [--max-clipped F] INPUT.ppm
 Exit 0 = passed, 1 = failed (reason on stderr), 2 = unreadable input.
 """
 
@@ -30,6 +40,8 @@ MENU_BAND_ROWS = 40       # the menu bar lives in the top rows
 FLAT_SHARE = 0.5          # one exact colour over half a row / column
 MAX_BLACK_SHARE = 0.01    # largest exact-black rectangle, share of the frame
 MIN_BLACK_SIDE = 16       # ...counted when both sides are at least this long
+GROUND_SHARE = 0.4        # --min/max-ground-luma: the bottom share of the rows
+CLIP_LEVEL = 250          # --max-clipped: a pixel with every channel >= this
 
 
 def largest_black_rectangle(width, height, data):
@@ -79,19 +91,57 @@ def check_editor(width, height, data):
     return None
 
 
-def check(width, height, data, editor):
+def ground_luma(width, height, data):
+    """Mean Rec. 709 luma of the bottom GROUND_SHARE of the rows (8-bit)."""
+    first = height - max(1, int(height * GROUND_SHARE))
+    total = 0.0
+    for i in range(first * width * 3, height * width * 3, 3):
+        total += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+    return total / ((height - first) * width)
+
+
+def clipped_share(width, height, data):
+    clipped = sum(1 for i in range(0, width * height * 3, 3)
+                  if data[i] >= CLIP_LEVEL and data[i + 1] >= CLIP_LEVEL
+                  and data[i + 2] >= CLIP_LEVEL)
+    return clipped / (width * height)
+
+
+def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
+          max_ground_luma=None):
     area, box = largest_black_rectangle(width, height, data)
     if area > MAX_BLACK_SHARE * width * height:
         x0, y0, x1, y1 = box
         return (f"exact-black rectangle x {x0}-{x1}, y {y0}-{y1} "
                 f"({100.0 * area / (width * height):.1f}% of the frame): "
                 "a NaN/Inf in the HDR chain?")
+    if min_ground_luma is not None:
+        luma = ground_luma(width, height, data)
+        if luma <= min_ground_luma:
+            return (f"ground (bottom {int(GROUND_SHARE * 100)}% of the rows) mean luma "
+                    f"{luma:.2f} <= {min_ground_luma:g}: the ground is unlit")
+    if max_ground_luma is not None:
+        luma = ground_luma(width, height, data)
+        if luma > max_ground_luma:
+            return (f"ground (bottom {int(GROUND_SHARE * 100)}% of the rows) mean luma "
+                    f"{luma:.2f} > {max_ground_luma:g}: washed out")
+    if max_clipped is not None:
+        share = clipped_share(width, height, data)
+        if share > max_clipped:
+            return (f"{100.0 * share:.1f}% of the pixels clipped to white "
+                    f"(> {100.0 * max_clipped:g}%): overexposed")
     return check_editor(width, height, data) if editor else None
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--editor", action="store_true", help="the frame must show the editor UI")
+    parser.add_argument("--min-ground-luma", type=float, default=None,
+                        help="mean luma of the bottom 40%% of the rows must exceed this")
+    parser.add_argument("--max-ground-luma", type=float, default=None,
+                        help="mean luma of the bottom 40%% of the rows must not exceed this")
+    parser.add_argument("--max-clipped", type=float, default=None,
+                        help="at most this fraction of the pixels may be clipped to white")
     parser.add_argument("input")
     args = parser.parse_args()
     try:
@@ -99,7 +149,8 @@ def main():
     except (OSError, ValueError) as e:
         print(f"check_capture: {e}", file=sys.stderr)
         return 2
-    reason = check(width, height, data, args.editor)
+    reason = check(width, height, data, args.editor, args.min_ground_luma, args.max_clipped,
+                   args.max_ground_luma)
     if reason is not None:
         print(f"check_capture: {args.input}: {reason}", file=sys.stderr)
         return 1

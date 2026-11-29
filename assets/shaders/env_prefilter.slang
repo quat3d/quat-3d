@@ -43,7 +43,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // texel (the output base may be smaller than the environment).
     float footprint_lod = log2(max(pc.env_size / float(pc.mip_size), 1.0));
     if (pc.roughness <= 0.0) {
-        g_out[tid] = float4(g_env.SampleLevel(g_env_sampler, N, footprint_lod).rgb, 1.0);
+        g_out[tid] = float4(g_env.SampleLevel(g_env_sampler, N, footprint_lod).rgb, 0.0);
         return;
     }
 
@@ -65,5 +65,6 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         }
     }
     color = total > 0.0 ? color / total : g_env.SampleLevel(g_env_sampler, N, footprint_lod).rgb;
-    g_out[tid] = float4(hdr_store(color), 1.0);
+    // Alpha 0: the IBL exponent (lib hdr.slang decode_ibl); stored unscaled.
+    g_out[tid] = float4(hdr_store(color), 0.0);
 }

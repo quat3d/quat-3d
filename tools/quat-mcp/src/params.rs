@@ -26,6 +26,7 @@ param_groups! {
     profile,
     project,
     script,
+    season,
     shader,
     spline,
     terrain_shape,
