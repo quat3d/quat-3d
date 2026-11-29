@@ -67,7 +67,7 @@ TEST(SdkConsumer, ModuleReadsTheClockSunAndSeason) {
     const entt::entity world = scene.create_entity("world");
     ASSERT_TRUE(engine::scene::apply_component(
         scene.registry(), world, "world_clock",
-        {{"datetime", "2026-12-21T19:00:00+01:00"}, {"utc_offset_h", 1.0}, {"latitude_deg", 48.8566},
+        {{"datetime", "2026-01-15T19:00:00+01:00"}, {"utc_offset_h", 1.0}, {"latitude_deg", 48.8566},
          {"longitude_deg", 2.3522}, {"time_scale", 0.0}},
         true));
     ASSERT_TRUE(engine::scene::apply_component(scene.registry(), world, "season", {{"weather_auto", false}}, true));
@@ -76,9 +76,9 @@ TEST(SdkConsumer, ModuleReadsTheClockSunAndSeason) {
 
     const Dusk& dusk = scene.registry().ctx().get<Dusk>();
     EXPECT_DOUBLE_EQ(dusk.local_hours, 19.0);
-    EXPECT_LT(dusk.sun_elevation_deg, -4.0F) << "a winter evening in Paris";
+    EXPECT_LT(dusk.sun_elevation_deg, -4.0F) << "a January evening in Paris";
     EXPECT_TRUE(dusk.lamps_lit);
-    EXPECT_NEAR(dusk.day_length_h, 8.2, 0.2); // Paris at the winter solstice
+    EXPECT_NEAR(dusk.day_length_h, 8.7, 0.2); // Paris in mid-January
     EXPECT_EQ(dusk.season, engine::scene::Season::winter);
     EXPECT_LT(dusk.temperature_c, 15.0F);
 }
