@@ -99,10 +99,18 @@ public:
     // shaderSampledImageArrayNonUniformIndexing (enabled whenever offered).
     [[nodiscard]] bool non_uniform_image_indexing() const { return non_uniform_image_indexing_; }
     [[nodiscard]] IndirectCaps indirect_caps() const {
-        return simulate_no_indirect_ ? IndirectCaps{} : indirect_caps_;
+        if (!simulate_indirect_) return indirect_caps_;
+        return {indirect_caps_.first_instance && simulated_indirect_.first_instance,
+                indirect_caps_.multi_draw && simulated_indirect_.multi_draw,
+                indirect_caps_.count && simulated_indirect_.count};
     }
-    // Tests: behave as a device without any of the indirect-draw features.
-    void simulate_missing_indirect(bool missing) { simulate_no_indirect_ = missing; }
+    // Tests: behave as a device offering only the indirect-draw features set
+    // in `caps` (of those it has); simulate_all_indirect() restores them.
+    void simulate_indirect_caps(const IndirectCaps& caps) {
+        simulated_indirect_ = caps;
+        simulate_indirect_ = true;
+    }
+    void simulate_all_indirect() { simulate_indirect_ = false; }
     // Sampled-texture capabilities of this device (see TransferContext).
     [[nodiscard]] const TextureCaps& texture_caps() const {
         return texture_caps_;
@@ -188,7 +196,8 @@ private:
     bool                     independent_blend_ = false;
     IndirectCaps             indirect_caps_{};
     bool                     non_uniform_image_indexing_ = false;
-    bool                     simulate_no_indirect_ = false;
+    IndirectCaps             simulated_indirect_{};
+    bool                     simulate_indirect_ = false;
     TextureCaps              texture_caps_{};
     DescriptorBackend        descriptor_backend_ = DescriptorBackend::ext_descriptor_buffer;
     bool                     storage_image_extended_formats_ = false;
