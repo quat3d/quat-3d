@@ -92,13 +92,20 @@ inline constexpr float k_histogram_max_log2 = 8.0F;
 // 1 - s + s * exp(-r^2 / (2 * 0.4^2)), r the distance from the frame's
 // centre normalised so the corners are at 1 (uv in [0, 1]^2). s = 0 meters
 // the frame evenly. The histogram stores weights in fixed point,
-// k_metering_weight_one per full-weight pixel.
+// k_metering_weight_one per full-weight pixel, lowered by
+// metering_weight_one for frames so large that a bin holding every pixel
+// would overflow its uint32.
 inline constexpr float k_metering_weight_one = 256.0F;
+// The fixed-point weight of a full-weight pixel for a width x height frame:
+// the largest power of two <= k_metering_weight_one whose sum over every
+// pixel fits a uint32 (256 up to 16.7 Mpx; 128 for 8K), at least 1.
+[[nodiscard]] float metering_weight_one(std::uint32_t width, std::uint32_t height);
 [[nodiscard]] float metering_weight(float u, float v, float strength);
 
 struct MeteringParams {
     float low_percent  = 0.10F; // pixels darker than this fraction are ignored
     float high_percent = 0.90F; // pixels brighter than this fraction are ignored
+    float weight_one   = k_metering_weight_one; // metering_weight_one of the frame
 };
 // Mean log2 luminance (HDR units) of the pixels between the two percentiles
 // of the non-black bins; NaN when every pixel is black.

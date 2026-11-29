@@ -34,7 +34,8 @@ struct Params {
     float key_reference; // Krawczyk key at the reference luminance
     float log_inv_pre_exposure; // log2(1 / the frame's pre-exposure)
     float reset;                // > 0.5: seed from this frame's metering (a cut)
-    float pad0, pad1;
+    float weight_one;           // a full-weight pixel's histogram weight
+    float pad0;
 };
 
 static const float UNDEREXPOSED_STEP_EV = 4.0;
@@ -62,9 +63,9 @@ void compute_main(uint gi : SV_GroupIndex) {
     const float total = s_scan[255];
     const float below = s_scan[gi] - count;
     const float lo = total * pc.low_percent;
-    // At least one pixel's weight (histogram_bin weights are fixed point,
-    // 256 per pixel), so equal percentiles still pick a pixel.
-    const float hi = max(total * pc.high_percent, min(lo + 256.0, total));
+    // At least one pixel's weight (the histogram's weights are fixed point,
+    // weight_one per pixel), so equal percentiles still pick a pixel.
+    const float hi = max(total * pc.high_percent, min(lo + max(pc.weight_one, 1.0), total));
     const float overlap = max(min(below + count, hi) - max(below, lo), 0.0);
     const float bin_log = pc.min_log_lum + (float(gi) - 0.5) * (pc.log_lum_range / 255.0);
     GroupMemoryBarrierWithGroupSync();

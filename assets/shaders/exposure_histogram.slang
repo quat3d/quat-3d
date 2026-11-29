@@ -1,7 +1,8 @@
 // exposure_histogram.slang — log-luminance histogram (R22.2.1; Phase 8.3).
 //
 // One thread per HDR pixel: undo the frame's pre-exposure, take log2 of the
-// luminance and atomically add the pixel's metering weight (fixed point;
+// luminance and atomically add the pixel's metering weight (fixed point, scaled so a
+// bin holding every pixel cannot overflow;
 // centre-weighted, see metering_weight) into a 256-bin histogram; bins 1..255
 // span [min_log2, min_log2 + range] (40 EV: a 10⁻⁴ lux night to a 10⁵ lux
 // noon), bin 0 holds black, NaN and anything darker. Workgroup-local
@@ -20,14 +21,12 @@ struct Params {
     uint  height;
     float inv_pre_exposure; // HDR values are pre-exposed: true = stored / pre
     float center_weight;    // 0 = average metering, 1 = fully centre-weighted
-    float pad0, pad1;
+    float weight_one;       // fixed-point full weight (photometry::metering_weight_one)
+    float pad0;
 };
 [[vk::push_constant]] Params pc;
 
 groupshared uint s_bins[256];
-
-// Fixed-point unit of one pixel's full weight (photometry::k_metering_weight_one).
-static const float WEIGHT_ONE = 256.0;
 
 // Centre-weighted metering (a camera's centre-weighted average mode;
 // Unreal's metering mask): a Gaussian over the frame's normalised radius r
@@ -55,7 +54,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
     if (tid.x < pc.width && tid.y < pc.height) {
         float3 c = g_hdr.Load(int3(int2(tid.xy), 0)).rgb;
         float lum = dot(c, float3(0.2126, 0.7152, 0.0722)) * pc.inv_pre_exposure;
-        uint w = uint(round(metering_weight(tid.xy) * WEIGHT_ONE));
+        uint w = uint(round(metering_weight(tid.xy) * pc.weight_one));
         InterlockedAdd(s_bins[bin_for(lum)], w);
     }
     GroupMemoryBarrierWithGroupSync();

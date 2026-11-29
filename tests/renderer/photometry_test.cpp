@@ -7,6 +7,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <utility>
 
 #include <gtest/gtest.h>
 
@@ -50,6 +52,27 @@ using Bins = std::array<std::uint32_t, ph::k_histogram_bins>;
 TEST(Photometry, CalibrationPutsTheSkyLutSunAtItsIlluminance) {
     // 8 units (the sky-view LUT's sun) are the extra-atmospheric 128 klux.
     EXPECT_FLOAT_EQ(ph::k_nits_per_unit * ph::k_sky_lut_scale, ph::k_sun_reference_lux);
+}
+
+TEST(Photometry, MeteringWeightNeverOverflowsTheHistogram) {
+    // Up to 16.7 Mpx a pixel weighs 256; larger frames halve it until a bin
+    // holding every pixel at full weight still fits its uint32.
+    EXPECT_EQ(ph::metering_weight_one(1920, 1080), ph::k_metering_weight_one);
+    EXPECT_EQ(ph::metering_weight_one(3840, 2160), ph::k_metering_weight_one);
+    EXPECT_EQ(ph::metering_weight_one(7680, 4320), 128.0F);
+    EXPECT_EQ(ph::metering_weight_one(0, 0), ph::k_metering_weight_one);
+    EXPECT_EQ(ph::metering_weight_one(65535, 65535), 1.0F);
+    for (const auto& [w, h] : {std::pair{7680U, 4320U}, std::pair{15360U, 8640U},
+                               std::pair{16384U, 16384U}}) {
+        const double total = double(w) * double(h) * ph::metering_weight_one(w, h);
+        EXPECT_LE(total, double(std::numeric_limits<std::uint32_t>::max())) << w << "x" << h;
+        EXPECT_GT(2.0 * total, double(std::numeric_limits<std::uint32_t>::max())) << w << "x" << h;
+    }
+    // A uniform 8K frame (every pixel in one bin) meters like a small one.
+    Bins b{};
+    b[ph::histogram_bin(1.0F)] = 7680U * 4320U * 128U;
+    EXPECT_NEAR(ph::metered_log2(b, {.weight_one = 128.0F}),
+                ph::histogram_bin_log2(ph::histogram_bin(1.0F)), 1e-4F);
 }
 
 TEST(Photometry, Ev100MatchesTheMeterEquation) {

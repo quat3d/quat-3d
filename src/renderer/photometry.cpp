@@ -54,6 +54,13 @@ float metering_weight(float u, float v, float strength) {
     return 1.0F - s + s * std::exp(-r2 / (2.0F * 0.4F * 0.4F));
 }
 
+float metering_weight_one(std::uint32_t width, std::uint32_t height) {
+    const std::uint64_t pixels = std::max<std::uint64_t>(std::uint64_t{width} * height, 1);
+    std::uint64_t one = static_cast<std::uint64_t>(k_metering_weight_one);
+    while (one > 1 && pixels * one > std::numeric_limits<std::uint32_t>::max()) one >>= 1;
+    return static_cast<float>(one);
+}
+
 float metered_log2(std::span<const std::uint32_t, k_histogram_bins> bins,
                    const MeteringParams& params) {
     float total = 0.0F;
@@ -63,7 +70,7 @@ float metered_log2(std::span<const std::uint32_t, k_histogram_bins> bins,
     const float hi_p = std::clamp(params.high_percent, lo_p, 1.0F);
     const float lo = total * lo_p;
     // A window of at least one pixel's weight, so equal percentiles pick a pixel.
-    const float hi = std::max(total * hi_p, std::min(lo + k_metering_weight_one, total));
+    const float hi = std::max(total * hi_p, std::min(lo + std::max(params.weight_one, 1.0F), total));
     float below = 0.0F;
     float weight = 0.0F;
     float sum = 0.0F;

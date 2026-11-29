@@ -154,16 +154,17 @@ private:
 // The CPU mirror: weighted histogram of the (half-rounded) scene, metered.
 [[nodiscard]] float cpu_metered_log2(const Scene& scene, float center_weight) {
     std::array<std::uint32_t, ph::k_histogram_bins> bins{};
+    const float one = ph::metering_weight_one(k_extent.width, k_extent.height);
     for (std::uint32_t y = 0; y < k_extent.height; ++y) {
         for (std::uint32_t x = 0; x < k_extent.width; ++x) {
             const float u = (static_cast<float>(x) + 0.5F) / static_cast<float>(k_extent.width);
             const float v = (static_cast<float>(y) + 0.5F) / static_cast<float>(k_extent.height);
             const float l = glm::unpackHalf1x16(glm::packHalf1x16(scene[y * k_extent.width + x]));
             bins[ph::histogram_bin(l)] += static_cast<std::uint32_t>(
-                std::round(ph::metering_weight(u, v, center_weight) * ph::k_metering_weight_one));
+                std::round(ph::metering_weight(u, v, center_weight) * one));
         }
     }
-    return ph::metered_log2(bins);
+    return ph::metered_log2(bins, {.weight_one = one});
 }
 
 // Mean sRGB luma (0..255) of the engine's loop on `scene` after `frames`
