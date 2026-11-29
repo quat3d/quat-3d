@@ -18,6 +18,9 @@ AtmosphereMediumGpu make_atmosphere_medium(const AtmosphereSettings& s) {
                       std::clamp(s.mie_scale_height_km, 0.05F, 20.0F),
                       std::clamp(s.mie_anisotropy, 0.0F, 0.95F));
     m.ozone = glm::vec4(earth_ozone_absorb * ozone, 0.0F);
+    m.ground = glm::vec4(glm::clamp(glm::vec3(s.ground_albedo_r, s.ground_albedo_g, s.ground_albedo_b),
+                                    glm::vec3(0.0F), glm::vec3(1.0F)),
+                         0.0F);
     return m;
 }
 

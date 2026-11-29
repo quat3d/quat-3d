@@ -32,16 +32,14 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     if (tid.x >= width || tid.y >= height) return;
 
     float2 uv = (float2(tid.xy) + 0.5) / float2(width, height);
+    // From the camera's own altitude (R27.4): a camera kilometres up looks
+    // down through less air and sees the horizon dip. The uv mapping puts
+    // the horizon at this radius's horizon (lib/atmosphere.slang), and the
+    // alpha records the altitude so consumers sample with the same mapping.
+    float r = clamp(pc.view.x, ATMOS_GROUND_RADIUS + 1e-3, ATMOS_TOP_RADIUS - 1e-3);
     float view_zenith = 0.0;
     float light_azimuth = 0.0;
-    skyview_params_from_uv(uv, view_zenith, light_azimuth);
-
-    // From the camera's own altitude (R27.4): a camera kilometres up looks
-    // down through less air and sees the horizon dip. The LUT's uv mapping
-    // keeps the reference view height (consumers sample with it), so the
-    // texels between the two horizons hold rays of the other half; each
-    // texel is still exact for its direction.
-    float r = clamp(pc.view.x, ATMOS_GROUND_RADIUS + 1e-3, ATMOS_TOP_RADIUS - 1e-3);
+    skyview_params_from_uv(uv, r, view_zenith, light_azimuth);
     float3 sun = normalize(pc.sun_direction.xyz);
     float sun_zenith_cos = sun.y;
     float sun_zenith_sin = sqrt(saturate(1.0 - sun_zenith_cos * sun_zenith_cos));
@@ -95,19 +93,18 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         throughput *= step_trans;
     }
 
-    // Ground-hitting rays: add the sun-lit ground (Lambert, fixed albedo) seen
-    // through the accumulated transmittance, so the lower hemisphere reads as
-    // terrain haze instead of empty scattering.
+    // Ground-hitting rays: add the sun-lit ground (Lambert, the medium's
+    // ground albedo: the far terrain's average) seen through the accumulated
+    // transmittance, so the lower hemisphere reads as distant land in haze.
     if (ground) {
         float3 sun_trans = sun_zenith_cos > 0.0
                                ? sample_transmittance(g_transmittance, g_samp,
                                                       ATMOS_GROUND_RADIUS + 1e-3, sun_zenith_cos)
                                : float3(0.0, 0.0, 0.0);
-        const float3 ground_albedo = float3(0.40, 0.35, 0.28);
-        luminance += throughput * sun_trans * max(sun_zenith_cos, 0.0) * ground_albedo /
+        luminance += throughput * sun_trans * max(sun_zenith_cos, 0.0) * pc.medium.ground.rgb /
                      ATMOS_PI;
     }
 
-    // Alpha is reserved (clouds march per pixel in the consumers now).
-    g_out[tid.xy] = float4(luminance, 1.0);
+    // Alpha: the view altitude (km) the mapping used (skyview_view_radius).
+    g_out[tid.xy] = float4(luminance, r - ATMOS_GROUND_RADIUS);
 }

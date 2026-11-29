@@ -108,10 +108,13 @@ ground or from a camera kilometres up:
   `atmosphere.world_origin_altitude_m` (default 200 m, so world height 0 sits
   where the sky was evaluated before). Each sample sees the sun and the moon
   at its own zenith angle (Hillaire 2020's `IntegrateScatteredLuminance`), so
-  long rays from altitude stay correct. The sky-view LUT keeps the reference
-  height's uv mapping, because its consumers sample with it. Texels between
-  the two horizons hold rays of the other half, and each texel is still exact
-  for its direction.
+  long rays from altitude stay correct. The sky-view LUT maps its horizon
+  from that height too (Hillaire's `ZenithHorizonAngle`). It stores the
+  altitude in alpha, so every consumer samples it with the same mapping.
+  The mapping used to sit at 179.5°, where every ground ray read the nadir
+  row; from a camera kilometres up that showed as a flat tan band past the
+  terrain's edge. Below the horizon, the land is the medium's
+  `ground_albedo`, lit and seen through the haze to it.
 - **The medium is a setting.** The `atmosphere` render-settings group scales
   Earth's Rayleigh, Mie and ozone coefficients and sets the scale heights and
   the Mie anisotropy (table below). Every LUT and the volume take it as an
@@ -173,6 +176,7 @@ the analytic transmittance, or the device's read-back LUTs.
 | `mie_scale_height_km` | 1.2 | Height over which the aerosols thin by e (0.2..10) |
 | `mie_anisotropy` | 0.8 | Cornette-Shanks g: the glow around the sun (0..0.95) |
 | `ozone_density` | 1 | Ozone absorption relative to Earth (0..5) |
+| `ground_albedo_r/g/b` | 0.24, 0.25, 0.21 | The planet surface's albedo: the multiple-scattering ground bounce and the land below the horizon past the rendered terrain. Match it to the far terrain's average. |
 | `world_origin_altitude_m` | 200 | Altitude of world height 0 above the planet's surface |
 
 ## Volumetric fog

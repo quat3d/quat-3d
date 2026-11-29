@@ -30,6 +30,15 @@ pub struct AtmosphereParams {
     /// Ozone absorption relative to Earth, 0..5 (default 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ozone_density: Option<f64>,
+    /// Planet surface albedo, red, 0..1 (default 0.24): the land past the terrain and the sky's ground bounce.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground_albedo_r: Option<f64>,
+    /// Planet surface albedo, green, 0..1 (default 0.25).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground_albedo_g: Option<f64>,
+    /// Planet surface albedo, blue, 0..1 (default 0.21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground_albedo_b: Option<f64>,
     /// Altitude of world height 0 above the planet's surface, metres, 0..20000 (default 200).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub world_origin_altitude_m: Option<f64>,

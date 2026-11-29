@@ -24,15 +24,20 @@ public static const float MIE_PHASE_G = 0.8;
 public static const float3 OZONE_ABSORB = float3(0.000650, 0.001881, 0.000085);
 
 public static const float ATMOS_PI = 3.14159265358979;
+// Grey-green terrestrial albedo (vegetation and soil average ~0.2-0.3; the
+// value #127 adopts): the default of the `atmosphere` settings' ground.
+public static const float3 ATMOS_GROUND_ALBEDO = float3(0.24, 0.25, 0.21);
 
 // The atmosphere's medium (ROADMAP R27.4: the `atmosphere` render settings,
-// engine::renderer::AtmosphereMediumGpu, std140 / push-constant layout, 48
+// engine::renderer::AtmosphereMediumGpu, std140 / push-constant layout, 64
 // bytes). Every LUT and the aerial perspective volume take it, so a change
 // to the settings changes the sky, the haze and the sun's colour together.
 public struct AtmosphereMedium {
     public float4 rayleigh; // rgb scattering at the ground (/km), w scale height (km)
     public float4 mie;      // x scattering, y absorption at the ground (/km), z scale height (km), w phase g
     public float4 ozone;    // rgb absorption at the layer's peak (/km), w unused
+    public float4 ground;   // rgb the planet surface's albedo (the multiple-scattering
+                            // bounce and the ground below the horizon), w unused
 }
 
 // Earth's defaults (what the settings default to).
@@ -41,6 +46,7 @@ public AtmosphereMedium earth_atmosphere() {
     a.rayleigh = float4(RAYLEIGH_SCATTER, 8.0);
     a.mie = float4(MIE_SCATTER, MIE_ABSORB, 1.2, MIE_PHASE_G);
     a.ozone = float4(OZONE_ABSORB, 0.0);
+    a.ground = float4(ATMOS_GROUND_ALBEDO, 0.0);
     return a;
 }
 
@@ -142,46 +148,65 @@ public float3 sample_multiscatter(Texture2D lut, SamplerState samp, float r, flo
 // Sky-view LUT mapping (Hillaire): lat-long around the camera with a
 // square-root latitude warp that concentrates texels at the horizon. The
 // x axis is the azimuth relative to the sun.
+//
+// R27.4: the horizon is the one seen from the LUT's own view radius `r`
+// (the camera's altitude), Hillaire's ZenithHorizonAngle = pi - Beta with
+// Beta = acos(R_ground / r): the upper half (v < 0.5) spans the sky down to
+// it, the lower half the ground from it to the nadir. (The fixed 200 m
+// mapping put the horizon at pi/2 + Beta' = 179.5 deg, so every ground ray
+// read the nadir row: a flat band past distant terrain, issue #13 — #127
+// makes the same correction.) The LUT stores its view altitude (km) in
+// alpha, constant over the image, so every consumer samples it with the
+// mapping it was computed with.
 // ---------------------------------------------------------------------------
-public float2 skyview_uv_from(float view_zenith_cos, float light_azimuth_cos,
-                              bool below_horizon) {
+public float skyview_zenith_horizon(float r) {
+    return ATMOS_PI * 0.5 + acos(clamp(ATMOS_GROUND_RADIUS / r, -1.0, 1.0));
+}
+
+public float2 skyview_uv_from(float view_zenith_cos, float light_azimuth_cos, bool below_horizon,
+                              float r) {
     float view_zenith = acos(clamp(view_zenith_cos, -1.0, 1.0));
-    float horizon = acos(clamp(ATMOS_GROUND_RADIUS / ATMOS_VIEW_HEIGHT, -1.0, 1.0));
-    float beta = ATMOS_PI * 0.5 - horizon; // horizon angle below zenith-90
+    float zenith_horizon = skyview_zenith_horizon(r);
     float v;
     if (!below_horizon) {
-        float coord = 1.0 - sqrt(saturate(1.0 - view_zenith / (ATMOS_PI * 0.5 + beta)));
+        float coord = 1.0 - sqrt(saturate(1.0 - view_zenith / zenith_horizon));
         v = coord * 0.5;
     } else {
-        float coord = (view_zenith - (ATMOS_PI * 0.5 + beta)) / (ATMOS_PI * 0.5 - beta);
+        float coord = (view_zenith - zenith_horizon) / (ATMOS_PI - zenith_horizon);
         v = 0.5 + 0.5 * sqrt(saturate(coord));
     }
     float u = acos(clamp(light_azimuth_cos, -1.0, 1.0)) / ATMOS_PI;
     return float2(u, v);
 }
 
-public void skyview_params_from_uv(float2 uv, out float view_zenith, out float light_azimuth) {
-    float horizon = acos(clamp(ATMOS_GROUND_RADIUS / ATMOS_VIEW_HEIGHT, -1.0, 1.0));
-    float beta = ATMOS_PI * 0.5 - horizon;
+public void skyview_params_from_uv(float2 uv, float r, out float view_zenith,
+                                   out float light_azimuth) {
+    float zenith_horizon = skyview_zenith_horizon(r);
     if (uv.y < 0.5) {
         float coord = 1.0 - uv.y * 2.0;
-        view_zenith = (1.0 - coord * coord) * (ATMOS_PI * 0.5 + beta);
+        view_zenith = (1.0 - coord * coord) * zenith_horizon;
     } else {
         float coord = uv.y * 2.0 - 1.0;
-        view_zenith = (ATMOS_PI * 0.5 + beta) + coord * coord * (ATMOS_PI * 0.5 - beta);
+        view_zenith = zenith_horizon + coord * coord * (ATMOS_PI - zenith_horizon);
     }
     light_azimuth = uv.x * ATMOS_PI;
 }
 
+// The view radius (km) a sky-view LUT was computed from (its alpha; the
+// reference height before the first update, when it is still black).
+public float skyview_view_radius(Texture2D lut) {
+    float altitude = lut.Load(int3(0, 0, 0)).a;
+    return altitude > 0.0 ? ATMOS_GROUND_RADIUS + altitude : ATMOS_VIEW_HEIGHT;
+}
+
 // Samples the sky-view LUT for a world-space view direction (y up) and sun
-// direction (pointing FROM the scene TOWARD the sun). rgb = sky luminance,
-// a = cloud transmittance along the ray (1 = clear).
+// direction (pointing FROM the scene TOWARD the sun). rgb = sky luminance
+// (a = the LUT's view altitude, not a colour).
 public float4 sample_skyview(Texture2D lut, SamplerState samp, float3 view_dir,
                              float3 sun_dir) {
+    float r = skyview_view_radius(lut);
     float view_zenith_cos = view_dir.y;
-    float horizon_cos = -sqrt(max(1.0 - (ATMOS_GROUND_RADIUS * ATMOS_GROUND_RADIUS) /
-                                            (ATMOS_VIEW_HEIGHT * ATMOS_VIEW_HEIGHT),
-                                  0.0));
+    float horizon_cos = -sqrt(max(1.0 - (ATMOS_GROUND_RADIUS * ATMOS_GROUND_RADIUS) / (r * r), 0.0));
     bool below = view_zenith_cos < horizon_cos;
 
     // Azimuth of the view relative to the sun, in the horizontal plane.
@@ -190,7 +215,7 @@ public float4 sample_skyview(Texture2D lut, SamplerState samp, float3 view_dir,
     float3 sun_h = normalize(float3(sun_dir.x, 0.0, sun_dir.z) + float3(1e-5, 0.0, 0.0));
     float azimuth_cos = dot(view_h, sun_h);
 
-    float2 uv = skyview_uv_from(view_zenith_cos, azimuth_cos, below);
+    float2 uv = skyview_uv_from(view_zenith_cos, azimuth_cos, below, r);
     return lut.SampleLevel(samp, uv, 0.0);
 }
 

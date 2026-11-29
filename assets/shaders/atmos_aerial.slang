@@ -25,7 +25,7 @@ import atmosphere;
 import aerial_perspective;
 import fog;
 
-// Mirrors engine::renderer::ApFrameGpu (std140, 224 bytes).
+// Mirrors engine::renderer::ApFrameGpu (std140, 240 bytes).
 struct ApFrame {
     float4 inv_view_proj[4]; // clip -> world (unjittered), glm columns
     float4 sun;              // xyz unit toward the sun, w irradiance (rel.) x output scale

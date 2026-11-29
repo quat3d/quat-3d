@@ -75,4 +75,15 @@ struct ApValue {
 [[nodiscard]] std::vector<ApValue> integrate_column(const ApFrameGpu& frame, const glm::vec3& dir,
                                                     const LightField& light, int substeps);
 
+// One sky-view LUT texel (atmos_skyview.slang): the luminance per unit sun
+// irradiance seen from radius `r` along `dir` (planet frame, y up) to the
+// top of the atmosphere or to the ground, single scattering with the real
+// phase functions plus the multiple-scattering term, each sample seeing the
+// sun at its own zenith; ground rays add the medium's lit ground albedo
+// (lit at the camera's sun zenith, as the shader does). `steps` midpoint
+// steps (the LUT uses 32).
+[[nodiscard]] glm::vec3 integrate_sky_ray(const AtmosphereMediumGpu& a, float r, const glm::vec3& dir,
+                                          const glm::vec3& sun_to, const LightField& light,
+                                          int steps);
+
 } // namespace engine::renderer::atmosphere_ref

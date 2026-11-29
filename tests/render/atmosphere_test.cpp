@@ -94,9 +94,17 @@ TEST(GpuAtmosphere, SkyAboveTheHorizonIsBlue) {
     EXPECT_GT(up.b, up.r);
 }
 
-TEST(GpuAtmosphere, BelowTheHorizonIsDimmerThanTheSky) {
+// Below the horizon is the ground, not the sky: with the horizon mapped from
+// the view height (R27.4, as #127; the old 179.5 deg mapping put the sky
+// row checked here near the horizon), a sunlit ground can outshine the high
+// sky in blue, but it is far less blue than the sky. Same test as #127's.
+TEST(GpuAtmosphere, BelowTheHorizonIsTheGroundNotTheSky) {
     QUAT_REQUIRE_GPU(g);
     const auto& l = luts(*g);
     ASSERT_OK(l);
-    EXPECT_LT(row_mean(*l, k_sky.height - 2).b, row_mean(*l, k_sky.height / 8).b);
+    const glm::vec4 ground = row_mean(*l, k_sky.height - 2);
+    const glm::vec4 sky = row_mean(*l, k_sky.height / 8);
+    ASSERT_GT(ground.r, 0.0F);
+    ASSERT_GT(sky.r, 0.0F);
+    EXPECT_LT(ground.b / ground.r, 0.6F * sky.b / sky.r);
 }

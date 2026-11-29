@@ -171,7 +171,11 @@ public:
                 api.fog_start_m = scene.media.max_distance_m;
                 api.fog_sun_radiance = scene.media.sun_radiance;
                 api.fog_ambient = scene.media.ambient;
-                api.sky_scale = 1.0F; // output_scale is the pre-exposure alone here
+                // As VolumetricsRuntime: the volume in HDR units (the sky-view
+                // LUT scale x pre-exposure), so the air in front and the fog
+                // compare in the same units.
+                api.sky_scale = 8.0F;
+                api.output_scale = 8.0F * scene.pre_exposure;
             }
             auto apv = ap_.add_to_graph(graph, api);
             if (!apv) return std::unexpected(apv.error());

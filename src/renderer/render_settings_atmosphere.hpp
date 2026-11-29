@@ -43,6 +43,17 @@ inline constexpr std::array k_atmosphere_fields = {
                       Atmos{}.ozone_density, "x", "Ozone absorption relative to Earth: the "
                       "twilight blue",
                       &field_ref<&S::atmosphere, &Atmos::ozone_density>},
+    RenderSettingDesc{"atmosphere", "ground_albedo_r", "ground albedo R", T::number, 0.0F, 1.0F,
+                      Atmos{}.ground_albedo_r, "",
+                      "Planet surface albedo (red): the land past the terrain and the sky's "
+                      "ground bounce",
+                      &field_ref<&S::atmosphere, &Atmos::ground_albedo_r>},
+    RenderSettingDesc{"atmosphere", "ground_albedo_g", "ground albedo G", T::number, 0.0F, 1.0F,
+                      Atmos{}.ground_albedo_g, "", "Planet surface albedo (green)",
+                      &field_ref<&S::atmosphere, &Atmos::ground_albedo_g>},
+    RenderSettingDesc{"atmosphere", "ground_albedo_b", "ground albedo B", T::number, 0.0F, 1.0F,
+                      Atmos{}.ground_albedo_b, "", "Planet surface albedo (blue)",
+                      &field_ref<&S::atmosphere, &Atmos::ground_albedo_b>},
     RenderSettingDesc{"atmosphere", "world_origin_altitude_m", "origin altitude", T::number,
                       0.0F, 20000.0F, Atmos{}.world_origin_altitude_m, "m",
                       "Altitude of world height 0 above the planet's surface",

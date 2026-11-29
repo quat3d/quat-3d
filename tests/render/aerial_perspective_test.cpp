@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
 #include <gtest/gtest.h>
@@ -323,4 +324,78 @@ TEST(GpuAerialPerspective, HighCameraSeesThroughThinnerAir) {
     const glm::vec4 tb = texel(*b, 16, 16, 24);
     EXPECT_GT(tb.a, ta.a);
     EXPECT_LT(tb.b, ta.b);
+}
+
+namespace {
+
+// lib/atmosphere.slang's sky-view uv mapping for a view from radius `r`.
+[[nodiscard]] glm::vec2 skyview_uv(float view_zenith, float azimuth, float r) {
+    const float pi = glm::pi<float>();
+    const float zh = pi * 0.5F + std::acos(std::clamp(r::atmosphere_ground_radius_km / r, -1.0F, 1.0F));
+    float v = 0.0F;
+    if (view_zenith < zh) {
+        v = 0.5F * (1.0F - std::sqrt(std::clamp(1.0F - view_zenith / zh, 0.0F, 1.0F)));
+    } else {
+        v = 0.5F + 0.5F * std::sqrt(std::clamp((view_zenith - zh) / (pi - zh), 0.0F, 1.0F));
+    }
+    return {azimuth / pi, v};
+}
+
+} // namespace
+
+// R27.4: the sky-view LUT seen from a camera 3 km up. Its horizon is the one
+// seen from 3 km (1.76 deg below level), and the LUT records that altitude.
+// Just above and just below the true horizon (the ray below meets land
+// ~110 km away) and 3 deg down (past a 40 km terrain), every texel equals
+// the sky-view integral computed on the CPU (atmosphere_ref::
+// integrate_sky_ray at 4000 steps, through the device's LUTs). The old
+// 200 m mapping read the nadir row for every ground ray (a flat band, #13),
+// which misses the reference by tens of percent. The step across the
+// horizon is physical: the ray above crosses ~1300 km of low air and gains
+// more (multiply) scattered light than the ground ray, by ~10 %.
+TEST(GpuAerialPerspective, SkyViewHorizonMatchesTheReferenceFromAltitude) {
+    QUAT_REQUIRE_GPU(g);
+    ApRig rig(*g);
+    ASSERT_OK(rig.init());
+    r::AtmosphereSettings s;
+    s.world_origin_altitude_m = 0.0F;
+    const r::AtmosphereMediumGpu medium = r::make_atmosphere_medium(s);
+    const float radius = r::atmosphere_camera_radius_km(s, 3000.0F);
+    const glm::vec3 sun = glm::normalize(glm::vec3(0.4F, 0.6F, 0.2F)); // ~37 deg up
+    ASSERT_OK(rig.atmosphere().ensure_skyview(sun, {medium, radius}));
+    constexpr VkExtent2D e = r::AtmospherePass::skyview_extent;
+    auto texels = quat::test::read_rgba16f(*g, rig.atmosphere().skyview_image(), 0, 0, e.width, e.height);
+    ASSERT_OK(texels);
+    EXPECT_NEAR((*texels)[0].a, 3.0F, 0.01F) << "the LUT records its view altitude";
+    const HostLut lut{std::move(*texels), e};
+    auto light = rig.light_field();
+    ASSERT_OK(light);
+
+    const float pi = glm::pi<float>();
+    const float horizon = pi * 0.5F + std::acos(r::atmosphere_ground_radius_km / radius);
+    EXPECT_NEAR(glm::degrees(horizon) - 90.0F, 1.76F, 0.02F);
+    // The LUT's frame: the sun's azimuth is +X.
+    const glm::vec3 sun_local(std::sqrt(1.0F - sun.y * sun.y), sun.y, 0.0F);
+    float worst = 0.0F;
+    for (const float azimuth : {0.6F, 1.6F, 2.8F}) { // toward, across and away from the sun
+        for (const float zenith : {horizon - glm::radians(0.3F), horizon + glm::radians(0.3F),
+                                   pi * 0.5F + glm::radians(3.0F)}) {
+            const glm::vec3 dir(std::sin(zenith) * std::cos(azimuth), std::cos(zenith),
+                                std::sin(zenith) * std::sin(azimuth));
+            const glm::vec3 want =
+                ref::integrate_sky_ray(medium, radius, dir, sun_local, *light, 4000);
+            const glm::vec3 got = lut.sample(skyview_uv(zenith, azimuth, radius));
+            const float scale = std::max(want.r, std::max(want.g, want.b));
+            ASSERT_GT(scale, 0.0F);
+            const glm::vec3 d = glm::abs(got - want) / scale;
+            const float err = std::max(d.r, std::max(d.g, d.b));
+            worst = std::max(worst, err);
+            // 32 midpoint steps against 4000, bilinear texels, fp16: 3 %.
+            EXPECT_LT(err, 0.03F) << "azimuth " << azimuth << " zenith "
+                                  << glm::degrees(zenith) << ": got " << got.r << "," << got.g
+                                  << "," << got.b << " want " << want.r << "," << want.g << ","
+                                  << want.b;
+        }
+    }
+    std::printf("[skyview] worst relative error near the horizon from 3 km: %.4f\n", worst);
 }

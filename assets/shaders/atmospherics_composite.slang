@@ -70,9 +70,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                                                        dir, dist) : float4(0.0, 0.0, 0.0, 1.0);
     // Sky pixels with the fog in the AP volume (flags.w = 2): the clouds
     // carry the fog in front of them through that volume, so the fog goes
-    // over the sky first and the clouds over it, (sky T + S) cT + L_c.
+    // over the sky first and the clouds over it, (sky T + S) cT + L_c, and
+    // the fog sits at its depth behind the air in front of it.
     bool fog_before_clouds = sky && g_comp.media.flags.w > 1.5;
-    if (analytic && fog_before_clouds) col = col * hf.a + hf.rgb;
+    if (analytic && fog_before_clouds) {
+        col = media_fog_over_sky(g_comp.media, g_ap, g_linear, uv, dir, col, hf);
+    }
     if (g_comp.media.flags.y > 0.5) {
         float cloud_km = g_cloud_depth.SampleLevel(g_linear, uv, 0.0).r;
         if (sky || cloud_km * 1000.0 < dist) {

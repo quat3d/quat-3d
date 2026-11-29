@@ -191,4 +191,41 @@ std::vector<ApValue> integrate_column(const ApFrameGpu& frame, const glm::vec3& 
     return out;
 }
 
+glm::vec3 integrate_sky_ray(const AtmosphereMediumGpu& a, float r, const glm::vec3& dir,
+                            const glm::vec3& sun_to, const LightField& light, int steps) {
+    const float mu = dir.y;
+    const bool ground = intersects_ground(r, mu);
+    const float disc = r * r * (mu * mu - 1.0F) + k_rg * k_rg;
+    const double len = ground ? -r * mu - std::sqrt(std::max(disc, 0.0F)) : distance_to_top(r, mu);
+    const double dt = len / steps;
+    const float cos_theta = glm::dot(dir, sun_to);
+    const float g = a.mie.w;
+    const glm::vec3 origin(0.0F, r, 0.0F);
+    glm::dvec3 lum(0.0);
+    glm::dvec3 trans(1.0);
+    for (int i = 0; i < steps; ++i) {
+        const glm::vec3 pos = origin + dir * static_cast<float>((i + 0.5) * dt);
+        const float rt = std::clamp(glm::length(pos), k_rg + 1e-4F, k_rt);
+        const Medium m = sample_medium(a, rt - k_rg);
+        const float mu_sun = std::clamp(glm::dot(pos, sun_to) / glm::length(pos), -1.0F, 1.0F);
+        const glm::vec3 beam =
+            intersects_ground(rt, mu_sun) ? glm::vec3(0.0F) : light.transmittance(rt, mu_sun);
+        const glm::vec3 multi = light.multiscatter(rt, mu_sun);
+        const glm::vec3 src = m.rayleigh_scatter * rayleigh_phase(cos_theta) * beam +
+                              m.mie_scatter * mie_phase(cos_theta, g) * beam +
+                              (m.rayleigh_scatter + m.mie_scatter) * multi;
+        const glm::dvec3 e(m.extinction);
+        const glm::dvec3 st = glm::exp(-e * dt);
+        lum += trans * (glm::dvec3(src) - glm::dvec3(src) * st) / glm::max(e, glm::dvec3(1e-9));
+        trans *= st;
+    }
+    if (ground) {
+        const float mu_sun = sun_to.y; // the shader lights the ground at the camera's sun zenith
+        const glm::vec3 beam =
+            mu_sun > 0.0F ? light.transmittance(k_rg + 1e-3F, mu_sun) : glm::vec3(0.0F);
+        lum += trans * glm::dvec3(beam * std::max(mu_sun, 0.0F) * glm::vec3(a.ground) / k_pi);
+    }
+    return glm::vec3(lum);
+}
+
 } // namespace engine::renderer::atmosphere_ref

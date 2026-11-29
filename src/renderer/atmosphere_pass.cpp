@@ -25,19 +25,19 @@ constexpr std::uint32_t kMultiScatterSize = 32;
 constexpr std::uint32_t kSkyViewW = AtmospherePass::skyview_extent.width;
 constexpr std::uint32_t kSkyViewH = AtmospherePass::skyview_extent.height;
 
-// Mirrors PushConstants in atmos_skyview.slang (80 bytes).
+// Mirrors PushConstants in atmos_skyview.slang (96 bytes).
 struct SkyViewPush {
     glm::vec4           sun_direction{0.0F}; // xyz toward the sun
     glm::vec4           view{0.0F};          // x camera radius (km)
     AtmosphereMediumGpu medium{};
 };
-static_assert(sizeof(SkyViewPush) == 80, "must match atmos_skyview.slang");
+static_assert(sizeof(SkyViewPush) == 96, "must match atmos_skyview.slang");
 
 // Mirrors MediumPush in atmos_transmittance / atmos_multiscatter.slang.
 struct MediumPush {
     AtmosphereMediumGpu medium{};
 };
-static_assert(sizeof(MediumPush) == 48, "must match the static LUT shaders");
+static_assert(sizeof(MediumPush) == 64, "must match the static LUT shaders");
 
 // A camera move smaller than this keeps the sky view (km).
 constexpr float k_skyview_radius_epsilon_km = 0.005F;
@@ -52,7 +52,8 @@ constexpr VkPipelineStageFlags2 k_sample_stages = VK_PIPELINE_STAGE_2_VERTEX_SHA
 // on the Mie phase g (transmittance has no phase; the multiple-scattering
 // LUT is isotropic): a g change refreshes only the sky view.
 [[nodiscard]] bool same_static_medium(const AtmosphereMediumGpu& a, const AtmosphereMediumGpu& b) {
-    return a.rayleigh == b.rayleigh && glm::vec3(a.mie) == glm::vec3(b.mie) && a.ozone == b.ozone;
+    return a.rayleigh == b.rayleigh && glm::vec3(a.mie) == glm::vec3(b.mie) && a.ozone == b.ozone &&
+           a.ground == b.ground; // the multiple-scattering LUT's ground bounce
 }
 
 [[nodiscard]] std::expected<rhi::ManagedPipeline, core::Error>

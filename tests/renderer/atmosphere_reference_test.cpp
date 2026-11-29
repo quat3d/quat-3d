@@ -207,6 +207,7 @@ TEST(AtmosphereReference, SettingsMapToTheMedium) {
     EXPECT_FLOAT_EQ(earth.mie.z, 1.2F);
     EXPECT_FLOAT_EQ(earth.mie.w, 0.8F);
     EXPECT_EQ(glm::vec3(earth.ozone), r::earth_ozone_absorb);
+    EXPECT_EQ(glm::vec3(earth.ground), r::earth_ground_albedo);
 
     r::AtmosphereSettings hazy;
     hazy.mie_density = 4.0F;

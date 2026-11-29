@@ -76,7 +76,7 @@ struct AerialPerspectiveInputs {
     float       sky_scale = 8.0F; // HDR units per sky-view LUT unit (before pre-exposure)
 };
 
-// atmos_aerial.slang ApFrame (std140, 224 bytes).
+// atmos_aerial.slang ApFrame (std140, 240 bytes).
 struct ApFrameGpu {
     glm::mat4           inv_view_proj{1.0F};
     glm::vec4           sun{0.0F};
@@ -88,7 +88,7 @@ struct ApFrameGpu {
     glm::vec4           fog_ambient{0.0F};
     AtmosphereMediumGpu medium{};
 };
-static_assert(sizeof(ApFrameGpu) == 224, "must match atmos_aerial.slang ApFrame");
+static_assert(sizeof(ApFrameGpu) == 240, "must match atmos_aerial.slang ApFrame");
 
 [[nodiscard]] ApFrameGpu make_ap_frame(const AerialPerspectiveInputs& in);
 
