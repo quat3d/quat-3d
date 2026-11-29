@@ -44,7 +44,8 @@ public struct FogFrame {
     public float4 cloud_shadow_u;    // CloudShadowProjection
     public float4 cloud_shadow_v;
     public float4 atmosphere;        // x: 1 = the light reaches the fog through the
-                                     // transmittance LUT (as the lit surfaces do)
+                                     // transmittance LUT (as the lit surfaces do),
+                                     // y pre-exposure, z pre-exposure / last frame's
 }
 
 // One local fog volume (std430, 80 bytes; engine::renderer::FogVolumeGpu):

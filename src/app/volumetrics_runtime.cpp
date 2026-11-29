@@ -125,7 +125,10 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
     comp.extent = in.render_extent;
     comp.inv_view_proj = in.jittered_inv_vp;
     comp.camera = in.camera;
-    comp.sky_scale = k_sky_lut_scale;
+    comp.pre_exposure = in.pre_exposure;
+    // AP and clouds are stored in pre-exposed HDR units.
+    const float volume_scale = k_sky_lut_scale * in.pre_exposure;
+    const float history_rescale = in.pre_exposure / in.previous_pre_exposure;
     comp.irradiance = in.irradiance;
     const bool lut_sky = in.atmosphere != nullptr && in.atmosphere->valid();
     comp.transmittance = lut_sky ? in.atmosphere->transmittance_view() : VK_NULL_HANDLE;
@@ -170,6 +173,7 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
         ap.moon_irradiance = lights_.moon_irradiance;
         ap.transmittance = in.atmosphere->transmittance_view();
         ap.multiscatter = in.atmosphere->multiscatter_view();
+        ap.output_scale = volume_scale;
         auto volume = s.aerial.add_to_graph(graph, ap);
         if (!volume) return std::unexpected(volume.error());
         // The clouds take the haze in front of them whatever the setting:
@@ -190,6 +194,8 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
             ci.aerial_perspective = *volume;
             ci.transmittance = in.atmosphere->transmittance_view();
             ci.skyview = in.atmosphere->skyview_view();
+            ci.output_scale = volume_scale;
+            ci.history_rescale = history_rescale;
             auto clouds = s.clouds.add_to_graph(graph, ci, noise_);
             if (!clouds) return std::unexpected(clouds.error());
             comp.clouds = *clouds;
@@ -226,6 +232,8 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
         fi.lights = in.lights;
         fi.irradiance = in.irradiance;
         fi.transmittance = comp.transmittance;
+        fi.pre_exposure = in.pre_exposure;
+        fi.previous_pre_exposure = in.previous_pre_exposure;
         auto volume = s.fog.add_to_graph(graph, fi);
         if (!volume) return std::unexpected(volume.error());
         comp.fog = *volume;

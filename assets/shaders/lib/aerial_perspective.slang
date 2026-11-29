@@ -9,8 +9,9 @@
 // at its clouds' distance), so distant terrain and clouds take the haze of
 // the air in front of them. Slices are spaced quadratically up to AP_MAX_KM
 // (finer near the camera, where geometry is); rgb is in-scattered
-// luminance per unit extra-atmospheric solar irradiance (the sky-view LUT
-// unit), a the mean transmittance.
+// luminance in pre-exposed HDR units (the sky-view LUT unit, per unit
+// extra-atmospheric solar irradiance, times AerialPerspectiveInputs::
+// output_scale), a the mean transmittance.
 
 public static const uint  AP_SIZE = 32;
 public static const uint  AP_SLICES = 32;

@@ -258,7 +258,7 @@ TEST(GpuAerialPerspective, TransmittanceIsMonotonicInEveryColumn) {
 }
 
 // A medium edit rebakes the LUTs (ensure_skyview with the new view) and the
-// volume follows: five times the aerosols hide the far range.
+// volume follows: five times the aerosols hide more of the far range.
 TEST(GpuAerialPerspective, MediumChangeRebakesAndHazes) {
     QUAT_REQUIRE_GPU(g);
     ApRig rig(*g);
@@ -278,16 +278,26 @@ TEST(GpuAerialPerspective, MediumChangeRebakesAndHazes) {
     EXPECT_EQ(rig.atmosphere().medium(), hazy_medium);
     auto b = rig.run(inputs(cam, hazy, 0.0F));
     ASSERT_OK(b);
-    // A level ray, 30-40 km out.
+    // A level ray, ~39 km out: hazier with more aerosols, and the hazy
+    // volume equals the reference integrated through the rebaked LUTs (so
+    // the new medium reached both the LUTs and the march).
     const glm::vec4 ta = texel(*a, 16, 12, 20);
     const glm::vec4 tb = texel(*b, 16, 12, 20);
-    EXPECT_LT(tb.a, ta.a * 0.8F);
+    EXPECT_LT(tb.a, ta.a - 0.02F);
     EXPECT_GT(tb.r, ta.r);
-    // The hazy LUT agrees with the reference in the rebaked medium.
     auto light = rig.light_field();
     ASSERT_OK(light);
+    const r::AerialPerspectiveInputs hin = inputs(cam, hazy, 0.0F);
+    const r::ApFrameGpu frame = r::make_ap_frame(hin);
+    const glm::vec3 dir = ref::ap_view_ray(frame.inv_view_proj, (glm::vec2(16, 12) + 0.5F) / 32.0F);
+    const auto cpu = ref::integrate_column(frame, dir, *light, 2);
+    const float cpu_t = (cpu[20].transmittance.r + cpu[20].transmittance.g + cpu[20].transmittance.b) / 3.0F;
+    EXPECT_NEAR(tb.a, cpu_t, 0.004F);
+    EXPECT_NEAR(tb.r, cpu[20].luminance.r, 0.01F * cpu[20].luminance.r);
+    // The rebaked LUT agrees with direct quadrature in the new medium.
     const glm::vec3 lut = light->transmittance(r::atmosphere_ground_radius_km + 0.5F, 0.05F);
-    const glm::vec3 exact = ref::transmittance_to_top(hazy_medium, r::atmosphere_ground_radius_km + 0.5F, 0.05F);
+    const glm::vec3 exact =
+        ref::transmittance_to_top(hazy_medium, r::atmosphere_ground_radius_km + 0.5F, 0.05F);
     EXPECT_NEAR(lut.g, exact.g, 0.02F);
 }
 

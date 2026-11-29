@@ -70,11 +70,18 @@ struct VolumetricCloudInputs {
     rhi::ResourceHandle aerial_perspective;   // AerialPerspectivePass volume
     VkImageView         transmittance = VK_NULL_HANDLE; // AtmospherePass LUTs
     VkImageView         skyview = VK_NULL_HANDLE;
+    // Sky-view LUT units -> the stored units (the HDR scale times this
+    // frame's pre-exposure; must match the aerial perspective volume's).
+    float               output_scale = 1.0F;
+    // This frame's output scale over last frame's: the history is stored in
+    // last frame's units and is rescaled before the blend (as TAA rescales
+    // its pre-exposed history).
+    float               history_rescale = 1.0F;
 };
 
 // This frame's clouds in the graph (cloud_extent of the render extent).
 struct CloudImage {
-    rhi::ResourceHandle color; // rgb luminance (sky-view LUT units), a transmittance
+    rhi::ResourceHandle color; // rgb luminance (output_scale units), a transmittance
     rhi::ResourceHandle depth; // transmittance-weighted cloud distance (km)
 
     [[nodiscard]] bool valid() const { return color.valid(); }

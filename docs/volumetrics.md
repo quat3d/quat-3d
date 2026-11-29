@@ -17,6 +17,16 @@ inputs (settings, weather, world clock, fog volumes) and declares the passes;
 `FrameRenderer::add_volumetrics` (`src/app/frame_volumetrics.cpp`) is the
 one call in the frame graph.
 
+**Units.** The aerial perspective volume, the cloud images and the fog's
+scattering volume are RGBA16F and are stored in the HDR's pre-exposed units
+(R22.2.1's pre-exposure, as the lighting pass writes them): a moonlit sky is
+~1e-6 of the daylight scale, and unexposed it would fall below fp16's normal
+range (6e-5), or its smallest subnormal (6e-8) for the fog's scattering
+coefficient times radiance. Their temporal histories (clouds, fog) are kept
+in last frame's units and multiplied by this frame's pre-exposure over last
+frame's before the blend, as TAA does, so an exposure change takes effect at
+once. `VolumetricsFrame::pre_exposure` / `previous_pre_exposure` carry it in.
+
 ## Clouds v2
 
 The model is Schneider's **Nubis** (Horizon Zero Dawn, SIGGRAPH 2015 / 2017)

@@ -29,7 +29,7 @@ struct CloudMarch {
     float4 inv_view_proj[4]; // clip -> world (render jitter removed), glm columns
     float4 camera;           // xyz world position (m), w unused
     float4 extent;           // xy cloud extent, zw full render extent
-    float4 frame;            // x frame index, y base step count, zw unused
+    float4 frame;            // x frame index, y base step count, z output scale, w unused
 }
 ConstantBuffer<CloudLayer> g_layer;
 ConstantBuffer<CloudMarch> g_march;
@@ -120,6 +120,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         }
     }
     float depth = weight_sum > 1e-4 ? depth_sum / weight_sum : CLOUD_NO_DEPTH;
+    // Sky-view LUT units -> stored (pre-exposed HDR) units, those of the
+    // aerial perspective volume.
+    lum *= g_march.frame.z;
     if (weight_sum > 1e-4) {
         // Aerial perspective in front of the clouds (Hillaire 2020): their
         // light is attenuated by the air and the air's own in-scattering

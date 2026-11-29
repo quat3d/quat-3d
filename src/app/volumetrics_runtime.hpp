@@ -47,6 +47,10 @@ struct VolumetricsFrame {
     glm::vec3                   camera{0.0F};
     std::uint64_t               frame_number = 0;
     bool                        reset = false; // camera cut / history reset
+    // The HDR's pre-exposure this frame and last (1 without pre-exposure):
+    // the volumes are stored pre-exposed and their histories rescaled.
+    float                       pre_exposure = 1.0F;
+    float                       previous_pre_exposure = 1.0F;
     const engine::renderer::AtmospherePass* atmosphere = nullptr; // null: no LUT sky
     glm::vec3                   sun_to{0.0F, 1.0F, 0.0F};
     glm::vec3                   sun_radiance{0.0F};  // directional light (scene units)

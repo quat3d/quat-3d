@@ -23,7 +23,7 @@ public struct MediaFrame {
     public float4 camera;       // xyz world (m), w unused
     public float4 flags;        // x aerial perspective, y clouds, z froxel fog,
                                 // w analytic height fog (1 every pixel, 2 sky pixels only)
-    public float4 scale;        // x sky-unit -> HDR scale (incl. pre-exposure), y pre-exposure,
+    public float4 scale;        // x unused (the volumes are stored pre-exposed), y pre-exposure,
                                 // z fog far (m), w IBL intensity
     public float4 height_fog;   // as FogFrame.height_fog
     public float4 fog_albedo;   // rgb albedo
@@ -66,7 +66,7 @@ public float4 media_in_front(MediaFrame m, Texture3D ap, Texture3D froxels,
     // Far to near: each nearer term attenuates what lies behind it.
     if (m.flags.x > 0.5) {
         float4 a = sample_aerial_perspective(ap, samp, uv, dist * 0.001);
-        s = a.rgb * m.scale.x;
+        s = a.rgb; // stored pre-exposed
         t = a.a;
     }
     if (m.flags.w > 0.5 && m.flags.w < 1.5) {

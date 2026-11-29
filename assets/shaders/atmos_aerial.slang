@@ -28,8 +28,8 @@ import fog;
 // Mirrors engine::renderer::ApFrameGpu (std140, 224 bytes).
 struct ApFrame {
     float4 inv_view_proj[4]; // clip -> world (unjittered), glm columns
-    float4 sun;              // xyz unit toward the sun, w extra-atmospheric irradiance (rel.)
-    float4 moon;             // xyz unit toward the moon, w irradiance (rel., 0 = none)
+    float4 sun;              // xyz unit toward the sun, w irradiance (rel.) x output scale
+    float4 moon;             // xyz unit toward the moon, w likewise (0 = none)
     float4 view;             // x camera radius (km), y camera world height (m),
                              // z fog start distance (m), w height fog on (0/1)
     float4 height_fog;       // x extinction /m at base, y falloff /m, z base height (m), w HG g

@@ -12,7 +12,8 @@
 //   4. reprojection into last frame's grid and an exponential blend with
 //      the history found there.
 // Output (history ping-pong): rgb = scattering coefficient x in-scattered
-// radiance (per metre), a = extinction (/m).
+// radiance (per metre), pre-exposed, so moonlit fog (~1e-8 unexposed) stays
+// inside fp16's range; a = extinction (/m).
 
 import fog;
 import csm;
@@ -101,7 +102,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             }
         }
     }
-    float4 current = float4(scatter * radiance, sigma_t);
+    float4 current = float4(scatter * radiance * g_fog.atmosphere.y, sigma_t);
 
     // Temporal filter: where this sample was in last frame's grid.
     float4 result = current;
@@ -112,6 +113,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             float prev_w = fog_w(length(p - g_fog.prev_camera.xyz), far_m);
             if (all(prev_uv >= 0.0) && all(prev_uv <= 1.0) && prev_w <= 1.0) {
                 float4 hist = g_history.SampleLevel(g_linear, float3(prev_uv, prev_w), 0.0);
+                hist.rgb *= g_fog.atmosphere.z; // last frame's exposure -> this frame's
                 result = lerp(hist, current, g_fog.albedo.w);
             }
         }

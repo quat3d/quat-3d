@@ -120,7 +120,7 @@ AtmosphericsPass::add_to_graph(rhi::RenderGraph& graph, const AtmosphericsInputs
     // only (the AP volume carries it for surfaces, R27.4).
     const float analytic_fog = !height_fog ? 0.0F : (in.height_fog_sky_only && has_ap ? 2.0F : 1.0F);
     m.flags = {flag(has_ap), flag(has_clouds), flag(has_fog), analytic_fog};
-    m.scale = {in.sky_scale * in.pre_exposure, in.pre_exposure, in.media.max_distance_m,
+    m.scale = {0.0F, in.pre_exposure, in.media.max_distance_m,
                in.irradiance != VK_NULL_HANDLE ? in.media.ibl_intensity : 0.0F};
     m.height_fog = {in.media.extinction, in.media.height_falloff, in.media.base_height_m,
                     in.media.anisotropy};

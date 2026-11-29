@@ -39,7 +39,6 @@ struct AtmosphericsInputs {
     VkExtent2D          extent{0, 0};
     glm::mat4           inv_view_proj{1.0F}; // jittered, as the HDR was rendered
     glm::vec3           camera{0.0F};
-    float               sky_scale = 8.0F;    // sky-view LUT units -> HDR units
     float               pre_exposure = 1.0F;
     rhi::ResourceHandle aerial_perspective;  // invalid: no aerial perspective
     CloudImage          clouds{};            // invalid: no clouds

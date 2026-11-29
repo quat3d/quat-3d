@@ -49,6 +49,10 @@ struct AerialPerspectiveInputs {
     float       sun_irradiance = 1.0F; // relative to the reference sun
     glm::vec3   moon_to{0.0F, -1.0F, 0.0F};
     float       moon_irradiance = 0.0F;
+    // Sky-view LUT units -> the stored units: the HDR scale times the
+    // frame's pre-exposure, so night values keep fp16 precision (a moonlit
+    // sky is ~1e-6 of the reference sun, below fp16's normal range).
+    float       output_scale = 1.0F;
     VkImageView transmittance = VK_NULL_HANDLE; // AtmospherePass LUTs
     VkImageView multiscatter = VK_NULL_HANDLE;
     // R27.4: the medium the LUTs were baked with, the camera in it, and the
@@ -69,7 +73,7 @@ struct AerialPerspectiveInputs {
     glm::vec3   fog_ambient{0.0F};
     VkImageView irradiance = VK_NULL_HANDLE;
     float       ibl_intensity = 0.0F;
-    float       sky_scale = 8.0F; // scene units per volume unit (AtmosphericsInputs::sky_scale)
+    float       sky_scale = 8.0F; // HDR units per sky-view LUT unit (before pre-exposure)
 };
 
 // atmos_aerial.slang ApFrame (std140, 224 bytes).
@@ -102,8 +106,9 @@ public:
 
     [[nodiscard]] bool valid() const { return pipeline_.handle() != VK_NULL_HANDLE; }
 
-    // Declares the volume (RGBA16F, size² x slices; rgb in-scattering per
-    // unit sun irradiance, a transmittance) and the pass that fills it.
+    // Declares the volume (RGBA16F, size² x slices; rgb in-scattered
+    // luminance in pre-exposed HDR units, i.e. per unit sun irradiance times
+    // output_scale; a transmittance) and the pass that fills it.
     [[nodiscard]] std::expected<rhi::ResourceHandle, core::Error>
     add_to_graph(rhi::RenderGraph& graph, const AerialPerspectiveInputs& in);
 

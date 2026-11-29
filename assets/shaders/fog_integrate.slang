@@ -8,7 +8,7 @@
 import fog;
 
 struct IntegratePush {
-    float4 params; // x far distance (m), y pre-exposure, zw unused
+    float4 params; // x far distance (m), yzw unused (the scattering is pre-exposed)
 }
 [[vk::push_constant]] IntegratePush pc;
 
@@ -32,7 +32,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float3 c = sigma_t > 1e-7 ? (s.rgb - s.rgb * step_trans) / sigma_t : s.rgb * dt;
         lum += trans * c;
         trans *= step_trans;
-        g_integrated[uint3(tid.xy, z)] = float4(lum * pc.params.y, trans);
+        g_integrated[uint3(tid.xy, z)] = float4(lum, trans);
         start = end;
     }
 }

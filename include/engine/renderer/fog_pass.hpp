@@ -90,7 +90,11 @@ struct FogInputs {
     glm::vec3  prev_camera{0.0F};
     std::uint64_t frame_index = 0;
     bool       reset = false;
+    // The scattering is stored pre-exposed (its history in last frame's
+    // units, rescaled by pre_exposure / previous_pre_exposure), so dim
+    // night fog keeps fp16 precision.
     float      pre_exposure = 1.0F;
+    float      previous_pre_exposure = 1.0F;
     const CascadedShadows* shadows = nullptr;      // CSM (nullptr / invalid: unshadowed)
     const CloudShadowMap*  cloud_shadow = nullptr; // nullptr / invalid: no cloud shadows
     const ClusteredLights* lights = nullptr;       // nullptr / invalid: no local lights
