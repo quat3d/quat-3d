@@ -57,8 +57,11 @@ public float pbr_specular_aa(float3 world_normal, float perceptual_roughness) {
 }
 
 // (diffuse + specular) * NdotL for one unit light direction L (no radiance).
+// `diffuse_weight` scales the reflected diffuse lobe (1 - diffuse transmission,
+// KHR_materials_diffuse_transmission; lib/diffuse_transmission.slang returns
+// the transmitted part).
 public float3 pbr_surface_brdf(float3 N, float3 V, float3 L, float3 albedo, float metallic,
-                               float roughness) {
+                               float roughness, float diffuse_weight) {
     float3 h = normalize(V + L);
     float ndotl = max(dot(N, L), 0.0);
     float ndotv = max(dot(N, V), 1e-4);
@@ -74,6 +77,6 @@ public float3 pbr_surface_brdf(float3 N, float3 V, float3 L, float3 albedo, floa
 
     float3 spec = D * Vis * F;
     float3 kd = (1.0 - F) * (1.0 - metallic);
-    float3 diffuse = kd * albedo / PBR_PI;
+    float3 diffuse = kd * albedo * diffuse_weight / PBR_PI;
     return (diffuse + spec) * ndotl;
 }

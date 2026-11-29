@@ -96,7 +96,7 @@ public struct GBufferOut {
     public float2 normal    : SV_Target1;   // oct-encoded world normal
     public float4 material  : SV_Target2;   // r metallic, g roughness, b occlusion
     public float2 clearcoat : SV_Target3;   // r coat strength, g coat perceptual roughness
-    public float4 emissive  : SV_Target4;   // rgb emitted radiance (linear HDR)
+    public float4 emissive  : SV_Target4;   // rgb emitted radiance (linear HDR), a diffuse transmission
     public float2 velocity  : SV_Target5;   // uv motion (lib/velocity.slang)
 }
 
@@ -199,7 +199,7 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
     o.normal    = oct_encode(world_n);
     o.material  = float4(saturate(s.metallic), roughness, saturate(s.occlusion), 1.0);
     o.clearcoat = float2(saturate(s.clearcoat), coat_roughness);
-    o.emissive  = float4(max(s.emissive, float3(0.0)), 0.0);
+    o.emissive  = float4(max(s.emissive, float3(0.0)), saturate(s.transmission));
     o.velocity  = surface_velocity(input.cur_clip, input.prev_clip, pc.jitter_ndc);
     return o;
 }

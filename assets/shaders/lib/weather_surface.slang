@@ -27,6 +27,10 @@
 //              under snow instead of drawing a bare line along the edge. The
 //              bed comes from the rain-occlusion map, the depth-map view of
 //              the top surfaces a snowpack lies on (Tatarchuk 2006).
+//              Snow is optically thick next to a leaf or a grass blade: where
+//              it covers a thin surface, that surface stops transmitting
+//              (its diffuse transmission falls with the cover) and the snow's
+//              albedo is what reflects. Water films do not change it.
 
 // The surface the lighting pass shades.
 public struct ShadingSurface {
@@ -35,6 +39,9 @@ public struct ShadingSurface {
     public float  metallic;
     public float  roughness;   // perceptual
     public float  dielectric_f0; // specular reflectance of the non-metal part (0.04)
+    // KHR_materials_diffuse_transmission share of a thin surface (leaves,
+    // grass blades; lib/diffuse_transmission.slang), 0 for opaque ones.
+    public float  transmission;
 }
 
 public interface ISurfaceLayer {
@@ -267,6 +274,7 @@ public struct SnowLayer : ISurfaceLayer {
         s.roughness = lerp(s.roughness, SNOW_ROUGHNESS, mask);
         s.metallic = lerp(s.metallic, 0.0, mask);
         s.dielectric_f0 = lerp(s.dielectric_f0, 0.04, mask);
+        s.transmission *= 1.0 - mask;
         // Snow fills the surface's small relief; where it buries the face,
         // the snow surface's (flat) normal replaces it.
         s.normal = normalize(lerp(s.normal, float3(0.0, 1.0, 0.0), max(0.5 * mask, buried)));

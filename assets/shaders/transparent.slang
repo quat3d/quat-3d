@@ -16,6 +16,7 @@ import material; // PbrMaterialParams, MATERIAL_* flags, material_transform_uv
 import clustered_lights;
 import pbr;
 import hdr;
+import diffuse_transmission; // thin-surface translucency (KHR_materials_diffuse_transmission)
 
 // Prefiltered specular cubemap mip count - 1. Must match ibl_pass.cpp.
 static const float PREFILTER_MAX_LOD = 4.0;
@@ -97,8 +98,10 @@ float3 fresnel_schlick_roughness(float ndotv, float3 f0, float roughness) {
 
 // Sum of the clustered lights at `world_pos`: full BRDF (diffuse + specular)
 // or, for glass, the specular lobe only (its diffuse fraction transmits).
+// `transmission` is the diffuse transmission share: reflected diffuse is
+// scaled by (1 - t) and lights behind the surface shine through it.
 float3 clustered_lighting(float3 world_pos, float3 N, float3 V, float3 albedo, float metallic,
-                          float roughness, float3 f0, bool specular_only) {
+                          float roughness, float3 f0, bool specular_only, float transmission) {
     float3 sum = float3(0.0, 0.0, 0.0);
     if (g_cluster_params.dims.w == 0) {
         return sum;
@@ -119,7 +122,9 @@ float3 clustered_lighting(float3 world_pos, float3 N, float3 V, float3 albedo, f
             sum += pbr_d_ggx(max(dot(N, h), 0.0), a) * pbr_v_smith(ndotv, ndotl, a) *
                    pbr_f_schlick(max(dot(V, h), 0.0), f0) * ndotl * radiance;
         } else {
-            sum += pbr_surface_brdf(N, V, L, albedo, metallic, roughness) * radiance;
+            sum += (pbr_surface_brdf(N, V, L, albedo, metallic, roughness, 1.0 - transmission) +
+                    diffuse_transmission(N, V, L, albedo * (1.0 - metallic), transmission)) *
+                   radiance;
         }
     }
     return sum;
@@ -240,7 +245,7 @@ float4 fragment_main(VsOut input) : SV_Target0 {
         float3 diffuse = irradiance * albedo * occ;
 
         float3 point_spec = clustered_lighting(input.world_pos, world_n, V, albedo, metallic,
-                                               roughness, f0, true);
+                                               roughness, f0, true, 0.0);
 
         // Light is pre-exposed (R22.2.1); the transmitted scene colour
         // already is.
@@ -250,10 +255,17 @@ float4 fragment_main(VsOut input) : SV_Target0 {
         return float4(hdr_store(color), 1.0); // background already composited
     }
 
-    float3 lit = pbr_surface_brdf(world_n, V, L, albedo, metallic, roughness) *
+    // Diffuse transmission (KHR_materials_diffuse_transmission), as in the
+    // deferred pass: the reflected diffuse loses the transmitted share, and a
+    // light behind the surface shines through it. The ambient is uniform, so
+    // it needs no split.
+    const float transmission = saturate(g_params.diffuse_transmission);
+    float3 lit = (pbr_surface_brdf(world_n, V, L, albedo, metallic, roughness,
+                                   1.0 - transmission) +
+                  diffuse_transmission(world_n, V, L, albedo * (1.0 - metallic), transmission)) *
                  pc.light_color.rgb * pc.light_color.w;
     lit += clustered_lighting(input.world_pos, world_n, V, albedo, metallic, roughness,
-                              float3(0.04, 0.04, 0.04), false);
+                              float3(0.04, 0.04, 0.04), false, transmission);
     float3 ambient = pc.ambient.rgb * albedo * occ;
     return float4(hdr_store((lit + ambient + emissive) * pc.light_direction.w), alpha);
 }
