@@ -155,7 +155,7 @@ public struct WetLayer : ISurfaceLayer {
 // The share of rain reaching a surface point (R13.2): 1 in the open, 0
 // under cover in the rain-occlusion map (Tatarchuk 2006). The point is
 // offset along its normal (walls facing the rain are not their own cover)
-// and nine texels are tested, which softens the edge of a dry patch.
+// and filtered over 4x4 texels, which softens the edge of a dry patch.
 // `origin`, `u`, `v`, `fall`: the map's frame (RainOcclusionFrame, packed as
 // in lighting.slang's constants).
 public float rain_exposure(Texture2D<float> map, float4 origin, float4 u, float4 v, float4 fall,
@@ -167,15 +167,24 @@ public float rain_exposure(Texture2D<float> map, float4 origin, float4 u, float4
     if (any(m.xy < 0.0) || any(m.xy >= 1.0)) {
         return 1.0;
     }
+    // A 3x3-texel tent filter, bilinearly weighted by the sub-texel position
+    // (the shadow-map "bilinear PCF" of Castano, Shadow Mapping Summary, 2013;
+    // GPU Gems ch. 11): the open fraction ramps smoothly across a cover edge
+    // instead of stepping a third of the way at every texel boundary.
     int res = int(fall.w);
-    int2 px = clamp(int2(m.xy * float(res)), int2(0, 0), int2(res - 1, res - 1));
+    float2 st = m.xy * float(res) - 0.5;
+    int2 base = int2(floor(st));
+    float2 f = st - float2(base);
+    float wx[4] = { 1.0 - f.x, 1.0, 1.0, f.x };
+    float wy[4] = { 1.0 - f.y, 1.0, 1.0, f.y };
     float open = 0.0;
     [unroll]
-    for (int y = -1; y <= 1; ++y) {
+    for (int y = 0; y < 4; ++y) {
         [unroll]
-        for (int x = -1; x <= 1; ++x) {
-            int2 t = clamp(px + int2(x, y), int2(0, 0), int2(res - 1, res - 1));
-            open += m.z <= map.Load(int3(t, 0)) + v.w ? 1.0 : 0.0;
+        for (int x = 0; x < 4; ++x) {
+            int2 t = clamp(base + int2(x - 1, y - 1), int2(0, 0), int2(res - 1, res - 1));
+            float lit = m.z <= map.Load(int3(t, 0)) + v.w ? 1.0 : 0.0;
+            open += lit * wx[x] * wy[y];
         }
     }
     return open / 9.0;

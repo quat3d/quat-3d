@@ -4,6 +4,7 @@
 // is drawn into the rain-occlusion map only, so the camera still sees the
 // floor beneath it.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -39,11 +40,12 @@ using quat::test::HostImage;
 constexpr VkExtent2D k_extent{64, 64};
 constexpr float      k_half_m = 20.0F;
 
-[[nodiscard]] glm::mat4 top_down_view_proj() {
+// Looks straight down at the floor, `half_m` either side of the origin.
+[[nodiscard]] glm::mat4 top_down_view_proj(float half_m) {
     glm::mat4 m(0.0F);
-    m[0] = {1.0F / k_half_m, 0.0F, 0.0F, 0.0F};
+    m[0] = {1.0F / half_m, 0.0F, 0.0F, 0.0F};
     m[1] = {0.0F, 0.0F, 0.01F, 0.0F};
-    m[2] = {0.0F, 1.0F / k_half_m, 0.0F, 0.0F};
+    m[2] = {0.0F, 1.0F / half_m, 0.0F, 0.0F};
     m[3] = {0.0F, 0.0F, 0.5F, 1.0F};
     return m;
 }
@@ -56,6 +58,7 @@ struct Scene {
     float              ripples = 0.0F;
     float              flash = 0.0F;
     glm::vec3          camera{0.0F, 50.0F, 0.0F};
+    float              view_half_m = k_half_m; // the view's half-width
 };
 
 [[nodiscard]] std::vector<asset::Vertex> quad(float x0, float x1, float y, float z0, float z1) {
@@ -127,7 +130,7 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const Scene& s
     tuning.precipitation.flash = sc.flash;
     tuning.precipitation.flash_direction = glm::normalize(glm::vec3(-0.5F, 0.6F, 0.2F));
 
-    const glm::mat4 vp = top_down_view_proj();
+    const glm::mat4 vp = top_down_view_proj(sc.view_half_m);
     const r::DrawItem item{&*floor, &*material, glm::mat4(1.0F)};
     auto targets = mesh_pass->add_to_graph(graph, k_extent, vp, {&item, 1});
     if (!targets) return std::unexpected(targets.error());
@@ -162,6 +165,33 @@ TEST(GpuRainCover, CoveredGroundStaysDry) {
         const glm::vec4 wet_open = b->rgba16f(column_at(10.0F), y);
         EXPECT_NEAR(wet_cov.g, dry_cov.g, 1e-3F) << "under the roof: dry";
         EXPECT_LT(wet_open.g, 0.8F * dry_open.g) << "in the open: wet and darker";
+    }
+}
+
+// Zoomed in on the roof's edge (x = 0; ~6 pixels per map texel), the wet
+// ground ramps to dry smoothly: no step where the filter crosses a texel.
+TEST(GpuRainCover, TheCoverEdgeIsSmooth) {
+    QUAT_REQUIRE_GPU(g);
+    Scene dry;
+    dry.view_half_m = 1.0F;
+    Scene wet = dry;
+    wet.weather.wetness = 0.5F;
+    wet.roof = true;
+    auto a = render(*g, dry);
+    ASSERT_OK(a);
+    auto b = render(*g, wet);
+    ASSERT_OK(b);
+    for (const std::uint32_t y : {16U, 40U}) {
+        std::vector<float> ratio;
+        for (std::uint32_t x = 0; x < k_extent.width; ++x) {
+            ratio.push_back(b->rgba16f(x, y).g / std::max(a->rgba16f(x, y).g, 1e-6F));
+        }
+        const auto [lo, hi] = std::minmax_element(ratio.begin(), ratio.end());
+        const float range = *hi - *lo;
+        ASSERT_GT(range, 0.1F) << "the view spans wet and dry ground";
+        float jump = 0.0F;
+        for (std::size_t x = 1; x < ratio.size(); ++x) jump = std::max(jump, std::abs(ratio[x] - ratio[x - 1]));
+        EXPECT_LT(jump, 0.12F * range) << "largest step between neighbouring pixels, row " << y;
     }
 }
 
