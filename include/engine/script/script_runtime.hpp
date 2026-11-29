@@ -42,6 +42,7 @@
 #include <entt/entity/entity.hpp>
 
 #include "engine/core/error.hpp"
+#include "engine/script/module_bind.hpp"
 #include "engine/scene/components.hpp"
 
 namespace engine::physics {
@@ -103,6 +104,11 @@ public:
         std::filesystem::path scripts_root; // absolute path of assets/scripts/
         ScriptLimits          limits;
         bool                  watch = false; // hot reload through a FileWatcher
+        // Native Lua modules (G17.1): require("<name>") in every session.
+        std::vector<LuaModuleDesc> modules{};
+        // Builds the SystemContext a module function runs with; without it,
+        // calling one fails with an error naming the missing runtime.
+        LuaModuleCall module_call{};
     };
 
     explicit ScriptRuntime(Options options);
