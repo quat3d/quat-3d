@@ -1,13 +1,18 @@
 // season.get / season.set (ROADMAP R25.1) and weather.set suspending the
 // season's automatic weather.
 
+#include <cstdint>
+#include <map>
 #include <string>
 
 #include <gtest/gtest.h>
 
 #include "engine/astro/time.hpp"
+#include "engine/core/event_ring.hpp"
 #include "engine/scene/component_json.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/season.hpp"
+#include "engine/scene/sun_source.hpp"
 #include "engine/scene/world_clock.hpp"
 #include "engine/weather/climate.hpp"
 #include "engine/weather/weather_state.hpp"
@@ -200,6 +205,70 @@ TEST_F(SeasonCommands, RealCalendarRunsTheClockOnToday) {
     const s::WorldClock& c = reg().get<s::WorldClock>(s::find_world_clock(reg()));
     EXPECT_FALSE(c.fixed_day);
     EXPECT_GE(a::civil_from_utc(c.utc).year, 2026);
+}
+
+// The environment control writes bypass the codec; each reports every
+// environment part it can move to the scene change log, so MCP resource
+// subscriptions see them (A11.2).
+TEST_F(SeasonCommands, ControlWritesReachTheSceneChangeLog) {
+    engine::core::EventRing ring(256);
+    auto* log = s::change_log(reg());
+    ASSERT_NE(log, nullptr);
+    // Entity -> components named by this frame's component_changed events.
+    const auto frame = [&] {
+        const std::uint64_t before = ring.last_seq();
+        (void)log->flush(ring, 0.0);
+        std::map<std::uint32_t, std::uint64_t> changed;
+        for (const auto& e : ring.query(before, 1000).events) {
+            if (e.kind == engine::core::EventKind::component_changed) changed[e.entity_a] |= e.components;
+        }
+        return changed;
+    };
+    const auto id = [](entt::entity e) { return static_cast<std::uint32_t>(entt::to_integral(e)); };
+    const auto bit = [](const char* name) { return s::SceneChangeLog::component_bit(name); };
+    // A hand-set sun (before a world clock owns it).
+    (void)ok("environment.set", {{"sun", {{"elevation_deg", 30}}}});
+    (void)frame();
+    const entt::entity sun = s::sun_light_entity(reg());
+    ASSERT_TRUE(sun != entt::null);
+    (void)ok("environment.set", {{"sun", {{"elevation_deg", 40}}}});
+    EXPECT_EQ(frame()[id(sun)], bit("dir_light"));
+
+    paris_clock();
+    (void)ok("season.set", {{"mode", "manual"}, {"season", "summer"}});
+    (void)ok("weather.set", Json::object());
+    (void)frame(); // created this frame: entity_created, not component_changed
+
+    const entt::entity clock = s::find_world_clock(reg());
+    const entt::entity season = s::find_season(reg());
+    const entt::entity weather = w::find_weather(reg());
+    ASSERT_TRUE(clock != entt::null);
+    ASSERT_TRUE(season != entt::null);
+    ASSERT_TRUE(weather != entt::null);
+
+    (void)ok("season.set", {{"season", "winter"}});
+    auto changed = frame();
+    EXPECT_EQ(changed[id(season)] & bit("season"), bit("season"));
+    EXPECT_EQ(changed[id(clock)] & bit("world_clock"), bit("world_clock"));
+    EXPECT_EQ(changed[id(weather)] & bit("weather"), bit("weather"));
+    EXPECT_NE(changed[id(sun)] & bit("dir_light"), 0U) << "the clock drives the sun";
+
+    (void)ok("time.set", {{"local_time", "18:30"}});
+    changed = frame();
+    EXPECT_NE(changed[id(clock)] & bit("world_clock"), 0U);
+    EXPECT_NE(changed[id(season)] & bit("season"), 0U) << "every environment part is reported";
+
+    (void)ok("time.skip", {{"hours", 2}});
+    EXPECT_NE(frame()[id(clock)] & bit("world_clock"), 0U);
+
+    (void)ok("weather.set", {{"cloud_cover", 0.5}});
+    changed = frame();
+    EXPECT_NE(changed[id(weather)] & bit("weather"), 0U);
+    EXPECT_NE(changed[id(season)] & bit("season"), 0U) << "weather.set suspends weather_auto";
+
+    // A refused write changes nothing and reports nothing.
+    (void)err("season.set", {{"season", "monsoon"}}, code::invalid_params);
+    EXPECT_TRUE(frame().empty());
 }
 
 } // namespace
