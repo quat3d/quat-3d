@@ -16,9 +16,11 @@
 # makes each run start from the default layout without touching the user's.
 #
 # Environment: VK_ICD_FILENAMES (default: the first lavapipe manifest found),
-# EDITOR_SHOT_SIZE (WxH), EDITOR_SHOT_FRAMES (default 24), STATES (subset of
-# the state names below), EDITOR_SHOT_ENV (extra VAR=value words for every
-# state, e.g. QUAT_EDITOR_THEME=light). Exits 1 when any state failed.
+# CAPTURE_DT (simulated seconds per frame, default 1/15 s as in
+# ci-screenshots.sh), EDITOR_SHOT_SIZE (WxH), EDITOR_SHOT_FRAMES (default
+# 24), STATES (subset of the state names below), EDITOR_SHOT_ENV (extra
+# VAR=value words for every state, e.g. QUAT_EDITOR_THEME=light). Exits 1
+# when any state failed.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -63,7 +65,8 @@ for row in "${STATE_TABLE[@]}"; do
   # shellcheck disable=SC2086 # the env lists are VAR=value words
   xvfb-run -a -s "-screen 0 $((screen_w + 64))x$((screen_h + 64))x24" \
     env SDL_VIDEO_DRIVER=x11 QUAT_NO_AUDIO=1 QUAT_NO_VSYNC=1 QUAT_EDITOR_LAYOUT=default \
-        QUAT_WINDOW_SIZE="$SIZE" QUAT_MAX_FRAMES="$FRAMES" QUAT_SCREENSHOT="$ppm" \
+        QUAT_WINDOW_SIZE="$SIZE" QUAT_MAX_FRAMES="$FRAMES" QUAT_FIXED_DT="${CAPTURE_DT:-0.0666667}" \
+        QUAT_SCREENSHOT="$ppm" \
         $state_env ${EDITOR_SHOT_ENV:-} \
     timeout --kill-after=15 "$TIMEOUT" "$GAME" >"$log" 2>&1
   code=$?
