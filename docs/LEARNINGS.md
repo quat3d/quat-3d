@@ -1093,12 +1093,13 @@ the queue is empty, or land them first and only then start the others' CI.
 - **The `ci:full` label can't be a `labeled` trigger on ci.yml.** Any label would then re-run required checks as "skipped", which counts as success (#244). → Use a separate re-run workflow (#258).
 - **sccache starts cold.** After #244 the first queue runs were as slow as before; the speed-up shows once master's push run has written the cache.
 - **A PR that tightens the build** (warnings as errors) is rebased onto the newest master right before merge. Grep every OS's latest logs for warnings first: #167 had landed three MSVC C4189s that #125's `/WX` would have turned into a red master. MSVC C4189 fires on constexpr locals read only inside a `[&]` lambda; hoist them to namespace scope.
+- **A docs PR's `pull_request` run skips every check, but the queue runs them all** (#273). `check-versions.py` scans `docs/*.md`, LEARNINGS included, and failed the queue on a lesson that quoted an old `find_package` version. → Never write a literal version in a `find_package(quat3d …)` example outside `docs/releases/`; run `python3 scripts/check-versions.py` before queueing any docs PR.
 - **Write `Fixes #N` lines from the start.** A PR merged before its body said `Fixes` leaves its issues open (#125).
 - **Windows CI pipes use cp1252.** A script that prints a path must survive non-ASCII; use `-X utf8` or `errors=backslashreplace` (#269). The release smoke test unpacks under a non-ASCII folder on purpose.
 - **Repo transfer:** moving to the quat3d org cancelled every in-flight run. Re-runs of old events then compared the stored `head.repo.full_name` with the new `github.repository`. → Compare repository ids, not names.
 
 ### Builds, SDK and releases
-- **A version bump missed `find_package(quat3d 0.1)` and plugin.json** (#216). → Run `scripts/check-versions.py` (#266), plus `ctest -L sdk` and `cargo test`, before the dry run.
+- **A version bump missed the `find_package(quat3d <major.minor>)` lines and plugin.json** (#216). → Run `scripts/check-versions.py` (#266), plus `ctest -L sdk` and `cargo test`, before the dry run.
 - **After a master merge, run the full `ctest` set, not only engine_tests.** `sdk_docs_check` caught #181's new Support headers missing from `docs/sdk.md` on all three OSes. A public header goes in `Quat3dSdkHeaders.cmake` *and* `docs/sdk.md`.
 - **`include_guard(GLOBAL)` on a CMake module that only sets directory-scoped variables** left later includes in other directories with nothing (#266: `QUAT3D_RUNTIME_DATA` was empty at top level because `src/pack` included it first). → Guard only modules that define functions or targets.
 - **Never open a file from a UTF-8 `std::string` on Windows.** MSVC's ifstream reads it in the ANSI code page, so every Windows package under a non-ASCII folder lost its star field (#266). → Pass `std::filesystem::path` end to end.

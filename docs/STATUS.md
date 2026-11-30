@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-11-30 07:10 UTC. This file and the PR bodies are the
+_Last updated: 2026-11-30 08:45 UTC. This file and the PR bodies are the
 whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
@@ -42,7 +42,7 @@ Decisions already made:
 
 - **v0.1.0** on `b6741a5`; **v0.2.0** on `8cbfa4d7`, published 2026-11-29 17:49 UTC (9 archives). cozy-builder pins v0.2.0.
 - A stray `V0.2.0` tag (capital V) points at the same commit; the owner deletes it.
-- **v0.3.0 is ready to tag once #256 and #178 land.**
+- **v0.3.0 is ready to tag once #256 lands** (#178 merged 2026-11-30 08:18, `c44834b7`).
   - The release dry run on master `1be5dab8` was green on all three OSes, with all 9 archives uploaded by upload-artifact v7.
   - The Windows smoke test passes again (#269).
   - #266's star-field check passed on every OS in a verify run.
@@ -57,6 +57,7 @@ Decisions already made:
   - #181 vista terrain (R27.1);
   - #169 precipitation;
   - #214 exposure key / dusk compensation;
+  - #178 R27.4 aerial perspective at range + height fog;
   - #263 lightning strike requests in the registry context.
 - **SDK and packaging:**
   - #216 v0.2.0;
@@ -72,17 +73,16 @@ Decisions already made:
 
 ## Open PRs
 
-Both are in the merge queue. Merge rule: CI green on every OS, no open blocking review, renders checked.
+#256 is in the merge queue. Merge rule: CI green on every OS, no open blocking review, renders checked.
 
 | PR | What | State |
 |---|---|---|
-| #178 | R27.4 aerial perspective at range + height fog | Renders accepted at a169b28a; delta review (e1) resolved by a header note + #271. Queued. |
 | #256 | P8.1 world clock / Sun / season SDK views (fixes #173) | Review fixes in; re-queued after a `docs/sdk.md` conflict with #181 (d7998693). |
 
 ## Next steps
 
-1. **Land #178 and #256**, then the v0.3.0 notes and bumps PR, the dry run, and the owner's tag.
-2. **#178's worker takes #271** (the ambient estimate from the live LUTs, with a non-default-medium test) plus the vista.json cloud base, in one PR.
+1. **Land #256**, then the v0.3.0 notes and bumps PR, the dry run, and the owner's tag.
+2. **#178's worker takes #271** (branch `feat/r26-4-aerial-perspective`, draft PR to open) (the ambient estimate from the live LUTs, with a non-default-medium test) plus the vista.json cloud base, in one PR.
 3. **#255 (high):** the mountain-forest foreground stream has been buried under grass since #183. Check it against master's renders and fix it before v0.3.0 if possible.
 4. **#257 bone attachments** (the owner's agent needed a lantern in a hand). Waiting on the owner's go, because usage is at the warning level.
 5. **#270:** split the full-tier Linux CI job. Each queue run takes ~2 h; the target is ≤ 50 min.
