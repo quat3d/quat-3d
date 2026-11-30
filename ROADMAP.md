@@ -222,17 +222,6 @@ JSON-RPC over loopback TCP to the engine.
     they need land: debug-physics-glitch with A10.1 physics control (#54: velocities,
     contacts, events), playtest with A10.4 (`input.inject`,
     `sim.run_until`) and R4 profiling (`profile_*`).
-- [x] **A13 — Asset import** *(M, #293)*: one `asset_import` tool in
-  quat-mcp. It takes an asset page (Poly Haven, ambientCG, Kenney,
-  Quaternius, Poly Pizza, Sketchfab, OpenGameArt), any https link or a local
-  file (KayKit zips from itch.io). One adapter module per source. Previews
-  the licence, authors and size, then imports the plan after the user
-  confirms. Only redistributable licences (CC0, CC-BY, CC-BY-SA, OGA-BY);
-  attribution licences are credited in `assets/CREDITS.md`. Safe zip
-  unpacking, glTF/image/audio validation, provenance with SHA-256s.
-  `asset_search` gains ambientCG, Sketchfab and Poly Pizza. The live sites
-  are smoke-tested by the owner (the development container cannot reach
-  them).
 
 ## R — Rendering & performance
 
