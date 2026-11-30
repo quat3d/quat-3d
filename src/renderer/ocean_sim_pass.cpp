@@ -40,6 +40,9 @@ constexpr std::array<rhi::BindingRequest, 4> k_assemble_resources{{
     {"g_turbulence", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
 }};
 
+// What read the cascade images last frame (vertex, fragment, compute).
+constexpr VkPipelineStageFlags2 k_readers = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{"ocean: " + std::move(what)});
 }
@@ -266,7 +269,6 @@ std::expected<OceanSimOutput, core::Error> OceanSimPass::add_to_graph(rhi::Rende
     const rhi::ResourceHandle spectrum =
         graph.import_buffer("ocean_spectrum", res.spectrum.handle(), res.spectrum.size(), k_compute, k_rw);
     // Images: last frame left them for its shaders to sample.
-    constexpr VkPipelineStageFlags2 k_readers = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     const auto import = [&](const char* name, CascadeImage& img) {
         const rhi::ResourceHandle h =
             graph.import_image(name, img.image.handle(), img.sampled.handle(), ocean_texture_format,

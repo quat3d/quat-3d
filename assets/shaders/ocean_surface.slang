@@ -269,7 +269,8 @@ FsOut fragment_main(VsOut input) {
     float3 down_sky = f.flags.y > 0.5
         ? decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, float3(0.0, 1.0, 0.0), 0.0)) * f.sun_color.w
         : f.ambient.rgb;
-    float3 in_sky = albedo * (1.0 - T) * down_sky * pre * 0.5;
+    // The cube holds E / pi; isotropic scattering returns E / (4 pi).
+    float3 in_sky = albedo * (1.0 - T) * down_sky * pre * 0.25;
     // Subsurface glow of thin crests facing away from the sun (Atlas).
     float crest = max(input.p_rel.y - f.eye.w, 0.0);
     float glow = f.absorption.w * crest * pow(saturate(dot(L, -V)), 4.0) * pow(0.5 - 0.5 * dot(L, N), 3.0);
