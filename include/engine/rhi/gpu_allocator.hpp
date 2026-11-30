@@ -177,10 +177,12 @@ public:
     // once per frame; reusing `out` makes it allocation-free.
     void heap_stats(std::vector<GpuHeapStats>& out) const;
 
-    // A single-level VK_IMAGE_TYPE_3D image (e.g. a colour-grading LUT).
+    // A VK_IMAGE_TYPE_3D image (e.g. a colour-grading LUT), single-level
+    // unless `mip_levels` > 1 (each level halves all three dimensions).
     // Vulkan guarantees maxImageDimension3D >= 256.
     [[nodiscard]] std::expected<GpuImage, core::Error>
-    create_image_3d(VkFormat format, VkExtent3D extent, VkImageUsageFlags usage);
+    create_image_3d(VkFormat format, VkExtent3D extent, VkImageUsageFlags usage,
+                    std::uint32_t mip_levels = 1);
 
 private:
     VmaAllocator allocator_ = nullptr;
@@ -216,13 +218,13 @@ buffer_device_address(VkDevice device, const GpuBuffer& buffer);
 // Classic-sets fallback support: vkUpdateDescriptorSets needs VkBuffer + offset,
 // but the descriptor API traffics in raw device addresses. Buffers created with
 // SHADER_DEVICE_ADDRESS usage are recorded so a write can be translated back to
-// the buffer that contains the address.
+// the buffer that contains the address. Addresses are per device.
 struct BufferAddressRange {
     VkBuffer     buffer = VK_NULL_HANDLE;
     VkDeviceSize offset = 0;
 };
 [[nodiscard]] std::optional<BufferAddressRange>
-find_buffer_for_address(VkDeviceAddress address);
+find_buffer_for_address(VkDevice device, VkDeviceAddress address);
 #endif
 
 // Full mip chain length for an extent: floor(log2(max(w, h))) + 1.

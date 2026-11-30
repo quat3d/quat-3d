@@ -15,6 +15,12 @@ add_library(engine_pack STATIC
 target_link_libraries(engine_pack PUBLIC engine_flags engine_core engine_project engine_scene)
 target_link_libraries(engine_pack PRIVATE OpenSSL::Crypto)
 target_include_directories(engine_pack PUBLIC ${ENGINE_PUBLIC_INCLUDE})
+# The engine runtime data every package carries (#260), from the one list in
+# cmake/Quat3dRuntimeData.cmake (engine::pack::engine_runtime_data()).
+include(${PROJECT_SOURCE_DIR}/cmake/Quat3dRuntimeData.cmake)
+list(JOIN QUAT3D_RUNTIME_DATA "|" quat3d_runtime_data_joined)
+set_property(SOURCE stage.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    QUAT_ENGINE_RUNTIME_DATA="${quat3d_runtime_data_joined}")
 
 add_executable(quat-pack ${PROJECT_SOURCE_DIR}/tools/quat-pack/main.cpp)
 target_link_libraries(quat-pack PRIVATE engine_flags engine_pack)

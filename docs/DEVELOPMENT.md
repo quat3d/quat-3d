@@ -62,7 +62,9 @@ CMake options: `ENGINE_EDITOR` (default ON), `ENGINE_PROFILE` (the Tracy
 client, R4: default ON for Debug / RelWithDebInfo, OFF for Release; it also
 selects the vcpkg manifest feature `profiling`, so OFF builds never build
 Tracy; see [`profiling.md`](profiling.md)),
-`ENGINE_DESCRIPTOR_SETS_FALLBACK` (macOS / drivers without descriptor buffers),
+`ENGINE_DESCRIPTOR_SETS_FALLBACK` (macOS / drivers without descriptor buffers;
+with it, `QUAT_FORCE_DESCRIPTOR_SETS=1` runs the macOS classic-sets path on any
+device — use it to reproduce MoltenVK-only failures on Linux),
 `ENGINE_PACKAGE_BUILD` (release archives: no source-tree paths compiled in —
 the game finds `assets/` + `cooked/shaders/` next to its executable or in
 `QUAT_ASSET_ROOT`; see `src/app/asset_root.hpp`).
@@ -370,6 +372,24 @@ file's images through `asset::DecodeBudget`) before anything is allocated:
   fuzz test, e.g. in an ASan build (CI runs it without sanitizers).
 - `EXT_meshopt_compression` views are rejected when they claim more than
   1024x their compressed size or push the file past 1 GiB decoded.
+- Accessors (`validate_asset`, limits in `src/scene/gltf/gltf_io.hpp`): every
+  accessor is checked before any loader allocates from it. Its elements,
+  stride and offset must fit its bufferView. A sparse block's indices must be
+  unsigned, strictly increasing and below the count, and its values must fit
+  their view. Each accessor's type must match how it is read (POSITION VEC3,
+  float MAT4 inverse binds, ...). JOINTS_0 must be unsigned byte or short;
+  WEIGHTS_0 must be float or normalized unsigned byte or short. A skin needs
+  at least one inverse bind matrix per joint. A triangle primitive needs
+  POSITION. byteStride must be 4..252 and a multiple of 4. Offsets must be
+  aligned to the component size. Counts are capped too, because a
+  zero-filled accessor (no bufferView) has no bytes to bound it, and one
+  accessor can be shared by many primitives:
+  - any accessor: 2^26 elements;
+  - a zero-filled accessor: 2^20 elements;
+  - per file: 2^24 vertices, 2^26 indices (`QUAT_mesh_lod` levels included)
+    and 2^25 animation keys and values.
+
+  The `GltfAccessorBounds.*` tests include a seeded fuzz over accessor fields.
 Quantised attributes are dequantised to the float vertex layout at load —
 smaller downloads, same VRAM per vertex; a quantised vertex format is a
 later step.
@@ -401,12 +421,23 @@ tests)`) always keep their names; the tiers are step conditions inside them.
 | quat-mcp | **only if the PR changes something quat-mcp reads** | always |
 | Publish screenshots | when the Linux job rendered (same-repository PRs only) | pushes only |
 
-- **`ci:full`:** a PR labelled `ci:full` runs the full tier. Labelling does
-  not start a run: add the label, then push or re-run the workflow (the
-  `changes` job reads the labels from the API, so a re-run sees a label
-  added after the push). Use it for changes whose risk lives in what the PR
-  tier leaves out: Windows or MoltenVK GPU behaviour, determinism, or a GPU
-  suite outside the smoke subset.
+- **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
+  label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
+  CI run for the PR's current head, read from the API
+  (`scripts/ci-full-rerun.sh`). If that run's `changes` job is still
+  deciding, the script waits for it. If it already chose the full tier
+  (its `CI tier` check-run annotation, read through the API), or
+  a newer push has moved the head (that push's run reads the label), nothing
+  happens. If the run is still building, it is cancelled first. The
+  `changes` job reads the labels from the API, so the re-run sees the label. It re-runs the same run
+  rather than adding a `labeled` trigger to ci.yml, because a second run for
+  the commit whose jobs skip for other labels would report the required
+  checks as skipped (which counts as success) over a real failure. Other
+  labels cost two skipped jobs. PRs from forks get a read-only token: for
+  them the workflow prints a notice instead, so push or have a maintainer
+  re-run CI. Use it for changes whose risk
+  lives in what the PR tier leaves out: Windows or MoltenVK GPU behaviour,
+  determinism, or a GPU suite outside the smoke subset.
 - **Render-affecting PRs** (the `render` output of
   `scripts/ci-changes.sh`): everything except a short list of paths no CI
   scene can reach (the remote endpoint and quat-mcp, networking, audio,
@@ -418,8 +449,9 @@ tests)`) always keep their names; the tiers are step conditions inside them.
   (`src/remote/**`, `include/engine/remote/**`), what quat-mcp reads from
   outside its crate (`docs/scripting.md`, `.claude-plugin/**`),
   `scripts/rust-notices.py` and CI's own files.
-- `scripts/ci-changes.sh --self-test` runs first in every `changes` job;
-  extend its cases with the rules. Every output fails open: an empty file
+- `scripts/ci-changes.sh --self-test` and `scripts/ci-full-rerun.sh
+  --self-test` run first in every `changes` job; extend their cases with the
+  rules. Every output fails open: an empty file
   list, the API's 3000-file cap or a failed `changes` job runs everything.
 
 ### Compiler cache (sccache)
@@ -781,7 +813,11 @@ scenes with the real `game` binary on lavapipe under Xvfb —
 `QUAT_TERRAIN=1`, `QUAT_PHYSICS=1`, the mountain-forest showcase
 (`QUAT_DEMO=mountain`), an HDRI-lit showcase (`QUAT_HDRI`, the
 CC0 panorama fetched by `scripts/fetch-hdri.sh`), the world clock at sunrise, solar
-noon and sunset (`QUAT_TIME`, frozen) and the editor's world-clock Inspector, each with a frame budget, muted audio
+noon and sunset (`QUAT_TIME`, frozen), the editor's world-clock Inspector, the
+volumetric clouds under the clear / cumulus / overcast weather presets, at
+sunset (`QUAT_WEATHER`, `assets/scenes/sky_clouds.json`) and from inside the
+top of an overcast deck (`assets/scenes/sky_clouds_inside.json`), and a foggy valley in the
+mountain scene (`QUAT_WEATHER=valley_fog`), each with a frame budget, muted audio
 and a per-scene timeout (`SCENE_TIMEOUT`, default 300 s; a scene row can raise its
 own) so a hang fails that scene instead of the job. Each final frame is converted to PNG
 (`scripts/ppm_to_png.py`, halved when 1280 px or wider, except the editor capture, kept full size so its UI stays readable). A crash, timeout or

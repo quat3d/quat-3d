@@ -159,7 +159,7 @@ std::expected<quat::test::HostImage, Error> render(quat::test::GpuContext& g, Sc
         tuning.reflections = *reflections;
         auto hdr = lighting->add_to_graph(graph, *gbuffer, k_extent, light, glm::inverse(vp),
                                           k_camera, {}, {}, /*enable_sky=*/true, s.env->views(),
-                                          VK_NULL_HANDLE, VK_NULL_HANDLE, {}, tuning);
+                                          VK_NULL_HANDLE, VK_NULL_HANDLE, tuning);
         if (!hdr) return std::unexpected(hdr.error());
         ssr->add_color_copy(graph, *hdr);
         image = quat::test::render_to_host(g, graph, *hdr, k_extent, 8);

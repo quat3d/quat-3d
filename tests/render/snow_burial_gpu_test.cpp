@@ -150,7 +150,7 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const StepScen
 
     auto hdr = lighting->add_to_graph(graph, *gbuffer, k_extent, light, glm::inverse(sc.cam.view_proj),
                                       sc.cam.position, occlusion, {}, false, {}, VK_NULL_HANDLE,
-                                      VK_NULL_HANDLE, r::CloudSettings{}, tuning);
+                                      VK_NULL_HANDLE, tuning);
     if (!hdr) return std::unexpected(hdr.error());
     return quat::test::render_to_host(g, graph, *hdr, k_extent, 8);
 }

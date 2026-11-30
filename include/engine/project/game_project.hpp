@@ -12,6 +12,7 @@
 // project-relative and confined to the project root, and a format newer than
 // this engine reads is rejected with a message that says so.
 
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <string>
@@ -66,14 +67,39 @@ struct GameProject {
     std::string engine;
 };
 
+// A path game.json names. project_paths() is the one list of them: the loader
+// checks each on disk (load_game_project) and quat-pack ships each
+// (engine::pack::collect_game_files), so a field the loader requires can never
+// be left out of a package (#261: format 2's "mcp" was).
+struct ProjectPath {
+    enum class Role : std::uint8_t {
+        start_scene, // a scene file, scanned for what it references
+        icon,        // a file
+        mcp,         // a file or folder, shipped whole (format 2)
+        content,     // a file or folder, shipped whole
+    };
+    Role        role = Role::content;
+    std::string field; // as errors name it: "start_scene", "mcp", "content[2]"
+    std::string path;  // project-relative, as written in game.json
+};
+
+// Every path `project` references, in game.json order: start_scene, icon (if
+// any), mcp (if any), then each content root.
+[[nodiscard]] std::vector<ProjectPath> project_paths(const GameProject& project);
+
+// Whether a path of this role must be a regular file (start_scene, icon) or
+// may also be a folder (mcp, content).
+[[nodiscard]] bool must_be_file(ProjectPath::Role role);
+
 // Decodes and validates a game.json document (lexical checks only; see
 // load_game_project for the on-disk checks). Errors name the field:
 // "game.json: id: ...".
 [[nodiscard]] std::expected<GameProject, core::Error> parse_game_project(const nlohmann::json& doc);
 
-// Reads <project_root>/game.json, validates it, and checks its paths against
-// the files on disk: the start scene and icon must be files, content roots
-// must exist, and none may leave the project root (symlinks included).
+// Reads <project_root>/game.json, validates it, and checks every path in
+// project_paths() against the files on disk: the start scene and icon must be
+// files, the mcp folder and content roots must exist, and none may leave the
+// project root (symlinks included).
 [[nodiscard]] std::expected<GameProject, core::Error>
 load_game_project(const std::filesystem::path& project_root);
 

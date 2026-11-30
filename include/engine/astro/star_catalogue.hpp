@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <span>
 #include <string>
 #include <vector>
@@ -56,9 +57,11 @@ inline constexpr std::uint32_t k_star_catalogue_max_stars = 200000;
 [[nodiscard]] std::expected<std::vector<CatalogueStar>, core::Error>
 parse_star_catalogue(std::span<const std::byte> bytes);
 
-// Reads and parses a catalogue file.
+// Reads and parses a catalogue file. A std::filesystem::path, not a narrow
+// string: on Windows a std::string path is read in the ANSI code page, which
+// cannot open a package unpacked under a non-ASCII folder.
 [[nodiscard]] std::expected<std::vector<CatalogueStar>, core::Error>
-load_star_catalogue(const std::string& path);
+load_star_catalogue(const std::filesystem::path& path);
 
 // Serialises stars in the cooked format (tests and tools).
 [[nodiscard]] std::vector<std::byte> encode_star_catalogue(std::span<const CatalogueStar> stars);

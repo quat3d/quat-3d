@@ -56,7 +56,7 @@ built with all of them refuses to run the game and names the missing one:
 ```json
 { "format": 2, "name": "My Game", "id": "com.example.my-game", "version": "0.1.0",
   "start_scene": "assets/scenes/main.json",
-  "modules": ["my_game"], "mcp": "mcp", "engine": ">=0.1,<0.2" }
+  "modules": ["my_game"], "mcp": "mcp", "engine": ">=0.2,<0.3" }
 ```
 
 `engine` is the range of engine versions the game was built for. The range

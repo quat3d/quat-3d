@@ -6,6 +6,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <system_error>
 #include <string>
 #include <vector>
 
@@ -14,6 +17,7 @@
 
 #include "engine/astro/coords.hpp"
 #include "engine/astro/star_catalogue.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "support/expect_ok.hpp"
 
 namespace {
@@ -82,8 +86,8 @@ TEST(StarCatalogue, RejectsMalformedFiles) {
 // The shipped catalogue: thousands of stars, brightest first, Sirius
 // (α CMa, RA 6h45m09s, Dec −16°42′58″, V −1.46) at the top.
 TEST(StarCatalogue, ShippedCatalogueStartsWithSirius) {
-    auto stars = a::load_star_catalogue(std::string(QUAT_PROJECT_ROOT) +
-                                        "/assets/sky/bright_stars.qsc");
+    auto stars = a::load_star_catalogue(engine::core::path_from_utf8(QUAT_PROJECT_ROOT) /
+                                        "assets" / "sky" / "bright_stars.qsc");
     ASSERT_OK(stars);
     EXPECT_GT(stars->size(), 9000U);
     const a::CatalogueStar& sirius = stars->front();
@@ -94,6 +98,30 @@ TEST(StarCatalogue, ShippedCatalogueStartsWithSirius) {
     for (std::size_t i = 1; i < stars->size(); ++i) {
         ASSERT_LE((*stars)[i - 1].v_mag, (*stars)[i].v_mag) << "not sorted at " << i;
     }
+}
+
+// Release packages are smoke-tested unpacked under "smoke dir ü 画": on
+// Windows the catalogue must open through a wide path, not the ANSI code page
+// (the star field was silently missing from every Windows package).
+TEST(StarCatalogue, LoadsFromANonAsciiFolder) {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() /
+        engine::core::path_from_utf8("quat stars \xC3\xBC \xE7\x94\xBB");
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    const std::vector<std::byte> bytes = a::encode_star_catalogue(two_stars());
+    const fs::path file = dir / "bright_stars.qsc";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        ASSERT_TRUE(out.good());
+    }
+    auto stars = a::load_star_catalogue(file);
+    fs::remove_all(dir, ec);
+    ASSERT_OK(stars);
+    EXPECT_EQ(stars->size(), 2U);
 }
 
 TEST(StarPhotometry, MagnitudesAreAFifthRootOfAHundredApart) {

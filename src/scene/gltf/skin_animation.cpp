@@ -128,13 +128,14 @@ namespace {
     }
 
     if (skin.inverseBindMatrices.has_value()) {
+        // validate_asset(): at least one float MAT4 per joint. Only those
+        // are read, so skins sharing one large accessor cost their joints,
+        // not the accessor's count each.
         const fastgltf::Accessor& acc = asset.accessors[skin.inverseBindMatrices.value()];
-        fastgltf::iterateAccessorWithIndex<fastgltf::math::fmat4x4>(
-            asset, acc, [&](fastgltf::math::fmat4x4 m, std::size_t idx) {
-                if (idx < out.joints.size()) {
-                    out.joints[idx].inverse_bind = to_glm_mat4(m);
-                }
-            });
+        for (std::size_t i = 0; i < out.joints.size(); ++i) {
+            out.joints[i].inverse_bind =
+                to_glm_mat4(fastgltf::getAccessorElement<fastgltf::math::fmat4x4>(asset, acc, i));
+        }
     }
     return out;
 }
@@ -182,9 +183,16 @@ namespace {
         const fastgltf::Accessor& out_acc = asset.accessors[smp.outputAccessor];
         std::vector<glm::vec4> raw;
         raw.reserve(out_acc.count);
+        // validate_asset() allows SCALAR, VEC3 and VEC4 outputs; each is
+        // read as its own type (a wider read would run past the view).
         if (out_acc.type == fastgltf::AccessorType::Vec4) {
             fastgltf::iterateAccessor<fastgltf::math::fvec4>(
                 asset, out_acc, [&](fastgltf::math::fvec4 v) { raw.push_back(to_glm(v)); });
+        } else if (out_acc.type == fastgltf::AccessorType::Scalar) {
+            // Morph-target weights: kept so the sampler indices stay intact;
+            // no channel reads them.
+            fastgltf::iterateAccessor<float>(
+                asset, out_acc, [&](float v) { raw.emplace_back(v, 0.0F, 0.0F, 0.0F); });
         } else {
             fastgltf::iterateAccessor<fastgltf::math::fvec3>(
                 asset, out_acc,

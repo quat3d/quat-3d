@@ -42,11 +42,9 @@ struct StarFrameGpu {
     glm::vec4 extent;
     glm::vec4 params;
     glm::vec4 psf;
-    glm::vec4 sun;
-    glm::vec4 cloud_a;
-    glm::vec4 cloud_b;
+    glm::vec4 sun; // w unused
 };
-static_assert(sizeof(StarFrameGpu) == 224, "must match star_field.slang StarFrame");
+static_assert(sizeof(StarFrameGpu) == 192, "must match star_field.slang StarFrame");
 
 // PSF width: a Gaussian of sigma 0.7 px is sampled above Nyquist (no
 // aliasing as the star drifts across pixels) and its 5x5 footprint keeps
@@ -234,10 +232,7 @@ StarFieldPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
                          static_cast<float>(catalogue_->count()));
     c.psf = glm::vec4(kPsfSigmaPx, 1.0F / (2.0F * kPsfSigmaPx * kPsfSigmaPx),
                       static_cast<float>(k_tile_capacity), horizon_cosine());
-    const bool clouds_on = frame.clouds.enabled && frame.clouds.coverage > 0.001F;
-    c.sun = glm::vec4(glm::normalize(frame.sun_direction), clouds_on ? 1.0F : 0.0F);
-    c.cloud_a = frame.clouds.pack_a();
-    c.cloud_b = frame.clouds.pack_b();
+    c.sun = glm::vec4(glm::normalize(frame.sun_direction), 0.0F);
     std::memcpy(constants_.mapped(), &c, sizeof(c));
     if (auto f = constants_.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
 

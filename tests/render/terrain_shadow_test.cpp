@@ -1,6 +1,9 @@
 // Terrain as a sun-shadow caster (R12): a flat terrain tile raised 3 m above
 // a mesh floor acts as a roof; with the terrain's ShadowCaster the floor
-// beneath it is shadowed, and without it the floor stays lit.
+// beneath it is shadowed, and without it the floor stays lit. Another depth
+// pass collecting the terrain's casters in the same frame (R13.2's
+// rain-occlusion map, with its own frustum) must not change what the CSM's
+// caster draws.
 
 #include <array>
 #include <cstdint>
@@ -62,6 +65,10 @@ struct ShadowScene {
     // records (a count draw with count 0 where drawIndirectCount is offered,
     // else a plain indirect draw of 0 commands).
     bool                       emptied_draw_first = false;
+    // After the CSM's casters are collected and before the graph runs, the
+    // terrain's casters are collected again for a frustum far from the
+    // shadowing terrain, as the rain-occlusion map does around the camera.
+    bool                       second_caller = false;
 };
 
 // Renders the setup lit by the sun, with and without the terrain's casters.
@@ -135,6 +142,16 @@ std::expected<Pair, Error> render(quat::test::GpuContext& g, const ShadowScene& 
             extra.push_back(terrain->shadow_casters(cull, cam.position, setup.anchor));
             if (!extra.back()) return std::unexpected(Error{"terrain produced no casters"});
         }
+        r::ShadowCaster other; // held until the graph has run, like the rain map's
+        if (with == 1 && setup.second_caller) {
+            // An orthographic box of +-48 m (the rain map's extent) 500 m
+            // north of the camera: none of the ridge lies in it.
+            const glm::vec3 c = cam.position + glm::vec3(0.0F, 0.0F, 500.0F);
+            const glm::mat4 away =
+                glm::ortho(-48.0F, 48.0F, -48.0F, 48.0F, 0.0F, 200.0F) *
+                glm::lookAt(c + glm::vec3(0.0F, 100.0F, 0.0F), c, glm::vec3(0.0F, 0.0F, -1.0F));
+            other = terrain->shadow_casters(away, cam.position, setup.anchor);
+        }
         auto shadows = shadow->add_to_graph(graph, view, csm, nullptr, r::batch_draws(draws),
                                             extra);
         if (!shadows) return std::unexpected(shadows.error());
@@ -159,6 +176,23 @@ std::expected<Pair, Error> render(quat::test::GpuContext& g, const ShadowScene& 
 float red_at(const quat::test::HostImage& hdr, const occ::Camera& cam, const glm::vec3& p) {
     const glm::uvec2 px = occ::project(cam.view_proj, p, k_extent);
     return hdr.rgba16f(px.x, px.y).r;
+}
+
+// The sunlit ground at `p` (beyond the shadow) against the same point
+// rendered without the terrain's casters: the unshadowed reference, with the
+// same albedo and light. The shadow assertions are ratios to it, so they hold
+// whatever the terrain material's albedo is (R26 layers, KTX textures or
+// their tinted fallback), unlike a floor on absolute luminance.
+::testing::AssertionResult lit_like_reference(const Pair& images, const occ::Camera& cam,
+                                              const glm::vec3& p) {
+    const float ref = red_at(images.without_terrain, cam, p);
+    const float lit = red_at(images.with_terrain, cam, p);
+    if (!(ref > 0.0F)) return ::testing::AssertionFailure() << "the unshadowed reference is black";
+    if (lit < 0.7F * ref) {
+        return ::testing::AssertionFailure()
+               << "the sunlit ground reads " << lit << ", under 0.7 of the reference " << ref;
+    }
+    return ::testing::AssertionSuccess();
 }
 
 // The roof: a flat 32 m tile 3 m above a mesh floor, sun nearly overhead.
@@ -250,7 +284,7 @@ TEST(GpuTerrainShadow, RidgeBeyondTheCascadeDepthStillShadows) {
     std::printf("[terrain shadow] far ridge: lit %.4f, shadowed %.4f (without casters %.4f)\n",
                 static_cast<double>(lit), static_cast<double>(dark),
                 static_cast<double>(red_at(images->without_terrain, setup.cam, in_shadow)));
-    EXPECT_GT(lit, 0.005F);
+    EXPECT_TRUE(lit_like_reference(*images, setup.cam, in_sun));
     EXPECT_LT(dark, 0.3F * lit) << "a caster beyond the cascade's depth range is lost";
 }
 
@@ -272,7 +306,7 @@ TEST(GpuTerrainShadow, RidgeStillShadowsAfterAnEmptiedCasterDraw) {
     const float dark = red_at(images->with_terrain, setup.cam, in_shadow);
     std::printf("[terrain shadow] after an emptied caster: lit %.4f, shadowed %.4f\n",
                 static_cast<double>(lit), static_cast<double>(dark));
-    EXPECT_GT(lit, 0.02F);
+    EXPECT_TRUE(lit_like_reference(*images, setup.cam, in_sun));
     EXPECT_LT(dark, 0.3F * lit) << "the terrain casters were dropped after a culled mesh caster";
 }
 
@@ -288,7 +322,7 @@ TEST(GpuTerrainShadow, LowSunRidgeShadowsAMeadowHundredsOfMetresAway) {
     std::printf("[terrain shadow] low sun: lit %.4f, shadowed %.4f (without casters %.4f)\n",
                 static_cast<double>(lit), static_cast<double>(dark),
                 static_cast<double>(red_at(images->without_terrain, setup.cam, in_shadow)));
-    EXPECT_GT(lit, 0.005F);
+    EXPECT_TRUE(lit_like_reference(*images, setup.cam, in_sun));
     EXPECT_GT(red_at(images->without_terrain, setup.cam, in_shadow), 0.8F * lit);
     EXPECT_LT(dark, 0.3F * lit) << "the ridge casts no shadow on the meadow";
 }
@@ -308,9 +342,30 @@ TEST(GpuTerrainShadow, HillOutsideTheViewShadowsTheGroundBehindIt) {
                 static_cast<double>(lit),
                 static_cast<double>(red_at(images->with_terrain, setup.cam, in_shadow)),
                 static_cast<double>(red_at(images->without_terrain, setup.cam, in_shadow)));
-    EXPECT_GT(lit, 0.02F); // grazing sun: cos 73 degrees of the overhead value
+    EXPECT_TRUE(lit_like_reference(*images, setup.cam, in_sun));
     EXPECT_GT(red_at(images->without_terrain, setup.cam, in_shadow), 0.8F * lit);
     EXPECT_LT(red_at(images->with_terrain, setup.cam, in_shadow), 0.3F * lit)
         << "the ridge behind the camera casts no shadow";
 }
 
+// #145 foggy-valley regression (R13.2 + R12): before CDLOD, every
+// shadow_casters call refilled one CPU chunk list, so the rain-occlusion
+// map's call (a +-48 m box around the camera) replaced the CSM's casters
+// before the CSM recorded them, and terrain away from the camera stopped
+// shadowing the sun wherever the ground was wet. The ridge behind the camera
+// must still shadow the ground after a second collection elsewhere.
+TEST(GpuTerrainShadow, ASecondCasterCollectionKeepsTheCsmsCasters) {
+    QUAT_REQUIRE_GPU(g);
+    ShadowScene setup = ridge();
+    setup.second_caller = true;
+    const auto images = render(*g, setup);
+    ASSERT_OK(images);
+    const glm::vec3 in_shadow(-10.0F, 0.0F, 0.0F);
+    const glm::vec3 in_sun(50.0F, 0.0F, 0.0F);
+    const float lit = red_at(images->with_terrain, setup.cam, in_sun);
+    const float dark = red_at(images->with_terrain, setup.cam, in_shadow);
+    std::printf("[terrain shadow] after a second collection: lit %.4f, shadowed %.4f\n",
+                static_cast<double>(lit), static_cast<double>(dark));
+    EXPECT_TRUE(lit_like_reference(*images, setup.cam, in_sun));
+    EXPECT_LT(dark, 0.2F * lit) << "a second shadow_casters call changed the CSM's casters";
+}

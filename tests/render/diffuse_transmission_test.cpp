@@ -110,7 +110,7 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const LitSetup
     tuning.weather = s.weather;
     auto hdr = lighting->add_to_graph(graph, *targets, k_extent, light, glm::mat4(1.0F), s.camera,
                                       {}, {}, s.ibl.valid(), s.ibl, VK_NULL_HANDLE,
-                                      VK_NULL_HANDLE, {}, tuning);
+                                      VK_NULL_HANDLE, tuning);
     if (!hdr) return std::unexpected(hdr.error());
     return quat::test::render_to_host(g, graph, *hdr, k_extent, 8);
 }

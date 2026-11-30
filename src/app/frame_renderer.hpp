@@ -43,6 +43,7 @@
 #include "app/surface_health.hpp"
 #include "app/swapchain_rebuild.hpp"
 #include "app/screenshot_capture.hpp" // CaptureSource
+#include "app/volumetrics_runtime.hpp"
 #include "engine/astro/sky_state.hpp"
 #include "engine/renderer/ambient_illuminance.hpp"
 #include "engine/renderer/atmosphere_pass.hpp"
@@ -462,6 +463,19 @@ private:
     void add_reflection_color(engine::rhi::RenderGraph& graph, engine::rhi::ResourceHandle hdr);
     [[nodiscard]] engine::renderer::LightingTuning
     lighting_tuning(engine::rhi::ResourceHandle reflections, VkImageView background) const;
+    // ---- R13.3 / R13.4 volumetrics (frame_volumetrics.cpp) ------------------
+    // Aerial perspective, volumetric clouds and froxel fog composited over
+    // `hdr` (the lit image at the render extent). Failures are logged and
+    // leave the image as it was.
+    void add_volumetrics(engine::rhi::RenderGraph& graph, const FrameScene& fs,
+                         const engine::scene::CameraMatrices& cam,
+                         const engine::renderer::GBufferTargets& gbuffer,
+                         engine::rhi::ResourceHandle hdr,
+                         const engine::renderer::CascadedShadows& shadows,
+                         const engine::renderer::CloudShadowMap& cloud_shadow,
+                         const engine::renderer::ClusteredLights& lights,
+                         const engine::renderer::IblViewSet& ibl,
+                         const entt::registry* registry);
     // The editor's R12 settings (defaults in headless builds).
     // R22.2.1 night sky (frame_night_sky.cpp): the exposure this frame's
     // HDR is pre-exposed with, the sky-view LUT's extra lights, and the star
@@ -470,8 +484,7 @@ private:
     [[nodiscard]] engine::renderer::SkyLights sky_lights(const FrameScene& scene) const;
     void add_star_field(engine::rhi::RenderGraph& graph, const FrameInputs& in,
                         const engine::renderer::GBufferTargets& gbuffer,
-                        engine::rhi::ResourceHandle hdr,
-                        const engine::renderer::CloudSettings& clouds);
+                        engine::rhi::ResourceHandle hdr);
 
     [[nodiscard]] engine::renderer::CsmSettings current_csm() const;
     [[nodiscard]] engine::renderer::GtaoSettings current_gtao() const;
@@ -542,6 +555,9 @@ private:
     std::array<DeferredFrame, k_frames_in_flight>    frames_;
 
     std::optional<engine::renderer::AtmospherePass> atmosphere_;
+    // R13.3 / R13.4: volumetric clouds, aerial perspective and froxel fog
+    // (null when creation failed: no clouds, no fog).
+    std::unique_ptr<VolumetricsRuntime>             volumetrics_;
     std::shared_ptr<const engine::renderer::StarCatalogueGpu> star_catalogue_;
     // The frame being recorded is pre-exposed with this (choose_pre_exposure).
     float pre_exposure_ = 1.0F;

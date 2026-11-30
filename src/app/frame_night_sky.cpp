@@ -27,7 +27,7 @@ namespace r = engine::renderer;
 void FrameRenderer::create_star_field(engine::rhi::PipelineCache& pipeline_cache,
                                       const std::string& shader_dir,
                                       const std::filesystem::path& catalogue) {
-    auto stars = engine::astro::load_star_catalogue(engine::core::path_to_utf8(catalogue));
+    auto stars = engine::astro::load_star_catalogue(catalogue);
     if (!stars) {
         std::fprintf(stderr, "[warn] no star field: %s\n", stars.error().message.c_str());
         return;
@@ -68,8 +68,7 @@ r::SkyLights FrameRenderer::sky_lights(const FrameScene& scene) const {
 
 void FrameRenderer::add_star_field(engine::rhi::RenderGraph& graph, const FrameInputs& in,
                                    const r::GBufferTargets& gbuffer,
-                                   engine::rhi::ResourceHandle hdr,
-                                   const r::CloudSettings& clouds) {
+                                   engine::rhi::ResourceHandle hdr) {
     const FrameScene& fs = *in.scene;
     DeferredFrame& fr = frames_[frame_];
     // Stars need the clock's sky, the atmosphere (transmittance LUT; the
@@ -90,7 +89,6 @@ void FrameRenderer::add_star_field(engine::rhi::RenderGraph& graph, const FrameI
     frame.time_s = cloud_time_s_;
     frame.scintillation = settings_.night_sky.scintillation;
     frame.sun_direction = glm::vec3(fs.light.direction);
-    frame.clouds = clouds;
     if (auto r = fr.stars.add_to_graph(graph, hdr, gbuffer.depth, atmosphere_->transmittance_view(),
                                        frame);
         !r) {

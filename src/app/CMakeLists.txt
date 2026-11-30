@@ -23,6 +23,7 @@ set(GAME_WORLD_SOURCES
     world_terrain_edits.cpp
     world_terrain_far.cpp
     demo_scenes.cpp
+    env_weather.cpp
     demo_season_env.cpp
     audio_runtime.cpp
     play_mode.cpp
@@ -70,6 +71,8 @@ set(QUAT_APP_SOURCES
     frame_post.cpp
     frame_night_sky.cpp
     frame_environment.cpp
+    frame_volumetrics.cpp
+    volumetrics_runtime.cpp
     frame_renderer.cpp
     frame_screenshot.cpp
     frame_swapchain.cpp

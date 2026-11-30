@@ -42,7 +42,9 @@ namespace gltf_detail {
 
 namespace {
 
-// Appends a primitive's triangle indices (offset by base_vertex). Primitives
+// Appends a primitive's triangle indices (offset by base_vertex), keeping the
+// stream within k_max_indices (validate_asset() bounds the whole file; this
+// holds for every caller regardless). Primitives
 // without an index accessor get the implicit sequential list 0..n-1 — built
 // here, after validate_asset(), rather than by fastgltf's
 // Options::GenerateMeshIndices, which runs during parsing and dereferences the
@@ -54,6 +56,10 @@ append_indices(const fastgltf::Asset& asset, const fastgltf::Primitive& prim,
                std::vector<std::uint32_t>& out) {
     if (!prim.indicesAccessor.has_value()) {
         if (vertex_count % 3 != 0) return fail("glTF: non-indexed triangle list size not a multiple of 3");
+        if (vertex_count > k_max_indices - std::min(out.size(), k_max_indices)) {
+            return fail("glTF: mesh exceeds the limit of " + std::to_string(k_max_indices) +
+                        " indices");
+        }
         out.reserve(out.size() + vertex_count);
         for (std::size_t i = 0; i < vertex_count; ++i) {
             out.push_back(base_vertex + static_cast<std::uint32_t>(i));
@@ -61,6 +67,10 @@ append_indices(const fastgltf::Asset& asset, const fastgltf::Primitive& prim,
         return {};
     }
     const fastgltf::Accessor& idx_acc = asset.accessors[prim.indicesAccessor.value()];
+    if (idx_acc.count > k_max_indices - std::min(out.size(), k_max_indices)) {
+        return fail("glTF: index accessor " + std::to_string(prim.indicesAccessor.value()) +
+                    ": mesh exceeds the limit of " + std::to_string(k_max_indices) + " indices");
+    }
     out.reserve(out.size() + idx_acc.count);
     bool index_out_of_range = false;
     fastgltf::iterateAccessor<std::uint32_t>(asset, idx_acc, [&](std::uint32_t idx) {
@@ -95,8 +105,14 @@ append_indices(const fastgltf::Asset& asset, const fastgltf::Primitive& prim,
                 return fail("glTF primitive missing required POSITION attribute");
             }
 
-            const auto base_vertex = static_cast<std::uint32_t>(out.vertices.size());
             const fastgltf::Accessor& pos_acc = asset.accessors[pos_attr->accessorIndex];
+            // k_max_vertices < 2^32: every base vertex fits the index type.
+            if (pos_acc.count > k_max_vertices - out.vertices.size()) {
+                return fail("glTF: mesh " + std::to_string(m) + " primitive " +
+                            std::to_string(p) + ": merged mesh exceeds the limit of " +
+                            std::to_string(k_max_vertices) + " vertices");
+            }
+            const auto base_vertex = static_cast<std::uint32_t>(out.vertices.size());
             out.vertices.resize(out.vertices.size() + pos_acc.count);
 
             fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
@@ -202,6 +218,10 @@ extract_primitive(const fastgltf::Asset& asset, const fastgltf::Primitive& prim,
     glm::vec3 bmax(std::numeric_limits<float>::lowest());
 
     const fastgltf::Accessor& pos_acc = asset.accessors[pos_attr->accessorIndex];
+    if (pos_acc.count > k_max_vertices) {
+        return fail("glTF: POSITION accessor " + std::to_string(pos_attr->accessorIndex) +
+                    " exceeds the limit of " + std::to_string(k_max_vertices) + " vertices");
+    }
     out.vertices.resize(pos_acc.count);
     fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
         asset, pos_acc, [&](fastgltf::math::fvec3 v, std::size_t i) {

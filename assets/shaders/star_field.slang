@@ -7,8 +7,9 @@
 //      matrix (the star moves with the TAA jitter, so the resolve converges
 //      on a stable point);
 //   2. attenuated by the atmosphere: the transmittance LUT along its line of
-//      sight (airmass extinction, reddened near the horizon) and the cloud
-//      layer's transmittance (the same march the sky uses);
+//      sight (airmass extinction, reddened near the horizon); the clouds
+//      cover them afterwards (the atmospherics composite, R13.4, runs after
+//      this pass over the sky pixels too);
 //   3. made to twinkle: log-normal intensity scintillation whose strength
 //      grows with airmass as X^1.75 (Young, "Scintillation of stars",
 //      AJ 72 (1967) 747; Dravins et al., "Atmospheric intensity scintillation
@@ -41,9 +42,7 @@ struct StarFrame {
                                     // z scintillation strength, w star count
     float4 psf;                     // x sigma px, y 1 / (2 sigma^2), z tile capacity,
                                     // w horizon cosine
-    float4 sun;                     // xyz toward the sun, w clouds on
-    float4 cloud_a;
-    float4 cloud_b;
+    float4 sun;                     // xyz toward the sun, w unused
 }
 
 // One catalogue star (star_field_pass.cpp StarGpu).
@@ -116,7 +115,8 @@ void splat_main(uint3 tid : SV_DispatchThreadID) {
         return;
     }
 
-    // Atmosphere: extinction along the line of sight, then the clouds.
+    // Atmosphere: extinction along the line of sight (the clouds are
+    // composited over the stars by the atmospherics pass).
     float3 trans = sample_transmittance(g_transmittance, g_samp, ATMOS_VIEW_HEIGHT, dir.y);
     // Pixel solid angle shrinks off axis as cos^3 of the angle to the view axis.
     float cos_axis = max(dot(dir, g_frame.forward.xyz), 1e-3);
@@ -124,16 +124,10 @@ void splat_main(uint3 tid : SV_DispatchThreadID) {
     float3 clear_sky = s.color_seed.rgb * s.direction_lux.w * trans * g_frame.params.x / omega;
     // A star whose brightest pixel (a third of its energy at most) stays
     // 100x below one 8-bit step of the display at this exposure cannot show
-    // (daylight, or below the eye's limit): skip the cloud march for it.
+    // (daylight, or below the eye's limit): skip it.
     // Its splat would round away anyway; scintillation brightens by at most
     // exp(2.45 sigma - sigma^2 / 2) < 8x (sigma <= 1).
     if (max(clear_sky.r, max(clear_sky.g, clear_sky.b)) * 0.33 * 8.0 < 1e-5) return;
-    float clouds = 1.0;
-    if (g_frame.sun.w > 0.5) {
-        CloudParams cp = unpack_cloud_params(g_frame.cloud_a, g_frame.cloud_b);
-        clouds = march_clouds(dir, normalize(g_frame.sun.xyz), g_transmittance, g_samp,
-                              float3(0.0, 0.0, 0.0), cp, 0.5).a;
-    }
     // Scintillation: log-normal, sigma growing as airmass^1.75.
     float airmass = 1.0 / max(dir.y, 0.03);
     float sigma = min(g_frame.params.z * 0.1 * pow(airmass, 1.75), 1.0);
@@ -145,7 +139,7 @@ void splat_main(uint3 tid : SV_DispatchThreadID) {
                       lerp(common_n, twinkle_noise(t, frac(seed + 0.611)), chroma));
     float3 scint = exp(sigma * n - 0.5 * sigma * sigma);
 
-    float3 radiance = clear_sky * clouds * scint;
+    float3 radiance = clear_sky * scint;
     if (!(max(radiance.r, max(radiance.g, radiance.b)) > 0.0)) return;
 
     float weight_sum = 0.0;

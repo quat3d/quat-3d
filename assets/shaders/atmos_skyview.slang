@@ -5,8 +5,8 @@
 // lat-long image of the ATMOSPHERE for the current sun direction, with the
 // lit planet surface below the horizon (R22.2.1: sun, Moon and night-sky
 // irradiance through lib/atmosphere.slang's ground model). Clouds are
-// deliberately NOT in this LUT — its resolution smears them; consumers march
-// them per pixel via march_clouds() in lib/atmosphere.slang (11.2).
+// deliberately NOT in this LUT — its resolution smears them; the volumetric
+// cloud pass marches them (R13.4, lib/clouds.slang).
 
 import atmosphere;
 

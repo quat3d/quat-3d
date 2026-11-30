@@ -1,0 +1,62 @@
+name: CI full tier on label
+
+# Labelling a pull request `ci:full` asks ci.yml for its full tier, but ci.yml
+# decides the tier once per run (its `changes` job). This workflow makes the
+# label take effect without a push: it re-runs the PR's CI run for its head
+# commit, cancelling it first if it is past that decision
+# (scripts/ci-full-rerun.sh explains the cases, and why this re-runs the same
+# run instead of adding a `labeled` trigger to ci.yml). It works on the PR's
+# current head, read from the API. Every other label skips the jobs here and
+# touches nothing in ci.yml.
+#
+# Pull requests from forks get a read-only token, so for them a second job
+# only prints a notice: push to the PR, or have a maintainer re-run CI.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+# One re-run per PR at a time; a second label event waits instead of racing.
+concurrency:
+  group: ci-full-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Re-run CI at the full tier
+    if: >-
+      github.event.label.name == 'ci:full' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write        # cancel and re-run the CI run
+      checks: read          # the Changes job's "CI tier" annotation
+      contents: read
+      pull-requests: read   # the PR's current head
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Re-run the head commit's CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          scripts/ci-full-rerun.sh --self-test
+          scripts/ci-full-rerun.sh
+
+  fork:
+    name: ci:full on a fork PR
+    if: >-
+      github.event.label.name == 'ci:full' &&
+      github.event.pull_request.head.repo.id != github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Explain
+        run: |
+          echo "::notice title=ci:full::A fork PR's token cannot re-run CI. Push to the PR, or have a maintainer re-run its CI run: the re-run picks the full tier."

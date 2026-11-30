@@ -4,6 +4,7 @@
 // transient command buffer on the graphics queue, submits it and waits.
 
 #include <expected>
+#include <string>
 #include <utility>
 
 #include <vulkan/vulkan.h>
@@ -29,15 +30,29 @@ submit_and_wait(const engine::rhi::Device& device, Record&& record) {
     alloc.commandPool = pool;
     alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     alloc.commandBufferCount = 1;
+    auto fail = [&](const char* what, VkResult result) {
+        vkDestroyCommandPool(device.handle(), pool, nullptr);
+        return std::unexpected(engine::core::Error{std::string("test submit: ") + what +
+                                                   " failed (VkResult " +
+                                                   std::to_string(static_cast<int>(result)) + ")"});
+    };
     VkCommandBuffer cmd = VK_NULL_HANDLE;
-    vkAllocateCommandBuffers(device.handle(), &alloc, &cmd);
+    if (const VkResult a = vkAllocateCommandBuffers(device.handle(), &alloc, &cmd); a != VK_SUCCESS) {
+        return fail("vkAllocateCommandBuffers", a);
+    }
 
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &begin);
+    if (const VkResult b = vkBeginCommandBuffer(cmd, &begin); b != VK_SUCCESS) {
+        return fail("vkBeginCommandBuffer", b);
+    }
     std::forward<Record>(record)(cmd);
-    vkEndCommandBuffer(cmd);
+    // MoltenVK reports encoding failures (e.g. a pipeline whose MSL did not
+    // compile, after which its dispatches are skipped) here.
+    if (const VkResult e = vkEndCommandBuffer(cmd); e != VK_SUCCESS) {
+        return fail("vkEndCommandBuffer", e);
+    }
 
     VkCommandBufferSubmitInfo cmd_info{};
     cmd_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;

@@ -49,7 +49,7 @@ static const float SKY_LUT_BRIGHTNESS = 8.0;
 // match prefilter_mip_count in ibl_pass.cpp.
 static const float PREFILTER_MAX_LOD = 4.0;
 
-// Per-frame values (std140, 480 bytes; LightingConstants in lighting_pass.cpp).
+// Per-frame values (std140, 448 bytes; LightingConstants in lighting_pass.cpp).
 // Matrices are glm columns (applied with mul_cols).
 struct LightingConstants {
     float4 inv_view_proj[4]; // clip -> world (jittered), reconstructs positions
@@ -59,8 +59,6 @@ struct LightingConstants {
     float4 direction;        // xyz = direction TO the light (normalised), w = sky mode
     float4 color;            // rgb = colour, w = intensity
     float4 ambient;          // rgb = flat ambient colour, w = IBL intensity
-    float4 cloud_a;          // coverage, extinction /km, bottom km, thickness km
-    float4 cloud_b;          // 1/size km, detail erosion, drift x km, drift z km
     float4 csm_filter;       // PCF radius, tan(sun size), normal bias, depth bias
     float4 csm_misc;         // x debug cascades, y noise offset (frame), zw depth -> view (A, B)
     float4 contact;          // x intensity (0 = off), y length m, z steps, w thickness m
@@ -374,23 +372,17 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                           (2.0 * PI * disc_one_minus_cos);
                 }
             } else if (g_frame.direction.w > 1.5) {
-                // Physically-based sky: atmosphere from the sky-view LUT,
-                // volumetric clouds marched per pixel (sharp shapes — the LUT
-                // is too coarse for them), analytic sun disc tinted by the
-                // transmittance and dimmed behind clouds.
-                bg = sample_skyview(g_skyview, g_ibl_sampler, ray, sun).rgb;
-                float3 cloud_ambient = cloud_ambient_from_zenith(
-                    sample_skyview(g_skyview, g_ibl_sampler, float3(0.2, 0.97, 0.0), sun));
-                CloudParams cp = unpack_cloud_params(g_frame.cloud_a, g_frame.cloud_b);
-                float jitter = interleaved_gradient_noise(float2(coord));
-                float4 clouds = march_clouds(ray, sun, g_transmittance_lut, g_ibl_sampler,
-                                             cloud_ambient, cp, jitter);
-                bg = (bg * clouds.a + clouds.rgb) * SKY_LUT_BRIGHTNESS;
+                // Physically-based sky: atmosphere from the sky-view LUT and
+                // the analytic sun disc tinted by the transmittance. The
+                // volumetric clouds (R13.4) are composited over it afterwards
+                // by the atmospherics pass, which also dims the disc behind
+                // them.
+                bg = sample_skyview(g_skyview, g_ibl_sampler, ray, sun).rgb * SKY_LUT_BRIGHTNESS;
                 float cos_sun = dot(ray, sun);
                 if (cos_sun > 0.9998) {
                     float3 sun_trans = sun_transmittance_above_ground(
                         g_transmittance_lut, g_ibl_sampler, ATMOS_VIEW_HEIGHT, sun.y);
-                    bg += sun_trans * clouds.a * 80.0 * smoothstep(0.9998, 0.99995, cos_sun);
+                    bg += sun_trans * 80.0 * smoothstep(0.9998, 0.99995, cos_sun);
                 }
             } else {
                 bg = sky(ray, sun);

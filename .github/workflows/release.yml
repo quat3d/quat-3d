@@ -42,7 +42,7 @@ jobs:
             runner: macos-15
             preset: macos-release
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -52,6 +52,12 @@ jobs:
         if: github.ref_type == 'tag'
         shell: bash
         run: bash scripts/release-notes.sh "$GITHUB_REF_NAME" > /dev/null
+
+      # Every version string must be the tag's (#252): CMakeLists.txt, vcpkg.json,
+      # quat-mcp, the sample games' game.json (they name their archives).
+      - name: Versions match the tag
+        if: github.ref_type == 'tag' && runner.os == 'Linux'
+        run: python3 -I scripts/check-versions.py --expect "$GITHUB_REF_NAME"
 
       # Every archive ships THIRD_PARTY_NOTICES.md: its summary must list every
       # vcpkg dependency, FetchContent package and font (as in CI).
@@ -75,7 +81,7 @@ jobs:
       # add their own (a tag's cache would only serve that one tag).
       - name: Save vcpkg binary cache
         if: always() && steps.setup.outputs.cache-key != '' && github.ref_type != 'tag'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.vcpkg-archives
           key: ${{ steps.setup.outputs.cache-key }}
@@ -175,10 +181,11 @@ jobs:
           ARCHIVE: ${{ steps.package-game.outputs.archive }}
         run: |
           bash scripts/smoke-test-package.sh "$ARCHIVE" "$RUNNER_TEMP/game smoke ü 画" \
-            --exe coin-collector --expect "[game] start scene loaded"
+            --exe coin-collector --expect "[game] start scene loaded" \
+            --expect "[info] star field:"
 
       - name: Upload package
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quat-3d-${{ matrix.name }}
           path: ${{ steps.package.outputs.archive }}
@@ -187,7 +194,7 @@ jobs:
           compression-level: 0
 
       - name: Upload the sample game
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coin-collector-${{ matrix.name }}
           path: ${{ steps.package-game.outputs.archive }}
@@ -196,7 +203,7 @@ jobs:
 
       - name: Upload smoke-test output on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-${{ matrix.name }}
           path: |
@@ -247,7 +254,7 @@ jobs:
           ls -l dist-sdk
 
       - name: Upload SDK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quat-3d-sdk-${{ matrix.name }}
           path: ${{ steps.sdk.outputs.archive }}
@@ -264,7 +271,7 @@ jobs:
     # This job holds a write token: actions pinned by commit, and the checkout
     # is only the release notes and their resolver, without a stored token.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             docs/releases
@@ -282,13 +289,13 @@ jobs:
           body_path=$(bash scripts/release-notes.sh "$TAG")
           echo "body_path=$body_path" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: quat-3d-*
           path: dist
           merge-multiple: true
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coin-collector-*
           path: dist

@@ -76,6 +76,19 @@ SCENE_TABLE=(
   "editor-time-of-day|30|QUAT_WINDOW_SIZE=1600x900 QUAT_EDITOR_LAYOUT=default QUAT_EDITOR_SELECT=world_clock QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_TIME_SCALE=0|Editor: the world clock in the Inspector at sunset"
   "showcase-hdri|40|QUAT_NO_UI=1 QUAT_HDRI=hdri-cache/kloofendal_48d_partly_cloudy_2k.hdr|Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR)"
   "mountain-forest|30|QUAT_NO_UI=1 QUAT_DEMO=mountain|Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass"
+  # Volumetric clouds v2 (R13.4) under the weather presets (QUAT_WEATHER), a
+  # sky-facing camera over a small terrain tile; the sunset row uses the
+  # world clock (Paris, June solstice, 21:35, sun 2.5 deg up in the north-west).
+  "clouds-clear|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=clear|Clouds v2: clear sky, fair-weather cumuli under cirrus"
+  "clouds-cumulus|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=cumulus|Clouds v2: a cumulus field"
+  "clouds-overcast|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=overcast|Clouds v2: overcast stratocumulus deck"
+  "clouds-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=cumulus QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|Clouds v2: cumulus at sunset (world clock)"
+  # The camera at 2.3 km in an overcast stratocumulus deck (1.5 km base,
+  # tops near 2.6 km): the march starts at the camera's altitude, so cloud
+  # lies around and below it and the deck's thinning top just above (#223).
+  "clouds-inside-layer|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds_inside.json QUAT_WEATHER=overcast|Clouds v2: inside the top of an overcast stratocumulus deck (camera at 2.3 km)"
+  # R13.3: radiation fog filling the valley of the mountain scene at sunrise.
+  "foggy-valley|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WEATHER=valley_fog QUAT_TIME=2026-06-21T07:10:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|Volumetric fog: a foggy valley in the mountain scene at sunrise"
   # Layered terrain material (R26): a meadow valley under scree, rock and
   # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,
   # side-lit by a low sun; and a fir forest on forest-floor ground (hashed alpha
@@ -104,7 +117,7 @@ SCENE_TABLE=(
   # and five simulated minutes of a 12-minute day are lived through first so
   # the surfaces show it. R25.2 turns the deciduous trees and the grass with
   # the season; snow masks on objects are R25.3.
-  # The sky does not draw WeatherState's cloud cover yet; falling rain and
+  # The sky draws WeatherState's cloud cover (R13.4), and falling rain and
   # snow are drawn (R13.2) whenever the season's weather has them. The
   # captions name the date and sun height the season drove, the vegetation,
   # what falls, and the ground's wetness and snow.
