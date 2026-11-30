@@ -18,6 +18,7 @@
 #include <expected>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -291,17 +292,30 @@ TEST(GpuGiProbeVolume, WallsBleedTheirColourOntoTheFloor) {
     EXPECT_LT(glm::length(last - prev), 0.05F * glm::length(last));
 }
 
-TEST(GpuGiProbeVolume, NoLightLeaksIntoAClosedRoom) {
-    QUAT_REQUIRE_GPU(g);
-    // A closed 8 x 3 x 8 m box (0.4 m walls) on a wide sunlit floor.
-    const std::vector<Box> boxes{
+// A closed 8 x 3 x 8 m box (0.4 m walls) on a wide sunlit floor, or the
+// same box with a 2 x 1.6 m window in its -x wall (facing away from the
+// sun: the sky shines in, the sun does not).
+std::vector<Box> box_room(bool window) {
+    std::vector<Box> boxes{
         {{-40.0F, -0.5F, -40.0F}, {40.0F, 0.0F, 40.0F}, 0},
-        {{-4.0F, 0.0F, -4.0F}, {-3.6F, 3.0F, 4.0F}, 0},
         {{3.6F, 0.0F, -4.0F}, {4.0F, 3.0F, 4.0F}, 0},
         {{-4.0F, 0.0F, -4.0F}, {4.0F, 3.0F, -3.6F}, 0},
         {{-4.0F, 0.0F, 3.6F}, {4.0F, 3.0F, 4.0F}, 0},
         {{-4.0F, 3.0F, -4.0F}, {4.0F, 3.4F, 4.0F}, 0},
     };
+    if (!window) {
+        boxes.push_back({{-4.0F, 0.0F, -4.0F}, {-3.6F, 3.0F, 4.0F}, 0});
+        return boxes;
+    }
+    boxes.push_back({{-4.0F, 0.0F, -4.0F}, {-3.6F, 3.0F, -1.0F}, 0});
+    boxes.push_back({{-4.0F, 0.0F, 1.0F}, {-3.6F, 3.0F, 4.0F}, 0});
+    boxes.push_back({{-4.0F, 0.0F, -1.0F}, {-3.6F, 0.8F, 1.0F}, 0});
+    boxes.push_back({{-4.0F, 2.4F, -1.0F}, {-3.6F, 3.0F, 1.0F}, 0});
+    return boxes;
+}
+
+TEST(GpuGiProbeVolume, LightEntersARoomOnlyThroughItsOpening) {
+    QUAT_REQUIRE_GPU(g);
     r::DirectionalLightParams light;
     light.direction = {0.3F, 1.0F, 0.2F, 0.0F};
     light.color = {1.0F, 1.0F, 1.0F, 3.0F};
@@ -312,11 +326,12 @@ TEST(GpuGiProbeVolume, NoLightLeaksIntoAClosedRoom) {
     const occ::Camera inside_cam = occ::look_at({0.0F, 2.0F, 2.5F}, {0.0F, 0.0F, -1.0F});
     // Outside: the same floor material 8 m from the box.
     const occ::Camera outside_cam = occ::look_at({0.0F, 2.0F, 14.0F}, {0.0F, 0.0F, 10.0F});
-    float indirect[2] = {0.0F, 0.0F};
-    const occ::Camera* cams[2] = {&inside_cam, &outside_cam};
-    const glm::vec3 points[2] = {{0.0F, 0.0F, -1.0F}, {0.0F, 0.0F, 10.0F}};
-    for (int i = 0; i < 2; ++i) {
-        auto scene = make_scene(*g, boxes, {glm::vec3(0.7F)}, *cams[i]);
+    // 0 closed room, 1 room with a window, 2 outside.
+    float indirect[3] = {0.0F, 0.0F, 0.0F};
+    for (int i = 0; i < 3; ++i) {
+        const occ::Camera& cam = i < 2 ? inside_cam : outside_cam;
+        const glm::vec3 point = i < 2 ? glm::vec3(0.0F, 0.0F, -1.0F) : glm::vec3(0.0F, 0.0F, 10.0F);
+        auto scene = make_scene(*g, box_room(i == 1), {glm::vec3(0.7F)}, cam);
         ASSERT_OK(scene);
         auto passes = make_passes(*g);
         ASSERT_OK(passes);
@@ -327,12 +342,20 @@ TEST(GpuGiProbeVolume, NoLightLeaksIntoAClosedRoom) {
         // GI replaces the flat ambient: compare against the GI-off frame
         // without its ambient share (albedo x ambient).
         const glm::vec3 flat = glm::vec3(0.7F) * glm::vec3(light.ambient);
-        const glm::vec3 direct = at(off->last, *cams[i], points[i]) - flat;
-        indirect[i] = luminance(at(on->last, *cams[i], points[i]) - direct);
+        const glm::vec3 direct = at(off->last, cam, point) - flat;
+        indirect[i] = luminance(at(on->last, cam, point) - direct);
     }
-    ASSERT_GT(indirect[1], 0.0F);
-    EXPECT_LT(indirect[0], 0.02F * indirect[1]) << "inside " << indirect[0] << " outside "
-                                                << indirect[1];
+    const auto values = [&] {
+        return "closed " + std::to_string(indirect[0]) + " window " + std::to_string(indirect[1]) +
+               " outside " + std::to_string(indirect[2]);
+    };
+    RecordProperty("indirect", values());
+    ASSERT_GT(indirect[2], 0.0F);
+    // Nothing leaks through closed walls...
+    EXPECT_LT(indirect[0], 0.02F * indirect[2]) << values();
+    // ...the window lets light in, but the room stays darker than outdoors.
+    EXPECT_GT(indirect[1], 5.0F * indirect[0]) << values();
+    EXPECT_LT(indirect[1], indirect[2]) << values();
 }
 
 TEST(GpuGiProbeVolume, StaticSceneVoxelisesOnceAndAgainWhenADrawMoves) {
