@@ -20,13 +20,13 @@ struct TerrainVoxelizePush {
     int2   first;     // first voxel column (x, z) this dispatch covers
     uint2  count;     // columns along x, z
     uint   tile;      // index into g_heights
-    uint   pad0;
+    uint   level; // the voxel cascade level this dispatch fills
     uint   pad1;
     uint   pad2;
 }
 [[vk::push_constant]] TerrainVoxelizePush pc;
 
-ConstantBuffer<VoxelSceneConstants> g_voxels;
+ConstantBuffer<VoxelCascadeConstants> g_voxels;
 RWByteAddressBuffer                 g_accum;
 Texture2D<float>                    g_heights[GI_TERRAIN_TILES];
 SamplerState                        g_sampler; // linear, clamp to edge
@@ -40,7 +40,7 @@ float height_at(float2 xz) {
 [numthreads(8, 8, 1)]
 void compute_main(uint3 tid : SV_DispatchThreadID) {
     if (tid.x >= pc.count.x || tid.y >= pc.count.y) return;
-    VoxelSceneConstants v = g_voxels;
+    VoxelSceneConstants v = g_voxels.levels[pc.level];
     float vs = v.voxel.x;
     float3 lo = voxel_min_corner(v);
     int2 col = pc.first + int2(tid.xy);

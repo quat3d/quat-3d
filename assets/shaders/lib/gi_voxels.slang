@@ -18,16 +18,27 @@
 // CPU reference of the volume's placement: voxel_volume_for in
 // engine/renderer/probe_grid.hpp.
 
-// Mirrors engine::renderer::GpuVoxelScene (std140, 96 bytes).
+// One cascade level of the voxel scene (mirrors
+// engine::renderer::GpuVoxelScene, std140, 96 bytes). Levels share the
+// volume images, stacked along z (`dims.w` is this level's first z slice),
+// and the accumulation buffer (they voxelise one after another).
 public struct VoxelSceneConstants {
     public int4   base;  // xyz lattice voxel of the volume's minimum corner, w voxel count
-    public int4   dims;  // xyz voxels per axis
+    public int4   dims;  // xyz voxels per axis, w this level's z offset in the images
     public float4 voxel; // x voxel size m, y 1 / voxel size
     public float4 terrain_albedo; // rgb the terrain's mean diffuse albedo
     // The voxels this voxelisation rebuilds (inclusive, volume indices): the
     // whole volume, or the region around the draws that changed.
     public int4   clip_lo;
     public int4   clip_hi;
+}
+
+public static const int VOXEL_MAX_LEVELS = 3;
+
+// The cascade (mirrors engine::renderer::GpuVoxelCascade, 304 bytes).
+public struct VoxelCascadeConstants {
+    public VoxelSceneConstants levels[VOXEL_MAX_LEVELS];
+    public int4                info; // x levels
 }
 
 // Accumulation record per voxel (uints): albedo sums (x 255), coverage
@@ -140,9 +151,14 @@ public float voxel_exit_distance(VoxelSceneConstants v, float3 origin, float3 di
     return max(min(tmax.x, min(tmax.y, tmax.z)), 0.0);
 }
 
+// Texel of voxel `p` of level `v` in the stacked volume images.
+public int3 voxel_texel(VoxelSceneConstants v, int3 p) {
+    return int3(p.x, p.y, p.z + v.dims.w);
+}
+
 // Voxel `p` is solid when its resolved albedo's alpha is set.
-public bool voxel_solid(Texture3D<float4> albedo, int3 p) {
-    return albedo.Load(int4(p, 0)).a > 0.5;
+public bool voxel_solid(VoxelSceneConstants v, Texture3D<float4> albedo, int3 p) {
+    return albedo.Load(int4(voxel_texel(v, p), 0)).a > 0.5;
 }
 
 // 3D-DDA (Amanatides & Woo 1987) from `origin` along unit `dir` up to
@@ -181,10 +197,10 @@ public VoxelHit voxel_march(VoxelSceneConstants v, Texture3D<float4> albedo,
     int axis = t_in.x >= t_in.y ? (t_in.x >= t_in.z ? 0 : 2) : (t_in.y >= t_in.z ? 1 : 2);
     float t = t_enter;
 
-    bool inside_solid = t_enter <= 0.0 && voxel_solid(albedo, cell);
+    bool inside_solid = t_enter <= 0.0 && voxel_solid(v, albedo, cell);
     int max_steps = v.dims.x + v.dims.y + v.dims.z;
     for (int i = 0; i < max_steps; ++i) {
-        bool solid = voxel_solid(albedo, cell);
+        bool solid = voxel_solid(v, albedo, cell);
         if (inside_solid) {
             if (!solid) {
                 // Left the geometry the ray started in: a back face.
@@ -202,7 +218,7 @@ public VoxelHit voxel_march(VoxelSceneConstants v, Texture3D<float4> albedo,
             fn[axis] = -float(step[axis]);
             h.face_normal = fn;
             // Surfaces in the voxel facing away from the ray: a back face.
-            float3 n = normals.Load(int4(cell, 0)).xyz * 2.0 - 1.0;
+            float3 n = normals.Load(int4(voxel_texel(v, cell), 0)).xyz * 2.0 - 1.0;
             h.backface = length(n) > 0.5 && dot(n, dir) > 0.25;
             return h;
         }

@@ -162,7 +162,7 @@ std::expected<Frames, Error> render(quat::test::GpuContext& g, Passes& p, const 
         if (!gbuffer) return std::unexpected(gbuffer.error());
         r::LightingTuning tuning;
         if (gi.enabled) {
-            const r::ProbeGrid& grid = p.probes.place(gi, scene.cam.position);
+            const r::ProbeCascade& grid = p.probes.place(gi, scene.cam.position);
             r::VoxelSceneInputs in;
             in.draws = &batched;
             in.terrain = terrain;
@@ -232,6 +232,37 @@ TEST(GpuGiProbeVolume, FloorUnderAUniformSkyMatchesTheFlatAmbient) {
     const glm::vec3 centre(0.0F, 0.0F, 0.0F);
     EXPECT_NEAR(luminance(at(dim->last, cam, centre)) / luminance(at(on->last, cam, centre)), 0.5F,
                 0.03F);
+}
+
+// Cascades: a floor point beyond the finest level's volume (12 probes x
+// 1.5 m around the camera: +-8.25 m) but inside the next one (+-16.5 m) is
+// lit by the cache — halving its intensity halves the light — while with a
+// single level it falls back to the flat ambient.
+TEST(GpuGiProbeVolume, CoarseCascadesLightBeyondTheFinestVolume) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = occ::look_at({0.0F, 3.0F, 0.0F}, {12.0F, 0.0F, 0.0F});
+    auto scene = make_scene(*g, {{{-60.0F, -1.0F, -60.0F}, {60.0F, 0.0F, 60.0F}, 0}},
+                            {glm::vec3(0.5F)}, cam);
+    ASSERT_OK(scene);
+    r::DirectionalLightParams light;
+    light.color = {1.0F, 1.0F, 1.0F, 0.0F};
+    light.ambient = {1.0F, 1.0F, 1.0F, 0.0F};
+    const glm::vec3 far_point(12.0F, 0.0F, 0.0F);
+    const auto ratio = [&](int cascades) -> float {
+        r::GiSettings full = test_gi();
+        full.cascades = cascades;
+        r::GiSettings half = full;
+        half.intensity = 0.5F;
+        auto p1 = make_passes(*g);
+        auto p2 = make_passes(*g);
+        if (!p1 || !p2) return -1.0F;
+        auto on = render(*g, *p1, *scene, light, full, 12);
+        auto dim = render(*g, *p2, *scene, light, half, 12);
+        if (!on || !dim) return -1.0F;
+        return luminance(at(dim->last, cam, far_point)) / luminance(at(on->last, cam, far_point));
+    };
+    EXPECT_NEAR(ratio(1), 1.0F, 0.02F); // outside the only level: the fallback
+    EXPECT_NEAR(ratio(2), 0.5F, 0.03F); // the second level covers it
 }
 
 // An open-topped room: white floor and back wall, red wall at -x, green

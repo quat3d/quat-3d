@@ -49,11 +49,11 @@ constexpr float k_scroll_threshold = 0.75F;
 } // namespace
 
 ProbeGrid probe_grid_around(const GiSettings& settings, const glm::vec3& camera,
-                            const ProbeGrid* previous) {
+                            const ProbeGrid* previous, int level) {
     const GiSettings s = settings.sanitized();
     ProbeGrid grid;
     grid.counts = {s.probes_xz, s.probes_y, s.probes_xz};
-    grid.spacing = s.probe_spacing_m;
+    grid.spacing = s.probe_spacing_m * static_cast<float>(1 << std::clamp(level, 0, 8));
     const glm::vec3 half = glm::vec3(grid.counts - 1) * 0.5F;
     const glm::vec3 cell = camera / grid.spacing;
     const bool same_shape = previous != nullptr && previous->counts == grid.counts &&
@@ -72,6 +72,19 @@ ProbeGrid probe_grid_around(const GiSettings& settings, const glm::vec3& camera,
     return grid;
 }
 
+ProbeCascade probe_cascade_around(const GiSettings& settings, const glm::vec3& camera,
+                                  const ProbeCascade* previous) {
+    ProbeCascade c;
+    c.count = settings.sanitized().cascades;
+    for (int l = 0; l < c.count; ++l) {
+        const ProbeGrid* prev = previous != nullptr && l < previous->count
+                                    ? &previous->levels[static_cast<std::size_t>(l)]
+                                    : nullptr;
+        c.levels[static_cast<std::size_t>(l)] = probe_grid_around(settings, camera, prev, l);
+    }
+    return c;
+}
+
 glm::vec3 probe_position(const ProbeGrid& grid, const glm::ivec3& local) {
     return glm::vec3(grid.base + local) * grid.spacing;
 }
@@ -82,16 +95,17 @@ glm::ivec3 probe_storage(const ProbeGrid& grid, const glm::ivec3& local) {
             euclid_mod(a.z, grid.counts.z)};
 }
 
-std::uint32_t probe_linear_index(const glm::ivec3& counts, const glm::ivec3& slot) {
-    return static_cast<std::uint32_t>(slot.x + counts.x * (slot.y + counts.y * slot.z));
+std::uint32_t probe_linear_index(const glm::ivec3& counts, const glm::ivec3& slot, int level) {
+    return static_cast<std::uint32_t>(slot.x + counts.x * (slot.y + counts.y * slot.z) +
+                                      level * counts.x * counts.y * counts.z);
 }
 
-glm::ivec2 probe_tile(const glm::ivec3& counts, const glm::ivec3& slot) {
-    return {slot.x + counts.x * slot.y, slot.z};
+glm::ivec2 probe_tile(const glm::ivec3& counts, const glm::ivec3& slot, int level) {
+    return {slot.x + counts.x * slot.y, slot.z + level * counts.z};
 }
 
-glm::ivec2 probe_atlas_extent(const glm::ivec3& counts, int interior) {
-    return glm::ivec2(counts.x * counts.y, counts.z) * (interior + 2);
+glm::ivec2 probe_atlas_extent(const glm::ivec3& counts, int interior, int levels) {
+    return glm::ivec2(counts.x * counts.y, counts.z * levels) * (interior + 2);
 }
 
 bool probe_scrolled_in(const ProbeGrid& grid, const glm::ivec3& previous_base,
@@ -206,10 +220,10 @@ VoxelRegion region_union(const VoxelRegion& a, const VoxelRegion& b) {
 }
 
 GpuVoxelScene make_gpu_voxel_scene(const VoxelVolume& volume, const glm::vec3& terrain_albedo,
-                                   const VoxelRegion& clip) {
+                                   const VoxelRegion& clip, int z_offset) {
     GpuVoxelScene c;
     c.base = {volume.base, volume.voxel_count()};
-    c.dims = {volume.dims, 0};
+    c.dims = {volume.dims, z_offset};
     c.voxel = {volume.voxel_size, volume.voxel_size > 0.0F ? 1.0F / volume.voxel_size : 0.0F, 0.0F,
                0.0F};
     c.terrain_albedo = {glm::clamp(terrain_albedo, glm::vec3(0.0F), glm::vec3(1.0F)), 0.0F};
@@ -218,24 +232,34 @@ GpuVoxelScene make_gpu_voxel_scene(const VoxelVolume& volume, const glm::vec3& t
     return c;
 }
 
-GpuProbeVolume make_gpu_probe_volume(const ProbeGrid& grid, const glm::ivec3& previous_base,
+GpuProbeVolume make_gpu_probe_volume(const ProbeCascade& cascade, const ProbeCascade& previous,
                                      bool restart, const GiSettings& settings,
                                      std::uint32_t frame) {
     const GiSettings s = settings.sanitized();
+    const ProbeGrid& finest = cascade.finest();
     GpuProbeVolume c;
-    c.base = {grid.base, s.rays_per_probe};
-    c.prev_base = {previous_base, restart ? 1 : 0};
-    c.counts = {grid.counts, grid.probe_count()};
-    c.spacing = {grid.spacing, s.normal_bias * grid.spacing, s.view_bias * grid.spacing,
-                 s.hysteresis};
-    const VoxelVolume voxels = voxel_volume_for(grid);
+    c.counts = {finest.counts, finest.probe_count()};
+    c.info = {cascade.count, s.rays_per_probe, static_cast<int>(frame), restart ? 1 : 0};
+    // Rays reach through the coarsest level's voxel volume.
+    const VoxelVolume voxels =
+        voxel_volume_for(cascade.levels[static_cast<std::size_t>(cascade.count - 1)]);
     const float max_distance = glm::length(glm::vec3(voxels.dims)) * voxels.voxel_size;
     c.params = {max_distance, s.intensity, s.relocation ? 1.0F : 0.0F,
                 s.classification ? 1.0F : 0.0F};
+    c.blend = {s.hysteresis, s.enabled ? 1.0F : 0.0F, 0.0F, 0.0F};
     const glm::mat3 r = random_rotation(frame);
     c.rotation = {glm::vec4(r[0], 0.0F), glm::vec4(r[1], 0.0F), glm::vec4(r[2], 0.0F)};
-    c.fade = {grid.spacing, s.enabled ? 1.0F : 0.0F, 0.0F, 0.0F};
-    c.atlas = {k_irradiance_texels, k_visibility_texels, static_cast<int>(frame), 0};
+    c.atlas = {k_irradiance_texels, k_visibility_texels, 0, 0};
+    for (int l = 0; l < cascade.count; ++l) {
+        const auto i = static_cast<std::size_t>(l);
+        const ProbeGrid& g = cascade.levels[i];
+        const bool known = !restart && l < previous.count && previous.levels[i].counts == g.counts &&
+                           previous.levels[i].spacing == g.spacing;
+        c.levels[i].base = {g.base, 0};
+        c.levels[i].prev_base = {known ? previous.levels[i].base : g.base, known ? 0 : 1};
+        c.levels[i].spacing = {g.spacing, s.normal_bias * g.spacing, s.view_bias * g.spacing,
+                               g.spacing};
+    }
     return c;
 }
 

@@ -94,7 +94,7 @@ std::expected<void, core::Error> VoxelTracer::trace(rhi::RenderGraph& graph,
         light.transmittance != VK_NULL_HANDLE ? light.transmittance : maps.brdf_lut;
     const ClusteredLightBuffers cl =
         light.lights.valid() ? light.lights.buffers : s.empty_lights.buffers();
-    const std::uint32_t probes = static_cast<std::uint32_t>(frame.grid.probe_count());
+    const std::uint32_t probes = static_cast<std::uint32_t>(frame.cascade.probe_count());
     const std::uint32_t columns = frame.ray_columns;
     const rhi::ResourceHandle albedo = s.h_albedo;
     const rhi::ResourceHandle normals = s.h_normals;
@@ -119,7 +119,7 @@ std::expected<void, core::Error> VoxelTracer::trace(rhi::RenderGraph& graph,
         const auto& k = impl->trace.slots;
         rhi::DescriptorBuffer& d = fs->trace;
         d.write_uniform_buffer(k[t_volume], job.volume_constants, sizeof(GpuProbeVolume));
-        d.write_uniform_buffer(k[t_voxels], fs->voxel_address, sizeof(GpuVoxelScene));
+        d.write_uniform_buffer(k[t_voxels], fs->voxel_address, sizeof(GpuVoxelCascade));
         d.write_uniform_buffer(k[t_trace], fs->trace_address, sizeof(GiTraceConstants));
         d.write_sampled_image(k[t_albedo], ctx.resolve(albedo).view, k_ro);
         d.write_sampled_image(k[t_normals], ctx.resolve(normals).view, k_ro);

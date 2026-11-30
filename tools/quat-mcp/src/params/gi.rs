@@ -24,6 +24,9 @@ pub struct GiParams {
     /// Rays traced from each probe every frame, integer 32..256 (default 128).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rays_per_probe: Option<u32>,
+    /// Probe volumes around the camera, each twice the spacing and size of the last, integer 1..3 (default 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cascades: Option<u32>,
     /// Share of the previous light kept each frame, 0.5..0.995 (default 0.97; higher = smoother, slower).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hysteresis: Option<f64>,

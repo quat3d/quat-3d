@@ -208,27 +208,59 @@ TEST(ProbeGrid, VoxelVolumeCoversTheProbesWithAMargin) {
     EXPECT_GE(static_cast<float>(vb.dims.x) * vb.voxel_size, 2.0F * 32.0F * 4.0F - vb.voxel_size);
 }
 
-TEST(ProbeGrid, GpuConstantsCarryTheGridAndRestart) {
+TEST(ProbeGrid, CascadeLevelsDoubleTheSpacingAroundTheCamera) {
+    r::GiSettings s = settings(16, 8, 1.5F);
+    s.cascades = 3;
+    const glm::vec3 camera(7.0F, 1.7F, -3.0F);
+    const r::ProbeCascade c = r::probe_cascade_around(s, camera);
+    ASSERT_EQ(c.count, 3);
+    for (int l = 0; l < 3; ++l) {
+        const r::ProbeGrid& g = c.levels[static_cast<std::size_t>(l)];
+        EXPECT_FLOAT_EQ(g.spacing, 1.5F * static_cast<float>(1 << l));
+        EXPECT_EQ(g.counts, c.finest().counts);
+        const glm::vec3 centre = g.min_corner() + g.extent() * 0.5F;
+        for (int a = 0; a < 3; ++a) EXPECT_LE(std::abs(centre[a] - camera[a]), 0.5F * g.spacing);
+    }
+    EXPECT_EQ(c.probe_count(), 3 * 16 * 8 * 16);
+    // Levels follow one another in the linear index and the atlas rows.
+    EXPECT_EQ(r::probe_linear_index(c.finest().counts, {0, 0, 0}, 2), 2U * 2048U);
+    EXPECT_EQ(r::probe_tile(c.finest().counts, {1, 2, 3}, 1), glm::ivec2(1 + 16 * 2, 3 + 16));
+    EXPECT_EQ(r::probe_atlas_extent(c.finest().counts, r::k_irradiance_texels, 3),
+              glm::ivec2(16 * 8 * 8, 16 * 3 * 8));
+    // One level at most when asked.
+    s.cascades = 1;
+    EXPECT_EQ(r::probe_cascade_around(s, camera).count, 1);
+}
+
+TEST(ProbeGrid, GpuConstantsCarryTheCascadeAndRestart) {
     r::GiSettings s = settings(8, 4, 2.0F);
     s.enabled = true;
     s.rays_per_probe = 96;
-    const r::ProbeGrid g = r::probe_grid_around(s, {0.0F, 0.0F, 0.0F});
-    const r::GpuProbeVolume c = r::make_gpu_probe_volume(g, g.base - glm::ivec3(1, 0, 0), false, s, 5);
-    EXPECT_EQ(glm::ivec3(c.base), g.base);
-    EXPECT_EQ(c.base.w, 96);
-    EXPECT_EQ(glm::ivec3(c.prev_base), g.base - glm::ivec3(1, 0, 0));
-    EXPECT_EQ(c.prev_base.w, 0);
+    s.cascades = 2;
+    const r::ProbeCascade now = r::probe_cascade_around(s, {0.0F, 0.0F, 0.0F});
+    r::ProbeCascade before = now;
+    before.levels[0].base -= glm::ivec3(1, 0, 0);
+    const r::GpuProbeVolume c = r::make_gpu_probe_volume(now, before, false, s, 5);
     EXPECT_EQ(c.counts, glm::ivec4(8, 4, 8, 256));
-    EXPECT_FLOAT_EQ(c.spacing.y, 0.2F);  // normal bias 0.1 spacing
-    EXPECT_FLOAT_EQ(c.spacing.z, 0.6F);  // view bias 0.3 spacing
-    EXPECT_FLOAT_EQ(c.fade.y, 1.0F);
-    EXPECT_EQ(r::make_gpu_probe_volume(g, g.base, true, s, 5).prev_base.w, 1);
+    EXPECT_EQ(c.info, glm::ivec4(2, 96, 5, 0));
+    EXPECT_EQ(glm::ivec3(c.levels[0].base), now.levels[0].base);
+    EXPECT_EQ(glm::ivec3(c.levels[0].prev_base), before.levels[0].base);
+    EXPECT_EQ(c.levels[0].prev_base.w, 0);
+    EXPECT_FLOAT_EQ(c.levels[0].spacing.y, 0.2F); // normal bias 0.1 spacing
+    EXPECT_FLOAT_EQ(c.levels[1].spacing.x, 4.0F);
+    EXPECT_FLOAT_EQ(c.levels[1].spacing.z, 1.2F); // view bias 0.3 spacing
+    EXPECT_FLOAT_EQ(c.blend.y, 1.0F);
+    EXPECT_EQ(r::make_gpu_probe_volume(now, before, true, s, 5).info.w, 1);
+    // A level the previous cascade lacked restarts.
+    r::ProbeCascade one = now;
+    one.count = 1;
+    EXPECT_EQ(r::make_gpu_probe_volume(now, one, false, s, 5).levels[1].prev_base.w, 1);
     // Out-of-range settings are clamped, never passed through.
     s.rays_per_probe = 100000;
     s.hysteresis = 2.0F;
-    const r::GpuProbeVolume clamped = r::make_gpu_probe_volume(g, g.base, false, s, 0);
-    EXPECT_EQ(clamped.base.w, r::GiSettings::k_rays.max);
-    EXPECT_LE(clamped.spacing.w, r::GiSettings::k_hysteresis.max);
+    const r::GpuProbeVolume clamped = r::make_gpu_probe_volume(now, now, false, s, 0);
+    EXPECT_EQ(clamped.info.y, r::GiSettings::k_rays.max);
+    EXPECT_LE(clamped.blend.x, r::GiSettings::k_hysteresis.max);
 }
 
 } // namespace

@@ -4,8 +4,8 @@
 // centred, infinitely scrolling volume of DDGI irradiance probes (Majercik
 // et al., JCGT 2019 and 2021). Each frame:
 //
-//   place()  — the grid follows the camera (probe_grid_around); probes keep
-//              their storage slot while they stay inside it.
+//   place()  — the cascade's levels follow the camera (probe_cascade_around);
+//              probes keep their storage slot while they stay inside them.
 //   update() — the tracer fills the ray results; gi_probe_relocate moves
 //              probes out of geometry and switches off those with nothing
 //              to light; gi_probe_blend folds the rays into the irradiance
@@ -15,7 +15,8 @@
 // The atlases persist across frames (one set, imported each frame); the
 // constants and descriptors are per frame in flight. Changing the grid's
 // counts reallocates the atlases after a device wait (a rare, user-driven
-// event, as for SSR's history on a render-scale change).
+// event, as for SSR's history on a render-scale change). The levels share
+// the atlases (stacked rows) and the ray-results image.
 
 #include <cstdint>
 #include <expected>
@@ -51,9 +52,9 @@ public:
     ProbeVolume(const ProbeVolume&) = delete;
     ProbeVolume& operator=(const ProbeVolume&) = delete;
 
-    // This frame's grid around `camera` (call once per frame, before the
+    // This frame's cascade around `camera` (call once per frame, before the
     // tracer prepares its scene and before update()).
-    const ProbeGrid& place(const GiSettings& settings, const glm::vec3& camera);
+    const ProbeCascade& place(const GiSettings& settings, const glm::vec3& camera);
 
     // Traces the grid place() chose with `tracer` and updates the cache.
     // Disabled settings return an invalid view and drop the history; so does
@@ -63,7 +64,7 @@ public:
            RadianceTracer& tracer, const GiLighting& lighting, std::uint32_t frame,
            bool reset = false);
 
-    [[nodiscard]] const ProbeGrid& grid() const;
+    [[nodiscard]] const ProbeCascade& cascade() const;
 
 private:
     struct Impl;

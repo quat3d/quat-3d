@@ -55,11 +55,11 @@ struct VoxelizePush {
     uint               first_index;
     uint               triangle_count;
     uint               texture; // index into g_textures, GI_NO_TEXTURE: none
-    uint               pad;
+    uint               level; // the voxel cascade level this dispatch fills
 }
 [[vk::push_constant]] VoxelizePush pc;
 
-ConstantBuffer<VoxelSceneConstants> g_voxels;
+ConstantBuffer<VoxelCascadeConstants> g_voxels;
 RWByteAddressBuffer                 g_accum;
 Texture2D                           g_textures[GI_VOXEL_TEXTURES];
 SamplerState                        g_sampler;
@@ -165,7 +165,7 @@ void voxelize_column(VoxelSceneConstants v, PbrMaterialParams m, uint t, uint lo
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
-    VoxelSceneConstants v = g_voxels;
+    VoxelSceneConstants v = g_voxels.levels[pc.level];
     uint lane = thread.x;
     uint tri = group.x * GROUP + lane;
     uint columns = 0;

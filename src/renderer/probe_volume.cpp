@@ -72,13 +72,14 @@ struct ProbeVolume::Impl {
 
     detail::TrackedImage irradiance, visibility, probe_data;
     glm::ivec3           counts{0}; // the atlases' probe counts
+    int                  levels = 0;
 
-    ProbeGrid  grid{};
-    bool       placed = false;
-    bool       history = false; // the atlases hold the previous frame's cache
-    glm::ivec3 prev_base{0};
+    ProbeCascade cascade{};
+    bool         placed = false;
+    bool         history = false; // the atlases hold the previous frame's cache
+    ProbeCascade previous{};      // the cascade the history was traced from
 
-    [[nodiscard]] std::expected<void, core::Error> ensure(const glm::ivec3& c);
+    [[nodiscard]] std::expected<void, core::Error> ensure(const glm::ivec3& c, int l);
 };
 
 ProbeVolume::ProbeVolume() = default;
@@ -148,39 +149,40 @@ ProbeVolume::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     return out;
 }
 
-std::expected<void, core::Error> ProbeVolume::Impl::ensure(const glm::ivec3& c) {
-    if (c == counts && irradiance.valid()) return {};
+std::expected<void, core::Error> ProbeVolume::Impl::ensure(const glm::ivec3& c, int l) {
+    if (c == counts && l == levels && irradiance.valid()) return {};
     // Frames in flight may still read the old atlases (a grid-size change
     // is a rare, user-driven event).
     if (irradiance.valid()) vkDeviceWaitIdle(device->handle());
     const VkDevice vk = device->handle();
     auto irr = detail::TrackedImage::create(
         vk, *allocator, gi_irradiance_format,
-        extent_of(probe_atlas_extent(c, k_irradiance_texels)));
+        extent_of(probe_atlas_extent(c, k_irradiance_texels, l)));
     if (!irr) return std::unexpected(irr.error());
     auto vis = detail::TrackedImage::create(
         vk, *allocator, gi_visibility_format,
-        extent_of(probe_atlas_extent(c, k_visibility_texels)));
+        extent_of(probe_atlas_extent(c, k_visibility_texels, l)));
     if (!vis) return std::unexpected(vis.error());
     auto data = detail::TrackedImage::create(vk, *allocator, gi_probe_data_format,
-                                             extent_of(glm::ivec2(c.x * c.y, c.z)));
+                                             extent_of(glm::ivec2(c.x * c.y, c.z * l)));
     if (!data) return std::unexpected(data.error());
     irradiance = std::move(*irr);
     visibility = std::move(*vis);
     probe_data = std::move(*data);
     counts = c;
+    levels = l;
     history = false;
     return {};
 }
 
-const ProbeGrid& ProbeVolume::place(const GiSettings& settings, const glm::vec3& camera) {
+const ProbeCascade& ProbeVolume::place(const GiSettings& settings, const glm::vec3& camera) {
     Impl& s = *impl_;
-    s.grid = probe_grid_around(settings, camera, s.placed ? &s.grid : nullptr);
+    s.cascade = probe_cascade_around(settings, camera, s.placed ? &s.cascade : nullptr);
     s.placed = true;
-    return s.grid;
+    return s.cascade;
 }
 
-const ProbeGrid& ProbeVolume::grid() const { return impl_->grid; }
+const ProbeCascade& ProbeVolume::cascade() const { return impl_->cascade; }
 
 std::expected<RadianceCacheView, core::Error>
 ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiSettings& settings,
@@ -196,21 +198,24 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
     }
     if (slot_index >= s.slots.size()) return fail("frame slot out of range");
     if (!s.placed) return fail("update() before place()");
-    if (auto r = s.ensure(s.grid.counts); !r) return std::unexpected(r.error());
+    const ProbeCascade& cascade = s.cascade;
+    if (auto r = s.ensure(cascade.finest().counts, cascade.count); !r) {
+        return std::unexpected(r.error());
+    }
     const bool restart = !s.history || reset;
     FrameSlot& slot = s.slots[slot_index];
-    const GpuProbeVolume c =
-        make_gpu_probe_volume(s.grid, restart ? s.grid.base : s.prev_base, restart, st, frame);
+    const GpuProbeVolume c = make_gpu_probe_volume(cascade, s.previous, restart, st, frame);
     std::memcpy(slot.constants.mapped(), &c, sizeof(c));
     if (auto f = slot.constants.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
 
-    const auto probes = static_cast<std::uint32_t>(s.grid.probe_count());
+    const auto probes = static_cast<std::uint32_t>(cascade.probe_count());
     const std::uint32_t columns = gi_fixed_rays + static_cast<std::uint32_t>(st.rays_per_probe);
+    const std::uint32_t ray_rows = (probes + gi_ray_probes_per_row - 1) / gi_ray_probes_per_row;
     const rhi::ResourceHandle irr = s.irradiance.import(graph, "gi_irradiance", false);
     const rhi::ResourceHandle vis = s.visibility.import(graph, "gi_visibility", false);
     const rhi::ResourceHandle data = s.probe_data.import(graph, "gi_probe_data", false);
     const rhi::ResourceHandle rays = graph.create_transient_image(
-        "gi_rays", gi_ray_format, {columns, probes},
+        "gi_rays", gi_ray_format, {columns * gi_ray_probes_per_row, ray_rows},
         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
 
     ProbeTraceFrame job;
@@ -220,7 +225,7 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
     job.visibility = vis;
     job.probe_data = data;
     job.volume_constants = slot.address;
-    job.grid = s.grid;
+    job.cascade = cascade;
     job.ray_columns = columns;
     job.lighting = &lighting;
     if (auto t = tracer.trace(graph, job); !t) return std::unexpected(t.error());
@@ -237,8 +242,9 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
             d.write_storage_image(k[l_data], ctx.resolve(data).view, k_general);
             impl->relocate.dispatch(ctx.cmd(), d, nullptr, groups_of(probes, 64), 1, 1);
         });
-    const auto tiles_x = static_cast<std::uint32_t>(s.grid.counts.x * s.grid.counts.y);
-    const auto tiles_y = static_cast<std::uint32_t>(s.grid.counts.z);
+    const glm::ivec3 counts = cascade.finest().counts;
+    const auto tiles_x = static_cast<std::uint32_t>(counts.x * counts.y);
+    const auto tiles_y = static_cast<std::uint32_t>(counts.z * cascade.count);
     const auto blend = [&](const char* name, ComputeKernel Impl::*kernel,
                            rhi::DescriptorBuffer FrameSlot::*set, rhi::ResourceHandle target) {
         graph.add_pass(name, rhi::PassType::compute)
@@ -260,7 +266,7 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
     blend("gi_probe_blend_visibility", &Impl::blend_visibility, &FrameSlot::blend_visibility, vis);
 
     s.history = true;
-    s.prev_base = s.grid.base;
+    s.previous = cascade;
     RadianceCacheView view;
     view.irradiance = irr;
     view.visibility = vis;

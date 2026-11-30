@@ -29,14 +29,14 @@ static const float MAX_OFFSET_SPACINGS = 0.45;
 [numthreads(64, 1, 1)]
 void compute_main(uint3 tid : SV_DispatchThreadID) {
     ProbeVolumeConstants c = g_volume;
-    uint row = tid.x;
-    if (row >= uint(c.counts.w)) return;
-    int3 slot = probe_slot_of_linear(c, row);
-    int3 local = probe_local_of_slot(c, slot);
-    int2 texel = probe_tile(c, slot);
-    float4 data = probe_restarts(c, local) ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE)
-                                           : g_probe_data[texel];
-    float spacing = c.spacing.x;
+    uint index = tid.x;
+    if (index >= probe_total(c)) return;
+    ProbeRef probe = probe_of_linear(c, index);
+    int3 local = probe_local_of_slot(c, probe);
+    int2 texel = probe_tile(c, probe);
+    float4 data = probe_restarts(c, probe.level, local) ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE)
+                                                        : g_probe_data[texel];
+    float spacing = c.levels[probe.level].spacing.x;
 
     int backfaces = 0;
     int closest_back = -1;
@@ -47,7 +47,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float far_dist = 0.0;
     bool near_surface = false;
     for (int i = 0; i < PROBE_FIXED_RAYS; ++i) {
-        float t = g_rays.Load(int3(i, int(row), 0)).a;
+        float t = g_rays.Load(int3(probe_ray_texel(c, index, uint(i)), 0)).a;
         float3 dir = probe_ray_direction(c, uint(i));
         if (t < 0.0) {
             ++backfaces;

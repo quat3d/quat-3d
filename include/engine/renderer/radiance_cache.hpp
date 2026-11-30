@@ -42,6 +42,8 @@ inline constexpr VkFormat gi_ray_format = VK_FORMAT_R32G32B32A32_SFLOAT; // radi
 // Rays per probe traced in fixed directions ahead of the rotated ones
 // (relocation and classification read them; lib/probe_volume.slang).
 inline constexpr std::uint32_t gi_fixed_rays = 32;
+// Probes per row of the ray-results image (PROBE_RAY_PROBES_PER_ROW).
+inline constexpr std::uint32_t gi_ray_probes_per_row = 16;
 
 // What the lighting pass reads this frame. Invalid (default): no GI.
 struct RadianceCacheView {
@@ -69,9 +71,11 @@ struct GiLighting {
     ClusteredLights lights{};
 };
 
-// One frame's tracing job. The tracer writes `rays` (gi_ray_format,
-// ray_columns x probe count: column = ray, row = probe_linear_index of the
-// probe's storage slot) and may read last frame's cache (infinite bounce).
+// One frame's tracing job. The tracer writes `rays` (gi_ray_format): ray
+// `r` of the probe with index `i` (probe_linear_index of its storage slot
+// and level) at texel (r + ray_columns * (i % gi_ray_probes_per_row),
+// i / gi_ray_probes_per_row) — lib/probe_volume.slang probe_ray_texel — and
+// may read last frame's cache (infinite bounce).
 struct ProbeTraceFrame {
     std::uint32_t       slot = 0; // frame in flight
     rhi::ResourceHandle rays{};
@@ -79,7 +83,7 @@ struct ProbeTraceFrame {
     rhi::ResourceHandle visibility{};
     rhi::ResourceHandle probe_data{};
     VkDeviceAddress     volume_constants = 0;
-    ProbeGrid           grid{};
+    ProbeCascade        cascade{};
     std::uint32_t       ray_columns = 0;
     const GiLighting*   lighting = nullptr;
 };

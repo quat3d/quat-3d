@@ -86,15 +86,21 @@ struct VoxelTracer::Impl {
         VoxelRegion   region{}; // the voxels its instances touch
     };
 
-    VoxelVolume   volume{};
-    bool          voxelised = false;
-    std::uint64_t signature = 0; // volume + terrain (a change rebuilds everything)
-    std::vector<Batch> batches;
-    VoxelRegion   last_region{};
+    // One voxel cascade level (the volume of probe level l).
+    struct Level {
+        VoxelVolume   volume{};
+        bool          voxelised = false;
+        std::uint64_t signature = 0; // volume + terrain (a change rebuilds everything)
+        std::vector<Batch> batches;
+        VoxelRegion   last_region{};
+    };
+    std::array<Level, k_max_cascades> level{};
+    int levels = 0;
     std::uint64_t voxelisation_count = 0;
 
-    // (Re)creates the volume images and the accumulation buffer for `d`.
-    [[nodiscard]] std::expected<void, core::Error> ensure(const glm::ivec3& d);
+    // (Re)creates the volume images (`l` levels of `d` stacked along z) and
+    // the accumulation buffer (one level) for `d`.
+    [[nodiscard]] std::expected<void, core::Error> ensure(const glm::ivec3& d, int l);
 };
 
 // Builds `impl.trace` (gi_probe_trace; voxel_tracer.cpp).

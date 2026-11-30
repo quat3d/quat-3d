@@ -14,14 +14,17 @@ namespace engine::renderer {
 
 struct GiSettings {
     // Off by default: one full probe update traces probes x rays voxel
-    // marches per frame (2048 x 128 at the defaults), which costs about a
-    // millisecond on a desktop GPU but most of a frame on a software
-    // rasteriser; scenes that want bounced light turn it on.
+    // marches per frame (3 x 2048 x 160 at the defaults), which a desktop GPU
+    // should run in a few milliseconds but which takes most of a frame on a
+    // software rasteriser; scenes that want bounced light turn it on.
     bool  enabled = false;
     float probe_spacing_m = 1.5F; // distance between neighbouring probes
     int   probes_xz = 16;         // probes along x and z (the volume follows the camera)
     int   probes_y = 8;           // probes along y
     int   rays_per_probe = 128;   // rays traced from every probe each frame
+    // Cascade levels: each doubles the spacing and the covered extent
+    // (16 x 1.5 m probes: 24, 48, 96 m across).
+    int   cascades = 3;
     // Share of a probe's previous value kept each frame (DDGI's hysteresis):
     // higher converges slower with less noise.
     float hysteresis = 0.97F;
@@ -39,6 +42,7 @@ struct GiSettings {
     static constexpr IntRange   k_probes_xz{4, 32};
     static constexpr IntRange   k_probes_y{2, 16};
     static constexpr IntRange   k_rays{32, 256};
+    static constexpr IntRange   k_cascades{1, 3};
     static constexpr FloatRange k_hysteresis{0.5F, 0.995F};
     static constexpr FloatRange k_intensity{0.0F, 4.0F};
     static constexpr FloatRange k_bias{0.0F, 1.0F};
@@ -49,6 +53,7 @@ struct GiSettings {
         s.probes_xz = k_probes_xz.clamp(probes_xz);
         s.probes_y = k_probes_y.clamp(probes_y);
         s.rays_per_probe = k_rays.clamp(rays_per_probe);
+        s.cascades = k_cascades.clamp(cascades);
         s.hysteresis = k_hysteresis.clamp(hysteresis);
         s.intensity = k_intensity.clamp(intensity);
         s.normal_bias = k_bias.clamp(normal_bias);

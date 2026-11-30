@@ -47,12 +47,31 @@ struct ProbeGrid {
     [[nodiscard]] bool operator==(const ProbeGrid&) const = default;
 };
 
-// The grid of `settings` around `camera`. With `previous` (same counts and
-// spacing) the volume only scrolls once the camera is more than 0.75 of a
-// spacing from its centre along an axis, so a camera hovering at a cell
-// boundary does not scroll probes out and back in every frame.
+// The grid of `settings` around `camera` at cascade `level` (spacing x
+// 2^level). With `previous` (same counts and spacing) the volume only
+// scrolls once the camera is more than 0.75 of a spacing from its centre
+// along an axis, so a camera hovering at a cell boundary does not scroll
+// probes out and back in every frame.
 [[nodiscard]] ProbeGrid probe_grid_around(const GiSettings& settings, const glm::vec3& camera,
-                                          const ProbeGrid* previous = nullptr);
+                                          const ProbeGrid* previous = nullptr, int level = 0);
+
+// Cascades (Majercik et al. 2021's volume cascades as clipmaps): level k has
+// the same probe counts at 2^k times the spacing, all centred on the camera,
+// so the finest level covers the near field and each coarser one a volume
+// twice as wide. Levels share the atlases, stacked in rows.
+inline constexpr int k_max_cascades = 3;
+struct ProbeCascade {
+    std::array<ProbeGrid, k_max_cascades> levels{};
+    int count = 1;
+
+    [[nodiscard]] const ProbeGrid& finest() const { return levels[0]; }
+    [[nodiscard]] int probes_per_level() const { return levels[0].probe_count(); }
+    [[nodiscard]] int probe_count() const { return count * probes_per_level(); }
+    [[nodiscard]] bool operator==(const ProbeCascade&) const = default;
+};
+[[nodiscard]] ProbeCascade probe_cascade_around(const GiSettings& settings,
+                                                const glm::vec3& camera,
+                                                const ProbeCascade* previous = nullptr);
 
 // World position of probe `local` (unrelocated).
 [[nodiscard]] glm::vec3 probe_position(const ProbeGrid& grid, const glm::ivec3& local);
@@ -63,14 +82,19 @@ struct ProbeGrid {
 // those that left.
 [[nodiscard]] glm::ivec3 probe_storage(const ProbeGrid& grid, const glm::ivec3& local);
 
-// Linear index of a storage slot: the row of the ray-results image.
-[[nodiscard]] std::uint32_t probe_linear_index(const glm::ivec3& counts, const glm::ivec3& slot);
+// Linear index of a storage slot of cascade `level`: the row of the
+// ray-results image (levels follow one another).
+[[nodiscard]] std::uint32_t probe_linear_index(const glm::ivec3& counts, const glm::ivec3& slot,
+                                               int level = 0);
 
-// Atlas tile (column, row) of a storage slot: columns run x then y, rows z.
-[[nodiscard]] glm::ivec2 probe_tile(const glm::ivec3& counts, const glm::ivec3& slot);
+// Atlas tile (column, row) of a storage slot: columns run x then y, rows z,
+// the levels' rows stacked.
+[[nodiscard]] glm::ivec2 probe_tile(const glm::ivec3& counts, const glm::ivec3& slot,
+                                    int level = 0);
 
 // Atlas extent in texels for tiles of `interior` texels plus borders.
-[[nodiscard]] glm::ivec2 probe_atlas_extent(const glm::ivec3& counts, int interior);
+[[nodiscard]] glm::ivec2 probe_atlas_extent(const glm::ivec3& counts, int interior,
+                                            int levels = 1);
 
 // True when probe `local` of `grid` was not inside `previous_base`'s volume
 // (same counts): it scrolled in and starts without history.
@@ -121,7 +145,7 @@ struct VoxelVolume {
 // VoxelSceneConstants in lib/gi_voxels.slang).
 struct GpuVoxelScene {
     glm::ivec4 base{0};  // xyz lattice voxel of the minimum corner, w voxel count
-    glm::ivec4 dims{0};  // xyz voxels per axis
+    glm::ivec4 dims{0};  // xyz voxels per axis, w the level's z offset in the images
     glm::vec4  voxel{0.0F}; // x voxel size m, y 1 / voxel size
     glm::vec4  terrain_albedo{0.0F}; // rgb the terrain's mean diffuse albedo
     glm::ivec4 clip_lo{0}; // xyz first voxel this voxelisation rebuilds
@@ -146,28 +170,45 @@ struct VoxelRegion {
 // The smallest region holding both.
 [[nodiscard]] VoxelRegion region_union(const VoxelRegion& a, const VoxelRegion& b);
 
+// `z_offset`: the level's first z slice in the stacked volume images.
 [[nodiscard]] GpuVoxelScene make_gpu_voxel_scene(const VoxelVolume& volume,
                                                  const glm::vec3& terrain_albedo,
-                                                 const VoxelRegion& clip);
+                                                 const VoxelRegion& clip, int z_offset = 0);
 
-// The probe volume's per-frame GPU constants (std140, 160 bytes; mirrors
+// The voxel cascade's GPU constants (std140, 304 bytes; mirrors
+// VoxelCascadeConstants in lib/gi_voxels.slang).
+struct GpuVoxelCascade {
+    std::array<GpuVoxelScene, k_max_cascades> levels{};
+    glm::ivec4 info{0}; // x levels
+};
+static_assert(sizeof(GpuVoxelCascade) == 304, "must match lib/gi_voxels.slang");
+
+// One cascade level's GPU constants (std140, 48 bytes; mirrors ProbeLevel
+// in lib/probe_volume.slang).
+struct GpuProbeLevel {
+    glm::ivec4 base{0};      // xyz lattice coordinate of probe (0,0,0)
+    glm::ivec4 prev_base{0}; // xyz last frame's base
+    glm::vec4  spacing{0.0F}; // x spacing m, y normal bias m, z view bias m, w edge fade m
+};
+
+// The probe volume's per-frame GPU constants (std140, 272 bytes; mirrors
 // ProbeVolumeConstants in lib/probe_volume.slang).
 struct GpuProbeVolume {
-    glm::ivec4 base{0};      // xyz lattice coordinate of probe (0,0,0), w rays per probe
-    glm::ivec4 prev_base{0}; // xyz last frame's base, w 1 = every probe restarts
-    glm::ivec4 counts{0};    // xyz probes per axis, w probe count
-    glm::vec4  spacing{0.0F}; // x spacing m, y normal bias m, z view bias m, w hysteresis
-    glm::vec4  params{0.0F};  // x max ray distance m, y intensity, z relocation, w classification
+    glm::ivec4 counts{0}; // xyz probes per axis (every level), w probes per level
+    glm::ivec4 info{0};   // x levels, y rays per probe, z frame, w 1 = every probe restarts
+    glm::vec4  params{0.0F}; // x max ray distance m, y intensity, z relocation, w classification
+    glm::vec4  blend{0.0F};  // x hysteresis, y enabled (0 = sample nothing)
     std::array<glm::vec4, 3> rotation{}; // this frame's ray rotation (columns)
-    glm::vec4  fade{0.0F};    // x edge fade width m, y enabled (0 = sample nothing)
-    glm::ivec4 atlas{0};      // x irradiance interior, y visibility interior, z frame, w unused
+    glm::ivec4 atlas{0};  // x irradiance interior, y visibility interior
+    std::array<GpuProbeLevel, k_max_cascades> levels{};
 };
-static_assert(sizeof(GpuProbeVolume) == 160, "must match lib/probe_volume.slang");
+static_assert(sizeof(GpuProbeVolume) == 272, "must match lib/probe_volume.slang");
 
-// Constants for `grid` this frame. `restart` drops every probe's history
-// (first frame, settings change, camera cut).
-[[nodiscard]] GpuProbeVolume make_gpu_probe_volume(const ProbeGrid& grid,
-                                                   const glm::ivec3& previous_base, bool restart,
+// Constants for `cascade` this frame; `previous` holds last frame's bases.
+// `restart` drops every probe's history (first frame, settings change,
+// camera cut).
+[[nodiscard]] GpuProbeVolume make_gpu_probe_volume(const ProbeCascade& cascade,
+                                                   const ProbeCascade& previous, bool restart,
                                                    const GiSettings& settings,
                                                    std::uint32_t frame);
 

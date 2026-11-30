@@ -61,7 +61,7 @@ FrameRenderer::add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, co
         return {};
     }
     QUAT_ZONE_N("frame_gi");
-    const engine::renderer::ProbeGrid& grid = gi_probes_->place(settings, camera);
+    const engine::renderer::ProbeCascade& cascade = gi_probes_->place(settings, camera);
 
     // The voxel scene: the frame's opaque entity draws (unculled; the
     // signature skips the re-voxelisation while nothing changed) and the
@@ -71,7 +71,9 @@ FrameRenderer::add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, co
     scene.draws = &draws;
     std::vector<engine::renderer::TerrainHeightTile> tiles;
     if (in.terrain != nullptr) {
-        const engine::renderer::VoxelVolume v = engine::renderer::voxel_volume_for(grid);
+        // Around the coarsest level's voxel volume (the widest).
+        const engine::renderer::VoxelVolume v = engine::renderer::voxel_volume_for(
+            cascade.levels[static_cast<std::size_t>(cascade.count - 1)]);
         const glm::vec3 half = glm::vec3(v.dims) * (0.5F * v.voxel_size);
         const glm::vec3 centre = v.min_corner() + half;
         tiles = in.terrain->height_tiles(glm::vec2(centre.x, centre.z),
@@ -80,7 +82,7 @@ FrameRenderer::add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, co
                                          in.terrain_anchor, k_gi_terrain_tiles);
         scene.terrain = tiles;
     }
-    if (auto r = gi_tracer_->prepare(graph, frame_, grid, scene); !r) {
+    if (auto r = gi_tracer_->prepare(graph, frame_, cascade, scene); !r) {
         std::fprintf(stderr, "[warn] gi voxel scene: %s\n", r.error().message.c_str());
         return {};
     }

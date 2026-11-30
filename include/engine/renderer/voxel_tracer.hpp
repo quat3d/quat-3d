@@ -72,10 +72,10 @@ public:
     VoxelTracer();
     ~VoxelTracer() override;
 
-    // Places the voxel scene for `grid` and re-voxelises it when it moved or
-    // its inputs changed. Call before ProbeVolume::update in the same graph.
+    // Places the voxel scene for `cascade` and re-voxelises what moved or
+    // changed. Call before ProbeVolume::update in the same graph.
     [[nodiscard]] std::expected<void, core::Error>
-    prepare(rhi::RenderGraph& graph, std::uint32_t slot, const ProbeGrid& grid,
+    prepare(rhi::RenderGraph& graph, std::uint32_t slot, const ProbeCascade& cascade,
             const VoxelSceneInputs& inputs);
 
     [[nodiscard]] std::expected<void, core::Error>
@@ -84,8 +84,8 @@ public:
     // Voxelisations recorded so far (tests: a static scene voxelises once),
     // and the voxels the last prepare() rebuilt (empty: none).
     [[nodiscard]] std::uint64_t voxelisations() const;
-    [[nodiscard]] VoxelRegion last_region() const;
-    [[nodiscard]] const VoxelVolume& volume() const;
+    [[nodiscard]] VoxelRegion last_region(int level = 0) const;
+    [[nodiscard]] const VoxelVolume& volume(int level = 0) const;
 
     struct Impl;
 

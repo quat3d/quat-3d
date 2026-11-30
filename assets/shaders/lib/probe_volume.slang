@@ -21,16 +21,24 @@
 // direction, E / pi (the convention of the IBL irradiance cube and of the
 // flat ambient), so a Lambert surface reflects albedo * value.
 
-// Mirrors engine::renderer::GpuProbeVolume (std140, 160 bytes).
+// One cascade level (mirrors engine::renderer::GpuProbeLevel, 48 bytes).
+public struct ProbeLevel {
+    public int4   base;      // xyz lattice coordinate of probe (0,0,0)
+    public int4   prev_base; // xyz last frame's base, w 1 = this level restarts
+    public float4 spacing;   // x spacing m, y normal bias m, z view bias m, w edge fade m
+}
+
+public static const int PROBE_MAX_LEVELS = 3;
+
+// Mirrors engine::renderer::GpuProbeVolume (std140, 272 bytes).
 public struct ProbeVolumeConstants {
-    public int4   base;      // xyz lattice coordinate of probe (0,0,0), w rays per probe
-    public int4   prev_base; // xyz last frame's base, w 1 = every probe restarts
-    public int4   counts;    // xyz probes per axis, w probe count
-    public float4 spacing;   // x spacing m, y normal bias m, z view bias m, w hysteresis
+    public int4   counts;    // xyz probes per axis (every level), w probes per level
+    public int4   info;      // x levels, y rays per probe, z frame, w 1 = every probe restarts
     public float4 params;    // x max ray distance m, y intensity, z relocation, w classification
+    public float4 blend;     // x hysteresis, y enabled
     public float4 rotation[3]; // this frame's ray rotation (columns)
-    public float4 fade;      // x edge fade width m, y enabled
-    public int4   atlas;     // x irradiance interior, y visibility interior, z frame
+    public int4   atlas;     // x irradiance interior, y visibility interior
+    public ProbeLevel levels[PROBE_MAX_LEVELS];
 }
 
 // Rays traced in fixed (unrotated) directions ahead of the rotated ones:
@@ -54,43 +62,68 @@ int3 pv_euclid_mod(int3 a, int3 n) {
     return r + select(r < 0, n, int3(0, 0, 0));
 }
 
+// A probe: its cascade level and storage slot (its local coordinate in the
+// level follows from the slot and the level's base).
+public struct ProbeRef {
+    public int  level;
+    public int3 slot;
+}
+
 // The probe local coordinate whose storage slot is `slot` this frame.
-public int3 probe_local_of_slot(ProbeVolumeConstants c, int3 slot) {
-    return pv_euclid_mod(slot - c.base.xyz, c.counts.xyz);
+public int3 probe_local_of_slot(ProbeVolumeConstants c, ProbeRef p) {
+    return pv_euclid_mod(p.slot - c.levels[p.level].base.xyz, c.counts.xyz);
 }
 
-public int3 probe_slot_of_local(ProbeVolumeConstants c, int3 local) {
-    return pv_euclid_mod(c.base.xyz + local, c.counts.xyz);
+public int3 probe_slot_of_local(ProbeVolumeConstants c, int level, int3 local) {
+    return pv_euclid_mod(c.levels[level].base.xyz + local, c.counts.xyz);
 }
 
-// Row of the ray-results image (probe_linear_index on the CPU).
-public uint probe_linear(ProbeVolumeConstants c, int3 slot) {
-    return uint(slot.x + c.counts.x * (slot.y + c.counts.y * slot.z));
+// Index of a probe over every level (probe_linear_index on the CPU).
+public uint probe_linear(ProbeVolumeConstants c, ProbeRef p) {
+    return uint(p.slot.x + c.counts.x * (p.slot.y + c.counts.y * p.slot.z) + p.level * c.counts.w);
 }
 
-public int3 probe_slot_of_linear(ProbeVolumeConstants c, uint index) {
+public ProbeRef probe_of_linear(ProbeVolumeConstants c, uint index) {
     int i = int(index);
-    int x = i % c.counts.x;
-    int y = (i / c.counts.x) % c.counts.y;
-    int z = i / (c.counts.x * c.counts.y);
-    return int3(x, y, z);
+    ProbeRef p;
+    p.level = i / c.counts.w;
+    i -= p.level * c.counts.w;
+    p.slot = int3(i % c.counts.x, (i / c.counts.x) % c.counts.y, i / (c.counts.x * c.counts.y));
+    return p;
 }
 
-// Atlas tile of a slot (probe_tile on the CPU); also the probe-data texel.
-public int2 probe_tile(ProbeVolumeConstants c, int3 slot) {
-    return int2(slot.x + c.counts.x * slot.y, slot.z);
+// Probes every level holds in all.
+public uint probe_total(ProbeVolumeConstants c) {
+    return uint(c.counts.w * c.info.x);
 }
 
-public float3 probe_lattice_position(ProbeVolumeConstants c, int3 local) {
-    return float3(c.base.xyz + local) * c.spacing.x;
+// Probes per row of the ray-results image (keeps it inside the image size
+// limit: 3 levels x 16384 probes fold into 3072 rows).
+public static const uint PROBE_RAY_PROBES_PER_ROW = 16;
+
+// Texel of ray `ray` of probe `index` in the ray-results image.
+public int2 probe_ray_texel(ProbeVolumeConstants c, uint index, uint ray) {
+    uint columns = uint(PROBE_FIXED_RAYS + c.info.y);
+    return int2(int(ray + columns * (index % PROBE_RAY_PROBES_PER_ROW)),
+                int(index / PROBE_RAY_PROBES_PER_ROW));
 }
 
-// True when probe `local` entered the volume this frame (or every probe
-// restarts): its slot holds another probe's history.
-public bool probe_restarts(ProbeVolumeConstants c, int3 local) {
-    if (c.prev_base.w != 0) return true;
-    int3 a = c.base.xyz + local;
-    return any(a < c.prev_base.xyz) || any(a >= c.prev_base.xyz + c.counts.xyz);
+// Atlas tile of a probe (probe_tile on the CPU); also its probe-data texel.
+public int2 probe_tile(ProbeVolumeConstants c, ProbeRef p) {
+    return int2(p.slot.x + c.counts.x * p.slot.y, p.slot.z + p.level * c.counts.z);
+}
+
+public float3 probe_lattice_position(ProbeVolumeConstants c, int level, int3 local) {
+    return float3(c.levels[level].base.xyz + local) * c.levels[level].spacing.x;
+}
+
+// True when probe `local` of `level` entered the volume this frame (or its
+// level restarts): its slot holds another probe's history.
+public bool probe_restarts(ProbeVolumeConstants c, int level, int3 local) {
+    if (c.info.w != 0 || c.levels[level].prev_base.w != 0) return true;
+    int3 a = c.levels[level].base.xyz + local;
+    int3 pb = c.levels[level].prev_base.xyz;
+    return any(a < pb) || any(a >= pb + c.counts.xyz);
 }
 
 float pv_sign(float v) {
@@ -132,38 +165,47 @@ public float3 probe_ray_direction(ProbeVolumeConstants c, uint ray) {
     if (ray < uint(PROBE_FIXED_RAYS)) {
         return probe_fibonacci(ray, uint(PROBE_FIXED_RAYS));
     }
-    float3 d = probe_fibonacci(ray - uint(PROBE_FIXED_RAYS), uint(c.base.w));
+    float3 d = probe_fibonacci(ray - uint(PROBE_FIXED_RAYS), uint(c.info.y));
     return normalize(c.rotation[0].xyz * d.x + c.rotation[1].xyz * d.y + c.rotation[2].xyz * d.z);
 }
 
 public uint probe_ray_columns(ProbeVolumeConstants c) {
-    return uint(PROBE_FIXED_RAYS + c.base.w);
+    return uint(PROBE_FIXED_RAYS + c.info.y);
 }
 
-// Normalised atlas coordinates of direction `dir` in the tile of `slot`
+// Normalised atlas coordinates of direction `dir` in the tile of probe `p`
 // (interior `n` texels plus a one-texel border), for a bilinear sample.
-public float2 probe_atlas_uv(ProbeVolumeConstants c, int3 slot, float3 dir, int n,
+public float2 probe_atlas_uv(ProbeVolumeConstants c, ProbeRef p, float3 dir, int n,
                              float2 atlas_size) {
     float2 oct = probe_oct_encode(dir);
-    float2 tile = float2(probe_tile(c, slot) * (n + 2));
+    float2 tile = float2(probe_tile(c, p) * (n + 2));
     float2 texel = tile + 1.0 + (oct * 0.5 + 0.5) * float(n);
     return texel / atlas_size;
 }
 
-// World position of probe `local` with its relocation offset (probe data
-// xyz, in spacings).
-public float3 probe_position(ProbeVolumeConstants c, int3 local, float4 data) {
-    return probe_lattice_position(c, local) + data.xyz * c.spacing.x;
+// World position of probe `local` of `level` with its relocation offset
+// (probe data xyz, in that level's spacings).
+public float3 probe_position(ProbeVolumeConstants c, int level, int3 local, float4 data) {
+    return probe_lattice_position(c, level, local) + data.xyz * c.levels[level].spacing.x;
 }
 
-// How much of the probe volume covers `position`: 1 inside, fading to 0
-// over the outer `fade` metres of its probe lattice.
-public float probe_volume_coverage(ProbeVolumeConstants c, float3 position) {
-    if (c.fade.y < 0.5) return 0.0;
-    float3 lo = probe_lattice_position(c, int3(0, 0, 0));
-    float3 hi = probe_lattice_position(c, c.counts.xyz - 1);
+// How much cascade `level` covers `position`: 1 inside, fading to 0 over
+// the outer `spacing.w` metres of its probe lattice.
+public float probe_level_coverage(ProbeVolumeConstants c, int level, float3 position) {
+    if (c.blend.y < 0.5 || level >= c.info.x) return 0.0;
+    float3 lo = probe_lattice_position(c, level, int3(0, 0, 0));
+    float3 hi = probe_lattice_position(c, level, c.counts.xyz - 1);
     float3 inside = min(position - lo, hi - position);
-    return saturate(min(inside.x, min(inside.y, inside.z)) / max(c.fade.x, 1e-3));
+    return saturate(min(inside.x, min(inside.y, inside.z)) /
+                    max(c.levels[level].spacing.w, 1e-3));
+}
+
+// How much of the cascade covers `position` (the coarsest level reaches
+// furthest).
+public float probe_volume_coverage(ProbeVolumeConstants c, float3 position) {
+    float covered = 0.0;
+    for (int l = 0; l < c.info.x; ++l) covered = max(covered, probe_level_coverage(c, l, position));
+    return covered;
 }
 
 // A radiance cache the lighting pass reads indirect diffuse light from.
@@ -175,9 +217,11 @@ public interface IRadianceCache {
     public float4 irradiance(float3 position, float3 normal, float3 view);
 }
 
-// The tier-0 probe volume behind IRadianceCache (DDGI's volume sample:
-// eight probes around the biased position, weighted trilinearly, by wrap
-// shading toward the probe and by the probe's Chebyshev visibility).
+// The tier-0 probe volume behind IRadianceCache. Each level is DDGI's
+// volume sample (eight probes around the biased position, weighted
+// trilinearly, by wrap shading toward the probe and by the probe's
+// Chebyshev visibility); the finest level covering the point wins, blended
+// into the next coarser one across its fade band.
 public struct ProbeVolumeCache : IRadianceCache {
     public ProbeVolumeConstants c;
     public Texture2D            irradiance_atlas; // rgb E / pi
@@ -186,14 +230,25 @@ public struct ProbeVolumeCache : IRadianceCache {
     public SamplerState         linear_clamp;
 
     public float4 irradiance(float3 position, float3 normal, float3 view) {
-        // Fade to the fallback over the outer `fade` metres of the volume.
-        float coverage = probe_volume_coverage(c, position);
-        if (coverage <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
-        float3 lo = probe_lattice_position(c, int3(0, 0, 0));
+        float3 sum = float3(0.0, 0.0, 0.0);
+        float remaining = 1.0; // share not yet covered by a finer level
+        for (int l = 0; l < c.info.x && remaining > 1e-3; ++l) {
+            float coverage = probe_level_coverage(c, l, position);
+            if (coverage <= 0.0) continue;
+            sum += remaining * coverage * level_irradiance(l, position, normal, view);
+            remaining *= 1.0 - coverage;
+        }
+        return float4(sum, 1.0 - remaining);
+    }
 
-        float3 bias = normal * c.spacing.y - view * c.spacing.z;
-        float3 biased = position + bias;
-        float3 rel = (biased - lo) / c.spacing.x;
+    // One level's sample. A point with no valid probe around it (all inside
+    // geometry or switched off) is dark: the level covers it, and falling
+    // back to the sky there would leak it into closed rooms.
+    float3 level_irradiance(int level, float3 position, float3 normal, float3 view) {
+        ProbeLevel lv = c.levels[level];
+        float3 lo = probe_lattice_position(c, level, int3(0, 0, 0));
+        float3 biased = position + normal * lv.spacing.y - view * lv.spacing.z;
+        float3 rel = (biased - lo) / lv.spacing.x;
         int3 base = clamp(int3(floor(rel)), int3(0, 0, 0), c.counts.xyz - 1);
         float3 alpha = saturate(rel - float3(base));
 
@@ -206,10 +261,12 @@ public struct ProbeVolumeCache : IRadianceCache {
         for (int i = 0; i < 8; ++i) {
             int3 offset = int3(i, i >> 1, i >> 2) & 1;
             int3 local = clamp(base + offset, int3(0, 0, 0), c.counts.xyz - 1);
-            int3 slot = probe_slot_of_local(c, local);
-            float4 data = probe_data.Load(int3(probe_tile(c, slot), 0));
+            ProbeRef p;
+            p.level = level;
+            p.slot = probe_slot_of_local(c, level, local);
+            float4 data = probe_data.Load(int3(probe_tile(c, p), 0));
             if (data.a > 0.5) continue; // inactive (inside geometry / nothing near)
-            float3 probe = probe_position(c, local, data);
+            float3 probe = probe_position(c, level, local, data);
 
             float3 trilinear = max(0.001, lerp(1.0 - alpha, alpha, float3(offset)));
             float tri = trilinear.x * trilinear.y * trilinear.z;
@@ -221,7 +278,7 @@ public struct ProbeVolumeCache : IRadianceCache {
             float3 biased_to_probe = probe - biased;
             float dist = length(biased_to_probe);
             float3 dir = biased_to_probe / max(dist, 1e-4);
-            float2 vis_uv = probe_atlas_uv(c, slot, -dir, c.atlas.y, vis_size);
+            float2 vis_uv = probe_atlas_uv(c, p, -dir, c.atlas.y, vis_size);
             float2 moments = visibility_atlas.SampleLevel(linear_clamp, vis_uv, 0.0).rg;
             float chebyshev = 1.0;
             if (dist > moments.x) {
@@ -237,14 +294,10 @@ public struct ProbeVolumeCache : IRadianceCache {
             if (weight < crush) weight *= weight * weight / (crush * crush);
             weight *= tri;
 
-            float2 irr_uv = probe_atlas_uv(c, slot, normal, c.atlas.x, irr_size);
+            float2 irr_uv = probe_atlas_uv(c, p, normal, c.atlas.x, irr_size);
             sum += weight * irradiance_atlas.SampleLevel(linear_clamp, irr_uv, 0.0).rgb;
             weights += weight;
         }
-        // No valid probe around the point (all inside geometry or
-        // switched off): the volume still covers it, and says it is dark —
-        // falling back to the sky here would leak it into closed rooms.
-        if (weights <= 0.0) return float4(0.0, 0.0, 0.0, coverage);
-        return float4(sum / weights, coverage);
+        return weights > 0.0 ? sum / weights : float3(0.0, 0.0, 0.0);
     }
 }

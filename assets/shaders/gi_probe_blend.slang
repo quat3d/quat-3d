@@ -29,15 +29,17 @@ static const float CHANGE_THRESHOLD = 0.25;
 
 groupshared float4 gs_tile[16 * 16];
 
-// The interior texel `t` (1..n) value of probe row `row` for direction
+// The interior texel `t` (1..n) value of probe `p` for direction
 // `dir`: irradiance (rgb) or distance moments (rg).
-float4 integrate<let DISTANCE : int>(ProbeVolumeConstants c, uint row, float3 dir, out float weight) {
+float4 integrate<let DISTANCE : int>(ProbeVolumeConstants c, ProbeRef p, float3 dir,
+                                     out float weight) {
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     weight = 0.0;
-    float max_distance = c.spacing.x * 1.7320508 * 1.5;
+    float max_distance = c.levels[p.level].spacing.x * 1.7320508 * 1.5;
     uint columns = probe_ray_columns(c);
+    uint index = probe_linear(c, p);
     for (uint ray = uint(PROBE_FIXED_RAYS); ray < columns; ++ray) {
-        float4 r = g_rays.Load(int3(int(ray), int(row), 0));
+        float4 r = g_rays.Load(int3(probe_ray_texel(c, index, ray), 0));
         if (r.a <= 0.5 * PROBE_UNTRACED) continue; // skipped while inactive
         float cosine = dot(dir, probe_ray_direction(c, ray));
         if (DISTANCE != 0) {
@@ -59,14 +61,16 @@ float4 integrate<let DISTANCE : int>(ProbeVolumeConstants c, uint row, float3 di
 // compile-time choice, so each entry point touches only its own atlas).
 void blend_tile<let DISTANCE : int>(uint3 group, uint3 thread, int n) {
     ProbeVolumeConstants c = g_volume;
-    int3 slot = int3(int(group.x) % c.counts.x, int(group.x) / c.counts.x, int(group.y));
-    if (slot.y >= c.counts.y || slot.z >= c.counts.z) return;
-    int3 local = probe_local_of_slot(c, slot);
-    uint row = probe_linear(c, slot);
-    int2 origin = probe_tile(c, slot) * (n + 2);
+    ProbeRef probe;
+    probe.level = int(group.y) / c.counts.z;
+    probe.slot = int3(int(group.x) % c.counts.x, int(group.x) / c.counts.x,
+                      int(group.y) % c.counts.z);
+    if (probe.slot.y >= c.counts.y || probe.level >= c.info.x) return;
+    int3 local = probe_local_of_slot(c, probe);
+    int2 origin = probe_tile(c, probe) * (n + 2);
     int2 t = int2(thread.xy);
-    bool active = g_probe_data.Load(int3(probe_tile(c, slot), 0)).a < 0.5;
-    bool restart = probe_restarts(c, local);
+    bool active = g_probe_data.Load(int3(probe_tile(c, probe), 0)).a < 0.5;
+    bool restart = probe_restarts(c, probe.level, local);
     bool interior = all(t >= 1) && all(t <= n);
     if (interior) {
         int2 texel = origin + t;
@@ -80,9 +84,9 @@ void blend_tile<let DISTANCE : int>(uint3 group, uint3 thread, int n) {
         if (active || restart) {
             float2 uv = (float2(t - 1) + 0.5) / float(n) * 2.0 - 1.0;
             float weight;
-            float4 result = integrate<DISTANCE>(c, row, probe_oct_decode(uv), weight);
+            float4 result = integrate<DISTANCE>(c, probe, probe_oct_decode(uv), weight);
             if (weight <= 1e-5 && !restart) result = previous;
-            float h = restart ? 0.0 : c.spacing.w;
+            float h = restart ? 0.0 : c.blend.x;
             if (DISTANCE == 0 && !restart) {
                 float3 delta = abs(result.rgb - previous.rgb);
                 float scale = max(max(previous.r, max(previous.g, previous.b)), 0.05);

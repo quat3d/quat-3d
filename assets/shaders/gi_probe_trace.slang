@@ -33,7 +33,7 @@ struct TraceConstants {
 }
 
 ConstantBuffer<ProbeVolumeConstants> g_volume;
-ConstantBuffer<VoxelSceneConstants>  g_voxels;
+ConstantBuffer<VoxelCascadeConstants> g_voxels;
 ConstantBuffer<TraceConstants>       g_trace;
 Texture3D<float4>                    g_vox_albedo;
 Texture3D<float4>                    g_vox_normals;
@@ -127,7 +127,7 @@ bool terrain_march(float3 o, float3 dir, float t0, float step0, out float t_hit)
 // Radiance a far terrain hit sends back: its albedo lit by the sun
 // (unshadowed: nothing beyond the voxels is known to occlude it) and the
 // sky above it.
-float3 terrain_radiance(float3 p, float step) {
+float3 terrain_radiance(VoxelSceneConstants v, float3 p, float step) {
     float h0, hx, hz;
     terrain_height(p.xz, h0);
     if (!terrain_height(p.xz + float2(step, 0.0), hx)) hx = h0;
@@ -140,12 +140,12 @@ float3 terrain_radiance(float3 p, float step) {
                                               ldir.y);
     }
     float3 e = sun * saturate(dot(n, ldir)) / TRACE_PI + sky_irradiance(n);
-    return g_voxels.terrain_albedo.rgb * e;
+    return v.terrain_albedo.rgb * e;
 }
 
-// 1 when nothing solid lies within `dist` of `p` toward `dir`.
-float visibility(float3 p, float3 dir, float dist) {
-    VoxelHit h = voxel_march(g_voxels, g_vox_albedo, g_vox_normals, p, dir, dist);
+// 1 when nothing solid lies within `dist` of `p` toward `dir` in level `v`.
+float visibility(VoxelSceneConstants v, float3 p, float3 dir, float dist) {
+    VoxelHit h = voxel_march(v, g_vox_albedo, g_vox_normals, p, dir, dist);
     return h.hit ? 0.0 : 1.0;
 }
 
@@ -154,46 +154,50 @@ float visibility(float3 p, float3 dir, float dist) {
 void compute_main(uint3 tid : SV_DispatchThreadID) {
     ProbeVolumeConstants c = g_volume;
     uint ray = tid.x;
-    uint row = tid.y;
-    if (ray >= probe_ray_columns(c) || row >= uint(c.counts.w)) return;
-    int3 slot = probe_slot_of_linear(c, row);
-    int3 local = probe_local_of_slot(c, slot);
-    bool restart = probe_restarts(c, local);
+    uint index = tid.y;
+    if (ray >= probe_ray_columns(c) || index >= probe_total(c)) return;
+    ProbeRef probe = probe_of_linear(c, index);
+    int3 local = probe_local_of_slot(c, probe);
+    bool restart = probe_restarts(c, probe.level, local);
     float4 data = restart ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE)
-                          : g_probe_data.Load(int3(probe_tile(c, slot), 0));
+                          : g_probe_data.Load(int3(probe_tile(c, probe), 0));
+    int2 out_texel = probe_ray_texel(c, index, ray);
     // Inactive probes trace only the fixed rays their classification reads.
     if (data.a > 0.5 && ray >= uint(PROBE_FIXED_RAYS)) {
-        g_rays[int2(ray, row)] = float4(0.0, 0.0, 0.0, PROBE_UNTRACED);
+        g_rays[out_texel] = float4(0.0, 0.0, 0.0, PROBE_UNTRACED);
         return;
     }
-    float3 origin = probe_position(c, local, data);
+    float3 origin = probe_position(c, probe.level, local, data);
     float3 dir = probe_ray_direction(c, ray);
 
-    VoxelHit h = voxel_march(g_voxels, g_vox_albedo, g_vox_normals, origin, dir, c.params.x);
+    // Each probe level marches its own voxel level (twice the voxel size and
+    // extent per level, like the probes).
+    VoxelSceneConstants v = g_voxels.levels[min(probe.level, g_voxels.info.x - 1)];
+    VoxelHit h = voxel_march(v, g_vox_albedo, g_vox_normals, origin, dir, c.params.x);
     if (!h.hit) {
         // The voxels (terrain included) cover the volume: march the
         // terrain only beyond them.
-        float t_exit = voxel_exit_distance(g_voxels, origin, dir);
+        float t_exit = voxel_exit_distance(v, origin, dir);
         float t_far;
-        if (terrain_march(origin, dir, t_exit, g_voxels.voxel.x * 2.0, t_far)) {
-            g_rays[int2(ray, row)] =
-                float4(terrain_radiance(origin + dir * t_far, g_voxels.voxel.x), t_far);
+        if (terrain_march(origin, dir, t_exit, v.voxel.x * 2.0, t_far)) {
+            g_rays[out_texel] =
+                float4(terrain_radiance(v, origin + dir * t_far, v.voxel.x), t_far);
             return;
         }
-        g_rays[int2(ray, row)] = float4(sky_radiance(dir), PROBE_MISS_DISTANCE);
+        g_rays[out_texel] = float4(sky_radiance(dir), PROBE_MISS_DISTANCE);
         return;
     }
     if (h.backface) {
-        g_rays[int2(ray, row)] = float4(0.0, 0.0, 0.0, -PROBE_BACKFACE_SCALE * h.t);
+        g_rays[out_texel] = float4(0.0, 0.0, 0.0, -PROBE_BACKFACE_SCALE * h.t);
         return;
     }
     // Shade the hit with the voxel's surface (its stored normal where its
     // surfaces agree and face the ray, else the face the ray entered).
-    float4 albedo = g_vox_albedo.Load(int4(h.voxel, 0));
-    float3 stored = g_vox_normals.Load(int4(h.voxel, 0)).xyz * 2.0 - 1.0;
+    float4 albedo = g_vox_albedo.Load(int4(voxel_texel(v, h.voxel), 0));
+    float3 stored = g_vox_normals.Load(int4(voxel_texel(v, h.voxel), 0)).xyz * 2.0 - 1.0;
     float3 n = (length(stored) > 0.5 && dot(stored, dir) < 0.0) ? normalize(stored) : h.face_normal;
-    float3 emission = g_vox_emission.Load(int4(h.voxel, 0)).rgb;
-    float vs = g_voxels.voxel.x;
+    float3 emission = g_vox_emission.Load(int4(voxel_texel(v, h.voxel), 0)).rgb;
+    float vs = v.voxel.x;
     float3 hit = origin + dir * h.t;
     // Leave the hit voxel along the face normal before the shadow marches.
     float3 surface = hit + h.face_normal * (0.5 * vs) + n * (0.5 * vs);
@@ -207,7 +211,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             sun *= sun_transmittance_above_ground(g_transmittance_lut, g_ibl_sampler,
                                                   ATMOS_VIEW_HEIGHT, ldir.y);
         }
-        irradiance += sun * ndotl * visibility(surface, ldir, c.params.x);
+        irradiance += sun * ndotl * visibility(v, surface, ldir, c.params.x);
     }
     if (g_trace.misc.y > 0.5) {
         uint count = min(g_cluster_params.dims.w, TRACE_MAX_LIGHTS);
@@ -218,7 +222,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             float nl = dot(n, lp);
             if (nl <= 0.0) continue;
             float dist = length(g_lights[k].position_range.xyz - surface);
-            irradiance += radiance * nl * visibility(surface, lp, max(dist - vs, 0.0));
+            irradiance += radiance * nl * visibility(v, surface, lp, max(dist - vs, 0.0));
         }
     }
     // Last frame's cache at the hit (blended to the sky at its edges).
@@ -233,10 +237,10 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // would light closed rooms until the hysteresis let it decay); outside
     // it, the sky.
     float3 bounce_at = hit + n * (0.5 * vs);
-    float4 bounce = c.prev_base.w != 0
+    float4 bounce = c.info.w != 0
                         ? float4(0.0, 0.0, 0.0, probe_volume_coverage(c, bounce_at))
                         : cache.irradiance(bounce_at, n, dir);
     float3 indirect = lerp(sky_irradiance(n), bounce.rgb, bounce.a);
     float3 radiance = emission + albedo.rgb * (irradiance / TRACE_PI + indirect);
-    g_rays[int2(ray, row)] = float4(radiance, h.t);
+    g_rays[out_texel] = float4(radiance, h.t);
 }

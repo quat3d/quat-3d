@@ -7,7 +7,16 @@
 
 import gi_voxels;
 
-ConstantBuffer<VoxelSceneConstants>     g_voxels;
+ConstantBuffer<VoxelCascadeConstants>   g_voxels;
+
+// Mirrors ResolvePush in voxel_scene.cpp.
+struct ResolvePush {
+    uint level; // the voxel cascade level to resolve
+    uint pad0;
+    uint pad1;
+    uint pad2;
+}
+[[vk::push_constant]] ResolvePush pc;
 RWByteAddressBuffer                     g_accum;
 [format("rgba8")] RWTexture3D<float4>   g_albedo;   // rgb albedo, a solid
 [format("rgba8")] RWTexture3D<float4>   g_normals;  // rgb normal * 0.5 + 0.5, a coherence
@@ -16,10 +25,11 @@ RWByteAddressBuffer                     g_accum;
 [shader("compute")]
 [numthreads(4, 4, 4)]
 void compute_main(uint3 tid : SV_DispatchThreadID) {
-    VoxelSceneConstants v = g_voxels;
+    VoxelSceneConstants v = g_voxels.levels[pc.level];
     int3 p = v.clip_lo.xyz + int3(tid);
     if (any(p > v.clip_hi.xyz) || !voxel_inside(v, p)) return;
     uint at = voxel_linear(v, p) * VOXEL_ACCUM_STRIDE * 4;
+    int3 texel = voxel_texel(v, p);
     uint4 a = g_accum.Load4(at);
     uint4 nb = g_accum.Load4(at + 16); // normal xyz, emission r
     uint2 e = g_accum.Load2(at + 32);  // emission g, b
@@ -27,9 +37,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     g_accum.Store4(at + 16, uint4(0, 0, 0, 0));
     g_accum.Store2(at + 32, uint2(0, 0));
     if (a.w == 0) {
-        g_albedo[p] = float4(0.0, 0.0, 0.0, 0.0);
-        g_normals[p] = float4(0.5, 0.5, 0.5, 0.0);
-        g_emission[p] = float4(0.0, 0.0, 0.0, 0.0);
+        g_albedo[texel] = float4(0.0, 0.0, 0.0, 0.0);
+        g_normals[texel] = float4(0.5, 0.5, 0.5, 0.0);
+        g_emission[texel] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
     float count = float(a.w);
@@ -40,7 +50,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // Surfaces facing opposite ways (both sides of a thin wall) average to a
     // short normal: stored short, the tracer falls back to the entry face.
     float3 emission = float3(float(nb.w), float(e.x), float(e.y)) / (VOXEL_EMISSION_SCALE * count);
-    g_albedo[p] = float4(saturate(albedo), 1.0);
-    g_normals[p] = float4(n * coherence * 0.5 + 0.5, coherence);
-    g_emission[p] = float4(emission, 0.0);
+    g_albedo[texel] = float4(saturate(albedo), 1.0);
+    g_normals[texel] = float4(n * coherence * 0.5 + 0.5, coherence);
+    g_emission[texel] = float4(emission, 0.0);
 }
