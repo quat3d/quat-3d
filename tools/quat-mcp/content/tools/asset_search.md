@@ -2,4 +2,6 @@ Search Poly Haven (polyhaven.com) for free CC0 3D models to use in the world: tr
 
 Pick models whose `polycount` fits the scene (thousands of instances need a few thousand triangles each; hero props can be heavier) and whose download is reasonable at 1k. Then call `asset_fetch` with the `id`.
 
+`source` searches elsewhere instead: "ambientcg" (CC0 materials, HDRIs and models: `{source, hits: [{id, title, kind, url}]}`), "sketchfab" (downloadable models under their creators' licences: `{source, hits: [{id, title, author, license, faces, url}]}`) or "polypizza" (low-poly CC0 / CC-BY models; needs the server's Poly Pizza key: `{source, matches, hits: [{id, title, author, license, triangles, url}]}`). Import those hits with `asset_import`: preview the hit's `url` first, and tell the user its licence before importing.
+
 Only models already in the project can be spawned: `asset_list_models` lists those, so check it first; there is no need to download a model twice. Needs internet access to api.polyhaven.com; the error says so when it is unreachable.

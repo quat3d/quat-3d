@@ -1083,6 +1083,17 @@ when everything verified, next to `LICENSE.md` (CC0, authors, source) and
 cooked to `<id>.glb`. The folder is gitignored. The engine then loads the
 files through `asset.spawn_model` / `instanced_mesh` like any other model.
 
+`asset_import` (#293) is the general path. It imports from Poly Haven, ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https URL, or a local file. It works in two calls: a `preview` that resolves the asset and writes nothing, then an import of the returned `plan`, which the user confirms. The confirmation question names the licence and size.
+
+Code layout (`tools/quat-mcp/src/assets/`):
+- `sources/`: one adapter per site.
+- `import/`: the staged import, with provenance and credits.
+- `archive.rs`: zip unpacking with zip-slip, symlink, size, entry-count and extension checks.
+- `validate/`: glTF bounds, image decoding, and HDR/EXR/KTX2/audio headers.
+- `license.rs`: SPDX licences and refusals.
+
+`tools/quat-mcp/README.md` ("Importing assets") lists the sources and the keys they need. As with `asset_fetch`, the engine only ever loads files that are already in the project.
+
 ## Physics control (ROADMAP A10.1)
 
 Runtime control of the simulation. The engine side is

@@ -3,7 +3,7 @@ name: build-level
 description: Build or extend a 3D level in a running quat-3d engine through the quat-mcp tools - terrain, primitives, glTF and Poly Haven models, forests and grass, lights, sky and particle effects - planned in metres, built in batches and checked with screenshots. Use when asked to build, block out, dress or extend a level, world, map or scene in quat-3d.
 compatibility: Needs the quat-mcp MCP server connected to a running quat-3d engine (started with QUAT_REMOTE).
 metadata:
-  quat-mcp-tools: "engine_info scene_components scene_list scene_get scene_batch scene_update scene_save environment_get environment_set terrain_status world_ground_height world_place_on_ground asset_list_models asset_search asset_fetch asset_spawn_model camera_get camera_frame camera_set screenshot nav_bake"
+  quat-mcp-tools: "engine_info scene_components scene_list scene_get scene_batch scene_update scene_save environment_get environment_set terrain_status world_ground_height world_place_on_ground asset_list_models asset_search asset_fetch asset_import asset_spawn_model camera_get camera_frame camera_set screenshot nav_bake"
 ---
 
 # Build a level
@@ -22,7 +22,10 @@ Units are metres, seconds and degrees; Y is up.
      Query `world_ground_height` for the spots you will build on.
    - Models: `asset_list_models` lists what the project has; `asset_search`
      finds free CC0 models on Poly Haven and `asset_fetch` downloads one into
-     the project. Mind `polycount` when you need many copies.
+     the project. Mind `polycount` when you need many copies. A model the
+     user points at (a Kenney, Quaternius, Sketchfab or Poly Pizza page, a
+     link or a downloaded zip) comes in with `asset_import`: preview it, tell
+     the user its licence, then import the plan.
 
 2. **Plan before creating anything.** Write a short plan:
    - the layout with coordinates (flat ground is y = 0 unless there is terrain);
