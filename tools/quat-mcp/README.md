@@ -156,6 +156,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `scene_remove_components` | `scene.remove_components` | Remove components |
 | `scene_destroy` / `scene_clear` | `scene.destroy` / `scene.clear` | Delete one subtree / everything |
 | `scene_set_parent` | `scene.set_parent` | Re-parent (keeping the world transform by default) |
+| `scene_duplicate` | `scene.duplicate` | Clone an entity and its children (fresh physics bodies, sounds and network ids) |
 | `scene_batch` | `scene.batch` | Many commands in one frame, with `"@N"` back-references |
 | `environment_get` / `environment_set` | `environment.*` | Sun angles and colour, volumetric clouds |
 | `time_get` / `time_set` / `time_skip` | `time.*` | World clock: date, time, place and speed; the real Sun and Moon, sunrise / sunset, Moon phase |

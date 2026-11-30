@@ -64,6 +64,7 @@ async fn lists_tools_prompts_and_resources() {
         "scene_remove_components",
         "scene_destroy",
         "scene_set_parent",
+        "scene_duplicate",
         "scene_clear",
         "scene_batch",
         "environment_get",

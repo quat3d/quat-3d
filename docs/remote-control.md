@@ -148,6 +148,17 @@ Details the contract leaves open, as implemented:
   run: ..."}}`. Batches cannot nest; edits are not rolled back.
 - **`scene.clear`** with `keep_lights` keeps entities carrying `dir_light` or
   `point_light`, detached to the root at their world placement.
+- **`scene.duplicate`** (issue #275) copies an entity and, unless
+  `recursive: false`, its descendants (at most 10000) through every
+  component codec's `duplicate` hook, as the editor's Duplicate does: rigid
+  bodies, characters, joints and dynamic meshes get their own physics
+  handles, audio sources their own sounds, replicated entities a new network
+  id. The copy is named "<name> copy" (descendants keep their names) and goes
+  under the source's parent unless `parent` is given (`null`: the root),
+  keeping its world placement; `position` then sets its world position. The
+  source tree is read before anything is created, so a parent inside the
+  source's own subtree is fine. References between entities (a joint's
+  `target`) still name the originals. Allowed in `scene.batch` (`"@N"`).
 - **`environment.get`**: `sun` is `null` when the scene has no directional
   light (`environment.set {sun}` then creates one named `sun`); `clouds` is
   `null` when the engine has no renderer settings (tests, headless tools). The
@@ -414,6 +425,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scatter.info` | `{entity}` | `{entity, instances, generation, from_scatter, after_brush, masks, strokes, recent_strokes?, warning?}` (the last frame's generation) |
 | `input.actions` | `{action?}` | `{contexts:[{name, on_stack, exclusive, consume}], stack:[names], actions:[{name, type, context, trigger, bindings, value:[x,y], active, actuated, held_s}]}` — see [`input.md`](input.md) |
 | `input.inject` | `{action, value: bool \| number \| [x,y], frames?=1}` or `{action, clear:true}` | `{action, value, frames}`; the value replaces the bindings' for those frames and goes through the trigger |
+| `scene.duplicate` | `{entity, parent? (null = root), name?, position?: [x,y,z] (world), recursive?=true}` | `{id, name, ids}` — `ids` lists every copy, the root first, then breadth-first |
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |
 | `input.context` | `{push: name}` or `{pop: name}` | `{contexts, stack}` |
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}}` | `{mime:"image/png", width, height, data:<base64>}` |

@@ -178,6 +178,52 @@ pub struct SetParentParams {
     pub keep_world: Option<bool>,
 }
 
+/// Where `scene_duplicate` puts the copy when `parent` is given.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum NewParent {
+    /// Under this entity (id or unique name).
+    Entity(EntityRef),
+    /// `null`: a root entity.
+    Root(()),
+}
+
+/// `parent: null` must reach the engine as `Root` (a root entity), not be
+/// read as "absent" (next to the source), so the field is never `None` once
+/// given.
+fn new_parent<'de, D>(d: D) -> Result<Option<NewParent>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    NewParent::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneDuplicateParams {
+    /// The entity to clone (its children come along): id or exact unique
+    /// name, or "@N" inside `scene_batch`.
+    pub entity: EntityRef,
+    /// Parent of the copy (id or unique name); null makes it a root entity.
+    /// Omit to put it next to the source, under the same parent.
+    #[serde(
+        default,
+        deserialize_with = "new_parent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parent: Option<NewParent>,
+    /// Name of the copy (default: the source's name + " copy"). Its children
+    /// keep their names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// World position [x, y, z] for the copy (default: where the source is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f64; 3]>,
+    /// Copy the children too (default true); false copies the entity alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recursive: Option<bool>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SceneClearParams {

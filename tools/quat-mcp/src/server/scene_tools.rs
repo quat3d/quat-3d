@@ -10,7 +10,7 @@ use super::QuatServer;
 use super::results::{batch_summary, error_result, invalid_input, normalize_method, to_params};
 use crate::params::{
     EngineCallParams, EntityParams, RemoveComponentsParams, SceneBatchParams, SceneClearParams,
-    SceneCreateParams, SceneListParams, SceneUpdateParams, SetParentParams,
+    SceneCreateParams, SceneDuplicateParams, SceneListParams, SceneUpdateParams, SetParentParams,
 };
 
 #[tool_router(router = scene_tools, vis = "pub(super)")]
@@ -103,6 +103,13 @@ impl QuatServer {
             .await
     }
 
+    #[doc = include_str!("../../content/tools/scene_duplicate.md")]
+    #[tool]
+    async fn scene_duplicate(&self, params: Parameters<SceneDuplicateParams>) -> CallToolResult {
+        self.run("scene.duplicate", Some(to_params(&params.0)))
+            .await
+    }
+
     #[doc = include_str!("../../content/tools/scene_clear.md")]
     #[tool]
     async fn scene_clear(&self, params: Parameters<SceneClearParams>) -> CallToolResult {
@@ -164,6 +171,9 @@ pub(super) const POLICIES: &[Policy] = &[
     destroy("scene_destroy", "Destroy entity", Scene, true)
         .output(outputs::contract::<outputs::Destroyed>()),
     write("scene_set_parent", "Re-parent entity", Scene, true),
+    write("scene_duplicate", "Duplicate entity", Scene, false)
+        .output(outputs::contract::<outputs::Duplicated>())
+        .link(Link::Entity),
     destroy("scene_clear", "Clear scene", Scene, true).confirm(include_str!("../../content/confirm/scene_clear.md"))
         .output(outputs::contract::<outputs::Destroyed>()),
     destroy("scene_batch", "Batch scene edits", Scene, false).large(),

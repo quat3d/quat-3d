@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -108,6 +110,44 @@ entt::entity duplicate_entity(scene::Scene& scene, entt::entity source) {
         scene.set_parent(copy, p->entity);
     }
     return copy;
+}
+
+std::vector<entt::entity> duplicate_tree(scene::Scene& scene, entt::entity source, bool recursive,
+                                         std::size_t max_entities) {
+    entt::registry& r = scene.registry();
+    std::vector<entt::entity> copies;
+    if (!r.valid(source) || max_entities == 0) return copies;
+
+    // The source tree breadth-first with each node's parent index, read
+    // before anything is created (cycle-safe: a node is visited once).
+    struct Node {
+        entt::entity source;
+        std::size_t  parent; // index into `nodes`; unused for the root
+    };
+    std::vector<Node> nodes{{source, 0}};
+    std::unordered_set<entt::entity> seen{source};
+    for (std::size_t i = 0; recursive && i < nodes.size() && nodes.size() < max_entities; ++i) {
+        const auto* kids = r.try_get<scene::Children>(nodes[i].source);
+        if (kids == nullptr) continue;
+        for (const entt::entity c : kids->entities) {
+            if (nodes.size() >= max_entities) break;
+            if (r.valid(c) && seen.insert(c).second) nodes.push_back({c, i});
+        }
+    }
+
+    copies.reserve(nodes.size());
+    copies.push_back(duplicate_entity(scene, source));
+    for (std::size_t i = 1; i < nodes.size(); ++i) {
+        const entt::entity copy = duplicate_entity(scene, nodes[i].source);
+        // duplicate_entity names a copy "<name> copy"; inside a copied tree
+        // each entity keeps its own name.
+        if (const auto* n = r.try_get<scene::Name>(nodes[i].source)) {
+            r.emplace_or_replace<scene::Name>(copy, n->value);
+        }
+        (void)scene.set_parent(copy, copies[nodes[i].parent]);
+        copies.push_back(copy);
+    }
+    return copies;
 }
 
 std::expected<void, core::Error> run_scene_snapshot_self_test() {

@@ -11,6 +11,7 @@
 #include "engine/scene/component_registry.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_snapshot.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -18,6 +19,8 @@ namespace engine::remote::world {
 namespace {
 
 constexpr std::size_t k_max_name = 256;
+// Largest tree scene.duplicate copies in one call.
+constexpr std::size_t k_max_duplicate = 10'000;
 
 [[nodiscard]] std::string name_of(const entt::registry& r, entt::entity e) {
     const auto* n = r.try_get<scene::Name>(e);
@@ -245,6 +248,75 @@ RpcResult scene_set_parent(Context& ctx, const Json& params) {
     return Json{{"id", entity_json(*e)}};
 }
 
+// Sets `e`'s local transform so its world matrix is `world` under `parent`.
+void place(entt::registry& r, entt::entity e, entt::entity parent, const glm::mat4& world) {
+    auto* t = r.try_get<scene::Transform>(e);
+    if (t == nullptr) return;
+    const glm::mat4 parent_world = parent == entt::null ? glm::mat4(1.0F) : world_matrix(r, parent);
+    t->local = glm::inverse(parent_world) * world;
+}
+
+// {entity, parent?, name?, position?, recursive?=true} -> {id, name, ids}.
+// The copy goes under the source's parent unless `parent` is given (null =
+// the root), keeping its world placement; `position` then moves it (world
+// space). Built on scene::duplicate_tree, so every codec's duplicate hook
+// resets what a copy must not share (physics bodies, sounds, network ids).
+RpcResult scene_duplicate(Context& ctx, const Json& params) {
+    scene::Scene& sc = *ctx.scene;
+    entt::registry& r = sc.registry();
+    core::JsonFields f(params, "");
+    auto e = required_entity(f, r, "entity");
+    const Json* parent_ref = f.raw("parent");
+    std::string name;
+    const bool rename = f.has("name");
+    f.string("name", name, k_max_name);
+    const bool move = f.has("position");
+    glm::vec3 position(0.0F);
+    f.vec3("position", position);
+    bool recursive = true;
+    f.boolean("recursive", recursive);
+    if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    if (!e) return std::unexpected(e.error());
+
+    entt::entity parent = parent_of(r, *e);
+    if (parent_ref != nullptr) {
+        auto p = resolve_parent(r, *parent_ref, "parent");
+        if (!p) return std::unexpected(p.error());
+        parent = *p;
+    }
+    const std::size_t count = recursive ? subtree(r, *e).size() : 1;
+    if (count > k_max_duplicate) {
+        return bad_params("entity: the tree has " + std::to_string(count) + " entities; at most " +
+                          std::to_string(k_max_duplicate) +
+                          " are duplicated per call (pass recursive: false for the entity alone)");
+    }
+
+    const std::vector<entt::entity> copies = scene::duplicate_tree(sc, *e, recursive, count);
+    if (copies.empty()) return rpc_fail(rpc_code::failed, "entity: could not be duplicated");
+    const entt::entity root = copies.front();
+    // Re-parent after the copy exists: the tree was read from the source, so
+    // a parent inside the source's own subtree is fine.
+    if (parent != parent_of(r, root)) {
+        const glm::mat4 world = world_matrix(r, root);
+        if (!sc.set_parent(root, parent)) {
+            for (auto it = copies.rbegin(); it != copies.rend(); ++it) r.destroy(*it);
+            return rpc_fail(rpc_code::failed, "parent: cannot parent under that entity");
+        }
+        place(r, root, parent, world);
+    }
+    if (move) {
+        glm::mat4 world = world_matrix(r, root);
+        world[3] = glm::vec4(position, 1.0F);
+        place(r, root, parent, world);
+    }
+    if (rename) r.emplace_or_replace<scene::Name>(root, name);
+    refresh_world(r, root);
+
+    Json ids = Json::array();
+    for (const entt::entity c : copies) ids.push_back(entity_json(c));
+    return Json{{"id", entity_json(root)}, {"name", name_of(r, root)}, {"ids", std::move(ids)}};
+}
+
 RpcResult scene_clear(Context& ctx, const Json& params) {
     entt::registry& r = ctx.scene->registry();
     core::JsonFields f(params, "");
@@ -305,6 +377,11 @@ void register_scene_commands(RpcServer& server, const ContextPtr& ctx) {
                       "Re-parent: {entity, parent (null = root), keep_world?=true} -> {id}. "
                       "Cycles are refused.",
                       [ctx](const Json& p) { return scene_set_parent(*ctx, p); });
+    server.add_method("scene.duplicate",
+                      "Clone an entity and its children: {entity, parent? (null = root), name?, "
+                      "position? (world), recursive?=true} -> {id, name, ids}. Physics bodies, "
+                      "sounds and network ids are the copy's own.",
+                      [ctx](const Json& p) { return scene_duplicate(*ctx, p); });
     server.add_method("scene.clear",
                       "Destroy every entity: {keep_lights?=true} -> {destroyed: n}.",
                       [ctx](const Json& p) { return scene_clear(*ctx, p); });
