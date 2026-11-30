@@ -134,6 +134,34 @@ TEST(WorldClockView, SunFollowsAnEditNotYetApplied) {
     EXPECT_LT(sun->elevation_deg, -4.0F) << "lamps on";
 }
 
+TEST(WorldClockView, SunFollowsAnObserverEditNotYetApplied) {
+    entt::registry     r;
+    const entt::entity e = add_clock(r, paris_at(6, 21, 9, 0));
+    const a::SkyState  derived = r.get<a::SkyState>(e);
+    s::WorldClock&     c = r.get<s::WorldClock>(e);
+
+    c.latitude_deg = -33.87; // Sydney's latitude, no apply
+    auto sun = s::read_sun(r);
+    ASSERT_TRUE(sun);
+    expect_same_sun(*sun, a::compute_sky_state(c.utc, s::observer_of(c)));
+    EXPECT_GT(std::abs(sun->elevation_deg - derived.sun_elevation_deg), 10.0F)
+        << "the Sun must move with the observer, not keep the stale sky";
+
+    c.latitude_deg = 48.8566;
+    c.north_offset_deg = 90.0; // rotate the world's compass, no apply
+    sun = s::read_sun(r);
+    ASSERT_TRUE(sun);
+    expect_same_sun(*sun, a::compute_sky_state(c.utc, s::observer_of(c)));
+    EXPECT_EQ(sun->elevation_deg, derived.sun_elevation_deg);
+    EXPECT_GT(glm::length(sun->direction - derived.sun_direction), 0.1F)
+        << "the world direction must follow north_offset_deg";
+}
+
+TEST(WorldClockView, DefaultViewsNameNoEntity) {
+    EXPECT_EQ(s::WorldClockView{}.entity, entt::entity{entt::null});
+    EXPECT_EQ(s::SeasonView{}.entity, entt::entity{entt::null});
+}
+
 TEST(WorldClockView, DaylightIsTheClocksAlmanac) {
     entt::registry     r;
     const entt::entity e = add_clock(r, paris_at(6, 21, 12, 0));

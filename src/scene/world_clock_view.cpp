@@ -43,7 +43,8 @@ std::optional<WorldClockView> read_world_clock(const entt::registry& registry) {
         .longitude_deg = c.longitude_deg,
         .north_offset_deg = c.north_offset_deg,
         .time_scale = c.time_scale,
-        .day_seconds = c.time_scale > 0.0 ? 86400.0 / c.time_scale : std::numeric_limits<double>::infinity(),
+        .day_seconds = c.time_scale > 0.0 ? 86400.0 / c.time_scale
+                                          : std::numeric_limits<double>::infinity(),
         .fixed_day = c.fixed_day,
         .drives_sun = c.drive_sun,
     };
@@ -53,11 +54,9 @@ std::optional<SunView> read_sun(const entt::registry& registry) {
     entt::entity      e = entt::null;
     const WorldClock* c = enabled_clock(registry, e);
     if (c == nullptr) return std::nullopt;
-    // The sky apply_world_clock() derived, while it is still of this instant.
-    const astro::SkyState* cached = registry.try_get<astro::SkyState>(e);
-    const astro::SkyState  sky = cached != nullptr && cached->julian_date_ut == astro::julian_date_ut(c->utc)
-                                     ? *cached
-                                     : astro::compute_sky_state(c->utc, observer_of(*c));
+    // From the clock as it stands: the derived SkyState may predate an edit to
+    // the instant or the observer (latitude, longitude, north offset).
+    const astro::SkyState sky = astro::compute_sky_state(c->utc, observer_of(*c));
     return SunView{.direction = sky.sun_direction,
                    .elevation_deg = sky.sun_elevation_deg,
                    .azimuth_deg = sky.sun_azimuth_deg,

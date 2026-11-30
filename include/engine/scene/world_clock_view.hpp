@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <optional>
 
+#include <entt/entity/entity.hpp>
 #include <entt/entity/fwd.hpp>
 #include <glm/vec3.hpp>
 
@@ -26,7 +27,7 @@ namespace engine::scene {
 
 // The scene's clock as it stands (after the last tick or edit).
 struct WorldClockView {
-    entt::entity entity{};     // the entity holding the clock
+    entt::entity entity = entt::null; // the entity holding the clock
     bool         enabled = true; // false: the clock is stopped and drives nothing
     astro::UtcTime   utc{};    // the instant
     astro::CivilTime local{};  // local calendar date and time (UTC + utc_offset_min)
@@ -69,8 +70,10 @@ struct DaylightView {
 // The scene's clock, or nullopt when the scene has none.
 [[nodiscard]] std::optional<WorldClockView> read_world_clock(const entt::registry& registry);
 
-// The Sun now, or nullopt without an enabled clock. Reuses the sky the clock
-// derived this tick (cheap); after an edit not yet applied it is recomputed.
+// The Sun now, or nullopt without an enabled clock. Computed from the clock as
+// it stands (its instant and observer), so an edit not yet applied is seen; a
+// few hundred trigonometric terms, cheap enough to call every frame. The values
+// equal the sky the clock derives on its next tick.
 [[nodiscard]] std::optional<SunView> read_sun(const entt::registry& registry);
 
 // Today's sunrise, sunset and twilight, or nullopt without an enabled clock.

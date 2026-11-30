@@ -86,8 +86,8 @@ set(QUAT3D_SDK_SUPPORT_HEADERS
     engine/animation/two_bone_ik.hpp
     engine/asset/asset_manager.hpp
     engine/asset/mesh_types.hpp
-    engine/astro/time.hpp
     engine/asset/material_params.hpp
+    engine/astro/time.hpp
     engine/audio/audio_types.hpp
     engine/nav/navmesh.hpp
     engine/renderer/grass.hpp

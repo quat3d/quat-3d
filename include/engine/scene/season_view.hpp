@@ -19,6 +19,7 @@
 #include <optional>
 #include <string_view>
 
+#include <entt/entity/entity.hpp>
 #include <entt/entity/fwd.hpp>
 
 namespace engine::scene {
@@ -44,7 +45,7 @@ enum class SeasonMode : std::uint8_t { clock, independent, manual };
 
 // The scene's season as derived on the last tick or edit.
 struct SeasonView {
-    entt::entity entity{}; // the entity holding the season
+    entt::entity entity = entt::null; // the entity holding the season
     SeasonMode   mode = SeasonMode::clock;
     double       year_phase = 0.0;
     std::int32_t year = 0;           // the season year (calendar year of its spring equinox)
@@ -52,7 +53,10 @@ struct SeasonView {
     std::array<float, 4> weights{};  // season_weights(year_phase)
     bool  southern = false;          // the clock's observer is south of the equator
     bool  has_clock = false;         // an enabled world clock gives the day length
-    float day_length_h = 12.0F;      // sunrise to sunset (12 without a clock)
+    // Sunrise to sunset (12 without a clock), as of the season's last
+    // derivation (its tick or edit): a clock edit since then is not reflected
+    // until the season runs again (read_daylight reads the clock directly).
+    float day_length_h = 12.0F;
     bool  polar_day = false;
     bool  polar_night = false;
     // The climate now (the time of day included when there is a clock), as
