@@ -7,6 +7,7 @@
 // Frame use: begin_frame() before polling events, process_event() for each
 // event, sample() after the event loop.
 
+#include "engine/input/device_injection.hpp"
 #include "engine/script/script_input.hpp"
 
 struct SDL_Gamepad;
@@ -36,6 +37,10 @@ public:
         state_.viewport_origin = origin;
         state_.viewport_size = size;
     }
+
+    // Overlays injected device input (remote playtests, #276) on this
+    // frame's sampled state; call after sample(), once per frame.
+    void apply(engine::input::DeviceInjection& injection) { injection.apply(state_); }
 
     [[nodiscard]] const engine::script::ScriptInput& state() const { return state_; }
 
