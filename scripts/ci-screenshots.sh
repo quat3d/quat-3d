@@ -159,12 +159,13 @@ HDRIS=("kloofendal_48d_partly_cloudy 2k")
 # last shard every scene no list names, so a new row lands there unless it
 # is placed. N is the number of lists plus one (CI's matrix must agree; the
 # script refuses any other N but 1). Balanced on lavapipe render times
-# (master c44834b7: 37 rows, ~46 min serial, ~15 min a shard). The last shard
-# keeps the five time-of-day rows together: check_capture_order.py compares
-# them within one run.
+# (PR #281's ci:full run: 37 rows, ~60 min serial; runners vary ~1.5x). The
+# two vista rows, the slowest by far, go to different shards. The last shard
+# keeps the five time-of-day rows together (check_capture_order.py compares
+# them within one run) and renders the determinism scenes twice.
 SHARD_SCENES=(
-  "vista vista-valley showcase-editor editor-inspector editor-time-of-day"
-  "cinematic terrain-forest terrain horizon terrain-edits terrain-materials physics procedural-village scatter-curves"
+  "vista showcase-editor editor-inspector editor-time-of-day terrain physics procedural-village scatter-curves"
+  "vista-valley cinematic terrain-forest horizon"
 )
 
 shard_k=1
