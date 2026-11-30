@@ -13,8 +13,9 @@ name: CI
 # code; later patterns win. Pushes filter by path.
 # Pull requests always start a run, because branch protection (and the merge
 # queue) needs the four required checks to report even for a docs-only PR:
-# the `changes` job applies the same rules (scripts/ci-changes.sh) and the
-# required jobs skip, which reports success, when nothing is code.
+# the `changes` job applies the same rules (scripts/ci-changes.sh) and, when
+# nothing is code, the jobs skip (which reports success) and the required
+# Linux aggregator reports success.
 #
 # Two tiers, selected by the `changes` job's `full` output. The four required
 # check names stay the same in both: Windows, macOS and quat-mcp switch with
@@ -260,11 +261,13 @@ jobs:
           tar -cf "$RUNNER_TEMP/linux-game.tar" build/release/game build/release/quat-cook cooked
           ls -l "$RUNNER_TEMP/linux-game.tar"
 
+      # Named per run attempt: a re-run (ci:full re-runs the PR's run) must
+      # never hand the shards an earlier attempt's game.
       - name: Upload the game for the screenshots
         if: steps.pack.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-game
+          name: linux-game-${{ github.run_attempt }}
           path: ${{ runner.temp }}/linux-game.tar
           retention-days: 1
           compression-level: 1
@@ -632,7 +635,7 @@ jobs:
         id: game
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: linux-game
+          name: linux-game-${{ github.run_attempt }}
           path: ${{ runner.temp }}
 
       - name: Unpack the game
@@ -701,6 +704,15 @@ jobs:
         env:
           QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
         run: |
+          # The scenes must exist in the table: a renamed or removed one
+          # would otherwise leave every shard with nothing to compare.
+          all=$(env -u SHARD scripts/ci-screenshots.sh --list)
+          for scene in mountain-forest showcase; do
+            if ! grep -qxF "$scene" <<<"$all"; then
+              echo "::error title=Determinism check::$scene is not a scene of scripts/ci-screenshots.sh"
+              exit 1
+            fi
+          done
           mine=$(scripts/ci-screenshots.sh --list)
           scenes=""
           for scene in mountain-forest showcase; do
@@ -738,17 +750,20 @@ jobs:
             determinism/*.ppm
           retention-days: 7
 
-      # For linux-screenshots, which merges the shards.
+      # For linux-screenshots, which merges the shards. A shard that ran
+      # leaves at least results.tsv, so an empty upload (ci-screenshots.sh
+      # stopped before rendering) fails the shard. Named per run attempt, so
+      # the merge never reads an earlier attempt's shards.
       - name: Upload this shard's screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-screenshots-shard-${{ strategy.job-index }}
+          name: linux-screenshots-shard-${{ github.run_attempt }}-${{ strategy.job-index }}
           path: |
             screenshots/
             !screenshots/*.ppm
           retention-days: 1
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   # Merges the shards into the linux-screenshots artifact
   # (scripts/ci-screenshots-merge.sh) and fails for any scene that is not
@@ -777,13 +792,16 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: linux-screenshots-shard-*
+          pattern: linux-screenshots-shard-${{ github.run_attempt }}-*
           path: shards
 
+      # Also re-runs the time-of-day order check over all shards' rows, and
+      # shows every shard's table (with failed scenes' log tails) here.
       - name: Merge the shards
         run: |
           mkdir -p shards
           scripts/ci-screenshots-merge.sh screenshots shards/* || true
+          if [ -f screenshots/summary.md ]; then cat screenshots/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Upload screenshots
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

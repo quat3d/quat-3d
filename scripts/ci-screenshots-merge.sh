@@ -8,9 +8,13 @@
 #
 # Copies every shard's PNGs and logs, and writes OUT_DIR/results.tsv with the
 # scene rows in scene-table order (`ci-screenshots.sh --list`), then any other
-# rows the shards reported (time-of-day-order), and OUT_DIR/luma.tsv. A scene
-# no shard reported gets no row: the capture checks fail for it. Exits 2 when
-# a shard directory has no results.tsv (that shard stopped before rendering;
+# rows the shards reported, OUT_DIR/luma.tsv and OUT_DIR/summary.md (the
+# shards' summaries, with each failed scene's log tail, in shard order). A
+# scene no shard reported gets no row: the capture checks fail for it.
+# The time-of-day order check (scripts/check_capture_order.py) runs again
+# over the merged luma.tsv, whichever shards hold its rows; its row replaces
+# the shards' own (which saw only their part of the day). Exits 2 when a
+# shard directory has no results.tsv (that shard stopped before rendering;
 # the rest are still merged).
 set -uo pipefail
 
@@ -25,6 +29,7 @@ status=0
 all="$(mktemp)"
 trap 'rm -f "$all"' EXIT
 : >"$OUT/luma.tsv"
+: >"$OUT/summary.md"
 shopt -s nullglob
 for dir in "$@"; do
   if [ ! -f "$dir/results.tsv" ]; then
@@ -34,6 +39,7 @@ for dir in "$@"; do
   fi
   cat "$dir/results.tsv" >>"$all"
   [ -f "$dir/luma.tsv" ] && cat "$dir/luma.tsv" >>"$OUT/luma.tsv"
+  [ -f "$dir/summary.md" ] && { cat "$dir/summary.md"; echo; } >>"$OUT/summary.md"
   for f in "$dir"/*.png "$dir"/*.log; do
     cp -- "$f" "$OUT/"
   done
@@ -49,7 +55,11 @@ scenes="$(env -u SHARD -u SCENES "$ROOT/scripts/ci-screenshots.sh" --list)" ||
   done <<<"$scenes"
   awk -F'\t' -v list="$scenes" '
     BEGIN { n = split(list, names, "\n"); for (i = 1; i <= n; i++) known[names[i]] = 1 }
-    !($1 in known)' "$all"
+    !($1 in known) && $1 != "time-of-day-order"' "$all"
+  if ! order_reason="$(python3 "$ROOT/scripts/check_capture_order.py" "$OUT/luma.tsv" 2>&1)"; then
+    printf '%s\t%s\t%s\t%s\n' "time-of-day-order" "bad capture: ${order_reason#check_capture_order: }" 0 \
+      "Mean luma must order noon > sunrise, sunset >= twilight > night"
+  fi
 } >"$OUT/results.tsv"
 echo "ci-screenshots-merge: $(wc -l <"$OUT/results.tsv") rows from $# shard(s) into $OUT"
 exit "$status"

@@ -7,12 +7,14 @@
 # Prints three lines for $GITHUB_OUTPUT on stdout, and one summary line per
 # answer on stderr:
 #   code=true|false    anything the build or tests read changed. On false the
-#                      four required jobs skip, which reports success to
-#                      branch protection, so docs-only PRs enter the merge
-#                      queue without a build.
+#                      Windows, macOS and quat-mcp jobs and every Linux job
+#                      skip, and the required Linux check (an aggregator over
+#                      the Linux jobs, #270) reports success; skips report
+#                      success too, so docs-only PRs enter the merge queue
+#                      without a build.
 #   render=true|false  anything that can change a rendered frame changed: the
-#                      Linux job's Screenshots and Capture checks steps run on
-#                      a PR only then (the full tier always renders).
+#                      Linux screenshot jobs run on a PR only then (the full
+#                      tier always renders).
 #   rust=true|false    anything quat-mcp builds, tests or checks changed: the
 #                      quat-mcp job skips otherwise.
 #

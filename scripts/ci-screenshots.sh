@@ -161,8 +161,9 @@ HDRIS=("kloofendal_48d_partly_cloudy 2k")
 # script refuses any other N but 1). Balanced on lavapipe render times
 # (PR #281's ci:full run: 37 rows, ~60 min serial; runners vary ~1.5x). The
 # two vista rows, the slowest by far, go to different shards. The last shard
-# keeps the five time-of-day rows together (check_capture_order.py compares
-# them within one run) and renders the determinism scenes twice.
+# keeps the five time-of-day rows together, so its own order check sees them
+# all (ci-screenshots-merge.sh also re-checks the order over every shard's
+# rows), and renders the determinism scenes twice.
 SHARD_SCENES=(
   "vista showcase-editor editor-inspector editor-time-of-day terrain physics procedural-village scatter-curves"
   "vista-valley cinematic terrain-forest horizon"

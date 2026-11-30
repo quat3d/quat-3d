@@ -464,7 +464,14 @@ have finished, so on the full tier `linux-build` builds just the game and
 artifact for the tests would be gigabytes of objects). Shard lists live in
 `ci-screenshots.sh` (`SHARD_SCENES`), balanced on lavapipe render times;
 the last shard takes every scene no list names, and keeps the time-of-day
-rows together for their order check. Every Linux job that builds, tests or
+rows together, though the merge job also re-runs their order check over
+all shards' rows, so it does not depend on where they land. The determinism
+step fails if `mountain-forest` or `showcase` is no longer a scene. Shard
+artifacts are named per run attempt, and a shard that uploads nothing
+fails, so a re-run never merges an earlier attempt's frames. A vcpkg
+dependency change builds the ports in `linux-build`, `linux-tests` and
+`linux-noeditor` at once on the full tier: the wall clock is unchanged, the
+runner minutes triple for that run. Every Linux job that builds, tests or
 renders has the Windows and macOS timeout (180 min): a job killed by its
 timeout reads "cancelled" and silently drops a PR from the merge queue.
 
@@ -595,8 +602,9 @@ Gates and policies:
   request starts a run, so the required checks always report (branch
   protection and the merge queue wait for them). Its `changes` job
   classifies the PR's files with `scripts/ci-changes.sh` (the same rules as
-  the push filter); when none is code, the four required jobs skip, which
-  counts as success. If `changes` itself fails, everything builds. A
+  the push filter); when none is code, Windows, macOS, quat-mcp and every
+  Linux job skip, which counts as success, and the required Linux check (the
+  `linux` aggregator, which always runs) reports success. If `changes` itself fails, everything builds. A
   renamed file counts at both its old and its new path. Markdown that the
   build or quat-mcp reads counts as code: everything under
   `tools/quat-mcp/` (its `content/` is compiled in, and its tests read the
