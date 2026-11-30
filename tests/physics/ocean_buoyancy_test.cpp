@@ -131,7 +131,7 @@ TEST_F(OceanBuoyancy, RunsAreDeterministic) {
     const auto run = [] {
         auto wd = PhysicsWorld::create();
         entt::registry r;
-        const auto place = [&r](const glm::vec3& pos) {
+        const auto put = [&r](const glm::vec3& pos) {
             const entt::entity e = r.create();
             auto& t = r.emplace<s::Transform>(e);
             t.local = glm::translate(glm::mat4(1.0F), pos);
@@ -142,8 +142,8 @@ TEST_F(OceanBuoyancy, RunsAreDeterministic) {
         o.wind_from_weather = false;
         o.resolution = 64;
         o.cascade_m = {200.0F, 40.0F, 8.0F};
-        r.emplace<s::Ocean>(place(glm::vec3(0.0F)), o);
-        const entt::entity b = place(glm::vec3(1.0F, 0.3F, -2.0F));
+        r.emplace<s::Ocean>(put(glm::vec3(0.0F)), o);
+        const entt::entity b = put(glm::vec3(1.0F, 0.3F, -2.0F));
         r.emplace<s::Collider>(b, s::ColliderShape::box, glm::vec3(1.0F, 0.5F, 1.0F), glm::vec3(0.0F));
         r.emplace<s::RigidBody>(b).mass = 800.0F;
         r.emplace<s::Buoyancy>(b).half_extents = glm::vec3(1.0F, 0.5F, 1.0F);
