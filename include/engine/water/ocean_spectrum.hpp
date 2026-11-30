@@ -126,6 +126,11 @@ struct CascadeSpectrum {
 [[nodiscard]] CascadeSpectrum build_cascade_spectrum(const OceanSpectrumParams& p,
                                                      const OceanCascadeLayout& layout, int c);
 
+// Significant wave height (4 sqrt(m0)) of the continuous sea state: the
+// integral of the TMA-corrected JONSWAP spectrum (Simpson's rule on a log
+// frequency grid around the peak), times amplitude_scale.
+[[nodiscard]] float significant_height(const OceanSpectrumParams& p);
+
 // Significant wave height (4 sqrt(variance)) of the discretised spectrum, all
 // cascades together: what the GPU surface actually carries.
 [[nodiscard]] float discrete_significant_height(std::span<const CascadeSpectrum> cascades);

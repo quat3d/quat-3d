@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "render_settings": {
+    "version": 1,
+    "ocean": {
+      "enabled": true
+    }
+  },
+  "entities": [
+    {"name": "sea", "parent": -1, "transform": {"position": [0, 0, 0]},
+     "ocean": {"wind_from_weather": true, "fetch_km": 300, "swell": 0.25, "choppiness": 1.0}},
+    {"name": "weather", "parent": -1,
+     "weather": {"cloud_cover": 0.3, "wind_speed": 9, "wind_dir_deg": 200, "gustiness": 0.3, "precipitation": 0, "accumulate": false}},
+    {"name": "sun", "parent": -1,
+     "dir_light": {"direction": [0.83, -0.55, 0.09], "color": [1.0, 0.95, 0.88], "intensity": 7.0}},
+    {"name": "rock_a", "parent": -1, "transform": {"position": [-70, -1.5, -22], "scale": [9, 6, 7], "rotation": [8, 25, 0]},
+     "primitive": {"shape": "cube", "color": "#5a5550", "roughness": 0.85}},
+    {"name": "rock_b", "parent": -1, "transform": {"position": [-58, -2.0, -40], "scale": [5, 4.5, 5]},
+     "primitive": {"shape": "sphere", "color": "#4d4945", "roughness": 0.9}},
+    {"name": "camera", "parent": -1, "transform": {"position": [0, 8, 0], "look_at": [-100, -4, -18]},
+     "camera": {"fov_deg": 60, "near": 0.2, "far": 30000, "active": true}}
+  ]
+}

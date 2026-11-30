@@ -3,7 +3,11 @@
 //
 //   g_displacement  (lambda Dx, h, lambda Dz, 0)          metres
 //   g_derivatives   (dh/dx, dh/dz, lambda dDx/dx, lambda dDz/dz)
-//   g_turbulence    (foam, Jacobian, 0, 0)
+//   g_turbulence    (foam, Jacobian, (dh/dx)^2, (dh/dz)^2)
+//
+// The squared slopes average down the mip chain next to the slopes, so a
+// minified sample yields the slope variance it filtered away (LEAN mapping:
+// Olano & Baker 2010), which shading turns into roughness.
 //
 // The Jacobian of the choppy map, J = (1 + l dDx/dx)(1 + l dDz/dz) -
 // (l dDx/dz)^2 (Tessendorf 2001, sec. 4.6), drops toward 0 where the surface
@@ -44,5 +48,5 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // 0.25, none above it.
     float fresh = saturate((pc.foam.z - jacobian) * 4.0);
     float foam = max(old_foam * pc.foam.y, fresh);
-    g_turbulence[at] = float4(foam, jacobian, 0.0, 0.0);
+    g_turbulence[at] = float4(foam, jacobian, p0.w * p0.w, p1.x * p1.x);
 }

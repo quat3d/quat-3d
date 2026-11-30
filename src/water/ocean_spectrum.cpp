@@ -213,6 +213,21 @@ CascadeSpectrum build_cascade_spectrum(const OceanSpectrumParams& p,
     return out;
 }
 
+float significant_height(const OceanSpectrumParams& p) {
+    const float wp = jonswap_peak_omega(p.wind_speed, p.fetch_m);
+    constexpr int n = 512; // even
+    const double a = std::log(0.2 * wp);
+    const double b = std::log(12.0 * wp);
+    const double h = (b - a) / n;
+    double sum = 0.0;
+    for (int i = 0; i <= n; ++i) {
+        const double o = std::exp(a + i * h);
+        const double f = static_cast<double>(jonswap(p, static_cast<float>(o))) * o; // d omega = omega d ln omega
+        sum += f * (i == 0 || i == n ? 1.0 : (i % 2 == 1 ? 4.0 : 2.0));
+    }
+    return static_cast<float>(4.0 * std::sqrt(sum * h / 3.0)) * std::max(p.amplitude_scale, 0.0F);
+}
+
 float discrete_significant_height(std::span<const CascadeSpectrum> cascades) {
     double variance = 0.0;
     for (const CascadeSpectrum& c : cascades) {

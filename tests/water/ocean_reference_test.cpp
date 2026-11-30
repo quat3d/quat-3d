@@ -319,3 +319,13 @@ TEST(OceanReference, LongWaveCascadesTransformOnlyTheirBand) {
     EXPECT_LT(spectra[0].active_columns.size(), 80U);
     EXPECT_LT(spectra[1].active_columns.size(), 80U);
 }
+
+TEST(OceanSpectrum, SignificantHeightIntegratesTheSpectrum) {
+    w::OceanSpectrumParams p;
+    p.depth_m = 5000.0F;
+    const double m0 = integrate([&](double o) { return w::jonswap(p, static_cast<float>(o)); }, 0.02, 40.0,
+                                80000);
+    EXPECT_NEAR(w::significant_height(p), 4.0 * std::sqrt(m0), 0.01 * 4.0 * std::sqrt(m0));
+    p.amplitude_scale = 2.0F;
+    EXPECT_NEAR(w::significant_height(p), 8.0 * std::sqrt(m0), 0.02 * 4.0 * std::sqrt(m0));
+}

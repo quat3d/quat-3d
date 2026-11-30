@@ -181,6 +181,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   lightning, flashes that light the scene and thunder; a rain-occlusion map
   keeps everything under roofs and trees dry; weather changes can ease in
   over time (`weather.set` with `transition_s`, Lua `weather.set`)
+- An open ocean: FFT waves from a JONSWAP sea state (wind from the weather,
+  fetch, depth, swell) simulated on the GPU in three cascades, with
+  whitecaps, sun glitter, sky and screen-space reflections, the colour of
+  the water column over what lies beneath, and light through thin crests;
+  boats and crates float on it (`buoyancy` component) through a deterministic
+  CPU model of the same waves (`ocean.set`, Lua `ocean`, MCP `ocean_set`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity

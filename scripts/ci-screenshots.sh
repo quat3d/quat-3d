@@ -96,6 +96,13 @@ SCENE_TABLE=(
   # and the haze reads.
   "vista-haze-noon|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T13:30:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective: open ranges receding into blue haze at midday under a cumulus deck 1 km above the camera, valley mist"
   "vista-haze-sunset|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T21:05:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective at sunset: warm haze toward the sun, layered ridges, cumulus above"
+  # R16.1: the FFT ocean off Portugal (36.5 N, 10 W) on the June solstice:
+  # a 9 m/s wind sea under fair-weather cumuli, mid-afternoon with the sun
+  # 34 deg up to the west (glitter in the foreground), and at sunset with the
+  # sun 5 deg up ahead (glitter path to the horizon). Two rocks show the
+  # water's depth colour, refraction and screen-space reflections.
+  "ocean-afternoon|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1): a wind sea in the afternoon, sun glitter, rocks in the water"
+  "ocean-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T19:30:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) at sunset: the glitter path to the low sun"
   # Layered terrain material (R26): a meadow valley under scree, rock and
   # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,
   # side-lit by a low sun; and a fir forest on forest-floor ground (hashed alpha

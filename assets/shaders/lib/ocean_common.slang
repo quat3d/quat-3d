@@ -43,7 +43,7 @@ public static const float OCEAN_PI = 3.14159265358979;
 public static const float OCEAN_G = 9.81;
 
 // pcg3d (Jarzynski & Olano 2020), bit-identical to engine::core::pcg3d.
-uint3 ocean_pcg3d(uint3 v) {
+public uint3 ocean_pcg3d(uint3 v) {
     v = v * 1664525u + 1013904223u;
     v.x += v.y * v.z;
     v.y += v.z * v.x;
@@ -55,7 +55,7 @@ uint3 ocean_pcg3d(uint3 v) {
     return v;
 }
 
-float ocean_unit(uint h) { return float(h >> 8u) * (1.0 / 16777216.0); }
+public float ocean_unit(uint h) { return float(h >> 8u) * (1.0 / 16777216.0); }
 
 // engine::water::gaussian_pair: Box-Muller on the bin's hash.
 public float2 ocean_gaussian_pair(uint seed, uint c, uint i, uint j, uint cascades) {

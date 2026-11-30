@@ -40,24 +40,6 @@ std::optional<glm::vec2> weather_wind(const entt::registry& r) {
     return glm::vec2(s.wind_speed, s.wind_dir_deg);
 }
 
-// 4 sqrt(m0) of the 1D (TMA-corrected) JONSWAP spectrum, by Simpson's rule
-// on a logarithmic frequency grid around the peak.
-float significant_height(const water::OceanSpectrumParams& p) {
-    const float wp = water::jonswap_peak_omega(p.wind_speed, p.fetch_m);
-    constexpr int n = 512; // even
-    const double a = std::log(0.2 * wp);
-    const double b = std::log(12.0 * wp);
-    const double h = (b - a) / n;
-    double sum = 0.0;
-    for (int i = 0; i <= n; ++i) {
-        const double o = std::exp(a + i * h);
-        const double f = water::jonswap(p, static_cast<float>(o)) * o; // d omega = omega d ln omega
-        sum += f * (i == 0 || i == n ? 1.0 : (i % 2 == 1 ? 4.0 : 2.0));
-    }
-    const double m0 = sum * h / 3.0;
-    return static_cast<float>(4.0 * std::sqrt(m0)) * p.amplitude_scale;
-}
-
 } // namespace
 
 Json ocean_report(const entt::registry& r) {
@@ -82,7 +64,7 @@ Json ocean_report(const entt::registry& r) {
     out["effective_wind_speed"] = s.spectrum.wind_speed;
     out["effective_wind_dir_deg"] =
         glm::degrees(std::atan2(s.spectrum.wind_direction.y, s.spectrum.wind_direction.x));
-    out["significant_height_m"] = significant_height(s.spectrum);
+    out["significant_height_m"] = water::significant_height(s.spectrum);
     out["peak_period_s"] = 2.0F * std::numbers::pi_v<float> /
                            water::jonswap_peak_omega(s.spectrum.wind_speed, s.spectrum.fetch_m);
     return out;
