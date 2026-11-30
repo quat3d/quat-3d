@@ -8,6 +8,7 @@
 # ---------------------------------------------------------------------------
 add_library(engine_remote_world STATIC
     common.cpp
+    asset_sniff.cpp
     surface_query.cpp
     spline_common.cpp
     image_encode.cpp

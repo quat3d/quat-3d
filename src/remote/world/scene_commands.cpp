@@ -298,9 +298,12 @@ RpcResult scene_duplicate(Context& ctx, const Json& params) {
     // a parent inside the source's own subtree is fine.
     if (parent != parent_of(r, root)) {
         const glm::mat4 world = world_matrix(r, root);
+        // `parent` existed before the copy, so this cannot form a cycle; if
+        // it fails anyway, remove the copy cleanly (detached first, as
+        // scene.destroy does) instead of leaving half a result.
         if (!sc.set_parent(root, parent)) {
-            for (auto it = copies.rbegin(); it != copies.rend(); ++it) r.destroy(*it);
-            return rpc_fail(rpc_code::failed, "parent: cannot parent under that entity");
+            (void)destroy_subtree(sc, root);
+            return rpc_fail(rpc_code::failed, "parent: cannot parent the copy under that entity");
         }
         place(r, root, parent, world);
     }

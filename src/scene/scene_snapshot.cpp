@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -88,6 +89,34 @@ void restore_scene(scene::Scene& scene, const SceneSnapshot& snapshot) {
     scene::physics_settings_mut(r) = snapshot.physics_settings; // gravity set during play reverts
 }
 
+namespace {
+
+// Clones `source` onto a new entity named `name` under `parent` (entt::null:
+// a root): every component the snapshot copies except the hierarchy links,
+// each codec resetting what the copy must not share. The copy is created
+// straight under its destination, so no other entity's Children change on
+// the way (no spurious change-log events on the source tree).
+entt::entity duplicate_entity_under(scene::Scene& scene, entt::entity source, entt::entity parent,
+                                    std::string name) {
+    entt::registry& r = scene.registry();
+    const entt::entity copy = scene.create_entity(std::move(name));
+    duplicate_one<scene::MeshRenderer>(r, source, copy);
+    duplicate_one<scene::SkinnedMesh>(r, source, copy);
+    // Every registered component; each codec resets what the copy must not
+    // share with its source.
+    const ComponentRegistry& components = component_registry();
+    for (std::size_t i = 0; i < components.size(); ++i) components.at(i).duplicate(r, source, copy);
+    if (parent != entt::null) (void)scene.set_parent(copy, parent);
+    return copy;
+}
+
+[[nodiscard]] entt::entity parent_of(const entt::registry& r, entt::entity e) {
+    const auto* p = r.try_get<scene::Parent>(e);
+    return p != nullptr ? p->entity : entt::null;
+}
+
+} // namespace
+
 entt::entity duplicate_entity(scene::Scene& scene, entt::entity source) {
     entt::registry& r = scene.registry();
     if (!r.valid(source)) return entt::null;
@@ -97,19 +126,7 @@ entt::entity duplicate_entity(scene::Scene& scene, entt::entity source) {
     } else {
         label = "entity " + std::to_string(static_cast<std::uint32_t>(source));
     }
-    const entt::entity copy = scene.create_entity(label + " copy");
-
-    duplicate_one<scene::MeshRenderer>(r, source, copy);
-    duplicate_one<scene::SkinnedMesh>(r, source, copy);
-    // Every registered component; each codec resets what the copy must not
-    // share with its source.
-    const ComponentRegistry& components = component_registry();
-    for (std::size_t i = 0; i < components.size(); ++i) components.at(i).duplicate(r, source, copy);
-
-    if (const auto* p = r.try_get<scene::Parent>(source); p != nullptr && p->entity != entt::null) {
-        scene.set_parent(copy, p->entity);
-    }
-    return copy;
+    return duplicate_entity_under(scene, source, parent_of(r, source), label + " copy");
 }
 
 std::vector<entt::entity> duplicate_tree(scene::Scene& scene, entt::entity source, bool recursive,
@@ -136,16 +153,30 @@ std::vector<entt::entity> duplicate_tree(scene::Scene& scene, entt::entity sourc
     }
 
     copies.reserve(nodes.size());
+    std::unordered_map<entt::entity, entt::entity> copy_of;
+    copy_of.reserve(nodes.size());
     copies.push_back(duplicate_entity(scene, source));
+    copy_of.emplace(source, copies.front());
     for (std::size_t i = 1; i < nodes.size(); ++i) {
-        const entt::entity copy = duplicate_entity(scene, nodes[i].source);
-        // duplicate_entity names a copy "<name> copy"; inside a copied tree
-        // each entity keeps its own name.
-        if (const auto* n = r.try_get<scene::Name>(nodes[i].source)) {
-            r.emplace_or_replace<scene::Name>(copy, n->value);
-        }
-        (void)scene.set_parent(copy, copies[nodes[i].parent]);
+        // Inside a copied tree each entity keeps its own name.
+        const auto* n = r.try_get<scene::Name>(nodes[i].source);
+        const entt::entity copy = duplicate_entity_under(scene, nodes[i].source, copies[nodes[i].parent],
+                                                         n != nullptr ? n->value : std::string());
         copies.push_back(copy);
+        copy_of.emplace(nodes[i].source, copy);
+    }
+
+    // Joints between members of the tree (a door hinged to its frame, a
+    // chain, a ragdoll) connect the copies to each other; joints to
+    // entities outside the tree (a wall) keep their target. The joint codec's
+    // duplicate hook already reset the copies' constraint handles.
+    for (const entt::entity copy : copies) {
+        auto* joint = r.try_get<scene::Joint>(copy);
+        if (joint == nullptr || joint->target == entt::null) continue;
+        if (const auto it = copy_of.find(joint->target); it != copy_of.end()) {
+            joint->target = it->second;
+            joint->constraint = scene::Joint{}.constraint;
+        }
     }
     return copies;
 }

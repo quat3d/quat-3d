@@ -37,6 +37,11 @@ void DeviceInjection::clear(Device device) {
 
 void DeviceInjection::apply(DeviceState& state) {
     for (Entry& e : entries_) {
+        // Injected input is meant to be read: while a keyboard / mouse
+        // injection is live, a UI that holds the keyboard or the pointer (an
+        // editor text field, a panel under the cursor) does not swallow it.
+        if (device_of(e.source) == Device::keyboard) state.keyboard_blocked = false;
+        if (device_of(e.source) == Device::mouse) state.pointer_blocked = false;
         const bool held = e.value.x != 0.0F;
         switch (e.source) {
         case Source::key:

@@ -89,6 +89,22 @@ TEST(DeviceInjection, EdgesMatchRealInput) {
     EXPECT_FALSE(s.keys.test(space));
     EXPECT_TRUE(s.keys_prev.test(space));
 
+    // UI focus does not swallow injected input (review of #286): a live
+    // keyboard injection lifts keyboard_blocked, a mouse one pointer_blocked.
+    ASSERT_TRUE(inj.inject(DeviceInjection::Source::key, space, {1.0F, 0.0F}, 1));
+    s.begin_frame();
+    sample_idle(s);
+    s.keyboard_blocked = true;
+    s.pointer_blocked = true;
+    inj.apply(s);
+    EXPECT_FALSE(s.keyboard_blocked);
+    EXPECT_TRUE(s.pointer_blocked) << "no mouse injection: the pointer stays blocked";
+    ASSERT_TRUE(inj.inject(DeviceInjection::Source::mouse_delta, 0, {1.0F, 0.0F}, 1));
+    s.keyboard_blocked = true;
+    inj.apply(s);
+    EXPECT_TRUE(s.keyboard_blocked) << "the key injection expired";
+    EXPECT_FALSE(s.pointer_blocked);
+
     // The table is bounded.
     for (std::size_t i = 0; i < DeviceInjection::k_max_entries; ++i) {
         ASSERT_TRUE(inj.inject(DeviceInjection::Source::key, i, {1.0F, 0.0F}, 1));

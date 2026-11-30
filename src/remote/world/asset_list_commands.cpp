@@ -5,14 +5,11 @@
 // extension table (engine/asset/asset_kind.hpp, shared with the editor's
 // asset browser); content checks split .json into scenes and other data and
 // find the glTF files that carry animations. Paths stay inside the project.
+// Handlers run on the frame thread, so content checks read a bounded prefix
+// with an early-exit SAX parse (asset_sniff.hpp) within a per-call budget.
 
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <cstdint>
-#include <cstring>
-#include <fstream>
-#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -24,6 +21,7 @@
 #include "engine/asset/asset_kind.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
+#include "asset_sniff.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -33,102 +31,18 @@ namespace {
 namespace fs = std::filesystem;
 using asset::AssetKind;
 
-constexpr int           k_default_limit = 1000;
-constexpr int           k_max_limit = 10'000;
-constexpr std::size_t   k_max_visited = 200'000;       // directory entries walked per call
-constexpr std::uintmax_t k_max_sniff_bytes = 64ULL << 20; // JSON read for a content check
+constexpr int         k_default_limit = 1000;
+constexpr int         k_max_limit = 10'000;
+constexpr std::size_t k_max_visited = 200'000;            // directory entries walked per call
+constexpr std::size_t k_sniff_budget = std::size_t{32} << 20; // content-check bytes per call
 
-// ---- glob ------------------------------------------------------------------------
-
-// `*` and `?` match within one path segment, `**` across segments. Rolling
-// dynamic programming: O(pattern x text), no backtracking blow-up.
-[[nodiscard]] bool glob_match(std::string_view pattern, std::string_view text) {
-    std::vector<char> prev(text.size() + 1, 0);
-    std::vector<char> cur(text.size() + 1, 0);
-    prev[0] = 1;
-    for (std::size_t i = 0; i < pattern.size(); ++i) {
-        const char p = pattern[i];
-        const bool deep = p == '*' && i + 1 < pattern.size() && pattern[i + 1] == '*';
-        cur[0] = (p == '*') ? prev[0] : 0;
-        for (std::size_t j = 1; j <= text.size(); ++j) {
-            const char c = text[j - 1];
-            if (p == '*') {
-                // Zero characters, or one more (not a '/' unless `**`).
-                cur[j] = static_cast<char>(prev[j] || (cur[j - 1] && (deep || c != '/')));
-            } else if (p == '?') {
-                cur[j] = static_cast<char>(prev[j - 1] && c != '/');
-            } else {
-                cur[j] = static_cast<char>(prev[j - 1] && c == p);
-            }
-        }
-        if (deep) ++i; // the second '*' of `**` is consumed with the first
-        std::swap(prev, cur);
-    }
-    return prev[text.size()] != 0;
-}
-
-// ---- content checks --------------------------------------------------------------
-
-[[nodiscard]] std::optional<std::string> read_text(const fs::path& path, std::uintmax_t size) {
-    if (size > k_max_sniff_bytes) return std::nullopt;
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return std::nullopt;
-    return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-}
-
-// The JSON chunk of a .glb (binary glTF 2.0 container), or nullopt.
-[[nodiscard]] std::optional<std::string> glb_json(const fs::path& path, std::uintmax_t size) {
-    std::ifstream in(path, std::ios::binary);
-    std::array<char, 20> head{};
-    if (!in || size < head.size() || !in.read(head.data(), head.size())) return std::nullopt;
-    const auto u32 = [&head](std::size_t at) {
-        std::uint32_t v = 0;
-        std::memcpy(&v, head.data() + at, sizeof(v)); // little-endian on every target
-        return v;
-    };
-    constexpr std::uint32_t k_magic = 0x46546C67U; // "glTF"
-    constexpr std::uint32_t k_json = 0x4E4F534AU;  // "JSON"
-    const std::uint32_t chunk = u32(12);
-    if (u32(0) != k_magic || u32(16) != k_json || chunk > k_max_sniff_bytes || chunk > size - head.size()) {
-        return std::nullopt;
-    }
-    std::string json(chunk, '\0');
-    if (!in.read(json.data(), static_cast<std::streamsize>(chunk))) return std::nullopt;
-    return json;
-}
-
-struct GltfContents {
-    std::size_t meshes = 0;
-    std::size_t animations = 0;
+// A file that passed the cheap filters (extension kind, glob).
+struct Candidate {
+    std::string    rel; // project-relative, generic separators
+    fs::path       path;
+    AssetKind      kind = AssetKind::other; // by extension
+    std::uintmax_t bytes = 0;
 };
-
-[[nodiscard]] std::optional<GltfContents> gltf_contents(const fs::path& path, std::uintmax_t size) {
-    std::string ext = core::path_to_utf8(path.extension());
-    std::transform(ext.begin(), ext.end(), ext.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const bool binary = ext == ".glb";
-    const std::optional<std::string> text = binary ? glb_json(path, size) : read_text(path, size);
-    if (!text) return std::nullopt;
-    const Json doc = Json::parse(*text, nullptr, /*allow_exceptions=*/false);
-    if (doc.is_discarded() || !doc.is_object()) return std::nullopt;
-    const auto count = [&doc](const char* key) -> std::size_t {
-        const auto it = doc.find(key);
-        return it != doc.end() && it->is_array() ? it->size() : 0;
-    };
-    return GltfContents{count("meshes"), count("animations")};
-}
-
-// A scene file holds {"entities": [...]} (scene.save writes it).
-[[nodiscard]] bool is_scene_file(const fs::path& path, std::uintmax_t size) {
-    const std::optional<std::string> text = read_text(path, size);
-    if (!text) return false;
-    const Json doc = Json::parse(*text, nullptr, /*allow_exceptions=*/false);
-    if (doc.is_discarded() || !doc.is_object()) return false;
-    const auto it = doc.find("entities");
-    return it != doc.end() && it->is_array();
-}
-
-// ---- listing ----------------------------------------------------------------------
 
 struct Query {
     std::optional<AssetKind> kind; // nullopt: any
@@ -136,76 +50,33 @@ struct Query {
     std::size_t              limit = k_default_limit;
 };
 
-struct Listing {
-    std::vector<Json> assets;
-    bool              truncated = false;
-    std::size_t       visited = 0;
-};
-
-[[nodiscard]] bool wants_content_check(const Query& q, AssetKind by_extension) {
-    if (by_extension == AssetKind::data) {
-        return !q.kind || *q.kind == AssetKind::scene || *q.kind == AssetKind::data;
-    }
-    if (by_extension == AssetKind::model) {
-        return !q.kind || *q.kind == AssetKind::model || *q.kind == AssetKind::animation;
-    }
+// Could a file of extension kind `kind` match the query? (.json may turn
+// out to be a scene, a glTF may carry animations.)
+[[nodiscard]] bool may_match(const Query& q, AssetKind kind) {
+    if (!q.kind || *q.kind == kind) return true;
+    if (kind == AssetKind::model) return *q.kind == AssetKind::animation;
+    if (kind == AssetKind::data) return *q.kind == AssetKind::scene;
     return false;
 }
 
-// Adds `file` (project-relative `rel`) to `out` when it matches the query.
-void consider(const Query& q, const fs::path& file, const std::string& rel, std::uintmax_t bytes,
-              Listing& out) {
-    AssetKind kind = asset::asset_kind_from_extension(file);
-    // Cheap filters first: the extension already rules most files out.
-    const bool model_file = kind == AssetKind::model;
-    if (q.kind && !(*q.kind == kind || (model_file && *q.kind == AssetKind::animation) ||
-                    (kind == AssetKind::data && *q.kind == AssetKind::scene))) {
-        return;
-    }
-    if (!q.glob.empty()) {
-        const bool by_name = q.glob.find('/') == std::string::npos;
-        const std::string name = core::path_to_utf8(file.filename());
-        if (!glob_match(q.glob, by_name ? std::string_view(name) : std::string_view(rel))) return;
-    }
-    std::optional<std::size_t> animations;
-    if (wants_content_check(q, kind)) {
-        if (model_file) {
-            if (const auto c = gltf_contents(file, bytes)) {
-                animations = c->animations;
-                if (c->animations > 0 && c->meshes == 0) kind = AssetKind::animation;
-            }
-        } else if (is_scene_file(file, bytes)) {
-            kind = AssetKind::scene;
-        }
-    }
-    if (q.kind) {
-        // "model" lists every glTF; "animation" those that carry animations.
-        const bool match = *q.kind == AssetKind::animation ? model_file && animations.value_or(0) > 0
-                           : *q.kind == AssetKind::model ? model_file
-                                                         : *q.kind == kind;
-        if (!match) return;
-    }
-    if (out.assets.size() >= q.limit) {
-        out.truncated = true;
-        return;
-    }
-    Json entry{{"path", rel}, {"kind", std::string(asset::asset_kind_name(kind))}, {"bytes", bytes}};
-    if (animations) entry["animations"] = *animations;
-    out.assets.push_back(std::move(entry));
+[[nodiscard]] bool glob_ok(const Query& q, const fs::path& file, const std::string& rel) {
+    if (q.glob.empty()) return true;
+    const bool by_name = q.glob.find('/') == std::string::npos;
+    const std::string name = core::path_to_utf8(file.filename());
+    return glob_match(q.glob, by_name ? std::string_view(name) : std::string_view(rel));
 }
 
-// Walks `dir` (inside `canon_root`): hidden entries are skipped, directory
-// symlinks are not followed, and file symlinks resolving outside the project
-// are left out. The engine builds without exceptions: increment(ec) only.
-void walk(const Query& q, const fs::path& root, const fs::path& canon_root, const fs::path& dir,
-          Listing& out) {
+// Walks `dir` (inside `canon_root`) collecting candidates — a stat per
+// entry, no file contents. Hidden entries are skipped, directory symlinks
+// are not followed, and file symlinks resolving outside the project are left
+// out. The engine builds without exceptions: increment(ec) only. False when
+// the walk hit k_max_visited.
+[[nodiscard]] bool walk(const Query& q, const fs::path& root, const fs::path& canon_root,
+                        const fs::path& dir, std::size_t& visited, std::vector<Candidate>& out) {
     std::error_code ec;
     fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
     for (const fs::recursive_directory_iterator end; !ec && it != end; it.increment(ec)) {
-        if (++out.visited > k_max_visited) {
-            out.truncated = true;
-            return;
-        }
+        if (++visited > k_max_visited) return false;
         const std::string name = core::path_to_utf8(it->path().filename());
         std::error_code type_ec;
         if (name.empty() || name.front() == '.') {
@@ -213,16 +84,73 @@ void walk(const Query& q, const fs::path& root, const fs::path& canon_root, cons
             continue;
         }
         if (!it->is_regular_file(type_ec) || type_ec) continue;
+        const AssetKind kind = asset::asset_kind_from_extension(it->path());
+        if (!may_match(q, kind)) continue;
         if (it->is_symlink(type_ec)) {
             std::error_code link_ec;
             const fs::path target = fs::canonical(it->path(), link_ec);
             if (link_ec || core::relative_inside(canon_root, target).empty()) continue;
         }
+        std::string rel = core::path_to_generic_utf8(it->path().lexically_relative(root));
+        if (!glob_ok(q, it->path(), rel)) continue;
         std::error_code size_ec;
         const std::uintmax_t bytes = it->file_size(size_ec);
-        const std::string rel = core::path_to_generic_utf8(it->path().lexically_relative(root));
-        consider(q, it->path(), rel, size_ec ? 0 : bytes, out);
+        out.push_back({std::move(rel), it->path(), kind, size_ec ? 0 : bytes});
     }
+    return true;
+}
+
+// Content checks within the call's budget: .json -> scene / data, glTF ->
+// animation count (and `animation` when it has no meshes). Past the budget,
+// or when a file's prefix does not settle it, the extension kind stands.
+struct Checker {
+    std::size_t budget = k_sniff_budget;
+    std::size_t unchecked = 0;
+
+    [[nodiscard]] bool afford(const Candidate& c) {
+        const std::size_t need = static_cast<std::size_t>(std::min<std::uintmax_t>(c.bytes, k_sniff_prefix_bytes));
+        if (need > budget) {
+            ++unchecked;
+            return false;
+        }
+        return true;
+    }
+    void spend(std::size_t read) { budget -= std::min(read, budget); }
+};
+
+struct Classified {
+    AssetKind                  kind = AssetKind::other;
+    std::optional<std::size_t> animations;
+};
+
+[[nodiscard]] Classified classify(const Query& q, const Candidate& c, Checker& checker) {
+    Classified out{c.kind, std::nullopt};
+    const bool check_json = c.kind == AssetKind::data &&
+                            (!q.kind || *q.kind == AssetKind::scene || *q.kind == AssetKind::data);
+    const bool check_gltf = c.kind == AssetKind::model &&
+                            (!q.kind || *q.kind == AssetKind::model || *q.kind == AssetKind::animation);
+    if ((!check_json && !check_gltf) || !checker.afford(c)) return out;
+    std::size_t read = 0;
+    if (check_json) {
+        const std::optional<bool> scene = sniff_scene_json(c.path, k_sniff_prefix_bytes, read);
+        if (!scene) ++checker.unchecked;
+        if (scene.value_or(false)) out.kind = AssetKind::scene;
+    } else if (const std::optional<GltfCounts> counts = sniff_gltf(c.path, k_sniff_prefix_bytes, read)) {
+        out.animations = counts->animations;
+        if (counts->animations > 0 && counts->meshes == 0) out.kind = AssetKind::animation;
+    } else {
+        ++checker.unchecked;
+    }
+    checker.spend(read);
+    return out;
+}
+
+[[nodiscard]] bool matches(const Query& q, const Candidate& c, const Classified& k) {
+    if (!q.kind) return true;
+    // "model" lists every glTF; "animation" those that carry animations.
+    if (*q.kind == AssetKind::model) return c.kind == AssetKind::model;
+    if (*q.kind == AssetKind::animation) return c.kind == AssetKind::model && k.animations.value_or(0) > 0;
+    return *q.kind == k.kind;
 }
 
 [[nodiscard]] std::string kind_names() {
@@ -272,14 +200,38 @@ RpcResult asset_list(Context& ctx, const Json& params) {
         }
     }
 
-    Listing listing;
-    for (const fs::path& dir : dirs) walk(q, root, canon_root, dir, listing);
-    std::sort(listing.assets.begin(), listing.assets.end(),
-              [](const Json& a, const Json& b) { return a["path"] < b["path"]; });
+    // Walk (stat only), sort by path, then classify in path order and stop
+    // at `limit`: a truncated listing is the first `limit` matches by path on
+    // every machine, and content checks stop with it.
+    std::vector<Candidate> candidates;
+    std::size_t visited = 0;
+    bool truncated = false;
+    for (const fs::path& dir : dirs) {
+        if (!walk(q, root, canon_root, dir, visited, candidates)) {
+            truncated = true;
+            break;
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Candidate& a, const Candidate& b) { return a.rel < b.rel; });
+    Checker checker;
+    Json assets = Json::array();
+    for (const Candidate& c : candidates) {
+        const Classified k = classify(q, c, checker);
+        if (!matches(q, c, k)) continue;
+        if (assets.size() == q.limit) {
+            truncated = true;
+            break;
+        }
+        Json entry{{"path", c.rel}, {"kind", std::string(asset::asset_kind_name(k.kind))}, {"bytes", c.bytes}};
+        if (k.animations) entry["animations"] = *k.animations;
+        assets.push_back(std::move(entry));
+    }
     Json searched = Json::array();
     for (const fs::path& d : dirs) searched.push_back(core::path_to_generic_utf8(d.lexically_relative(root)));
-    Json out{{"assets", std::move(listing.assets)}, {"searched", std::move(searched)}};
-    if (listing.truncated) out["truncated"] = true;
+    Json out{{"assets", std::move(assets)}, {"searched", std::move(searched)}};
+    if (truncated) out["truncated"] = true;
+    if (checker.unchecked > 0) out["unchecked"] = checker.unchecked;
     return out;
 }
 
@@ -289,7 +241,7 @@ void register_asset_list_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_method("asset.list",
                       "Project assets by kind: {kind?: model|animation|texture|hdri|audio|scene|data|"
                       "shader|script|lut|font|text|other|any, under?, glob?, limit?=1000} -> "
-                      "{assets: [{path, kind, bytes, animations?}], searched, truncated?}.",
+                      "{assets: [{path, kind, bytes, animations?}], searched, truncated?, unchecked?}.",
                       [ctx](const Json& p) { return asset_list(*ctx, p); });
 }
 

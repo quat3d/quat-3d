@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "engine/asset/asset_kind.hpp"
+#include "remote/world/asset_sniff.hpp"
 #include "remote/world_fixture.hpp"
 #include "support/temp_dir.hpp"
 
@@ -123,9 +124,15 @@ TEST_F(AssetList, FiltersByKindFolderAndGlob) {
     EXPECT_EQ(paths({{"glob", "assets/**.gltf"}}), Json::array({"assets/anim/walk.gltf", "assets/meshes/rig.gltf"}));
     EXPECT_EQ(paths({{"glob", "?it.wav"}}), Json::array({"assets/audio/hit.wav"}));
 
+    // A truncated listing is the first `limit` matches by path, whatever
+    // order the filesystem walks in.
+    const Json all = ok("asset.list");
     const Json limited = ok("asset.list", {{"limit", 2}});
-    EXPECT_EQ(limited["assets"].size(), 2U);
+    ASSERT_EQ(limited["assets"].size(), 2U);
     EXPECT_EQ(limited["truncated"], true);
+    EXPECT_EQ(limited["assets"][0]["path"], all["assets"][0]["path"]);
+    EXPECT_EQ(limited["assets"][1]["path"], all["assets"][1]["path"]);
+    EXPECT_FALSE(ok("asset.list", {{"limit", static_cast<int>(all["assets"].size())}}).contains("truncated"));
 }
 
 TEST_F(AssetList, RefusesBadParametersAndEscapes) {
@@ -149,6 +156,69 @@ TEST_F(AssetList, RefusesBadParametersAndEscapes) {
     ASSERT_FALSE(ec) << ec.message();
     EXPECT_EQ(find(ok("asset.list", {{"kind", "texture"}}), "assets/textures/link.png"), nullptr);
 #endif
+}
+
+// Review of #286: content checks read a bounded prefix with an early-exit
+// SAX parse, and the call has a budget; what a prefix cannot settle keeps its
+// extension kind and is counted as `unchecked`.
+TEST_F(AssetList, ContentChecksAreBounded) {
+    namespace w = engine::remote::world;
+    const std::string padding(3U << 20, 'x'); // 3 MiB string value
+    put("scenes/big_scene.json", R"({"entities": [], "notes": ")" + padding + R"("})");
+    put("scenes/late_scene.json", R"({"notes": ")" + padding + R"(", "entities": []})");
+
+    std::size_t read = 0;
+    EXPECT_EQ(w::sniff_scene_json(project.path() / "scenes/big_scene.json", w::k_sniff_prefix_bytes, read), true);
+    EXPECT_LE(read, w::k_sniff_prefix_bytes) << "stops reading at the prefix";
+    read = 0;
+    EXPECT_EQ(w::sniff_scene_json(project.path() / "scenes/late_scene.json", w::k_sniff_prefix_bytes, read),
+              std::nullopt)
+        << "not settled within the prefix";
+    EXPECT_LE(read, w::k_sniff_prefix_bytes);
+    read = 0;
+    EXPECT_EQ(w::sniff_scene_json(project.path() / "assets/input/actions.json", w::k_sniff_prefix_bytes, read),
+              false);
+
+    // glTF: counts settle once both arrays closed, before a huge buffer.
+    put("assets/meshes/embedded.gltf", R"({"meshes": [{}, {}], "animations": [{}], "buffers": [{"uri": ")" +
+                                           padding + R"("}]})");
+    read = 0;
+    const auto counts = w::sniff_gltf(project.path() / "assets/meshes/embedded.gltf", w::k_sniff_prefix_bytes, read);
+    ASSERT_TRUE(counts.has_value());
+    EXPECT_EQ(counts->meshes, 2U);
+    EXPECT_EQ(counts->animations, 1U);
+    EXPECT_LE(read, w::k_sniff_prefix_bytes);
+    read = 0;
+    EXPECT_EQ(w::sniff_gltf(project.path() / "assets/textures/bark.PNG", w::k_sniff_prefix_bytes, read), std::nullopt)
+        << "not glTF";
+
+    const Json scenes = ok("asset.list", {{"under", "scenes"}});
+    const auto kind_of = [&scenes](const std::string& path) {
+        for (const Json& a : scenes["assets"]) {
+            if (a["path"] == path) return a["kind"].get<std::string>();
+        }
+        return std::string("<missing>");
+    };
+    EXPECT_EQ(kind_of("scenes/big_scene.json"), "scene");
+    EXPECT_EQ(kind_of("scenes/late_scene.json"), "data") << "unsettled: the extension kind stands";
+    EXPECT_EQ(scenes["unchecked"], 1);
+}
+
+TEST(AssetGlob, SegmentsAndGlobstar) {
+    using engine::remote::world::glob_match;
+    EXPECT_TRUE(glob_match("*.png", "a.png"));
+    EXPECT_FALSE(glob_match("*.png", "a/b.png")) << "* stays in a folder";
+    EXPECT_TRUE(glob_match("assets/**/rock*.glb", "assets/rock_01.glb")) << "**/ matches no folder";
+    EXPECT_TRUE(glob_match("assets/**/rock*.glb", "assets/nature/big/rock.glb"));
+    EXPECT_FALSE(glob_match("assets/**/rock*.glb", "assets/nature/stone.glb"));
+    EXPECT_TRUE(glob_match("**/x.png", "x.png"));
+    EXPECT_TRUE(glob_match("**", "a/b/c"));
+    EXPECT_TRUE(glob_match("a**b", "a/x/b"));
+    EXPECT_TRUE(glob_match("?it.wav", "hit.wav"));
+    EXPECT_FALSE(glob_match("?it.wav", "/it.wav"));
+    EXPECT_TRUE(glob_match("", ""));
+    EXPECT_FALSE(glob_match("", "a"));
+    EXPECT_FALSE(glob_match("abc", "ab"));
 }
 
 TEST(AssetKinds, OneTableForTheBrowserAndAssetList) {

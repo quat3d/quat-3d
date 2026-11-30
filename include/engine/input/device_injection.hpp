@@ -50,7 +50,9 @@ public:
     void clear(Device device);
 
     // Overlays the live injections on `state` and counts their frames down.
-    // A gamepad injection makes the gamepad read as connected.
+    // A gamepad injection makes the gamepad read as connected; a keyboard /
+    // mouse injection clears keyboard_blocked / pointer_blocked for that
+    // frame, so UI focus (an editor text field) does not swallow it.
     void apply(DeviceState& state);
 
     [[nodiscard]] std::size_t active() const { return entries_.size(); }

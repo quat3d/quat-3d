@@ -157,8 +157,10 @@ Details the contract leaves open, as implemented:
   under the source's parent unless `parent` is given (`null`: the root),
   keeping its world placement; `position` then sets its world position. The
   source tree is read before anything is created, so a parent inside the
-  source's own subtree is fine. References between entities (a joint's
-  `target`) still name the originals. Allowed in `scene.batch` (`"@N"`).
+  source's own subtree is fine. A joint whose `target` is in the copied
+  tree (a door hinged to its frame, a chain) is retargeted to the copy of
+  that entity; joints to entities outside the tree (a wall) keep their
+  target. Allowed in `scene.batch` (`"@N"`).
 - **`environment.get`**: `sun` is `null` when the scene has no directional
   light (`environment.set {sun}` then creates one named `sun`); `clouds` is
   `null` when the engine has no renderer settings (tests, headless tools). The
@@ -255,9 +257,16 @@ Details the contract leaves open, as implemented:
   its `animations` count and is an `animation` when it has animations and no
   meshes. `kind: "model"` returns every glTF, `kind: "animation"` every glTF
   with an animation. `glob` matches file names when it has no `/`, else
-  project-relative paths (`*` and `?` within a folder, `**` across). Hidden
-  entries and symlinks leading out of the project are skipped; `truncated`
-  means more than `limit` matched (or the walk hit 200000 entries).
+  project-relative paths (`*` and `?` within a folder, `**` across, `**/`
+  also matching no folder). Hidden entries and symlinks leading out of the
+  project are skipped. The content checks run on the frame thread, so they
+  are bounded: each reads at most the first 1 MiB of a file (a .glb's JSON
+  chunk) with a SAX parse that stops once the answer is known, and one call
+  reads at most 32 MiB in all; a file the check cannot settle keeps its
+  extension kind (`data`, `model` without `animations`) and is counted in
+  `unchecked`. Matches are taken in path order, so a `truncated` listing
+  (more than `limit` matched, or the walk hit 200000 entries) is the first
+  `limit` by path on every machine.
 - **`input.inject_device`** (issue #276) drives the raw device state that
   scripts read (`input.key`, `input.mouse_delta`, `input.gamepad_axis`, ...)
   and the action bindings evaluate. `keyboard` takes a `key` name; `mouse` a
@@ -272,7 +281,9 @@ Details the contract leaves open, as implemented:
   "pressed", later ones held and the frame after the last "released" — as
   for real input. Re-injecting the same key or axis replaces it; `clear`
   drops every injection (of one `device` when given) and the next frame
-  reads the real devices. Names are those of [`input.md`](input.md).
+  reads the real devices. While a keyboard (mouse) injection is live the
+  frame's `keyboard_blocked` (`pointer_blocked`) is cleared, so editor UI
+  focus does not swallow it. Names are those of [`input.md`](input.md).
   **`asset.spawn_model`**: a model with several root nodes is grouped under a
   new entity (named `name`, else the file stem) when `name`, `parent` or
   `components` are given, so they apply to the model as a whole.
@@ -457,7 +468,7 @@ values. Unknown fields are errors (they name the known fields).
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |
 | `input.context` | `{push: name}` or `{pop: name}` | `{contexts, stack}` |
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}}` | `{mime:"image/png", width, height, data:<base64>}` |
-| `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?}` |
+| `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids]}` |
 | `sim.play` / `sim.stop` | — | `{playing}` |

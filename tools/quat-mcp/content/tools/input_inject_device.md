@@ -5,6 +5,6 @@ Press keys, click or move the mouse, or push gamepad buttons and sticks for some
 - `{"device": "gamepad", "axis": "left_y", "value": -1, "frames": 60}` pushes the left stick forward (y down is positive); `{"device": "gamepad", "button": "south"}` presses A. A gamepad injection makes the gamepad read as connected.
 - `"value": false` holds a key or button released for those frames, overriding the real device.
 
-It reads exactly like real input: the first frame is "pressed", the following ones "held", and the frame after the last one "released". Injecting the same key or axis again replaces the earlier injection. `{"clear": true}` stops every injection (`"device"` limits it to one device); the next frame reads the real devices again.
+Injected keys and mouse input are read even while the editor UI has focus (a text field the user was typing in, a panel under the pointer), which would otherwise swallow them. It reads exactly like real input: the first frame is "pressed", the following ones "held", and the frame after the last one "released". Injecting the same key or axis again replaces the earlier injection. `{"clear": true}` stops every injection (`"device"` limits it to one device); the next frame reads the real devices again.
 
 Run the simulation (`sim_play`) and check the effect with `debug_watch`, `debug_log` or `screenshot`.

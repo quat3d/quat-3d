@@ -7,6 +7,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 
+#include "engine/core/event_ring.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/scene_snapshot.hpp"
 #include "remote/world_fixture.hpp"
 
@@ -154,6 +156,63 @@ TEST_F(SceneDuplicate, RunsInsideBatchesWithBackReferences) {
     EXPECT_EQ(name(third), "tree 3");
     EXPECT_FLOAT_EQ(reg().get<s::Transform>(third).world[3].x, 4.0F);
     EXPECT_EQ(child_count(third), 1U) << "the leaf came along twice";
+}
+
+// Review of #286: a joint inside the copied tree connects the copies; a
+// joint to an entity outside it keeps its target.
+TEST_F(SceneDuplicate, JointsInsideTheTreeConnectTheCopies) {
+    const entt::entity wall = scene.create_entity("wall");
+    const entt::entity doorway = scene.create_entity("doorway");
+    const entt::entity frame = scene.create_entity("frame");
+    const entt::entity door = scene.create_entity("door");
+    const entt::entity bell = scene.create_entity("bell");
+    ASSERT_TRUE(scene.set_parent(frame, doorway));
+    ASSERT_TRUE(scene.set_parent(door, doorway));
+    ASSERT_TRUE(scene.set_parent(bell, doorway));
+    auto& hinge = reg().emplace<s::Joint>(door);
+    hinge.type = s::JointType::hinge;
+    hinge.target = frame;
+    hinge.constraint = 5U; // as if play mode had built it
+    reg().emplace<s::Joint>(bell).target = wall;
+    reg().get<s::Joint>(bell).constraint = 6U;
+
+    const Json out = ok("scene.duplicate", {{"entity", "doorway"}, {"position", {10, 0, 0}}});
+    ASSERT_EQ(out["ids"].size(), 4U);
+    const entt::entity copy = entity(out["id"]);
+    const auto& kids = reg().get<s::Children>(copy).entities;
+    ASSERT_EQ(kids.size(), 3U);
+    const entt::entity frame_copy = kids[0];
+    const entt::entity door_copy = kids[1];
+    const entt::entity bell_copy = kids[2];
+    EXPECT_EQ(name(door_copy), "door");
+
+    EXPECT_EQ(reg().get<s::Joint>(door_copy).target, frame_copy) << "hinged to the copied frame";
+    EXPECT_EQ(reg().get<s::Joint>(door_copy).constraint, s::Joint{}.constraint);
+    EXPECT_EQ(reg().get<s::Joint>(bell_copy).target, wall) << "outside the tree: unchanged";
+    EXPECT_EQ(reg().get<s::Joint>(bell_copy).constraint, s::Joint{}.constraint);
+    // The originals are untouched.
+    EXPECT_EQ(reg().get<s::Joint>(door).target, frame);
+    EXPECT_EQ(reg().get<s::Joint>(door).constraint, 5U);
+    EXPECT_EQ(reg().get<s::Joint>(bell).target, wall);
+}
+
+// Review of #286: descendant copies are created under their copied parent,
+// so the source tree is never re-parented through (no change-log events on
+// the originals).
+TEST_F(SceneDuplicate, SourceTreeIsNotTouched) {
+    build_tree();
+    auto* log = s::change_log(reg());
+    ASSERT_NE(log, nullptr) << "Scene attaches a change log";
+    engine::core::EventRing ring;
+    (void)log->flush(ring, 0.0);
+    const std::uint64_t mark = ring.last_seq();
+
+    ok("scene.duplicate", {{"entity", entt::to_integral(lid)}});
+    (void)log->flush(ring, 0.0);
+    for (const engine::core::Event& ev : ring.query(mark, 1000).events) {
+        EXPECT_NE(ev.entity_a, entt::to_integral(lid)) << "the source lid was reported changed";
+        EXPECT_NE(ev.entity_a, entt::to_integral(handle)) << "the source handle was reported changed";
+    }
 }
 
 TEST(DuplicateTree, BudgetAndInvalidSource) {

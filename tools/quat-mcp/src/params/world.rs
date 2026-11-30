@@ -205,7 +205,7 @@ pub struct AssetListParams {
     pub under: Option<String>,
     /// Glob on the path: without a '/', it matches file names ("*.wav");
     /// with one, project-relative paths ("assets/*/*.png"). `*` and `?` stay
-    /// within a folder, `**` crosses folders.
+    /// within a folder, `**` crosses folders (`**/` also matches none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glob: Option<String>,
     /// Most entries to return (1..10000, default 1000).
