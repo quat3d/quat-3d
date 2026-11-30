@@ -263,6 +263,22 @@ glm::vec3 ground_radiance(const CloudLayerGpu& l, const glm::vec3& sky, float sk
                                                               std::numbers::pi_v<float>));
 }
 
+float class_weight(float texel_km, float pixel_km) {
+    const auto is_sky = [](float km) { return km >= 0.5F * k_cloud_sky_limit_km; };
+    const bool ts = is_sky(texel_km);
+    const bool ps = is_sky(pixel_km);
+    if (ts || ps) return ts == ps ? 1.0F : 0.0F;
+    const float rel = std::abs(texel_km - pixel_km) / std::max(pixel_km, 1e-3F);
+    return saturate(1.0F - rel / k_cloud_class_range);
+}
+
+glm::vec4 class_tap_weights(glm::vec2 f, glm::vec4 tap_km, float pixel_km) {
+    glm::vec4 w{(1.0F - f.x) * (1.0F - f.y), f.x * (1.0F - f.y), (1.0F - f.x) * f.y, f.x * f.y};
+    for (int k = 0; k < 4; ++k) w[k] *= class_weight(tap_km[k], pixel_km);
+    const float sum = w.x + w.y + w.z + w.w;
+    return sum > 1e-4F ? w / sum : glm::vec4(0.0F);
+}
+
 } // namespace cloud_reference
 
 } // namespace engine::renderer

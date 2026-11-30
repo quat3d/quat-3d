@@ -72,6 +72,23 @@ glm::mat4 look_pose(const glm::vec3& pos, const glm::vec3& fwd) {
 
 } // namespace
 
+FlyInputGate editor_fly_gate(bool editor_active, bool text_input, bool looking,
+                             bool character_mode, bool viewport_hovered) {
+    const bool typing = text_input && !looking;
+    FlyInputGate gate;
+    gate.wasd = !typing && (!editor_active || looking || character_mode);
+    gate.arrows = !typing && (!editor_active || looking || viewport_hovered);
+    return gate;
+}
+
+bool editor_camera_accepts_clicks(bool editor_active, bool looking, bool viewport_hovered) {
+    return !editor_active || looking || viewport_hovered;
+}
+
+bool editor_keyboard_captured(bool text_input, bool looking) {
+    return text_input && !looking;
+}
+
 FlyAxes fly_axes(const engine::input::DeviceState& device, FlyInputGate gate) {
     FlyAxes out;
     out.forward = axis(device, gate.wasd, key::w, key::s) + axis(device, gate.arrows, key::up, key::down);

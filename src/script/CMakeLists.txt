@@ -11,15 +11,7 @@ add_library(engine_script STATIC
     lua_vm.cpp
     lua_bind.cpp
     lua_json.cpp
-    script_api_math.cpp
-    script_api_entity.cpp
-    script_api_scene.cpp
-    script_api_services.cpp
-    script_api_terrain.cpp
-    script_api_input.cpp
     script_api_modules.cpp
-    script_api_season.cpp
-    script_api_spline.cpp
     script_source.cpp
     script_runtime.cpp
     script_files.cpp)
@@ -29,3 +21,15 @@ target_link_libraries(engine_script PRIVATE sol2::sol2 quat3d_deps::lua)
 target_include_directories(engine_script SYSTEM PRIVATE ${LUA_INCLUDE_DIR})
 target_include_directories(engine_script PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 target_compile_definitions(engine_script PRIVATE SOL_NO_EXCEPTIONS=1 SOL_ALL_SAFETIES_ON=1)
+# The Lua API groups (ROADMAP S9.7): one file per group in api/, each defining
+# engine::script::detail::register_<file stem>(LuaVm&, ApiContext&). The
+# group table is generated from the directory: a new group is a new file.
+target_include_directories(engine_script PRIVATE ${PROJECT_SOURCE_DIR}/src)
+quat_generate_registration(engine_script
+    DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/api
+    PATTERN   "*.cpp"
+    TEMPLATE  ${CMAKE_CURRENT_SOURCE_DIR}/script_api_groups.cpp.in
+    OUTPUT    ${CMAKE_CURRENT_BINARY_DIR}/generated/script_api_groups.cpp
+    DECLARE   "void register_@NAME@(LuaVm& vm, ApiContext& ctx)"
+    CALL      "        groups.push_back(ApiGroup{\"@NAME@\", &register_@NAME@})"
+    INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/src)

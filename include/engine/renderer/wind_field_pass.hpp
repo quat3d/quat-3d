@@ -47,14 +47,17 @@ inline constexpr std::uint32_t wind_field_resolution = 128;
 inline constexpr float         wind_field_texel_m = 2.0F; // 256 m around the camera
 inline constexpr VkFormat      wind_field_format = VK_FORMAT_R16G16B16A16_SFLOAT;
 
-// Mirrors WindFieldGpu in lib/wind_common.slang (push constants, 64 bytes).
+// Mirrors WindFieldGpu in lib/wind_common.slang (push constants, 112 bytes).
 struct WindFieldGpu {
-    glm::vec4 flow{0.0F};   // xy unit heading (XZ), z mean speed, w gustiness
-    glm::vec4 layers{0.0F}; // turbulence, gust offset, swirl offset, swirl phase
-    glm::vec4 scales{0.0F}; // 1 / gust along, 1 / gust across, 1 / swirl cell, -
-    glm::vec4 grid{0.0F};   // world XZ of texel (0, 0)'s corner, texel size m, -
+    glm::vec4 flow{0.0F};      // xy unit heading (XZ), z mean speed, w gustiness
+    glm::vec4 layers{0.0F};    // turbulence, swirl offset x / z (cells), swirl phase
+    glm::vec4 lattice_a{0.0F}; // gust lattice fading out: heading xy, offset zw
+    glm::vec4 lattice_b{0.0F}; // gust lattice fading in
+    glm::vec4 blend{0.0F};     // weight of lattice b, its variance-preserving norm, -, -
+    glm::vec4 scales{0.0F};    // 1 / gust along, 1 / gust across, 1 / swirl cell, -
+    glm::vec4 grid{0.0F};      // world XZ of texel (0, 0)'s corner, texel size m, -
 };
-static_assert(sizeof(WindFieldGpu) == 64, "must match lib/wind_common.slang WindFieldGpu");
+static_assert(sizeof(WindFieldGpu) == 112, "must match lib/wind_common.slang WindFieldGpu");
 
 // The push constants for `params` on a texture whose texel (0, 0) corner sits
 // at world `corner_xz` with `texel_m` texels.

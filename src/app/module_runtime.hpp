@@ -8,9 +8,11 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <memory>
 
 #include <nlohmann/json.hpp>
 
+#include "engine/game/dynamic_meshes.hpp"
 #include "engine/game/module_set.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/script/module_bind.hpp"
@@ -24,6 +26,9 @@ class Actions;
 namespace engine::physics {
 class PhysicsWorld;
 }
+namespace engine::scene {
+class DynamicMeshStore;
+}
 
 namespace quat::app {
 
@@ -33,6 +38,10 @@ public:
     // actions, `assets` the application's asset manager.
     void bind(const engine::game::ModuleSet* modules, engine::input::Actions* actions,
               engine::asset::AssetManager* assets, std::filesystem::path project_root);
+    // The renderer's dynamic mesh store (R23.2; null: none), handed to
+    // systems in Services::dynamic_meshes through its stable view
+    // (engine/game/dynamic_meshes.hpp).
+    void set_dynamic_meshes(engine::scene::DynamicMeshStore* store);
     [[nodiscard]] const engine::game::ModuleSet* modules() const { return modules_; }
     [[nodiscard]] bool active() const { return modules_ != nullptr && !modules_->empty(); }
 
@@ -55,6 +64,7 @@ private:
     const engine::game::ModuleSet* modules_ = nullptr;
     engine::input::Actions*        actions_ = nullptr;
     engine::asset::AssetManager*   assets_ = nullptr;
+    std::unique_ptr<engine::game::DynamicMeshes> dynamic_meshes_;
     std::filesystem::path          project_root_;
 };
 

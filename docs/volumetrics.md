@@ -74,11 +74,25 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   sunsets redden and a full moon lights the clouds at night.
 - **Rendering**: the march runs at a quarter of the pixels (half width x
   half height) with adaptive steps (coarse through empty space, fine in a
-  cloud) and a per-frame jittered start; the temporal pass reprojects last
+  cloud) and a per-frame jittered start (a spatially white per-texel value
+  advanced along the golden-ratio sequence each frame, Roberts 2018:
+  interleaved gradient noise's row structure printed stripes on a smooth
+  cloud seen at a grazing angle, which the history clamp kept); the
+  temporal pass reprojects last
   frame's result through the camera motion and the wind drift and blends,
   so a still view converges to a clean image. The composite upsamples it
   over the lit image (the sun's disc is dimmed by the real transmittance)
-  with the aerial perspective in front of the clouds. The march starts at
+  with the aerial perspective in front of the clouds. The upsample is
+  depth-aware (`lib/cloud_upsample.slang`, #157): each cloud texel stores
+  the scene distance its march stopped at (the open sky, or the farthest
+  surface of its 2x2 block) as its depth class, and a full-resolution pixel
+  takes only the bilinear taps of its own class (joint bilateral, Kopf et
+  al. 2007), else the nearest texel of its class in the 3x3 around it. A
+  silhouette against a cloud is therefore not outlined by texels that
+  marched to the mountain (no cloud). The temporal pass weights its four
+  bilinear history taps the same way (a lookup half a texel from a
+  silhouette takes the matching texel alone) and rejects the history when
+  none matches, so a moving silhouette leaves no trail. The march starts at
   the camera's altitude (at least the sky's 200 m view height), so a camera
   in the layer is surrounded by cloud and one above it looks down on the
   tops.
@@ -310,6 +324,13 @@ froxel.
   snow albedo.
 - `tests/render/volumetric_clouds_ground_test.cpp`: cumulus bases over snow
   are brighter and less blue than over a black ground.
+- `tests/render/volumetric_clouds_silhouette_test.cpp`: a wall in front of a
+  cloud deck: the pixels along its silhouette (edge on and inside a 2x2
+  block) match the view without the wall (sky side) and without clouds
+  (wall side), uncovered sky drops the wall's history, and a history
+  lookup half a texel from the edge keeps its class.
+  `tests/renderer/cloud_upsample_test.cpp`: the depth classes and the
+  class-weighted tap weights.
 - `tests/render/volumetric_clouds_test.cpp`: clouds appear where coverage
   puts them, a static camera converges, bit-identical runs (fixed dt),
   coverage / overcast ordering.

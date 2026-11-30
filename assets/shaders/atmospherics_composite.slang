@@ -5,8 +5,9 @@
 //   1. aerial perspective (opaque pixels; Hillaire 2020's froxel volume at
 //      the pixel's distance) — the sky already holds its own;
 //   2. the volumetric clouds (quarter resolution, temporally accumulated,
-//      upsampled bilinearly; only where the clouds' depth is in front of
-//      the pixel);
+//      upsampled from the texels of the pixel's depth class: the joint
+//      bilateral upsample of lib/cloud_upsample.slang; only where the
+//      clouds' depth is in front of the pixel);
 //   3. the exponential height fog beyond the froxel grid's range, in closed
 //      form (lit by the ambient and the unshadowed sun) — on sky pixels only
 //      when the aerial perspective volume integrates it for surfaces (R27.4);
@@ -17,6 +18,7 @@
 
 import aerial_perspective;
 import atmosphere;
+import cloud_upsample;
 import fog;
 import hdr; // hdr_store
 import media;
@@ -32,7 +34,7 @@ ConstantBuffer<Atmospherics> g_comp;
 [format("rgba16f")] RWTexture2D<float4> g_hdr;
 Texture2D    g_depth;
 Texture2D    g_cloud;       // rgb luminance (sky units), a transmittance
-Texture2D    g_cloud_depth; // km
+Texture2D    g_cloud_depth; // r cloud depth (km), g depth class (km)
 Texture3D    g_ap;
 Texture3D    g_fog;
 TextureCube  g_irradiance;
@@ -70,6 +72,59 @@ void sky_fog_main(uint3 tid : SV_DispatchThreadID) {
     float3 dir = sky_ray(uv);
     g_sky_fog_out[tid.xy] = media_fog_over_sky_terms(g_comp.media, g_ap, g_irradiance,
                                                      g_transmittance, g_linear, uv, dir);
+}
+
+// The clouds at screen `uv` for a pixel whose scene lies at `pixel_km`
+// (CLOUD_SKY_LIMIT_KM for the sky): the bilinear taps weighted by their
+// class match, or, where none of them matches, the nearest texel of the
+// pixel's class in the 3x3 around it; if the neighbourhood holds none (a
+// surface thinner than a cloud texel), the nearest texel, which the
+// depth test of the caller then keeps only in front of the surface.
+// Returns rgb luminance and transmittance (a), and the cloud depth (km) in
+// `cloud_km`.
+float4 sample_clouds(float2 uv, float pixel_km, out float cloud_km) {
+    uint cw = 0;
+    uint ch = 0;
+    g_cloud.GetDimensions(cw, ch);
+    int2 size = int2(cw, ch);
+    float2 p = uv * float2(size) - 0.5;
+    int2 i0 = int2(floor(p));
+    float2 f = p - float2(i0);
+    int2 t[4];
+    float4 tap_km;
+    float4 tap_depth;
+    for (int k = 0; k < 4; ++k) {
+        t[k] = clamp(i0 + int2(k & 1, k >> 1), int2(0, 0), size - 1);
+        float2 dc = g_cloud_depth.Load(int3(t[k], 0)).rg;
+        tap_depth[k] = dc.r;
+        tap_km[k] = dc.g;
+    }
+    float4 w = cloud_class_tap_weights(f, tap_km, pixel_km);
+    if (any(w > 0.0)) {
+        float4 c = float4(0.0, 0.0, 0.0, 0.0);
+        for (int k = 0; k < 4; ++k) c += w[k] * g_cloud.Load(int3(t[k], 0));
+        cloud_km = dot(w, tap_depth);
+        return c;
+    }
+    int2 centre = clamp(int2(floor(uv * float2(size))), int2(0, 0), size - 1);
+    int2 best = centre;
+    float best_w = 0.0;
+    float best_d2 = 1.0e9;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            int2 t = clamp(centre + int2(x, y), int2(0, 0), size - 1);
+            float w = cloud_class_weight(g_cloud_depth.Load(int3(t, 0)).g, pixel_km);
+            float2 d = (float2(t) + 0.5) - uv * float2(size);
+            float d2 = dot(d, d);
+            if (w > best_w || (w == best_w && w > 0.0 && d2 < best_d2)) {
+                best = t;
+                best_w = w;
+                best_d2 = d2;
+            }
+        }
+    }
+    cloud_km = g_cloud_depth.Load(int3(best, 0)).r;
+    return g_cloud.Load(int3(best, 0));
 }
 
 [shader("compute")]
@@ -112,10 +167,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float4 c = float4(0.0, 0.0, 0.0, 1.0);
     float cloud_m = fog_t1;
     if (g_comp.media.flags.y > 0.5) {
-        float cloud_km = g_cloud_depth.SampleLevel(g_linear, uv, 0.0).r;
+        float cloud_km = 0.0;
+        float4 cs = sample_clouds(uv, sky ? CLOUD_SKY_LIMIT_KM : dist * 0.001, cloud_km);
         if (sky || cloud_km * 1000.0 < dist) {
             cloud = true;
-            c = g_cloud.SampleLevel(g_linear, uv, 0.0);
+            c = cs;
             cloud_m = clamp(cloud_km * 1000.0, fog_t0, fog_t1);
         }
     }

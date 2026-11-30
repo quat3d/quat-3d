@@ -50,6 +50,34 @@ inline constexpr auto kParserExtensions = fastgltf::Extensions::KHR_materials_tr
                                           fastgltf::Extensions::EXT_meshopt_compression |
                                           fastgltf::Extensions::KHR_mesh_quantization;
 
+// Element limits for untrusted glTF files (issue #243). An accessor's `count`
+// is a number in the JSON: the loaders size arrays from it, and an
+// allocation that fails under -fno-exceptions aborts the process. Every
+// accessor is first checked against the bytes behind it (validate.cpp), but
+// an accessor with no bufferView is zero-filled and has no bytes to check, and
+// one accessor can be referenced by many primitives or samplers. So these
+// caps hold as well. With them, the CPU-side arrays one file can produce are
+// bounded: at most 768 MiB of vertices, 256 MiB of indices and 512 MiB of
+// animation keys. All are checked in validate_asset() before anything is
+// allocated.
+//
+// Any accessor's count.
+inline constexpr std::size_t k_max_accessor_elements = std::size_t{1} << 26;
+// An accessor with no bufferView (zero-filled, possibly with sparse
+// overrides; in practice morph-target deltas).
+inline constexpr std::size_t k_max_unbacked_accessor_elements = std::size_t{1} << 20;
+// Vertices over all primitives of one file (each is extracted once, and the
+// merged MeshData is their concatenation). This also keeps every base vertex
+// and vertex index within 32 bits.
+inline constexpr std::size_t k_max_vertices = std::size_t{1} << 24;
+// Triangle-list indices over all primitives of one file (a non-indexed
+// primitive counts its vertices). QUAT_mesh_lod levels are added to a mesh's
+// index buffer under the same limit (mesh_lod.cpp).
+inline constexpr std::size_t k_max_indices = std::size_t{1} << 26;
+// Animation sampler keys and values (input plus output counts) over all
+// samplers of one file.
+inline constexpr std::size_t k_max_animation_elements = std::size_t{1} << 25;
+
 // validate.cpp
 [[nodiscard]] std::expected<void, core::Error> validate_asset(const fastgltf::Asset& asset);
 // The `extras` of a glTF's materials, as minified JSON text ("" when a

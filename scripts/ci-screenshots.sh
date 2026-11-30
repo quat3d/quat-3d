@@ -96,6 +96,25 @@ SCENE_TABLE=(
   # and the haze reads.
   "vista-haze-noon|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T13:30:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective: open ranges receding into blue haze at midday under a cumulus deck 1 km above the camera, valley mist"
   "vista-haze-sunset|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T21:05:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective at sunset: warm haze toward the sun, layered ridges, cumulus above"
+  # Layered terrain material (R26): a meadow valley under scree, rock and
+  # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,
+  # side-lit by a low sun; and a fir forest on forest-floor ground (hashed alpha
+  # foliage, R26.3). The texture sets come from assets/terrain/layers.json
+  # (untextured layers fall back to their tinted colour).
+  "terrain-materials|40|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_materials.json|Terrain materials (R26.1): meadow valley floor, scree and rock flanks, snow above the snowline, dirt in wet gullies, side-lit to show the normal detail; GPU grass"
+  "terrain-forest|30|SCENE_TIMEOUT=900 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_WINDOW_SIZE=960x540 QUAT_SCENE=assets/scenes/terrain_forest.json|Fir forest on forest-floor terrain (R26.1 + hashed alpha foliage R26.3)|assets/showcase/cinematic/assets.json"
+  # Precipitation (R13.2), third-person camera behind a capsule character.
+  # storm-lightning forces a strike on its last frame (QUAT_STRIKE=<frame>:<seed>)
+  # so the capture shows the bolt and its flash.
+  "rain-third-person|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/rain_porch.json|Rain (R13.2): streaks, splashes and rippling puddles on the path; the roofed porch stays dry (rain-occlusion map)"
+  "snowfall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/snowfall.json|Snowfall (R13.2): tumbling flakes and snow puffs; no snow under the porch roof"
+  "storm-lightning|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/storm.json QUAT_STRIKE=30:3|Storm (R13.2): downpour in a gale, haze and far rain sheets, a lightning bolt and its flash (seed 3, frame 30)"
+  "procedural-village|24|QUAT_NO_UI=1 QUAT_DEMO=village|Runtime geometry (R23.2): swept garden wall, straight-skeleton gable / hip / spire roofs, extruded walls, seeded stones"
+  # R27.2: a streamed world from 1.7 km up — CDLOD near tiles blended into the
+  # far field out to the geometric horizon on a curved planet. Tiles
+  # synthesise on the GPU and the far levels on CPU workers, so it needs more
+  # frames than a single tile.
+  "horizon|60|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_horizon.json|Streamed terrain with the CDLOD far field to the geometric horizon on a curved planet, from 1.7 km up (R27.2)"
   # Terrain edits (G19.1): a plinth flattened into a hillside, a gravel apron,
   # a garden patch and a dirt path with the grass mask cleared and smoothed.
   "terrain-edits|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/terrain_edits.json|Terrain edits: flattened plinth, painted path and garden, grass mask over the slope fade"
@@ -105,13 +124,25 @@ SCENE_TABLE=(
   # and five simulated minutes of a 12-minute day are lived through first so
   # the surfaces show it. R25.2 turns the deciduous trees and the grass with
   # the season; snow masks on objects are R25.3.
-  # The sky draws WeatherState's cloud cover (R13.4) but not falling
-  # precipitation; the captions name the date and sun height the season
-  # drove, the vegetation and the ground's wetness and snow.
+  # The sky draws WeatherState's cloud cover (R13.4), and falling rain and
+  # snow are drawn (R13.2) whenever the season's weather has them. The
+  # captions name the date and sun height the season drove, the vegetation,
+  # what falls, and the ground's wetness and snow.
   "season-spring|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=spring QUAT_SEASON_SEED=29|Seasons: mid-spring (5 May; sun 43° up, south-east): fresh green grass and leaves, wet ground and puddles after rain"
   "season-summer|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=summer QUAT_SEASON_SEED=29|Seasons: midsummer (7 August; sun 42° up, south-east): full green canopies, dry ground"
-  "season-autumn|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=autumn QUAT_SEASON_SEED=29|Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, wet ground after showers"
-  "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, snow lying"
+  "season-autumn|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=autumn QUAT_SEASON_SEED=29|Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, a shower falling (R13.2) on wet ground and puddles"
+  "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, light snow falling (R13.2) on lying snow"
+  # R9.5: curve scatter (path stones, a hedge row with a gap at the tagged
+  # gate, topiary, flower bands with a mask cut-out at the well), a brushed
+  # wildflower patch kept off the path, moss on the wall top (surface).
+  "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)"
+)
+# Extra scripts/check_capture.py checks per scene: a render that runs but is
+# wrong fails the job (Capture checks step).
+declare -A CAPTURE_CHECKS=(
+  # The peaks keep their snow caps (issue #156): master's procedural splat
+  # shows ~3.5% snow-white pixels here, the regression 0.7%.
+  [mountain-forest]="--near-white 0.35,0.33,0.66,0.52,0.015"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")
@@ -168,6 +199,7 @@ ppm_width() {
 results="$OUT/results.tsv"
 summary="$OUT/summary.md"
 : >"$results"
+: >"$OUT/luma.tsv"
 {
   echo "## Screenshots"
   echo
@@ -229,15 +261,40 @@ for row in "${SCENE_TABLE[@]}"; do
       night) check_args+=(--min-ground-luma 2) ;;
       # Thresholds calibrated in tests/scripts/check_capture_test.py against
       # the frames #166 reported (keep in sync).
-      twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02) ;;
+      # #211 / #214: at twilight the showcase's emissive cube (a ~1 500 cd/m²
+      # lightbox; the box is around it in the showcase camera) glows as on
+      # master (halo 1.18, 26 % glare) without flooding the frame (a 10 800
+      # cd/m² sign: 63 % glare).
+      twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02
+                             --glow-box 0.156,0.361,0.375,0.694 --min-glow-peak 245
+                             --min-halo 1.10 --max-glare 0.40) ;;
+      # #142 / #211: the back-lit cinematic hero shot stays readable (master
+      # 114.7; an EV-driven dusk curve crushed it to 90.3).
+      cinematic) check_args+=(--min-mean-luma 100) ;;
+      # #211: daylight rows keep master's brightness whatever their
+      # reflectance (dark forest and foliage under a high sun): mean luma
+      # within 5 % of master 1b5927d9 (measured on #150's ea28cb15 renders,
+      # the same render code; #169's precipitation moved season-autumn 136 ->
+      # 128 and season-winter 141 -> 137). 928f4a23 darkened them 15-25 %.
+      mountain-forest) check_args+=(--min-mean-luma 125.9 --max-mean-luma 139.1) ;;
+      season-spring) check_args+=(--min-mean-luma 131.8 --max-mean-luma 145.7) ;;
+      season-summer) check_args+=(--min-mean-luma 125.6 --max-mean-luma 138.8) ;;
+      season-autumn) check_args+=(--min-mean-luma 121.3 --max-mean-luma 134.1) ;;
+      season-winter) check_args+=(--min-mean-luma 130.3 --max-mean-luma 144.0) ;;
       # Issue #222: no band over the distant horizon (fog or a ground term
       # composited over it); the sky's own brightening toward the horizon is
       # smooth. Calibrated in tests/scripts/check_capture_test.py.
       vista-haze-*) check_args+=(--max-horizon-step 40) ;;
     esac
-    if ! python3 "$ROOT/scripts/check_capture.py" "${check_args[@]}" "$ppm" >>"$log" 2>&1; then
+    # shellcheck disable=SC2206 # the checks are option words
+    [ -n "${CAPTURE_CHECKS[$name]:-}" ] && check_args+=(${CAPTURE_CHECKS[$name]})
+    if ! python3 "$ROOT/scripts/check_capture.py" --print-mean "${check_args[@]}" "$ppm" \
+        >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"
     fi
+    # Mean luma per row for the time-of-day order check after the loop.
+    mean="$(grep '^mean_luma ' "$log" | tail -n1 | cut -d' ' -f2)"
+    [ -n "$mean" ] && printf '%s\t%s\n' "$name" "$mean" >>"$OUT/luma.tsv"
     width="$(ppm_width "$ppm")" || width=0
     factor=1
     # Editor captures stay at full size: halved, the panels' text is
@@ -269,6 +326,18 @@ for row in "${SCENE_TABLE[@]}"; do
   fi
   echo "| \`$name\` | $status | ${elapsed} s | \`${scene_env:-(defaults)}\` |" >>"$summary"
 done
+
+# #211: the day must read as a day across rows (noon > sunrise, sunset >= twilight > night
+# in mean luma; scripts/check_capture_order.py, calibrated in
+# tests/scripts/check_capture_test.py). A failure is a bad capture of its own.
+if ! order_reason="$(python3 "$ROOT/scripts/check_capture_order.py" "$OUT/luma.tsv" 2>&1)"; then
+  status="bad capture: ${order_reason#check_capture_order: }"
+  printf '%s\t%s\t%s\t%s\n' "time-of-day-order" "$status" 0 \
+    "Mean luma must order noon > sunrise, sunset >= twilight > night" >>"$results"
+  echo "::error title=Screenshot time-of-day-order::$status"
+  echo "| \`time-of-day-order\` | $status | 0 s | — |" >>"$summary"
+  failed=1
+fi
 
 [ -n "$failures" ] && printf '%s\n' "$failures" >>"$summary"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$summary" >>"$GITHUB_STEP_SUMMARY"

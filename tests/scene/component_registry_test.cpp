@@ -127,6 +127,20 @@ TEST(ComponentRegistry, RefusesInvalidRegistrations) {
     read_only_addable.name = "read_only_addable";
     read_only_addable.writable = false;
     EXPECT_FALSE(registry.add(std::move(read_only_addable)));
+    // S9.7.2: without copy hooks Play/Stop and Duplicate would drop it.
+    for (const bool keep_snapshot : {false, true}) {
+        s::ComponentCodec no_copy = beacon_codec();
+        no_copy.name = "no_copy";
+        if (keep_snapshot) {
+            no_copy.duplicate = nullptr;
+        } else {
+            no_copy.snapshot = nullptr;
+        }
+        const auto refused = registry.add(std::move(no_copy));
+        ASSERT_FALSE(refused);
+        EXPECT_NE(refused.error().message.find("`snapshot` and `duplicate`"), std::string::npos)
+            << refused.error().message;
+    }
     EXPECT_EQ(registry.size(), 1U);
 }
 

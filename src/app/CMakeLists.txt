@@ -21,15 +21,20 @@ set(GAME_WORLD_SOURCES
     world_runtime.cpp
     module_runtime.cpp
     world_terrain_edits.cpp
+    world_terrain_far.cpp
     demo_scenes.cpp
     env_weather.cpp
     demo_season_env.cpp
     audio_runtime.cpp
     play_mode.cpp
     frame_sync.cpp
+    surface_health.cpp
+    swapchain_rebuild.cpp
     device_loss.cpp
     grass_runtime.cpp
     particle_runtime.cpp
+    precipitation_lightning.cpp
+    precipitation_runtime.cpp
     nav_bake.cpp
     input_runtime.cpp
     fly_camera.cpp
@@ -70,6 +75,7 @@ set(QUAT_APP_SOURCES
     volumetrics_runtime.cpp
     frame_renderer.cpp
     frame_screenshot.cpp
+    frame_swapchain.cpp
     frame_profiling.cpp
     game_boot.cpp
     game_startup.cpp
@@ -78,6 +84,7 @@ set(QUAT_APP_SOURCES
     remote_bridge.cpp
     run_game.cpp
     screenshot_capture.cpp
+    window_display.cpp
     window_icon.cpp
     asset_root.cpp)
 set(QUAT_APP_LIBRARIES
@@ -172,3 +179,6 @@ if(NOT ENGINE_PACKAGE_BUILD)
         QUAT_BUILD_TREE_ROOT="${PROJECT_SOURCE_DIR}"
         QUAT_BUILD_TREE_SHADER_DIR="${PROJECT_SOURCE_DIR}/cooked/shaders")
 endif()
+
+# The executables' icon and the editor's desktop install (#236).
+include(${PROJECT_SOURCE_DIR}/cmake/QuatDesktop.cmake)

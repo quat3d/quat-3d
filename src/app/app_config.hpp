@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "engine/project/game_project.hpp"
 
@@ -25,6 +26,9 @@ struct OpenGame {
     std::filesystem::path         root; // absolute; holds game.json
     engine::project::GameProject project;
 };
+
+// The engine's own application id (see AppConfig::app_id).
+inline constexpr std::string_view k_app_id = "quat-3d";
 
 struct AppConfig {
     // QUAT_MAX_FRAMES: auto-quit after this many presented frames (0 = run
@@ -54,6 +58,11 @@ struct AppConfig {
     // QUAT_WINDOW_SIZE=<w>x<h> sets the initial size, e.g. for headless
     // captures of the editor).
     std::string                          window_title = "quat-3d";
+    // The application identifier the desktop sees (#236): the Wayland app_id
+    // and X11 WM_CLASS (SDL_SetAppMetadata), which must equal the .desktop
+    // entry's name (packaging/linux/quat-3d.desktop.in, StartupWMClass) for
+    // the dock to show its icon. A game uses its game.json id.
+    std::string                          app_id = std::string(k_app_id);
     int                                  window_width = 1280;
     int                                  window_height = 720;
     bool                                 fullscreen = false;
@@ -65,6 +74,12 @@ struct AppConfig {
     // Shader hot reload (R2) as the environment asks; the player never
     // watches shader sources.
     bool shader_hot_reload = true;
+    // The VkPipelineCache is kept on disk between runs (issue #76;
+    // engine/rhi/pipeline_cache_store.hpp); QUAT_PIPELINE_CACHE=0 turns it
+    // off. QUAT_PIPELINE_CACHE_DIR replaces the per-user directory (CI shares
+    // one across its screenshot scenes).
+    bool                                 pipeline_cache_persist = true;
+    std::optional<std::filesystem::path> pipeline_cache_dir;
     // False: QUAT_REMOTE is ignored (shipping game packages).
     bool remote_allowed = true;
     // Builds without the editor: the free-fly camera renders the view even

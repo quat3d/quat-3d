@@ -18,9 +18,13 @@ add_executable(engine_tests
     support/alloc_probe.cpp
     support/gpu_context.cpp
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${ENGINE_TEST_SOURCES})
+# SDL3: the fly-look tests (#235) build SDL events and run the camera's event
+# handling, without SDL_Init (calls on a null window fail harmlessly).
+target_link_libraries(engine_tests PRIVATE SDL3::SDL3)
 target_link_libraries(engine_tests PRIVATE
     engine_flags engine_editor_build engine_core engine_input engine_rhi engine_asset engine_scene
     engine_renderer engine_physics engine_animation engine_terrain engine_nav engine_net
@@ -73,6 +77,57 @@ endif()
 add_test(NAME engine_tests_cpu COMMAND engine_tests "--gtest_filter=-Gpu*")
 add_test(NAME engine_tests_gpu COMMAND engine_tests "--gtest_filter=Gpu*" --require-gpu)
 set_tests_properties(engine_tests_gpu PROPERTIES LABELS gpu)
+
+# GPU smoke subset (label gpu-smoke): what pull-request CI runs on lavapipe
+# instead of the whole GPU suite, which the merge queue and master pushes
+# still run (docs/DEVELOPMENT.md, "CI"). One or two suites per area, kept
+# small: device creation, memory and descriptor buffers; the validation
+# layer's message path; the render graph's barriers and transient pool; then
+# a suite per pass family: compute skinning, cascaded shadows, the GBuffer,
+# deferred lighting, the sky, forward particles, bloom, tonemapping, the
+# ImGui overlay, terrain, GPU instance culling, a material shader and the
+# whole deferred scene. CI runs it with QUAT_VALIDATION=1, so a validation
+# error in any of them fails. A suite added here must stay cheap on lavapipe.
+set(ENGINE_GPU_SMOKE_SUITES
+    GpuDevicePresent GpuRhi GpuAllocator GpuDescriptorBuffer
+    GpuDeviceDebugMessages
+    GpuRenderGraph GpuTransientPool
+    GpuSkinning GpuCsm GpuGBuffer GpuLighting GpuAtmosphere GpuParticleDraw
+    GpuBloom GpuTonemap GpuImGuiPass GpuTerrainPass GpuInstanceCull
+    GpuMaterialShader GpuRenderScene)
+if(NOT ENGINE_EDITOR)
+    list(REMOVE_ITEM ENGINE_GPU_SMOKE_SUITES GpuImGuiPass) # the ImGui pass is editor-only
+endif()
+# A renamed or removed suite would silently drop out of the filter, so
+# configure checks that each one is a TEST / TEST_F suite (a TEST_P suite's
+# tests are named <Instantiation>/<Suite>.<Test>, which "<Suite>.*" never
+# matches), and engine_tests_gpu_smoke_matches checks at test time that
+# every pattern selects at least one test of the built binary.
+set(engine_gpu_suites_found "")
+foreach(src IN LISTS ENGINE_TEST_SOURCES)
+    file(STRINGS "${src}" gpu_test_lines REGEX "^TEST(_F)?\\(Gpu[A-Za-z0-9_]*,")
+    foreach(line IN LISTS gpu_test_lines)
+        string(REGEX REPLACE "^TEST(_F)?\\((Gpu[A-Za-z0-9_]*),.*" "\\2" suite "${line}")
+        list(APPEND engine_gpu_suites_found "${suite}")
+    endforeach()
+endforeach()
+foreach(suite IN LISTS ENGINE_GPU_SMOKE_SUITES)
+    if(NOT suite IN_LIST engine_gpu_suites_found)
+        message(FATAL_ERROR "ENGINE_GPU_SMOKE_SUITES names ${suite}, but no tests/**/*_test.cpp "
+                            "defines a TEST(${suite}, ...) or TEST_F(${suite}, ...) (TEST_P suites "
+                            "need their instantiation prefix and are not supported)")
+    endif()
+endforeach()
+list(JOIN ENGINE_GPU_SMOKE_SUITES "," engine_gpu_smoke_suite_arg)
+add_test(NAME engine_tests_gpu_smoke_matches
+    COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:engine_tests>
+            "-DSUITES=${engine_gpu_smoke_suite_arg}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/gpu_smoke_matches_test.cmake)
+list(TRANSFORM ENGINE_GPU_SMOKE_SUITES APPEND ".*")
+list(JOIN ENGINE_GPU_SMOKE_SUITES ":" engine_gpu_smoke_filter)
+add_test(NAME engine_tests_gpu_smoke
+    COMMAND engine_tests "--gtest_filter=${engine_gpu_smoke_filter}" --require-gpu)
+set_tests_properties(engine_tests_gpu_smoke PROPERTIES LABELS gpu-smoke)
 
 # Binary-content checks on the executables. GCC/Clang: the symbol table via
 # nm. MSVC: release executables carry no COFF symbols (dumpbin /symbols lists
@@ -137,6 +192,33 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capture_test.py)
 else()
     message(WARNING "check_capture_guards: no Python 3 interpreter; not registered")
+endif()
+
+# The quat-3d icon set (#236): every generated size exists and matches the SVG
+# it was rendered from (scripts/gen-branding-icons.py --check).
+if(Python3_Interpreter_FOUND)
+    add_test(NAME branding_icons
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/gen-branding-icons.py --check)
+    # The checker itself, on every OS: a non-ASCII path through a cp1252
+    # stdout (Windows CI's pipes) must not crash it.
+    add_test(NAME exe_icon_check_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-exe-icon.py --self-test)
+    # Windows: the executables embed the icon (packaging/windows/quat-3d.rc.in).
+    if(WIN32)
+        add_test(NAME exe_icon_resource
+            COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-exe-icon.py
+                    $<TARGET_FILE:game> $<TARGET_FILE:quat-player>
+                    $<TARGET_FILE:quat-player-shipping>)
+    endif()
+endif()
+# The editor's desktop install (#236, cmake/QuatDesktop.cmake): the .app with
+# AppIcon.icns, the .desktop entry and hicolor icons, or the .exe with its icon.
+if(ENGINE_EDITOR AND NOT ENGINE_PACKAGE_BUILD)
+    add_test(NAME desktop_install
+        COMMAND ${CMAKE_COMMAND} -DBUILD=${CMAKE_BINARY_DIR}
+                -DPREFIX=${CMAKE_CURRENT_BINARY_DIR}/desktop_install -DCONFIG=$<CONFIG>
+                -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DPYTHON=${Python3_EXECUTABLE}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/desktop_install_test.cmake)
 endif()
 
 # Game packages carry the engine's LICENSE and THIRD_PARTY_NOTICES.md (#122):

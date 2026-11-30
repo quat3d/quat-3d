@@ -9,6 +9,7 @@
 
 #include "render_settings_atmosphere.hpp"
 #include "render_settings_fields.hpp"
+#include "render_settings_precipitation.hpp"
 
 namespace engine::renderer {
 
@@ -41,6 +42,8 @@ constexpr std::array k_groups = {
     RenderSettingGroup{"atmosphere", "Atmosphere",
                        "The air's density and haze: sky colour and aerial perspective"},
     RenderSettingGroup{"night_sky", "Night sky", "Stars of the world clock's sky"},
+    RenderSettingGroup{"precipitation", "Precipitation",
+                       "Falling rain and snow, splashes, distant sheets and lightning"},
     RenderSettingGroup{"dof", "Depth of field", "Bokeh blur from the camera's lens and focus"},
     RenderSettingGroup{"motion_blur", "Motion blur", "Blur along motion over the camera's shutter"},
     RenderSettingGroup{"tonemap", "Tonemapping", "HDR to display mapping"},
@@ -69,6 +72,10 @@ constexpr std::array k_core_fields = {
     RenderSettingDesc{"exposure", "adaptive_key", "adaptive key", T::boolean, 0.0F, 1.0F, 1.0F,
                       "", "Show dim scenes dimmer, as the eye sees them (Krawczyk et al. 2005)",
                       &field_ref<&S::exposure, &ExposureSettings::adaptive_key>},
+    RenderSettingDesc{"exposure", "dusk_compensation_ev", "dusk compensation", T::number, -3.0F,
+                      0.0F, photometry::k_default_dusk_compensation_ev, "EV",
+                      "Expose golden hour and dusk darker than noon, following the light; 0 = off",
+                      &field_ref<&S::exposure, &ExposureSettings::dusk_compensation_ev>},
     RenderSettingDesc{"exposure", "center_weight", "centre weighting", T::number, 0.0F, 1.0F,
                       0.75F, "", "Meter the centre of the frame more than its edges; 0 = even",
                       &field_ref<&S::exposure, &ExposureSettings::center_weight>},
@@ -430,7 +437,9 @@ constexpr std::array k_lod_fields = {
 };
 
 constexpr auto k_fields = concat_fields(
-    concat_fields(concat_fields(k_core_fields, k_atmosphere_fields), k_lod_fields), k_post_fields);
+    concat_fields(concat_fields(concat_fields(k_core_fields, k_atmosphere_fields), k_lod_fields),
+                  k_precipitation_fields),
+    k_post_fields);
 
 // Retired keys still accepted from older scene files and clients: the
 // pre-R12 single shadow map (one orthographic box) and the pre-R22.2.1

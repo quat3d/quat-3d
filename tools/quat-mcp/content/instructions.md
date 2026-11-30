@@ -3,6 +3,7 @@ quat-mcp drives a running quat-3d game engine (Vulkan renderer, Jolt physics, ed
 Good workflow: `scene_components` and `scene_list` to inspect, plan with coordinates in metres (Y up), build with `scene_batch` (`"@N"` refers to the id created by command N of the batch), then `screenshot` (with a `camera` to frame what you built) and iterate with `scene_update`.
 
 World building:
+- Ground: use a `terrain` (its `material` preset gives textured, slope- and altitude-blended ground; see `scene_components`), not a flat primitive with a colour.
 - Terrain: after creating or reshaping a terrain (new `seed`, `height`, `tile_size`, ...), wait until `terrain_status` reports `generating: false` before placing things or taking screenshots. Shading edits such as `snowline` apply at once and need no wait.
 - Shaping the ground: `terrain_edit_add` stamps flatten, raise, lower, smooth or paint (dirt, gravel, soil, grass) the terrain inside a circle, capsule or polygon, in world coordinates (house plinths, paths, ponds); stamps apply in order on the next frame and keep stable ids for `terrain_edit_update` / `terrain_edit_remove` (`terrain_edit_list` shows them).
 - Models: `asset_list_models` lists what the project has; `asset_search` + `asset_fetch` download free CC0 models from Poly Haven (trees, rocks, props) into the project. Mind `polycount` when you need many copies; use an `instanced_mesh` (plus `scatter`) for forests and rock fields instead of one entity per copy.
@@ -14,6 +15,8 @@ To change how the scene looks, tune the renderer (`render_settings_get` / `rende
 The weather (`weather_get` / `weather_set`) drives the wind the grass bends in, cloud cover and cloud shadows, rain or snow, wet surfaces with puddles, and snow cover; the `set-weather` workflow walks through it.
 
 Time of day: `time_set` gives the scene a date, time and place (latitude / longitude); the sun then follows the real Sun (sunrise, sunset, night) and the clock runs with the simulation (`time_scale` speeds it up, 0 freezes it). `time_get` reports the Sun and Moon positions, sunrise / sunset and the Moon's phase; `time_skip` jumps forward or back.
+
+Building at runtime: `geometry_generate` makes roofs (straight skeleton over a footprint; weight 0 edges are gables), walls (a profile swept along a path), extrusions and stones, and stores them by `id`. A `dynamic_mesh` component (`scene_create` / `scene_update`) naming the id shows it, with an optional static mesh collider; put the spec in its `generator` field to keep it in the scene file. `geometry_polygon` offsets, combines and repairs footprints first.
 
 NPC behaviour is a behaviour tree per entity: `bt_leaves` lists the node kinds and leaves, `bt_set` writes a whole tree, `bt_get` shows it with stable node ids for the incremental `bt_add_node` / `bt_move_node` / `bt_remove_node` / `bt_set_params`, and `bt_status` shows what each node did on the last tick during Play.
 

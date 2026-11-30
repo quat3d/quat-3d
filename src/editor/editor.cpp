@@ -1,14 +1,18 @@
 #include "engine/editor/editor.hpp"
 
+#include <cstddef>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <utility>
 
+#include <SDL3/SDL.h>
 #include <imgui.h>
 
 #include <ImGuizmo.h> // must follow imgui.h
 
 #include "behavior_panel.hpp"
+#include "mouse_look.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "shell/editor_shell.hpp"
 #include "vendor/imgui_impl_sdl3.h"
@@ -48,6 +52,7 @@ std::expected<EditorLayer, core::Error> EditorLayer::create(SDL_Window* window,
 
     EditorLayer out;
     out.initialized_ = true;
+    out.look_filter_ = std::make_unique<LookInputFilter>();
     // Fonts, theme, commands, layout persistence (ROADMAP E8).
     out.shell_ = std::make_unique<shell::EditorShell>(window, core::path_from_utf8(project_root),
                                                       core::path_from_utf8(data_root));
@@ -69,6 +74,9 @@ EditorLayer& EditorLayer::operator=(EditorLayer&& other) noexcept {
         destroy();
         initialized_ = std::exchange(other.initialized_, false);
         font_atlas_changed_ = other.font_atlas_changed_;
+        mouse_look_saved_flags_ = other.mouse_look_saved_flags_;
+        look_filter_ = std::move(other.look_filter_);
+        frame_open_ = std::exchange(other.frame_open_, false);
         shell_ = std::move(other.shell_);
     }
     return *this;
@@ -90,7 +98,28 @@ void EditorLayer::destroy() noexcept {
 }
 
 void EditorLayer::process_event(const SDL_Event& event) {
-    if (initialized_) ImGui_ImplSDL3_ProcessEvent(&event);
+    if (initialized_ && look_filter_->reaches_ui(event)) ImGui_ImplSDL3_ProcessEvent(&event);
+}
+
+bool EditorLayer::mouse_look() const {
+    return look_filter_ != nullptr && look_filter_->active();
+}
+
+void EditorLayer::set_mouse_look(bool active, float x, float y) {
+    if (!initialized_ || active == look_filter_->active()) return;
+    ImGuiIO& io = ImGui::GetIO();
+    if (active) {
+        look_filter_->begin();
+        mouse_look_saved_flags_ = begin_mouse_look(io);
+    } else {
+        // Keys still held (flying with W / E) must not reach the UI as fresh
+        // presses through their autorepeat.
+        int count = 0;
+        const bool* keys = SDL_GetKeyboardState(&count);
+        look_filter_->end(keys == nullptr ? std::span<const bool>{}
+                                          : std::span<const bool>(keys, static_cast<std::size_t>(count)));
+        end_mouse_look(io, mouse_look_saved_flags_, x, y);
+    }
 }
 
 void EditorLayer::set_theme(std::string_view name) {
@@ -151,6 +180,13 @@ void EditorLayer::begin_frame() {
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
+    frame_open_ = true;
+}
+
+void EditorLayer::abandon_frame() {
+    if (!initialized_ || !frame_open_) return;
+    ImGui::EndFrame();
+    frame_open_ = false;
 }
 
 void EditorLayer::build_ui(const EditorContext& ctx) {
@@ -160,6 +196,7 @@ void EditorLayer::build_ui(const EditorContext& ctx) {
 
 const ImDrawData* EditorLayer::end_frame() {
     if (!initialized_) return nullptr;
+    frame_open_ = false;
     ImGui::Render();
     return ImGui::GetDrawData();
 }

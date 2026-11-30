@@ -111,10 +111,15 @@ public:
 
     // ---- Input -------------------------------------------------------------
     void process_event(const SDL_Event& event);
+    // The fly camera's right-drag look owns the mouse (#235): ImGui sees no
+    // mouse or keys until it ends, then the cursor is back at (`x`, `y`).
+    void set_mouse_look(bool active, float x, float y) { editor_.set_mouse_look(active, x, y); }
     // Camera clicks belong to the Viewport panel; clicks anywhere else are
-    // the UI's.
+    // the UI's. During a look the camera keeps the mouse wherever the hidden
+    // cursor is (the UI reports no hover then).
     [[nodiscard]] bool camera_accepts_clicks() const {
-        return !(editor_.active() && !editor_.viewport_hovered());
+        return editor_camera_accepts_clicks(editor_.active(), editor_.mouse_look(),
+                                            editor_.viewport_hovered());
     }
     // Editor mode: WASD flies only during a right-drag (W/E/R switch the
     // gizmo otherwise); the ARROW keys fly whenever the cursor is over the
@@ -140,6 +145,9 @@ public:
 
     // ---- Frame hooks -------------------------------------------------------
     void begin_frame();
+    // The frame begun above will not be drawn (minimised, paused surface, no
+    // swapchain image): closes the UI frame so the next one can start.
+    void abandon_frame() { editor_.abandon_frame(); }
     void handle_ground_click();
     // `render` / `output`: the scene's render extent and the extent it is
     // upscaled to this frame (pixels), for the stats overlay and profiler.

@@ -70,7 +70,7 @@ read_light_field(GpuContext& g, const engine::renderer::AtmospherePass& pass) {
     if (!t) return std::unexpected(t.error());
     auto m = read_rgba16f(g, pass.multiscatter_image(), 0, 0, me.width, me.height);
     if (!m) return std::unexpected(m.error());
-    auto i = read_rgba32f(g, pass.sky_irradiance_image(), 0, 0, ie.width, ie.height);
+    auto i = read_rgba32f(g, pass.sky_irradiance_image(), ie.width, ie.height);
     if (!i) return std::unexpected(i.error());
     const HostLut trans{std::move(*t), te};
     const HostLut multi{std::move(*m), me};

@@ -1,6 +1,10 @@
 // AppConfig's fixed frame time (#128): bounded runs (QUAT_MAX_FRAMES) advance
 // by a fixed 1/60 s so captures are reproducible; QUAT_FIXED_DT overrides.
 // Bounded runs also settle auto exposure (QUAT_SETTLE_EXPOSURE overrides).
+// The on-disk pipeline cache (#76): QUAT_PIPELINE_CACHE and an absolute
+// QUAT_PIPELINE_CACHE_DIR.
+
+#include <filesystem>
 
 #include <gtest/gtest.h>
 
@@ -73,6 +77,48 @@ TEST(AppConfigSettleExposure, ExplicitValueOverridesAndMalformedIsIgnored) {
     const ScopedEnv unbounded("QUAT_MAX_FRAMES", nullptr);
     const ScopedEnv settle("QUAT_SETTLE_EXPOSURE", "1");
     EXPECT_TRUE(app_config_from_environment().settle_exposure);
+}
+
+TEST(AppConfigPipelineCache, PersistsByDefaultInThePerUserDirectory) {
+    const ScopedEnv on("QUAT_PIPELINE_CACHE", nullptr);
+    const ScopedEnv dir("QUAT_PIPELINE_CACHE_DIR", nullptr);
+    const auto config = app_config_from_environment();
+    EXPECT_TRUE(config.pipeline_cache_persist);
+    EXPECT_FALSE(config.pipeline_cache_dir.has_value());
+}
+
+TEST(AppConfigPipelineCache, ZeroTurnsPersistenceOff) {
+    const ScopedEnv dir("QUAT_PIPELINE_CACHE_DIR", nullptr);
+    for (const char* off : {"0", "false", "off"}) {
+        const ScopedEnv flag("QUAT_PIPELINE_CACHE", off);
+        EXPECT_FALSE(app_config_from_environment().pipeline_cache_persist) << off;
+    }
+    const ScopedEnv flag("QUAT_PIPELINE_CACHE", "1");
+    EXPECT_TRUE(app_config_from_environment().pipeline_cache_persist);
+}
+
+TEST(AppConfigPipelineCache, AnAbsoluteDirectoryReplacesTheDefault) {
+    const ScopedEnv on("QUAT_PIPELINE_CACHE", nullptr);
+#if defined(_WIN32)
+    const char* absolute = "C:\\ci\\pipeline-cache";
+#else
+    const char* absolute = "/ci/pipeline-cache";
+#endif
+    const ScopedEnv dir("QUAT_PIPELINE_CACHE_DIR", absolute);
+    const auto config = app_config_from_environment();
+    EXPECT_TRUE(config.pipeline_cache_persist);
+    ASSERT_TRUE(config.pipeline_cache_dir.has_value());
+    EXPECT_EQ(*config.pipeline_cache_dir, std::filesystem::path(absolute));
+}
+
+TEST(AppConfigPipelineCache, ARelativeDirectoryIsRefusedAndNothingIsPersisted) {
+    const ScopedEnv on("QUAT_PIPELINE_CACHE", nullptr);
+    for (const char* relative : {"cache", "./cache", "../pipeline-cache"}) {
+        const ScopedEnv dir("QUAT_PIPELINE_CACHE_DIR", relative);
+        const auto config = app_config_from_environment();
+        EXPECT_FALSE(config.pipeline_cache_persist) << relative;
+        EXPECT_FALSE(config.pipeline_cache_dir.has_value()) << relative;
+    }
 }
 
 } // namespace

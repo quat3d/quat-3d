@@ -9,6 +9,12 @@ The editor opens with a showcase scene. Hold the right mouse button in the
 viewport and use WASD to fly; W/E/R switch the gizmo between move, rotate
 and scale. Run it from a terminal to see its log.
 
+To add quat-3d, with its icon, to your desktop's application menu:
+
+    ./install-desktop-entry.sh
+
+(it writes only under ~/.local/share; run it again after moving the folder).
+
 Requirements
 ------------
 - A Vulkan 1.3 driver with VK_EXT_descriptor_buffer - a current NVIDIA
@@ -55,7 +61,7 @@ server by its absolute path (the token needs no setup):
 --project-root is where asset_fetch saves downloaded models (this folder).
 
 Or install the quat-3d plugin, which adds the workflow skills: in Claude
-Code run `/plugin marketplace add tomerab1/quat-3d` and
+Code run `/plugin marketplace add quat3d/quat-3d` and
 `/plugin install quat-3d@quat-3d`, then give its quat_mcp_command option
 the absolute path above, and its project_root option the --project-root
 value.

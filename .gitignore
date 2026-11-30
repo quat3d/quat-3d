@@ -49,5 +49,7 @@ imgui.ini
 .quat/
 __pycache__/
 
+# Terrain layer texture sets cooked by scripts/fetch-polyhaven.py (R26.2)
+/assets/terrain/sets/
 # Recovery saves written when the GPU is lost (issue #110, src/app/device_loss.hpp)
 /recovery/

@@ -2,7 +2,7 @@
 
 // The season's control surface (ROADMAP R25.1), shared by the remote
 // season.* commands (src/remote/world/season_commands.cpp) and the Lua
-// `season` table (src/script/script_api_season.cpp), so both validate and
+// `season` table (src/script/api/season.cpp), so both validate and
 // report alike. The reply shape is docs/remote-control.md "Seasons".
 
 #include <expected>

@@ -3,7 +3,8 @@
 //
 // Each texel marches its view ray through the cloud shell of lib/clouds.slang
 // from where it enters to where it leaves (or the farthest opaque surface of
-// its 2x2 full-resolution block), with a per-frame jittered start so the
+// its 2x2 full-resolution block), with a per-texel, per-frame jittered start
+// (spatially white, golden-ratio sequence over frames) so the
 // temporal pass (cloud_temporal.slang) accumulates many offsets into a
 // converged image — Schneider 2015 / Hillaire 2016's quarter-resolution
 // march plus temporal reprojection. Empty space is skipped with the cheap
@@ -14,13 +15,16 @@
 // the camera and the clouds' transmittance-weighted depth.
 //
 // Output: g_cloud rgb = luminance (per unit extra-atmospheric solar
-// irradiance, the sky-view LUT unit), a = transmittance; g_cloud_depth = the
-// transmittance-weighted cloud distance in km (CLOUD_NO_DEPTH when clear).
+// irradiance, the sky-view LUT unit), a = transmittance; g_cloud_depth r = the
+// transmittance-weighted cloud distance in km (CLOUD_NO_DEPTH when clear),
+// g = the scene distance the march stopped at, the texel's depth class for
+// the upsample (CLOUD_SKY_LIMIT_KM for the open sky; lib/cloud_upsample.slang).
 
 import atmosphere;
 import aerial_perspective;
 import cloud_noise;
 import clouds;
+import cloud_upsample;
 import cirrus;
 
 static const float CLOUD_NO_DEPTH = 1.0e4;
@@ -47,7 +51,7 @@ Texture3D    g_ap;
 SamplerState g_lut_sampler; // bilinear, clamp
 Texture2D    g_depth;       // full-resolution scene depth
 [format("rgba16f")] RWTexture2D<float4> g_cloud;
-[format("r16f")] RWTexture2D<float>     g_cloud_depth;
+[format("rg16f")] RWTexture2D<float2>   g_cloud_depth;
 
 float4 mul_cols4(float4 cols[4], float4 v) {
     return cols[0] * v.x + cols[1] * v.y + cols[2] * v.z + cols[3] * v.w;
@@ -97,11 +101,19 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 ambient_top = cloud_sky_ambient(g_skyview, g_lut_sampler, L.sun.xyz,
                                            ATMOS_GROUND_RADIUS + g_march.camera.w);
 
-    // Per-frame jitter: interleaved gradient noise shifted along a
-    // low-discrepancy (golden ratio) sequence.
+    // Per-frame jitter of the march's start (and of its light and ambient
+    // probes): a spatially white per-texel value advanced along the golden-
+    // ratio additive recurrence (Roberts, "The Unreasonable Effectiveness of
+    // Quasirandom Sequences", 2018), so each texel's offsets stratify
+    // [0, 1) over frames and neighbouring texels are uncorrelated. Seeded
+    // from the frame index only, so captures stay reproducible.
+    // Not interleaved gradient noise: it steps a near-constant 0.31 per row,
+    // and the march's step error on a smooth cloud seen at a grazing angle
+    // then printed rows of stripes (4.6 texels apart) that the temporal
+    // pass's history clamp kept (#145; volumetric_clouds_jitter_test.cpp).
     float frame = g_march.frame.x;
-    float jitter = frac(interleaved_gradient_noise(float2(tid.xy) + 5.588238 * fmod(frame, 64.0)) +
-                        0.6180340 * fmod(frame, 256.0));
+    float texel_seed = float(pcg3d(uint3(tid.xy, 0x9E3779B9u)).x) * (1.0 / 4294967296.0);
+    float jitter = frac(texel_seed + 0.6180340 * fmod(frame, 256.0));
 
     float limit = scene_limit_km(tid.xy, dir);
     CloudRay ray = march_cloud_layer(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
@@ -141,5 +153,5 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         lum = lum * ap.a + ap.rgb * (1.0 - trans);
     }
     g_cloud[coord] = float4(lum, trans);
-    g_cloud_depth[coord] = depth;
+    g_cloud_depth[coord] = float2(depth, min(limit, CLOUD_SKY_LIMIT_KM));
 }

@@ -31,6 +31,7 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/core/sim_clock.hpp
     engine/core/spring.hpp
     engine/core/utf8_path.hpp
+    engine/game/dynamic_meshes.hpp
     engine/game/fields.hpp
     engine/game/json_schema.hpp
     engine/game/module.hpp
@@ -58,6 +59,7 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/scene/ground_placement.hpp
     engine/scene/navigation.hpp
     engine/scene/scatter.hpp
+    engine/scene/scatter_domains.hpp
     engine/scene/scene.hpp
     engine/scene/scene_io.hpp
     engine/scene/spline.hpp
@@ -89,7 +91,9 @@ set(QUAT3D_SDK_SUPPORT_HEADERS
     engine/renderer/particles.hpp
     engine/renderer/physical_camera.hpp
     engine/scene/animation_system.hpp
-    engine/terrain/generator.hpp)
+    engine/terrain/cdlod_config.hpp
+    engine/terrain/generator.hpp
+    engine/terrain/material.hpp)
 
 set(QUAT3D_SDK_GENERATED_STABLE_HEADERS
     engine/version.hpp)

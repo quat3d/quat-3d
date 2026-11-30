@@ -89,6 +89,16 @@ public:
     // The surface created through CreateInfo::create_surface (owned by the
     // device), or null.
     [[nodiscard]] VkSurfaceKHR surface() const { return surface_; }
+    // Replaces a lost surface (VK_ERROR_SURFACE_LOST_KHR, issue #234) with a
+    // new one from CreateInfo::create_surface: destroys the old surface, makes
+    // the new one, and checks the present queue family can still present to
+    // it. The caller has released every swapchain on the old surface
+    // (Swapchain::release). Fails on a surface-less device, when the window
+    // cannot make a surface, or when the selected GPU cannot present to the
+    // new one (the window moved to a display only another GPU drives). A new
+    // surface that is already lost again is returned, not an error: the
+    // swapchain build reports it (SwapchainStatus::surface_lost).
+    [[nodiscard]] std::expected<VkSurfaceKHR, core::Error> recreate_surface();
     [[nodiscard]] const VkPhysicalDeviceProperties& properties() const { return properties_; }
     // The driver behind the selected device (logged at creation; driver_info.hpp).
     [[nodiscard]] const DriverInfo& driver() const { return driver_; }
@@ -109,6 +119,8 @@ public:
         bool multi_draw = false;
         bool count = false;
     };
+    // shaderSampledImageArrayNonUniformIndexing (enabled whenever offered).
+    [[nodiscard]] bool non_uniform_image_indexing() const { return non_uniform_image_indexing_; }
     [[nodiscard]] IndirectCaps indirect_caps() const {
         if (!simulate_indirect_) return indirect_caps_;
         return {indirect_caps_.first_instance && simulated_indirect_.first_instance,
@@ -185,6 +197,11 @@ public:
     [[nodiscard]] bool swapchain_mutable_format() const {
         return swapchain_mutable_format_ && !simulate_missing_swapchain_mutable_format_;
     }
+    // Whether VK_EXT_swapchain_maintenance1 is enabled (surface devices whose
+    // driver offers it; MoltenVK, Mesa and desktop drivers do): presents can
+    // carry a fence (VkSwapchainPresentFenceInfoEXT), so a retired swapchain
+    // is destroyed only after its presents are done (#234).
+    [[nodiscard]] bool swapchain_maintenance1() const { return swapchain_maintenance1_; }
     // Behave as a device without it (tests; QUAT_NO_MUTABLE_SWAPCHAIN=1
     // exercises the editor UI's copy-composite fallback in the real game).
     void simulate_missing_swapchain_mutable_format(bool missing) {
@@ -197,6 +214,7 @@ private:
     VkInstance               instance_         = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT debug_messenger_  = VK_NULL_HANDLE;
     VkSurfaceKHR             surface_          = VK_NULL_HANDLE;
+    CreateSurfaceFn          create_surface_{}; // recreate_surface
     VkPhysicalDevice         physical_device_  = VK_NULL_HANDLE;
     VkDevice                 device_           = VK_NULL_HANDLE;
     QueueFamilies            queue_families_{};
@@ -210,6 +228,7 @@ private:
     float                    max_sampler_anisotropy_ = 0.0F;
     bool                     independent_blend_ = false;
     IndirectCaps             indirect_caps_{};
+    bool                     non_uniform_image_indexing_ = false;
     IndirectCaps             simulated_indirect_{};
     bool                     simulate_indirect_ = false;
     TextureCaps              texture_caps_{};
@@ -220,6 +239,7 @@ private:
     bool                     simulate_missing_depth_clamp_ = false;
     bool                     swapchain_mutable_format_ = false;
     bool                     simulate_missing_swapchain_mutable_format_ = false;
+    bool                     swapchain_maintenance1_ = false;
     bool                     memory_budget_ = false;
     bool                     device_fault_ = false;
     CalibratedTimestamps     calibrated_timestamps_ = CalibratedTimestamps::none;

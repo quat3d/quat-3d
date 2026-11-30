@@ -141,11 +141,54 @@ static_checks() {
   echo "licences: LICENSE and THIRD_PARTY_NOTICES.md in ${licence_dirs[*]}"
 }
 
+# icon_checks: the package's desktop identity (#236).
+#   - macOS: the .app has AppIcon.icns, named by CFBundleIconFile, a bundle
+#     identifier and NSHighResolutionCapable.
+#   - Windows (the engine's package): the executable embeds an icon resource.
+#   - Linux (the engine's package): the desktop entry and hicolor icons.
+icon_checks() {
+  case "$archive" in
+  *macos-arm64.zip)
+    local plist="$app/Contents/Info.plist" key
+    [ -s "$app/Contents/Resources/AppIcon.icns" ] || { echo "no AppIcon.icns in $app" >&2; exit 1; }
+    [ "$(plutil -extract CFBundleIconFile raw "$plist")" = AppIcon ] \
+      || { echo "Info.plist: CFBundleIconFile is not AppIcon" >&2; exit 1; }
+    for key in CFBundleIdentifier CFBundleName; do
+      plutil -extract "$key" raw "$plist" > /dev/null || { echo "Info.plist has no $key" >&2; exit 1; }
+    done
+    [ "$(plutil -extract NSHighResolutionCapable raw "$plist")" = true ] \
+      || { echo "Info.plist: NSHighResolutionCapable is not true" >&2; exit 1; }
+    ;;
+  *windows-x64.zip)
+    # A game's own player (quat_add_game) carries the game's icon, if any.
+    [ "$engine_pkg" = 1 ] || return 0
+    local py=python3
+    command -v "$py" > /dev/null || py=python
+    # UTF-8 mode: $dir is non-ASCII in the release smoke test, and a pipe's
+    # default encoding on Windows is the ANSI code page.
+    "$py" -I -X utf8 "$(dirname "$0")/check-exe-icon.py" "$dir/$exe.exe"
+    ;;
+  *linux-x64.tar.gz)
+    [ "$engine_pkg" = 1 ] || return 0
+    local s
+    grep -qx 'Icon=quat-3d' "$dir/share/applications/quat-3d.desktop" \
+      || { echo "no quat-3d.desktop with Icon=quat-3d in the package" >&2; exit 1; }
+    for s in 16 32 48 256; do
+      [ -s "$dir/share/icons/hicolor/${s}x${s}/apps/quat-3d.png" ] \
+        || { echo "no ${s}x${s} hicolor icon in the package" >&2; exit 1; }
+    done
+    [ -x "$dir/install-desktop-entry.sh" ] || { echo "no install-desktop-entry.sh" >&2; exit 1; }
+    ;;
+  esac
+  echo "icon: the package carries the quat-3d desktop icon"
+}
+
 case "$archive" in
 *linux-x64.tar.gz)
   tar -C "$scratch" -xzf "$archive"
   [ -d "$dir" ] || { echo "archive has no $pkg/ folder" >&2; exit 1; }
   static_checks "$dir/quat-mcp"
+  icon_checks
   # Everything but the system Vulkan loader must resolve, libc++ from lib/.
   deps=$(ldd "$dir/$exe")
   echo "$deps"
@@ -160,6 +203,7 @@ case "$archive" in
   (cd "$scratch" && 7z x -bso0 -bsp0 "$archive")
   [ -d "$dir" ] || { echo "archive has no $pkg/ folder" >&2; exit 1; }
   static_checks "$dir/quat-mcp.exe"
+  icon_checks
   sys32=$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32
   # Every DLL the executable or a bundled DLL imports must be in the package
   # or a Windows system DLL; vulkan-1.dll comes with the GPU driver.
@@ -213,6 +257,7 @@ case "$archive" in
   app=${apps[0]}
   [ -d "$app" ] || { echo "no .app bundle in $pkg/" >&2; exit 1; }
   static_checks "$app/Contents/MacOS/quat-mcp"
+  icon_checks
   codesign --verify --deep --strict "$app"
   plutil -lint "$app/Contents/Info.plist"
   # Uninstalling Homebrew packages is only acceptable on a throwaway CI runner;

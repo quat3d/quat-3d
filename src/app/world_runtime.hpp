@@ -29,6 +29,7 @@
 #include "app/play_mode.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
+#include "app/precipitation_runtime.hpp"
 #include "engine/asset/mesh_asset.hpp" // Aabb
 #include "engine/core/error.hpp"
 #include "engine/nav/navmesh.hpp"
@@ -37,11 +38,13 @@
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/remote/world_commands.hpp" // TerrainStatus
 #include "engine/rhi/gpu_allocator.hpp"
+#include "engine/scene/dynamic_mesh.hpp"
 #include "engine/scene/animation_system.hpp"
 #include "engine/scene/navigation.hpp"
 #include "engine/script/script_runtime.hpp"
 #include "engine/terrain/edit_sync.hpp"
 #include "engine/terrain/generator.hpp"
+#include "engine/terrain/far_field.hpp"
 #include "engine/terrain/streamer.hpp"
 
 namespace engine::asset {
@@ -166,7 +169,10 @@ public:
     void update_audio(engine::scene::Scene& scene, const glm::mat4& view, bool live, float dt);
     // Terrain upkeep around the rendered camera; uploads before the frame's
     // graph is built.
-    void update_terrain(engine::scene::Scene& scene, const glm::vec3& camera_pos);
+    void update_terrain(engine::scene::Scene& scene, const glm::vec3& camera_pos, float dt);
+    // R27.2: the far-field levels and LOD settings of a streamed world
+    // (world_terrain_far.cpp); part of update_terrain.
+    void update_terrain_far(engine::scene::Scene& scene, const glm::vec3& camera_pos);
     // Bakes the navmesh if requested (blocking, logged).
     void service_navmesh_request(engine::scene::Scene& scene);
 
@@ -190,6 +196,13 @@ public:
     }
     [[nodiscard]] engine::physics::PhysicsWorld* simulated_physics() {
         return const_cast<engine::physics::PhysicsWorld*>(std::as_const(*this).simulated_physics());
+    }
+
+    // Runtime-generated meshes whose static colliders the physics steps keep
+    // in sync (R23.2). May be null (no dynamic mesh colliders).
+    void set_dynamic_meshes(engine::scene::DynamicMeshStore* store) {
+        dynamic_meshes_ = store;
+        modules_.set_dynamic_meshes(store); // G17.1 modules' Services
     }
 
     // ---- Navmesh / terrain -------------------------------------------------
@@ -217,6 +230,10 @@ public:
     [[nodiscard]] GrassRuntime* grass() { return grass_ ? &*grass_ : nullptr; }
     // GPU particles (R10.3); null before init().
     [[nodiscard]] ParticleRuntime* particles() { return particles_ ? &*particles_ : nullptr; }
+    // Rain / snow / lightning (R13.2); null before init().
+    [[nodiscard]] PrecipitationRuntime* precipitation() {
+        return precipitation_ ? &*precipitation_ : nullptr;
+    }
     // Restarts every particle emitter (editor Play / Stop).
     void reset_particles() {
         if (particles_) particles_->reset_all();
@@ -268,10 +285,17 @@ private:
     engine::renderer::TerrainPass            terrain_pass_;
     std::optional<GrassRuntime>              grass_; // samples terrain_pass_'s tiles
     std::optional<ParticleRuntime>           particles_; // uploads flipbooks via terrain_transfer_
+    std::optional<PrecipitationRuntime>      precipitation_;
     std::future<engine::terrain::Heightmap>  terrain_job_;
     engine::terrain::CancelToken             terrain_cancel_; // stops terrain_job_ on the CPU
     engine::terrain::Heightmap               terrain_heightmap_; // CPU copy retained for physics (12.3)
     std::optional<engine::terrain::TerrainStreamer> terrain_streamer_; // 12.4
+    // R27.2 far field (render-only): coarse levels around the camera.
+    engine::terrain::GeneratorFarField              terrain_far_source_;
+    std::optional<engine::terrain::FarFieldStreamer> terrain_far_;
+    engine::terrain::TerrainParams                  terrain_far_params_{};
+    std::uint32_t                                   terrain_far_level_count_ = 0;
+    float                                           terrain_far_reach_ = 0.0F; // drawn radius, m
     std::string terrain_budget_error_; // last over-budget configuration reported (#67)
     // Terrain placement, written by the per-frame upkeep and read at the top
     // of the next frame by the nav ground snap (the anchor moves rarely).
@@ -293,6 +317,9 @@ private:
         terrain_bodies_; // streamed tiles' play-mode physics bodies
 
     engine::scene::GroundHeightFn  ground_height_at_;
+    engine::scene::DynamicMeshStore* dynamic_meshes_ = nullptr;
+    // The store as it was at Play, restored at Stop (R23.2).
+    std::optional<engine::scene::DynamicMeshStore::Snapshot> play_meshes_;
     engine::scene::FootGroundProbe foot_probe_;
     std::vector<std::uint32_t>     probe_owners_; // foot_probe_ scratch: owners to skip
     std::optional<AudioRuntime>   audio_;

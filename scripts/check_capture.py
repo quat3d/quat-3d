@@ -11,7 +11,16 @@ outdoor row) has a mean display luma (Rec. 709 weights on the 8-bit values)
 above N: a night row whose ground is exact black has lost its ambient light
 (issue #166). With --max-ground-luma N, that mean is at most N: a dusk row
 whose ground reads brighter than a sunlit noon ground (~134) is washed out
-by uncalibrated lights (#166's twilight, ground 183). With --max-clipped F,
+by uncalibrated lights (#166's twilight, ground 183). With --glow-box
+X0,Y0,X1,Y1 (fractions of the frame) the brightest object in that box must
+peak at --min-glow-peak luma and light a halo (--min-halo: its near ring
+over a further ring); an emitter swamped by the exposure is flat (#211).
+--max-glare F bounds the share of the box at luma >= 200: an emitter far
+too bright for the scene floods it with bloom (#214's twilight).
+--print-mean prints the frame's mean luma for scripts/check_capture_order.py;
+--min-mean-luma N / --max-mean-luma N bound it (a daylight row must keep its
+brightness whatever its reflectance).
+With --max-clipped F,
 at most a fraction F of the pixels are clipped to white (every channel
 >= 250).
 
@@ -32,6 +41,10 @@ single exact colour, and in the outer quarters some column is (a docked side
 panel). A rendered 3D scene, a gradient or noise has no such runs; a uniform
 image is caught by its colour count.
 
+With --near-white X0,Y0,X1,Y1,SHARE (fractions of the frame), at least SHARE
+of the region's pixels must be near-white and not sky-blue: lit or shaded snow
+(a scene whose peaks must keep their snow caps, issue #156).
+
 With --results RESULTS.TSV (ci-screenshots.sh's table: scene, status,
 seconds, description), the run as a whole: every row's status is "ok" or a
 skip for assets that were not fetched; a crashed, timed-out, imageless or
@@ -39,7 +52,11 @@ bad capture fails, as does a scene named with --expect that has no row (the
 script stopped before reaching it) and an empty table.
 
 Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
-                        [--max-clipped F] [--max-horizon-step N] INPUT.ppm
+                        [--glow-box X0,Y0,X1,Y1 --min-glow-peak N --min-halo R
+                         --max-glare F]
+                        [--print-mean] [--min-mean-luma N] [--max-mean-luma N]
+                        [--max-clipped F] [--near-white X0,Y0,X1,Y1,SHARE]
+                        [--max-horizon-step N] INPUT.ppm
        check_capture.py --results RESULTS.TSV [--expect SCENE ...]
 Exit 0 = passed, 1 = failed (reasons on stderr), 2 = unreadable input.
 """
@@ -62,6 +79,9 @@ CLIP_LEVEL = 250          # --max-clipped: a pixel with every channel >= this
 HORIZON_BAND = 0.06       # --max-horizon-step: the sky rows checked above the edge
 HORIZON_LAG = 0.02        # ...each against the row this share of the height higher
 HORIZON_COLUMNS = 48      # ...in this many columns across the frame
+GLOW_CORE_DROP = 25       # --glow-box: the emitter is the pixels this close to the peak
+REFERENCE_WIDTH = 640.0   # --glow-box ring radii are in pixels at this width
+GLARE_LEVEL = 200         # --max-glare: a glow-box pixel at least this bright is glare
 
 
 def largest_black_rectangle(width, height, data):
@@ -111,12 +131,17 @@ def check_editor(width, height, data):
     return None
 
 
+def pixel_luma(data, i):
+    """Rec. 709 luma of the RGB pixel starting at byte `i`."""
+    return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+
+
 def ground_luma(width, height, data):
     """Mean Rec. 709 luma of the bottom GROUND_SHARE of the rows (8-bit)."""
     first = height - max(1, int(height * GROUND_SHARE))
     total = 0.0
     for i in range(first * width * 3, height * width * 3, 3):
-        total += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+        total += pixel_luma(data, i)
     return total / ((height - first) * width)
 
 
@@ -149,8 +174,99 @@ def clipped_share(width, height, data):
     return clipped / (width * height)
 
 
+def mean_luma(width, height, data):
+    """Mean Rec. 709 luma of the whole frame (8-bit)."""
+    total = 0.0
+    for i in range(0, width * height * 3, 3):
+        total += pixel_luma(data, i)
+    return total / (width * height)
+
+
+def glow(width, height, data, box):
+    """Peak luma of the brightest object inside `box` (x0, y0, x1, y1 as
+    fractions of the frame) and its halo: the mean luma of a ring 4-10 px
+    around the object's bounds over that of a ring 10-22 px out (radii at
+    640 px wide). A bloomed emitter lights the near ring; an unlit one
+    leaves it at the floor's level (ratio ~1)."""
+    x0, x1 = (int(round(f * width)) for f in (box[0], box[2]))
+    y0, y1 = (int(round(f * height)) for f in (box[1], box[3]))
+
+    def luma(x, y):
+        i = (y * width + x) * 3
+        return pixel_luma(data, i)
+
+    region = [(luma(x, y), x, y) for y in range(y0, y1) for x in range(x0, x1)]
+    peak = max(v for v, _, _ in region)
+    core = [(x, y) for v, x, y in region if v >= peak - GLOW_CORE_DROP]
+    bx0, bx1 = min(x for x, _ in core), max(x for x, _ in core)
+    by0, by1 = min(y for _, y in core), max(y for _, y in core)
+    scale = width / REFERENCE_WIDTH
+
+    def ring(inner, outer):
+        ri, ro = int(round(inner * scale)), int(round(outer * scale))
+        total, count = 0.0, 0
+        for y in range(max(0, by0 - ro), min(height, by1 + ro + 1)):
+            for x in range(max(0, bx0 - ro), min(width, bx1 + ro + 1)):
+                if bx0 - ri <= x <= bx1 + ri and by0 - ri <= y <= by1 + ri:
+                    continue
+                total += luma(x, y)
+                count += 1
+        return total / max(count, 1)
+
+    return peak, ring(4, 10) / max(ring(10, 22), 1e-6)
+
+
+def glare_share(width, height, data, box):
+    """Share of the pixels in `box` (fractions of the frame) at least
+    GLARE_LEVEL bright: an emitter flooding its surroundings with bloom."""
+    x0, x1 = (int(round(f * width)) for f in (box[0], box[2]))
+    y0, y1 = (int(round(f * height)) for f in (box[1], box[3]))
+    bright = 0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            i = (y * width + x) * 3
+            if pixel_luma(data, i) >= GLARE_LEVEL:
+                bright += 1
+    return bright / max((x1 - x0) * (y1 - y0), 1)
+
+
+NEAR_WHITE_MIN = 185      # brightest channel (8-bit, display-referred)
+NEAR_WHITE_FLAT = 0.78    # darkest channel at least this share of the brightest
+NEAR_WHITE_MAX_BLUE = 25  # blue above red by at most this much (sky is bluer)
+
+
+def parse_region(text):
+    """x0, y0, x1, y1, share: five fractions in 0..1, x0 < x1, y0 < y1."""
+    try:
+        v = [float(t) for t in text.split(",")]
+    except ValueError:
+        v = []
+    if len(v) != 5 or not all(0.0 <= t <= 1.0 for t in v) or v[0] >= v[2] or v[1] >= v[3]:
+        raise argparse.ArgumentTypeError(f"expected X0,Y0,X1,Y1,SHARE fractions, got {text!r}")
+    return v
+
+
+def near_white_share(width, height, data, region):
+    """Share of the region's pixels that are near-white (snow), not sky."""
+    x0, y0, x1, y1 = (int(region[0] * width), int(region[1] * height),
+                      int(region[2] * width), int(region[3] * height))
+    hits = total = 0
+    for y in range(y0, y1):
+        row = y * width * 3
+        for x in range(x0, x1):
+            r, g, b = data[row + 3 * x], data[row + 3 * x + 1], data[row + 3 * x + 2]
+            hi = max(r, g, b)
+            total += 1
+            if hi >= NEAR_WHITE_MIN and min(r, g, b) >= NEAR_WHITE_FLAT * hi \
+                    and b - r <= NEAR_WHITE_MAX_BLUE:
+                hits += 1
+    return hits / total if total else 0.0
+
+
 def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
-          max_ground_luma=None, max_horizon_step=None):
+          max_ground_luma=None, glow_box=None, min_glow_peak=None, min_halo=None,
+          min_mean_luma=None, max_mean_luma=None, max_glare=None, near_white=None,
+          max_horizon_step=None):
     area, box = largest_black_rectangle(width, height, data)
     if area > MAX_BLACK_SHARE * width * height:
         x0, y0, x1, y1 = box
@@ -167,6 +283,26 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
         if luma > max_ground_luma:
             return (f"ground (bottom {int(GROUND_SHARE * 100)}% of the rows) mean luma "
                     f"{luma:.2f} > {max_ground_luma:g}: washed out")
+    if min_mean_luma is not None:
+        luma = mean_luma(width, height, data)
+        if luma < min_mean_luma:
+            return f"mean luma {luma:.1f} < {min_mean_luma:g}: underexposed"
+    if max_mean_luma is not None:
+        luma = mean_luma(width, height, data)
+        if luma > max_mean_luma:
+            return f"mean luma {luma:.1f} > {max_mean_luma:g}: overexposed"
+    if glow_box is not None:
+        peak, halo = glow(width, height, data, glow_box)
+        if min_glow_peak is not None and peak < min_glow_peak:
+            return (f"emitter in the glow box peaks at luma {peak:.0f} < {min_glow_peak:g}: "
+                    "it does not glow")
+        if min_halo is not None and halo < min_halo:
+            return (f"emitter halo ratio {halo:.3f} < {min_halo:g}: no bloom around it")
+        if max_glare is not None:
+            share = glare_share(width, height, data, glow_box)
+            if share > max_glare:
+                return (f"{100.0 * share:.0f}% of the glow box is glare (> "
+                        f"{100.0 * max_glare:g}%): the emitter floods the frame")
     if max_clipped is not None:
         share = clipped_share(width, height, data)
         if share > max_clipped:
@@ -177,6 +313,11 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
         if step > max_horizon_step:
             return (f"the sky just above the horizon brightens by {step:.1f} luma levels "
                     f"(> {max_horizon_step:g}): a band over the horizon")
+    if near_white is not None:
+        share = near_white_share(width, height, data, near_white)
+        if share < near_white[4]:
+            return (f"only {100.0 * share:.1f}% near-white pixels in region "
+                    f"{near_white[:4]} (want >= {100.0 * near_white[4]:.1f}%): snow missing?")
     return check_editor(width, height, data) if editor else None
 
 
@@ -233,10 +374,26 @@ def main():
                         help="mean luma of the bottom 40%% of the rows must exceed this")
     parser.add_argument("--max-ground-luma", type=float, default=None,
                         help="mean luma of the bottom 40%% of the rows must not exceed this")
+    parser.add_argument("--min-mean-luma", type=float, default=None,
+                        help="the frame's mean luma must reach this")
+    parser.add_argument("--max-mean-luma", type=float, default=None,
+                        help="the frame's mean luma must not exceed this")
+    parser.add_argument("--glow-box", default=None,
+                        help="x0,y0,x1,y1 (fractions of the frame) around an emitter to check")
+    parser.add_argument("--min-glow-peak", type=float, default=None,
+                        help="the emitter's brightest pixel must reach this luma")
+    parser.add_argument("--min-halo", type=float, default=None,
+                        help="the emitter's near ring must be this much brighter than further out")
+    parser.add_argument("--max-glare", type=float, default=None,
+                        help="at most this share of the glow box may be glare (luma >= 200)")
+    parser.add_argument("--print-mean", action="store_true",
+                        help="print the frame's mean luma as 'mean_luma N' on stdout")
     parser.add_argument("--max-clipped", type=float, default=None,
                         help="at most this fraction of the pixels may be clipped to white")
     parser.add_argument("--max-horizon-step", type=float, default=None,
                         help="the sky above the land's far edge may brighten by at most this")
+    parser.add_argument("--near-white", type=parse_region, metavar="X0,Y0,X1,Y1,SHARE",
+                        help="region (fractions) that must hold at least SHARE near-white pixels")
     parser.add_argument("input")
     args = parser.parse_args()
     try:
@@ -244,8 +401,23 @@ def main():
     except (OSError, ValueError) as e:
         print(f"check_capture: {e}", file=sys.stderr)
         return 2
+    glow_box = None
+    if args.glow_box is not None:
+        try:
+            glow_box = tuple(float(v) for v in args.glow_box.split(","))
+        except ValueError:
+            glow_box = ()
+        if len(glow_box) != 4 or not (0 <= glow_box[0] < glow_box[2] <= 1
+                                      and 0 <= glow_box[1] < glow_box[3] <= 1):
+            print(f"check_capture: --glow-box wants x0,y0,x1,y1 in [0, 1], got {args.glow_box}",
+                  file=sys.stderr)
+            return 2
+    if args.print_mean:
+        print(f"mean_luma {mean_luma(width, height, data):.2f}")
     reason = check(width, height, data, args.editor, args.min_ground_luma, args.max_clipped,
-                   args.max_ground_luma, args.max_horizon_step)
+                   args.max_ground_luma, glow_box, args.min_glow_peak, args.min_halo,
+                   args.min_mean_luma, args.max_mean_luma, args.max_glare, args.near_white,
+                   args.max_horizon_step)
     if reason is not None:
         print(f"check_capture: {args.input}: {reason}", file=sys.stderr)
         return 1

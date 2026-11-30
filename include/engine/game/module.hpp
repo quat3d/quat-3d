@@ -56,6 +56,7 @@ class Scene;
 }
 
 namespace engine::game {
+class DynamicMeshes;
 
 class ModuleSet;
 
@@ -72,10 +73,12 @@ inline constexpr std::size_t k_phase_count = 5;
 
 // What the application owns that modules may use. Each is null when the
 // running configuration lacks it (no physics world outside play mode, ...).
-// The job pool, command stack (E1) and dynamic meshes (R23.2) join as their
-// items land. The world clock, weather and season are scene components
+// The job pool and command stack (E1) join as their items land. The world clock, weather and season are scene components
 // (engine/scene/world_clock.hpp, engine/weather/weather_state.hpp,
-// engine/scene/season.hpp), read through the registry. Terrain edits (G19.1)
+// engine/scene/season.hpp), read through the registry; precipitation and
+// lightning (R13.2) follow WeatherState, and a module requests a strike with
+// engine::scene::request_lightning (engine/scene/weather_api.hpp), collected
+// after the module phases, before rendering. Terrain edits (G19.1)
 // go through engine::scene::TerrainEdits(context.registry())
 // (engine/scene/terrain_edits.hpp); the application applies them after every
 // module phase of the frame, before rendering.
@@ -84,6 +87,10 @@ struct Services {
     input::Actions*         actions = nullptr; // G5 actions, evaluated this frame
     std::filesystem::path   project_root{};    // the game project (holds game.json)
     asset::AssetManager*    assets = nullptr;  // the game's meshes, materials, textures
+    // R23.2: runtime meshes a `dynamic_mesh` component shows; null without a
+    // renderer. Include engine/game/dynamic_meshes.hpp to use it (main thread
+    // only, valid for the call, Play-mode writes undone at Stop).
+    DynamicMeshes*          dynamic_meshes = nullptr;
 };
 
 // Handed to systems and method handlers: the world they act on.
@@ -153,8 +160,11 @@ public:
     // A component described by a field table (fields.hpp). Its name is the
     // JSON key in scene files and the remote API; prefix it with the game's
     // name ("cozy_wall") so it never collides with an engine component.
+    // Play/Stop and Duplicate copy it; `resets` clears what a copy must not
+    // keep (a handle a system created) on the copy, never on the live one.
     template <typename T>
-    void component(std::string_view name, std::string_view summary, const ComponentFields<T>& fields);
+    void component(std::string_view name, std::string_view summary,
+                   const ComponentFields<T>& fields, scene::CopyResets<T> resets = {});
     void system(const SystemDesc& desc);
     void method(MethodDesc desc);
     void lua_module(script::LuaModuleDesc desc);
@@ -189,7 +199,7 @@ struct ModuleEntry {
 
 template <typename T>
 void Registrar::component(std::string_view name, std::string_view summary,
-                          const ComponentFields<T>& fields) {
+                          const ComponentFields<T>& fields, scene::CopyResets<T> resets) {
     std::shared_ptr<const scene::FieldTable> table = fields.table();
     scene::ComponentCodec codec{.name = std::string(name), .summary = std::string(summary)};
     codec.encode = [table](const entt::registry& r, entt::entity e, const scene::EncodeOptions&) {
@@ -207,7 +217,7 @@ void Registrar::component(std::string_view name, std::string_view summary,
     };
     codec.schema = std::make_shared<const nlohmann::json>(scene::field_table_schema(*table, name));
     codec.fields = std::move(table);
-    add_component(scene::typed_codec<T>(std::move(codec)));
+    add_component(scene::typed_codec<T>(std::move(codec), resets));
 }
 
 } // namespace engine::game

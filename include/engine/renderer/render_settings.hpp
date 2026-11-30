@@ -21,8 +21,10 @@
 #include "engine/renderer/cloud_settings.hpp"
 #include "engine/renderer/fog_settings.hpp"
 #include "engine/renderer/post_settings.hpp"
+#include "engine/renderer/precipitation_settings.hpp"
 #include "engine/renderer/reflection_settings.hpp"
 #include "engine/renderer/lod_settings.hpp"
+#include "engine/renderer/photometry.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/upscaler_settings.hpp"
 
@@ -43,6 +45,10 @@ struct ExposureSettings {
     // Krawczyk et al. 2005's adaptive key: dim scenes are shown dimmer than
     // `key` (photometry.hpp); off = always `key`.
     bool  adaptive_key    = true;
+    // Golden hour / dusk exposure compensation (EV, <= 0), applied by a
+    // curve over the ambient illuminance (photometry::dusk_weight): low-sun
+    // scenes are exposed darker than noon, as photographers expose them.
+    float dusk_compensation_ev = photometry::k_default_dusk_compensation_ev;
     // Centre-weighted metering (photometry::metering_weight): 0 meters the
     // frame evenly, 1 weighs the corners at ~4 % of the centre.
     float center_weight   = 0.75F;
@@ -100,6 +106,7 @@ struct RenderSettings {
     FogSettings      fog;            // R13.3: volumetric fog
     AtmosphereSettings atmosphere;   // R27.4: the air's medium, aerial perspective
     NightSkySettings night_sky; // R22.2.1
+    PrecipitationSettings precipitation; // R13.2: rain, snow, splashes, lightning
     // R20: the cinematic post stack (post_settings.hpp).
     DofSettings        dof;
     MotionBlurSettings motion_blur;

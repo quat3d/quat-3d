@@ -13,8 +13,10 @@
 #include "app/frame_renderer.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
+#include "app/precipitation_runtime.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -30,6 +32,7 @@
 #include "engine/renderer/terrain_pass.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/swapchain.hpp"
+#include "engine/scene/dynamic_mesh_gpu.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/instanced_mesh.hpp"
 #include "engine/scene/scene.hpp"
@@ -176,6 +179,12 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
     if (sun.light) {
         light.direction = glm::vec4(-glm::normalize(sun.light->direction), 0.0F);
         light.color = glm::vec4(sun.light->color, sun.light->intensity);
+        out.sun_illumination.elevation_deg =
+            glm::degrees(std::asin(std::clamp(light.direction.y, -1.0F, 1.0F)));
+        out.sun_illumination.intensity_units = sun.light->intensity;
+        // As lighting.slang: the atmosphere attenuates the sun and draws the
+        // sky unless an HDRI environment does.
+        out.sun_illumination.through_atmosphere = atmosphere_.has_value() && !hdri_active();
     }
 
     // Gather point lights from the ECS (world position from Transform); the
@@ -354,12 +363,20 @@ bool FrameRenderer::record(const FrameInputs& in) {
         volumetrics_->begin_frame(clouds, fs.has_weather, cam.position, sun_to, in.registry);
     }
     const EnvironmentMaps environment = add_environment(graph, sun_to);
+
+    // R23.2: this frame's budget of dynamic-mesh uploads (drawn from the
+    // next frame on, once promoted).
+    if (auto uploads = engine::scene::record_dynamic_mesh_uploads(dynamic_meshes_, allocator, graph,
+                                                                  fs.frame_number);
+        !uploads) {
+        std::fprintf(stderr, "[warn] %s\n", uploads.error().message.c_str());
+    }
     const engine::renderer::IblViewSet ibl_views = environment.ibl;
 
     // R13.1: with weather, the global wind field around the camera (grass
     // samples it), advanced by simulated time so pausing freezes the wind
     // with the world. Without weather nothing runs: grass keeps its R9.3 sway.
-    wind_clock_.advance(engine::weather::sanitized(fs.weather).wind_speed, in.sim_dt);
+    wind_clock_.advance(fs.weather, in.sim_dt);
     // Last frame's field is evaluated too, so grass motion vectors (R11)
     // carry the gusts sweeping through, not only the flutter.
     engine::renderer::WindFieldOutput wind{};
@@ -391,6 +408,10 @@ bool FrameRenderer::record(const FrameInputs& in) {
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;
     const engine::renderer::InstancedDrawList& opaque_batches = batches.opaque;
     const engine::renderer::RenderSettings& settings = settings_;
+    // Hashed alpha (R26.3): the temporal resolve integrates the dither of
+    // MASK materials into smooth coverage; the shadow casters match it.
+    fr.mesh.set_alpha_hash(settings.taa.enabled, fs.frame_number);
+    fr.shadow.set_alpha_hash(settings.taa.enabled);
     // One dither sequence for the GBuffer crossfade and the cascades' caster
     // fade, stepped by the app's frame (not per frame slot).
     const auto dither_frame = static_cast<std::uint32_t>(fs.frame_number);
@@ -408,8 +429,12 @@ bool FrameRenderer::record(const FrameInputs& in) {
         return false;
     }
     if (in.terrain != nullptr) {
+        // R27.2: the terrain selects its shadow casters (camera LOD, caster
+        // volume) with its own patches; the cascades draw them below.
+        const float fov_y = 2.0F * std::atan(1.0F / std::max(std::abs(cam.projection[1][1]), 1e-6F));
         in.terrain->add_to_graph(graph, *gbuffer, render_extent, fs.jittered_vp, cam.position,
-                                 in.terrain_anchor, in.terrain_snowline);
+                                 in.terrain_anchor, in.terrain_snowline, fov_y,
+                                 current_csm().enabled ? &fs.shadow_cull_view_proj : nullptr);
     }
     if (in.grass != nullptr) {
         in.grass->add_to_graph(graph, frame_, *in.registry, *gbuffer, render_extent,
@@ -436,7 +461,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
             std::fprintf(stderr, "[warn] hi-z pass: %s\n", h.error().message.c_str());
         }
     }
-    std::vector<engine::renderer::ShadowCasterFn> extra_casters;
+    std::vector<engine::renderer::ShadowCaster> extra_casters;
     if (in.terrain != nullptr && csm.enabled) {
         if (auto fn = in.terrain->shadow_casters(fs.shadow_cull_view_proj, cam.position,
                                                  in.terrain_anchor)) {
@@ -449,14 +474,33 @@ bool FrameRenderer::record(const FrameInputs& in) {
         std::fprintf(stderr, "[fatal] shadow pass: %s\n", shadows.error().message.c_str());
         return false;
     }
+    // R13.2: the rain-occlusion map (covered ground stays dry), puddle
+    // ripples and the lightning flash (precipitation_runtime.cpp). Before
+    // GTAO, which reads the map to skip occluders buried in lying snow.
+    const engine::renderer::WeatherSurfaces surfaces = engine::renderer::WeatherSurfaces::from(
+        fs.weather,
+        in.terrain != nullptr ? in.terrain_snowline : engine::renderer::k_no_snowline_m);
+    engine::renderer::PrecipitationLighting precipitation{};
+    if (in.precipitation != nullptr) {
+        precipitation = in.precipitation->prepare(
+            graph, {.slot = frame_, .registry = in.registry, .cam = &cam,
+                    .jittered_proj = fs.jittered_vp * glm::inverse(cam.view),
+                    .extent = render_extent, .weather = fs.has_weather ? &fs.weather : nullptr,
+                    .settings = settings.precipitation, .cloud_bottom_km = clouds.bottom_km,
+                    .sun = fs.light, .wind = wind, .casters = fs.shadow_draws,
+                    .terrain = in.terrain, .terrain_anchor = in.terrain_anchor,
+                    .sim_dt = in.sim_dt, .dt = in.dt, .pre_exposure = pre_exposure_});
+    }
     engine::renderer::LightingOcclusion occlusion;
     occlusion.shadows = *shadows;
     occlusion.csm = csm;
     occlusion.gtao = current_gtao();
     if (hiz.valid() && fr.gtao.valid()) {
+        const engine::renderer::GtaoSnowCover snow{precipitation.occlusion, precipitation.frame,
+                                                   surfaces.snow};
         if (auto ao = fr.gtao.add_to_graph(graph, hiz, gbuffer->normal, render_extent, cam.view,
                                            cam.projection, occlusion.gtao,
-                                           static_cast<std::uint32_t>(fs.frame_number))) {
+                                           static_cast<std::uint32_t>(fs.frame_number), snow)) {
             occlusion.ao = *ao;
         } else {
             std::fprintf(stderr, "[warn] gtao pass: %s\n", ao.error().message.c_str());
@@ -495,10 +539,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // cloud shadows.
     engine::renderer::LightingTuning tuning =
         lighting_tuning(reflections, environment.background);
-    tuning.weather = engine::renderer::WeatherSurfaces::from(
-        fs.weather,
-        in.terrain != nullptr ? in.terrain_snowline : engine::renderer::k_no_snowline_m);
+    tuning.weather = surfaces;
     tuning.cloud_shadow = cloud_shadow;
+    tuning.precipitation = precipitation;
     tuning.pre_exposure = pre_exposure_;
     tuning.reflection_pre_exposure = previous_pre_exposure_;
     tuning.skyview_radius_km = atmosphere_ ? atmosphere_->skyview_radius_km() : 0.0F;
@@ -539,11 +582,17 @@ bool FrameRenderer::record(const FrameInputs& in) {
                                     fs.light, render_extent, in.sim_dt, pre_exposure_,
                                     frame_media()});
     }
+    // R13.2: rain / snow, splashes, far sheets and lightning over the lit
+    // HDR, depth-tested against the GBuffer (before the upscaler).
+    engine::rhi::ResourceHandle reactive{};
+    if (in.precipitation != nullptr) {
+        reactive = in.precipitation->draw(graph, {gbuffer->depth, *hdr, clustered, ibl_views});
+    }
     // R21: this frame's lit HDR is what next frame's reflections show.
     add_reflection_color(graph, *hdr);
     // R11: temporal resolve / upscale of the pre-tonemap HDR to the display
     // extent (frame_temporal.cpp); post-processing runs on its output.
-    auto upscaled = add_upscale(graph, fs, *hdr, *gbuffer, draw_extent);
+    auto upscaled = add_upscale(graph, fs, *hdr, *gbuffer, draw_extent, reactive);
     if (!upscaled) {
         std::fprintf(stderr, "[fatal] upscaler: %s\n", upscaled.error().message.c_str());
         return false;
@@ -573,6 +622,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // A cut restarts from this frame's metering; so does every frame of a
     // bounded capture, which then shows the settled exposure.
     metering.reset = fs.reset_history || settle_exposure_;
+    metering.sun = fs.sun_illumination;
     if (auto r = fr.exposure.add_to_graph(graph, *hdr, draw_extent, in.dt, metering);
         !r) {
         std::fprintf(stderr, "[fatal] exposure pass: %s\n", r.error().message.c_str());

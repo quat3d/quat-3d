@@ -25,6 +25,8 @@ add_library(engine_renderer STATIC
     particles.cpp
     particle_emitters.cpp
     particle_pass.cpp
+    precipitation_draw.cpp
+    precipitation_pass.cpp
     particle_sort.cpp
     particle_draw.cpp
     tonemap_pass.cpp
@@ -46,6 +48,7 @@ add_library(engine_renderer STATIC
     ssr_pass.cpp
     bloom_pass.cpp
     exposure_pass.cpp
+    ambient_illuminance.cpp
     photometry.cpp
     star_field_pass.cpp
     taa_pass.cpp
@@ -57,12 +60,18 @@ add_library(engine_renderer STATIC
     atmosphere_pass.cpp
     atmosphere_settings.cpp
     atmosphere_reference.cpp
+    terrain_attributes.cpp
+    terrain_cdlod.cpp
+    terrain_material_gpu.cpp
     terrain_pass.cpp
+    terrain_pass_material.cpp
+    terrain_textures.cpp
     terrain_gpu_tiles.cpp
     terrain_synth_pass.cpp
     terrain_edit_pass.cpp
     terrain_synth_edits.cpp
     terrain_shadow.cpp
+    rain_occlusion_pass.cpp
     wind_field_pass.cpp
     cloud_shadow_pass.cpp
     cloud_noise.cpp

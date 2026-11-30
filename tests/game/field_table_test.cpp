@@ -2,6 +2,7 @@
 // field gets a codec with range checks, a JSON Schema and inspector metadata,
 // with no per-component code.
 
+#include <cstdint>
 #include <string>
 
 #include <entt/entity/registry.hpp>
@@ -11,6 +12,8 @@
 #include "engine/game/module_set.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/component_registry.hpp"
+#include "engine/scene/scene.hpp"
+#include "engine/scene/scene_snapshot.hpp"
 #include "support/expect_ok.hpp"
 
 namespace {
@@ -118,6 +121,50 @@ TEST_F(FieldTable, PublishesSchemaAndFields) {
     EXPECT_EQ(c->fields->fields[5].kind, scene::FieldKind::color3);
     ASSERT_OK(scene::apply_component(r, e, "test_lantern", json::object(), true));
     EXPECT_EQ(c->fields->component(r, e), static_cast<void*>(&r.get<Lantern>(e)));
+}
+
+// A module component holding a handle a system made (S9.7.2): the module
+// passes CopyResets through Registrar::component, so Play/Stop and Duplicate
+// copy its authored fields while the copies start without the handle.
+struct Lamp {
+    float         brightness = 1.0F;
+    std::uint32_t light = 0; // runtime: the light the module's system created
+};
+
+std::expected<void, engine::core::Error> lamp_module(game::Registrar& r) {
+    const auto drop_light = [](Lamp& l) { l.light = 0; };
+    r.component<Lamp>(
+        "test_lamp", "A lamp",
+        game::ComponentFields<Lamp>().field("brightness", &Lamp::brightness, {.min = 0, .max = 10}),
+        {.snapshot = drop_light, .duplicate = drop_light});
+    return {};
+}
+
+TEST(FieldTableCopies, ModuleResetsRunOnSnapshotAndDuplicate) {
+    const game::ModuleEntry modules[] = {{"lamps", &lamp_module}};
+    ASSERT_OK(game::ModuleSet::load(modules, scene::component_registry(), {}));
+    struct Unregister {
+        ~Unregister() { (void)scene::component_registry().remove("test_lamp"); }
+    } unregister;
+
+    scene::Scene world;
+    entt::registry& reg = world.registry();
+    const entt::entity lamp = world.create_entity("lamp");
+    reg.emplace<Lamp>(lamp, Lamp{.brightness = 4.0F, .light = 7U});
+
+    const entt::entity copy = scene::duplicate_entity(world, lamp);
+    ASSERT_TRUE(reg.all_of<Lamp>(copy));
+    EXPECT_FLOAT_EQ(reg.get<Lamp>(copy).brightness, 4.0F);
+    EXPECT_EQ(reg.get<Lamp>(copy).light, 0U) << "a duplicate must not share the source's light";
+    EXPECT_EQ(reg.get<Lamp>(lamp).light, 7U) << "the source keeps its light";
+
+    const scene::SceneSnapshot snapshot = scene::capture_scene(world);
+    reg.get<Lamp>(lamp).brightness = 9.0F;
+    scene::restore_scene(world, snapshot);
+    ASSERT_TRUE(reg.all_of<Lamp>(lamp));
+    EXPECT_FLOAT_EQ(reg.get<Lamp>(lamp).brightness, 4.0F);
+    EXPECT_EQ(reg.get<Lamp>(lamp).light, 0U)
+        << "Stop brings the lamp back without the play session's light";
 }
 
 } // namespace

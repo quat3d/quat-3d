@@ -16,15 +16,25 @@
 // engine's is right-handed (z backward), so z flips on the way in and out.
 // Output: rgb = world-space bent normal * 0.5 + 0.5, a = visibility; plus
 // packed depth edges for the denoiser.
+//
+// R13.2, lying snow: what the camera sees there is the snowpack's surface,
+// not the geometry buried under it (the lighting pass's SnowLayer shades the
+// buried geometry as that surface). So an occluder sample lower than the
+// snowpack's surface above the receiver is inside the snow and does not
+// occlude: a buried kerb or step leaves no corner occlusion, while a trunk
+// rising out of the snow still occludes above it. The snowpack's depth at the
+// receiver follows the rain-occlusion map exactly as the snow layer's does
+// (rain_exposure, snow_bed_height; none under cover).
 
 import octahedral;
+import weather_surface;
 
 static const float XE_PI = 3.1415926535897932384626433832795;
 static const float XE_PI_HALF = 1.5707963267948966192313216916398;
 static const uint  XE_HILBERT_LEVEL = 6u;
 static const uint  XE_HILBERT_WIDTH = 1u << XE_HILBERT_LEVEL;
 
-// Mirrors GtaoConstants in gtao_pass.cpp (std140, 224 bytes).
+// Mirrors GtaoConstants in gtao_pass.cpp (std140, 288 bytes).
 struct GtaoConstants {
     float4 view[4];      // world -> view (columns)
     float4 inv_view[4];  // view -> world (columns)
@@ -33,7 +43,12 @@ struct GtaoConstants {
     float4 params0;      // effect radius, falloff range, sample distribution power, thin occluder
     float4 params1;      // final value power, depth mip offset, slices, steps per slice
     float4 params2;      // depth -> view (A, B), noise index, max mip
-    float4 params3;      // x bent normals
+    float4 params3;      // x bent normals, y snow 0..1 (0 = no snow cover)
+    // R13.2: the rain-occlusion map's frame (packed as in lighting.slang).
+    float4 rain_origin;  // xyz origin, w half extent (m)
+    float4 rain_u;       // xyz axis u, w depth range (m)
+    float4 rain_v;       // xyz axis v, w depth bias
+    float4 rain_fall;    // xyz fall direction, w resolution
 }
 ConstantBuffer<GtaoConstants> g_consts;
 
@@ -42,6 +57,11 @@ Texture2D                            g_normal;    // GBuffer octahedral world no
 SamplerState                         g_point;     // nearest, clamp
 [format("rgba8")] RWTexture2D<float4> g_ao_out;   // bent normal + visibility
 [format("r8")] RWTexture2D<float>     g_edges_out; // packed LRTB edges
+Texture2D<float>                     g_rain_occlusion; // R13.2 (read when params3.y > 0)
+
+// Width of the soft boundary at the snow surface (m): samples within it
+// fade from buried to occluding.
+static const float SNOW_SURFACE_SOFTNESS_M = 0.02;
 
 float3 mul_cols3(float4 cols[4], float3 v) {
     return cols[0].xyz * v.x + cols[1].xyz * v.y + cols[2].xyz * v.z;
@@ -161,6 +181,24 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 centre = view_position(screen_pos, view_z);
     float3 view_vec = normalize(-centre);
 
+    // R13.2: how far the snowpack's surface lies above this receiver (m): its
+    // depth over the bed beside the receiver, less the receiver's own height
+    // above that bed. 0 without snow, under cover, or above the snowpack.
+    float snow_lift = 0.0;
+    float3 up = float3(0.0, 1.0, 0.0);
+    if (g_consts.params3.y > 0.0) {
+        float3 up_view = mul_cols3(g_consts.view, float3(0.0, 1.0, 0.0));
+        up = float3(up_view.x, up_view.y, -up_view.z);
+        float3 p_world = mul_cols3(g_consts.inv_view, float3(centre.x, centre.y, -centre.z)) +
+                         g_consts.inv_view[3].xyz;
+        float exposure = rain_exposure(g_rain_occlusion, g_consts.rain_origin, g_consts.rain_u,
+                                       g_consts.rain_v, g_consts.rain_fall, p_world, n_world);
+        float depth = g_consts.params3.y * exposure * SNOW_DEPTH_M;
+        float bed = snow_bed_height(g_rain_occlusion, g_consts.rain_origin, g_consts.rain_u,
+                                    g_consts.rain_v, g_consts.rain_fall, p_world, n_world);
+        if (bed > -0.02) snow_lift = max(depth - max(bed, 0.0), 0.0);
+    }
+
     float effect_radius = g_consts.params0.x;
     float distribution_power = g_consts.params0.z;
     float thin_compensation = g_consts.params0.w;
@@ -238,6 +276,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                 length(float3(delta1.x, delta1.y, delta1.z * (1.0 + thin_compensation)));
             float weight0 = saturate(falloff_base0 * falloff_mul + falloff_add);
             float weight1 = saturate(falloff_base1 * falloff_mul + falloff_add);
+            // R13.2: a sample under the snow surface is buried, not an occluder.
+            if (snow_lift > 0.0) {
+                weight0 *= saturate((dot(delta0, up) - snow_lift) / SNOW_SURFACE_SOFTNESS_M + 0.5);
+                weight1 *= saturate((dot(delta1, up) - snow_lift) / SNOW_SURFACE_SOFTNESS_M + 0.5);
+            }
 
             float shc0 = dot(horizon_vec0, view_vec);
             float shc1 = dot(horizon_vec1, view_vec);

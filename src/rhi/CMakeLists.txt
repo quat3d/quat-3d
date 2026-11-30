@@ -3,6 +3,7 @@
 # ---------------------------------------------------------------------------
 add_library(engine_rhi STATIC
     device.cpp
+    device_surface.cpp
     driver_info.cpp
     queue_selection.cpp
     swapchain.cpp
@@ -11,6 +12,9 @@ add_library(engine_rhi STATIC
     vma_impl.cpp
     shader_reflection.cpp
     pipeline_cache.cpp
+    pipeline_cache_store.cpp
+    pipeline_cache_envelope.cpp
+    pipeline_cache_persist.cpp
     queue_submit.cpp
     spirv_strict_float.cpp
     descriptor_buffer.cpp
@@ -23,7 +27,8 @@ add_library(engine_rhi STATIC
     shader_diagnostics.cpp
     shader_hot_reload.cpp
     material_shader_registry.cpp
-    material_shader_source.cpp)
+    material_shader_source.cpp
+    staging_ring.cpp)
 target_link_libraries(engine_rhi PUBLIC
     engine_flags engine_core Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator)
 # engine_core is public: shader hot reload's headers use its watcher/process

@@ -10,7 +10,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <limits>
 #include <string>
 #include <string_view>
 
@@ -173,8 +172,11 @@ void attach_lods(const fastgltf::Asset& asset, std::span<const SubmeshLodSource>
             if (l < src.levels.size()) {
                 const fastgltf::Accessor& acc = asset.accessors[src.levels[l].accessor];
                 const std::size_t offset = out.indices.size();
-                if (offset + acc.count > std::numeric_limits<std::uint32_t>::max()) {
-                    return reject(s, "index buffer too large");
+                // k_max_indices (< 2^32) bounds the whole index buffer,
+                // levels included, before anything is reserved.
+                if (offset > k_max_indices || acc.count > k_max_indices - offset) {
+                    return reject(s, "level " + std::to_string(l + 1) + ": index buffer exceeds " +
+                                         std::to_string(k_max_indices) + " indices");
                 }
                 bool in_range = true;
                 out.indices.reserve(offset + acc.count);
