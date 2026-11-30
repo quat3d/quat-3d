@@ -175,7 +175,8 @@ Windows the command ends in `quat-mcp.exe`.
 | `input_actions` / `input_inject` / `input_bind` / `input_context` | `input.*` | List input actions and contexts; make an action read a value for N frames (playtests); rebind (saved per user); push / pop contexts |
 | `input_inject_device` | `input.inject_device` | Hold keys, mouse / gamepad buttons, or move the mouse and sticks for N frames as raw device input (playtests of scripts that read the devices) |
 | `screenshot` | `render.screenshot` | The viewport (or an explicit camera, leaving the viewport alone) as an MCP **image** (PNG) plus a caption |
-| `asset_list_models` / `asset_spawn_model` | `asset.*` | Find and spawn glTF models |
+| `asset_list` | `asset.list` | List the project's assets by kind (model, animation, texture, hdri, audio, scene, data, script, ...), folder or glob |
+| `asset_list_models` / `asset_spawn_model` | `asset.*` | Find and spawn glTF models (`asset_list_models` is the models-only form of `asset_list`) |
 | `asset_search` / `asset_fetch` | — (Poly Haven API) | Search CC0 models on Poly Haven; download one (glTF + includes, size-capped, checksummed, with `LICENSE.md` / `polyhaven.json`) into `assets/meshes/polyhaven/<id>/`, cooked with `quat-cook` when it is on PATH |
 | `sim_play` / `sim_stop` | `sim.*` | Enter / leave play mode |
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |

@@ -246,6 +246,33 @@ Details the contract leaves open, as implemented:
   refused. `scene.save` writes only `.json` and refuses to overwrite a file
   that is not a scene file; save and load refuse while playing.
 - **`asset.list_models`** lists `.gltf`/`.glb` under `assets/`.
+  **`asset.list`** (issue #278) lists every kind of asset under the asset
+  folders (`assets`, `sample-assets`, `scenes`; `under` picks one folder of
+  the project, confined like other paths), sorted by path. The kind comes
+  from the extension table the editor's asset browser uses
+  (`engine/asset/asset_kind.hpp`), refined by content: a `.json` holding
+  `{"entities": [...]}` is a `scene`, other JSON is `data`; each glTF reports
+  its `animations` count and is an `animation` when it has animations and no
+  meshes. `kind: "model"` returns every glTF, `kind: "animation"` every glTF
+  with an animation. `glob` matches file names when it has no `/`, else
+  project-relative paths (`*` and `?` within a folder, `**` across). Hidden
+  entries and symlinks leading out of the project are skipped; `truncated`
+  means more than `limit` matched (or the walk hit 200000 entries).
+- **`input.inject_device`** (issue #276) drives the raw device state that
+  scripts read (`input.key`, `input.mouse_delta`, `input.gamepad_axis`, ...)
+  and the action bindings evaluate. `keyboard` takes a `key` name; `mouse` a
+  `button` (left, middle, right, x1, x2) or an `axis`: `delta` ([dx, dy]
+  added each frame), `position` ([x, y] window coordinates) or `wheel`
+  (steps per frame); `gamepad` a `button` or an `axis` (sticks in [-1, 1],
+  triggers in [0, 1]) and reads as connected while injected. Buttons and
+  keys take `value` true (held, the default) or false (held released,
+  overriding the real device). The frame overlays the injection on the
+  sampled state after remote requests and before actions and scripts, and
+  the state's previous-frame copy keeps it, so the first frame reads
+  "pressed", later ones held and the frame after the last "released" — as
+  for real input. Re-injecting the same key or axis replaces it; `clear`
+  drops every injection (of one `device` when given) and the next frame
+  reads the real devices. Names are those of [`input.md`](input.md).
   **`asset.spawn_model`**: a model with several root nodes is grouped under a
   new entity (named `name`, else the file stem) when `name`, `parent` or
   `components` are given, so they apply to the model as a whole.
@@ -398,6 +425,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scene.remove_components` | `{entity, components:[names]}` | `{removed:[names]}` |
 | `scene.destroy` | `{entity}` (recursive) | `{destroyed: n}` |
 | `scene.set_parent` | `{entity, parent, keep_world?=true}` | `{id}` |
+| `scene.duplicate` | `{entity, parent? (null = root), name?, position?: [x,y,z] (world), recursive?=true}` | `{id, name, ids}` — `ids` lists every copy, the root first, then breadth-first |
 | `scene.clear` | `{keep_lights?=true}` | `{destroyed: n}` |
 | `scene.batch` | `{commands:[{method, params}], stop_on_error?=true}` | `{results:[{ok:true, result} \| {ok:false, error:{code,message}}]}` — a string `"@N"` in an `entity`/`parent` field means the `id` returned by command N of this batch. Deferred methods cannot be batched. |
 | `environment.get` | — | `{sun:{azimuth_deg, elevation_deg, intensity, color, source, driven_by_clock}, clouds:{enabled, coverage, density, bottom_km, thickness_km, size_km, detail, wind_speed, wind_dir_deg, shadows}, atmosphere:{aerial_perspective, rayleigh_density, rayleigh_scale_height_km, mie_density, mie_scale_height_km, mie_anisotropy, ozone_density, ground_albedo_r, ground_albedo_g, ground_albedo_b, world_origin_altitude_m}, fog:{enabled, density, height_falloff, base_height_m, albedo, anisotropy, max_distance_m}, sky, hdri:{path, loaded, width, height, sun_found, error?, intensity, rotation_deg, sun}}` |
@@ -429,7 +457,8 @@ values. Unknown fields are errors (they name the known fields).
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |
 | `input.context` | `{push: name}` or `{pop: name}` | `{contexts, stack}` |
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}}` | `{mime:"image/png", width, height, data:<base64>}` |
-| `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` |
+| `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?}` |
+| `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids]}` |
 | `sim.play` / `sim.stop` | — | `{playing}` |
 | `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}` |

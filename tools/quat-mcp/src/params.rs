@@ -513,6 +513,61 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_keeps_null_parent_apart_from_absent() {
+        let same: SceneDuplicateParams = serde_json::from_value(json!({"entity": 7})).unwrap();
+        assert!(same.parent.is_none());
+        assert_eq!(serde_json::to_value(&same).unwrap(), json!({"entity": 7}));
+        let root: SceneDuplicateParams =
+            serde_json::from_value(json!({"entity": "@0", "parent": null})).unwrap();
+        assert_eq!(root.parent, Some(NewParent::Root(())));
+        assert_eq!(
+            serde_json::to_value(&root).unwrap(),
+            json!({"entity": "@0", "parent": null})
+        );
+        let under: SceneDuplicateParams = serde_json::from_value(
+            json!({"entity": "lamp", "parent": 3, "position": [1, 2, 3], "recursive": false}),
+        )
+        .unwrap();
+        assert_eq!(under.parent, Some(NewParent::Entity(EntityRef::Id(3))));
+        assert!(
+            serde_json::from_value::<SceneDuplicateParams>(json!({"entity": 1, "deep": true}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn device_injection_and_asset_list_params_round_trip() {
+        let p: InputInjectDeviceParams = serde_json::from_value(
+            json!({"device": "mouse", "axis": "delta", "value": [3, -2], "frames": 4}),
+        )
+        .unwrap();
+        assert_eq!(p.device, Some(InputDevice::Mouse));
+        assert_eq!(p.value, Some(InjectValue::Axis2d([3.0, -2.0])));
+        assert_eq!(
+            serde_json::to_value(&p).unwrap(),
+            json!({"device": "mouse", "axis": "delta", "value": [3.0, -2.0], "frames": 4})
+        );
+        let key: InputInjectDeviceParams =
+            serde_json::from_value(json!({"device": "keyboard", "key": "space"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&key).unwrap(),
+            json!({"device": "keyboard", "key": "space"})
+        );
+        assert!(
+            serde_json::from_value::<InputInjectDeviceParams>(json!({"device": "joystick"}))
+                .is_err()
+        );
+
+        let a: AssetListParams =
+            serde_json::from_value(json!({"kind": "hdri", "under": "assets/sky"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&a).unwrap(),
+            json!({"kind": "hdri", "under": "assets/sky"})
+        );
+        assert!(serde_json::from_value::<AssetListParams>(json!({"kind": "mesh"})).is_err());
+    }
+
+    #[test]
     fn components_accept_object_or_stringified_object() {
         let a: SceneCreateParams =
             serde_json::from_value(json!({"components": {"transform": {"position": [1, 2, 3]}}}))
