@@ -5,6 +5,9 @@
     "shadows": {
       "max_distance": 600,
       "caster_distance": 250
+    },
+    "atmosphere": {
+      "world_origin_altitude_m": 0.0
     }
   },
   "entities": [
