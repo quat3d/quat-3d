@@ -182,9 +182,16 @@ namespace {
         const fastgltf::Accessor& out_acc = asset.accessors[smp.outputAccessor];
         std::vector<glm::vec4> raw;
         raw.reserve(out_acc.count);
+        // validate_asset() allows SCALAR, VEC3 and VEC4 outputs; each is
+        // read as its own type (a wider read would run past the view).
         if (out_acc.type == fastgltf::AccessorType::Vec4) {
             fastgltf::iterateAccessor<fastgltf::math::fvec4>(
                 asset, out_acc, [&](fastgltf::math::fvec4 v) { raw.push_back(to_glm(v)); });
+        } else if (out_acc.type == fastgltf::AccessorType::Scalar) {
+            // Morph-target weights: kept so the sampler indices stay intact;
+            // no channel reads them.
+            fastgltf::iterateAccessor<float>(
+                asset, out_acc, [&](float v) { raw.emplace_back(v, 0.0F, 0.0F, 0.0F); });
         } else {
             fastgltf::iterateAccessor<fastgltf::math::fvec3>(
                 asset, out_acc,

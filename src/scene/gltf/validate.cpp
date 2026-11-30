@@ -1,5 +1,10 @@
 // glTF structural validation (see internal.hpp).
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -24,11 +29,34 @@ namespace {
     return offset <= size && length <= size - offset;
 }
 
+// An unsigned index of `size` bytes (glTF is little-endian).
+[[nodiscard]] std::uint32_t read_index(const std::byte* at, std::size_t size) {
+    if (size == 1) return std::to_integer<std::uint8_t>(*at);
+    if (size == 2) {
+        std::uint16_t v = 0;
+        std::memcpy(&v, at, 2);
+        return v;
+    }
+    std::uint32_t v = 0;
+    std::memcpy(&v, at, 4);
+    return v;
+}
+
+[[nodiscard]] bool unsigned_index_type(fastgltf::ComponentType t) {
+    return t == fastgltf::ComponentType::UnsignedByte ||
+           t == fastgltf::ComponentType::UnsignedShort ||
+           t == fastgltf::ComponentType::UnsignedInt;
+}
+
 // Buffer views lie inside loaded buffers and accessors (dense and sparse)
 // inside their views: fastgltf's accessor iteration reads without bounds
-// checks. Runs after EXT_meshopt_compression decoding, so a view still on a
-// data-less fallback buffer is rejected here.
+// checks. Every count is bounded before any loader sizes an array from it
+// (issue #243): by the bytes behind it, and by the gltf_io.hpp limits, which
+// also cover a zero-filled accessor (no bufferView) that has no bytes. Runs
+// after EXT_meshopt_compression decoding, so a view still on a data-less
+// fallback buffer is rejected here.
 [[nodiscard]] std::expected<void, core::Error> validate_buffer_ranges(const fastgltf::Asset& asset) {
+    std::vector<std::span<const std::byte>> view_bytes(asset.bufferViews.size());
     for (std::size_t vi = 0; vi < asset.bufferViews.size(); ++vi) {
         const fastgltf::BufferView& view = asset.bufferViews[vi];
         const std::string what = "glTF: bufferView " + std::to_string(vi);
@@ -38,7 +66,10 @@ namespace {
         if (!in_range(view.byteOffset, view.byteLength, bytes->size())) {
             return fail(what + " exceeds its buffer");
         }
+        view_bytes[vi] = bytes->subspan(view.byteOffset, view.byteLength);
     }
+    // `count` elements of `elem` bytes, `stride` apart from `offset`, fit in
+    // the view; written so that no product or sum can overflow.
     const auto view_holds = [&](std::size_t view, std::size_t offset, std::size_t count,
                                 std::size_t elem, std::size_t stride) {
         if (view >= asset.bufferViews.size()) return false;
@@ -52,23 +83,159 @@ namespace {
         const std::string what = "glTF: accessor " + std::to_string(ai);
         const std::size_t elem = fastgltf::getElementByteSize(acc.type, acc.componentType);
         if (elem == 0) return fail(what + " has an invalid type");
+        if (acc.count > k_max_accessor_elements) {
+            return fail(what + " count " + std::to_string(acc.count) + " exceeds the limit of " +
+                        std::to_string(k_max_accessor_elements));
+        }
         if (acc.bufferViewIndex.has_value()) {
             const std::size_t view = acc.bufferViewIndex.value();
             const std::size_t stride = view < asset.bufferViews.size()
                                            ? asset.bufferViews[view].byteStride.value_or(elem)
                                            : elem;
             if (!view_holds(view, acc.byteOffset, acc.count, elem, stride)) {
-                return fail(what + " exceeds its bufferView");
+                return fail(what + " (count " + std::to_string(acc.count) + ", byteOffset " +
+                            std::to_string(acc.byteOffset) + ") exceeds bufferView " +
+                            std::to_string(view));
+            }
+        } else if (acc.count > k_max_unbacked_accessor_elements) {
+            return fail(what + " has no bufferView and count " + std::to_string(acc.count) +
+                        ", past the limit of " +
+                        std::to_string(k_max_unbacked_accessor_elements) +
+                        " for a zero-filled accessor");
+        }
+        if (!acc.sparse.has_value()) continue;
+        // Sparse storage: count indices (unsigned, strictly increasing, below
+        // the accessor's count) and count values, each inside its view.
+        const fastgltf::SparseAccessor& sp = acc.sparse.value();
+        const std::string sparse = what + " sparse ";
+        if (!unsigned_index_type(sp.indexComponentType)) {
+            return fail(sparse + "indices are not an unsigned integer type");
+        }
+        const std::size_t index_size = fastgltf::getComponentByteSize(sp.indexComponentType);
+        if (sp.count == 0 || sp.count > acc.count) {
+            return fail(sparse + "count " + std::to_string(sp.count) + " is not in 1.." +
+                        std::to_string(acc.count));
+        }
+        if (!view_holds(sp.indicesBufferView, sp.indicesByteOffset, sp.count, index_size,
+                        index_size)) {
+            return fail(sparse + "indices exceed bufferView " +
+                        std::to_string(sp.indicesBufferView));
+        }
+        if (!view_holds(sp.valuesBufferView, sp.valuesByteOffset, sp.count, elem, elem)) {
+            return fail(sparse + "values exceed bufferView " +
+                        std::to_string(sp.valuesBufferView));
+        }
+        const std::byte* indices = view_bytes[sp.indicesBufferView].data() + sp.indicesByteOffset;
+        std::uint64_t previous = 0;
+        for (std::size_t k = 0; k < sp.count; ++k) {
+            const std::uint32_t index = read_index(indices + k * index_size, index_size);
+            if (index >= acc.count || (k > 0 && index <= previous)) {
+                return fail(sparse + "index " + std::to_string(index) + " at " +
+                            std::to_string(k) +
+                            " is out of range or not strictly increasing");
+            }
+            previous = index;
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] std::string type_name(fastgltf::AccessorType type) {
+    return std::string(fastgltf::getAccessorTypeName(type));
+}
+
+// What each accessor the loaders read is used as: its element type (fastgltf
+// reads an element of the type the loader asks for, so a narrower accessor
+// would be read past its view's end) and the per-file totals of gltf_io.hpp.
+// Runs after every accessor index has been range-checked.
+[[nodiscard]] std::expected<void, core::Error> validate_accessor_uses(const fastgltf::Asset& asset) {
+    using Type = fastgltf::AccessorType;
+    struct AttributeUse {
+        std::string_view name;
+        Type             type;
+    };
+    static constexpr std::array<AttributeUse, 6> k_attributes{{{"POSITION", Type::Vec3},
+                                                               {"NORMAL", Type::Vec3},
+                                                               {"TANGENT", Type::Vec4},
+                                                               {"TEXCOORD_0", Type::Vec2},
+                                                               {"JOINTS_0", Type::Vec4},
+                                                               {"WEIGHTS_0", Type::Vec4}}};
+    std::size_t vertices = 0;
+    std::size_t indices = 0;
+    for (std::size_t mi = 0; mi < asset.meshes.size(); ++mi) {
+        const auto& prims = asset.meshes[mi].primitives;
+        for (std::size_t pi = 0; pi < prims.size(); ++pi) {
+            const fastgltf::Primitive& prim = prims[pi];
+            const std::string where =
+                "glTF: mesh " + std::to_string(mi) + " primitive " + std::to_string(pi) + ": ";
+            std::size_t vertex_count = 0;
+            for (const auto& attr : prim.attributes) {
+                const std::string_view name(attr.name);
+                const fastgltf::Accessor& acc = asset.accessors[attr.accessorIndex];
+                if (name == "POSITION") vertex_count = acc.count;
+                for (const AttributeUse& use : k_attributes) {
+                    if (use.name == name && acc.type != use.type) {
+                        return fail(where + std::string(name) + " accessor " +
+                                    std::to_string(attr.accessorIndex) + " is " +
+                                    type_name(acc.type) + ", expected " + type_name(use.type));
+                    }
+                }
+            }
+            std::size_t index_count = vertex_count;
+            if (prim.indicesAccessor.has_value()) {
+                const fastgltf::Accessor& acc = asset.accessors[prim.indicesAccessor.value()];
+                if (acc.type != Type::Scalar || !unsigned_index_type(acc.componentType)) {
+                    return fail(where + "index accessor " +
+                                std::to_string(prim.indicesAccessor.value()) +
+                                " is not unsigned integer scalars");
+                }
+                index_count = acc.count;
+            }
+            // Each count is at most k_max_accessor_elements, so neither sum
+            // can overflow before it is compared.
+            vertices += vertex_count;
+            indices += index_count;
+            if (vertices > k_max_vertices) {
+                return fail(where + "the file's meshes exceed the limit of " +
+                            std::to_string(k_max_vertices) + " vertices");
+            }
+            if (indices > k_max_indices) {
+                return fail(where + "the file's meshes exceed the limit of " +
+                            std::to_string(k_max_indices) + " indices");
             }
         }
-        if (acc.sparse.has_value()) {
-            const fastgltf::SparseAccessor& sp = acc.sparse.value();
-            const std::size_t index_size = fastgltf::getComponentByteSize(sp.indexComponentType);
-            if (sp.count > acc.count || index_size == 0 ||
-                !view_holds(sp.indicesBufferView, sp.indicesByteOffset, sp.count, index_size,
-                            index_size) ||
-                !view_holds(sp.valuesBufferView, sp.valuesByteOffset, sp.count, elem, elem)) {
-                return fail(what + " sparse storage out of range");
+    }
+    for (std::size_t si = 0; si < asset.skins.size(); ++si) {
+        const fastgltf::Skin& skin = asset.skins[si];
+        if (!skin.inverseBindMatrices.has_value()) continue;
+        const fastgltf::Accessor& acc = asset.accessors[skin.inverseBindMatrices.value()];
+        if (acc.type != Type::Mat4 || acc.componentType != fastgltf::ComponentType::Float) {
+            return fail("glTF: skin " + std::to_string(si) + ": inverse bind matrix accessor " +
+                        std::to_string(skin.inverseBindMatrices.value()) +
+                        " is not float MAT4");
+        }
+    }
+    std::size_t keys = 0;
+    for (std::size_t an = 0; an < asset.animations.size(); ++an) {
+        const auto& samplers = asset.animations[an].samplers;
+        for (std::size_t si = 0; si < samplers.size(); ++si) {
+            const std::string where = "glTF: animation " + std::to_string(an) + " sampler " +
+                                      std::to_string(si) + ": ";
+            const fastgltf::Accessor& in = asset.accessors[samplers[si].inputAccessor];
+            const fastgltf::Accessor& out = asset.accessors[samplers[si].outputAccessor];
+            if (in.type != Type::Scalar || in.componentType != fastgltf::ComponentType::Float) {
+                return fail(where + "input accessor " +
+                            std::to_string(samplers[si].inputAccessor) + " is not float SCALAR");
+            }
+            if (out.type != Type::Scalar && out.type != Type::Vec3 && out.type != Type::Vec4) {
+                return fail(where + "output accessor " +
+                            std::to_string(samplers[si].outputAccessor) + " is " +
+                            type_name(out.type) + ", expected SCALAR, VEC3 or VEC4");
+            }
+            keys += in.count + out.count;
+            if (keys > k_max_animation_elements) {
+                return fail(where + "the file's animations exceed the limit of " +
+                            std::to_string(k_max_animation_elements) + " keys and values");
             }
         }
     }
@@ -201,7 +368,7 @@ namespace {
             if (ni >= n_nodes) return fail("glTF: scene node index out of range");
         }
     }
-    return {};
+    return validate_accessor_uses(asset);
 }
 
 namespace {
