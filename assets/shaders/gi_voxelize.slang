@@ -1,11 +1,17 @@
 // gi_voxelize.slang — voxelises one instanced mesh draw into the tier-0 GI
 // voxel scene's accumulation buffer (R15.1, VoxelScene in voxel_scene.cpp).
 //
-// One thread per (triangle, instance). The triangle is transformed to world
-// space and walked over the voxel columns of its projection onto the plane
-// facing its dominant normal axis; in each column only the voxels the
-// triangle's plane passes through are tested against Schwarz & Seidel's
-// conservative triangle / box overlap (lib/gi_voxels.slang). Each
+// One workgroup per 64 triangles of one instance. Each triangle is
+// transformed to world space; its work is the voxel columns of its
+// projection onto the plane facing its dominant normal axis. The group
+// takes a prefix sum of its triangles' column counts in shared memory and
+// its 64 threads share the union of the columns (each finds its triangle by
+// binary search), so a floor triangle spanning thousands of columns spreads
+// over the whole group instead of stalling one thread (workgroup-level work
+// distribution, as GPU software rasterisers balance large triangles). In
+// each column only the voxels the triangle's plane passes through are
+// tested against Schwarz & Seidel's conservative triangle / box overlap
+// (lib/gi_voxels.slang). Each
 // overlapped voxel gets the surface's diffuse albedo there (base colour
 // factor x texture at the voxel centre's projection, from a mip whose texel
 // matches the voxel's footprint), its normal and emission, added with
@@ -69,112 +75,164 @@ float4 surface_color(PbrMaterialParams m, float2 uv, float lod) {
     return c;
 }
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void compute_main(uint3 tid : SV_DispatchThreadID) {
-    uint tri = tid.x;
-    if (tri >= pc.triangle_count) return;
-    InstanceData inst = pc.instances[tid.y];
-    uint i0 = pc.indices[pc.first_index + tri * 3 + 0].value;
-    uint i1 = pc.indices[pc.first_index + tri * 3 + 1].value;
-    uint i2 = pc.indices[pc.first_index + tri * 3 + 2].value;
-    GiVertex a = pc.vertices[i0];
-    GiVertex b = pc.vertices[i1];
-    GiVertex c = pc.vertices[i2];
-    float3 p0 = inst.world_position(a.position()).xyz;
-    float3 p1 = inst.world_position(b.position()).xyz;
-    float3 p2 = inst.world_position(c.position()).xyz;
-    float3 n = cross(p1 - p0, p2 - p0);
-    float area2 = length(n);
-    if (!(area2 > 1e-12)) return; // degenerate (or non-finite)
-    n /= area2;
+static const uint GROUP = 64;
 
-    VoxelSceneConstants v = g_voxels;
+// The group's triangles (world space) and their column ranges.
+groupshared float3 gs_p[GROUP * 3];
+groupshared float2 gs_uv[GROUP * 3];
+groupshared int3   gs_lo[GROUP];
+groupshared int3   gs_hi[GROUP];
+groupshared float  gs_lod[GROUP];
+groupshared uint   gs_prefix[GROUP]; // inclusive prefix sum of column counts
+
+int dominant_axis(float3 n) {
+    float3 an = abs(n);
+    return an.x >= an.y ? (an.x >= an.z ? 0 : 2) : (an.y >= an.z ? 1 : 2);
+}
+
+// Voxelises column `col` (u, w indices along the triangle's projection
+// axes) of triangle `t` of the group.
+void voxelize_column(VoxelSceneConstants v, PbrMaterialParams m, uint t, uint local) {
+    float3 p0 = gs_p[t * 3 + 0];
+    float3 p1 = gs_p[t * 3 + 1];
+    float3 p2 = gs_p[t * 3 + 2];
+    float3 n = normalize(cross(p1 - p0, p2 - p0));
+    int d = dominant_axis(n);
+    int u = (d + 1) % 3;
+    int w = (d + 2) % 3;
+    int3 vmin = gs_lo[t];
+    int3 vmax = gs_hi[t];
+    int width = vmax[u] - vmin[u] + 1;
+    int cu = vmin[u] + int(local) % width;
+    int cw = vmin[w] + int(local) / width;
+
     float vs = v.voxel.x;
     float3 lo = voxel_min_corner(v);
-    // Triangle bounds in voxels, clipped to the volume.
-    float3 bmin = (min(p0, min(p1, p2)) - lo) * v.voxel.y;
-    float3 bmax = (max(p0, max(p1, p2)) - lo) * v.voxel.y;
-    int3 vmin = max(int3(floor(bmin)), int3(0, 0, 0));
-    int3 vmax = min(int3(floor(bmax)), v.dims.xyz - 1);
-    if (any(vmin > vmax)) return;
-
-    PbrMaterialParams m = *pc.material;
-    // Texture LOD: the texels one voxel spans (uv area per world area).
-    float lod = 0.0;
-    if (pc.texture != GI_NO_TEXTURE) {
-        float2 duv1 = b.uv() - a.uv();
-        float2 duv2 = c.uv() - a.uv();
-        float uv_area2 = abs(duv1.x * duv2.y - duv1.y * duv2.x);
-        uint tw;
-        uint th;
-        g_textures[pc.texture].GetDimensions(tw, th);
-        float uv_per_m = sqrt(uv_area2 / area2);
-        lod = max(0.0, log2(max(uv_per_m * vs * float(max(tw, th)), 1e-6)));
+    float plane = dot(n, p0);
+    float zlo = 1e30;
+    float zhi = -1e30;
+    for (int k = 0; k < 4; ++k) {
+        float xu = lo[u] + float(cu + (k & 1)) * vs;
+        float xw = lo[w] + float(cw + (k >> 1)) * vs;
+        float z = (plane - n[u] * xu - n[w] * xw) / n[d];
+        zlo = min(zlo, z);
+        zhi = max(zhi, z);
     }
-    bool masked = (m.flags & MATERIAL_ALPHA_MASK) != 0;
-    // Double-sided surfaces have no back: they store no normal, so rays
-    // reaching them from either side shade them by the face they entered.
-    bool two_sided = (m.flags & MATERIAL_DOUBLE_SIDED) != 0;
-    float3 emission = m.emissive_factor.xyz;
-    float diffuse = 1.0 - saturate(m.metallic_factor);
+    int dlo = max(vmin[d], int(floor((zlo - lo[d]) * v.voxel.y)));
+    int dhi = min(vmax[d], int(floor((zhi - lo[d]) * v.voxel.y)));
+    if (dlo > dhi) return;
 
     TriangleBoxTest test;
     test.setup(p0, p1, p2, float3(vs, vs, vs));
-
-    // Walk the columns along the dominant axis `d` (u, v the other two).
-    float3 an = abs(n);
-    int d = an.x >= an.y ? (an.x >= an.z ? 0 : 2) : (an.y >= an.z ? 1 : 2);
-    int u = (d + 1) % 3;
-    int w = (d + 2) % 3;
-    float plane = dot(n, p0);
-    // Barycentric setup for the voxel centres' projections onto the triangle.
     float3 e0 = p1 - p0;
     float3 e1 = p2 - p0;
     float d00 = dot(e0, e0);
     float d01 = dot(e0, e1);
     float d11 = dot(e1, e1);
     float denom = d00 * d11 - d01 * d01;
-    if (!(abs(denom) > 1e-20)) return;
-
-    for (int cu = vmin[u]; cu <= vmax[u]; ++cu) {
-        for (int cw = vmin[w]; cw <= vmax[w]; ++cw) {
-            // The plane's extent along d over this column's footprint.
-            float zlo = 1e30;
-            float zhi = -1e30;
-            for (int k = 0; k < 4; ++k) {
-                float xu = lo[u] + float(cu + (k & 1)) * vs;
-                float xw = lo[w] + float(cw + (k >> 1)) * vs;
-                float z = (plane - n[u] * xu - n[w] * xw) / n[d];
-                zlo = min(zlo, z);
-                zhi = max(zhi, z);
-            }
-            int dlo = max(vmin[d], int(floor((zlo - lo[d]) * v.voxel.y)));
-            int dhi = min(vmax[d], int(floor((zhi - lo[d]) * v.voxel.y)));
-            for (int cd = dlo; cd <= dhi; ++cd) {
-                int3 cell;
-                cell[u] = cu;
-                cell[w] = cw;
-                cell[d] = cd;
-                float3 corner = lo + float3(cell) * vs;
-                if (!test.overlaps(corner)) continue;
-                // The voxel centre projected onto the triangle (clamped).
-                float3 q = corner + 0.5 * vs - p0;
-                float d20 = dot(q, e0);
-                float d21 = dot(q, e1);
-                float bv = saturate((d11 * d20 - d01 * d21) / denom);
-                float bw = saturate((d00 * d21 - d01 * d20) / denom);
-                float s = bv + bw;
-                if (s > 1.0) {
-                    bv /= s;
-                    bw /= s;
-                }
-                float2 uv = a.uv() * (1.0 - bv - bw) + b.uv() * bv + c.uv() * bw;
-                float4 col = surface_color(m, uv, lod);
-                if (masked && col.a < m.alpha_cutoff) continue;
-                voxel_accumulate(g_accum, v, cell, col.rgb * diffuse,
-                                 two_sided ? float3(0.0, 0.0, 0.0) : n, emission);
-            }
+    bool masked = (m.flags & MATERIAL_ALPHA_MASK) != 0;
+    // Double-sided surfaces have no back: they store no normal, so rays
+    // reaching them from either side shade them by the face they entered.
+    bool two_sided = (m.flags & MATERIAL_DOUBLE_SIDED) != 0;
+    float diffuse = 1.0 - saturate(m.metallic_factor);
+    for (int cd = dlo; cd <= dhi; ++cd) {
+        int3 cell;
+        cell[u] = cu;
+        cell[w] = cw;
+        cell[d] = cd;
+        float3 corner = lo + float3(cell) * vs;
+        if (!test.overlaps(corner)) continue;
+        // The voxel centre projected onto the triangle (clamped).
+        float3 q = corner + 0.5 * vs - p0;
+        float d20 = dot(q, e0);
+        float d21 = dot(q, e1);
+        float bv = saturate((d11 * d20 - d01 * d21) / denom);
+        float bw = saturate((d00 * d21 - d01 * d20) / denom);
+        float sum = bv + bw;
+        if (sum > 1.0) {
+            bv /= sum;
+            bw /= sum;
         }
+        float2 uv = gs_uv[t * 3 + 0] * (1.0 - bv - bw) + gs_uv[t * 3 + 1] * bv +
+                    gs_uv[t * 3 + 2] * bw;
+        float4 col = surface_color(m, uv, gs_lod[t]);
+        if (masked && col.a < m.alpha_cutoff) continue;
+        voxel_accumulate(g_accum, v, cell, col.rgb * diffuse,
+                         two_sided ? float3(0.0, 0.0, 0.0) : n, m.emissive_factor.xyz);
+    }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    VoxelSceneConstants v = g_voxels;
+    uint lane = thread.x;
+    uint tri = group.x * GROUP + lane;
+    uint columns = 0;
+    if (tri < pc.triangle_count) {
+        InstanceData inst = pc.instances[group.y];
+        GiVertex a = pc.vertices[pc.indices[pc.first_index + tri * 3 + 0].value];
+        GiVertex b = pc.vertices[pc.indices[pc.first_index + tri * 3 + 1].value];
+        GiVertex c = pc.vertices[pc.indices[pc.first_index + tri * 3 + 2].value];
+        float3 p0 = inst.world_position(a.position()).xyz;
+        float3 p1 = inst.world_position(b.position()).xyz;
+        float3 p2 = inst.world_position(c.position()).xyz;
+        float3 nn = cross(p1 - p0, p2 - p0);
+        float area2 = length(nn);
+        float3 lo = voxel_min_corner(v);
+        int3 vmin = max(int3(floor((min(p0, min(p1, p2)) - lo) * v.voxel.y)), int3(0, 0, 0));
+        int3 vmax = min(int3(floor((max(p0, max(p1, p2)) - lo) * v.voxel.y)), v.dims.xyz - 1);
+        // Degenerate (or non-finite) triangles and ones outside the volume
+        // bring no columns.
+        if (area2 > 1e-12 && all(vmin <= vmax)) {
+            int d = dominant_axis(nn / area2);
+            int u = (d + 1) % 3;
+            int w = (d + 2) % 3;
+            columns = uint((vmax[u] - vmin[u] + 1) * (vmax[w] - vmin[w] + 1));
+            gs_p[lane * 3 + 0] = p0;
+            gs_p[lane * 3 + 1] = p1;
+            gs_p[lane * 3 + 2] = p2;
+            gs_uv[lane * 3 + 0] = a.uv();
+            gs_uv[lane * 3 + 1] = b.uv();
+            gs_uv[lane * 3 + 2] = c.uv();
+            gs_lo[lane] = vmin;
+            gs_hi[lane] = vmax;
+            // Texture LOD: the texels one voxel spans (uv area per world area).
+            float lod = 0.0;
+            if (pc.texture != GI_NO_TEXTURE) {
+                float2 duv1 = b.uv() - a.uv();
+                float2 duv2 = c.uv() - a.uv();
+                float uv_area2 = abs(duv1.x * duv2.y - duv1.y * duv2.x);
+                uint tw;
+                uint th;
+                g_textures[pc.texture].GetDimensions(tw, th);
+                float uv_per_m = sqrt(uv_area2 / area2);
+                lod = max(0.0, log2(max(uv_per_m * v.voxel.x * float(max(tw, th)), 1e-6)));
+            }
+            gs_lod[lane] = lod;
+        }
+    }
+    // Inclusive prefix sum of the column counts (Hillis-Steele).
+    gs_prefix[lane] = columns;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint offset = 1; offset < GROUP; offset <<= 1) {
+        uint add = lane >= offset ? gs_prefix[lane - offset] : 0;
+        GroupMemoryBarrierWithGroupSync();
+        gs_prefix[lane] += add;
+        GroupMemoryBarrierWithGroupSync();
+    }
+    uint total = gs_prefix[GROUP - 1];
+    if (total == 0) return;
+    PbrMaterialParams m = *pc.material;
+    for (uint col = lane; col < total; col += GROUP) {
+        // The triangle owning column `col`: the first prefix above it.
+        uint lo_t = 0;
+        uint hi_t = GROUP - 1;
+        while (lo_t < hi_t) {
+            uint mid = (lo_t + hi_t) / 2;
+            if (gs_prefix[mid] > col) hi_t = mid; else lo_t = mid + 1;
+        }
+        uint start = lo_t > 0 ? gs_prefix[lo_t - 1] : 0;
+        voxelize_column(v, m, lo_t, col - start);
     }
 }
