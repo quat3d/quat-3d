@@ -123,6 +123,19 @@ public struct VoxelHit {
     public float3 face_normal; // the voxel face the ray entered through
 }
 
+// Distance (m) along unit `dir` from `origin` at which the ray leaves the
+// volume (0 when it never is inside it ahead).
+public float voxel_exit_distance(VoxelSceneConstants v, float3 origin, float3 dir) {
+    float3 lo = voxel_min_corner(v);
+    float3 hi = lo + float3(v.dims.xyz) * v.voxel.x;
+    float3 inv = float3(dir.x != 0.0 ? 1.0 / dir.x : 1e30, dir.y != 0.0 ? 1.0 / dir.y : 1e30,
+                        dir.z != 0.0 ? 1.0 / dir.z : 1e30);
+    float3 t0 = (lo - origin) * inv;
+    float3 t1 = (hi - origin) * inv;
+    float3 tmax = max(t0, t1);
+    return max(min(tmax.x, min(tmax.y, tmax.z)), 0.0);
+}
+
 // Voxel `p` is solid when its resolved albedo's alpha is set.
 public bool voxel_solid(Texture3D<float4> albedo, int3 p) {
     return albedo.Load(int4(p, 0)).a > 0.5;

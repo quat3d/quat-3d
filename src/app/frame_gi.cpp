@@ -19,9 +19,10 @@ namespace quat::app {
 
 namespace {
 
-// Terrain tiles the voxel scene reads at most (the voxel volume spans tens
-// of metres; tiles are larger).
+// Terrain tiles the voxel scene and the far terrain march read at most, and
+// how far around the volume they are gathered (the march reaches 600 m).
 constexpr std::size_t k_gi_terrain_tiles = 16;
+constexpr float       k_gi_terrain_reach_m = 600.0F;
 
 } // namespace
 
@@ -74,7 +75,8 @@ FrameRenderer::add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, co
         const glm::vec3 half = glm::vec3(v.dims) * (0.5F * v.voxel_size);
         const glm::vec3 centre = v.min_corner() + half;
         tiles = in.terrain->height_tiles(glm::vec2(centre.x, centre.z),
-                                         std::sqrt(half.x * half.x + half.z * half.z),
+                                         std::sqrt(half.x * half.x + half.z * half.z) +
+                                             k_gi_terrain_reach_m,
                                          in.terrain_anchor, k_gi_terrain_tiles);
         scene.terrain = tiles;
     }

@@ -20,12 +20,16 @@ import clustered_lights;
 import atmosphere;
 import hdr; // decode_ibl
 
-// Mirrors GiTraceConstants in voxel_tracer.cpp (std140, 64 bytes).
+// Terrain tiles the far march reads (TerrainHeightTile; voxel_tracer_impl.hpp).
+static const uint TRACE_TERRAIN_TILES = 16;
+
+// Mirrors GiTraceConstants in voxel_tracer_impl.hpp (std140, 320 bytes).
 struct TraceConstants {
     float4 sun_dir;      // xyz toward the sun, w sky mode (0 flat, 1 procedural, 2 atmosphere, 3 HDRI)
     float4 sun_radiance; // rgb sun irradiance (colour x intensity), w 1 = IBL environment bound
     float4 ambient;      // rgb flat ambient (the sky's radiance without IBL), w IBL intensity
-    float4 misc;         // x environment LOD for misses, y lights bound
+    float4 misc;         // x environment LOD for misses, y lights bound, z terrain tiles, w far march m
+    float4 tiles[TRACE_TERRAIN_TILES]; // xy origin_xz, z size m, w base_y
 }
 
 ConstantBuffer<ProbeVolumeConstants> g_volume;
@@ -48,6 +52,8 @@ Texture2D                            g_transmittance_lut;
 ConstantBuffer<ClusterParams>        g_cluster_params;
 StructuredBuffer<GpuLight>           g_lights;
 [format("rgba32f")] RWTexture2D<float4> g_rays; // rgb radiance, a hit distance
+// Terrain heights beyond the voxel volume (R32F metres + tiles[i].w).
+Texture2D<float>                     g_heights[TRACE_TERRAIN_TILES];
 
 static const float TRACE_PI = 3.14159265358979;
 // Punctual lights a hit is lit by at most (the nearest are not sorted: a
@@ -69,6 +75,72 @@ float3 sky_irradiance(float3 n) {
         return decode_ibl(g_sky_irradiance.SampleLevel(g_ibl_sampler, n, 0.0)) * g_trace.ambient.w;
     }
     return g_trace.ambient.rgb;
+}
+
+// Terrain height under `xz` (false where no tile covers it).
+bool terrain_height(float2 xz, out float h) {
+    h = 0.0;
+    uint count = min(uint(g_trace.misc.z), TRACE_TERRAIN_TILES);
+    for (uint i = 0; i < count; ++i) {
+        float4 t = g_trace.tiles[i];
+        float2 uv = (xz - t.xy) / t.z;
+        if (all(uv >= 0.0) && all(uv < 1.0)) {
+            h = g_heights[i].SampleLevel(g_linear_clamp, uv, 0.0) + t.w;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Beyond the voxel volume a ray can still hit the terrain: a probe near
+// the edge of a valley must see the far slope, not sky through the ground.
+// March the height tiles from `t0` with steps growing with distance (2 %
+// of it, at least `step0`), then refine the crossing by bisection.
+bool terrain_march(float3 o, float3 dir, float t0, float step0, out float t_hit) {
+    t_hit = 0.0;
+    if (g_trace.misc.z < 0.5) return false;
+    float t_max = g_trace.misc.w;
+    float t = t0;
+    float prev = t0;
+    for (int i = 0; i < 96 && t < t_max; ++i) {
+        float3 p = o + dir * t;
+        float h;
+        if (terrain_height(p.xz, h) && p.y < h) {
+            float lo = prev;
+            float hi = t;
+            for (int k = 0; k < 5; ++k) {
+                float mid = 0.5 * (lo + hi);
+                float3 q = o + dir * mid;
+                float hm;
+                bool below = terrain_height(q.xz, hm) && q.y < hm;
+                if (below) hi = mid; else lo = mid;
+            }
+            t_hit = hi;
+            return true;
+        }
+        prev = t;
+        t += max(step0, 0.02 * t);
+    }
+    return false;
+}
+
+// Radiance a far terrain hit sends back: its albedo lit by the sun
+// (unshadowed: nothing beyond the voxels is known to occlude it) and the
+// sky above it.
+float3 terrain_radiance(float3 p, float step) {
+    float h0, hx, hz;
+    terrain_height(p.xz, h0);
+    if (!terrain_height(p.xz + float2(step, 0.0), hx)) hx = h0;
+    if (!terrain_height(p.xz + float2(0.0, step), hz)) hz = h0;
+    float3 n = normalize(float3(h0 - hx, step, h0 - hz));
+    float3 ldir = normalize(g_trace.sun_dir.xyz);
+    float3 sun = g_trace.sun_radiance.rgb;
+    if (g_trace.sun_dir.w > 1.5 && g_trace.sun_dir.w < 2.5) {
+        sun *= sun_transmittance_above_ground(g_transmittance_lut, g_ibl_sampler, ATMOS_VIEW_HEIGHT,
+                                              ldir.y);
+    }
+    float3 e = sun * saturate(dot(n, ldir)) / TRACE_PI + sky_irradiance(n);
+    return g_voxels.terrain_albedo.rgb * e;
 }
 
 // 1 when nothing solid lies within `dist` of `p` toward `dir`.
@@ -99,6 +171,15 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
 
     VoxelHit h = voxel_march(g_voxels, g_vox_albedo, g_vox_normals, origin, dir, c.params.x);
     if (!h.hit) {
+        // The voxels (terrain included) cover the volume: march the
+        // terrain only beyond them.
+        float t_exit = voxel_exit_distance(g_voxels, origin, dir);
+        float t_far;
+        if (terrain_march(origin, dir, t_exit, g_voxels.voxel.x * 2.0, t_far)) {
+            g_rays[int2(ray, row)] =
+                float4(terrain_radiance(origin + dir * t_far, g_voxels.voxel.x), t_far);
+            return;
+        }
         g_rays[int2(ray, row)] = float4(sky_radiance(dir), PROBE_MISS_DISTANCE);
         return;
     }

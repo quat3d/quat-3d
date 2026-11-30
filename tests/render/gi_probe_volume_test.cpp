@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -31,6 +32,7 @@
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/probe_volume.hpp"
 #include "engine/renderer/voxel_tracer.hpp"
+#include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "render/occlusion_fixtures.hpp"
 #include "support/expect_ok.hpp"
@@ -141,7 +143,8 @@ struct Frames {
 
 std::expected<Frames, Error> render(quat::test::GpuContext& g, Passes& p, const Scene& scene,
                                     const r::DirectionalLightParams& light,
-                                    const r::GiSettings& gi, int frames) {
+                                    const r::GiSettings& gi, int frames,
+                                    std::span<const r::TerrainHeightTile> terrain = {}) {
     const std::vector<r::DrawItem> items = scene.draws();
     const r::InstancedDrawList batched = r::batch_draws(items);
     r::GiLighting gl;
@@ -161,6 +164,7 @@ std::expected<Frames, Error> render(quat::test::GpuContext& g, Passes& p, const 
             const r::ProbeGrid& grid = p.probes.place(gi, scene.cam.position);
             r::VoxelSceneInputs in;
             in.draws = &batched;
+            in.terrain = terrain;
             if (auto v = p.tracer->prepare(graph, 0, grid, in); !v) {
                 return std::unexpected(v.error());
             }
@@ -346,5 +350,64 @@ TEST(GpuGiProbeVolume, StaticSceneVoxelisesOnceAndAgainWhenADrawMoves) {
     EXPECT_EQ(passes->tracer->voxelisations(), 2U);
 }
 
-} // namespace
+// A flat terrain tile far wider than the voxel volume (heights 0).
+struct FlatTile {
+    rhi::GpuImage          image;
+    rhi::ImageView         view;
+    r::TerrainHeightTile   tile;
+};
 
+std::expected<FlatTile, Error> make_flat_tile(quat::test::GpuContext& g, float size) {
+    constexpr std::uint32_t res = 64;
+    const std::vector<float> heights(res * res, 0.0F);
+    FlatTile t;
+    auto image = rhi::upload_device_image(g.allocator, g.transfer, heights.data(),
+                                          heights.size() * sizeof(float), {res, res},
+                                          VK_FORMAT_R32_SFLOAT);
+    if (!image) return std::unexpected(image.error());
+    t.image = std::move(*image);
+    auto view = rhi::create_image_view(g.device.handle(), t.image.handle(), VK_FORMAT_R32_SFLOAT);
+    if (!view) return std::unexpected(view.error());
+    t.view = std::move(*view);
+    t.tile.view = t.view.handle();
+    t.tile.origin_xz = glm::vec2(-0.5F * size);
+    t.tile.size_m = size;
+    t.tile.resolution = res;
+    return t;
+}
+
+// A wall standing on the terrain under a uniform sky: its lower hemisphere
+// sees the ground (albedo x sky), not sky, out to the horizon — inside the
+// voxel volume through the voxelised tile, beyond it through the far march.
+// Without the tile the ground under the wall's view is open sky.
+TEST(GpuGiProbeVolume, TerrainBeyondTheVoxelsDimsTheLowerHemisphere) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = occ::look_at({-4.0F, 2.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
+    auto scene = make_scene(*g, {{{0.0F, 0.0F, -3.0F}, {0.4F, 3.0F, 3.0F}, 0}},
+                            {glm::vec3(0.5F)}, cam);
+    ASSERT_OK(scene);
+    auto tile = make_flat_tile(*g, 800.0F);
+    ASSERT_OK(tile);
+    r::DirectionalLightParams light;
+    light.color = {1.0F, 1.0F, 1.0F, 0.0F};
+    light.ambient = {1.0F, 1.0F, 1.0F, 0.0F};
+    const glm::vec3 p(0.0F, 1.0F, 0.0F); // the wall's -x face
+    float lum[2] = {0.0F, 0.0F};
+    for (int i = 0; i < 2; ++i) {
+        auto passes = make_passes(*g);
+        ASSERT_OK(passes);
+        const std::span<const r::TerrainHeightTile> terrain =
+            i == 1 ? std::span<const r::TerrainHeightTile>(&tile->tile, 1)
+                   : std::span<const r::TerrainHeightTile>{};
+        auto on = render(*g, *passes, *scene, light, test_gi(), 12, terrain);
+        ASSERT_OK(on);
+        lum[i] = luminance(at(on->last, cam, p));
+    }
+    // Sky all round: E / pi = 1. Over ground of albedo 0.28 lit by the
+    // sky: about 0.5 + 0.5 x 0.28 = 0.64 of it.
+    ASSERT_GT(lum[0], 0.0F);
+    EXPECT_LT(lum[1] / lum[0], 0.8F) << lum[1] << " vs " << lum[0];
+    EXPECT_GT(lum[1] / lum[0], 0.5F) << lum[1] << " vs " << lum[0];
+}
+
+} // namespace

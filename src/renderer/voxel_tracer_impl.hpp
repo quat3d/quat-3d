@@ -22,14 +22,26 @@
 
 namespace engine::renderer {
 
-// Mirrors TraceConstants in gi_probe_trace.slang (std140, 64 bytes).
+// Terrain tiles the voxeliser and the far terrain march read (GI_TERRAIN_TILES
+// in gi_voxelize_terrain.slang, TRACE_TERRAIN_TILES in gi_probe_trace.slang).
+inline constexpr std::uint32_t gi_terrain_tiles = 16;
+
+// Mirrors TraceConstants in gi_probe_trace.slang (std140, 320 bytes).
 struct GiTraceConstants {
     glm::vec4 sun_dir{0.0F, 1.0F, 0.0F, 0.0F}; // xyz toward the sun, w sky mode
     glm::vec4 sun_radiance{0.0F};              // rgb colour x intensity, w IBL bound
     glm::vec4 ambient{0.0F};                   // rgb flat ambient, w IBL intensity
-    glm::vec4 misc{0.0F};                      // x environment LOD for misses, y lights bound
+    // x environment LOD for misses, y lights bound, z terrain tiles, w far march (m)
+    glm::vec4 misc{0.0F};
+    std::array<glm::vec4, gi_terrain_tiles> tiles{}; // origin_xz, size m, base_y
 };
-static_assert(sizeof(GiTraceConstants) == 64, "must match gi_probe_trace.slang");
+static_assert(sizeof(GiTraceConstants) == 320, "must match gi_probe_trace.slang");
+
+// A terrain tile as the tracer reads it this frame.
+struct GiTerrainTile {
+    VkImageView view = VK_NULL_HANDLE;
+    glm::vec4   placement{0.0F}; // origin_xz, size m, base_y
+};
 
 struct VoxelTracer::Impl {
     struct FrameSlot {
@@ -59,6 +71,9 @@ struct VoxelTracer::Impl {
     VkDeviceSize         accum_bytes = 0;
     bool                 accum_zeroed = false;
     glm::ivec3           dims{0}; // the images' voxel dims
+
+    // This frame's terrain tiles (prepare(); the far march in trace()).
+    std::vector<GiTerrainTile> terrain_tiles;
 
     // This frame's imports of the volume images (valid in prepare()'s graph).
     rhi::ResourceHandle h_albedo{}, h_normals{}, h_emission{};

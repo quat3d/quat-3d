@@ -21,11 +21,13 @@ constexpr VkImageLayout k_general = VK_IMAGE_LAYOUT_GENERAL;
 // Environment mip the misses read: one step blurrier than the mirror image,
 // so the few rays that catch the sun disc do not spike a probe.
 constexpr float k_miss_lod = 1.0F;
+// How far past the voxel volume rays march the terrain tiles (m).
+constexpr float k_far_march_m = 600.0F;
 
 enum TraceSlot : std::uint8_t {
     t_volume, t_voxels, t_trace, t_albedo, t_normals, t_emission, t_irradiance, t_visibility,
     t_data, t_linear, t_environment, t_sky_irradiance, t_ibl_sampler, t_transmittance,
-    t_cluster_params, t_lights, t_rays, t_count
+    t_cluster_params, t_lights, t_rays, t_heights, t_count
 };
 constexpr std::array<rhi::BindingRequest, t_count> k_trace{{
     {"g_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -45,6 +47,7 @@ constexpr std::array<rhi::BindingRequest, t_count> k_trace{{
     {"g_cluster_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_lights", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_rays", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {"g_heights", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
 
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
@@ -78,7 +81,9 @@ std::expected<void, core::Error> VoxelTracer::trace(rhi::RenderGraph& graph,
     c.sun_dir = {light.sun_to, static_cast<float>(light.sky_mode)};
     c.sun_radiance = {light.sun_radiance, ibl ? 1.0F : 0.0F};
     c.ambient = {light.ambient, light.ibl_intensity};
-    c.misc = {k_miss_lod, light.lights.valid() ? 1.0F : 0.0F, 0.0F, 0.0F};
+    c.misc = {k_miss_lod, light.lights.valid() ? 1.0F : 0.0F,
+              static_cast<float>(s.terrain_tiles.size()), k_far_march_m};
+    for (std::size_t i = 0; i < s.terrain_tiles.size(); ++i) c.tiles[i] = s.terrain_tiles[i].placement;
     std::memcpy(slot.trace_constants.mapped(), &c, sizeof(c));
     if (auto f = slot.trace_constants.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
 
@@ -97,6 +102,9 @@ std::expected<void, core::Error> VoxelTracer::trace(rhi::RenderGraph& graph,
     Impl* impl = &s;
     Impl::FrameSlot* fs = &slot;
     const ProbeTraceFrame job = frame;
+    std::array<VkImageView, gi_terrain_tiles> heights{};
+    heights.fill(maps.brdf_lut); // never sampled past misc.z tiles
+    for (std::size_t i = 0; i < s.terrain_tiles.size(); ++i) heights[i] = s.terrain_tiles[i].view;
     auto pass = graph.add_pass("gi_probe_trace", rhi::PassType::compute);
     pass.reads(albedo, rhi::ResourceUsage::sampled_compute)
         .reads(normals, rhi::ResourceUsage::sampled_compute)
@@ -107,7 +115,7 @@ std::expected<void, core::Error> VoxelTracer::trace(rhi::RenderGraph& graph,
         .writes(frame.rays, rhi::ResourceUsage::storage_write);
     read_clustered_lights(pass, light.lights, rhi::ResourceUsage::buffer_read_compute);
     pass.execute([impl, fs, job, albedo, normals, emission, maps, transmittance, cl, probes,
-                  columns](rhi::PassContext& ctx) {
+                  columns, heights](rhi::PassContext& ctx) {
         const auto& k = impl->trace.slots;
         rhi::DescriptorBuffer& d = fs->trace;
         d.write_uniform_buffer(k[t_volume], job.volume_constants, sizeof(GpuProbeVolume));
@@ -127,6 +135,9 @@ std::expected<void, core::Error> VoxelTracer::trace(rhi::RenderGraph& graph,
         d.write_uniform_buffer(k[t_cluster_params], cl.params, cl.params_size);
         d.write_storage_buffer(k[t_lights], cl.lights, cl.lights_size);
         d.write_storage_image(k[t_rays], ctx.resolve(job.rays).view, k_general);
+        for (std::uint32_t i = 0; i < gi_terrain_tiles; ++i) {
+            d.write_sampled_image(k[t_heights], heights[i], k_ro, i);
+        }
         impl->trace.dispatch(ctx.cmd(), d, nullptr, detail::groups_of(columns, 32), probes, 1);
     });
     return {};

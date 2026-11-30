@@ -32,7 +32,7 @@ using detail::groups_of;
 constexpr VkImageLayout k_ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr VkImageLayout k_general = VK_IMAGE_LAYOUT_GENERAL;
 constexpr std::uint32_t k_accum_stride_bytes = 10 * 4; // VOXEL_ACCUM_STRIDE uints
-constexpr std::uint32_t k_terrain_slots = 16;          // GI_TERRAIN_TILES
+constexpr std::uint32_t k_terrain_slots = gi_terrain_tiles;
 constexpr std::uint32_t k_no_texture = 0xffffffffU;
 
 enum VoxelizeSlot : std::uint8_t { v_voxels, v_accum, v_textures, v_sampler };
@@ -287,6 +287,14 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
     s.h_albedo = s.albedo.import(graph, "gi_voxel_albedo", false);
     s.h_normals = s.normals.import(graph, "gi_voxel_normals", false);
     s.h_emission = s.emission.import(graph, "gi_voxel_emission", false);
+    // Every tile (up to the slots) for the far terrain march, whether or not
+    // it reaches into the voxel volume.
+    s.terrain_tiles.clear();
+    for (const TerrainHeightTile& t : in.terrain) {
+        if (t.view == VK_NULL_HANDLE || !(t.size_m > 0.0F)) continue;
+        if (s.terrain_tiles.size() >= gi_terrain_tiles) break;
+        s.terrain_tiles.push_back(GiTerrainTile{t.view, glm::vec4(t.origin_xz, t.size_m, t.base_y)});
+    }
     const std::uint64_t signature = scene_signature(s.volume, in);
     if (s.voxelised && signature == s.signature) return {};
 
