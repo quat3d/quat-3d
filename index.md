@@ -1,9 +1,16 @@
 # CI screenshots
 
-Rendered by the `linux` job of `.github/workflows/ci.yml` (lavapipe under
+Rendered by the Linux screenshot jobs of `.github/workflows/ci.yml` (lavapipe under
 Xvfb, `scripts/ci-screenshots.sh`) for pushes and same-repository pull
 requests, and committed here by `scripts/ci-publish-screenshots.sh`.
 Newest first. Images live under `runs/<pr-N or branch>/<commit>/`.
+
+## pr-292 @ `034642a1` — 2026-11-30 14:18 UTC
+
+[CI run](https://github.com/quat3d/quat-3d/actions/runs/46426844632) · ref `feat/r14-1-wet-ground` · commit [`034642a1`](https://github.com/quat3d/quat-3d/commit/034642a118f936f3a5717328202e96f4d82081ad)
+
+| Scene | Result | Image |
+|---|---|---|
 
 ## master @ `0b93dfd4` — 2026-11-30 14:10 UTC
 
