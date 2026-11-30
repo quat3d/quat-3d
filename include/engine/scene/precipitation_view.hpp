@@ -19,7 +19,9 @@ struct PrecipitationView {
 };
 
 // A lightning strike requested by the remote API or a script (weather.strike):
-// the renderer consumes it on its next frame. Runtime only, never saved.
+// queued by request_lightning (weather_api.hpp) in the registry's context, not
+// on an entity, and consumed by the renderer on its next frame. Runtime only,
+// never saved.
 struct LightningRequest {
     std::uint32_t            seed = 1;
     std::optional<glm::vec2> bearing; // world XZ direction from the camera; none = random

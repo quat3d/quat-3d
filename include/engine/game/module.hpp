@@ -78,9 +78,9 @@ inline constexpr std::size_t k_phase_count = 5;
 // with engine/scene/world_clock_view.hpp and engine/scene/season_view.hpp
 // (read_world_clock, read_sun, read_daylight, read_season); the weather
 // (engine/weather/weather_state.hpp) is one too; precipitation and
-// lightning (R13.2) follow WeatherState, and a module requests a strike by
-// emplacing engine::scene::LightningRequest (engine/scene/precipitation_view.hpp),
-// collected after the module phases, before rendering. Terrain edits (G19.1)
+// lightning (R13.2) follow WeatherState, and a module requests a strike with
+// engine::scene::request_lightning (engine/scene/weather_api.hpp), collected
+// after the module phases, before rendering. Terrain edits (G19.1)
 // go through engine::scene::TerrainEdits(context.registry())
 // (engine/scene/terrain_edits.hpp); the application applies them after every
 // module phase of the frame, before rendering.

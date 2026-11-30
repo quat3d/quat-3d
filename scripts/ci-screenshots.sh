@@ -179,6 +179,7 @@ ppm_width() {
 results="$OUT/results.tsv"
 summary="$OUT/summary.md"
 : >"$results"
+: >"$OUT/luma.tsv"
 {
   echo "## Screenshots"
   echo
@@ -240,13 +241,36 @@ for row in "${SCENE_TABLE[@]}"; do
       night) check_args+=(--min-ground-luma 2) ;;
       # Thresholds calibrated in tests/scripts/check_capture_test.py against
       # the frames #166 reported (keep in sync).
-      twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02) ;;
+      # #211 / #214: at twilight the showcase's emissive cube (a ~1 500 cd/m²
+      # lightbox; the box is around it in the showcase camera) glows as on
+      # master (halo 1.18, 26 % glare) without flooding the frame (a 10 800
+      # cd/m² sign: 63 % glare).
+      twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02
+                             --glow-box 0.156,0.361,0.375,0.694 --min-glow-peak 245
+                             --min-halo 1.10 --max-glare 0.40) ;;
+      # #142 / #211: the back-lit cinematic hero shot stays readable (master
+      # 114.7; an EV-driven dusk curve crushed it to 90.3).
+      cinematic) check_args+=(--min-mean-luma 100) ;;
+      # #211: daylight rows keep master's brightness whatever their
+      # reflectance (dark forest and foliage under a high sun): mean luma
+      # within 5 % of master 1b5927d9 (measured on #150's ea28cb15 renders,
+      # the same render code; #169's precipitation moved season-autumn 136 ->
+      # 128 and season-winter 141 -> 137). 928f4a23 darkened them 15-25 %.
+      mountain-forest) check_args+=(--min-mean-luma 125.9 --max-mean-luma 139.1) ;;
+      season-spring) check_args+=(--min-mean-luma 131.8 --max-mean-luma 145.7) ;;
+      season-summer) check_args+=(--min-mean-luma 125.6 --max-mean-luma 138.8) ;;
+      season-autumn) check_args+=(--min-mean-luma 121.3 --max-mean-luma 134.1) ;;
+      season-winter) check_args+=(--min-mean-luma 130.3 --max-mean-luma 144.0) ;;
     esac
     # shellcheck disable=SC2206 # the checks are option words
     [ -n "${CAPTURE_CHECKS[$name]:-}" ] && check_args+=(${CAPTURE_CHECKS[$name]})
-    if ! python3 "$ROOT/scripts/check_capture.py" "${check_args[@]}" "$ppm" >>"$log" 2>&1; then
+    if ! python3 "$ROOT/scripts/check_capture.py" --print-mean "${check_args[@]}" "$ppm" \
+        >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"
     fi
+    # Mean luma per row for the time-of-day order check after the loop.
+    mean="$(grep '^mean_luma ' "$log" | tail -n1 | cut -d' ' -f2)"
+    [ -n "$mean" ] && printf '%s\t%s\n' "$name" "$mean" >>"$OUT/luma.tsv"
     width="$(ppm_width "$ppm")" || width=0
     factor=1
     # Editor captures stay at full size: halved, the panels' text is
@@ -278,6 +302,18 @@ for row in "${SCENE_TABLE[@]}"; do
   fi
   echo "| \`$name\` | $status | ${elapsed} s | \`${scene_env:-(defaults)}\` |" >>"$summary"
 done
+
+# #211: the day must read as a day across rows (noon > sunrise, sunset >= twilight > night
+# in mean luma; scripts/check_capture_order.py, calibrated in
+# tests/scripts/check_capture_test.py). A failure is a bad capture of its own.
+if ! order_reason="$(python3 "$ROOT/scripts/check_capture_order.py" "$OUT/luma.tsv" 2>&1)"; then
+  status="bad capture: ${order_reason#check_capture_order: }"
+  printf '%s\t%s\t%s\t%s\n' "time-of-day-order" "$status" 0 \
+    "Mean luma must order noon > sunrise, sunset >= twilight > night" >>"$results"
+  echo "::error title=Screenshot time-of-day-order::$status"
+  echo "| \`time-of-day-order\` | $status | 0 s | — |" >>"$summary"
+  failed=1
+fi
 
 [ -n "$failures" ] && printf '%s\n' "$failures" >>"$summary"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$summary" >>"$GITHUB_STEP_SUMMARY"

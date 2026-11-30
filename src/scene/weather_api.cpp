@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <entt/entity/registry.hpp>
 #include <nlohmann/json.hpp>
@@ -98,8 +100,34 @@ std::expected<entt::entity, core::Error> set_weather(Scene& scene, const json& p
     return e;
 }
 
+namespace {
+
+// The strike queue in the registry's context (issue #259): not an entity, so
+// scene saves and Play snapshots never see it.
+struct LightningQueue {
+    std::vector<LightningRequest> pending;
+};
+
+} // namespace
+
 void request_lightning(entt::registry& registry, const LightningRequest& request) {
-    registry.emplace<LightningRequest>(registry.create(), request);
+    registry.ctx().emplace<LightningQueue>().pending.push_back(request);
+}
+
+std::vector<LightningRequest> take_lightning_requests(entt::registry& registry) {
+    auto* queue = registry.ctx().find<LightningQueue>();
+    if (queue == nullptr) return {};
+    return std::exchange(queue->pending, {});
+}
+
+void discard_lightning_requests(entt::registry& registry) {
+    if (auto* queue = registry.ctx().find<LightningQueue>()) queue->pending.clear();
+}
+
+std::span<const LightningRequest> pending_lightning_requests(const entt::registry& registry) {
+    const auto* queue = registry.ctx().find<LightningQueue>();
+    if (queue == nullptr) return {};
+    return queue->pending;
 }
 
 std::uint32_t fresh_lightning_seed() {

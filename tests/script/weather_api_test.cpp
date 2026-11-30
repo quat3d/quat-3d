@@ -3,6 +3,7 @@
 // weather.* commands.
 
 #include "engine/scene/precipitation_view.hpp"
+#include "engine/scene/weather_api.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/weather/weather_transition.hpp"
 #include "script/script_fixture.hpp"
@@ -55,7 +56,7 @@ TEST_F(ScriptTest, WeatherFromLua) {
     const auto* tr = scene.registry().try_get<w::WeatherTransition>(e);
     ASSERT_NE(tr, nullptr);
     EXPECT_FLOAT_EQ(tr->to.lightning, 0.5F);
-    EXPECT_EQ(scene.registry().view<engine::scene::LightningRequest>().size(), 2U);
+    EXPECT_EQ(engine::scene::pending_lightning_requests(scene.registry()).size(), 2U);
 }
 
 } // namespace
