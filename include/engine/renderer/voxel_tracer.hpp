@@ -7,17 +7,20 @@
 //
 // The voxel scene covers the probe volume and a margin of its own size
 // around it (voxel_volume_for): mean diffuse albedo, normal and emission per
-// voxel, voxelised from the frame's meshes (one thread per triangle,
-// Schwarz & Seidel 2010's conservative triangle / box test, attributes
+// voxel, voxelised from the frame's meshes (triangles balanced across each
+// workgroup, Schwarz & Seidel 2010's conservative triangle / box test, attributes
 // averaged with integer atomics as Crassin & Green 2012) and from the
-// terrain's height tiles. It is rebuilt only when the volume scrolls or the
-// geometry changes (a signature over meshes, materials, transforms and
-// terrain tiles), so a static scene voxelises once. Rays march it with
-// Amanatides & Woo's 3D-DDA (lib/gi_voxels.slang, gi_probe_trace.slang).
+// terrain's height tiles. The whole volume is rebuilt only when it scrolls
+// or the terrain changes; when draws move, appear, disappear or deform
+// (skinned meshes, from the skinning pass's output), only the voxels around
+// their old and new footprints are re-voxelised and resolved, so a static
+// scene voxelises once and one moving object costs its own region. Rays
+// march it with Amanatides & Woo's 3D-DDA (lib/gi_voxels.slang,
+// gi_probe_trace.slang).
 //
 // Limits of tier 0: surfaces are resolved to a third of a probe spacing;
-// skinned meshes and InstancedMesh placements (frustum-culled on the CPU)
-// are not voxelised; nothing outside the voxel volume occludes or reflects.
+// InstancedMesh placements (frustum-culled on the CPU) are not voxelised;
+// beyond the voxel volume only the terrain tiles occlude and reflect.
 
 #include <cstdint>
 #include <expected>
@@ -78,8 +81,10 @@ public:
     [[nodiscard]] std::expected<void, core::Error>
     trace(rhi::RenderGraph& graph, const ProbeTraceFrame& frame) override;
 
-    // Voxelisations recorded so far (tests: a static scene voxelises once).
+    // Voxelisations recorded so far (tests: a static scene voxelises once),
+    // and the voxels the last prepare() rebuilt (empty: none).
     [[nodiscard]] std::uint64_t voxelisations() const;
+    [[nodiscard]] VoxelRegion last_region() const;
     [[nodiscard]] const VoxelVolume& volume() const;
 
     struct Impl;

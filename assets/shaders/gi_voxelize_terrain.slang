@@ -58,8 +58,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float dx = (h10 + h11 - h00 - h01) * 0.5 / vs;
     float dz = (h01 + h11 - h00 - h10) * 0.5 / vs;
     float3 n = normalize(float3(-dx, 1.0, -dz));
-    int y0 = max(int(floor((hmin - lo.y) * v.voxel.y)) - 1, 0);
-    int y1 = min(int(floor((hmax - lo.y) * v.voxel.y)), v.dims.y - 1);
+    int y0 = max(int(floor((hmin - lo.y) * v.voxel.y)) - 1, v.clip_lo.y);
+    int y1 = min(int(floor((hmax - lo.y) * v.voxel.y)), v.clip_hi.y);
     for (int y = y0; y <= y1; ++y) {
         voxel_accumulate(g_accum, v, int3(col.x, y, col.y), v.terrain_albedo.rgb, n,
                          float3(0.0, 0.0, 0.0));

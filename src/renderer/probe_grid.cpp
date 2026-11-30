@@ -181,13 +181,40 @@ VoxelVolume voxel_volume_for(const ProbeGrid& grid) {
     return v;
 }
 
-GpuVoxelScene make_gpu_voxel_scene(const VoxelVolume& volume, const glm::vec3& terrain_albedo) {
+VoxelRegion full_region(const VoxelVolume& volume) {
+    return {glm::ivec3(0), volume.dims - 1};
+}
+
+VoxelRegion region_of_box(const VoxelVolume& volume, const glm::vec3& lo, const glm::vec3& hi,
+                          int margin) {
+    if (!(volume.voxel_size > 0.0F)) return {};
+    const glm::vec3 origin = volume.min_corner();
+    // Clamp in float first: a far box must not overflow the int conversion.
+    const glm::vec3 limit = glm::vec3(volume.dims) + 1.0F;
+    const glm::vec3 a = glm::clamp((lo - origin) / volume.voxel_size, glm::vec3(-1.0F), limit);
+    const glm::vec3 b = glm::clamp((hi - origin) / volume.voxel_size, glm::vec3(-1.0F), limit);
+    VoxelRegion r;
+    r.lo = glm::max(glm::ivec3(glm::floor(a)) - margin, glm::ivec3(0));
+    r.hi = glm::min(glm::ivec3(glm::floor(b)) + margin, volume.dims - 1);
+    return r;
+}
+
+VoxelRegion region_union(const VoxelRegion& a, const VoxelRegion& b) {
+    if (a.empty()) return b;
+    if (b.empty()) return a;
+    return {glm::min(a.lo, b.lo), glm::max(a.hi, b.hi)};
+}
+
+GpuVoxelScene make_gpu_voxel_scene(const VoxelVolume& volume, const glm::vec3& terrain_albedo,
+                                   const VoxelRegion& clip) {
     GpuVoxelScene c;
     c.base = {volume.base, volume.voxel_count()};
     c.dims = {volume.dims, 0};
     c.voxel = {volume.voxel_size, volume.voxel_size > 0.0F ? 1.0F / volume.voxel_size : 0.0F, 0.0F,
                0.0F};
     c.terrain_albedo = {glm::clamp(terrain_albedo, glm::vec3(0.0F), glm::vec3(1.0F)), 0.0F};
+    c.clip_lo = {clip.lo, 0};
+    c.clip_hi = {clip.hi, 0};
     return c;
 }
 

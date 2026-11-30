@@ -117,17 +117,38 @@ struct VoxelVolume {
 };
 [[nodiscard]] VoxelVolume voxel_volume_for(const ProbeGrid& grid);
 
-// The voxel scene's GPU constants (std140, 64 bytes; mirrors
+// The voxel scene's GPU constants (std140, 96 bytes; mirrors
 // VoxelSceneConstants in lib/gi_voxels.slang).
 struct GpuVoxelScene {
     glm::ivec4 base{0};  // xyz lattice voxel of the minimum corner, w voxel count
     glm::ivec4 dims{0};  // xyz voxels per axis
     glm::vec4  voxel{0.0F}; // x voxel size m, y 1 / voxel size
     glm::vec4  terrain_albedo{0.0F}; // rgb the terrain's mean diffuse albedo
+    glm::ivec4 clip_lo{0}; // xyz first voxel this voxelisation rebuilds
+    glm::ivec4 clip_hi{0}; // xyz last voxel (inclusive)
 };
-static_assert(sizeof(GpuVoxelScene) == 64, "must match lib/gi_voxels.slang");
+static_assert(sizeof(GpuVoxelScene) == 96, "must match lib/gi_voxels.slang");
+
+// A box of voxels, inclusive, in volume indices.
+struct VoxelRegion {
+    glm::ivec3 lo{0};
+    glm::ivec3 hi{-1};
+    [[nodiscard]] bool empty() const { return glm::any(glm::greaterThan(lo, hi)); }
+    [[nodiscard]] glm::ivec3 size() const { return empty() ? glm::ivec3(0) : hi - lo + 1; }
+};
+
+// The whole volume.
+[[nodiscard]] VoxelRegion full_region(const VoxelVolume& volume);
+// The voxels a world-space box touches, grown by `margin` voxels and clipped
+// to the volume (empty when it misses).
+[[nodiscard]] VoxelRegion region_of_box(const VoxelVolume& volume, const glm::vec3& lo,
+                                        const glm::vec3& hi, int margin);
+// The smallest region holding both.
+[[nodiscard]] VoxelRegion region_union(const VoxelRegion& a, const VoxelRegion& b);
+
 [[nodiscard]] GpuVoxelScene make_gpu_voxel_scene(const VoxelVolume& volume,
-                                                 const glm::vec3& terrain_albedo);
+                                                 const glm::vec3& terrain_albedo,
+                                                 const VoxelRegion& clip);
 
 // The probe volume's per-frame GPU constants (std140, 160 bytes; mirrors
 // ProbeVolumeConstants in lib/probe_volume.slang).

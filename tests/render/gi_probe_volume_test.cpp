@@ -358,7 +358,7 @@ TEST(GpuGiProbeVolume, LightEntersARoomOnlyThroughItsOpening) {
     EXPECT_LT(indirect[1], indirect[2]) << values();
 }
 
-TEST(GpuGiProbeVolume, StaticSceneVoxelisesOnceAndAgainWhenADrawMoves) {
+TEST(GpuGiProbeVolume, AMovedDrawRevoxelisesOnlyItsRegion) {
     QUAT_REQUIRE_GPU(g);
     const occ::Camera cam = room_camera();
     auto scene = make_room(*g, cam);
@@ -366,11 +366,53 @@ TEST(GpuGiProbeVolume, StaticSceneVoxelisesOnceAndAgainWhenADrawMoves) {
     auto passes = make_passes(*g);
     ASSERT_OK(passes);
     const r::DirectionalLightParams light = room_sun();
+    // A static scene voxelises once.
     ASSERT_OK(render(*g, *passes, *scene, light, test_gi(), 4));
     EXPECT_EQ(passes->tracer->voxelisations(), 1U);
+    EXPECT_TRUE(passes->tracer->last_region().empty());
+    // The red wall moves: only the voxels around its old and new footprint
+    // are rebuilt.
     scene->models[1] = glm::translate(glm::mat4(1.0F), glm::vec3(0.5F, 0.0F, 0.0F));
-    ASSERT_OK(render(*g, *passes, *scene, light, test_gi(), 2));
+    auto moved = render(*g, *passes, *scene, light, test_gi(), 16);
+    ASSERT_OK(moved);
     EXPECT_EQ(passes->tracer->voxelisations(), 2U);
+    // The frames after the move rebuild nothing.
+    EXPECT_TRUE(passes->tracer->last_region().empty());
+    // A fresh tracer voxelising the moved scene from scratch lights it the
+    // same way.
+    auto fresh_passes = make_passes(*g);
+    ASSERT_OK(fresh_passes);
+    auto fresh = render(*g, *fresh_passes, *scene, light, test_gi(), 16);
+    ASSERT_OK(fresh);
+    for (const glm::vec3 p : {glm::vec3(-4.4F, 0.0F, 0.0F), glm::vec3(0.0F, 0.0F, -2.0F),
+                              glm::vec3(4.9F, 0.0F, 0.0F)}) {
+        const float a = luminance(at(moved->last, cam, p));
+        const float b = luminance(at(fresh->last, cam, p));
+        EXPECT_NEAR(a / b, 1.0F, 0.03F) << "at " << p.x << "," << p.z;
+    }
+}
+
+TEST(GpuGiProbeVolume, DirtyRegionCoversOnlyTheMovedDraw) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = room_camera();
+    auto scene = make_room(*g, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    const r::DirectionalLightParams light = room_sun();
+    ASSERT_OK(render(*g, *passes, *scene, light, test_gi(), 2));
+    scene->models[1] = glm::translate(glm::mat4(1.0F), glm::vec3(0.5F, 0.0F, 0.0F));
+    ASSERT_OK(render(*g, *passes, *scene, light, test_gi(), 1));
+    const r::VoxelRegion region = passes->tracer->last_region();
+    const r::VoxelVolume& v = passes->tracer->volume();
+    ASSERT_FALSE(region.empty());
+    // It holds the wall's old and new footprint (x -6 .. -5.1)...
+    const r::VoxelRegion wall = r::region_of_box(v, {-6.0F, 0.0F, -6.0F}, {-5.1F, 4.0F, 6.0F}, 0);
+    EXPECT_TRUE(glm::all(glm::lessThanEqual(region.lo, wall.lo)));
+    EXPECT_TRUE(glm::all(glm::greaterThanEqual(region.hi, wall.hi)));
+    // ...and is a small part of the volume.
+    const glm::ivec3 size = region.size();
+    EXPECT_LT(size.x * size.y * size.z, v.voxel_count() / 10);
 }
 
 // A flat terrain tile far wider than the voxel volume (heights 0).

@@ -78,9 +78,19 @@ struct VoxelTracer::Impl {
     // This frame's imports of the volume images (valid in prepare()'s graph).
     rhi::ResourceHandle h_albedo{}, h_normals{}, h_emission{};
 
+    // One (mesh, material) batch as the last voxelisation saw it.
+    struct Batch {
+        std::uint64_t key = 0;  // mesh, material, skinned buffer
+        std::uint64_t hash = 0; // key + instance transforms
+        bool          skinned = false;
+        VoxelRegion   region{}; // the voxels its instances touch
+    };
+
     VoxelVolume   volume{};
     bool          voxelised = false;
-    std::uint64_t signature = 0;
+    std::uint64_t signature = 0; // volume + terrain (a change rebuilds everything)
+    std::vector<Batch> batches;
+    VoxelRegion   last_region{};
     std::uint64_t voxelisation_count = 0;
 
     // (Re)creates the volume images and the accumulation buffer for `d`.

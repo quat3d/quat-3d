@@ -1,7 +1,9 @@
 // gi_voxel_resolve.slang — turns the tier-0 GI voxel scene's accumulation
 // records (gi_voxelize*.slang) into the volumes the probe tracer reads
 // (R15.1): mean albedo with occupancy, mean normal with its coherence, and
-// mean emission; then clears each record for the next voxelisation.
+// mean emission; then clears each record for the next voxelisation. Only
+// the region the voxelisation rebuilt (clip_lo .. clip_hi) is resolved;
+// voxels outside it keep their values.
 
 import gi_voxels;
 
@@ -15,8 +17,8 @@ RWByteAddressBuffer                     g_accum;
 [numthreads(4, 4, 4)]
 void compute_main(uint3 tid : SV_DispatchThreadID) {
     VoxelSceneConstants v = g_voxels;
-    int3 p = int3(tid);
-    if (!voxel_inside(v, p)) return;
+    int3 p = v.clip_lo.xyz + int3(tid);
+    if (any(p > v.clip_hi.xyz) || !voxel_inside(v, p)) return;
     uint at = voxel_linear(v, p) * VOXEL_ACCUM_STRIDE * 4;
     uint4 a = g_accum.Load4(at);
     uint4 nb = g_accum.Load4(at + 16); // normal xyz, emission r

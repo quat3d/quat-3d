@@ -180,8 +180,9 @@ void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         float3 nn = cross(p1 - p0, p2 - p0);
         float area2 = length(nn);
         float3 lo = voxel_min_corner(v);
-        int3 vmin = max(int3(floor((min(p0, min(p1, p2)) - lo) * v.voxel.y)), int3(0, 0, 0));
-        int3 vmax = min(int3(floor((max(p0, max(p1, p2)) - lo) * v.voxel.y)), v.dims.xyz - 1);
+        // Clipped to the region this voxelisation rebuilds.
+        int3 vmin = max(int3(floor((min(p0, min(p1, p2)) - lo) * v.voxel.y)), v.clip_lo.xyz);
+        int3 vmax = min(int3(floor((max(p0, max(p1, p2)) - lo) * v.voxel.y)), v.clip_hi.xyz);
         // Degenerate (or non-finite) triangles and ones outside the volume
         // bring no columns.
         if (area2 > 1e-12 && all(vmin <= vmax)) {

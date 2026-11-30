@@ -18,12 +18,16 @@
 // CPU reference of the volume's placement: voxel_volume_for in
 // engine/renderer/probe_grid.hpp.
 
-// Mirrors engine::renderer::GpuVoxelScene (std140, 64 bytes).
+// Mirrors engine::renderer::GpuVoxelScene (std140, 96 bytes).
 public struct VoxelSceneConstants {
     public int4   base;  // xyz lattice voxel of the volume's minimum corner, w voxel count
     public int4   dims;  // xyz voxels per axis
     public float4 voxel; // x voxel size m, y 1 / voxel size
     public float4 terrain_albedo; // rgb the terrain's mean diffuse albedo
+    // The voxels this voxelisation rebuilds (inclusive, volume indices): the
+    // whole volume, or the region around the draws that changed.
+    public int4   clip_lo;
+    public int4   clip_hi;
 }
 
 // Accumulation record per voxel (uints): albedo sums (x 255), coverage

@@ -58,6 +58,15 @@ upload_mesh(GpuContext& g, std::span<const engine::asset::Vertex> vertices,
     mesh.vertex_count = static_cast<std::uint32_t>(vertices.size());
     mesh.index_count = static_cast<std::uint32_t>(indices.size());
     mesh.submeshes = {engine::asset::SubMesh{0, mesh.index_count, 0}};
+    // Bounds as the asset loaders compute them (culling, LOD and the GI
+    // voxeliser's dirty regions read them).
+    if (!vertices.empty()) {
+        mesh.bounds.min = mesh.bounds.max = vertices.front().position;
+        for (const engine::asset::Vertex& v : vertices) {
+            mesh.bounds.min = glm::min(mesh.bounds.min, v.position);
+            mesh.bounds.max = glm::max(mesh.bounds.max, v.position);
+        }
+    }
     return mesh;
 }
 

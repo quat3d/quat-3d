@@ -124,14 +124,16 @@ SkinningPass::record(VkCommandBuffer cmd, std::span<const SkinDispatch> dispatch
         vkCmdDispatch(cmd, (d.vertex_count + 63) / 64, 1, 1);
     }
 
-    // Make the skinned vertices visible to the GBuffer pass's vertex fetch, and
-    // the previous positions to its vertex shader (read by device address).
+    // Make the skinned vertices visible to the GBuffer pass's vertex fetch, the
+    // previous positions to its vertex shader (read by device address), and
+    // the skinned vertices to the GI voxeliser's compute reads (R15.1).
     VkMemoryBarrier2 barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
     barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-    barrier.dstStageMask =
-        VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT |
+                           VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     barrier.dstAccessMask =
         VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
     VkDependencyInfo dep{};
