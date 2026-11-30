@@ -389,6 +389,9 @@ std::vector<TerrainHeightTile> TerrainPass::height_tiles(const glm::vec2& centre
         TerrainHeightTile t;
         t.view = tile.view.handle();
         t.paint = tile_paint_view(tile);
+        t.attributes = tile.attributes_view.handle() != VK_NULL_HANDLE
+                           ? tile.attributes_view.handle()
+                           : default_attributes_view_.handle();
         t.origin_xz = origin;
         t.size_m = tsize;
         t.base_y = anchor.y;

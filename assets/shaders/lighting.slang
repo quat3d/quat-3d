@@ -80,6 +80,11 @@ struct LightingConstants {
                              // multiplied by it (R22.2.1, lib photometry);
                              // z 1 / the pre-exposure g_reflections was
                              // traced in
+    // R14.1: the terrain tiles puddles follow (engine TerrainHeightTile; the
+    // grass samples the same tiles the same way).
+    float4 terrain_rect[4];  // xy origin XZ, z size m, w base y
+    float4 terrain_info[4];  // x 1 / resolution
+    float4 terrain_misc;     // x tile count
 }
 ConstantBuffer<LightingConstants> g_frame;
 
@@ -125,6 +130,43 @@ Texture2D                     g_reflections;
 TextureCube                   g_environment;
 // R13.2: rain-occlusion map depth (RainOcclusionPass; read when rain_misc.x > 0.5).
 Texture2D<float>              g_rain_occlusion;
+// R14.1: terrain tiles (R32F heights, RGBA8 attributes; terrain_misc.x of them).
+SamplerState                  g_terrain_sampler;
+Texture2D                     g_terrain_height0;
+Texture2D                     g_terrain_height1;
+Texture2D                     g_terrain_height2;
+Texture2D                     g_terrain_height3;
+Texture2D                     g_terrain_attr0;
+Texture2D                     g_terrain_attr1;
+Texture2D                     g_terrain_attr2;
+Texture2D                     g_terrain_attr3;
+
+// What the terrain says about water at `world_pos` (R14.1, #202): its
+// concavity and flow where the point lies on a bound terrain tile's surface
+// (within a few centimetres, growing with distance for depth precision, as
+// grass_ground.slang decides "on the ground"); off it (a mesh above or
+// beside the terrain) no_ground_water(), the noise field.
+GroundWater terrain_ground_water(float3 world_pos) {
+    const uint count = uint(g_frame.terrain_misc.x);
+    for (uint k = 0; k < count; ++k) {
+        float2 uv;
+        if (!terrain_tile_uv(g_frame.terrain_rect[k], g_frame.terrain_info[k].x, world_pos.xz, uv)) {
+            continue;
+        }
+        const float ground = g_frame.terrain_rect[k].w +
+                             sample_tile4(g_terrain_height0, g_terrain_height1, g_terrain_height2,
+                                          g_terrain_height3, g_terrain_sampler, k, uv).r;
+        const float dist = length(world_pos - g_frame.camera_pos.xyz);
+        const float tolerance = 0.05 + 0.004 * dist;
+        const float on = 1.0 - smoothstep(tolerance, 2.0 * tolerance, abs(world_pos.y - ground));
+        if (on <= 0.0) return no_ground_water();
+        return ground_water_from_attributes(
+            sample_tile4(g_terrain_attr0, g_terrain_attr1, g_terrain_attr2, g_terrain_attr3,
+                         g_terrain_sampler, k, uv),
+            on);
+    }
+    return no_ground_water();
+}
 
 // Lightning: the lit cloud deck's light at full flash (HDR units, bluish).
 static const float3 FLASH_LIGHT = float3(2.2, 2.4, 3.0);
@@ -436,6 +478,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     wet.water = g_frame.weather.y * exposure;
     wet.ripples = g_frame.rain_misc.y * exposure;
     wet.time = g_frame.rain_misc.z;
+    wet.ground = wet.water > 0.0 ? terrain_ground_water(world_pos) : no_ground_water();
     apply_surface_layer(wet, surface, world_pos);
     SnowLayer snow;
     snow.amount = g_frame.weather.z * exposure;

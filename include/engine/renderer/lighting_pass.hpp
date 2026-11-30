@@ -33,6 +33,7 @@
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/shadow_pass.hpp"
+#include "engine/renderer/terrain_height_source.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
@@ -122,7 +123,14 @@ struct LightingTuning {
     // R27.4: the view radius (km) the sky-view LUT was computed from
     // (AtmospherePass::skyview_radius_km; 0 = the reference height).
     float skyview_radius_km = 0.0F;
+    // R14.1 (#202): the terrain tiles nearest the camera (at most
+    // k_lighting_terrain_tiles are used; TerrainPass::height_tiles). On them
+    // puddles collect in the ground's hollows and drainage lines (the tiles'
+    // attributes) instead of the noise field, as the grass sees them.
+    std::span<const TerrainHeightTile> terrain{};
 };
+
+inline constexpr std::size_t k_lighting_terrain_tiles = 4;
 
 class LightingPass {
 public:
@@ -162,7 +170,7 @@ public:
 private:
     // Descriptor slots of lighting.slang's resources, from reflection (in
     // the order of kResources in lighting_pass.cpp).
-    static constexpr std::size_t k_slot_count = 28;
+    static constexpr std::size_t k_slot_count = 37;
 
     const rhi::Device* device_    = nullptr;   // non-owning
     rhi::GpuAllocator* allocator_ = nullptr;   // non-owning
@@ -173,6 +181,7 @@ private:
     std::array<std::uint32_t, k_slot_count> slots_{};
     rhi::Sampler                   shadow_cmp_sampler_; // hardware PCF taps
     rhi::Sampler                   point_sampler_;      // PCSS blocker search
+    rhi::Sampler                   terrain_sampler_;    // linear, clamp: terrain tiles (R14.1)
 
     rhi::GpuBuffer constants_; // LightingConstants, rewritten each call
 

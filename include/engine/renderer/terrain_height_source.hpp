@@ -24,6 +24,11 @@ struct TerrainHeightTile {
     // mask; same uv convention. Always valid for a loaded tile (a 1x1
     // "unpainted" image when the tile has no edits).
     VkImageView   paint = VK_NULL_HANDLE;
+    // RGBA8 surface attributes (R26.1, TerrainAttributeBaker): r = concavity
+    // * 0.5 + 0.5, g = flow wetness; same uv convention. Always valid for a
+    // loaded tile (a 1x1 flat, dry image until its bake has run). Standing
+    // water (R14.1, lib/standing_water.slang) collects by them.
+    VkImageView   attributes = VK_NULL_HANDLE;
     glm::vec2     origin_xz{0.0F};       // world XZ of the tile's minimum corner
     float         size_m = 0.0F;         // world extent of one side
     float         base_y = 0.0F;         // world Y added to every height

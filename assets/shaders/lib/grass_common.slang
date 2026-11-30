@@ -5,6 +5,7 @@
 // bit for bit where tests compare them.
 
 __exported import pcg; // pcg3d, unit_floats (bit-identical to engine::core::pcg3d)
+import weather_surface; // puddle depth + rain cover, shared with the lighting pass (R14.1)
 
 // One frame's grass constants (uniform buffer, std140: float4-aligned only).
 public struct GrassParams {
@@ -37,6 +38,15 @@ public struct GrassParams {
     public float4   far_color;      // rgb the blades' mean colour (ground cover at the radius)
     public float4x4 inv_view_proj;  // inverse of view_proj (GBuffer depth -> world)
     public float4   screen;         // xy render extent (px), zw 1 / extent
+    // R14.1: x the weather's puddle water level (WeatherSurfaces::puddle_level;
+    // 0 = no standing water), y 1 = rain-occlusion map bound, zw unused.
+    public float4   water;
+    // The rain-occlusion map's frame (as lighting.slang's rain_*): covered
+    // ground holds no water, so the grass there stays (R13.2).
+    public float4   rain_origin;
+    public float4   rain_u;
+    public float4   rain_v;
+    public float4   rain_fall;
 }
 
 // A visible blade: world root + packed variation (bits 0-15 shape hash,
@@ -192,6 +202,37 @@ public bool grass_ground_at(GrassParams p, Texture2D h0, Texture2D h1, Texture2D
     normal = float3(0.0, 1.0, 0.0);
     mask = 1.0;
     return p.base_color.w < 0.5;
+}
+
+// R14.1 (#255): the share of grass growing at `xz` given the water standing
+// there (1 dry; lib/standing_water.slang, the same depth the lighting pass
+// turns into puddles). On a bound terrain tile the water collects by the
+// tile's attributes (hollows and drainage lines); elsewhere (flat ground
+// without terrain) the noise field the lighting uses there. `ground` is the
+// world point on the ground, `normal` the ground's normal.
+public float grass_water_keep_at(GrassParams p, Texture2D a0, Texture2D a1, Texture2D a2,
+                                 Texture2D a3, Texture2D<float> rain_map, SamplerState s,
+                                 float3 ground, float3 normal) {
+    float level = p.water.x;
+    if (level <= 0.0) return 1.0;
+    // Under cover the lighting holds the water level down by the open share
+    // (lighting.slang: water x rain exposure); the same here.
+    if (p.water.y > 0.5) {
+        level *= rain_exposure(rain_map, p.rain_origin, p.rain_u, p.rain_v, p.rain_fall, ground,
+                               normal);
+        if (level <= 0.0) return 1.0;
+    }
+    const float2 xz = ground.xz;
+    const float normal_y = normal.y;
+    GroundWater g = no_ground_water();
+    for (uint k = 0; k < p.counts.y; ++k) {
+        float2 uv;
+        if (terrain_tile_uv(p.tile_rect[k], p.tile_info[k].x, xz, uv)) {
+            g = ground_water_from_attributes(sample_tile4(a0, a1, a2, a3, s, k, uv), 1.0);
+            break;
+        }
+    }
+    return grass_water_keep(level, normal_y, xz, g);
 }
 
 // The slope / height limits of where grass grows (shared by blades and the
