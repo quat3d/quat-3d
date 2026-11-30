@@ -61,3 +61,25 @@ TEST(OceanPrefetch, MismatchedRequestsFallBackToTheCaller) {
     (void)prefetch.acquire(other, 7.0, 2);
     EXPECT_EQ(prefetch.stats().misses, 2U);
 }
+
+TEST(OceanPrefetch, AMissedTickIsComputedInlineIdentically) {
+    // The worker prepared t + dt but the caller skips to t + 2 dt (a tick it
+    // never requested): acquire computes it inline, bit for bit the same.
+    const auto ref = reference();
+    w::OceanPrefetcher prefetch;
+    const double dt = 1.0 / 120.0;
+    (void)prefetch.acquire(ref, 1.0, 2);
+    prefetch.request(ref, 1.0 + dt, 2, {{glm::vec2(5.0F, 5.0F), 3.0F}}, 2.0F);
+    w::OceanSnapshot& skipped = prefetch.acquire(ref, 1.0 + 2.0 * dt, 2);
+    w::OceanSnapshot sync;
+    sync.prepare(*ref, 1.0 + 2.0 * dt, 2);
+    for (const glm::vec2 p : {glm::vec2(5.0F, 5.0F), glm::vec2(-31.0F, 77.5F)}) {
+        EXPECT_EQ(skipped.height(p), sync.height(p));
+    }
+    EXPECT_EQ(prefetch.stats().misses, 2U);
+    EXPECT_EQ(prefetch.stats().hits, 0U);
+    // And the next requested tick is served again.
+    prefetch.request(ref, 1.0 + 3.0 * dt, 2, {}, 0.0F);
+    (void)prefetch.acquire(ref, 1.0 + 3.0 * dt, 2);
+    EXPECT_EQ(prefetch.stats().hits, 1U);
+}

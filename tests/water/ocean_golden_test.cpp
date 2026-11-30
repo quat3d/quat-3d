@@ -44,6 +44,56 @@ w::OceanSurfaceParams sea() {
 
 } // namespace
 
+// Spot values first, so a platform that differs names the first value it
+// gets wrong (a hash alone would only say "something differs").
+struct SpectrumBin {
+    int c;
+    std::uint32_t idx;
+    std::uint32_t re;
+    std::uint32_t im;
+};
+constexpr SpectrumBin k_bins[] = {
+    {0, 1, 0x3b22c300U, 0x3c135003U},    {0, 773, 0x3be3c3a9U, 0x3c19cef8U},
+    {0, 1799, 0x3a296195U, 0xba0ec898U}, {0, 3320, 0xb68c40b3U, 0x35d70954U},
+    {1, 6, 0x399a8a0fU, 0x3bc61e4bU},    {1, 814, 0x3929b80dU, 0xb91f1b24U},
+    {1, 1847, 0x393caee0U, 0xb92cf5b3U}, {1, 3289, 0xb72b4d35U, 0x390730ecU},
+    {2, 6, 0x3ab029a1U, 0x3ac0f318U},    {2, 859, 0xb85a93e8U, 0xb7fcae6eU},
+    {2, 1973, 0x37a529fbU, 0x37306ecbU}, {2, 3244, 0x371dfc47U, 0xb801d2bbU},
+};
+struct HeightSample {
+    double t;
+    int i;
+    std::uint32_t bits;
+};
+constexpr HeightSample k_heights[] = {
+    {13.3, 0, 0x3f6a5472U},          {13.3, 1, 0x3fa2d5dfU},          {13.3, 2, 0x3fa5b7bfU},
+    {13.3, 3, 0xbf483613U},          {1.0e6 + 0.125, 0, 0xbd34cd01U}, {1.0e6 + 0.125, 1, 0xbecb884cU},
+    {1.0e6 + 0.125, 2, 0xbd90f5ecU}, {1.0e6 + 0.125, 3, 0x3e5fcb14U},
+};
+
+glm::vec2 probe(int i) {
+    return {static_cast<float>(i) * 17.3F - 200.0F, static_cast<float>(i * i) * 0.9F - 77.0F};
+}
+
+TEST(OceanGolden, SpotValuesAreBitIdentical) {
+    w::OceanReference ref;
+    ASSERT_TRUE(ref.configure(sea()));
+    for (const SpectrumBin& b : k_bins) {
+        const glm::vec2 h = ref.spectra()[static_cast<std::size_t>(b.c)].h0[b.idx];
+        ASSERT_EQ(std::bit_cast<std::uint32_t>(h.x), b.re)
+            << "first difference: cascade " << b.c << " bin " << b.idx << " re = " << h.x;
+        ASSERT_EQ(std::bit_cast<std::uint32_t>(h.y), b.im)
+            << "first difference: cascade " << b.c << " bin " << b.idx << " im = " << h.y;
+    }
+    w::OceanSnapshot snap;
+    for (const HeightSample& s : k_heights) {
+        snap.prepare(ref, s.t, w::k_ocean_cascades);
+        const float h = snap.height(probe(s.i));
+        ASSERT_EQ(std::bit_cast<std::uint32_t>(h), s.bits)
+            << "first difference: height at t = " << s.t << ", probe " << s.i << " = " << h;
+    }
+}
+
 TEST(OceanGolden, SpectrumIsBitIdentical) {
     w::OceanReference ref;
     ASSERT_TRUE(ref.configure(sea()));
@@ -67,7 +117,7 @@ TEST(OceanGolden, HeightsAreBitIdentical) {
     for (const double t : {0.0, 13.3, 250.75, 1.0e6 + 0.125}) {
         snap.prepare(ref, t, w::k_ocean_cascades);
         for (int i = 0; i < 25; ++i) {
-            const glm::vec2 xz(static_cast<float>(i) * 17.3F - 200.0F, static_cast<float>(i * i) * 0.9F - 77.0F);
+            const glm::vec2 xz = probe(i);
             f.feed(snap.height(xz));
             const glm::vec3 d = snap.displacement(xz);
             f.feed(d.x);
