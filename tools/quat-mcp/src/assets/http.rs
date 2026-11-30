@@ -157,9 +157,12 @@ pub trait Http: Send + Sync {
         max_bytes: u64,
     ) -> impl Future<Output = Result<Vec<u8>, HttpError>> + Send;
 
-    /// [`Http::get`] with one request header (an API key or token). Such a
-    /// request never follows a redirect, so the secret cannot reach another
-    /// host. The secret must not appear in errors or logs.
+    /// [`Http::get`] with one request header (an API key or token). The
+    /// header goes only to `url`: a redirect is not followed with it.
+    /// Instead its `Location` is checked against the URL policy and fetched
+    /// as a second, plain [`Http::get`] without the header (APIs that answer
+    /// with a 302 to signed storage). The secret must not appear in errors
+    /// or logs.
     fn get_with_header(
         &self,
         url: &str,
@@ -267,13 +270,35 @@ impl Http for ReqwestHttp {
             .await
             .map_err(|e| unreachable(url, &e))?;
         if response.status().is_redirection() {
-            return Err(HttpError::Refused {
-                url: url.to_owned(),
-                reason: "an authenticated request was redirected; not following it".to_owned(),
-            });
+            let target = redirect_target(&self.policy, url, &response)?;
+            // A new request: no secret header, the policy-checked client.
+            return self.get(target.as_str(), max_bytes).await;
         }
         read_body(url, response, max_bytes).await
     }
+}
+
+/// The `Location` of a redirect from `url`, resolved and checked against
+/// `policy` (https on an allowed host, no credentials).
+fn redirect_target(
+    policy: &UrlPolicy,
+    url: &str,
+    response: &reqwest::Response,
+) -> Result<Url, HttpError> {
+    let refused = |reason: &str| HttpError::Refused {
+        url: url.to_owned(),
+        reason: reason.to_owned(),
+    };
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| refused("redirected without a Location"))?;
+    let target = response
+        .url()
+        .join(location)
+        .map_err(|_| refused("redirected to an invalid Location"))?;
+    policy.check(target.as_str())
 }
 
 /// The body of `response`, failing past `max_bytes`.
@@ -308,7 +333,93 @@ async fn read_body(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
     use super::*;
+
+    /// A loopback HTTP server: `/api` answers 302 to `location`, anything
+    /// else 200 "body". Records each request's path and whether it carried
+    /// an Authorization header.
+    async fn server(location: &'static str) -> (String, Arc<Mutex<Vec<(String, bool)>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let log = Arc::clone(&log);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let mut len = 0;
+                    while !buf[..len].windows(4).any(|w| w == b"\r\n\r\n") {
+                        match sock.read(&mut buf[len..]).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => len += n,
+                        }
+                    }
+                    let req = String::from_utf8_lossy(&buf[..len]).to_ascii_lowercase();
+                    let path = req.split_whitespace().nth(1).unwrap_or("").to_owned();
+                    log.lock()
+                        .unwrap()
+                        .push((path.clone(), req.contains("\r\nauthorization:")));
+                    let reply = if path == "/api" {
+                        format!(
+                            "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                    } else {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody"
+                            .to_owned()
+                    };
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    #[tokio::test]
+    async fn an_authenticated_redirect_is_followed_without_the_secret() {
+        let (base, seen) = server("/cdn/model.glb").await;
+        let http = ReqwestHttp::new(Duration::from_secs(5), UrlPolicy::new(&base)).unwrap();
+        let body = http
+            .get_with_header(
+                &format!("{base}/api"),
+                1024,
+                ("Authorization", "Token s3cret"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(body, b"body");
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(
+            seen,
+            vec![
+                ("/api".to_owned(), true),
+                ("/cdn/model.glb".to_owned(), false)
+            ],
+            "the token went only to the API"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_authenticated_redirect_off_policy_is_refused() {
+        let (base, seen) = server("http://evil.test/steal").await;
+        let http = ReqwestHttp::new(Duration::from_secs(5), UrlPolicy::new(&base)).unwrap();
+        let err = http
+            .get_with_header(
+                &format!("{base}/api"),
+                1024,
+                ("Authorization", "Token s3cret"),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, HttpError::Refused { .. }), "{err}");
+        assert!(!err.to_string().contains("s3cret"), "{err}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
 
     #[test]
     fn public_policy() {

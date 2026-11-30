@@ -107,6 +107,13 @@ impl<H: Http> Importer<H> {
         &self.config.keys
     }
 
+    /// The caps an import runs under: download bytes, and unpacked bytes
+    /// (archives; the real unpacked size is only known after downloading).
+    #[must_use]
+    pub fn caps(&self) -> (u64, u64) {
+        (self.config.max_bytes, self.config.limits.max_unpacked_bytes)
+    }
+
     /// Resolves `args` and keeps the plan.
     ///
     /// # Errors

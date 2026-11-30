@@ -258,6 +258,9 @@ async fn asset_import_previews_then_imports_after_confirmation() {
         question.contains("assets/imported/kaykit/kaykit_forest"),
         "{question}"
     );
+    assert!(question.contains("from KayKit"), "{question}");
+    assert!(question.contains("Kay Lousberg"), "{question}");
+    assert!(question.contains("unpacked at most 2048 MiB"), "{question}");
     assert!(!root.path().join("assets/imported").exists());
 
     let r = call(

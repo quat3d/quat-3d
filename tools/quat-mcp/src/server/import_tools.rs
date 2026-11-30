@@ -32,9 +32,12 @@ impl QuatServer {
             return None;
         }
         let id = args?.get("plan")?.as_str()?;
-        let (plan, overwrite) = self.assets.importer().ok()?.planned(id)?;
+        let importer = self.assets.importer().ok()?;
+        let (plan, overwrite) = importer.planned(id)?;
+        let (_, max_unpacked) = importer.caps();
         let mut value = serde_json::to_value(plan).ok()?;
         value["overwrite"] = serde_json::Value::Bool(overwrite);
+        value["max_unpacked_bytes"] = max_unpacked.into();
         let mut extra = JsonObject::new();
         extra.insert("_plan".to_owned(), value);
         Some(extra)
