@@ -1,0 +1,60 @@
+#pragma once
+
+// Tunable settings of the diffuse global illumination (ROADMAP R15): the
+// world-space radiance cache the lighting pass reads indirect diffuse light
+// from. Tier 0 (R15.1) is a camera-centred irradiance probe volume in the
+// style of DDGI (Majercik et al. 2019, 2021) traced against a voxel scene
+// (probe_volume.hpp, voxel_scene.hpp). The `gi` group of A8's RenderSettings
+// (render_settings.hpp), whose descriptor table drives the editor panel,
+// render.settings.* and scene files.
+
+#include "engine/renderer/shadow_ao_settings.hpp" // FloatRange, IntRange
+
+namespace engine::renderer {
+
+struct GiSettings {
+    // Off by default: one full probe update traces probes x rays voxel
+    // marches per frame (2048 x 128 at the defaults), which costs about a
+    // millisecond on a desktop GPU but most of a frame on a software
+    // rasteriser; scenes that want bounced light turn it on.
+    bool  enabled = false;
+    float probe_spacing_m = 1.5F; // distance between neighbouring probes
+    int   probes_xz = 16;         // probes along x and z (the volume follows the camera)
+    int   probes_y = 8;           // probes along y
+    int   rays_per_probe = 128;   // rays traced from every probe each frame
+    // Share of a probe's previous value kept each frame (DDGI's hysteresis):
+    // higher converges slower with less noise.
+    float hysteresis = 0.97F;
+    float intensity = 1.0F; // multiplies the indirect diffuse light
+    // Shading-point offsets before the probe lookup, in probe spacings:
+    // along the surface normal and toward the viewer (DDGI's surface bias).
+    float normal_bias = 0.1F;
+    float view_bias = 0.3F;
+    // Move probes out of geometry and away from nearby walls (Majercik 2021).
+    bool  relocation = true;
+    // Switch off probes inside geometry (all rays hit back faces).
+    bool  classification = true;
+
+    static constexpr FloatRange k_spacing_m{0.25F, 8.0F};
+    static constexpr IntRange   k_probes_xz{4, 32};
+    static constexpr IntRange   k_probes_y{2, 16};
+    static constexpr IntRange   k_rays{32, 256};
+    static constexpr FloatRange k_hysteresis{0.5F, 0.995F};
+    static constexpr FloatRange k_intensity{0.0F, 4.0F};
+    static constexpr FloatRange k_bias{0.0F, 1.0F};
+
+    [[nodiscard]] constexpr GiSettings sanitized() const {
+        GiSettings s = *this;
+        s.probe_spacing_m = k_spacing_m.clamp(probe_spacing_m);
+        s.probes_xz = k_probes_xz.clamp(probes_xz);
+        s.probes_y = k_probes_y.clamp(probes_y);
+        s.rays_per_probe = k_rays.clamp(rays_per_probe);
+        s.hysteresis = k_hysteresis.clamp(hysteresis);
+        s.intensity = k_intensity.clamp(intensity);
+        s.normal_bias = k_bias.clamp(normal_bias);
+        s.view_bias = k_bias.clamp(view_bias);
+        return s;
+    }
+};
+
+} // namespace engine::renderer

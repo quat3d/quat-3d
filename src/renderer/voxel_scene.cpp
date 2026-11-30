@@ -1,0 +1,441 @@
+// VoxelTracer's voxel scene (R15.1): creation, placement and the
+// voxelisation passes (gi_voxelize, gi_voxelize_terrain, gi_voxel_resolve).
+// The probe rays are in voxel_tracer.cpp.
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstring>
+#include <span>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "engine/asset/material_asset.hpp"
+#include "engine/asset/mesh_asset.hpp"
+#include "engine/core/profile.hpp"
+#include "engine/rhi/device.hpp"
+#include "engine/rhi/pipeline_cache.hpp"
+#include "voxel_tracer_impl.hpp"
+
+namespace engine::renderer {
+
+namespace {
+
+using detail::ComputeKernel;
+using detail::groups_of;
+
+[[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
+    return std::unexpected(core::Error{"gi voxel tracer: " + std::move(what)});
+}
+
+constexpr VkImageLayout k_ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+constexpr VkImageLayout k_general = VK_IMAGE_LAYOUT_GENERAL;
+constexpr std::uint32_t k_accum_stride_bytes = 10 * 4; // VOXEL_ACCUM_STRIDE uints
+constexpr std::uint32_t k_terrain_slots = 16;          // GI_TERRAIN_TILES
+constexpr std::uint32_t k_no_texture = 0xffffffffU;
+
+enum VoxelizeSlot : std::uint8_t { v_voxels, v_accum, v_textures, v_sampler };
+constexpr std::array<rhi::BindingRequest, 4> k_voxelize{{
+    {"g_voxels", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_accum", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_textures", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+}};
+enum TerrainSlot : std::uint8_t { h_voxels, h_accum, h_heights, h_sampler };
+constexpr std::array<rhi::BindingRequest, 4> k_terrain{{
+    {"g_voxels", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_accum", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_heights", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+}};
+enum ResolveSlot : std::uint8_t { r_voxels, r_accum, r_albedo, r_normals, r_emission };
+constexpr std::array<rhi::BindingRequest, 5> k_resolve{{
+    {"g_voxels", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_accum", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_albedo", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {"g_normals", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {"g_emission", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+}};
+
+// Mirrors VoxelizePush in gi_voxelize.slang (48 bytes).
+struct VoxelizePush {
+    VkDeviceAddress vertices = 0;
+    VkDeviceAddress indices = 0;
+    VkDeviceAddress instances = 0; // the draw's first instance
+    VkDeviceAddress material = 0;
+    std::uint32_t   first_index = 0;
+    std::uint32_t   triangle_count = 0;
+    std::uint32_t   texture = k_no_texture;
+    std::uint32_t   pad = 0;
+};
+static_assert(sizeof(VoxelizePush) == 48, "must match gi_voxelize.slang VoxelizePush");
+
+// Mirrors TerrainVoxelizePush in gi_voxelize_terrain.slang (48 bytes).
+struct TerrainVoxelizePush {
+    glm::vec2     origin_xz{0.0F};
+    float         size_m = 0.0F;
+    float         base_y = 0.0F;
+    glm::ivec2    first{0};
+    glm::uvec2    count{0};
+    std::uint32_t tile = 0;
+    std::uint32_t pad[3]{};
+};
+static_assert(sizeof(TerrainVoxelizePush) == 48, "must match gi_voxelize_terrain.slang");
+
+struct MeshDispatch {
+    VoxelizePush  push;
+    std::uint32_t instance_count = 0;
+};
+
+struct TerrainDispatch {
+    TerrainVoxelizePush push;
+    VkImageView         view = VK_NULL_HANDLE;
+};
+
+// FNV-1a over the bytes of `v`.
+template <typename T>
+void hash_bytes(std::uint64_t& h, const T& v) {
+    const auto bytes = std::as_bytes(std::span(&v, 1));
+    for (const std::byte b : bytes) {
+        h ^= static_cast<std::uint64_t>(b);
+        h *= 1099511628211ULL;
+    }
+}
+
+// What the voxel scene is built from: when it changes, the scene re-voxelises.
+std::uint64_t scene_signature(const VoxelVolume& volume, const VoxelSceneInputs& in) {
+    std::uint64_t h = 14695981039346656037ULL;
+    hash_bytes(h, volume.base);
+    hash_bytes(h, volume.dims);
+    hash_bytes(h, volume.voxel_size);
+    hash_bytes(h, in.terrain_albedo);
+    if (in.draws != nullptr) {
+        for (const InstancedDraw& d : in.draws->draws) {
+            hash_bytes(h, d.mesh);
+            hash_bytes(h, d.material);
+            hash_bytes(h, d.skinned_vertices);
+            for (std::uint32_t i = 0; i < d.instance_count; ++i) {
+                const std::size_t at = std::size_t{d.first_instance} + i;
+                if (at < in.draws->instances.size()) hash_bytes(h, in.draws->instances[at].model);
+            }
+        }
+    }
+    for (const TerrainHeightTile& t : in.terrain) {
+        hash_bytes(h, t.view);
+        hash_bytes(h, t.origin_xz);
+        hash_bytes(h, t.size_m);
+        hash_bytes(h, t.base_y);
+    }
+    return h;
+}
+
+} // namespace
+
+VoxelTracer::VoxelTracer() = default;
+VoxelTracer::~VoxelTracer() = default;
+
+std::uint64_t VoxelTracer::voxelisations() const { return impl_->voxelisation_count; }
+const VoxelVolume& VoxelTracer::volume() const { return impl_->volume; }
+
+std::expected<std::unique_ptr<VoxelTracer>, core::Error>
+VoxelTracer::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
+                    rhi::PipelineCache& cache, const std::string& cooked_shader_dir,
+                    std::uint32_t frames_in_flight) {
+    auto out = std::make_unique<VoxelTracer>();
+    out->impl_ = std::make_unique<Impl>();
+    Impl& s = *out->impl_;
+    s.device = &device;
+    s.allocator = &allocator;
+    s.fns = rhi::DescriptorBufferFunctions::load(device.handle());
+    if (!s.fns.valid()) return fail("descriptor buffer functions unavailable");
+    const auto build = [&](ComputeKernel& k, const char* shader,
+                           std::span<const rhi::BindingRequest> req,
+                           std::uint32_t push) -> std::expected<void, core::Error> {
+        auto built = detail::build_compute_kernel(device, s.fns, cache, cooked_shader_dir, shader,
+                                                  req, push, "gi voxel tracer");
+        if (!built) return std::unexpected(built.error());
+        k = std::move(*built);
+        return {};
+    };
+    if (auto r = build(s.voxelize, "gi_voxelize", k_voxelize, sizeof(VoxelizePush)); !r) {
+        return std::unexpected(r.error());
+    }
+    if (auto r = build(s.terrain, "gi_voxelize_terrain", k_terrain, sizeof(TerrainVoxelizePush));
+        !r) {
+        return std::unexpected(r.error());
+    }
+    if (auto r = build(s.resolve, "gi_voxel_resolve", k_resolve, 0); !r) {
+        return std::unexpected(r.error());
+    }
+    if (auto r = build_voxel_trace_kernel(s, cache, cooked_shader_dir); !r) {
+        return std::unexpected(r.error());
+    }
+    auto texture_sampler = rhi::create_sampler(device.handle(), rhi::SamplerAddress::repeat);
+    if (!texture_sampler) return std::unexpected(texture_sampler.error());
+    s.texture_sampler = std::move(*texture_sampler);
+    auto clamp_sampler = rhi::create_sampler(device.handle(), rhi::SamplerAddress::clamp_to_edge);
+    if (!clamp_sampler) return std::unexpected(clamp_sampler.error());
+    s.clamp_sampler = std::move(*clamp_sampler);
+    auto empty = EmptyLightClusters::create(device, allocator);
+    if (!empty) return std::unexpected(empty.error());
+    s.empty_lights = std::move(*empty);
+    auto fallback = IblMaps::create_fallback(device, allocator);
+    if (!fallback) return std::unexpected(fallback.error());
+    s.fallback_ibl = std::move(*fallback);
+
+    const auto constants = [&](VkDeviceSize bytes, rhi::GpuBuffer& buf,
+                               VkDeviceAddress& address) -> std::expected<void, core::Error> {
+        auto b = allocator.create_buffer(
+            bytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            VMA_MEMORY_USAGE_AUTO,
+            VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                VMA_ALLOCATION_CREATE_MAPPED_BIT);
+        if (!b) return std::unexpected(b.error());
+        buf = std::move(*b);
+        address = rhi::buffer_device_address(device.handle(), buf);
+        return {};
+    };
+    s.slots.resize(std::max(frames_in_flight, 1U));
+    for (Impl::FrameSlot& slot : s.slots) {
+        if (auto r = constants(sizeof(GpuVoxelScene), slot.voxel_constants, slot.voxel_address);
+            !r) {
+            return std::unexpected(r.error());
+        }
+        if (auto r = constants(sizeof(GiTraceConstants), slot.trace_constants, slot.trace_address);
+            !r) {
+            return std::unexpected(r.error());
+        }
+        auto v = detail::make_descriptor(device, allocator, s.fns, s.voxelize);
+        auto t = detail::make_descriptor(device, allocator, s.fns, s.terrain);
+        auto r = detail::make_descriptor(device, allocator, s.fns, s.resolve);
+        auto tr = detail::make_descriptor(device, allocator, s.fns, s.trace);
+        if (!v || !t || !r || !tr) return fail("descriptor creation failed");
+        slot.voxelize = std::move(*v);
+        slot.terrain = std::move(*t);
+        slot.resolve = std::move(*r);
+        slot.trace = std::move(*tr);
+        slot.voxelize.write_uniform_buffer(s.voxelize.slots[v_voxels], slot.voxel_address,
+                                           sizeof(GpuVoxelScene));
+        slot.voxelize.write_sampler(s.voxelize.slots[v_sampler], s.texture_sampler.handle());
+        slot.terrain.write_uniform_buffer(s.terrain.slots[h_voxels], slot.voxel_address,
+                                          sizeof(GpuVoxelScene));
+        slot.terrain.write_sampler(s.terrain.slots[h_sampler], s.clamp_sampler.handle());
+        slot.resolve.write_uniform_buffer(s.resolve.slots[r_voxels], slot.voxel_address,
+                                          sizeof(GpuVoxelScene));
+        // Every texture / height slot starts at a valid (never sampled) view.
+        const VkImageView stand_in = s.fallback_ibl.views().brdf_lut;
+        for (std::uint32_t i = 0; i < gi_voxel_texture_slots; ++i) {
+            slot.voxelize.write_sampled_image(s.voxelize.slots[v_textures], stand_in, k_ro, i);
+        }
+        for (std::uint32_t i = 0; i < k_terrain_slots; ++i) {
+            slot.terrain.write_sampled_image(s.terrain.slots[h_heights], stand_in, k_ro, i);
+        }
+    }
+    return out;
+}
+
+std::expected<void, core::Error> VoxelTracer::Impl::ensure(const glm::ivec3& d) {
+    if (d == dims && albedo.valid()) return {};
+    // Frames in flight may still read the old volume (a grid-size change is a
+    // rare, user-driven event).
+    if (albedo.valid()) vkDeviceWaitIdle(device->handle());
+    const VkDevice vk = device->handle();
+    const VkExtent3D extent{static_cast<std::uint32_t>(d.x), static_cast<std::uint32_t>(d.y),
+                            static_cast<std::uint32_t>(d.z)};
+    auto a = detail::TrackedImage::create(vk, *allocator, gi_voxel_albedo_format, extent);
+    if (!a) return std::unexpected(a.error());
+    auto n = detail::TrackedImage::create(vk, *allocator, gi_voxel_normal_format, extent);
+    if (!n) return std::unexpected(n.error());
+    auto e = detail::TrackedImage::create(vk, *allocator, gi_voxel_emission_format, extent);
+    if (!e) return std::unexpected(e.error());
+    const VkDeviceSize bytes = VkDeviceSize{k_accum_stride_bytes} * static_cast<VkDeviceSize>(d.x) *
+                               static_cast<VkDeviceSize>(d.y) * static_cast<VkDeviceSize>(d.z);
+    auto buf = allocator->create_buffer(bytes,
+                                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                            VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                            VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                        VMA_MEMORY_USAGE_AUTO);
+    if (!buf) return std::unexpected(buf.error());
+    albedo = std::move(*a);
+    normals = std::move(*n);
+    emission = std::move(*e);
+    accum = std::move(*buf);
+    accum_address = rhi::buffer_device_address(vk, accum);
+    accum_bytes = bytes;
+    accum_zeroed = false;
+    dims = d;
+    voxelised = false;
+    return {};
+}
+
+std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
+                                                      std::uint32_t slot_index,
+                                                      const ProbeGrid& grid,
+                                                      const VoxelSceneInputs& in) {
+    if (!impl_) return fail("not created");
+    Impl& s = *impl_;
+    QUAT_ZONE_N("gi_voxel_scene");
+    if (slot_index >= s.slots.size()) return fail("frame slot out of range");
+    s.volume = voxel_volume_for(grid);
+    if (auto r = s.ensure(s.volume.dims); !r) return std::unexpected(r.error());
+    Impl::FrameSlot& slot = s.slots[slot_index];
+    const GpuVoxelScene vc = make_gpu_voxel_scene(s.volume, in.terrain_albedo);
+    std::memcpy(slot.voxel_constants.mapped(), &vc, sizeof(vc));
+    if (auto f = slot.voxel_constants.flush(0, sizeof(vc)); !f) return std::unexpected(f.error());
+
+    s.h_albedo = s.albedo.import(graph, "gi_voxel_albedo", false);
+    s.h_normals = s.normals.import(graph, "gi_voxel_normals", false);
+    s.h_emission = s.emission.import(graph, "gi_voxel_emission", false);
+    const std::uint64_t signature = scene_signature(s.volume, in);
+    if (s.voxelised && signature == s.signature) return {};
+
+    // The draws: one dispatch per (mesh, material) batch with addressable
+    // buffers; base-colour textures get array slots in first-use order.
+    std::vector<MeshDispatch> meshes;
+    std::vector<VkImageView>  textures;
+    std::unordered_map<VkImageView, std::uint32_t> texture_slot;
+    if (in.draws != nullptr && !in.draws->instances.empty()) {
+        auto base = slot.instances.upload(*s.device, *s.allocator, in.draws->instances);
+        if (!base) return std::unexpected(base.error());
+        for (const InstancedDraw& d : in.draws->draws) {
+            const asset::MeshAsset* mesh = d.mesh;
+            const asset::MaterialAsset* mat = d.material;
+            if (mesh == nullptr || mat == nullptr || !mat->valid() || d.instance_count == 0 ||
+                d.skinned_vertices != VK_NULL_HANDLE || mesh->vertex_address == 0 ||
+                mesh->index_address == 0 || mesh->index_count < 3) {
+                continue;
+            }
+            MeshDispatch md;
+            md.push.vertices = mesh->vertex_address;
+            md.push.indices = mesh->index_address;
+            md.push.instances = *base + VkDeviceAddress{d.first_instance} * sizeof(InstanceData);
+            md.push.material = mat->param_address;
+            md.push.first_index = 0;
+            md.push.triangle_count = mesh->index_count / 3;
+            const asset::AssetHandle<asset::TextureAsset>& tex = mat->textures.base_color;
+            if (tex.valid() && tex.is_loaded() && tex->valid()) {
+                const VkImageView view = tex->view.handle();
+                auto it = texture_slot.find(view);
+                if (it != texture_slot.end()) {
+                    md.push.texture = it->second;
+                } else if (textures.size() < gi_voxel_texture_slots) {
+                    md.push.texture = static_cast<std::uint32_t>(textures.size());
+                    texture_slot.emplace(view, md.push.texture);
+                    textures.push_back(view);
+                }
+            }
+            md.instance_count = d.instance_count;
+            meshes.push_back(md);
+        }
+    }
+    // Terrain tiles overlapping the volume, in chunks of the height slots.
+    std::vector<TerrainDispatch> tiles;
+    const glm::vec3 lo = s.volume.min_corner();
+    const float vs = s.volume.voxel_size;
+    for (const TerrainHeightTile& t : in.terrain) {
+        if (t.view == VK_NULL_HANDLE || !(t.size_m > 0.0F) || t.resolution == 0) continue;
+        const glm::ivec2 c0 = glm::max(glm::ivec2(glm::floor((t.origin_xz - glm::vec2(lo.x, lo.z)) / vs)),
+                                       glm::ivec2(0));
+        const glm::ivec2 c1 = glm::min(
+            glm::ivec2(glm::ceil((t.origin_xz + t.size_m - glm::vec2(lo.x, lo.z)) / vs)),
+            glm::ivec2(s.volume.dims.x, s.volume.dims.z));
+        if (c0.x >= c1.x || c0.y >= c1.y) continue;
+        if (t.base_y + t.max_height < lo.y ||
+            t.base_y + t.min_height > lo.y + static_cast<float>(s.volume.dims.y) * vs) {
+            continue;
+        }
+        if (tiles.size() >= k_terrain_slots) break; // the rest of a vast terrain: open issue
+        TerrainDispatch td;
+        td.push.origin_xz = t.origin_xz;
+        td.push.size_m = t.size_m;
+        td.push.base_y = t.base_y;
+        td.push.first = c0;
+        td.push.count = glm::uvec2(c1 - c0);
+        td.push.tile = static_cast<std::uint32_t>(tiles.size());
+        td.view = t.view;
+        tiles.push_back(td);
+    }
+
+    const rhi::ResourceHandle accum = graph.import_buffer(
+        "gi_voxel_accum", s.accum.handle(), s.accum_bytes, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    Impl* impl = &s;
+    Impl::FrameSlot* fs = &slot;
+    const bool zero = !s.accum_zeroed;
+    graph.add_pass("gi_voxelize", rhi::PassType::compute)
+        .writes(accum, rhi::ResourceUsage::buffer_write_compute)
+        .execute([impl, fs, accum, zero, meshes = std::move(meshes),
+                  textures = std::move(textures),
+                  tiles = std::move(tiles)](rhi::PassContext& ctx) {
+            const VkCommandBuffer cmd = ctx.cmd();
+            if (zero) {
+                // First use: the records start at zero (the resolve re-zeroes
+                // them after every voxelisation).
+                vkCmdFillBuffer(cmd, ctx.resolve(accum).buffer, 0, VK_WHOLE_SIZE, 0);
+                detail::memory_barrier(cmd, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                                       VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                       VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                                           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            }
+            if (!meshes.empty()) {
+                rhi::DescriptorBuffer& d = fs->voxelize;
+                const auto& k = impl->voxelize.slots;
+                d.write_storage_buffer(k[v_accum], impl->accum_address, impl->accum_bytes);
+                for (std::size_t i = 0; i < textures.size(); ++i) {
+                    d.write_sampled_image(k[v_textures], textures[i], k_ro,
+                                          static_cast<std::uint32_t>(i));
+                }
+                // Instances run along y, in chunks of the dispatch limit.
+                constexpr std::uint32_t k_max_y = 65535;
+                for (const MeshDispatch& m : meshes) {
+                    for (std::uint32_t first = 0; first < m.instance_count; first += k_max_y) {
+                        VoxelizePush push = m.push;
+                        push.instances += VkDeviceAddress{first} * sizeof(InstanceData);
+                        impl->voxelize.dispatch(cmd, d, &push, groups_of(push.triangle_count, 64),
+                                                std::min(m.instance_count - first, k_max_y), 1);
+                    }
+                }
+            }
+            if (!tiles.empty()) {
+                rhi::DescriptorBuffer& d = fs->terrain;
+                const auto& k = impl->terrain.slots;
+                d.write_storage_buffer(k[h_accum], impl->accum_address, impl->accum_bytes);
+                for (const TerrainDispatch& t : tiles) {
+                    d.write_sampled_image(k[h_heights], t.view, k_ro, t.push.tile);
+                }
+                for (const TerrainDispatch& t : tiles) {
+                    impl->terrain.dispatch(cmd, d, &t.push, groups_of(t.push.count.x),
+                                           groups_of(t.push.count.y), 1);
+                }
+            }
+        });
+    const glm::uvec3 groups(groups_of(static_cast<std::uint32_t>(s.volume.dims.x), 4),
+                            groups_of(static_cast<std::uint32_t>(s.volume.dims.y), 4),
+                            groups_of(static_cast<std::uint32_t>(s.volume.dims.z), 4));
+    const rhi::ResourceHandle h_albedo = s.h_albedo;
+    const rhi::ResourceHandle h_normals = s.h_normals;
+    const rhi::ResourceHandle h_emission = s.h_emission;
+    graph.add_pass("gi_voxel_resolve", rhi::PassType::compute)
+        .writes(accum, rhi::ResourceUsage::buffer_write_compute)
+        .writes(h_albedo, rhi::ResourceUsage::storage_write)
+        .writes(h_normals, rhi::ResourceUsage::storage_write)
+        .writes(h_emission, rhi::ResourceUsage::storage_write)
+        .execute([impl, fs, h_albedo, h_normals, h_emission, groups](rhi::PassContext& ctx) {
+            rhi::DescriptorBuffer& d = fs->resolve;
+            const auto& k = impl->resolve.slots;
+            d.write_storage_buffer(k[r_accum], impl->accum_address, impl->accum_bytes);
+            d.write_storage_image(k[r_albedo], ctx.resolve(h_albedo).view, k_general);
+            d.write_storage_image(k[r_normals], ctx.resolve(h_normals).view, k_general);
+            d.write_storage_image(k[r_emission], ctx.resolve(h_emission).view, k_general);
+            impl->resolve.dispatch(ctx.cmd(), d, nullptr, groups.x, groups.y, groups.z);
+        });
+    s.accum_zeroed = true;
+    s.voxelised = true;
+    s.signature = signature;
+    ++s.voxelisation_count;
+    return {};
+}
+
+} // namespace engine::renderer

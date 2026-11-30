@@ -20,6 +20,7 @@
 #include "engine/renderer/atmosphere_settings.hpp"
 #include "engine/renderer/cloud_settings.hpp"
 #include "engine/renderer/fog_settings.hpp"
+#include "engine/renderer/gi_settings.hpp"
 #include "engine/renderer/post_settings.hpp"
 #include "engine/renderer/precipitation_settings.hpp"
 #include "engine/renderer/reflection_settings.hpp"
@@ -100,6 +101,7 @@ struct RenderSettings {
     IblSettings      ibl;
     EnvironmentSettings environment; // R21: sky source (procedural / HDRI)
     SsrSettings      ssr;            // R21: screen-space reflections
+    GiSettings       gi;             // R15: diffuse global illumination (radiance cache)
     // CloudSettings::time_s is frame-loop state, not a setting: the renderer
     // overwrites it each frame and the table does not list it.
     CloudSettings    clouds;

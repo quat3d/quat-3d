@@ -1,0 +1,91 @@
+#pragma once
+
+// VoxelTracer — tier 0 of R15's radiance cache (radiance_cache.hpp): traces
+// the probes' rays through a voxel scene in compute, so it runs on every
+// GPU the engine supports, MoltenVK and software rasterisers included (no
+// ray-tracing hardware, geometry shaders or conservative rasterisation).
+//
+// The voxel scene covers the probe volume and a margin of its own size
+// around it (voxel_volume_for): mean diffuse albedo, normal and emission per
+// voxel, voxelised from the frame's meshes (one thread per triangle,
+// Schwarz & Seidel 2010's conservative triangle / box test, attributes
+// averaged with integer atomics as Crassin & Green 2012) and from the
+// terrain's height tiles. It is rebuilt only when the volume scrolls or the
+// geometry changes (a signature over meshes, materials, transforms and
+// terrain tiles), so a static scene voxelises once. Rays march it with
+// Amanatides & Woo's 3D-DDA (lib/gi_voxels.slang, gi_probe_trace.slang).
+//
+// Limits of tier 0: surfaces are resolved to a third of a probe spacing;
+// skinned meshes and InstancedMesh placements (frustum-culled on the CPU)
+// are not voxelised; nothing outside the voxel volume occludes or reflects.
+
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <span>
+#include <string>
+
+#include <glm/glm.hpp>
+
+#include "engine/core/error.hpp"
+#include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/probe_grid.hpp"
+#include "engine/renderer/radiance_cache.hpp"
+#include "engine/renderer/terrain_height_source.hpp"
+#include "engine/rhi/render_graph.hpp"
+
+namespace engine::rhi {
+class Device;
+class GpuAllocator;
+class PipelineCache;
+} // namespace engine::rhi
+
+namespace engine::renderer {
+
+inline constexpr VkFormat gi_voxel_albedo_format = VK_FORMAT_R8G8B8A8_UNORM;     // rgb albedo, a solid
+inline constexpr VkFormat gi_voxel_normal_format = VK_FORMAT_R8G8B8A8_UNORM;     // normal, coherence
+inline constexpr VkFormat gi_voxel_emission_format = VK_FORMAT_R16G16B16A16_SFLOAT; // emission
+
+// Base-colour textures one voxelisation binds (gi_voxelize.slang); draws
+// past them voxelise with their base colour factor alone.
+inline constexpr std::uint32_t gi_voxel_texture_slots = 64;
+
+// What the voxel scene is built from this frame.
+struct VoxelSceneInputs {
+    // The frame's opaque draws, unculled (skinned draws are skipped).
+    const InstancedDrawList* draws = nullptr;
+    // Terrain height tiles (TerrainPass::height_tiles); tiles outside the
+    // voxel volume are skipped.
+    std::span<const TerrainHeightTile> terrain{};
+    glm::vec3 terrain_albedo{0.28F, 0.25F, 0.2F}; // the terrain's mean diffuse albedo
+};
+
+class VoxelTracer final : public RadianceTracer {
+public:
+    [[nodiscard]] static std::expected<std::unique_ptr<VoxelTracer>, core::Error>
+    create(const rhi::Device& device, rhi::GpuAllocator& allocator, rhi::PipelineCache& cache,
+           const std::string& cooked_shader_dir, std::uint32_t frames_in_flight);
+
+    VoxelTracer();
+    ~VoxelTracer() override;
+
+    // Places the voxel scene for `grid` and re-voxelises it when it moved or
+    // its inputs changed. Call before ProbeVolume::update in the same graph.
+    [[nodiscard]] std::expected<void, core::Error>
+    prepare(rhi::RenderGraph& graph, std::uint32_t slot, const ProbeGrid& grid,
+            const VoxelSceneInputs& inputs);
+
+    [[nodiscard]] std::expected<void, core::Error>
+    trace(rhi::RenderGraph& graph, const ProbeTraceFrame& frame) override;
+
+    // Voxelisations recorded so far (tests: a static scene voxelises once).
+    [[nodiscard]] std::uint64_t voxelisations() const;
+    [[nodiscard]] const VoxelVolume& volume() const;
+
+    struct Impl;
+
+private:
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace engine::renderer

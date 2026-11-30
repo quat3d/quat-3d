@@ -1,0 +1,161 @@
+// gi_probe_trace.slang — the tier-0 radiance tracer of R15.1: traces every
+// probe's rays through the voxel scene (lib/gi_voxels.slang) and writes the
+// radiance each one brings back and its hit distance, one texel per (ray,
+// probe) — the ray results every tier hands the shared probe update
+// (gi_probe_relocate.slang, gi_probe_blend.slang).
+//
+// At a hit the voxel's diffuse albedo reflects the sun (visibility from a
+// second march toward it; the cascaded shadow map only covers the view, the
+// probes do not), the punctual lights (each with its own shadow march), and
+// last frame's probe irradiance at the hit point — DDGI's recursive
+// "infinite bounce" (Majercik et al. 2019, sec. 4.3); the voxel's emission
+// adds on. A miss returns the sky: the IBL environment (what the irradiance
+// cube the probes replace was convolved from) or the flat ambient without
+// one. Back-face hits store radiance 0 and -0.2 x their distance (Majercik
+// et al. 2021).
+
+import probe_volume;
+import gi_voxels;
+import clustered_lights;
+import atmosphere;
+import hdr; // decode_ibl
+
+// Mirrors GiTraceConstants in voxel_tracer.cpp (std140, 64 bytes).
+struct TraceConstants {
+    float4 sun_dir;      // xyz toward the sun, w sky mode (0 flat, 1 procedural, 2 atmosphere, 3 HDRI)
+    float4 sun_radiance; // rgb sun irradiance (colour x intensity), w 1 = IBL environment bound
+    float4 ambient;      // rgb flat ambient (the sky's radiance without IBL), w IBL intensity
+    float4 misc;         // x environment LOD for misses, y lights bound
+}
+
+ConstantBuffer<ProbeVolumeConstants> g_volume;
+ConstantBuffer<VoxelSceneConstants>  g_voxels;
+ConstantBuffer<TraceConstants>       g_trace;
+Texture3D<float4>                    g_vox_albedo;
+Texture3D<float4>                    g_vox_normals;
+Texture3D<float4>                    g_vox_emission;
+// Last frame's cache (infinite bounce) and the probe states.
+Texture2D                            g_irradiance;
+Texture2D                            g_visibility;
+Texture2D                            g_probe_data;
+SamplerState                         g_linear_clamp;
+// The sky: IBL environment + irradiance cubes and the atmosphere's
+// transmittance LUT (tints the sun as lighting.slang does).
+TextureCube                          g_environment;
+TextureCube                          g_sky_irradiance;
+SamplerState                         g_ibl_sampler;
+Texture2D                            g_transmittance_lut;
+ConstantBuffer<ClusterParams>        g_cluster_params;
+StructuredBuffer<GpuLight>           g_lights;
+[format("rgba32f")] RWTexture2D<float4> g_rays; // rgb radiance, a hit distance
+
+static const float TRACE_PI = 3.14159265358979;
+// Punctual lights a hit is lit by at most (the nearest are not sorted: a
+// scene with more lights inside the voxel volume lights its bounce with the
+// first ones).
+static const uint TRACE_MAX_LIGHTS = 32;
+
+float3 sky_radiance(float3 dir) {
+    if (g_trace.sun_radiance.w > 0.5) {
+        return decode_ibl(g_environment.SampleLevel(g_ibl_sampler, dir, g_trace.misc.x)) *
+               g_trace.ambient.w;
+    }
+    return g_trace.ambient.rgb;
+}
+
+// E / pi from the sky alone, where the probe volume does not reach.
+float3 sky_irradiance(float3 n) {
+    if (g_trace.sun_radiance.w > 0.5) {
+        return decode_ibl(g_sky_irradiance.SampleLevel(g_ibl_sampler, n, 0.0)) * g_trace.ambient.w;
+    }
+    return g_trace.ambient.rgb;
+}
+
+// 1 when nothing solid lies within `dist` of `p` toward `dir`.
+float visibility(float3 p, float3 dir, float dist) {
+    VoxelHit h = voxel_march(g_voxels, g_vox_albedo, g_vox_normals, p, dir, dist);
+    return h.hit ? 0.0 : 1.0;
+}
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void compute_main(uint3 tid : SV_DispatchThreadID) {
+    ProbeVolumeConstants c = g_volume;
+    uint ray = tid.x;
+    uint row = tid.y;
+    if (ray >= probe_ray_columns(c) || row >= uint(c.counts.w)) return;
+    int3 slot = probe_slot_of_linear(c, row);
+    int3 local = probe_local_of_slot(c, slot);
+    bool restart = probe_restarts(c, local);
+    float4 data = restart ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE)
+                          : g_probe_data.Load(int3(probe_tile(c, slot), 0));
+    // Inactive probes trace only the fixed rays their classification reads.
+    if (data.a > 0.5 && ray >= uint(PROBE_FIXED_RAYS)) {
+        g_rays[int2(ray, row)] = float4(0.0, 0.0, 0.0, PROBE_UNTRACED);
+        return;
+    }
+    float3 origin = probe_position(c, local, data);
+    float3 dir = probe_ray_direction(c, ray);
+
+    VoxelHit h = voxel_march(g_voxels, g_vox_albedo, g_vox_normals, origin, dir, c.params.x);
+    if (!h.hit) {
+        g_rays[int2(ray, row)] = float4(sky_radiance(dir), PROBE_MISS_DISTANCE);
+        return;
+    }
+    if (h.backface) {
+        g_rays[int2(ray, row)] = float4(0.0, 0.0, 0.0, -PROBE_BACKFACE_SCALE * h.t);
+        return;
+    }
+    // Shade the hit with the voxel's surface (its stored normal where its
+    // surfaces agree and face the ray, else the face the ray entered).
+    float4 albedo = g_vox_albedo.Load(int4(h.voxel, 0));
+    float3 stored = g_vox_normals.Load(int4(h.voxel, 0)).xyz * 2.0 - 1.0;
+    float3 n = (length(stored) > 0.5 && dot(stored, dir) < 0.0) ? normalize(stored) : h.face_normal;
+    float3 emission = g_vox_emission.Load(int4(h.voxel, 0)).rgb;
+    float vs = g_voxels.voxel.x;
+    float3 hit = origin + dir * h.t;
+    // Leave the hit voxel along the face normal before the shadow marches.
+    float3 surface = hit + h.face_normal * (0.5 * vs) + n * (0.5 * vs);
+
+    float3 irradiance = float3(0.0, 0.0, 0.0); // E (not / pi) from the direct lights
+    float3 ldir = normalize(g_trace.sun_dir.xyz);
+    float ndotl = dot(n, ldir);
+    if (ndotl > 0.0 && any(g_trace.sun_radiance.rgb > 0.0)) {
+        float3 sun = g_trace.sun_radiance.rgb;
+        if (g_trace.sun_dir.w > 1.5 && g_trace.sun_dir.w < 2.5) {
+            sun *= sun_transmittance_above_ground(g_transmittance_lut, g_ibl_sampler,
+                                                  ATMOS_VIEW_HEIGHT, ldir.y);
+        }
+        irradiance += sun * ndotl * visibility(surface, ldir, c.params.x);
+    }
+    if (g_trace.misc.y > 0.5) {
+        uint count = min(g_cluster_params.dims.w, TRACE_MAX_LIGHTS);
+        for (uint k = 0; k < count; ++k) {
+            float3 lp;
+            float3 radiance;
+            if (!light_incident(g_lights[k], hit, lp, radiance)) continue;
+            float nl = dot(n, lp);
+            if (nl <= 0.0) continue;
+            float dist = length(g_lights[k].position_range.xyz - surface);
+            irradiance += radiance * nl * visibility(surface, lp, max(dist - vs, 0.0));
+        }
+    }
+    // Last frame's cache at the hit (blended to the sky at its edges).
+    ProbeVolumeCache cache;
+    cache.c = c;
+    cache.irradiance_atlas = g_irradiance;
+    cache.visibility_atlas = g_visibility;
+    cache.probe_data = g_probe_data;
+    cache.linear_clamp = g_linear_clamp;
+    // On a restart the atlases hold nothing yet: inside the volume the
+    // bounce starts dark and builds up over the next frames (the sky there
+    // would light closed rooms until the hysteresis let it decay); outside
+    // it, the sky.
+    float3 bounce_at = hit + n * (0.5 * vs);
+    float4 bounce = c.prev_base.w != 0
+                        ? float4(0.0, 0.0, 0.0, probe_volume_coverage(c, bounce_at))
+                        : cache.irradiance(bounce_at, n, dir);
+    float3 indirect = lerp(sky_irradiance(n), bounce.rgb, bounce.a);
+    float3 radiance = emission + albedo.rgb * (irradiance / TRACE_PI + indirect);
+    g_rays[int2(ray, row)] = float4(radiance, h.t);
+}

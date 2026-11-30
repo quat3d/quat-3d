@@ -27,7 +27,7 @@ constexpr VkShaderStageFlags kComputeStage = VK_SHADER_STAGE_COMPUTE_BIT;
 // Bound when the frame has no sun shadows (never sampled then).
 constexpr VkFormat kFallbackShadowFormat = VK_FORMAT_D16_UNORM;
 
-// Mirrors LightingConstants in lighting.slang (std140, 352 bytes).
+// Mirrors LightingConstants in lighting.slang (std140, 464 bytes).
 struct LightingConstants {
     glm::mat4 inv_view_proj{1.0F};
     glm::mat4 view_proj{1.0F};
@@ -53,8 +53,9 @@ struct LightingConstants {
     glm::vec4 flash{0.0F};       // direction toward the flash, brightness
     glm::vec4 exposure{1.0F, 0.0F, 1.0F, 0.0F}; // x pre-exposure, z 1 / the
                                                 // reflections' pre-exposure
+    glm::vec4 gi{0.0F}; // x radiance cache bound (R15), y its intensity
 };
-static_assert(sizeof(LightingConstants) == 448, "must match lighting.slang LightingConstants");
+static_assert(sizeof(LightingConstants) == 464, "must match lighting.slang LightingConstants");
 
 // lighting.slang's resources by name; slots_ holds their reflected bindings
 // in this order.
@@ -63,7 +64,8 @@ enum Slot : std::uint8_t {
     s_shadow_cmp, s_point, s_cascades, s_ao, s_irradiance, s_prefiltered, s_brdf_lut,
     s_ibl_sampler, s_skyview, s_transmittance, s_cluster_params, s_lights, s_cluster_grid,
     s_cluster_indices, s_cloud_shadow, s_emissive, s_shadow_transmittance, s_reflections,
-    s_environment, s_rain_occlusion, s_count
+    s_environment, s_rain_occlusion, s_gi_volume, s_gi_irradiance, s_gi_visibility,
+    s_gi_probe_data, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_frame", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -94,6 +96,10 @@ constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_reflections", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_environment", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_rain_occlusion", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_gi_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
 
 [[nodiscard]] std::expected<rhi::GpuBuffer, core::Error>
@@ -218,6 +224,11 @@ LightingPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!transmittance_view) return std::unexpected(transmittance_view.error());
     out.fallback_transmittance_view_ = std::move(*transmittance_view);
     if (auto f = out.fallback_cascades_.flush(); !f) return std::unexpected(f.error());
+    auto gi = mapped_buffer(allocator, sizeof(GpuProbeVolume), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    if (!gi) return std::unexpected(gi.error());
+    out.fallback_gi_ = std::move(*gi);
+    std::memset(out.fallback_gi_.mapped(), 0, sizeof(GpuProbeVolume));
+    if (auto f = out.fallback_gi_.flush(); !f) return std::unexpected(f.error());
     return out;
 }
 
@@ -289,6 +300,9 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     };
     c.exposure = {pre_ok ? tuning.pre_exposure : 1.0F, 0.0F,
                   inverse(tuning.reflection_pre_exposure), 0.0F};
+    const RadianceCacheView& gi = tuning.gi;
+    c.gi = {flag(gi.valid()), std::isfinite(gi.intensity) ? std::max(gi.intensity, 0.0F) : 0.0F,
+            0.0F, 0.0F};
     // Host writes land before vkQueueSubmit, which makes them visible.
     std::memcpy(constants_.mapped(), &c, sizeof(c));
     if (auto f = constants_.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
@@ -331,6 +345,13 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     if (cloud_map.valid()) pass.reads(cloud_map, rhi::ResourceUsage::sampled_compute);
     if (reflections.valid()) pass.reads(reflections, rhi::ResourceUsage::sampled_compute);
     if (rain_map.valid()) pass.reads(rain_map, rhi::ResourceUsage::sampled_compute);
+    if (gi.valid()) {
+        pass.reads(gi.irradiance, rhi::ResourceUsage::sampled_compute)
+            .reads(gi.visibility, rhi::ResourceUsage::sampled_compute)
+            .reads(gi.probe_data, rhi::ResourceUsage::sampled_compute);
+    }
+    const VkDeviceAddress gi_constants =
+        gi.valid() ? gi.constants : rhi::buffer_device_address(device_->handle(), fallback_gi_);
     // The cull pass's grid/index writes reach this pass through the graph's
     // compute -> compute buffer barriers.
     read_clustered_lights(pass, lights, rhi::ResourceUsage::buffer_read_compute);
@@ -345,7 +366,7 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     const VkImageView environment = has_hdri ? tuning.environment : maps.prefiltered;
     pass.execute([this, gbuffer, hdr, shadow_map, transmittance, cascades, ao, extent, maps,
                   skyview_view, transmittance_view, cl, constants_address, cloud_map,
-                  reflections, environment, rain_map](rhi::PassContext& ctx) {
+                  reflections, environment, rain_map, gi, gi_constants](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
         constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         rhi::DescriptorBuffer& d = frame_descriptor_;
@@ -393,6 +414,16 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
         // (never read).
         d.write_sampled_image(s[s_rain_occlusion],
                               rain_map.valid() ? ctx.resolve(rain_map).view : maps.brdf_lut, ro);
+        // R15: without a radiance cache the fallback BRDF LUT stands in (never
+        // read) and the zeroed constants.
+        d.write_uniform_buffer(s[s_gi_volume], gi_constants, sizeof(GpuProbeVolume));
+        const bool has_gi = gi.valid();
+        d.write_sampled_image(s[s_gi_irradiance],
+                              has_gi ? ctx.resolve(gi.irradiance).view : maps.brdf_lut, ro);
+        d.write_sampled_image(s[s_gi_visibility],
+                              has_gi ? ctx.resolve(gi.visibility).view : maps.brdf_lut, ro);
+        d.write_sampled_image(s[s_gi_probe_data],
+                              has_gi ? ctx.resolve(gi.probe_data).view : maps.brdf_lut, ro);
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.handle());
         d.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.layout(), 0);

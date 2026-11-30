@@ -12,6 +12,7 @@ Examples:
 - dimmer sky light: `{"ibl": {"intensity": 0.6}}`
 - sharper, longer reflections on glossy floors: `{"ssr": {"quality": "high", "max_roughness": 0.7}}`
 - compare the old single-scattering metals: `{"ibl": {"multiscatter": false}}`
+- bounced light (colour bleeding, darker interiors) from the probe-volume GI: `{"gi": {"enabled": true}}`; finer light in a small room with `{"gi": {"probe_spacing_m": 0.75}}`, a larger lit area with `probes_xz` / `probes_y` (cost grows with probes x `rays_per_probe`; compare with `profile_frame`). Light leaking through thin walls wants a larger `normal_bias`; slow-to-follow light changes a lower `hysteresis`
 - render at half resolution per axis and upscale (needs TAA on): `{"upscaler": {"mode": "performance"}}`
 - render every pixel even on a Retina / scaled Wayland window (the default `auto` renders at 2/3 per axis at pixel density 1.5 or more): `{"upscaler": {"mode": "native_aa"}}`
 - filmic highlights: `{"tonemap": {"operator": "agx"}}`

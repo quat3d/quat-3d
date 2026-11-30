@@ -1,0 +1,350 @@
+// R15.1: the tier-0 radiance cache end to end — the GBuffer, the voxel
+// scene, the probe rays, relocation, the atlas blends and the lighting
+// pass's indirect diffuse term. Assertions are ratios to in-test references
+// (the same frame with GI off, or another point of the same scene), never
+// absolute luminance.
+//
+//   * Furnace: a floor under a uniform sky of radiance L sees only sky above
+//     it, so its irradiance is E / pi = L: GI on matches the flat ambient.
+//   * Colour bleeding: in an open-topped room with a red and a green wall,
+//     the floor's indirect light is red beside the red wall and green beside
+//     the green one.
+//   * No leaks: inside a closed box lit from outside, the indirect light is
+//     a small fraction of the indirect light on the ground outside.
+//   * The voxel scene is built once for a static scene, again when a draw
+//     moves; the cache converges under its hysteresis.
+
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <gtest/gtest.h>
+#include <vulkan/vulkan.h>
+
+#include "engine/asset/material_asset.hpp"
+#include "engine/asset/mesh_asset.hpp"
+#include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/lighting_pass.hpp"
+#include "engine/renderer/mesh_pass.hpp"
+#include "engine/renderer/probe_volume.hpp"
+#include "engine/renderer/voxel_tracer.hpp"
+#include "engine/rhi/render_graph.hpp"
+#include "render/occlusion_fixtures.hpp"
+#include "support/expect_ok.hpp"
+#include "support/gpu_context.hpp"
+#include "support/gpu_submit.hpp"
+#include "support/render_readback.hpp"
+
+namespace {
+
+namespace r = engine::renderer;
+namespace rhi = engine::rhi;
+namespace asset = engine::asset;
+namespace occ = quat::test::occlusion;
+using engine::core::Error;
+
+constexpr VkExtent2D k_extent{128, 128};
+
+struct Box {
+    glm::vec3 lo;
+    glm::vec3 hi;
+    int       material = 0;
+};
+
+struct Scene {
+    std::vector<asset::MeshAsset>     meshes;
+    std::vector<asset::MaterialAsset> materials;
+    std::vector<glm::mat4>            models;
+    std::vector<int>                  material_of;
+    occ::Camera                       cam;
+
+    [[nodiscard]] std::vector<r::DrawItem> draws() const {
+        std::vector<r::DrawItem> out;
+        for (std::size_t i = 0; i < meshes.size(); ++i) {
+            out.push_back({&meshes[i], &materials[static_cast<std::size_t>(material_of[i])],
+                           models[i]});
+        }
+        return out;
+    }
+};
+
+std::expected<asset::MaterialAsset, Error> upload_color(quat::test::GpuContext& g,
+                                                        const glm::vec3& albedo) {
+    asset::PbrMaterialParams params;
+    params.base_color_factor = {albedo, 1.0F};
+    params.metallic_factor = 0.0F;
+    params.roughness_factor = 1.0F;
+    return asset::upload_material(params, asset::MaterialTextures{}, g.allocator, g.transfer);
+}
+
+std::expected<Scene, Error> make_scene(quat::test::GpuContext& g, const std::vector<Box>& boxes,
+                                       const std::vector<glm::vec3>& colors,
+                                       const occ::Camera& cam) {
+    Scene s;
+    for (const glm::vec3& c : colors) {
+        auto m = upload_color(g, c);
+        if (!m) return std::unexpected(m.error());
+        s.materials.push_back(std::move(*m));
+    }
+    for (const Box& b : boxes) {
+        auto mesh = occ::upload_box(g, b.lo, b.hi);
+        if (!mesh) return std::unexpected(mesh.error());
+        s.meshes.push_back(std::move(*mesh));
+        s.models.emplace_back(1.0F);
+        s.material_of.push_back(b.material);
+    }
+    s.cam = cam;
+    return s;
+}
+
+r::GiSettings test_gi() {
+    r::GiSettings s;
+    s.enabled = true;
+    // 16.5 x 7.5 m around the camera: the tests place their cameras so the
+    // floor points they read lie inside it, away from its fade band.
+    s.probes_xz = 12;
+    s.probes_y = 6;
+    s.probe_spacing_m = 1.5F;
+    s.rays_per_probe = 64;
+    s.hysteresis = 0.5F; // converges in a few frames
+    return s;
+}
+
+struct Passes {
+    r::MeshPass                      mesh;
+    r::LightingPass                  lighting;
+    r::ProbeVolume                   probes;
+    std::unique_ptr<r::VoxelTracer>  tracer;
+};
+
+std::expected<Passes, Error> make_passes(quat::test::GpuContext& g) {
+    auto mesh = r::MeshPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir);
+    if (!mesh) return std::unexpected(mesh.error());
+    auto lighting = r::LightingPass::create(g.device, g.allocator, g.cache, g.shader_dir);
+    if (!lighting) return std::unexpected(lighting.error());
+    auto probes = r::ProbeVolume::create(g.device, g.allocator, g.cache, g.shader_dir, 1);
+    if (!probes) return std::unexpected(probes.error());
+    auto tracer = r::VoxelTracer::create(g.device, g.allocator, g.cache, g.shader_dir, 1);
+    if (!tracer) return std::unexpected(tracer.error());
+    return Passes{std::move(*mesh), std::move(*lighting), std::move(*probes), std::move(*tracer)};
+}
+
+// The lit HDR of the last of `frames` frames (and of the one before it), GI
+// on with `gi`, or one frame with GI off.
+struct Frames {
+    quat::test::HostImage last;
+    quat::test::HostImage previous;
+};
+
+std::expected<Frames, Error> render(quat::test::GpuContext& g, Passes& p, const Scene& scene,
+                                    const r::DirectionalLightParams& light,
+                                    const r::GiSettings& gi, int frames) {
+    const std::vector<r::DrawItem> items = scene.draws();
+    const r::InstancedDrawList batched = r::batch_draws(items);
+    r::GiLighting gl;
+    gl.sun_to = glm::normalize(glm::vec3(light.direction));
+    gl.sun_radiance = glm::vec3(light.color) * light.color.w;
+    gl.ambient = glm::vec3(light.ambient);
+    gl.sky_mode = 0;
+    Frames out;
+    const int count = gi.enabled ? frames : 1;
+    for (int f = 0; f < count; ++f) {
+        rhi::TransientImagePool pool(g.device, g.allocator);
+        rhi::RenderGraph graph(pool);
+        auto gbuffer = p.mesh.add_to_graph(graph, k_extent, scene.cam.view_proj, items);
+        if (!gbuffer) return std::unexpected(gbuffer.error());
+        r::LightingTuning tuning;
+        if (gi.enabled) {
+            const r::ProbeGrid& grid = p.probes.place(gi, scene.cam.position);
+            r::VoxelSceneInputs in;
+            in.draws = &batched;
+            if (auto v = p.tracer->prepare(graph, 0, grid, in); !v) {
+                return std::unexpected(v.error());
+            }
+            auto view = p.probes.update(graph, 0, gi, *p.tracer, gl, static_cast<std::uint32_t>(f));
+            if (!view) return std::unexpected(view.error());
+            tuning.gi = *view;
+        }
+        auto hdr = p.lighting.add_to_graph(graph, *gbuffer, k_extent, light,
+                                           glm::inverse(scene.cam.view_proj), scene.cam.position,
+                                           {}, {}, false, {}, VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                           tuning);
+        if (!hdr) return std::unexpected(hdr.error());
+        if (f + 2 >= count) {
+            auto img = quat::test::render_to_host(g, graph, *hdr, k_extent, 8);
+            if (!img) return std::unexpected(img.error());
+            (f + 1 == count ? out.last : out.previous) = std::move(*img);
+            continue;
+        }
+        if (auto c = graph.compile(); !c) return std::unexpected(c.error());
+        auto done = quat::test::submit_and_wait(g.device,
+                                                [&](VkCommandBuffer cmd) { graph.execute(cmd); });
+        if (!done) return std::unexpected(done.error());
+    }
+    return out;
+}
+
+glm::vec3 at(const quat::test::HostImage& img, const occ::Camera& cam, const glm::vec3& p) {
+    const glm::uvec2 px = occ::project(cam.view_proj, p, k_extent);
+    return glm::vec3(img.rgba16f(px.x, px.y));
+}
+
+float luminance(const glm::vec3& c) { return glm::dot(c, glm::vec3(0.2126F, 0.7152F, 0.0722F)); }
+
+TEST(GpuGiProbeVolume, FloorUnderAUniformSkyMatchesTheFlatAmbient) {
+    QUAT_REQUIRE_GPU(g);
+    // A floor much wider than the voxel volume (rays below the horizon hit
+    // it), nothing above it; no sun, sky radiance 1 (the flat ambient).
+    const occ::Camera cam = occ::look_at({0.0F, 3.0F, 6.0F}, {0.0F, 0.0F, 0.0F});
+    auto scene = make_scene(*g, {{{-60.0F, -1.0F, -60.0F}, {60.0F, 0.0F, 60.0F}, 0}},
+                            {glm::vec3(0.5F)}, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    r::DirectionalLightParams light;
+    light.color = {1.0F, 1.0F, 1.0F, 0.0F};
+    light.ambient = {1.0F, 1.0F, 1.0F, 0.0F};
+    auto on = render(*g, *passes, *scene, light, test_gi(), 12);
+    ASSERT_OK(on);
+    r::GiSettings off = test_gi();
+    off.enabled = false;
+    auto flat = render(*g, *passes, *scene, light, off, 1);
+    ASSERT_OK(flat);
+    for (const glm::vec3 p : {glm::vec3(0.0F, 0.0F, 0.0F), glm::vec3(-1.5F, 0.0F, 1.0F),
+                              glm::vec3(1.2F, 0.0F, -1.0F)}) {
+        const float ratio = luminance(at(on->last, cam, p)) / luminance(at(flat->last, cam, p));
+        EXPECT_NEAR(ratio, 1.0F, 0.12F) << "at " << p.x << "," << p.z;
+    }
+    // The cache, not the fallback, lights the floor: half its intensity
+    // halves the light.
+    r::GiSettings half = test_gi();
+    half.intensity = 0.5F;
+    auto dim = render(*g, *passes, *scene, light, half, 12);
+    ASSERT_OK(dim);
+    const glm::vec3 centre(0.0F, 0.0F, 0.0F);
+    EXPECT_NEAR(luminance(at(dim->last, cam, centre)) / luminance(at(on->last, cam, centre)), 0.5F,
+                0.03F);
+}
+
+// An open-topped room: white floor and back wall, red wall at -x, green
+// wall at +x; the sun from high above (tilted along z, so it lights neither
+// side wall). With no sky light, all indirect light on the floor comes off
+// the walls.
+std::expected<Scene, Error> make_room(quat::test::GpuContext& g, const occ::Camera& cam) {
+    return make_scene(g,
+                      {{{-6.0F, -0.5F, -6.0F}, {6.0F, 0.0F, 6.0F}, 0},
+                       {{-6.0F, 0.0F, -6.0F}, {-5.6F, 4.0F, 6.0F}, 1},
+                       {{5.6F, 0.0F, -6.0F}, {6.0F, 4.0F, 6.0F}, 2},
+                       {{-6.0F, 0.0F, -6.0F}, {6.0F, 4.0F, -5.6F}, 0}},
+                      {glm::vec3(0.8F), glm::vec3(0.8F, 0.1F, 0.1F), glm::vec3(0.1F, 0.8F, 0.1F)},
+                      cam);
+}
+
+r::DirectionalLightParams room_sun() {
+    r::DirectionalLightParams light;
+    light.direction = {0.0F, 1.0F, 0.45F, 0.0F};
+    light.color = {1.0F, 1.0F, 1.0F, 3.0F};
+    light.ambient = {0.0F, 0.0F, 0.0F, 0.0F};
+    return light;
+}
+
+occ::Camera room_camera() {
+    return occ::look_at({0.0F, 3.0F, 6.5F}, {0.0F, 0.5F, 0.0F}, 90.0F);
+}
+
+TEST(GpuGiProbeVolume, WallsBleedTheirColourOntoTheFloor) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = room_camera();
+    auto scene = make_room(*g, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    const r::DirectionalLightParams light = room_sun();
+    auto on = render(*g, *passes, *scene, light, test_gi(), 16);
+    ASSERT_OK(on);
+    r::GiSettings off_settings = test_gi();
+    off_settings.enabled = false;
+    auto off = render(*g, *passes, *scene, light, off_settings, 1);
+    ASSERT_OK(off);
+    const glm::vec3 near_red(-4.9F, 0.0F, 0.0F);
+    const glm::vec3 near_green(4.9F, 0.0F, 0.0F);
+    const glm::vec3 red = at(on->last, cam, near_red) - at(off->last, cam, near_red);
+    const glm::vec3 green = at(on->last, cam, near_green) - at(off->last, cam, near_green);
+    // There is indirect light, tinted by the nearest wall.
+    ASSERT_GT(luminance(red), 0.0F);
+    ASSERT_GT(luminance(green), 0.0F);
+    EXPECT_GT(red.r, 1.3F * red.g);
+    EXPECT_GT(green.g, 1.3F * green.r);
+    // The room is symmetric: each wall's own channel comes back about as
+    // strongly on its side.
+    EXPECT_NEAR(red.r / green.g, 1.0F, 0.25F);
+    // The cache has converged: the last two frames agree.
+    const glm::vec3 prev = at(on->previous, cam, near_red);
+    const glm::vec3 last = at(on->last, cam, near_red);
+    EXPECT_LT(glm::length(last - prev), 0.05F * glm::length(last));
+}
+
+TEST(GpuGiProbeVolume, NoLightLeaksIntoAClosedRoom) {
+    QUAT_REQUIRE_GPU(g);
+    // A closed 8 x 3 x 8 m box (0.4 m walls) on a wide sunlit floor.
+    const std::vector<Box> boxes{
+        {{-40.0F, -0.5F, -40.0F}, {40.0F, 0.0F, 40.0F}, 0},
+        {{-4.0F, 0.0F, -4.0F}, {-3.6F, 3.0F, 4.0F}, 0},
+        {{3.6F, 0.0F, -4.0F}, {4.0F, 3.0F, 4.0F}, 0},
+        {{-4.0F, 0.0F, -4.0F}, {4.0F, 3.0F, -3.6F}, 0},
+        {{-4.0F, 0.0F, 3.6F}, {4.0F, 3.0F, 4.0F}, 0},
+        {{-4.0F, 3.0F, -4.0F}, {4.0F, 3.4F, 4.0F}, 0},
+    };
+    r::DirectionalLightParams light;
+    light.direction = {0.3F, 1.0F, 0.2F, 0.0F};
+    light.color = {1.0F, 1.0F, 1.0F, 3.0F};
+    light.ambient = {0.2F, 0.2F, 0.2F, 0.0F}; // sky light outside too
+    r::GiSettings off_settings = test_gi();
+    off_settings.enabled = false;
+    // Inside: the camera in the room, looking at its floor.
+    const occ::Camera inside_cam = occ::look_at({0.0F, 2.0F, 2.5F}, {0.0F, 0.0F, -1.0F});
+    // Outside: the same floor material 8 m from the box.
+    const occ::Camera outside_cam = occ::look_at({0.0F, 2.0F, 14.0F}, {0.0F, 0.0F, 10.0F});
+    float indirect[2] = {0.0F, 0.0F};
+    const occ::Camera* cams[2] = {&inside_cam, &outside_cam};
+    const glm::vec3 points[2] = {{0.0F, 0.0F, -1.0F}, {0.0F, 0.0F, 10.0F}};
+    for (int i = 0; i < 2; ++i) {
+        auto scene = make_scene(*g, boxes, {glm::vec3(0.7F)}, *cams[i]);
+        ASSERT_OK(scene);
+        auto passes = make_passes(*g);
+        ASSERT_OK(passes);
+        auto on = render(*g, *passes, *scene, light, test_gi(), 16);
+        ASSERT_OK(on);
+        auto off = render(*g, *passes, *scene, light, off_settings, 1);
+        ASSERT_OK(off);
+        // GI replaces the flat ambient: compare against the GI-off frame
+        // without its ambient share (albedo x ambient).
+        const glm::vec3 flat = glm::vec3(0.7F) * glm::vec3(light.ambient);
+        const glm::vec3 direct = at(off->last, *cams[i], points[i]) - flat;
+        indirect[i] = luminance(at(on->last, *cams[i], points[i]) - direct);
+    }
+    ASSERT_GT(indirect[1], 0.0F);
+    EXPECT_LT(indirect[0], 0.02F * indirect[1]) << "inside " << indirect[0] << " outside "
+                                                << indirect[1];
+}
+
+TEST(GpuGiProbeVolume, StaticSceneVoxelisesOnceAndAgainWhenADrawMoves) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = room_camera();
+    auto scene = make_room(*g, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    const r::DirectionalLightParams light = room_sun();
+    ASSERT_OK(render(*g, *passes, *scene, light, test_gi(), 4));
+    EXPECT_EQ(passes->tracer->voxelisations(), 1U);
+    scene->models[1] = glm::translate(glm::mat4(1.0F), glm::vec3(0.5F, 0.0F, 0.0F));
+    ASSERT_OK(render(*g, *passes, *scene, light, test_gi(), 2));
+    EXPECT_EQ(passes->tracer->voxelisations(), 2U);
+}
+
+} // namespace
+

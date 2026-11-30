@@ -1,0 +1,153 @@
+#pragma once
+
+// Probe-grid math of the tier-0 radiance cache (R15.1): where the probes of
+// the camera-centred irradiance volume sit, where each one is stored, which
+// ones a scroll brings in, how a probe's octahedral atlas tile maps texels to
+// directions (and its one-texel border to interior texels), the per-frame ray
+// directions, and the voxel volume the tier-0 tracer marches. The CPU
+// reference of lib/probe_volume.slang and lib/gi_voxels.slang, which mirror
+// these functions; the GPU constants built here are what both read.
+//
+// References: Majercik, Guertin, Nowrouzezahrai, McGuire, "Dynamic Diffuse
+// Global Illumination with Ray-Traced Irradiance Fields", JCGT 8(2), 2019
+// (octahedral irradiance and mean / mean-squared distance atlases, spherical
+// Fibonacci rays under a random rotation, hysteresis); Majercik, Marrs,
+// Spjut, McGuire, "Scaling Probe-Based Real-Time Dynamic Global Illumination
+// for Production", JCGT 10(2), 2021 (probe relocation and classification,
+// infinite scrolling volumes); Cigolle et al., "A Survey of Efficient
+// Representations for Independent Unit Vectors", JCGT 3(2), 2014
+// (octahedral encoding).
+
+#include <array>
+#include <cstdint>
+
+#include <glm/glm.hpp>
+
+#include "engine/renderer/gi_settings.hpp"
+
+namespace engine::renderer {
+
+// Interior texels per side of a probe's atlas tile (DDGI's 6x6 irradiance and
+// 14x14 distance tiles); every tile carries a one-texel border on each side
+// for bilinear filtering across the octahedron's edges.
+inline constexpr int k_irradiance_texels = 6;
+inline constexpr int k_visibility_texels = 14;
+
+// The volume's probes: counts per axis, spacing and the absolute lattice
+// coordinate of its minimum probe. Probe `local` (0 <= local < counts) sits
+// at (base + local) * spacing in world space (before relocation).
+struct ProbeGrid {
+    glm::ivec3 counts{16, 8, 16};
+    float      spacing = 1.5F;
+    glm::ivec3 base{0};
+
+    [[nodiscard]] int probe_count() const { return counts.x * counts.y * counts.z; }
+    [[nodiscard]] glm::vec3 extent() const { return glm::vec3(counts - 1) * spacing; }
+    [[nodiscard]] glm::vec3 min_corner() const { return glm::vec3(base) * spacing; }
+    [[nodiscard]] bool operator==(const ProbeGrid&) const = default;
+};
+
+// The grid of `settings` around `camera`. With `previous` (same counts and
+// spacing) the volume only scrolls once the camera is more than 0.75 of a
+// spacing from its centre along an axis, so a camera hovering at a cell
+// boundary does not scroll probes out and back in every frame.
+[[nodiscard]] ProbeGrid probe_grid_around(const GiSettings& settings, const glm::vec3& camera,
+                                          const ProbeGrid* previous = nullptr);
+
+// World position of probe `local` (unrelocated).
+[[nodiscard]] glm::vec3 probe_position(const ProbeGrid& grid, const glm::ivec3& local);
+
+// Storage slot of probe `local`: its absolute lattice coordinate wrapped into
+// the counts (toroidal addressing), so a probe keeps its slot, and its
+// history, while the volume scrolls; only probes entering reuse the slots of
+// those that left.
+[[nodiscard]] glm::ivec3 probe_storage(const ProbeGrid& grid, const glm::ivec3& local);
+
+// Linear index of a storage slot: the row of the ray-results image.
+[[nodiscard]] std::uint32_t probe_linear_index(const glm::ivec3& counts, const glm::ivec3& slot);
+
+// Atlas tile (column, row) of a storage slot: columns run x then y, rows z.
+[[nodiscard]] glm::ivec2 probe_tile(const glm::ivec3& counts, const glm::ivec3& slot);
+
+// Atlas extent in texels for tiles of `interior` texels plus borders.
+[[nodiscard]] glm::ivec2 probe_atlas_extent(const glm::ivec3& counts, int interior);
+
+// True when probe `local` of `grid` was not inside `previous_base`'s volume
+// (same counts): it scrolled in and starts without history.
+[[nodiscard]] bool probe_scrolled_in(const ProbeGrid& grid, const glm::ivec3& previous_base,
+                                     const glm::ivec3& local);
+
+// Octahedral map of the unit sphere onto [-1, 1]^2 (z-up octahedron folded
+// over its lower half), as DDGI stores probes.
+[[nodiscard]] glm::vec2 oct_encode(const glm::vec3& dir);
+[[nodiscard]] glm::vec3 oct_decode(const glm::vec2& uv);
+
+// Direction at the centre of interior texel `texel` (0 <= texel < interior).
+[[nodiscard]] glm::vec3 oct_texel_direction(const glm::ivec2& texel, int interior);
+
+// Interior texel whose value the bordered-tile texel `texel` (0 <= texel <
+// interior + 2, with the border at 0 and interior + 1) holds: itself for an
+// interior texel, its mirror across the octahedron's folded edge for a border
+// texel, so bilinear taps across a tile edge read the neighbouring
+// directions.
+[[nodiscard]] glm::ivec2 oct_border_source(const glm::ivec2& texel, int interior);
+
+// Ray `i` of `n` on the unit sphere: a spherical Fibonacci point set (evenly
+// spread for any n).
+[[nodiscard]] glm::vec3 spherical_fibonacci(std::uint32_t i, std::uint32_t n);
+
+// A uniformly random rotation from `seed` (Shoemake's quaternion), applied
+// to the ray set each frame so probes integrate new directions over time.
+[[nodiscard]] glm::mat3 random_rotation(std::uint32_t seed);
+
+// The tier-0 tracer's voxel volume: `dims` voxels of `voxel_size` metres from
+// lattice voxel `base`, covering the probe volume and a margin of the same
+// size around it (rays leave the probe volume before they leave the voxels).
+// Voxels are a third of a probe spacing unless the dimension caps
+// (k_voxel_dims_max) force them larger.
+inline constexpr glm::ivec3 k_voxel_dims_max{128, 64, 128};
+struct VoxelVolume {
+    glm::ivec3 dims{0};
+    float      voxel_size = 0.0F;
+    glm::ivec3 base{0};
+
+    [[nodiscard]] glm::vec3 min_corner() const { return glm::vec3(base) * voxel_size; }
+    [[nodiscard]] int voxel_count() const { return dims.x * dims.y * dims.z; }
+    [[nodiscard]] bool operator==(const VoxelVolume&) const = default;
+};
+[[nodiscard]] VoxelVolume voxel_volume_for(const ProbeGrid& grid);
+
+// The voxel scene's GPU constants (std140, 64 bytes; mirrors
+// VoxelSceneConstants in lib/gi_voxels.slang).
+struct GpuVoxelScene {
+    glm::ivec4 base{0};  // xyz lattice voxel of the minimum corner, w voxel count
+    glm::ivec4 dims{0};  // xyz voxels per axis
+    glm::vec4  voxel{0.0F}; // x voxel size m, y 1 / voxel size
+    glm::vec4  terrain_albedo{0.0F}; // rgb the terrain's mean diffuse albedo
+};
+static_assert(sizeof(GpuVoxelScene) == 64, "must match lib/gi_voxels.slang");
+[[nodiscard]] GpuVoxelScene make_gpu_voxel_scene(const VoxelVolume& volume,
+                                                 const glm::vec3& terrain_albedo);
+
+// The probe volume's per-frame GPU constants (std140, 160 bytes; mirrors
+// ProbeVolumeConstants in lib/probe_volume.slang).
+struct GpuProbeVolume {
+    glm::ivec4 base{0};      // xyz lattice coordinate of probe (0,0,0), w rays per probe
+    glm::ivec4 prev_base{0}; // xyz last frame's base, w 1 = every probe restarts
+    glm::ivec4 counts{0};    // xyz probes per axis, w probe count
+    glm::vec4  spacing{0.0F}; // x spacing m, y normal bias m, z view bias m, w hysteresis
+    glm::vec4  params{0.0F};  // x max ray distance m, y intensity, z relocation, w classification
+    std::array<glm::vec4, 3> rotation{}; // this frame's ray rotation (columns)
+    glm::vec4  fade{0.0F};    // x edge fade width m, y enabled (0 = sample nothing)
+    glm::ivec4 atlas{0};      // x irradiance interior, y visibility interior, z frame, w unused
+};
+static_assert(sizeof(GpuProbeVolume) == 160, "must match lib/probe_volume.slang");
+
+// Constants for `grid` this frame. `restart` drops every probe's history
+// (first frame, settings change, camera cut).
+[[nodiscard]] GpuProbeVolume make_gpu_probe_volume(const ProbeGrid& grid,
+                                                   const glm::ivec3& previous_base, bool restart,
+                                                   const GiSettings& settings,
+                                                   std::uint32_t frame);
+
+} // namespace engine::renderer

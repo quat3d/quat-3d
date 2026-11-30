@@ -43,15 +43,18 @@ upload_mesh(GpuContext& g, std::span<const engine::asset::Vertex> vertices,
             std::span<const std::uint32_t> indices) {
     auto vb = engine::rhi::upload_device_buffer(g.allocator, g.transfer, vertices.data(),
                                                 vertices.size_bytes(),
-                                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+                                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                                                    engine::asset::mesh_compute_usage);
     if (!vb) return std::unexpected(vb.error());
     auto ib = engine::rhi::upload_device_buffer(g.allocator, g.transfer, indices.data(),
                                                 indices.size_bytes(),
-                                                VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+                                                VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                                                    engine::asset::mesh_compute_usage);
     if (!ib) return std::unexpected(ib.error());
     engine::asset::MeshAsset mesh;
     mesh.vertex_buffer = std::move(*vb);
     mesh.index_buffer = std::move(*ib);
+    engine::asset::set_mesh_addresses(mesh, g.device.handle());
     mesh.vertex_count = static_cast<std::uint32_t>(vertices.size());
     mesh.index_count = static_cast<std::uint32_t>(indices.size());
     mesh.submeshes = {engine::asset::SubMesh{0, mesh.index_count, 0}};

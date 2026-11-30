@@ -1,0 +1,105 @@
+// gi_probe_relocate.slang — probe relocation and classification of the
+// R15 radiance cache (Majercik, Marrs, Spjut, McGuire, "Scaling Probe-Based
+// Real-Time Dynamic Global Illumination for Production", JCGT 10(2), 2021,
+// sec. 5), from this frame's fixed rays (gi_probe_trace.slang or any other
+// tier's tracer).
+//
+// Relocation: a probe most of whose rays hit back faces sits inside
+// geometry and moves through the nearest back face; one closer than a third
+// of a spacing to a front face moves toward open space; otherwise it drifts
+// back toward its lattice point. Offsets stay within 0.45 spacing of the
+// lattice point, so the 8-probe interpolation cell stays valid.
+// Classification: a probe inside geometry, or with no surface within its
+// cell's reach, is inactive — sampling skips it and tracing keeps only its
+// fixed rays.
+// Probes that scrolled in (or every probe on a restart) start from their
+// lattice point, active.
+
+import probe_volume;
+
+ConstantBuffer<ProbeVolumeConstants>    g_volume;
+Texture2D                               g_rays; // rgb radiance, a hit distance
+[format("rgba16f")] RWTexture2D<float4> g_probe_data; // xyz offset (spacings), a state
+
+static const float BACKFACE_FRACTION = 0.25;
+static const float MIN_FRONTFACE_SPACINGS = 0.3;
+static const float MAX_OFFSET_SPACINGS = 0.45;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void compute_main(uint3 tid : SV_DispatchThreadID) {
+    ProbeVolumeConstants c = g_volume;
+    uint row = tid.x;
+    if (row >= uint(c.counts.w)) return;
+    int3 slot = probe_slot_of_linear(c, row);
+    int3 local = probe_local_of_slot(c, slot);
+    int2 texel = probe_tile(c, slot);
+    float4 data = probe_restarts(c, local) ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE)
+                                           : g_probe_data[texel];
+    float spacing = c.spacing.x;
+
+    int backfaces = 0;
+    int closest_back = -1;
+    int closest_front = -1;
+    int farthest_front = -1;
+    float back_dist = 1e30;
+    float front_dist = 1e30;
+    float far_dist = 0.0;
+    bool near_surface = false;
+    for (int i = 0; i < PROBE_FIXED_RAYS; ++i) {
+        float t = g_rays.Load(int3(i, int(row), 0)).a;
+        float3 dir = probe_ray_direction(c, uint(i));
+        if (t < 0.0) {
+            ++backfaces;
+            float d = -t / PROBE_BACKFACE_SCALE;
+            if (d < back_dist) {
+                back_dist = d;
+                closest_back = i;
+            }
+            continue;
+        }
+        if (t < front_dist) {
+            front_dist = t;
+            closest_front = i;
+        }
+        if (t > far_dist) {
+            far_dist = t;
+            farthest_front = i;
+        }
+        // A surface within the probe's interpolation cells (one spacing
+        // along every axis) needs this probe.
+        float3 reach = abs(dir * min(t, 1e6));
+        if (all(reach <= spacing)) near_surface = true;
+    }
+    bool inside = float(backfaces) > BACKFACE_FRACTION * float(PROBE_FIXED_RAYS);
+
+    float3 offset = data.xyz * spacing; // metres
+    if (c.params.z > 0.5) {
+        float min_front = MIN_FRONTFACE_SPACINGS * spacing;
+        float3 moved = offset;
+        bool move = false;
+        if (inside && closest_back >= 0) {
+            moved = offset + probe_ray_direction(c, uint(closest_back)) * (back_dist + 0.5 * min_front);
+            move = true;
+        } else if (closest_front >= 0 && front_dist < min_front) {
+            float3 to_closest = probe_ray_direction(c, uint(closest_front));
+            float3 to_farthest = probe_ray_direction(c, uint(farthest_front));
+            if (dot(to_closest, to_farthest) <= 0.5) {
+                moved = offset + to_farthest * min(far_dist, 0.5 * spacing) * 0.25;
+                move = true;
+            }
+        } else if (front_dist > min_front && length(offset) > 0.0) {
+            // Room to spare: drift back toward the lattice point.
+            float back = min(front_dist - min_front, length(offset)) * 0.1;
+            moved = offset - normalize(offset) * back;
+            move = true;
+        }
+        if (move && all(abs(moved) < MAX_OFFSET_SPACINGS * spacing)) offset = moved;
+    } else {
+        offset = float3(0.0, 0.0, 0.0);
+    }
+
+    float state = PROBE_ACTIVE;
+    if (c.params.w > 0.5 && (inside || !near_surface)) state = PROBE_INACTIVE;
+    g_probe_data[texel] = float4(offset / spacing, state);
+}

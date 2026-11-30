@@ -1,0 +1,303 @@
+{
+  "version": 2,
+  "render_settings": {
+    "version": 1,
+    "gi": {
+      "enabled": true,
+      "hysteresis": 0.9
+    }
+  },
+  "entities": [
+    {
+      "name": "sun",
+      "parent": -1,
+      "dir_light": {
+        "direction": [
+          0.25,
+          -0.9,
+          0.35
+        ],
+        "color": [
+          1.0,
+          0.96,
+          0.9
+        ],
+        "intensity": 3.0
+      }
+    },
+    {
+      "name": "camera",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0.0,
+          1.7,
+          3.2
+        ],
+        "look_at": [
+          0.0,
+          1.3,
+          -4.0
+        ]
+      },
+      "camera": {
+        "fov_deg": 78,
+        "near": 0.05,
+        "far": 500,
+        "active": true
+      }
+    },
+    {
+      "name": "ground",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          -0.5,
+          0
+        ],
+        "scale": [
+          60,
+          1,
+          60
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#6f6a5e",
+        "roughness": 0.95
+      }
+    },
+    {
+      "name": "floor",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          0.05,
+          0
+        ],
+        "scale": [
+          10.6,
+          0.1,
+          8.6
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#d9d4ca",
+        "roughness": 0.85
+      }
+    },
+    {
+      "name": "wall_red",
+      "parent": -1,
+      "transform": {
+        "position": [
+          -5.15,
+          2.0,
+          0
+        ],
+        "scale": [
+          0.3,
+          4.0,
+          8.6
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#b3332b",
+        "roughness": 0.9
+      }
+    },
+    {
+      "name": "wall_green",
+      "parent": -1,
+      "transform": {
+        "position": [
+          5.15,
+          2.0,
+          0
+        ],
+        "scale": [
+          0.3,
+          4.0,
+          8.6
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#3d8a3f",
+        "roughness": 0.9
+      }
+    },
+    {
+      "name": "wall_back",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          2.0,
+          -4.15
+        ],
+        "scale": [
+          10.6,
+          4.0,
+          0.3
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#d9d4ca",
+        "roughness": 0.9
+      }
+    },
+    {
+      "name": "wall_front",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          2.0,
+          4.15
+        ],
+        "scale": [
+          10.6,
+          4.0,
+          0.3
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#d9d4ca",
+        "roughness": 0.9
+      }
+    },
+    {
+      "name": "ceiling_left",
+      "parent": -1,
+      "transform": {
+        "position": [
+          -3.4,
+          4.15,
+          0
+        ],
+        "scale": [
+          3.8,
+          0.3,
+          8.6
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#d9d4ca",
+        "roughness": 0.9
+      }
+    },
+    {
+      "name": "ceiling_right",
+      "parent": -1,
+      "transform": {
+        "position": [
+          3.4,
+          4.15,
+          0
+        ],
+        "scale": [
+          3.8,
+          0.3,
+          8.6
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#d9d4ca",
+        "roughness": 0.9
+      }
+    },
+    {
+      "name": "ceiling_front",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          4.15,
+          2.15
+        ],
+        "scale": [
+          3.0,
+          0.3,
+          4.3
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#d9d4ca",
+        "roughness": 0.9
+      }
+    },
+    {
+      "name": "ceiling_back",
+      "parent": -1,
+      "transform": {
+        "position": [
+          0,
+          4.15,
+          -3.35
+        ],
+        "scale": [
+          3.0,
+          0.3,
+          1.9
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#d9d4ca",
+        "roughness": 0.9
+      }
+    },
+    {
+      "name": "pillar",
+      "parent": -1,
+      "transform": {
+        "position": [
+          -2.2,
+          1.1,
+          -1.8
+        ],
+        "scale": [
+          1.0,
+          2.2,
+          1.0
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#d9d4ca",
+        "roughness": 0.8
+      }
+    },
+    {
+      "name": "block",
+      "parent": -1,
+      "transform": {
+        "position": [
+          2.0,
+          0.5,
+          -2.4
+        ],
+        "scale": [
+          1.2,
+          1.0,
+          1.2
+        ]
+      },
+      "primitive": {
+        "shape": "cube",
+        "color": "#d8b23a",
+        "roughness": 0.7
+      }
+    }
+  ]
+}
