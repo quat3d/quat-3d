@@ -56,3 +56,17 @@ quat_copy_runtime_dlls(sdk_consumer_tests) # Windows: the SDK's dependency DLLs
 add_test(NAME sdk_consumer_tests COMMAND sdk_consumer_tests)
 # The game runs headless: it checks its data root and steps its world.
 add_test(NAME sdk_consumer_game COMMAND sdk_consumer_game --frames 120)
+# The engine's runtime data (#260, the SDK's Quat3dRuntimeData.cmake) reaches
+# both data roots a game runs from: the dev build's (quat_add_game copies it
+# next to the executables) and the package's (the SDK's own quat-pack stages
+# it from share/quat3d).
+find_program(QUAT3D_PACK quat-pack PATHS "${QUAT3D_SDK_ROOT}/bin" NO_DEFAULT_PATH REQUIRED)
+string(REPLACE ";" "|" runtime_data "${QUAT3D_RUNTIME_DATA}") # one add_test argument
+add_test(NAME sdk_consumer_runtime_data
+    COMMAND ${CMAKE_COMMAND}
+            -DPACK=${QUAT3D_PACK}
+            -DPROJECT=${CMAKE_CURRENT_SOURCE_DIR}
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR}/runtime-data-check
+            -DDEV_DATA=$<TARGET_FILE_DIR:sdk_consumer_player>
+            "-DFILES=${runtime_data}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_data.cmake)

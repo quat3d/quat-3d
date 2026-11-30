@@ -192,6 +192,53 @@ TEST_F(Dependencies, ContentRootsMayNotEscapeThroughSymlinks) {
     EXPECT_TRUE(contains(files.error().message, "escapes the project root")) << files.error().message;
 }
 
+// #261: a format-2 game's "mcp" folder is required at boot
+// (load_game_project), so it ships even when "content" does not list it.
+TEST(DependenciesFormat2, TheMcpFolderShipsWithoutBeingListedInContent) {
+    quat::test::TempProject dir{"quat_pack_mcp"};
+    dir.write("game.json", R"({"format": 2, "name": "Mcp Game", "id": "dev.quat3d.mcp-game",
+        "version": "1.0.0", "start_scene": "assets/scenes/main.json", "mcp": "mcp"})");
+    dir.write("assets/scenes/main.json", R"({"entities": []})");
+    dir.write("mcp/tools/build_house.md", "# build_house");
+    dir.write("mcp/skills/decorate/SKILL.md", "# decorate");
+    auto p = project::load_game_project(dir.path());
+    ASSERT_OK(p);
+    ASSERT_TRUE(p->content.empty());
+    auto files = engine::pack::collect_game_files(dir.path(), *p);
+    ASSERT_OK(files);
+    for (const char* f : {"mcp/tools/build_house.md", "mcp/skills/decorate/SKILL.md"}) {
+        const auto* entry = find(*files, f);
+        ASSERT_NE(entry, nullptr) << f;
+        EXPECT_TRUE(contains(entry->reason, "mcp")) << entry->reason;
+    }
+}
+
+// Every path load_game_project checks is one the collector ships: the two
+// read the same list (project::project_paths).
+TEST(DependenciesFormat2, EveryPathTheLoaderRequiresIsCollected) {
+    quat::test::TempProject dir{"quat_pack_paths"};
+    dir.write("game.json", R"({"format": 2, "name": "Paths", "id": "dev.quat3d.paths",
+        "version": "1.0.0", "start_scene": "assets/scenes/main.json", "icon": "icon.png",
+        "mcp": "mcp", "content": ["assets/data", "notes.txt"]})");
+    dir.write("assets/scenes/main.json", R"({"entities": []})");
+    dir.write("icon.png", "png");
+    dir.write("mcp/tool.md", "# tool");
+    dir.write("assets/data/level.json", R"({"not": "a scene"})");
+    dir.write("notes.txt", "notes");
+    auto p = project::load_game_project(dir.path());
+    ASSERT_OK(p);
+    auto files = engine::pack::collect_game_files(dir.path(), *p);
+    ASSERT_OK(files);
+    for (const project::ProjectPath& required : project::project_paths(*p)) {
+        const bool shipped = std::any_of(files->files.begin(), files->files.end(),
+                                         [&](const auto& f) {
+                                             return f.path == required.path ||
+                                                    f.path.starts_with(required.path + "/");
+                                         });
+        EXPECT_TRUE(shipped) << required.field << " '" << required.path << "' is not shipped";
+    }
+}
+
 TEST(PackKinds, ByExtension) {
     EXPECT_EQ(engine::pack::kind_for_path("a/b.GLB"), FileKind::model);
     EXPECT_EQ(engine::pack::kind_for_path("a/b.lua"), FileKind::script);

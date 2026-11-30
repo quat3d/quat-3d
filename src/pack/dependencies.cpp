@@ -73,13 +73,20 @@ public:
     std::expected<GameFiles, core::Error> run(const project::GameProject& project) {
         native_modules_ = project.modules;
         add(std::string(project::k_game_project_file), FileKind::project, "the game project");
-        if (!project.icon.empty()) add(project.icon, FileKind::icon, "game.json icon");
-        if (auto ok = add_existing(project.start_scene, "game.json start_scene", FileKind::scene);
-            !ok) {
-            return std::unexpected(ok.error());
-        }
-        for (const std::string& c : project.content) {
-            if (auto ok = add_content_root(c); !ok) return std::unexpected(ok.error());
+        // Every path game.json names, from the same list load_game_project
+        // checks: whatever the player needs at boot is shipped (#261).
+        for (const project::ProjectPath& p : project::project_paths(project)) {
+            const std::string who = "game.json " + p.field;
+            std::expected<void, core::Error> ok;
+            switch (p.role) {
+            case project::ProjectPath::Role::start_scene:
+                ok = add_existing(p.path, who, FileKind::scene);
+                break;
+            case project::ProjectPath::Role::icon: ok = add_existing(p.path, who, FileKind::icon); break;
+            case project::ProjectPath::Role::mcp:
+            case project::ProjectPath::Role::content: ok = add_root(p.path, who); break;
+            }
+            if (!ok) return std::unexpected(ok.error());
         }
         while (!queue_.empty()) {
             const auto [scan, path] = queue_.front();
@@ -133,8 +140,9 @@ private:
         return {};
     }
 
-    std::expected<void, core::Error> add_content_root(const std::string& entry) {
-        const std::string who = "game.json content '" + entry + "'";
+    // A file or folder shipped whole (a content root or the mcp folder).
+    std::expected<void, core::Error> add_root(const std::string& entry, const std::string& field) {
+        const std::string who = field + " '" + entry + "'";
         auto abs = core::confine_to_root(root_, entry);
         if (!abs) return fail(who + ": " + abs.error().message);
         std::error_code ec;

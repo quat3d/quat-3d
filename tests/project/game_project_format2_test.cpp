@@ -82,6 +82,34 @@ TEST(GameProjectFormat2, ValidatesEachKey) {
     EXPECT_NE(error_of(doc).find("engine:"), std::string::npos) << error_of(doc);
 }
 
+// The one list of paths game.json names (#261): the loader checks them, the
+// packager ships them.
+TEST(GameProjectFormat2, ProjectPathsListsEveryReferencedPathInOrder) {
+    engine::project::GameProject p;
+    p.start_scene = "assets/scenes/main.json";
+    p.icon = "icon.png";
+    p.mcp = "mcp";
+    p.content = {"assets/a", "b.txt"};
+    const auto paths = engine::project::project_paths(p);
+    ASSERT_EQ(paths.size(), 5U);
+    using Role = engine::project::ProjectPath::Role;
+    EXPECT_EQ(paths[0].role, Role::start_scene);
+    EXPECT_EQ(paths[1].role, Role::icon);
+    EXPECT_EQ(paths[2].role, Role::mcp);
+    EXPECT_EQ(paths[2].path, "mcp");
+    EXPECT_EQ(paths[3].field, "content[0]");
+    EXPECT_EQ(paths[4].field, "content[1]");
+    EXPECT_TRUE(engine::project::must_be_file(Role::start_scene));
+    EXPECT_TRUE(engine::project::must_be_file(Role::icon));
+    EXPECT_FALSE(engine::project::must_be_file(Role::mcp));
+    EXPECT_FALSE(engine::project::must_be_file(Role::content));
+
+    p.icon.clear();
+    p.mcp.clear();
+    p.content.clear();
+    ASSERT_EQ(engine::project::project_paths(p).size(), 1U);
+}
+
 TEST(EngineRange, ComparatorsMustAllHold) {
     EXPECT_OK(project::check_engine_range(">=0.4,<0.5", 0, 4, 2));
     EXPECT_FALSE(project::check_engine_range(">=0.4,<0.5", 0, 5, 0));

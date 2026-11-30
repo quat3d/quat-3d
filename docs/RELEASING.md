@@ -20,12 +20,30 @@ pre-1.0, it stays on `0.x`:
 - **Patch** (`0.2.0` → `0.2.1`) for fixes that change no format or
   interface.
 
-The version is written in three places, and all three match the tag:
+`project(quat_3d VERSION …)` in `CMakeLists.txt` is the engine version. The
+release bump changes it and every other place the version is written, all to
+the tag's version:
 
-- `project(quat_3d VERSION …)` in `CMakeLists.txt`;
 - `version-string` in `vcpkg.json`;
 - `version` in `tools/quat-mcp/Cargo.toml`, plus `Cargo.lock`. Run
-  `cargo update -p quat-mcp` after the edit.
+  `cargo update -p quat-mcp` after the edit;
+- `version` in `tools/quat-mcp/plugin/.claude-plugin/plugin.json`;
+- `version` in the bundled sample games' `game.json` (`games/*/game.json`).
+  The samples track the engine version, because their archives are named
+  from it: `coin-collector-<version>-<os>` (#252);
+- the `find_package(quat3d X.Y …)` lines (the minor version) in `README.md`,
+  `docs/*.md` and `examples/**/CMakeLists.txt`. Placeholders such as `0.N`,
+  and `docs/releases/` and `docs/design/`, are left alone.
+
+`scripts/check-versions.py` checks all of them against `CMakeLists.txt` and
+names every file that disagrees. It runs as the `version_consistency` test in
+CI, and on a release tag `release.yml` runs it again with `--expect <tag>`, so
+a tag whose version strings were not all bumped fails before anything is
+built. Run it locally before opening the release PR:
+
+```sh
+python3 -I scripts/check-versions.py --expect v0.3.0
+```
 
 The in-tree games' `"engine"` ranges (`games/*/game.json`,
 `examples/sdk-consumer/game.json`) must accept the new version, or the

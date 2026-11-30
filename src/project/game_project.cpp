@@ -379,34 +379,38 @@ std::expected<GameProject, core::Error> load_game_project(const fs::path& projec
 
     auto project = parse_game_project(doc);
     if (!project) return project;
-    if (auto ok = check_on_disk(project_root, "start_scene", project->start_scene, PathKind::file);
-        !ok) {
-        return std::unexpected(ok.error());
-    }
-    if (!project->icon.empty()) {
-        if (auto ok = check_on_disk(project_root, "icon", project->icon, PathKind::file); !ok) {
-            return std::unexpected(ok.error());
-        }
-    }
-    if (!project->mcp.empty()) {
-        if (auto ok = check_on_disk(project_root, "mcp", project->mcp, PathKind::file_or_directory); !ok) {
-            return std::unexpected(ok.error());
-        }
-    }
     if (!project->engine.empty()) {
         const quat3d::Version v = quat3d::version();
         if (auto ok = check_engine_range(project->engine, v.major, v.minor, v.patch); !ok) {
             return fail("game.json: " + ok.error().message);
         }
     }
-    for (std::size_t i = 0; i < project->content.size(); ++i) {
-        if (auto ok = check_on_disk(project_root, "content[" + std::to_string(i) + "]",
-                                    project->content[i], PathKind::file_or_directory);
+    for (const ProjectPath& p : project_paths(*project)) {
+        if (auto ok = check_on_disk(project_root, p.field, p.path,
+                                    must_be_file(p.role) ? PathKind::file
+                                                         : PathKind::file_or_directory);
             !ok) {
             return std::unexpected(ok.error());
         }
     }
     return project;
+}
+
+std::vector<ProjectPath> project_paths(const GameProject& project) {
+    std::vector<ProjectPath> out;
+    out.reserve(3 + project.content.size());
+    out.push_back({ProjectPath::Role::start_scene, "start_scene", project.start_scene});
+    if (!project.icon.empty()) out.push_back({ProjectPath::Role::icon, "icon", project.icon});
+    if (!project.mcp.empty()) out.push_back({ProjectPath::Role::mcp, "mcp", project.mcp});
+    for (std::size_t i = 0; i < project.content.size(); ++i) {
+        out.push_back({ProjectPath::Role::content, "content[" + std::to_string(i) + "]",
+                       project.content[i]});
+    }
+    return out;
+}
+
+bool must_be_file(ProjectPath::Role role) {
+    return role == ProjectPath::Role::start_scene || role == ProjectPath::Role::icon;
 }
 
 json game_project_json(const GameProject& p) {

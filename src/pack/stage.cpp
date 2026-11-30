@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <span>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -57,6 +58,7 @@ public:
             if (auto ok = stage_file(f); !ok) return std::unexpected(ok.error());
         }
         if (auto ok = stage_shaders(); !ok) return std::unexpected(ok.error());
+        if (auto ok = stage_engine_data(); !ok) return std::unexpected(ok.error());
         return write_manifest();
     }
 
@@ -187,6 +189,34 @@ private:
         return {};
     }
 
+    // The engine's runtime data (#260): without it a packaged game runs but
+    // has no star field at night and no thunder.
+    std::expected<void, core::Error> stage_engine_data() {
+        if (!o_.engine_data_root) {
+            log("engine data: none staged (no engine root)");
+            return {};
+        }
+        std::size_t staged = 0;
+        for (const std::string& rel : engine_runtime_data()) {
+            if (entries_.contains(rel)) {
+                log("engine data: the game's own " + rel + " replaces the engine's");
+                continue;
+            }
+            const fs::path from = *o_.engine_data_root / core::path_from_utf8(rel);
+            std::error_code ec;
+            if (!fs::is_regular_file(from, ec)) {
+                return fail("the engine's runtime data '" + rel + "' is missing from '" +
+                            core::path_to_utf8(*o_.engine_data_root) +
+                            "' (an incomplete engine SDK? reinstall it, or pass --engine-root)");
+            }
+            entries_[rel] = {FileKind::engine_data, false};
+            if (auto ok = copy(from, dst(rel)); !ok) return ok;
+            ++staged;
+        }
+        log("engine data: " + std::to_string(staged) + " files");
+        return {};
+    }
+
     std::expected<project::PackageManifest, core::Error> write_manifest() {
         project::PackageManifest m;
         m.game_id = o_.project.id;
@@ -233,6 +263,27 @@ private:
 };
 
 } // namespace
+
+const std::vector<std::string>& engine_runtime_data() {
+    static const std::vector<std::string> list = [] {
+        std::vector<std::string> out;
+#if defined(QUAT_ENGINE_RUNTIME_DATA)
+        const std::string_view all = QUAT_ENGINE_RUNTIME_DATA;
+        std::size_t start = 0;
+        while (start <= all.size()) {
+            const std::size_t bar = all.find('|', start);
+            const std::string_view item =
+                all.substr(start, bar == std::string_view::npos ? std::string_view::npos
+                                                               : bar - start);
+            if (!item.empty()) out.emplace_back(item);
+            if (bar == std::string_view::npos) break;
+            start = bar + 1;
+        }
+#endif
+        return out;
+    }();
+    return list;
+}
 
 std::expected<project::PackageManifest, core::Error> stage_game_data(const StageOptions& options) {
     return Stager(options).run();
