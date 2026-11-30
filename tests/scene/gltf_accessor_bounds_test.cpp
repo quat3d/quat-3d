@@ -392,6 +392,88 @@ TEST(GltfAccessorBounds, ScalarAnimationOutputIsReadAsScalars) {
     }
 }
 
+// A triangle primitive must have POSITION: its count bounds the other
+// attributes and enters the per-file totals. Without it a 1 Mi-element
+// zero-filled JOINTS_0 went unchecked into max_weighted_joint.
+TEST(GltfAccessorBounds, TrianglePrimitiveWithoutPosition) {
+    Json d = base_doc();
+    d["accessors"].push_back(
+        {{"componentType", 5121}, {"count", 3}, {"type", "VEC4"}}); // zero-filled joints
+    d["accessors"].push_back({{"componentType", 5126}, {"count", 3}, {"type", "VEC4"}});
+    d["meshes"][0]["primitives"][0]["attributes"] = {{"JOINTS_0", 2}, {"WEIGHTS_0", 3}};
+    expect_rejected(d, "mesh 0 primitive 0: triangle primitive has no POSITION attribute");
+}
+
+// A skin: node 0 instances the mesh, joints are nodes 1 and 2.
+Json skinned_doc(std::size_t ibm_count) {
+    Json d = base_doc();
+    d["nodes"] = Json::array({{{"mesh", 0}, {"skin", 0}}, {{"children", {2}}}, Json::object()});
+    d["accessors"].push_back({{"componentType", 5126}, {"count", ibm_count}, {"type", "MAT4"}});
+    d["skins"] = Json::array({{{"joints", Json::array({1, 2})}, {"inverseBindMatrices", 2}}});
+    return d;
+}
+
+TEST(GltfAccessorBounds, InverseBindMatricesCoverEveryJoint) {
+    expect_rejected(skinned_doc(1), "skin 0: inverse bind matrix accessor 2 has 1 matrices for 2 joints");
+
+    // As many matrices as joints, or more (the extras are never read),
+    // load.
+    for (const std::size_t count : {std::size_t{2}, std::size_t{5}}) {
+        const auto asset = parse(skinned_doc(count));
+        ASSERT_OK(asset);
+        const auto skeletons = g::extract_skeletons(*asset);
+        ASSERT_EQ(skeletons.size(), 1U);
+        ASSERT_EQ(skeletons[0].joints.size(), 2U);
+    }
+}
+
+// JOINTS_0 / WEIGHTS_0 component types: a float joint index would be
+// converted float -> uint from an arbitrary value.
+TEST(GltfAccessorBounds, SkinAttributeComponentTypes) {
+    const auto with_skin_attributes = [](int joints_type, int weights_type, bool normalized) {
+        Json d = base_doc();
+        d["bufferViews"].push_back({{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 72}});
+        d["accessors"].push_back(
+            {{"bufferView", 4}, {"componentType", joints_type}, {"count", 3}, {"type", "VEC4"}});
+        d["accessors"].push_back({{"bufferView", 4},
+                                  {"componentType", weights_type},
+                                  {"normalized", normalized},
+                                  {"count", 3},
+                                  {"type", "VEC4"}});
+        d["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"] = 2;
+        d["meshes"][0]["primitives"][0]["attributes"]["WEIGHTS_0"] = 3;
+        return d;
+    };
+    ASSERT_OK(parse(with_skin_attributes(5121, 5126, false)));
+    ASSERT_OK(parse(with_skin_attributes(5123, 5121, true)));
+    expect_rejected(with_skin_attributes(5126, 5126, false),
+                    "JOINTS_0 accessor 2 is not unsigned byte or short");
+    expect_rejected(with_skin_attributes(5125, 5126, false),
+                    "JOINTS_0 accessor 2 is not unsigned byte or short");
+    expect_rejected(with_skin_attributes(5121, 5121, false),
+                    "WEIGHTS_0 accessor 3 is not float or normalized unsigned byte or short");
+}
+
+TEST(GltfAccessorBounds, ByteStrideAndAlignment) {
+    Json stride = base_doc();
+    stride["bufferViews"][1]["byteStride"] = 2; // u16 indices, but below the minimum of 4
+    expect_rejected(stride, "bufferView 1 byteStride 2 is not a multiple of 4 in 4..252");
+
+    Json odd = base_doc();
+    odd["bufferViews"][0]["byteStride"] = 14;
+    expect_rejected(odd, "bufferView 0 byteStride 14");
+
+    Json offset = base_doc();
+    offset["accessors"][1]["byteOffset"] = 1; // u16 at an odd offset (still inside the view)
+    offset["accessors"][1]["count"] = 3;
+    expect_rejected(offset, "accessor 1 byteOffset 1 is not aligned to its 2-byte components");
+
+    Json view_offset = base_doc();
+    view_offset["bufferViews"][1]["byteOffset"] = 37; // view at an odd buffer offset
+    view_offset["bufferViews"][1]["byteLength"] = 7;
+    expect_rejected(view_offset, "accessor 1 byteOffset 0 is not aligned");
+}
+
 // Random accessor fields over the base document: every load returns (an
 // error or a mesh), never allocates past the bound, and a loaded mesh is
 // self-consistent. Fixed seed, so a failure reproduces.

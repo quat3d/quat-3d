@@ -375,7 +375,11 @@ file's images through `asset::DecodeBudget`) before anything is allocated:
   stride and offset must fit its bufferView. A sparse block's indices must be
   unsigned, strictly increasing and below the count, and its values must fit
   their view. Each accessor's type must match how it is read (POSITION VEC3,
-  float MAT4 inverse binds, ...). Counts are capped too, because a
+  float MAT4 inverse binds, ...). JOINTS_0 must be unsigned byte or short;
+  WEIGHTS_0 must be float or normalized unsigned byte or short. A skin needs
+  at least one inverse bind matrix per joint. A triangle primitive needs
+  POSITION. byteStride must be 4..252 and a multiple of 4. Offsets must be
+  aligned to the component size. Counts are capped too, because a
   zero-filled accessor (no bufferView) has no bytes to bound it, and one
   accessor can be shared by many primitives:
   - any accessor: 2^26 elements;

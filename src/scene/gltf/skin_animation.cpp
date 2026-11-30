@@ -128,13 +128,14 @@ namespace {
     }
 
     if (skin.inverseBindMatrices.has_value()) {
+        // validate_asset(): at least one float MAT4 per joint. Only those
+        // are read, so skins sharing one large accessor cost their joints,
+        // not the accessor's count each.
         const fastgltf::Accessor& acc = asset.accessors[skin.inverseBindMatrices.value()];
-        fastgltf::iterateAccessorWithIndex<fastgltf::math::fmat4x4>(
-            asset, acc, [&](fastgltf::math::fmat4x4 m, std::size_t idx) {
-                if (idx < out.joints.size()) {
-                    out.joints[idx].inverse_bind = to_glm_mat4(m);
-                }
-            });
+        for (std::size_t i = 0; i < out.joints.size(); ++i) {
+            out.joints[i].inverse_bind =
+                to_glm_mat4(fastgltf::getAccessorElement<fastgltf::math::fmat4x4>(asset, acc, i));
+        }
     }
     return out;
 }

@@ -66,6 +66,14 @@ namespace {
         if (!in_range(view.byteOffset, view.byteLength, bytes->size())) {
             return fail(what + " exceeds its buffer");
         }
+        // glTF 2.0 bufferView.byteStride: 4..252, a multiple of 4.
+        if (view.byteStride.has_value()) {
+            const std::size_t stride = view.byteStride.value();
+            if (stride < 4 || stride > 252 || stride % 4 != 0) {
+                return fail(what + " byteStride " + std::to_string(stride) +
+                            " is not a multiple of 4 in 4..252");
+            }
+        }
         view_bytes[vi] = bytes->subspan(view.byteOffset, view.byteLength);
     }
     // `count` elements of `elem` bytes, `stride` apart from `offset`, fit in
@@ -96,6 +104,16 @@ namespace {
                 return fail(what + " (count " + std::to_string(acc.count) + ", byteOffset " +
                             std::to_string(acc.byteOffset) + ") exceeds bufferView " +
                             std::to_string(view));
+            }
+            // The offset into the view and into the buffer are multiples of
+            // the component size (glTF 2.0 spec, "Data Alignment").
+            const std::size_t component = fastgltf::getComponentByteSize(acc.componentType);
+            if (acc.byteOffset % component != 0 ||
+                (asset.bufferViews[view].byteOffset % component + acc.byteOffset % component) %
+                        component != 0) {
+                return fail(what + " byteOffset " + std::to_string(acc.byteOffset) +
+                            " is not aligned to its " + std::to_string(component) +
+                            "-byte components");
             }
         } else if (acc.count > k_max_unbacked_accessor_elements) {
             return fail(what + " has no bufferView and count " + std::to_string(acc.count) +
@@ -168,11 +186,34 @@ namespace {
             const fastgltf::Primitive& prim = prims[pi];
             const std::string where =
                 "glTF: mesh " + std::to_string(mi) + " primitive " + std::to_string(pi) + ": ";
+            // POSITION's count bounds every other attribute (validate_asset)
+            // and enters the per-file totals: a triangle primitive without
+            // it would bypass both (the loaders reject it later anyway, but
+            // max_weighted_joint reads its JOINTS_0 first).
+            if (prim.type == fastgltf::PrimitiveType::Triangles &&
+                prim.findAttribute("POSITION") == prim.attributes.cend()) {
+                return fail(where + "triangle primitive has no POSITION attribute");
+            }
             std::size_t vertex_count = 0;
             for (const auto& attr : prim.attributes) {
                 const std::string_view name(attr.name);
                 const fastgltf::Accessor& acc = asset.accessors[attr.accessorIndex];
                 if (name == "POSITION") vertex_count = acc.count;
+                // Component types the skinning data may use (glTF 2.0
+                // spec, "Meshes", attribute table): a float joint index
+                // would be converted to an integer from an arbitrary value.
+                using Component = fastgltf::ComponentType;
+                const bool small_unsigned = acc.componentType == Component::UnsignedByte ||
+                                            acc.componentType == Component::UnsignedShort;
+                if (name == "JOINTS_0" && (!small_unsigned || acc.normalized)) {
+                    return fail(where + "JOINTS_0 accessor " + std::to_string(attr.accessorIndex) +
+                                " is not unsigned byte or short");
+                }
+                if (name == "WEIGHTS_0" && acc.componentType != Component::Float &&
+                    !(small_unsigned && acc.normalized)) {
+                    return fail(where + "WEIGHTS_0 accessor " + std::to_string(attr.accessorIndex) +
+                                " is not float or normalized unsigned byte or short");
+                }
                 for (const AttributeUse& use : k_attributes) {
                     if (use.name == name && acc.type != use.type) {
                         return fail(where + std::string(name) + " accessor " +
@@ -213,6 +254,14 @@ namespace {
             return fail("glTF: skin " + std::to_string(si) + ": inverse bind matrix accessor " +
                         std::to_string(skin.inverseBindMatrices.value()) +
                         " is not float MAT4");
+        }
+        // At least one matrix per joint (glTF 2.0 spec, "Skins");
+        // extract_skin reads only the first joints.size() of them.
+        if (acc.count < skin.joints.size()) {
+            return fail("glTF: skin " + std::to_string(si) + ": inverse bind matrix accessor " +
+                        std::to_string(skin.inverseBindMatrices.value()) + " has " +
+                        std::to_string(acc.count) + " matrices for " +
+                        std::to_string(skin.joints.size()) + " joints");
         }
     }
     std::size_t keys = 0;
