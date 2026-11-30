@@ -10,11 +10,14 @@
 pub mod archive;
 pub mod fetch;
 pub mod http;
+pub mod import;
 pub mod license;
 pub mod paths;
 pub mod polyhaven;
 pub mod validate;
 
+#[cfg(test)]
+mod fake;
 #[cfg(test)]
 mod tests;
 

@@ -1,0 +1,362 @@
+//! End-to-end imports into a temporary project, offline.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::assets::archive::tests::zip_of;
+use crate::assets::fake::FakeHttp;
+use crate::assets::validate::tests::png;
+
+/// A temporary project with `assets/`.
+pub(crate) fn project() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    dir
+}
+
+/// A one-triangle glTF named `name` with its `.bin` and a texture.
+pub(crate) fn model_files(name: &str) -> Vec<(String, Vec<u8>)> {
+    let doc = json!({
+        "asset": {"version": "2.0"},
+        "buffers": [{"uri": format!("{name}.bin"), "byteLength": 36}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+        "images": [{"uri": "Textures/colormap.png"}],
+        "textures": [{"source": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "nodes": [{"mesh": 0}],
+        "scenes": [{"nodes": [0]}]
+    });
+    vec![
+        (format!("{name}.gltf"), doc.to_string().into_bytes()),
+        (format!("{name}.bin"), vec![0u8; 36]),
+        ("Textures/colormap.png".to_owned(), png(2, 2)),
+    ]
+}
+
+/// A pack zip: `Pack/Models/GLTF format/<files>`, an FBX copy, a licence.
+pub(crate) fn pack_zip() -> Vec<u8> {
+    let files = model_files("tree");
+    let mut entries: Vec<(String, Vec<u8>)> = files
+        .into_iter()
+        .map(|(n, b)| (format!("Pack/Models/GLTF format/{n}"), b))
+        .collect();
+    entries.push((
+        "Pack/Models/FBX format/tree.fbx".to_owned(),
+        b"fbx".to_vec(),
+    ));
+    entries.push(("Pack/License.txt".to_owned(), b"CC0".to_vec()));
+    let refs: Vec<(&str, &[u8])> = entries
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    zip_of(&refs)
+}
+
+pub(crate) fn resolved(license: License, items: Vec<Item>) -> Resolved {
+    Resolved {
+        source: SourceKind::Kenney,
+        id: "nature-kit".to_owned(),
+        title: "Nature Kit".to_owned(),
+        page_url: Some("https://kenney.nl/assets/nature-kit".to_owned()),
+        authors: vec!["Kenney".to_owned()],
+        license,
+        license_origin: LicenseOrigin::Source,
+        items,
+        notes: Vec::new(),
+    }
+}
+
+fn url_item(url: &str) -> Item {
+    Item {
+        origin: Origin::Url(url.to_owned()),
+        path: None,
+        size: None,
+        archive: false,
+    }
+}
+
+fn options() -> ImportOptions {
+    ImportOptions {
+        max_bytes: 64 * 1024 * 1024,
+        limits: Limits::default(),
+        overwrite: false,
+        local_roots: Vec::new(),
+    }
+}
+
+const ZIP_URL: &str = "https://kenney.nl/media/kenney_nature-kit.zip";
+
+async fn import(
+    http: &FakeHttp,
+    root: &Path,
+    r: &Resolved,
+    opts: &ImportOptions,
+) -> Result<ImportReport, ImportError> {
+    let dest = destination(None, r)?;
+    run(http, root, r, &dest, opts).await
+}
+
+#[tokio::test]
+async fn a_pack_zip_lands_validated_with_provenance() {
+    let project = project();
+    let http = FakeHttp::default().with(ZIP_URL, pack_zip());
+    let r = resolved(License::Cc0, vec![url_item(ZIP_URL)]);
+    let report = import(&http, project.path(), &r, &options()).await.unwrap();
+
+    assert_eq!(report.dest, "assets/imported/kenney/nature-kit");
+    assert_eq!(
+        report.models,
+        vec!["assets/imported/kenney/nature-kit/Pack/Models/GLTF format/tree.gltf"]
+    );
+    // The texture belongs to the model.
+    assert_eq!(report.textures, 0);
+    assert_eq!(report.other_models, vec!["Pack/Models/FBX format/tree.fbx"]);
+    assert!(report.credits.is_none());
+
+    let dest = project.path().join(&report.dest);
+    assert!(dest.join("Pack/Models/GLTF format/tree.bin").is_file());
+    assert!(!dest.join("Pack/Models/FBX format/tree.fbx").exists());
+    let prov: Value =
+        serde_json::from_slice(&std::fs::read(dest.join("provenance.json")).unwrap()).unwrap();
+    assert_eq!(prov["license"], "CC0-1.0");
+    assert_eq!(prov["source"], "Kenney");
+    assert_eq!(prov["source_url"], "https://kenney.nl/assets/nature-kit");
+    let files = prov["files"].as_array().unwrap();
+    assert_eq!(files.len(), 4);
+    assert!(
+        files
+            .iter()
+            .all(|f| f["sha256"].as_str().unwrap().len() == 64)
+    );
+    let license = std::fs::read_to_string(dest.join("LICENSE.md")).unwrap();
+    assert!(license.contains("CC0-1.0"), "{license}");
+    // No credits file for CC0.
+    assert!(!project.path().join("assets/CREDITS.md").exists());
+    // No staging directory left behind.
+    let parent = std::fs::read_dir(dest.parent().unwrap()).unwrap().count();
+    assert_eq!(parent, 1);
+}
+
+#[tokio::test]
+async fn attribution_licences_add_one_credits_line() {
+    let project = project();
+    let http = FakeHttp::default().with(ZIP_URL, pack_zip());
+    let r = resolved(License::CcBy4, vec![url_item(ZIP_URL)]);
+    let report = import(&http, project.path(), &r, &options()).await.unwrap();
+    let line = report.credits.unwrap();
+    assert!(line.contains("\"Nature Kit\" by Kenney"), "{line}");
+    assert!(line.contains("CC-BY-4.0"), "{line}");
+
+    // Re-import with overwrite: the line is not repeated.
+    let opts = ImportOptions {
+        overwrite: true,
+        ..options()
+    };
+    import(&http, project.path(), &r, &opts).await.unwrap();
+    let credits = std::fs::read_to_string(project.path().join("assets/CREDITS.md")).unwrap();
+    assert!(credits.starts_with("# Credits"), "{credits}");
+    assert_eq!(credits.matches("\"Nature Kit\"").count(), 1, "{credits}");
+}
+
+#[tokio::test]
+async fn an_existing_import_is_not_replaced_without_overwrite() {
+    let project = project();
+    let http = FakeHttp::default().with(ZIP_URL, pack_zip());
+    let r = resolved(License::Cc0, vec![url_item(ZIP_URL)]);
+    import(&http, project.path(), &r, &options()).await.unwrap();
+    let err = import(&http, project.path(), &r, &options())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ImportError::Exists { .. }), "{err}");
+}
+
+/// Every refusal leaves nothing in the project (no destination, no staging
+/// directory, no credits).
+async fn refused(http: &FakeHttp, r: &Resolved, opts: &ImportOptions) -> ImportError {
+    let project = project();
+    let err = import(http, project.path(), r, opts).await.unwrap_err();
+    let leftovers: Vec<PathBuf> = walk_all(&project.path().join("assets"));
+    assert!(leftovers.is_empty(), "{err}: left {leftovers:?}");
+    err
+}
+
+fn walk_all(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            out.extend(walk_all(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn zip_slip_is_refused_and_leaves_nothing() {
+    let http = FakeHttp::default().with(ZIP_URL, zip_of(&[("../../evil.png", &png(1, 1))]));
+    let r = resolved(License::Cc0, vec![url_item(ZIP_URL)]);
+    let err = refused(&http, &r, &options()).await;
+    assert!(matches!(err, ImportError::Archive(_)), "{err}");
+}
+
+#[tokio::test]
+async fn a_broken_model_is_refused_and_leaves_nothing() {
+    let mut files = model_files("tree");
+    files[1].1.truncate(10); // the .bin is shorter than its byteLength
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let http = FakeHttp::default().with(ZIP_URL, zip_of(&refs));
+    let err = refused(
+        &http,
+        &resolved(License::Cc0, vec![url_item(ZIP_URL)]),
+        &options(),
+    )
+    .await;
+    assert!(matches!(err, ImportError::Invalid { .. }), "{err}");
+}
+
+#[tokio::test]
+async fn an_undecodable_image_is_refused() {
+    let url = "https://example.com/rock.png";
+    let http = FakeHttp::default().with(url, b"\x89PNG\r\n\x1a\ngarbage".to_vec());
+    let err = refused(
+        &http,
+        &resolved(License::Cc0, vec![url_item(url)]),
+        &options(),
+    )
+    .await;
+    assert!(matches!(err, ImportError::Invalid { .. }), "{err}");
+}
+
+#[tokio::test]
+async fn fbx_only_packs_are_refused_with_a_hint() {
+    let http = FakeHttp::default().with(
+        ZIP_URL,
+        zip_of(&[("Pack/tree.fbx", b"fbx"), ("Pack/a.txt", b"x")]),
+    );
+    let err = refused(
+        &http,
+        &resolved(License::Cc0, vec![url_item(ZIP_URL)]),
+        &options(),
+    )
+    .await;
+    let ImportError::NoUsableFiles { other_models } = &err else {
+        panic!("{err}");
+    };
+    assert_eq!(other_models, &vec!["Pack/tree.fbx".to_owned()]);
+    assert!(err.to_string().contains("glTF"), "{err}");
+}
+
+#[tokio::test]
+async fn the_size_cap_holds() {
+    let http = FakeHttp::default().with(ZIP_URL, pack_zip());
+    let opts = ImportOptions {
+        max_bytes: 100,
+        ..options()
+    };
+    let err = refused(
+        &http,
+        &resolved(License::Cc0, vec![url_item(ZIP_URL)]),
+        &opts,
+    )
+    .await;
+    assert!(matches!(err, ImportError::TooLarge { .. }), "{err}");
+}
+
+#[tokio::test]
+async fn single_files_land_under_their_url_names() {
+    let project = project();
+    let url = "https://example.com/sounds/Wind%20Loop.ogg";
+    let http = FakeHttp::default().with(url, b"OggS\0\x02rest".to_vec());
+    let mut r = resolved(License::Cc0, vec![url_item(url)]);
+    r.source = SourceKind::Url;
+    r.id = "wind".to_owned();
+    let report = import(&http, project.path(), &r, &options()).await.unwrap();
+    assert_eq!(report.audio, 1);
+    assert!(
+        project
+            .path()
+            .join("assets/imported/url/wind/Wind Loop.ogg")
+            .is_file()
+    );
+}
+
+#[tokio::test]
+async fn local_files_must_be_under_an_allowed_root() {
+    let project = project();
+    let downloads = tempfile::tempdir().unwrap();
+    let zip = downloads.path().join("KayKit_Forest.zip");
+    std::fs::write(&zip, pack_zip()).unwrap();
+    let item = Item {
+        origin: Origin::File(zip.clone()),
+        path: None,
+        size: None,
+        archive: false,
+    };
+    let r = resolved(License::Cc0, vec![item]);
+    let http = FakeHttp::default();
+
+    let err = import(&http, project.path(), &r, &options())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ImportError::LocalNotAllowed(_)), "{err}");
+
+    let opts = ImportOptions {
+        local_roots: vec![std::fs::canonicalize(downloads.path()).unwrap()],
+        ..options()
+    };
+    let report = import(&http, project.path(), &r, &opts).await.unwrap();
+    assert_eq!(report.models.len(), 1);
+    assert!(http.requests().is_empty());
+    // provenance names the file, not the user's directory.
+    let prov =
+        std::fs::read_to_string(project.path().join(&report.dest).join("provenance.json")).unwrap();
+    assert!(prov.contains("local file KayKit_Forest.zip"), "{prov}");
+    assert!(
+        !prov.contains(&downloads.path().display().to_string()),
+        "{prov}"
+    );
+}
+
+#[test]
+fn destinations_are_confined() {
+    let r = resolved(License::Cc0, Vec::new());
+    assert_eq!(
+        destination(Some("assets/models/trees"), &r).unwrap(),
+        PathBuf::from("assets/models/trees")
+    );
+    for bad in [
+        "../x",
+        "/tmp/x",
+        "src/x",
+        "assets",
+        "assets/../src",
+        "assets/.git",
+    ] {
+        assert!(destination(Some(bad), &r).is_err(), "{bad}");
+    }
+    assert_eq!(slug("Nature Kit (1.2)!"), "nature-kit-1-2");
+    assert_eq!(slug("!!!"), "asset");
+}
+
+#[test]
+fn plans_sum_sizes_when_all_are_known() {
+    let mut a = url_item("https://x.test/a.zip");
+    a.size = Some(10);
+    let mut b = url_item("https://x.test/b.zip");
+    b.size = Some(5);
+    let r = resolved(License::CcBy3, vec![a.clone(), b]);
+    let p = plan(&r, &destination(None, &r).unwrap());
+    assert_eq!(p.bytes, Some(15));
+    assert!(p.attribution);
+    assert_eq!(p.license, "CC-BY-3.0");
+    let r = resolved(License::Cc0, vec![a, url_item("https://x.test/c.zip")]);
+    assert_eq!(plan(&r, Path::new("assets/x")).bytes, None);
+}
