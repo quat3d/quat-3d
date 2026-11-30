@@ -424,7 +424,7 @@ JSON-RPC over loopback TCP to the engine.
     64 kept. Remaining: fog on transparents and particles, and binning the
     volumes into the clustered grid (or per-tile lists) so a froxel tests
     only its cluster's volumes.
-  - [ ] **R13.4 Volumetric clouds v2** *(owner request: "clouds are nice but
+  - [x] **R13.4 Volumetric clouds v2** *(owner request: "clouds are nice but
     would like them to be better")*: Nubis-style (Schneider 2015 / 2017)
     weather-driven coverage and type, Perlin-Worley base + curl-distorted
     Worley detail baked by compute, a cirrus layer; Hillaire 2016's
@@ -747,7 +747,7 @@ JSON-RPC over loopback TCP to the engine.
   - [x] **R26.3 Foliage alpha quality.** Hashed alpha testing (Wyman &
     McGuire 2017) on the coverage-preserving mips (R12.11), resolved by TAA,
     with the same coverage in the GBuffer and shadow passes.
-  - [ ] **R26.4 Tests and renders.** CPU tests of the blend rules, a GPU test
+  - [x] **R26.4 Tests and renders.** CPU tests of the blend rules, a GPU test
     that layer selection follows slope and altitude (and issue #59's
     altitude-aware snow slope limit), the `terrain-materials` CI screenshot
     scene, a snow-cap check on `mountain-forest` and the cooked sets'
