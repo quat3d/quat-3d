@@ -18,7 +18,10 @@
 # fails when src/app or src/renderer loads an engine asset that is not here.
 # tests/pack/stage_test.cpp and the sdk_install test check the list.
 
-include_guard(GLOBAL)
+# No include_guard(): this only sets a variable, and a variable is scoped to
+# the directory (or function) that includes the file. A GLOBAL guard let
+# src/pack's include win and left QUAT3D_RUNTIME_DATA empty in the top-level
+# Quat3dInstall.cmake and in quat_add_game(), so nothing was installed.
 
 set(QUAT3D_RUNTIME_DATA
     assets/sky/bright_stars.qsc          # R22.2.1 star field (Yale BSC5, cooked)

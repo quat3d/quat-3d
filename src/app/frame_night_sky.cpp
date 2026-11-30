@@ -27,7 +27,7 @@ namespace r = engine::renderer;
 void FrameRenderer::create_star_field(engine::rhi::PipelineCache& pipeline_cache,
                                       const std::string& shader_dir,
                                       const std::filesystem::path& catalogue) {
-    auto stars = engine::astro::load_star_catalogue(engine::core::path_to_utf8(catalogue));
+    auto stars = engine::astro::load_star_catalogue(catalogue);
     if (!stars) {
         std::fprintf(stderr, "[warn] no star field: %s\n", stars.error().message.c_str());
         return;

@@ -1,10 +1,13 @@
 #include "engine/astro/star_catalogue.hpp"
 
+#include "engine/core/utf8_path.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <utility>
@@ -125,23 +128,24 @@ parse_star_catalogue(std::span<const std::byte> bytes) {
 }
 
 std::expected<std::vector<CatalogueStar>, core::Error>
-load_star_catalogue(const std::string& path) {
+load_star_catalogue(const std::filesystem::path& path) {
+    const std::string name = core::path_to_utf8(path);
     std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) return fail("cannot open " + path);
+    if (!in) return fail("cannot open " + name);
     const std::streamoff size = in.tellg();
     constexpr std::streamoff k_max_bytes =
         static_cast<std::streamoff>(k_star_catalogue_header_bytes) +
         static_cast<std::streamoff>(k_star_catalogue_max_stars) *
             static_cast<std::streamoff>(k_star_catalogue_record_bytes);
-    if (size < 0 || size > k_max_bytes) return fail(path + ": file size out of range");
+    if (size < 0 || size > k_max_bytes) return fail(name + ": file size out of range");
     std::vector<std::byte> bytes(static_cast<std::size_t>(size));
     in.seekg(0);
     if (!bytes.empty() &&
         !in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size))) {
-        return fail("cannot read " + path);
+        return fail("cannot read " + name);
     }
     auto stars = parse_star_catalogue(bytes);
-    if (!stars) return std::unexpected(core::Error{path + ": " + stars.error().message});
+    if (!stars) return std::unexpected(core::Error{name + ": " + stars.error().message});
     return stars;
 }
 
