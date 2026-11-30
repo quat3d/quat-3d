@@ -372,6 +372,24 @@ file's images through `asset::DecodeBudget`) before anything is allocated:
   fuzz test, e.g. in an ASan build (CI runs it without sanitizers).
 - `EXT_meshopt_compression` views are rejected when they claim more than
   1024x their compressed size or push the file past 1 GiB decoded.
+- Accessors (`validate_asset`, limits in `src/scene/gltf/gltf_io.hpp`): every
+  accessor is checked before any loader allocates from it. Its elements,
+  stride and offset must fit its bufferView. A sparse block's indices must be
+  unsigned, strictly increasing and below the count, and its values must fit
+  their view. Each accessor's type must match how it is read (POSITION VEC3,
+  float MAT4 inverse binds, ...). JOINTS_0 must be unsigned byte or short;
+  WEIGHTS_0 must be float or normalized unsigned byte or short. A skin needs
+  at least one inverse bind matrix per joint. A triangle primitive needs
+  POSITION. byteStride must be 4..252 and a multiple of 4. Offsets must be
+  aligned to the component size. Counts are capped too, because a
+  zero-filled accessor (no bufferView) has no bytes to bound it, and one
+  accessor can be shared by many primitives:
+  - any accessor: 2^26 elements;
+  - a zero-filled accessor: 2^20 elements;
+  - per file: 2^24 vertices, 2^26 indices (`QUAT_mesh_lod` levels included)
+    and 2^25 animation keys and values.
+
+  The `GltfAccessorBounds.*` tests include a seeded fuzz over accessor fields.
 Quantised attributes are dequantised to the float vertex layout at load —
 smaller downloads, same VRAM per vertex; a quantised vertex format is a
 later step.
