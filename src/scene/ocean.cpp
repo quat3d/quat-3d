@@ -13,6 +13,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include "engine/physics/physics_world.hpp"
+#include "geometry/det_math.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/weather/weather_state.hpp"
 
@@ -59,13 +60,19 @@ std::shared_ptr<const water::OceanReference> current_reference(entt::registry& r
     return rt.reference;
 }
 
-// A snapshot for queries at the clock's time, every cascade.
+// A snapshot for queries at the clock's time, every cascade. Prepared once
+// per sea state and clock time: per-object queries in a frame (Lua's
+// ocean.height) share it, and rows resolve on demand.
 water::OceanSnapshot* prepared_snapshot(entt::registry& r, entt::entity e) {
     const std::shared_ptr<const water::OceanReference> ref = current_reference(r, e);
     if (!ref) return nullptr;
     OceanRuntime& rt = runtime(r, e);
     if (!rt.snapshot) rt.snapshot = std::make_shared<water::OceanSnapshot>();
-    rt.snapshot->prepare(*ref, rt.time_s, water::k_ocean_cascades);
+    if (rt.snapshot_reference != ref || rt.snapshot->time_s() != rt.time_s ||
+        rt.snapshot->cascade_count() != water::k_ocean_cascades) {
+        rt.snapshot->prepare(*ref, rt.time_s, water::k_ocean_cascades);
+        rt.snapshot_reference = ref;
+    }
     return rt.snapshot.get();
 }
 
@@ -86,9 +93,13 @@ water::OceanSurfaceParams ocean_surface(const Ocean& o, std::optional<glm::vec2>
     }
     speed = std::max(quantise(speed, k_ocean_wind_step_ms), 0.0F);
     dir_deg = quantise(dir_deg, k_ocean_wind_step_deg);
-    const float rad = glm::radians(dir_deg);
+    // The heading feeds the CPU reference (h0's spreading): det_math, not
+    // libm, so every platform builds the same spectrum (R16.1.4).
+    double sin_dir = 0.0;
+    double cos_dir = 1.0;
+    geometry::det::sincos(geometry::det::radians(static_cast<double>(dir_deg)), sin_dir, cos_dir);
     p.spectrum.wind_speed = speed;
-    p.spectrum.wind_direction = glm::vec2(std::cos(rad), std::sin(rad));
+    p.spectrum.wind_direction = glm::vec2(static_cast<float>(cos_dir), static_cast<float>(sin_dir));
     p.spectrum.fetch_m = o.fetch_km * 1000.0F;
     p.spectrum.depth_m = o.depth_m;
     p.spectrum.peak_enhancement = o.peak_enhancement;
@@ -111,7 +122,10 @@ std::optional<OceanFrame> frame_ocean(const entt::registry& r) {
     if (!water::valid_layout(f.surface.layout)) return std::nullopt;
     f.sea_level = sea_level(r, e);
     const auto* rt = r.try_get<OceanRuntime>(e);
-    f.time_s = rt != nullptr ? rt->time_s : 0.0;
+    // Drawn at the frame's time: the physics clock plus the time it has not
+    // simulated yet (a smooth wave at any refresh rate; physics still sees
+    // whole ticks only).
+    f.time_s = rt != nullptr ? wrap_time(rt->time_s + static_cast<double>(rt->render_lead_s)) : 0.0;
     f.look = o;
     return f;
 }
@@ -134,13 +148,26 @@ std::optional<std::vector<float>> ocean_heights_at(entt::registry& r, std::span<
     return out;
 }
 
+void ocean_physics_frame(entt::registry& r, float pending_s) {
+    const entt::entity e = find_ocean(r);
+    if (e == entt::null) return;
+    OceanRuntime& rt = runtime(r, e);
+    rt.physics_clock = true;
+    rt.render_lead_s = std::max(pending_s, 0.0F);
+}
+
 void ocean_system(entt::registry& r, float dt) {
     const entt::entity e = find_ocean(r);
     if (e == entt::null) return;
     OceanRuntime& rt = runtime(r, e);
-    // Physics ticks drive the clock while they run (deterministic per tick);
-    // otherwise (edit mode, no physics) the frame's simulated time does.
-    if (!rt.physics_clock) rt.time_s = wrap_time(rt.time_s + static_cast<double>(dt));
+    // While physics runs it owns the clock (its ticks advance it in
+    // ocean_buoyancy_step), on frames with no tick too: the wave time is then
+    // the simulated physics time, whatever the frame rate. Otherwise (edit
+    // mode, no physics) the frame's simulated time drives it.
+    if (!rt.physics_clock) {
+        rt.time_s = wrap_time(rt.time_s + static_cast<double>(dt));
+        rt.render_lead_s = 0.0F;
+    }
     rt.physics_clock = false;
 }
 
@@ -212,7 +239,6 @@ void ocean_buoyancy_step(entt::registry& r, physics::PhysicsWorld& world, float 
         rt.prefetch->request(ref, next_time, cascades, std::move(regions), margin);
     }
     rt.time_s = next_time;
-    rt.physics_clock = true;
 }
 
 } // namespace engine::scene

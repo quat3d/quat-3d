@@ -84,9 +84,15 @@ struct Buoyancy {
 // so the prefetch worker can read it while the main thread moves on.
 struct OceanRuntime {
     double time_s = 0.0;           // wave time, wrapped to k_ocean_repeat_s
-    bool   physics_clock = false;  // a physics step advanced time_s since the last tick
+    // Physics ran this frame (with or without a tick): it owns time_s, which
+    // advances by its fixed ticks only (ocean_buoyancy_step).
+    bool   physics_clock = false;
+    // Simulated time physics has not stepped yet (PhysicsWorld::pending_time):
+    // the frame draws the waves at time_s + this, physics samples time_s.
+    float  render_lead_s = 0.0F;
     std::shared_ptr<const water::OceanReference> reference;
     std::shared_ptr<water::OceanSnapshot>        snapshot; // queries (ocean_height_at)
+    std::shared_ptr<const water::OceanReference> snapshot_reference; // what `snapshot` was prepared from
     std::shared_ptr<water::OceanPrefetcher>      prefetch; // buoyancy, one tick ahead
 };
 
@@ -118,8 +124,15 @@ struct OceanFrame {
 
 // Scene tick: keeps OceanRuntime in step with the Ocean (rebuilds the CPU
 // spectra when the sea state changes) and advances the clock by `dt` unless
-// physics steps advanced it.
+// physics ran this frame (ocean_physics_frame).
 void ocean_system(entt::registry& registry, float dt);
+
+// Called by physics_system every frame it steps the world, after the step
+// (whether or not a fixed tick ran): physics owns the ocean clock this frame,
+// so the wave time stays the simulated physics time at any frame rate.
+// `pending_s` is the time not stepped yet (PhysicsWorld::pending_time), the
+// lead the frame draws the waves with.
+void ocean_physics_frame(entt::registry& registry, float pending_s);
 
 // One fixed physics tick (called before the tick from physics_system): the
 // buoyancy and drag of every Buoyancy body on the ocean at the clock's time,

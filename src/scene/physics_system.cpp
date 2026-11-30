@@ -149,11 +149,13 @@ void physics_system(entt::registry& registry, physics::PhysicsWorld& world, floa
     }
 
     // 3. Step the simulation; with an ocean, buoyancy samples the water
-    // before every fixed tick (R16.1).
+    // before every fixed tick (R16.1), and physics owns the ocean clock for
+    // this frame even when it takes no tick.
     if (find_ocean(registry) != entt::null) {
         world.update(dt, [&registry](physics::PhysicsWorld& w, float step_dt) {
             ocean_buoyancy_step(registry, w, step_dt);
         });
+        ocean_physics_frame(registry, world.pending_time());
     } else {
         world.update(dt);
     }

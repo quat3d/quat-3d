@@ -89,6 +89,11 @@ TEST(GeometryDetMath, ExpLogMatchLibm) {
     EXPECT_EQ(det::log(0.0), -HUGE_VAL);
     EXPECT_TRUE(std::isnan(det::log(-1.0)));
     EXPECT_NEAR(det::pow(2.5, 0.22), std::pow(2.5, 0.22), 1e-15);
+    // C / IEEE special cases (review of #282): x^0 = 1 for every x.
+    EXPECT_EQ(det::pow(0.0, 0.0), 1.0);
+    EXPECT_EQ(det::pow(3.7, 0.0), 1.0);
+    EXPECT_EQ(det::pow(0.0, 2.0), 0.0);
+    EXPECT_EQ(det::pow(0.0, -1.0), HUGE_VAL);
     EXPECT_NEAR(det::tanh(0.3), std::tanh(0.3), 1e-15);
     EXPECT_NEAR(det::tanh(-25.0), -1.0, 0.0);
     EXPECT_NEAR(det::cbrt(27.0), 3.0, 1e-14);

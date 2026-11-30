@@ -10,9 +10,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 
 #include <gtest/gtest.h>
 
+#include "engine/scene/ocean.hpp"
 #include "engine/water/ocean_reference.hpp"
 #include "engine/water/ocean_spectrum.hpp"
 
@@ -70,6 +72,12 @@ constexpr HeightSample k_heights[] = {
     {13.3, 3, 0xbf3e7cb6U},          {1.0e6 + 0.125, 0, 0xbd34cd01U}, {1.0e6 + 0.125, 1, 0xbecb9e05U},
     {1.0e6 + 0.125, 2, 0xbd878e1eU}, {1.0e6 + 0.125, 3, 0x3e627268U},
 };
+
+// OceanGolden.SceneWindHeadingIsBitIdentical: cos / sin of 35 degrees and
+// the spectrum + heights hash.
+constexpr std::uint32_t k_heading_x = 0x3f51b3f3U;
+constexpr std::uint32_t k_heading_y = 0x3f12d5e8U;
+constexpr std::uint64_t k_scene_golden = 0x9a0fa7efd527765cULL;
 
 // Probe points with exactly representable products: the test itself builds
 // with FP contraction (arm64 clang fuses a * b - c), and an exact product
@@ -130,6 +138,46 @@ TEST(OceanGolden, HeightsAreBitIdentical) {
     }
     std::printf("[ocean] heights golden 0x%016llx\n", static_cast<unsigned long long>(f.h));
     EXPECT_EQ(f.h, 0xa46bb5d342ae88a1ULL) << std::hex << "actual 0x" << f.h;
+}
+
+// The whole path a scene takes (review of #282): its Ocean component's
+// heading in degrees through ocean_surface() (det_math's sincos, not libm)
+// into the spectrum. The heading's bits are checked first, so a platform
+// whose sincos differs names it.
+TEST(OceanGolden, SceneWindHeadingIsBitIdentical) {
+    engine::scene::Ocean o;
+    o.wind_from_weather = false;
+    o.wind_speed = 11.5F;
+    o.wind_dir_deg = 35.0F;
+    o.fetch_km = 150.0F;
+    o.depth_m = 40.0F;
+    o.swell = 0.4F;
+    o.seed = 3;
+    o.resolution = 64;
+    o.cascade_m = {200.0F, 40.0F, 8.0F};
+    o.choppiness = 1.1F;
+    const w::OceanSurfaceParams p = engine::scene::ocean_surface(o, std::nullopt);
+    ASSERT_EQ(std::bit_cast<std::uint32_t>(p.spectrum.wind_direction.x), k_heading_x)
+        << "first difference: heading x = " << p.spectrum.wind_direction.x;
+    ASSERT_EQ(std::bit_cast<std::uint32_t>(p.spectrum.wind_direction.y), k_heading_y)
+        << "first difference: heading y = " << p.spectrum.wind_direction.y;
+    w::OceanReference ref;
+    ASSERT_TRUE(ref.configure(p));
+    Fnv f;
+    for (const auto& c : ref.spectra()) {
+        for (const glm::vec2 h : c.h0) {
+            f.feed(h.x);
+            f.feed(h.y);
+        }
+    }
+    w::OceanSnapshot snap;
+    snap.prepare(ref, 41.5, w::k_ocean_cascades);
+    for (int i = 0; i < 25; ++i) f.feed(snap.height(probe(i)));
+    std::printf("[ocean] scene heading golden 0x%016llx (heading 0x%08x 0x%08x)\n",
+                static_cast<unsigned long long>(f.h),
+                std::bit_cast<std::uint32_t>(p.spectrum.wind_direction.x),
+                std::bit_cast<std::uint32_t>(p.spectrum.wind_direction.y));
+    EXPECT_EQ(f.h, k_scene_golden) << std::hex << "actual 0x" << f.h;
 }
 
 TEST(OceanGolden, BuoyancyCascadesLeaveOutCentimetreWaves) {

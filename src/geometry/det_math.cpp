@@ -241,6 +241,7 @@ double log(double x) {
 }
 
 double pow(double x, double y) {
+    if (y == 0.0) return 1.0; // IEEE / C: pow(x, 0) = 1 for every x, 0 included
     if (x == 0.0) return y > 0.0 ? 0.0 : HUGE_VAL;
     return exp(y * log(x));
 }
