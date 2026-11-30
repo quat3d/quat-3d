@@ -162,3 +162,58 @@ mod tests {
         assert!(serde_json::from_value::<ClipPlane>(json!("far")).is_err());
     }
 }
+
+/// An asset kind `asset_list` filters by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetKind {
+    /// Every kind (the default).
+    Any,
+    /// glTF / GLB files (for `asset_spawn_model`).
+    Model,
+    /// glTF files that carry animations (clips for `animator`).
+    Animation,
+    /// Images for material maps: .png, .jpg, .ktx2, .exr.
+    Texture,
+    /// Radiance .hdr environments (`environment_set` HDRI).
+    Hdri,
+    /// Sound files for `audio_source.clip`: .wav, .ogg, .mp3, .flac.
+    Audio,
+    /// Scene files for `scene_load`.
+    Scene,
+    /// Other JSON: input maps, behaviour trees, settings.
+    Data,
+    /// Material shaders (.slang).
+    Shader,
+    /// Lua gameplay scripts.
+    Script,
+    /// Colour-grading LUTs (.cube).
+    Lut,
+    /// Fonts (.ttf, .otf).
+    Font,
+    /// Text and Markdown.
+    Text,
+    /// Anything else.
+    Other,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetListParams {
+    /// Only this kind (default any).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<AssetKind>,
+    /// Project-relative folder to search, e.g. "assets/audio" ("." for the
+    /// whole project). Default: the asset folders (assets, sample-assets,
+    /// scenes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
+    /// Glob on the path: without a '/', it matches file names ("*.wav");
+    /// with one, project-relative paths ("assets/*/*.png"). `*` and `?` stay
+    /// within a folder, `**` crosses folders (`**/` also matches none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glob: Option<String>,
+    /// Most entries to return (1..10000, default 1000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}

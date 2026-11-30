@@ -236,9 +236,12 @@ sessions have no `gh` CLI; a person can use "Merge when ready" or
 
 Docs-only PRs (the orchestrator's LEARNINGS/STATUS PRs, README fixes) go
 through the same way: their `pull_request` run's `changes` job finds no code,
-the four required jobs skip, and a skipped job reports success. The queue
-itself builds them in full, since `merge_group` runs have no path filters, so
-batch docs changes rather than queueing many tiny PRs.
+so the build and test jobs don't run and the four required checks report
+success (on Linux the `Linux (clang + libc++, lavapipe)` aggregator does so,
+once #281 lands). The queue itself builds them in full, since `merge_group`
+runs have no path filters, so batch docs changes rather than queueing many
+tiny PRs, and run the cheap checks a docs change can break before queueing
+(`python3 -I scripts/check-versions.py`: it scans `docs/*.md`, #273).
 
 **A PR merges `master` into its branch only when it conflicts.** The queue
 builds every entry on top of the current master and the PRs ahead of it,

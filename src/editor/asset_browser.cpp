@@ -1,7 +1,6 @@
 #include "asset_browser.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <optional>
 #include <string>
@@ -11,6 +10,7 @@
 #include <SDL3/SDL_misc.h>
 #include <imgui.h>
 
+#include "engine/asset/asset_kind.hpp"
 #include "shell/panels.hpp"
 #include "ui/fonts.hpp"
 #include "ui/icons.hpp"
@@ -26,18 +26,10 @@ using Entry = AssetBrowserState::Entry;
 
 constexpr std::size_t k_max_search_results = 2000;
 constexpr auto        k_refresh_interval = std::chrono::seconds(2);
-constexpr const char* k_roots[] = {"assets", "sample-assets", "scenes"};
 
 [[nodiscard]] std::string utf8(const fs::path& p) {
     const std::u8string s = p.generic_u8string();
     return {s.begin(), s.end()};
-}
-
-[[nodiscard]] std::string lower_ext(const fs::path& p) {
-    std::string e = utf8(p.extension());
-    std::transform(e.begin(), e.end(), e.begin(),
-                   [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
-    return e;
 }
 
 // True when `p` is `root` or inside it (both already canonical).
@@ -348,14 +340,16 @@ std::vector<AssetBrowserState::Entry> list_assets(const std::filesystem::path& r
     if (dir.empty()) {
         if (filter.empty()) {
             // Top level: the project's asset roots that exist.
-            for (const char* sub : k_roots) {
+            for (const std::string_view name : asset::k_asset_roots) {
+                const fs::path sub(name);
                 std::error_code ec;
                 if (confined_dir(root, sub) && fs::is_directory(root / sub, ec)) {
-                    out.push_back({root / sub, sub, true, 0});
+                    out.push_back({root / sub, std::string(name), true, 0});
                 }
             }
         } else {
-            for (const char* sub : k_roots) {
+            for (const std::string_view name : asset::k_asset_roots) {
+                const fs::path sub(name);
                 if (confined_dir(root, sub)) {
                     search_dir(root, canon_root, root / sub, filter_text, out);
                 }
@@ -377,18 +371,24 @@ std::vector<AssetBrowserState::Entry> list_assets(const std::filesystem::path& r
 
 AssetTypeInfo asset_type(const fs::path& path, bool is_directory) {
     if (is_directory) return {AssetKind::folder, icon::folder, "Folder"};
-    const std::string e = lower_ext(path);
-    if (e == ".gltf" || e == ".glb") return {AssetKind::model, icon::file_box, "Model"};
-    if (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".hdr" || e == ".ktx2" || e == ".exr") {
-        return {AssetKind::texture, icon::file_image, "Texture"};
+    // Kinds come from the engine's one extension table (asset_kind.hpp,
+    // shared with the remote asset.list); this maps them to icons.
+    using K = asset::AssetKind;
+    switch (asset::asset_kind_from_extension(path)) {
+    case K::model:
+    case K::animation: return {AssetKind::model, icon::file_box, "Model"};
+    case K::texture: return {AssetKind::texture, icon::file_image, "Texture"};
+    case K::hdri: return {AssetKind::texture, icon::file_image, "HDRI"};
+    case K::shader: return {AssetKind::shader, icon::file_code, "Shader"};
+    case K::scene:
+    case K::data: return {AssetKind::scene, icon::file_json, "Scene / data"};
+    case K::audio: return {AssetKind::audio, icon::file_audio, "Audio"};
+    case K::font: return {AssetKind::font, icon::type, "Font"};
+    case K::text: return {AssetKind::text, icon::file_text, "Text"};
+    case K::script: return {AssetKind::text, icon::file_code, "Script"};
+    case K::lut: return {AssetKind::other, icon::file, "Colour LUT"};
+    case K::other: break;
     }
-    if (e == ".slang") return {AssetKind::shader, icon::file_code, "Shader"};
-    if (e == ".json") return {AssetKind::scene, icon::file_json, "Scene / data"};
-    if (e == ".wav" || e == ".flac" || e == ".mp3" || e == ".ogg") {
-        return {AssetKind::audio, icon::file_audio, "Audio"};
-    }
-    if (e == ".ttf" || e == ".otf") return {AssetKind::font, icon::type, "Font"};
-    if (e == ".txt" || e == ".md") return {AssetKind::text, icon::file_text, "Text"};
     return {AssetKind::other, icon::file, "File"};
 }
 

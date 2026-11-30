@@ -59,6 +59,7 @@ class SimClock;
 } // namespace engine::core
 namespace engine::input {
 class Actions;
+class DeviceInjection;
 }
 namespace engine::nav {
 class NavMesh;
@@ -320,6 +321,10 @@ struct WorldServices {
     // The application's action service (non-owning): input.actions / inject /
     // bind / context. Null: input.* unavailable.
     input::Actions* actions = nullptr;
+    // Device input the frame overlays on the sampled keyboard / mouse /
+    // gamepad state (non-owning): input.inject_device (#276). Null:
+    // unavailable.
+    input::DeviceInjection* device_input = nullptr;
     // Writes the user's rebinding file (input.bind with save).
     std::function<std::expected<void, core::Error>()> save_input_bindings;
 

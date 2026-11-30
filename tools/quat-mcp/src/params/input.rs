@@ -45,6 +45,51 @@ pub enum InjectValue {
     Axis2d([f64; 2]),
 }
 
+/// A device whose raw input `input_inject_device` drives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InputDevice {
+    /// Keys, by name (`key`).
+    Keyboard,
+    /// Buttons (`button`) and motion: `axis` delta, position or wheel.
+    Mouse,
+    /// The first gamepad: buttons (`button`) and sticks / triggers (`axis`).
+    Gamepad,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InputInjectDeviceParams {
+    /// The device. Required unless `clear` is true (then it limits the
+    /// clear to that device).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<InputDevice>,
+    /// Keyboard key name: "space", "w", "f1", "enter", "left", "shift", ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// Mouse button (`left`, `middle`, `right`, `x1`, `x2`) or gamepad
+    /// button (`south` / `a`, `east` / `b`, `west` / `x`, `north` / `y`,
+    /// `start`, `left_shoulder`, `dpad_up`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<String>,
+    /// Mouse: `delta`, `position` or `wheel`. Gamepad: `left_x`, `left_y`,
+    /// `right_x`, `right_y`, `left_trigger`, `right_trigger`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis: Option<String>,
+    /// true / false for a key or button (default true: held); [x, y] for the
+    /// mouse delta (pixels per frame) or position (window coordinates); a
+    /// number of steps per frame for the wheel; -1..1 for a stick (y down is
+    /// positive), 0..1 for a trigger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<InjectValue>,
+    /// For how many frames (1..36000, default 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<u32>,
+    /// true: stop every injection (of `device` when given) now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear: Option<bool>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InputBindParams {

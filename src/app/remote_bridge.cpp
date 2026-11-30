@@ -410,6 +410,7 @@ struct RemoteBridge::Impl {
             s.actions = &t.input->actions();
             s.save_input_bindings = [this] { return t.input->save_overrides(); };
         }
+        s.device_input = t.device_input;
         s.view_aspect = t.view_aspect;
         return s;
     }

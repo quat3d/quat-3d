@@ -66,6 +66,18 @@ pub struct Created {
     pub name: String,
 }
 
+/// `scene_duplicate`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct Duplicated {
+    /// The copy's id (the root of the copied tree).
+    pub id: u64,
+    /// The copy's name.
+    pub name: String,
+    /// Every entity created, the root first, then its descendants
+    /// breadth-first.
+    pub ids: Vec<u64>,
+}
+
 /// `scene_destroy` and `scene_clear`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Destroyed {
