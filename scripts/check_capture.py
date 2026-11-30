@@ -145,11 +145,6 @@ def ground_luma(width, height, data):
     return total / ((height - first) * width)
 
 
-def luma_at(width, data, x, y):
-    i = 3 * (y * width + x)
-    return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
-
-
 def horizon_step(width, height, data):
     """Median over columns of the largest brightening just above the land's
     far edge (see --max-horizon-step), in 8-bit luma levels."""
@@ -159,7 +154,7 @@ def horizon_step(width, height, data):
     steps = []
     for k in range(HORIZON_COLUMNS):
         x = (2 * k + 1) * width // (2 * HORIZON_COLUMNS)
-        col = [luma_at(width, data, x, y) for y in range(height)]
+        col = [pixel_luma(data, 3 * (y * width + x)) for y in range(height)]
         edge = max(range(lo, hi - 2), key=lambda y: col[y] - col[y + 2])
         top = max(lag, edge - band)
         steps.append(max((col[y] - col[y - lag] for y in range(top, edge)), default=0.0))
