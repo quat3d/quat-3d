@@ -797,10 +797,16 @@ jobs:
 
       # Also re-runs the time-of-day order check over all shards' rows, and
       # shows every shard's table (with failed scenes' log tails) here.
+      # The shard directories are the ones holding a results.tsv:
+      # download-artifact unpacks one matching artifact straight into
+      # `shards/` and several into `shards/<artifact>/` (a PR's single shard
+      # was merged as 77 one-file "shards", run 46433512933).
       - name: Merge the shards
         run: |
           mkdir -p shards
-          scripts/ci-screenshots-merge.sh screenshots shards/* || true
+          mapfile -t dirs < <(find shards -name results.tsv -printf '%h\n' | sort)
+          [ "${#dirs[@]}" -gt 0 ] || dirs=(shards)
+          scripts/ci-screenshots-merge.sh screenshots "${dirs[@]}" || true
           if [ -f screenshots/summary.md ]; then cat screenshots/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Upload screenshots
