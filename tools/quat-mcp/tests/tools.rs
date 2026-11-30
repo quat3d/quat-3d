@@ -84,6 +84,7 @@ async fn lists_tools_prompts_and_resources() {
         "input_actions",
         "input_inject",
         "input_bind",
+        "input_inject_device",
         "input_context",
         "camera_rig_get",
         "camera_rig_set",

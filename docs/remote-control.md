@@ -425,7 +425,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scatter.info` | `{entity}` | `{entity, instances, generation, from_scatter, after_brush, masks, strokes, recent_strokes?, warning?}` (the last frame's generation) |
 | `input.actions` | `{action?}` | `{contexts:[{name, on_stack, exclusive, consume}], stack:[names], actions:[{name, type, context, trigger, bindings, value:[x,y], active, actuated, held_s}]}` — see [`input.md`](input.md) |
 | `input.inject` | `{action, value: bool \| number \| [x,y], frames?=1}` or `{action, clear:true}` | `{action, value, frames}`; the value replaces the bindings' for those frames and goes through the trigger |
-| `scene.duplicate` | `{entity, parent? (null = root), name?, position?: [x,y,z] (world), recursive?=true}` | `{id, name, ids}` — `ids` lists every copy, the root first, then breadth-first |
+| `input.inject_device` | `{device: keyboard\|mouse\|gamepad, key? \| button? \| axis?, value?, frames?=1}` or `{clear:true, device?}` | `{device, key\|button\|axis, value, frames, active}` or `{cleared, active, device?}`; raw device input, see below |
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |
 | `input.context` | `{push: name}` or `{pop: name}` | `{contexts, stack}` |
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}}` | `{mime:"image/png", width, height, data:<base64>}` |

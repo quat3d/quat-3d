@@ -96,6 +96,9 @@ class DynamicMeshStore;
 namespace engine::script {
 class ScriptRuntime;
 }
+namespace engine::input {
+class DeviceInjection;
+}
 namespace engine::terrain {
 class TerrainStreamer;
 struct Heightmap;
@@ -170,6 +173,9 @@ struct RemoteBridgeTargets {
     std::function<void()> reset_temporal;
     // Input actions and the user's rebinding file (G5): input.* (may be null).
     InputRuntime* input = nullptr;
+    // Device input injected by input.inject_device (#276); the frame loop
+    // overlays it on the sampled state. May be null.
+    engine::input::DeviceInjection* device_input = nullptr;
     // Game modules (G17.1): their methods join the endpoint (may be null).
     const ModuleRuntime* modules = nullptr;
     // Width / height of the scene view (camera.rig.frame).
