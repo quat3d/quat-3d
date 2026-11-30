@@ -5,6 +5,13 @@ Xvfb, `scripts/ci-screenshots.sh`) for pushes and same-repository pull
 requests, and committed here by `scripts/ci-publish-screenshots.sh`.
 Newest first. Images live under `runs/<pr-N or branch>/<commit>/`.
 
+## pr-296 @ `b5a065b2` — 2026-11-30 15:14 UTC
+
+[CI run](https://github.com/quat3d/quat-3d/actions/runs/46433512933) · ref `feat/ci-network-retries` · commit [`b5a065b2`](https://github.com/quat3d/quat-3d/commit/b5a065b2b2da0520b87a0c5cd7e95d71ee6ce793)
+
+| Scene | Result | Image |
+|---|---|---|
+
 ## pr-282 @ `eba9dd23` — 2026-11-30 14:47 UTC
 
 [CI run](https://github.com/quat3d/quat-3d/actions/runs/46430278683) · ref `feat/r16-1-fft-ocean` · commit [`eba9dd23`](https://github.com/quat3d/quat-3d/commit/eba9dd23d3a53191d1b67ce9372d9319d0abf623)
