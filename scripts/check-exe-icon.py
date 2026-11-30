@@ -2,16 +2,24 @@
 """Checks that Windows executables carry an icon resource (#236).
 
     python3 -I scripts/check-exe-icon.py <exe>...
+    python3 -I scripts/check-exe-icon.py --self-test
 
 Reads each PE file's resource directory and requires an icon group
 (RT_GROUP_ICON) with its images (RT_ICON): what Explorer, the taskbar and
 Alt-Tab show. The engine's executables get theirs from
 packaging/windows/quat-3d.rc.in. Exits 1 naming each executable without one.
+
+Paths may be anything the file system allows (the release smoke test uses a
+non-ASCII folder), while stdout on Windows is often a pipe in the ANSI code
+page (cp1252): the output escapes what that encoding cannot show rather than
+fail the check over a print.
 """
 
+import io
 import pathlib
 import struct
 import sys
+import tempfile
 
 RT_ICON = 3
 RT_GROUP_ICON = 14
@@ -58,6 +66,46 @@ def resource_types(data: bytes) -> set[int] | str:
     return "the resource directory is in no section"
 
 
+def tolerant_output() -> None:
+    """Escape, rather than raise on, characters stdout/stderr cannot encode."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
+
+
+def self_test() -> int:
+    """Both outcomes print a non-ASCII path through cp1252 streams, as on CI."""
+    global resource_types
+    real_out, real_err, real_types = sys.stdout, sys.stderr, resource_types
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    err = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = pathlib.Path(tmp) / "smoke dir \u00fc \u753b" / "quat-3d.exe"
+        exe.parent.mkdir()
+        exe.write_bytes(b"not a PE file")
+        try:
+            sys.stdout, sys.stderr = out, err
+            tolerant_output()
+            without = main(["", str(exe)])  # real parser: "not an MZ executable"
+            resource_types = lambda _: {RT_ICON, RT_GROUP_ICON}  # noqa: E731
+            with_icon = main(["", str(exe)])
+            out.flush()
+            err.flush()
+        except UnicodeEncodeError as e:
+            print(f"check-exe-icon self-test: output raised {e}", file=real_err)
+            return 1
+        finally:
+            sys.stdout, sys.stderr, resource_types = real_out, real_err, real_types
+    stdout = out.buffer.getvalue().decode("cp1252")
+    stderr = err.buffer.getvalue().decode("cp1252")
+    if (with_icon, without) != (0, 1) or "\\u753b" not in stdout or "\\u753b" not in stderr:
+        print(f"check-exe-icon self-test: exits {with_icon}, {without}; "
+              f"stdout {stdout!r}; stderr {stderr!r}", file=sys.stderr)
+        return 1
+    print("check-exe-icon self-test: ok", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         print(__doc__, file=sys.stderr)
@@ -81,4 +129,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    tolerant_output()
+    sys.exit(self_test() if sys.argv[1:] == ["--self-test"] else main(sys.argv))
