@@ -103,7 +103,7 @@ TEST_F(OceanBuoyancy, BoxRidesTheReferenceWaves) {
     // On waves the box's height follows the CPU reference's surface: its
     // centre stays within a fraction of the wave height of the surface's
     // draft line, and moves up and down over a wave period.
-    add_ocean(0.0F, 1.0F);
+    const entt::entity ocean = add_ocean(0.0F, 1.0F);
     const entt::entity box = add_box(glm::vec3(0.0F, 0.5F, 0.0F), 1000.0F);
     frames(120 * 5);
     float lo = 1e9F;
@@ -121,6 +121,10 @@ TEST_F(OceanBuoyancy, BoxRidesTheReferenceWaves) {
     }
     EXPECT_GT(hi - lo, 0.2F);  // it bobs
     EXPECT_LT(worst, 0.6F);    // and stays on the surface (2 m hull averages short waves)
+    // Every tick but the first found its surface prepared by the worker.
+    const auto stats = registry.get<s::OceanRuntime>(ocean).prefetch->stats();
+    EXPECT_EQ(stats.misses, 1U);
+    EXPECT_EQ(stats.hits, 120U * 15U - 1U);
 }
 
 TEST_F(OceanBuoyancy, RunsAreDeterministic) {

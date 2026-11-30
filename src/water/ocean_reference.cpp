@@ -147,6 +147,21 @@ void CascadeField::resolve_all() {
     }
 }
 
+void CascadeField::resolve_rows(float z_min, float z_max) {
+    const float scale = static_cast<float>(resolution_) / patch_m_;
+    const float first = std::floor(z_min * scale);
+    const float last = std::floor(z_max * scale) + 1.0F; // bilinear reads j + 1
+    if (!(last - first + 1.0F < static_cast<float>(resolution_))) {
+        resolve_all();
+        return;
+    }
+    const auto n = static_cast<int>(resolution_);
+    for (auto j = static_cast<int>(first); j <= static_cast<int>(last); ++j) {
+        const auto row = static_cast<std::uint32_t>(wrap(j, n));
+        if (row_ready_[row] == 0) resolve_row(row);
+    }
+}
+
 glm::vec3 CascadeField::texel(std::uint32_t i, std::uint32_t j) {
     if (row_ready_[j] == 0) resolve_row(j);
     return displacement_[static_cast<std::size_t>(j) * resolution_ + i];

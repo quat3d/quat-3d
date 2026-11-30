@@ -69,6 +69,9 @@ public:
     void prepare(const OceanReference& ref, int c, double time_s);
     // Resolves every row (the GPU comparison and tests).
     void resolve_all();
+    // Resolves the rows bilinear samples with world z in [z_min, z_max] read
+    // (all of them when the span covers the patch).
+    void resolve_rows(float z_min, float z_max);
 
     [[nodiscard]] std::uint32_t resolution() const { return resolution_; }
     [[nodiscard]] float patch_m() const { return patch_m_; }

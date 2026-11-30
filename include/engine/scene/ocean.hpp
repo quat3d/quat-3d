@@ -24,6 +24,7 @@
 #include <entt/entity/fwd.hpp>
 #include <glm/glm.hpp>
 
+#include "engine/water/ocean_prefetch.hpp"
 #include "engine/water/ocean_reference.hpp"
 
 namespace engine::physics {
@@ -78,12 +79,15 @@ struct Buoyancy {
     float     volume_scale = 1.0F; // hull volume multiplier (< 1 hulls sit deeper)
 };
 
-// The ocean's clock and CPU reference (runtime, not serialised).
+// The ocean's clock and CPU reference (runtime, not serialised). The
+// reference is immutable once built (a sea-state change builds a new one),
+// so the prefetch worker can read it while the main thread moves on.
 struct OceanRuntime {
     double time_s = 0.0;           // wave time, wrapped to k_ocean_repeat_s
     bool   physics_clock = false;  // a physics step advanced time_s since the last tick
-    std::shared_ptr<water::OceanReference> reference;
-    std::shared_ptr<water::OceanSnapshot>  snapshot;
+    std::shared_ptr<const water::OceanReference> reference;
+    std::shared_ptr<water::OceanSnapshot>        snapshot; // queries (ocean_height_at)
+    std::shared_ptr<water::OceanPrefetcher>      prefetch; // buoyancy, one tick ahead
 };
 
 // What the renderer and physics evaluate: the resolved sea state.
@@ -119,7 +123,8 @@ void ocean_system(entt::registry& registry, float dt);
 
 // One fixed physics tick (called before the tick from physics_system): the
 // buoyancy and drag of every Buoyancy body on the ocean at the clock's time,
-// applied for that tick; then advances the clock by the tick.
+// applied for that tick; then advances the clock by the tick and has the
+// prefetch worker prepare the next tick's surface (OceanPrefetcher).
 void ocean_buoyancy_step(entt::registry& registry, physics::PhysicsWorld& world, float step_dt);
 
 } // namespace engine::scene

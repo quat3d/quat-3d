@@ -6,9 +6,10 @@
 # ---------------------------------------------------------------------------
 add_library(engine_water STATIC
     ocean_fft.cpp
+    ocean_prefetch.cpp
     ocean_reference.cpp
     ocean_spectrum.cpp)
-target_link_libraries(engine_water PUBLIC engine_flags glm::glm)
+target_link_libraries(engine_water PUBLIC engine_flags glm::glm Threads::Threads) # OceanPrefetcher's worker
 # The geometry kernel's deterministic elementary functions (src/geometry/
 # det_math.hpp): buoyancy feeds physics (and later networking), so the
 # reference gives the same bits on Linux, Windows and macOS.
