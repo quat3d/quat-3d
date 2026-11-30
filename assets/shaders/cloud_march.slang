@@ -3,7 +3,8 @@
 //
 // Each texel marches its view ray through the cloud shell of lib/clouds.slang
 // from where it enters to where it leaves (or the farthest opaque surface of
-// its 2x2 full-resolution block), with a per-frame jittered start so the
+// its 2x2 full-resolution block), with a per-texel, per-frame jittered start
+// (spatially white, golden-ratio sequence over frames) so the
 // temporal pass (cloud_temporal.slang) accumulates many offsets into a
 // converged image — Schneider 2015 / Hillaire 2016's quarter-resolution
 // march plus temporal reprojection. Empty space is skipped with the cheap
@@ -98,11 +99,19 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     CloudLayer L = g_layer;
     float3 ambient_top = cloud_sky_ambient(g_skyview, g_lut_sampler, L.sun.xyz);
 
-    // Per-frame jitter: interleaved gradient noise shifted along a
-    // low-discrepancy (golden ratio) sequence.
+    // Per-frame jitter of the march's start (and of its light and ambient
+    // probes): a spatially white per-texel value advanced along the golden-
+    // ratio additive recurrence (Roberts, "The Unreasonable Effectiveness of
+    // Quasirandom Sequences", 2018), so each texel's offsets stratify
+    // [0, 1) over frames and neighbouring texels are uncorrelated. Seeded
+    // from the frame index only, so captures stay reproducible.
+    // Not interleaved gradient noise: it steps a near-constant 0.31 per row,
+    // and the march's step error on a smooth cloud seen at a grazing angle
+    // then printed rows of stripes (4.6 texels apart) that the temporal
+    // pass's history clamp kept (#145; volumetric_clouds_jitter_test.cpp).
     float frame = g_march.frame.x;
-    float jitter = frac(interleaved_gradient_noise(float2(tid.xy) + 5.588238 * fmod(frame, 64.0)) +
-                        0.6180340 * fmod(frame, 256.0));
+    float texel_seed = float(pcg3d(uint3(tid.xy, 0x9E3779B9u)).x) * (1.0 / 4294967296.0);
+    float jitter = frac(texel_seed + 0.6180340 * fmod(frame, 256.0));
 
     float limit = scene_limit_km(tid.xy, dir);
     CloudRay ray = march_cloud_layer(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,

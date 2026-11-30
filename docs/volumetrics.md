@@ -74,7 +74,11 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   sunsets redden and a full moon lights the clouds at night.
 - **Rendering**: the march runs at a quarter of the pixels (half width x
   half height) with adaptive steps (coarse through empty space, fine in a
-  cloud) and a per-frame jittered start; the temporal pass reprojects last
+  cloud) and a per-frame jittered start (a spatially white per-texel value
+  advanced along the golden-ratio sequence each frame, Roberts 2018:
+  interleaved gradient noise's row structure printed stripes on a smooth
+  cloud seen at a grazing angle, which the history clamp kept); the
+  temporal pass reprojects last
   frame's result through the camera motion and the wind drift and blends,
   so a still view converges to a clean image. The composite upsamples it
   over the lit image (the sun's disc is dimmed by the real transmittance)
