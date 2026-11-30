@@ -259,6 +259,32 @@ TEST(OceanClock, WaveTimeIsPhysicsTimeAtAnyFrameRate) {
     }
 }
 
+// Waves are drawn at most one tick ahead of physics: after a hitch (a frame
+// longer than PhysicsWorld::max_update_dt, whose backlog physics drops) and
+// after a full-budget frame on top of a carried remainder (which can leave
+// just over a tick pending), and never behind it.
+TEST_F(OceanBuoyancy, DrawnWavesLeadPhysicsByAtMostATick) {
+    const entt::entity ocean = add_ocean(0.0F, 1.0F);
+    const auto lead = [&] { return registry.get<s::OceanRuntime>(ocean).render_lead_s; };
+    for (const float dt : {0.5F, 0.6F * k_dt, PhysicsWorld::max_update_dt, 2.0F * PhysicsWorld::max_update_dt,
+                           PhysicsWorld::max_update_dt + 0.9F * k_dt}) {
+        s::physics_system(registry, *world, dt);
+        EXPECT_GE(lead(), 0.0F) << "dt " << dt;
+        EXPECT_LE(lead(), k_dt) << "dt " << dt;
+        const auto frame = s::frame_ocean(registry);
+        ASSERT_TRUE(frame.has_value());
+        const double t = registry.get<s::OceanRuntime>(ocean).time_s;
+        EXPECT_GE(frame->time_s, t);
+        EXPECT_LE(frame->time_s, t + static_cast<double>(k_dt) + 1e-9) << "dt " << dt;
+        s::ocean_system(registry, dt);
+    }
+    // The world's own pending time may exceed a tick right after a capped
+    // full-budget frame; the clamp keeps the drawn lead within one.
+    s::physics_system(registry, *world, 0.9F * k_dt);
+    s::physics_system(registry, *world, PhysicsWorld::max_update_dt);
+    EXPECT_LE(lead(), k_dt);
+}
+
 TEST_F(OceanBuoyancy, RepeatedQueriesShareOneSnapshot) {
     add_ocean(0.0F, 1.0F);
     const auto a = s::ocean_height_at(registry, glm::vec2(3.0F, 4.0F));

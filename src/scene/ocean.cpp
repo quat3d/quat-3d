@@ -153,7 +153,10 @@ void ocean_physics_frame(entt::registry& r, float pending_s) {
     if (e == entt::null) return;
     OceanRuntime& rt = runtime(r, e);
     rt.physics_clock = true;
-    rt.render_lead_s = std::max(pending_s, 0.0F);
+    // PhysicsWorld drops a long frame's backlog to under one tick, but a
+    // full-budget frame plus the carried remainder can leave just over one
+    // (float rounding at the step cap): never draw more than a tick ahead.
+    rt.render_lead_s = std::clamp(pending_s, 0.0F, physics::PhysicsWorld::fixed_timestep);
 }
 
 void ocean_system(entt::registry& r, float dt) {
