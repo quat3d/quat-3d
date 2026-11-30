@@ -418,6 +418,8 @@ values. Unknown fields are errors (they name the known fields).
 | `input.inject` | `{action, value: bool \| number \| [x,y], frames?=1}` or `{action, clear:true}` | `{action, value, frames}`; the value replaces the bindings' for those frames and goes through the trigger |
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |
 | `input.context` | `{push: name}` or `{pop: name}` | `{contexts, stack}` |
+| `editor.selection.get` | — | `{entity: id \| null, name?}`: what the person has selected in the editor (editor builds only; elsewhere `unavailable` "unavailable in this build") |
+| `editor.select` | `{entity: id \| name \| null, frame?=false}` | `{entity, name?, camera?}`: selects it (null deselects); `frame` moves the viewport camera as `camera.frame` does and returns it; a camera that cannot move fails the call and keeps the old selection (editor builds only) |
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}}` | `{mime:"image/png", width, height, data:<base64>}` |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids]}` |

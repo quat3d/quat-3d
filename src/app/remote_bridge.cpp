@@ -411,6 +411,13 @@ struct RemoteBridge::Impl {
             s.save_input_bindings = [this] { return t.input->save_overrides(); };
         }
         s.view_aspect = t.view_aspect;
+#ifdef ENGINE_EDITOR
+        // editor.selection.get / editor.select (#279): editor builds only.
+        if (t.editor != nullptr) {
+            s.editor_selection = [this] { return t.editor->selected(); };
+            s.editor_select = [this](entt::entity e) { t.editor->set_selected(e); };
+        }
+#endif
         return s;
     }
 

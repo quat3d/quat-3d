@@ -21,6 +21,7 @@ param_groups! {
     atmosphere,
     behavior,
     debug,
+    editor,
     geometry,
     input,
     lod,
