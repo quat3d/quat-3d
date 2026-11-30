@@ -1104,6 +1104,7 @@ the queue is empty, or land them first and only then start the others' CI.
 - **`include_guard(GLOBAL)` on a CMake module that only sets directory-scoped variables** left later includes in other directories with nothing (#266: `QUAT3D_RUNTIME_DATA` was empty at top level because `src/pack` included it first). → Guard only modules that define functions or targets.
 - **Never open a file from a UTF-8 `std::string` on Windows.** MSVC's ifstream reads it in the ANSI code page, so every Windows package under a non-ASCII folder lost its star field (#266). → Pass `std::filesystem::path` end to end.
 - **Two SDK-surface PRs always touch the same doc lists** (`sdk.md`, `scripting.md`, `components.md`), so whichever lands second re-merges (#163 / #148, #256 / #181).
+- **check-compile can't see a definition removed from a `.cpp` that other files still use** (#282). An edit to `det_math.cpp` cut off its `extern "C"` wrappers, which MikkTSpace and Clipper2 call, so every executable would have failed to link; only a local full link caught it. → After editing a shared `.cpp`, link `game` and `engine_tests` (or at least `nm` the object for the symbols other targets import) before pushing.
 - **`scripts/check-compile.sh` adds `-Isrc` to every file,** so it accepts includes the real target can't resolve (#241). A check-compile pass doesn't prove include paths.
 
 ### Rendering correctness
