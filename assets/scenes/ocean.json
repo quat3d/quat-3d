@@ -13,12 +13,19 @@
      "weather": {"cloud_cover": 0.3, "wind_speed": 9, "wind_dir_deg": 200, "gustiness": 0.3, "precipitation": 0, "accumulate": false}},
     {"name": "sun", "parent": -1,
      "dir_light": {"direction": [0.83, -0.55, 0.09], "color": [1.0, 0.95, 0.88], "intensity": 7.0}},
-    {"name": "sea_stack", "parent": -1, "transform": {"position": [-75, 5, -24], "scale": [7, 22, 6], "rotation": [4, 25, 6]},
-     "primitive": {"shape": "cube", "color": "#6b6258", "roughness": 0.85}},
-    {"name": "sea_stack_cap", "parent": -1, "transform": {"position": [-75, 16.5, -24], "scale": [6, 3, 5]},
-     "primitive": {"shape": "sphere", "color": "#5e7a3c", "roughness": 0.9}},
-    {"name": "boulder", "parent": -1, "transform": {"position": [-52, 0.3, -38], "scale": [8, 6, 7]},
-     "primitive": {"shape": "sphere", "color": "#57524c", "roughness": 0.9}},
+    {"name": "sea_stack", "parent": -1, "transform": {"position": [0, 0, 0]},
+     "instanced_mesh": {"gltf": "assets/meshes/nature/rock_spire.glb", "cast_shadows": true, "instances": [
+       {"position": [-78, -4, -26], "rotation": [3, 25, 4], "scale": [12, 10, 11]},
+       {"position": [-64, -3, -14], "rotation": [-6, 140, 8], "scale": [6, 5.5, 6]}]}},
+    {"name": "rocks", "parent": -1, "transform": {"position": [0, 0, 0]},
+     "instanced_mesh": {"gltf": "assets/meshes/nature/rock_boulder.glb", "cast_shadows": true, "instances": [
+       {"position": [-52, -1.5, -38], "rotation": [0, 40, 6], "scale": [4, 3.5, 4]},
+       {"position": [-88, -1.5, -12], "rotation": [5, 200, 0], "scale": 3.5},
+       {"position": [-44, -1.2, -26], "rotation": [0, 95, -8], "scale": 2}]}},
+    {"name": "ledges", "parent": -1, "transform": {"position": [0, 0, 0]},
+     "instanced_mesh": {"gltf": "assets/meshes/nature/rock_slab.glb", "cast_shadows": true, "instances": [
+       {"position": [-70, -0.8, -36], "rotation": [4, 10, -3], "scale": [6, 2.5, 5]},
+       {"position": [-92, -0.6, -30], "rotation": [-3, 75, 5], "scale": [5, 2, 4]}]}},
     {"name": "camera", "parent": -1, "transform": {"position": [0, 8, 0], "look_at": [-100, -4, -18]},
      "camera": {"fov_deg": 60, "near": 0.2, "far": 30000, "active": true}}
   ]

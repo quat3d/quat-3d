@@ -105,7 +105,7 @@ SCENE_TABLE=(
   # The coastline: a 1.2 km eroded tile flooded to its median height (a bay
   # under hills), seen from 80 m off a gently rising shore: the water's
   # colour following its depth over the slope, surf where it thins out.
-  "ocean-coast|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean_coast.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) meeting terrain: a bay, depth colour and surf on the shore"
+  "ocean-coast|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean_coast.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) meeting terrain: grassy slopes, cliffs and a beach over depth colour and surf"
   "ocean-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T19:30:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) at sunset: the glitter path to the low sun"
   # Layered terrain material (R26): a meadow valley under scree, rock and
   # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,
