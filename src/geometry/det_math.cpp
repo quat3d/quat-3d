@@ -259,3 +259,11 @@ double cbrt(double x) {
 }
 
 } // namespace engine::geometry::det
+
+
+// C-linkage entry points for the vendored MikkTSpace (vendor/mikktspace/mikktspace.c)
+// and Clipper2 (vendor/clipper2/src/clipper.offset.cpp).
+extern "C" double quat_geometry_det_sin(double x) { return engine::geometry::det::sin(x); }
+extern "C" double quat_geometry_det_cos(double x) { return engine::geometry::det::cos(x); }
+extern "C" double quat_geometry_det_acos(double x) { return engine::geometry::det::acos(x); }
+extern "C" double quat_geometry_det_atan2(double y, double x) { return engine::geometry::det::atan2(y, x); }
