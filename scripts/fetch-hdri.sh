@@ -16,7 +16,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 out_dir="$root/hdri-cache"
 out="$out_dir/${id}_${res}.hdr"
 mkdir -p "$out_dir"
-meta="$(curl -fsSL "https://api.polyhaven.com/files/$id")"
+meta="$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 "https://api.polyhaven.com/files/$id")"
 read -r url md5 < <(python3 -I -c '
 import json, sys
 f = json.loads(sys.stdin.read())["hdri"][sys.argv[1]]["hdr"]
@@ -26,7 +26,7 @@ if [ -f "$out" ] && [ "$(md5sum "$out" | cut -d' ' -f1)" = "$md5" ]; then
   echo "hdri-cache/${id}_${res}.hdr"
   exit 0
 fi
-curl -fsSL "$url" -o "$out.part"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 "$url" -o "$out.part"
 if [ "$(md5sum "$out.part" | cut -d' ' -f1)" != "$md5" ]; then
   rm -f "$out.part"
   echo "checksum mismatch for $url" >&2
