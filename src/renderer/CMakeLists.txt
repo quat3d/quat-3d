@@ -68,6 +68,8 @@ add_library(engine_renderer STATIC
     terrain_synth_pass.cpp
     terrain_edit_pass.cpp
     terrain_synth_edits.cpp
+    terrain_vista_jobs.cpp
+    terrain_vista_synth.cpp
     terrain_shadow.cpp
     rain_occlusion_pass.cpp
     wind_field_pass.cpp

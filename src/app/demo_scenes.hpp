@@ -11,7 +11,10 @@
 //   QUAT_PHYSICS=1     a pile of boxes dropped on a floor (owns a physics world)
 //   QUAT_CHARACTER=1   a WASD capsule character on a floor (owns a physics world)
 //   (none)             the material showcase
-// plus QUAT_TERRAIN=1 for a procedural terrain tile under any of them.
+// plus QUAT_TERRAIN=1 for a procedural terrain tile under any of them, and
+// QUAT_CAMERA=<entity name> to look through that Camera entity of a scene
+// file or demo (it becomes the only active camera; CI screenshot rows pick
+// their viewpoint with it).
 
 #include <expected>
 #include <filesystem>
@@ -71,6 +74,7 @@ struct DemoSceneFile {
 };
 inline constexpr DemoSceneFile k_demo_scenes[] = {
     {"mountain", "assets/scenes/mountain_forest.json"},
+    {"vista", "assets/scenes/vista.json"}, // R27 vista terrain
     // R23.2: walls, buildings, roofs and stones generated at load time
     // (dynamic_mesh generator specs).
     {"village", "assets/scenes/procedural_village.json"},

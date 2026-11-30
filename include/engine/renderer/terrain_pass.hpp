@@ -105,6 +105,15 @@ public:
     // by add_to_graph, so their futures only progress while frames run.
     [[nodiscard]] terrain::TileGenerator* tile_generator() const { return gpu_tiles_.get(); }
 
+    // The field-map image of a loaded vista tile (R27.1: flow, deposition,
+    // wear, curvature; RGBA16 UNORM, SHADER_READ_ONLY_OPTIMAL, the heights'
+    // grid), for terrain materials (R27.3) and vegetation (R27.6);
+    // VK_NULL_HANDLE for classic tiles and tiles not loaded.
+    [[nodiscard]] VkImage tile_fields(const glm::ivec2& coord) const {
+        const auto it = tiles_.find(coord);
+        return it == tiles_.end() ? VK_NULL_HANDLE : it->second.fields.handle();
+    }
+
     // The layered material (R26.1) every tile is shaded with. Cheap when
     // unchanged (call every frame); a change re-uploads the material
     // constants and requests its texture sets, which load in the background
@@ -223,6 +232,7 @@ private:
 
     struct Tile {
         rhi::GpuImage         image;
+        rhi::GpuImage         fields; // vista tiles: RGBA16 UNORM field maps (terrain_fields.hpp)
         rhi::ImageView        view;
         // Curvature / flow (TerrainAttributeBaker); null: default_attributes_.
         rhi::GpuImage         attributes;

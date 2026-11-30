@@ -160,6 +160,13 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   GPU; an edit recomputes only the regions it touches and refreshes the
   terrain, Jolt height fields, scatters, grass and the navmesh
   ([docs/terrain-edits.md](docs/terrain-edits.md))
+- Vista terrain (`"synthesis": "vista"`): mountain ranges with up to ~3 km of
+  relief, built from a whole-world stream-power erosion pass (dendritic
+  valleys, sharp divides), refined per tile with derivative-damped ridged
+  noise and a gully filter, then eroded on the GPU in blocks shared between
+  neighbouring tiles so channels cross tile borders; exports flow,
+  deposition, wear and curvature maps for materials and vegetation
+  ([docs/terrain-synthesis.md](docs/terrain-synthesis.md))
 - Dense grass generated on the GPU every frame around the camera (slope /
   height limits, distance level of detail, no popping); with weather it bends
   in a global wind field computed on the GPU: gust fronts sweep across the
@@ -429,7 +436,9 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | Variable | Effect |
 |---|---|
 | `QUAT_DEMO=mountain` | Open the mountain-forest showcase (`assets/scenes/mountain_forest.json`) instead of the material showcase |
+| `QUAT_DEMO=vista` | Open the vista-terrain showcase (`assets/scenes/vista.json`): a streamed, eroded mountain range ([docs/terrain-synthesis.md](docs/terrain-synthesis.md)) |
 | `QUAT_DEMO=village` | Open the procedural village (`assets/scenes/procedural_village.json`): walls, roofs and stones generated at load time |
+| `QUAT_CAMERA=<name>` | With `QUAT_SCENE` / `QUAT_DEMO`: look through the scene's Camera entity with that name |
 | `QUAT_SCENE=<file>` | Load a scene file (project-relative) instead of the showcase scene |
 | `QUAT_INPUT_USER_FILE=<path>` | The player's input rebinding file (default `input.json` in the per-user preferences directory; empty = none) — see [`docs/input.md`](docs/input.md) |
 | `QUAT_HDRI=<file>` | Light the scene with a Radiance `.hdr` panorama (project-relative). `scripts/fetch-hdri.sh <id>` downloads a CC0 one from Poly Haven into `hdri-cache/` |

@@ -759,7 +759,7 @@ JSON-RPC over loopback TCP to the engine.
   ecological forests, deep aerial perspective).* Runs in parallel with the
   G16 chain; touches no SDK API the builder depends on. Each sub-item ships a
   CI screenshot (`vista`, `vista-valley`, plus its own) for visual QA.
-  - [ ] **R27.1 Multi-scale synthesis + erosion.** Hierarchical world
+  - [x] **R27.1 Multi-scale synthesis + erosion.** Hierarchical world
     generation: a whole-world low-resolution pass (continental shape, uplift
     mask, ridge lines) refined per tile with ridged multifractal + domain
     warp and derivative-aware ("erosion-like") noise, then GPU hydraulic
@@ -770,6 +770,10 @@ JSON-RPC over loopback TCP to the engine.
     flow, sediment/deposition, wear and curvature maps for R27.3/R27.6.
     The CPU generator stays the deterministic reference (seams, physics,
     tests); GPU vs CPU agree within a stated tolerance. *(builds on R10.2)*
+    *Done (#181):* `"synthesis": "vista"`; tiles erode in blocks shared
+    across tile corners (a partition of unity) rather than a per-tile halo,
+    which left a visible seam band; `terrain::generate_vista_region` feeds
+    R27.2's far field. See docs/terrain-synthesis.md.
   - [ ] **R27.2 Far-field terrain LOD.** CDLOD (Strugar 2009) quadtree over
     a streamed heightmap pyramid with vertex morphing, GPU-driven node
     selection and culling, camera-relative precision, and a coarse far-field

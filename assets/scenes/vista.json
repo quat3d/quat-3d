@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "render_settings": {"version": 1, "shadows": {"max_distance": 6000, "caster_distance": 3000}},
+  "entities": [
+    {
+      "name": "terrain",
+      "parent": -1,
+      "transform": {"position": [0, 0, 0]},
+      "terrain": {"synthesis": "vista", "seed": 5, "resolution": 513, "tile_size": 8192, "octaves": 7, "frequency": 5.5, "gain": 0.5, "warp": 0.12, "relief": 2600, "ridge_sharpness": 0.6, "detail": 0.1, "gullies": 0.5, "world_seed": 42, "world_size": 49152, "world_resolution": 513, "uplift": 1, "stream_power_steps": 1000, "stream_power_k": 1, "erosion": "grid", "erosion_steps": 120, "erosion_relax": 2, "erosion_talus": 1.2, "erosion_rain": 0.01, "erosion_capacity": 0.5, "erosion_rate": 0.3, "erosion_thermal": 0.3, "snowline": 1800, "streaming": true, "stream_radius": 1, "gpu": true}
+    },
+    {
+      "name": "sun",
+      "parent": -1,
+      "dir_light": {"direction": [0.55, -0.28, 0.79], "color": [1.0, 0.9, 0.78], "intensity": 7.0}
+    },
+    {
+      "name": "vista",
+      "parent": -1,
+      "transform": {"position": [11000, 1700, -2500], "look_at": [-1500, 700, 9500]},
+      "camera": {"fov_deg": 55, "near": 2.0, "far": 40000, "active": true}
+    },
+    {
+      "name": "vista-valley",
+      "parent": -1,
+      "transform": {"position": [10000, 45, 0], "look_at": [3000, 1500, 7000]},
+      "camera": {"fov_deg": 45, "near": 0.5, "far": 40000, "active": false}
+    }
+  ]
+}

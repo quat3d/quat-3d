@@ -34,6 +34,24 @@ using engine::scene::make_sphere_data;
 
 namespace {
 
+// QUAT_CAMERA=<name>: the named Camera entity becomes the only active one.
+void select_named_camera(engine::scene::Scene& scene) {
+    const char* wanted = std::getenv("QUAT_CAMERA");
+    if (wanted == nullptr || *wanted == '\0') return;
+    entt::registry& r = scene.registry();
+    entt::entity found = entt::null;
+    for (auto [e, cam, name] : r.view<engine::scene::Camera, const engine::scene::Name>().each()) {
+        if (name.value == wanted) found = e;
+    }
+    if (found == entt::null) {
+        std::fprintf(stderr, "[warn] QUAT_CAMERA=%s: no camera entity has that name\n", wanted);
+        return;
+    }
+    for (auto [e, cam] : r.view<engine::scene::Camera>().each()) cam.is_active = e == found;
+    std::fprintf(stderr, "[info] QUAT_CAMERA: looking through '%s'\n", wanted);
+}
+
+
 // R10.3 demo effects beside the physics pile: additive sparks that bounce on
 // the floor (depth-buffer collision) and lit smoke (weighted blended OIT).
 // Fixed seeds: the same simulation steps give the same particles.
@@ -145,6 +163,7 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
             return std::unexpected(engine::core::Error{"scene file load failed"});
         }
         std::fprintf(stderr, "[info] loaded scene %s\n", engine::core::path_to_utf8(path).c_str());
+        select_named_camera(scene);
         DemoScene out;
         out.from_scene_file = true;
         out.environment = std::move(environment);
@@ -166,6 +185,7 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
             scene_ok = false;
         } else {
             std::fprintf(stderr, "[info] demo '%s' loaded from %s\n", demo, file->path);
+            select_named_camera(scene);
         }
     } else if (const auto gltf_path = engine::core::env_path("QUAT_GLTF")) {
         auto roots = engine::scene::GltfLoader::instantiate(*gltf_path, allocator, setup_transfer,
