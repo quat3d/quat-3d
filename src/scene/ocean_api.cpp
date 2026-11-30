@@ -55,7 +55,7 @@ Json ocean_report(const entt::registry& r) {
     }
     const Ocean o = e != entt::null ? r.get<Ocean>(e) : Ocean{};
     out["in_scene"] = e != entt::null;
-    if (e != entt::null) out["entity"] = static_cast<std::uint32_t>(entt::to_integral(e));
+    out["entity"] = e != entt::null ? Json(static_cast<std::uint32_t>(entt::to_integral(e))) : Json(nullptr);
     const auto* t = e != entt::null ? r.try_get<Transform>(e) : nullptr;
     out["sea_level"] = t != nullptr ? t->world[3].y : 0.0F;
     const auto* rt = e != entt::null ? r.try_get<OceanRuntime>(e) : nullptr;
