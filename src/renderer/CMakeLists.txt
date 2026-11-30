@@ -72,7 +72,13 @@ add_library(engine_renderer STATIC
     rain_occlusion_pass.cpp
     wind_field_pass.cpp
     cloud_shadow_pass.cpp
-    cloud_shadow_reference.cpp)
+    cloud_noise.cpp
+    cloud_noise_pass.cpp
+    cloud_reference.cpp
+    volumetric_cloud_pass.cpp
+    aerial_perspective_pass.cpp
+    fog_pass.cpp
+    atmospherics_pass.cpp)
 target_link_libraries(engine_renderer PUBLIC
     engine_flags engine_rhi engine_asset engine_terrain engine_weather engine_astro glm::glm)
 target_include_directories(engine_renderer PUBLIC ${ENGINE_PUBLIC_INCLUDE})

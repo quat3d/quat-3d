@@ -52,6 +52,7 @@ public:
     // LUT resolutions (RGBA16F), for readback in tests and debug tooling.
     static constexpr VkExtent2D transmittance_extent{256, 64};
     static constexpr VkExtent2D skyview_extent{192, 108};
+    static constexpr VkExtent2D multiscatter_extent{32, 32};
     // Sky irradiance LUT (RGBA32F; lib/atmosphere.slang SKY_IRRADIANCE_*).
     static constexpr VkExtent2D sky_irradiance_extent{128, 1};
 
@@ -83,11 +84,14 @@ public:
     [[nodiscard]] bool valid() const { return skyview_view_.handle() != VK_NULL_HANDLE; }
     [[nodiscard]] VkImageView skyview_view() const { return skyview_view_.handle(); }
     [[nodiscard]] VkImageView transmittance_view() const { return transmittance_view_.handle(); }
+    // The multiple-scattering LUT (R13.3: the aerial perspective volume).
+    [[nodiscard]] VkImageView multiscatter_view() const { return multiscatter_view_.handle(); }
     [[nodiscard]] VkImageView sky_irradiance_view() const { return sky_irradiance_view_.handle(); }
     [[nodiscard]] VkImage sky_irradiance_image() const { return sky_irradiance_.handle(); }
     // Raw LUT images (SHADER_READ_ONLY_OPTIMAL between uses), for readback.
     [[nodiscard]] VkImage skyview_image() const { return skyview_.handle(); }
     [[nodiscard]] VkImage transmittance_image() const { return transmittance_.handle(); }
+    [[nodiscard]] VkImage multiscatter_image() const { return multiscatter_.handle(); }
 
 private:
     const rhi::Device* device_    = nullptr; // non-owning

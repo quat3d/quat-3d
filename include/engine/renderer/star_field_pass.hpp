@@ -6,7 +6,8 @@
 // Catalogue) is uploaded once into a StarCatalogueGpu shared by every frame
 // slot. Each frame one compute pass (star_field.slang) rotates the stars
 // into the world by SkyState's celestial matrix, attenuates them by the
-// atmosphere's transmittance LUT and the cloud layer, applies
+// atmosphere's transmittance LUT (the clouds cover them later, in the
+// atmospherics composite), applies
 // scintillation, bins them into 16x16 screen tiles and adds an
 // energy-conserving Gaussian PSF of each into the lit HDR over the sky.
 // Radiances are physical (photometry.hpp): a star of illuminance E lux
@@ -24,7 +25,6 @@
 
 #include "engine/astro/star_catalogue.hpp"
 #include "engine/core/error.hpp"
-#include "engine/renderer/cloud_settings.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
@@ -71,8 +71,7 @@ struct StarFieldFrame {
     float pre_exposure = 1.0F;  // photometry.hpp
     float time_s = 0.0F;        // scintillation clock (simulated time)
     float scintillation = 1.0F; // strength (0 = steady)
-    glm::vec3     sun_direction{0.0F, 1.0F, 0.0F}; // toward the sun (cloud march)
-    CloudSettings clouds{};     // the sky's cloud layer (disabled: clear)
+    glm::vec3     sun_direction{0.0F, 1.0F, 0.0F}; // toward the sun
 };
 
 class StarFieldPass {

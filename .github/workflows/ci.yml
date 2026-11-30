@@ -243,20 +243,41 @@ jobs:
       # no dependency is rebuilt; only the `game` target is built. Manifest
       # install is off: with ENGINE_PROFILE=OFF the manifest no longer asks
       # for the `profiling` feature, and an install would remove Tracy from
-      # the shared tree under the release build.
+      # the shared tree under the release build. The same build directory
+      # also carries ENGINE_DESCRIPTOR_SETS_FALLBACK (additive #ifdef code;
+      # the release build above covers the build without it), so the next
+      # step reuses its engine libraries instead of compiling them again.
       #
       # The same build leaves the in-tree samples out (QUAT_BUILD_SAMPLES=OFF,
       # ROADMAP G17.1): the engine configures, builds and passes its layering
       # check alone, so nothing in it depends on a game.
       - name: Build game without the editor or samples (ENGINE_EDITOR=OFF, ENGINE_PROFILE=OFF, QUAT_BUILD_SAMPLES=OFF)
+        id: noeditor
         if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
         run: |
           cmake --preset release -B build/release-noeditor -DENGINE_WERROR=ON \
             -DENGINE_PROFILE=OFF -DENGINE_EDITOR=OFF -DQUAT_BUILD_SAMPLES=OFF -DVCPKG_MANIFEST_INSTALL=OFF \
+            -DENGINE_DESCRIPTOR_SETS_FALLBACK=ON \
             -DVCPKG_INSTALLED_DIR="${{ github.workspace }}/build/release/vcpkg_installed" \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           cmake --build build/release-noeditor --target game quat-player
           ctest --test-dir build/release-noeditor -R "^layering_check$" --output-on-failure
+
+      # Every macOS run (MoltenVK) uses the classic descriptor-set fallback.
+      # QUAT_FORCE_DESCRIPTOR_SETS=1 selects that path on lavapipe, so the GPU
+      # suite covers it; only engine_tests' own sources compile here (the
+      # engine libraries come from the step above). Full tier only (merge
+      # queue, master, ci:full), like the full GPU suite it repeats. The ICD
+      # is found as in the main GPU step (its file name differs by distro).
+      - name: Tests (GPU on lavapipe, classic descriptor sets)
+        if: ${{ !cancelled() && steps.noeditor.outcome == 'success' && env.CI_FULL == 'true' }}
+        run: |
+          cmake --build build/release-noeditor --target engine_tests
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | sort | head -n1)
+          echo "Using Vulkan ICD: $icd"
+          export VK_ICD_FILENAMES="$icd"
+          export QUAT_FORCE_DESCRIPTOR_SETS=1
+          ctest --test-dir build/release-noeditor -R '^engine_tests_gpu$' --output-on-failure --timeout 900
 
       # Hits and misses of both builds above (one sccache server per job).
       # Pull requests only read the cache master's pushes write, so their

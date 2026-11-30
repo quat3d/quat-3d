@@ -263,7 +263,7 @@ pub struct CloudParams {
     /// Base size of cloud features, km, 1..80 (default 10).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_km: Option<f64>,
-    /// Edge erosion / wispiness, 0..1 (default 0.4).
+    /// Edge erosion / wispiness, 0..1 (default 0.5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<f64>,
     /// Drift speed, m/s, 0..100 (default 12). Ignored while the scene has a weather (its wind drives the clouds).
@@ -275,6 +275,21 @@ pub struct CloudParams {
     /// With a weather in the scene, clouds shadow the sun on the ground (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadows: Option<bool>,
+    /// Cloud type, 0..1: 0 stratus, 0.5 stratocumulus, 1 cumulus (default 0.8). A closing sky (high coverage) turns toward stratus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#type: Option<f64>,
+    /// Coverage of the high cirrus layer, 0..1 (default 0.35; 0 = none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cirrus_coverage: Option<f64>,
+    /// Altitude of the cirrus layer, km, 4..15 (default 9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cirrus_altitude_km: Option<f64>,
+    /// Optical depth of a full cirrus sheet, 0..3 (default 0.35).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cirrus_opacity: Option<f64>,
+    /// Cloud march samples of a vertical ray, 16..96 (default 48; more toward the horizon).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub march_steps: Option<i64>,
 }
 
 /// What lights and fills the background.

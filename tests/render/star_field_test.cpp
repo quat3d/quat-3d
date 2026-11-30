@@ -166,7 +166,6 @@ render(quat::test::GpuContext& g, Rig& rig, const View& v, float background, flo
     frame.extent = k_extent;
     frame.pre_exposure = pre;
     frame.scintillation = 0.0F; // steady
-    frame.clouds.enabled = false;
     if (auto a = rig.pass->add_to_graph(graph, hdr, depth, rig.atmosphere->transmittance_view(),
                                         frame);
         !a) {

@@ -353,6 +353,8 @@ generated heights — `seed`, `resolution`, `tile_size`, `height`, `octaves`,
 `warp`, `erosion`, `droplets`, `erosion_steps`, `erosion_relax` — regenerates it; `snowline` is
 shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 `gpu` picks the generator of the next tile), `net_replicated`,
+`fog_volume` (a local fog volume placed by the transform: `shape` box/ellipsoid,
+`density` 0..1 /m, `albedo`, `edge_fade` 0..1, `height_falloff` 0..20),
 `audio_source` (`clip`: a project-relative file — absolute paths, `..`
 escapes, symlinks leading out of the project and non-regular files are
 refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;

@@ -3,7 +3,8 @@
 //   sky-view LUT update, HDRI bake or dynamic IBL step, wind field, GBuffer,
 //   terrain, grass, background velocity, Hi-Z, cascaded shadows (GPU fit +
 //   cascades), GTAO, screen-space reflections, light culling, cloud shadow
-//   map, lighting, transparent, particles, reflection colour copy (all at
+//   map, lighting, volumetrics (aerial perspective, clouds, fog), transparent,
+//   particles, reflection colour copy (all at
 //   the render extent), upscaler (render -> display extent), depth of field,
 //   motion blur (R20, frame_post.cpp), bloom, exposure, tonemap / grade,
 //   present copy, editor UI; GPU skinning is recorded before the graph
@@ -350,6 +351,11 @@ bool FrameRenderer::record(const FrameInputs& in) {
             std::fprintf(stderr, "[warn] sky-view update: %s\n", r.error().message.c_str());
         }
     }
+    // R13.4: this frame's cloud layer (the sky, its shadows and the probe).
+    const engine::renderer::CloudSettings clouds = current_clouds();
+    if (volumetrics_) {
+        volumetrics_->begin_frame(clouds, fs.has_weather, cam.position, sun_to, in.registry);
+    }
     const EnvironmentMaps environment = add_environment(graph, sun_to);
 
     // R23.2: this frame's budget of dynamic-mesh uploads (drawn from the
@@ -465,7 +471,6 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // R13.2: the rain-occlusion map (covered ground stays dry), puddle
     // ripples and the lightning flash (precipitation_runtime.cpp). Before
     // GTAO, which reads the map to skip occluders buried in lying snow.
-    const engine::renderer::CloudSettings clouds = current_clouds();
     const engine::renderer::WeatherSurfaces surfaces = engine::renderer::WeatherSurfaces::from(
         fs.weather,
         in.terrain != nullptr ? in.terrain_snowline : engine::renderer::k_no_snowline_m);
@@ -514,9 +519,11 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // R13.1: with weather, the cloud shadow map (one compute pass; the
     // lighting pass samples it). Needs the atmosphere's cloud layer.
     engine::renderer::CloudShadowMap cloud_shadow{};
-    if (fs.has_weather && atmosphere_ && clouds.enabled && clouds.shadows &&
+    if (fs.has_weather && atmosphere_ && volumetrics_ && clouds.enabled && clouds.shadows &&
         fr.cloud_shadow.valid()) {
-        if (auto m = fr.cloud_shadow.add_to_graph(graph, sun_to, cam.position, clouds)) {
+        if (auto m = fr.cloud_shadow.add_to_graph(graph, sun_to, cam.position,
+                                                  volumetrics_->cloud_layer(),
+                                                  volumetrics_->noise())) {
             cloud_shadow = *m;
         } else {
             std::fprintf(stderr, "[warn] cloud shadow map: %s\n", m.error().message.c_str());
@@ -534,13 +541,18 @@ bool FrameRenderer::record(const FrameInputs& in) {
     auto hdr = fr.lighting.add_to_graph(graph, *gbuffer, render_extent, fs.light,
                                         fs.jittered_inv_vp, cam.position, occlusion, clustered,
                                         /*enable_sky=*/true, ibl_views, atmos_skyview(),
-                                        atmos_transmittance(), clouds, tuning);
+                                        atmos_transmittance(), tuning);
     if (!hdr) {
         std::fprintf(stderr, "[fatal] lighting pass: %s\n", hdr.error().message.c_str());
         return false;
     }
-    // R22.2.1: the stars over the sky, before anything blends over it.
-    add_star_field(graph, in, *gbuffer, *hdr, clouds);
+    // R22.2.1: the stars over the sky, before anything blends over it (the
+    // volumetrics composite below covers them with the clouds).
+    add_star_field(graph, in, *gbuffer, *hdr);
+    // R13.3 / R13.4: aerial perspective, volumetric clouds and fog over the
+    // lit image (frame_volumetrics.cpp), before the transparents.
+    add_volumetrics(graph, fs, cam, *gbuffer, *hdr, occlusion.shadows, cloud_shadow, clustered,
+                    ibl_views, in.registry);
     // Forward-blend transparent geometry over the lit HDR, depth-tested
     // against the opaque GBuffer depth.
     if (!fs.transparent_draws.empty()) {
