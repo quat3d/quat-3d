@@ -66,13 +66,16 @@ struct HeightSample {
     std::uint32_t bits;
 };
 constexpr HeightSample k_heights[] = {
-    {13.3, 0, 0x3f6a5472U},          {13.3, 1, 0x3fa2d5dfU},          {13.3, 2, 0x3fa5b7bfU},
-    {13.3, 3, 0xbf483613U},          {1.0e6 + 0.125, 0, 0xbd34cd01U}, {1.0e6 + 0.125, 1, 0xbecb884cU},
-    {1.0e6 + 0.125, 2, 0xbd90f5ecU}, {1.0e6 + 0.125, 3, 0x3e5fcb14U},
+    {13.3, 0, 0x3f6a5472U},          {13.3, 1, 0x3fa24e24U},          {13.3, 2, 0x3fa7361aU},
+    {13.3, 3, 0xbf3e7cb6U},          {1.0e6 + 0.125, 0, 0xbd34cd01U}, {1.0e6 + 0.125, 1, 0xbecb9e05U},
+    {1.0e6 + 0.125, 2, 0xbd878e1eU}, {1.0e6 + 0.125, 3, 0x3e627268U},
 };
 
+// Probe points with exactly representable products: the test itself builds
+// with FP contraction (arm64 clang fuses a * b - c), and an exact product
+// rounds the same fused or not.
 glm::vec2 probe(int i) {
-    return {static_cast<float>(i) * 17.3F - 200.0F, static_cast<float>(i * i) * 0.9F - 77.0F};
+    return {static_cast<float>(i) * 17.25F - 200.0F, static_cast<float>(i * i) * 0.875F - 77.0F};
 }
 
 TEST(OceanGolden, SpotValuesAreBitIdentical) {
@@ -126,7 +129,7 @@ TEST(OceanGolden, HeightsAreBitIdentical) {
         }
     }
     std::printf("[ocean] heights golden 0x%016llx\n", static_cast<unsigned long long>(f.h));
-    EXPECT_EQ(f.h, 0x8920e6e59268382eULL) << std::hex << "actual 0x" << f.h;
+    EXPECT_EQ(f.h, 0xa46bb5d342ae88a1ULL) << std::hex << "actual 0x" << f.h;
 }
 
 TEST(OceanGolden, BuoyancyCascadesLeaveOutCentimetreWaves) {
