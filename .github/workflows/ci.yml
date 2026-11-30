@@ -800,7 +800,13 @@ jobs:
       - name: Merge the shards
         run: |
           mkdir -p shards
-          scripts/ci-screenshots-merge.sh screenshots shards/* || true
+          # download-artifact unpacks a lone matching artifact straight into
+          # shards/ (no shards/<name>/ folder): the PR tier's single shard.
+          if [ -f shards/results.tsv ]; then
+            scripts/ci-screenshots-merge.sh screenshots shards || true
+          else
+            scripts/ci-screenshots-merge.sh screenshots shards/* || true
+          fi
           if [ -f screenshots/summary.md ]; then cat screenshots/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Upload screenshots
