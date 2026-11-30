@@ -10,11 +10,13 @@
 //
 // The puddle height field is in [0, 1]: lower values fill first, and the
 // weather's water level (WeatherSurfaces::puddle_level, 0 .. 0.45) floods
-// everything below it. On terrain, water collects where it would (Lagarde,
-// "Water drop 2a - Dynamic rain and its effects", 2013: accumulation follows
-// the ground's shape): in hollows (the terrain attributes' concavity, R26.1)
-// and along drainage lines (their flow accumulation, multiple-flow-direction
-// after Freeman 1991). Low-amplitude metre-scale noise only breaks up the
+// everything below it: Lagarde's accumulated water, "Water drop 3b -
+// Physically based wet surfaces" (2013), where a height map below the flood
+// level becomes a puddle. On terrain that height comes from where water
+// would collect: in hollows (the terrain attributes' concavity, R26.1) and
+// along drainage lines (their flow accumulation, multiple-flow-direction
+// after Freeman, "Calculating catchment area with divergent flow based on a
+// regular grid", 1991). Low-amplitude metre-scale noise only breaks up the
 // shoreline. Off the terrain (placed meshes: a porch path) no shape is known
 // and the R13.1 value-noise field stands: puddles grouped in ~10 m patches.
 //

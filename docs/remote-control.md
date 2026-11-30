@@ -648,7 +648,7 @@ Fields:
 | `precipitation` | [0, 1] | 0 dry, 1 downpour or blizzard |
 | `precipitation_type` | `"rain"` \| `"snow"` | what falls; near freezing (about -2..+6 C) the other phase mixes in (sleet, Dai 2008) |
 | `lightning` | [0, 1] | thunderstorm activity: 1 = about 12 strikes a minute within 4 km |
-| `wetness` | [0, 1] | surface wetness; puddles on flat ground from about 0.55 |
+| `wetness` | [0, 1] | surface wetness; puddles on flat ground from about 0.55 (on terrain they collect in hollows and drainage lines first, and grass gives way to them) |
 | `snow` | [0, 1] | snow lying on upward-facing surfaces |
 | `temperature_c` | [-40, 45] C | snow settles at or below 1 C and melts above 0 C |
 | `accumulate` | bool | let rain, snowfall, melt and drying evolve `wetness` / `snow` over simulated time |
