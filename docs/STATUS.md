@@ -80,7 +80,7 @@ Merge rule: CI green on every OS, no open blocking review, renders checked numer
 | #283 | `claude/release-v0.3.0` | v0.3.0 notes, changelog, version bumps | Reviewed (no blockers); auto-merge on; then dry run + owner's tag |
 | #274 | `feat/r26-4-aerial-perspective` | #271 ambient estimate from the live atmosphere; vista.json deck at 3.2 km | Review fixes pushed as 992bd31e (continuity test, read after fence); delta re-review + CI pending; queue after the tag. Its worker can't write to the renamed repo: the orchestrator applies its patches |
 | #281 | `feat/ci-split-270` | #270 split the full-tier Linux CI job | Ready; ci:full run 27 min (was ~2 h); in review; **queue after the v0.3.0 tag** |
-| #282 | `feat/r16-1-fft-ocean` | R16.1 FFT ocean (JONSWAP), shading, Jolt buoyancy, MCP | Draft; CPU reference, GPU sim (matches CPU to 1.8 mm), CDLOD sea surface and shading pushed; next: cross-OS deterministic reference + golden test, buoyancy worker thread, coastline scene |
+| #282 | `feat/r16-1-fft-ocean` | R16.1 FFT ocean (JONSWAP), shading, Jolt buoyancy, MCP | Draft at 8470003b: CPU reference bit-identical across OSes (det_math), GPU sim matches it, CDLOD sea, shading, buoyancy prefetch thread (0.22 ms/tick for 10 boats), `ocean-coast` scene; next: CI render diff, review |
 | #285 | `feat/r15-1-gi-probes` | R15.1 GI tier 0: radiance-cache interface + DDGI probe volume, voxel + DDA tracer, `gi` settings + MCP, gi-room scene | Draft; core done and tested (closed box 0.25 % of outside light); the orchestrator's 6 notes are the Handoff's next steps; default off (~280 ms/frame on lavapipe) |
 | #286 | `feat/mcp-parity-275-276-278` | MCP parity: `scene.duplicate` (#275), `input.inject_device` (#276), `asset.list` (#278) | Draft; one commit per issue; check-compile + quat-mcp checks local; GoogleTest suites CI-only |
 
@@ -106,7 +106,7 @@ Merge rule: CI green on every OS, no open blocking review, renders checked numer
 | Reviewer #281 | `session_012i2vyVcDQpmRDAh9rkCxvY` | |
 | Scanner / Visual QA | `session_012i2vyTyubF5jNPBRKmpzez` / `session_012i2vyTWnw2oHFrqz3i4TDu` | created before the repo move: cannot write to quat3d/quat-3d, so they send findings to the orchestrator, which files them |
 
-**Durability rule (owner, 2026-11-30):** usage can hit 100 % at any time and the owner must be able to continue from a new account with only GitHub. Workers commit and push WIP (compiling) at every step and at least every ~30 min, and keep their PR body's Handoff section current after every push. The orchestrator keeps this file current in a docs PR.
+**Durability rule (owner, 2026-11-30):** usage can hit 100 % at any time and the owner must be able to continue from a new account with only GitHub. Workers commit and push WIP (compiling) at every step and at least every ~30 min, and keep their PR body's Handoff section current after every push. While a PR's CI run must finish (a PR push cancels it), WIP goes to `feat/<id>-wip` (no PR, so no CI), and the PR body's Handoff names its head; the orchestrator deletes `-wip` branches after merge. The orchestrator keeps this file current in a docs PR.
 
 ## cozy-builder (`quat3d/cozy-builder`, tools still reach it as `tomerab1/cozy-builder`)
 
