@@ -421,7 +421,8 @@ JSON-RPC over loopback TCP to the engine.
     grid's range; Hillaire 2020's aerial perspective volume on opaque
     pixels and clouds; the `fog_volume` codec, Inspector and remote/MCP
     docs. Volumes are frustum- and range-culled on the CPU and the nearest
-    64 kept. Remaining: fog on transparents and particles, and binning the
+    64 kept. Transparents and particles read the fog and aerial perspective
+    since #178 (R27.4). Remaining: binning the
     volumes into the clustered grid (or per-tile lists) so a froxel tests
     only its cluster's volumes.
   - [x] **R13.4 Volumetric clouds v2** *(owner request: "clouds are nice but

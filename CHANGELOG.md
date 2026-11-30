@@ -33,6 +33,7 @@ Behaviour changes:
 | Sky, aerial perspective and fog seen from a fixed 200 m | Seen from world y + `atmosphere.world_origin_altitude_m` (default 200 m); #178 | A camera at y = 0 is unchanged. Elevated cameras see the horizon dip and haze from their own height; set `world_origin_altitude_m` to place world y = 0 elsewhere |
 | Terrain drawn with per-tile chunks | CDLOD terrain that needs `shaderSampledImageArrayNonUniformIndexing` (NVIDIA, AMD, Intel, Mesa and MoltenVK have it); #183 | Without the feature no terrain is drawn; a fallback is ROADMAP R27.2.5 |
 | No pipeline cache on disk | The Vulkan pipeline cache is saved per GPU and driver in the user cache directory; #245 | `QUAT_PIPELINE_CACHE=0` turns it off; `QUAT_PIPELINE_CACHE_DIR` (absolute) moves it |
+| Linux window class set by SDL's default | The Wayland app_id and X11 WM_CLASS are `quat-3d`, or the game's `game.json` id in a game; #239 | Window-manager rules that matched the old class need the new one |
 
 ### v0.2.0
 
