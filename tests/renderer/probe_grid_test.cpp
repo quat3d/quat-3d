@@ -246,7 +246,7 @@ TEST(ProbeGrid, GpuConstantsCarryTheCascadeAndRestart) {
     EXPECT_EQ(glm::ivec3(c.levels[0].base), now.levels[0].base);
     EXPECT_EQ(glm::ivec3(c.levels[0].prev_base), before.levels[0].base);
     EXPECT_EQ(c.levels[0].prev_base.w, 0);
-    EXPECT_FLOAT_EQ(c.levels[0].spacing.y, 0.2F); // normal bias 0.1 spacing
+    EXPECT_FLOAT_EQ(c.levels[0].spacing.y, 0.5F); // normal bias 0.25 spacing
     EXPECT_FLOAT_EQ(c.levels[1].spacing.x, 4.0F);
     EXPECT_FLOAT_EQ(c.levels[1].spacing.z, 1.2F); // view bias 0.3 spacing
     EXPECT_FLOAT_EQ(c.blend.y, 1.0F);

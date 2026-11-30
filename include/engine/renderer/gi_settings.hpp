@@ -31,7 +31,11 @@ struct GiSettings {
     float intensity = 1.0F; // multiplies the indirect diffuse light
     // Shading-point offsets before the probe lookup, in probe spacings:
     // along the surface normal and toward the viewer (DDGI's surface bias).
-    float normal_bias = 0.1F;
+    // The normal bias must exceed the tier-0 tracer's hit-distance error
+    // (up to half a voxel, a sixth of a spacing): below it, floor points
+    // under a probe relocated just above the floor read as occluded and show
+    // dark marks (gi-room, PR #285).
+    float normal_bias = 0.25F;
     float view_bias = 0.3F;
     // Move probes out of geometry and away from nearby walls (Majercik 2021).
     bool  relocation = true;
