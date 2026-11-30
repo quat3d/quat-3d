@@ -48,9 +48,19 @@ foreach(required
         share/quat3d/scripts/make-icns.sh
         share/quat3d/packaging/game
         # The quat-3d icon set games' bundles default to (#236).
-        share/quat3d/assets/branding/png/quat-3d-1024.png)
+        share/quat3d/assets/branding/png/quat-3d-1024.png
+        # The list of the engine's runtime data (#260), checked below.
+        lib/cmake/quat3d/Quat3dRuntimeData.cmake)
     if(NOT EXISTS "${PREFIX}/${required}")
         message(FATAL_ERROR "the installed SDK lacks ${required}")
+    endif()
+endforeach()
+# The engine's runtime data (#260): the star catalogue with its licence
+# record, and the rest of the list, in the SDK's data root.
+include("${SOURCE_DIR}/cmake/Quat3dRuntimeData.cmake")
+foreach(file IN LISTS QUAT3D_RUNTIME_DATA)
+    if(NOT EXISTS "${PREFIX}/share/quat3d/${file}")
+        message(FATAL_ERROR "the installed SDK lacks the engine runtime data share/quat3d/${file}")
     endif()
 endforeach()
 file(GLOB cook "${PREFIX}/bin/quat-cook*")

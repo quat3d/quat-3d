@@ -59,7 +59,7 @@ tree nor the build tree.
 | `lib/cmake/quat3d/` | `quat3dConfig.cmake`, `quat3dConfigVersion.cmake`, `quat3dTargets*.cmake`, `quat3d-toolchain.cmake`, `Quat3dGame.cmake`, `Quat3dToolchainCheck.cmake` |
 | `bin/` | `quat-cook`, `quat-pack`, `quat-player` and `quat-player-shipping` (P4: run and package a data-plus-Lua game), `slangc` (plus Slang's DLLs on Windows), `quat-mcp` (release archives), and the dependency DLLs on Windows |
 | `deps/` | the release half of the vcpkg tree the engine was built with: every library the engine links, plus GoogleTest. A game never runs vcpkg |
-| `share/quat3d/` | a data root: `cooked/shaders/` (the engine's shaders), `assets/shaders/lib/*.slang` (the modules material shaders import), `assets/fonts/` (the editor's fonts and icons), plus licences: `LICENSE` and the `THIRD_PARTY_NOTICES.md` that `quat-pack` copies into every game package (#122). It is also `quat-pack`'s engine root (`scripts/package-release.sh`, `scripts/smoke-test-package.sh`, `packaging/`), which `bin/quat-pack` finds on its own |
+| `share/quat3d/` | a data root: `cooked/shaders/` (the engine's shaders), `assets/shaders/lib/*.slang` (the modules material shaders import), `assets/fonts/` (the editor's fonts and icons), the engine's runtime data (`assets/sky/`, `assets/audio/weather/`: see `quat_add_game` below), plus licences: `LICENSE` and the `THIRD_PARTY_NOTICES.md` that `quat-pack` copies into every game package (#122). It is also `quat-pack`'s engine root (`scripts/package-release.sh`, `scripts/smoke-test-package.sh`, `packaging/`), which `bin/quat-pack` finds on its own |
 
 ## Using it
 
@@ -112,7 +112,13 @@ data from (`assets/` next to `cooked/shaders/`):
 - the SDK's `cooked/shaders/`;
 - your `MATERIALS` cooked into `cooked/shaders/materials/`;
 - the SDK's `assets/fonts/`;
-- your `ASSETS`.
+- the engine's runtime data (#260): the files the engine itself loads from
+  `assets/` whatever the game is, such as the star catalogue
+  `assets/sky/bright_stars.qsc` with its licence record. The list is
+  `lib/cmake/quat3d/Quat3dRuntimeData.cmake` (`QUAT3D_RUNTIME_DATA`); the SDK
+  installs them into `share/quat3d/assets/`, and `quat-pack` stages them into
+  every package. Don't copy them yourself;
+- your `ASSETS` (a file at the same path as engine data replaces it).
 
 On Windows it also copies the dependency DLLs; call
 `quat_copy_runtime_dlls(<target>)` to do the same for your test executables.
@@ -218,7 +224,7 @@ warnings as errors. `public_headers_self_contained` enforces that.
   - Where feasible, the old name lives on as
     `[[deprecated("use X; removed in 0.(N+1)")]]` for one minor release.
   - `quat3dConfigVersion.cmake` uses **SameMinorVersion**:
-    `find_package(quat3d 0.4)` accepts only 0.4.x. Under 0.x a minor
+    `find_package(quat3d 0.N)` accepts only 0.N.x. Under 0.x a minor
     release is the unit of API change, so accepting 0.5 for a game written
     against 0.4 would trade a clear configure-time refusal for compile or
     link errors (`sdk_config_refusal_version` tests that refusal).

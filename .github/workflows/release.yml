@@ -53,6 +53,12 @@ jobs:
         shell: bash
         run: bash scripts/release-notes.sh "$GITHUB_REF_NAME" > /dev/null
 
+      # Every version string must be the tag's (#252): CMakeLists.txt, vcpkg.json,
+      # quat-mcp, the sample games' game.json (they name their archives).
+      - name: Versions match the tag
+        if: github.ref_type == 'tag' && runner.os == 'Linux'
+        run: python3 -I scripts/check-versions.py --expect "$GITHUB_REF_NAME"
+
       # Every archive ships THIRD_PARTY_NOTICES.md: its summary must list every
       # vcpkg dependency, FetchContent package and font (as in CI).
       - name: Third-party notices
@@ -175,7 +181,8 @@ jobs:
           ARCHIVE: ${{ steps.package-game.outputs.archive }}
         run: |
           bash scripts/smoke-test-package.sh "$ARCHIVE" "$RUNNER_TEMP/game smoke ü 画" \
-            --exe coin-collector --expect "[game] start scene loaded"
+            --exe coin-collector --expect "[game] start scene loaded" \
+            --expect "[info] star field:"
 
       - name: Upload package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

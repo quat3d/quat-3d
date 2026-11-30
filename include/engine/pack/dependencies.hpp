@@ -2,8 +2,11 @@
 
 // Which files a game ships (ROADMAP P4) — collected by following references,
 // not by globbing the project:
-//   game.json             the project itself, its start scene and icon
-//   content roots         shipped whole (files only a running script finds)
+//   game.json             the project itself and every path it names
+//                         (project::project_paths: start scene, icon, the
+//                         format-2 mcp folder, content roots), the same list
+//                         the player's boot check reads (#261)
+//   content roots, mcp    shipped whole (files only a running script finds)
 //   scenes                start scene + scene files under content roots,
 //                         decoded with the scene codec (scene_references.hpp):
 //                         glTF models, audio clips, scripts
