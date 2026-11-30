@@ -199,6 +199,10 @@ endif()
 if(Python3_Interpreter_FOUND)
     add_test(NAME branding_icons
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/gen-branding-icons.py --check)
+    # The checker itself, on every OS: a non-ASCII path through a cp1252
+    # stdout (Windows CI's pipes) must not crash it.
+    add_test(NAME exe_icon_check_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-exe-icon.py --self-test)
     # Windows: the executables embed the icon (packaging/windows/quat-3d.rc.in).
     if(WIN32)
         add_test(NAME exe_icon_resource

@@ -164,7 +164,9 @@ icon_checks() {
     [ "$engine_pkg" = 1 ] || return 0
     local py=python3
     command -v "$py" > /dev/null || py=python
-    "$py" -I "$(dirname "$0")/check-exe-icon.py" "$dir/$exe.exe"
+    # UTF-8 mode: $dir is non-ASCII in the release smoke test, and a pipe's
+    # default encoding on Windows is the ANSI code page.
+    "$py" -I -X utf8 "$(dirname "$0")/check-exe-icon.py" "$dir/$exe.exe"
     ;;
   *linux-x64.tar.gz)
     [ "$engine_pkg" = 1 ] || return 0
