@@ -293,7 +293,7 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     irr_db->write_sampler(2, out.sampler_.handle());
     irr_db->write_storage_image(3, out.sky_irradiance_view_.handle(), gen);
 
-    auto readback = AtmosphereAmbientReadback::create(device, allocator);
+    auto readback = AtmosphereAmbientReadback::create(allocator);
     if (!readback) return std::unexpected(readback.error());
     out.ambient_readback_ = std::make_unique<AtmosphereAmbientReadback>(std::move(*readback));
     out.ambient_readback_->request();
@@ -311,7 +311,7 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     });
     if (!baked) return std::unexpected(baked.error());
     out.baked_medium_ = medium;
-    out.poll_ambient_table();
+    out.take_completed_ambient(); // the blocking submit waited its fence
     return out;
 }
 
@@ -441,7 +441,6 @@ std::expected<void, core::Error> AtmospherePass::ensure_skyview(const glm::vec3&
     db->write_sampled_image(4, sky_irradiance_view_.handle(), ro);
     const SkyViewPush push = make_push(sun, lights, view);
     if (rebake && ambient_readback_) ambient_readback_->request();
-    poll_ambient_table(); // a graph read-back still in flight lands first
     auto submitted = submit_blocking(*device_, [&](VkCommandBuffer cmd) {
         if (rebake) {
             record_static_bake(cmd, transmittance_db_, multiscatter_db_, sky_irradiance_db_,
@@ -453,7 +452,17 @@ std::expected<void, core::Error> AtmospherePass::ensure_skyview(const glm::vec3&
         }
     });
     if (!submitted) return std::unexpected(submitted.error());
-    poll_ambient_table();
+    // The waited fence covers every earlier submission on the queue too: a
+    // graph copy still pending (of an older bake) has completed. Take it,
+    // then copy this bake's LUTs if that one was in the way.
+    take_completed_ambient();
+    if (ambient_readback_ && ambient_readback_->wants_record()) {
+        auto copied = submit_blocking(*device_, [&](VkCommandBuffer cmd) {
+            ambient_readback_->record(cmd, transmittance_.handle(), sky_irradiance_.handle());
+        });
+        if (!copied) return std::unexpected(copied.error());
+        take_completed_ambient();
+    }
 
     baked_medium_ = view.medium;
     skyview_sun_ = sun;
@@ -468,9 +477,13 @@ AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::
                                             const SkyLights& lights,
                                             const AtmosphereView& view) {
     const glm::vec3 sun = glm::normalize(sun_to);
-    poll_ambient_table();
+    // Once per frame, after the frame loop waited this slot's fence: the
+    // copy recorded frames_in_flight frames ago has completed.
+    if (ambient_readback_) {
+        if (auto table = ambient_readback_->poll_frame(frames_in_flight_)) ambient_table_ = *table;
+    }
     if (skyview_current(sun, lights, view)) {
-        add_ambient_readback(graph);
+        add_ambient_readback(graph); // a copy re-requested by an earlier bake
         return {};
     }
     const bool rebake = !same_static_medium(view.medium, baked_medium_);
@@ -504,8 +517,12 @@ AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::
                                medium, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
         record_skyview(ctx.cmd(), db_ring_[slot], &push);
+        // The LUT copy in the same pass, after the bake it reads.
+        if (ambient_readback_ && ambient_readback_->wants_record()) {
+            ambient_readback_->record(ctx.cmd(), transmittance_.handle(),
+                                      sky_irradiance_.handle());
+        }
     });
-    add_ambient_readback(graph); // after the rebake (declaration order)
 
     baked_medium_ = view.medium;
     skyview_sun_ = sun;
@@ -515,15 +532,15 @@ AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::
     return {};
 }
 
-void AtmospherePass::poll_ambient_table() {
+void AtmospherePass::take_completed_ambient() {
     if (!ambient_readback_) return;
-    if (auto table = ambient_readback_->poll()) ambient_table_ = *table;
+    if (auto table = ambient_readback_->poll_completed()) ambient_table_ = *table;
 }
 
 void AtmospherePass::add_ambient_readback(rhi::RenderGraph& graph) {
     if (!ambient_readback_ || !ambient_readback_->wants_record()) return;
-    // The LUTs are this pass's own images, outside the graph's tracking: the
-    // read-back carries its own barriers (as the bake does).
+    // No bake this frame (the LUTs are as an earlier frame left them): the
+    // copy stands alone and carries its own barriers, as the bake does.
     (void)graph.add_pass("atmosphere_ambient_readback", rhi::PassType::transfer)
         .execute([this](rhi::PassContext& ctx) {
             ambient_readback_->record(ctx.cmd(), transmittance_.handle(),

@@ -12,7 +12,6 @@
 #include <glm/gtc/packing.hpp>
 
 #include "engine/renderer/atmosphere_pass.hpp"
-#include "engine/rhi/device.hpp"
 
 namespace engine::renderer {
 
@@ -76,63 +75,26 @@ void copy_image(VkCommandBuffer cmd, VkImage image, VkExtent2D extent, VkBuffer 
 } // namespace
 
 std::expected<AtmosphereAmbientReadback, core::Error>
-AtmosphereAmbientReadback::create(const rhi::Device& device, rhi::GpuAllocator& allocator) {
+AtmosphereAmbientReadback::create(rhi::GpuAllocator& allocator) {
     AtmosphereAmbientReadback out;
     auto buffer = allocator.create_buffer(
         k_trans_bytes + k_sky_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_AUTO,
         VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
     if (!buffer) return std::unexpected(buffer.error());
     out.buffer_ = std::move(*buffer);
-    VkEventCreateInfo ei{};
-    ei.sType = VK_STRUCTURE_TYPE_EVENT_CREATE_INFO;
-    if (vkCreateEvent(device.handle(), &ei, nullptr, &out.done_) != VK_SUCCESS) {
-        return std::unexpected(core::Error{"atmosphere ambient readback: vkCreateEvent failed"});
-    }
-    out.device_ = device.handle();
     return out;
-}
-
-AtmosphereAmbientReadback::AtmosphereAmbientReadback(AtmosphereAmbientReadback&& other) noexcept
-    : device_(std::exchange(other.device_, VK_NULL_HANDLE)),
-      buffer_(std::move(other.buffer_)),
-      done_(std::exchange(other.done_, VK_NULL_HANDLE)),
-      requested_(std::exchange(other.requested_, false)),
-      pending_(std::exchange(other.pending_, false)) {}
-
-AtmosphereAmbientReadback&
-AtmosphereAmbientReadback::operator=(AtmosphereAmbientReadback&& other) noexcept {
-    if (this != &other) {
-        destroy();
-        device_ = std::exchange(other.device_, VK_NULL_HANDLE);
-        buffer_ = std::move(other.buffer_);
-        done_ = std::exchange(other.done_, VK_NULL_HANDLE);
-        requested_ = std::exchange(other.requested_, false);
-        pending_ = std::exchange(other.pending_, false);
-    }
-    return *this;
-}
-
-AtmosphereAmbientReadback::~AtmosphereAmbientReadback() { destroy(); }
-
-void AtmosphereAmbientReadback::destroy() {
-    // The owner (AtmospherePass) is destroyed after the device is idle.
-    if (done_ != VK_NULL_HANDLE) vkDestroyEvent(device_, done_, nullptr);
-    done_ = VK_NULL_HANDLE;
 }
 
 void AtmosphereAmbientReadback::record(VkCommandBuffer cmd, VkImage transmittance,
                                        VkImage sky_irradiance) {
-    if (done_ == VK_NULL_HANDLE || !wants_record()) return;
-    // The host reset the event in poll() (or it was never set) and nothing
-    // in flight signals it.
+    if (buffer_.handle() == VK_NULL_HANDLE || !wants_record()) return;
     image_barriers(cmd, transmittance, sky_irradiance, k_ro, k_src);
     copy_image(cmd, transmittance, k_trans, buffer_.handle(), 0);
     copy_image(cmd, sky_irradiance, k_sky, buffer_.handle(), k_trans_bytes);
     image_barriers(cmd, transmittance, sky_irradiance, k_src, k_ro);
 
-    // Copy writes -> host reads (a barrier: an event's own dependency may not
-    // name the host stage, VUID-vkCmdSetEvent2-dstStageMask-09392), then the
-    // event once everything before it (the copies) is done.
+    // Copy writes -> host reads. The host reads after the fence of this
+    // submission has been waited (poll_frame / poll_completed).
     VkMemoryBarrier2 to_host{};
     to_host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
     to_host.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
@@ -144,28 +106,25 @@ void AtmosphereAmbientReadback::record(VkCommandBuffer cmd, VkImage transmittanc
     visible.memoryBarrierCount = 1;
     visible.pMemoryBarriers = &to_host;
     vkCmdPipelineBarrier2(cmd, &visible);
-
-    VkMemoryBarrier2 all{};
-    all.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-    all.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    VkDependencyInfo signal{};
-    signal.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    signal.memoryBarrierCount = 1;
-    signal.pMemoryBarriers = &all;
-    vkCmdSetEvent2(cmd, done_, &signal);
+    frames_waited_ = 0;
     requested_ = false;
     pending_ = true;
 }
 
-std::optional<photometry::AmbientTable> AtmosphereAmbientReadback::poll() {
-    if (!pending_ || vkGetEventStatus(device_, done_) != VK_EVENT_SET) return std::nullopt;
+std::optional<photometry::AmbientTable>
+AtmosphereAmbientReadback::poll_frame(std::uint32_t frames_in_flight) {
+    if (!pending_) return std::nullopt;
+    if (++frames_waited_ < frames_in_flight) return std::nullopt;
+    return poll_completed();
+}
+
+std::optional<photometry::AmbientTable> AtmosphereAmbientReadback::poll_completed() {
+    if (!pending_) return std::nullopt;
     pending_ = false;
-    (void)vkResetEvent(device_, done_);
     if (auto inv = buffer_.invalidate_mapped(); !inv) {
-        requested_ = true; // copy again next frame
+        requested_ = true; // copy again
         return std::nullopt;
     }
-
     const auto* bytes = static_cast<const std::byte*>(buffer_.mapped());
     std::vector<glm::vec4> trans(k_trans_texels);
     for (std::size_t i = 0; i < trans.size(); ++i) {

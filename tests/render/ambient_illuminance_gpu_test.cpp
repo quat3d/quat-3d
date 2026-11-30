@@ -255,11 +255,14 @@ TEST(GpuAmbientIlluminance, LiveTableFollowsTheMedium) {
     EXPECT_NE(ph::dusk_weight(lux_live), ph::dusk_weight(lux_def));
 }
 
-TEST(GpuAmbientIlluminance, GraphRebakeLandsAFrameLate) {
+TEST(GpuAmbientIlluminance, GraphRebakeLandsWhenItsFrameSlotComesRound) {
     QUAT_REQUIRE_GPU(g);
     auto pass = r::AtmospherePass::create(g->device, g->allocator, g->cache, g->shader_dir);
     ASSERT_OK(pass);
+    pass->set_frames_in_flight(2);
     const ph::AmbientTable before = pass->ambient_table();
+    // One frame of the loop: add_skyview_update_to_graph after the slot's
+    // fence (here every frame is waited whole), then the graph.
     const auto frame = [&]() {
         engine::rhi::TransientImagePool pool(g->device, g->allocator);
         engine::rhi::RenderGraph graph(pool);
@@ -277,10 +280,59 @@ TEST(GpuAmbientIlluminance, GraphRebakeLandsAFrameLate) {
         }
         return true;
     };
-    frame(); // rebake + read-back recorded; nothing polled yet
-    EXPECT_TRUE(same(pass->ambient_table(), before))
-        << "the previous medium's table until the read-back is polled";
-    frame(); // polls the landed read-back (the sky view is current: no rebake)
-    EXPECT_FALSE(same(pass->ambient_table(), before));
+    frame(); // frame N: rebake + LUT copy in the rebake pass
+    EXPECT_TRUE(same(pass->ambient_table(), before)) << "frame N: the copy is in flight";
+    frame(); // N + 1: the other slot; N's fence not yet waited by the loop
+    EXPECT_TRUE(same(pass->ambient_table(), before)) << "frame N + 1: still the old table";
+    frame(); // N + 2: N's slot comes round (its fence waited): the copy is read
+    EXPECT_FALSE(same(pass->ambient_table(), before)) << "frame N + 2: the new medium's table";
     expect_table_is_the_luts(*g, *pass, pass->ambient_table());
+}
+
+// #271: the dusk weight is continuous across a re-bake. Over the dusk curve's
+// range (sun -8..+6 deg, the world clock's and the reference sun) a small
+// medium step (5 % more aerosols) moves the weight by no more than the curve's
+// slope allows for the illuminance it moves (|dw| <= |d log2 E| / the knees'
+// narrowest log2 span), and re-baking the same medium gives the same table,
+// bit for bit, so the weight does not move at all.
+TEST(GpuAmbientIlluminance, DuskWeightIsContinuousAcrossARebake) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::AtmospherePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(pass);
+    const r::AtmosphereView base;  // the default medium
+    r::AtmosphereSettings stepped_settings;
+    stepped_settings.mie_density = 1.05F;
+    r::AtmosphereView stepped;
+    stepped.medium = r::make_atmosphere_medium(stepped_settings);
+
+    ASSERT_OK(pass->ensure_skyview(k_sun, {}, base));
+    const ph::AmbientTable a = pass->ambient_table();
+    ASSERT_OK(pass->ensure_skyview(k_sun, {}, stepped)); // rebake
+    const ph::AmbientTable b = pass->ambient_table();
+    ASSERT_OK(pass->ensure_skyview(k_sun, {}, base)); // rebake back
+    const ph::AmbientTable a2 = pass->ambient_table();
+
+    const auto& k = ph::k_dusk_illuminance_lux;
+    const float span = std::min(std::log2(k[1] / k[0]), std::log2(k[3] / k[2]));
+    float worst = 0.0F;
+    for (const float intensity : {3.0F, ph::k_sun_reference_lux / ph::k_nits_per_unit}) {
+        for (float e = -8.0F; e <= 6.0F + 1e-3F; e += 0.25F) {
+            const ph::SunIllumination sun{e, intensity, true};
+            const float la = ph::estimate_ambient_illuminance_lux(sun, a);
+            const float lb = ph::estimate_ambient_illuminance_lux(sun, b);
+            const float dw = std::abs(ph::dusk_weight(lb) - ph::dusk_weight(la));
+            EXPECT_LE(dw, std::abs(std::log2(lb / la)) / span + 1e-6F)
+                << "sun " << e << " deg, intensity " << intensity;
+            worst = std::max(worst, dw);
+            EXPECT_EQ(ph::dusk_weight(ph::estimate_ambient_illuminance_lux(sun, a2)),
+                      ph::dusk_weight(la))
+                << "same medium re-baked: sun " << e << " deg";
+        }
+    }
+    EXPECT_LT(worst, 0.05F) << "a 5 % aerosol step moves the dusk weight by at most 0.05";
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        EXPECT_EQ(a2[i].sun_transmittance, a[i].sun_transmittance) << a[i].elevation_deg;
+        EXPECT_EQ(a2[i].sky_lux, a[i].sky_lux) << a[i].elevation_deg;
+    }
+    std::printf("[#271] 5 %% aerosol step: largest dusk-weight change %.4f\n", worst);
 }

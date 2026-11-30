@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <string>
@@ -107,12 +108,20 @@ public:
     [[nodiscard]] const AtmosphereMediumGpu& medium() const { return baked_medium_; }
     // The ambient illuminance table of this medium (#271): cooked on the host
     // from a read-back of the transmittance and sky-irradiance LUTs after
-    // every bake (photometry::cook_ambient_table). Ready at create() and
-    // after ensure_skyview(); after a graph rebake the read-back lands a frame
-    // or two later (add_skyview_update_to_graph polls it), and until then
-    // this is the previous medium's table. For photometry::
+    // every bake (photometry::cook_ambient_table), read once the submission
+    // holding the copy has completed. Ready when create() returns, and when
+    // ensure_skyview() returns (it also takes a graph read-back still in
+    // flight: its waited fence covers earlier submissions). After a graph
+    // rebake it lands frames_in_flight frames later, when that frame's slot
+    // comes round again (add_skyview_update_to_graph polls it), and until
+    // then this is the previous medium's table. For photometry::
     // estimate_ambient_illuminance_lux (the exposure's dusk curve).
     [[nodiscard]] const photometry::AmbientTable& ambient_table() const { return ambient_table_; }
+    // The frame loop's frames in flight (default 2): a graph read-back is read
+    // that many add_skyview_update_to_graph calls later. The loop must call
+    // add_skyview_update_to_graph once per frame, after waiting the fence of
+    // the slot it records.
+    void set_frames_in_flight(std::uint32_t frames) { frames_in_flight_ = frames < 1 ? 1 : frames; }
     // The view radius (km) the sky-view LUT was computed from (R27.4): every
     // consumer samples it with this radius (lib/atmosphere.slang
     // sample_skyview's `view_r`) so its horizon row is the LUT's horizon.
@@ -169,6 +178,7 @@ private:
     // #271: the LUTs' read-back for the ambient table, and the table.
     std::unique_ptr<AtmosphereAmbientReadback> ambient_readback_;
     photometry::AmbientTable ambient_table_ = photometry::default_ambient_table();
+    std::uint32_t frames_in_flight_ = 2;
 
     [[nodiscard]] bool skyview_current(const glm::vec3& sun, const SkyLights& lights,
                                        const AtmosphereView& view) const;
@@ -177,9 +187,10 @@ private:
                             const rhi::DescriptorBuffer& ms_db, const rhi::DescriptorBuffer& irr_db,
                             const AtmosphereMediumGpu& medium, VkImageLayout from) const;
     void record_skyview(VkCommandBuffer cmd, const rhi::DescriptorBuffer& db, const void* push) const;
-    // #271: takes a landed LUT read-back into ambient_table_, and declares the
-    // next read-back pass when a bake asked for one.
-    void poll_ambient_table();
+    // #271: takes a completed LUT read-back (after a waited blocking submit)
+    // into ambient_table_; declares a stand-alone read-back pass when an
+    // earlier bake's copy is still wanted.
+    void take_completed_ambient();
     void add_ambient_readback(rhi::RenderGraph& graph);
 
     // Per-frame update descriptors, ring-buffered past frames-in-flight (2).
