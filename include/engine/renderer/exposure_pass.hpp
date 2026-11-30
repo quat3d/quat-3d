@@ -92,6 +92,10 @@ struct ExposureMetering {
     // (photometry::estimate_ambient_illuminance_lux) drives the dusk
     // compensation. Default: no sun.
     photometry::SunIllumination sun;
+    // The ambient table of the atmosphere that draws the sky (#271:
+    // AtmospherePass::ambient_table(), cooked from its live LUTs), or null
+    // for the default medium's. Not owned; read during add_to_graph only.
+    const photometry::AmbientTable* ambient_table = nullptr;
     float min_ev100      = -14.0F;
     float max_ev100      = 20.0F;
     float low_percent    = 0.10F;

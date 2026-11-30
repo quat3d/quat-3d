@@ -275,7 +275,10 @@ ExposurePass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr, VkE
                      hp.weight_one,
                      std::clamp(finite_or(metering.dusk_compensation_ev, 0.0F), -3.0F, 0.0F) *
                          photometry::dusk_weight(
-                         photometry::estimate_ambient_illuminance_lux(metering.sun))};
+                         metering.ambient_table != nullptr
+                             ? photometry::estimate_ambient_illuminance_lux(
+                                   metering.sun, *metering.ambient_table)
+                             : photometry::estimate_ambient_illuminance_lux(metering.sun))};
 
     graph.add_pass("exposure", rhi::PassType::compute)
         .reads(hdr, rhi::ResourceUsage::sampled_compute)

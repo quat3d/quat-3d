@@ -166,7 +166,12 @@ check:
   multi-scattering / sky-irradiance bakes or the `atmosphere` group's
   defaults, then check `photometry::k_dusk_illuminance_lux` (its knees are
   this table's values at -8, -6, 0 and +6 deg;
-  `AmbientIlluminance.DuskKneesAreTheReferenceSunsLandmarks`).
+  `AmbientIlluminance.DuskKneesAreTheReferenceSunsLandmarks`). At run time
+  the renderer does not read this table: `AtmospherePass` cooks one from its
+  own LUTs after every bake (`photometry::cook_ambient_table`, the function
+  the cook test prints with; #271), so a tuned `atmosphere` medium is
+  followed. `k_atmosphere` is the default medium's, the deterministic
+  reference for tests and callers without a renderer.
 
 
 ## Script hot reload
