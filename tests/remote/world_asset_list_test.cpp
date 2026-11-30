@@ -98,7 +98,10 @@ TEST_F(AssetList, ListsEveryKindUnderTheAssetRoots) {
 TEST_F(AssetList, FiltersByKindFolderAndGlob) {
     const auto paths = [this](const Json& params) {
         Json list = Json::array();
-        for (const Json& a : ok("asset.list", params)["assets"]) list.push_back(a["path"]);
+        // Keep the reply alive: a range-for over ok(...)["assets"] would
+        // dangle (temporary lifetime extension there is C++23, P2718).
+        const Json out = ok("asset.list", params);
+        for (const Json& a : out["assets"]) list.push_back(a["path"]);
         return list;
     };
     EXPECT_EQ(paths({{"kind", "model"}}),
