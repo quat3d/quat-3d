@@ -42,7 +42,7 @@ Decisions already made:
 
 - **v0.1.0** on `b6741a5`; **v0.2.0** on `8cbfa4d7`, published 2026-11-29 17:49 UTC (9 archives). cozy-builder pins v0.2.0.
 - A stray `V0.2.0` tag (capital V) points at the same commit; the owner deletes it.
-- **v0.3.0: release PR #283 is in review/queue** (notes, changelog, version bumps; reviewed, auto-merge on). #256 merged as `8d19da80`, #273 merged. After #283 lands: run `release.yml` on master (dry run), then **the owner tags #283's merge commit** `v0.3.0`.
+- **v0.3.0: release PR #283 merged as `8b4a1510`** (notes, changelog, version bumps). The release dry run (`release.yml` dispatched on branch `claude/release-v0.3.0-dryrun` = `8b4a1510`, run 46419924924) is running. When it is green, **the owner tags `8b4a1510` as `v0.3.0`**. #274 landed on top as `0b93dfd4` and is not in the release.
   - The release dry run on master `1be5dab8` was green on all three OSes, with all 9 archives uploaded by upload-artifact v7.
   - The Windows smoke test passes again (#269).
   - #266's star-field check passed on every OS in a verify run.
@@ -57,6 +57,7 @@ Decisions already made:
   - #181 vista terrain (R27.1);
   - #169 precipitation;
   - #214 exposure key / dusk compensation;
+  - #283 v0.3.0 notes and version bumps; #274 (#271) ambient estimate from the live atmosphere;
   - #178 R27.4 aerial perspective at range + height fog;
   - #263 lightning strike requests in the registry context.
 - **SDK and packaging:**
@@ -77,17 +78,15 @@ Merge rule: CI green on every OS, no open blocking review, renders checked numer
 
 | PR | Branch | What | State |
 |---|---|---|---|
-| #283 | `claude/release-v0.3.0` | v0.3.0 notes, changelog, version bumps | Reviewed (no blockers); auto-merge on; then dry run + owner's tag |
-| #274 | `feat/r26-4-aerial-perspective` | #271 ambient estimate from the live atmosphere; vista.json deck at 3.2 km | Review fixes pushed as 992bd31e (continuity test, read after fence); delta re-review + CI pending; queue after the tag. Its worker can't write to the renamed repo: the orchestrator applies its patches |
-| #281 | `feat/ci-split-270` | #270 split the full-tier Linux CI job | Ready; ci:full run 27 min (was ~2 h); in review; **queue after the v0.3.0 tag** |
+| #281 | `feat/ci-split-270` | #270 split the full-tier Linux CI job | Reviewed, ci:full 25.5 min (was ~2 h); queued 2026-11-30 12:35 |
 | #282 | `feat/r16-1-fft-ocean` | R16.1 FFT ocean (JONSWAP), shading, Jolt buoyancy, MCP | Draft at 8470003b: CPU reference bit-identical across OSes (det_math), GPU sim matches it, CDLOD sea, shading, buoyancy prefetch thread (0.22 ms/tick for 10 boats), `ocean-coast` scene; next: CI render diff, review |
 | #285 | `feat/r15-1-gi-probes` | R15.1 GI tier 0: radiance-cache interface + DDGI probe volume, voxel + DDA tracer, `gi` settings + MCP, gi-room scene | Draft; core done and tested (closed box 0.25 % of outside light); the orchestrator's 6 notes are the Handoff's next steps; default off (~280 ms/frame on lavapipe) |
 | #286 | `feat/mcp-parity-275-276-278` | MCP parity: `scene.duplicate` (#275), `input.inject_device` (#276), `asset.list` (#278) | Draft; one commit per issue; check-compile + quat-mcp checks local; GoogleTest suites CI-only |
 
 ## Next steps
 
-1. **Release v0.3.0:** land #283 → `release.yml` dry run on master → owner tags.
-2. **After the tag:** queue #281 (measure the queue run), then #274 once its renders and review are clean.
+1. **Release v0.3.0:** the dry run on `8b4a1510` → owner tags `8b4a1510` `v0.3.0`; then delete `claude/release-v0.3.0-dryrun`.
+2. **#281** is queued; send its queue-run timings to its worker. #274 merged (follow-ups in #288).
 3. **v0.4.0 (lighting and world)** is in flight: R15.1 GI, R16.1 water, MCP parity (#275/#276/#278). Next when a slot frees: R14 foliage incl. #255 (grass gives way to standing water), R24 decals, #212/#246 clouds, #192, parity #277/#279/#280.
 4. **#257 bone attachments** and **cozy-builder G16.2**: waiting on the owner's go.
 5. **Reversed-Z (R27.2.3):** a fresh session. Use #183's handoff notes (view_clip.hpp near/far, rain occlusion keeps the shadow convention, fixture in terrain_cdlod_gpu_test.cpp).
