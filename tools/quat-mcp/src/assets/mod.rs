@@ -11,6 +11,7 @@ pub mod archive;
 pub mod fetch;
 pub mod http;
 pub mod import;
+pub mod importer;
 pub mod license;
 pub mod paths;
 pub mod polyhaven;

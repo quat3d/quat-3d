@@ -35,12 +35,23 @@ pub const MAX_PAGE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Secrets some sources need. They come from the environment or the
 /// command line, never from a tool call (whose arguments clients log).
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Keys {
     /// Poly Pizza API key (`QUAT_MCP_POLYPIZZA_KEY`).
     pub poly_pizza: Option<String>,
     /// Sketchfab API token (`QUAT_MCP_SKETCHFAB_TOKEN`).
     pub sketchfab: Option<String>,
+}
+
+/// Says which keys are set, never their values.
+impl std::fmt::Debug for Keys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let set = |k: &Option<String>| if k.is_some() { "set" } else { "unset" };
+        f.debug_struct("Keys")
+            .field("poly_pizza", &set(&self.poly_pizza))
+            .field("sketchfab", &set(&self.sketchfab))
+            .finish()
+    }
 }
 
 /// What the user asked to import.

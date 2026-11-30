@@ -98,6 +98,11 @@ pub struct AssetSearchParams {
     /// Most results to return (1..25, default 10).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// Where to search: "polyhaven" (default), "ambientcg", "sketchfab",
+    /// "polypizza". Results from the others are imported with
+    /// `asset_import`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<super::SearchSource>,
 }
 
 /// Texture resolution of a downloaded model.

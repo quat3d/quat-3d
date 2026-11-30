@@ -176,3 +176,44 @@ fn choose<'a>(downloads: &'a [Download], variant: Option<&str>) -> Option<&'a Do
         .find_map(|f| attr(&format!("{res}-{f}")))
         .or_else(|| variant.is_none().then(|| downloads.first()).flatten())
 }
+
+/// One search hit.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Hit {
+    pub id: String,
+    pub title: String,
+    /// Material, HDRI, 3D model, ...
+    pub kind: String,
+    pub url: String,
+}
+
+/// Assets matching `query`, at most `limit`
+/// (`full_json?q=<query>&limit=<n>&sort=Popular`).
+///
+/// # Errors
+/// Network or API errors.
+pub async fn search<H: Http>(
+    ctx: &Ctx<'_, H>,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<Hit>, ImportError> {
+    let count = limit.to_string();
+    let url = Url::parse_with_params(API, &[("q", query), ("limit", &count), ("sort", "Popular")])
+        .map_err(|e| ImportError::Source(e.to_string()))?;
+    let found: Found = get_json(ctx.http, url.as_str(), None).await?;
+    Ok(found
+        .found_assets
+        .into_iter()
+        .take(limit)
+        .map(|a| Hit {
+            url: format!("https://ambientcg.com/view?id={}", a.asset_id),
+            title: if a.display_name.is_empty() {
+                a.asset_id.clone()
+            } else {
+                a.display_name
+            },
+            kind: a.data_type,
+            id: a.asset_id,
+        })
+        .collect())
+}
