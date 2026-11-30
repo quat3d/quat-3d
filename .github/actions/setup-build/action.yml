@@ -43,6 +43,12 @@ inputs:
   extra-apt-packages:
     description: Additional Ubuntu packages (e.g. xvfb patchelf for packaging).
     default: ""
+  toolchain:
+    description: >
+      'false' installs the system packages only, without Slang, vcpkg or its
+      binary cache: for ci.yml's jobs that run a downloaded build (the
+      screenshot shards) and compile nothing.
+    default: "true"
 
 outputs:
   cache-key:
@@ -180,7 +186,7 @@ runs:
     # ---- Slang: the same release everywhere (added to PATH after the SDK,
     # whose own slangc it shadows), checked against pinned SHA-256s ---------
     - name: Slang compiler (Linux / macOS)
-      if: runner.os != 'Windows'
+      if: runner.os != 'Windows' && inputs.toolchain != 'false'
       shell: bash
       env:
         SLANG_VERSION: ${{ inputs.slang-version }}
@@ -199,7 +205,7 @@ runs:
         echo "$HOME/slang/bin" >> "$GITHUB_PATH"
 
     - name: Slang compiler (Windows)
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && inputs.toolchain != 'false'
       shell: pwsh
       env:
         SLANG_VERSION: ${{ inputs.slang-version }}
@@ -215,7 +221,7 @@ runs:
     # ---- vcpkg at the manifest baseline; binary cache in the workspace -----
     # (CMakePresets expect it at ~/vcpkg, %USERPROFILE%\vcpkg on Windows.)
     - name: vcpkg (Linux / macOS)
-      if: runner.os != 'Windows'
+      if: runner.os != 'Windows' && inputs.toolchain != 'false'
       shell: bash
       env:
         VCPKG_COMMIT: ${{ inputs.vcpkg-commit }}
@@ -227,7 +233,7 @@ runs:
         echo "VCPKG_BINARY_SOURCES=clear;files,$GITHUB_WORKSPACE/.vcpkg-archives,readwrite" >> "$GITHUB_ENV"
 
     - name: vcpkg (Windows)
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && inputs.toolchain != 'false'
       shell: pwsh
       env:
         VCPKG_COMMIT: ${{ inputs.vcpkg-commit }}
@@ -246,6 +252,7 @@ runs:
     # (a failed run) is kept and completed next time.
     - name: Restore vcpkg binary cache
       id: vcpkg-cache
+      if: inputs.toolchain != 'false'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/.vcpkg-archives
@@ -257,6 +264,7 @@ runs:
     # How many archives the restore brought: ci.yml saves the cache again only
     # when configure added some.
     - name: Count restored vcpkg archives
+      if: inputs.toolchain != 'false'
       shell: bash
       run: |
         shopt -s nullglob # no globstar: macOS ships bash 3.2

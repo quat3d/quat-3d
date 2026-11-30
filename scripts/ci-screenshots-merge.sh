@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Merges the output directories of several scripts/ci-screenshots.sh shards
+# (SHARD=K/N, rendered on parallel CI runners, #270) into one directory laid
+# out as a single unsharded run would leave it, for the capture checks and
+# scripts/ci-publish-screenshots.sh:
+#
+#   scripts/ci-screenshots-merge.sh OUT_DIR SHARD_DIR...
+#
+# Copies every shard's PNGs and logs, and writes OUT_DIR/results.tsv with the
+# scene rows in scene-table order (`ci-screenshots.sh --list`), then any other
+# rows the shards reported (time-of-day-order), and OUT_DIR/luma.tsv. A scene
+# no shard reported gets no row: the capture checks fail for it. Exits 2 when
+# a shard directory has no results.tsv (that shard stopped before rendering;
+# the rest are still merged).
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+die() { echo "ci-screenshots-merge: $*" >&2; exit 2; }
+[ "$#" -ge 2 ] || die "usage: ci-screenshots-merge.sh OUT_DIR SHARD_DIR..."
+OUT="$1"
+shift
+mkdir -p "$OUT" || die "cannot create $OUT"
+
+status=0
+all="$(mktemp)"
+trap 'rm -f "$all"' EXIT
+: >"$OUT/luma.tsv"
+shopt -s nullglob
+for dir in "$@"; do
+  if [ ! -f "$dir/results.tsv" ]; then
+    echo "ci-screenshots-merge: $dir has no results.tsv" >&2
+    status=2
+    continue
+  fi
+  cat "$dir/results.tsv" >>"$all"
+  [ -f "$dir/luma.tsv" ] && cat "$dir/luma.tsv" >>"$OUT/luma.tsv"
+  for f in "$dir"/*.png "$dir"/*.log; do
+    cp -- "$f" "$OUT/"
+  done
+done
+shopt -u nullglob
+
+# The whole table: SHARD and SCENES must not narrow the list here.
+scenes="$(env -u SHARD -u SCENES "$ROOT/scripts/ci-screenshots.sh" --list)" ||
+  die "ci-screenshots.sh --list failed"
+{
+  while IFS= read -r name; do
+    awk -F'\t' -v n="$name" '$1 == n' "$all"
+  done <<<"$scenes"
+  awk -F'\t' -v list="$scenes" '
+    BEGIN { n = split(list, names, "\n"); for (i = 1; i <= n; i++) known[names[i]] = 1 }
+    !($1 in known)' "$all"
+} >"$OUT/results.tsv"
+echo "ci-screenshots-merge: $(wc -l <"$OUT/results.tsv") rows from $# shard(s) into $OUT"
+exit "$status"
