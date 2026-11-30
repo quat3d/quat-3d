@@ -18,6 +18,7 @@ macro_rules! param_groups {
 }
 
 param_groups! {
+    atmosphere,
     behavior,
     debug,
     geometry,
@@ -330,6 +331,12 @@ pub struct EnvironmentSetParams {
     /// Volumetric clouds. Omitted fields keep their values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clouds: Option<CloudParams>,
+    /// The air's medium: sky colour and aerial perspective. Omitted fields keep their values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atmosphere: Option<AtmosphereParams>,
+    /// The exponential height fog (the render settings' `fog` group). Omitted fields keep their values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog: Option<FogParams>,
     /// Background and lighting source: procedural sky or the HDRI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sky: Option<SkySource>,

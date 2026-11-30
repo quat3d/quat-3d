@@ -320,6 +320,7 @@ void FrameRenderer::create_environment(engine::scene::Scene& scene,
         initial.sun_to = sun_to;
         initial.skyview = atmosphere_ ? atmosphere_->skyview_view() : VK_NULL_HANDLE;
         initial.transmittance = atmosphere_ ? atmosphere_->transmittance_view() : VK_NULL_HANDLE;
+        initial.skyview_radius_km = atmosphere_ ? atmosphere_->skyview_radius_km() : 0.0F;
         initial.clouds = current_clouds();
         if (volumetrics_) {
             // The probe's first cycle bakes the clouds the first frame shows.

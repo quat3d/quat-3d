@@ -64,7 +64,7 @@ struct LightingConstants {
     float4 contact;          // x intensity (0 = off), y length m, z steps, w thickness m
     float4 ao;               // x GTAO on, y bent normals, z specular occlusion, w multi-bounce
     float4 weather;          // x wetness, y puddle water level, z snow amount, w snowline m
-    float4 weather_b;        // x cloud shadow map bound, yzw unused
+    float4 weather_b;        // x cloud shadow map bound, y sky-view LUT view radius (km; R27.4), zw unused
     float4 cloud_shadow_u;   // CloudShadowProjection of g_cloud_shadow
     float4 cloud_shadow_v;
     float4 realism;          // x multiscatter, y horizon occlusion, z reflections bound,
@@ -377,7 +377,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                 // volumetric clouds (R13.4) are composited over it afterwards
                 // by the atmospherics pass, which also dims the disc behind
                 // them.
-                bg = sample_skyview(g_skyview, g_ibl_sampler, ray, sun).rgb * SKY_LUT_BRIGHTNESS;
+                bg = sample_skyview(g_skyview, g_ibl_sampler, ray, sun, g_frame.weather_b.y).rgb *
+                     SKY_LUT_BRIGHTNESS;
                 float cos_sun = dot(ray, sun);
                 if (cos_sun > 0.9998) {
                     float3 sun_trans = sun_transmittance_above_ground(

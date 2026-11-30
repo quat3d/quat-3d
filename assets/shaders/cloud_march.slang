@@ -32,7 +32,8 @@ static const float CLOUD_NO_DEPTH = 1.0e4;
 // Per-frame march values (std140; engine::renderer::CloudMarchGpu).
 struct CloudMarch {
     float4 inv_view_proj[4]; // clip -> world (render jitter removed), glm columns
-    float4 camera;           // xyz world position (m), w camera altitude (km, >= the view height)
+    float4 camera;           // xyz world position (m), w camera altitude (km): the march's
+                             // start and the sky-view LUT's view radius - R_ground (R27.4)
     float4 extent;           // xy cloud extent, zw full render extent
     float4 frame;            // x frame index, y base step count, z output scale, w unused
 }
@@ -97,7 +98,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 dir_next = normalize(world_at(uv_next, 1.0) - world_at(uv_next, 0.0));
     float pixel_angle = length(cross(dir, dir_next));
     CloudLayer L = g_layer;
-    float3 ambient_top = cloud_sky_ambient(g_skyview, g_lut_sampler, L.sun.xyz);
+    float3 ambient_top = cloud_sky_ambient(g_skyview, g_lut_sampler, L.sun.xyz,
+                                           ATMOS_GROUND_RADIUS + g_march.camera.w);
 
     // Per-frame jitter of the march's start (and of its light and ambient
     // probes): a spatially white per-texel value advanced along the golden-
@@ -118,7 +120,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                                      g_transmittance, g_lut_sampler, dir, limit, jitter,
                                      ambient_top, g_march.frame.y, g_march.camera.w,
                                      pixel_angle);
-    float r = ATMOS_VIEW_HEIGHT;
+    // The march's own start: the camera's altitude (R27.4).
+    float r = ATMOS_GROUND_RADIUS + g_march.camera.w;
     float mu = dir.y;
     float3 lum = ray.lum;
     float trans = ray.trans;
@@ -128,7 +131,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // nearer than the layer).
     if (limit > 1.0e8 && trans > 0.005) {
         float4 ci = cirrus_layer(L, g_weather, g_curl, g_noise_sampler, g_transmittance,
-                                 g_lut_sampler, dir, ambient_top);
+                                 g_lut_sampler, dir, ambient_top, r);
         if (ci.a < 1.0) {
             float t_c = cloud_layer_distance(r, mu, ATMOS_GROUND_RADIUS + L.cirrus.y);
             float w = trans * (1.0 - ci.a);

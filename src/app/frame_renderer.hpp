@@ -476,6 +476,9 @@ private:
                          const engine::renderer::ClusteredLights& lights,
                          const engine::renderer::IblViewSet& ibl,
                          const entt::registry* registry);
+    // The media add_volumetrics composited this frame (none without
+    // volumetrics), for the passes drawn over the composite (R27.4).
+    [[nodiscard]] engine::renderer::FrameMedia frame_media() const;
     // The editor's R12 settings (defaults in headless builds).
     // R22.2.1 night sky (frame_night_sky.cpp): the exposure this frame's
     // HDR is pre-exposed with, the sky-view LUT's extra lights, and the star

@@ -61,6 +61,7 @@ struct VolumetricsFrame {
     const engine::renderer::CloudShadowMap*  cloud_shadow = nullptr;
     const engine::renderer::ClusteredLights* lights = nullptr;
     const engine::renderer::FogSettings*     fog = nullptr;
+    const engine::renderer::AtmosphereSettings* atmosphere_settings = nullptr; // R27.4
     const entt::registry*                    registry = nullptr; // FogVolumes, SkyState
 };
 
@@ -88,6 +89,10 @@ public:
     add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t slot, const VolumetricsFrame& in,
                  int march_steps);
 
+    // The media the last add_to_graph composited (its graph's handles):
+    // the transparent and particle passes of the same frame apply them too.
+    [[nodiscard]] const engine::renderer::FrameMedia& frame_media() const { return media_; }
+
 private:
     struct Slot {
         engine::renderer::AerialPerspectivePass aerial;
@@ -102,6 +107,7 @@ private:
     std::array<Slot, k_slots>                         slots_;
     engine::renderer::CloudLayerGpu                   layer_{};
     engine::renderer::CloudLights                     lights_{};
+    engine::renderer::FrameMedia                      media_{};
     // Last frame's view, for the temporal reprojections.
     glm::mat4   prev_view_proj_{1.0F};
     glm::vec3   prev_camera_{0.0F};

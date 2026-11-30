@@ -53,9 +53,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Physically based sky with a moving sun and volumetric clouds (Horizon Zero
   Dawn-style: cumulus, stratocumulus, stratus and cirrus driven by the
   weather, lit by the sun and the moon, rendered at quarter resolution and
-  accumulated over frames), aerial perspective on distant terrain, and
-  volumetric fog: height fog and fog volumes lit by the sun, its shadows and
-  local lights — see [`docs/volumetrics.md`](docs/volumetrics.md)
+  accumulated over frames), aerial perspective that layers distant ranges
+  into blue haze from any camera altitude (also on glass, smoke and other
+  transparents), an adjustable atmosphere (air and haze density, scale
+  heights; the `atmosphere` render settings), and volumetric fog: height fog
+  and fog volumes lit by the sun, its shadows and local lights — see
+  [`docs/volumetrics.md`](docs/volumetrics.md)
 - Weather: wind, cloud cover, rain or snow, wet ground and snow cover, set
   in the editor's Renderer panel, saved with the scene, and scriptable over
   MCP. Wet surfaces darken and turn glossy, with puddles on flat ground; snow

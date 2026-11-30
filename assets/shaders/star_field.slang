@@ -42,7 +42,8 @@ struct StarFrame {
                                     // z scintillation strength, w star count
     float4 psf;                     // x sigma px, y 1 / (2 sigma^2), z tile capacity,
                                     // w horizon cosine
-    float4 sun;                     // xyz toward the sun, w unused
+    float4 sun;                     // xyz toward the sun, w the view radius (km; 0 =
+                                    // the reference height; R27.4)
 }
 
 // One catalogue star (star_field_pass.cpp StarGpu).
@@ -117,7 +118,9 @@ void splat_main(uint3 tid : SV_DispatchThreadID) {
 
     // Atmosphere: extinction along the line of sight (the clouds are
     // composited over the stars by the atmospherics pass).
-    float3 trans = sample_transmittance(g_transmittance, g_samp, ATMOS_VIEW_HEIGHT, dir.y);
+    // From the camera's altitude (R27.4), as the sky-view LUT around it.
+    float3 trans =
+        sample_transmittance(g_transmittance, g_samp, skyview_radius(g_frame.sun.w), dir.y);
     // Pixel solid angle shrinks off axis as cos^3 of the angle to the view axis.
     float cos_axis = max(dot(dir, g_frame.forward.xyz), 1e-3);
     float omega = g_frame.forward.w * cos_axis * cos_axis * cos_axis;

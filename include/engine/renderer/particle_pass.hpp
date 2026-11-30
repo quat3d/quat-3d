@@ -42,6 +42,7 @@
 #include "engine/core/error.hpp"
 #include "engine/renderer/light_cull_pass.hpp"
 #include "engine/renderer/lighting_pass.hpp"
+#include "engine/renderer/media_frame.hpp"
 #include "engine/renderer/particles.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -82,6 +83,7 @@ struct ParticleTargets {
     rhi::ResourceHandle normal{};
     rhi::ResourceHandle hdr{};
     ClusteredLights     lights{};
+    FrameMedia          media{}; // R27.4: the aerial perspective and fog in front (none: off)
 };
 
 // Per-frame GPU frame constants (std140, 384 bytes; ParticleFrame in

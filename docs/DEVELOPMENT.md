@@ -153,6 +153,21 @@ Test layout:
 | `tests/support/render_readback.hpp` | GPU pass tests: `upload_mesh`, `render_to_host` (appends a read-back pass to a graph, runs it, returns the pixels), `read_rgba16f` (baked LUTs / probes) |
 | `tests/legacy/` | Wrappers around the old `run_*_self_test()` functions, removed as their bodies migrate into `tests/<module>/` |
 
+**Cooked tables.** Some CPU tables are cooked from GPU output and re-measured
+by a test, so a change upstream fails that test instead of drifting
+silently. Re-cook with the named command, paste its output and rerun the
+check:
+
+- `photometry::k_atmosphere` (`src/renderer/ambient_illuminance.cpp`), the
+  sky illuminance and sun transmittance behind the dusk exposure curve:
+  `engine_tests --gtest_also_run_disabled_tests --gtest_filter=GpuAmbientIlluminance.DISABLED_CookTable`,
+  checked by `GpuAmbientIlluminance.TableMatchesTheAtmosphereLuts`. Re-cook
+  after any change to `lib/atmosphere.slang`, the transmittance /
+  multi-scattering / sky-irradiance bakes or the `atmosphere` group's
+  defaults, then check `photometry::k_dusk_illuminance_lux` (its knees are
+  this table's values at -8, -6, 0 and +6 deg;
+  `AmbientIlluminance.DuskKneesAreTheReferenceSunsLandmarks`).
+
 
 ## Script hot reload
 

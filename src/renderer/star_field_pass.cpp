@@ -51,11 +51,14 @@ static_assert(sizeof(StarFrameGpu) == 192, "must match star_field.slang StarFram
 // 99.9 % of the energy before normalisation.
 constexpr float kPsfSigmaPx = 0.7F;
 
-// Below this cosine of the zenith angle the view is the planet surface
-// (lib/atmosphere.slang sample_skyview's horizon at the 200 m view height).
-[[nodiscard]] float horizon_cosine() {
+// Below this cosine of the zenith angle the view from radius `view_km` (0 =
+// the reference 200 m height) is the planet surface (lib/atmosphere.slang
+// sample_skyview's horizon).
+[[nodiscard]] float horizon_cosine(float view_km) {
     constexpr double ground = 6360.0;
-    constexpr double view = 6360.2;
+    const double view = view_km > 0.0F && std::isfinite(view_km)
+                            ? std::clamp(static_cast<double>(view_km), ground + 1e-4, 6460.0 - 1e-4)
+                            : 6360.2;
     return static_cast<float>(-std::sqrt(std::max(1.0 - (ground * ground) / (view * view), 0.0)));
 }
 
@@ -231,8 +234,10 @@ StarFieldPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
                          std::clamp(finite_or(frame.scintillation, 1.0F), 0.0F, 4.0F),
                          static_cast<float>(catalogue_->count()));
     c.psf = glm::vec4(kPsfSigmaPx, 1.0F / (2.0F * kPsfSigmaPx * kPsfSigmaPx),
-                      static_cast<float>(k_tile_capacity), horizon_cosine());
-    c.sun = glm::vec4(glm::normalize(frame.sun_direction), 0.0F);
+                      static_cast<float>(k_tile_capacity), horizon_cosine(frame.view_radius_km));
+    c.sun = glm::vec4(glm::normalize(frame.sun_direction),
+                      std::isfinite(frame.view_radius_km) ? std::max(frame.view_radius_km, 0.0F)
+                                                          : 0.0F);
     std::memcpy(constants_.mapped(), &c, sizeof(c));
     if (auto f = constants_.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
 

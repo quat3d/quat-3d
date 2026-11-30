@@ -21,7 +21,8 @@ static const float SKY_LUT_BRIGHTNESS = 8.0;
 
 struct BakeParams {
     float4 sun_dir;  // xyz = direction to the sun, w = 1 to use the LUT sky
-    float4 cloud_a;  // x = cloud march steps (0 = no clouds), yzw unused
+    float4 cloud_a;  // x = cloud march steps (0 = no clouds), y = the sky-view LUT's view
+                     // radius (km; 0 = the reference height, R27.4), zw unused
     float4 cloud_b;  // unused
     uint   face_size;   // pixels per cube face edge
     uint   face_offset; // first cube face this dispatch covers (dynamic IBL
@@ -73,11 +74,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         // Atmosphere from the LUT + the volumetric clouds marched per texel
         // (no temporal accumulation here: the convolutions that follow
         // integrate the per-texel jitter away).
-        float3 sky_rgb = sample_skyview(g_skyview, g_samp, dir, sun).rgb;
+        float3 sky_rgb = sample_skyview(g_skyview, g_samp, dir, sun, pc.cloud_a.y).rgb;
         float4 clouds = float4(0.0, 0.0, 0.0, 1.0);
         if (pc.cloud_a.x > 0.5) {
             CloudLayer L = g_layer;
-            float3 ambient_top = cloud_sky_ambient(g_skyview, g_samp, sun);
+            float3 ambient_top = cloud_sky_ambient(g_skyview, g_samp, sun, pc.cloud_a.y);
             float jitter = interleaved_gradient_noise(float2(px.x + face * pc.face_size, px.y));
             CloudRay ray = march_cloud_layer(L, g_base, g_detail, g_curl, g_weather,
                                              g_noise_sampler, g_transmittance, g_samp, dir, 1.0e9,
@@ -86,7 +87,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                                              // A cube texel's angle at the face centre.
                                              1.5707963 / float(pc.face_size));
             float4 ci = cirrus_layer(L, g_weather, g_curl, g_noise_sampler, g_transmittance, g_samp,
-                                     dir, ambient_top);
+                                     dir, ambient_top, ATMOS_VIEW_HEIGHT);
             float3 lum = ray.lum + ray.trans * ci.rgb;
             float trans = ray.trans * ci.a;
             // Aerial perspective toward the clouds, from the transmittance

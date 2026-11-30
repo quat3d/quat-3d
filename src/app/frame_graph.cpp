@@ -347,7 +347,13 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // probe's (one step per frame, flipping when a cycle completes).
     const glm::vec3 sun_to = glm::vec3(fs.light.direction);
     if (atmosphere_) {
-        if (auto r = atmosphere_->add_skyview_update_to_graph(graph, sun_to, sky_lights(fs)); !r) {
+        // R27.4: the LUTs follow the `atmosphere` settings and the sky view
+        // the camera's altitude.
+        const engine::renderer::AtmosphereView atmos_view{
+            engine::renderer::make_atmosphere_medium(settings_.atmosphere),
+            engine::renderer::atmosphere_camera_radius_km(settings_.atmosphere, cam.position.y)};
+        if (auto r = atmosphere_->add_skyview_update_to_graph(graph, sun_to, sky_lights(fs),
+                                                                atmos_view); !r) {
             std::fprintf(stderr, "[warn] sky-view update: %s\n", r.error().message.c_str());
         }
     }
@@ -538,6 +544,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     tuning.precipitation = precipitation;
     tuning.pre_exposure = pre_exposure_;
     tuning.reflection_pre_exposure = previous_pre_exposure_;
+    tuning.skyview_radius_km = atmosphere_ ? atmosphere_->skyview_radius_km() : 0.0F;
     auto hdr = fr.lighting.add_to_graph(graph, *gbuffer, render_extent, fs.light,
                                         fs.jittered_inv_vp, cam.position, occlusion, clustered,
                                         /*enable_sky=*/true, ibl_views, atmos_skyview(),
@@ -560,7 +567,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
         if (auto r = fr.transparent.add_to_graph(graph, *hdr, gbuffer->depth, render_extent,
                                                  fs.jittered_vp, fs.light, cam.position,
                                                  fs.transparent_draws, ibl_views, clustered,
-                                                 settings.ibl.intensity);
+                                                 settings.ibl.intensity, frame_media());
             !r) {
             std::fprintf(stderr, "[fatal] transparent pass: %s\n", r.error().message.c_str());
             return false;
@@ -572,7 +579,8 @@ bool FrameRenderer::record(const FrameInputs& in) {
     if (in.particles != nullptr) {
         in.particles->add_to_graph(graph, *in.registry,
                                    {frame_, &*gbuffer, *hdr, &clustered, &cam, fs.jittered_vp,
-                                    fs.light, render_extent, in.sim_dt, pre_exposure_});
+                                    fs.light, render_extent, in.sim_dt, pre_exposure_,
+                                    frame_media()});
     }
     // R13.2: rain / snow, splashes, far sheets and lightning over the lit
     // HDR, depth-tested against the GBuffer (before the upscaler).

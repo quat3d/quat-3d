@@ -75,6 +75,7 @@ struct VolumetricCloudInputs {
     rhi::ResourceHandle aerial_perspective;   // AerialPerspectivePass volume
     VkImageView         transmittance = VK_NULL_HANDLE; // AtmospherePass LUTs
     VkImageView         skyview = VK_NULL_HANDLE;
+    float               skyview_radius_km = 0.0F; // AtmospherePass::skyview_radius_km (R27.4)
     // Sky-view LUT units -> the stored units (the HDR scale times this
     // frame's pre-exposure; must match the aerial perspective volume's).
     float               output_scale = 1.0F;

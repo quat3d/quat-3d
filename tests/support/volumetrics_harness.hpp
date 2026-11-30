@@ -57,6 +57,14 @@ struct VolumetricsScene {
     // it (the clouds and the aerial perspective in LUT units times it) and
     // their histories are rescaled when it changes between frames.
     float      pre_exposure = 1.0F;
+    // R27.4, as VolumetricsRuntime does it: the camera's altitude in the
+    // atmosphere (its world height plus the origin's altitude) reaches the
+    // AP volume and the fog's sun tint, and with `fog_in_ap` (needs
+    // `atmosphere` and `fog`) the height fog past the froxel grid is
+    // integrated in the AP volume, the composite's analytic fog covering
+    // the sky only. The fog's sun goes through the transmittance LUT.
+    bool       fog_in_ap = false;
+    engine::renderer::AtmosphereSettings atmosphere_settings{};
     // IBL diffuse cube for the fog's ambient (with media.ibl_intensity).
     VkImageView irradiance = VK_NULL_HANDLE;
 };
@@ -210,6 +218,24 @@ public:
             api.transmittance = atmosphere_->transmittance_view();
             api.multiscatter = atmosphere_->multiscatter_view();
             api.output_scale = scene.pre_exposure;
+            api.camera_radius_km =
+                r::atmosphere_camera_radius_km(scene.atmosphere_settings, scene.camera.y);
+            api.camera_y_m = scene.camera.y;
+            if (scene.fog_in_ap && scene.fog && scene.media.extinction > 0.0F) {
+                api.fog_extinction = scene.media.extinction;
+                api.fog_height_falloff = scene.media.height_falloff;
+                api.fog_base_height_m = scene.media.base_height_m;
+                api.fog_anisotropy = scene.media.anisotropy;
+                api.fog_albedo = scene.media.albedo;
+                api.fog_start_m = scene.media.max_distance_m;
+                api.fog_sun_radiance = scene.media.sun_radiance;
+                api.fog_ambient = scene.media.ambient;
+                // As VolumetricsRuntime: the volume in HDR units (the sky-view
+                // LUT scale x pre-exposure), so the air in front and the fog
+                // compare in the same units.
+                api.sky_scale = 8.0F;
+                api.output_scale = 8.0F * scene.pre_exposure;
+            }
             auto apv = ap_.add_to_graph(graph, api);
             if (!apv) return std::unexpected(apv.error());
             r::VolumetricCloudInputs ci;
@@ -238,6 +264,13 @@ public:
         if (scene.fog) {
             r::FogInputs fi;
             fi.media = scene.media;
+            if (scene.fog_in_ap) {
+                fi.media.camera_radius_km =
+                    r::atmosphere_camera_radius_km(scene.atmosphere_settings, scene.camera.y);
+                fi.transmittance = atmosphere_->transmittance_view();
+                ai.transmittance = atmosphere_->transmittance_view();
+                ai.height_fog_sky_only = scene.atmosphere;
+            }
             fi.volumes = scene.volumes;
             fi.inv_view_proj = glm::inverse(vp);
             fi.prev_view_proj = has_prev_ ? prev_vp_ : vp;
@@ -251,7 +284,7 @@ public:
             auto fv = fog_.add_to_graph(graph, fi);
             if (!fv) return std::unexpected(fv.error());
             ai.fog = *fv;
-            ai.media = scene.media;
+            ai.media = fi.media;
             ai.height_fog = scene.media.extinction > 0.0F;
         }
         prev_vp_ = vp;

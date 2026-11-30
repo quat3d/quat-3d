@@ -11,6 +11,10 @@
 // (add_skyview_update_to_graph) so sun drags never stall the pipeline. The
 // lighting pass (and the IBL environment bake) sample the sky-view LUT for the
 // background and the transmittance LUT for sun-disc/direct-light tinting.
+//
+// R27.4: every LUT takes the `atmosphere` settings' medium; the static LUTs
+// are rebaked (in the graph, before the sky view) when it changes. The sky
+// view is integrated from the camera's altitude and refreshed when it moves.
 
 #include <array>
 #include <cstddef>
@@ -21,6 +25,7 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/core/error.hpp"
+#include "engine/renderer/atmosphere_settings.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
@@ -47,6 +52,12 @@ struct SkyLights {
     friend bool operator==(const SkyLights&, const SkyLights&) = default;
 };
 
+// What the LUTs are computed for besides the sun (R27.4).
+struct AtmosphereView {
+    AtmosphereMediumGpu medium = make_atmosphere_medium(AtmosphereSettings{});
+    float camera_radius_km = atmosphere_camera_radius_km(AtmosphereSettings{}, 0.0F);
+};
+
 class AtmospherePass {
 public:
     // LUT resolutions (RGBA16F), for readback in tests and debug tooling.
@@ -56,10 +67,12 @@ public:
     // Sky irradiance LUT (RGBA32F; lib/atmosphere.slang SKY_IRRADIANCE_*).
     static constexpr VkExtent2D sky_irradiance_extent{128, 1};
 
-    // Builds pipelines + LUT images and computes the static LUTs (blocking).
+    // Builds pipelines + LUT images and computes the static LUTs (blocking)
+    // for `medium`.
     [[nodiscard]] static std::expected<AtmospherePass, core::Error>
     create(const rhi::Device& device, rhi::GpuAllocator& allocator, rhi::PipelineCache& cache,
-           const std::string& cooked_shader_dir);
+           const std::string& cooked_shader_dir,
+           const AtmosphereMediumGpu& medium = make_atmosphere_medium(AtmosphereSettings{}));
 
     AtmospherePass() = default;
     AtmospherePass(AtmospherePass&&) noexcept = default;
@@ -67,19 +80,31 @@ public:
     AtmospherePass(const AtmospherePass&) = delete;
     AtmospherePass& operator=(const AtmospherePass&) = delete;
 
-    // Recomputes the sky-view LUT when `sun_to` (unit, toward the sun) moved
-    // since the last call. Blocking compute submit on the graphics queue —
-    // startup and tests only; the frame loop uses the graph variant below.
+    // Recomputes the sky-view LUT when `sun_to` (unit, toward the sun),
+    // `lights` or `view` changed since the last call (and the static LUTs
+    // first when the medium did). Blocking compute submit on the graphics
+    // queue — startup and tests only; the frame loop uses the graph variant
+    // below.
     [[nodiscard]] std::expected<void, core::Error> ensure_skyview(const glm::vec3& sun_to,
-                                                                  const SkyLights& lights = {});
+                                                                  const SkyLights& lights = {},
+                                                                  const AtmosphereView& view = {});
 
     // Graph variant: when the sun moved, records the LUT recompute as a
     // compute pass with its own barriers. Declare it BEFORE any pass that
     // samples skyview_view() this frame (the graph keeps declaration order
-    // for independent passes). No-op when the sun and lights are unchanged.
+    // for independent passes). No-op when nothing changed. A medium change
+    // rebakes the static LUTs in the same pass, ahead of the sky view.
     [[nodiscard]] std::expected<void, core::Error>
     add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::vec3& sun_to,
-                                const SkyLights& lights = {});
+                                const SkyLights& lights = {}, const AtmosphereView& view = {});
+
+    // The medium the LUTs hold (after the last update).
+    [[nodiscard]] const AtmosphereMediumGpu& medium() const { return baked_medium_; }
+    // The view radius (km) the sky-view LUT was computed from (R27.4): every
+    // consumer samples it with this radius (lib/atmosphere.slang
+    // sample_skyview's `view_r`) so its horizon row is the LUT's horizon.
+    // 0 before the first update (the shaders' reference height).
+    [[nodiscard]] float skyview_radius_km() const { return skyview_radius_km_; }
 
     [[nodiscard]] bool valid() const { return skyview_view_.handle() != VK_NULL_HANDLE; }
     [[nodiscard]] VkImageView skyview_view() const { return skyview_view_.handle(); }
@@ -98,8 +123,20 @@ private:
     rhi::GpuAllocator* allocator_ = nullptr; // non-owning
 
     rhi::DescriptorBufferFunctions db_fns_{};
+    rhi::DescriptorSetLayout       transmittance_layout_;
+    rhi::ManagedPipeline           transmittance_pipeline_;
+    rhi::DescriptorSetLayout       multiscatter_layout_;
+    rhi::ManagedPipeline           multiscatter_pipeline_;
     rhi::DescriptorSetLayout       skyview_layout_;
     rhi::ManagedPipeline           skyview_pipeline_;
+    rhi::DescriptorSetLayout       sky_irradiance_layout_;
+    rhi::ManagedPipeline           sky_irradiance_pipeline_;
+    // Static-LUT rebake descriptors, created on the first rebake (once the
+    // pass has settled in place: descriptor buffers point into db_fns_).
+    rhi::DescriptorBuffer          transmittance_db_;
+    rhi::DescriptorBuffer          multiscatter_db_;
+    rhi::DescriptorBuffer          sky_irradiance_db_;
+    bool                           static_descriptors_ = false;
 
     rhi::GpuImage  transmittance_;
     rhi::ImageView transmittance_view_;
@@ -111,10 +148,19 @@ private:
     rhi::ImageView skyview_view_;
     rhi::Sampler   sampler_;
 
-    [[nodiscard]] bool skyview_current(const glm::vec3& sun, const SkyLights& lights) const;
+    glm::vec3           skyview_sun_{0.0F};
+    float               skyview_radius_km_ = 0.0F;
+    SkyLights           skyview_lights_{};
+    AtmosphereMediumGpu baked_medium_{};
+    bool                skyview_valid_ = false;
 
-    glm::vec3 skyview_sun_{0.0F};
-    SkyLights skyview_lights_{};
+    [[nodiscard]] bool skyview_current(const glm::vec3& sun, const SkyLights& lights,
+                                       const AtmosphereView& view) const;
+    [[nodiscard]] std::expected<void, core::Error> ensure_static_descriptors();
+    void record_static_bake(VkCommandBuffer cmd, const rhi::DescriptorBuffer& trans_db,
+                            const rhi::DescriptorBuffer& ms_db, const rhi::DescriptorBuffer& irr_db,
+                            const AtmosphereMediumGpu& medium, VkImageLayout from) const;
+    void record_skyview(VkCommandBuffer cmd, const rhi::DescriptorBuffer& db, const void* push) const;
 
     // Per-frame update descriptors, ring-buffered past frames-in-flight (2).
     std::array<rhi::DescriptorBuffer, 3> db_ring_;

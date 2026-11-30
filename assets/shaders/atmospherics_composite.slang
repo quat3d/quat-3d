@@ -9,7 +9,8 @@
 //      bilateral upsample of lib/cloud_upsample.slang; only where the
 //      clouds' depth is in front of the pixel);
 //   3. the exponential height fog beyond the froxel grid's range, in closed
-//      form (lit by the ambient and the unshadowed sun);
+//      form (lit by the ambient and the unshadowed sun) — on sky pixels only
+//      when the aerial perspective volume integrates it for surfaces (R27.4);
 //   4. the integrated froxel fog (Wronski 2014 / Hillaire 2015) at the
 //      pixel's distance.
 // Each step is L = L_behind * T + S. The aerial perspective volume, the
@@ -20,19 +21,13 @@ import atmosphere;
 import cloud_upsample;
 import fog;
 import hdr; // hdr_store
+import media;
 
-// std140, 208 bytes; engine::renderer::AtmosphericsGpu.
+// std140, 224 bytes; engine::renderer::AtmosphericsGpu. The media terms are
+// lib/media.slang's MediaFrame, shared with the transparents and particles.
 struct Atmospherics {
-    float4 inv_view_proj[4]; // clip -> world (jittered, as the HDR was rendered)
-    float4 camera;           // xyz world (m), w unused
-    float4 flags;            // x aerial perspective, y clouds, z froxel fog, w analytic height fog
-    float4 scale;            // x unused, y pre-exposure, z fog far (m), w IBL intensity
-    float4 height_fog;       // as FogFrame.height_fog
-    float4 fog_albedo;       // rgb albedo
-    float4 sun;              // xyz unit toward the light, w unused
-    float4 sun_radiance;     // rgb (scene units)
-    float4 ambient;          // rgb flat ambient radiance
-    float4 atmosphere;       // x: 1 = the sun reaches the fog through the transmittance LUT
+    float4     inv_view_proj[4]; // clip -> world (jittered, as the HDR was rendered)
+    MediaFrame media;
 }
 ConstantBuffer<Atmospherics> g_comp;
 
@@ -45,24 +40,38 @@ Texture3D    g_fog;
 TextureCube  g_irradiance;
 Texture2D    g_transmittance; // atmosphere LUT (atmosphere.x)
 SamplerState g_linear; // bilinear, clamp
+// The sky's analytic fog (flags.w = 2): rgb what it adds, a what it lets
+// through, per view direction at a quarter of the resolution (sky_fog_main).
+Texture2D    g_sky_fog;
+[format("rgba16f")] RWTexture2D<float4> g_sky_fog_out;
 
 float4 mul_cols4(float4 cols[4], float4 v) {
     return cols[0] * v.x + cols[1] * v.y + cols[2] * v.z + cols[3] * v.w;
 }
 
-// The analytic height fog over [t0, t1] (m) along `dir` from the camera:
-// L = L_behind T + albedo (ambient + sun phase) (1 - T), pre-exposed.
-float3 apply_height_fog(float3 col, float3 dir, float t0, float t1) {
-    float tau = height_fog_optical_depth(g_comp.height_fog, g_comp.camera.y, dir.y, t0, t1);
-    if (tau <= 0.0) return col;
-    float trans = exp(-tau);
-    float3 sun_rad = g_comp.sun_radiance.rgb;
-    if (g_comp.atmosphere.x > 0.5) {
-        sun_rad *= fog_sun_transmittance(g_transmittance, g_linear, g_comp.sun.y);
-    }
-    float3 lin = fog_ambient(g_irradiance, g_linear, g_comp.ambient.rgb, g_comp.scale.w) +
-                 sun_rad * fog_hg_phase(dot(dir, g_comp.sun.xyz), g_comp.height_fog.w);
-    return col * trans + g_comp.fog_albedo.rgb * lin * (1.0 - trans) * g_comp.scale.y;
+// The view direction through screen `uv` (the far plane: the sky).
+float3 sky_ray(float2 uv) {
+    float4 far_h = mul_cols4(g_comp.inv_view_proj, float4(uv * 2.0 - 1.0, 1.0, 1.0));
+    return normalize(far_h.xyz / far_h.w - g_comp.media.camera.xyz);
+}
+
+// The analytic fog over the sky (flags.w = 2: the AP volume carries it for
+// surfaces) is a function of the view direction alone, smooth across the
+// screen and continuous across the horizon (#222), and linear in the sky
+// behind it: media_fog_over_sky(sky) = sky T + F. Each pixel's march runs
+// up to 64 curved-planet segments, so it is evaluated here once per 4x4
+// pixels and sampled bilinearly by compute_main.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void sky_fog_main(uint3 tid : SV_DispatchThreadID) {
+    uint w = 0;
+    uint h = 0;
+    g_sky_fog_out.GetDimensions(w, h);
+    if (tid.x >= w || tid.y >= h) return;
+    float2 uv = (float2(tid.xy) + 0.5) / float2(w, h);
+    float3 dir = sky_ray(uv);
+    g_sky_fog_out[tid.xy] = media_fog_over_sky_terms(g_comp.media, g_ap, g_irradiance,
+                                                     g_transmittance, g_linear, uv, dir);
 }
 
 // The clouds at screen `uv` for a pixel whose scene lies at `pixel_km`
@@ -130,27 +139,34 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float depth = g_depth.Load(int3(coord, 0)).r;
     bool sky = depth >= 1.0;
     float4 far_h = mul_cols4(g_comp.inv_view_proj, float4(uv * 2.0 - 1.0, sky ? 1.0 : depth, 1.0));
-    float3 to_p = far_h.xyz / far_h.w - g_comp.camera.xyz;
+    float3 to_p = far_h.xyz / far_h.w - g_comp.media.camera.xyz;
     float dist = sky ? 1.0e9 : length(to_p);
     float3 dir = normalize(to_p);
     float3 col = g_hdr[coord].rgb;
 
-    if (g_comp.flags.x > 0.5 && !sky) {
+    if (g_comp.media.flags.x > 0.5 && !sky) {
         float4 ap = sample_aerial_perspective(g_ap, g_linear, uv, dist * 0.001);
         col = col * ap.a + ap.rgb;
     }
-    // The analytic height fog beyond the froxel grid covers [fog_t0, fog_t1].
-    // A cloud in front of the surface splits it: the part behind the cloud
-    // is applied before the cloud, the part in front after it, so fog behind
-    // a cloud never veils it.
-    float far_m = g_comp.scale.z;
-    bool height_fog = g_comp.flags.w > 0.5;
-    float fog_t0 = g_comp.flags.z > 0.5 ? far_m : 0.0;
-    float fog_t1 = min(dist, 2.0e5);
+    // The analytic height fog beyond the froxel grid covers [fog_t0, fog_t1]
+    // (to the surface, or to where the ray meets the planet). A cloud in
+    // front of the surface splits it: the part behind the cloud is applied
+    // before the cloud, the part in front after it, so fog behind a cloud
+    // never veils it.
+    float far_m = g_comp.media.scale.z;
+    bool analytic = g_comp.media.flags.w > 0.5 && (sky || g_comp.media.flags.w < 1.5);
+    // Sky pixels with the fog in the AP volume (flags.w = 2): the clouds
+    // carry the fog in front of them through that volume, so the fog goes
+    // over the sky first, at its depth behind the air in front of it, and
+    // the clouds over it: (sky T + S) cT + L_c.
+    bool fog_before_clouds = sky && g_comp.media.flags.w > 1.5;
+    float2 span = media_fog_span(g_comp.media, dir, dist);
+    float fog_t0 = span.x;
+    float fog_t1 = span.y;
     bool cloud = false;
     float4 c = float4(0.0, 0.0, 0.0, 1.0);
     float cloud_m = fog_t1;
-    if (g_comp.flags.y > 0.5) {
+    if (g_comp.media.flags.y > 0.5) {
         float cloud_km = 0.0;
         float4 cs = sample_clouds(uv, sky ? CLOUD_SKY_LIMIT_KM : dist * 0.001, cloud_km);
         if (sky || cloud_km * 1000.0 < dist) {
@@ -159,10 +175,21 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             cloud_m = clamp(cloud_km * 1000.0, fog_t0, fog_t1);
         }
     }
-    if (height_fog && cloud) col = apply_height_fog(col, dir, cloud_m, fog_t1);
+    if (analytic && fog_before_clouds) {
+        float4 sf = g_sky_fog.SampleLevel(g_linear, uv, 0.0);
+        col = col * sf.a + sf.rgb;
+    } else if (analytic && cloud) {
+        float4 hf = media_analytic_height_fog_range(g_comp.media, g_irradiance, g_transmittance,
+                                                    g_linear, dir, cloud_m, fog_t1);
+        col = col * hf.a + hf.rgb;
+    }
     if (cloud) col = col * c.a + c.rgb;
-    if (height_fog) col = apply_height_fog(col, dir, fog_t0, cloud_m);
-    if (g_comp.flags.z > 0.5) {
+    if (analytic && !fog_before_clouds) {
+        float4 hf = media_analytic_height_fog_range(g_comp.media, g_irradiance, g_transmittance,
+                                                    g_linear, dir, fog_t0, cloud_m);
+        col = col * hf.a + hf.rgb;
+    }
+    if (g_comp.media.flags.z > 0.5) {
         float4 f = sample_fog(g_fog, g_linear, uv, dist, far_m);
         col = col * f.a + f.rgb;
     }

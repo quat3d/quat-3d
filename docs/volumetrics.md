@@ -125,9 +125,122 @@ game with a weather preset (the CI screenshot rows use it).
 
 Hillaire 2020's camera-frustum volume (`atmos_aerial.slang`): in-scattering
 and transmittance of the atmosphere integrated along 32x32 view rays into 32
-slices up to 96 km (quadratic spacing), for the sun and the moon. Opaque
-pixels take the haze of the air in front of them at their distance; the
-clouds at their transmittance-weighted depth. The sky already holds its own.
+slices up to 96 km (quadratic spacing), for the sun and the moon. Opaque,
+transparent and particle surfaces take the haze in front of them at their
+distance; the clouds at their transmittance-weighted depth. The sky already
+holds its own.
+
+### At range (R27.4)
+
+What makes distant ranges recede layer by layer into blue haze, from the
+ground or from a camera kilometres up:
+
+- **The camera's altitude.** The volume and the sky-view LUT integrate from
+  the camera's own altitude over the curved planet: its world height plus
+  `atmosphere.world_origin_altitude_m` (default 200 m, so world height 0 sits
+  where the sky was evaluated before). Each sample sees the sun and the moon
+  at its own zenith angle (Hillaire 2020's `IntegrateScatteredLuminance`), so
+  long rays from altitude stay correct. The sky-view LUT maps its horizon
+  from that height too (Hillaire's `ZenithHorizonAngle`), and every
+  consumer (lighting, clouds, the IBL probe, the stars' horizon) samples it
+  with the radius it was computed from (`AtmospherePass::skyview_radius_km`;
+  the LUT's alpha holds #127's storage scale). The mapping used to sit at
+  179.5°, where every ground ray read the nadir row; from a camera
+  kilometres up that showed as a flat tan band past the terrain's edge.
+  Below the horizon, the land is the medium's `ground_albedo`, lit by the
+  sun and the sky irradiance LUT (#127) and seen through the haze to it.
+  The sky irradiance LUT is rebaked with the medium. In twilight the
+  horizon glows above the ground (the air far along the ray still sees the
+  sun). Each sky-view step is lit by its exact fraction outside the planet's
+  shadow (a cylinder behind the planet for parallel light), and rays to
+  space step quadratically (Hillaire's reference march): near-horizon rays
+  run ~1000 km and the shadow's edge crosses them at sunset, which midpoint
+  visibility on uniform steps aliased (17 % off at 64 steps). The distant
+  ground is lit at the sun's zenith where the ray lands.
+- **The height fog on the curved planet (#222).** The analytic fog on long
+  rays (sky pixels, to the horizon and past it) and the AP march's fog take
+  the ray's height on the curved planet: a ray that leaves a high camera
+  below level bottoms out at its tangent point and climbs out of the layer.
+  On a flat world it ran ever deeper into the fog, which drew an opaque band
+  between level and the true horizon. Only the part of a ray inside the
+  layer is marched (its curved height below base + 12 / falloff). It is
+  split into segments as long as the arc's sag allows (falloff L^2 / 8R <=
+  2 %: ~20 km for a 400 m scale height), each integrated exactly along the
+  chord between its ends' heights and lit where it lies: the sun's
+  transmittance at the segment's radius and its own sun zenith
+  (Henyey-Greenstein phase, the fog's anisotropy). The fog's onset, where
+  the air in front of it is sampled, comes from the same march. On sky
+  pixels the result is a function of the view direction alone and linear in
+  the sky behind it (`sky T + F`), so `sky_fog_main` evaluates it once per
+  4x4 pixels into an RGBA16F image that the composite samples bilinearly.
+  Opaque pixels without the aerial perspective, the transparents and the
+  particles march per pixel (their spans end at a nearby surface).
+  CI guards the horizon: `scripts/check_capture.py --max-horizon-step` on the
+  vista rows (the sky just above the land's far edge brightens smoothly; a
+  band composited over it is a step).
+- **The medium is a setting.** The `atmosphere` render-settings group scales
+  Earth's Rayleigh, Mie and ozone coefficients and sets the scale heights and
+  the Mie anisotropy (table below). Every LUT and the volume take it as an
+  `AtmosphereMedium`. A change rebakes the transmittance and
+  multiple-scattering LUTs in the graph, ahead of the sky view, on the next
+  frame. It is in `render.settings.*`, `environment.get` / `environment.set`
+  and quat-mcp's `render_settings_set` / `environment_set`, all range-checked.
+- **Height fog in the same march.** The exponential height fog (`fog`
+  group) is a medium of the volume's march. Each step takes its exact
+  optical depth (`height_fog_optical_depth`: closed form, split at the base
+  height). The fog is lit exactly as the froxel fog lights it: the scene's
+  directional light through the transmittance LUT (here at each sample's
+  altitude) with the Henyey-Greenstein phase, plus the irradiance cube's
+  ambient, converted to the volume's units. The volume holds it from the
+  froxel grid's range on (from 0 without the grid), so near fog keeps its CSM
+  shafts and local volumes and no distance counts twice. Sky pixels take the
+  closed-form fog, because the sky-view LUT holds the air but not the fog.
+  They take it before the clouds, which carry the fog in front of them
+  through the volume: `(sky T + S) T_c + L_c`.
+- **Range.** Slices run quadratically to 96 km, well past R27.2's 30 km far
+  ring. Past the last slice its value holds.
+- **Everything that composites.** `lib/media.slang` is the one description
+  of the media in front of a surface (`MediaFrame`, `media_in_front`), and
+  three passes use it:
+  - the composite, for opaque pixels and the sky;
+  - the transparent pass: blended surfaces take `L T + S`; glass takes the
+    media only on the light it sends itself, because the background it
+    refracts is already hazed;
+  - the particles, per vertex as Hillaire suggests: alpha particles take
+    `L T + S`, additive ones only `L T`.
+  The clouds sample the volume at their depth, as before.
+- **Night.** The moon's light (R22.1 `SkyState`) scatters in the volume like
+  the sun's, so moonlit valleys keep a faint haze. #127's night-sky floor
+  joins it when #127 lands (its sky-view push carries it).
+
+Cost: the volume is one 32x32 dispatch of 64 steps whatever the resolution.
+On lavapipe (4 vCPU Xeon @ 2.1 GHz) it takes 1.1 ms without height fog and
+1.7 ms with it (median of 12, submit and wait included). On a current GPU
+that is a few hundredths of a millisecond (Hillaire 2020 reports 0.04 ms).
+Transparents and particles add trilinear fetches per fragment or vertex.
+The sky-view LUT (192x108, 32 steps) is recomputed when the camera's
+altitude changes by 5 m or more, or the sun or the medium changes (Hillaire
+recomputes it every frame). A change to the medium's coefficients rebakes
+the transmittance and multiple-scattering LUTs once. A change to the Mie
+anisotropy does not, because neither LUT depends on it.
+
+CPU reference: `engine/renderer/atmosphere_reference.hpp` integrates the
+same air and fog along a ray in double precision. It takes any light field:
+the analytic transmittance, or the device's read-back LUTs.
+
+### Settings (`atmosphere` group)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `aerial_perspective` | true | Haze over surfaces (the clouds always take it) |
+| `rayleigh_density` | 1 | Molecular scattering relative to Earth (0..10) |
+| `rayleigh_scale_height_km` | 8 | Height over which the air thins by e (1..20) |
+| `mie_density` | 1 | Aerosol scattering and absorption relative to Earth: turbidity (0..40) |
+| `mie_scale_height_km` | 1.2 | Height over which the aerosols thin by e (0.2..10) |
+| `mie_anisotropy` | 0.8 | Cornette-Shanks g: the glow around the sun (0..0.95) |
+| `ozone_density` | 1 | Ozone absorption relative to Earth (0..5) |
+| `ground_albedo_r/g/b` | 0.24, 0.25, 0.21 | The planet surface's albedo: the multiple-scattering ground bounce and the land below the horizon past the rendered terrain. Match it to the far terrain's average. |
+| `world_origin_altitude_m` | 200 | Altitude of world height 0 above the planet's surface |
 
 ## Volumetric fog
 
@@ -180,7 +293,13 @@ a **1920x1080** render extent, one frame, submission included (median of 4):
 | Clouds: march + temporal (960x540) | ~26 ms | ~0.8-1.5 ms | Schneider 2015: 2 ms on PS4 (1/16 res/frame); Hillaire 2016: ~1-2 ms on console at ¼ res |
 | Froxel fog: scatter + integrate (160x90x64) | ~16 ms | ~0.3-0.6 ms | Wronski 2014: ~1.1 ms on Xbox One (160x90x64); Hillaire 2015 similar |
 | Composite (full res) | ~11 ms | ~0.1-0.2 ms | 6 texture fetches per pixel |
+| Sky fog (R27.4, 1/16 res; fog in the AP, sky pixels) | ~6 ms with the AP fog (vista horizon view, 1080p) | ~0.05 ms | ~20 closed-form segments per texel, one LUT fetch each |
 | Noise bake (startup, once) | ~1 s | a few ms | |
+
+The sky fog row is `GpuR274Timing.DISABLED_SkyFogMarchOnThisDevice`
+(tests/render/volumetric_fog_timing_test.cpp): the frame with the fog minus
+without it, so it includes the AP volume's fog. Marched per pixel at full
+resolution (64 segments of 6.25 km) the same frame cost ~93 ms.
 
 Lavapipe runs these compute passes 50-200x slower than a desktop GPU; the
 ratios between passes are the useful part. The ambient's two column probes
@@ -225,8 +344,10 @@ Set `QUAT_TEST_DUMP_DIR=<dir>` to write the tests' images as PPM.
 
 ## Limitations (follow-ups)
 
-- Transparents and particles are drawn after the composite, so they are
-  not fogged yet.
+- The volume's in-scattering is not shadowed (no CSM or terrain shadow in
+  the AP march): far valleys in a mountain's shadow are as hazy as lit ones.
+  Hillaire 2020 treats this as optional; R27.5's far terrain shadows are the
+  natural input.
 - Clouds are a 2.5D layer seen from below; flying through them works
   (density is volumetric) but the march starts at the camera height of the
   sky model (200 m).

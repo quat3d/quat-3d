@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 
+#include "engine/renderer/atmosphere_settings.hpp"
 #include "engine/renderer/cloud_settings.hpp"
 #include "engine/renderer/fog_settings.hpp"
 #include "engine/renderer/post_settings.hpp"
@@ -103,6 +104,7 @@ struct RenderSettings {
     // overwrites it each frame and the table does not list it.
     CloudSettings    clouds;
     FogSettings      fog;            // R13.3: volumetric fog
+    AtmosphereSettings atmosphere;   // R27.4: the air's medium, aerial perspective
     NightSkySettings night_sky; // R22.2.1
     PrecipitationSettings precipitation; // R13.2: rain, snow, splashes, lightning
     // R20: the cinematic post stack (post_settings.hpp).

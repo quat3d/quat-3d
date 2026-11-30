@@ -176,7 +176,11 @@ TEST(Photometry, DuskWeightFollowsTheAmbientLight) {
 
 // The atmosphere's scene luminance (cd/m², log-average of sky and ground in
 // the sky-view LUT) at a sun elevation, measured on lavapipe for #211 and
-// interpolated in log space.
+// interpolated in log space. Pre-R27.4 values: R27.4's analytic planet
+// shadow brightens the twilight sky (the sky illuminance at -8..-6 deg by
+// 1.3-1.6x, ambient_illuminance.cpp) and moves the day by ~2 %. The test
+// below needs only the curve's shape (monotonic, decades from noon to
+// night), which both atmospheres share.
 [[nodiscard]] static float sky_scene_nits(float elevation_deg) {
     constexpr std::array<std::pair<float, float>, 11> k_measured{{
         {-18.0F, 1.52e-4F}, {-12.0F, 8.02e-4F}, {-8.0F, 0.131F}, {-4.8F, 5.39F},

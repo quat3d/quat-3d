@@ -72,6 +72,10 @@ struct StarFieldFrame {
     float time_s = 0.0F;        // scintillation clock (simulated time)
     float scintillation = 1.0F; // strength (0 = steady)
     glm::vec3     sun_direction{0.0F, 1.0F, 0.0F}; // toward the sun
+    // The view's distance from the planet centre (km; 0 = the reference
+    // 200 m height): its horizon hides the stars below it and its air dims
+    // them (R27.4; AtmospherePass::skyview_radius_km, the sky-view LUT's).
+    float         view_radius_km = 0.0F;
 };
 
 class StarFieldPass {

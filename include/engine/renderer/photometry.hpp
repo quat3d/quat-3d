@@ -147,14 +147,14 @@ inline constexpr float k_adaptive_key_reference_nits = 1000.0F;
 // curve follows the light, not a scene:
 //   - day side: 0 from the start of golden hour (sun +6 deg: ~7.8 klux,
 //     incident EV100 11.6), full from sunset (sun 0 deg: ~1.0 klux, EV100 8.7);
-//   - night side: full to the end of civil twilight (sun -6 deg: ~5 lux),
-//     0 by ~0.5 lux (sun -8 deg): Krawczyk's key darkens faster than the
+//   - night side: full to the end of civil twilight (sun -6 deg: ~6.7 lux),
+//     0 by ~0.87 lux (sun -8 deg; R27.4's sky irradiance, re-measured): Krawczyk's key darkens faster than the
 //     curve recedes there, so the total darkens monotonically (below ~-10 deg
 //     the key flattens toward its floor and a slower fade would brighten the
 //     night).
 // A world-clock sunset (sun_intensity 3, sun 2.5 deg: ~2.4 klux) gets ~0.6 of
 // it. Incident EV100 = log2(E / 2.5) (ISO 2720, C = 250).
-inline constexpr std::array<float, 4> k_dusk_illuminance_lux = {0.5F, 5.0F, 1000.0F, 7800.0F};
+inline constexpr std::array<float, 4> k_dusk_illuminance_lux = {0.87F, 6.7F, 1000.0F, 7800.0F};
 inline constexpr float k_default_dusk_compensation_ev = -0.75F;
 // The curve's weight (0..1) at an ambient illuminance; 0 if not finite.
 [[nodiscard]] float dusk_weight(float ambient_lux);

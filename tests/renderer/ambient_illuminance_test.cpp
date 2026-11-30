@@ -25,7 +25,7 @@ namespace ph = engine::renderer::photometry;
 TEST(AmbientIlluminance, ReferenceSunHasClearSkyLevels) {
     EXPECT_GT(reference_sun_lux(64.6F), 95000.0F);
     EXPECT_LT(reference_sun_lux(64.6F), 120000.0F);
-    EXPECT_NEAR(reference_sun_lux(0.0F), 1014.0F, 5.0F);
+    EXPECT_NEAR(reference_sun_lux(0.0F), 1000.0F, 5.0F);
     EXPECT_GT(reference_sun_lux(-6.0F), 1.0F);
     EXPECT_LT(reference_sun_lux(-6.0F), 10.0F);
     // No sun: the night-sky floor alone.

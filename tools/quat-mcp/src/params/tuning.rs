@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{
-    CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams, LodParams,
-    MotionBlurParams, PrecipitationParams, SkySource, TonemapParams,
+    AtmosphereParams, CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams,
+    LodParams, MotionBlurParams, PrecipitationParams, SkySource, TonemapParams,
 };
 
 /// The `fog` group: froxel volumetric fog (ROADMAP R13.3).
@@ -57,6 +57,7 @@ pub enum SettingsGroup {
     Ssr,
     Clouds,
     Fog,
+    Atmosphere,
     Precipitation,
     #[serde(rename = "night_sky")]
     NightSky,
@@ -416,6 +417,9 @@ pub struct RenderSettingsSetParams {
     /// Volumetric fog: the height fog and fog volumes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fog: Option<FogParams>,
+    /// The air's medium: sky colour and aerial perspective (R27.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atmosphere: Option<AtmosphereParams>,
     /// Falling rain / snow, splashes, sheets and lightning (the weather decides what falls).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub precipitation: Option<PrecipitationParams>,
@@ -456,6 +460,7 @@ impl RenderSettingsSetParams {
             && self.ssr.is_none()
             && self.clouds.is_none()
             && self.fog.is_none()
+            && self.atmosphere.is_none()
             && self.precipitation.is_none()
             && self.night_sky.is_none()
             && self.dof.is_none()

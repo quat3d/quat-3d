@@ -119,6 +119,9 @@ struct LightingTuning {
     // The pre-exposure of the HDR the reflections were traced in (the
     // previous frame's); divided out when they are sampled.
     float reflection_pre_exposure = 1.0F;
+    // R27.4: the view radius (km) the sky-view LUT was computed from
+    // (AtmospherePass::skyview_radius_km; 0 = the reference height).
+    float skyview_radius_km = 0.0F;
 };
 
 class LightingPass {

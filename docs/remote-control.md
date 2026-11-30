@@ -153,6 +153,12 @@ Details the contract leaves open, as implemented:
   `null` when the engine has no renderer settings (tests, headless tools). The
   clouds are the `clouds` group of the render settings (same fields, ranges
   and errors as `render.settings.*`).
+  `atmosphere` and `fog` (R27.4) are likewise the render settings' groups of
+  those names: the air's medium (Rayleigh and Mie density and scale height,
+  Mie anisotropy, ozone, the world origin's altitude, aerial perspective on
+  or off) and the exponential height fog. `environment.set` decodes every
+  group before changing anything; an out-of-range or unknown field is an
+  `invalid_params` error naming it, and nothing changes.
   `sun.color` accepts linear `[r,g,b]` (may exceed 1) or `"#rrggbb"`.
 - **HDRI environment** (R21): `environment.set {sky: "hdri", hdri: {path}}`
   loads a Radiance `.hdr` panorama. The path is project-relative and checked
@@ -383,7 +389,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scene.set_parent` | `{entity, parent, keep_world?=true}` | `{id}` |
 | `scene.clear` | `{keep_lights?=true}` | `{destroyed: n}` |
 | `scene.batch` | `{commands:[{method, params}], stop_on_error?=true}` | `{results:[{ok:true, result} \| {ok:false, error:{code,message}}]}` — a string `"@N"` in an `entity`/`parent` field means the `id` returned by command N of this batch. Deferred methods cannot be batched. |
-| `environment.get` | — | `{sun:{azimuth_deg, elevation_deg, intensity, color, source, driven_by_clock}, clouds:{enabled, coverage, density, bottom_km, thickness_km, size_km, detail, wind_speed, wind_dir_deg, shadows}, sky, hdri:{path, loaded, width, height, sun_found, error?, intensity, rotation_deg, sun}}` |
+| `environment.get` | — | `{sun:{azimuth_deg, elevation_deg, intensity, color, source, driven_by_clock}, clouds:{enabled, coverage, density, bottom_km, thickness_km, size_km, detail, wind_speed, wind_dir_deg, shadows}, atmosphere:{aerial_perspective, rayleigh_density, rayleigh_scale_height_km, mie_density, mie_scale_height_km, mie_anisotropy, ozone_density, ground_albedo_r, ground_albedo_g, ground_albedo_b, world_origin_altitude_m}, fog:{enabled, density, height_falloff, base_height_m, albedo, anisotropy, max_distance_m}, sky, hdri:{path, loaded, width, height, sun_found, error?, intensity, rotation_deg, sun}}` |
 | `environment.set` | same shape, every field optional; `sky: "procedural" \| "hdri"`, `hdri.path` loads a file | `environment.get` result |
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
 | `terrain.status` | — | `{present, entity, streaming, generating, tiles_loaded, tiles_wanted, anchor, tile_size, bounds:{min,max} \| null}` (`{present:false}` without terrain) |

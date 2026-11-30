@@ -89,6 +89,7 @@ void FrameRenderer::add_star_field(engine::rhi::RenderGraph& graph, const FrameI
     frame.time_s = cloud_time_s_;
     frame.scintillation = settings_.night_sky.scintillation;
     frame.sun_direction = glm::vec3(fs.light.direction);
+    frame.view_radius_km = atmosphere_->skyview_radius_km();
     if (auto r = fr.stars.add_to_graph(graph, hdr, gbuffer.depth, atmosphere_->transmittance_view(),
                                        frame);
         !r) {

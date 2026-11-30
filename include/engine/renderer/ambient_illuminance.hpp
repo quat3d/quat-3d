@@ -16,6 +16,13 @@
 // Rec. 709), checked against the GPU LUTs by
 // GpuAmbientIlluminance.TableMatchesTheAtmosphereLuts. The night-sky floor
 // (photometry::k_night_sky_floor_lux) is added on top.
+//
+// The table is the DEFAULT medium (the `atmosphere` settings group's
+// defaults, R27.4) seen from ground level. A tuned medium (Rayleigh, Mie,
+// ozone, scale heights) or a raised origin or camera changes the real sky
+// and ground illuminance, which this estimate does not follow: a scene such
+// as vista_haze (mie_density 1.6, 2.8 km up) is dusk-weighted from the
+// default curve. Issue #271 evaluates it from the live LUTs instead.
 
 #include <limits>
 

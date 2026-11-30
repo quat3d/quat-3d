@@ -57,6 +57,7 @@ struct ParticleFrameInputs {
     VkExtent2D                                   extent{0, 0};
     float                                        sim_dt = 0.0F; // 0 = paused
     float                                        pre_exposure = 1.0F; // R22.2.1 HDR scale
+    engine::renderer::FrameMedia                 media{};       // R27.4: haze in front
 };
 
 class ParticleRuntime {

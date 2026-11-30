@@ -6,6 +6,12 @@
 
 import atmosphere;
 
+// Mirrors MediumPush in atmosphere_pass.cpp (R27.4).
+struct MediumPush {
+    AtmosphereMedium medium;
+}
+[[vk::push_constant]] MediumPush pc;
+
 [[vk::binding(0)]] Texture2D            g_transmittance;
 [[vk::binding(1)]] SamplerState         g_samp;
 [[vk::binding(2)]] [format("rgba16f")] RWTexture2D<float4>  g_out;
@@ -54,7 +60,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                 float rt = sqrt(r * r + t * t + 2.0 * r * t * mu);
                 rt = clamp(rt, ATMOS_GROUND_RADIUS, ATMOS_TOP_RADIUS);
                 float h = rt - ATMOS_GROUND_RADIUS;
-                MediumSample m = sample_medium(h);
+                MediumSample m = sample_medium(pc.medium, h);
                 float3 scatter = m.rayleigh_scatter + m.mie_scatter;
                 float3 step_trans = exp(-m.extinction * dt);
 
@@ -83,7 +89,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                 if (mu_sun_t > 0.0) {
                     float3 sun_trans =
                         sample_transmittance(g_transmittance, g_samp, rt, mu_sun_t);
-                    luminance += throughput * sun_trans * mu_sun_t * ATMOS_GROUND_ALBEDO /
+                    luminance += throughput * sun_trans * mu_sun_t * pc.medium.ground.rgb /
                                  ATMOS_PI * sphere_weight;
                 }
             }

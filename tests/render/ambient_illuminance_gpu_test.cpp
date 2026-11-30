@@ -4,16 +4,24 @@
 //   - At the table's elevations the cooked values match within 2 %: the
 //     LUTs are stored in RGBA16F / RGBA32F and computed by the driver's
 //     shader precision, so a re-bake on another device differs by ~0.1 %.
-//     Below -8 deg the skylight is ~10^-6 of noon's and MoltenVK's
-//     fast-math Metal moves it by ~2.5 % (-10 deg: 0.0116 vs 0.0113 lux);
-//     there 5 %: the dusk curve is 0 below ~0.5 lux and does not read it.
+//     Below -8 deg the skylight is ~5x10^-6 of noon's and MoltenVK's
+//     fast-math Metal moved it by ~2.5 % (pre-R27.4 LUT, -10 deg: 0.0116 vs
+//     0.0113 lux); there 5 %: the dusk curve is 0 below ~0.87 lux and does
+//     not read it.
 //   - Between them (sun -6..90 deg) the CPU interpolation (linear for the
 //     transmittance, geometric for the sky) stays within 6 % of the LUTs:
 //     the curves are smooth over the 1-15 deg spacing. Deeper twilight drops
 //     ~50x over 2 deg and is only checked at the samples.
+// The table is cooked by this file's DISABLED_CookTable (R27.4), which
+// prints it in source form from the same LUT samplers:
+//   engine_tests --gtest_also_run_disabled_tests \
+//                --gtest_filter=GpuAmbientIlluminance.DISABLED_CookTable
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -116,4 +124,48 @@ TEST(GpuAmbientIlluminance, TableMatchesTheAtmosphereLuts) {
         expect_close(ph::atmosphere_sky_illuminance_lux(e), lut_sky_lux(*sky, e), tolerance,
                      "sky", e);
     }
+}
+
+namespace {
+
+// The table's elevations (src/renderer/ambient_illuminance.cpp k_atmosphere):
+// 1 deg through twilight and the low sun, coarser toward the zenith.
+constexpr std::array<float, 26> k_table_elevations = {
+    -10.0F, -9.0F, -8.0F, -7.0F, -6.0F, -5.0F, -4.0F, -3.0F, -2.0F, -1.0F, 0.0F, 1.0F, 2.0F,
+    3.0F,   4.0F,  5.0F,  6.0F,  8.0F,  10.0F, 13.0F, 16.0F, 20.0F, 30.0F, 45.0F, 60.0F, 90.0F};
+
+// A float as a C++ literal at the table's precision ("0.042006F", "0.0F").
+[[nodiscard]] std::string literal(float v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.6g", static_cast<double>(v));
+    std::string s(buf);
+    if (s.find_first_of(".e") == std::string::npos) s += ".0";
+    return s + "F";
+}
+
+} // namespace
+
+// Prints k_atmosphere from this device's LUTs, sampled as the test above
+// samples them (R27.4: cooked on lavapipe). Run it, paste its rows over the
+// table and rerun TableMatchesTheAtmosphereLuts.
+TEST(GpuAmbientIlluminance, DISABLED_CookTable) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::AtmospherePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(pass);
+    const VkExtent2D te = r::AtmospherePass::transmittance_extent;
+    const VkExtent2D se = r::AtmospherePass::sky_irradiance_extent;
+    auto trans = quat::test::read_rgba16f(*g, pass->transmittance_image(), 0, 0, te.width,
+                                          te.height);
+    ASSERT_OK(trans);
+    auto sky = quat::test::read_rgba32f(*g, pass->sky_irradiance_image(), se.width, se.height);
+    ASSERT_OK(sky);
+    std::string rows;
+    for (std::size_t i = 0; i < k_table_elevations.size(); ++i) {
+        const float e = k_table_elevations[i];
+        rows += (i % 3 == 0) ? "    " : " ";
+        rows += "{" + literal(e) + ", " + literal(lut_transmittance(*trans, e)) + ", " +
+                literal(lut_sky_lux(*sky, e)) + "},";
+        if (i % 3 == 2 || i + 1 == k_table_elevations.size()) rows += "\n";
+    }
+    std::printf("%s", rows.c_str());
 }

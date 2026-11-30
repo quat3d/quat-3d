@@ -8,9 +8,16 @@
 // ground-irradiance texture of Bruneton & Neyret, "Precomputed Atmospheric
 // Scattering" (EGSR 2008), evaluated with Hillaire's LUTs. Static: computed
 // once with the transmittance and multiple-scattering LUTs. RGBA32F because
-// twilight values span many decades below the noon sky.
+// twilight values span many decades below the noon sky. R27.4: through the
+// `atmosphere` settings' medium, rebaked with the other static LUTs.
 
 import atmosphere;
+
+// Mirrors MediumPush in atmosphere_pass.cpp.
+struct PushConstants {
+    AtmosphereMedium medium;
+}
+[[vk::push_constant]] PushConstants pc;
 
 [[vk::binding(0)]] Texture2D           g_transmittance;
 [[vk::binding(1)]] Texture2D           g_multiscatter;
@@ -42,9 +49,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             float phi = (float(j) + 0.5) * d_phi;
             float3 dir = float3(sin_theta * cos(phi), mu, sin_theta * sin(phi));
             float3 throughput;
-            float3 l = integrate_inscattering(g_transmittance, g_multiscatter, g_samp, r, mu,
-                                              mu_light, dot(dir, light), length, MARCH_STEPS,
-                                              throughput);
+            float3 l = integrate_inscattering(pc.medium, g_transmittance, g_multiscatter, g_samp,
+                                              r, mu, mu_light, dot(dir, light), length,
+                                              MARCH_STEPS, throughput);
             irradiance += l * mu * sin_theta * d_theta * d_phi;
         }
     }

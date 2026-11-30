@@ -13,16 +13,42 @@ public static const float ATMOS_TOP_RADIUS    = 6460.0; // km
 // until planetary-scale traversal exists).
 public static const float ATMOS_VIEW_HEIGHT = 6360.2; // km (200 m up)
 
+// Earth's default medium (Hillaire 2020, table 1; Bruneton & Neyret 2008).
 // Rayleigh: scattering only, exponential falloff (8 km scale height).
-static const float3 RAYLEIGH_SCATTER = float3(0.005802, 0.013558, 0.033100); // /km
+public static const float3 RAYLEIGH_SCATTER = float3(0.005802, 0.013558, 0.033100); // /km
 // Mie: scattering + absorption, 1.2 km scale height, Cornette-Shanks g.
-static const float  MIE_SCATTER    = 0.003996;
-static const float  MIE_ABSORB     = 0.004440;
+public static const float  MIE_SCATTER    = 0.003996;
+public static const float  MIE_ABSORB     = 0.004440;
 public static const float MIE_PHASE_G = 0.8;
 // Ozone: absorption only, tent profile centred at 25 km (15 km half-width).
-static const float3 OZONE_ABSORB = float3(0.000650, 0.001881, 0.000085);
+public static const float3 OZONE_ABSORB = float3(0.000650, 0.001881, 0.000085);
 
 public static const float ATMOS_PI = 3.14159265358979;
+// Grey-green terrestrial albedo (vegetation and soil average ~0.2-0.3; the
+// value #127 adopts): the default of the `atmosphere` settings' ground.
+public static const float3 ATMOS_GROUND_ALBEDO = float3(0.24, 0.25, 0.21);
+
+// The atmosphere's medium (ROADMAP R27.4: the `atmosphere` render settings,
+// engine::renderer::AtmosphereMediumGpu, std140 / push-constant layout, 64
+// bytes). Every LUT and the aerial perspective volume take it, so a change
+// to the settings changes the sky, the haze and the sun's colour together.
+public struct AtmosphereMedium {
+    public float4 rayleigh; // rgb scattering at the ground (/km), w scale height (km)
+    public float4 mie;      // x scattering, y absorption at the ground (/km), z scale height (km), w phase g
+    public float4 ozone;    // rgb absorption at the layer's peak (/km), w unused
+    public float4 ground;   // rgb the planet surface's albedo (the multiple-scattering
+                            // bounce and the ground below the horizon), w unused
+}
+
+// Earth's defaults (what the settings default to).
+public AtmosphereMedium earth_atmosphere() {
+    AtmosphereMedium a;
+    a.rayleigh = float4(RAYLEIGH_SCATTER, 8.0);
+    a.mie = float4(MIE_SCATTER, MIE_ABSORB, 1.2, MIE_PHASE_G);
+    a.ozone = float4(OZONE_ABSORB, 0.0);
+    a.ground = float4(ATMOS_GROUND_ALBEDO, 0.0);
+    return a;
+}
 
 // Medium properties at altitude h (km above ground).
 public struct MediumSample {
@@ -31,16 +57,16 @@ public struct MediumSample {
     public float3 extinction;
 }
 
-public MediumSample sample_medium(float h) {
-    float rayleigh_density = exp(-h / 8.0);
-    float mie_density = exp(-h / 1.2);
+public MediumSample sample_medium(AtmosphereMedium a, float h) {
+    float rayleigh_density = exp(-h / max(a.rayleigh.w, 1e-3));
+    float mie_density = exp(-h / max(a.mie.z, 1e-3));
     float ozone_density = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
 
     MediumSample m;
-    m.rayleigh_scatter = RAYLEIGH_SCATTER * rayleigh_density;
-    m.mie_scatter = MIE_SCATTER * mie_density;
-    m.extinction = m.rayleigh_scatter + (MIE_SCATTER + MIE_ABSORB) * mie_density +
-                   OZONE_ABSORB * ozone_density;
+    m.rayleigh_scatter = a.rayleigh.rgb * rayleigh_density;
+    m.mie_scatter = a.mie.x * mie_density;
+    m.extinction = m.rayleigh_scatter + (a.mie.x + a.mie.y) * mie_density +
+                   a.ozone.rgb * ozone_density;
     return m;
 }
 
@@ -49,8 +75,7 @@ public float rayleigh_phase(float cos_theta) {
 }
 
 // Cornette-Shanks approximation for the Mie phase function.
-public float mie_phase(float cos_theta) {
-    float g = MIE_PHASE_G;
+public float mie_phase(float cos_theta, float g) {
     float g2 = g * g;
     float num = 3.0 * (1.0 - g2) * (1.0 + cos_theta * cos_theta);
     float den = 8.0 * ATMOS_PI * (2.0 + g2) * pow(1.0 + g2 - 2.0 * g * cos_theta, 1.5);
@@ -130,22 +155,25 @@ public float3 sample_multiscatter(Texture2D lut, SamplerState samp, float r, flo
 // Sky-view LUT mapping (Hillaire): lat-long around the camera with a
 // square-root latitude warp that concentrates texels at the horizon. The
 // x axis is the azimuth relative to the sun.
+//
+// R27.4: the horizon is the one seen from the LUT's own view radius `r`
+// (the camera's altitude), Hillaire's ZenithHorizonAngle = pi - Beta with
+// Beta = acos(R_ground / r): the upper half (v < 0.5) spans the sky down to
+// it, the lower half the ground from it to the nadir. (The fixed 200 m
+// mapping put the horizon at pi/2 + Beta' = 179.5 deg, so every ground ray
+// read the nadir row: a flat band past distant terrain, issue #13 — #127
+// makes the same correction.) Every consumer passes the radius the LUT was
+// computed from (AtmospherePass::skyview_radius_km), so it samples the LUT
+// with the mapping it was computed with.
 // ---------------------------------------------------------------------------
-// Zenith angle of the horizon seen from the view height: 90 deg plus the dip
-// acos(R_ground / R_view) (0.45 deg at 200 m), Hillaire's
-// ZenithHorizonAngle = pi - Beta. The upper half of the LUT (v < 0.5) spans
-// the sky down to it, the lower half the ground from it to the nadir (R22.2.1:
-// the LUT used pi / 2 + Beta, ~179.5 deg, so only ~16 of its rows held sky and
-// every ground ray read the nadir row: a flat ground without aerial
-// perspective, issue #13).
-public float skyview_zenith_horizon() {
-    return ATMOS_PI * 0.5 + acos(clamp(ATMOS_GROUND_RADIUS / ATMOS_VIEW_HEIGHT, -1.0, 1.0));
+public float skyview_zenith_horizon(float r) {
+    return ATMOS_PI * 0.5 + acos(clamp(ATMOS_GROUND_RADIUS / r, -1.0, 1.0));
 }
 
-public float2 skyview_uv_from(float view_zenith_cos, float light_azimuth_cos,
-                              bool below_horizon) {
+public float2 skyview_uv_from(float view_zenith_cos, float light_azimuth_cos, bool below_horizon,
+                              float r) {
     float view_zenith = acos(clamp(view_zenith_cos, -1.0, 1.0));
-    float zenith_horizon = skyview_zenith_horizon();
+    float zenith_horizon = skyview_zenith_horizon(r);
     float v;
     if (!below_horizon) {
         float coord = 1.0 - sqrt(saturate(1.0 - view_zenith / zenith_horizon));
@@ -158,8 +186,9 @@ public float2 skyview_uv_from(float view_zenith_cos, float light_azimuth_cos,
     return float2(u, v);
 }
 
-public void skyview_params_from_uv(float2 uv, out float view_zenith, out float light_azimuth) {
-    float zenith_horizon = skyview_zenith_horizon();
+public void skyview_params_from_uv(float2 uv, float r, out float view_zenith,
+                                   out float light_azimuth) {
+    float zenith_horizon = skyview_zenith_horizon(r);
     if (uv.y < 0.5) {
         float coord = 1.0 - uv.y * 2.0;
         view_zenith = (1.0 - coord * coord) * zenith_horizon;
@@ -177,15 +206,23 @@ public float3 decode_skyview(float4 texel) {
     return texel.rgb * exp2(texel.a);
 }
 
+// The view radius (km) for a consumer's `r` (0 or less = the reference view
+// height, ATMOS_VIEW_HEIGHT).
+public float skyview_radius(float r) {
+    return r > 0.0 ? clamp(r, ATMOS_GROUND_RADIUS + 1e-4, ATMOS_TOP_RADIUS - 1e-4)
+                   : ATMOS_VIEW_HEIGHT;
+}
+
 // Samples the sky-view LUT for a world-space view direction (y up) and sun
-// direction (pointing FROM the scene TOWARD the sun). Returns the sky
-// luminance per unit extra-atmospheric sun irradiance (decoded).
+// direction (pointing FROM the scene TOWARD the sun). `view_r` is the view
+// radius (km) the LUT was computed from (R27.4: the camera's; 0 = the
+// reference height), so the horizon row is the one the LUT holds. Returns the
+// sky luminance per unit extra-atmospheric sun irradiance (decoded).
 public float3 sample_skyview(Texture2D lut, SamplerState samp, float3 view_dir,
-                             float3 sun_dir) {
+                             float3 sun_dir, float view_r) {
+    float r = skyview_radius(view_r);
     float view_zenith_cos = view_dir.y;
-    float horizon_cos = -sqrt(max(1.0 - (ATMOS_GROUND_RADIUS * ATMOS_GROUND_RADIUS) /
-                                            (ATMOS_VIEW_HEIGHT * ATMOS_VIEW_HEIGHT),
-                                  0.0));
+    float horizon_cos = -sqrt(max(1.0 - (ATMOS_GROUND_RADIUS * ATMOS_GROUND_RADIUS) / (r * r), 0.0));
     bool below = view_zenith_cos < horizon_cos;
 
     // Azimuth of the view relative to the sun, in the horizontal plane.
@@ -194,52 +231,139 @@ public float3 sample_skyview(Texture2D lut, SamplerState samp, float3 view_dir,
     float3 sun_h = normalize(float3(sun_dir.x, 0.0, sun_dir.z) + float3(1e-5, 0.0, 0.0));
     float azimuth_cos = dot(view_h, sun_h);
 
-    float2 uv = skyview_uv_from(view_zenith_cos, azimuth_cos, below);
+    float2 uv = skyview_uv_from(view_zenith_cos, azimuth_cos, below, r);
     return decode_skyview(lut.SampleLevel(samp, uv, 0.0));
+}
+
+// The planet's shadow along a ray (R27.4): the interval [x, y] of t (km)
+// on the ray from radius r along zenith cosine mu, with the sun at zenith
+// cosine mu_sun and cos_theta to the ray, whose points the planet hides
+// from the sun (x >= y: none). For parallel light the shadow is the
+// cylinder of radius R_ground behind the planet: |p|^2 - (p.s)^2 < Rg^2 and
+// p.s < 0, quadratic and linear in t. Marching the sun's visibility at step
+// midpoints aliases where this edge crosses a long near-horizon ray (a 0 deg
+// sun: 17 % at 64 steps); the exact interval gives each step its lit
+// fraction instead.
+public float2 planet_shadow_interval(float r, float mu, float mu_sun, float cos_theta) {
+    float a_s = r * mu_sun;     // p(0).s
+    float b_s = cos_theta;      // dp/dt . s
+    float qa = 1.0 - b_s * b_s;
+    float qb = 2.0 * (r * mu - a_s * b_s);
+    float qc = r * r - a_s * a_s - ATMOS_GROUND_RADIUS * ATMOS_GROUND_RADIUS;
+    float lo = -1e30;
+    float hi = 1e30;
+    if (qa < 1e-6) {
+        // Along the light: the distance to its axis is constant.
+        if (qc >= 0.0) return float2(1.0, 0.0);
+    } else {
+        float disc = qb * qb - 4.0 * qa * qc;
+        if (disc <= 0.0) return float2(1.0, 0.0);
+        float sq = sqrt(disc);
+        lo = (-qb - sq) / (2.0 * qa);
+        hi = (-qb + sq) / (2.0 * qa);
+    }
+    // Behind the planet: p.s = a_s + t b_s < 0.
+    if (abs(b_s) < 1e-6) {
+        if (a_s >= 0.0) return float2(1.0, 0.0);
+    } else if (b_s > 0.0) {
+        hi = min(hi, -a_s / b_s);
+    } else {
+        lo = max(lo, -a_s / b_s);
+    }
+    return float2(max(lo, 0.0), hi);
+}
+
+// The sun's transmittance over the step [t0, t0 + dt] of the ray, weighted
+// by its lit fraction (outside `shadow`, planet_shadow_interval), taken at
+// the middle of its (largest) lit part.
+public float3 lit_step_transmittance(Texture2D lut, SamplerState samp, float r, float mu,
+                                     float mu_sun, float cos_theta, float t0, float dt,
+                                     float2 shadow) {
+    float t1 = t0 + dt;
+    float s0 = max(t0, shadow.x);
+    float s1 = min(t1, shadow.y);
+    float shade = max(s1 - s0, 0.0);
+    float lit = dt - shade;
+    if (lit <= 1e-6 * dt) return float3(0.0, 0.0, 0.0);
+    float tl = 0.5 * (t0 + t1);
+    if (shade > 0.0) {
+        if (s0 <= t0) {
+            tl = 0.5 * (s1 + t1); // the shadow covers the start
+        } else if (s1 >= t1) {
+            tl = 0.5 * (t0 + s0); // the end
+        } else {
+            tl = s0 - t0 >= t1 - s1 ? 0.5 * (t0 + s0) : 0.5 * (s1 + t1); // inside
+        }
+    }
+    float rl = clamp(sqrt(r * r + tl * tl + 2.0 * r * tl * mu), ATMOS_GROUND_RADIUS + 1e-4,
+                     ATMOS_TOP_RADIUS);
+    float mul = clamp((r * mu_sun + tl * cos_theta) / rl, -1.0, 1.0);
+    // A lit point sees the sun at or above its horizon; keep the LUT lookup
+    // there (the edge of a step's lit part sits on the shadow boundary).
+    float mu_horizon =
+        -sqrt(max(1.0 - (ATMOS_GROUND_RADIUS * ATMOS_GROUND_RADIUS) / (rl * rl), 0.0));
+    return sample_transmittance(lut, samp, rl, max(mul, mu_horizon)) * (lit / dt);
 }
 
 // ---------------------------------------------------------------------------
 // In-scattering along a ray (Hillaire 2020, sec. 5): single scattering with
 // the real phase functions through the transmittance LUT plus the
-// multiple-scattering LUT's isotropic term, integrated analytically per step.
-// From radius r along zenith cosine mu for `length` km; the sun's zenith
-// cosine is taken as constant along the ray (rays from the ground are short
-// next to the planet radius; Hillaire's ground-level sky-view does the same).
-// Returns luminance per unit sun irradiance; `throughput` is the ray's
+// multiple-scattering LUT's isotropic term, integrated analytically per step,
+// through the medium `a`. From radius r along zenith cosine mu for `length`
+// km, with the sun at zenith cosine `mu_sun` from the origin and angle
+// cos_theta to the ray: each sample sees the sun at its own zenith on the
+// curved planet (Hillaire's IntegrateScatteredLuminance; R27.4 — a camera
+// kilometres up sees rays long enough for the sun's elevation to change
+// along them), and each step lit by its exact fraction outside the planet's
+// shadow (planet_shadow_interval); rays to space step quadratically. Returns
+// luminance per unit sun irradiance; `throughput` is the ray's
 // transmittance.
 // ---------------------------------------------------------------------------
-public float3 integrate_inscattering(Texture2D transmittance_lut, Texture2D multiscatter_lut,
-                                     SamplerState samp, float r, float mu, float mu_sun,
-                                     float cos_theta, float length, int steps,
-                                     out float3 throughput) {
-    float dt = length / float(steps);
+public float3 integrate_inscattering(AtmosphereMedium a, Texture2D transmittance_lut,
+                                     Texture2D multiscatter_lut, SamplerState samp, float r,
+                                     float mu, float mu_sun, float cos_theta, float length,
+                                     int steps, out float3 throughput) {
     float phase_r = rayleigh_phase(cos_theta);
-    float phase_m = mie_phase(cos_theta);
+    float phase_m = mie_phase(cos_theta, a.mie.w);
     float3 luminance = float3(0.0, 0.0, 0.0);
     throughput = float3(1.0, 1.0, 1.0);
+    float2 shadow = planet_shadow_interval(r, mu, mu_sun, cos_theta);
+    // Rays that leave the atmosphere thin out along their length (a ray
+    // grazing the horizon runs ~1000 km, nearly all its air in the first
+    // tens): their steps grow quadratically, t_i = L (i / N)^2, as in
+    // Hillaire 2020's reference IntegrateScatteredLuminance. Rays that end
+    // on the ground grow denser toward it and keep uniform steps.
+    bool quadratic = !intersects_ground(r, mu);
+    float inv_n = 1.0 / float(steps);
+    float t_prev = 0.0;
     for (int i = 0; i < steps; ++i) {
-        float t = (float(i) + 0.5) * dt;
+        float f1 = float(i + 1) * inv_n;
+        float t_next = length * (quadratic ? f1 * f1 : f1);
+        float dt = t_next - t_prev;
+        float t = t_prev + 0.5 * dt;
         float rt = sqrt(r * r + t * t + 2.0 * r * t * mu);
         rt = clamp(rt, ATMOS_GROUND_RADIUS + 1e-4, ATMOS_TOP_RADIUS);
-        MediumSample m = sample_medium(rt - ATMOS_GROUND_RADIUS);
+        MediumSample m = sample_medium(a, rt - ATMOS_GROUND_RADIUS);
         float3 step_trans = exp(-m.extinction * dt);
-        float3 sun_trans = intersects_ground(rt, mu_sun)
-                               ? float3(0.0, 0.0, 0.0)
-                               : sample_transmittance(transmittance_lut, samp, rt, mu_sun);
-        float3 multi = sample_multiscatter(multiscatter_lut, samp, rt, mu_sun);
+        float mu_sun_t = clamp((r * mu_sun + t * cos_theta) / rt, -1.0, 1.0);
+        float3 sun_trans = lit_step_transmittance(transmittance_lut, samp, r, mu, mu_sun,
+                                                  cos_theta, t_prev, dt, shadow);
+        float3 multi = sample_multiscatter(multiscatter_lut, samp, rt, mu_sun_t);
         float3 scatter_phased = m.rayleigh_scatter * phase_r + m.mie_scatter.xxx * phase_m;
         float3 scatter_total = m.rayleigh_scatter + m.mie_scatter.xxx;
         float3 s = scatter_phased * sun_trans + scatter_total * multi;
         luminance += throughput * (s - s * step_trans) / max(m.extinction, 1e-6);
         throughput *= step_trans;
+        t_prev = t_next;
     }
     return luminance;
 }
 
 // ---------------------------------------------------------------------------
 // Ground (R22.2.1, issues #13 / #98). The planet surface below the horizon
-// is Lambertian with ATMOS_GROUND_ALBEDO (also the multiple-scattering LUT's
-// ground bounce), lit by
+// is Lambertian with the medium's ground albedo (AtmosphereMedium.ground,
+// default ATMOS_GROUND_ALBEDO; also the multiple-scattering LUT's ground
+// bounce), lit by
 //   - each light's transmitted direct beam, E · T(mu) · max(mu, 0),
 //   - the skylight that light scatters down, E · E_sky(mu) (the sky
 //     irradiance LUT: the cosine-weighted hemisphere of in-scattered
@@ -251,8 +375,6 @@ public float3 integrate_inscattering(Texture2D transmittance_lut, Texture2D mult
 // the sky-view LUT (aerial perspective), so it fades into the horizon.
 // Irradiances are relative to the extra-atmospheric sun (the LUT's unit).
 // ---------------------------------------------------------------------------
-// Grey-green terrestrial albedo (vegetation and soil average ~0.2-0.3).
-public static const float3 ATMOS_GROUND_ALBEDO = float3(0.24, 0.25, 0.21);
 
 // Sky irradiance LUT: SKY_IRRADIANCE_TEXELS texels over the light's zenith
 // cosine in [SKY_IRRADIANCE_MU_MIN, 1] (RGBA32F, read with Load and

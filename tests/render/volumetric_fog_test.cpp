@@ -100,6 +100,154 @@ TEST(GpuVolumetricFog, AnalyticFogContinuesTheGrid) {
     for (int k = 0; k < 3; ++k) EXPECT_NEAR(got[k], want[k], 0.03F * want[k] + 2e-3F);
 }
 
+// R27.4: with the fog past the grid integrated in the aerial perspective
+// volume, a camera 2.5 km up and a low sun (where the sun's transmittance
+// at 200 m and at 2.5 km differ most), the froxel fog and the AP fog meet
+// without a seam: both take the sun's transmittance at the fog's altitude.
+TEST(GpuVolumetricFog, ApFogContinuesTheGridAtAltitude) {
+    QUAT_REQUIRE_GPU(g);
+    auto h = VolumetricsHarness::create(*g);
+    ASSERT_OK(h);
+    const auto scene = [](float depth) {
+        VolumetricsScene s = fog_scene(0.004F, depth);
+        s.camera = {0.0F, 2500.0F, 0.0F};
+        s.target = {0.0F, 2500.0F, -10.0F};
+        s.media.base_height_m = 10000.0F; // uniform around the camera
+        s.atmosphere = true;
+        s.fog_in_ap = true;
+        s.atmosphere_settings.world_origin_altitude_m = 0.0F;
+        s.clouds.enabled = false;
+        s.clouds.coverage = 0.0F;
+        s.clouds.cirrus_coverage = 0.0F;
+        const float e = glm::radians(4.0F);
+        s.sun_to = glm::normalize(glm::vec3(0.6F * std::cos(e), std::sin(e), -0.8F * std::cos(e)));
+        s.media.sun_to = s.sun_to;
+        s.media.sun_radiance = glm::vec3(3.0F);
+        return s;
+    };
+    auto inside = (*h)->render(scene(depth_at(390.0F)), 0, 0.0F);
+    ASSERT_OK(inside);
+    (*h)->reset_history();
+    auto beyond = (*h)->render(scene(depth_at(410.0F)), 0, 0.0F);
+    ASSERT_OK(beyond);
+    const glm::vec3 a = centre(inside->composite);
+    const glm::vec3 b = centre(beyond->composite);
+    // Over 20 m of fog the image changes by ~8 % of the in-scattering step
+    // (e^{-0.004 x 20}); a lighting mismatch between the two fogs (the 200 m
+    // tint: ~2x redder at 4 deg) moves it by tens of percent.
+    EXPECT_LT(glm::length(a - b), 0.04F * glm::length(a))
+        << "seam at the grid's range: " << a.r << "," << a.g << "," << a.b << " vs " << b.r
+        << "," << b.g << "," << b.b;
+}
+
+// R27.4: sky pixels take the analytic fog at its depth, behind the air in
+// front of it (lib/media.slang media_fog_over_sky). With the camera inside
+// the fog the air in front is negligible and the result is the familiar
+// sky T + S; from 2.5 km above a fog layer that lies tens of kilometres
+// away below the horizon, the air in front hazes the fog: the pixel stays
+// bluer than fog composited in front of everything (the same scene without
+// the aerial perspective, where nothing stands in front of the fog).
+TEST(GpuVolumetricFog, SkyFogSitsBehindTheAirInFrontOfIt) {
+    QUAT_REQUIRE_GPU(g);
+    auto h = VolumetricsHarness::create(*g);
+    ASSERT_OK(h);
+    const auto scene = [](glm::vec3 camera, glm::vec3 target, float base, bool air) {
+        VolumetricsScene s = fog_scene(0.0F, 1.0F); // sky everywhere
+        s.camera = camera;
+        s.target = target;
+        s.media.extinction = 0.0004F;
+        s.media.height_falloff = 0.003F;
+        s.media.base_height_m = base;
+        s.media.max_distance_m = 400.0F;
+        s.media.sun_to = glm::normalize(glm::vec3(0.3F, 0.6F, -0.7F));
+        s.media.sun_radiance = glm::vec3(2.0F);
+        s.sun_to = s.media.sun_to;
+        s.atmosphere = air;
+        s.fog_in_ap = true;
+        s.atmosphere_settings.world_origin_altitude_m = 0.0F;
+        s.clouds.enabled = false;
+        s.clouds.coverage = 0.0F;
+        s.clouds.cirrus_coverage = 0.0F;
+        return s;
+    };
+    const auto render = [&](const VolumetricsScene& s) {
+        (*h)->reset_history();
+        auto out = (*h)->render(s, 0, 0.0F);
+        EXPECT_TRUE(out.has_value());
+        return out ? centre(out->composite) : glm::vec3(0.0F);
+    };
+    // Inside the fog, looking 2 deg up: the same as fog in front. (Not
+    // level: 2 m up the true horizon is 0.05 deg below level, where rays
+    // switch from 250 km of fog to the ground ~5 km away — a real step that
+    // the sky fog's quarter-resolution image softens over a few pixels.)
+    const glm::vec3 eye_low(0.0F, 2.0F, 0.0F);
+    const glm::vec3 up2 = eye_low + glm::vec3(0.0F, std::tan(glm::radians(2.0F)), -1.0F) * 10.0F;
+    const glm::vec3 in_front = render(scene(eye_low, up2, 1000.0F, false));
+    const glm::vec3 at_depth = render(scene(eye_low, up2, 1000.0F, true));
+    EXPECT_LT(glm::length(at_depth - in_front), 0.02F * glm::length(in_front))
+        << at_depth.r << "," << at_depth.g << "," << at_depth.b << " vs " << in_front.r << ","
+        << in_front.g << "," << in_front.b;
+    // 2.5 km up, 3 deg down, over a layer below 450 m (tens of km away).
+    const glm::vec3 eye(0.0F, 2500.0F, 0.0F);
+    const glm::vec3 down = eye + glm::vec3(0.0F, -std::tan(glm::radians(3.0F)), -1.0F) * 100.0F;
+    const glm::vec3 far_front = render(scene(eye, down, 450.0F, false));
+    const glm::vec3 far_depth = render(scene(eye, down, 450.0F, true));
+    EXPECT_GT(far_depth.b / far_depth.r, far_front.b / far_front.r + 0.03F)
+        << "at depth " << far_depth.r << "," << far_depth.g << "," << far_depth.b
+        << " in front " << far_front.r << "," << far_front.g << "," << far_front.b;
+}
+
+// #222: the analytic fog on sky pixels follows the planet's curvature. From
+// 2.8 km over a layer below 450 m, a ray 0.5 deg below level is still
+// 1.2 deg above the true horizon (dip 1.70 deg): it bottoms out ~2.5 km up
+// and climbs again, so it sees little fog — on a flat world it ran ever
+// deeper into the layer, an opaque band between level and the horizon
+// (vista-haze-sunset at f30f580c). Toward the horizon the fog thickens
+// smoothly, and the rays just above it (tangent ~190 km out) and just below
+// it (ending on the ground there) meet without a step. Over a black
+// background the pixel is the fog's in-scattering and the air in front.
+TEST(GpuVolumetricFog, SkyFogFollowsThePlanetsCurvature) {
+    QUAT_REQUIRE_GPU(g);
+    auto h = VolumetricsHarness::create(*g);
+    ASSERT_OK(h);
+    const glm::vec3 eye(0.0F, 2800.0F, 0.0F);
+    const auto at = [&](float elevation_deg) {
+        VolumetricsScene s = fog_scene(0.0F, 1.0F); // sky everywhere
+        s.camera = eye;
+        s.target = eye + glm::vec3(0.0F, std::tan(glm::radians(elevation_deg)), -1.0F) * 100.0F;
+        s.media.extinction = 0.00012F;
+        s.media.height_falloff = 0.0025F;
+        s.media.base_height_m = 450.0F;
+        s.media.max_distance_m = 400.0F;
+        s.media.anisotropy = 0.6F;
+        s.media.sun_to = glm::normalize(glm::vec3(0.6F, 0.1F, -0.8F));
+        s.media.sun_radiance = glm::vec3(2.0F);
+        s.sun_to = s.media.sun_to;
+        s.background = glm::vec4(0.0F, 0.0F, 0.0F, 1.0F); // the pixel is the media alone
+        s.atmosphere = true;
+        s.fog_in_ap = true;
+        s.atmosphere_settings.world_origin_altitude_m = 0.0F;
+        s.clouds.enabled = false;
+        s.clouds.coverage = 0.0F;
+        s.clouds.cirrus_coverage = 0.0F;
+        (*h)->reset_history();
+        auto out = (*h)->render(s, 0, 0.0F);
+        EXPECT_TRUE(out.has_value());
+        return out ? centre(out->composite) : glm::vec3(0.0F);
+    };
+    const auto luma = [](glm::vec3 c) { return 0.2126F * c.r + 0.7152F * c.g + 0.0722F * c.b; };
+    const float dip = glm::degrees(std::acos(6360.0F / (6360.0F + 2.8F)));
+    ASSERT_NEAR(dip, 1.70F, 0.01F);
+    const float level_below = luma(at(-0.5F));
+    const float above = luma(at(-dip + 0.1F));
+    const float below = luma(at(-dip - 0.1F));
+    ASSERT_GT(above, 0.0F);
+    EXPECT_LT(level_below, 0.5F * above)
+        << "0.5 deg below level " << level_below << " vs just above the horizon " << above;
+    EXPECT_LT(std::abs(above - below), 0.1F * above)
+        << "across the horizon: " << above << " above, " << below << " below";
+}
+
 TEST(GpuVolumetricFog, LocalVolumeOnlyTouchesItsRays) {
     QUAT_REQUIRE_GPU(g);
     auto h = VolumetricsHarness::create(*g);

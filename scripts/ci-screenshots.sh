@@ -89,6 +89,13 @@ SCENE_TABLE=(
   "clouds-inside-layer|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds_inside.json QUAT_WEATHER=overcast|Clouds v2: inside the top of an overcast stratocumulus deck (camera at 2.3 km)"
   # R13.3: radiation fog filling the valley of the mountain scene at sunrise.
   "foggy-valley|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WEATHER=valley_fog QUAT_TIME=2026-06-21T07:10:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|Volumetric fog: a foggy valley in the mountain scene at sunrise"
+  # R27.4: aerial perspective and height fog over a 40 km range from 2.8 km
+  # up (assets/scenes/vista_haze.json; R27.1's vista scene replaces it), at
+  # midday and at sunset (the Bernese Alps' latitude, June solstice). The
+  # cumulus deck sits above the camera (3.8-5.8 km), so the ranges stay open
+  # and the haze reads.
+  "vista-haze-noon|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T13:30:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective: open ranges receding into blue haze at midday under a cumulus deck 1 km above the camera, valley mist"
+  "vista-haze-sunset|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T21:05:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective at sunset: warm haze toward the sun, layered ridges, cumulus above"
   # Layered terrain material (R26): a meadow valley under scree, rock and
   # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,
   # side-lit by a low sun; and a fir forest on forest-floor ground (hashed alpha
@@ -280,6 +287,10 @@ for row in "${SCENE_TABLE[@]}"; do
       season-summer) check_args+=(--min-mean-luma 125.6 --max-mean-luma 138.8) ;;
       season-autumn) check_args+=(--min-mean-luma 121.3 --max-mean-luma 134.1) ;;
       season-winter) check_args+=(--min-mean-luma 130.3 --max-mean-luma 144.0) ;;
+      # Issue #222: no band over the distant horizon (fog or a ground term
+      # composited over it); the sky's own brightening toward the horizon is
+      # smooth. Calibrated in tests/scripts/check_capture_test.py.
+      vista-haze-*) check_args+=(--max-horizon-step 40) ;;
     esac
     # shellcheck disable=SC2206 # the checks are option words
     [ -n "${CAPTURE_CHECKS[$name]:-}" ] && check_args+=(${CAPTURE_CHECKS[$name]})

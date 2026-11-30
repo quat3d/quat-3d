@@ -2,9 +2,16 @@
 //
 // For every (altitude, sun-zenith) pair: optical depth from the point to the
 // top of the atmosphere, integrated through the Rayleigh/Mie/ozone medium.
-// Static — computed once at startup.
+// Static: baked at startup and again when the `atmosphere` settings change
+// (R27.4).
 
 import atmosphere;
+
+// Mirrors MediumPush in atmosphere_pass.cpp.
+struct MediumPush {
+    AtmosphereMedium medium;
+}
+[[vk::push_constant]] MediumPush pc;
 
 [[vk::binding(0)]] [format("rgba16f")] RWTexture2D<float4> g_out;
 
@@ -30,7 +37,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     for (int i = 0; i < STEPS; ++i) {
         float t = (float(i) + 0.5) * dt;
         float rt = sqrt(r * r + t * t + 2.0 * r * t * mu);
-        MediumSample m = sample_medium(rt - ATMOS_GROUND_RADIUS);
+        MediumSample m = sample_medium(pc.medium, rt - ATMOS_GROUND_RADIUS);
         optical_depth += m.extinction * dt;
     }
     g_out[tid.xy] = float4(exp(-optical_depth), 1.0);

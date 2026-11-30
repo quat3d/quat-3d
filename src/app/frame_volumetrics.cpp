@@ -42,10 +42,15 @@ void FrameRenderer::add_volumetrics(engine::rhi::RenderGraph& graph, const Frame
     v.cloud_shadow = &cloud_shadow;
     v.lights = &lights;
     v.fog = &settings_.fog;
+    v.atmosphere_settings = &settings_.atmosphere;
     v.registry = registry;
     if (auto r = volumetrics_->add_to_graph(graph, frame_, v, settings_.clouds.march_steps); !r) {
         std::fprintf(stderr, "[warn] volumetrics: %s\n", r.error().message.c_str());
     }
+}
+
+engine::renderer::FrameMedia FrameRenderer::frame_media() const {
+    return volumetrics_ ? volumetrics_->frame_media() : engine::renderer::FrameMedia{};
 }
 
 } // namespace quat::app

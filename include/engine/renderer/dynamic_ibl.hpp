@@ -54,6 +54,7 @@ struct IblCycleParams {
     glm::vec3     sun_to{0.0F, 1.0F, 0.0F}; // unit, toward the sun
     VkImageView   skyview = VK_NULL_HANDLE;
     VkImageView   transmittance = VK_NULL_HANDLE;
+    float         skyview_radius_km = 0.0F; // AtmospherePass::skyview_radius_km (R27.4)
     CloudSettings clouds{};
     CloudLayerGpu layer{};
     const CloudNoisePass* noise = nullptr; // non-owning; null: no clouds in the probe

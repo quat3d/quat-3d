@@ -58,6 +58,8 @@ add_library(engine_renderer STATIC
     motion_history.cpp
     upscaler.cpp
     atmosphere_pass.cpp
+    atmosphere_settings.cpp
+    atmosphere_reference.cpp
     terrain_attributes.cpp
     terrain_cdlod.cpp
     terrain_material_gpu.cpp
@@ -79,8 +81,10 @@ add_library(engine_renderer STATIC
     cloud_reference.cpp
     volumetric_cloud_pass.cpp
     aerial_perspective_pass.cpp
+    aerial_perspective_frame.cpp
     fog_pass.cpp
-    atmospherics_pass.cpp)
+    atmospherics_pass.cpp
+    media_binding.cpp)
 target_link_libraries(engine_renderer PUBLIC
     engine_flags engine_rhi engine_asset engine_terrain engine_weather engine_astro glm::glm)
 target_include_directories(engine_renderer PUBLIC ${ENGINE_PUBLIC_INCLUDE})

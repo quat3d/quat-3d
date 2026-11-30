@@ -40,7 +40,7 @@ struct LightingConstants {
     glm::vec4 contact{0.0F};    // intensity (0 = off), length, steps, thickness
     glm::vec4 ao{0.0F};         // on, bent normals, specular occlusion, multi-bounce
     glm::vec4 weather{0.0F};    // wetness, puddle water level, snow amount, snowline m
-    glm::vec4 weather_b{0.0F};  // cloud shadow map bound
+    glm::vec4 weather_b{0.0F};  // x cloud shadow map bound, y sky-view radius (km)
     glm::vec4 cloud_shadow_u{0.0F}; // CloudShadowProjection
     glm::vec4 cloud_shadow_v{0.0F};
     glm::vec4 realism{0.0F};    // multiscatter, horizon occlusion, reflections bound, sun disc 1 - cos r (R21)
@@ -253,7 +253,7 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     const WeatherSurfaces w = tuning.weather.sanitized();
     c.weather = {w.wetness, w.puddle_level(), w.snow, w.snowline_m};
     const CloudShadowMap& cloud_shadow = tuning.cloud_shadow;
-    c.weather_b = {flag(cloud_shadow.valid()), 0.0F, 0.0F, 0.0F};
+    c.weather_b = {flag(cloud_shadow.valid()), tuning.skyview_radius_km, 0.0F, 0.0F};
     c.cloud_shadow_u = cloud_shadow.projection.u_axis;
     c.cloud_shadow_v = cloud_shadow.projection.v_axis;
     // R21: the energy terms need the real DFG LUT (the fallback is black).

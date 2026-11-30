@@ -10,6 +10,10 @@
 // fragment loops only over its froxel's list from the light_cull pass.
 // Material textures are bound explicitly (b0..6) so the scene-colour snapshot
 // (b7..8), IBL maps (b9..12) and clustered lights (b14..17) can share set 0.
+// The frame's participating media (b18..22, lib/media.slang; R27.4) go in
+// front of every surface, as the composite put them in front of the opaque
+// image: blended surfaces take L T + S, glass only on the light it does not
+// transmit (the background it refracts is already hazed).
 
 import instancing;
 import demote;
@@ -18,6 +22,7 @@ import clustered_lights;
 import pbr;
 import hdr;
 import diffuse_transmission; // thin-surface translucency (KHR_materials_diffuse_transmission)
+import media;
 
 // Prefiltered specular cubemap mip count - 1. Must match ibl_pass.cpp.
 static const float PREFILTER_MAX_LOD = 4.0;
@@ -32,7 +37,7 @@ struct PushConstants {
     float4   camera_pos;      // xyz, w = IBL intensity
     float4   light_direction; // xyz = to light, w = the HDR pre-exposure (R22.2.1)
     float4   light_color;     // rgb, w intensity
-    float4   ambient;         // rgb, w = screen height (unused)
+    float4   ambient;         // rgb, w unused
 }
 [[vk::push_constant]] PushConstants pc;
 
@@ -55,6 +60,24 @@ struct PushConstants {
 [[vk::binding(15)]] StructuredBuffer<GpuLight>    g_lights;
 [[vk::binding(16)]] StructuredBuffer<uint2>       g_cluster_grid;    // offset, count
 [[vk::binding(17)]] StructuredBuffer<uint>        g_cluster_indices;
+[[vk::binding(18)]] ConstantBuffer<MediaFrame>    g_media;
+[[vk::binding(19)]] Texture3D                     g_media_ap;
+[[vk::binding(20)]] Texture3D                     g_media_fog;
+[[vk::binding(21)]] Texture2D                     g_media_transmittance;
+[[vk::binding(22)]] TextureCube                   g_media_irradiance; // the fog's ambient
+
+// The media between the camera and this fragment (rgb in-scattering, a
+// transmittance). The in-scattering is stored pre-exposed (907fe58e) while
+// this pass shades in scene units: they agree while the pre-exposure is 1,
+// and R22.2.1 (#127), which makes it live, pre-exposes this pass's output
+// too (as it does the composite's surfaces).
+float4 media_at(VsOut input) {
+    // SV_Position is in pixels; MediaFrame.viewport holds 1 / the render
+    // extent (pc.light_direction.w is the pre-exposure since R22.2.1).
+    float2 uv = input.clip.xy * g_media.viewport.xy;
+    return media_in_front(g_media, g_media_ap, g_media_fog, g_media_irradiance, g_media_transmittance,
+                          g_ibl_sampler, uv, input.world_pos);
+}
 
 struct VsIn {
     float3 position : POSITION;
@@ -249,10 +272,17 @@ float4 fragment_main(VsOut input) : SV_Target0 {
                                                roughness, f0, true, 0.0);
 
         // Light is pre-exposed (R22.2.1); the transmitted scene colour
-        // already is.
+        // already is, and holds the media in front of it. The light the
+        // glass itself sends (reflection, diffuse, emission) takes the media
+        // now (R27.4), and the in-scattering covers what the transmitted
+        // part does not already carry.
         const float pre = pc.light_direction.w;
-        float3 base = lerp(diffuse * pre, transmitted, g_params.transmission_factor);
-        float3 color = (1.0 - F) * base + (spec_ibl + sun_spec + point_spec + emissive) * pre;
+        float3 through = (1.0 - F) * g_params.transmission_factor * transmitted;
+        float3 own = ((1.0 - F) * diffuse * (1.0 - g_params.transmission_factor) +
+                      spec_ibl + sun_spec + point_spec + emissive) * pre;
+        float4 m = media_at(input);
+        float cover = 1.0 - saturate((1.0 - max(F.r, max(F.g, F.b))) * g_params.transmission_factor);
+        float3 color = through + own * m.a + m.rgb * cover;
         return float4(hdr_store(color), 1.0); // background already composited
     }
 
@@ -268,5 +298,7 @@ float4 fragment_main(VsOut input) : SV_Target0 {
     lit += clustered_lighting(input.world_pos, world_n, V, albedo, metallic, roughness,
                               float3(0.04, 0.04, 0.04), false, transmission);
     float3 ambient = pc.ambient.rgb * albedo * occ;
-    return float4(hdr_store((lit + ambient + emissive) * pc.light_direction.w), alpha);
+    float4 m = media_at(input); // pre-exposed, as the light
+    return float4(hdr_store((lit + ambient + emissive) * pc.light_direction.w * m.a + m.rgb),
+                  alpha);
 }

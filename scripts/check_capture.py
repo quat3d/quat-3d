@@ -24,6 +24,16 @@ With --max-clipped F,
 at most a fraction F of the pixels are clipped to white (every channel
 >= 250).
 
+With --max-horizon-step N (outdoor rows with a distant horizon, issue #222):
+the sky just above the land's far edge brightens smoothly. In each sampled
+column the edge is the row with the largest drop in luma (sky to land) in
+the middle half of the frame; above it, within 6 % of the height, no row
+may outshine the row 2 % of the height higher by more than N luma levels,
+taken as the median over the columns. The sky does brighten toward the
+horizon (more air along the ray, ~10-20 % from 3 deg to the horizon seen
+from a few km up), smoothly; a band of fog or ground term composited over
+the horizon is a step of tens of levels (#222: +63 at f30f580c).
+
 With --editor, additionally that the frame shows the editor UI, not a blank,
 uniform or synthetic image. Theme-agnostic: editor panels and the main menu
 bar are filled with flat UI colours, so in the top band some row is mostly a
@@ -45,7 +55,8 @@ Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
                         [--glow-box X0,Y0,X1,Y1 --min-glow-peak N --min-halo R
                          --max-glare F]
                         [--print-mean] [--min-mean-luma N] [--max-mean-luma N]
-                        [--max-clipped F] [--near-white X0,Y0,X1,Y1,SHARE] INPUT.ppm
+                        [--max-clipped F] [--near-white X0,Y0,X1,Y1,SHARE]
+                        [--max-horizon-step N] INPUT.ppm
        check_capture.py --results RESULTS.TSV [--expect SCENE ...]
 Exit 0 = passed, 1 = failed (reasons on stderr), 2 = unreadable input.
 """
@@ -65,6 +76,9 @@ MAX_BLACK_SHARE = 0.01    # largest exact-black rectangle, share of the frame
 MIN_BLACK_SIDE = 16       # ...counted when both sides are at least this long
 GROUND_SHARE = 0.4        # --min/max-ground-luma: the bottom share of the rows
 CLIP_LEVEL = 250          # --max-clipped: a pixel with every channel >= this
+HORIZON_BAND = 0.06       # --max-horizon-step: the sky rows checked above the edge
+HORIZON_LAG = 0.02        # ...each against the row this share of the height higher
+HORIZON_COLUMNS = 48      # ...in this many columns across the frame
 GLOW_CORE_DROP = 25       # --glow-box: the emitter is the pixels this close to the peak
 REFERENCE_WIDTH = 640.0   # --glow-box ring radii are in pixels at this width
 GLARE_LEVEL = 200         # --max-glare: a glow-box pixel at least this bright is glare
@@ -129,6 +143,23 @@ def ground_luma(width, height, data):
     for i in range(first * width * 3, height * width * 3, 3):
         total += pixel_luma(data, i)
     return total / ((height - first) * width)
+
+
+def horizon_step(width, height, data):
+    """Median over columns of the largest brightening just above the land's
+    far edge (see --max-horizon-step), in 8-bit luma levels."""
+    lag = max(1, round(HORIZON_LAG * height))
+    band = max(lag + 1, round(HORIZON_BAND * height))
+    lo, hi = height // 4, (3 * height) // 4
+    steps = []
+    for k in range(HORIZON_COLUMNS):
+        x = (2 * k + 1) * width // (2 * HORIZON_COLUMNS)
+        col = [pixel_luma(data, 3 * (y * width + x)) for y in range(height)]
+        edge = max(range(lo, hi - 2), key=lambda y: col[y] - col[y + 2])
+        top = max(lag, edge - band)
+        steps.append(max((col[y] - col[y - lag] for y in range(top, edge)), default=0.0))
+    steps.sort()
+    return steps[len(steps) // 2]
 
 
 def clipped_share(width, height, data):
@@ -229,7 +260,8 @@ def near_white_share(width, height, data, region):
 
 def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
           max_ground_luma=None, glow_box=None, min_glow_peak=None, min_halo=None,
-          min_mean_luma=None, max_mean_luma=None, max_glare=None, near_white=None):
+          min_mean_luma=None, max_mean_luma=None, max_glare=None, near_white=None,
+          max_horizon_step=None):
     area, box = largest_black_rectangle(width, height, data)
     if area > MAX_BLACK_SHARE * width * height:
         x0, y0, x1, y1 = box
@@ -271,6 +303,11 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
         if share > max_clipped:
             return (f"{100.0 * share:.1f}% of the pixels clipped to white "
                     f"(> {100.0 * max_clipped:g}%): overexposed")
+    if max_horizon_step is not None:
+        step = horizon_step(width, height, data)
+        if step > max_horizon_step:
+            return (f"the sky just above the horizon brightens by {step:.1f} luma levels "
+                    f"(> {max_horizon_step:g}): a band over the horizon")
     if near_white is not None:
         share = near_white_share(width, height, data, near_white)
         if share < near_white[4]:
@@ -348,6 +385,8 @@ def main():
                         help="print the frame's mean luma as 'mean_luma N' on stdout")
     parser.add_argument("--max-clipped", type=float, default=None,
                         help="at most this fraction of the pixels may be clipped to white")
+    parser.add_argument("--max-horizon-step", type=float, default=None,
+                        help="the sky above the land's far edge may brighten by at most this")
     parser.add_argument("--near-white", type=parse_region, metavar="X0,Y0,X1,Y1,SHARE",
                         help="region (fractions) that must hold at least SHARE near-white pixels")
     parser.add_argument("input")
@@ -372,7 +411,8 @@ def main():
         print(f"mean_luma {mean_luma(width, height, data):.2f}")
     reason = check(width, height, data, args.editor, args.min_ground_luma, args.max_clipped,
                    args.max_ground_luma, glow_box, args.min_glow_peak, args.min_halo,
-                   args.min_mean_luma, args.max_mean_luma, args.max_glare, args.near_white)
+                   args.min_mean_luma, args.max_mean_luma, args.max_glare, args.near_white,
+                   args.max_horizon_step)
     if reason is not None:
         print(f"check_capture: {args.input}: {reason}", file=sys.stderr)
         return 1
