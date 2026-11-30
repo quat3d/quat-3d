@@ -261,6 +261,7 @@ TerrainSynthPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator
 
 bool TerrainSynthPass::supports(const terrain::TerrainParams& params) const {
     if (!state_) return false;
+    if (params.synthesis != terrain::Synthesis::classic) return false; // vista: see R27.1 GPU jobs
     if (params.erosion_model == terrain::ErosionModel::droplets && params.erosion_droplets > 0) {
         return false; // serial droplets: CPU only
     }

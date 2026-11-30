@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
+
+#include "engine/terrain/vista_synth.hpp"
 
 namespace engine::terrain {
 
@@ -50,6 +53,23 @@ TerrainFootprint terrain_footprint(const TerrainParams& params, std::uint32_t ti
     f.tiles = tiles;
     f.resident_bytes = static_cast<std::uint64_t>(tiles) * texels * terrain_resident_bytes_per_texel;
     f.scratch_bytes = texels * scratch;
+    if (params.synthesis == Synthesis::vista) {
+        // Vista (R27.1): the field maps stay resident beside the heights,
+        // erosion runs on the larger corner blocks, and the blocks the
+        // window shares stay cached ((side + 1)² for side² tiles, eroded
+        // heights + water).
+        const std::uint64_t block = vista_block_layout(static_cast<std::uint32_t>(res)).block_resolution;
+        const std::uint64_t block_texels = block * block;
+        const auto side = static_cast<std::uint64_t>(std::sqrt(static_cast<double>(tiles)) + 0.5);
+        f.resident_bytes += static_cast<std::uint64_t>(tiles) * texels * terrain_field_bytes_per_texel;
+        f.scratch_bytes = block_texels * scratch + (side + 1) * (side + 1) * block_texels * 8;
+        // The world: its map while the world is loaded, and its solve's
+        // state while it is built (before any tile).
+        const std::uint64_t world = static_cast<std::uint64_t>(params.vista.world_resolution) *
+                                    params.vista.world_resolution;
+        f.resident_bytes += world * terrain_world_resident_bytes_per_texel;
+        f.scratch_bytes = std::max(f.scratch_bytes, world * terrain_world_build_bytes_per_texel);
+    }
     return f;
 }
 
@@ -57,6 +77,14 @@ std::optional<TerrainBudgetProblem> terrain_budget_problem(const TerrainParams& 
                                                            bool streaming, int stream_radius,
                                                            std::uint64_t memory_budget) {
     const std::uint32_t tiles = terrain_tile_count(streaming, stream_radius);
+    if (params.synthesis == Synthesis::vista && !world_pass_within_limits(params.vista)) {
+        return TerrainBudgetProblem{
+            TerrainBudgetProblem::Kind::world,
+            "the vista world pass costs world_resolution^2 x stream_power_steps; the limit is " +
+                std::to_string(max_world_texel_steps) + ". At world_resolution " +
+                std::to_string(params.vista.world_resolution) + " use stream_power_steps <= " +
+                std::to_string(max_stream_power_steps_at(params.vista.world_resolution))};
+    }
     const TerrainFootprint need = terrain_footprint(params, tiles);
     if (need.total() > memory_budget) {
         std::string m = "terrain would keep " + std::to_string(tiles) + " tile(s) of " +

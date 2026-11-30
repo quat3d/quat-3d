@@ -33,6 +33,7 @@ param_groups! {
     shader,
     spline,
     terrain,
+    terrain_shape,
     time,
     tuning,
     weather,

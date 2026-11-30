@@ -129,6 +129,12 @@ SCENE_TABLE=(
   # gate, topiary, flower bands with a mask cut-out at the well), a brushed
   # wildflower patch kept off the path, moss on the wall top (surface).
   "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)"
+  # R27.1 vista terrain: a 3x3 window of 8 km tiles from one world solve
+  # (stream power, CPU worker, ~4 s) and GPU erosion blocks and
+  # compositions, time-sliced: the window completes by frame ~200 on
+  # lavapipe (~0.8 s a frame, 4 cores).
+  "vista|260|SCENE_TIMEOUT=1200 QUAT_NO_UI=1 QUAT_DEMO=vista QUAT_CAMERA=vista QUAT_WINDOW_SIZE=1280x720|Vista terrain (R27): aerial, ~1500 m above a valley, looking at an eroded range"
+  "vista-valley|260|SCENE_TIMEOUT=1200 QUAT_NO_UI=1 QUAT_DEMO=vista QUAT_CAMERA=vista-valley QUAT_WINDOW_SIZE=1280x720|Vista terrain (R27): from the valley floor toward the range"
 )
 # Extra scripts/check_capture.py checks per scene: a render that runs but is
 # wrong fails the job (Capture checks step).

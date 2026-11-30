@@ -1,4 +1,5 @@
-// terrain_noise.slang — the terrain height field on the GPU (ROADMAP R10.2).
+// terrain_noise.slang — the terrain height field on the GPU (ROADMAP R10.2;
+// the analytic-gradient noise and the integer hash are R27.1's).
 //
 // A line-for-line port of src/terrain/generator.cpp's GradientNoise, fbm,
 // ridged_fbm and compose_height: seeded Perlin gradient noise, FBM, ridged
@@ -55,6 +56,52 @@ public float gradient_noise<P : IPermutation>(P perm, float2 p) {
     float g11 = dot_gradient(lattice_hash(perm, xi + 1, zi + 1), f - float2(1.0, 1.0));
     return mix_ref(mix_ref(g00, g10, u.x), mix_ref(g01, g11, u.x), u.y) * 1.42;
 }
+
+// Value and analytic gradient (src/terrain/noise.hpp sample_grad, R27.1).
+public struct NoiseSample {
+    public float  value;
+    public float2 grad;
+}
+
+float2 lattice_gradient(uint h) { return k_gradients[h & 7u]; }
+float dot2(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
+
+public NoiseSample gradient_noise_grad<P : IPermutation>(P perm, float2 p) {
+    float2 pf = floor(p);
+    int xi = int(pf.x) & 255;
+    int zi = int(pf.y) & 255;
+    float2 f = p - pf;
+    float2 u = f * f * (3.0 - 2.0 * f);
+    float2 du = 6.0 * f * (1.0 - f);
+    float2 ga = lattice_gradient(lattice_hash(perm, xi, zi));
+    float2 gb = lattice_gradient(lattice_hash(perm, xi + 1, zi));
+    float2 gc = lattice_gradient(lattice_hash(perm, xi, zi + 1));
+    float2 gd = lattice_gradient(lattice_hash(perm, xi + 1, zi + 1));
+    float va = dot2(ga, f);
+    float vb = dot2(gb, f - float2(1.0, 0.0));
+    float vc = dot2(gc, f - float2(0.0, 1.0));
+    float vd = dot2(gd, f - float2(1.0, 1.0));
+    float k1 = vb - va;
+    float k2 = vc - va;
+    float k4 = va - vb - vc + vd;
+    NoiseSample s;
+    s.value = (va + u.x * k1 + u.y * k2 + u.x * u.y * k4) * 1.42;
+    float2 gk1 = gb - ga;
+    float2 gk2 = gc - ga;
+    float2 gk4 = ga - gb - gc + gd;
+    float2 g = ga + u.x * gk1 + u.y * gk2 + (u.x * u.y) * gk4 +
+               du * float2(k1 + u.y * k4, k2 + u.x * k4);
+    s.grad = g * 1.42;
+    return s;
+}
+
+// Stateless integer hash and its [0, 1) float (noise.hpp hash_u32 / hash_unit).
+public uint hash_u32(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+public float hash_unit(uint h) { return float(h >> 8u) * (1.0 / 16777216.0); }
 
 public float fbm<P : IPermutation>(P perm, float2 p, int octaves, float lacunarity, float gain) {
     float value = 0.0;

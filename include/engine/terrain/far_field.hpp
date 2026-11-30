@@ -12,11 +12,12 @@
 // (F. Losasso & H. Hoppe, "Geometry Clipmaps: Terrain Rendering Using Nested
 // Regular Grids", SIGGRAPH 2004), here as the height source of CDLOD.
 //
-// Where the heights come from is a FarFieldSource. R27.1's whole-world pass
-// plugs in there; until it lands, GeneratorFarField evaluates the existing
-// noise generator (terrain::generate_region) on the coarse lattice, without
-// erosion — the near tiles' erosion fades to the pure noise field at their
-// borders, so the two agree where the near window blends into the far field.
+// Where the heights come from is a FarFieldSource. GeneratorFarField
+// evaluates terrain::generate_region on the coarse lattice, without tile
+// erosion: for classic terrains the noise field (the near tiles' erosion
+// fades to it at their borders), for vista terrains (R27.1) the world pass —
+// whose stream-power erosion is the coarse erosion — plus the band-limited
+// tile refinement (generate_vista_region).
 //
 // FarFieldStreamer keeps the levels placed: a level is re-requested once the
 // camera has moved more than one snap step (1/8 of its extent) from its

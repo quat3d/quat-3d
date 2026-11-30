@@ -13,6 +13,8 @@
 
 #include <glm/glm.hpp>
 
+#include "engine/terrain/terrain_fields.hpp"
+
 namespace engine::terrain {
 
 struct Heightmap {
@@ -37,6 +39,9 @@ struct Heightmap {
     // TerrainEditList::revision the edits were applied at (0: none). A GPU
     // tile carrying edits also has its paint image on the GPU (gpu_tile).
     std::uint64_t              edit_revision = 0;
+    // Vista tiles (R27.1): flow, deposition, wear and curvature maps on the
+    // same grid (terrain_fields.hpp); empty for classic tiles.
+    TerrainFields      fields;
 
     [[nodiscard]] bool valid() const {
         return resolution > 1 &&

@@ -32,6 +32,7 @@
 
 #include "engine/core/error.hpp"
 #include "engine/renderer/terrain_synth_pass.hpp"
+#include "engine/renderer/terrain_vista_synth.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/terrain/cpu_tile_jobs.hpp"
@@ -90,6 +91,10 @@ public:
     // The tile's edit paint image (RGBA8, SHADER_READ_ONLY_OPTIMAL) when the
     // GPU applied edits; take it right after take_image.
     [[nodiscard]] std::optional<rhi::GpuImage> take_paint_image(std::uint64_t gpu_tile);
+    // The field-map image (RGBA16 UNORM, terrain_fields.hpp) of a delivered
+    // vista tile; nullopt for classic tiles. The parked tile is released once
+    // its height, paint and field images have all been taken (or expired).
+    [[nodiscard]] std::optional<rhi::GpuImage> take_fields(std::uint64_t gpu_tile);
 
     // Gives up every tile not yet delivered: queued jobs are dropped and
     // each pending future becomes ready with an empty (invalid) Heightmap,
@@ -105,7 +110,9 @@ public:
     [[nodiscard]] bool gpu_edits_enabled() const { return gpu_edits_enabled_; }
 
     // Tiles queued or in flight (frames must keep calling add_to_graph).
-    [[nodiscard]] bool busy() const { return !pending_.empty() || !synth_.idle(); }
+    [[nodiscard]] bool busy() const {
+        return !pending_.empty() || !synth_.idle() || (vista_.valid() && !vista_.idle());
+    }
 
     // Delivered images awaiting adoption, and jobs whose resources await
     // release (tests / diagnostics).
@@ -129,6 +136,7 @@ private:
     friend struct GpuTileSourceTestAccess;
 
     void deliver(TerrainSynthPass::Result result);
+    void deliver(TerrainVistaSynth::Result result);
     void fall_back_to_cpu(std::uint64_t id);
 
     struct Pending {
@@ -139,11 +147,16 @@ private:
     };
     struct Parked {
         rhi::GpuImage image;
-        rhi::GpuImage paint; // null without edits
+        rhi::GpuImage paint;  // null without edits
+        rhi::GpuImage fields; // vista tiles only
         int           frames_left = unclaimed_frames;
     };
 
+    // Vista tile ids carry this bit, so they never collide with synth_'s.
+    static constexpr std::uint64_t vista_id_bit = 1ULL << 63U;
+
     TerrainSynthPass                 synth_;
+    TerrainVistaSynth                vista_; // R27.1; !valid() without its shaders
     std::map<std::uint64_t, Pending> pending_; // by job id
     std::map<std::uint64_t, Parked>  parked_;  // delivered, awaiting adoption
     terrain::CpuTileJobs             cpu_fallbacks_; // GPU jobs regenerating on the CPU

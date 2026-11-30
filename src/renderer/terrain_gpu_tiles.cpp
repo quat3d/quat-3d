@@ -27,6 +27,14 @@ GpuTileSource::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                   "terrain edits run on the CPU: MoltenVK compiles Metal with fast-math, which "
                   "does not reproduce the CPU reference exactly");
     }
+    // R27.1 vista tiles; without them vista terrain generates on the CPU.
+    if (auto vista = TerrainVistaSynth::create(device, allocator, cache, cooked_shader_dir); vista) {
+        out->vista_ = std::move(*vista);
+    } else {
+        std::fprintf(stderr, "[terrain] vista GPU synthesis unavailable (%s); vista tiles "
+                             "generate on the CPU\n",
+                     vista.error().message.c_str());
+    }
     return out;
 }
 
@@ -39,7 +47,11 @@ GpuTileSource::~GpuTileSource() {
 
 void GpuTileSource::abandon() {
     for (auto& [id, pending] : pending_) {
-        synth_.cancel(id);
+        if ((id & vista_id_bit) != 0) {
+            vista_.cancel(id & ~vista_id_bit);
+        } else {
+            synth_.cancel(id);
+        }
         pending.promise.set_value(terrain::Heightmap{});
     }
     pending_.clear();
@@ -49,7 +61,7 @@ void GpuTileSource::abandon() {
 }
 
 bool GpuTileSource::supports(const terrain::TerrainParams& params) const {
-    return synth_.supports(params);
+    return synth_.supports(params) || vista_.supports(params);
 }
 
 void GpuTileSource::set_edits(std::span<const terrain::TerrainStamp> stamps,
@@ -63,6 +75,18 @@ void GpuTileSource::set_edits(std::span<const terrain::TerrainStamp> stamps,
 
 std::future<terrain::Heightmap> GpuTileSource::generate(const terrain::TerrainParams& params,
                                                         terrain::CancelToken cancel) {
+    // R27.1 vista tiles: no GPU edits; EditSync::prepare_tile applies the
+    // stamps on the CPU when the tile lands (its edit_revision is 0).
+    if (vista_.supports(params)) {
+        const std::uint64_t vista_id = vista_.enqueue(params);
+        if (vista_id != 0) {
+            const std::uint64_t id = vista_id | vista_id_bit;
+            Pending& p = pending_[id];
+            p.params = params;
+            p.cancel = std::move(cancel);
+            return p.promise.get_future();
+        }
+    }
     // The stamps that reach this tile, in order (G19.1).
     TerrainSynthPass::EditRequest edits;
     edits.revision = edit_revision_;
@@ -89,7 +113,11 @@ void GpuTileSource::tick() {
     // free the synthesis queue for the tiles that are still wanted.
     for (auto it = pending_.begin(); it != pending_.end();) {
         if (it->second.cancel && it->second.cancel->load(std::memory_order_relaxed)) {
-            synth_.cancel(it->first);
+            if ((it->first & vista_id_bit) != 0) {
+                vista_.cancel(it->first & ~vista_id_bit);
+            } else {
+                synth_.cancel(it->first);
+            }
             it->second.promise.set_value(terrain::Heightmap{});
             it = pending_.erase(it);
         } else {
@@ -97,14 +125,22 @@ void GpuTileSource::tick() {
         }
     }
     for (TerrainSynthPass::Result& result : synth_.collect()) deliver(std::move(result));
+    for (TerrainVistaSynth::Result& result : vista_.collect()) deliver(std::move(result));
     for (auto it = parked_.begin(); it != parked_.end();) {
         it = --it->second.frames_left <= 0 ? parked_.erase(it) : std::next(it);
     }
     cpu_fallbacks_.reap();
     synth_.tick();
+    vista_.tick();
 }
 
 void GpuTileSource::add_to_graph(rhi::RenderGraph& graph) {
+    if (vista_.valid()) {
+        if (auto r = vista_.add_to_graph(graph); !r) {
+            std::fprintf(stderr, "[terrain] vista GPU synthesis failed: %s\n",
+                         r.error().message.c_str());
+        }
+    }
     if (auto r = synth_.add_to_graph(graph); !r) {
         // Only an uncreated pass fails here; hand everything to the CPU.
         std::fprintf(stderr, "[terrain] GPU synthesis failed: %s\n", r.error().message.c_str());
@@ -127,8 +163,26 @@ void GpuTileSource::deliver(TerrainSynthPass::Result result) {
     if (verify_edits(result, it->second)) {
         result.heights.gpu_tile = result.id;
         parked_.emplace(result.id,
-                        Parked{std::move(result.image), std::move(result.paint), unclaimed_frames});
+                        Parked{std::move(result.image), std::move(result.paint), {},
+                               unclaimed_frames});
     } // else: the CPU's heights and paint upload instead of the GPU's images
+    it->second.promise.set_value(std::move(result.heights));
+    pending_.erase(it);
+}
+
+void GpuTileSource::deliver(TerrainVistaSynth::Result result) {
+    const std::uint64_t id = result.id | vista_id_bit;
+    if (!result.heights.valid() || result.image.handle() == VK_NULL_HANDLE) {
+        std::fprintf(stderr,
+                     "[terrain] vista GPU synthesis of tile (%d,%d) failed; generating on the CPU\n",
+                     result.tile.x, result.tile.y);
+        fall_back_to_cpu(id);
+        return;
+    }
+    const auto it = pending_.find(id);
+    if (it == pending_.end()) return;
+    result.heights.gpu_tile = id;
+    parked_.emplace(id, Parked{std::move(result.image), {}, std::move(result.fields), unclaimed_frames});
     it->second.promise.set_value(std::move(result.heights));
     pending_.erase(it);
 }
@@ -191,11 +245,30 @@ void GpuTileSource::fall_back_to_cpu(std::uint64_t id) {
     pending_.erase(it);
 }
 
+namespace {
+
+// A parked tile is released once its height, paint and field images have
+// all been taken.
+[[nodiscard]] bool emptied(const rhi::GpuImage& a, const rhi::GpuImage& b, const rhi::GpuImage& c) {
+    return a.handle() == VK_NULL_HANDLE && b.handle() == VK_NULL_HANDLE &&
+           c.handle() == VK_NULL_HANDLE;
+}
+
+} // namespace
+
+std::optional<rhi::GpuImage> GpuTileSource::take_fields(std::uint64_t gpu_tile) {
+    const auto it = parked_.find(gpu_tile);
+    if (it == parked_.end() || it->second.fields.handle() == VK_NULL_HANDLE) return std::nullopt;
+    rhi::GpuImage fields = std::move(it->second.fields);
+    if (emptied(it->second.image, it->second.paint, it->second.fields)) parked_.erase(it);
+    return fields;
+}
+
 std::optional<rhi::GpuImage> GpuTileSource::take_image(std::uint64_t gpu_tile) {
     const auto it = parked_.find(gpu_tile);
     if (it == parked_.end() || it->second.image.handle() == VK_NULL_HANDLE) return std::nullopt;
     rhi::GpuImage image = std::move(it->second.image);
-    if (it->second.paint.handle() == VK_NULL_HANDLE) parked_.erase(it);
+    if (emptied(it->second.image, it->second.paint, it->second.fields)) parked_.erase(it);
     return image;
 }
 
@@ -203,7 +276,7 @@ std::optional<rhi::GpuImage> GpuTileSource::take_paint_image(std::uint64_t gpu_t
     const auto it = parked_.find(gpu_tile);
     if (it == parked_.end() || it->second.paint.handle() == VK_NULL_HANDLE) return std::nullopt;
     rhi::GpuImage paint = std::move(it->second.paint);
-    parked_.erase(it);
+    if (emptied(it->second.image, it->second.paint, it->second.fields)) parked_.erase(it);
     return paint;
 }
 

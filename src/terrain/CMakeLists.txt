@@ -15,13 +15,23 @@ add_library(engine_terrain STATIC
     height_pages.cpp
     material.cpp
     streamer.cpp
-    talus_relax.cpp)
+    talus_relax.cpp
+    threads.cpp
+    vista_blocks.cpp
+    vista_generate.cpp
+    vista_synth.cpp
+    world_map.cpp
+    world_map_cache.cpp)
 target_link_libraries(engine_terrain PUBLIC engine_flags glm::glm)
 target_link_libraries(engine_terrain PRIVATE engine_core) # profiler zones + thread names (R4)
 target_include_directories(engine_terrain PUBLIC ${ENGINE_PUBLIC_INCLUDE})
-# Terrain edits (G19.1) must round exactly like their GPU mirror
-# (terrain_edit.slang, NoContraction) on every platform: no fused
-# multiply-adds (clang contracts by default on arm64, GCC with -mfma; MSVC
-# only under /fp:contract or /fp:fast).
-set_source_files_properties(edits.cpp edits_apply.cpp PROPERTIES
-    COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")
+# No fused multiply-adds anywhere in engine_terrain (clang contracts by
+# default on arm64, GCC with -mfma; MSVC only under /fp:contract or /fp:fast):
+# terrain edits (G19.1) must round exactly like their GPU mirror
+# (terrain_edit.slang, NoContraction), the vista world solve (R27.1,
+# world_map.cpp) must give the same bits on every platform, and the CPU
+# tiles track their GPU mirrors. Target-wide, not per file: the inline noise
+# helpers (noise.hpp) are compiled into several files, and the linker keeps
+# any one copy of them.
+target_compile_options(engine_terrain PRIVATE
+    "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")

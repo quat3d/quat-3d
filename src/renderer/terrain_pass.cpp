@@ -138,7 +138,21 @@ std::expected<void, core::Error> TerrainPass::set_tile(const glm::ivec2& coord,
 
     Tile tile;
     std::optional<rhi::GpuImage> synthesised;
-    if (map.gpu_tile != 0 && gpu_tiles_) synthesised = gpu_tiles_->take_image(map.gpu_tile);
+    std::optional<rhi::GpuImage> fields;
+    if (map.gpu_tile != 0 && gpu_tiles_) {
+        fields = gpu_tiles_->take_fields(map.gpu_tile);
+        synthesised = gpu_tiles_->take_image(map.gpu_tile);
+    }
+    if (fields) {
+        tile.fields = std::move(*fields);
+    } else if (map.fields.valid()) { // a vista tile generated on the CPU
+        auto image = rhi::upload_device_image(
+            *allocator_, transfer, map.fields.texels.data(),
+            map.fields.texels.size() * sizeof(std::uint16_t), {map.resolution, map.resolution},
+            VK_FORMAT_R16G16B16A16_UNORM);
+        if (!image) return std::unexpected(image.error());
+        tile.fields = std::move(*image);
+    }
     if (synthesised) {
         tile.image = std::move(*synthesised); // the GPU already wrote these heights
     } else {

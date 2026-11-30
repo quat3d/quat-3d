@@ -24,6 +24,7 @@
 
 #include "engine/terrain/generator.hpp"
 #include "engine/terrain/talus_relax.hpp"
+#include "parallel_rows.hpp"
 
 namespace engine::terrain {
 
@@ -172,6 +173,8 @@ public:
         for (std::int32_t x = 0; x <= last_; ++x) b_[at(x, z)] += sed_[cur][at(x, z)];
     }
 
+    [[nodiscard]] const std::vector<float>& water() const { return d_; }
+
 private:
     [[nodiscard]] std::size_t at(std::int32_t x, std::int32_t z) const {
         return static_cast<std::size_t>(z) * res_ + static_cast<std::size_t>(x);
@@ -212,7 +215,8 @@ GridErosionStep grid_erosion_step(const GridErosionParams& p, float cell_m) {
 }
 
 bool erode_grid(std::vector<float>& heights_m, std::uint32_t resolution, float cell_m,
-                const GridErosionParams& params, const std::atomic<bool>* cancel) {
+                const GridErosionParams& params, const std::atomic<bool>* cancel,
+                std::vector<float>* water_m) {
     if (params.iterations == 0 || resolution < 3 || !(cell_m > 0.0F) ||
         heights_m.size() != static_cast<std::size_t>(resolution) * resolution) {
         return true;
@@ -225,8 +229,7 @@ bool erode_grid(std::vector<float>& heights_m, std::uint32_t resolution, float c
     // each pass, like the GPU's barrier between dispatches. The barrier's
     // completion step samples the cancel flag once per phase, so every
     // worker sees the same decision and leaves at the same step.
-    const auto workers = static_cast<std::int32_t>(
-        glm::clamp(std::thread::hardware_concurrency(), 1U, glm::min(resolution, 16U)));
+    const auto workers = static_cast<std::int32_t>(detail::worker_count(resolution));
     bool stop = false;
     const auto sample_cancel = [&]() noexcept {
         stop = cancel != nullptr && cancel->load(std::memory_order_relaxed);
@@ -255,6 +258,7 @@ bool erode_grid(std::vector<float>& heights_m, std::uint32_t resolution, float c
     run(0);
     for (std::thread& t : threads) t.join();
     if (stop) return false;
+    if (water_m != nullptr) *water_m = sim.water();
     // Thermal erosion to its steady state: the interleaved weathering above
     // only acts locally (issue #69).
     return relax_talus(heights_m, resolution, cell_m, params.talus, params.relax_cycles, cancel);

@@ -33,8 +33,11 @@
 #include <glm/glm.hpp>
 
 #include "engine/terrain/heightmap.hpp"
+#include "engine/terrain/vista_params.hpp"
 
 namespace engine::terrain {
+
+struct WorldMap; // world_map.hpp (vista synthesis)
 
 // Limits on grid erosion, enforced where parameters enter the engine (the
 // component codec): the GPU synthesis pass's largest tile, the editor's step
@@ -115,6 +118,13 @@ struct TerrainParams {
 
     // Grid erosion.
     GridErosionParams grid{};
+
+    // R27.1: which synthesis builds the tile; vista reads `vista` (and
+    // octaves / lacunarity / gain / base_frequency / warp_strength for its
+    // detail, `grid` for its erosion; height_m is unused, relief is
+    // vista.relief_m). Vista always erodes with the grid model.
+    Synthesis   synthesis = Synthesis::classic;
+    VistaParams vista{};
 };
 
 // True when `params` erodes at all (with its selected model).
@@ -144,7 +154,8 @@ struct TerrainParams {
 // field is the one generate() samples, so a lattice point that is also a tile
 // texel gets that texel's pre-erosion height. R27.2's far field
 // (GeneratorFarField) renders the horizon from it. Its tile_size_m is
-// extent_m; `world_tile` and the erosion fields are ignored.
+// extent_m; `world_tile` and the erosion fields are ignored. For vista
+// terrains it is generate_vista_region.
 [[nodiscard]] Heightmap generate_region(const TerrainParams& params, glm::vec2 origin_m,
                                         float extent_m, std::uint32_t resolution,
                                         const std::atomic<bool>* cancel = nullptr);
@@ -194,8 +205,32 @@ struct GridErosionStep {
 // Grid erosion of `heights_m` (resolution² metres, cells `cell_m` apart) in
 // place, without the border fade: the simulation steps, sediment settling,
 // then the talus relaxation.
+// `water_m` (optional) receives the water depth after the last step (the
+// vista flow map's local term).
 // Returns false (leaving `heights_m` partly eroded) when `cancel` was set.
 bool erode_grid(std::vector<float>& heights_m, std::uint32_t resolution, float cell_m,
-                const GridErosionParams& params, const std::atomic<bool>* cancel = nullptr);
+                const GridErosionParams& params, const std::atomic<bool>* cancel = nullptr,
+                std::vector<float>* water_m = nullptr);
+
+// Vista synthesis (R27.1): the tile `params` describe, on the CPU, sampling
+// `world` (world_map_for(params.vista)). Called by generate() for
+// Synthesis::vista; exposed so a caller holding the world map (the GPU
+// backend's CPU fallback, tests) can skip the cache.
+[[nodiscard]] Heightmap generate_vista(const TerrainParams& params,
+                                       const std::shared_ptr<const WorldMap>& world,
+                                       const std::atomic<bool>* cancel = nullptr);
+
+// Vista far field (R27.1 for R27.2's FarFieldSource): the vista field — the
+// world pass (whose stream-power erosion is the coarse erosion) plus the
+// tile refinement, band-limited to the lattice — on a `resolution`²
+// lattice whose minimum corner is `origin_m` (anchor-relative metres, the
+// frame of TerrainStreamer::tile_origin) spanning `extent_m`. Render-only:
+// near tiles also carry their block erosion, so the two differ by that
+// (metres to tens of metres on channel floors and talus); the far-field
+// renderer blends between them. Heights in metres; invalid when `cancel`
+// stopped it or the params are not vista.
+[[nodiscard]] Heightmap generate_vista_region(const TerrainParams& params, glm::vec2 origin_m,
+                                              float extent_m, std::uint32_t resolution,
+                                              const std::atomic<bool>* cancel = nullptr);
 
 } // namespace engine::terrain
