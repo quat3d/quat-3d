@@ -38,6 +38,7 @@ ConstantBuffer<TraceConstants>       g_trace;
 Texture3D<float4>                    g_vox_albedo;
 Texture3D<float4>                    g_vox_normals;
 Texture3D<float4>                    g_vox_emission;
+Texture3D<float4>                    g_vox_positions; // mean surface point in each voxel
 // Last frame's cache (infinite bounce) and the probe states.
 Texture2D                            g_irradiance;
 Texture2D                            g_visibility;
@@ -145,7 +146,7 @@ float3 terrain_radiance(VoxelSceneConstants v, float3 p, float step) {
 
 // 1 when nothing solid lies within `dist` of `p` toward `dir` in level `v`.
 float visibility(VoxelSceneConstants v, float3 p, float3 dir, float dist) {
-    VoxelHit h = voxel_march(v, g_vox_albedo, g_vox_normals, p, dir, dist);
+    VoxelHit h = voxel_march(v, g_vox_albedo, g_vox_normals, g_vox_positions, p, dir, dist);
     return h.hit ? 0.0 : 1.0;
 }
 
@@ -173,7 +174,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // Each probe level marches its own voxel level (twice the voxel size and
     // extent per level, like the probes).
     VoxelSceneConstants v = g_voxels.levels[min(probe.level, g_voxels.info.x - 1)];
-    VoxelHit h = voxel_march(v, g_vox_albedo, g_vox_normals, origin, dir, c.params.x);
+    VoxelHit h = voxel_march(v, g_vox_albedo, g_vox_normals, g_vox_positions, origin, dir, c.params.x);
     if (!h.hit) {
         // The voxels (terrain included) cover the volume: march the
         // terrain only beyond them.

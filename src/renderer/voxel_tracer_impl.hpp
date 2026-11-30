@@ -65,7 +65,7 @@ struct VoxelTracer::Impl {
     EmptyLightClusters empty_lights;
     IblMaps            fallback_ibl;
 
-    detail::TrackedImage albedo, normals, emission;
+    detail::TrackedImage albedo, normals, emission, positions;
     rhi::GpuBuffer       accum; // VOXEL_ACCUM_STRIDE uints per voxel
     VkDeviceAddress      accum_address = 0;
     VkDeviceSize         accum_bytes = 0;
@@ -76,7 +76,7 @@ struct VoxelTracer::Impl {
     std::vector<GiTerrainTile> terrain_tiles;
 
     // This frame's imports of the volume images (valid in prepare()'s graph).
-    rhi::ResourceHandle h_albedo{}, h_normals{}, h_emission{};
+    rhi::ResourceHandle h_albedo{}, h_normals{}, h_emission{}, h_positions{};
 
     // One (mesh, material) batch as the last voxelisation saw it.
     struct Batch {

@@ -42,8 +42,14 @@ public struct VoxelCascadeConstants {
 }
 
 // Accumulation record per voxel (uints): albedo sums (x 255), coverage
-// count, normal sums (x 127, signed), emission sums (x 64).
-public static const uint VOXEL_ACCUM_STRIDE = 10;
+// count, normal sums (x 127, signed), emission sums (x 64), surface
+// position sums (offset in the voxel, 0..1, x 255).
+public static const uint VOXEL_ACCUM_STRIDE = 13;
+public static const float VOXEL_POSITION_SCALE = 255.0;
+// A voxel's surfaces form one plane only when their normals agree this well
+// (the mean normal's length); others (both sides of a thin wall, a box
+// edge) are hit where the ray enters them.
+public static const float VOXEL_PLANE_COHERENCE = 0.9;
 public static const float VOXEL_ALBEDO_SCALE = 255.0;
 public static const float VOXEL_NORMAL_SCALE = 127.0;
 public static const float VOXEL_EMISSION_SCALE = 64.0;
@@ -107,8 +113,12 @@ public struct TriangleBoxTest {
 }
 
 // Adds one surface sample to voxel `p`'s accumulation record.
+// `offset`: the surface point the sample stands for, in the voxel (0..1 per
+// axis): the mean of them places the voxel's surface plane, so rays are not
+// stopped by the part of a conservatively voxelised cell the surface does
+// not reach.
 public void voxel_accumulate(RWByteAddressBuffer accum, VoxelSceneConstants v, int3 p,
-                             float3 albedo, float3 normal, float3 emission) {
+                             float3 albedo, float3 normal, float3 emission, float3 offset) {
     uint at = voxel_linear(v, p) * VOXEL_ACCUM_STRIDE * 4;
     uint3 a = uint3(saturate(albedo) * VOXEL_ALBEDO_SCALE + 0.5);
     int3 nq = int3(round(clamp(normal, -1.0, 1.0) * VOXEL_NORMAL_SCALE));
@@ -125,6 +135,10 @@ public void voxel_accumulate(RWByteAddressBuffer accum, VoxelSceneConstants v, i
         accum.InterlockedAdd(at + 32, e.y);
         accum.InterlockedAdd(at + 36, e.z);
     }
+    uint3 q = uint3(saturate(offset) * VOXEL_POSITION_SCALE + 0.5);
+    accum.InterlockedAdd(at + 40, q.x);
+    accum.InterlockedAdd(at + 44, q.y);
+    accum.InterlockedAdd(at + 48, q.z);
 }
 
 // A ray's first solid voxel. `backface`: the ray started inside solid voxels
@@ -163,8 +177,17 @@ public bool voxel_solid(VoxelSceneConstants v, Texture3D<float4> albedo, int3 p)
 
 // 3D-DDA (Amanatides & Woo 1987) from `origin` along unit `dir` up to
 // `t_max` metres. Rays starting outside the volume begin where they enter it.
+// A solid voxel whose surfaces agree (a coherent normal) holds a plane
+// through their mean position: the ray hits the voxel where it crosses that
+// plane inside it (or where it enters it already behind the plane), so the
+// empty part of a conservatively voxelised
+// cell stops nothing and hit distances are those of the surface, not of the
+// voxel's face (otherwise a floor 0.1 m into a 0.5 m voxel stands 0.4 m too
+// high, and points just above it read as occluded). Voxels holding
+// surfaces facing several ways (both sides of a thin wall) are hit at entry.
 public VoxelHit voxel_march(VoxelSceneConstants v, Texture3D<float4> albedo,
-                            Texture3D<float4> normals, float3 origin, float3 dir, float t_max) {
+                            Texture3D<float4> normals, Texture3D<float4> positions,
+                            float3 origin, float3 dir, float t_max) {
     VoxelHit h;
     h.hit = false;
     h.backface = false;
@@ -197,10 +220,19 @@ public VoxelHit voxel_march(VoxelSceneConstants v, Texture3D<float4> albedo,
     int axis = t_in.x >= t_in.y ? (t_in.x >= t_in.z ? 0 : 2) : (t_in.y >= t_in.z ? 1 : 2);
     float t = t_enter;
 
-    bool inside_solid = t_enter <= 0.0 && voxel_solid(v, albedo, cell);
+    // Starting inside geometry: in a solid voxel without a plane, or behind
+    // its plane.
+    bool inside_solid = false;
+    if (t_enter <= 0.0 && voxel_solid(v, albedo, cell)) {
+        float3 n = normals.Load(int4(voxel_texel(v, cell), 0)).xyz * 2.0 - 1.0;
+        float coherence = length(n);
+        float3 q = float3(cell) + positions.Load(int4(voxel_texel(v, cell), 0)).xyz;
+        inside_solid = coherence <= VOXEL_PLANE_COHERENCE || dot(o - q, n) < 0.0;
+    }
     int max_steps = v.dims.x + v.dims.y + v.dims.z;
     for (int i = 0; i < max_steps; ++i) {
         bool solid = voxel_solid(v, albedo, cell);
+        float t_out = min(t_next.x, min(t_next.y, t_next.z));
         if (inside_solid) {
             if (!solid) {
                 // Left the geometry the ray started in: a back face.
@@ -211,16 +243,40 @@ public VoxelHit voxel_march(VoxelSceneConstants v, Texture3D<float4> albedo,
                 return h;
             }
         } else if (solid) {
-            h.hit = true;
-            h.t = t * v.voxel.x;
-            h.voxel = cell;
-            float3 fn = float3(0.0, 0.0, 0.0);
-            fn[axis] = -float(step[axis]);
-            h.face_normal = fn;
-            // Surfaces in the voxel facing away from the ray: a back face.
             float3 n = normals.Load(int4(voxel_texel(v, cell), 0)).xyz * 2.0 - 1.0;
-            h.backface = length(n) > 0.5 && dot(n, dir) > 0.25;
-            return h;
+            float coherence = length(n);
+            if (coherence > VOXEL_PLANE_COHERENCE) {
+                n /= coherence;
+                float3 q = float3(cell) + positions.Load(int4(voxel_texel(v, cell), 0)).xyz;
+                float denom = dot(dir, n);
+                // Conservative: the ray passes only when it stays in front of
+                // the plane through the whole voxel. Neighbouring voxels'
+                // planes differ slightly, so a ray already behind this one
+                // where it enters slipped past a neighbour's: it hits here,
+                // at the entry. A ray crossing the plane hits at the
+                // crossing, a back face when it leaves the surface's back.
+                float s_in = dot(o + dir * t - q, n);
+                float s_out = dot(o + dir * t_out - q, n);
+                if (s_in < 0.0 || s_out < 0.0) {
+                    bool crosses = (s_in < 0.0) != (s_out < 0.0);
+                    float tp = crosses ? clamp(dot(q - o, n) / denom, t, t_out) : t;
+                    h.hit = true;
+                    h.t = tp * v.voxel.x;
+                    h.voxel = cell;
+                    h.face_normal = denom < 0.0 ? n : -n;
+                    h.backface = crosses && denom > 0.25;
+                    return h;
+                }
+                // The ray passes this voxel without crossing its surface.
+            } else {
+                h.hit = true;
+                h.t = t * v.voxel.x;
+                h.voxel = cell;
+                float3 fn = float3(0.0, 0.0, 0.0);
+                fn[axis] = -float(step[axis]);
+                h.face_normal = fn;
+                return h;
+            }
         }
         // Step to the next voxel along the axis whose boundary is nearest.
         if (t_next.x < t_next.y && t_next.x < t_next.z) {

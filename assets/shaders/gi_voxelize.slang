@@ -157,8 +157,12 @@ void voxelize_column(VoxelSceneConstants v, PbrMaterialParams m, uint t, uint lo
                     gs_uv[t * 3 + 2] * bw;
         float4 col = surface_color(m, uv, gs_lod[t]);
         if (masked && col.a < m.alpha_cutoff) continue;
+        // The surface point standing for this voxel: the projection of its
+        // centre onto the triangle (barycentrics clamped above).
+        float3 surface = p0 + e0 * bv + e1 * bw;
         voxel_accumulate(g_accum, v, cell, col.rgb * diffuse,
-                         two_sided ? float3(0.0, 0.0, 0.0) : n, m.emissive_factor.xyz);
+                         two_sided ? float3(0.0, 0.0, 0.0) : n, m.emissive_factor.xyz,
+                         (surface - corner) * v.voxel.y);
     }
 }
 

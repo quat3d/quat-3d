@@ -32,7 +32,7 @@ using detail::groups_of;
 
 constexpr VkImageLayout k_ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr VkImageLayout k_general = VK_IMAGE_LAYOUT_GENERAL;
-constexpr std::uint32_t k_accum_stride_bytes = 10 * 4; // VOXEL_ACCUM_STRIDE uints
+constexpr std::uint32_t k_accum_stride_bytes = 13 * 4; // VOXEL_ACCUM_STRIDE uints
 constexpr std::uint32_t k_terrain_slots = gi_terrain_tiles;
 constexpr std::uint32_t k_no_texture = 0xffffffffU;
 
@@ -50,13 +50,14 @@ constexpr std::array<rhi::BindingRequest, 4> k_terrain{{
     {"g_heights", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
 }};
-enum ResolveSlot : std::uint8_t { r_voxels, r_accum, r_albedo, r_normals, r_emission };
-constexpr std::array<rhi::BindingRequest, 5> k_resolve{{
+enum ResolveSlot : std::uint8_t { r_voxels, r_accum, r_albedo, r_normals, r_emission, r_positions };
+constexpr std::array<rhi::BindingRequest, 6> k_resolve{{
     {"g_voxels", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_accum", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_albedo", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_normals", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_emission", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {"g_positions", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
 }};
 
 // Mirrors VoxelizePush in gi_voxelize.slang (48 bytes).
@@ -340,6 +341,8 @@ std::expected<void, core::Error> VoxelTracer::Impl::ensure(const glm::ivec3& d, 
     if (!n) return std::unexpected(n.error());
     auto e = detail::TrackedImage::create(vk, *allocator, gi_voxel_emission_format, extent);
     if (!e) return std::unexpected(e.error());
+    auto q = detail::TrackedImage::create(vk, *allocator, gi_voxel_position_format, extent);
+    if (!q) return std::unexpected(q.error());
     const VkDeviceSize bytes = VkDeviceSize{k_accum_stride_bytes} * static_cast<VkDeviceSize>(d.x) *
                                static_cast<VkDeviceSize>(d.y) * static_cast<VkDeviceSize>(d.z);
     auto buf = allocator->create_buffer(bytes,
@@ -351,6 +354,7 @@ std::expected<void, core::Error> VoxelTracer::Impl::ensure(const glm::ivec3& d, 
     albedo = std::move(*a);
     normals = std::move(*n);
     emission = std::move(*e);
+    positions = std::move(*q);
     accum = std::move(*buf);
     accum_address = rhi::buffer_device_address(vk, accum);
     accum_bytes = bytes;
@@ -384,6 +388,7 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
     s.h_albedo = s.albedo.import(graph, "gi_voxel_albedo", false);
     s.h_normals = s.normals.import(graph, "gi_voxel_normals", false);
     s.h_emission = s.emission.import(graph, "gi_voxel_emission", false);
+    s.h_positions = s.positions.import(graph, "gi_voxel_positions", false);
     // Every tile (up to the slots) for the far terrain march, whether or not
     // it reaches into the voxel volume.
     s.terrain_tiles.clear();
@@ -535,6 +540,7 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
     const rhi::ResourceHandle h_albedo = s.h_albedo;
     const rhi::ResourceHandle h_normals = s.h_normals;
     const rhi::ResourceHandle h_emission = s.h_emission;
+    const rhi::ResourceHandle h_positions = s.h_positions;
     // The levels voxelise one after another through the shared accumulation
     // buffer: voxelise level l, resolve it (which re-zeroes the records),
     // then the next level.
@@ -605,7 +611,8 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
             .writes(h_albedo, rhi::ResourceUsage::storage_write)
             .writes(h_normals, rhi::ResourceUsage::storage_write)
             .writes(h_emission, rhi::ResourceUsage::storage_write)
-            .execute([impl, fs, h_albedo, h_normals, h_emission, groups,
+            .writes(h_positions, rhi::ResourceUsage::storage_write)
+            .execute([impl, fs, h_albedo, h_normals, h_emission, h_positions, groups,
                       level](rhi::PassContext& ctx) {
                 rhi::DescriptorBuffer& d = fs->resolve;
                 const auto& k = impl->resolve.slots;
@@ -613,6 +620,7 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
                 d.write_storage_image(k[r_albedo], ctx.resolve(h_albedo).view, k_general);
                 d.write_storage_image(k[r_normals], ctx.resolve(h_normals).view, k_general);
                 d.write_storage_image(k[r_emission], ctx.resolve(h_emission).view, k_general);
+                d.write_storage_image(k[r_positions], ctx.resolve(h_positions).view, k_general);
                 ResolvePush push;
                 push.level = level;
                 impl->resolve.dispatch(ctx.cmd(), d, &push, groups.x, groups.y, groups.z);

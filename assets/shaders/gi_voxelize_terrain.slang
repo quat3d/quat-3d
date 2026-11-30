@@ -61,7 +61,10 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     int y0 = max(int(floor((hmin - lo.y) * v.voxel.y)) - 1, v.clip_lo.y);
     int y1 = min(int(floor((hmax - lo.y) * v.voxel.y)), v.clip_hi.y);
     for (int y = y0; y <= y1; ++y) {
+        // The surface point: the height at the column's centre.
+        float3 corner = lo + float3(col.x, y, col.y) * vs;
+        float3 surface = float3(centre.x, hc, centre.y);
         voxel_accumulate(g_accum, v, int3(col.x, y, col.y), v.terrain_albedo.rgb, n,
-                         float3(0.0, 0.0, 0.0));
+                         float3(0.0, 0.0, 0.0), (surface - corner) * v.voxel.y);
     }
 }

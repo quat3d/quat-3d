@@ -48,6 +48,7 @@ namespace engine::renderer {
 inline constexpr VkFormat gi_voxel_albedo_format = VK_FORMAT_R8G8B8A8_UNORM;     // rgb albedo, a solid
 inline constexpr VkFormat gi_voxel_normal_format = VK_FORMAT_R8G8B8A8_UNORM;     // normal, coherence
 inline constexpr VkFormat gi_voxel_emission_format = VK_FORMAT_R16G16B16A16_SFLOAT; // emission
+inline constexpr VkFormat gi_voxel_position_format = VK_FORMAT_R8G8B8A8_UNORM; // surface point in the voxel
 
 // Base-colour textures one voxelisation binds (gi_voxelize.slang); draws
 // past them voxelise with their base colour factor alone.
