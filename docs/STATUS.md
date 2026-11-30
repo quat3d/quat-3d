@@ -81,7 +81,7 @@ Merge rule: CI green on every OS, no open blocking review, renders checked numer
 | #274 | `feat/r26-4-aerial-perspective` | #271 ambient estimate from the live atmosphere; vista.json deck at 3.2 km | Draft; CI running; reviewer session assigned; render check pending. Its worker can't write to the renamed repo: fixes go through the orchestrator |
 | #281 | `feat/ci-split-270` | #270 split the full-tier Linux CI job | Ready; ci:full run 27 min (was ~2 h); in review; **queue after the v0.3.0 tag** |
 | #282 | `feat/r16-1-fft-ocean` | R16.1 FFT ocean (JONSWAP), shading, Jolt buoyancy, MCP | Draft, in progress (CPU reference + components done; GPU passes next) |
-| (draft soon) | `feat/r15-1-gi-probes` | R15.1 GI tier 0: radiance-cache interface + DDGI probe volume, voxel + DDA tracer | In progress; design approved (cascades, leak test, sub-probe GTAO) |
+| #285 | `feat/r15-1-gi-probes` | R15.1 GI tier 0: radiance-cache interface + DDGI probe volume, voxel + DDA tracer, `gi` settings + MCP, gi-room scene | Draft; core done and tested (closed box 0.25 % of outside light); the orchestrator's 6 notes are the Handoff's next steps; default off (~280 ms/frame on lavapipe) |
 | (draft soon) | `feat/mcp-parity-275-276-278` | MCP parity: `scene.duplicate`, device input injection, `asset.list` | In progress |
 
 ## Next steps
