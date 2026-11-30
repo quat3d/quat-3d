@@ -913,6 +913,9 @@ JSON-RPC over loopback TCP to the engine.
   - trim the Windows SDK (104 MB packed / 583 MB unpacked against ~50 MB
     on Linux and macOS): MSVC static libraries without embedded debug info,
     and no gmock / protoc / upb in `deps/`;
+  - ~~read-only world clock, Sun and season views for game modules
+    (#173)~~: `engine/scene/{world_clock_view, season_view}.hpp` are
+    stable (`engine/astro/time.hpp` joins the support set);
   - stable headers that do not exist yet (`engine/game/*`, `geometry/*`,
     `camera_rig`, `spline`, `command_stack`, …) join the set as their items
     land.

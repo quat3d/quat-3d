@@ -68,13 +68,7 @@ void refresh_almanac(SeasonSample& smp, const WorldClock& clock) {
     smp.almanac_day = midnight;
     smp.polar_day = day.polar_day;
     smp.polar_night = day.polar_night;
-    if (day.sunrise && day.sunset) {
-        double len = static_cast<double>(day.sunset->ns - day.sunrise->ns) * 1e-9 / 3600.0;
-        if (len < 0.0) len += 24.0; // the Sun set before it rose this local day
-        smp.day_length_h = static_cast<float>(std::clamp(len, 0.0, 24.0));
-    } else {
-        smp.day_length_h = day.polar_day ? 24.0F : (day.polar_night ? 0.0F : 12.0F);
-    }
+    smp.day_length_h = static_cast<float>(daylight_hours(day));
 }
 
 [[nodiscard]] weather::SolarDay solar_day(const SeasonSample& smp, const WorldClock& clock,
