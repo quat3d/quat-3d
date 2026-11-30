@@ -361,6 +361,9 @@ shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 `gpu` picks the generator of the next tile), `net_replicated`,
 `fog_volume` (a local fog volume placed by the transform: `shape` box/ellipsoid,
 `density` 0..1 /m, `albedo`, `edge_fade` 0..1, `height_falloff` 0..20),
+`ocean` (the scene's FFT ocean, one per scene; see "Ocean" below),
+`buoyancy` (floats the entity's dynamic rigid body on the ocean: `half_extents`,
+`samples` 1..8, `drag` 0..50 /s, `volume_scale` 0..4),
 `audio_source` (`clip`: a project-relative file — absolute paths, `..`
 escapes, symlinks leading out of the project and non-regular files are
 refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
@@ -1430,6 +1433,32 @@ time of day). Weather presets follow the season: `showers` and `storm` fall
 as snow when Dai's (2008) snow fraction at the current temperature is at
 least one half; `rain` raises the temperature to at least +2 °C and `snow`
 lowers it to at most −1 °C.
+
+## Ocean (ROADMAP R16.1)
+
+The scene's FFT ocean (one per scene, the `ocean` component): a JONSWAP sea
+(Horvath 2015) evolved and transformed on the GPU for rendering, and by a
+deterministic CPU reference that floats bodies carrying `buoyancy` (sampled
+before every 1/120 s physics tick). The ocean entity's world height is the
+sea level.
+
+Fields: `enabled`; sea state `wind_from_weather` (true: the scene weather's
+10 m wind, quantised to 0.25 m/s and 1°), `wind_speed` (0..40 m/s),
+`wind_dir_deg` (heading the wind blows toward, +X toward +Z), `fetch_km`
+(0.1..2000; capped where the sea is fully developed), `depth_m` (0.5..10000),
+`peak_enhancement` (1..7), `swell` (0..1), `amplitude` (0..4), `choppiness`
+(0..2), `seed`; grid `resolution` (64, 128, 256) and `cascade_m` (three
+decreasing patch sizes; each at most resolution / 12 times the next); look
+`absorption` / `scattering` ([r, g, b] per metre, 0..10), `subsurface`
+(0..4), `foam` (0..4), `foam_decay_s` (0.05..30), `roughness` (0..0.5);
+physics `density_kg_m3` (1..5000) and `physics_cascades` (1..3: buoyancy
+samples the longest waves, by default leaving out the centimetre cascade).
+
+| Method | Params | Result |
+|---|---|---|
+| `ocean.get` | `{}` | ocean fields + `in_scene`, `entity`, `sea_level`, `time_s` (the wave clock; repeats every 256 s), `effective_wind_speed`, `effective_wind_dir_deg`, `significant_height_m`, `peak_period_s` |
+| `ocean.set` | any ocean field, plus `sea_level` (world y) | `ocean.get` result; creates the ocean; all or nothing |
+| `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
 
 ## Errors
 

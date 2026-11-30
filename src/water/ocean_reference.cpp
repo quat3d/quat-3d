@@ -1,0 +1,190 @@
+// Ocean surface CPU reference (ROADMAP R16.1): time evolution, the packed
+// inverse FFTs and the queries physics uses. assets/shaders/ocean_fft.slang
+// evolves and transforms the same spectra on the GPU.
+
+#include "engine/water/ocean_reference.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace engine::water {
+
+namespace {
+
+using Complex = std::complex<float>;
+
+int wrap(int i, int n) {
+    const int m = i % n;
+    return m < 0 ? m + n : m;
+}
+
+} // namespace
+
+float ocean_time_fraction(double time_s) {
+    const double t = time_s / k_ocean_repeat_s;
+    return static_cast<float>(t - std::floor(t));
+}
+
+bool same_surface(const OceanSurfaceParams& a, const OceanSurfaceParams& b) {
+    const OceanSpectrumParams& x = a.spectrum;
+    const OceanSpectrumParams& y = b.spectrum;
+    return x.wind_speed == y.wind_speed && x.wind_direction == y.wind_direction &&
+           x.fetch_m == y.fetch_m && x.depth_m == y.depth_m &&
+           x.peak_enhancement == y.peak_enhancement && x.swell == y.swell &&
+           x.amplitude_scale == y.amplitude_scale && x.seed == y.seed &&
+           a.layout.resolution == b.layout.resolution && a.layout.patch_m == b.layout.patch_m &&
+           a.choppiness == b.choppiness;
+}
+
+bool OceanReference::configure(const OceanSurfaceParams& params) {
+    if (!valid_layout(params.layout)) {
+        spectra_.clear();
+        return false;
+    }
+    if (configured() && same_surface(params, params_)) return true;
+    params_ = params;
+    spectra_.clear();
+    spectra_.reserve(k_ocean_cascades);
+    for (int c = 0; c < k_ocean_cascades; ++c) {
+        spectra_.push_back(build_cascade_spectrum(params.spectrum, params.layout, c));
+    }
+    return true;
+}
+
+void OceanReference::evaluate(int c, double time_s, CascadeField& out) const {
+    out.prepare(*this, c, time_s);
+    out.resolve_all();
+}
+
+void CascadeField::prepare(const OceanReference& ref, int c, double time_s) {
+    const CascadeSpectrum& s = ref.spectra()[static_cast<std::size_t>(c)];
+    spectrum_ = &s;
+    resolution_ = s.resolution;
+    patch_m_ = s.patch_m;
+    choppiness_ = ref.params().choppiness;
+    const std::uint32_t n = s.resolution;
+    const auto in = static_cast<int>(n);
+    const std::size_t columns = s.active_columns.size();
+    columns_a_.assign(columns * n, Complex(0.0F, 0.0F));
+    columns_b_.assign(columns * n, Complex(0.0F, 0.0F));
+    // Column i of the grid -> its slot among the active columns.
+    std::vector<std::uint32_t> slot(n, 0);
+    for (std::size_t k = 0; k < columns; ++k) slot[s.active_columns[k]] = static_cast<std::uint32_t>(k);
+
+    const float tau = ocean_time_fraction(time_s);
+    const float two_pi = 2.0F * std::numbers::pi_v<float>;
+    const float dk = two_pi / s.patch_m;
+    for (const std::uint32_t idx : s.active_bins) {
+        const std::uint32_t i = idx % n;
+        const std::uint32_t j = idx / n;
+        const std::size_t mirror = static_cast<std::size_t>(wrap(-static_cast<int>(j), in)) * n +
+                                   static_cast<std::size_t>(wrap(-static_cast<int>(i), in));
+        const float cycles = s.omega_steps[idx] * tau;
+        const float phase = two_pi * (cycles - std::floor(cycles));
+        // e^{-i w t}: the waves travel along k (downwind).
+        const float cp = std::cos(phase);
+        const float sp = -std::sin(phase);
+        const glm::vec2 h0 = s.h0[idx];
+        const glm::vec2 hm = s.h0[mirror];
+        // h0 e^{-i w t} + conj(h0(-k)) e^{i w t}
+        const float hr = h0.x * cp - h0.y * sp + hm.x * cp - hm.y * sp;
+        const float hi = h0.x * sp + h0.y * cp - hm.x * sp - hm.y * cp;
+        const int sn = static_cast<int>(i) - (i >= n / 2 ? in : 0);
+        const int sm = static_cast<int>(j) - (j >= n / 2 ? in : 0);
+        const float kx = static_cast<float>(sn) * dk;
+        const float kz = static_cast<float>(sm) * dk;
+        const float inv_k = 1.0F / std::sqrt(kx * kx + kz * kz);
+        // D = i k_hat h: i (hr + i hi) = -hi + i hr.
+        const float dxr = -kx * inv_k * hi;
+        const float dxi = kx * inv_k * hr;
+        const float dzr = -kz * inv_k * hi;
+        const float dzi = kz * inv_k * hr;
+        const std::size_t at = static_cast<std::size_t>(slot[i]) * n + j;
+        columns_a_[at] = Complex(hr - dxi, hi + dxr); // h + i Dx
+        columns_b_[at] = Complex(dzr, dzi);           // Dz
+    }
+    if (twiddles_.size() != n / 2) twiddles_ = fft_twiddles(n);
+    for (std::size_t k = 0; k < columns; ++k) {
+        inverse_fft_1d(std::span(columns_a_).subspan(k * n, n), twiddles_);
+        inverse_fft_1d(std::span(columns_b_).subspan(k * n, n), twiddles_);
+    }
+    displacement_.assign(static_cast<std::size_t>(n) * n, glm::vec3(0.0F));
+    row_ready_.assign(n, 0);
+    rows_resolved_ = 0;
+}
+
+void CascadeField::resolve_row(std::uint32_t j) {
+    const std::uint32_t n = resolution_;
+    std::vector<Complex>& a = row_a_;
+    std::vector<Complex>& b = row_b_;
+    a.assign(n, Complex(0.0F, 0.0F));
+    b.assign(n, Complex(0.0F, 0.0F));
+    const auto& cols = spectrum_->active_columns;
+    for (std::size_t k = 0; k < cols.size(); ++k) {
+        a[cols[k]] = columns_a_[k * n + j];
+        b[cols[k]] = columns_b_[k * n + j];
+    }
+    inverse_fft_1d(a, twiddles_);
+    inverse_fft_1d(b, twiddles_);
+    glm::vec3* row = displacement_.data() + static_cast<std::size_t>(j) * n;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        row[i] = glm::vec3(choppiness_ * a[i].imag(), a[i].real(), choppiness_ * b[i].real());
+    }
+    row_ready_[j] = 1;
+    ++rows_resolved_;
+}
+
+void CascadeField::resolve_all() {
+    for (std::uint32_t j = 0; j < resolution_; ++j) {
+        if (row_ready_[j] == 0) resolve_row(j);
+    }
+}
+
+glm::vec3 CascadeField::texel(std::uint32_t i, std::uint32_t j) {
+    if (row_ready_[j] == 0) resolve_row(j);
+    return displacement_[static_cast<std::size_t>(j) * resolution_ + i];
+}
+
+glm::vec3 CascadeField::sample(glm::vec2 xz) {
+    const auto n = static_cast<int>(resolution_);
+    const float scale = static_cast<float>(resolution_) / patch_m_;
+    const float u = xz.x * scale;
+    const float v = xz.y * scale;
+    const float fu = std::floor(u);
+    const float fv = std::floor(v);
+    const float tu = u - fu;
+    const float tv = v - fv;
+    const auto i0 = static_cast<std::uint32_t>(wrap(static_cast<int>(fu), n));
+    const auto j0 = static_cast<std::uint32_t>(wrap(static_cast<int>(fv), n));
+    const std::uint32_t i1 = (i0 + 1) % resolution_;
+    const std::uint32_t j1 = (j0 + 1) % resolution_;
+    const glm::vec3 top = texel(i0, j0) * (1.0F - tu) + texel(i1, j0) * tu;
+    const glm::vec3 bottom = texel(i0, j1) * (1.0F - tu) + texel(i1, j1) * tu;
+    return top * (1.0F - tv) + bottom * tv;
+}
+
+void OceanSnapshot::prepare(const OceanReference& ref, double time_s, int cascade_count) {
+    time_s_ = time_s;
+    cascades_.resize(static_cast<std::size_t>(std::clamp(cascade_count, 0, k_ocean_cascades)));
+    for (std::size_t c = 0; c < cascades_.size(); ++c) {
+        cascades_[c].prepare(ref, static_cast<int>(c), time_s);
+    }
+}
+
+glm::vec3 OceanSnapshot::displacement(glm::vec2 xz) {
+    glm::vec3 d(0.0F);
+    for (CascadeField& c : cascades_) d += c.sample(xz);
+    return d;
+}
+
+float OceanSnapshot::height(glm::vec2 xz, int iterations) {
+    glm::vec2 x0 = xz;
+    for (int i = 0; i < iterations; ++i) {
+        const glm::vec3 d = displacement(x0);
+        x0 = xz - glm::vec2(d.x, d.z);
+    }
+    return displacement(x0).y;
+}
+
+} // namespace engine::water

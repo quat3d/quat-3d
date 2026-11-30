@@ -95,6 +95,7 @@ tool_groups! {
     debug_tools,
     geometry_tools,
     input_tools,
+    ocean_tools,
     physics_tools,
     profile_tools,
     project_tools,

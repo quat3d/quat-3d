@@ -1,0 +1,39 @@
+// R16.1: the Lua `ocean.get` / `ocean.set` / `ocean.height` bindings (the
+// same surface as the remote ocean.* commands).
+
+#include "engine/scene/ocean.hpp"
+#include "script/script_fixture.hpp"
+
+namespace quat::test {
+namespace {
+
+using namespace engine::scene;
+
+TEST_F(ScriptTest, OceanFromLua) {
+    write("ocean.lua", R"(
+        function on_start(self)
+            print("before", ocean.get().in_scene)
+            local o = ocean.set({ wind_from_weather = false, wind_speed = 8, amplitude = 0,
+                                  sea_level = 1.5, resolution = 64, cascade_m = { 200, 40, 8 } })
+            print("set", o.in_scene, o.effective_wind_speed, o.sea_level)
+            print("height", string.format("%.2f", ocean.height(12, -3)))
+            local ok, err = pcall(ocean.set, { resolution = 100 })
+            print("bad", ok, err)
+        end
+    )");
+    (void)scripted("sea", "ocean.lua");
+    start();
+    frames();
+    const auto log = script_log();
+    EXPECT_TRUE(has_line(log, "before\tfalse")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "set\ttrue\t8.0\t1.5"));
+    EXPECT_TRUE(has_line(log, "height\t1.50"));
+    EXPECT_TRUE(has_line(log, "bad\tfalse\tocean.set: "));
+    EXPECT_TRUE(has_line(log, "resolution"));
+    const entt::entity e = find_ocean(scene.registry());
+    ASSERT_NE(e, entt::entity{entt::null});
+    EXPECT_EQ(scene.registry().get<Ocean>(e).resolution, 64U);
+}
+
+} // namespace
+} // namespace quat::test

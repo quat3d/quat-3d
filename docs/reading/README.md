@@ -414,4 +414,8 @@ Design: [`docs/design/cozy-builder.md` §4.14](../design/cozy-builder.md#414-sea
 
 | | Reading | In quat-3d |
 |---|---|---|
-| 🗺 | **Simulating Ocean Water** — Tessendorf, SIGGRAPH course notes, 2001 (FFT oceans; 2004 revision linked). [PDF](https://jtessen.people.clemson.edu/reports/papers_files/coursenotes2004.pdf) | Water track (see tech radar) |
+| 🔧 | **Simulating Ocean Water** — Tessendorf, SIGGRAPH course notes, 2001 (FFT oceans; 2004 revision linked). [PDF](https://jtessen.people.clemson.edu/reports/papers_files/coursenotes2004.pdf) | R16.1: time evolution (eq. 26), choppy displacement (eq. 29, Gerstner-signed), frequency quantisation to a repeat period, Jacobian foam: `src/water/ocean_reference.cpp` (CPU reference), `assets/shaders/ocean_fft.slang` (GPU) |
+| 🔧 | **Empirical Directional Wave Spectra for Computer Graphics** — Horvath, DigiPro 2015. [ACM](https://dl.acm.org/doi/10.1145/2791261.2791267) | R16.1: JONSWAP with fetch-limited alpha and peak (eqs. 28–29), TMA depth attenuation (eq. 30), Hasselmann spreading with the swell term (eqs. 43, 45): `src/water/ocean_spectrum.cpp`, mirrored in `assets/shaders/lib/ocean_spectrum.slang` |
+| 🔧 | **Measurements of Wind-Wave Growth and Swell Decay during the Joint North Sea Wave Project (JONSWAP)** — Hasselmann et al., 1973; **Directional Wave Spectra Observed during JONSWAP 1973** — Hasselmann, Dunckel & Ewing, 1980. | The spectrum's shape and spreading exponents (via Horvath) |
+| 🔧 | **A Proposed Spectral Form for Fully Developed Wind Seas** — Pierson & Moskowitz, J. Geophys. Res. 69(24), 1964. | The fetch cap: a sea stops growing at w_p U / g = 0.855 (`ocean_spectrum.cpp`) |
+| 🔧 | **Geometry Clipmaps: Terrain Rendering Using Nested Regular Grids** — Losasso & Hoppe, SIGGRAPH 2004. [Microsoft Research](https://hhoppe.com/proj/geomclipmap/) | R16.1: the ocean surface mesh, camera-centred rings snapped to their cell size, geomorphed at ring borders (`src/renderer/ocean_pass.cpp`) |

@@ -73,7 +73,9 @@ PhysicsWorld::PhysicsWorld(PhysicsWorld&&) noexcept = default;
 PhysicsWorld& PhysicsWorld::operator=(PhysicsWorld&&) noexcept = default;
 PhysicsWorld::~PhysicsWorld() = default;
 
-void PhysicsWorld::update(float dt) {
+void PhysicsWorld::update(float dt) { update(dt, StepHook{}); }
+
+void PhysicsWorld::update(float dt, const StepHook& before_step) {
     if (!impl_) return;
     QUAT_ZONE_N("physics_step");
     Impl& m = *impl_;
@@ -85,6 +87,7 @@ void PhysicsWorld::update(float dt) {
     int steps = 0;
     // Clamp the number of catch-up steps so a long frame can't spiral.
     while (m.accumulator >= fixed_timestep && steps < max_steps_per_update) {
+        if (before_step) before_step(*this, fixed_timestep);
         m.apply_forces(); // Jolt clears them after every step
         m.system.Update(fixed_timestep, 1, m.temp_allocator.get(), m.job_system.get());
         m.accumulator -= fixed_timestep;
