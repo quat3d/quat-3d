@@ -135,7 +135,10 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # Same ceiling as Windows and macOS. The full tier runs build, tests, the
+    # no-editor build, classic descriptor sets and screenshots serially and
+    # passed 120 min with #181's vista rows; #270 splits it into parallel jobs.
+    timeout-minutes: 180
     # Builds and runs code from the PR: read-only token, not persisted in the
     # checkout. Publishing screenshots happens in publish-screenshots below.
     permissions:
