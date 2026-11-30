@@ -254,7 +254,9 @@ RpcResult asset_list(Context& ctx, const Json& params) {
     if (!canon_root.has_filename()) canon_root = canon_root.parent_path();
 
     std::vector<fs::path> dirs;
-    if (!under.empty()) {
+    if (under == "." || under == "./") {
+        dirs.push_back(root); // the whole project (confine_to_root refuses the root itself)
+    } else if (!under.empty()) {
         auto dir = core::confine_to_root(root, under);
         if (!dir) return bad_params("under: " + dir.error().message);
         if (!fs::is_directory(*dir, ec)) {

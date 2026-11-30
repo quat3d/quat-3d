@@ -101,7 +101,7 @@ TEST_F(SceneDuplicate, ParentNamePositionAndShallowCopies) {
     EXPECT_FLOAT_EQ(reg().get<s::Transform>(copy).local[3].x, -9.0F);
 
     // Moved to a world position; to the root with a null parent.
-    out = ok("scene.duplicate", {{"entity", "lid"}, {"parent", nullptr}, {"position", {5, 6, 7}}});
+    out = ok("scene.duplicate", {{"entity", entt::to_integral(lid)}, {"parent", nullptr}, {"position", {5, 6, 7}}});
     copy = entity(out["id"]);
     EXPECT_TRUE(parent(copy) == entt::null);
     EXPECT_EQ(glm::vec3(reg().get<s::Transform>(copy).world[3]), glm::vec3(5.0F, 6.0F, 7.0F));
@@ -115,7 +115,7 @@ TEST_F(SceneDuplicate, ParentNamePositionAndShallowCopies) {
     // Under a descendant of the source: the tree was read first, so the copy
     // does not contain itself.
     const std::size_t before = reg().view<s::Transform>().size();
-    out = ok("scene.duplicate", {{"entity", "lid"}, {"parent", entt::to_integral(handle)}});
+    out = ok("scene.duplicate", {{"entity", entt::to_integral(lid)}, {"parent", entt::to_integral(handle)}});
     EXPECT_EQ(out["ids"].size(), 2U);
     EXPECT_EQ(reg().view<s::Transform>().size(), before + 2);
     EXPECT_EQ(parent(entity(out["id"])), handle);
