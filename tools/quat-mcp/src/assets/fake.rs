@@ -26,7 +26,6 @@ pub struct FakeHttp {
     requests: Mutex<Vec<Request>>,
 }
 
-#[allow(dead_code, reason = "helpers for the source adapter tests")]
 impl FakeHttp {
     pub fn with(mut self, url: &str, body: impl Into<Vec<u8>>) -> Self {
         self.bodies.insert(url.to_owned(), body.into());

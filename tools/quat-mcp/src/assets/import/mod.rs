@@ -10,6 +10,9 @@
 //! - [`provenance`]: `provenance.json`, `LICENSE.md` and `assets/CREDITS.md`.
 
 pub mod provenance;
+mod resolved;
+
+pub use resolved::{Item, LicenseOrigin, Origin, Resolved, SourceKind};
 
 use std::path::{Path, PathBuf};
 
@@ -18,126 +21,12 @@ use thiserror::Error;
 
 use super::archive::{self, ArchiveError, Limits};
 use super::http::{Http, HttpError};
-use super::license::License;
 use super::paths::{safe_pack_relative, safe_relative, slash_path, url_file_name};
 use super::validate;
 
 /// Where imports land by default, relative to the project root:
 /// `assets/imported/<source>/<id>/`.
 pub const IMPORT_DIR: &str = "assets/imported";
-
-/// The sources `asset_import` knows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SourceKind {
-    PolyHaven,
-    AmbientCg,
-    Kenney,
-    Quaternius,
-    KayKit,
-    PolyPizza,
-    Sketchfab,
-    OpenGameArt,
-    /// A direct https URL on any public host.
-    Url,
-    /// A file on this machine.
-    Local,
-}
-
-impl SourceKind {
-    /// The source's name as people write it.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::PolyHaven => "Poly Haven",
-            Self::AmbientCg => "ambientCG",
-            Self::Kenney => "Kenney",
-            Self::Quaternius => "Quaternius",
-            Self::KayKit => "KayKit",
-            Self::PolyPizza => "Poly Pizza",
-            Self::Sketchfab => "Sketchfab",
-            Self::OpenGameArt => "OpenGameArt",
-            Self::Url => "URL",
-            Self::Local => "local file",
-        }
-    }
-
-    /// The directory name under [`IMPORT_DIR`].
-    #[must_use]
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::PolyHaven => "polyhaven",
-            Self::AmbientCg => "ambientcg",
-            Self::Kenney => "kenney",
-            Self::Quaternius => "quaternius",
-            Self::KayKit => "kaykit",
-            Self::PolyPizza => "polypizza",
-            Self::Sketchfab => "sketchfab",
-            Self::OpenGameArt => "opengameart",
-            Self::Url => "url",
-            Self::Local => "local",
-        }
-    }
-}
-
-/// Where a file of the import comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Origin {
-    Url(String),
-    File(PathBuf),
-}
-
-impl Origin {
-    fn label(&self) -> String {
-        match self {
-            Self::Url(u) => u.clone(),
-            Self::File(p) => p.display().to_string(),
-        }
-    }
-}
-
-/// One download (or local file) of an import.
-#[derive(Debug, Clone)]
-pub struct Item {
-    pub origin: Origin,
-    /// Where a single file lands, relative to the destination. Archives
-    /// unpack at the destination root and ignore it. Default: the URL's or
-    /// file's own name.
-    pub path: Option<PathBuf>,
-    /// Size the source announced, if any (the download is held to it).
-    pub size: Option<u64>,
-    /// The item is a zip archive to unpack (else detected from its name and
-    /// first bytes).
-    pub archive: bool,
-}
-
-/// Where the licence came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LicenseOrigin {
-    /// The source states it (its API or page).
-    Source,
-    /// The user declared it (`license`), for a URL or local file.
-    Declared,
-}
-
-/// What a source adapter resolved: everything the import needs, before
-/// anything large is downloaded.
-#[derive(Debug, Clone)]
-pub struct Resolved {
-    pub source: SourceKind,
-    /// A short id for the destination folder (`[a-z0-9_-]`).
-    pub id: String,
-    pub title: String,
-    /// The asset's page, for provenance and credits.
-    pub page_url: Option<String>,
-    pub authors: Vec<String>,
-    pub license: License,
-    pub license_origin: LicenseOrigin,
-    pub items: Vec<Item>,
-    /// Facts worth telling the user (chosen format, resolution, ...).
-    pub notes: Vec<String>,
-}
 
 /// How an import runs.
 #[derive(Debug, Clone)]
@@ -193,6 +82,11 @@ pub enum ImportError {
          --project-root"
     )]
     NoAssetsDir(String),
+}
+
+fn md5_hex(bytes: &[u8]) -> String {
+    use md5::{Digest, Md5};
+    format!("{:x}", Md5::digest(bytes))
 }
 
 fn other_models_hint(other: &[String]) -> String {
@@ -373,6 +267,15 @@ pub async fn run<H: Http>(
     let mut budget = opts.max_bytes;
     for item in &r.items {
         let bytes = fetch_item(http, item, budget, opts).await?;
+        if let Some(want) = &item.md5
+            && !md5_hex(&bytes).eq_ignore_ascii_case(want)
+        {
+            return Err(ImportError::Invalid {
+                file: item.origin.label(),
+                reason: "the download does not match the MD5 checksum the source publishes"
+                    .to_owned(),
+            });
+        }
         budget = budget.saturating_sub(bytes.len() as u64);
         fetched.push((item.clone(), bytes));
     }
@@ -566,4 +469,4 @@ fn land(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

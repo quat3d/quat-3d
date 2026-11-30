@@ -14,6 +14,7 @@ pub mod import;
 pub mod license;
 pub mod paths;
 pub mod polyhaven;
+pub mod sources;
 pub mod validate;
 
 #[cfg(test)]

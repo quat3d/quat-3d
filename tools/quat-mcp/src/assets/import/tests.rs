@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::assets::archive::tests::zip_of;
 use crate::assets::fake::FakeHttp;
+use crate::assets::license::License;
 use crate::assets::validate::tests::png;
 
 /// A temporary project with `assets/`.
@@ -70,12 +71,7 @@ pub(crate) fn resolved(license: License, items: Vec<Item>) -> Resolved {
 }
 
 fn url_item(url: &str) -> Item {
-    Item {
-        origin: Origin::Url(url.to_owned()),
-        path: None,
-        size: None,
-        archive: false,
-    }
+    Item::url(url)
 }
 
 fn options() -> ImportOptions {
@@ -294,12 +290,7 @@ async fn local_files_must_be_under_an_allowed_root() {
     let downloads = tempfile::tempdir().unwrap();
     let zip = downloads.path().join("KayKit_Forest.zip");
     std::fs::write(&zip, pack_zip()).unwrap();
-    let item = Item {
-        origin: Origin::File(zip.clone()),
-        path: None,
-        size: None,
-        archive: false,
-    };
+    let item = Item::file(zip.clone());
     let r = resolved(License::Cc0, vec![item]);
     let http = FakeHttp::default();
 
