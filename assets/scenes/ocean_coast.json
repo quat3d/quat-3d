@@ -16,7 +16,7 @@
      "weather": {"cloud_cover": 0.35, "wind_speed": 7, "wind_dir_deg": 160, "gustiness": 0.3, "precipitation": 0, "accumulate": false}},
     {"name": "sun", "parent": -1,
      "dir_light": {"direction": [0.83, -0.55, 0.09], "color": [1.0, 0.95, 0.88], "intensity": 7.0}},
-    {"name": "camera", "parent": -1, "transform": {"position": [300, 167, 200], "look_at": [-100, 160, 350]},
+    {"name": "camera", "parent": -1, "transform": {"position": [72, 186, 172], "look_at": [-10, 158, 212]},
      "camera": {"fov_deg": 60, "near": 0.2, "far": 30000, "active": true}}
   ]
 }

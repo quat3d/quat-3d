@@ -99,12 +99,12 @@ SCENE_TABLE=(
   # R16.1: the FFT ocean off Portugal (36.5 N, 10 W) on the June solstice:
   # a 9 m/s wind sea under fair-weather cumuli, mid-afternoon with the sun
   # 34 deg up to the west (glitter in the foreground), and at sunset with the
-  # sun 5 deg up ahead (glitter path to the horizon). Two rocks show the
-  # water's depth colour, refraction and screen-space reflections.
-  "ocean-afternoon|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1): a wind sea in the afternoon, sun glitter, rocks in the water"
+  # sun 5 deg up ahead (glitter path to the horizon). A sea stack and a
+  # half-submerged boulder show refraction, depth colour and reflections.
+  "ocean-afternoon|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1): a wind sea in the afternoon, sun glitter, a sea stack and a boulder"
   # The coastline: a 1.2 km eroded tile flooded to its median height (a bay
-  # under hills), the water's colour following its depth over the slope,
-  # surf foam where it thins out on the shore.
+  # under hills), seen from 80 m off a gently rising shore: the water's
+  # colour following its depth over the slope, surf where it thins out.
   "ocean-coast|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean_coast.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) meeting terrain: a bay, depth colour and surf on the shore"
   "ocean-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T19:30:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) at sunset: the glitter path to the low sun"
   # Layered terrain material (R26): a meadow valley under scree, rock and
