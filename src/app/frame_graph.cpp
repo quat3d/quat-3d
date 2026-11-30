@@ -623,6 +623,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // bounded capture, which then shows the settled exposure.
     metering.reset = fs.reset_history || settle_exposure_;
     metering.sun = fs.sun_illumination;
+    // #271: the dusk curve reads the ambient light of the medium the sky
+    // draws (the `atmosphere` settings), not the default one.
+    if (atmosphere_) metering.ambient_table = &atmosphere_->ambient_table();
     if (auto r = fr.exposure.add_to_graph(graph, *hdr, draw_extent, in.dt, metering);
         !r) {
         std::fprintf(stderr, "[fatal] exposure pass: %s\n", r.error().message.c_str());

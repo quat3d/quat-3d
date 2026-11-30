@@ -19,12 +19,14 @@
 #include <array>
 #include <cstddef>
 #include <expected>
+#include <memory>
 #include <string>
 
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
 
 #include "engine/core/error.hpp"
+#include "engine/renderer/ambient_illuminance.hpp"
 #include "engine/renderer/atmosphere_settings.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -37,6 +39,8 @@ class PipelineCache;
 }
 
 namespace engine::renderer {
+
+class AtmosphereAmbientReadback;
 
 // The lights of the sky-view LUT beyond its unit sun (R22.2.1), as
 // irradiances relative to the extra-atmospheric sun (photometry.hpp:
@@ -74,9 +78,10 @@ public:
            const std::string& cooked_shader_dir,
            const AtmosphereMediumGpu& medium = make_atmosphere_medium(AtmosphereSettings{}));
 
-    AtmospherePass() = default;
-    AtmospherePass(AtmospherePass&&) noexcept = default;
-    AtmospherePass& operator=(AtmospherePass&&) noexcept = default;
+    AtmospherePass();
+    AtmospherePass(AtmospherePass&&) noexcept;
+    AtmospherePass& operator=(AtmospherePass&&) noexcept;
+    ~AtmospherePass();
     AtmospherePass(const AtmospherePass&) = delete;
     AtmospherePass& operator=(const AtmospherePass&) = delete;
 
@@ -100,6 +105,14 @@ public:
 
     // The medium the LUTs hold (after the last update).
     [[nodiscard]] const AtmosphereMediumGpu& medium() const { return baked_medium_; }
+    // The ambient illuminance table of this medium (#271): cooked on the host
+    // from a read-back of the transmittance and sky-irradiance LUTs after
+    // every bake (photometry::cook_ambient_table). Ready at create() and
+    // after ensure_skyview(); after a graph rebake the read-back lands a frame
+    // or two later (add_skyview_update_to_graph polls it), and until then
+    // this is the previous medium's table. For photometry::
+    // estimate_ambient_illuminance_lux (the exposure's dusk curve).
+    [[nodiscard]] const photometry::AmbientTable& ambient_table() const { return ambient_table_; }
     // The view radius (km) the sky-view LUT was computed from (R27.4): every
     // consumer samples it with this radius (lib/atmosphere.slang
     // sample_skyview's `view_r`) so its horizon row is the LUT's horizon.
@@ -153,6 +166,9 @@ private:
     SkyLights           skyview_lights_{};
     AtmosphereMediumGpu baked_medium_{};
     bool                skyview_valid_ = false;
+    // #271: the LUTs' read-back for the ambient table, and the table.
+    std::unique_ptr<AtmosphereAmbientReadback> ambient_readback_;
+    photometry::AmbientTable ambient_table_ = photometry::default_ambient_table();
 
     [[nodiscard]] bool skyview_current(const glm::vec3& sun, const SkyLights& lights,
                                        const AtmosphereView& view) const;
@@ -161,6 +177,10 @@ private:
                             const rhi::DescriptorBuffer& ms_db, const rhi::DescriptorBuffer& irr_db,
                             const AtmosphereMediumGpu& medium, VkImageLayout from) const;
     void record_skyview(VkCommandBuffer cmd, const rhi::DescriptorBuffer& db, const void* push) const;
+    // #271: takes a landed LUT read-back into ambient_table_, and declares the
+    // next read-back pass when a bake asked for one.
+    void poll_ambient_table();
+    void add_ambient_readback(rhi::RenderGraph& graph);
 
     // Per-frame update descriptors, ring-buffered past frames-in-flight (2).
     std::array<rhi::DescriptorBuffer, 3> db_ring_;
