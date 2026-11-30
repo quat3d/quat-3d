@@ -7,10 +7,13 @@
 //! - [`fetch`]: confined, size-capped, verified downloads with provenance.
 //! - [`paths`]: id and path validation.
 
+pub mod archive;
 pub mod fetch;
 pub mod http;
+pub mod license;
 pub mod paths;
 pub mod polyhaven;
+pub mod validate;
 
 #[cfg(test)]
 mod tests;
