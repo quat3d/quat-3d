@@ -1,5 +1,7 @@
 #include "engine/renderer/atmosphere_pass.hpp"
 
+#include "atmosphere_ambient_readback.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -156,6 +158,11 @@ template <typename Record>
 
 } // namespace
 
+AtmospherePass::AtmospherePass() = default;
+AtmospherePass::AtmospherePass(AtmospherePass&&) noexcept = default;
+AtmospherePass& AtmospherePass::operator=(AtmospherePass&&) noexcept = default;
+AtmospherePass::~AtmospherePass() = default;
+
 std::expected<AtmospherePass, core::Error>
 AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                        rhi::PipelineCache& cache, const std::string& cooked_shader_dir,
@@ -286,9 +293,16 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     irr_db->write_sampler(2, out.sampler_.handle());
     irr_db->write_storage_image(3, out.sky_irradiance_view_.handle(), gen);
 
+    auto readback = AtmosphereAmbientReadback::create(allocator);
+    if (!readback) return std::unexpected(readback.error());
+    out.ambient_readback_ = std::make_unique<AtmosphereAmbientReadback>(std::move(*readback));
+    out.ambient_readback_->request();
+
     const VkImage sky_image = out.skyview_.handle();
     auto baked = submit_blocking(device, [&](VkCommandBuffer cmd) {
         out.record_static_bake(cmd, *trans_db, *ms_db, *irr_db, medium, VK_IMAGE_LAYOUT_UNDEFINED);
+        out.ambient_readback_->record(cmd, out.transmittance_.handle(),
+                                      out.sky_irradiance_.handle());
         // The sky-view image starts in SHADER_READ_ONLY (black is fine until
         // the first ensure_skyview) so the lighting pass can always bind it.
         transition(cmd, sky_image, VK_IMAGE_LAYOUT_UNDEFINED, ro,
@@ -297,6 +311,7 @@ AtmospherePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     });
     if (!baked) return std::unexpected(baked.error());
     out.baked_medium_ = medium;
+    out.take_completed_ambient(); // the blocking submit waited its fence
     return out;
 }
 
@@ -425,14 +440,29 @@ std::expected<void, core::Error> AtmospherePass::ensure_skyview(const glm::vec3&
     db->write_storage_image(3, skyview_view_.handle(), gen);
     db->write_sampled_image(4, sky_irradiance_view_.handle(), ro);
     const SkyViewPush push = make_push(sun, lights, view);
+    if (rebake && ambient_readback_) ambient_readback_->request();
     auto submitted = submit_blocking(*device_, [&](VkCommandBuffer cmd) {
         if (rebake) {
             record_static_bake(cmd, transmittance_db_, multiscatter_db_, sky_irradiance_db_,
                                view.medium, ro);
         }
         record_skyview(cmd, *db, &push);
+        if (ambient_readback_ && ambient_readback_->wants_record()) {
+            ambient_readback_->record(cmd, transmittance_.handle(), sky_irradiance_.handle());
+        }
     });
     if (!submitted) return std::unexpected(submitted.error());
+    // The waited fence covers every earlier submission on the queue too: a
+    // graph copy still pending (of an older bake) has completed. Take it,
+    // then copy this bake's LUTs if that one was in the way.
+    take_completed_ambient();
+    if (ambient_readback_ && ambient_readback_->wants_record()) {
+        auto copied = submit_blocking(*device_, [&](VkCommandBuffer cmd) {
+            ambient_readback_->record(cmd, transmittance_.handle(), sky_irradiance_.handle());
+        });
+        if (!copied) return std::unexpected(copied.error());
+        take_completed_ambient();
+    }
 
     baked_medium_ = view.medium;
     skyview_sun_ = sun;
@@ -447,10 +477,19 @@ AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::
                                             const SkyLights& lights,
                                             const AtmosphereView& view) {
     const glm::vec3 sun = glm::normalize(sun_to);
-    if (skyview_current(sun, lights, view)) return {};
+    // Once per frame, after the frame loop waited this slot's fence: the
+    // copy recorded frames_in_flight frames ago has completed.
+    if (ambient_readback_) {
+        if (auto table = ambient_readback_->poll_frame(frames_in_flight_)) ambient_table_ = *table;
+    }
+    if (skyview_current(sun, lights, view)) {
+        add_ambient_readback(graph); // a copy re-requested by an earlier bake
+        return {};
+    }
     const bool rebake = !same_static_medium(view.medium, baked_medium_);
     if (rebake) {
         if (auto d = ensure_static_descriptors(); !d) return std::unexpected(d.error());
+        if (ambient_readback_) ambient_readback_->request();
     }
 
     auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, skyview_layout_);
@@ -478,6 +517,11 @@ AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::
                                medium, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
         record_skyview(ctx.cmd(), db_ring_[slot], &push);
+        // The LUT copy in the same pass, after the bake it reads.
+        if (ambient_readback_ && ambient_readback_->wants_record()) {
+            ambient_readback_->record(ctx.cmd(), transmittance_.handle(),
+                                      sky_irradiance_.handle());
+        }
     });
 
     baked_medium_ = view.medium;
@@ -486,6 +530,22 @@ AtmospherePass::add_skyview_update_to_graph(rhi::RenderGraph& graph, const glm::
     skyview_lights_ = lights;
     skyview_valid_ = true;
     return {};
+}
+
+void AtmospherePass::take_completed_ambient() {
+    if (!ambient_readback_) return;
+    if (auto table = ambient_readback_->poll_completed()) ambient_table_ = *table;
+}
+
+void AtmospherePass::add_ambient_readback(rhi::RenderGraph& graph) {
+    if (!ambient_readback_ || !ambient_readback_->wants_record()) return;
+    // No bake this frame (the LUTs are as an earlier frame left them): the
+    // copy stands alone and carries its own barriers, as the bake does.
+    (void)graph.add_pass("atmosphere_ambient_readback", rhi::PassType::transfer)
+        .execute([this](rhi::PassContext& ctx) {
+            ambient_readback_->record(ctx.cmd(), transmittance_.handle(),
+                                      sky_irradiance_.handle());
+        });
 }
 
 } // namespace engine::renderer

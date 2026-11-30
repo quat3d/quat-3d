@@ -58,6 +58,7 @@ add_library(engine_renderer STATIC
     motion_history.cpp
     upscaler.cpp
     atmosphere_pass.cpp
+    atmosphere_ambient_readback.cpp
     atmosphere_settings.cpp
     atmosphere_reference.cpp
     terrain_attributes.cpp

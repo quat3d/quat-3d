@@ -8,10 +8,32 @@ are cut.
 
 | Version | Notes | Summary |
 |---|---|---|
+| v0.3.0 | [`docs/releases/v0.3.0.md`](docs/releases/v0.3.0.md) | Vistas and weather: volumetric clouds v2, froxel fog and aerial perspective at range, rain / snow / sleet with lightning, layered terrain materials and foliage hashed alpha, vista terrain synthesis and CDLOD terrain to the horizon, dusk exposure compensation, world clock / Sun / season SDK views, packaging fixes (format-2 games, engine runtime data, version checks), a persisted pipeline cache, bounded glTF accessors, and SDK component codecs that need copy hooks (breaking) |
 | v0.2.0 | [`docs/releases/v0.2.0.md`](docs/releases/v0.2.0.md) | Night sky and photometric lights (breaking), seasons and climate, splines and curve networks, a geometry kernel, native game modules, GPU instance culling, grass v2, HiDPI rendering, MCP 2026-07-28 with annotations, structured output, confirmations and subscriptions, and fixes for the macOS and Windows player crashes |
 | v0.1.0 | [`docs/releases/v0.1.0.md`](docs/releases/v0.1.0.md) | First release: engine, editor, MCP server with workflow skills and a Claude Code plugin, Lua scripting, weather and a real-time sky clock, SSR and HDRI lighting, a cinematic camera, physics control over MCP, profiling, input action maps and a strategy camera rig, game packaging, the engine SDK (`find_package(quat3d)`), Linux / Windows / macOS builds with quat-mcp bundled, and the Coin Collector sample game |
 
 ## Breaking changes
+
+### v0.3.0
+
+SDK (C++) and the macOS app:
+
+| Was | Now | Migration |
+|---|---|---|
+| The SDK's CMake package found by a 0.2 version request | `quat3dConfigVersion.cmake` uses SameMinorVersion under 0.x, so it accepts only 0.3 requests | Change the version in your `find_package(quat3d …)` call to 0.3 |
+| `component_registry().add(codec)` accepted a codec with only `encode`, `decode`, `has` and `remove` | `ComponentRegistry::add` refuses a codec without the `snapshot` and `duplicate` copy hooks that Play/Stop and Duplicate use (#250) | Build it with `scene::typed_codec<T>(codec)` (fills both) or call `scene::add_copy_hooks<T>(codec)`; pass `scene::CopyResets<T>` to clear runtime handles on the copy. `Registrar::component` needs no change (optional `CopyResets<T>` last argument) |
+| macOS bundle `Quat3D.app` | `quat-3d.app` (bundle identifier still `dev.quat3d.editor`; #239) | Scripts that launch `Quat3D.app/Contents/MacOS/game` need the new path |
+
+Behaviour changes:
+
+| Was | Now | Migration |
+|---|---|---|
+| Low-sun scenes exposed like noon | `exposure.dusk_compensation_ev` (default -0.75 EV) applied by the estimated ambient illuminance: in full from the reference sun's sunset (~1 klux) to the end of civil twilight (~6.7 lux), fading to 0 at the start of golden hour (~7.8 klux) and by ~0.87 lux, eased in with the eye adaptation; #211, #214, knees moved by #178 | Sunrise, sunset and dusk read darker than noon. Set `dusk_compensation_ev` to 0 for the v0.2.0 look; daylight and night are unchanged |
+| 2.5D cloud layer | Clouds v2 in the sky, cloud shadows and the IBL probe; `clouds` keys kept, plus `type`, `cirrus_coverage`, `cirrus_altitude_km`, `cirrus_opacity`, `march_steps`; `clouds.detail` default 0.5 (was 0.4); #145 | Existing scenes load but their clouds look different. Retune `clouds.*` if needed |
+| Sky, aerial perspective and fog seen from a fixed 200 m | Seen from world y + `atmosphere.world_origin_altitude_m` (default 200 m); #178 | A camera at y = 0 is unchanged. Elevated cameras see the horizon dip and haze from their own height; set `world_origin_altitude_m` to place world y = 0 elsewhere |
+| Terrain drawn with per-tile chunks | CDLOD terrain that needs `shaderSampledImageArrayNonUniformIndexing` (NVIDIA, AMD, Intel, Mesa and MoltenVK have it); #183 | Without the feature no terrain is drawn; a fallback is ROADMAP R27.2.5 |
+| No pipeline cache on disk | The Vulkan pipeline cache is saved per GPU and driver in the user cache directory; #245 | `QUAT_PIPELINE_CACHE=0` turns it off; `QUAT_PIPELINE_CACHE_DIR` (absolute) moves it |
+| Linux window class set by SDL's default | The Wayland app_id and X11 WM_CLASS are `quat-3d`, or the game's `game.json` id in a game; #239 | Window-manager rules that matched the old class need the new one |
 
 ### v0.2.0
 
@@ -24,7 +46,6 @@ the same constant as the sun and sky (one HDR unit = 16 000 cd/m², or lux).
 | `primitive.emissive`, `instanced_mesh.emissive` and the material field `emissive` (HDR units) | `emissive_nits`, linear `[r, g, b]` in cd/m² | Multiply the old value by 16 000 to keep the look; ~100 cd/m² is a lit sign, ~1000 a lamp shade |
 | Lua `light.intensity` | `light.lumens` | As `point_light` |
 | Render settings `exposure.min_exposure` / `max_exposure` (exposure multipliers); C++ `ExposureSettings::min_exposure` / `max_exposure` | `exposure.min_ev100` / `max_ev100`, the auto-exposure range in EV100 (defaults -14 and 20) | Old keys in scene files and `render_settings_set` fail with a message naming the replacement (the old multipliers have no EV100 equivalent). C++ code that sets the removed members no longer compiles: set the EV100 range instead (`min_exposure` bounded the brightest scene, so it maps to `max_ev100`) |
-| Low-sun scenes exposed like noon | `exposure.dusk_compensation_ev` (default -0.75 EV) applied by the estimated ambient illuminance: in full from the reference sun's sunset (~1 klux) to the end of civil twilight (~5 lux), fading to 0 at the start of golden hour (~7.8 klux) and by ~0.5 lux, eased in with the eye adaptation; #211 | Sunrise, sunset and dusk read darker than noon. Set `dusk_compensation_ev` to 0 for the R22.2.1 look; daylight and night are unchanged |
 | `bloom.threshold` compared with absolute HDR luminance | compared with the pre-exposed image (1 = display white at the current exposure) | Values near the default 1 keep working at any exposure. Values tuned for a bright daylight scene may need lowering |
 | Sky-view LUT texels were plain radiance | texels hold `rgb * 2^-e` with the exponent `e` in alpha, so night skies keep their precision; Slang `sample_skyview()` returns the decoded `float3` | Shaders that call `sample_skyview()` are unaffected. Shaders that sample the LUT texture directly must decode with `decode_skyview()` (`lib/atmosphere.slang`); IBL maps decode with `decode_ibl()` (`lib/hdr.slang`) |
 
