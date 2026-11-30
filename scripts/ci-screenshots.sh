@@ -102,6 +102,10 @@ SCENE_TABLE=(
   # sun 5 deg up ahead (glitter path to the horizon). Two rocks show the
   # water's depth colour, refraction and screen-space reflections.
   "ocean-afternoon|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1): a wind sea in the afternoon, sun glitter, rocks in the water"
+  # The coastline: a 1.2 km eroded tile flooded to its median height (a bay
+  # under hills), the water's colour following its depth over the slope,
+  # surf foam where it thins out on the shore.
+  "ocean-coast|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean_coast.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) meeting terrain: a bay, depth colour and surf on the shore"
   "ocean-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T19:30:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) at sunset: the glitter path to the low sun"
   # Layered terrain material (R26): a meadow valley under scree, rock and
   # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,

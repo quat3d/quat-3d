@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "render_settings": {
+    "version": 1,
+    "shadows": {"max_distance": 800, "caster_distance": 400}
+  },
+  "entities": [
+    {"name": "terrain", "parent": -1, "transform": {"position": [0, 0, 0]},
+     "terrain": {"seed": 23, "resolution": 513, "tile_size": 1200, "height": 250, "octaves": 7,
+                 "frequency": 1.2, "gain": 0.5, "warp": 0.35, "erosion": "grid", "erosion_steps": 150,
+                 "erosion_relax": 3, "erosion_talus": 1.4, "snowline": 600, "streaming": false,
+                 "gpu": true, "material": "temperate_meadow"}},
+    {"name": "sea", "parent": -1, "transform": {"position": [0, 155.3, 0]},
+     "ocean": {"wind_from_weather": true, "fetch_km": 40, "swell": 0.3, "depth_m": 30}},
+    {"name": "weather", "parent": -1,
+     "weather": {"cloud_cover": 0.35, "wind_speed": 7, "wind_dir_deg": 160, "gustiness": 0.3, "precipitation": 0, "accumulate": false}},
+    {"name": "sun", "parent": -1,
+     "dir_light": {"direction": [0.83, -0.55, 0.09], "color": [1.0, 0.95, 0.88], "intensity": 7.0}},
+    {"name": "camera", "parent": -1, "transform": {"position": [300, 167, 200], "look_at": [-100, 160, 350]},
+     "camera": {"fov_deg": 60, "near": 0.2, "far": 30000, "active": true}}
+  ]
+}

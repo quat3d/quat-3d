@@ -22,8 +22,9 @@
 //   subsurface   light through thin crests toward a viewer facing the sun
 //                (Mihelich & Tcheblokov, "Wakes, Explosions and Lighting:
 //                Interactive Water Simulation in Atlas", GDC 2019);
-//   foam         the cascades' persistent Jacobian foam, broken up by noise
-//                and lit as a white diffuse layer;
+//   foam         the cascades' persistent Jacobian foam, and surf where the
+//                water thins out over the shore (the scene depth behind it),
+//                broken up by noise and lit as a white diffuse layer;
 // then the frame's aerial perspective and fog in front, like every surface.
 
 import hdr;
@@ -283,6 +284,10 @@ FsOut fragment_main(VsOut input) {
     float breakup = value_noise((input.xz0 + eye_world.xz) * 0.7) * 0.6 +
                     value_noise((input.xz0 + eye_world.xz) * 2.3) * 0.4;
     float coverage = saturate(foam * f.scattering.w * (0.5 + breakup));
+    // Surf: where the water thins out over the shore (the opaque scene's
+    // depth right behind the surface), broken up the same way.
+    float shore = saturate(1.0 - thickness / 1.2) * saturate(f.scattering.w);
+    coverage = max(coverage, shore * shore * (0.3 + 0.7 * breakup));
     float3 foam_light = (sun * ndotl + (f.flags.y > 0.5
         ? decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, N, 0.0)) * f.sun_color.w * pre * OCEAN_PI
         : f.ambient.rgb * pre * OCEAN_PI)) * (0.9 / OCEAN_PI);
