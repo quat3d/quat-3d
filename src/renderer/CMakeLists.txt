@@ -75,6 +75,8 @@ add_library(engine_renderer STATIC
     terrain_shadow.cpp
     rain_occlusion_pass.cpp
     wind_field_pass.cpp
+    ocean_lod.cpp
+    ocean_sim_pass.cpp
     cloud_shadow_pass.cpp
     cloud_noise.cpp
     cloud_noise_pass.cpp
