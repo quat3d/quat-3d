@@ -278,6 +278,10 @@ struct Children     { std::vector<entt::entity> entities; };
   self-correct from them). Paths from requests are confined to the project root.
 - `tools/quat-mcp` (Rust, rmcp) is the only MCP surface; the engine never
   speaks MCP itself.
+- **MCP parity:** MCP and Claude Code are how the owner develops games, so
+  they must reach almost everything. A feature that Lua, the editor or scene
+  JSON can drive ships with its remote handler and quat-mcp tool in the same
+  PR, or the PR says why not and files the issue.
 - Rust code is idiomatic and built on well-known crates — rmcp (tools via its
   macros), serde/serde_json with typed structs, schemars, thiserror (library
   errors) / anyhow (binary), tokio + tokio-util codecs, tracing, clap. Never
