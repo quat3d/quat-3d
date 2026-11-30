@@ -155,6 +155,9 @@ if [ "${1:-}" = --self-test ]; then
     check is_render 1 games/coin-collector/src/coin.cpp
     check is_render 1 .github/workflows/release.yml
     check is_render 1 .github/dependabot.yml
+    check is_render 1 .github/workflows/ci-full-label.yml
+    check is_render 1 scripts/ci-full-rerun.sh
+    check is_rust 1 .github/workflows/ci-full-label.yml
     check is_render 1 scripts/package-release.sh
     check is_render 1 cmake/CheckSdkDocs.cmake
     check is_render 0 cmake/CompileShaders.cmake
@@ -179,6 +182,7 @@ if [ "${1:-}" = --self-test ]; then
     expect "code=true render=true rust=false " "mixed docs + renderer" README.md src/app/app.cpp
     expect "code=true render=false rust=true " "remote + MCP" src/remote/world/scene_commands.cpp tools/quat-mcp/src/lib.rs docs/remote-control.md
     expect "code=true render=false rust=false " "tests only" tests/core/log_test.cpp
+    expect "code=true render=false rust=false " "the ci:full label workflow" .github/workflows/ci-full-label.yml scripts/ci-full-rerun.sh
     expect "code=true render=false rust=true " "scripting reference" docs/scripting.md
     expect "code=true render=false rust=true " "plugin skill only" tools/quat-mcp/plugin/skills/design-npc/SKILL.md
     mapfile -t capped < <(seq 3000 | sed 's/$/.md/')

@@ -23,6 +23,7 @@
 #include "engine/renderer/precipitation_settings.hpp"
 #include "engine/renderer/reflection_settings.hpp"
 #include "engine/renderer/lod_settings.hpp"
+#include "engine/renderer/photometry.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/upscaler_settings.hpp"
 
@@ -43,6 +44,10 @@ struct ExposureSettings {
     // Krawczyk et al. 2005's adaptive key: dim scenes are shown dimmer than
     // `key` (photometry.hpp); off = always `key`.
     bool  adaptive_key    = true;
+    // Golden hour / dusk exposure compensation (EV, <= 0), applied by a
+    // curve over the ambient illuminance (photometry::dusk_weight): low-sun
+    // scenes are exposed darker than noon, as photographers expose them.
+    float dusk_compensation_ev = photometry::k_default_dusk_compensation_ev;
     // Centre-weighted metering (photometry::metering_weight): 0 meters the
     // frame evenly, 1 weighs the corners at ~4 % of the centre.
     float center_weight   = 0.75F;

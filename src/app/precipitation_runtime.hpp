@@ -17,7 +17,7 @@
 //
 // Lightning: strikes come from the weather's `lightning` amount on the
 // simulation clock (weather::strikes_between), from weather.strike requests
-// (LightningRequest components, remote / Lua) and, for renders that must
+// (the weather.strike queue, remote / Lua; take_lightning_requests) and, for renders that must
 // catch a flash, from QUAT_STRIKE=<frame>[:<seed>] (a strike in front of the
 // camera whose first return stroke lands on that frame). Each strike's
 // thunder plays after distance / 343 m/s.

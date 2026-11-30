@@ -97,6 +97,9 @@ pub struct ExposureParams {
     /// Show dim scenes dimmer, as the eye sees them (default true); false = always `key`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adaptive_key: Option<bool>,
+    /// Expose golden hour and dusk darker than noon, as photographers do, following the scene's light, in EV, -3..0 (default -0.75; 0 = off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dusk_compensation_ev: Option<f64>,
     /// Meter the centre of the frame more than its edges, 0..1 (default 0.75; 0 = even metering).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub center_weight: Option<f64>,

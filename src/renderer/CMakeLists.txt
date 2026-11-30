@@ -48,6 +48,7 @@ add_library(engine_renderer STATIC
     ssr_pass.cpp
     bloom_pass.cpp
     exposure_pass.cpp
+    ambient_illuminance.cpp
     photometry.cpp
     star_field_pass.cpp
     taa_pass.cpp

@@ -7,16 +7,18 @@
 
 #include <cstdint>
 #include <expected>
+#include <span>
+#include <vector>
 
 #include <entt/entity/fwd.hpp>
 #include <nlohmann/json_fwd.hpp>
 
 #include "engine/core/error.hpp"
+#include "engine/scene/precipitation_view.hpp"
 
 namespace engine::scene {
 
 class Scene;
-struct LightningRequest;
 
 inline constexpr double k_max_weather_transition_s = 3600.0;
 
@@ -35,8 +37,24 @@ inline constexpr double k_max_weather_transition_s = 3600.0;
 [[nodiscard]] std::expected<entt::entity, core::Error> set_weather(Scene& scene,
                                                                    const nlohmann::json& params);
 
-// weather.strike: a lightning strike on the next rendered frame.
+// weather.strike: a lightning strike on the next rendered frame. Queued in
+// the registry's context (registry.ctx()), not on an entity: a request is
+// runtime-only, so it creates no entity and is never saved or snapshotted
+// (issue #259).
 void request_lightning(entt::registry& registry, const LightningRequest& request);
+
+// The queued strikes, oldest first, emptying the queue: the precipitation
+// runtime takes them each rendered frame (PrecipitationRuntime::collect_requests).
+[[nodiscard]] std::vector<LightningRequest> take_lightning_requests(entt::registry& registry);
+
+// Drops the queued strikes: an application without a precipitation runtime
+// (headless) calls this each frame, so requests do not pile up and all fire
+// once one exists.
+void discard_lightning_requests(entt::registry& registry);
+
+// The queued strikes, oldest first, without taking them.
+[[nodiscard]] std::span<const LightningRequest> pending_lightning_requests(
+    const entt::registry& registry);
 
 // A seed for a strike asked for without one: a different bolt each call
 // (the same seed repeats a bolt).

@@ -29,6 +29,7 @@
 #include "engine/scene/bounds.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/precipitation_view.hpp"
+#include "engine/scene/weather_api.hpp"
 #include "engine/scene/scene_changes.hpp"
 #include "engine/scene/scene_io.hpp"
 #include "engine/scene/view_clip.hpp"
@@ -699,7 +700,7 @@ bool Application::run_frame() {
     } else {
         // No precipitation runtime (headless): drop weather.strike requests
         // rather than let them pile up and all fire once one exists.
-        scene_.registry().clear<engine::scene::LightningRequest>();
+        engine::scene::discard_lightning_requests(scene_.registry());
     }
     frame_inputs.sim_dt = sim_dt;
     if (world_.terrain_drawable()) {
