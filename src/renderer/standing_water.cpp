@@ -46,7 +46,7 @@ float noise_height(glm::vec2 xz) {
 float terrain_height(glm::vec2 xz, const GroundWater& g) {
     const float basin = smoothstep(0.02F, 0.4F, g.concavity);
     const float channel = smoothstep(0.35F, 0.85F, g.flow);
-    const float collect = std::max(basin, 0.85F * channel);
+    const float collect = saturate(basin + 0.85F * channel);
     const float shore = noise(xz * 0.45F) * 0.6F + noise(xz * 1.3F + 7.1F) * 0.4F;
     return saturate(1.0F - collect + (shore - 0.5F) * 0.3F);
 }

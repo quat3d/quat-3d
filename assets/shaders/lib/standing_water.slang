@@ -79,12 +79,15 @@ public float puddle_noise_height(float2 xz) {
     return saturate(0.5 + (local * 0.65 + macro * 0.35 - 0.5) * 2.0);
 }
 
-// The terrain field: how readily water collects here (hollows fill first,
-// then drainage lines), minus a shoreline noise of +-0.15.
+// The terrain field: how readily water collects here, minus a shoreline
+// noise of +-0.15. Concavity is curvature, not depth (a bowl's sides are as
+// concave as its floor), so the catchment above the point (flow) adds to it:
+// a hollow fills from its lowest point outward as the water level rises, and
+// a drainage line alone fills once it gathers a large catchment.
 public float terrain_puddle_height(float2 xz, GroundWater g) {
     float basin = smoothstep(0.02, 0.4, g.concavity);
     float channel = smoothstep(0.35, 0.85, g.flow);
-    float collect = max(basin, 0.85 * channel);
+    float collect = saturate(basin + 0.85 * channel);
     float shore = weather_noise(xz * 0.45) * 0.6 + weather_noise(xz * 1.3 + 7.1) * 0.4;
     return saturate(1.0 - collect + (shore - 0.5) * 0.3);
 }
