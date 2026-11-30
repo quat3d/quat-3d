@@ -196,6 +196,7 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/sdk/quat3dConfigVersion.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/sdk/quat3d-toolchain.cmake
     ${CMAKE_CURRENT_LIST_DIR}/Quat3dGame.cmake
+    ${CMAKE_CURRENT_LIST_DIR}/Quat3dRuntimeData.cmake
     ${CMAKE_CURRENT_LIST_DIR}/quat_game_main.cpp.in
     ${CMAKE_CURRENT_LIST_DIR}/QuatRegistration.cmake
     ${CMAKE_CURRENT_LIST_DIR}/Quat3dToolchainCheck.cmake
@@ -253,7 +254,8 @@ install(PROGRAMS ${QUAT3D_SDK_QUAT_MCP} DESTINATION bin OPTIONAL)
 # ---------------------------------------------------------------------------
 # Data: share/quat3d is a data root (assets/ + cooked/shaders/, see
 # engine/core/asset_root.hpp): the engine's cooked shaders, the Slang modules
-# game material shaders import, and the editor's fonts and icons.
+# game material shaders import, the editor's fonts and icons, and the engine's
+# runtime data (docs/sdk.md, "SDK data").
 # ---------------------------------------------------------------------------
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/cooked/shaders/
     DESTINATION ${QUAT3D_SHARE_DIR}/cooked/shaders)
@@ -262,6 +264,14 @@ install(DIRECTORY ${PROJECT_SOURCE_DIR}/assets/shaders/lib/
     FILES_MATCHING PATTERN "*.slang")
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/assets/fonts/
     DESTINATION ${QUAT3D_SHARE_DIR}/assets/fonts)
+# The engine's runtime data (#260, cmake/Quat3dRuntimeData.cmake): the star
+# catalogue and its licence record, the thunder clip. quat_add_game() copies
+# them next to dev builds, and quat-pack stages them from here into packages.
+include(${CMAKE_CURRENT_LIST_DIR}/Quat3dRuntimeData.cmake)
+foreach(file IN LISTS QUAT3D_RUNTIME_DATA)
+    get_filename_component(dir "${file}" DIRECTORY)
+    install(FILES ${PROJECT_SOURCE_DIR}/${file} DESTINATION ${QUAT3D_SHARE_DIR}/${dir})
+endforeach()
 # Licences of code compiled into the SDK's libraries that does not come
 # through vcpkg (deps/share/<port>/copyright covers those): ACL and RTM are
 # header-only FetchContent dependencies built into libengine_animation

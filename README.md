@@ -775,7 +775,7 @@ example:
        --player ./build/release/quat-player --out dist --smoke-test
    ```
 
-   This writes `dist/coin-collector-0.1.0-linux-x64.tar.gz` (a `.zip` with
+   This writes `dist/coin-collector-<version>-linux-x64.tar.gz` (a `.zip` with
    `Coin Collector.app` on macOS, with `coin-collector.exe` on Windows):
    only the files the game uses, cooked, with a manifest, the C++ runtime
    or Vulkan-on-Metal inside, and a `README-RUN.txt` — unzip and

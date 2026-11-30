@@ -4,9 +4,10 @@
 // (dependencies.hpp) into a fresh directory in the runtime layout, cooks the
 // glTF models with quat-cook when one is given (R17: KTX2/Basis textures,
 // meshoptimizer meshes), rewrites absolute in-project scene paths, adds the
-// engine's cooked shaders and writes manifest.json. The result is what the
-// player expects next to itself: game.json, manifest.json, assets/...,
-// cooked/shaders/. Deterministic: same inputs, same bytes.
+// engine's cooked shaders and its runtime data (#260: the star catalogue and
+// the like, engine_runtime_data()), and writes manifest.json. The result is
+// what the player expects next to itself: game.json, manifest.json,
+// assets/..., cooked/shaders/. Deterministic: same inputs, same bytes.
 
 #include <expected>
 #include <filesystem>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "engine/core/error.hpp"
 #include "engine/pack/dependencies.hpp"
@@ -33,6 +35,11 @@ struct StageOptions {
     std::filesystem::path shader_dir;
     // quat-cook executable: cook models when set.
     std::optional<std::filesystem::path> quat_cook;
+    // An engine data root (the source tree, or an SDK's share/quat3d) to
+    // stage engine_runtime_data() from. Every listed file must exist there;
+    // a game file at the same path wins. Unset: none is staged (the player
+    // then runs without those features).
+    std::optional<std::filesystem::path> engine_data_root;
 
     project::PackageConfig config = project::PackageConfig::shipping;
     std::string            target;
@@ -42,6 +49,11 @@ struct StageOptions {
     // Receives one line per notable action (optional).
     std::function<void(std::string_view line)> log;
 };
+
+// Data-root-relative paths of the engine's runtime data: the files the
+// engine loads from assets/ whatever the game is (cmake/Quat3dRuntimeData.cmake,
+// the one list the SDK install, quat_add_game() and quat-pack share).
+[[nodiscard]] const std::vector<std::string>& engine_runtime_data();
 
 [[nodiscard]] std::expected<project::PackageManifest, core::Error>
 stage_game_data(const StageOptions& options);

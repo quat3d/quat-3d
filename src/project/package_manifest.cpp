@@ -20,7 +20,7 @@ using nlohmann::json;
 constexpr std::size_t k_max_files = 1U << 20;
 constexpr std::size_t k_max_field = 1024;
 
-constexpr std::array<std::pair<FileKind, std::string_view>, 9> k_kinds{{
+constexpr std::array<std::pair<FileKind, std::string_view>, 10> k_kinds{{
     {FileKind::project, "project"},
     {FileKind::scene, "scene"},
     {FileKind::model, "model"},
@@ -30,6 +30,7 @@ constexpr std::array<std::pair<FileKind, std::string_view>, 9> k_kinds{{
     {FileKind::icon, "icon"},
     {FileKind::shader, "shader"},
     {FileKind::content, "content"},
+    {FileKind::engine_data, "engine_data"},
 }};
 
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {

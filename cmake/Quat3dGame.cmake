@@ -37,7 +37,10 @@
 #   <exe dir>/cooked/shaders/            the SDK's cooked engine shaders
 #   <exe dir>/cooked/shaders/materials/  MATERIALS, cooked with the SDK's slangc
 #   <exe dir>/assets/fonts/              the SDK's editor fonts and icons
-#   <exe dir>/assets/...                 ASSETS
+#   <exe dir>/assets/sky/, assets/audio/ the engine's runtime data (#260:
+#                                        Quat3dRuntimeData.cmake)
+#   <exe dir>/assets/...                 ASSETS (a game file with the same
+#                                        path as an engine one wins)
 # On Windows the dependency DLLs are copied next to the executable
 # (quat_copy_runtime_dlls(), below, does the same for test executables).
 #
@@ -47,6 +50,7 @@
 include_guard(GLOBAL)
 
 set(_QUAT3D_GAME_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+include("${CMAKE_CURRENT_LIST_DIR}/Quat3dRuntimeData.cmake")
 
 # Material shaders are linked against the engine's pass-variant driver modules
 # exactly as cmake/CompileShaders.cmake cooks the engine's own materials (keep
@@ -166,6 +170,13 @@ function(_quat_game_data owner data assets materials)
     set(commands
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${QUAT3D_DATA_DIR}/cooked/shaders ${data}/cooked/shaders
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${QUAT3D_DATA_DIR}/assets/fonts ${data}/assets/fonts)
+    # The engine's runtime data (#260), before ASSETS so a game file wins.
+    foreach(file IN LISTS QUAT3D_RUNTIME_DATA)
+        get_filename_component(dir "${file}" DIRECTORY)
+        list(APPEND commands
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${data}/${dir}
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${QUAT3D_DATA_DIR}/${file} ${data}/${file})
+    endforeach()
     if(assets)
         get_filename_component(abs_assets "${assets}" ABSOLUTE)
         list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_directory ${abs_assets} ${data}/assets)

@@ -158,6 +158,73 @@ TEST_F(Stage, CooksModelsWithQuatCook) {
 }
 #endif
 
+// #261: a packaged format-2 game boots. The player's first step is
+// load_game_project on the data root, which requires the "mcp" folder.
+TEST_F(Stage, AFormat2GameWithAnMcpFolderBootsFromItsPackage) {
+    game.write("game.json", R"({"format": 2, "name": "Test Game", "id": "dev.quat3d.test-game",
+        "version": "1.2.3", "start_scene": "assets/scenes/main.json", "mcp": "mcp"})");
+    game.write("mcp/tools/spin.md", "# spin");
+    ASSERT_OK(engine::pack::stage_game_data(options("data")));
+    EXPECT_TRUE(out.exists("data/mcp/tools/spin.md"));
+    auto booted = project::load_game_project(out.path() / "data");
+    EXPECT_OK(booted);
+}
+
+// #260: the engine's runtime data comes from the one CMake list.
+TEST(PackEngineData, TheListIsCompiledIn) {
+    const auto& list = engine::pack::engine_runtime_data();
+    // The star catalogue with its licence record, and the default window
+    // icon the player shows when the game names none (#236).
+    for (const char* f : {"assets/sky/bright_stars.qsc", "assets/sky/README.md",
+                          "assets/branding/png/quat-3d-256.png"}) {
+        EXPECT_NE(std::find(list.begin(), list.end(), f), list.end()) << f;
+    }
+}
+
+// #260: every package carries the engine's runtime data (the star
+// catalogue, with its licence record), as engine_data in the manifest.
+TEST_F(Stage, StagesTheEngineRuntimeData) {
+    quat::test::TempProject engine_root{"quat_stage_engine"};
+    for (const std::string& f : engine::pack::engine_runtime_data()) {
+        engine_root.write(f, "engine " + f);
+    }
+    auto o = options("data");
+    o.engine_data_root = engine_root.path();
+    auto m = engine::pack::stage_game_data(o);
+    ASSERT_OK(m);
+    for (const std::string& f : engine::pack::engine_runtime_data()) {
+        EXPECT_EQ(out.read("data/" + f), "engine " + f) << f;
+        const auto it = std::find_if(m->files.begin(), m->files.end(),
+                                     [&](const auto& mf) { return mf.path == f; });
+        ASSERT_NE(it, m->files.end()) << f;
+        EXPECT_EQ(it->kind, project::FileKind::engine_data) << f;
+    }
+}
+
+TEST_F(Stage, AGameFileReplacesTheEnginesAtTheSamePath) {
+    quat::test::TempProject engine_root{"quat_stage_engine_own"};
+    for (const std::string& f : engine::pack::engine_runtime_data()) {
+        engine_root.write(f, "engine");
+    }
+    const std::string& own = engine::pack::engine_runtime_data().back();
+    game.write("game.json", quat::test::game_json("assets/scenes/main.json",
+                                                  "\"content\": [\"" + own + "\"]"));
+    game.write(own, "the game's own");
+    auto o = options("data");
+    o.engine_data_root = engine_root.path();
+    ASSERT_OK(engine::pack::stage_game_data(o));
+    EXPECT_EQ(out.read("data/" + own), "the game's own");
+}
+
+TEST_F(Stage, AnIncompleteEngineRootIsAnError) {
+    quat::test::TempProject engine_root{"quat_stage_engine_partial"};
+    auto o = options("data");
+    o.engine_data_root = engine_root.path(); // holds none of the files
+    auto m = engine::pack::stage_game_data(o);
+    ASSERT_ERR(m);
+    EXPECT_TRUE(contains(m.error().message, "runtime data")) << m.error().message;
+}
+
 TEST(PackCli, ParsesArguments) {
     using engine::pack::parse_pack_args;
     const std::vector<std::string> args{"games/demo", "--player", "bin/quat-player", "--out",

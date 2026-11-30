@@ -194,6 +194,25 @@ else()
     message(WARNING "check_capture_guards: no Python 3 interpreter; not registered")
 endif()
 
+# Every version string matches CMakeLists.txt's project version (#252):
+# vcpkg.json, quat-mcp's Cargo.toml / Cargo.lock / plugin.json, the bundled
+# sample games' game.json and the find_package(quat3d X.Y) lines in the docs
+# and examples (scripts/check-versions.py; docs/RELEASING.md).
+if(Python3_Interpreter_FOUND)
+    add_test(NAME version_consistency
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-versions.py
+                --root ${PROJECT_SOURCE_DIR})
+    add_test(NAME version_consistency_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-versions.py --self-test)
+    # Every engine asset the player loads (src/app, src/renderer) is in
+    # QUAT3D_RUNTIME_DATA, so SDK games and packages carry it (#260).
+    add_test(NAME runtime_data_coverage
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-runtime-data.py
+                --root ${PROJECT_SOURCE_DIR})
+    add_test(NAME runtime_data_coverage_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-runtime-data.py --self-test)
+endif()
+
 # The quat-3d icon set (#236): every generated size exists and matches the SVG
 # it was rendered from (scripts/gen-branding-icons.py --check).
 if(Python3_Interpreter_FOUND)

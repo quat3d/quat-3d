@@ -213,6 +213,11 @@ private:
         so.target = target;
         so.build_id = o_.build_id;
         so.engine_version = d_.engine_version;
+        // The engine's runtime data (#260) comes from the engine root: the
+        // source tree in a build, share/quat3d in an SDK.
+        if (const auto engine = o_.engine_root ? o_.engine_root : d_.engine_root) {
+            so.engine_data_root = fs::absolute(*engine, ec).lexically_normal();
+        }
         so.log = [this](std::string_view l) { line("  " + std::string(l)); };
         auto manifest = stage_game_data(so);
         if (!manifest) return std::unexpected(manifest.error());
@@ -287,7 +292,11 @@ private:
                 "--exe",
                 slug,
                 "--expect",
-                "[game] start scene loaded"};
+                "[game] start scene loaded",
+                // The engine's runtime data shipped (#260): no star field
+                // would mean the package lacks the catalogue.
+                "--expect",
+                "[info] star field:"};
             if (auto ok = run_script(*bash, smoke, k_smoke_timeout, "smoke-test-package.sh"); !ok) {
                 return ok;
             }
