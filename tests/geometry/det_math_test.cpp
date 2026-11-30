@@ -1,6 +1,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 
 #include <gtest/gtest.h>
 
@@ -69,4 +70,43 @@ TEST(GeometryDetMath, BitIdenticalGolden) {
         feed(det::acos(i / 500.0));
     }
     EXPECT_EQ(h, 0x7fb026a3b69bb87bULL) << std::hex << "actual 0x" << h;
+}
+
+TEST(GeometryDetMath, ExpLogMatchLibm) {
+    for (int i = -700; i <= 700; ++i) {
+        const double x = i * 1.013;
+        const double want = std::exp(x);
+        EXPECT_NEAR(det::exp(x), want, 4e-16 * want) << x;
+    }
+    for (int i = 1; i <= 2000; ++i) {
+        const double x = std::ldexp(static_cast<double>(i) * 0.731, (i % 41) - 20);
+        EXPECT_NEAR(det::log(x), std::log(x), 4e-16 * std::max(1.0, std::abs(std::log(x)))) << x;
+    }
+    EXPECT_EQ(det::exp(0.0), 1.0);
+    EXPECT_EQ(det::log(1.0), 0.0);
+    EXPECT_EQ(det::exp(800.0), HUGE_VAL);
+    EXPECT_EQ(det::exp(-800.0), 0.0);
+    EXPECT_EQ(det::log(0.0), -HUGE_VAL);
+    EXPECT_TRUE(std::isnan(det::log(-1.0)));
+    EXPECT_NEAR(det::pow(2.5, 0.22), std::pow(2.5, 0.22), 1e-15);
+    EXPECT_NEAR(det::tanh(0.3), std::tanh(0.3), 1e-15);
+    EXPECT_NEAR(det::tanh(-25.0), -1.0, 0.0);
+    EXPECT_NEAR(det::cbrt(27.0), 3.0, 1e-14);
+}
+
+TEST(GeometryDetMath, ExpLogBitIdenticalGolden) {
+    std::uint64_t h = 14695981039346656037ULL;
+    auto feed = [&](double v) {
+        const auto bits = std::bit_cast<std::uint64_t>(v);
+        for (int k = 0; k < 8; ++k) h = (h ^ ((bits >> (8 * k)) & 0xFF)) * 1099511628211ULL;
+    };
+    for (int i = -500; i <= 500; ++i) {
+        const double x = i * 0.0731;
+        feed(det::exp(x));
+        feed(det::log(std::fabs(x) + 1e-3));
+        feed(det::tanh(x));
+        feed(det::pow(std::fabs(x) + 0.5, 0.22));
+    }
+    std::printf("[det_math] exp/log golden 0x%016llx\n", static_cast<unsigned long long>(h));
+    EXPECT_EQ(h, 0xff42e471c886ed2dULL) << std::hex << "actual 0x" << h;
 }

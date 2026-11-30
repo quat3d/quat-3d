@@ -7,6 +7,8 @@
 #include <numbers>
 #include <vector>
 
+#include "geometry/det_math.hpp"
+
 #include "engine/water/ocean_reference.hpp"
 
 namespace engine::water {
@@ -21,7 +23,10 @@ std::vector<std::complex<float>> fft_twiddles(std::size_t n) {
     std::vector<Complex> w(n / 2);
     for (std::size_t k = 0; k < w.size(); ++k) {
         const double a = 2.0 * std::numbers::pi * static_cast<double>(k) / static_cast<double>(n);
-        w[k] = Complex(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
+        double sn = 0.0;
+        double cs = 0.0;
+        geometry::det::sincos(a, sn, cs); // the same bits on every platform
+        w[k] = Complex(static_cast<float>(cs), static_cast<float>(sn));
     }
     return w;
 }

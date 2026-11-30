@@ -9,10 +9,24 @@
 #include <numbers>
 
 #include "engine/core/pcg.hpp"
+#include "geometry/det_math.hpp"
 
 namespace engine::water {
 
 namespace {
+
+namespace det = geometry::det;
+
+// Transcendentals through the deterministic kernels (bit-identical on every
+// platform; libm differs between glibc, MSVC and Apple), in double, rounded
+// to float. +, -, *, / and sqrt are IEEE-exact everywhere, and the module
+// builds without FP contraction (CMakeLists.txt).
+float dexp(float x) { return static_cast<float>(det::exp(x)); }
+float dlog(float x) { return static_cast<float>(det::log(x)); }
+float dpow(float x, float y) { return static_cast<float>(det::pow(x, y)); }
+float dtanh(float x) { return static_cast<float>(det::tanh(x)); }
+float dcos(float x) { return static_cast<float>(det::cos(x)); }
+float dsin(float x) { return static_cast<float>(det::sin(x)); }
 
 constexpr float k_pi = std::numbers::pi_v<float>;
 
@@ -64,13 +78,13 @@ WaveBand cascade_band(const OceanCascadeLayout& layout, int c) {
 float jonswap_peak_omega(float wind_speed, float fetch_m) {
     const float u = safe_wind(wind_speed);
     const float f = safe_fetch(fetch_m, u);
-    return 22.0F * std::cbrt(k_gravity * k_gravity / (u * f));
+    return 22.0F * static_cast<float>(det::cbrt(k_gravity * k_gravity / (u * f)));
 }
 
 float jonswap_alpha(float wind_speed, float fetch_m) {
     const float u = safe_wind(wind_speed);
     const float f = safe_fetch(fetch_m, u);
-    return 0.076F * std::pow(u * u / (f * k_gravity), 0.22F);
+    return 0.076F * dpow(u * u / (f * k_gravity), 0.22F);
 }
 
 float tma_attenuation(float omega, float depth_m) {
@@ -89,13 +103,13 @@ float jonswap(const OceanSpectrumParams& p, float omega) {
     const float alpha = jonswap_alpha(p.wind_speed, p.fetch_m);
     const float sigma = omega <= wp ? 0.07F : 0.09F;
     const float d = (omega - wp) / (sigma * wp);
-    const float r = std::exp(-0.5F * d * d);
+    const float r = dexp(-0.5F * d * d);
     const float ratio = wp / omega;
     const float ratio2 = ratio * ratio;
     const float omega2 = omega * omega;
     const float s = alpha * k_gravity * k_gravity / (omega2 * omega2 * omega) *
-                    std::exp(-1.25F * ratio2 * ratio2) *
-                    std::pow(std::max(p.peak_enhancement, 1.0F), r);
+                    dexp(-1.25F * ratio2 * ratio2) *
+                    dpow(std::max(p.peak_enhancement, 1.0F), r);
     return s * tma_attenuation(omega, p.depth_m);
 }
 
@@ -103,13 +117,13 @@ float log_gamma(float x) {
     // Shift to x >= 7, then Stirling's series (error < 1e-7 there).
     float shift = 0.0F;
     while (x < 7.0F) {
-        shift += std::log(x);
+        shift += dlog(x);
         x += 1.0F;
     }
     const float inv = 1.0F / x;
     const float inv2 = inv * inv;
     const float series = inv * (1.0F / 12.0F - inv2 * (1.0F / 360.0F - inv2 * (1.0F / 1260.0F)));
-    return (x - 0.5F) * std::log(x) - x + 0.91893853320467274F + series - shift;
+    return (x - 0.5F) * dlog(x) - x + 0.91893853320467274F + series - shift;
 }
 
 float directional_spread(const OceanSpectrumParams& p, float omega, float theta) {
@@ -119,30 +133,30 @@ float directional_spread(const OceanSpectrumParams& p, float omega, float theta)
     // swell term of Horvath eq. 45.
     float s = 0.0F;
     if (omega <= wp) {
-        s = 6.97F * std::pow(ratio, 4.06F);
+        s = 6.97F * dpow(ratio, 4.06F);
     } else {
         const float mu = -2.33F - 1.45F * (safe_wind(p.wind_speed) * wp / k_gravity - 1.17F);
-        s = 9.77F * std::pow(ratio, mu);
+        s = 9.77F * dpow(ratio, mu);
     }
     const float swell = std::clamp(p.swell, 0.0F, 1.0F);
-    s += 16.0F * std::tanh(wp / std::max(omega, 1e-4F)) * swell * swell;
+    s += 16.0F * dtanh(wp / std::max(omega, 1e-4F)) * swell * swell;
     s = std::clamp(s, 0.01F, 200.0F);
     // Q(s) = 2^(2s-1) / pi * Gamma(s+1)^2 / Gamma(2s+1), normalising
     // |cos(theta/2)|^(2s) over (-pi, pi].
     const float log_q = (2.0F * s - 1.0F) * 0.69314718055994531F - 1.1447298858494002F +
                         2.0F * log_gamma(s + 1.0F) - log_gamma(2.0F * s + 1.0F);
-    const float c = std::abs(std::cos(0.5F * theta));
+    const float c = std::abs(dcos(0.5F * theta));
     if (c <= 0.0F) return 0.0F;
-    return std::exp(log_q + 2.0F * s * std::log(c));
+    return dexp(log_q + 2.0F * s * dlog(c));
 }
 
 float dispersion(float k, float depth_m) {
-    return std::sqrt(k_gravity * k * std::tanh(std::min(k * depth_m, 20.0F)));
+    return std::sqrt(k_gravity * k * dtanh(std::min(k * depth_m, 20.0F)));
 }
 
 float dispersion_derivative(float k, float depth_m) {
     const float kh = std::min(k * depth_m, 20.0F);
-    const float th = std::tanh(kh);
+    const float th = dtanh(kh);
     const float omega = std::sqrt(k_gravity * k * th);
     const float sech2 = 1.0F - th * th;
     return k_gravity * (th + kh * sech2) / (2.0F * std::max(omega, 1e-6F));
@@ -153,7 +167,7 @@ float spectrum_k(const OceanSpectrumParams& p, glm::vec2 k) {
     if (kl < 1e-6F) return 0.0F;
     const float omega = dispersion(kl, p.depth_m);
     const glm::vec2 w = p.wind_direction;
-    const float theta = std::atan2(w.x * k.y - w.y * k.x, w.x * k.x + w.y * k.y);
+    const float theta = static_cast<float>(det::atan2(w.x * k.y - w.y * k.x, w.x * k.x + w.y * k.y));
     return jonswap(p, omega) * directional_spread(p, omega, theta) *
            dispersion_derivative(kl, p.depth_m) / kl;
 }
@@ -164,9 +178,9 @@ glm::vec2 gaussian_pair(std::uint32_t seed, int c, std::uint32_t i, std::uint32_
                              static_cast<std::uint32_t>(c)));
     const float u1 = 1.0F - core::unit_float(h.x); // (0, 1]
     const float u2 = core::unit_float(h.y);
-    const float r = std::sqrt(-2.0F * std::log(u1));
+    const float r = std::sqrt(-2.0F * dlog(u1));
     const float a = 2.0F * k_pi * u2;
-    return {r * std::cos(a), r * std::sin(a)};
+    return {r * dcos(a), r * dsin(a)};
 }
 
 float quantised_frequency_steps(float k, float depth_m) {
@@ -216,12 +230,12 @@ CascadeSpectrum build_cascade_spectrum(const OceanSpectrumParams& p,
 float significant_height(const OceanSpectrumParams& p) {
     const float wp = jonswap_peak_omega(p.wind_speed, p.fetch_m);
     constexpr int n = 512; // even
-    const double a = std::log(0.2 * wp);
-    const double b = std::log(12.0 * wp);
+    const double a = det::log(0.2 * wp);
+    const double b = det::log(12.0 * wp);
     const double h = (b - a) / n;
     double sum = 0.0;
     for (int i = 0; i <= n; ++i) {
-        const double o = std::exp(a + i * h);
+        const double o = det::exp(a + i * h);
         const double f = static_cast<double>(jonswap(p, static_cast<float>(o))) * o; // d omega = omega d ln omega
         sum += f * (i == 0 || i == n ? 1.0 : (i % 2 == 1 ? 4.0 : 2.0));
     }

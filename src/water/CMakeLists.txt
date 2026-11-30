@@ -9,4 +9,13 @@ add_library(engine_water STATIC
     ocean_reference.cpp
     ocean_spectrum.cpp)
 target_link_libraries(engine_water PUBLIC engine_flags glm::glm)
+# The geometry kernel's deterministic elementary functions (src/geometry/
+# det_math.hpp): buoyancy feeds physics (and later networking), so the
+# reference gives the same bits on Linux, Windows and macOS.
+target_link_libraries(engine_water PRIVATE engine_geometry)
 target_include_directories(engine_water PUBLIC ${ENGINE_PUBLIC_INCLUDE})
+target_include_directories(engine_water PRIVATE ${PROJECT_SOURCE_DIR}/src) # "geometry/det_math.hpp"
+# No fused multiply-adds (clang contracts by default on arm64, GCC with
+# -mfma; MSVC only under /fp:contract or /fp:fast): bit-identical results.
+target_compile_options(engine_water PRIVATE
+    "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")

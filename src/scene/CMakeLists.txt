@@ -104,6 +104,9 @@ if(NOT MSVC)
     set_source_files_properties(scatter.cpp scatter_place.cpp scatter_curve.cpp scatter_surface.cpp
         scatter_mask.cpp scatter_brush.cpp scatter_system.cpp
         PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+    # Ocean buoyancy (R16.1) samples the deterministic CPU reference
+    # (engine_water) and must round the same on every platform too.
+    set_source_files_properties(ocean.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 endif()
 # Codec components (ROADMAP S9): one file per component in codec/, each
 # defining engine::scene::codec::register_<file stem>(ComponentRegistry&). The

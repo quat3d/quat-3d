@@ -8,6 +8,8 @@
 #include <cmath>
 #include <numbers>
 
+#include "geometry/det_math.hpp"
+
 namespace engine::water {
 
 namespace {
@@ -82,9 +84,13 @@ void CascadeField::prepare(const OceanReference& ref, int c, double time_s) {
                                    static_cast<std::size_t>(wrap(-static_cast<int>(i), in));
         const float cycles = s.omega_steps[idx] * tau;
         const float phase = two_pi * (cycles - std::floor(cycles));
-        // e^{-i w t}: the waves travel along k (downwind).
-        const float cp = std::cos(phase);
-        const float sp = -std::sin(phase);
+        // e^{-i w t}: the waves travel along k (downwind). Deterministic
+        // sincos: the same bits on every platform (det_math.hpp).
+        double ds = 0.0;
+        double dc = 0.0;
+        geometry::det::sincos(phase, ds, dc);
+        const auto cp = static_cast<float>(dc);
+        const auto sp = -static_cast<float>(ds);
         const glm::vec2 h0 = s.h0[idx];
         const glm::vec2 hm = s.h0[mirror];
         // h0 e^{-i w t} + conj(h0(-k)) e^{i w t}
