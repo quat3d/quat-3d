@@ -1077,3 +1077,47 @@ another merge and run. **Rule:** while a merge queue drains, hold PRs that
 reshape shared files (ROADMAP sections, README tables, module layouts) until
 the queue is empty, or land them first and only then start the others' CI.
 
+
+## Factory and merge-queue lessons (2026-11-29 / 30)
+
+### Merging and the queue
+- **Merging a broad PR first sends the rest back for master merges.** Merging #171 and #135 at the head of the pile forced re-merges of five PRs, one with a 14-file conflict. → Before merging, run `git merge-tree` of every other ready PR against the would-be master. Land the release-critical PR first and broad renderer PRs (shared gbuffer, shadow or material paths) last.
+- **The merge queue is required; a direct merge returns 405.** → Queue with `enable_pr_auto_merge` (MERGE). Queued PRs build stacked and in parallel, so simulate the stack with `merge-tree` before queueing.
+- **A queue run killed by `timeout-minutes` reads "cancelled" and silently drops the PR.** #181 was dropped at 2h00m, because Linux had 120 min while Windows and macOS had 180 (#272). → Keep per-job ceilings consistent. After each queue wave, compare the PRs with auto-merge on against master's log (#270 tracks the speed-up).
+- **Turning auto-merge off doesn't remove a PR that has already entered the queue.** → Fix ordering problems before enabling auto-merge, not after.
+- **A PR can be closed, not merged, by an unexplained action.** #214 closed 2 s after #216 merged. → After each queue merge, list PRs that were recently closed without merging. Workers check their PR is open before pushing.
+- **A release tag's target is the release PR's own merge commit,** not whatever master is when tagging; queued PRs land on top within minutes.
+
+### CI
+- **A green run doesn't mean the scenes rendered.** #169's three scenes failed to load and CI passed. → Read `entry.md` for non-ok rows; #125 now fails such runs.
+- **The `ci:full` label can't be a `labeled` trigger on ci.yml.** Any label would then re-run required checks as "skipped", which counts as success (#244). → Use a separate re-run workflow (#258).
+- **sccache starts cold.** After #244 the first queue runs were as slow as before; the speed-up shows once master's push run has written the cache.
+- **A PR that tightens the build** (warnings as errors) is rebased onto the newest master right before merge. Grep every OS's latest logs for warnings first: #167 had landed three MSVC C4189s that #125's `/WX` would have turned into a red master. MSVC C4189 fires on constexpr locals read only inside a `[&]` lambda; hoist them to namespace scope.
+- **Write `Fixes #N` lines from the start.** A PR merged before its body said `Fixes` leaves its issues open (#125).
+- **Windows CI pipes use cp1252.** A script that prints a path must survive non-ASCII; use `-X utf8` or `errors=backslashreplace` (#269). The release smoke test unpacks under a non-ASCII folder on purpose.
+- **Repo transfer:** moving to the quat3d org cancelled every in-flight run. Re-runs of old events then compared the stored `head.repo.full_name` with the new `github.repository`. → Compare repository ids, not names.
+
+### Builds, SDK and releases
+- **A version bump missed `find_package(quat3d 0.1)` and plugin.json** (#216). → Run `scripts/check-versions.py` (#266), plus `ctest -L sdk` and `cargo test`, before the dry run.
+- **After a master merge, run the full `ctest` set, not only engine_tests.** `sdk_docs_check` caught #181's new Support headers missing from `docs/sdk.md` on all three OSes. A public header goes in `Quat3dSdkHeaders.cmake` *and* `docs/sdk.md`.
+- **`include_guard(GLOBAL)` on a CMake module that only sets directory-scoped variables** left later includes in other directories with nothing (#266: `QUAT3D_RUNTIME_DATA` was empty at top level because `src/pack` included it first). → Guard only modules that define functions or targets.
+- **Never open a file from a UTF-8 `std::string` on Windows.** MSVC's ifstream reads it in the ANSI code page, so every Windows package under a non-ASCII folder lost its star field (#266). → Pass `std::filesystem::path` end to end.
+- **Two SDK-surface PRs always touch the same doc lists** (`sdk.md`, `scripting.md`, `components.md`), so whichever lands second re-merges (#163 / #148, #256 / #181).
+- **`scripts/check-compile.sh` adds `-Isrc` to every file,** so it accepts includes the real target can't resolve (#241). A check-compile pass doesn't prove include paths.
+
+### Rendering correctness
+- **A function returning a deferred recorder must not keep its data in a member.** `TerrainPass::shadow_casters` filled one list; the rain-occlusion map called it again before the CSM recorded, so distant terrain lost its sun shadows (#253). It was found only by a render diff on an unrelated PR. → The returned caster owns its data or reads a per-view GPU selection. Test that a second collection leaves the first intact.
+- **No overloaded `.w` side channels** in push or frame constants (#178 vs #127). Give every value a named field, and test with non-uniform inputs so a wrong lookup changes the result.
+- **Slang `discard` is OpKill.** A discard before texture sampling or `fwidth` leaves the quad's derivatives undefined (#167). → Discard after all sampling, or use demote-to-helper.
+- **Season-transition snapshots compare against the previous frame's sample,** not live state the frame has already changed (#209).
+- **GPU tests assert ratios to an in-test reference, not absolute luminance.** #150's albedo change moved a lit point from 0.0551 to 0.0195.
+- **When a merge moves master outside another PR's capture bands,** re-derive the bands from master's current renders; never widen them to pass.
+- **A cooked table derived from a tunable model goes stale silently.** #178 made the atmosphere medium tunable while the dusk table matched only the default medium (#271). → When a constant becomes a setting, list every table cooked from it.
+- **A textually clean merge can break a frame-loop invariant** (#149's swapchain recreate vs #123's bounded waits). After merging master into a frame or RHI PR, re-read every wait and submit path the other side touched. For each header whose signature your branch changes, check-compile every TU in the merged tree that includes it.
+
+### Sessions and review
+- **Review renders numerically.** Visual review by eye missed a missing terrain shadow across several heads (#183). → Compute mean abs and max per scene against master. Any unintended row over ~2 blocks until its explanation is checked against the pixels it claims to explain.
+- **A reused reviewer can finish and then be blocked from posting and from messaging back** (#256 sat 3.5 h). When a review is overdue, check the session's `status_bucket` / `needs_action` and pull the text from its events. Reused reviewers may also decline to post outside their original brief, so post the text as the orchestrator.
+- **Never `git checkout -B` in a second worktree a branch the main checkout has open** (again, 2026-11-30; see "A temporary worktree moved another worktree's branch"). The main checkout then shows thousands of staged changes. Restore it with `git checkout -f <branch>`, after checking that the index tree equals a commit already on the remote.
+- **Holding a local master merge conflicts with workers' stop hooks,** and backup-branch pushes are refused. → Record the held resolutions in the PR body; with the merge queue, PRs rarely need to pre-merge master.
+- **Never `git stash -- <paths>` during an uncommitted merge;** it drops the merge state.
