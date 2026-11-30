@@ -324,6 +324,33 @@ class SnowCapGuard(unittest.TestCase):
             check_capture.parse_region("0.5,0.2,0.1,0.9,0.1")  # x0 > x1
 
 
+class RedExcess(unittest.TestCase):
+    REGION = [0.25, 0.5, 0.75, 1.0, 10.0]
+
+    def frame(self, floor):
+        # Neutral upper half, the tested floor region in the lower half.
+        data = bytearray()
+        for y in range(HEIGHT):
+            for _ in range(WIDTH):
+                data += bytes(floor if y >= HEIGHT // 2 else (120, 120, 120))
+        return bytes(data)
+
+    def test_accepts_a_red_tinted_floor(self):
+        self.assertIsNone(check_capture.check(WIDTH, HEIGHT, self.frame((150, 128, 120)), False,
+                                              red_excess_region=self.REGION))
+
+    def test_rejects_the_neutral_floor_of_285(self):
+        # PR #285's visual QA: the floor next to the red wall, rgb(122,119,128).
+        reason = check_capture.check(WIDTH, HEIGHT, self.frame((122, 119, 128)), False,
+                                     red_excess_region=self.REGION)
+        self.assertIsNotNone(reason)
+        self.assertIn("no colour bleed", reason)
+
+    def test_rejects_a_malformed_tint(self):
+        with self.assertRaises(Exception):
+            check_capture.parse_tint("0.1,0.2,0.3,0.4,300")
+
+
 class ResultsTable(unittest.TestCase):
     OK = "showcase\tok\t41\tShowcase scene, no UI\n"
 
