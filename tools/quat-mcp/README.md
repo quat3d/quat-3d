@@ -149,7 +149,7 @@ Windows the command ends in `quat-mcp.exe`.
 |---|---|---|
 | `engine_info` | `engine.info` | Frame, entity count, play state |
 | `engine_methods` | `rpc.methods` | Methods the running engine implements |
-| `engine_call` | any | Raw escape hatch for newer engine methods |
+| `engine_call` | any | Calls game-module methods (listed by `engine_methods`) and newer engine methods |
 | `scene_components` | `scene.components` | Component types and whether they can be added |
 | `scene_list` / `scene_get` | `scene.list` / `scene.get` | Find entities; read one in full |
 | `scene_create` / `scene_update` | `scene.create` / `scene.update` | Create; rename / merge-update components |

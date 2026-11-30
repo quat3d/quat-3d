@@ -366,7 +366,9 @@ escapes, symlinks leading out of the project and non-regular files are
 refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
 `bus`: master/music/sfx/ui/ambience, `volume`,
 `pitch`, `loop`, `play_on_start`, `spatial`, `min_distance`, `max_distance`,
-`rolloff`, `doppler`, plus write-only `command`: play/stop/pause/resume),
+`rolloff`, `doppler`, plus write-only `command`: play/stop/pause/resume and
+read-only `state`: `{playing, paused, position_s}` — reported by `scene.get`,
+ignored when written, left out of scene files),
 `audio_listener` (`active`), `script` (`path` relative to `assets/scripts/`,
 `enabled`, `properties`: `{name: number | bool | string | [x,y,z]}`, merged
 per name, `null` removes one; see [scripting.md](scripting.md)), `animator`

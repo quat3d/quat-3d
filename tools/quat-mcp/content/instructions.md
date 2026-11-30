@@ -28,6 +28,8 @@ Performance: `profile_frame` shows where the frame time goes (CPU and GPU per re
 
 Custom looks: write a material shader (a Slang module) with `shader_template` → `shader_create`, assign it with `scene_update` (`primitive.shader`), screenshot and refine with `shader_update`; compile errors come back with file, line and column.
 
+Game-specific commands: a game's native modules can add their own engine methods (named by the game, for example `farm.harvest`). They have no dedicated tools: `engine_methods` lists them with their `params_schema` / `result_schema`, and `engine_call` runs them (`{"method": "farm.harvest", "params": {...}}`). Check `engine_methods` when the user mentions a game feature no tool covers.
+
 A game made here ships as a standalone package: `project_info` shows the open game project, `project_build` packages it for the engine's OS in the background and `project_build_status` reports progress and the archive.
 
 If a tool says quat-mcp cannot connect to the engine or that the engine rejected the session, the engine is not running with remote control on that port, or its session token does not match: pass the error's advice on to the user instead of retrying. Never ask the user to paste the session token into the conversation.

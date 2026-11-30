@@ -1,1 +1,1 @@
-List the remote-control methods the running engine implements: `[{name, summary, deferred}]`. Use it when a tool reports `method_not_found`.
+List the remote-control methods the running engine implements: `[{name, summary, deferred, params_schema?, result_schema?}]`. Use it when a tool reports `method_not_found`, and to discover the methods a game's native modules add (for example `farm.harvest`): those have no dedicated tool, carry JSON schemas for their parameters and results, and are called with `engine_call`.
