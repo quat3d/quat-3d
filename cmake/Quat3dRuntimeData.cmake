@@ -14,11 +14,14 @@
 # licence or provenance record ships with it (assets/sky/README.md for the
 # catalogue; thunder.wav is synthesised by scripts/gen-thunder.py and is the
 # engine's own, MIT). Add a file here when the engine starts loading it at
-# runtime; tests/pack/stage_test.cpp and the sdk_install test check the list.
+# runtime: the runtime_data_coverage test (scripts/check-runtime-data.py)
+# fails when src/app or src/renderer loads an engine asset that is not here.
+# tests/pack/stage_test.cpp and the sdk_install test check the list.
 
 include_guard(GLOBAL)
 
 set(QUAT3D_RUNTIME_DATA
     assets/sky/bright_stars.qsc          # R22.2.1 star field (Yale BSC5, cooked)
     assets/sky/README.md                 # its source and licence record
-    assets/audio/weather/thunder.wav)    # R13.2 lightning thunder
+    assets/audio/weather/thunder.wav     # R13.2 lightning thunder
+    assets/branding/png/quat-3d-256.png) # #236 default window icon (no game icon)

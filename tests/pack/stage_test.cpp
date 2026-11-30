@@ -173,7 +173,10 @@ TEST_F(Stage, AFormat2GameWithAnMcpFolderBootsFromItsPackage) {
 // #260: the engine's runtime data comes from the one CMake list.
 TEST(PackEngineData, TheListIsCompiledIn) {
     const auto& list = engine::pack::engine_runtime_data();
-    for (const char* f : {"assets/sky/bright_stars.qsc", "assets/sky/README.md"}) {
+    // The star catalogue with its licence record, and the default window
+    // icon the player shows when the game names none (#236).
+    for (const char* f : {"assets/sky/bright_stars.qsc", "assets/sky/README.md",
+                          "assets/branding/png/quat-3d-256.png"}) {
         EXPECT_NE(std::find(list.begin(), list.end(), f), list.end()) << f;
     }
 }

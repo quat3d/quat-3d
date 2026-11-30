@@ -204,6 +204,13 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME version_consistency_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-versions.py --self-test)
+    # Every engine asset the player loads (src/app, src/renderer) is in
+    # QUAT3D_RUNTIME_DATA, so SDK games and packages carry it (#260).
+    add_test(NAME runtime_data_coverage
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-runtime-data.py
+                --root ${PROJECT_SOURCE_DIR})
+    add_test(NAME runtime_data_coverage_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-runtime-data.py --self-test)
 endif()
 
 # The quat-3d icon set (#236): every generated size exists and matches the SVG

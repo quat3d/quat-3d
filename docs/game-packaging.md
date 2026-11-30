@@ -5,8 +5,8 @@ a player double-clicks on Linux, Windows or macOS (ROADMAP P4, with the
 editor's Build & Export dialog from E7).
 
 ```
-games/coin-collector/          quat-pack            coin-collector-0.2.0-linux-x64.tar.gz
-  game.json          ───────►  validate      ───►     coin-collector-0.2.0-linux-x64/
+games/coin-collector/          quat-pack            coin-collector-<version>-linux-x64.tar.gz
+  game.json          ───────►  validate      ───►     coin-collector-<version>-linux-x64/
   assets/scenes/...            collect                  coin-collector      (the player)
   assets/scripts/...           cook                     lib/                (libc++)
   assets/icons/...             manifest                 game.json, manifest.json
@@ -173,11 +173,20 @@ globbing the project:
 - **The engine's runtime data** (#260): the files the engine loads from
   `assets/` whatever the game is — the bright star catalogue
   (`assets/sky/bright_stars.qsc`) with its licence record
-  (`assets/sky/README.md`), and the thunder clip. The one list is
+  (`assets/sky/README.md`), the thunder clip and the default window icon.
+  The `runtime_data_coverage` test fails when the player's code loads an
+  engine asset that is not on the list. The one list is
   `cmake/Quat3dRuntimeData.cmake`; `quat-pack` stages them from its engine
   root (the source tree, or the SDK's `share/quat3d`) and records them as
   `engine_data` in the manifest. A game file at the same path wins. The
-  smoke test requires the log line `[info] star field:`.
+  smoke test requires the log line `[info] star field:`. The default window
+  icon (`assets/branding/png/quat-3d-256.png`) is in the list too, for games
+  that name no `icon`.
+
+The engine's built-in **terrain texture sets** (`assets/terrain/sets/`,
+fetched by `scripts/fetch-polyhaven.py`) are not engine runtime data and are
+not staged: a packaged game whose terrain uses one must ship that set itself,
+under the same path, through a `content` root.
 
 Not shipped: shader sources, editor fonts, hidden files, anything outside the
 project. A reference that leaves the project, or a referenced file that does
@@ -197,12 +206,12 @@ the target and the build id.
 ## Versioning
 
 - The **game version** comes from `game.json` and names the package
-  (`coin-collector-0.2.0-linux-x64`). The bundled sample game tracks the
+  (`coin-collector-<version>-linux-x64`). The bundled sample game tracks the
   engine version: the release bump sets it (docs/RELEASING.md), and
   `version_consistency` fails when it does not match. macOS gets it as
   `CFBundleShortVersionString`, and its numeric core as `CFBundleVersion`.
 - `--build-id` (CI passes the commit) is recorded in the manifest and
-  appended to the package name (`coin-collector-0.2.0-dev.abc1234-linux-x64`).
+  appended to the package name (`coin-collector-<version>-dev.abc1234-linux-x64`).
 - `game.json` and `manifest.json` carry a **format** number. The engine
   rejects a newer format with an error that says so, instead of misreading
   it.

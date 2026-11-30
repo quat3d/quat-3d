@@ -22,9 +22,9 @@ You can also build one from a checkout:
 cmake --preset release -DENGINE_PACKAGE_BUILD=ON
 cmake --build --preset release
 (cd tools/quat-mcp && cargo build --release --locked)   # optional: bin/quat-mcp
-cmake --install build/release --prefix ~/sdk/quat3d-0.2
+cmake --install build/release --prefix ~/sdk/quat3d-<X.Y>
 # or, archived exactly as the release workflow does:
-scripts/package-sdk.sh build/release dist v0.2.0
+scripts/package-sdk.sh build/release dist v<X.Y.Z>   # the release tag
 ```
 
 `package-sdk.sh` also writes the generated licence notices
