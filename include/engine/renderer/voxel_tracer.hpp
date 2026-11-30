@@ -18,9 +18,9 @@
 // march it with Amanatides & Woo's 3D-DDA (lib/gi_voxels.slang,
 // gi_probe_trace.slang).
 //
-// Limits of tier 0: surfaces are resolved to a third of a probe spacing;
-// InstancedMesh placements (frustum-culled on the CPU) are not voxelised;
-// beyond the voxel volume only the terrain tiles occlude and reflect.
+// Limits of tier 0: surfaces are resolved to a third of a probe spacing
+// (per level); beyond the coarsest voxel volume only the terrain tiles
+// occlude and reflect.
 
 #include <cstdint>
 #include <expected>
@@ -55,7 +55,8 @@ inline constexpr std::uint32_t gi_voxel_texture_slots = 64;
 
 // What the voxel scene is built from this frame.
 struct VoxelSceneInputs {
-    // The frame's opaque draws, unculled (skinned draws are skipped).
+    // The frame's opaque draws, unculled or culled against the coarsest voxel
+    // volume (skinned draws voxelise from their skinned vertices).
     const InstancedDrawList* draws = nullptr;
     // Terrain height tiles (TerrainPass::height_tiles); tiles outside the
     // voxel volume are skipped.

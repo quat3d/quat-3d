@@ -11,8 +11,11 @@
 #include <string>
 #include <utility>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include "engine/core/profile.hpp"
 #include "engine/renderer/terrain_pass.hpp"
+#include "engine/scene/instanced_mesh.hpp"
 #include "engine/rhi/device.hpp"
 
 namespace quat::app {
@@ -66,16 +69,25 @@ FrameRenderer::add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, co
     // The voxel scene: the frame's opaque entity draws (unculled; the
     // signature skips the re-voxelisation while nothing changed) and the
     // terrain tiles around the volume.
-    const engine::renderer::InstancedDrawList draws = engine::renderer::batch_draws(fs.draws);
+    // The coarsest level's voxel volume (the widest) bounds what is gathered.
+    const engine::renderer::VoxelVolume v = engine::renderer::voxel_volume_for(
+        cascade.levels[static_cast<std::size_t>(cascade.count - 1)]);
+    const glm::vec3 half = glm::vec3(v.dims) * (0.5F * v.voxel_size);
+    const glm::vec3 centre = v.min_corner() + half;
+    engine::renderer::InstancedDrawList draws = engine::renderer::batch_draws(fs.draws);
+    if (in.registry != nullptr) {
+        // InstancedMesh placements culled against that volume (the camera's
+        // list is frustum-culled: what is behind the camera still bounces).
+        const glm::vec3 lo = centre - half;
+        const glm::vec3 hi = centre + half;
+        const glm::mat4 box = glm::ortho(lo.x, hi.x, lo.y, hi.y, -hi.z, -lo.z);
+        (void)engine::scene::append_instanced_draws(*in.registry, box,
+                                                    engine::scene::InstancedPass::opaque, draws);
+    }
     engine::renderer::VoxelSceneInputs scene;
     scene.draws = &draws;
     std::vector<engine::renderer::TerrainHeightTile> tiles;
     if (in.terrain != nullptr) {
-        // Around the coarsest level's voxel volume (the widest).
-        const engine::renderer::VoxelVolume v = engine::renderer::voxel_volume_for(
-            cascade.levels[static_cast<std::size_t>(cascade.count - 1)]);
-        const glm::vec3 half = glm::vec3(v.dims) * (0.5F * v.voxel_size);
-        const glm::vec3 centre = v.min_corner() + half;
         tiles = in.terrain->height_tiles(glm::vec2(centre.x, centre.z),
                                          std::sqrt(half.x * half.x + half.z * half.z) +
                                              k_gi_terrain_reach_m,

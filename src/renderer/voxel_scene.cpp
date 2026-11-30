@@ -14,6 +14,7 @@
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/core/profile.hpp"
+#include "engine/core/xxhash64.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "voxel_tracer_impl.hpp"
@@ -142,34 +143,48 @@ void grow_bounds(glm::vec3& lo, glm::vec3& hi, const asset::Aabb& b, const glm::
 // this share of the bounds' extent on every side.
 constexpr float k_skinned_bounds_growth = 0.5F;
 
-// One (mesh, material) batch as the last voxelisation saw it.
-VoxelTracer::Impl::Batch batch_record(const InstancedDraw& d, const InstancedDrawList& list,
-                                      const VoxelVolume& volume) {
-    VoxelTracer::Impl::Batch r;
+// A batch's identity, transforms and world bounds, computed once a frame
+// (the levels differ only in the voxels the bounds touch).
+struct Footprint {
+    std::uint64_t key = 0;
+    std::uint64_t hash = 0;
+    bool          skinned = false;
+    glm::vec3     lo{1e30F};
+    glm::vec3     hi{-1e30F};
+};
+
+Footprint footprint(const InstancedDraw& d, const InstancedDrawList& list) {
+    Footprint f;
     std::uint64_t key = 14695981039346656037ULL;
     hash_bytes(key, d.mesh);
     hash_bytes(key, d.material);
     hash_bytes(key, d.skinned_vertices);
-    r.key = key;
-    std::uint64_t h = key;
-    glm::vec3 lo(1e30F);
-    glm::vec3 hi(-1e30F);
-    for (std::uint32_t i = 0; i < d.instance_count; ++i) {
-        const std::size_t at = std::size_t{d.first_instance} + i;
-        if (at >= list.instances.size()) break;
-        const glm::mat4& model = list.instances[at].model;
-        hash_bytes(h, model);
-        if (d.mesh != nullptr) grow_bounds(lo, hi, d.mesh->bounds, model);
+    f.key = key;
+    const std::size_t first = std::min<std::size_t>(d.first_instance, list.instances.size());
+    const std::size_t count = std::min<std::size_t>(d.instance_count, list.instances.size() - first);
+    const std::span<const InstanceData> instances(list.instances.data() + first, count);
+    // Thousands of placements a frame: xxhash64 over the instance records.
+    f.hash = core::xxhash64(std::as_bytes(instances), key);
+    if (d.mesh != nullptr) {
+        for (const InstanceData& inst : instances) grow_bounds(f.lo, f.hi, d.mesh->bounds, inst.model);
     }
-    r.hash = h;
-    r.skinned = d.skinned_vertices != VK_NULL_HANDLE;
-    if (r.skinned) {
-        const glm::vec3 grow = (hi - lo) * k_skinned_bounds_growth;
-        lo -= grow;
-        hi += grow;
+    f.skinned = d.skinned_vertices != VK_NULL_HANDLE;
+    if (f.skinned) {
+        const glm::vec3 grow = (f.hi - f.lo) * k_skinned_bounds_growth;
+        f.lo -= grow;
+        f.hi += grow;
     }
+    return f;
+}
+
+// One (mesh, material) batch as the last voxelisation of a level saw it.
+VoxelTracer::Impl::Batch batch_record(const Footprint& f, const VoxelVolume& volume) {
+    VoxelTracer::Impl::Batch r;
+    r.key = f.key;
+    r.hash = f.hash;
+    r.skinned = f.skinned;
     // One voxel of margin: conservative voxelisation reaches into it.
-    r.region = lo.x <= hi.x ? region_of_box(volume, lo, hi, 1) : VoxelRegion{};
+    r.region = f.lo.x <= f.hi.x ? region_of_box(volume, f.lo, f.hi, 1) : VoxelRegion{};
     return r;
 }
 
@@ -380,17 +395,19 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
     // What to rebuild, per level: everything when its volume or the terrain
     // changed, else only the region around the draws that changed (a moving
     // object re-voxelises its old and new footprint, not the whole volume).
+    std::vector<Footprint> footprints;
+    if (in.draws != nullptr) {
+        footprints.reserve(in.draws->draws.size());
+        for (const InstancedDraw& d : in.draws->draws) footprints.push_back(footprint(d, *in.draws));
+    }
     std::array<VoxelRegion, k_max_cascades> clips{};
     bool any = false;
     for (int l = 0; l < s.levels; ++l) {
         Impl::Level& lv = s.level[static_cast<std::size_t>(l)];
         const std::uint64_t whole = base_signature(lv.volume, in);
         std::vector<Impl::Batch> batches;
-        if (in.draws != nullptr) {
-            for (const InstancedDraw& d : in.draws->draws) {
-                batches.push_back(batch_record(d, *in.draws, lv.volume));
-            }
-        }
+        batches.reserve(footprints.size());
+        for (const Footprint& f : footprints) batches.push_back(batch_record(f, lv.volume));
         const bool full = !lv.voxelised || whole != lv.signature;
         const VoxelRegion clip = full ? full_region(lv.volume) : dirty_region(lv.batches, batches);
         lv.batches = std::move(batches);
