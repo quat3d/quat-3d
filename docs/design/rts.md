@@ -172,8 +172,9 @@ the hashes (§17).
   `sin`/`cos` come from a 1 024-entry quarter-wave table with linear
   interpolation in integers, and `atan2` from an integer CORDIC.
 - **Square root** is an integer `isqrt` (bit-by-bit, or Newton with a fixed
-  iteration count). Division is integer division with a stated rounding rule
-  (round toward zero, as C++ and SPIR-V `OpSDiv` both define it).
+  iteration count). Division is one helper that divides magnitudes as unsigned
+  integers and applies the sign (round toward zero). It never relies on a
+  target's signed-division rules for negative operands.
 - **Health and resources** are plain integers.
 
 Why not floats with care, the way `det_math` does it?
@@ -189,7 +190,8 @@ Why not floats with care, the way `det_math` does it?
   - So a float sim forces the CPU-only option of §4.4, and the "heavy work
     on the GPU" direction would never reach the sim.
 - **Integer arithmetic is exact everywhere.**
-  - SPIR-V `OpIAdd`, `OpIMul` and `OpSDiv` are defined bit-exactly.
+  - SPIR-V integer add, multiply, shifts and unsigned division are defined
+    bit-exactly.
   - `int64` (`shaderInt64`) is supported on NVIDIA, AMD and Intel desktop
     GPUs. MSL's `long` gives the same on Apple GPUs.
   - Fixed point is the standard lockstep answer for exactly this reason
