@@ -17,7 +17,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <span>
 #include <string>
 
 #include <glm/glm.hpp>
@@ -95,7 +94,10 @@ struct PrecipitationLighting {
 
 struct LightingTuning {
     float ibl_intensity = 1.0F; // scales image-based ambient + reflections
-    WeatherSurfaces weather{};  // wet / snowy surfaces (R13.1); default: dry
+    // Snowy surfaces (R13.1); default: none. Wet ground and puddles are not
+    // applied here: WeatherGBufferPass writes them into the GBuffer before
+    // GTAO and SSR (R14.1) and hands over `standing_water`.
+    WeatherSurfaces weather{};
     // Cloud shadows on the sun (R13.1; CloudShadowPass output). Invalid: none.
     CloudShadowMap cloud_shadow{};
     // R21: multiple-scattering GGX energy (environment and punctual lights;
@@ -122,6 +124,11 @@ struct LightingTuning {
     // R27.4: the view radius (km) the sky-view LUT was computed from
     // (AtmospherePass::skyview_radius_km; 0 = the reference height).
     float skyview_radius_km = 0.0F;
+    // R14.1: WeatherGBufferPass's share of standing water (it has already
+    // written wet ground into the GBuffer). Water takes its dielectric
+    // reflectance and its own specular occlusion from it. Invalid: no
+    // standing water (the wet layer did not run).
+    rhi::ResourceHandle standing_water{};
 };
 
 class LightingPass {
@@ -162,7 +169,7 @@ public:
 private:
     // Descriptor slots of lighting.slang's resources, from reflection (in
     // the order of kResources in lighting_pass.cpp).
-    static constexpr std::size_t k_slot_count = 28;
+    static constexpr std::size_t k_slot_count = 29;
 
     const rhi::Device* device_    = nullptr;   // non-owning
     rhi::GpuAllocator* allocator_ = nullptr;   // non-owning

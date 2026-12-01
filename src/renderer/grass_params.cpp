@@ -98,6 +98,17 @@ GrassParamsGpu make_params(const GrassFrame& frame, const GrassSettings& s, cons
     const glm::vec2 size(static_cast<float>(std::max(extent.width, 1U)),
                          static_cast<float>(std::max(extent.height, 1U)));
     p.screen = glm::vec4(size, 1.0F / size);
+    const float level = frame.puddle_level;
+    const bool rain_map = frame.rain_occlusion.valid();
+    p.water = glm::vec4(std::isfinite(level) ? std::clamp(level, 0.0F, 1.0F) : 0.0F,
+                        rain_map ? 1.0F : 0.0F, 0.0F, 0.0F);
+    if (rain_map) { // packed as LightingPass packs it for lighting.slang
+        const weather::RainOcclusionFrame& rf = frame.rain_frame;
+        p.rain_origin = {rf.origin, rf.half_extent_m};
+        p.rain_u = {rf.axis_u, rf.depth_m};
+        p.rain_v = {rf.axis_v, weather::rain_occlusion_bias(rf)};
+        p.rain_fall = {rf.fall, static_cast<float>(rf.resolution)};
+    }
     return p;
 }
 
