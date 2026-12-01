@@ -185,9 +185,12 @@ public bool voxel_solid(VoxelSceneConstants v, Texture3D<float4> albedo, int3 p)
 // voxel's face (otherwise a floor 0.1 m into a 0.5 m voxel stands 0.4 m too
 // high, and points just above it read as occluded). Voxels holding
 // surfaces facing several ways (both sides of a thin wall) are hit at entry.
-public VoxelHit voxel_march(VoxelSceneConstants v, Texture3D<float4> albedo,
-                            Texture3D<float4> normals, Texture3D<float4> positions,
-                            float3 origin, float3 dir, float t_max) {
+// `t_min` (m) starts the march further along the ray (a ray continuing
+// in a coarser level from where it left a finer one); such a ray never
+// counts as starting inside geometry.
+public VoxelHit voxel_march_from(VoxelSceneConstants v, Texture3D<float4> albedo,
+                                 Texture3D<float4> normals, Texture3D<float4> positions,
+                                 float3 origin, float3 dir, float t_min, float t_max) {
     VoxelHit h;
     h.hit = false;
     h.backface = false;
@@ -202,7 +205,8 @@ public VoxelHit voxel_march(VoxelSceneConstants v, Texture3D<float4> albedo,
                         dir.z != 0.0 ? 1.0 / dir.z : 1e30);
     float3 t0 = (float3(0.0, 0.0, 0.0) - o) * inv;
     float3 t1 = (dims - o) * inv;
-    float t_enter = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), max(min(t0.z, t1.z), 0.0));
+    float t_enter = max(max(min(t0.x, t1.x), min(t0.y, t1.y)),
+                        max(min(t0.z, t1.z), max(t_min, 0.0) * inv_size));
     float t_exit = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z));
     float t_limit = min(t_exit, t_max * inv_size);
     if (t_enter >= t_limit) return h;
@@ -293,4 +297,10 @@ public VoxelHit voxel_march(VoxelSceneConstants v, Texture3D<float4> albedo,
         if (cell[axis] < 0 || cell[axis] >= v.dims[axis]) break;
     }
     return h;
+}
+
+public VoxelHit voxel_march(VoxelSceneConstants v, Texture3D<float4> albedo,
+                            Texture3D<float4> normals, Texture3D<float4> positions,
+                            float3 origin, float3 dir, float t_max) {
+    return voxel_march_from(v, albedo, normals, positions, origin, dir, 0.0, t_max);
 }

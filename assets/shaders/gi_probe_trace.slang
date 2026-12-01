@@ -144,9 +144,42 @@ float3 terrain_radiance(VoxelSceneConstants v, float3 p, float step) {
     return v.terrain_albedo.rgb * e;
 }
 
-// 1 when nothing solid lies within `dist` of `p` toward `dir` in level `v`.
-float visibility(VoxelSceneConstants v, float3 p, float3 dir, float dist) {
-    VoxelHit h = voxel_march(v, g_vox_albedo, g_vox_normals, g_vox_positions, p, dir, dist);
+// The first hit along a ray through the voxel cascade from level `first`
+// up to `t_max` m: each coarser level continues from where the ray left
+// the finer one (the clipmap convention), so rays leaving the fine volume
+// still meet the walls only a coarser level holds instead of the sky behind
+// them. `level` receives the level of the hit (or of the last one marched),
+// `t_out` where the ray left the coarsest level.
+VoxelHit cascade_march(int first, float3 origin, float3 dir, float t_max, out int level,
+                       out float t_out) {
+    VoxelHit h;
+    h.hit = false;
+    h.backface = false;
+    h.t = t_max;
+    h.voxel = int3(0, 0, 0);
+    h.face_normal = -dir;
+    level = first;
+    float t_min = 0.0;
+    int levels = max(g_voxels.info.x, 1);
+    for (int l = min(first, levels - 1); l < levels; ++l) {
+        VoxelSceneConstants v = g_voxels.levels[l];
+        level = l;
+        h = voxel_march_from(v, g_vox_albedo, g_vox_normals, g_vox_positions, origin, dir, t_min,
+                             t_max);
+        if (h.hit) break;
+        t_min = max(t_min, voxel_exit_distance(v, origin, dir));
+        if (t_min >= t_max) break;
+    }
+    t_out = t_min;
+    return h;
+}
+
+// 1 when nothing solid lies within `dist` of `p` toward `dir`, from level
+// `first` outward.
+float visibility(int first, float3 p, float3 dir, float dist) {
+    int level;
+    float t_out;
+    VoxelHit h = cascade_march(first, p, dir, dist, level, t_out);
     return h.hit ? 0.0 : 1.0;
 }
 
@@ -174,13 +207,14 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 dir = probe_ray_direction(c, ray);
 
     // Each probe level marches its own voxel level (twice the voxel size and
-    // extent per level, like the probes).
-    VoxelSceneConstants v = g_voxels.levels[min(probe.level, g_voxels.info.x - 1)];
-    VoxelHit h = voxel_march(v, g_vox_albedo, g_vox_normals, g_vox_positions, origin, dir, c.params.x);
+    // extent per level, like the probes), then the coarser ones.
+    int hit_level;
+    float t_exit;
+    VoxelHit h = cascade_march(probe.level, origin, dir, c.params.x, hit_level, t_exit);
+    VoxelSceneConstants v = g_voxels.levels[hit_level];
     if (!h.hit) {
         // The voxels (terrain included) cover the volume: march the
-        // terrain only beyond them.
-        float t_exit = voxel_exit_distance(v, origin, dir);
+        // terrain only beyond the coarsest level.
         float t_far;
         if (terrain_march(origin, dir, t_exit, v.voxel.x * 2.0, t_far)) {
             g_rays[out_texel] =
@@ -214,7 +248,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             sun *= sun_transmittance_above_ground(g_transmittance_lut, g_ibl_sampler,
                                                   ATMOS_VIEW_HEIGHT, ldir.y);
         }
-        irradiance += sun * ndotl * visibility(v, surface, ldir, c.params.x);
+        irradiance += sun * ndotl * visibility(hit_level, surface, ldir, c.params.x);
     }
     if (g_trace.misc.y > 0.5) {
         uint count = min(g_cluster_params.dims.w, TRACE_MAX_LIGHTS);
@@ -225,7 +259,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             float nl = dot(n, lp);
             if (nl <= 0.0) continue;
             float dist = length(g_lights[k].position_range.xyz - surface);
-            irradiance += radiance * nl * visibility(v, surface, lp, max(dist - vs, 0.0));
+            irradiance += radiance * nl * visibility(hit_level, surface, lp, max(dist - vs, 0.0));
         }
     }
     // Last frame's cache at the hit (blended to the sky at its edges).

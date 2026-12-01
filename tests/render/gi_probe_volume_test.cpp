@@ -575,6 +575,58 @@ TEST(GpuGiProbeVolume, ScrolledInProbesStartWithoutTheirSlotsHistory) {
     EXPECT_LT(lit_inside, 0.02F * lit_outside);
 }
 
+// A closed hall larger than the finest level's voxel volume (walls and
+// roof only the coarser levels hold): the finest probes' rays continue into
+// the coarser voxels where they leave their own, so they find the walls
+// instead of the sky behind them, and the hall stays dark. Three levels, so
+// the coarsest probes cover the walls (a hit beyond every level's probes
+// takes the sky as its bounce).
+TEST(GpuGiProbeVolume, RaysLeavingTheFineVoxelsSeeTheCoarserLevels) {
+    QUAT_REQUIRE_GPU(g);
+    r::GiSettings gi = test_gi();
+    gi.cascades = 3;
+    const occ::Camera cam = occ::look_at({0.0F, 3.0F, 6.0F}, {0.0F, 0.0F, 0.0F});
+    // The walls and roof lie outside the finest voxel volume, inside the
+    // second one, 2 m thick (two of its voxels).
+    const r::VoxelVolume fine = r::voxel_volume_for(r::probe_grid_around(gi, cam.position));
+    const glm::vec3 fine_hi = fine.min_corner() + glm::vec3(fine.dims) * fine.voxel_size;
+    const float w = std::max(fine_hi.x, fine_hi.z) - cam.position.x + 2.0F; // half width
+    const float h = fine_hi.y + 1.0F;                                         // roof height
+    auto scene = make_scene(*g,
+                            {{{-60.0F, -1.0F, -60.0F}, {60.0F, 0.0F, 60.0F}, 0},
+                             {{-w - 2.0F, 0.0F, -w - 2.0F}, {-w, h, w + 2.0F}, 0},
+                             {{w, 0.0F, -w - 2.0F}, {w + 2.0F, h, w + 2.0F}, 0},
+                             {{-w, 0.0F, -w - 2.0F}, {w, h, -w}, 0},
+                             {{-w, 0.0F, w}, {w, h, w + 2.0F}, 0},
+                             {{-w - 2.0F, h, -w - 2.0F}, {w + 2.0F, h + 2.0F, w + 2.0F}, 0}},
+                            {glm::vec3(0.7F)}, cam);
+    ASSERT_OK(scene);
+    const r::VoxelVolume coarse = r::voxel_volume_for(r::probe_grid_around(gi, cam.position, nullptr, 1));
+    const glm::vec3 coarse_hi = coarse.min_corner() + glm::vec3(coarse.dims) * coarse.voxel_size;
+    ASSERT_LT(w + 2.0F, std::min(coarse_hi.x, coarse_hi.z) - cam.position.x);
+    ASSERT_LT(h + 2.0F, coarse_hi.y);
+    r::DirectionalLightParams light;
+    light.direction = {0.3F, 1.0F, 0.2F, 0.0F};
+    light.color = {1.0F, 1.0F, 1.0F, 3.0F};
+    light.ambient = {0.2F, 0.2F, 0.2F, 0.0F};
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    auto on = render(*g, *passes, *scene, light, gi, 16);
+    ASSERT_OK(on);
+    r::GiSettings off = gi;
+    off.enabled = false;
+    auto flat = render(*g, *passes, *scene, light, off, 1);
+    ASSERT_OK(flat);
+    // GI replaces the flat ambient's share: compare the indirect light
+    // with it (the sun lights the floor directly in both frames).
+    const glm::vec3 p(0.0F, 0.0F, 0.0F);
+    const glm::vec3 ambient = glm::vec3(0.7F) * glm::vec3(light.ambient);
+    const glm::vec3 direct = at(flat->last, cam, p) - ambient;
+    const float ratio = luminance(at(on->last, cam, p) - direct) / luminance(ambient);
+    RecordProperty("indirect_over_sky", std::to_string(ratio));
+    EXPECT_LT(ratio, 0.1F); // the closed hall sees no sky
+}
+
 TEST(GpuGiProbeVolume, AMovedDrawRevoxelisesOnlyItsRegion) {
     QUAT_REQUIRE_GPU(g);
     const occ::Camera cam = room_camera();
