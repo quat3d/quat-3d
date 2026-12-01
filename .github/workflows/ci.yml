@@ -21,10 +21,11 @@ name: CI
 # check names stay the same in both: Windows, macOS and quat-mcp switch with
 # step conditions; on Linux the full tier runs parallel jobs (#270) that the
 # `linux` job, holding the required name, sums up (see linux-build below):
-# - pull_request: the build and CPU tests on every OS, a GPU smoke subset on
-#   Linux (ctest label gpu-smoke, tests/CMakeLists.txt), and the screenshots
-#   and capture checks only when the PR touches something that can change a
-#   frame (`render`); quat-mcp only when it is affected (`rust`).
+# - pull_request: the build and CPU tests on Linux and Windows, a GPU smoke
+#   subset on Linux (ctest label gpu-smoke, tests/CMakeLists.txt), and the
+#   screenshots and capture checks only when the PR touches something that
+#   can change a frame (`render`); macOS only when the PR touches something
+#   macOS-specific (`macos`); quat-mcp only when it is affected (`rust`).
 # - merge_group, push and workflow_dispatch: everything, including the whole
 #   GPU suite on Linux and Windows, every screenshot, the determinism render
 #   and the informational MoltenVK GPU runs. A PR labelled `ci:full` gets this
@@ -94,6 +95,7 @@ jobs:
       code: ${{ steps.classify.outputs.code }}
       render: ${{ steps.classify.outputs.render }}
       rust: ${{ steps.classify.outputs.rust }}
+      macos: ${{ steps.classify.outputs.macos }}
       full: ${{ steps.classify.outputs.full }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,7 +113,7 @@ jobs:
           scripts/ci-changes.sh --self-test
           scripts/ci-full-rerun.sh --self-test
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            printf 'code=true\nrender=true\nrust=true\nfull=true\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrender=true\nrust=true\nmacos=true\nfull=true\n' >> "$GITHUB_OUTPUT"
             echo "$GITHUB_EVENT_NAME run: full tier"
             exit 0
           fi
@@ -1033,10 +1035,18 @@ jobs:
             build/windows-release/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: ignore
 
+  # On a pull request the macOS job runs only when the PR touches something
+  # that builds or behaves differently on macOS (`macos`, scripts/ci-changes.sh)
+  # or is labelled ci:full; a skipped job reports success under the required
+  # name, as for a docs-only PR. The merge queue, master and manual runs
+  # always run it. The plan has 5 concurrent macOS runners, and GitHub
+  # cancels jobs it cannot place, which drops PRs from the merge queue.
   macos:
     name: macOS (Apple clang, MoltenVK)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
+      (needs.changes.outputs.full != 'false' || needs.changes.outputs.macos != 'false') }}
     runs-on: macos-15
     timeout-minutes: 180
     steps:

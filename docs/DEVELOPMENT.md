@@ -438,7 +438,7 @@ are step conditions inside the job.
 |---|---|---|
 | Linux | build; every test without a GPU label; the GPU smoke subset (`gpu-smoke`); the no-editor build; screenshots + capture checks **only if the PR can change a frame** | build; every test, including the whole GPU suite; the no-editor build; screenshots, capture checks, determinism render |
 | Windows | build; CPU tests; SDK | + GPU tests on lavapipe |
-| macOS | build; CPU tests; SDK; MSL check | + the informational MoltenVK GPU runs |
+| macOS | build; CPU tests; SDK; MSL check, **only if the PR touches something macOS-specific** | + the informational MoltenVK GPU runs (always) |
 | quat-mcp | **only if the PR changes something quat-mcp reads** | always |
 | Publish screenshots | when the Linux job rendered (same-repository PRs only) | pushes only |
 
@@ -479,6 +479,21 @@ dependency change builds the ports in `linux-build`, `linux-tests` and
 runner minutes triple for that run. Every Linux job that builds, tests or
 renders has the Windows and macOS timeout (180 min): a job killed by its
 timeout reads "cancelled" and silently drops a PR from the merge queue.
+
+**macOS on pull requests.** The plan allows 5 concurrent macOS jobs,
+and every PR and merge-queue run used to need one; GitHub cancels a job
+it cannot place ("not acquired by Runner"), which drops a PR from the
+merge queue. A PR now runs the macOS job only when `scripts/ci-changes.sh`
+answers `macos=true`: the RHI and app layer (`src/rhi/**`,
+`include/engine/rhi/**`, `src/app/**` and their tests), shaders and
+`cmake/CompileShaders.cmake` (the MSL check), any CMake file, preset,
+triplet, vcpkg manifest or port, the sources with platform branches
+(sockets, child processes, file durability, stderr capture, the SDL3 ImGui
+backend), macOS packaging, and CI's own definition and the scripts the
+macOS job runs. Otherwise the job skips, which reports success under the
+required name. Renderer and gameplay C++ wait for the merge queue: Linux
+builds it with the same libc++. `ci:full`, the merge queue, master pushes
+and manual runs always run macOS.
 
 **Pinned downloads come from the cache (#348).** GitHub's release CDN
 and the runner's apt mirror failed about eight jobs in one day (HTTP 618
