@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include <entt/entity/registry.hpp>
 #include <glm/glm.hpp>
@@ -13,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/asset/asset_manager.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/gltf_loader.hpp"
 #include "engine/scene/scene.hpp"
@@ -138,6 +140,50 @@ TEST(GpuSceneIoAnimation, FilesSavedBeforeModelRootsStillAnimateTheirSkins) {
         expect_mat_near(sm.joint_matrices[j],
                         globals[static_cast<std::size_t>(node)] * b.inverse_binds[j], 2e-3F);
     }
+}
+
+// #302: the morph demo scene (assets/scenes/morph_birds.json, written by
+// hand) stores no morph_weights: the wings get the glTF's default weights on
+// load, and each bird's saved Animator time sets its own flap phase.
+TEST(GpuSceneIoAnimation, MorphSceneWingsFlapFromTheirSavedPhase) {
+    QUAT_REQUIRE_GPU(g);
+    engine::asset::AssetManager assets;
+    s::Scene scene;
+    const auto file = engine::core::path_from_utf8(QUAT_PROJECT_ROOT) / "assets/scenes/morph_birds.json";
+    ASSERT_OK(s::load_scene(scene, file, g->allocator, g->transfer, assets));
+    auto& r = scene.registry();
+    std::vector<entt::entity> wings;
+    for (auto [e, n] : r.view<s::Name>().each()) {
+        if (n.value == "Wings") wings.push_back(e);
+    }
+    ASSERT_EQ(wings.size(), 3U);
+    for (const entt::entity w : wings) {
+        ASSERT_TRUE(r.all_of<s::MorphWeights>(w));
+        EXPECT_EQ(r.get<s::MorphWeights>(w).weights, (std::vector<float>{0.0F, 0.0F}));
+        const auto& mr = r.get<s::MeshRenderer>(w);
+        ASSERT_TRUE(mr.mesh.valid() && mr.mesh.is_loaded());
+        EXPECT_TRUE(mr.mesh->morphed()) << "the targets reached the GPU mesh";
+    }
+    EXPECT_EQ(r.view<s::Animator>().size(), 3U);
+
+    // Saved times 0, 0.2 and 0.4 s of a 0.8 s beat: after 2 s, the first bird
+    // is at 0.4 (wings down), the third at 0.0 (wings up).
+    s::animation_system(r, 2.0F);
+    std::vector<std::vector<float>> by_bird;
+    for (const char* bird : {"Bird 1", "Bird 3"}) {
+        const entt::entity root = by_name(scene, bird);
+        ASSERT_TRUE(root != entt::null) << bird;
+        for (const entt::entity w : wings) {
+            for (entt::entity p = w; p != entt::null;) {
+                if (p == root) by_bird.push_back(r.get<s::MorphWeights>(w).weights);
+                const auto* parent = r.try_get<s::Parent>(p);
+                p = parent != nullptr ? parent->entity : entt::null;
+            }
+        }
+    }
+    ASSERT_EQ(by_bird.size(), 2U);
+    EXPECT_NEAR(by_bird[0][1], 1.0F, 1e-4F) << "Bird 1: down";
+    EXPECT_NEAR(by_bird[1][0], 1.0F, 1e-4F) << "Bird 3: up";
 }
 
 } // namespace
