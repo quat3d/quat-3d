@@ -171,6 +171,9 @@ declare -A CAPTURE_CHECKS=(
   # PR #285: the floor next to the red wall takes its bounced colour (the
   # visual QA measured a neutral rgb(122,119,128) there).
   [gi-room]="--red-excess 0.10,0.72,0.28,0.85,10"
+  # Rain water stands in the foreground hollow and the grass gives way to it
+  # (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it.
+  [season-spring]="--standing-water 0.0,0.80,0.36,0.98,0.25"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")

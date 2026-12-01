@@ -34,6 +34,15 @@ struct CameraMatrices;
 
 namespace quat::app {
 
+// What the grass needs to give way to standing water (R14.1, #255): the
+// weather's puddle water level and the rain-occlusion map the lighting pass
+// holds the water down with (covered ground stays dry).
+struct GrassWater {
+    float                                puddle_level = 0.0F;
+    engine::rhi::ResourceHandle          rain_occlusion{};
+    engine::weather::RainOcclusionFrame  rain_frame{};
+};
+
 // The settings of the scene's grass field: the first Grass entity's.
 [[nodiscard]] std::optional<engine::renderer::GrassSettings>
 active_grass(const entt::registry& registry);
@@ -50,7 +59,8 @@ public:
     // in flight (its previous use has finished); `draw_view_proj` the frame's
     // jittered view-projection (culling uses camera.view_proj); `terrain`
     // null when no terrain is present; `dt` advances the flutter clock;
-    // `wind` is the frame's global wind field (R13.1).
+    // `wind` is the frame's global wind field (R13.1); `water` the standing
+    // water the blades give way to (R14.1).
     void add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t slot,
                       const entt::registry& registry,
                       const engine::renderer::GBufferTargets& gbuffer, VkExtent2D extent,
@@ -58,7 +68,8 @@ public:
                       const engine::scene::CameraMatrices& camera,
                       const engine::renderer::TerrainPass* terrain,
                       const glm::vec3& terrain_anchor, float dt,
-                      const engine::renderer::WindFieldOutput& wind = {});
+                      const engine::renderer::WindFieldOutput& wind = {},
+                      const GrassWater& water = {});
 
 private:
     const engine::rhi::Device&          device_;

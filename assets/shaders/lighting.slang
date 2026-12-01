@@ -14,11 +14,18 @@
 // normals for the diffuse irradiance lookup, multi-bounce, and cone-based
 // specular occlusion (lib/occlusion.slang). Resource bindings come from
 // reflection (no explicit indices); per-frame values are in g_frame.
-// R13.1: each pixel's surface passes through the weather's layers
-// (lib/weather_surface.slang: wet surfaces + puddles, then snow) before it is
-// shaded, and the sun is also shadowed by the cloud layer above the point
-// (one bilinear fetch of the cloud shadow map, CloudShadowPass), composed with
-// the CSM and contact shadows. Without weather neither applies.
+// R13.1: each pixel's surface passes through the weather's snow layer
+// (lib/weather_surface.slang) before it is shaded, and the sun is also
+// shadowed by the cloud layer above the point (one bilinear fetch of the
+// cloud shadow map, CloudShadowPass), composed with the CSM and contact
+// shadows. Without weather neither applies.
+// R14.1: wet surfaces and standing water are already in the GBuffer
+// (weather_gbuffer.slang wrote them before GTAO and SSR), so this pass applies
+// only the snow layer; it reads the share of standing water (g_water) for
+// water's reflectance and for its specular occlusion: the water is a plane
+// above the ground, so GTAO's cone test (a step for a near-mirror lobe) and
+// the depth normal's horizon (which flips at grass-blade silhouettes) give
+// way to an occlusion that suits a mirror.
 // R21: energy-conserving specular (lib/brdf_energy.slang: Fdez-Aguera
 // multiple scattering for the environment, Kulla-Conty compensation for
 // punctual lights), horizon occlusion of normal-mapped reflections against
@@ -35,6 +42,7 @@ import sky;
 import pbr; // pbr_punctual_alpha
 import hdr; // hdr_store
 import weather_surface;
+import depth_normal; // world_from_depth_cols, depth_geometric_normal
 import cloud_shadow_common;
 import brdf_energy;
 import diffuse_transmission; // thin-surface translucency (emissive.a)
@@ -50,7 +58,7 @@ static const float SKY_LUT_BRIGHTNESS = 8.0;
 // match prefilter_mip_count in ibl_pass.cpp.
 static const float PREFILTER_MAX_LOD = 4.0;
 
-// Per-frame values (std140, 464 bytes; LightingConstants in lighting_pass.cpp).
+// Per-frame values (std140, 480 bytes; LightingConstants in lighting_pass.cpp).
 // Matrices are glm columns (applied with mul_cols).
 struct LightingConstants {
     float4 inv_view_proj[4]; // clip -> world (jittered), reconstructs positions
@@ -64,7 +72,8 @@ struct LightingConstants {
     float4 csm_misc;         // x debug cascades, y noise offset (frame), zw depth -> view (A, B)
     float4 contact;          // x intensity (0 = off), y length m, z steps, w thickness m
     float4 ao;               // x GTAO on, y bent normals, z specular occlusion, w multi-bounce
-    float4 weather;          // x wetness, y puddle water level, z snow amount, w snowline m
+    float4 snow;             // x snow amount, y snowline m, zw unused
+    float4 water;            // x g_water bound (R14.1: the weather GBuffer pass ran), yzw unused
     float4 weather_b;        // x cloud shadow map bound, y sky-view LUT view radius (km; R27.4), zw unused
     float4 cloud_shadow_u;   // CloudShadowProjection of g_cloud_shadow
     float4 cloud_shadow_v;
@@ -133,6 +142,8 @@ ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
 Texture2D                     g_gi_irradiance;
 Texture2D                     g_gi_visibility;
 Texture2D                     g_gi_probe_data;
+// R14.1: the share of standing water (WeatherGBufferPass; read when water.x > 0.5).
+Texture2D                     g_water;
 
 // Lightning: the lit cloud deck's light at full flash (HDR units, bluish).
 static const float3 FLASH_LIGHT = float3(2.2, 2.4, 3.0);
@@ -225,45 +236,17 @@ float3 gi_irradiance(float3 world_pos, float3 n, float3 view_dir, float3 fallbac
     return gi_sample(world_pos, n, view_dir, fallback).irradiance;
 }
 
-// Reconstruct world position from the pixel's screen UV + sampled depth. The
-// inverse of the same view_proj used to rasterise (which already carries the
-// Vulkan clip-space Y flip), so no manual flip here.
+// World position of a pixel from its depth (lib/depth_normal.slang).
 float3 world_from_depth(int2 coord, uint width, uint height, float depth) {
-    float2 uv  = (float2(coord) + 0.5) / float2(width, height);
-    float2 ndc = uv * 2.0 - 1.0;
-    float4 clip = float4(ndc, depth, 1.0);
-    float4 world = mul_cols(g_frame.inv_view_proj, clip);
-    return world.xyz / world.w;
+    return world_from_depth_cols(g_frame.inv_view_proj, coord, uint2(width, height), depth);
 }
 
 // R21: the geometric (unperturbed) normal from the depth buffer, for horizon
-// occlusion. Each axis takes the neighbour whose depth is closer to this
-// pixel's (no smearing across silhouettes; the screen edge uses the inner
-// side), and the result faces the viewer. Falls back to `shading_n`.
+// occlusion (lib/depth_normal.slang). Falls back to `shading_n`.
 float3 geometric_normal(int2 coord, uint width, uint height, float depth, float3 p, float3 v,
                         float3 shading_n) {
-    int2 last = int2(int(width), int(height)) - 1;
-    int2 cl = int2(max(coord.x - 1, 0), coord.y);
-    int2 cr = int2(min(coord.x + 1, last.x), coord.y);
-    int2 cu = int2(coord.x, max(coord.y - 1, 0));
-    int2 cd = int2(coord.x, min(coord.y + 1, last.y));
-    float dl = g_depth.Load(int3(cl, 0)).r;
-    float dr = g_depth.Load(int3(cr, 0)).r;
-    float du = g_depth.Load(int3(cu, 0)).r;
-    float dd = g_depth.Load(int3(cd, 0)).r;
-    bool right = coord.x == 0 || (coord.x < last.x && abs(dr - depth) < abs(dl - depth));
-    bool down = coord.y == 0 || (coord.y < last.y && abs(dd - depth) < abs(du - depth));
-    float3 px = right ? world_from_depth(cr, width, height, dr) - p
-                      : p - world_from_depth(cl, width, height, dl);
-    float3 py = down ? world_from_depth(cd, width, height, dd) - p
-                     : p - world_from_depth(cu, width, height, du);
-    float3 ng = cross(px, py);
-    float len = length(ng);
-    if (!(len > 1e-12)) {
-        return shading_n;
-    }
-    ng /= len;
-    return dot(ng, v) < 0.0 ? -ng : ng;
+    return depth_geometric_normal(g_depth, g_frame.inv_view_proj, coord, uint2(width, height),
+                                  depth, p, v, shading_n);
 }
 
 // GGX / Trowbridge-Reitz normal distribution. `a` = roughness^2.
@@ -468,7 +451,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 world_pos = world_from_depth(coord, width, height, depth);
     float3 v = normalize(g_frame.camera_pos.xyz - world_pos);
 
-    // Weather layers over the GBuffer surface (R13.1): wet, then snow.
+    // Weather layers over the GBuffer surface (R13.1): the wet layer is
+    // already in the GBuffer (R14.1, weather_gbuffer.slang); snow lies over it.
     ShadingSurface surface;
     surface.albedo = albedo.rgb;
     surface.normal = oct_decode(enc);
@@ -478,22 +462,19 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     surface.transmission = saturate(emission.a);
     surface.hidden = 0.0;
     surface.hidden_lift = 0.0;
-    // R13.2: under cover in the rain-occlusion map the surface stays dry and
-    // bare (a porch, the ground under a tree).
+    surface.water = g_frame.water.x > 0.5 ? g_water.Load(int3(coord, 0)).r : 0.0;
+    // Still water's dielectric reflectance (the GBuffer has no f0 channel).
+    surface.dielectric_f0 = lerp(surface.dielectric_f0, WATER_F0, surface.water);
+    // R13.2: under cover in the rain-occlusion map the surface stays bare (a
+    // porch, the ground under a tree).
     float exposure = 1.0;
     if (g_frame.rain_misc.x > 0.5) {
         exposure = rain_exposure(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
                                  g_frame.rain_v, g_frame.rain_fall, world_pos, surface.normal);
     }
-    WetLayer wet;
-    wet.wetness = g_frame.weather.x * exposure;
-    wet.water = g_frame.weather.y * exposure;
-    wet.ripples = g_frame.rain_misc.y * exposure;
-    wet.time = g_frame.rain_misc.z;
-    apply_surface_layer(wet, surface, world_pos);
     SnowLayer snow;
-    snow.amount = g_frame.weather.z * exposure;
-    snow.snowline = g_frame.weather.w;
+    snow.amount = g_frame.snow.x * exposure;
+    snow.snowline = g_frame.snow.y;
     snow.bed_height = NO_SNOW_BED;
     if (g_frame.rain_misc.x > 0.5 && snow.amount > 0.0) {
         snow.bed_height = snow_bed_height(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
@@ -593,13 +574,23 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         specular_occ = visibility;
         if (g_frame.ao.z > 0.5) {
             float3 r = reflect(-v, n);
-            specular_occ = min(occlusion, gtao_specular_occlusion(bent, ao.a, r, roughness));
+            float cone = gtao_specular_occlusion(bent, ao.a, r, roughness);
+            // R14.1: on standing water the cone test degenerates: at roughness
+            // 0.03 the lobe is a ~4 degree cone and the result steps between
+            // 0 and 1 on ordinary GTAO noise at grazing reflections (black
+            // speckles). Water takes the visibility-based specular occlusion
+            // of Lagarde & de Rousiers instead; its on-screen occluders come
+            // from the screen-space reflections.
+            float water_so = specular_occlusion_from_visibility(ndotv, ao.a, roughness);
+            specular_occ = min(occlusion, lerp(cone, water_so, surface.water));
         }
     }
     if (g_frame.direction.w > 0.5) {
         if (g_frame.realism.y > 0.5) {
             float3 ng = geometric_normal(coord, width, height, depth, world_pos, v, n);
-            ng = normalize(lerp(ng, n, surface.hidden)); // R13.2: the snow surface's
+            // R13.2: the snow surface's; R14.1: the water plane's, not the
+            // ground's or a grass blade's silhouette under it.
+            ng = normalize(lerp(ng, n, max(surface.hidden, surface.water)));
             specular_occ *= horizon_occlusion(reflect(-v, n), ng);
         }
         float4 reflection = g_frame.realism.z > 0.5 ? g_reflections.Load(int3(coord, 0))

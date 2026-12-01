@@ -57,6 +57,7 @@
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/managed_pipeline.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "engine/weather/rain_occlusion.hpp"
 
 namespace engine::rhi {
 class Device;
@@ -86,6 +87,15 @@ struct GrassFrame {
     // Projection scale for the pixel-footprint LOD: render height / (2 tan(fov_y / 2)),
     // i.e. pixels per metre at 1 m. 0 disables it (orthographic views, tests).
     float pixels_per_metre = 0.0F;
+    // R14.1 (#255): the weather's puddle water level
+    // (WeatherSurfaces::puddle_level; 0 = no standing water). Blades give way
+    // where the lighting pass draws puddles (lib/standing_water.slang).
+    float puddle_level = 0.0F;
+    // The rain-occlusion map (R13.2; RainOcclusionPass) and its frame: no
+    // water stands on covered ground, so the grass there stays. Invalid: all
+    // ground is open.
+    rhi::ResourceHandle        rain_occlusion{};
+    weather::RainOcclusionFrame rain_frame{};
 };
 
 // Pixels per metre at 1 m for a Vulkan perspective `projection` rendered
@@ -176,6 +186,8 @@ private:
         rhi::ImageView                 flat_height_view;
         rhi::GpuImage                  unpainted; // 1x1 RGBA8 full grass mask (G19.1)
         rhi::ImageView                 unpainted_view;
+        rhi::GpuImage                  flat_dry; // 1x1 RGBA8 flat, dry attributes (R14.1)
+        rhi::ImageView                 flat_dry_view;
         rhi::GpuImage                  calm_wind; // 1x1 zero wind for frames without a field
         rhi::ImageView                 calm_wind_view;
         rhi::GpuImage                  no_albedo; // 1x1 RGBA8 stand-in without a GBuffer
@@ -188,7 +200,7 @@ private:
     [[nodiscard]] std::expected<void, core::Error> create_pipelines(rhi::PipelineCache& cache,
                                                                     const std::string& dir);
     void add_ground_cover(rhi::RenderGraph& graph, Slot& slot, const GBufferTargets& gbuffer,
-                          VkExtent2D extent);
+                          VkExtent2D extent, rhi::ResourceHandle rain_map);
     void add_draw(rhi::RenderGraph& graph, Slot& slot, const GBufferTargets& gbuffer,
                   VkExtent2D extent, const GrassFrame& frame, const GrassOutput& out);
 
