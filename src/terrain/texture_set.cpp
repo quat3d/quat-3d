@@ -474,9 +474,11 @@ TextureSetState texture_set_state(const std::filesystem::path& folder) {
     std::error_code ec;
     if (!fs::is_directory(folder, ec)) return TextureSetState::missing;
     if (!has_cooked_texture_set(folder)) return TextureSetState::uncooked;
-    // Sources only matter where they exist (built-in and packaged sets hold
-    // the cooked files only).
-    bool sources = fs::exists(folder / std::string(texture_set_config_file), ec);
+    // Sources only matter where they exist: built-in and packaged sets, and
+    // project sets whose images are not checked in (gitignored, a downloaded
+    // release), hold the cooked files and at most a terrain_set.json. Only
+    // source images make a set re-cookable.
+    bool sources = false;
     for (fs::directory_iterator it(folder, ec), end; !sources && !ec && it != end; it.increment(ec)) {
         sources = it->is_regular_file(ec) && is_image(it->path());
     }

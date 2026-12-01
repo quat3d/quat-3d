@@ -274,8 +274,14 @@ TEST_F(TerrainTextureSet, CookStampDecidesTheState) {
     }
     EXPECT_EQ(t::texture_set_state(root / "assets/packaged"), t::TextureSetState::cooked);
     EXPECT_TRUE(t::has_cooked_texture_set(root / "assets/packaged"));
+    // ... also with its terrain_set.json but no source images (sources
+    // gitignored, a downloaded release): nothing to re-cook it from.
+    std::ofstream(root / "assets/packaged/terrain_set.json") << R"({"size": 512})";
+    std::ofstream(root / "assets/packaged/LICENSE.md") << "CC0";
+    EXPECT_EQ(t::texture_set_state(root / "assets/packaged"), t::TextureSetState::cooked);
     fs::remove(root / "assets/packaged/normal.ktx2");
     EXPECT_FALSE(t::has_cooked_texture_set(root / "assets/packaged"));
+    EXPECT_EQ(t::texture_set_state(root / "assets/packaged"), t::TextureSetState::uncooked);
 }
 
 TEST_F(TerrainTextureSet, ListsProjectSets) {

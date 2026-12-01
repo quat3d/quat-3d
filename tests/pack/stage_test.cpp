@@ -278,6 +278,16 @@ TEST_F(StageTerrainSets, ShipsBuiltInAndProjectSetsWithLicences) {
     ASSERT_NE(it, m->files.end());
     EXPECT_EQ(it->kind, project::FileKind::terrain_set);
 
+    // A project set shipped cooked, without its source images (gitignored):
+    // staged as is, not re-cooked from nothing.
+    for (const char* f : {"moss_diff.png", "moss_nor_gl.png"}) {
+        fs::remove(game.path() / "assets/ground/moss" / f);
+    }
+    game.write("assets/ground/moss/terrain_set.json", R"({"size": 512})");
+    o.data_dir = out.path() / "data0";
+    ASSERT_OK(engine::pack::stage_game_data(o));
+    EXPECT_EQ(out.read("data0/assets/ground/moss/packed.ktx2"), "moss packed.ktx2");
+
     // An incomplete copy of a built-in set in the game (here only its
     // licence) does not count, as at runtime (has_cooked_texture_set).
     game.write("assets/terrain/sets/rock/LICENSE.md", "own");

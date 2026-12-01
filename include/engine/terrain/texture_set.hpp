@@ -132,10 +132,11 @@ enum class TextureSetState : std::uint8_t {
 };
 [[nodiscard]] std::string_view to_string(TextureSetState state);
 
-// The cooked state of the set in `folder`. A folder with sources (images or
-// terrain_set.json) is cooked when its cook-stamp matches
-// texture_set_stamp of its current sources; one with only cooked files (a
-// built-in or packaged set) is cooked when all three exist. Reads no image.
+// The cooked state of the set in `folder`. A folder with source images is
+// cooked when its cook-stamp matches texture_set_stamp of its current
+// sources; one without (a built-in or packaged set, or a project set whose
+// images are not checked in, terrain_set.json or not) is cooked when all
+// three cooked files exist. Reads no image.
 [[nodiscard]] TextureSetState texture_set_state(const std::filesystem::path& folder);
 
 // Project sets under <project_root>/assets: folders holding a
