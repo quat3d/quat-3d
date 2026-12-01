@@ -525,6 +525,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## C++ in this codebase
 
+- **A legacy ImGui renderer needs the atlas built before `NewFrame`** (#320, PR #323). With Dear ImGui ≥ 1.92 and no `ImGuiBackendFlags_RendererHasTextures`, `NewFrame` locks the atlas, and an unbuilt atlas gives a null `ImFontBaked`. Release builds crash on the first text; debug builds assert. Rule: whoever rebuilds fonts builds the atlas in the same call. A renderer re-upload later in the frame is too late. Moving to dynamic fonts is #339.
+- **Reproduce UI crashes headlessly at the ImGui version vcpkg resolves** (#323). Read the version from `ports/imgui/vcpkg.json` at the `builtin-baseline` (raw.githubusercontent.com is reachable) and clone `v<ver>-docking`. ImGui's `master` and `docking` heads are a minor version ahead and behave differently.
+
 - **An sRGB attachment decides the blending space, and ImGui's is gamma**
   (#92). Linearising ImGui's vertex colours round-tripped flat colours but
   blended glyph coverage in linear space: black text on white topped out at
@@ -1136,4 +1139,4 @@ the queue is empty, or land them first and only then start the others' CI.
 - **Holding a local master merge conflicts with workers' stop hooks,** and backup-branch pushes are refused. → Record the held resolutions in the PR body; with the merge queue, PRs rarely need to pre-merge master.
 - **Never `git stash -- <paths>` during an uncommitted merge;** it drops the merge state.
 
-- **A hung queue job holds its group for 3 hours (2026-12-01).** Queue run 46699580553's "Linux no-editor build" usually takes minutes, but it hung until the 3 h job timeout. The clang+libc++ gate then failed ("linux-noeditor: cancelled") and dropped #323 from the queue a 4th time. Rule: a queue job running far past its usual time is a hang; the owner cancels the run, because sessions are denied. Give long-normal jobs a `timeout-minutes` near 2× their p95, so a hang fails fast instead of holding a runner for 3 h (follow-up for ci.yml).
+- **A hung queue job holds its group for 3 hours (2026-12-01).** Queue run 46699580553's "Linux no-editor build" usually takes minutes, but it hung until the 3 h job timeout. The clang+libc++ gate then failed ("linux-noeditor: cancelled") and dropped #323 from the queue a 4th time. Rule: a queue job running far past its usual time is a hang; since 2026-12-01 21:36 the orchestrator may cancel superseded runs (owner's permission; see STATUS). Every job gets a `timeout-minutes` near 2× its p95 (#360, in #357), so a hang fails fast instead of holding a runner for 3 h.

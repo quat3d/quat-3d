@@ -47,6 +47,7 @@ Decisions already made:
 ## Merged since v0.3.0 (2026-11-30)
 
 - 2026-12-01 18:50: #340, the pinned, checksummed vcpkg-tool fetch (closes #308). It was the first merge after a 5-hour runner stall.
+- 2026-12-01 22:08: #323, the macOS editor crash when moving between displays (closes #320). Owner: the 2-minute manual Mac check is in the PR body. Follow-up #339.
 - 2026-12-01 ~20:45: #318, fog cluster binning + IBL reflected bindings (#212 parts 2–3, ticks R13.3).
 - 2026-12-01 ~20:30: #315, glTF animation fixes (#301 skin hierarchy, #302 morph part, #300); #313, terrain texture sets (#187 + #295). #352 (morph targets) retargets to master.
 - 2026-12-01 19:52: #292, R14.1 wet ground (puddles, wet albedo/roughness, the wet normal in its own target). Follow-up #347.
@@ -91,7 +92,6 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 | #314 | G15.2 follow camera (#309) | Review: 2 blockers (camera behind thin walls; no target→pivot cast). Worker fixing. |
 | #316 | Clouds look pass (#157/#223/#246/#310, folds #341/#343) | Two-stream multiple scattering. d78153fd added the reflected stream: cumulus have shaded bases and form again, night clouds are dark grey, the rain deck is grey (sheet sent to the owner 19:35). 733de255 adds the Eddington closure and crisper edges; CI pending. Reviewer re-reviewing bc316292..733de255. Cost follow-up #351. |
 | #322 | S10 look-target CI (#321) | Review: 2 blockers (the speckle metric misses #310; ocean rows need targets) and 5 fixes. Worker fixing. |
-| #323 | #320 macOS editor crash on display move | Review clean (crash reproduced against ImGui 1.92.8). **Queued** (auto-merge) at 3bd56094; renders = 8784cd9b (editor fps text + #319). |
 | #340 | #308 CI: pinned and checksummed vcpkg-tool download on every OS | Draft; CI running. Land first: the curl-618 flake failed 5+ jobs today. |
 | #342 | #338 FBX import (ufbx) + declared commercial licences | Re-review clean at c051be57 (packaging option A: models and their textures ship cooked, loose images and audio in runtime format, sources never; KTX2 for loose images is #354). Queue when CI on c051be57 is green. |
 | #349 | #348 CI tool cache + owner-approved macOS PR tier | Re-review clean at 0bc3c924 (the fetch-pinned self-test was blocking, now fixed; macOS path list covers every `__APPLE__` hit). Queue when CI is green. |
@@ -174,7 +174,7 @@ Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement c
 
   Owner (2026-12-01) approved lighter macOS work on PRs: the macOS job runs on a PR only for macOS-relevant paths, and always in the merge queue and on master (added to PR #349 with the #348 tool cache; verify on the first renderer-only PR run after it lands). The queue-concurrency setting and a self-hosted M2 runner are still the owner's to do.
   Workers were told to push only when they need a CI result. #348 (cache pinned tools) cuts per-run downloads and the HTTP 618 failures.
-- **2026-12-01 19:52:** #292 (R14.1 wet ground) merged; #314, #322 and #285 were told to merge master. **Queued at 21:15:** #323 (re-queued 20:49 after macOS capacity drop #4; queue run 46699580553's no-editor job had hung to the 3 h limit, filed #360), #349 (queued 20:52). **Windows test hang #361 (high):** engine_tests_cpu hangs right after the ACL clip-compression tests, intermittently (#313 at 13:33, #285 at 20:42); worker `session_015P3uaMfPWoNkUcgpktf2ZQ`. Re-run Windows on a PR when it shows that signature. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Those obsolete queue builds finished on their own by 21:35 (the orchestrator may now cancel superseded runs; see Standing instructions). **Ready behind them:**
+- **2026-12-01 19:52:** #292 (R14.1 wet ground) merged; #314, #322 and #285 were told to merge master. **Queued at 22:10:** #349 (queued 20:52). #323 merged 22:08 after 4 macOS-capacity drops. **Windows test hang #361 (high):** engine_tests_cpu hangs right after the ACL clip-compression tests, intermittently (#313 at 13:33, #285 at 20:42); worker `session_015P3uaMfPWoNkUcgpktf2ZQ`. Re-run Windows on a PR when it shows that signature. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Those obsolete queue builds finished on their own by 21:35 (the orchestrator may now cancel superseded runs; see Standing instructions). **Ready behind them:**
   - #314 (merges master after #292; it conflicts in `scripts/ci-screenshots.sh`);
   - #313 and #322 (CI);
   - #315 (CI on c0daff56).
