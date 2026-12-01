@@ -55,19 +55,19 @@ TEST(CloudDetail, LodFollowsTheFootprint) {
 TEST(CloudDetail, MipsAreBoxMeansEndingInTheMean) {
     // A 4^3 volume with known texels: each 2x2x2 block of level 0 averages
     // into one texel of level 1.
-    std::vector<glm::u8vec4> v(64);
+    std::vector<cn::Texel> v(64);
     for (std::uint32_t i = 0; i < v.size(); ++i) {
-        v[i] = glm::u8vec4(static_cast<std::uint8_t>(i * 4), 255 - i, (i % 2) * 255, 255);
+        v[i] = cn::Texel(i * 1000U, 65535U - i, (i % 2U) * 65535U, 65535U);
     }
-    const std::vector<glm::u8vec4> m1 = cn::downsample_volume(v, 4);
+    const std::vector<cn::Texel> m1 = cn::downsample_volume(v, 4);
     ASSERT_EQ(m1.size(), 8U);
     // Texel (0, 0, 0) of level 1 covers x, y, z in {0, 1}: indices
     // 0, 1, 4, 5, 16, 17, 20, 21.
     float red = 0.0F;
     for (const std::uint32_t i : {0U, 1U, 4U, 5U, 16U, 17U, 20U, 21U}) red += v[i].r;
-    EXPECT_EQ(m1[0].r, cn::to_unorm8(red / 8.0F / 255.0F));
-    EXPECT_EQ(m1[0].b, cn::to_unorm8(0.5F)); // alternating 0 / 255
-    EXPECT_EQ(m1[0].a, 255);
+    EXPECT_EQ(m1[0].r, cn::to_unorm16(red / 8.0F / cn::k_texel_max));
+    EXPECT_EQ(m1[0].b, cn::to_unorm16(0.5F)); // alternating 0 / 65535
+    EXPECT_EQ(m1[0].a, 65535);
 
     // The CPU bake's chain: one level per halving, the last a single texel
     // within a quantisation step per level of the full volume's mean.
@@ -78,9 +78,9 @@ TEST(CloudDetail, MipsAreBoxMeansEndingInTheMean) {
         EXPECT_EQ(baked.detail_mips[m - 1].size(), static_cast<std::size_t>(e) * e * e);
     }
     glm::dvec4 mean(0.0);
-    for (const glm::u8vec4& t : baked.detail) mean += glm::dvec4(t);
+    for (const cn::Texel& t : baked.detail) mean += glm::dvec4(t);
     mean /= static_cast<double>(baked.detail.size());
-    const glm::u8vec4 last = baked.detail_mips.back()[0];
+    const cn::Texel last = baked.detail_mips.back()[0];
     for (int c = 0; c < 3; ++c) {
         EXPECT_NEAR(last[c], mean[c], static_cast<double>(cn::k_detail_mips)) << "channel " << c;
     }
@@ -92,7 +92,7 @@ TEST(CloudDetail, MipsAreBoxMeansEndingInTheMean) {
     const glm::vec4 between = cn::sample_detail(baked, uvw, 2.25F);
     for (int c = 0; c < 4; ++c) EXPECT_NEAR(between[c], l2[c] * 0.75F + l3[c] * 0.25F, 1e-5F);
     const glm::vec4 far = cn::sample_detail(baked, uvw, 99.0F);
-    EXPECT_NEAR(far.r, static_cast<float>(last.r) / 255.0F, 1e-5F);
+    EXPECT_NEAR(far.r, static_cast<float>(last.r) / cn::k_texel_max, 1e-5F);
 }
 
 TEST(CloudAmbient, TransmittanceIsOneAtAnEdgeAndFallsWithDepth) {

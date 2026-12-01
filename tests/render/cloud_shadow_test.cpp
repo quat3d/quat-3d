@@ -171,8 +171,11 @@ TEST(GpuCloudShadow, MapMatchesTheCpuReference) {
             hi = std::max(hi, ref);
         }
     }
-    // Precision. Vulkan does not require filtered UNORM8 texels to keep more
-    // precision than the format, and lavapipe filters them at 8 bits: its
+    // Precision. Vulkan does not require filtered texels to keep more
+    // precision than 8 bits, and lavapipe filtered the UNORM8 noise this
+    // map was first built on at 8 bits (the noise is UNORM16 since #223, and
+    // lavapipe's error here fell from a max of 0.21 to 0.0023; the bound
+    // below still holds a device that filters at 8 bits): its
     // trilinear result is three cascaded lerps, each rounded to 1/255, so it
     // can lie up to 1.5 / 255 from the exact interpolation. (Instrumented on
     // a bad texel: the GPU returned b.r = 203/255 where the exact value is
