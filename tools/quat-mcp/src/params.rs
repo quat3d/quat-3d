@@ -20,6 +20,7 @@ macro_rules! param_groups {
 param_groups! {
     atmosphere,
     behavior,
+    camera,
     debug,
     geometry,
     input,

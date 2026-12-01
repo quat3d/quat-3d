@@ -90,6 +90,10 @@ async fn lists_tools_prompts_and_resources() {
         "camera_rig_get",
         "camera_rig_set",
         "camera_rig_frame",
+        "camera_active_get",
+        "camera_active_set",
+        "camera_follow_get",
+        "camera_follow_set",
     ] {
         assert!(
             names.contains(&expected),
