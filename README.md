@@ -64,8 +64,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   in the editor's Renderer panel, saved with the scene, and scriptable over
   MCP. Wet surfaces darken and turn glossy, with puddles on flat ground (on
   terrain they collect in hollows and drainage lines, and grass gives way to
-  them); snow
-  settles on upward-facing surfaces and lowers the terrain's snowline; the
+  them) that mirror the bank, the trees and the hills around them through
+  the screen-space reflections; snow settles on upward-facing surfaces and lowers the terrain's snowline; the
   clouds cast moving shadows (a cloud shadow map computed on the GPU). With
   accumulation on, rain soaks the ground, snow settles in the cold and melts
   in the warm, and the ground slowly dries.

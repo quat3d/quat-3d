@@ -27,7 +27,7 @@ constexpr VkShaderStageFlags kComputeStage = VK_SHADER_STAGE_COMPUTE_BIT;
 // Bound when the frame has no sun shadows (never sampled then).
 constexpr VkFormat kFallbackShadowFormat = VK_FORMAT_D16_UNORM;
 
-// Mirrors LightingConstants in lighting.slang (std140, 592 bytes).
+// Mirrors LightingConstants in lighting.slang (std140, 464 bytes).
 struct LightingConstants {
     glm::mat4 inv_view_proj{1.0F};
     glm::mat4 view_proj{1.0F};
@@ -39,7 +39,8 @@ struct LightingConstants {
     glm::vec4 csm_misc{0.0F};   // debug cascades, noise offset, depth -> view (A, B)
     glm::vec4 contact{0.0F};    // intensity (0 = off), length, steps, thickness
     glm::vec4 ao{0.0F};         // on, bent normals, specular occlusion, multi-bounce
-    glm::vec4 weather{0.0F};    // wetness, puddle water level, snow amount, snowline m
+    glm::vec4 snow{0.0F};       // snow amount, snowline m
+    glm::vec4 water{0.0F};      // x standing-water share bound (R14.1)
     glm::vec4 weather_b{0.0F};  // x cloud shadow map bound, y sky-view radius (km)
     glm::vec4 cloud_shadow_u{0.0F}; // CloudShadowProjection
     glm::vec4 cloud_shadow_v{0.0F};
@@ -53,12 +54,8 @@ struct LightingConstants {
     glm::vec4 flash{0.0F};       // direction toward the flash, brightness
     glm::vec4 exposure{1.0F, 0.0F, 1.0F, 0.0F}; // x pre-exposure, z 1 / the
                                                 // reflections' pre-exposure
-    // R14.1: the terrain tiles puddles follow (TerrainHeightTile).
-    glm::vec4 terrain_rect[k_lighting_terrain_tiles]{}; // origin XZ, size, base y
-    glm::vec4 terrain_info[k_lighting_terrain_tiles]{}; // x 1 / resolution
-    glm::vec4 terrain_misc{0.0F};                       // x tile count
 };
-static_assert(sizeof(LightingConstants) == 592, "must match lighting.slang LightingConstants");
+static_assert(sizeof(LightingConstants) == 464, "must match lighting.slang LightingConstants");
 
 // lighting.slang's resources by name; slots_ holds their reflected bindings
 // in this order.
@@ -67,9 +64,7 @@ enum Slot : std::uint8_t {
     s_shadow_cmp, s_point, s_cascades, s_ao, s_irradiance, s_prefiltered, s_brdf_lut,
     s_ibl_sampler, s_skyview, s_transmittance, s_cluster_params, s_lights, s_cluster_grid,
     s_cluster_indices, s_cloud_shadow, s_emissive, s_shadow_transmittance, s_reflections,
-    s_environment, s_rain_occlusion, s_terrain_sampler, s_terrain_height0, s_terrain_height1,
-    s_terrain_height2, s_terrain_height3, s_terrain_attr0, s_terrain_attr1, s_terrain_attr2,
-    s_terrain_attr3, s_count
+    s_environment, s_rain_occlusion, s_water, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_frame", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
@@ -100,15 +95,7 @@ constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_reflections", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_environment", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_rain_occlusion", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-    {"g_terrain_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
-    {"g_terrain_height0", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-    {"g_terrain_height1", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-    {"g_terrain_height2", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-    {"g_terrain_height3", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-    {"g_terrain_attr0", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-    {"g_terrain_attr1", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-    {"g_terrain_attr2", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
-    {"g_terrain_attr3", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_water", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
 }};
 
 [[nodiscard]] std::expected<rhi::GpuBuffer, core::Error>
@@ -192,10 +179,6 @@ LightingPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto point_sampler = rhi::create_sampler(vk, point);
     if (!point_sampler) return std::unexpected(point_sampler.error());
     out.point_sampler_ = std::move(*point_sampler);
-    rhi::SamplerDesc terrain; // linear, clamp to edge (as the grass samples the tiles)
-    auto terrain_sampler = rhi::create_sampler(vk, terrain);
-    if (!terrain_sampler) return std::unexpected(terrain_sampler.error());
-    out.terrain_sampler_ = std::move(*terrain_sampler);
 
     auto constants = mapped_buffer(allocator, sizeof(LightingConstants),
                                    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -270,7 +253,11 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     c.ambient = glm::vec4(glm::vec3(light.ambient), std::max(tuning.ibl_intensity, 0.0F));
     fill_occlusion(c, occlusion);
     const WeatherSurfaces w = tuning.weather.sanitized();
-    c.weather = {w.wetness, w.puddle_level(), w.snow, w.snowline_m};
+    c.snow = {w.snow, w.snowline_m, 0.0F, 0.0F};
+    // R14.1: wet ground is in the GBuffer (WeatherGBufferPass); the share of
+    // standing water gives it water's reflectance and specular occlusion.
+    const rhi::ResourceHandle water = tuning.standing_water;
+    c.water = {flag(water.valid()), 0.0F, 0.0F, 0.0F};
     const CloudShadowMap& cloud_shadow = tuning.cloud_shadow;
     c.weather_b = {flag(cloud_shadow.valid()), tuning.skyview_radius_km, 0.0F, 0.0F};
     c.cloud_shadow_u = cloud_shadow.projection.u_axis;
@@ -308,19 +295,6 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     };
     c.exposure = {pre_ok ? tuning.pre_exposure : 1.0F, 0.0F,
                   inverse(tuning.reflection_pre_exposure), 0.0F};
-    std::array<VkImageView, k_lighting_terrain_tiles> terrain_heights{};
-    std::array<VkImageView, k_lighting_terrain_tiles> terrain_attributes{};
-    std::size_t terrain_count = 0;
-    for (const TerrainHeightTile& t : tuning.terrain) {
-        if (terrain_count == k_lighting_terrain_tiles) break;
-        if (t.view == VK_NULL_HANDLE || t.attributes == VK_NULL_HANDLE || t.resolution < 2) continue;
-        c.terrain_rect[terrain_count] = {t.origin_xz, t.size_m, t.base_y};
-        c.terrain_info[terrain_count] = {1.0F / static_cast<float>(t.resolution), 0.0F, 0.0F, 0.0F};
-        terrain_heights[terrain_count] = t.view;
-        terrain_attributes[terrain_count] = t.attributes;
-        ++terrain_count;
-    }
-    c.terrain_misc = {static_cast<float>(terrain_count), 0.0F, 0.0F, 0.0F};
     // Host writes land before vkQueueSubmit, which makes them visible.
     std::memcpy(constants_.mapped(), &c, sizeof(c));
     if (auto f = constants_.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
@@ -363,6 +337,7 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     if (cloud_map.valid()) pass.reads(cloud_map, rhi::ResourceUsage::sampled_compute);
     if (reflections.valid()) pass.reads(reflections, rhi::ResourceUsage::sampled_compute);
     if (rain_map.valid()) pass.reads(rain_map, rhi::ResourceUsage::sampled_compute);
+    if (water.valid()) pass.reads(water, rhi::ResourceUsage::sampled_compute);
     // The cull pass's grid/index writes reach this pass through the graph's
     // compute -> compute buffer barriers.
     read_clustered_lights(pass, lights, rhi::ResourceUsage::buffer_read_compute);
@@ -377,8 +352,7 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
     const VkImageView environment = has_hdri ? tuning.environment : maps.prefiltered;
     pass.execute([this, gbuffer, hdr, shadow_map, transmittance, cascades, ao, extent, maps,
                   skyview_view, transmittance_view, cl, constants_address, cloud_map,
-                  reflections, environment, rain_map, terrain_heights,
-                  terrain_attributes](rhi::PassContext& ctx) {
+                  reflections, environment, rain_map, water](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
         constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         rhi::DescriptorBuffer& d = frame_descriptor_;
@@ -426,16 +400,10 @@ LightingPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffe
         // (never read).
         d.write_sampled_image(s[s_rain_occlusion],
                               rain_map.valid() ? ctx.resolve(rain_map).view : maps.brdf_lut, ro);
-        // R14.1: the terrain tiles' heights and attributes (stand-ins past
-        // terrain_misc.x, never read).
-        d.write_sampler(s[s_terrain_sampler], terrain_sampler_.handle());
-        for (std::size_t k = 0; k < k_lighting_terrain_tiles; ++k) {
-            const auto or_standin = [&](VkImageView v) {
-                return v != VK_NULL_HANDLE ? v : maps.brdf_lut;
-            };
-            d.write_sampled_image(s[s_terrain_height0 + k], or_standin(terrain_heights[k]), ro);
-            d.write_sampled_image(s[s_terrain_attr0 + k], or_standin(terrain_attributes[k]), ro);
-        }
+        // R14.1: without the weather GBuffer pass the fallback BRDF LUT
+        // stands in (never read).
+        d.write_sampled_image(s[s_water], water.valid() ? ctx.resolve(water).view : maps.brdf_lut,
+                              ro);
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.handle());
         d.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.layout(), 0);

@@ -2,8 +2,9 @@
 // issues #202 and #255). One module answers "how deep is the puddle here" for
 // every consumer, so they agree texel for texel:
 //
-//   lighting.slang (WetLayer, lib/weather_surface.slang) turns the ground
-//   into still water where the depth is positive;
+//   weather_gbuffer.slang (WetLayer, lib/weather_surface.slang) turns the
+//   GBuffer's ground into still water where the depth is positive, before
+//   GTAO, the screen-space reflections and the lighting read it;
 //   grass_generate.slang thins the blades there (and on the muddy margin just
 //   outside), so wet hollows read as puddles and mud, not as a lawn growing
 //   through the water.
@@ -100,7 +101,9 @@ public float puddle_height(float2 xz, GroundWater g) {
     return lerp(puddle_noise_height(xz), terrain_puddle_height(xz, g), g.terrain);
 }
 
-// Water stands on (nearly) flat ground only.
+// Water stands on (nearly) flat ground only. `normal_y` is the geometric
+// surface's (on terrain the tile's height-gradient normal, terrain_tile_normal),
+// never a normal-mapped shading normal: every consumer judges the same ground.
 public float puddle_flatness(float normal_y) { return smoothstep(0.94, 0.985, normal_y); }
 
 // Depth of the water above the puddle field at water level `level` (> 0:
@@ -146,4 +149,30 @@ public float4 sample_tile4(Texture2D t0, Texture2D t1, Texture2D t2, Texture2D t
     case 2: return t2.SampleLevel(s, uv, 0.0);
     default: return t3.SampleLevel(s, uv, 0.0);
     }
+}
+
+// The terrain's geometric normal at `uv` of tile `tile`: central differences
+// one texel (`du` = 1 / resolution, `mpt` metres per texel) to each side.
+// The grass (grass_common.slang) and the weather GBuffer pass judge a
+// puddle's flatness by it, so both see the same ground (R14.1).
+public float3 terrain_tile_normal(Texture2D h0, Texture2D h1, Texture2D h2, Texture2D h3,
+                                  SamplerState s, uint tile, float2 uv, float du, float mpt) {
+    const float hl = sample_tile4(h0, h1, h2, h3, s, tile, uv - float2(du, 0.0)).r;
+    const float hr = sample_tile4(h0, h1, h2, h3, s, tile, uv + float2(du, 0.0)).r;
+    const float hd = sample_tile4(h0, h1, h2, h3, s, tile, uv - float2(0.0, du)).r;
+    const float hu = sample_tile4(h0, h1, h2, h3, s, tile, uv + float2(0.0, du)).r;
+    return normalize(float3(hl - hr, 2.0 * mpt, hd - hu));
+}
+
+// How far the texel quad around `uv` is from a plane: |h00 + h11 - h01 - h10|
+// (m). The rendered terrain splits the quad into two triangles while the
+// height is sampled bilinearly; the two differ by up to a quarter of this.
+public float terrain_tile_twist(Texture2D h0, Texture2D h1, Texture2D h2, Texture2D h3,
+                                SamplerState s, uint tile, float2 uv, float du) {
+    const float2 base = (floor(uv / du - 0.5) + 0.5) * du; // texel centre below-left
+    const float h00 = sample_tile4(h0, h1, h2, h3, s, tile, base).r;
+    const float h10 = sample_tile4(h0, h1, h2, h3, s, tile, base + float2(du, 0.0)).r;
+    const float h01 = sample_tile4(h0, h1, h2, h3, s, tile, base + float2(0.0, du)).r;
+    const float h11 = sample_tile4(h0, h1, h2, h3, s, tile, base + float2(du, du)).r;
+    return abs(h00 + h11 - h01 - h10);
 }

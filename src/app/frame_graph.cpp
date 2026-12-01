@@ -45,7 +45,8 @@ namespace quat::app {
 namespace {
 
 // R14.1: terrain tiles within this of the camera shape the puddles (beyond,
-// a puddle is a few pixels and the four nearest tiles are bound anyway).
+// a puddle is a few pixels); their shape fades into the noise field toward
+// the edge of the nearest tiles' reach (puddle_terrain_reach).
 constexpr float k_puddle_tile_radius_m = 2000.0F;
 
 #ifdef ENGINE_EDITOR
@@ -468,6 +469,36 @@ bool FrameRenderer::record(const FrameInputs& in) {
                                fs.jittered_vp, cam, in.terrain, in.terrain_anchor, in.sim_dt,
                                wind, water);
     }
+    // R14.1: wet ground into the GBuffer, after every opaque writer and
+    // before GTAO and the screen-space reflections, so they and the lighting
+    // see the puddles' still water. On the terrain tiles nearest the camera
+    // the water collects in hollows and drainage lines, judged on the same
+    // tiles and normals as the grass above.
+    engine::rhi::ResourceHandle standing_water{};
+    if (fr.weather_gbuffer.valid() && surfaces.wetness > 0.0F) {
+        std::vector<engine::renderer::TerrainHeightTile> puddle_tiles;
+        const glm::vec2 centre(cam.position.x, cam.position.z);
+        if (in.terrain != nullptr && surfaces.puddle_level() > 0.0F) {
+            // One more than is bound: the nearest tile left out bounds the reach.
+            puddle_tiles = in.terrain->height_tiles(centre, k_puddle_tile_radius_m,
+                                                    in.terrain_anchor,
+                                                    engine::renderer::k_weather_terrain_tiles + 1);
+        }
+        engine::renderer::WeatherGBufferInputs wet{
+            .weather = surfaces,
+            .precipitation = precipitation,
+            .terrain = puddle_tiles,
+            .terrain_reach = engine::renderer::puddle_terrain_reach(puddle_tiles, centre,
+                                                                    k_puddle_tile_radius_m),
+            .inv_view_proj = fs.jittered_inv_vp,
+            .camera_pos = cam.position,
+            .extent = render_extent};
+        if (auto w = fr.weather_gbuffer.add_to_graph(graph, *gbuffer, wet)) {
+            standing_water = *w;
+        } else {
+            std::fprintf(stderr, "[warn] weather gbuffer pass: %s\n", w.error().message.c_str());
+        }
+    }
     // R11: camera-only velocity where no geometry was drawn (after every
     // opaque writer).
     velocity_.add_background_to_graph(graph, *gbuffer, render_extent, cam.view_proj);
@@ -555,14 +586,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     tuning.pre_exposure = pre_exposure_;
     tuning.reflection_pre_exposure = previous_pre_exposure_;
     tuning.skyview_radius_km = atmosphere_ ? atmosphere_->skyview_radius_km() : 0.0F;
-    // R14.1 (#202): puddles on the terrain follow its hollows and drainage.
-    std::vector<engine::renderer::TerrainHeightTile> puddle_tiles;
-    if (in.terrain != nullptr && surfaces.puddle_level() > 0.0F) {
-        puddle_tiles = in.terrain->height_tiles(glm::vec2(cam.position.x, cam.position.z),
-                                                k_puddle_tile_radius_m, in.terrain_anchor,
-                                                engine::renderer::k_lighting_terrain_tiles);
-    }
-    tuning.terrain = puddle_tiles;
+    tuning.standing_water = standing_water; // R14.1
     auto hdr = fr.lighting.add_to_graph(graph, *gbuffer, render_extent, fs.light,
                                         fs.jittered_inv_vp, cam.position, occlusion, clustered,
                                         /*enable_sky=*/true, ibl_views, atmos_skyview(),

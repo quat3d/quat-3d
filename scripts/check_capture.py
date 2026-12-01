@@ -48,7 +48,9 @@ of the region's pixels must be near-white and not sky-blue: lit or shaded snow
 With --standing-water X0,Y0,X1,Y1,SHARE (fractions of the frame), at least
 SHARE of the region's pixels must look like still water reflecting the sky
 (blue at least green, not dark) rather than grass or soil: a foreground
-hollow that must hold a puddle after rain (issue #255).
+hollow that must hold a puddle after rain (issue #255). The same region may
+hold almost no near-black holes in bright surroundings: the specular of the
+water killed by occlusion meant for the dry ground (R14.1 review, B1).
 
 With --results RESULTS.TSV (ci-screenshots.sh's table: scene, status,
 seconds, description), the run as a whole: every row's status is "ok" or a
@@ -239,6 +241,17 @@ NEAR_WHITE_MAX_BLUE = 25  # blue above red by at most this much (sky is bluer)
 # (issue #255): 66% with the puddle (R14.1), 0% under the grass on master
 # 8b4a1510; season-summer's dry hollow 0%.
 WATER_MIN = 90
+# A hole in the water (--standing-water): a pixel whose brightest channel is
+# below WATER_HOLE_MAX while the four pixels WATER_HOLE_RING away average at
+# least WATER_HOLE_RING_MIN (bright water around a black speckle; grass
+# shadows sit among darker grass). At most WATER_HOLE_MAX_SHARE of the
+# region. Measured on season-spring (R14.1 review): 0.27% at 3cbb18c8, where
+# GTAO's cone test punched the water's specular out (the black wedge and the
+# speckles); 0% on master daa7bfbe and on season-autumn.
+WATER_HOLE_MAX = 45
+WATER_HOLE_RING = 6
+WATER_HOLE_RING_MIN = 130
+WATER_HOLE_MAX_SHARE = 0.0005
 
 
 def parse_region(text):
@@ -284,6 +297,32 @@ def standing_water_share(width, height, data, region):
             if b >= g and max(r, g, b) >= WATER_MIN:
                 hits += 1
     return hits / total if total else 0.0
+
+
+def water_hole_share(width, height, data, region):
+    """Share of the region's pixels that are near-black holes in bright
+    surroundings (see WATER_HOLE_MAX)."""
+    x0, y0, x1, y1 = (int(region[0] * width), int(region[1] * height),
+                      int(region[2] * width), int(region[3] * height))
+
+    def brightest(x, y):
+        x = min(max(x, 0), width - 1)
+        y = min(max(y, 0), height - 1)
+        i = (y * width + x) * 3
+        return max(data[i], data[i + 1], data[i + 2])
+
+    holes = total = 0
+    d = WATER_HOLE_RING
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            total += 1
+            if brightest(x, y) >= WATER_HOLE_MAX:
+                continue
+            ring = (brightest(x + d, y) + brightest(x - d, y) + brightest(x, y + d) +
+                    brightest(x, y - d))
+            if ring >= 4 * WATER_HOLE_RING_MIN:
+                holes += 1
+    return holes / total if total else 0.0
 
 
 def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
@@ -347,6 +386,11 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
             return (f"only {100.0 * share:.1f}% standing-water pixels in region "
                     f"{standing_water[:4]} (want >= {100.0 * standing_water[4]:.1f}%): "
                     "no puddle?")
+        holes = water_hole_share(width, height, data, standing_water)
+        if holes > WATER_HOLE_MAX_SHARE:
+            return (f"{100.0 * holes:.2f}% near-black holes in the water in region "
+                    f"{standing_water[:4]} (want <= {100.0 * WATER_HOLE_MAX_SHARE:.2f}%): "
+                    "the water's specular is occluded?")
     return check_editor(width, height, data) if editor else None
 
 

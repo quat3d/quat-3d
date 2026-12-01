@@ -1,6 +1,7 @@
-// Weather in the deferred lighting pass (R13.1): Lagarde's wet surfaces and
-// puddles, snow cover, and cloud shadows on the sun — on a flat floor (normal
-// +Y) seen from above, read back from the HDR target.
+// Weather on the deferred surface (R13.1): Lagarde's wet surfaces and
+// puddles (written into the GBuffer by WeatherGBufferPass, R14.1, then lit),
+// snow cover, and cloud shadows on the sun — on a flat floor (normal +Y)
+// seen from above, read back from the HDR target.
 
 #include <algorithm>
 #include <array>
@@ -23,6 +24,7 @@
 #include "engine/renderer/cloud_shadow_pass.hpp"
 #include "engine/renderer/lighting_pass.hpp"
 #include "engine/renderer/mesh_pass.hpp"
+#include "engine/renderer/weather_gbuffer_pass.hpp"
 #include "engine/renderer/weather_surfaces.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "render/pbr_reference.hpp"
@@ -92,6 +94,8 @@ std::expected<HostImage, Error> render_floor(quat::test::GpuContext& g, const Fl
     if (!mesh_pass) return std::unexpected(mesh_pass.error());
     auto lighting = r::LightingPass::create(g.device, g.allocator, g.cache, g.shader_dir);
     if (!lighting) return std::unexpected(lighting.error());
+    auto wet = r::WeatherGBufferPass::create(g.device, g.allocator, g.cache, g.shader_dir);
+    if (!wet) return std::unexpected(wet.error());
     std::optional<r::AtmospherePass> atmosphere;
     if (f.sky) {
         auto a = r::AtmospherePass::create(g.device, g.allocator, g.cache, g.shader_dir);
@@ -107,7 +111,6 @@ std::expected<HostImage, Error> render_floor(quat::test::GpuContext& g, const Fl
     r::LightingTuning tuning;
     tuning.weather = f.weather;
     tuning.ibl_intensity = 0.0F; // direct sunlight only
-    tuning.terrain = f.terrain;
 
     rhi::TransientImagePool pool(g.device, g.allocator);
     rhi::RenderGraph graph(pool);
@@ -130,6 +133,17 @@ std::expected<HostImage, Error> render_floor(quat::test::GpuContext& g, const Fl
     const r::DrawItem item{&*mesh, &*material, glm::mat4(1.0F)};
     auto targets = mesh_pass->add_to_graph(graph, k_extent, vp, {&item, 1});
     if (!targets) return std::unexpected(targets.error());
+    // Wet ground into the GBuffer first, as the frame does (R14.1).
+    const r::WeatherGBufferInputs wet_in{
+        .weather = f.weather,
+        .terrain = f.terrain,
+        .terrain_reach = r::puddle_terrain_reach(f.terrain, {f.camera.x, f.camera.z}, 1.0e5F),
+        .inv_view_proj = glm::inverse(vp),
+        .camera_pos = f.camera,
+        .extent = k_extent};
+    auto water = wet->add_to_graph(graph, *targets, wet_in);
+    if (!water) return std::unexpected(water.error());
+    tuning.standing_water = *water;
     auto hdr = lighting->add_to_graph(
         graph, *targets, k_extent, light, glm::inverse(vp), f.camera, {}, {}, f.sky, {},
         atmosphere ? atmosphere->skyview_view() : VK_NULL_HANDLE,

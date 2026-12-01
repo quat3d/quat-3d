@@ -1,9 +1,12 @@
 // weather_surface.slang — weather layers over the deferred surface (R13.1).
 //
-// The lighting pass decodes each GBuffer pixel into a ShadingSurface and runs
-// it through the weather's surface layers before shading. Layers implement
-// ISurfaceLayer (Slang interfaces, no #ifdef variants); the pass applies
-// WetLayer then SnowLayer, so snow lies on top of wet ground.
+// Each GBuffer pixel is decoded into a ShadingSurface and run through the
+// weather's surface layers. Layers implement ISurfaceLayer (Slang interfaces,
+// no #ifdef variants). WetLayer runs in weather_gbuffer.slang, which writes
+// the wet surface back into the GBuffer before GTAO, the screen-space
+// reflections and the lighting read it (R14.1), so a puddle's mirror lobe is
+// what SSR traces and the bank, the trees and the hills show in it. The
+// lighting pass then applies SnowLayer, so snow lies on top of wet ground.
 //
 //   WetLayer   Sébastien Lagarde, "Water drop 3b - Physically based wet
 //              surfaces" (2013): a porous surface soaks water and darkens
@@ -16,6 +19,9 @@
 //              water, the dielectric reflectance of water (f0 = 0.02), no
 //              metal showing through. On terrain the field follows the
 //              ground's hollows and drainage (R14.1, lib/standing_water.slang).
+//              Whether ground is flat enough to hold water is judged on the
+//              geometric surface (`flat_normal_y`), not on the normal-mapped
+//              one, so the grass and the GBuffer agree on every puddle.
 //   SnowLayer  Snow settles on upward-facing surfaces: coverage grows with
 //              the accumulated amount and with height above a snowline that
 //              descends as snow accumulates (the terrain's snowline, so the
@@ -54,6 +60,11 @@ public struct ShadingSurface {
     // world up): where the shaded surface really is, so visibility (the sun's
     // shadow lookup and contact march) is taken there, not under the snow.
     public float  hidden_lift;
+    // R14.1: share of standing water on the surface (WetLayer; 0 dry .. 1
+    // open still water). The water is its own geometry above the ground: its
+    // flat (or rippled) surface replaces the ground's for the specular
+    // occlusion terms. The GBuffer carries it to the lighting pass.
+    public float  water;
 }
 
 public interface ISurfaceLayer {
@@ -75,7 +86,13 @@ public static const float SNOW_DEPTH_M = 0.3;
 // A bed height meaning "no bed known": nothing is buried.
 public static const float NO_SNOW_BED = 1.0e6;
 
-static const float WATER_F0 = 0.02;        // IOR 1.33
+// Still water's surface, after Lagarde, "Water drop 2b - Dynamic rain and
+// its effects" (2013) and "Water drop 3b": a dielectric of IOR 1.33
+// (f0 = ((1.33 - 1) / (1.33 + 1))^2 = 0.02) and the gloss of calm water. A
+// puddle is a near-mirror, so what it shows is the scene around it: the
+// screen-space reflections trace this lobe (weather_gbuffer.slang writes it
+// into the GBuffer first), the environment fills where they miss.
+public static const float WATER_F0 = 0.02;
 static const float WATER_ROUGHNESS = 0.03; // calm water (rain rings it: rain_ripple_slope)
 
 // Rain ripples on still water (R13.2), after Lagarde, "Water drop 2b -
@@ -128,6 +145,10 @@ public struct WetLayer : ISurfaceLayer {
     public float ripples; // 0..1, rain landing on the puddles (R13.2)
     public float time;    // ripple clock, seconds
     public GroundWater ground; // R14.1: the terrain's shape here (no_ground_water() off it)
+    // R14.1: y of the geometric surface normal (the terrain's height-gradient
+    // normal on terrain, the depth buffer's elsewhere) that decides whether
+    // the ground is flat enough to hold water.
+    public float flat_normal_y;
 
     public void apply(inout ShadingSurface s, float3 world_pos) {
         if (wetness <= 0.0) return;
@@ -142,8 +163,9 @@ public struct WetLayer : ISurfaceLayer {
 
         // Accumulated water: flat ground below the water level, collecting
         // where the ground's shape gathers it (lib/standing_water.slang).
-        float a = standing_water(water, s.normal.y, world_pos.xz, ground);
+        float a = standing_water(water, flat_normal_y, world_pos.xz, ground);
         if (a <= 0.0) return;
+        s.water = a;
         s.roughness = lerp(s.roughness, WATER_ROUGHNESS, a);
         s.metallic = lerp(s.metallic, 0.0, a);
         s.dielectric_f0 = lerp(s.dielectric_f0, WATER_F0, a);
@@ -262,6 +284,7 @@ public struct SnowLayer : ISurfaceLayer {
         s.metallic = lerp(s.metallic, 0.0, mask);
         s.dielectric_f0 = lerp(s.dielectric_f0, 0.04, mask);
         s.transmission *= 1.0 - mask;
+        s.water *= 1.0 - mask; // snow lies over the puddle
         s.hidden = max(s.hidden, buried);
         if (buried > 0.0) s.hidden_lift = max(s.hidden_lift, depth - max(bed_height, 0.0));
         // Snow fills the surface's small relief; where it buries the face,

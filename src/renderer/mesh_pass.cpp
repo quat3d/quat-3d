@@ -173,12 +173,19 @@ MeshPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     MeshPass out;
     out.lod_history_ = std::move(lod_history);
     out.device_ = &device;
-    VkFormatProperties albedo_props{};
-    vkGetPhysicalDeviceFormatProperties(device.physical_device(), gbuffer_albedo_format,
-                                        &albedo_props);
-    if ((albedo_props.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0) {
-        out.albedo_storage_ = VK_IMAGE_USAGE_STORAGE_BIT;
-    }
+    // STORAGE where the format supports it: passes after the GBuffer rewrite
+    // targets in place (the grass ground cover the albedo; R14.1's weather
+    // pass the albedo, normal and material of wet ground).
+    const auto storage_usage = [&](VkFormat format) -> VkImageUsageFlags {
+        VkFormatProperties props{};
+        vkGetPhysicalDeviceFormatProperties(device.physical_device(), format, &props);
+        return (props.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0
+                   ? VK_IMAGE_USAGE_STORAGE_BIT
+                   : 0;
+    };
+    out.albedo_storage_ = storage_usage(gbuffer_albedo_format);
+    out.normal_storage_ = storage_usage(gbuffer_normal_format);
+    out.material_storage_ = storage_usage(gbuffer_material_format);
     out.allocator_ = &allocator;
 
     out.db_fns_ = rhi::DescriptorBufferFunctions::load(device.handle());
@@ -323,10 +330,11 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
     // STORAGE (where supported): the grass ground cover tints the ground's albedo in place.
     targets.albedo = graph.create_transient_image("gbuffer_albedo", gbuffer_albedo_format, extent,
                                                   color_usage | albedo_storage_);
-    targets.normal =
-        graph.create_transient_image("gbuffer_normal", gbuffer_normal_format, extent, color_usage);
+    // STORAGE (where supported): the weather pass writes wet ground in place (R14.1).
+    targets.normal = graph.create_transient_image("gbuffer_normal", gbuffer_normal_format, extent,
+                                                  color_usage | normal_storage_);
     targets.material = graph.create_transient_image("gbuffer_material", gbuffer_material_format,
-                                                    extent, color_usage);
+                                                    extent, color_usage | material_storage_);
     targets.clearcoat = graph.create_transient_image("gbuffer_clearcoat",
                                                      gbuffer_clearcoat_format, extent, color_usage);
     targets.emissive = graph.create_transient_image("gbuffer_emissive", gbuffer_emissive_format,

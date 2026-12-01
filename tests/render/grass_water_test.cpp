@@ -1,12 +1,14 @@
 // Grass gives way to standing water (R14.1, #255): grass_generate evaluates
-// the puddle depth of lib/standing_water.slang (the lighting pass's puddles)
-// and thins blades where water stands. Compared blade by blade with the CPU
+// the puddle depth of lib/standing_water.slang (the weather GBuffer pass's
+// puddles) and thins blades where water stands. Compared blade by blade with the CPU
 // mirror (engine/renderer/standing_water.hpp) on a tile whose concavity rises
 // across X.
 
 #include <array>
 #include <cstdint>
 #include <map>
+#include <span>
+#include <vector>
 #include <tuple>
 
 #include <glm/glm.hpp>
@@ -62,13 +64,18 @@ std::map<Key, r::GrassBladeGpu> by_root(const quat::test::GrassGenerated& gen) {
 }
 
 quat::test::GrassGenerated run(quat::test::GpuContext& g, r::GrassPass& pass,
-                               r::GrassFrame frame, const r::TerrainHeightTile& tile) {
-    const std::array<r::TerrainHeightTile, 1> tiles{tile};
+                               r::GrassFrame frame, std::span<const r::TerrainHeightTile> tiles) {
     frame.terrain = tiles;
     rhi::RenderGraph graph;
     auto gen = quat::test::run_grass(g, pass, graph, frame);
     EXPECT_TRUE(gen.has_value()) << (gen ? "" : gen.error().message);
     return gen ? std::move(*gen) : quat::test::GrassGenerated{};
+}
+
+quat::test::GrassGenerated run(quat::test::GpuContext& g, r::GrassPass& pass,
+                               r::GrassFrame frame, const r::TerrainHeightTile& tile) {
+    const std::array<r::TerrainHeightTile, 1> tiles{tile};
+    return run(g, pass, std::move(frame), tiles);
 }
 
 TEST(GpuGrassWater, DryWeatherLeavesTheFieldUnchanged) {
@@ -136,6 +143,61 @@ TEST(GpuGrassWater, BladesGiveWayWhereWaterStands) {
         if (sw::cover(k_flooded, 1.0F, xz, tile->ground(xz)) > 0.99F) ++wet_in_water;
     }
     EXPECT_EQ(wet_in_water, 0U);
+}
+
+// Four tiles around the camera, bound in an order unlike their layout, one
+// of them flat with only a drainage line (flow) to gather water: blade by
+// blade the grass gives way where the CPU mirror floods the right tile, so a
+// tile bound to the wrong slot or a dropped flow term changes the field.
+TEST(GpuGrassWater, BladesFollowEachTileAndItsDrainage) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::GrassPass::create(g->device, g->allocator, g->cache, g->transfer, g->shader_dir, 1);
+    ASSERT_OK(pass);
+    struct Spec {
+        glm::vec2 origin;
+        glm::vec2 (*attributes)(glm::vec2);
+    };
+    const std::array<Spec, 4> specs{{
+        {{0.0F, 0.0F}, [](glm::vec2) { return glm::vec2(-1.0F, 0.0F); }},          // crest
+        {{-32.0F, -32.0F}, [](glm::vec2 xz) { return glm::vec2(-xz.y / 25.0F, 0.0F); }},
+        {{0.0F, -32.0F}, [](glm::vec2 xz) { return glm::vec2(0.0F, xz.x / 20.0F); }}, // drainage
+        {{-32.0F, 0.0F}, [](glm::vec2 xz) { return glm::vec2(-xz.x / 25.0F, 0.0F); }},
+    }};
+    std::vector<quat::test::WaterTile> tiles;
+    for (const Spec& sp : specs) {
+        auto t = quat::test::make_water_tile(*g, sp.origin, 32.0F, 33, sp.attributes);
+        ASSERT_OK(t);
+        tiles.push_back(std::move(*t));
+    }
+    std::vector<r::TerrainHeightTile> bound;
+    std::vector<const quat::test::WaterTile*> order;
+    for (const quat::test::WaterTile& t : tiles) {
+        bound.push_back(t.tile);
+        order.push_back(&t);
+    }
+    const auto dry = by_root(run(*g, *pass, frame_over(0.0F), bound));
+    const auto wet = by_root(run(*g, *pass, frame_over(k_flooded), bound));
+    std::uint32_t in_water = 0;
+    std::uint32_t on_dry_ground = 0;
+    std::uint32_t channel_water = 0;
+    std::uint32_t mismatches = 0;
+    for (const auto& [k, blade] : dry) {
+        const glm::vec2 xz(blade.root.x, blade.root.z);
+        const float keep = sw::grass_keep(k_flooded, 1.0F, xz, quat::test::ground_over(order, xz));
+        const auto it = wet.find(k);
+        if (keep <= 0.0F) {
+            ++in_water;
+            channel_water += xz.x > 0.0F && xz.y < 0.0F ? 1U : 0U;
+            mismatches += it != wet.end() ? 1U : 0U;
+        } else if (keep >= 1.0F) {
+            ++on_dry_ground;
+            mismatches += it == wet.end() || it->second.packed != blade.packed ? 1U : 0U;
+        }
+    }
+    EXPECT_GT(in_water, 300U);
+    EXPECT_GT(on_dry_ground, 300U);
+    EXPECT_GT(channel_water, 50U) << "the drainage line floods by its flow alone";
+    EXPECT_LE(mismatches, (in_water + on_dry_ground) / 200) << "GPU and CPU disagree";
 }
 
 } // namespace

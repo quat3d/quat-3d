@@ -327,9 +327,10 @@ class SnowCapGuard(unittest.TestCase):
 WATER_REGION = [0.0, 0.80, 0.36, 0.98, 0.25]  # ci-screenshots.sh's season-spring
 
 
-def hollow(water_share, seed=7):
+def hollow(water_share, seed=7, holes=0.0):
     """A frame whose WATER_REGION holds `water_share` sky-reflecting puddle
-    pixels among grass, under a sky."""
+    pixels among grass, under a sky; `holes` of the region's pixels are black
+    specks in open water."""
     rng = random.Random(seed)
     x0, y0 = int(WATER_REGION[0] * WIDTH), int(WATER_REGION[1] * HEIGHT)
     x1, y1 = int(WATER_REGION[2] * WIDTH), int(WATER_REGION[3] * HEIGHT)
@@ -338,6 +339,8 @@ def hollow(water_share, seed=7):
         for x in range(WIDTH):
             if x0 <= x < x1 and y0 <= y < y1 and rng.random() < water_share:
                 px = (196, 206, 222) if rng.random() < 0.7 else (120, 140, 168)  # sky in the water
+                if rng.random() < holes / max(water_share, 1e-6):
+                    px = (10, 8, 7)  # the specular punched out
             elif y < HEIGHT // 3:
                 px = (149, 179, 209)  # sky
             else:
@@ -352,6 +355,23 @@ class StandingWaterGuard(unittest.TestCase):
 
     def test_accepts_the_puddle_of_r14_1(self):
         self.assertIsNone(self.water(hollow(0.6)))
+
+    def test_rejects_black_holes_in_the_water(self):
+        # Open water with dark specks among bright reflections (the R14.1
+        # review's B1); the share of water pixels alone would pass.
+        reason = self.water(hollow(1.0, holes=0.003))
+        self.assertIsNotNone(reason)
+        self.assertIn("holes", reason)
+
+    def test_grass_shadows_are_not_holes(self):
+        # A dark streak among grass (master's hollow): not a hole.
+        frame = bytearray(hollow(0.0))
+        x0, y0 = int(WATER_REGION[0] * WIDTH), int(WATER_REGION[1] * HEIGHT)
+        for x in range(x0, x0 + 40):
+            i = ((y0 + 10) * WIDTH + x) * 3
+            frame[i:i + 3] = bytes((12, 20, 8))
+        self.assertEqual(check_capture.water_hole_share(WIDTH, HEIGHT, bytes(frame), WATER_REGION),
+                         0.0)
 
     def test_rejects_grass_over_the_hollow_of_255(self):
         reason = self.water(hollow(0.0))

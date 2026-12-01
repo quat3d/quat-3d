@@ -189,11 +189,9 @@ public bool grass_ground_at(GrassParams p, Texture2D h0, Texture2D h1, Texture2D
             const float2 uv = local / rect.z * (1.0 - du) + 0.5 * du;
             const float mpt = p.tile_info[k].y;
             height = rect.w + sample_height_tile(h0, h1, h2, h3, s, k, uv);
-            const float hl = sample_height_tile(h0, h1, h2, h3, s, k, uv - float2(du, 0.0));
-            const float hr = sample_height_tile(h0, h1, h2, h3, s, k, uv + float2(du, 0.0));
-            const float hd = sample_height_tile(h0, h1, h2, h3, s, k, uv - float2(0.0, du));
-            const float hu = sample_height_tile(h0, h1, h2, h3, s, k, uv + float2(0.0, du));
-            normal = normalize(float3(hl - hr, 2.0 * mpt, hd - hu));
+            // The geometric normal the weather GBuffer pass judges puddles by
+            // too (lib/standing_water.slang, R14.1).
+            normal = terrain_tile_normal(h0, h1, h2, h3, s, k, uv, du, mpt);
             mask = sample_mask_tile(m0, m1, m2, m3, s, k, uv);
             return true;
         }

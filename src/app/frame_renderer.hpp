@@ -77,6 +77,7 @@
 #include "engine/renderer/transparent_pass.hpp"
 #include "engine/renderer/cloud_shadow_pass.hpp"
 #include "engine/renderer/wind_field_pass.hpp"
+#include "engine/renderer/weather_gbuffer_pass.hpp"
 #include "engine/renderer/upscaler.hpp"
 #include "engine/renderer/velocity.hpp"
 #include "engine/renderer/velocity_pass.hpp"
@@ -174,6 +175,7 @@ struct DeferredFrame {
     engine::renderer::ExposurePass   exposure;
     engine::renderer::WindFieldPass  wind;          // R13.1 global wind field
     engine::renderer::CloudShadowPass cloud_shadow; // R13.1 cloud shadow map
+    engine::renderer::WeatherGBufferPass weather_gbuffer; // R14.1 wet ground in the GBuffer
     // R20 cinematic post (optional: they need extended storage formats).
     engine::renderer::DofPass        dof;
     engine::renderer::MotionBlurPass motion_blur;
