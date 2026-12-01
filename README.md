@@ -669,8 +669,8 @@ licence, validates the files, and records provenance and credits
 FBX packs are converted to GLB on import by `quat-cook --fbx` (units, axes,
 skins, clips and PBR materials; every approximation is reported), and a pack
 you bought can be imported under a declared commercial licence. Its files are
-then never committed, and games ship its models only cooked and never its
-source files ([docs/asset-import.md](docs/asset-import.md)).
+then never committed; in a game package its models and their textures ship
+cooked, loose images and audio in their runtime format, and sources never ([docs/asset-import.md](docs/asset-import.md)).
 Physics in a running game: read and set body velocities, push
 bodies with impulses and forces, change the scene's gravity, query every hit
 along a ray, overlaps and shape casts, follow a feed of contact and trigger

@@ -1,7 +1,8 @@
 # {{ dest }} was imported under the commercial licence "{{ license_name }}".
 # That licence does not allow redistributing these files, so this folder is
-# never committed. Games ship its models cooked and the textures and audio they
-# use inside their package (quat-pack), never the source files; provenance.json
+# never committed. In a game package (quat-pack) its models and their textures
+# ship cooked, loose images and audio in their runtime format, and source files
+# never; provenance.json
 # and LICENSE.md record the purchase. assets/.restricted-hashes (committed)
 # lists these files' hashes so a check catches them if they are committed.
 *
