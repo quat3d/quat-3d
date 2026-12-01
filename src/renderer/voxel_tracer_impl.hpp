@@ -97,6 +97,7 @@ struct VoxelTracer::Impl {
     std::array<Level, k_max_cascades> level{};
     int levels = 0;
     std::uint64_t voxelisation_count = 0;
+    float hit_error_spacings = 0.0F; // hit_distance_error(), set by prepare()
 
     // (Re)creates the volume images (`l` levels of `d` stacked along z) and
     // the accumulation buffer (one level) for `d`.

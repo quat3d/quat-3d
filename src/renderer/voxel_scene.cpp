@@ -226,6 +226,10 @@ VoxelRegion VoxelTracer::last_region(int level) const {
     return impl_->level[static_cast<std::size_t>(std::clamp(level, 0, k_max_cascades - 1))]
         .last_region;
 }
+float VoxelTracer::hit_distance_error() const {
+    return impl_ ? impl_->hit_error_spacings : 0.0F;
+}
+
 const VoxelVolume& VoxelTracer::volume(int level) const {
     return impl_->level[static_cast<std::size_t>(std::clamp(level, 0, k_max_cascades - 1))].volume;
 }
@@ -383,6 +387,8 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
         const auto i = static_cast<std::size_t>(l);
         s.level[i].volume = voxel_volume_for(cascade.levels[i]);
     }
+    // Voxel size and probe spacing both double per level: one ratio.
+    s.hit_error_spacings = 0.5F * s.level[0].volume.voxel_size / cascade.finest().spacing;
     Impl::FrameSlot& slot = s.slots[slot_index];
 
     s.h_albedo = s.albedo.import(graph, "gi_voxel_albedo", false);

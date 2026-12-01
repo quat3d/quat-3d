@@ -197,7 +197,8 @@ struct GpuProbeVolume {
     glm::ivec4 counts{0}; // xyz probes per axis (every level), w probes per level
     glm::ivec4 info{0};   // x levels, y rays per probe, z frame, w 1 = every probe restarts
     glm::vec4  params{0.0F}; // x max ray distance m, y intensity, z relocation, w classification
-    glm::vec4  blend{0.0F};  // x hysteresis, y enabled (0 = sample nothing)
+    glm::vec4  blend{0.0F};  // x hysteresis, y enabled (0 = sample nothing),
+                             // z the tracer's hit-distance error in spacings
     std::array<glm::vec4, 3> rotation{}; // this frame's ray rotation (columns)
     glm::ivec4 atlas{0};  // x irradiance interior, y visibility interior,
                           // z update period, w this frame's phase in it
@@ -216,10 +217,12 @@ static_assert(sizeof(GpuProbeVolume) == 272, "must match lib/probe_volume.slang"
 
 // Constants for `cascade` this frame; `previous` holds last frame's bases.
 // `restart` drops every probe's history (first frame, settings change,
-// camera cut).
+// camera cut). `distance_error` is the tracer's hit-distance error in probe
+// spacings (RadianceTracer::hit_distance_error).
 [[nodiscard]] GpuProbeVolume make_gpu_probe_volume(const ProbeCascade& cascade,
                                                    const ProbeCascade& previous, bool restart,
                                                    const GiSettings& settings,
-                                                   std::uint32_t frame);
+                                                   std::uint32_t frame,
+                                                   float distance_error = 0.0F);
 
 } // namespace engine::renderer

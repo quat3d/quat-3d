@@ -35,7 +35,8 @@ public struct ProbeVolumeConstants {
     public int4   counts;    // xyz probes per axis (every level), w probes per level
     public int4   info;      // x levels, y rays per probe, z frame, w 1 = every probe restarts
     public float4 params;    // x max ray distance m, y intensity, z relocation, w classification
-    public float4 blend;     // x hysteresis, y enabled
+    public float4 blend;     // x hysteresis, y enabled, z the tracer's hit-distance
+                             // error in spacings
     public float4 rotation[3]; // this frame's ray rotation (columns)
     public int4   atlas;     // x irradiance interior, y visibility interior,
                              // z update period, w this frame's phase in it
@@ -292,7 +293,18 @@ public struct ProbeVolumeCache : IRadianceCache {
             float2 moments = visibility_atlas.SampleLevel(linear_clamp, vis_uv, 0.0).rg;
             float chebyshev = 1.0;
             if (dist > moments.x) {
-                float variance = abs(moments.x * moments.x - moments.y);
+                // The moments carry the tracer's hit-distance error: a
+                // variance below it would make the test reject probes by
+                // that error alone. At a wall's base the biased point sits
+                // a few centimetres above the floor, its distance to the
+                // probes equals their (quantised) floor hits within the
+                // error, and with no variance left every near probe failed:
+                // a far probe's tiny trilinear weight then decided the
+                // colour in voxel-sized blocks (gi-room, PR #285). The
+                // floor is variance shadow maps' minimum variance
+                // (Donnelly & Lauritzen 2006, sec. 3.1).
+                float error = c.blend.z * lv.spacing.x;
+                float variance = max(abs(moments.x * moments.x - moments.y), error * error);
                 float d = dist - moments.x;
                 chebyshev = variance / (variance + d * d);
                 chebyshev = max(chebyshev * chebyshev * chebyshev, 0.0);

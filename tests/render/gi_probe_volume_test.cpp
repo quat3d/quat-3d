@@ -14,6 +14,7 @@
 //   * The voxel scene is built once for a static scene, again when a draw
 //     moves; the cache converges under its hysteresis.
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -321,6 +322,69 @@ TEST(GpuGiProbeVolume, WallsBleedTheirColourOntoTheFloor) {
     const glm::vec3 prev = at(on->previous, cam, near_red);
     const glm::vec3 last = at(on->last, cam, near_red);
     EXPECT_LT(glm::length(last - prev), 0.05F * glm::length(last));
+}
+
+// The light along the base of a wall is continuous. The biased lookup
+// point there sits centimetres above the floor, as far from the probes as
+// their voxel-quantised floor hits; without the tracer's hit-distance error
+// in the visibility test every near probe failed it and far probes' colours
+// showed in voxel-sized blocks (gi-room, PR #285).
+TEST(GpuGiProbeVolume, WallBaseLightIsContinuous) {
+    QUAT_REQUIRE_GPU(g);
+    // gi-room (assets/scenes/gi_room.json): a 10 x 4 x 8 m room on a 0.1 m
+    // floor slab, a pillar, a 3 x 2.4 m skylight, a low sun on the -x wall.
+    const auto box = [](glm::vec3 c, glm::vec3 size, int m) {
+        return Box{c - size * 0.5F, c + size * 0.5F, m};
+    };
+    const std::vector<Box> boxes{
+        box({0, -0.5F, 0}, {60, 1, 60}, 0),          box({0, 0.05F, 0}, {10.6F, 0.1F, 8.6F}, 0),
+        box({-5.15F, 2, 0}, {0.3F, 4, 8.6F}, 1),     box({5.15F, 2, 0}, {0.3F, 4, 8.6F}, 2),
+        box({0, 2, -4.15F}, {10.6F, 4, 0.3F}, 0),    box({0, 2, 4.15F}, {10.6F, 4, 0.3F}, 0),
+        box({-3.4F, 4.15F, 0}, {3.8F, 0.3F, 8.6F}, 0), box({3.4F, 4.15F, 0}, {3.8F, 0.3F, 8.6F}, 0),
+        box({0, 4.15F, 2.15F}, {3.0F, 0.3F, 4.3F}, 0), box({0, 4.15F, -3.35F}, {3.0F, 0.3F, 1.9F}, 0),
+        box({-2.2F, 1.1F, -1.8F}, {1, 2.2F, 1}, 0),
+    };
+    const occ::Camera cam = occ::look_at({0.0F, 1.7F, 3.2F}, {0.0F, 1.3F, -4.0F}, 78.0F);
+    auto scene = make_scene(*g, boxes,
+                            {glm::vec3(0.69F, 0.66F, 0.6F), glm::vec3(0.45F, 0.03F, 0.02F),
+                             glm::vec3(0.05F, 0.25F, 0.05F)},
+                            cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    r::DirectionalLightParams sun;
+    sun.direction = {0.92F, 0.37F, 0.11F, 0.0F};
+    sun.color = {1.0F, 0.96F, 0.9F, 3.0F};
+    sun.ambient = {0.3F, 0.4F, 0.6F, 0.0F};
+    r::GiSettings gi; // the defaults gi-room runs with
+    gi.enabled = true;
+    gi.hysteresis = 0.5F;
+    auto on = render(*g, *passes, *scene, sun, gi, 16);
+    ASSERT_OK(on);
+    EXPECT_NEAR(passes->tracer->hit_distance_error(),
+                0.5F * passes->tracer->volume(0).voxel_size / gi.probe_spacing_m, 1e-6F);
+    // Pixels along the back wall's base, 3 cm above the floor, between the
+    // pillar and the right wall.
+    std::vector<float> lum;
+    const glm::uvec2 a = occ::project(cam.view_proj, {-1.4F, 0.13F, -3.99F}, k_extent);
+    const glm::uvec2 b = occ::project(cam.view_proj, {4.8F, 0.13F, -3.99F}, k_extent);
+    for (std::uint32_t x = a.x; x <= b.x; ++x) {
+        const float t = static_cast<float>(x - a.x) / static_cast<float>(std::max(b.x - a.x, 1U));
+        const auto y = static_cast<std::uint32_t>(
+            glm::mix(static_cast<float>(a.y), static_cast<float>(b.y), t) + 0.5F);
+        lum.push_back(luminance(glm::vec3(on->last.rgba16f(x, y))));
+    }
+    ASSERT_GT(lum.size(), 32U);
+    float worst = 1.0F;
+    for (std::size_t i = 1; i < lum.size(); ++i) {
+        const float lo = std::min(lum[i - 1], lum[i]);
+        const float hi = std::max(lum[i - 1], lum[i]);
+        ASSERT_GT(hi, 0.0F);
+        worst = std::max(worst, hi / std::max(lo, 1e-6F));
+    }
+    RecordProperty("worst_step", std::to_string(worst));
+    // 1.13 before the fix, 1.03 after (lavapipe).
+    EXPECT_LT(worst, 1.08F); // no block edges from one pixel to the next
 }
 
 // Amortised updates (GiSettings::update_period): a quarter of the probes

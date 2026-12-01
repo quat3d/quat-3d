@@ -204,7 +204,8 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
     }
     const bool restart = !s.history || reset;
     FrameSlot& slot = s.slots[slot_index];
-    const GpuProbeVolume c = make_gpu_probe_volume(cascade, s.previous, restart, st, frame);
+    const GpuProbeVolume c = make_gpu_probe_volume(cascade, s.previous, restart, st, frame,
+                                                   tracer.hit_distance_error());
     std::memcpy(slot.constants.mapped(), &c, sizeof(c));
     if (auto f = slot.constants.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
 

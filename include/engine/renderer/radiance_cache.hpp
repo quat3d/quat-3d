@@ -100,6 +100,11 @@ public:
     // Declares the passes that fill `frame.rays` into `graph`.
     [[nodiscard]] virtual std::expected<void, core::Error>
     trace(rhi::RenderGraph& graph, const ProbeTraceFrame& frame) = 0;
+
+    // How far a traced hit distance may be off, in probe spacings (the
+    // same at every cascade level). The volume's visibility test tolerates
+    // it: an exact tracer (ray query) reports 0.
+    [[nodiscard]] virtual float hit_distance_error() const { return 0.0F; }
 };
 
 } // namespace engine::renderer

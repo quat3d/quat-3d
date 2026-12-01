@@ -299,6 +299,10 @@ TEST(ProbeGrid, GpuConstantsCarryTheUpdatePeriod) {
     EXPECT_NEAR(c.blend.x, 0.9F * 0.9F * 0.9F * 0.9F, 1e-6F);
     s.update_period = 1;
     EXPECT_FLOAT_EQ(r::make_gpu_probe_volume(now, now, false, s, 7).blend.x, 0.9F);
+    // The tracer's hit-distance error rides along (never negative).
+    EXPECT_FLOAT_EQ(r::make_gpu_probe_volume(now, now, false, s, 7, 1.0F / 6.0F).blend.z,
+                    1.0F / 6.0F);
+    EXPECT_FLOAT_EQ(r::make_gpu_probe_volume(now, now, false, s, 7, -1.0F).blend.z, 0.0F);
     s.update_period = 100;
     EXPECT_EQ(r::make_gpu_probe_volume(now, now, false, s, 7).atlas.z,
               r::GiSettings::k_update_period.max);

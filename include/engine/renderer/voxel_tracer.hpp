@@ -83,6 +83,11 @@ public:
     [[nodiscard]] std::expected<void, core::Error>
     trace(rhi::RenderGraph& graph, const ProbeTraceFrame& frame) override;
 
+    // Half a voxel of the level's voxel volume (voxel_volume_for), in probe
+    // spacings: a hit lands on its voxel's mean surface plane, which may sit
+    // that far from the surface itself.
+    [[nodiscard]] float hit_distance_error() const override;
+
     // Voxelisations recorded so far (tests: a static scene voxelises once),
     // and the voxels the last prepare() rebuilt (empty: none).
     [[nodiscard]] std::uint64_t voxelisations() const;

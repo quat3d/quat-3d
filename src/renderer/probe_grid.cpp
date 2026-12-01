@@ -239,7 +239,7 @@ bool probe_updates(std::uint32_t linear, int period, std::uint32_t frame, bool r
 
 GpuProbeVolume make_gpu_probe_volume(const ProbeCascade& cascade, const ProbeCascade& previous,
                                      bool restart, const GiSettings& settings,
-                                     std::uint32_t frame) {
+                                     std::uint32_t frame, float distance_error) {
     const GiSettings s = settings.sanitized();
     const ProbeGrid& finest = cascade.finest();
     GpuProbeVolume c;
@@ -254,8 +254,8 @@ GpuProbeVolume make_gpu_probe_volume(const ProbeCascade& cascade, const ProbeCas
     // A probe updated every `period` frames keeps hysteresis^period of its
     // history per update: the same decay per frame as a full update.
     const int period = s.update_period;
-    c.blend = {std::pow(s.hysteresis, static_cast<float>(period)), s.enabled ? 1.0F : 0.0F, 0.0F,
-               0.0F};
+    c.blend = {std::pow(s.hysteresis, static_cast<float>(period)), s.enabled ? 1.0F : 0.0F,
+               std::max(distance_error, 0.0F), 0.0F};
     const glm::mat3 r = random_rotation(frame);
     c.rotation = {glm::vec4(r[0], 0.0F), glm::vec4(r[1], 0.0F), glm::vec4(r[2], 0.0F)};
     c.atlas = {k_irradiance_texels, k_visibility_texels, period,
