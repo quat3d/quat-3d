@@ -15,6 +15,7 @@
 #include "engine/animation/clip.hpp"
 #include "engine/animation/skeleton.hpp"
 #include "engine/asset/asset_manager.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 #include "scene/gltf/internal.hpp"
@@ -166,7 +167,8 @@ build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::Asse
     // group entity to carry it (a model root with no node of its own).
     entt::entity model_root = roots.front();
     if (roots.size() > 1) {
-        model_root = scene.create_entity(std::filesystem::path(key_prefix).stem().string());
+        model_root = scene.create_entity(
+            core::path_to_utf8(core::path_from_utf8(key_prefix).stem()));
         reg.emplace<ModelNode>(model_root, key_prefix, -1, true);
         for (const entt::entity r : roots) {
             reg.get<ModelNode>(r).model_root = false;
