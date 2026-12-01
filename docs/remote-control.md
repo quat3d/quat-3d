@@ -486,7 +486,7 @@ values. Unknown fields are errors (they name the known fields).
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
 | `sim.play` / `sim.stop` | — | `{playing}` |
-| `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}` |
+| `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}`; `scene.load` adds `warnings:[string]` when the file names assets outside the project (`mesh.gltf` / `model_node.gltf` that climb out with `..`, are absolute elsewhere or reach out through a symlink): each names the entity and the field, and that entity loads without the mesh / model node (#363) |
 | `nav.bake` | — | `{polygons}` |
 
 Sun convention (same as the editor's Renderer panel): the light's travel

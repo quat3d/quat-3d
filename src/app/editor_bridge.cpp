@@ -174,7 +174,9 @@ void EditorBridge::apply_scene_file_requests() {
             engine::scene::SceneEnvironment environment;
             if (auto r = engine::scene::load_scene(scene, engine::core::path_from_utf8(path),
                                                    *t_.allocator, load_transfer, *t_.assets,
-                                                   t_.render_settings, &environment);
+                                                   {.project_root = project_root(),
+                                                    .render_settings = t_.render_settings,
+                                                    .environment = &environment});
                 r) {
                 std::fprintf(stderr, "[editor] loaded scene: %s\n", path.c_str());
                 editor_.notify(NoticeKind::success, "Loaded " + path);

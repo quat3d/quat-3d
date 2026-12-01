@@ -14,6 +14,7 @@
 #include <expected>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "engine/core/error.hpp"
 
@@ -50,22 +51,37 @@ save_scene(const Scene& scene, const std::filesystem::path& path,
            const renderer::RenderSettings* render_settings = nullptr,
            const SceneEnvironment* environment = nullptr);
 
+// How load_scene reads a file.
+struct SceneLoadOptions {
+    // The project the file belongs to (required). Asset paths the file names
+    // (mesh.gltf, model_node.gltf) are project-relative, or absolute inside
+    // it; each is resolved and confined here (core::resolve_project_path) —
+    // scene files are untrusted data (imported packs, downloads, files models
+    // write).
+    std::filesystem::path project_root;
+    // Replaced by the file's block (decoded leniently: unknown fields
+    // ignored, out-of-range numbers clamped), or reset to the defaults when
+    // the file has none; a malformed block, or one whose "version" is newer
+    // than k_render_settings_version, fails the load.
+    renderer::RenderSettings* render_settings = nullptr;
+    // Replaced by the file's (empty when the file has none; a malformed block
+    // fails the load).
+    SceneEnvironment* environment = nullptr;
+    // Receives one message per reference the load refused but loaded around
+    // (also printed): an asset path outside the project leaves its entity
+    // without that mesh / model node, naming the entity and the field.
+    std::vector<std::string>* warnings = nullptr;
+};
+
 // Clears `scene` and loads `path` into it. glTF-sourced assets are re-resolved
 // through `assets` (loading their files if not already cached); code-created
 // asset keys must already be in the cache or the entity loads mesh-less.
-// Ticks the scene once so world transforms are valid on return. With
-// `render_settings`, they are replaced by the file's block (decoded leniently:
-// unknown fields ignored, out-of-range numbers clamped), or reset to the
-// defaults when the file has none; a malformed block, or one whose "version"
-// is newer than k_render_settings_version, fails the load. With
-// `environment`, it is replaced by the file's (empty when the file has
-// none; a malformed block fails the load). Nothing changes when the load
-// fails.
+// Ticks the scene once so world transforms are valid on return. Nothing
+// changes when the load fails.
 [[nodiscard]] std::expected<void, core::Error>
 load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& allocator,
            const rhi::TransferContext& transfer, asset::AssetManager& assets,
-           renderer::RenderSettings* render_settings = nullptr,
-           SceneEnvironment* environment = nullptr);
+           const SceneLoadOptions& options);
 
 // Round trip: build a scene (hierarchy, mesh source, collider, lights), save,
 // clear, load, verify entities/components/mesh handles came back.

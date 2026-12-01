@@ -66,7 +66,8 @@ TEST(GpuSceneIoAnimation, ModelRootAnimatorAndNodesSurviveSaveAndLoad) {
 
     const auto file = dir.path() / "scene.json";
     ASSERT_OK(s::save_scene(scene, file));
-    ASSERT_OK(s::load_scene(scene, file, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(scene, file, g->allocator, g->transfer, assets,
+                            {.project_root = file.parent_path()}));
 
     const entt::entity root = by_name(scene, "character");
     ASSERT_TRUE(root != entt::null);
@@ -118,7 +119,8 @@ TEST(GpuSceneIoAnimation, FilesSavedBeforeModelRootsStillAnimateTheirSkins) {
     }
     std::ofstream(file) << doc.dump(2);
 
-    ASSERT_OK(s::load_scene(scene, file, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(scene, file, g->allocator, g->transfer, assets,
+                            {.project_root = file.parent_path()}));
     auto& r = scene.registry();
     const entt::entity body = by_name(scene, "Body");
     ASSERT_TRUE(body != entt::null);

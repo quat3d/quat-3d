@@ -11,7 +11,9 @@
 
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/core/path_confine.hpp"
 #include "engine/core/profile.hpp"
+#include "engine/core/utf8_path.hpp"
 
 namespace quat::app {
 
@@ -96,13 +98,16 @@ bool ParticleRuntime::ensure_pass() {
 }
 
 void ParticleRuntime::start_load(const std::string& path, Flipbook& book) {
-    const std::filesystem::path file = project_root_ / path;
     book.failed = false;
-    book.stamp = stamp_of(file);
-    book.pending = std::async(std::launch::async, [file, path] {
+    book.stamp = stamp_of(project_root_ / engine::core::path_from_utf8(path));
+    book.pending = std::async(std::launch::async, [root = project_root_, path]() -> Decoded {
         QUAT_THREAD_NAME("asset load");
         QUAT_ZONE_N("decode_flipbook");
-        return decode_flipbook(file, path);
+        // Confined on every load: a symlink in the project may point out of
+        // it, and may change between loads (#363).
+        auto file = engine::core::confine_to_root(root, path);
+        if (!file) return std::unexpected(Error{"flipbook '" + path + "': " + file.error().message});
+        return decode_flipbook(*file, path);
     });
 }
 
@@ -148,7 +153,7 @@ VkImageView ParticleRuntime::flipbook(const std::string& path, Clock::time_point
     if (book.failed && now >= book.next_poll) {
         book.next_poll = now + k_poll_interval;
         const bool changed =
-            stamp_of(project_root_ / path) != book.stamp;
+            stamp_of(project_root_ / engine::core::path_from_utf8(path)) != book.stamp;
         if (changed) book.backoff = std::chrono::seconds(1);
         if (changed || now >= book.retry_at) start_load(path, book);
     }

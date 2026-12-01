@@ -34,6 +34,37 @@ std::expected<fs::path, Error> confine_to_root(const fs::path& root, std::string
     return root / norm;
 }
 
+std::expected<ProjectPath, Error> resolve_project_path(const fs::path& root,
+                                                       std::string_view written) {
+    const auto fail = [](std::string what) { return std::unexpected(Error{std::move(what)}); };
+    if (written.empty()) return fail("expected a path relative to the project root");
+    if (written.find('\0') != std::string_view::npos) return fail("path contains a NUL byte");
+    ProjectPath out;
+    std::string relative(written);
+    if (const fs::path p = path_from_utf8(written);
+        p.is_absolute() || p.has_root_name() || p.has_root_directory()) {
+        out.was_absolute = true;
+        fs::path rel = relative_inside(root, p);
+        if (rel.empty()) {
+            // Resolved forms: a symlinked root, or another spelling of it.
+            std::error_code ec;
+            const fs::path canon_root = fs::weakly_canonical(root, ec);
+            const fs::path canon = ec ? fs::path() : fs::weakly_canonical(p, ec);
+            if (!ec) rel = relative_inside(canon_root, canon);
+        }
+        if (rel.empty()) {
+            return fail("an absolute path outside the project root; copy the file into the "
+                        "project and reference it by a project-relative path");
+        }
+        relative = path_to_generic_utf8(rel);
+    }
+    auto confined = confine_to_root(root, relative);
+    if (!confined) return std::unexpected(confined.error());
+    out.absolute = std::move(*confined);
+    out.relative = path_from_utf8(relative).lexically_normal();
+    return out;
+}
+
 fs::path relative_inside(const fs::path& root, const fs::path& path) {
     std::error_code ec;
     const fs::path abs_root = fs::absolute(root, ec).lexically_normal();

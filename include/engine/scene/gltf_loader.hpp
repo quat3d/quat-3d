@@ -12,6 +12,7 @@
 #include <expected>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <vector>
 
 #include <entt/entity/fwd.hpp>
@@ -143,6 +144,15 @@ public:
     [[nodiscard]] static std::expected<std::vector<entt::entity>, core::Error>
     instantiate(const std::filesystem::path& path, rhi::GpuAllocator& allocator,
                 const rhi::TransferContext& transfer, asset::AssetManager& assets, Scene& scene);
+
+    // As above, reading `file` but keying the cached assets (and the entities'
+    // MeshSource / ModelNode provenance) by `key`: load_scene reads a scene's
+    // glTF from its confined absolute path while the keys stay the path the
+    // scene file wrote, so they match the file's mesh and material keys.
+    [[nodiscard]] static std::expected<std::vector<entt::entity>, core::Error>
+    instantiate(const std::filesystem::path& file, const std::string& key,
+                rhi::GpuAllocator& allocator, const rhi::TransferContext& transfer,
+                asset::AssetManager& assets, Scene& scene);
 };
 
 struct ImageDecodeOptions {

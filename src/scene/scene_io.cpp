@@ -3,8 +3,8 @@
 #include <cstdio>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -13,9 +13,10 @@
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
-#include "engine/core/utf8_path.hpp"
 #include "engine/asset/asset_manager.hpp"
 #include "engine/core/json_fields.hpp"
+#include "engine/core/path_confine.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
@@ -140,6 +141,57 @@ struct FileEntity {
     return out;
 }
 
+// "entities[3] 'Crate'": how load warnings name an entity.
+[[nodiscard]] std::string entity_label(std::size_t i, const FileEntity& fe) {
+    std::string out = "entities[" + std::to_string(i) + "]";
+    if (!fe.name.empty()) out += " '" + fe.name.substr(0, 64) + "'";
+    return out;
+}
+
+// The AssetManager key prefix of a glTF a scene names: the path as written
+// (GltfLoader::instantiate's keying of a path), so the cache keys match the
+// file's mesh_key / material_key and ModelNode provenance.
+[[nodiscard]] std::string gltf_key(const std::string& written) {
+    return core::path_to_generic_utf8(core::path_from_utf8(written));
+}
+
+// Resolves every glTF reference of the file under `root`
+// (core::resolve_project_path). A reference that escapes the project is
+// dropped from its entity — which then loads without that mesh / model node
+// — and reported. Returns the glTF files to instantiate, by written path.
+[[nodiscard]] std::map<std::string, std::filesystem::path>
+confine_gltf_references(std::vector<FileEntity>& entities, const std::filesystem::path& root,
+                        const std::filesystem::path& file, std::vector<std::string>* warnings) {
+    std::map<std::string, std::filesystem::path> files;
+    const auto confine = [&](std::size_t i, const FileEntity& fe, const std::string& written,
+                             const char* field, const char* loses) {
+        if (files.contains(written)) return true;
+        auto resolved = core::resolve_project_path(root, written);
+        if (resolved) {
+            files.emplace(written, std::move(resolved->absolute));
+            return true;
+        }
+        const std::string what = "load_scene: '" + core::path_to_utf8(file) + "': " +
+                                 entity_label(i, fe) + " " + field + ": '" + written + "': " +
+                                 resolved.error().message + "; the entity loads without its " +
+                                 loses;
+        std::fprintf(stderr, "[scene] %s\n", what.c_str());
+        if (warnings != nullptr) warnings->push_back(what);
+        return false;
+    };
+    for (std::size_t i = 0; i < entities.size(); ++i) {
+        FileEntity& fe = entities[i];
+        if (fe.mesh && !fe.mesh->gltf.empty() &&
+            !confine(i, fe, fe.mesh->gltf, "mesh.gltf", "mesh")) {
+            fe.mesh.reset();
+        }
+        if (fe.model && !confine(i, fe, fe.model->gltf, "model_node.gltf", "model node")) {
+            fe.model.reset();
+        }
+    }
+    return files;
+}
+
 } // namespace
 
 std::expected<void, core::Error> save_scene(const Scene& scene, const std::filesystem::path& path,
@@ -220,7 +272,12 @@ std::expected<void, core::Error> save_scene(const Scene& scene, const std::files
 std::expected<void, core::Error>
 load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& allocator,
            const rhi::TransferContext& transfer, asset::AssetManager& assets,
-           renderer::RenderSettings* render_settings, SceneEnvironment* environment) {
+           const SceneLoadOptions& options) {
+    if (options.project_root.empty()) {
+        return fail("load_scene: '" + core::path_to_utf8(path) + "': no project root given");
+    }
+    renderer::RenderSettings* const render_settings = options.render_settings;
+    SceneEnvironment* const environment = options.environment;
     // Loading replaces the scene: readers re-read it (A11.2).
     if (auto* log = change_log(scene.registry())) log->scene_loaded();
     std::ifstream in(path);
@@ -284,14 +341,15 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
         }
     }
 
+    // Every glTF the file names must lie in the project (the file is
+    // untrusted): a reference that does not loses its entity's mesh / model
+    // node, with a warning naming the entity and the field.
+    auto gltf_files = confine_gltf_references(*file_entities, options.project_root, path,
+                                              options.warnings);
+
     // Pre-load every referenced glTF: instantiating into a scratch scene fills
     // the AssetManager cache with the exact keys the entities reference; the
     // scratch entities are discarded with the scratch scene.
-    std::set<std::string> gltf_paths;
-    for (const FileEntity& fe : *file_entities) {
-        if (fe.mesh && !fe.mesh->gltf.empty()) gltf_paths.insert(fe.mesh->gltf);
-        if (fe.model) gltf_paths.insert(fe.model->gltf);
-    }
     // The scene file does not persist SkinnedMesh/Animator (asset handles are
     // not serializable) or a node's rest pose; harvest them from the scratch
     // instantiation instead, skins keyed by (primitive mesh key, instancing
@@ -310,9 +368,10 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     std::unordered_map<std::string, SkinRef> skin_by_mesh_key;
     std::unordered_map<std::string, NodeRef> node_by_key;
     std::unordered_map<std::string, Animator> model_animator; // per glTF
-    for (const std::string& p : gltf_paths) {
+    for (const auto& [p, file] : gltf_files) {
         Scene scratch;
-        if (auto roots = GltfLoader::instantiate(p, allocator, transfer, assets, scratch);
+        if (auto roots = GltfLoader::instantiate(file, gltf_key(p), allocator, transfer, assets,
+                                                 scratch);
             !roots) {
             return fail("load_scene: glTF '" + p + "' failed: " + roots.error().message);
         }
@@ -504,7 +563,9 @@ run_scene_io_self_test(rhi::GpuAllocator& allocator, const rhi::TransferContext&
         std::filesystem::temp_directory_path() / "quat3d_scene_io_test.json";
     if (auto s = save_scene(scene, file); !s) return std::unexpected(s.error());
 
-    if (auto l = load_scene(scene, file, allocator, transfer, assets); !l) {
+    if (auto l = load_scene(scene, file, allocator, transfer, assets,
+                            {.project_root = file.parent_path()});
+        !l) {
         return std::unexpected(l.error());
     }
     std::error_code ec;

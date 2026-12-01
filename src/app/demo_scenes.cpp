@@ -122,9 +122,11 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
         // A game's start scene brings its own look: render settings and the
         // scene-level environment (its HDRI, R21).
         engine::scene::SceneEnvironment environment;
-        if (auto loaded = engine::scene::load_scene(scene, *start_scene, allocator,
-                                                    setup_transfer, assets, &render_settings,
-                                                    &environment);
+        if (auto loaded = engine::scene::load_scene(
+                scene, *start_scene, allocator, setup_transfer, assets,
+                {.project_root = project_root,
+                 .render_settings = &render_settings,
+                 .environment = &environment});
             !loaded) {
             std::fprintf(stderr, "[fatal] start scene: %s\n", loaded.error().message.c_str());
             return std::unexpected(engine::core::Error{"start scene load failed"});
@@ -156,7 +158,9 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
         // The file's render settings and environment (HDRI) apply as well.
         engine::scene::SceneEnvironment environment;
         if (auto loaded = engine::scene::load_scene(scene, path, allocator, setup_transfer, assets,
-                                                    &render_settings, &environment);
+                                                    {.project_root = project_root,
+                                                     .render_settings = &render_settings,
+                                                     .environment = &environment});
             !loaded) {
             std::fprintf(stderr, "[fatal] QUAT_SCENE load failed: %s\n",
                          loaded.error().message.c_str());
@@ -177,9 +181,9 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
         if (file == nullptr) {
             std::fprintf(stderr, "[fatal] QUAT_DEMO=%s: unknown demo (try 'mountain')\n", demo);
             scene_ok = false;
-        } else if (auto loaded = engine::scene::load_scene(scene, project_root / file->path,
-                                                           allocator, setup_transfer, assets,
-                                                           &render_settings);
+        } else if (auto loaded = engine::scene::load_scene(
+                       scene, project_root / file->path, allocator, setup_transfer, assets,
+                       {.project_root = project_root, .render_settings = &render_settings});
                    !loaded) {
             std::fprintf(stderr, "[fatal] QUAT_DEMO=%s: %s\n", demo, loaded.error().message.c_str());
             scene_ok = false;

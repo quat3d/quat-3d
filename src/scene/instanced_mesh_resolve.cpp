@@ -9,6 +9,7 @@
 #include <entt/entity/registry.hpp>
 
 #include "engine/asset/asset_manager.hpp"
+#include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/scene/gltf_loader.hpp"
@@ -124,10 +125,14 @@ resolve_instanced_meshes(entt::registry& registry, rhi::GpuAllocator& allocator,
             if (!a.material.is_loaded()) report(a.material_key + " upload failed");
             parts.parts.push_back(
                 InstancedMeshPart{std::move(a.mesh), std::move(a.material), glm::mat4(1.0F)});
+        } else if (root.empty()) {
+            report("'" + mesh.gltf_path + "': no project root to resolve it against");
+        } else if (auto file = core::resolve_project_path(root, mesh.gltf_path); !file) {
+            // The codec refuses `..` and absolute paths; this also catches a
+            // symlink in the project that points out of it (#363).
+            report("'" + mesh.gltf_path + "': " + file.error().message);
         } else {
-            std::filesystem::path path(mesh.gltf_path);
-            if (path.is_relative() && !root.empty()) path = root / path;
-            const auto& scene = scratch_for(scratch, path, allocator, transfer, assets);
+            const auto& scene = scratch_for(scratch, file->absolute, allocator, transfer, assets);
             auto built = scene ? gltf_parts(*scene, mesh.gltf_node)
                                : std::expected<std::vector<InstancedMeshPart>, core::Error>(
                                      std::unexpected(scene.error()));
