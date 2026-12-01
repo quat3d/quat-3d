@@ -39,14 +39,13 @@ void draw_joint_overlay(const scene::SkinnedMesh& skinned, const glm::mat4& view
         return;
     }
 
-    // joint_matrices are skinning matrices (root * world * inverse_bind), so
-    // applying one to its joint's bind-pose world position yields the joint's
-    // current world position.
-    const std::vector<glm::mat4> bind_world = animation::compute_bind_world(skeleton);
+    // joint_matrices are skinning matrices (joint world * inverse_bind), so
+    // undoing the inverse bind leaves the joint's current world transform.
     std::vector<glm::vec3> positions(skeleton.joints.size());
     for (std::size_t i = 0; i < skeleton.joints.size(); ++i) {
-        const glm::vec3 bind_pos = glm::vec3(bind_world[i][3]);
-        positions[i] = glm::vec3(skinned.joint_matrices[i] * glm::vec4(bind_pos, 1.0F));
+        const glm::mat4 world =
+            skinned.joint_matrices[i] * glm::inverse(skeleton.joints[i].inverse_bind);
+        positions[i] = glm::vec3(world[3]);
     }
 
     ImDrawList* draw = ImGui::GetForegroundDrawList();

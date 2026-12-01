@@ -176,9 +176,7 @@ FootPlacementResult apply_foot_placement(const SkeletonAsset& skeleton, std::spa
     // Pelvis: move it (and, in world space, everything under it) along +Y.
     const auto pelvis = static_cast<std::size_t>(rig.pelvis);
     const glm::vec3 delta = k_up * state.pelvis;
-    const int pelvis_parent = skeleton.joints[pelvis].parent;
-    const glm::mat4& parent_world =
-        pelvis_parent >= 0 ? world[static_cast<std::size_t>(pelvis_parent)] : root_transform;
+    const glm::mat4 parent_world = joint_parent_frame(skeleton, pelvis, world, root_transform);
     pose[pelvis].translation += glm::inverse(glm::mat3(parent_world)) * delta;
     for (std::size_t j = 0; j < n; ++j) {
         if (rig.pelvis_subtree[j] != 0) world[j][3] += glm::vec4(delta, 0.0F);

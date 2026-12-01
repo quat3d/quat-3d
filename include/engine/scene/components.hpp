@@ -257,11 +257,12 @@ struct ScatterBrush {
 struct SkinnedMesh {
     asset::AssetHandle<animation::SkeletonAsset> skeleton;
     std::vector<glm::mat4>                       joint_matrices;
-    // Load-time offset from this entity's frame to the skeleton's root ancestor
-    // (the "armature" node above the joints): inverse(mesh node global) *
-    // armature global, both in glTF scene space. The animation system folds the
-    // entity's current Transform.world on top each tick, so the skinned mesh
-    // follows the entity when it is moved. Identity when armature == mesh node.
+    // Load-time offset from this entity's frame to the frame of the glTF scene
+    // it came from: inverse(mesh node global). The joints carry their own
+    // ancestors (animation::Joint::parent_offset) and the mesh node's own
+    // transform is ignored, as glTF 2.0 requires. The animation system folds
+    // the entity's current Transform.world on top each tick, so the skinned
+    // mesh follows the entity when it is moved.
     glm::mat4                                    root_transform{1.0F};
 };
 

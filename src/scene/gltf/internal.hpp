@@ -34,15 +34,15 @@
 
 #include "engine/animation/clip.hpp"
 #include "engine/animation/skeleton.hpp"
+#include "engine/asset/asset_manager.hpp"
+#include "engine/asset/material_asset.hpp"
+#include "engine/asset/mesh_asset.hpp"
 #include "engine/core/error.hpp"
 
 #include "clip_compression.hpp"
 #include "engine/scene/gltf_loader.hpp"
 #include "scene/gltf/gltf_io.hpp"
 
-namespace engine::asset {
-class AssetManager;
-}
 
 namespace engine::scene {
 class Scene;
@@ -134,6 +134,23 @@ parse_and_extract_materials(fastgltf::GltfDataBuffer& data, const std::filesyste
 // past the skin's joint count is an out-of-bounds read in the skinning pass.
 // Only known per node (a mesh is skinned by whichever node instances it).
 [[nodiscard]] std::expected<void, core::Error> validate_skin_bindings(const fastgltf::Asset& a);
+
+// One uploaded triangle primitive of a glTF mesh: a MeshAsset (single
+// submesh) and its material, with the cache keys MeshSource records.
+struct PrimRef {
+    asset::AssetHandle<asset::MeshAsset>     mesh;
+    asset::AssetHandle<asset::MaterialAsset> material;
+    std::string                              mesh_key;
+    std::string                              material_key;
+};
+using MeshPrims = std::vector<std::vector<PrimRef>>; // [glTF mesh][triangle primitive]
+
+// model_build.cpp — skeletons, clips (ACL-compressed on first load) and the
+// entity hierarchy, over primitives already uploaded (no GPU work; handles
+// may be empty). `key_prefix` namespaces the AssetManager cache keys.
+[[nodiscard]] std::expected<std::vector<entt::entity>, core::Error>
+build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::AssetManager& assets,
+            Scene& scene, const MeshPrims& mesh_prims);
 
 // scene_assembly.cpp — build ECS entities from a parsed asset. `key_prefix`
 // namespaces the AssetManager cache keys (two files' meshes don't collide).

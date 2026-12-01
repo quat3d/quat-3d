@@ -78,8 +78,8 @@ namespace gltf_detail {
 
 namespace {
 // Flatten one glTF skin into a SkeletonAsset: joint names, parent indices within
-// the joint set, bind-pose local TRS (from each joint node), and inverse bind
-// matrices.
+// the joint set (with the offsets of the nodes in between), bind-pose local TRS
+// (from each joint node), and inverse bind matrices.
 [[nodiscard]] animation::SkeletonAsset extract_skin(const fastgltf::Asset& asset,
                                                     const fastgltf::Skin& skin) {
     animation::SkeletonAsset out;
@@ -105,10 +105,24 @@ namespace {
         j.name.assign(node.name.begin(), node.name.end());
         j.node = static_cast<int>(node_index);
 
-        const int pn = parent_node[node_index];
-        const auto it =
-            pn >= 0 ? node_to_joint.find(static_cast<std::size_t>(pn)) : node_to_joint.end();
-        j.parent = it != node_to_joint.end() ? it->second : -1;
+        // The nearest joint above this one, through any non-joint nodes in
+        // between (their locals become the offset). Without one, the offset
+        // is the parent node's scene global: every root joint keeps its own
+        // ancestors (glTF 2.0 §3.7.3.3: joint matrices use the joints' global
+        // transforms; only the skinned mesh node's own transform is ignored).
+        j.parent = -1;
+        j.parent_offset = glm::mat4(1.0F);
+        int pn = parent_node[node_index];
+        for (std::size_t guard = 0; pn >= 0 && guard < asset.nodes.size(); ++guard) {
+            if (const auto it = node_to_joint.find(static_cast<std::size_t>(pn));
+                it != node_to_joint.end()) {
+                j.parent = it->second;
+                break;
+            }
+            j.parent_offset = node_local_matrix(asset.nodes[static_cast<std::size_t>(pn)]) *
+                              j.parent_offset;
+            pn = parent_node[static_cast<std::size_t>(pn)];
+        }
 
         std::visit(fastgltf::visitor{
                        [&](const fastgltf::TRS& trs) {

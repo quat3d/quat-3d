@@ -10,6 +10,7 @@ add_library(engine_scene STATIC
     gltf/skin_animation.cpp
     gltf/clip_compression.cpp
     gltf/scene_assembly.cpp
+    gltf/model_build.cpp
     gltf/self_tests.cpp
     gltf/texture.cpp
     components.cpp

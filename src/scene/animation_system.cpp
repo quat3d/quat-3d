@@ -175,6 +175,16 @@ void place_feet(entt::registry& registry, entt::entity e, const FootIK& fik,
 } // namespace
 
 void animation_system(entt::registry& registry, float dt, const FootGroundProbe& ground) {
+    // A skin without an Animator (a glTF with no clips) is drawn in its bind
+    // pose: the bind-shape vertices only reach the model's space through the
+    // joints, so it needs joint matrices like any other skin.
+    for (auto [e, skinned, transform] :
+         registry.view<SkinnedMesh, Transform>(entt::exclude<Animator>).each()) {
+        if (!skinned.skeleton.valid() || !skinned.skeleton.is_loaded()) continue;
+        skinned.joint_matrices = animation::bind_skinning_matrices(
+            *skinned.skeleton, transform.world * skinned.root_transform);
+    }
+
     for (auto [e, anim, skinned, transform] :
          registry.view<Animator, SkinnedMesh, Transform>().each()) {
         if (!skinned.skeleton.valid() || !skinned.skeleton.is_loaded()) {
