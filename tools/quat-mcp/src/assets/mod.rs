@@ -8,6 +8,7 @@
 //! - [`paths`]: id and path validation.
 
 pub mod archive;
+pub mod dns;
 pub mod fetch;
 pub mod http;
 pub mod import;

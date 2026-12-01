@@ -78,7 +78,8 @@ pub struct AssetImportParams {
     /// assets/imported/<source>/<id>).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dest: Option<String>,
-    /// Replace an earlier import at the destination.
+    /// Replace an earlier `asset_import` at the destination (never any
+    /// other folder).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overwrite: Option<bool>,
     /// Resolve and show the licence, size and destination without

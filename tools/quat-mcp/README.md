@@ -73,12 +73,12 @@ Files land in `assets/imported/<source>/<id>/` (or `dest` under `assets/`), next
 | ambientCG | `ambientcg.com/view?id=<id>`: materials, HDRIs (`variant` "2k", "2K-PNG", ...) | CC0 | nothing |
 | Kenney | `kenney.nl/assets/<name>`: the pack zip | CC0 (the page must say so) | nothing |
 | Quaternius | `quaternius.com/packs/<pack>.html` when it links a zip on quaternius.com; otherwise the downloaded zip as `path` + `source: "quaternius"` | CC0 | nothing |
-| KayKit (itch.io) | the zip you downloaded from itch.io as `path` + `source: "kaykit"` (itch's download page needs the browser) | CC0 | nothing |
+| KayKit (itch.io) | the zip you downloaded from itch.io as `path` + `source: "kaykit"` (itch's download page needs the browser) | CC0, recorded as *declared* (not read from the file) | nothing |
 | Poly Pizza | `poly.pizza/m/<id>` | CC0 or CC-BY 3.0, per model | `QUAT_MCP_POLYPIZZA_KEY` ([poly.pizza/settings/api](https://poly.pizza/settings/api)) |
 | Sketchfab | `sketchfab.com/3d-models/<name>-<uid>`: GLB, or the glTF zip with `variant: "gltf"` | per model; only CC0, CC-BY, CC-BY-SA | `QUAT_MCP_SKETCHFAB_TOKEN` ([sketchfab.com/settings/password](https://sketchfab.com/settings/password)) |
 | OpenGameArt | `opengameart.org/content/<name>` | per submission; the most permissive accepted one | nothing |
 | Any https URL | a direct `.glb`/`.gltf`/`.zip`/`.png`/`.jpg`/`.ktx2`/`.hdr`/`.exr`/`.ogg`/`.wav` link | `license` must be given | nothing |
-| Local file | `path` inside the project or Downloads (`QUAT_MCP_IMPORT_ROOTS`) | `license`, or a CC0 `source` | nothing |
+| Local file | `path` inside the project or Downloads (`QUAT_MCP_IMPORT_ROOTS`; checked at preview) | `license`, or `source` kaykit/kenney/quaternius for their usual CC0, recorded as *declared* | nothing |
 
 **Licences.**
 - Accepted: CC0-1.0, CC-BY-3.0/4.0, CC-BY-SA-3.0/4.0 and OGA-BY-3.0.
@@ -86,11 +86,12 @@ Files land in `assets/imported/<source>/<id>/` (or `dest` under `assets/`), next
 - Attribution licences add a credit line to `assets/CREDITS.md`. Ship that file with the game.
 
 **Safety.** Everything a site or file sends is treated as untrusted:
-- URLs must be https on a public host name, and redirects are limited.
+- URLs must be https on a public host name, and redirects are limited. A name that resolves only to loopback, private, link-local, CGNAT or unique-local addresses is refused when connecting.
 - Keys go only to their API, in a header, on requests that never follow redirects. Keys are never tool arguments.
 - Zips are refused for absolute paths, `..`, symlinks, more than 20 000 entries or 2 GiB unpacked. Only model, texture, audio and text files are kept.
-- glTF/GLB must be in bounds. Images must decode at 16384 px or less per side.
-- A failure leaves nothing in the project.
+- glTF/GLB must be in bounds. Images must decode at 16384 px or less per side; KTX2, HDR and EXR headers are held to the same limit.
+- A failure leaves nothing in the project, and no credit line.
+- `overwrite: true` replaces only an earlier import (a folder with quat-mcp's `provenance.json`). The old folder is renamed aside and comes back if anything fails.
 - FBX/OBJ-only packs are reported with a hint to convert them to glTF.
 
 **Verified offline only.** The adapters were built from each site's public API documentation or page structure and are tested against fixtures. Except for Poly Haven's API, which `asset_fetch` already uses, they have not run against the live sites from the development container. The PR lists what to smoke-test.

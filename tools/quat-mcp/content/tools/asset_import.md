@@ -20,7 +20,7 @@ Plans are single-use and expire after 15 minutes.
 
 **Licences.** Only licences that let a game ship the asset are imported: CC0-1.0, CC-BY-3.0/4.0, CC-BY-SA-3.0/4.0 and OGA-BY-3.0.
 - Non-commercial, no-derivatives, personal-use, editorial, standard and unknown licences are refused.
-- Direct URLs and local files need `license`. Pass it only when the user told you what it is; never guess.
+- Direct URLs and local files need `license`. Pass it only when the user told you what it is; never guess. A local zip with `source` "kaykit", "kenney" or "quaternius" defaults to that creator's usual CC0, recorded as declared: nothing reads it from the file, so only use it when the user says the file is that creator's pack.
 - An attribution licence adds a credit line to `assets/CREDITS.md`, which ships with the game.
 - Every import writes `LICENSE.md` and `provenance.json` next to its files: source, authors, licence, and each file's SHA-256.
 
@@ -33,6 +33,6 @@ Plans are single-use and expire after 15 minutes.
 **Options.**
 - `variant`: "1k" / "2k" / "4k" for Poly Haven and ambientCG, or an exact ambientCG download such as "2K-PNG"; "gltf" for Sketchfab's glTF zip instead of the GLB.
 - `dest`: a folder under `assets/` (default `assets/imported/<source>/<id>`).
-- `overwrite: true`: replace an earlier import at `dest`.
+- `overwrite: true`: replace an earlier `asset_import` at `dest`. Any other existing folder is never replaced.
 
 **Keys.** Poly Pizza and Sketchfab downloads need the user's key or token, set where quat-mcp starts (`QUAT_MCP_POLYPIZZA_KEY`, `QUAT_MCP_SKETCHFAB_TOKEN`). They are never tool arguments; the error says when one is missing.

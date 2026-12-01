@@ -2,10 +2,13 @@
 //! against an in-memory fake, never the network) and its reqwest client.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::Url;
 use thiserror::Error;
+
+use super::dns::PublicOnly;
 
 /// Hosts downloads may come from besides the configured API's own.
 pub const DOWNLOAD_HOSTS: &[&str] = &["dl.polyhaven.org"];
@@ -48,7 +51,8 @@ pub struct UrlPolicy {
 /// address: a public IP is never needed for an asset host, and private,
 /// loopback or link-local ones would reach the user's network),
 /// `localhost` and the local / internal suffixes. Hosts that resolve to a
-/// private address are not caught here (DNS is not consulted).
+/// private address are caught at connect time by the import client's
+/// resolver ([`PublicOnly`]).
 fn local_host(url: &Url) -> bool {
     match url.host() {
         Some(url::Host::Domain(d)) => {
@@ -186,11 +190,21 @@ impl ReqwestHttp {
     /// # Errors
     /// The TLS backend cannot be initialised.
     pub fn new(timeout: Duration, policy: UrlPolicy) -> Result<Self, reqwest::Error> {
+        // A policy open to any public host also refuses names that resolve
+        // to local or private addresses (`super::dns`).
+        let builder = || {
+            let b = reqwest::Client::builder()
+                .user_agent(concat!("quat-mcp/", env!("CARGO_PKG_VERSION")))
+                .timeout(timeout)
+                .connect_timeout(Duration::from_secs(15));
+            if policy.any_public {
+                b.dns_resolver(Arc::new(PublicOnly))
+            } else {
+                b
+            }
+        };
         let redirects = policy.clone();
-        let client = reqwest::Client::builder()
-            .user_agent(concat!("quat-mcp/", env!("CARGO_PKG_VERSION")))
-            .timeout(timeout)
-            .connect_timeout(Duration::from_secs(15))
+        let client = builder()
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
                 if attempt.previous().len() >= MAX_REDIRECTS {
                     attempt.error(format!("more than {MAX_REDIRECTS} redirects"))
@@ -202,10 +216,7 @@ impl ReqwestHttp {
                 }
             }))
             .build()?;
-        let no_redirect = reqwest::Client::builder()
-            .user_agent(concat!("quat-mcp/", env!("CARGO_PKG_VERSION")))
-            .timeout(timeout)
-            .connect_timeout(Duration::from_secs(15))
+        let no_redirect = builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
