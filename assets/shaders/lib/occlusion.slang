@@ -8,6 +8,9 @@
 //     occlusion as a visibility-cone / specular-cone intersection).
 //   * Oat, Sander, "Ambient Aperture Lighting", I3D 2007 (spherical-cap
 //     intersection solid angle, smoothstep approximation).
+//   * Lagarde, de Rousiers, "Moving Frostbite to Physically Based Rendering
+//     3.0", SIGGRAPH 2014 course notes, section 4.10.2 (specular occlusion
+//     from the ambient visibility and NdotV; used for standing water, R14.1).
 //   * Contact shadows: a short screen-space march toward the light through
 //     the depth buffer (as in UE4/5 and Bend Studio's screen-space shadows).
 //   * Y. Wu, "Accurate Normal Reconstruction from Depth Buffer", 2021
@@ -52,6 +55,15 @@ public float gtao_specular_occlusion(float3 bent_normal, float visibility, float
     float cos_spec = exp2(-3.32193 * rough * rough);
     float spec_cap = 2.0 * OCC_PI * (1.0 - cos_spec);
     return saturate(cap_intersection(cos_vis, cos_spec, dot(bent_normal, r)) / max(spec_cap, 1e-4));
+}
+
+// Specular occlusion from the ambient visibility alone (Lagarde & de
+// Rousiers 2014, computeSpecOcclusion): saturate(pow(NdotV + ao,
+// exp2(-16 roughness - 1)) - 1 + ao). Smooth in the visibility at any
+// roughness, where the cone test above turns into a step as the specular cone
+// narrows to a ray: the occlusion a near-mirror (still water) takes.
+public float specular_occlusion_from_visibility(float ndotv, float visibility, float rough) {
+    return saturate(pow(ndotv + visibility, exp2(-16.0 * rough - 1.0)) - 1.0 + visibility);
 }
 
 // A one-sided depth slope still counts as the texel's own surface while its

@@ -62,8 +62,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   [`docs/volumetrics.md`](docs/volumetrics.md)
 - Weather: wind, cloud cover, rain or snow, wet ground and snow cover, set
   in the editor's Renderer panel, saved with the scene, and scriptable over
-  MCP. Wet surfaces darken and turn glossy, with puddles on flat ground; snow
-  settles on upward-facing surfaces and lowers the terrain's snowline; the
+  MCP. Wet surfaces darken and turn glossy, with puddles on flat ground (on
+  terrain they collect in hollows and drainage lines, and grass gives way to
+  them) that mirror the bank, the trees and the hills around them through
+  the screen-space reflections; snow settles on upward-facing surfaces and lowers the terrain's snowline; the
   clouds cast moving shadows (a cloud shadow map computed on the GPU). With
   accumulation on, rain soaks the ground, snow settles in the cold and melts
   in the warm, and the ground slowly dries.
@@ -182,6 +184,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   lightning, flashes that light the scene and thunder; a rain-occlusion map
   keeps everything under roofs and trees dry; weather changes can ease in
   over time (`weather.set` with `transition_s`, Lua `weather.set`)
+- An open ocean: FFT waves from a JONSWAP sea state (wind from the weather,
+  fetch, depth, swell) simulated on the GPU in three cascades, with
+  whitecaps, sun glitter, sky and screen-space reflections, the colour of
+  the water column over what lies beneath, and light through thin crests;
+  boats and crates float on it (`buoyancy` component) through a deterministic
+  CPU model of the same waves (`ocean.set`, Lua `ocean`, MCP `ocean_set`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity

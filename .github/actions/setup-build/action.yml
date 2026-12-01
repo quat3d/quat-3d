@@ -11,6 +11,12 @@ inputs:
   vcpkg-commit:
     description: vcpkg commit; must equal vcpkg.json's builtin-baseline.
     default: 10ceb139a610ebf3c6aa49cdc4a4b7f3db5d3f2b
+  vcpkg-tool-sha512-windows:
+    description: >
+      SHA-512 of vcpkg.exe from the vcpkg-tool release that vcpkg-commit's
+      scripts/vcpkg-tool-metadata.txt names (2026-05-27). The metadata carries
+      the Linux and macOS hashes but not this one; update it with the commit.
+    default: b3e4d0518d231de6d45d54fe3b4540cd1c526e917c5b0b3105a1f929964b8b81de3420428655a23be7cc7447e5f562448a21f30769616fd83fa9f307fe24f41c
   slang-version:
     description: >
       Slang release used on every OS (update the SHA-256s with it). 2025.12 is
@@ -244,7 +250,6 @@ runs:
           sleep $((attempt * 10))
         done
         git -C "$HOME/vcpkg" checkout "$VCPKG_COMMIT"
-        "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
         mkdir -p "$GITHUB_WORKSPACE/.vcpkg-archives"
         echo "VCPKG_BINARY_SOURCES=clear;files,$GITHUB_WORKSPACE/.vcpkg-archives,readwrite" >> "$GITHUB_ENV"
 
@@ -264,10 +269,24 @@ runs:
         }
         git -C "$env:USERPROFILE\vcpkg" checkout $env:VCPKG_COMMIT
         if ($LASTEXITCODE) { exit 1 }
-        & "$env:USERPROFILE\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
-        if ($LASTEXITCODE) { exit 1 }
         New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE\.vcpkg-archives" | Out-Null
         "VCPKG_BINARY_SOURCES=clear;files,$env:GITHUB_WORKSPACE\.vcpkg-archives,readwrite" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+    # The vcpkg executable, in place of bootstrap-vcpkg (whose single,
+    # unretried download failed Windows setup on an HTTP 618, #308): the
+    # release the checkout pins, downloaded with retries and SHA-512-checked.
+    - name: vcpkg tool
+      if: inputs.toolchain != 'false'
+      shell: bash
+      env:
+        VCPKG_TOOL_SHA512_WINDOWS: ${{ inputs.vcpkg-tool-sha512-windows }}
+      run: |
+        if [ "$RUNNER_OS" = Windows ]; then
+          root="$(cygpath -u "$USERPROFILE")/vcpkg"
+        else
+          root="$HOME/vcpkg"
+        fi
+        "$GITHUB_WORKSPACE/scripts/fetch-vcpkg-tool.sh" "$root" "$VCPKG_TOOL_SHA512_WINDOWS"
 
     # Cache entries are immutable, so every run saves under its own key and
     # restores the newest one with the same prefix: a partial dependency build

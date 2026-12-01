@@ -5,6 +5,7 @@
 #include "engine/weather/weather_state.hpp"
 #include "engine/scene/world_clock.hpp"
 #include "engine/scene/season.hpp"
+#include "engine/scene/ocean.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -121,6 +122,10 @@ void Scene::tick(float dt, const FootGroundProbe& ground, const SceneTickHooks& 
     {
         QUAT_ZONE_C("season_system", core::ProfileCategory::system);
         season_system(registry_, dt); // year phase, climate-driven weather (R25.1)
+    }
+    {
+        QUAT_ZONE_C("ocean_system", core::ProfileCategory::system);
+        ocean_system(registry_, dt); // wave clock without physics (R16.1)
     }
     if (hooks.pre_render) hooks.pre_render(dt);
     QUAT_ZONE_C("render_collect_system", core::ProfileCategory::system);

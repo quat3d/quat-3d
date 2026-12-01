@@ -98,6 +98,17 @@ SCENE_TABLE=(
   # and the haze reads.
   "vista-haze-noon|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T13:30:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective: open ranges receding into blue haze at midday under a cumulus deck 1 km above the camera, valley mist"
   "vista-haze-sunset|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T21:05:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective at sunset: warm haze toward the sun, layered ridges, cumulus above"
+  # R16.1: the FFT ocean off Portugal (36.5 N, 10 W) on the June solstice:
+  # a 9 m/s wind sea under fair-weather cumuli, mid-afternoon with the sun
+  # 34 deg up to the west (glitter in the foreground), and at sunset with the
+  # sun 5 deg up ahead (glitter path to the horizon). A sea stack and a
+  # half-submerged boulder show refraction, depth colour and reflections.
+  "ocean-afternoon|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1): a wind sea in the afternoon, sun glitter, a sea stack and a boulder"
+  # The coastline: a 1.2 km eroded tile flooded to its median height (a bay
+  # under hills), seen from 80 m off a gently rising shore: the water's
+  # colour following its depth over the slope, surf where it thins out.
+  "ocean-coast|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean_coast.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) meeting terrain: grassy slopes, cliffs and a beach over depth colour and surf"
+  "ocean-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T19:30:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) at sunset: the glitter path to the low sun"
   # Layered terrain material (R26): a meadow valley under scree, rock and
   # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,
   # side-lit by a low sun; and a fir forest on forest-floor ground (hashed alpha
@@ -158,6 +169,9 @@ declare -A CAPTURE_CHECKS=(
   # The camera is in front of the dark wall (G15.2): the lit ground fills the
   # bottom of the frame; behind the wall it would be near black.
   [follow-wall]="--min-ground-luma 40"
+  # Rain water stands in the foreground hollow and the grass gives way to it
+  # (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it.
+  [season-spring]="--standing-water 0.0,0.80,0.36,0.98,0.25"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")
