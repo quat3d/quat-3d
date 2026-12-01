@@ -20,6 +20,7 @@ use crate::assets::sources::{Ctx, Keys, ambientcg, polypizza, sketchfab};
 use crate::assets::{
     AssetError, FetchOptions, HttpError, POLYHAVEN_API, PolyHaven, ReqwestHttp, UrlPolicy, fetch,
 };
+use crate::assets::fbx::FbxConverter;
 use crate::params::{AssetFetchParams, AssetSearchParams, SearchSource};
 
 /// Where the asset tools download from and to.
@@ -39,6 +40,8 @@ pub struct AssetConfig {
     pub import_roots: Vec<PathBuf>,
     /// API keys and tokens (Poly Pizza, Sketchfab).
     pub keys: Keys,
+    /// FBX converter for `asset_import` (#338): the engine's `quat-cook`.
+    pub fbx: Option<Arc<dyn FbxConverter>>,
 }
 
 impl Default for AssetConfig {
@@ -51,6 +54,7 @@ impl Default for AssetConfig {
             import_max_bytes: 1024 * 1024 * 1024,
             import_roots: Vec::new(),
             keys: Keys::default(),
+            fbx: None,
         }
     }
 }
@@ -87,6 +91,7 @@ impl AssetService {
                         limits: Limits::default(),
                         local_roots: config.import_roots.clone(),
                         keys: config.keys.clone(),
+                        fbx: config.fbx.clone(),
                     },
                 )
             })

@@ -22,7 +22,9 @@ const MAX_DECODE_ALLOC: u64 = 2 * 1024 * 1024 * 1024;
 /// The reason the file is refused.
 pub fn check_media(ext: &str, bytes: &[u8]) -> Result<(), String> {
     match ext {
-        "png" | "jpg" | "jpeg" => decode_image(ext, bytes),
+        "png" | "jpg" | "jpeg" | "tga" | "bmp" => decode_image(ext, bytes),
+        "psd" => psd(bytes),
+        "fbx" => fbx(bytes),
         "ktx2" => ktx2(bytes),
         "hdr" => radiance(bytes),
         "exr" => exr(bytes),
@@ -57,11 +59,41 @@ fn edge_check(width: u64, height: u64) -> Result<(), String> {
     }
 }
 
-fn decode_image(ext: &str, bytes: &[u8]) -> Result<(), String> {
-    let format = if ext == "png" {
-        image::ImageFormat::Png
+/// FBX (#338): the binary magic, or an ASCII file with its header section
+/// near the start. The converter parses it fully, under its own limits.
+fn fbx(bytes: &[u8]) -> Result<(), String> {
+    const MAGIC: &[u8] = b"Kaydara FBX Binary  \0";
+    if bytes.starts_with(MAGIC) {
+        return Ok(());
+    }
+    let head = &bytes[..bytes.len().min(64 * 1024)];
+    if head.windows(18).any(|w| w == b"FBXHeaderExtension") {
+        Ok(())
     } else {
-        image::ImageFormat::Jpeg
+        Err("not an FBX file (no binary or ASCII FBX header)".to_owned())
+    }
+}
+
+/// Photoshop: the `8BPS` signature, version 1 (PSD) or 2 (PSB), and the
+/// size within [`MAX_IMAGE_EDGE`]. The FBX converter decodes it.
+fn psd(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() < 26 || &bytes[..4] != b"8BPS" {
+        return Err("not a Photoshop (PSD) file".to_owned());
+    }
+    let be16 = |o: usize| u16::from_be_bytes([bytes[o], bytes[o + 1]]);
+    let be32 = |o: usize| u32::from_be_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
+    if !matches!(be16(4), 1 | 2) {
+        return Err(format!("unsupported Photoshop version {}", be16(4)));
+    }
+    edge_check(u64::from(be32(18)), u64::from(be32(14)))
+}
+
+fn decode_image(ext: &str, bytes: &[u8]) -> Result<(), String> {
+    let format = match ext {
+        "png" => image::ImageFormat::Png,
+        "tga" => image::ImageFormat::Tga,
+        "bmp" => image::ImageFormat::Bmp,
+        _ => image::ImageFormat::Jpeg,
     };
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = image::Limits::default();

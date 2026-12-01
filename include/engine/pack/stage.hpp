@@ -3,7 +3,8 @@
 // Staging a game's data root (ROADMAP P4): copies the collected files
 // (dependencies.hpp) into a fresh directory in the runtime layout, cooks the
 // glTF models with quat-cook when one is given (R17: KTX2/Basis textures,
-// meshoptimizer meshes), rewrites absolute in-project scene paths, adds the
+// meshoptimizer meshes; required for models of an import licensed for use
+// only, #338), rewrites absolute in-project scene paths, adds the
 // engine's cooked shaders and its runtime data (#260: the star catalogue and
 // the like, engine_runtime_data()), the terrain texture sets the scenes use
 // (#187), and writes manifest.json. The result is

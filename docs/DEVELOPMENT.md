@@ -256,6 +256,12 @@ control (`shader.*` methods, see [`remote-control.md`](remote-control.md#materia
 
 ## Cooking assets
 
+FBX files are converted, not cooked: `quat-cook --fbx <in.fbx> <out.glb>
+[--report r.json] [--texture-root dir]` writes a validated GLB in metres,
++Y up, and `--fbx-inspect <in.fbx>` prints what the file holds. The output
+can then be cooked like any glTF. See [asset-import.md](asset-import.md)
+(#338).
+
 `quat-cook <input.gltf|glb> <output.gltf|glb> [options]` (target
 `quat-cook`) prepares a glTF for shipping. A `.glb` output is one binary
 file; a `.gltf` output gets a `.bin` next to it. The input goes through the

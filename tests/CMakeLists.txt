@@ -16,6 +16,7 @@ file(GLOB_RECURSE ENGINE_TEST_SOURCES CONFIGURE_DEPENDS
 add_executable(engine_tests
     test_main.cpp
     support/alloc_probe.cpp
+    support/fbx_writer.cpp # ASCII FBX fixtures (#338)
     support/gpu_context.cpp
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
@@ -216,6 +217,13 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME runtime_data_coverage_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-runtime-data.py --self-test)
+    # No commercially licensed import (#338, provenance.json "redistributable":
+    # false) and no FBX source is ever committed.
+    add_test(NAME commercial_assets_guard
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-commercial-assets.py
+                --root ${PROJECT_SOURCE_DIR})
+    add_test(NAME commercial_assets_guard_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-commercial-assets.py --self-test)
 endif()
 
 # The quat-3d icon set (#236): every generated size exists and matches the SVG
