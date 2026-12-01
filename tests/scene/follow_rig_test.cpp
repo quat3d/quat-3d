@@ -203,10 +203,42 @@ TEST(FollowRigCollision, NeverCloserThanTheMinimumAndOffWhenDisabled) {
     const glm::mat4 m = s::follow_view_matrix(v);
     EXPECT_NEAR(-m[2].z, -1.0F, 1e-4F);
 
+    // Collision off: the wall is never queried and the camera eases back out
+    // to the full distance.
     rig.collision = false;
-    rig.state.pull_in = 0.0F;
-    v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), wall_at(&wall_z), k_dt);
-    EXPECT_NEAR(v.distance, 6.0F, 1e-5F);
+    int casts = 0;
+    const s::FollowCastFn counting = [&casts](const glm::vec3&, const glm::vec3&, float) -> std::optional<float> {
+        ++casts;
+        return 0.0F;
+    };
+    v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), counting, k_dt);
+    EXPECT_GT(v.distance, 0.5F);
+    for (int i = 0; i < 300; ++i) v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), counting, k_dt);
+    EXPECT_NEAR(v.distance, 6.0F, 1e-3F);
+    EXPECT_EQ(casts, 0);
+}
+
+TEST(FollowRigCollision, ZoomingInWhilePulledInNeverJumpsCloser) {
+    s::FollowRig rig = level_rig();
+    const float wall_z = 3.0F; // pulled in to 2.75 m
+    s::follow_rig_step(rig, at(glm::vec3(0.0F)), 0.0F);
+    s::FollowPose pose = s::follow_rig_pose(rig);
+    s::FollowView v = s::follow_rig_resolve(rig, pose, wall_at(&wall_z), k_dt);
+    ASSERT_NEAR(v.distance, 2.75F, 1e-4F);
+    // Zoom to 3 m: still behind the wall's reach, the camera stays put.
+    pose.distance = 3.0F;
+    v = s::follow_rig_resolve(rig, pose, wall_at(&wall_z), k_dt);
+    EXPECT_NEAR(v.distance, 2.75F, 1e-4F);
+    // Zoom to 2 m: in front of the wall, the camera follows the zoom exactly.
+    pose.distance = 2.0F;
+    v = s::follow_rig_resolve(rig, pose, wall_at(&wall_z), k_dt);
+    EXPECT_NEAR(v.distance, 2.0F, 1e-5F);
+    EXPECT_FALSE(v.blocked);
+    // Zooming back out unobstructed is the zoom spring's alone: no extra lag.
+    const float open_wall = 100.0F;
+    pose.distance = 4.0F;
+    v = s::follow_rig_resolve(rig, pose, wall_at(&open_wall), k_dt);
+    EXPECT_NEAR(v.distance, 4.0F, 1e-5F);
 }
 
 TEST(FollowRigCollision, ShoulderAgainstAWallStaysOutOfIt) {

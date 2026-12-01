@@ -97,20 +97,31 @@ entt::entity follow_rig_target(const entt::registry& registry, FollowRig& rig) {
 
 void follow_rig_system(entt::registry& registry, float dt, const FollowEnvironment& env) {
     if (!(dt >= 0.0F) || !std::isfinite(dt)) dt = 0.0F;
+    // The hook runs scripts, which may add, remove or replace components:
+    // iterate a copy of the rig list and look each rig up again after it.
+    const auto view = registry.view<FollowRig, Transform>();
+    const std::vector<entt::entity> rigs(view.begin(), view.end());
     std::vector<entt::entity> ignore;
-    auto view = registry.view<FollowRig, Transform>();
-    for (const entt::entity e : view) {
-        FollowRig& rig = view.get<FollowRig>(e);
-        const entt::entity target = follow_rig_target(registry, rig);
+    for (const entt::entity e : rigs) {
+        if (!registry.valid(e) || !registry.all_of<FollowRig, Transform>(e)) continue;
+        const entt::entity target = follow_rig_target(registry, registry.get<FollowRig>(e));
         if (target == entt::null || target == e || !registry.all_of<Transform>(target)) continue;
         const FollowTarget t = follow_target_of(registry.get<Transform>(target).world);
 
-        if (const auto* in = registry.try_get<FollowRigInput>(e); in != nullptr && env.actions != nullptr) {
-            follow_rig_apply_input(rig, *in, *env.actions, dt);
+        FollowPose pose;
+        {
+            FollowRig& rig = registry.get<FollowRig>(e);
+            if (const auto* in = registry.try_get<FollowRigInput>(e); in != nullptr && env.actions != nullptr) {
+                follow_rig_apply_input(rig, *in, *env.actions, dt);
+            }
+            follow_rig_step(rig, t, dt);
+            pose = follow_rig_pose(rig);
         }
-        follow_rig_step(rig, t, dt);
-        FollowPose pose = follow_rig_pose(rig);
-        if (env.hook) env.hook(e, dt, pose);
+        if (env.hook) {
+            env.hook(e, dt, pose);
+            if (!registry.valid(e) || !registry.all_of<FollowRig, Transform>(e)) continue;
+        }
+        FollowRig& rig = registry.get<FollowRig>(e);
 
         FollowCastFn cast;
         if (env.cast && rig.collision) {

@@ -94,7 +94,9 @@ void follow_rig_snap(FollowRig& rig, const FollowTarget& target) {
     s.shoulder_vel = 0.0F;
     s.last_target = target.position;
     // A cut keeps no pull-in: the first resolve pulls in as far as needed.
-    s.pull_in = s.pull_in_vel = 0.0F;
+    s.pulled_in = false;
+    s.collision_distance = rig.distance;
+    s.collision_vel = 0.0F;
 }
 
 void follow_rig_step(FollowRig& rig, const FollowTarget& target, float dt) {
@@ -176,26 +178,38 @@ FollowView follow_rig_resolve(FollowRig& rig, const FollowPose& in, const Follow
         allowed = std::min(want, std::max(free, std::min(rig.collision_min_distance, want)));
     }
 
-    // 3. Pull in at once, ease back out: a camera that pops out of a wall the
-    //    moment it clears looks nervous; one that lags into a wall shows its
-    //    inside (Haigh-Hutchinson 2009, ch. 7).
-    const float wanted_pull = want - allowed;
-    if (wanted_pull >= s.pull_in) {
-        s.pull_in = wanted_pull;
-        s.pull_in_vel = 0.0F;
-    } else {
-        core::spring_damper(s.pull_in, s.pull_in_vel, wanted_pull, rig.collision_ease_out_halflife_s, dt);
-        s.pull_in = std::clamp(s.pull_in, wanted_pull, want);
-        if (s.pull_in <= wanted_pull) s.pull_in_vel = 0.0F;
+    // 3. Pull in at once, ease back out: a camera that lags into a wall shows
+    //    its inside, one that pops out the moment the wall clears looks
+    //    nervous (Haigh-Hutchinson 2009, ch. 7; Nesky 2014). The state is the
+    //    camera's actual distance; only a camera recovering from a hit eases
+    //    (zoom is already smoothed by its own spring, and a zoom in while
+    //    pulled in never moves the camera closer than it is).
+    if (!s.pulled_in) s.collision_distance = want;
+    if (allowed < s.collision_distance) {
+        s.collision_distance = allowed;
+        s.collision_vel = 0.0F;
+        s.pulled_in = true;
+    } else if (s.pulled_in) {
+        core::spring_damper(s.collision_distance, s.collision_vel, allowed, rig.collision_ease_out_halflife_s, dt);
+        if (s.collision_distance >= allowed) { // recovered (the spring never overshoots; rounding may)
+            s.collision_distance = allowed;
+            s.collision_vel = 0.0F;
+            s.pulled_in = allowed < want;
+        }
+    }
+    if (s.collision_distance >= want) { // zoomed in past the obstruction, or clear
+        s.collision_distance = want;
+        s.collision_vel = 0.0F;
+        s.pulled_in = false;
     }
 
     FollowView v;
-    v.distance = std::max(want - s.pull_in, 0.0F);
+    v.distance = s.collision_distance;
     v.eye = shouldered - forward * v.distance;
     v.aim = shouldered + glm::vec3(0.0F, pose.look_height, 0.0F);
     // A camera pulled onto its aim point still looks along the heading.
     if (glm::length(v.aim - v.eye) < k_min_distance) v.aim = v.eye + forward;
-    v.blocked = wanted_pull > 0.0F;
+    v.blocked = allowed < want;
     s.eye = v.eye;
     s.aim = v.aim;
     s.distance = v.distance;

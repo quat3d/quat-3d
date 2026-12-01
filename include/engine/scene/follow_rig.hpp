@@ -59,8 +59,10 @@ struct FollowRigState {
     float     shoulder = 0.0F, shoulder_vel = 0.0F;
     glm::vec3 look_ahead{0.0F}, look_ahead_vel{0.0F};
     glm::vec3 last_target{0.0F}; // the target's position at the previous update
-    // Collision: how far the camera is pulled in toward the pivot (metres).
-    float     pull_in = 0.0F, pull_in_vel = 0.0F;
+    // Collision: the camera's distance from the pivot, while an obstruction
+    // shortens it or it eases back out (`pulled_in`).
+    float     collision_distance = 0.0F, collision_vel = 0.0F;
+    bool      pulled_in = false;
     // The last output.
     glm::vec3 eye{0.0F};
     glm::vec3 aim{0.0F};
@@ -178,9 +180,10 @@ using FollowCastFn =
 
 // Collision and placement for `pose` (after the hook): the shoulder is cast
 // from the pivot, then the camera from the shouldered pivot back to the
-// desired distance. A hit closer than the current distance pulls in at once;
-// a farther (or no) hit eases back out with collision_ease_out_halflife_s.
-// Updates the rig's pull-in state and last output. Without `cast` (or with
+// desired distance. A hit closer than the camera pulls it in at once; once
+// the hit moves away (or clears), the camera eases back out with
+// collision_ease_out_halflife_s. Without an obstruction the camera keeps the
+// pose's distance exactly. Updates the rig's collision state and last output. Without `cast` (or with
 // collision off) the camera eases out to the full distance.
 [[nodiscard]] FollowView follow_rig_resolve(FollowRig& rig, const FollowPose& pose,
                                             const FollowCastFn& cast, float dt);
