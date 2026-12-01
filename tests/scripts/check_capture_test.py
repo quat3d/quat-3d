@@ -328,26 +328,6 @@ class SnowCapGuard(unittest.TestCase):
             check_capture.parse_region("0.5,0.2,0.1,0.9,0.1")  # x0 > x1
 
 
-class MigratedThresholds(unittest.TestCase):
-    """The per-scene flags ci-screenshots.sh used to pass, calibrated above,
-    live in the scenes' look targets now (S10): the same numbers."""
-
-    def test_night_and_twilight(self):
-        self.assertEqual(look("night")["regions"]["ground"]["rect"], [0, 1 - check_capture.GROUND_SHARE, 1, 1])
-        self.assertEqual(look("night")["regions"]["ground"]["mean_luma"]["min"], NIGHT_MIN_GROUND)
-        twilight = look("twilight")["regions"]
-        self.assertEqual(twilight["ground"]["mean_luma"]["max"], TWILIGHT_MAX_GROUND)
-        self.assertEqual(tuple(twilight["lamp"]["rect"]), TWILIGHT_GLOW_BOX)
-        self.assertEqual(twilight["lamp"]["glow_peak"]["min"], TWILIGHT_MIN_PEAK)
-        self.assertEqual(twilight["lamp"]["glow_halo"]["min"], TWILIGHT_MIN_HALO)
-        self.assertEqual(twilight["lamp"]["glare"]["max"], TWILIGHT_MAX_GLARE)
-
-    def test_exposure_and_horizon(self):
-        self.assertEqual(look("cinematic")["global"]["mean_luma"]["min"], CINEMATIC_MIN_MEAN)
-        for scene in ("vista-haze-noon", "vista-haze-sunset"):
-            self.assertEqual(look(scene)["global"]["horizon_step"]["max"], HORIZON_MAX_STEP)
-
-
 class ResultsTable(unittest.TestCase):
     OK = "showcase\tok\t41\tShowcase scene, no UI\n"
 
@@ -375,6 +355,26 @@ class ResultsTable(unittest.TestCase):
     def test_rejects_an_empty_table_and_malformed_rows(self):
         self.assertEqual(check_capture.check_results([]), ["no capture results"])
         self.assertEqual(len(check_capture.check_results(["garbage\n"])), 2)
+
+
+class MigratedThresholds(unittest.TestCase):
+    """The per-scene flags ci-screenshots.sh used to pass, calibrated above,
+    live in the scenes' look targets now (S10): the same numbers."""
+
+    def test_night_and_twilight(self):
+        self.assertEqual(look("night")["regions"]["ground"]["rect"], [0, 1 - check_capture.GROUND_SHARE, 1, 1])
+        self.assertEqual(look("night")["regions"]["ground"]["mean_luma"]["min"], NIGHT_MIN_GROUND)
+        twilight = look("twilight")["regions"]
+        self.assertEqual(twilight["ground"]["mean_luma"]["max"], TWILIGHT_MAX_GROUND)
+        self.assertEqual(tuple(twilight["lamp"]["rect"]), TWILIGHT_GLOW_BOX)
+        self.assertEqual(twilight["lamp"]["glow_peak"]["min"], TWILIGHT_MIN_PEAK)
+        self.assertEqual(twilight["lamp"]["glow_halo"]["min"], TWILIGHT_MIN_HALO)
+        self.assertEqual(twilight["lamp"]["glare"]["max"], TWILIGHT_MAX_GLARE)
+
+    def test_exposure_and_horizon(self):
+        self.assertEqual(look("cinematic")["global"]["mean_luma"]["min"], CINEMATIC_MIN_MEAN)
+        for scene in ("vista-haze-noon", "vista-haze-sunset"):
+            self.assertEqual(look(scene)["global"]["horizon_step"]["max"], HORIZON_MAX_STEP)
 
 
 if __name__ == "__main__":
