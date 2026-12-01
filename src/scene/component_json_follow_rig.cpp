@@ -96,7 +96,7 @@ void read_offset(JsonFields& f, std::string_view key, glm::vec3& out) {
 
 } // namespace
 
-json encode_follow_rig(const entt::registry& registry, const FollowRig& r) {
+json encode_follow_rig(const entt::registry& registry, const FollowRig& r, bool runtime) {
     json target = nullptr;
     if (!r.target_name.empty()) {
         target = r.target_name;
@@ -104,9 +104,6 @@ json encode_follow_rig(const entt::registry& registry, const FollowRig& r) {
         target = entt::to_integral(r.target);
     }
     json out = {{"target", target},
-                {"target_entity", entity_or_null(r.target != entt::null && registry.valid(r.target)
-                                                     ? r.target
-                                                     : entt::entity{entt::null})},
                 {"pivot_offset", vec3_json(r.pivot_offset)},
                 {"shoulder_offset", r.shoulder_offset},
                 {"look_height", r.look_height},
@@ -131,7 +128,11 @@ json encode_follow_rig(const entt::registry& registry, const FollowRig& r) {
                 {"collision_min_distance", r.collision_min_distance},
                 {"collision_ease_out_halflife_s", r.collision_ease_out_halflife_s},
                 {"focus_lens", r.focus_lens}};
-    // Read-only: where the camera is now (the damped pose after collision).
+    if (!runtime) return out;
+    // Read-only: the resolved target, and where the camera is now (the
+    // damped pose after collision).
+    out["target_entity"] =
+        entity_or_null(r.target != entt::null && registry.valid(r.target) ? r.target : entt::entity{entt::null});
     const FollowRigState& s = r.state;
     if (s.valid) {
         out["current"] = {{"pivot", vec3_json(s.pivot)},

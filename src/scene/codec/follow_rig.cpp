@@ -29,8 +29,8 @@ std::expected<void, core::Error> register_follow_rig(ComponentRegistry& registry
                          .writable = true,
                          .order = 2730,
                          .after = {"camera"}};
-    codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
-        return detail::encode_follow_rig(r, r.get<FollowRig>(e));
+    codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& options) {
+        return detail::encode_follow_rig(r, r.get<FollowRig>(e), options.include_read_only);
     };
     codec.apply = [](entt::registry& r, entt::entity e, const json& v, bool strict)
         -> std::expected<void, core::Error> {

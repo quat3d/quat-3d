@@ -11,7 +11,10 @@
 
 namespace engine::scene::detail {
 
-[[nodiscard]] nlohmann::json encode_follow_rig(const entt::registry& registry, const FollowRig& rig);
+// `runtime` adds the read-only fields (`target_entity`, `current`); scene
+// files and copies leave them out.
+[[nodiscard]] nlohmann::json encode_follow_rig(const entt::registry& registry, const FollowRig& rig,
+                                               bool runtime);
 // `self` is the rig's entity (a rig cannot follow itself); `target` resolves
 // against `registry`.
 void decode_follow_rig(core::JsonFields& fields, const entt::registry& registry, entt::entity self,
