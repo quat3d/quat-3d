@@ -591,17 +591,27 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
                         d.write_sampled_image(k[v_textures], textures[i], k_ro,
                                               static_cast<std::uint32_t>(i));
                     }
-                    // Instances run along y, in chunks of the dispatch limit.
-                    constexpr std::uint32_t k_max_y = 65535;
+                    // Triangles run along x (64 per group) and instances
+                    // along y, each in chunks of the guaranteed dispatch
+                    // limit (65535 groups: meshes past ~4.19 M triangles).
+                    constexpr std::uint32_t k_max_groups = 65535;
+                    constexpr std::uint32_t k_max_triangles = k_max_groups * 64;
                     for (const MeshDispatch& m : meshes) {
                         if ((m.level_mask & (1U << level)) == 0) continue;
-                        for (std::uint32_t first = 0; first < m.instance_count; first += k_max_y) {
-                            VoxelizePush push = m.push;
-                            push.level = level;
-                            push.instances += VkDeviceAddress{first} * sizeof(InstanceData);
-                            impl->voxelize.dispatch(cmd, d, &push,
-                                                    groups_of(push.triangle_count, 64),
-                                                    std::min(m.instance_count - first, k_max_y), 1);
+                        for (std::uint32_t tri = 0; tri < m.push.triangle_count;
+                             tri += k_max_triangles) {
+                            for (std::uint32_t first = 0; first < m.instance_count;
+                                 first += k_max_groups) {
+                                VoxelizePush push = m.push;
+                                push.level = level;
+                                push.first_index += tri * 3;
+                                push.triangle_count =
+                                    std::min(m.push.triangle_count - tri, k_max_triangles);
+                                push.instances += VkDeviceAddress{first} * sizeof(InstanceData);
+                                impl->voxelize.dispatch(
+                                    cmd, d, &push, groups_of(push.triangle_count, 64),
+                                    std::min(m.instance_count - first, k_max_groups), 1);
+                            }
                         }
                     }
                 }
