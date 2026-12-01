@@ -141,9 +141,11 @@ TEST(GpuCloudPrecipitation, TheRainDeckIsGreyFromBelow) {
                 rain.lum.r, rain.lum.g, rain.lum.b, rain.cloudy);
     EXPECT_GT(rain.cloudy, 0.95) << "the deck closes the sky";
     EXPECT_GT(rain.lum.r, 0.0) << "the base is lit, not black";
-    // The base's own light is near-neutral; lit as clear air, the air in
-    // front of it painted it sky blue (blue / red ~4.4 before #246's fix).
-    EXPECT_LT(rain.lum.b, 1.8 * rain.lum.r) << "the deck reads as clear blue sky";
+    // The base's own light is near-neutral: the sun diffused through the deck
+    // (#341). Lit as clear air, the air in front of it painted it sky blue
+    // (blue / red ~4.4 before #246's fix; 2.8 with sky light diffused into
+    // the deck without the sun's).
+    EXPECT_LT(rain.lum.b, 1.5 * rain.lum.r) << "the deck reads as clear blue sky";
 }
 
 } // namespace

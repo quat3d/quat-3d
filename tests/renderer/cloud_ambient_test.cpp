@@ -5,7 +5,7 @@
 //    doubling, level 0 while a texel covers it, the 1-texel mean beyond);
 //  - each mip level is the 2x2x2 box mean of the level above, so the chain
 //    ends in the volume's mean;
-//  - the ambient's octave-weighted diffuse transmittance is 1 at an edge,
+//  - the ambient's two-stream diffuse transmittance is 1 at an edge,
 //    falls with depth, and keeps more than single scattering would; the
 //    scattered ambient is the sphere mean of the sky (upper hemisphere) and
 //    ground (lower) light reaching the sample;
@@ -105,11 +105,14 @@ TEST(CloudAmbient, TransmittanceIsOneAtAnEdgeAndFallsWithDepth) {
         EXPECT_GT(t, 0.0F);
         // Multiple scattering keeps more than the diffuse beam alone.
         EXPECT_GT(t, std::exp(-1.66F * tau)) << "tau " << tau;
+        // The two-stream transmittance of the column (#341).
+        EXPECT_FLOAT_EQ(t, cr::two_stream_transmittance(tau)) << "tau " << tau;
         last = t;
     }
-    // Deep inside a thick base the sky's share is small: the octave with
-    // the smallest depth scale (b^2 = 1/4) dominates.
-    EXPECT_LT(cr::ambient_transmittance(l, 20.0F), 0.01F);
+    // Deep inside a thick base the sky's share is small but not nil: it
+    // falls as 1 / tau (a thick deck's base is grey, not black).
+    EXPECT_LT(cr::ambient_transmittance(l, 200.0F), 0.1F);
+    EXPECT_GT(cr::ambient_transmittance(l, 200.0F), 0.03F);
 }
 
 namespace {

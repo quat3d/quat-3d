@@ -15,13 +15,15 @@
 // Frostbite" (SIGGRAPH 2016 course): energy-conserving integration of the
 // scattered light over each step (from Hillaire, "Physically Based and
 // Unified Volumetric Rendering in Frostbite", SIGGRAPH 2015 Advances), a
-// dual-lobe Henyey-Greenstein phase function and multiple scattering
-// approximated by Wrenninge, Kulla & Lundqvist's octaves ("Oz: The Great
-// and Volumetric", SIGGRAPH 2013 talk): octave i scatters a^i of the light
-// through b^i of the optical depth with phase anisotropy c^i (a <= b keeps it
-// energy-conserving). Every light — the sun, and the moon from R22.1's
-// SkyState — reaches the cloud through the atmosphere's transmittance LUT
-// (Hillaire 2020), with its own extra-atmospheric irradiance.
+// dual-lobe Henyey-Greenstein phase function for single scattering, and
+// multiple scattering by the two-stream approximation (Stephens,
+// "Radiative Transfer Revisited: Two-Stream Models", AT622 notes sec. 15;
+// cloud_light_scattering, #341). Wrenninge, Kulla & Lundqvist's octaves
+// ("Oz: The Great and Volumetric", SIGGRAPH 2013 talk) only soften the
+// cloud shadow map (cloud_octave_transmittance). Every light — the sun, and
+// the moon from R22.1's SkyState — reaches the cloud through the atmosphere's
+// transmittance LUT (Hillaire 2020), with its own extra-atmospheric
+// irradiance.
 //
 // Units: kilometres and 1/km. Positions are camera-relative (x, z) with the
 // altitude above the ground; the camera stands at ATMOS_VIEW_HEIGHT on the
@@ -69,14 +71,11 @@ public float cloud_phase(CloudLayer L, float cos_theta, float c_pow) {
 // (GPU Pro 7's stratus / stratocumulus / cumulus gradients), and the type
 // field interpolates them: 0 stratus (a sheet in the bottom ~20 % of the
 // shell), 0.5 stratocumulus (to ~55 %), 1 cumulus (to ~95 %).
-// Precipitation (0..1) deepens the convective types toward the full shell:
-// raining cumulus grows into cumulonimbus (Nubis 2017's precipitation-driven
-// anvil, without the anvil). Stratiform rain (nimbostratus) keeps its type's
-// depth and darkens through the density alone (cloud_density): a deck as
-// deep as the shell is optically ~200 thick, and the octave model's
-// multiple scattering (whose smallest depth scale is b^2 = 1/4) lets almost
-// nothing through past ~25, so its base rendered black (#246; the thick-deck
-// diffusion is #341).
+// Precipitation (0..1) deepens every type toward the full shell: heavy rain
+// falls from nimbostratus (type ~0) and cumulonimbus (type ~1), which reach
+// the top (Nubis 2017's precipitation-driven anvil, without the anvil). Such
+// a deck is optically ~200 thick; the two-stream multiple scattering
+// (cloud_light_scattering) still lights its base dark grey (#246, #341).
 // The profile scales the coverage threshold, not the shape: a cell exists
 // where the base noise beats 1 - coverage x profile. The base ramp is short
 // (flat bases, rounded only at their edges where the ramp leaves only the
@@ -104,9 +103,8 @@ public float3 cloud_type_gradient(float type) {
 
 public float cloud_height_profile(float h, float type, float precip) {
     float3 g = cloud_type_gradient(type);
-    // Rain deepens convective cells (stratocumulus and up): the top fade
-    // moves toward the shell's top.
-    float rain = saturate(precip) * smoothstep(0.5, 1.0, type);
+    // Rain deepens the layer: the top fade moves toward the shell's top.
+    float rain = saturate(precip);
     g.yz = lerp(g.yz, float2(0.85, 1.0), rain);
     float base = smoothstep(0.0, g.x, h);
     float top = 1.0 - saturate((h - g.y) / max(g.z - g.y, 1e-3));
@@ -222,10 +220,10 @@ public float3 cloud_light_irradiance(Texture2D transmittance_lut, SamplerState l
 // column transmittance (cloud_ambient) already darkens bases under their
 // column physically, and both together made fair-weather bases near-black
 // (#316's review). Schneider applies it to all the
-// light; here it scales only the multiple-scattering octaves (i >= 1,
-// cloud_light_scattering): the single-scattering octave stays the exact
-// Beer-Lambert term of Hillaire 2016, and the octaves, which Wrenninge et al.
-// derive for light deep inside the medium, are what overestimates the
+// light; here it scales only the multiple-scattering term
+// (cloud_light_scattering): single scattering stays the exact Beer-Lambert
+// term of Hillaire 2016, and the diffuse light, which the two-stream model
+// derives for light deep inside the medium, is what would overestimate the
 // thin edges (the "powder" effect that Beer-Powder fakes). CPU twin:
 // cloud_reference::in_scatter_probability.
 public float cloud_in_scatter_probability(float h, float d_lod) {
@@ -236,27 +234,27 @@ public float cloud_in_scatter_probability(float h, float d_lod) {
 }
 
 // In-scattered radiance (per unit length, before the step integration) of
-// one light at a sample whose optical depth toward it is `tau`: the octave
-// sum of Wrenninge et al. 2013, the multiple-scattering octaves (i >= 1)
-// weighted by the in-scatter probability `in_scatter`
-// (cloud_in_scatter_probability; 1 = Wrenninge's octaves unchanged).
-// `sigma_s` is the scattering coefficient.
+// one light at a sample whose optical depth toward it is `tau`: single
+// scattering of the direct beam, E exp(-tau) p(theta) (Hillaire 2016's
+// exact Beer-Lambert term), plus the multiply scattered light, the beam's
+// two-stream transmission less its direct part, F_d = E (T(tau) - exp(-tau))
+// (cloud_two_stream_transmittance). That diffuse flux arrives over the
+// hemisphere away from the light with radiance F_d / pi, so an isotropic
+// scatterer sends out sigma_s F_d / (2 pi); weighted by the in-scatter
+// probability `in_scatter` (cloud_in_scatter_probability: low at thin
+// edges and in crevices, where little light has scattered many times).
+// This replaces Wrenninge et al.'s octaves (a = b = 1/2, 3 terms): their
+// smallest depth scale (1/4) let nothing through past tau ~ 25, where a
+// real cloud still transmits tens of percent (#341): black thick decks,
+// dark cumulus bases, and clouds that the night sky alone left black (#343).
+// `sigma_s` is the scattering coefficient. CPU twin:
+// cloud_reference::light_scattering.
 public float3 cloud_light_scattering(CloudLayer L, float3 irradiance, float sigma_s, float tau,
                                      float cos_theta, float in_scatter) {
-    float3 s = float3(0.0, 0.0, 0.0);
-    float a = 1.0;
-    float b = 1.0;
-    float c = 1.0;
-    int octaves = int(L.octaves.w);
-    for (int i = 0; i < CLOUD_MAX_OCTAVES; ++i) {
-        if (i >= octaves) break;
-        float w = i == 0 ? 1.0 : in_scatter;
-        s += irradiance * (sigma_s * a * w * cloud_phase(L, cos_theta, c) * exp(-tau * b));
-        a *= L.octaves.x;
-        b *= L.octaves.y;
-        c *= L.octaves.z;
-    }
-    return s;
+    float direct = exp(-tau);
+    float diffuse = max(cloud_two_stream_transmittance(tau) - direct, 0.0);
+    return irradiance * (sigma_s * (cloud_phase(L, cos_theta, 1.0) * direct +
+                                    in_scatter * diffuse / (2.0 * ATMOS_PI)));
 }
 
 // Energy-conserving step integration (Hillaire 2015, eq. in sec. 5.6.3):
@@ -327,35 +325,28 @@ public float3 cloud_sky_ambient(Texture2D skyview, SamplerState samp, float3 sun
 // cloud_ground_radiance), each reaching the sample through the cloud
 // between it and the layer's top or base.
 //
-// Diffuse light crossing a slab of vertical optical depth tau is attenuated
-// as a beam along the diffusivity factor's slant, exp(-1.66 tau) (Elsasser
-// 1942; the two-stream approximation's mean secant). Multiple scattering
-// keeps much more of it than that (the light scattered forward goes on):
-// the octaves that already soften the sun (Wrenninge et al. 2013, Hillaire
-// 2016 sec. 5.4) apply to the ambient too, normalised so that a thin edge
-// (tau -> 0) is lit by exactly the sky's radiance. This is the physical
-// form of the vertical darkening that Schneider's Nubis in-scatter
-// probability (2015 / 2017) models with a height-fraction curve: dark, flat
-// bases under a column of cloud, bright tops, and a base that sees the
-// ground beneath it instead of a dimmed copy of the sky.
+// Diffuse light crossing a slab of vertical optical depth tau goes through
+// with the slab's two-stream transmittance (cloud_two_stream_transmittance;
+// 1 at a thin edge). This is the physical form of the vertical darkening
+// that Schneider's Nubis in-scatter probability (2015 / 2017) models with a
+// height-fraction curve: grey, flat bases under a column of cloud, bright
+// tops, and a base that sees the ground beneath it instead of a dimmed copy
+// of the sky.
 // CPU twin: cloud_reference::ambient_transmittance / ambient_scattering.
 // ---------------------------------------------------------------------------
-public static const float CLOUD_DIFFUSIVITY = 1.66;
+
+// Two-stream diffuse transmittance of a non-absorbing slab of optical
+// depth `tau` (Stephens, "Radiative Transfer Revisited: Two-Stream Models",
+// AT622 notes, sec. 15, eq. 15.20b): T = 2 / (2 + (1 - g) tau), g the
+// droplets' asymmetry (0.8-0.85 for water clouds, ibid.).
+public static const float CLOUD_ASYMMETRY = 0.85;
+
+public float cloud_two_stream_transmittance(float tau) {
+    return 2.0 / (2.0 + (1.0 - CLOUD_ASYMMETRY) * max(tau, 0.0));
+}
 
 public float cloud_ambient_transmittance(CloudLayer L, float tau) {
-    float t = 0.0;
-    float a = 1.0;
-    float b = 1.0;
-    float norm = 0.0;
-    int octaves = int(L.octaves.w);
-    for (int i = 0; i < CLOUD_MAX_OCTAVES; ++i) {
-        if (i >= octaves) break;
-        t += a * exp(-CLOUD_DIFFUSIVITY * tau * b);
-        norm += a;
-        a *= L.octaves.x;
-        b *= L.octaves.y;
-    }
-    return t / max(norm, 1e-6);
+    return cloud_two_stream_transmittance(tau);
 }
 
 // The ambient radiance a sample scatters (isotropically; per unit sigma_s),

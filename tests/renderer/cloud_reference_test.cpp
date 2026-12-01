@@ -64,18 +64,17 @@ TEST(CloudReference, PhaseFunctionsAreNormalised) {
     }
 }
 
-TEST(CloudReference, OctavesConserveEnergy) {
+TEST(CloudReference, MultipleScatteringConservesEnergy) {
+    // Over the sphere of view directions the phase integrates to 1 and the
+    // diffuse term (radiance F_d / pi over a hemisphere, scattered
+    // isotropically) to 2 F_d: the scattered energy is
+    // sigma_s E (exp(-tau) + 2 (T(tau) - exp(-tau))), T the two-stream
+    // transmittance. It never exceeds the light a non-absorbing slab lets
+    // through (2 T, its scalar flux) nor falls below single scattering.
     const r::CloudLayerGpu l = default_layer();
-    ASSERT_LE(l.octaves.x, l.octaves.y) << "a <= b (Wrenninge 2013)";
     const glm::vec3 e(1.0F);
     const float sigma_s = 2.0F;
-    float weight = 0.0F;
-    float a = 1.0F;
-    for (int i = 0; i < static_cast<int>(l.octaves.w); ++i, a *= l.octaves.x) weight += a;
-    float previous = 1e9F;
-    for (const float tau : {0.0F, 0.5F, 2.0F, 8.0F, 30.0F}) {
-        // Over the sphere of view directions each octave's phase integrates
-        // to 1: the scattered energy is sigma_s E sum a^i exp(-b^i tau).
+    for (const float tau : {0.0F, 0.5F, 2.0F, 8.0F, 30.0F, 200.0F}) {
         double total = 0.0;
         constexpr int n = 8000;
         for (int i = 0; i < n; ++i) {
@@ -83,19 +82,33 @@ TEST(CloudReference, OctavesConserveEnergy) {
             total += cr::light_scattering(l, e, sigma_s, tau, static_cast<float>(mu)).x *
                      (2.0 / n) * 2.0 * std::numbers::pi;
         }
-        EXPECT_LE(total, sigma_s * weight * 1.002) << "never more than the octave weights";
-        EXPECT_GE(total, sigma_s * std::exp(-tau) * 0.998) << "never less than single scattering";
-        EXPECT_LT(total, previous) << "deeper inside, less light";
-        previous = static_cast<float>(total);
+        const double t = cr::two_stream_transmittance(tau);
+        const double direct = std::exp(-static_cast<double>(tau));
+        EXPECT_NEAR(total, sigma_s * (direct + 2.0 * (t - direct)), 2e-3 * sigma_s) << tau;
+        EXPECT_LE(total, sigma_s * 2.0 * t * 1.002) << tau;
+        EXPECT_GE(total, sigma_s * direct * 0.998) << tau;
     }
+}
+
+TEST(CloudReference, TwoStreamTransmittanceFollowsStephens) {
+    // Stephens, AT622 notes sec. 15, eq. 15.20b: T = 2 / (2 + (1 - g) tau)
+    // for a non-absorbing slab; R = 1 - T. Deep decks still pass light,
+    // falling as 1 / tau, not exponentially.
+    const float g = r::k_cloud_asymmetry;
+    EXPECT_FLOAT_EQ(cr::two_stream_transmittance(0.0F), 1.0F);
+    for (const float tau : {1.0F, 10.0F, 60.0F, 200.0F}) {
+        EXPECT_FLOAT_EQ(cr::two_stream_transmittance(tau), 2.0F / (2.0F + (1.0F - g) * tau));
+    }
+    // A raining nimbostratus (tau ~ 200) still lets ~6 % through.
+    EXPECT_NEAR(cr::two_stream_transmittance(200.0F), 0.0625F, 1e-6F);
+    EXPECT_FLOAT_EQ(cr::two_stream_transmittance(-1.0F), 1.0F);
 }
 
 // A homogeneous slab under an overhead light, seen from straight above:
 // single scattering reflected toward the light's direction has the closed
 // form E sigma_s p (1 - exp(-2 sigma H)) / (2 sigma).
 TEST(CloudReference, LitSlabMatchesItsClosedForm) {
-    r::CloudLayerGpu l = default_layer();
-    l.octaves.w = 1.0F; // single scattering
+    const r::CloudLayerGpu l = default_layer();
     const float sigma = 3.0F;
     const float sigma_s = sigma * l.medium.y;
     const float height = 1.2F;
@@ -107,7 +120,8 @@ TEST(CloudReference, LitSlabMatchesItsClosedForm) {
     glm::vec3 lum(0.0F);
     for (int i = 0; i < steps; ++i) {
         const float depth = (static_cast<float>(i) + 0.5F) * dt; // below the top
-        const glm::vec3 s = cr::light_scattering(l, e, sigma_s, sigma * depth, cos_theta);
+        // In-scatter probability 0: single scattering only.
+        const glm::vec3 s = cr::light_scattering(l, e, sigma_s, sigma * depth, cos_theta, 0.0F);
         lum += cr::integrate_step(s, sigma, dt, trans);
     }
     const float p = cr::cloud_phase(l, cos_theta, 1.0F);
@@ -216,24 +230,17 @@ TEST(CloudLayer, HeightProfilesFollowTheType) {
     }
 }
 
-TEST(CloudLayer, PrecipitationDeepensConvectiveTypes) {
-    // Raining cumulus grows into cumulonimbus, which fills the shell; without
-    // rain the profiles are unchanged, and rain never thins a cloud.
-    for (const float type : {0.0F, 0.3F, 0.5F, 0.75F, 1.0F}) {
+TEST(CloudLayer, PrecipitationDeepensEveryType) {
+    // Heavy rain falls from nimbostratus (type ~0) and cumulonimbus (type ~1),
+    // which fill the shell; without rain the profiles are unchanged, and rain
+    // never thins a cloud.
+    for (const float type : {0.0F, 0.3F, 0.5F, 1.0F}) {
         for (float h = 0.0F; h < 1.0F; h += 0.05F) {
             EXPECT_EQ(cr::height_profile(h, type, 0.0F), cr::height_profile(h, type));
             EXPECT_GE(cr::height_profile(h, type, 0.7F), cr::height_profile(h, type) - 1e-6F)
                 << "h " << h << " type " << type;
         }
-    }
-    EXPECT_GT(cr::height_profile(0.8F, 1.0F, 1.0F), 0.9F);
-    // Stratiform rain (nimbostratus) keeps its type's depth: a deck as deep
-    // as the shell is too thick for the octave model to light (#341).
-    for (const float type : {0.0F, 0.3F, 0.5F}) {
-        for (float h = 0.0F; h < 1.0F; h += 0.05F) {
-            EXPECT_EQ(cr::height_profile(h, type, 1.0F), cr::height_profile(h, type))
-                << "h " << h << " type " << type;
-        }
+        EXPECT_GT(cr::height_profile(0.8F, type, 1.0F), 0.9F) << "type " << type;
     }
 }
 
@@ -253,8 +260,8 @@ TEST(CloudReference, InScatterProbabilityWeightsOnlyTheMultipleScattering) {
             EXPECT_TRUE(std::isfinite(p) && p >= 0.0F && p <= 1.0F) << h << " " << d;
         }
     }
-    // The single-scattering octave is untouched; with probability 0 the sum
-    // is octave 0 alone, with 1 it is Wrenninge's full sum.
+    // Single scattering is untouched; with probability 0 the light is single
+    // scattering alone, with 1 the full two-stream diffuse term joins it.
     const r::CloudLayerGpu l = r::make_cloud_layer(r::CloudSettings{}, false, glm::vec3(0.0F),
                                                    r::CloudLights{});
     const glm::vec3 e(1.0F);

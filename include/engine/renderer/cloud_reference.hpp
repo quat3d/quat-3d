@@ -39,11 +39,16 @@ struct CloudLayerGpu {
 static_assert(sizeof(CloudLayerGpu) == 176, "must match CloudLayer in lib/clouds.slang");
 
 // Multiple-scattering octaves (Wrenninge et al. 2013; Hillaire 2016 uses the
-// same values): energy-conserving because a <= b.
+// same values): energy-conserving because a <= b. Since #341 they only soften
+// the cloud shadow map's transmittance (cloud_octave_transmittance); the
+// cloud's own multiple scattering is the two-stream term.
 inline constexpr float k_cloud_octave_a = 0.5F;
 inline constexpr float k_cloud_octave_b = 0.5F;
 inline constexpr float k_cloud_octave_c = 0.5F;
 inline constexpr int   k_cloud_octaves = 3;
+// The cloud droplets' asymmetry parameter g for the two-stream multiple
+// scattering (water clouds: 0.8-0.85, Stephens AT622 sec. 15; #341).
+inline constexpr float k_cloud_asymmetry = 0.85F;
 // Single-scattering albedo of cloud droplets in the visible (absorption is
 // negligible; Hillaire 2016).
 inline constexpr float k_cloud_albedo = 0.99F;
@@ -80,7 +85,7 @@ namespace cloud_reference {
 // lib/clouds.slang cloud_type_gradient / cloud_height_profile: the type's
 // gradient (x base fully covered, y top fade start, z top fade end) and the
 // share of the coverage left at height fraction h for that type and
-// precipitation (which deepens the convective types only).
+// precipitation (which deepens every type).
 [[nodiscard]] glm::vec3 type_gradient(float type);
 [[nodiscard]] float height_profile(float h, float type, float precip = 0.0F);
 // lib/clouds.slang cloud_in_scatter_probability (Nubis 2017's depth term).
@@ -90,8 +95,14 @@ namespace cloud_reference {
 // sigma and multiplies `trans` by e^{-sigma dt}.
 [[nodiscard]] glm::vec3 integrate_step(const glm::vec3& s, float sigma_t, float dt, float& trans);
 
-// The octave sum for one light (per unit length, before integration), the
-// multiple-scattering octaves (i >= 1) weighted by `in_scatter`.
+// lib/clouds.slang cloud_two_stream_transmittance: a non-absorbing slab's
+// two-stream diffuse transmittance, 2 / (2 + (1 - g) tau) (Stephens, AT622
+// notes sec. 15, eq. 15.20b), g = k_cloud_asymmetry.
+[[nodiscard]] float two_stream_transmittance(float tau);
+// One light's in-scattered radiance (per unit length, before integration):
+// single scattering of the direct beam plus the two-stream diffuse light,
+// the latter weighted by `in_scatter` (lib/clouds.slang
+// cloud_light_scattering).
 [[nodiscard]] glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance,
                                          float sigma_s, float tau, float cos_theta,
                                          float in_scatter = 1.0F);
@@ -117,9 +128,8 @@ namespace cloud_reference {
                                          int steps, float footprint_km);
 
 // lib/clouds.slang cloud_ambient_transmittance: the share of a diffuse
-// field crossing optical depth tau (diffusivity 1.66) that reaches a
-// sample, summed over the multiple-scattering octaves and normalised to 1
-// at tau = 0.
+// field crossing optical depth tau that reaches a sample, the two-stream
+// transmittance (two_stream_transmittance; 1 at tau = 0).
 [[nodiscard]] float ambient_transmittance(const CloudLayerGpu& l, float tau);
 
 // lib/clouds.slang cloud_ambient: the ambient radiance a sample scatters

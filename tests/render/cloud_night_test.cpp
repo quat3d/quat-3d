@@ -66,8 +66,10 @@ TEST(GpuCloudNight, TheNightSkyLightsTheClouds) {
     const double ratio = (mean.r + mean.g + mean.b) / 3.0;
     std::printf("[cloud night] cloud texels %zu, mean %.3e %.3e %.3e = %.3f x the dome\n", n,
                 mean.r, mean.g, mean.b, ratio);
-    // Measured: 0.16 (master 0.15); through the column's mean depth, 0.009.
-    EXPECT_GT(ratio, 0.08) << "clouds under the night sky render black";
+    // Master 0.15 (through its single probe's noise); 0.009 through the
+    // column's mean depth with the octave sum; the two-stream diffusion
+    // (#341) restores the light a cloud passes.
+    EXPECT_GT(ratio, 0.15) << "clouds under the night sky render black";
 }
 
 } // namespace

@@ -47,10 +47,9 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   Nubis 2017): every cloud has a flat base, then fades over the top of its
   layer (stratus: the bottom fifth of the shell; stratocumulus: about half;
   cumulus: nearly all of it), so only the strongest noise cores tower.
-  Precipitation deepens the convective types toward the full shell
-  (cumulonimbus) and makes every cloud denser. Stratiform rain keeps its
-  type's depth: a nimbostratus deck as deep as the shell is too thick for
-  the octave multiple scattering to light (#341). What survives is renormalised, so cores are optically
+  Precipitation deepens every type toward the full shell (nimbostratus,
+  cumulonimbus) and makes every cloud denser; the two-stream multiple
+  scattering lights even such a deck's base dark grey (#341). What survives is renormalised, so cores are optically
   thick (dark bases) whatever the coverage. Curl-distorted detail (Worley
   cells of 195-780 m at the default size) erodes the shape in its own units
   before the renormalisation, so it carves billows into the surface (wisps
@@ -65,16 +64,23 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   `cirrus_altitude_km`, lit by the single scattering a slab transmits
   (Chandrasekhar 1960: light above, viewer below).
 - **Light**: energy-conserving integration of each step, a dual-lobe
-  Henyey-Greenstein phase function, multiple scattering by Wrenninge's
-  octaves, the multiple-scattering octaves weighted by Nubis 2017's
+  Henyey-Greenstein phase function for the single scattering of each
+  light's direct beam, and multiple scattering by the two-stream
+  approximation (#341; Stephens, AT622 notes sec. 15, eq. 15.20b): a
+  non-absorbing slab of optical depth tau passes T = 2 / (2 + (1 - g) tau)
+  of the light (g = 0.85, water droplets), so the beam's diffuse part
+  T - exp(-tau) lights the cloud isotropically, weighted by Nubis 2017's
   in-scatter probability's depth term (low at thin edges and in crevices;
   its vertical term is left out, as the ambient's column transmittance
-  already darkens the bases). The **ambient** comes from the sky above and the ground below,
+  already darkens the bases). It replaced Wrenninge's octaves, whose
+  smallest depth scale (1/4) let nothing through past tau ~ 25: thick
+  decks rendered black, cumulus bases dark, and clouds lit by the night
+  sky alone black (#343). The **ambient** comes from the sky above and the ground below,
   each through the cloud between the sample and the layer's top or base
   (three stratified cheap density samples up and three down give the
-  optical depths; the
-  diffusivity factor 1.66 and the same octaves give the diffuse
-  transmittance): tops see the sky, bases see the ground. The ground is
+  optical depths, and the two-stream transmittance the share of the
+  diffuse light that crosses them): tops see the sky, bases see the
+  ground. The ground is
   Lambertian, lit by the sun through the layer's shadow and by the sky
   through the column above it, spread by the coverage to the area mean a
   broken field gives; its albedo is vegetated land, mixed toward the
@@ -330,7 +336,8 @@ froxel.
 - `tests/renderer/cloud_noise_test.cpp`, `cloud_reference_test.cpp` (CPU):
   noise tiling and ranges, GPU bake = CPU bake (the detail's mips: each
   level the box mean of the device's level above), exact step integration,
-  normalised phase functions, octave energy bounds, a lit slab against its
+  normalised phase functions, the two-stream term's energy bounds and its
+  closed form (Stephens eq. 15.20b), a lit slab against its
   closed form, the layer the frame builds.
 - `tests/renderer/cloud_ambient_test.cpp` (CPU): the detail's mip level
   follows the footprint, the chain ends in the mean, the ambient's diffuse

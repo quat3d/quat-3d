@@ -111,7 +111,7 @@ glm::vec3 type_gradient(float type) {
 
 float height_profile(float h, float type, float precip) {
     glm::vec3 g = type_gradient(type);
-    const float rain = saturate(precip) * smoothstep(0.5F, 1.0F, type);
+    const float rain = saturate(precip);
     g.y = mix(g.y, 0.85F, rain);
     g.z = mix(g.z, 1.0F, rain);
     const float base = smoothstep(0.0F, g.x, h);
@@ -143,22 +143,17 @@ float cirrus_transmitted(float tau, float mu_s, float mu_v) {
     return mu_s / d * (std::exp(-tau / mu_s) - std::exp(-tau / mu_v));
 }
 
+float two_stream_transmittance(float tau) {
+    return 2.0F / (2.0F + (1.0F - k_cloud_asymmetry) * std::max(tau, 0.0F));
+}
+
 glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance, float sigma_s,
                            float tau, float cos_theta, float in_scatter) {
-    glm::vec3 s(0.0F);
-    float a = 1.0F;
-    float b = 1.0F;
-    float c = 1.0F;
-    const int octaves = static_cast<int>(l.octaves.w);
-    for (int i = 0; i < 4; ++i) {
-        if (i >= octaves) break;
-        const float w = i == 0 ? 1.0F : in_scatter;
-        s += irradiance * (sigma_s * a * w * cloud_phase(l, cos_theta, c) * std::exp(-tau * b));
-        a *= l.octaves.x;
-        b *= l.octaves.y;
-        c *= l.octaves.z;
-    }
-    return s;
+    const float direct = std::exp(-tau);
+    const float diffuse = std::max(two_stream_transmittance(tau) - direct, 0.0F);
+    constexpr float k_two_pi = 6.28318530717958647692F;
+    return irradiance *
+           (sigma_s * (cloud_phase(l, cos_theta, 1.0F) * direct + in_scatter * diffuse / k_two_pi));
 }
 
 namespace {
@@ -262,20 +257,8 @@ float shadow_transmittance(const CloudLayerGpu& l, const cloud_noise::Volumes& n
 }
 
 float ambient_transmittance(const CloudLayerGpu& l, float tau) {
-    constexpr float k_diffusivity = 1.66F; // CLOUD_DIFFUSIVITY
-    float t = 0.0F;
-    float a = 1.0F;
-    float b = 1.0F;
-    float norm = 0.0F;
-    const int octaves = static_cast<int>(l.octaves.w);
-    for (int i = 0; i < 4; ++i) {
-        if (i >= octaves) break;
-        t += a * std::exp(-k_diffusivity * tau * b);
-        norm += a;
-        a *= l.octaves.x;
-        b *= l.octaves.y;
-    }
-    return t / std::max(norm, 1e-6F);
+    (void)l;
+    return two_stream_transmittance(tau);
 }
 
 glm::vec3 ambient_scattering(const CloudLayerGpu& l, const glm::vec3& sky, const glm::vec3& ground,
