@@ -921,7 +921,13 @@ still renders and publishes; the **`Capture checks` step of
 `tests/scripts/check_capture_test.py`): any scene that crashed, timed out,
 produced no image or failed its frame checks, any scene in
 `ci-screenshots.sh --list` without a row, and a missing results table. Only
-a scene skipped because its downloaded assets are missing passes. The frame
+a scene skipped because its downloaded assets are missing passes. A scene no
+shard reported gets a `no result` row in the merged table, and the published
+`entry.md` names every scene without an image on a **Not rendered** line, so
+a dropped row never reads as "no change" (#355). A scene that rendered but
+used 80 % or more of its timeout passes with a `::warning` and a line in the
+job summary: raise that row's `SCENE_TIMEOUT` before it starts timing out.
+The frame
 checks (`scripts/check_capture.py`, per scene): no large exact-black
 rectangle (a NaN/Inf spreading through the HDR chain), the editor scenes
 must show the docked editor UI, and the night/dusk rows have ground-luma

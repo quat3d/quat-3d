@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for scripts/check_capture.py's night and dusk guards (#166), the
-mountain-forest snow-cap guard (#156), the horizon-band guard (#222) and its
-results-table check (a crashed or missing capture fails CI).
+mountain-forest snow-cap guard (#156), the horizon-band guard (#222), its
+results-table check (a crashed or missing capture fails CI, an ok row near
+its timeout warns) and ci-screenshots-merge.sh's row for a scene no shard
+reported (#355).
 
 The frames are synthetic, built to match the statistics of the CI renders
 the owner reported broken, so the guards are calibrated against the frames
@@ -27,7 +29,10 @@ in sync.
 
 import os
 import random
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
@@ -418,6 +423,75 @@ class ResultsTable(unittest.TestCase):
     def test_rejects_an_empty_table_and_malformed_rows(self):
         self.assertEqual(check_capture.check_results([]), ["no capture results"])
         self.assertEqual(len(check_capture.check_results(["garbage\n"])), 2)
+
+    def test_reads_the_timeout_column(self):
+        lines = ["showcase\tok\t41\tShowcase\t300\n",
+                 "cinematic\tskipped (assets not fetched)\t0\tCinematic\t\n"]
+        self.assertEqual(check_capture.check_results(lines, ["showcase", "cinematic"]), [])
+        self.assertEqual(check_capture.slow_results(lines), [])
+
+    def test_warns_about_an_ok_row_near_its_timeout(self):
+        # #355: master 17056b44 rendered ocean-coast in 292 s of its 300 s;
+        # the next master run timed out and dropped the image.
+        lines = ["ocean-coast\tok\t292\tFFT ocean\t300\n",
+                 "horizon\tok\t239\tHorizon\t600\n",
+                 "physics\tok\t41\tPhysics\n"]
+        warnings = check_capture.slow_results(lines)
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith("ocean-coast: 292 s of its 300 s timeout (97%)"))
+        # A warning, not a failure.
+        self.assertEqual(check_capture.check_results(lines), [])
+
+    def test_slow_check_ignores_failed_and_malformed_rows(self):
+        lines = ["ocean-coast\ttimed out\t307\tFFT ocean\t300\n",
+                 "night\tok\tsoon\tNight\t300\n",
+                 "noon\tok\t250\tNoon\t0\n"]
+        self.assertEqual(check_capture.slow_results(lines), [])
+        self.assertEqual(check_capture.check_results(lines[:1]),
+                         ["ocean-coast: timed out"])
+
+
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash") or not shutil.which("awk"),
+                 "ci-screenshots-merge.sh needs bash and awk (CI runs it on Linux)")
+class MergeShards(unittest.TestCase):
+    """scripts/ci-screenshots-merge.sh gives a scene no shard reported a row of
+    its own, so it fails the capture checks and shows in the published entry
+    instead of silently going missing (#355)."""
+
+    SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts")
+
+    def test_unreported_scene_gets_a_failing_row(self):
+        merge = os.path.join(self.SCRIPTS, "ci-screenshots-merge.sh")
+        listed = subprocess.run(["bash", os.path.join(self.SCRIPTS, "ci-screenshots.sh"), "--list"],
+                                capture_output=True, text=True, check=True,
+                                env={k: v for k, v in os.environ.items()
+                                     if k not in ("SHARD", "SCENES")})
+        scenes = listed.stdout.split()
+        self.assertIn("ocean-coast", scenes)
+        with tempfile.TemporaryDirectory() as tmp:
+            shard = os.path.join(tmp, "shard")
+            out = os.path.join(tmp, "out")
+            os.makedirs(shard)
+            with open(os.path.join(shard, "results.tsv"), "w", encoding="utf-8") as f:
+                for name in scenes:
+                    if name != "ocean-coast":
+                        f.write(f"{name}\tok\t10\t{name}\t300\n")
+            subprocess.run(["bash", merge, out, shard], capture_output=True, check=True)
+            with open(os.path.join(out, "results.tsv"), encoding="utf-8") as f:
+                lines = f.readlines()
+            with open(os.path.join(out, "summary.md"), encoding="utf-8") as f:
+                summary = f.read()
+        names = [line.split("\t")[0] for line in lines]
+        # Every scene in table order, the unreported one included.
+        self.assertEqual(names[:len(scenes)], scenes)
+        failures = check_capture.check_results(lines, scenes)
+        self.assertEqual(failures, ["ocean-coast: no result (no shard reported it)"])
+        self.assertIn("`ocean-coast`: no result", summary)
+
+    def test_ci_script_gives_ocean_coast_600_s(self):
+        with open(os.path.join(self.SCRIPTS, "ci-screenshots.sh"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('"ocean-coast|40|SCENE_TIMEOUT=600 ', text)
 
 
 if __name__ == "__main__":

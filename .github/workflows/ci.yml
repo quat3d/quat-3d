@@ -772,7 +772,8 @@ jobs:
   # (scripts/check_capture.py, run per scene by ci-screenshots.sh: an
   # exact-black block from a NaN/Inf, an editor capture without the UI). So
   # does a scene with no row (a shard that stopped or never ran), or no rows
-  # at all. Runs whatever the shards' result, so their partial work is still
+  # at all; an ok scene that used 80 % of its timeout warns (#355). Both are
+  # listed in the job summary. Runs whatever the shards' result, so their partial work is still
   # merged and published.
   linux-screenshots:
     name: Linux screenshots (merge + capture checks)
@@ -823,14 +824,35 @@ jobs:
             echo "::error title=Capture checks::no results from any screenshot shard (they stopped before rendering)"
             exit 1
           fi
+          # A row that is ok but near its timeout warns (#355: ocean-coast
+          # took 292 s of 300 one master run before it timed out); a failed or
+          # missing row fails. Both are listed in the job summary.
+          status=0
           # shellcheck disable=SC2046 # one word per scene name
-          if ! python3 scripts/check_capture.py --results screenshots/results.tsv \
-                 --expect $(scripts/ci-screenshots.sh --list) 2> "$RUNNER_TEMP/capture-checks.txt"; then
-            sed 's/^check_capture: //' "$RUNNER_TEMP/capture-checks.txt" | while IFS= read -r line; do
-              echo "::error title=Capture failed::$line"
-            done
-            exit 1
-          fi
+          python3 scripts/check_capture.py --results screenshots/results.tsv \
+            --expect $(scripts/ci-screenshots.sh --list) \
+            > "$RUNNER_TEMP/capture-slow.txt" 2> "$RUNNER_TEMP/capture-checks.txt" || status=1
+          sed -n 's/^check_capture: slow: //p' "$RUNNER_TEMP/capture-slow.txt" > "$RUNNER_TEMP/slow.txt"
+          sed 's/^check_capture: //' "$RUNNER_TEMP/capture-checks.txt" > "$RUNNER_TEMP/failed.txt"
+          while IFS= read -r line; do echo "::warning title=Capture near its timeout::$line"; done < "$RUNNER_TEMP/slow.txt"
+          while IFS= read -r line; do echo "::error title=Capture failed::$line"; done < "$RUNNER_TEMP/failed.txt"
+          {
+            echo "### Capture checks"
+            echo
+            if [ "$status" -eq 0 ]; then echo "Every scene rendered and passed its checks."; fi
+            if [ -s "$RUNNER_TEMP/failed.txt" ]; then
+              echo "**Failed or missing (no image this run):**"
+              echo
+              sed 's/^/- /' "$RUNNER_TEMP/failed.txt"
+              echo
+            fi
+            if [ -s "$RUNNER_TEMP/slow.txt" ]; then
+              echo "**Near their timeout (warning):**"
+              echo
+              sed 's/^/- /' "$RUNNER_TEMP/slow.txt"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
   # The required check (branch protection and the merge queue name it): one
   # result for all the Linux jobs above. A skipped job reports success, so

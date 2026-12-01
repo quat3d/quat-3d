@@ -13,7 +13,9 @@
 #                    except editor scenes: their UI text must stay readable)
 #   <scene>.log      the scene's stdout + stderr
 #   results.tsv      scene, status (ok / crashed (exit N) / timed out / no image),
-#                    seconds, description — read by ci-publish-screenshots.sh
+#                    seconds, description, the row's timeout in seconds — read
+#                    by check_capture.py --results (which warns about ok rows
+#                    near their timeout, #355) and ci-publish-screenshots.sh
 #   summary.md       the results table, with the log tail of every failure
 # summary.md is also appended to $GITHUB_STEP_SUMMARY when set. Exits 1 when
 # any scene failed.
@@ -107,7 +109,7 @@ SCENE_TABLE=(
   # The coastline: a 1.2 km eroded tile flooded to its median height (a bay
   # under hills), seen from 80 m off a gently rising shore: the water's
   # colour following its depth over the slope, surf where it thins out.
-  "ocean-coast|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean_coast.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) meeting terrain: grassy slopes, cliffs and a beach over depth colour and surf"
+  "ocean-coast|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean_coast.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) meeting terrain: grassy slopes, cliffs and a beach over depth colour and surf"
   "ocean-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T19:30:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) at sunset: the glitter path to the low sun"
   # Layered terrain material (R26): a meadow valley under scree, rock and
   # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,
@@ -292,7 +294,7 @@ for row in "${SCENE_TABLE[@]}"; do
   if [ -n "$manifest" ] &&
      ! python3 "$ROOT/scripts/fetch-polyhaven.py" --check "$ROOT/$manifest" >"$OUT/$name.log" 2>&1; then
     echo "::warning title=Screenshot $name skipped::assets of $manifest not fetched (scripts/fetch-polyhaven.py)"
-    printf '%s\t%s\t%s\t%s\n' "$name" "skipped (assets not fetched)" 0 "$description" >>"$results"
+    printf '%s\t%s\t%s\t%s\t\n' "$name" "skipped (assets not fetched)" 0 "$description" >>"$results"
     echo "| \`$name\` | skipped: assets not fetched | 0 s | \`$scene_env\` |" >>"$summary"
     continue
   fi
@@ -389,7 +391,7 @@ for row in "${SCENE_TABLE[@]}"; do
   if grep -q '^\[warn\] non-finite' "$log"; then
     echo "::warning title=Non-finite values in $name::$(grep -m1 '^\[warn\] non-finite' "$log")"
   fi
-  printf '%s\t%s\t%s\t%s\n' "$name" "$status" "$elapsed" "$description" >>"$results"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$status" "$elapsed" "$description" "$row_timeout" >>"$results"
   if [ "$status" != "ok" ]; then
     failed=1
     echo "::error title=Screenshot $name::$status after ${elapsed} s (log: $name.log)"
