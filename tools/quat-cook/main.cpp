@@ -12,6 +12,7 @@
 #include "engine/cook/gltf_cooker.hpp"
 #include "engine/cook/terrain_layer.hpp"
 #include "engine/cook/terrain_set.hpp"
+#include "engine/terrain/texture_set.hpp"
 
 namespace {
 
@@ -50,7 +51,10 @@ constexpr std::string_view k_usage =
     "  a project terrain texture set: finds the folder's albedo / normal / ARM /\n"
     "  roughness / AO / height maps by name (or terrain_set.json \"maps\") and cooks\n"
     "  them like --terrain-layer, with terrain_set.json's size and calibration,\n"
-    "  into the folder (or --out)\n"
+    "  into the folder (or --out), with a cook-stamp when cooked in place\n"
+    "usage: quat-cook --terrain-set <folder> --check\n"
+    "  prints the set's state (cooked, stale, uncooked, missing); exits 0 when\n"
+    "  cooked, 1 when it needs a cook, 2 when there is no such folder\n"
     "usage: quat-cook --terrain-layer-version   prints the terrain layer cook version\n";
 
 [[nodiscard]] bool parse_codec(std::string_view s, engine::cook::BasisCodec& out) {
@@ -132,6 +136,14 @@ constexpr std::string_view k_usage =
 [[nodiscard]] int cook_terrain_set_cli(int argc, char** argv) {
     if (argc < 3) return usage_error("missing texture-set folder");
     engine::cook::TerrainSetCookOptions o;
+    // --check: print the set's state; exit 0 when cooked, 1 when it needs a
+    // cook (uncooked or stale), 2 when there is no such folder.
+    if (argc == 4 && std::string_view(argv[3]) == "--check") {
+        const auto state = engine::terrain::texture_set_state(argv[2]);
+        std::printf("%s\n", std::string(engine::terrain::to_string(state)).c_str());
+        if (state == engine::terrain::TextureSetState::missing) return 2;
+        return state == engine::terrain::TextureSetState::cooked ? 0 : 1;
+    }
     for (int i = 3; i < argc; ++i) {
         const std::string_view arg = argv[i];
         if (i + 1 >= argc) return usage_error("missing value: " + std::string(arg));

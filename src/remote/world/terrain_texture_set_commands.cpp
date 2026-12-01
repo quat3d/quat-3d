@@ -35,7 +35,7 @@ void register_terrain_texture_set_commands(RpcServer& server, const ContextPtr& 
     server.add_method("terrain.texture_sets",
                       "Texture sets a terrain material layer's `texture` can name: {builtin:[names], "
                       "project:[{name, state: cooked|stale|uncooked, error?}]} (project folders "
-                      "holding terrain_set.json or cooked maps).",
+                      "holding terrain_set.json, cooked maps, or albedo and normal images).",
                       [ctx](const Json& p) { return terrain_texture_sets(*ctx, p); });
 }
 

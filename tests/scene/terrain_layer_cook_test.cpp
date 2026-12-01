@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <span>
+#include <string>
 #include <cstdlib>
 #include <vector>
 
@@ -217,6 +218,30 @@ TEST_F(TerrainLayerCook, CooksAProjectTextureSetFolder) {
     const std::span<const std::byte> top(albedo->pixels.data() + albedo->levels[0].offset,
                                          static_cast<std::size_t>(albedo->width) * albedo->height * 4);
     EXPECT_NEAR(engine::cook::albedo_stats(top).luminance, 0.22F, 0.02F); // calibrated
+    EXPECT_TRUE(fs::is_regular_file(set / "cook-stamp"));
+
+    // Cooked elsewhere (quat-pack's --out): no stamp is written there.
+    o.out_dir = dir / "packaged";
+    fs::create_directories(o.out_dir);
+    ASSERT_OK(engine::cook::cook_terrain_set(set, "assets/imported/ambientcg/rock023", o));
+    EXPECT_TRUE(fs::is_regular_file(o.out_dir / "albedo.ktx2"));
+    EXPECT_FALSE(fs::exists(o.out_dir / "cook-stamp"));
+    o.out_dir.clear();
+
+    // A cooked file that is a link out of the folder is replaced, never
+    // written through.
+    std::ofstream(dir / "victim.ktx2") << "keep";
+    fs::remove(set / "normal.ktx2");
+    std::error_code ec;
+    fs::create_symlink(dir / "victim.ktx2", set / "normal.ktx2", ec);
+    if (!ec) {
+        ASSERT_OK(engine::cook::cook_terrain_set(set, "assets/imported/ambientcg/rock023", o));
+        EXPECT_FALSE(fs::is_symlink(set / "normal.ktx2"));
+        std::ifstream victim(dir / "victim.ktx2");
+        std::string kept;
+        victim >> kept;
+        EXPECT_EQ(kept, "keep");
+    }
 
     fs::remove(set / "Rock023_1K-JPG_NormalGL.png");
     auto bad = engine::cook::cook_terrain_set(set, "assets/imported/ambientcg/rock023", o);

@@ -22,7 +22,7 @@ target_include_directories(engine_cook PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 target_include_directories(engine_cook PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
 add_executable(quat-cook ${PROJECT_SOURCE_DIR}/tools/quat-cook/main.cpp)
-target_link_libraries(quat-cook PRIVATE engine_flags engine_cook)
+target_link_libraries(quat-cook PRIVATE engine_flags engine_cook engine_terrain)
 # Full libktx (engine_cook encodes); see engine_asset.
 set_target_properties(quat-cook PROPERTIES QUAT_KTX_FULL ON)
 set_target_properties(quat-cook PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})

@@ -786,7 +786,8 @@ the set and the missing map. An uncooked folder is accepted, and its layer draws
 untextured until `quat-cook --terrain-set <folder>` runs. The MCP
 `terrain_set` tool runs the cook itself before sending the call.
 `terrain.texture_sets` lists the built-in names and the project folders
-that hold a `terrain_set.json` or cooked maps.
+that hold a `terrain_set.json`, cooked maps, or images named like an albedo
+and a normal map (a fresh `asset_import`).
 
 Vista fields (`"synthesis": "vista"`):
 

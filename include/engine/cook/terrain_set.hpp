@@ -23,7 +23,9 @@ struct TerrainSetCookOptions {
 };
 
 // Finds `folder`'s maps, checks them, and cooks albedo / normal / packed.ktx2.
-// `label` names the set in errors (its project path).
+// `label` names the set in errors (its project path). Cooked in place (no
+// out_dir), it also writes the set's cook-stamp. Files are written beside
+// and renamed over, so links in the folder are replaced, not followed.
 [[nodiscard]] std::expected<TerrainLayerCookStats, core::Error>
 cook_terrain_set(const std::filesystem::path& folder, std::string_view label,
                  const TerrainSetCookOptions& options = {});

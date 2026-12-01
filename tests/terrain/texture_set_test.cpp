@@ -1,12 +1,11 @@
 // Project terrain texture sets (#295): names, map discovery by the names
-// asset sites give them, terrain_set.json, the cooked state and precise
-// errors that name the set and the map.
+// asset sites give them, terrain_set.json, links out of the folder, the
+// cook-stamp state and precise errors that name the set and the map.
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <thread>
 
 #include <gtest/gtest.h>
 
@@ -150,19 +149,133 @@ TEST_F(TerrainTextureSet, BadConfigIsPrecise) {
     EXPECT_TRUE(contains(err("[]"), "expected an object"));
 }
 
-TEST_F(TerrainTextureSet, CookedStateFollowsFileTimes) {
+// Poly Haven texture downloads as asset_import writes them: the role is the
+// word at the end of the stem, so the asset's own name ("rough_concrete")
+// does not count, and the combined _rough_ao_ map and the separate rough /
+// ao maps beside an ARM map are not used (they would be ambiguous).
+TEST_F(TerrainTextureSet, RoleIsTheLastWordOfTheName) {
+    for (const char* f : {"rough_concrete_diff_1k.jpg", "rough_concrete_nor_gl_1k.png",
+                          "rough_concrete_nor_dx_1k.png", "rough_concrete_arm_1k.jpg",
+                          "rough_concrete_ao_1k.jpg", "rough_concrete_rough_ao_1k.jpg",
+                          "rough_concrete_rough_1k.jpg", "rough_concrete_disp_1k.png",
+                          "rough_concrete.png"}) {
+        touch(f);
+    }
+    auto s = t::find_texture_set_sources(set(), "assets/sets/rock");
+    ASSERT_TRUE(s) << s.error().message;
+    EXPECT_EQ(s->albedo.filename(), "rough_concrete_diff_1k.jpg");
+    EXPECT_EQ(s->normal.filename(), "rough_concrete_nor_gl_1k.png");
+    EXPECT_EQ(s->arm.filename(), "rough_concrete_arm_1k.jpg");
+    EXPECT_EQ(s->height.filename(), "rough_concrete_disp_1k.png");
+    EXPECT_TRUE(s->roughness.empty());
+    EXPECT_TRUE(s->occlusion.empty());
+
+    // Without the ARM map, the separate maps are used; _rough_ao_ never is.
+    fs::remove(set() / "rough_concrete_arm_1k.jpg");
+    s = t::find_texture_set_sources(set(), "assets/sets/rock");
+    ASSERT_TRUE(s) << s.error().message;
+    EXPECT_EQ(s->roughness.filename(), "rough_concrete_rough_1k.jpg");
+    EXPECT_EQ(s->occlusion.filename(), "rough_concrete_ao_1k.jpg");
+
+    // Resolution, format and number words after the role word are skipped.
+    fs::remove_all(set());
+    fs::create_directories(set());
+    for (const char* f : {"Ground054_2K-PNG_Color.png", "Ground054_2K-PNG_NormalGL.png",
+                          "Ground054_2K-PNG_Roughness.png", "basecolor_texture_albedo_4096.png"}) {
+        touch(f);
+    }
+    s = t::find_texture_set_sources(set(), "assets/sets/rock");
+    ASSERT_FALSE(s);
+    EXPECT_TRUE(contains(s.error().message, "several images look like the albedo map"))
+        << s.error().message;
+    fs::remove(set() / "basecolor_texture_albedo_4096.png");
+    s = t::find_texture_set_sources(set(), "assets/sets/rock");
+    ASSERT_TRUE(s) << s.error().message;
+    EXPECT_EQ(s->albedo.filename(), "Ground054_2K-PNG_Color.png");
+    EXPECT_EQ(s->roughness.filename(), "Ground054_2K-PNG_Roughness.png");
+}
+
+// Map files and terrain_set.json may not be links out of the set's folder
+// (the folder itself is confined by its callers); a link to a sibling is fine.
+TEST_F(TerrainTextureSet, LinksOutOfTheFolderAreRefused) {
+    std::ofstream(root / "secret.png") << "s";
+    touch("rock_nor_gl.png");
+    std::error_code ec;
+    fs::create_symlink(root / "secret.png", set() / "rock_diff.png", ec);
+    if (ec) GTEST_SKIP() << "symlinks are not available here: " << ec.message();
+    auto s = t::find_texture_set_sources(set(), "assets/sets/rock");
+    ASSERT_FALSE(s);
+    EXPECT_TRUE(contains(s.error().message, "albedo map 'rock_diff.png' is a link outside the set's folder"))
+        << s.error().message;
+
+    fs::remove(set() / "rock_diff.png");
+    touch("rock_albedo_source.png");
+    fs::create_symlink(set() / "rock_albedo_source.png", set() / "rock_diff.png");
+    std::ofstream(root / "terrain_set.json") << R"({"maps": {"albedo": "rock_diff.png"}})";
+    s = t::find_texture_set_sources(set(), "assets/sets/rock");
+    ASSERT_TRUE(s) << s.error().message;
+
+    fs::create_symlink(root / "terrain_set.json", set() / "terrain_set.json");
+    s = t::find_texture_set_sources(set(), "assets/sets/rock");
+    ASSERT_FALSE(s);
+    EXPECT_TRUE(contains(s.error().message, "terrain_set.json is a link outside")) << s.error().message;
+}
+
+// The cooked state is the cook-stamp against the current sources: any change
+// to a map (even one with an older time), the settings or the cook version
+// makes the set stale.
+TEST_F(TerrainTextureSet, CookStampDecidesTheState) {
     EXPECT_EQ(t::texture_set_state(root / "assets/nope"), t::TextureSetState::missing);
-    touch("rock_diff.png");
+    touch("rock_diff.png", "a");
+    touch("rock_nor_gl.png", "n");
+    touch("terrain_set.json", R"({"size": 512})");
     EXPECT_EQ(t::texture_set_state(set()), t::TextureSetState::uncooked);
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
     for (const std::string_view f : t::texture_set_cooked_files) touch(std::string(f), "k");
+    EXPECT_EQ(t::texture_set_state(set()), t::TextureSetState::stale) << "no stamp yet";
+
+    const auto stamp = [&] {
+        auto s = t::find_texture_set_sources(set(), "assets/sets/rock");
+        ASSERT_TRUE(s) << s.error().message;
+        ASSERT_TRUE(t::write_texture_set_stamp(set(), *s));
+    };
+    stamp();
     EXPECT_EQ(t::texture_set_state(set()), t::TextureSetState::cooked);
-    // A changed source makes the cook stale (file times are set explicitly:
-    // some filesystems keep coarse times).
-    fs::last_write_time(set() / "rock_diff.png",
-                        fs::last_write_time(set() / "albedo.ktx2") + std::chrono::seconds(5));
+    EXPECT_TRUE(contains(t::texture_set_stamp(*t::find_texture_set_sources(set(), "x")),
+                         "cook_version " + std::to_string(t::terrain_layer_cook_version)));
+
+    // A replaced map with an older time (unzipped, cp -p) is still a change.
+    const auto before = fs::last_write_time(set() / "rock_diff.png");
+    touch("rock_diff.png", "a different albedo");
+    fs::last_write_time(set() / "rock_diff.png", before - std::chrono::hours(24));
+    EXPECT_EQ(t::texture_set_state(set()), t::TextureSetState::stale);
+    stamp();
+    EXPECT_EQ(t::texture_set_state(set()), t::TextureSetState::cooked);
+
+    // Deleting terrain_set.json changes the settings.
+    fs::remove(set() / "terrain_set.json");
+    EXPECT_EQ(t::texture_set_state(set()), t::TextureSetState::stale);
+    stamp();
+    // A better-named normal map beside the old one changes the pick.
+    touch("rock_normal.png", "n2");
+    fs::last_write_time(set() / "rock_normal.png", before - std::chrono::hours(24));
+    EXPECT_EQ(t::texture_set_state(set()), t::TextureSetState::cooked) << "nor_gl still wins";
+    fs::remove(set() / "rock_nor_gl.png");
+    EXPECT_EQ(t::texture_set_state(set()), t::TextureSetState::stale);
+    stamp();
+    // Sources that no longer make a set are stale (a re-cook names the error).
+    fs::remove(set() / "rock_normal.png");
     EXPECT_EQ(t::texture_set_state(set()), t::TextureSetState::stale);
     EXPECT_EQ(t::to_string(t::TextureSetState::stale), "stale");
+
+    // Cooked files without sources (a built-in or packaged set): cooked.
+    fs::create_directories(root / "assets/packaged");
+    for (const std::string_view f : t::texture_set_cooked_files) {
+        std::ofstream(root / "assets/packaged" / std::string(f)) << "k";
+    }
+    EXPECT_EQ(t::texture_set_state(root / "assets/packaged"), t::TextureSetState::cooked);
+    EXPECT_TRUE(t::has_cooked_texture_set(root / "assets/packaged"));
+    fs::remove(root / "assets/packaged/normal.ktx2");
+    EXPECT_FALSE(t::has_cooked_texture_set(root / "assets/packaged"));
 }
 
 TEST_F(TerrainTextureSet, ListsProjectSets) {
@@ -174,10 +287,17 @@ TEST_F(TerrainTextureSet, ListsProjectSets) {
     std::ofstream(root / "assets/terrain/sets/grass/albedo.ktx2") << "k";
     fs::create_directories(root / "assets/.hidden/x");
     std::ofstream(root / "assets/.hidden/x/terrain_set.json") << "{}";
+    // A fresh asset_import: images named like an albedo and a normal map.
+    fs::create_directories(root / "assets/imported/ambientcg/rock023");
+    std::ofstream(root / "assets/imported/ambientcg/rock023/Rock023_1K-JPG_Color.jpg") << "i";
+    std::ofstream(root / "assets/imported/ambientcg/rock023/Rock023_1K-JPG_NormalGL.jpg") << "i";
+    fs::create_directories(root / "assets/textures/albedo_only"); // no normal map: not listed
+    std::ofstream(root / "assets/textures/albedo_only/wood_diff_1k.jpg") << "i";
     const auto sets = t::find_project_texture_sets(root);
-    ASSERT_EQ(sets.size(), 2U);
-    EXPECT_EQ(sets[0], "assets/sets/rock");
-    EXPECT_EQ(sets[1], "assets/textures/cooked");
+    ASSERT_EQ(sets.size(), 3U);
+    EXPECT_EQ(sets[0], "assets/imported/ambientcg/rock023");
+    EXPECT_EQ(sets[1], "assets/sets/rock");
+    EXPECT_EQ(sets[2], "assets/textures/cooked");
 }
 
 } // namespace

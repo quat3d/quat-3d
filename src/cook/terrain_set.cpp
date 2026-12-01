@@ -29,6 +29,15 @@ cook_terrain_set(const std::filesystem::path& folder, std::string_view label,
         return std::unexpected(core::Error{"terrain set '" + std::string(label) + "': " +
                                            stats.error().message});
     }
+    // Cooked in place: record what it was cooked from (texture_set_state
+    // compares it). The inputs were read before the cook, so a source that
+    // changed meanwhile leaves the set stale.
+    if (options.out_dir.empty()) {
+        if (auto ok = terrain::write_texture_set_stamp(folder, *found); !ok) {
+            return std::unexpected(core::Error{"terrain set '" + std::string(label) + "': " +
+                                               ok.error().message});
+        }
+    }
     return stats;
 }
 

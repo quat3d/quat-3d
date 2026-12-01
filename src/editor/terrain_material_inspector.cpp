@@ -43,6 +43,8 @@ constexpr ui::EnumItem k_paint_channels[] = {
 bool texture_set_combo(const char* label, std::string& set, const std::filesystem::path& root) {
     static std::vector<std::string> project_sets;
     static std::string              typed;
+    static std::string              state_of; // the folder `state` describes
+    static std::string              state;
     ui::prop_begin(label,
                    "A built-in CC0 set (assets/terrain/layers.json) or a project folder of "
                    "PBR maps under assets/ (cooked with quat-cook --terrain-set)",
@@ -52,6 +54,7 @@ bool texture_set_combo(const char* label, std::string& set, const std::filesyste
         if (ImGui::IsWindowAppearing()) {
             project_sets = terrain::find_project_texture_sets(root);
             typed = terrain::is_project_texture_set(set) ? set : std::string("assets/");
+            state_of.clear();
         }
         const auto item = [&](const std::string& name) {
             const bool selected = name == set;
@@ -76,8 +79,13 @@ bool texture_set_combo(const char* label, std::string& set, const std::filesyste
         if (auto ok = terrain::validate_texture_set_name(typed); !ok) {
             ImGui::TextDisabled("%s", ok.error().message.c_str());
         } else if (terrain::is_project_texture_set(typed)) {
-            const auto state = terrain::texture_set_state(root / core::path_from_utf8(typed));
-            ImGui::TextDisabled("%s", std::string(terrain::to_string(state)).c_str());
+            // Reads the folder: once per typed path (and each time the combo opens).
+            if (state_of != typed) {
+                state_of = typed;
+                state = terrain::to_string(
+                    terrain::texture_set_state(root / core::path_from_utf8(typed)));
+            }
+            ImGui::TextDisabled("%s", state.c_str());
         }
         ImGui::EndCombo();
     }

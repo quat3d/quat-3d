@@ -3,7 +3,7 @@ List the texture sets a terrain material layer's `texture` can name.
 The result is `{builtin, project}`:
 
 - `builtin` is the engine's CC0 sets (`grass`, `dirt`, `rock`, `cliff`, `forest_floor`, `sand`, `snow`).
-- `project` is each texture-set folder in the project that holds a `terrain_set.json` or cooked maps: `{name, state, error?}`. The `state` is `cooked`, `stale` (the sources changed since the cook) or `uncooked`. `error` says what is wrong with the folder's maps.
+- `project` is each texture-set folder in the project: one that holds a `terrain_set.json`, cooked maps, or images named like an albedo and a normal map (a fresh `asset_import`). Each entry is `{name, state, error?}`. The `state` is `cooked`, `stale` (the sources, settings or cook version changed since the cook) or `uncooked`. `error` says what is wrong with the folder's maps.
 
 A project texture set is a folder under `assets/` with an albedo map and a normal map, plus any of ARM, roughness, ambient occlusion and height maps, as PNG or JPEG. Maps are found by their names (`_diff`, `_color`, `_nor_gl`, `_NormalGL`, `_arm`, `_rough`, `_ao`, `_disp`, ...). This is the folder `asset_import` writes for a Poly Haven or ambientCG texture.
 
