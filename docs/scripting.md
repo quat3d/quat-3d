@@ -328,8 +328,9 @@ changes the rig in two ways:
   returns nothing. `pose` has `pivot` (vec3, world), `yaw`, `pitch`
   (degrees), `distance`, `shoulder` and `look_height` (metres). The edits
   shape only this frame's camera and never feed back into the springs.
-  Collision runs afterwards, so the camera stays out of walls whatever the
-  hook asks for. The engine passes the same `pose` object every frame and
+  Collision runs afterwards, from the target outward (target → pivot →
+  shoulder → camera), so the camera stays on the target's side of every
+  wall whatever the hook asks for, the pivot included. The engine passes the same `pose` object every frame and
   allocates nothing for the call; reading `pose.pivot` creates a vec3. Input
   reads in `on_camera` see the frame's last `on_update` sample. `dt` is
   real time, so the hook runs, with `dt` > 0, even while the game is paused.

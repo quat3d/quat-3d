@@ -23,6 +23,17 @@ constexpr std::size_t k_max_name = 256;
 
 [[nodiscard]] json vec3_json(const glm::vec3& v) { return json::array({v.x, v.y, v.z}); }
 
+// `e`'s name when no other entity has it, else empty: only a unique name can
+// stand for the entity in a scene file.
+[[nodiscard]] std::string unique_name(const entt::registry& r, entt::entity e) {
+    const auto* n = r.try_get<Name>(e);
+    if (n == nullptr || n->value.empty()) return {};
+    for (auto [other, name] : r.view<const Name>().each()) {
+        if (other != e && name.value == n->value) return {};
+    }
+    return n->value;
+}
+
 [[nodiscard]] json entity_or_null(entt::entity e) {
     return e == entt::null ? json(nullptr) : json(entt::to_integral(e));
 }
@@ -80,8 +91,7 @@ void read_target(JsonFields& f, const entt::registry& r, entt::entity self, Foll
         return;
     }
     rig.target = e;
-    const auto* n = r.try_get<Name>(e);
-    rig.target_name = n != nullptr ? n->value : std::string{};
+    rig.target_name = unique_name(r, e); // empty: the id is kept instead
 }
 
 void read_offset(JsonFields& f, std::string_view key, glm::vec3& out) {
@@ -97,11 +107,15 @@ void read_offset(JsonFields& f, std::string_view key, glm::vec3& out) {
 } // namespace
 
 json encode_follow_rig(const entt::registry& registry, const FollowRig& r, bool runtime) {
+    // The name when it still names exactly this entity (scene files refer by
+    // name); otherwise the live entity's id; else the name, unresolved yet.
     json target = nullptr;
-    if (!r.target_name.empty()) {
+    const bool live = r.target != entt::null && registry.valid(r.target);
+    if (live) {
+        const std::string name = unique_name(registry, r.target);
+        target = !name.empty() && name == r.target_name ? json(name) : json(entt::to_integral(r.target));
+    } else if (!r.target_name.empty()) {
         target = r.target_name;
-    } else if (r.target != entt::null && registry.valid(r.target)) {
-        target = entt::to_integral(r.target);
     }
     json out = {{"target", target},
                 {"pivot_offset", vec3_json(r.pivot_offset)},
@@ -143,7 +157,8 @@ json encode_follow_rig(const entt::registry& registry, const FollowRig& r, bool 
                           {"eye", vec3_json(s.eye)},
                           {"aim", vec3_json(s.aim)},
                           {"collision_distance", s.distance},
-                          {"blocked", s.blocked}};
+                          {"blocked", s.blocked},
+                          {"too_close", s.too_close}};
     }
     return out;
 }

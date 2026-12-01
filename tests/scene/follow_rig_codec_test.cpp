@@ -75,6 +75,29 @@ TEST(FollowRigCodec, TargetsByIdAndRejectsBadValues) {
     EXPECT_ERR(s::apply_component(r, e, "follow_rig_input", {{"zoom_step", 0.5}}, true));
     EXPECT_FALSE(r.all_of<s::FollowRig>(e)) << "a failed decode adds nothing";
 
+    // Review #314: a target given by id whose name is not unique keeps the
+    // id, so a saved scene reloads instead of failing on the ambiguous name.
+    const entt::entity enemy_a = r.create();
+    r.emplace<s::Name>(enemy_a, "Enemy");
+    const entt::entity enemy_b = r.create();
+    r.emplace<s::Name>(enemy_b, "Enemy");
+    const entt::entity rig_e = r.create();
+    ASSERT_OK(s::apply_component(r, rig_e, "follow_rig", {{"target", entt::to_integral(enemy_b)}}, true));
+    EXPECT_TRUE(r.get<s::FollowRig>(rig_e).target_name.empty());
+    const json saved = s::encode_components(r, rig_e, {.include_read_only = false});
+    EXPECT_EQ(saved["follow_rig"]["target"], entt::to_integral(enemy_b));
+    const entt::entity reloaded = r.create();
+    ASSERT_OK(s::apply_component(r, reloaded, "follow_rig", saved["follow_rig"], true));
+    EXPECT_EQ(r.get<s::FollowRig>(reloaded).target, enemy_b);
+    // A name that became ambiguous after assignment falls back to the id too.
+    ASSERT_OK(s::apply_component(r, cam, "follow_rig", {{"target", entt::to_integral(other)}}, true));
+    ASSERT_EQ(r.get<s::FollowRig>(cam).target_name, "Pet");
+    const entt::entity pet2 = r.create();
+    r.emplace<s::Name>(pet2, "Pet");
+    EXPECT_EQ(s::encode_components(r, cam, {.include_read_only = false})["follow_rig"]["target"],
+              entt::to_integral(other));
+    r.destroy(pet2);
+
     // Two entities with the name: refused, use an id.
     const entt::entity twin = r.create();
     r.emplace<s::Name>(twin, "Pet");

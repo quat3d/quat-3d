@@ -25,4 +25,13 @@ void update_follow_rigs(entt::registry& registry, const engine::physics::Physics
     engine::scene::follow_rig_system(registry, dt, env);
 }
 
+bool take_follow_cut(entt::registry& registry, entt::entity view_camera) {
+    bool cut = false;
+    for (auto [e, rig] : registry.view<engine::scene::FollowRig>().each()) {
+        if (rig.state.cut && e == view_camera) cut = true;
+        rig.state.cut = false;
+    }
+    return cut;
+}
+
 } // namespace quat::app

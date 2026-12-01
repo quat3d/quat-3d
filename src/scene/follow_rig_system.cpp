@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
@@ -23,7 +24,9 @@ namespace {
 // Deep hierarchies are not followed further (cycles are refused by the
 // scene, this only bounds the walk).
 constexpr std::size_t k_max_ignored = 256;
-constexpr std::size_t k_max_cast_hits = 16;
+// The nearest hits are enough: only the target's own bodies, which the
+// cast skips, can come before the first real obstruction.
+constexpr std::size_t k_max_cast_hits = 8;
 
 [[nodiscard]] float action_x(const input::Actions& actions, const std::string& name) {
     if (name.empty()) return 0.0F;
@@ -48,7 +51,8 @@ void collect_subtree(const entt::registry& r, entt::entity root, std::vector<ent
 // Writes the camera's world pose and carries it to its children.
 void place(entt::registry& r, entt::entity e, const glm::mat4& world) {
     set_world_transform(r, e, world);
-    std::vector<entt::entity> stack{e};
+    thread_local std::vector<entt::entity> stack;
+    stack.assign(1, e);
     std::size_t visited = 0;
     while (!stack.empty() && visited++ < k_max_ignored) {
         const entt::entity p = stack.back();
@@ -99,9 +103,13 @@ void follow_rig_system(entt::registry& registry, float dt, const FollowEnvironme
     if (!(dt >= 0.0F) || !std::isfinite(dt)) dt = 0.0F;
     // The hook runs scripts, which may add, remove or replace components:
     // iterate a copy of the rig list and look each rig up again after it.
+    // Scratch reused across frames: the system allocates nothing per frame
+    // once the lists have grown (main thread only; thread_local keeps tests
+    // on other threads independent).
+    thread_local std::vector<entt::entity> rigs;
+    thread_local std::vector<entt::entity> ignore;
     const auto view = registry.view<FollowRig, Transform>();
-    const std::vector<entt::entity> rigs(view.begin(), view.end());
-    std::vector<entt::entity> ignore;
+    rigs.assign(view.begin(), view.end());
     for (const entt::entity e : rigs) {
         if (!registry.valid(e) || !registry.all_of<FollowRig, Transform>(e)) continue;
         const entt::entity target = follow_rig_target(registry, registry.get<FollowRig>(e));
@@ -128,11 +136,12 @@ void follow_rig_system(entt::registry& registry, float dt, const FollowEnvironme
             ignore.clear();
             ignore.push_back(e);
             collect_subtree(registry, target, ignore);
-            cast = [&env, &ignore](const glm::vec3& from, const glm::vec3& to, float radius) {
-                return env.cast(from, to, radius, ignore);
+            const std::span<const entt::entity> skip(ignore);
+            cast = [&env, skip](const glm::vec3& from, const glm::vec3& to, float radius) {
+                return env.cast(from, to, radius, skip);
             };
         }
-        const FollowView v = follow_rig_resolve(rig, pose, cast, dt);
+        const FollowView v = follow_rig_resolve(rig, follow_pivot_goal(rig, t), pose, cast, dt);
         place(registry, e, follow_view_matrix(v));
         // Depth of field (R20) focuses on what the camera looks at.
         if (auto* cam = registry.try_get<Camera>(e); cam != nullptr && rig.focus_lens) {

@@ -32,22 +32,33 @@ constexpr float k_dt = 1.0F / 60.0F;
 
 [[nodiscard]] s::FollowTarget at(const glm::vec3& p) { return s::FollowTarget{p, glm::quat(1.0F, 0.0F, 0.0F, 0.0F)}; }
 
+// A solid half-space dot(p, n) >= d (n unit). Exact swept-sphere distance:
+// how far a sphere of `radius` travels from `from` toward `to` before it
+// touches the plane (0 when it starts inside or touching).
+[[nodiscard]] std::optional<float> half_space_cast(const glm::vec3& n, float d, const glm::vec3& from,
+                                                   const glm::vec3& to, float radius) {
+    const glm::vec3 dir = to - from;
+    const float len = glm::length(dir);
+    const float rate = glm::dot(dir, n);
+    if (len <= 0.0F || rate <= 0.0F) return std::nullopt; // moving away from (or along) the wall
+    const float gap = d - radius - glm::dot(from, n);       // distance along n before touching
+    if (gap <= 0.0F) return 0.0F;
+    const float t = gap / rate;
+    if (t > 1.0F) return std::nullopt;
+    return t * len;
+}
+
 // A wall: the half-space z >= wall_z is solid. The level rig looks along -Z,
-// so the camera backs away along +Z into it. Exact swept-sphere distance
-// against the plane.
+// so the camera backs away along +Z into it.
 [[nodiscard]] s::FollowCastFn wall_at(const float* wall_z) {
     return [wall_z](const glm::vec3& from, const glm::vec3& to, float radius) -> std::optional<float> {
         if (wall_z == nullptr) return std::nullopt;
-        const glm::vec3 d = to - from;
-        const float len = glm::length(d);
-        if (len <= 0.0F || d.z <= 0.0F) return std::nullopt;
-        const float gap = *wall_z - radius - from.z; // how far along z before touching
-        if (gap <= 0.0F) return 0.0F;
-        const float t = gap / d.z;
-        if (t > 1.0F) return std::nullopt;
-        return t * len;
+        return half_space_cast(glm::vec3(0.0F, 0.0F, 1.0F), *wall_z, from, to, radius);
     };
 }
+
+// The undamped anchor of a level rig whose target stands at the origin.
+const glm::vec3 k_anchor(0.0F, 1.5F, 0.0F);
 
 [[nodiscard]] s::FollowRig level_rig() {
     s::FollowRig rig;
@@ -163,46 +174,60 @@ TEST(FollowRigCollision, PullsInAtOnceAndEasesOut) {
     s::FollowRig rig = level_rig();
     float wall_z = 3.0F; // pivot at z = 0, camera wants z = 6
     s::follow_rig_step(rig, at(glm::vec3(0.0F)), 0.0F);
-    s::FollowView v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), wall_at(nullptr), k_dt);
+    s::FollowView v = s::follow_rig_resolve(rig, k_anchor, s::follow_rig_pose(rig), wall_at(nullptr), k_dt);
     EXPECT_NEAR(v.distance, 6.0F, 1e-5F);
     EXPECT_FALSE(v.blocked);
 
     // The wall appears: the very same update pulls the camera in front of it.
-    v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), wall_at(&wall_z), k_dt);
+    v = s::follow_rig_resolve(rig, k_anchor, s::follow_rig_pose(rig), wall_at(&wall_z), k_dt);
     EXPECT_TRUE(v.blocked);
     EXPECT_NEAR(v.distance, 3.0F - 0.25F, 1e-4F);
     EXPECT_LE(v.eye.z + rig.collision_radius, wall_z + 1e-4F) << "the sphere stays out of the wall";
 
     // It moves closer: in again at once.
     wall_z = 2.0F;
-    v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), wall_at(&wall_z), k_dt);
+    v = s::follow_rig_resolve(rig, k_anchor, s::follow_rig_pose(rig), wall_at(&wall_z), k_dt);
     EXPECT_NEAR(v.distance, 1.75F, 1e-4F);
 
     // It goes away: the camera eases back out, monotonically, never popping.
     float last = v.distance;
     const float first_step_limit = last + 1.0F;
-    v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), wall_at(nullptr), k_dt);
+    v = s::follow_rig_resolve(rig, k_anchor, s::follow_rig_pose(rig), wall_at(nullptr), k_dt);
     EXPECT_GT(v.distance, last);
     EXPECT_LT(v.distance, first_step_limit) << "no pop out";
     for (int i = 0; i < 300; ++i) {
         last = v.distance;
-        v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), wall_at(nullptr), k_dt);
+        v = s::follow_rig_resolve(rig, k_anchor, s::follow_rig_pose(rig), wall_at(nullptr), k_dt);
         EXPECT_GE(v.distance, last - 1e-6F);
     }
     EXPECT_NEAR(v.distance, 6.0F, 1e-3F);
 }
 
-TEST(FollowRigCollision, NeverCloserThanTheMinimumAndOffWhenDisabled) {
+TEST(FollowRigCollision, NeverPastAWallCloserThanTheMinimum) {
+    // Review #314: a wall 0.1 m behind the pivot, inside collision_min_distance
+    // and inside the sphere's radius. The camera must stay on the pivot's side
+    // of it (not 0.5 m out, past the wall) and report too_close instead.
     s::FollowRig rig = level_rig();
     rig.collision_min_distance = 0.5F;
-    const float wall_z = 0.1F; // right behind the pivot
+    const float wall_z = 0.1F;
     s::follow_rig_step(rig, at(glm::vec3(0.0F)), 0.0F);
-    s::FollowView v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), wall_at(&wall_z), k_dt);
-    EXPECT_NEAR(v.distance, 0.5F, 1e-5F);
+    s::FollowView v = s::follow_rig_resolve(rig, k_anchor, s::follow_rig_pose(rig), wall_at(&wall_z), k_dt);
+    EXPECT_LE(v.eye.z, wall_z) << "the eye never passes the wall";
+    EXPECT_TRUE(v.too_close);
+    EXPECT_TRUE(rig.state.too_close);
     // The aim stays ahead of the eye: the view still looks along the heading.
     const glm::mat4 m = s::follow_view_matrix(v);
     EXPECT_NEAR(-m[2].z, -1.0F, 1e-4F);
 
+    // A wall at 2 m: blocked, but not too close.
+    s::FollowRig other = level_rig();
+    other.collision_min_distance = 0.5F;
+    const float far_wall = 2.0F;
+    s::follow_rig_step(other, at(glm::vec3(0.0F)), 0.0F);
+    const s::FollowView far = s::follow_rig_resolve(other, k_anchor, s::follow_rig_pose(other), wall_at(&far_wall), k_dt);
+    EXPECT_TRUE(far.blocked);
+    EXPECT_FALSE(far.too_close);
+    const float pulled = v.distance;
     // Collision off: the wall is never queried and the camera eases back out
     // to the full distance.
     rig.collision = false;
@@ -211,9 +236,9 @@ TEST(FollowRigCollision, NeverCloserThanTheMinimumAndOffWhenDisabled) {
         ++casts;
         return 0.0F;
     };
-    v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), counting, k_dt);
-    EXPECT_GT(v.distance, 0.5F);
-    for (int i = 0; i < 300; ++i) v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), counting, k_dt);
+    v = s::follow_rig_resolve(rig, k_anchor, s::follow_rig_pose(rig), counting, k_dt);
+    EXPECT_GT(v.distance, pulled);
+    for (int i = 0; i < 300; ++i) v = s::follow_rig_resolve(rig, k_anchor, s::follow_rig_pose(rig), counting, k_dt);
     EXPECT_NEAR(v.distance, 6.0F, 1e-3F);
     EXPECT_EQ(casts, 0);
 }
@@ -223,22 +248,59 @@ TEST(FollowRigCollision, ZoomingInWhilePulledInNeverJumpsCloser) {
     const float wall_z = 3.0F; // pulled in to 2.75 m
     s::follow_rig_step(rig, at(glm::vec3(0.0F)), 0.0F);
     s::FollowPose pose = s::follow_rig_pose(rig);
-    s::FollowView v = s::follow_rig_resolve(rig, pose, wall_at(&wall_z), k_dt);
+    s::FollowView v = s::follow_rig_resolve(rig, k_anchor, pose, wall_at(&wall_z), k_dt);
     ASSERT_NEAR(v.distance, 2.75F, 1e-4F);
     // Zoom to 3 m: still behind the wall's reach, the camera stays put.
     pose.distance = 3.0F;
-    v = s::follow_rig_resolve(rig, pose, wall_at(&wall_z), k_dt);
+    v = s::follow_rig_resolve(rig, k_anchor, pose, wall_at(&wall_z), k_dt);
     EXPECT_NEAR(v.distance, 2.75F, 1e-4F);
     // Zoom to 2 m: in front of the wall, the camera follows the zoom exactly.
     pose.distance = 2.0F;
-    v = s::follow_rig_resolve(rig, pose, wall_at(&wall_z), k_dt);
+    v = s::follow_rig_resolve(rig, k_anchor, pose, wall_at(&wall_z), k_dt);
     EXPECT_NEAR(v.distance, 2.0F, 1e-5F);
     EXPECT_FALSE(v.blocked);
     // Zooming back out unobstructed is the zoom spring's alone: no extra lag.
     const float open_wall = 100.0F;
     pose.distance = 4.0F;
-    v = s::follow_rig_resolve(rig, pose, wall_at(&open_wall), k_dt);
+    v = s::follow_rig_resolve(rig, k_anchor, pose, wall_at(&open_wall), k_dt);
     EXPECT_NEAR(v.distance, 4.0F, 1e-5F);
+}
+
+TEST(FollowRigCollision, EaseOutIsFrameRateIndependent) {
+    // The same recovery sampled at 30 and 240 Hz lands on the same distance.
+    auto recover = [](int hz, float seconds) {
+        s::FollowRig rig = level_rig();
+        const float wall_z = 1.0F;
+        s::follow_rig_step(rig, at(glm::vec3(0.0F)), 0.0F);
+        (void)s::follow_rig_resolve(rig, k_anchor, s::follow_rig_pose(rig), wall_at(&wall_z), 0.0F);
+        const float dt = 1.0F / static_cast<float>(hz);
+        const int n = static_cast<int>(std::lround(seconds * static_cast<float>(hz)));
+        s::FollowView v;
+        for (int i = 0; i < n; ++i) v = s::follow_rig_resolve(rig, k_anchor, s::follow_rig_pose(rig), wall_at(nullptr), dt);
+        return v.distance;
+    };
+    const float a = recover(30, 0.2F);
+    const float b = recover(240, 0.2F);
+    ASSERT_LT(a, 5.0F) << "still mid-recovery";
+    ASSERT_GT(a, 1.0F);
+    EXPECT_NEAR(a, b, 1e-3F);
+}
+
+TEST(FollowRigCollision, PivotLeadingIntoAWallIsPulledBack) {
+    // Look-ahead (or spring lag) puts the pivot 2 m ahead of the target, past
+    // a wall at z = -1 (solid for z <= -1). The anchor -> pivot cast stops it
+    // a radius short of the wall, so the camera stays on the target's side.
+    s::FollowRig rig = level_rig();
+    const s::FollowCastFn wall = [](const glm::vec3& from, const glm::vec3& to, float radius) {
+        return half_space_cast(glm::vec3(0.0F, 0.0F, -1.0F), 1.0F, from, to, radius);
+    };
+    s::follow_rig_step(rig, at(glm::vec3(0.0F)), 0.0F);
+    s::FollowPose pose = s::follow_rig_pose(rig);
+    pose.pivot.z = -2.0F;
+    const s::FollowView v = s::follow_rig_resolve(rig, k_anchor, pose, wall, k_dt);
+    EXPECT_NEAR(v.aim.z, -0.75F, 1e-4F) << "pivot clamped in front of the wall";
+    EXPECT_GT(v.eye.z, -1.0F);
+    EXPECT_NEAR(v.distance, 6.0F, 1e-4F) << "backing away from the wall is clear";
 }
 
 TEST(FollowRigCollision, ShoulderAgainstAWallStaysOutOfIt) {
@@ -247,7 +309,7 @@ TEST(FollowRigCollision, ShoulderAgainstAWallStaysOutOfIt) {
     rig.shoulder_offset = 1.0F;
     const float wall_z = 0.5F; // a wall 0.5 m to the right of the pivot
     s::follow_rig_step(rig, at(glm::vec3(0.0F)), 0.0F);
-    const s::FollowView v = s::follow_rig_resolve(rig, s::follow_rig_pose(rig), wall_at(&wall_z), k_dt);
+    const s::FollowView v = s::follow_rig_resolve(rig, k_anchor, s::follow_rig_pose(rig), wall_at(&wall_z), k_dt);
     EXPECT_NEAR(v.eye.z, 0.25F, 1e-4F) << "the shoulder stops a radius short of the wall";
     EXPECT_NEAR(v.distance, 6.0F, 1e-4F) << "backing away along -X is clear";
 }
@@ -335,6 +397,34 @@ TEST(FollowRigSystem, HookAdjustsTheSolvedPoseBeforeCollision) {
     EXPECT_NE(std::find(ignored.begin(), ignored.end(), w.hand), ignored.end());
 }
 
+TEST(FollowRigSystem, HookCannotMoveThePivotPastAWall) {
+    // Review #314: collision has the last word over the hook. The hook moves
+    // the pivot 3 m forward, past a wall at z = -1; the camera stays on the
+    // target's side of it.
+    FollowWorld w;
+    s::FollowEnvironment env;
+    env.hook = [](entt::entity, float, s::FollowPose& pose) { pose.pivot.z -= 3.0F; };
+    env.cast = [](const glm::vec3& from, const glm::vec3& to, float radius, std::span<const entt::entity>) {
+        return half_space_cast(glm::vec3(0.0F, 0.0F, -1.0F), 1.0F, from, to, radius);
+    };
+    s::follow_rig_system(w.r, k_dt, env);
+    EXPECT_GT(w.eye().z, -1.0F);
+    EXPECT_GT(w.rig().state.aim.z, -1.0F);
+}
+
+TEST(FollowRigSystem, ACutIsReportedOnce) {
+    FollowWorld w;
+    s::follow_rig_system(w.r, k_dt, {});
+    EXPECT_TRUE(w.rig().state.cut) << "the first frame is a cut";
+    w.rig().state.cut = false; // the application takes it
+    s::follow_rig_system(w.r, k_dt, {});
+    EXPECT_FALSE(w.rig().state.cut);
+    w.r.get<s::Transform>(w.player).local = glm::translate(glm::mat4(1.0F), glm::vec3(0.0F, 0.0F, 50.0F));
+    s::transform_system(w.r);
+    s::follow_rig_system(w.r, k_dt, {});
+    EXPECT_TRUE(w.rig().state.cut) << "a teleported target cuts";
+}
+
 TEST(FollowRigSystem, InputOrbitsAndZoomsWithinLimits) {
     FollowWorld w;
     auto map = engine::input::parse_action_map(nlohmann::json::parse(R"({
@@ -402,6 +492,34 @@ TEST(FollowRigPhysics, JoltWallPullsInAndOwnBodiesAreIgnored) {
     s::follow_rig_system(w.r, k_dt, env);
     EXPECT_TRUE(w.rig().state.blocked);
     EXPECT_NEAR(w.eye().z, 3.0F - 0.25F, 0.02F) << "in front of the wall, not at the hand's body";
+}
+
+TEST(FollowRigPhysics, JoltThinWallBetweenLaggingPivotAndFastTarget) {
+    // Review #314: the target dashes past the end of a thin wall (10 cm, at
+    // x = 2); with a slow pivot spring the damped pivot is still on the other
+    // side. The anchor -> pivot cast keeps the camera on the target's side.
+    auto created = PhysicsWorld::create();
+    ASSERT_TRUE(created.has_value());
+    PhysicsWorld& world = *created;
+    PhysicsWorld::BodyParams wall;
+    wall.shape = world.create_box(glm::vec3(0.05F, 3.0F, 1.0F));
+    wall.position = glm::vec3(2.0F, 1.5F, 0.0F);
+    wall.motion = engine::physics::Motion::static_body;
+    wall.layer = engine::physics::Layer::static_body;
+    ASSERT_NE(world.add_body(wall), PhysicsWorld::invalid_body);
+    world.update(PhysicsWorld::fixed_timestep);
+
+    FollowWorld w;
+    w.rig().position_halflife_s = 1.0F; // a lazy pivot
+    s::FollowEnvironment env;
+    env.cast = s::follow_physics_cast(world);
+    s::follow_rig_system(w.r, k_dt, env); // snapped at x = 0
+    w.r.get<s::Transform>(w.player).local = glm::translate(glm::mat4(1.0F), glm::vec3(3.0F, 0.0F, 0.0F));
+    s::transform_system(w.r);
+    s::follow_rig_system(w.r, k_dt, env);
+    ASSERT_LT(w.rig().state.pivot.x, 2.0F) << "the damped pivot lags behind the wall";
+    EXPECT_GT(w.rig().state.aim.x, 2.0F) << "the camera's pivot is on the target's side";
+    EXPECT_GT(w.eye().x, 2.0F) << "and so is the camera";
 }
 
 } // namespace

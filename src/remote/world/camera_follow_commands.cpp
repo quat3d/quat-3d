@@ -50,7 +50,8 @@ void snap(Context& ctx, entt::entity e) {
     auto& rig = r.get<scene::FollowRig>(e);
     const entt::entity target = scene::follow_rig_target(r, rig);
     if (target == entt::null || !r.all_of<scene::Transform>(target) || !r.all_of<scene::Transform>(e)) return;
-    scene::follow_rig_snap(rig, scene::follow_target_of(world_matrix(r, target)));
+    const scene::FollowTarget t = scene::follow_target_of(world_matrix(r, target));
+    scene::follow_rig_snap(rig, t);
     scene::FollowCastFn cast;
     const physics::PhysicsWorld* world = ctx.services.physics_world ? ctx.services.physics_world() : nullptr;
     std::vector<entt::entity> ignore;
@@ -62,7 +63,8 @@ void snap(Context& ctx, entt::entity e) {
             return query(from, to, radius, ignore);
         };
     }
-    const scene::FollowView view = scene::follow_rig_resolve(rig, scene::follow_rig_pose(rig), cast, 0.0F);
+    const scene::FollowView view = scene::follow_rig_resolve(rig, scene::follow_pivot_goal(rig, t),
+                                                                scene::follow_rig_pose(rig), cast, 0.0F);
     scene::set_world_transform(r, e, scene::follow_view_matrix(view));
     refresh_world(r, e);
 }

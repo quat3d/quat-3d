@@ -13,7 +13,8 @@
 //     a log scale), with separate half-lives for position (horizontal and
 //     vertical) and rotation;
 //   - look-ahead: the pivot leads the target along its horizontal velocity;
-//   - collision: a sphere cast from the pivot to the desired eye. A hit pulls
+//   - collision: a chain of sphere casts, target -> pivot -> shoulder ->
+//     desired eye, none of which passes a hit. A hit pulls
 //     the camera in at once; when the obstruction clears it eases back out on
 //     a spring (Haigh-Hutchinson, "Real-Time Cameras", 2009, ch. 7; Nesky,
 //     "50 Game Camera Mistakes", GDC 2014). The cast ignores the target's own
@@ -67,7 +68,11 @@ struct FollowRigState {
     glm::vec3 eye{0.0F};
     glm::vec3 aim{0.0F};
     float     distance = 0.0F; // eye to pivot, after collision
-    bool      blocked = false; // collision shortened the camera this update
+    bool      blocked = false;   // collision shortened the camera this update
+    bool      too_close = false; // closer to the pivot than collision_min_distance (fade the target)
+    // Set by every cut (follow_rig_snap); the application takes it to restart
+    // temporal history (R11) when this rig drives the view.
+    bool      cut = false;
 };
 
 struct FollowRig {
@@ -105,7 +110,9 @@ struct FollowRig {
     // Collision.
     bool  collision = true;
     float collision_radius = 0.25F;      // the swept sphere (cover the near plane)
-    float collision_min_distance = 0.3F; // never closer to the pivot than this
+    // Closer to the pivot than this, current.too_close is set so the game can
+    // fade or hide the target. The camera itself never goes past a hit.
+    float collision_min_distance = 0.3F;
     float collision_ease_out_halflife_s = 0.3F;
     // Keep the Camera lens (R20 depth of field) focused on the aim point.
     bool focus_lens = true;
@@ -152,6 +159,7 @@ struct FollowView {
     glm::vec3 aim{0.0F, 0.0F, -1.0F};
     float     distance = 0.0F;
     bool      blocked = false;
+    bool      too_close = false;
 };
 
 // ---- Pure steps (tested directly) ---------------------------------------------
@@ -178,14 +186,18 @@ void follow_rig_apply_input(FollowRig& rig, const FollowRigInput& in, const inpu
 using FollowCastFn =
     std::function<std::optional<float>(const glm::vec3& from, const glm::vec3& to, float radius)>;
 
-// Collision and placement for `pose` (after the hook): the shoulder is cast
-// from the pivot, then the camera from the shouldered pivot back to the
-// desired distance. A hit closer than the camera pulls it in at once; once
-// the hit moves away (or clears), the camera eases back out with
-// collision_ease_out_halflife_s. Without an obstruction the camera keeps the
-// pose's distance exactly. Updates the rig's collision state and last output. Without `cast` (or with
-// collision off) the camera eases out to the full distance.
-[[nodiscard]] FollowView follow_rig_resolve(FollowRig& rig, const FollowPose& pose,
+// Collision and placement for `pose` (after the hook), as a chain of swept
+// spheres: from `anchor` (the undamped point on the target,
+// follow_pivot_goal) to the pivot, from the pivot to the shoulder, then from
+// the shouldered pivot back to the desired distance. No link passes a hit, so
+// whatever the springs, look-ahead or hook did to the pose, the camera stays
+// on the target's side of every wall. A hit closer than the camera pulls it
+// in at once; once the hit moves away (or clears), the camera eases back out
+// with collision_ease_out_halflife_s. Without an obstruction the camera keeps
+// the pose's distance exactly. Updates the rig's collision state and last
+// output. Without `cast` (or with collision off) the camera eases out to the
+// full distance.
+[[nodiscard]] FollowView follow_rig_resolve(FollowRig& rig, const glm::vec3& anchor, const FollowPose& pose,
                                             const FollowCastFn& cast, float dt);
 
 // The camera-to-world matrix looking from view.eye at view.aim.

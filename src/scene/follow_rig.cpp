@@ -94,6 +94,7 @@ void follow_rig_snap(FollowRig& rig, const FollowTarget& target) {
     s.shoulder_vel = 0.0F;
     s.last_target = target.position;
     // A cut keeps no pull-in: the first resolve pulls in as far as needed.
+    s.cut = true; // the app restarts temporal history (R11) when the view's rig cut
     s.pulled_in = false;
     s.collision_distance = rig.distance;
     s.collision_vel = 0.0F;
@@ -143,7 +144,8 @@ FollowPose follow_rig_pose(const FollowRig& rig) {
     return p;
 }
 
-FollowView follow_rig_resolve(FollowRig& rig, const FollowPose& in, const FollowCastFn& cast, float dt) {
+FollowView follow_rig_resolve(FollowRig& rig, const glm::vec3& anchor, const FollowPose& in,
+                              const FollowCastFn& cast, float dt) {
     FollowRigState& s = rig.state;
     if (!(dt >= 0.0F) || !std::isfinite(dt)) dt = 0.0F;
     // The pose may come from a script: keep it finite and inside the hard
@@ -158,6 +160,19 @@ FollowView follow_rig_resolve(FollowRig& rig, const FollowPose& in, const Follow
 
     const FollowCastFn* query = rig.collision && cast ? &cast : nullptr;
     const float radius = std::max(rig.collision_radius, 0.0F);
+
+    // 0. The pivot, cast from the undamped anchor on the target. Spring lag,
+    //    look-ahead or the hook can put the pivot inside or past a wall; the
+    //    chain target -> pivot -> shoulder -> camera keeps every link clear
+    //    (Haigh-Hutchinson 2009, ch. 7).
+    if (query != nullptr && finite(anchor)) {
+        const glm::vec3 reach = pose.pivot - anchor;
+        const float len = glm::length(reach);
+        if (len > k_up_eps) {
+            const float free = free_distance(*query, anchor, pose.pivot, radius, len);
+            pose.pivot = anchor + reach * (free / len);
+        }
+    }
 
     // 1. The shoulder, cast sideways from the pivot (a shoulder against a
     //    wall must not put the camera inside it).
@@ -175,7 +190,9 @@ FollowView follow_rig_resolve(FollowRig& rig, const FollowPose& in, const Follow
     float allowed = want;
     if (query != nullptr) {
         const float free = free_distance(*query, shouldered, shouldered - forward * want, radius, want);
-        allowed = std::min(want, std::max(free, std::min(rig.collision_min_distance, want)));
+        // Never past the hit: a camera closer than collision_min_distance
+        // stays in front of the wall and reports too_close instead.
+        allowed = std::min(want, free);
     }
 
     // 3. Pull in at once, ease back out: a camera that lags into a wall shows
@@ -210,10 +227,12 @@ FollowView follow_rig_resolve(FollowRig& rig, const FollowPose& in, const Follow
     // A camera pulled onto its aim point still looks along the heading.
     if (glm::length(v.aim - v.eye) < k_min_distance) v.aim = v.eye + forward;
     v.blocked = allowed < want;
+    v.too_close = v.distance < std::min(rig.collision_min_distance, want);
     s.eye = v.eye;
     s.aim = v.aim;
     s.distance = v.distance;
     s.blocked = v.blocked;
+    s.too_close = v.too_close;
     return v;
 }
 

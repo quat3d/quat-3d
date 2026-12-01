@@ -20,6 +20,7 @@
 #include "app/asset_root.hpp"
 #include "app/demo_scenes.hpp"
 #include "app/device_loss.hpp"
+#include "app/follow_rigs.hpp"
 #include "app/window_display.hpp"
 #include "app/window_icon.hpp"
 #include "engine/core/event_ring.hpp"
@@ -863,6 +864,9 @@ engine::scene::CameraMatrices Application::update_world(float dt, float sim_dt, 
         view_camera_ = view_camera;
         renderer_.reset_temporal();
     }
+    // A follow rig that cut (a teleported player, remote `immediate`) is a
+    // camera cut too (G15.2).
+    if (take_follow_cut(scene_.registry(), view_camera)) renderer_.reset_temporal();
     return cam;
 }
 
@@ -905,3 +909,4 @@ void Application::report_stats() const {
 }
 
 } // namespace quat::app
+

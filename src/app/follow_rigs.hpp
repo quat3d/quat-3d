@@ -7,6 +7,7 @@
 // transform pass, before render collection, so the camera never lags the
 // player by a frame.
 
+#include <entt/entity/entity.hpp>
 #include <entt/entity/fwd.hpp>
 
 namespace engine::input {
@@ -27,5 +28,12 @@ namespace quat::app {
 void update_follow_rigs(entt::registry& registry, const engine::physics::PhysicsWorld* physics,
                         engine::script::ScriptRuntime* scripts, const engine::input::Actions* actions,
                         float dt);
+
+// Takes every rig's cut flag (FollowRigState::cut, set by a snap: the first
+// frame, a teleported target, remote `immediate`) and returns true when the
+// rig on `view_camera` (the camera the frame renders through; entt::null when
+// the editor's fly camera has the view) cut: the frame then restarts temporal
+// history (TAA, R11) instead of blending across the jump.
+[[nodiscard]] bool take_follow_cut(entt::registry& registry, entt::entity view_camera);
 
 } // namespace quat::app

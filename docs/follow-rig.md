@@ -68,7 +68,9 @@ A half-life of 0 makes that part rigid.
   target's motion, so any target works, character or not.
 - **Cuts.** When the target moves farther than `snap_distance` in one update,
   for example on a respawn or a teleport, the rig cuts to it instead of
-  gliding across the level.
+  gliding across the level. A cut on the rig that drives the view also
+  restarts temporal history (TAA, R11), as a camera switch does; the first
+  frame and remote `immediate` are cuts too.
 - **Lens.** With `focus_lens` (the default), the `Camera`'s depth of field
   (R20) stays focused on the aim point.
 
@@ -79,12 +81,21 @@ With `collision` on (the default), the rig sweeps a sphere of
 against static and dynamic bodies; characters and triggers do not block the
 camera.
 
-1. The shoulder is cast sideways from the pivot, so a shoulder against a
+Collision is a chain of casts, target → pivot → shoulder → camera, and no
+link may pass a hit (Haigh-Hutchinson, *Real-Time Cameras*, 2009, ch. 7):
+
+1. The pivot is cast from the anchor: the target's position plus
+   `pivot_offset`, undamped. Spring lag, look-ahead and the `on_camera` hook
+   can each move the pivot into or past a wall; this cast brings it back to
+   the target's side.
+2. The shoulder is cast sideways from the pivot, so a shoulder against a
    wall stops a radius short of it.
-2. The camera is cast from the shouldered pivot back to the desired
-   distance. A hit shortens the distance, but never below
-   `collision_min_distance`.
-3. **Pull in at once, ease out slowly.** A hit closer than the current
+3. The camera is cast from the shouldered pivot back to the desired
+   distance. A hit shortens the distance. The camera never goes past the
+   hit, however close it is. When the camera ends up closer to the pivot
+   than `collision_min_distance`, the rig reports `current.too_close` so the
+   game can fade or hide the target, as shipping cameras do.
+4. **Pull in at once, ease out slowly.** A hit closer than the current
    distance moves the camera there in the same frame, so the camera never
    shows the inside of a wall. When the obstruction clears, the camera
    returns on a spring with `collision_ease_out_halflife_s`, so it does not
@@ -161,7 +172,7 @@ what the player sees (`src/app/game_camera.hpp`).
 
 - `camera.follow.get {entity?}` returns the rig's fields and `current`: the
   damped pivot, yaw, pitch and distance, plus `eye`, `aim`,
-  `collision_distance` and `blocked`.
+  `collision_distance`, `blocked` and `too_close`.
 - `camera.follow.set {entity?, immediate?, input?, ...follow_rig fields}`
   attaches a rig, adding one to `entity` if it has none, or drives an
   existing one. `immediate` cuts there at once.

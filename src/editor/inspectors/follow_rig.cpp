@@ -57,8 +57,9 @@ void draw_follow_rig(scene::FollowRig& rig) {
     (void)ui::prop_bool("Collision", rig.collision, {.tooltip = "Sphere-cast from the pivot; pull in on a hit"});
     if (rig.collision) {
         (void)ui::prop_float("Radius", rig.collision_radius, {.speed = 0.01F, .min = 0.0F, .max = 10.0F, .format = "%.2f m"});
-        (void)ui::prop_float("Min distance##collision", rig.collision_min_distance,
-                             {.speed = 0.01F, .min = 0.0F, .max = 100.0F, .format = "%.2f m"});
+        (void)ui::prop_float("Too close##collision", rig.collision_min_distance,
+                             {.speed = 0.01F, .min = 0.0F, .max = 100.0F, .format = "%.2f m"},
+                             {.tooltip = "Closer than this, the rig reports too_close (fade the target)"});
         (void)ui::prop_float("Ease-out half-life", rig.collision_ease_out_halflife_s, k_halflife,
                              {.tooltip = "How fast the camera returns once the obstruction clears"});
     }
