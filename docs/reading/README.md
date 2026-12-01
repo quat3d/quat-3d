@@ -399,6 +399,28 @@ Design: [`docs/design/cozy-builder.md` §4.14](../design/cozy-builder.md#414-sea
 | 🔧 | **Particle Simulation using CUDA** — Green (NVIDIA), 2010. Sort particles by cell hash and keep a cell-start table, instead of per-cell lists. [PDF](https://developer.download.nvidia.com/assets/cuda/files/particles.pdf) | The same grid's flat layout, built with a counting sort (#94) |
 | 🔧 | **The Art of Computer Programming, Vol. 3: Sorting and Searching**, §6.4 (multiplicative "Fibonacci" hashing) — Knuth, 2nd ed., 1998. [book page](https://www-cs-faculty.stanford.edu/~knuth/taocp.html) | Cell-key hash in `src/scene/nav_separation.cpp` (#94) |
 
+## RTS: simulation, movement, fog of war and crowds
+
+Design: [`docs/design/rts.md`](../design/rts.md) (ROADMAP G21, A14.4).
+
+| | Reading | In quat-3d |
+|---|---|---|
+| 🗺 | **1500 Archers on a 28.8: Network Programming in Age of Empires and Beyond** — Bettner & Terrano, GDC 2001. Deterministic command lockstep with scheduled turns, adaptive turn length, out-of-sync detection by checksums; 250 ms of command latency is unnoticeable in RTS play. [Game Developer](https://www.gamedeveloper.com/programming/1500-archers-on-a-28-8-network-programming-in-age-of-empires-and-beyond) | G21.6 lockstep, G21.0 command stream and state hash (`rts.md` §9) |
+| 🗺 | **Floating Point Determinism** (2010) and **Deterministic Lockstep** (2014) — Fiedler (Gaffer On Games). Why float results differ across compilers and hardware; lockstep input delay. [floating point](https://gafferongames.com/post/floating_point_determinism/) · [lockstep](https://gafferongames.com/post/deterministic_lockstep/) | G21.0 fixed-point sim (`rts.md` §4.3) |
+| 🗺 | **s2client-proto** — Blizzard. StarCraft II's game loop: 16 loops per game second, 22.4 per real second at "Faster". [GitHub](https://github.com/Blizzard/s2client-proto) | The 20 Hz sim tick (`rts.md` §4.1) |
+| 🗺 | **Crowd Pathfinding and Steering Using Flow Field Tiles** — Emerson, *Game AI Pro*, ch. 23, 2013 (Supreme Commander 2). Sectors, portals, a portal-graph A\* and flow fields over the corridor. [gameaipro.com](https://www.gameaipro.com/) | G21.2a flow fields (`rts.md` §6.2–6.3) |
+| 🗺 | **Reciprocal n-Body Collision Avoidance** — van den Berg, Guy, Lin & Manocha, ISRR 2009 (Springer STAR 70, 2011); the **RVO2 Library**. ORCA half-planes and the 2D linear program. [RVO2](https://gamma.cs.unc.edu/RVO2/) | G21.2b fixed-point ORCA (`rts.md` §6.5) |
+| 🗺 | **Reciprocal Velocity Obstacles for Real-Time Multi-Agent Navigation** — van den Berg, Lin & Manocha, ICRA 2008. ORCA's predecessor. [project page](https://gamma.cs.unc.edu/RVO/) | Background for G21.2b |
+| 🗺 | **ClearPath: Highly Parallel Collision Avoidance for Multi-Agent Simulation** — Guy, Chhugani, Kim, Satish, Lin, Manocha & Dubey, SCA 2009. Velocity-obstacle avoidance on data-parallel hardware. [project page](https://gamma.cs.unc.edu/CA/) | G21.2c GPU avoidance |
+| 🗺 | **Continuum Crowds** — Treuille, Cooper & Popović, SIGGRAPH 2006. Crowds as a density field with a per-group dynamic potential (considered, not chosen). [PDF](https://grail.cs.washington.edu/projects/crowd-flows/continuum-crowds.pdf) | Alternative in `rts.md` §6.5 |
+| 🗺 | **A Fast Iterative Method for Eikonal Equations** — Jeong & Whitaker, SIAM J. Sci. Comput. 30(5), 2008; and **A Fast Marching Level Set Method for Monotonically Advancing Fronts** — Sethian, PNAS 93(4), 1996. Continuous eikonal solvers (considered; the engine uses exact integer shortest paths instead). | Alternative in `rts.md` §6.3 |
+| 🗺 | **Shortest-path forest with topological ordering** — Dial, CACM 12(11), 1969. Dijkstra with bucket queues for small integer weights. | G21.2a CPU integration field |
+| 🗺 | **Coordinated Unit Movement** and **Implementing Coordinated Movement** — Pottinger (Ensemble Studios), Game Developer, 1999. Formations and group movement in Age of Empires II. [Game Developer](https://www.gamedeveloper.com/programming/coordinated-unit-movement) | G21.1a formations (`rts.md` §5.3) |
+| 🗺 | **Steering Behaviors For Autonomous Characters** — Reynolds, GDC 1999. Seek, arrive, separation. [red3d.com](https://www.red3d.com/cwr/steer/) | G21.2b steering (`rts.md` §6.4) |
+| 🗺 | **A Story of Fog and War** — Riot Games technology blog. A gameplay visibility grid rendered through upsampling, blur and a temporal fade. [technology.riotgames.com](https://technology.riotgames.com/news/story-fog-and-war) | G21.3b fog rendering (`rts.md` §7.3) |
+| 🗺 | **Animated Crowd Rendering** — Dudash, *GPU Gems 3*, ch. 2, 2007. Instanced crowds with animation baked into textures (considered; the engine uses compute-skinned shared poses). [NVIDIA](https://developer.nvidia.com/gpugems/gpugems3/part-i-geometry/chapter-2-animated-crowd-rendering) | Alternative in `rts.md` §8.1 |
+| 🗺 | **PCG: A Family of Simple Fast Space-Efficient Statistically Good Algorithms for Random Number Generation** — O'Neill, 2014. [pcg-random.org](https://www.pcg-random.org/) | G21.0 sim RNG |
+
 ## Networking
 
 | | Reading | In quat-3d |
