@@ -104,7 +104,6 @@ struct InstancedDraw {
     const asset::MaterialAsset* material = nullptr;
     VkBuffer                    skinned_vertices = VK_NULL_HANDLE; // see DrawItem
     VkDeviceAddress             prev_positions = 0;                // see DrawItem
-    std::optional<asset::Aabb>  bounds{};                          // see DrawItem
     std::uint32_t               first_instance = 0;
     std::uint32_t               instance_count = 0;
     // Shadow passes (R9.4): instances farther than this from the camera cast
@@ -113,6 +112,7 @@ struct InstancedDraw {
     // R9.4.2: LOD selection bias (InstancedMesh::lod_bias): the projected
     // size is scaled by 2^-bias, so positive values pick coarser levels.
     float                       lod_bias = 0.0F;
+    std::optional<asset::Aabb>  bounds{}; // see DrawItem (last: draws are often brace-initialized)
 };
 
 // Draws plus the flat instance array they index. Every draw's instance range
