@@ -96,11 +96,13 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 
 ## Next steps (the owner's order; don't re-litigate it)
 
-1. Queue #282 once its renders check out.
-2. Reviews for #285 (after `gi-room` is clean), #291, #292 and #294.
+1. #282 is queued; check that it lands, then #292 (fix its puddle look after review).
+2. Reviews for #285 (after `gi-room` is clean) and the new worker PRs as they leave draft. #291 and #294 merged.
 3. Bugs and packaging first: #187 + #295 (worker running), then the clouds bundle #157 / #223 / #212 / #246 (worker running), then #184, #186, #191 and #213.
 4. The animation bugs by severity: #301 (high), #302, #300 (worker running). Owner requests started on 2026-12-01: #309 (follow camera), #320 (Mac crash), #321 (look-target CI). Triaged and next when a slot frees: R24 decals and #192 (v0.4.0 scope, not started), #303 (.ogg has no decoder), #304 (`spawn_model` ignores `parent`), #305 (the `scene_update` teleport, the game-camera toggle and model invalidation are real; HUD text belongs with G6.1).
-5. **Owner-held, waiting for the owner's go:** cozy-builder G16.2 (unblocked by v0.3.0) and #257 bone attachments. No new roadmap items for now (the owner's request).
+5. **Deferred by the owner (2026-12-01):** #324, Apple GPU performance. "Necessary, but can wait a little." Start it after the current worker wave; it needs the owner's M2 profiling runs.
+6. **Proposal, waiting for the owner's go:** #325, RTS building blocks. The owner finds it interesting; it is not a ROADMAP item yet.
+7. **Owner-held, waiting for the owner's go:** cozy-builder G16.2 (unblocked by v0.3.0) and #257 bone attachments. No new roadmap items for now (the owner's request).
 
 ## Live sessions (account of 2026-12-01)
 
