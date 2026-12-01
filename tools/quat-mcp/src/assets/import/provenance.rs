@@ -291,3 +291,22 @@ pub(super) async fn credit(
     tokio::fs::write(&path, text).await.map_err(io_err(&path))?;
     Ok(Some(line))
 }
+
+/// What an import writes outside its own folder, after the swap: the
+/// registry line of a commercial import and the credits line of an
+/// attribution licence. Returns the credits line.
+pub(super) async fn record_outside(
+    root: &Path,
+    r: &Resolved,
+    dest: &Path,
+    records: &[FileRecord],
+) -> Result<Option<String>, ImportError> {
+    if !r.license.redistributable() {
+        super::restricted::register(root, dest, records).await?;
+    }
+    if r.license.requires_attribution() {
+        credit(root, r, dest).await
+    } else {
+        Ok(None)
+    }
+}

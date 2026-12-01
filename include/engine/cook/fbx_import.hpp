@@ -40,9 +40,11 @@ namespace engine::cook {
 // Caps on one untrusted FBX file.
 struct FbxLimits {
     std::uint64_t max_file_bytes   = std::uint64_t{1} << 30; // 1 GiB
-    // ufbx's parser memory (temporary and result allocators each).
-    std::uint64_t max_parser_bytes = std::uint64_t{4} << 30;
-    std::uint64_t max_allocations  = std::uint64_t{1} << 26;
+    // ufbx's whole memory budget for one file: split evenly between its
+    // temporary and result allocators, for loading and again for baking each
+    // animation stack (baking runs after the load, while the scene is held).
+    std::uint64_t max_parser_bytes = std::uint64_t{2} << 30; // 2 GiB
+    std::uint64_t max_allocations  = std::uint64_t{1} << 26; // split the same way
     std::uint32_t max_node_depth   = 256;
     // One texture file read for embedding or packing.
     std::uint64_t max_texture_bytes = std::uint64_t{256} << 20;

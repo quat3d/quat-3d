@@ -47,7 +47,8 @@ struct PackFile {
     std::string       reason; // the first thing that needed it
     // model_data only: the models (project paths) referencing it.
     std::vector<std::string> owners;
-    // False inside a non-redistributable import: a model ships only cooked.
+    // False inside a non-redistributable import: a model ships only cooked;
+    // a texture or sound the game uses directly ships as it is.
     bool redistributable = true;
 };
 

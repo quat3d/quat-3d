@@ -44,8 +44,12 @@ using BakedPtr = std::unique_ptr<ufbx_baked_anim, BakedDeleter>;
                                std::to_string(o.limits.max_clip_seconds) + " s limit");
     }
     ufbx_bake_opts b{};
-    b.temp_allocator.memory_limit = static_cast<std::size_t>(o.limits.max_parser_bytes);
-    b.result_allocator.memory_limit = static_cast<std::size_t>(o.limits.max_parser_bytes);
+    // The scene is held while baking, so the bake gets the same budget as the
+    // load, split the same way (FbxLimits::max_parser_bytes).
+    for (ufbx_allocator_opts* a : {&b.temp_allocator, &b.result_allocator}) {
+        a->memory_limit = static_cast<std::size_t>(o.limits.max_parser_bytes / 2);
+        a->allocation_limit = static_cast<std::size_t>(o.limits.max_allocations / 2);
+    }
     b.trim_start_time = true;
     b.resample_rate = o.resample_rate;
     b.key_reduction_enabled = true;
@@ -183,8 +187,7 @@ convert_animations(const ufbx_scene& scene, const std::vector<std::optional<std:
     return {};
 }
 
-void describe_animations(const ufbx_scene& scene, FbxReport& report) {
-    FbxConvertOptions o;
+void describe_animations(const ufbx_scene& scene, const FbxConvertOptions& o, FbxReport& report) {
     for (std::size_t si = 0; si < scene.anim_stacks.count; ++si) {
         const ufbx_anim_stack& stack = *scene.anim_stacks.data[si];
         FbxClipInfo clip;
@@ -194,6 +197,7 @@ void describe_animations(const ufbx_scene& scene, FbxReport& report) {
         if (baked) {
             std::set<std::uint32_t> nodes;
             for (const ufbx_baked_node& bn : (*baked)->nodes) {
+                if (bn.typed_id >= scene.nodes.count) continue;
                 const ufbx_transform& rest = scene.nodes.data[bn.typed_id]->local_transform;
                 const auto moves_v = [](const ufbx_baked_vec3_list& k, bool constant, const ufbx_vec3& r) {
                     return k.count > 0 && !(constant && near(k.data[0].value, r));

@@ -36,6 +36,10 @@ const DOCUMENTS: &[(&str, &str)] = &[
         include_str!("../content/assets/import_gitignore.txt"),
     ),
     (
+        "asset_restricted_hashes_header",
+        include_str!("../content/assets/restricted_hashes_header.txt"),
+    ),
+    (
         "asset_credits_header",
         include_str!("../content/assets/credits_header.md"),
     ),

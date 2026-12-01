@@ -235,7 +235,7 @@ std::expected<FbxReport, core::Error> inspect_fbx(const fs::path& input, const F
             ++r.textures_external;
         }
     }
-    describe_animations(s, r);
+    describe_animations(s, options, r);
     return r;
 }
 

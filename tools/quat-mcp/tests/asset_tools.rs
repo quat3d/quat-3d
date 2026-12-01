@@ -466,4 +466,12 @@ async fn a_bought_fbx_pack_previews_asks_and_imports() {
     let dest = root.path().join("assets/imported/local/modernarmy");
     assert!(dest.join(".gitignore").is_file());
     assert!(!root.path().join("assets/CREDITS.md").exists());
+    // The committed registry lists the converted GLB by hash, so the guard
+    // catches it in a fresh clone too.
+    let registry = std::fs::read_to_string(root.path().join("assets/.restricted-hashes")).unwrap();
+    assert!(
+        registry.lines().any(|l| !l.starts_with('#')
+            && l.ends_with(" assets/imported/local/modernarmy/ModernArmy/FBX/Soldier.glb")),
+        "{registry}"
+    );
 }

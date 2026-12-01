@@ -2,7 +2,8 @@
 //! file of an import is converted by `quat-cook --fbx` (the engine's own
 //! converter, built on ufbx) into a `.glb` beside it, which then passes the
 //! same validation as any imported glTF. FBX files that are copies of glTF
-//! models already in the pack (Kenney ships both) are not converted.
+//! models already in the pack (Kenney ships both, in sibling format folders)
+//! are not converted.
 //!
 //! The converter sits behind [`FbxConverter`], so tests run without the
 //! engine; [`QuatCook`] is the real one.
@@ -30,8 +31,17 @@ pub const MAX_PREVIEW_INSPECTED: usize = 8;
 pub const MAX_LISTED: usize = 200;
 /// Notes kept per converted file.
 const MAX_NOTES: usize = 24;
-/// Largest FBX entry extracted from a zip for preview inspection.
-const MAX_PREVIEW_ENTRY_BYTES: u64 = 1 << 30;
+/// Largest FBX file inspected at preview (larger ones are only listed: a
+/// preview is a quick look, before the user has agreed to anything).
+const MAX_PREVIEW_ENTRY_BYTES: u64 = 128 << 20;
+/// Bytes extracted from a zip for preview inspection, in all.
+const MAX_PREVIEW_EXTRACTED_BYTES: u64 = 256 << 20;
+/// `quat-cook --max-memory` for a preview inspection (MiB).
+const PREVIEW_MAX_MEMORY_MIB: u32 = 512;
+/// Conversions run at once. Each may use `quat-cook`'s default 2 GiB parser
+/// budget plus the file itself, so a few at a time keeps a pack of large or
+/// hostile files from exhausting a developer machine's memory.
+const MAX_CONVERT_JOBS: usize = 3;
 
 /// `quat-cook`'s report on one file (`fbx_report_json` in the engine).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
@@ -255,9 +265,18 @@ impl FbxConverter for QuatCook {
     }
 
     fn inspect<'a>(&'a self, fbx: &'a Path) -> BoxFuture<'a, Result<FbxReport, String>> {
-        Box::pin(
-            async move { parse_report(&self.run(vec!["--fbx-inspect".into(), fbx.into()]).await?) },
-        )
+        Box::pin(async move {
+            parse_report(
+                &self
+                    .run(vec![
+                        "--fbx-inspect".into(),
+                        fbx.into(),
+                        "--max-memory".into(),
+                        PREVIEW_MAX_MEMORY_MIB.to_string().into(),
+                    ])
+                    .await?,
+            )
+        })
     }
 }
 
@@ -269,11 +288,43 @@ fn is_gltf(path: &Path) -> bool {
     matches!(archive::extension(path).as_deref(), Some("gltf" | "glb"))
 }
 
-/// Lower-case file stem.
-fn stem(path: &Path) -> String {
-    path.file_stem()
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default()
+/// Whether a folder name only says which format the models below it are in
+/// (`FBX`, `glTF`, `GLB format`, `fbx_files`, ...).
+fn is_format_folder(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    let base = ["format", "files", "models"]
+        .iter()
+        .find_map(|suffix| {
+            lower
+                .strip_suffix(suffix)
+                .map(|b| b.trim_end_matches([' ', '_', '-']))
+        })
+        .unwrap_or(&lower);
+    matches!(base, "fbx" | "gltf" | "glb" | "gltf binary" | "gltf 2.0")
+}
+
+/// The model's identity across formats: its lower-case path without the
+/// extension, with format folders blanked. `Models/FBX format/tree.fbx` and
+/// `Models/GLTF format/tree.glb` share one; `Props/Knight.fbx` and
+/// `Characters/Knight.glb` do not.
+fn model_key(path: &Path) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(parent) = path.parent() {
+        for c in parent.components() {
+            let name = c.as_os_str().to_string_lossy();
+            parts.push(if is_format_folder(&name) {
+                "*".to_owned()
+            } else {
+                name.to_lowercase()
+            });
+        }
+    }
+    parts.push(
+        path.file_stem()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .unwrap_or_default(),
+    );
+    parts.join("/")
 }
 
 /// What converting an import's FBX files did.
@@ -297,15 +348,15 @@ pub async fn convert_all(
     converter: Option<&Arc<dyn FbxConverter>>,
 ) -> Result<Converted, ImportError> {
     let files = list(staging)?;
-    let gltf_stems: HashSet<String> = files
+    let gltf_models: HashSet<String> = files
         .iter()
         .filter(|f| is_gltf(f))
-        .map(|f| stem(f))
+        .map(|f| model_key(f))
         .collect();
     let mut out = Converted::default();
     let mut todo = Vec::new();
     for rel in files.into_iter().filter(|f| is_fbx(f)) {
-        if gltf_stems.contains(&stem(&rel)) {
+        if gltf_models.contains(&model_key(&rel)) {
             let abs = staging.join(&rel);
             std::fs::remove_file(&abs).map_err(|source| ImportError::Io {
                 path: abs.display().to_string(),
@@ -324,7 +375,8 @@ pub async fn convert_all(
             files: todo.iter().take(5).map(|f| slash_path(f)).collect(),
         });
     };
-    let jobs = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 8));
+    let jobs =
+        std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, MAX_CONVERT_JOBS));
     let results: Vec<(PathBuf, Result<FbxReport, String>)> = stream::iter(todo)
         .map(|rel| async move {
             let fbx = staging.join(&rel);
@@ -387,7 +439,7 @@ pub struct FbxPreview {
     pub listed: Vec<String>,
     /// FBX copies of the pack's glTF models, which are not converted.
     pub duplicates: usize,
-    /// The first [`MAX_PREVIEW_INSPECTED`] files, inspected.
+    /// The first [`MAX_PREVIEW_INSPECTED`] files up to 128 MiB, inspected.
     pub inspected: Vec<FbxFile>,
     /// A converter (`quat-cook`) is available.
     pub converter: bool,
@@ -409,11 +461,14 @@ pub async fn preview(
         source,
     })?;
     let (names, duplicates, extracted) = if is_fbx(path) {
-        (
-            vec![slash_path(Path::new(path.file_name().unwrap_or_default()))],
-            0,
-            vec![path.to_owned()],
-        )
+        let name = slash_path(Path::new(path.file_name().unwrap_or_default()));
+        let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_PREVIEW_ENTRY_BYTES);
+        let inspect = if small {
+            vec![(name.clone(), path.to_owned())]
+        } else {
+            Vec::new()
+        };
+        (vec![name], 0, inspect)
     } else if archive::extension(path).as_deref() == Some("zip") {
         let (path, dir) = (path.to_owned(), scratch.path().to_owned());
         tokio::task::spawn_blocking(move || zip_fbx_entries(&path, &dir))
@@ -439,7 +494,7 @@ pub async fn preview(
         p.notes.push(NO_CONVERTER.to_owned());
         return Ok(Some(p));
     };
-    for (name, file) in names.iter().zip(&extracted) {
+    for (name, file) in &extracted {
         match converter.inspect(file).await {
             Ok(r) => p.inspected.push(FbxFile::new(name.clone(), None, &r)),
             Err(e) => p.notes.push(format!("{name}: {e}")),
@@ -447,8 +502,10 @@ pub async fn preview(
     }
     if p.files > p.inspected.len() {
         p.notes.push(format!(
-            "{} more FBX file(s) are converted at import; the import report lists them",
-            p.files - p.inspected.len()
+            "{} more FBX file(s) are not inspected at preview (only the first {MAX_PREVIEW_INSPECTED} \
+             of up to {} MiB are) but are converted at import; the import report lists them",
+            p.files - p.inspected.len(),
+            MAX_PREVIEW_ENTRY_BYTES >> 20
         ));
     }
     Ok(Some(p))
@@ -459,11 +516,11 @@ pub const NO_CONVERTER: &str = "converting FBX needs the engine's quat-cook: put
      keep it next to quat-mcp (the engine SDK's bin/), or pass --quat-cook";
 
 /// The FBX entries of a zip that will be converted (copies of glTF models
-/// excluded), the number excluded, and the first few extracted into `dir`.
-fn zip_fbx_entries(
-    path: &Path,
-    dir: &Path,
-) -> Result<(Vec<String>, usize, Vec<PathBuf>), ImportError> {
+/// excluded), the number excluded, and the first few small ones extracted
+/// into `dir` (name, file).
+type ZipFbx = (Vec<String>, usize, Vec<(String, PathBuf)>);
+
+fn zip_fbx_entries(path: &Path, dir: &Path) -> Result<ZipFbx, ImportError> {
     let file = std::fs::File::open(path).map_err(|source| ImportError::Io {
         path: path.display().to_string(),
         source,
@@ -473,7 +530,7 @@ fn zip_fbx_entries(
     };
     let mut zip = zip::ZipArchive::new(file).map_err(corrupt)?;
     let mut fbx = Vec::new();
-    let mut gltf_stems = HashSet::new();
+    let mut gltf_models = HashSet::new();
     for i in 0..zip.len() {
         let entry = zip.by_index_raw(i).map_err(corrupt)?;
         let Ok(name) = entry.name() else { continue };
@@ -484,33 +541,38 @@ fn zip_fbx_entries(
             continue;
         };
         if is_gltf(&rel) {
-            gltf_stems.insert(stem(&rel));
+            gltf_models.insert(model_key(&rel));
         } else if is_fbx(&rel) {
             fbx.push((i, slash_path(&rel), rel));
         }
     }
     let total = fbx.len();
-    fbx.retain(|(_, _, rel)| !gltf_stems.contains(&stem(rel)));
+    fbx.retain(|(_, _, rel)| !gltf_models.contains(&model_key(rel)));
     let duplicates = total - fbx.len();
     fbx.sort_by(|a, b| a.1.cmp(&b.1));
     let mut extracted = Vec::new();
-    for (n, (index, _, _)) in fbx.iter().take(MAX_PREVIEW_INSPECTED).enumerate() {
-        let mut entry = zip.by_index(*index).map_err(corrupt)?;
-        if entry.size() > MAX_PREVIEW_ENTRY_BYTES {
+    let mut budget = MAX_PREVIEW_EXTRACTED_BYTES;
+    for (index, name, _) in &fbx {
+        if extracted.len() == MAX_PREVIEW_INSPECTED {
             break;
         }
-        let out = dir.join(format!("{n}.fbx"));
+        let mut entry = zip.by_index(*index).map_err(corrupt)?;
+        if entry.size() > MAX_PREVIEW_ENTRY_BYTES.min(budget) {
+            continue; // listed, not inspected
+        }
+        budget -= entry.size();
+        let out = dir.join(format!("{}.fbx", extracted.len()));
         let mut f = std::fs::File::create(&out).map_err(|source| ImportError::Io {
             path: out.display().to_string(),
             source,
         })?;
-        std::io::copy(&mut (&mut entry).take(MAX_PREVIEW_ENTRY_BYTES), &mut f).map_err(
-            |source| ImportError::Io {
-                path: out.display().to_string(),
-                source,
-            },
-        )?;
-        extracted.push(out);
+        // The declared size is untrusted: never write more than it said.
+        let limit = entry.size();
+        std::io::copy(&mut (&mut entry).take(limit), &mut f).map_err(|source| ImportError::Io {
+            path: out.display().to_string(),
+            source,
+        })?;
+        extracted.push((name.clone(), out));
     }
     Ok((
         fbx.into_iter().map(|(_, name, _)| name).collect(),

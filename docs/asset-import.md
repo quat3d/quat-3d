@@ -69,8 +69,10 @@ Transparent materials are alpha-blended. For cut-out foliage, cook with
 - **External** textures are looked up first by the path the FBX gives relative
   to itself, then by file name anywhere under the texture root. The root is the
   import's folder, or the FBX file's folder for `quat-cook`. Absolute paths
-  from the artist's machine are never followed, nothing outside the root is
-  read, and symbolic links are skipped.
+  from the artist's machine are never followed, and nothing outside the root is
+  read: a file is used only when its fully resolved path (symbolic links
+  followed) is inside the resolved root, so a link below the root cannot lead
+  out of it.
 - **PNG / JPEG** are referenced by relative URI, so a texture shared by many
   models is stored once.
 - **TGA, BMP and PSD** are decoded and stored in the GLB as PNG.
@@ -83,7 +85,7 @@ An FBX file is untrusted input.
 
 - **Size:** the file is capped at 1 GiB before it is read.
 - **Format:** it must carry a binary or ASCII FBX header. The format is forced to FBX: an OBJ or DXF never reaches another parser.
-- **Parser limits:** ufbx runs under memory and allocation limits, with a node depth limit of 256 and external file loading off. Textures are capped in bytes and pixels.
+- **Parser limits:** ufbx runs under one memory budget per file (2 GiB by default, split between its allocators, for loading and again for baking clips; `--max-memory <MiB>` changes it) and an allocation limit, with a node depth limit of 256 and external file loading off. Textures are capped in bytes and pixels.
 - **Loader limits:** the result must fit the loader's caps on vertices, indices and animation keys.
 - **Refusals:** errors name the cause. Examples: "the file is truncated", "not an FBX file", "deeper than 256 levels", "over the memory limit", or "has no meshes ... and no animations: nothing to convert". They also name the parser check that failed.
 - **No partial output:** nothing is written unless the whole conversion succeeds and the GLB validates.
@@ -92,8 +94,9 @@ An FBX file is untrusted input.
 ### In `asset_import`
 
 - **Archives.** FBX files and their TGA / BMP / PSD textures now land. Previously FBX-only packs were refused.
-- **Duplicates.** An FBX that is a copy of a glTF model in the same pack (same file name; Kenney ships both) is not converted, and is listed under `other_models`.
-- **Preview.** A local file is read at preview: its FBX files are listed, and the first 8 are inspected (meshes, skins, clips, materials, notes). Downloads are only examined at import.
+- **Duplicates.** An FBX that is a copy of a glTF model in the same pack is not converted, and is listed under `other_models`. It is a copy when its path matches the glTF's once format folders are set aside: Kenney's `Models/FBX format/tree.fbx` and `Models/GLTF format/tree.glb` are one model, while `Props/Knight.fbx` and `Characters/Knight.glb` are two.
+- **Preview.** A local file is read at preview: its FBX files are listed, and the first 8 of up to 128 MiB (256 MiB in all) are inspected under a 512 MiB parser budget (meshes, skins, clips, materials, notes). Larger files are only listed. Downloads are only examined at import.
+- **Conversion** runs up to 3 files at a time, so a pack of large files cannot exhaust the machine's memory.
 - **Import.** Each converted GLB is listed in `models`, with a per-file summary under `fbx`.
 - **Converter.** The FBX source stays beside its GLB. quat-mcp finds `quat-cook` on `PATH`, next to itself (the engine SDK's `bin/`), or through `--quat-cook` / `QUAT_MCP_QUAT_COOK`. Without it, an import that needs conversion is refused and says so.
 
@@ -113,5 +116,10 @@ licences are still parsed as before. A store licence given as plain text
 
 - **Only the owner declares it.** The declaration applies only to a local file, which is the pack the owner downloaded from the store. Store downloads need a login that quat-mcp never has. A model passes it only when the user said they bought the pack. The confirmation question, which the user answers, names the licence and the proof. It says the licence is declared by the buyer and not verified, and that the files are not redistributable.
 - **Records.** `provenance.json` records `license: "LicenseRef-Commercial"`, `license_name`, `license_proof` and `redistributable: false`. `LICENSE.md` explains what that means. No line is written to `assets/CREDITS.md`; if the store licence asks for credit, add it yourself.
-- **Never committed.** The import's folder gets a `.gitignore` (`*`). The repository also ignores every `*.fbx`. `scripts/check-commercial-assets.py` (CTest `commercial_assets_guard`) fails when any file of such an import is tracked, even after `git add -f`, and when an FBX source is tracked. Outside a git work tree it checks every file, so it can be run on an unpacked SDK sample. Game and sample repositories should run it in their CI.
-- **Shipped only cooked.** `quat-pack` never ships the folder's source files (FBX, the pack's TGA / PSD textures, `provenance.json`, `LICENSE.md`, readmes), even through a `content` root; it logs one warning per import. Its models ship only as `quat-cook`'s output (KTX2 textures, meshopt meshes). Without `quat-cook`, packaging fails and names the model. Runtime files the engine loads as they are (audio, a PNG or KTX2 used directly) ship as game data. See [game-packaging.md](game-packaging.md).
+- **Never committed.** The import's folder gets a `.gitignore` (`*`), and the repository ignores every `*.fbx`. Each file's SHA-256 and size are appended to `assets/.restricted-hashes`, a small registry that *is* committed (hashes are not the files). `scripts/check-commercial-assets.py` (CTest `commercial_assets_guard`) fails when a tracked file:
+  - lies in such an import's folder (where its `provenance.json` is present, as on the importer's machine);
+  - matches a registry line, which also works in a fresh clone or CI, where the folder never exists, so `git add -f` of the files alone is caught;
+  - is an FBX source.
+
+  Outside a git work tree it checks every file, so it can be run on an unpacked SDK sample. Game and sample repositories should run it in their CI. A file committed together with a hand-edited registry that drops its line is not caught: the registry is a safeguard against mistakes, not against intent.
+- **Packaging.** `quat-pack` never ships the folder's source files (FBX, the pack's TGA / PSD textures, `provenance.json`, `LICENSE.md`, readmes), even through a `content` root; it logs one warning per import. Its models ship only as `quat-cook`'s output (KTX2 textures, meshopt meshes); without `quat-cook`, packaging fails and names the model. Textures and audio the game uses directly (a PNG on a UI element, a WAV a script plays) ship byte for byte in that runtime format inside the package, which store licences allow for assets incorporated in a game. See [game-packaging.md](game-packaging.md).

@@ -4,6 +4,7 @@
 // five-influence vertices keep their four strongest weights, renormalised.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <numbers>
@@ -209,6 +210,92 @@ TEST(FbxImport, SkinWeightsKeepTheFourStrongest) {
         EXPECT_EQ(by_joint.count("hips") > 0 ? by_joint["hips"] : 0.0F, 0.0F);
     }
     EXPECT_EQ(top, 2U);
+}
+
+// A Z-up centimetre character (the common store-pack export): axes and units
+// are applied once, consistently, to the vertices, the inverse bind matrices
+// and the baked keys.
+TEST(FbxImport, ZUpCentimetreSkinnedCharacter) {
+    quat::test::TempDir dir("fbx-zup-skinned");
+    const fs::path fbx = dir.path() / "character.fbx";
+    fbx_fixture::write_text(fbx, fbx_fixture::z_up_centimetre_character());
+    const fs::path glb = dir.path() / "character.glb";
+    auto report = engine::cook::convert_fbx(fbx, glb);
+    ASSERT_OK(report);
+    EXPECT_TRUE(report->axes_converted);
+    EXPECT_TRUE(report->units_converted);
+    auto skeletons = GltfLoader::load_skeletons(glb);
+    ASSERT_OK(skeletons);
+    ASSERT_EQ(skeletons->size(), 1U);
+    const SkeletonAsset& s = skeletons->front();
+    ASSERT_EQ(s.joint_count(), 5U);
+
+    // The skinned primitive as the runtime extracts it. glTF skins with
+    // sum(w * joint_world * inverse_bind) * v and ignores the mesh node, so
+    // that product is what must come out in metres, +Y up (the axis change
+    // may sit in the inverse bind matrices rather than the vertices).
+    auto data = fastgltf::GltfDataBuffer::FromPath(glb);
+    ASSERT_EQ(data.error(), fastgltf::Error::None);
+    auto asset = engine::scene::gltf_detail::parse_gltf(data.get(), dir.path());
+    ASSERT_OK(asset);
+    auto mesh = engine::scene::gltf_detail::extract_primitive(*asset, asset->meshes[0].primitives[0]);
+    ASSERT_OK(mesh);
+    ASSERT_EQ(mesh->skin.size(), mesh->vertices.size());
+    const auto skinned = [&](const std::vector<glm::mat4>& world) {
+        std::vector<glm::vec3> out;
+        for (std::size_t v = 0; v < mesh->vertices.size(); ++v) {
+            glm::mat4 m(0.0F);
+            for (int k = 0; k < 4; ++k) {
+                const auto j = static_cast<std::size_t>(mesh->skin[v].joints[k]);
+                m += mesh->skin[v].weights[k] * (world[j] * s.joints[j].inverse_bind);
+            }
+            out.emplace_back(m * glm::vec4(mesh->vertices[v].position, 1.0F));
+        }
+        std::sort(out.begin(), out.end(), [](const glm::vec3& a, const glm::vec3& b) {
+            return a.y != b.y ? a.y < b.y : a.x < b.x;
+        });
+        return out;
+    };
+    // Each row, as (x, y) in metres; z stays 0.
+    const auto expect_rows = [](const std::vector<glm::vec3>& got, const std::array<float, 4>& rows) {
+        ASSERT_EQ(got.size(), 8U);
+        for (std::size_t i = 0; i < got.size(); ++i) {
+            expect_near(got[i], {i % 2 == 0 ? -0.2F : 0.2F, rows[i / 2], 0.0F});
+        }
+    };
+
+    // Bind: the bones stand along +Y in metres, and the mesh is bound where
+    // it stands.
+    const auto bind = engine::animation::compute_bind_world(s);
+    for (std::size_t b = 0; b < fbx_fixture::k_bones.size(); ++b) {
+        const std::size_t j = joint(s, fbx_fixture::k_bones[b].name);
+        expect_near(glm::vec3(bind[j][3]), {0.0F, static_cast<float>(fbx_fixture::k_bone_height[b]), 0.0F});
+    }
+    expect_rows(skinned(bind), {1.0F, 1.5F, 2.0F, 2.5F});
+
+    auto clips = GltfLoader::load_animations(glb);
+    ASSERT_OK(clips);
+    ASSERT_EQ(clips->size(), 2U);
+    // Rest pose sampled from a clip matches the bind pose.
+    const AnimClipAsset& move = clip(*clips, "Move");
+    expect_rows(skinned(engine::animation::compute_world_matrices(s, pose(s, move, 0.0F))),
+                {1.0F, 1.5F, 2.0F, 2.5F});
+    // Move at its end: the hips rose 100 cm, which is 1.0 m, and the whole
+    // rigidly skinned column with them.
+    expect_rows(skinned(engine::animation::compute_world_matrices(s, pose(s, move, 1.0F))),
+                {2.0F, 2.5F, 3.0F, 3.5F});
+    auto world = engine::animation::compute_world_matrices(s, pose(s, move, 1.0F));
+    expect_near(glm::vec3(world[joint(s, "hips")][3]), {0.0F, 2.0F, 0.0F});
+    expect_near(glm::vec3(world[joint(s, "head")][3]), {0.0F, 3.5F, 0.0F});
+    // Halfway: 1.5 m.
+    world = engine::animation::compute_world_matrices(s, pose(s, move, 0.5F));
+    expect_near(glm::vec3(world[joint(s, "hips")][3]), {0.0F, 1.5F, 0.0F});
+    // Nod at its end: the chest turned 90 degrees about X; the file's +Z
+    // (up) neck offset, 30 cm, now points along the file's -Y, which is the
+    // engine's +Z.
+    world = engine::animation::compute_world_matrices(s, pose(s, clip(*clips, "Nod"), 2.0F));
+    expect_near(glm::vec3(world[joint(s, "chest")][3]), {0.0F, 2.0F, 0.0F});
+    expect_near(glm::vec3(world[joint(s, "neck")][3]), {0.0F, 2.0F, 0.3F});
 }
 
 } // namespace

@@ -49,12 +49,14 @@ constexpr std::string_view k_usage =
     "  --max-saturation caps its mean colour's saturation (0..1)\n"
     "usage: quat-cook --terrain-layer-version   prints the terrain layer cook version\n"
     "usage: quat-cook --fbx <input.fbx> <output.glb> [--report <file.json>]\n"
-    "                 [--texture-root <dir>]\n"
+    "                 [--texture-root <dir>] [--max-memory <MiB>]\n"
     "  converts an FBX file to a binary glTF (metres, +Y up); the report (meshes,\n"
     "  skins, clips, materials, every approximation) is printed as JSON, or\n"
     "  written to --report; textures are looked up under --texture-root\n"
-    "  (default: the FBX file's folder)\n"
-    "usage: quat-cook --fbx-inspect <input.fbx>   prints the report without converting\n";
+    "  (default: the FBX file's folder); --max-memory caps the parser's memory\n"
+    "  (default 2048 MiB)\n"
+    "usage: quat-cook --fbx-inspect <input.fbx> [--max-memory <MiB>]\n"
+    "  prints the report without converting\n";
 
 [[nodiscard]] bool parse_codec(std::string_view s, engine::cook::BasisCodec& out) {
     if (s == "etc1s") out = engine::cook::BasisCodec::etc1s;
@@ -132,7 +134,7 @@ constexpr std::string_view k_usage =
 }
 
 // quat-cook --fbx <in> <out> [--report <json>] [--texture-root <dir>] (#338),
-// quat-cook --fbx-inspect <in>.
+// quat-cook --fbx-inspect <in> [--max-memory <MiB>].
 [[nodiscard]] int fbx_cli(int argc, char** argv) {
     const bool inspect = std::string_view(argv[1]) == "--fbx-inspect";
     if (argc < (inspect ? 3 : 4)) return usage_error("missing input or output");
@@ -145,6 +147,12 @@ constexpr std::string_view k_usage =
             report_path = argv[++i];
         } else if (arg == "--texture-root") {
             o.texture_root = argv[++i];
+        } else if (arg == "--max-memory") {
+            double mib = 0;
+            if (!parse_number(argv[++i], mib) || mib < 16 || mib > 65536) {
+                return usage_error("--max-memory takes MiB between 16 and 65536");
+            }
+            o.limits.max_parser_bytes = static_cast<std::uint64_t>(mib) << 20;
         } else {
             return usage_error("unknown option: " + std::string(arg));
         }

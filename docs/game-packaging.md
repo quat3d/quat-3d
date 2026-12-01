@@ -206,9 +206,12 @@ restricted). Such a folder contributes only runtime formats to a package,
 even through a `content` root. Its source files are withheld, with one
 warning per import: FBX, the pack's TGA / PSD textures, `provenance.json`,
 `LICENSE.md` and readmes. Its models ship only as `quat-cook`'s output, so
-staging without `quat-cook` fails and names the model. Audio and textures
-the engine loads as they are ship as game data. See
-[asset-import.md](asset-import.md).
+staging without `quat-cook` fails and names the model. Textures and audio
+that the game uses directly (a PNG on a UI element, a WAV a script plays)
+ship byte for byte in that runtime format, inside the package, as store
+licences allow for assets incorporated in a game: those files are the pack's
+own files, so a package is still not a place to redistribute the pack from.
+See [asset-import.md](asset-import.md).
 
 `manifest.json` at the data root lists every shipped data file with its
 size, SHA-256 and kind, plus the game's id/name/version, the package config,

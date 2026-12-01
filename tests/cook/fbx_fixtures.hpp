@@ -115,6 +115,64 @@ inline std::string skinned_character() {
     return w.text();
 }
 
+// The skinned character as 3ds Max or Unreal exports it: Z up, centimetres.
+// The same five-bone chain stands along +Z (hips 100 cm .. head 250 cm), the
+// column of quads is skinned rigidly to hips / spine / chest / head, and two
+// clips move it: "Move" (1 s, hips Z translation 100 -> 200 cm) and "Nod"
+// (2 s, chest X rotation 0 -> 90 deg). In the engine (metres, +Y up) the
+// bones stand along +Y at k_bone_height, and Move ends with the hips at
+// 2.0 m.
+inline std::string z_up_centimetre_character() {
+    test_fbx::Writer w;
+    w.axes(2, 1, 1, -1, 0, 1).unit_scale_factor(1.0);
+    test_fbx::Geometry g;
+    const std::array<double, 4> rows{100.0, 150.0, 200.0, 250.0};
+    for (const double z : rows) {
+        g.positions.push_back({-20, 0, z});
+        g.positions.push_back({20, 0, z});
+    }
+    for (int q = 0; q < 3; ++q) {
+        const int a = q * 2;
+        g.polygons.push_back({a, a + 1, a + 3, a + 2});
+        for (int k = 0; k < 4; ++k) g.normals.push_back({0, -1, 0});
+    }
+    const auto geo = w.geometry("Body", g);
+    const auto mesh = w.model("Body", "Mesh");
+    w.connect(mesh, 0);
+    w.connect(geo, mesh);
+    std::array<std::int64_t, 5> bones{};
+    for (std::size_t i = 0; i < k_bones.size(); ++i) {
+        bones[i] = w.model(k_bones[i].name, "LimbNode", {0, 0, k_bones[i].local[1] * 100.0});
+        w.bone_attribute(bones[i]);
+        w.connect(bones[i], k_bones[i].parent < 0 ? 0 : bones[static_cast<std::size_t>(k_bones[i].parent)]);
+    }
+    const auto skin = w.skin(geo);
+    // Rows 0..3 follow hips, spine, chest, head.
+    const std::array<std::size_t, 4> row_bone{0, 1, 2, 4};
+    for (std::size_t b = 0; b < bones.size(); ++b) {
+        std::vector<int> idx;
+        std::vector<double> wt;
+        for (std::size_t r = 0; r < row_bone.size(); ++r) {
+            if (row_bone[r] != b) continue;
+            for (int k = 0; k < 2; ++k) {
+                idx.push_back(static_cast<int>(r) * 2 + k);
+                wt.push_back(1.0);
+            }
+        }
+        const double h = k_bone_height[b] * 100.0;
+        w.cluster(skin, bones[b], idx, wt, test_fbx::translation({0, 0, -h}), test_fbx::translation({0, 0, h}));
+    }
+    const auto move = w.anim_stack("Move", 1.0);
+    const std::array<double, 2> t1{0.0, 1.0};
+    const std::array<double, 2> move_v{100.0, 200.0};
+    w.curve(move, bones[0], "Lcl Translation", 'Z', t1, move_v);
+    const auto nod = w.anim_stack("Nod", 2.0);
+    const std::array<double, 2> t2{0.0, 2.0};
+    const std::array<double, 2> nod_v{0.0, 90.0};
+    w.curve(nod, bones[2], "Lcl Rotation", 'X', t2, nod_v);
+    return w.text();
+}
+
 // A Z-up, centimetre scene: a triangle with a vertex at (0, 0, 100) cm under
 // a mesh node translated by (10, 20, 30) cm, and a bone at (0, 0, 50) cm.
 inline std::string z_up_centimetres() {

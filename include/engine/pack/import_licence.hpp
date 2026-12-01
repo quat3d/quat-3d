@@ -3,10 +3,12 @@
 // Imports whose licence forbids redistributing their files (#338). An
 // asset_import under a declared commercial licence (a store pack the owner
 // bought) writes `"redistributable": false` into the provenance.json at the
-// root of its folder. Games may use such assets, but a package carries only
-// their runtime form: quat-pack never ships the folder's source files (FBX,
-// the pack's TGA / PSD textures, its text and records), and ships its models
-// only as quat-cook's cooked output.
+// root of its folder. Games may use such assets, incorporated in the game:
+// quat-pack never ships the folder's source files (FBX, the pack's TGA / PSD
+// textures, its text and records), ships its models only as quat-cook's
+// cooked output, and ships the textures and audio a game uses directly in the
+// runtime format the engine loads them in (PNG, JPEG, KTX2, WAV, OGG, ...),
+// byte for byte, inside the package.
 
 #include <filesystem>
 #include <map>

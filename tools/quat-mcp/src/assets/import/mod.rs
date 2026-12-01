@@ -11,6 +11,7 @@
 
 pub mod provenance;
 mod resolved;
+pub mod restricted;
 mod swap;
 
 pub use resolved::{Item, LicenseOrigin, Origin, Refresh, Resolved, SourceKind};
@@ -393,20 +394,18 @@ pub async fn run<H: Http>(
     let swap_target = target.clone();
     let swap =
         blocking(move || swap::swap_in(&kept, &swap_target, &|a, b| std::fs::rename(a, b))).await?;
-    // After the files are in place, so a failed import leaves no credit; a
-    // failed credit undoes the import (the earlier one comes back).
-    let credits = if r.license.requires_attribution() {
-        match provenance::credit(root, r, dest).await {
-            Ok(line) => line,
-            Err(e) => {
-                if let Err(undo) = blocking(move || swap.rollback()).await {
-                    tracing::error!("asset_import: rollback after a failed credit: {undo}");
-                }
-                return Err(e);
+    // After the files are in place, so a failed import leaves no credit or
+    // registry line; a failure of either undoes the import (the earlier one
+    // comes back).
+    let recorded = provenance::record_outside(root, r, dest, &landed.records).await;
+    let credits = match recorded {
+        Ok(line) => line,
+        Err(e) => {
+            if let Err(undo) = blocking(move || swap.rollback()).await {
+                tracing::error!("asset_import: rollback after a failed credit: {undo}");
             }
+            return Err(e);
         }
-    } else {
-        None
     };
     blocking(move || {
         swap.commit();

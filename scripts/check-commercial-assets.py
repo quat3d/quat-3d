@@ -14,6 +14,11 @@ It fails, naming each file, when a tracked file:
   - lies in a folder whose provenance.json (in the working tree) does not
     say "redistributable": true, when it has the key, or cannot be parsed;
   - is such a provenance.json itself;
+  - has the SHA-256 and size of a line in assets/.restricted-hashes, the
+    committed registry asset_import appends every commercial import's files
+    to. The import folder and its provenance.json exist only on the
+    importer's machine; the registry is what lets a fresh clone (CI) catch
+    a file added with `git add -f` without them;
   - is an FBX file (FBX sources are converted to GLB on import; commit the
     GLB of an open-licence asset, never the FBX).
 
@@ -27,6 +32,7 @@ as tracked.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -34,6 +40,8 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 MAX_PROVENANCE_BYTES = 16 * 1024 * 1024
+REGISTRY = "assets/.restricted-hashes"
+MAX_REGISTRY_BYTES = 64 * 1024 * 1024
 
 
 def tracked_files(root: Path) -> list[str] | None:
@@ -71,11 +79,38 @@ def redistributable(provenance: Path) -> bool:
     return value is True
 
 
+def registry(root: Path) -> dict[int, dict[str, str]]:
+    """assets/.restricted-hashes: size -> {sha256 -> path at import}."""
+    path = root / REGISTRY
+    out: dict[int, dict[str, str]] = {}
+    try:
+        if path.stat().st_size > MAX_REGISTRY_BYTES:
+            raise SystemExit(f"check-commercial-assets: {REGISTRY} is over {MAX_REGISTRY_BYTES} bytes")
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return out
+    for line in text.splitlines():
+        parts = line.split(" ", 2)
+        if line.startswith("#") or len(parts) < 2 or len(parts[0]) != 64 or not parts[1].isdigit():
+            continue
+        out.setdefault(int(parts[1]), {})[parts[0].lower()] = parts[2] if len(parts) > 2 else "?"
+    return out
+
+
+def sha256_of(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def violations(root: Path) -> list[str]:
     files = tracked_files(root)
     if files is None:
         files = all_files(root)
     restricted: dict[str, str | None] = {}
+    hashes = registry(root)
 
     def import_of(folder: PurePosixPath) -> str | None:
         """The restricted import holding `folder`, if any (nearest provenance decides)."""
@@ -106,6 +141,19 @@ def violations(root: Path) -> list[str]:
                 f"{f}: FBX source files are never committed; commit the GLB "
                 "asset_import converted it to (open licences only)"
             )
+        elif hashes and f != REGISTRY:
+            # Only files whose size is registered are hashed.
+            disk = root / path
+            try:
+                by_hash = hashes.get(disk.stat().st_size) if disk.is_file() else None
+                match = by_hash.get(sha256_of(disk)) if by_hash else None
+            except OSError:
+                match = None
+            if match is not None:
+                out.append(
+                    f"{f}: the same file as '{match}', imported under a commercial "
+                    f"licence ({REGISTRY}); remove it with `git rm --cached`"
+                )
     return out
 
 
@@ -152,6 +200,28 @@ def self_test() -> int:
         got = {v.split(":", 1)[0] for v in found}
         if got != want:
             print(f"self-test: flagged {sorted(got)}, expected {sorted(want)}", file=sys.stderr)
+            return 1
+    # A fresh clone (CI): the import folder and its provenance.json are not
+    # there, a bought file was committed elsewhere with `git add -f`, and the
+    # committed registry names it.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(git + ["init", "-q"], check=True)
+        bought = b"glTF" + bytes(range(256)) * 4
+        (root / "assets/models").mkdir(parents=True)
+        (root / "assets/models/Soldier.glb").write_bytes(bought)
+        (root / "assets/models/own.glb").write_bytes(b"glTF" + bytes(300))
+        digest = hashlib.sha256(bought).hexdigest()
+        (root / REGISTRY).write_text(
+            "# header\n"
+            f"{digest} {len(bought)} assets/imported/local/army/FBX/Soldier.glb\n",
+            encoding="utf-8",
+        )
+        subprocess.run(git + ["add", "assets"], check=True)
+        got = {v.split(":", 1)[0] for v in violations(root)}
+        if got != {"assets/models/Soldier.glb"}:
+            print(f"self-test: registry check flagged {sorted(got)}", file=sys.stderr)
             return 1
     # A folder outside git (an unpacked SDK sample): every file counts.
     with tempfile.TemporaryDirectory() as tmp:

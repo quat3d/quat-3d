@@ -205,4 +205,62 @@ TEST(FbxImport, TexturesOutsideTheRootAreNotRead) {
     EXPECT_EQ(materials->front().base_color_image, no_texture);
 }
 
+#if !defined(_WIN32) // creating symbolic links needs privileges on Windows
+// A link below the texture root that leads out of it is not followed, by the
+// relative path or by file name: what counts is where the file really is.
+TEST(FbxImport, TextureLinksOutOfTheRootAreNotFollowed) {
+    quat::test::TempDir dir("fbx-symlink");
+    const fs::path secret_dir = dir.path() / "home" / ".ssh";
+    fs::create_directories(secret_dir);
+    {
+        const auto bytes = fbx_fixture::png(2, 2, {1, 2, 3, 255});
+        std::ofstream(secret_dir / "id.png", std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    const fs::path pack = dir.path() / "pack";
+    fs::create_directories(pack);
+    std::error_code ec;
+    fs::create_directory_symlink(secret_dir, pack / "Textures", ec);
+    if (ec) GTEST_SKIP() << "cannot create a symbolic link: " << ec.message();
+    fs::create_symlink(secret_dir / "id.png", pack / "linked.png", ec);
+    ASSERT_FALSE(ec) << ec.message();
+
+    for (const char* relative : {"Textures/id.png", "linked.png"}) {
+        test_fbx::Writer w;
+        const auto mat = w.material("M", "lambert", {{"DiffuseColor", "Color", {1, 1, 1}, {}}});
+        quad(w, mat);
+        const auto t = w.texture("t", std::string("C:\\Art\\") + relative, relative);
+        w.connect_property(t, mat, "DiffuseColor");
+        fbx_fixture::write_text(pack / "m.fbx", w.text());
+        auto report = engine::cook::convert_fbx(pack / "m.fbx", pack / "m.glb");
+        ASSERT_OK(report);
+        EXPECT_EQ(report->textures_missing, 1U) << relative;
+        EXPECT_EQ(report->textures_external, 0U) << relative;
+        auto materials = GltfLoader::load_material_data(pack / "m.glb");
+        ASSERT_OK(materials);
+        EXPECT_EQ(materials->front().base_color_image, no_texture) << relative;
+    }
+
+    // A link that stays inside the root is fine.
+    fs::create_directories(pack / "real");
+    {
+        const auto bytes = fbx_fixture::png(2, 2, {9, 8, 7, 255});
+        std::ofstream(pack / "real" / "ok.png", std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    fs::create_directory_symlink(pack / "real", pack / "alias", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    test_fbx::Writer w;
+    const auto mat = w.material("M", "lambert", {{"DiffuseColor", "Color", {1, 1, 1}, {}}});
+    quad(w, mat);
+    const auto t = w.texture("t", "C:\\Art\\ok.png", "alias/ok.png");
+    w.connect_property(t, mat, "DiffuseColor");
+    fbx_fixture::write_text(pack / "m.fbx", w.text());
+    auto report = engine::cook::convert_fbx(pack / "m.fbx", pack / "m.glb");
+    ASSERT_OK(report);
+    EXPECT_EQ(report->textures_external, 1U);
+    EXPECT_EQ(report->textures_missing, 0U);
+}
+#endif
+
 } // namespace

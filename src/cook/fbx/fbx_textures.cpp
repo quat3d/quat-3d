@@ -3,7 +3,9 @@
 // plus a path relative to the FBX file; packs move the files around. The
 // lookup tries the relative path, then the file name anywhere under the
 // texture root, and never reads outside that root (paths in the file are
-// untrusted). Symbolic links are not followed.
+// untrusted). A file is used only when its fully resolved path (every
+// symbolic link along the way followed) is still inside the resolved root, so
+// a linked directory or file below the root cannot lead out of it.
 
 #include <algorithm>
 #include <cctype>
@@ -57,10 +59,17 @@ namespace {
     return out;
 }
 
-[[nodiscard]] bool is_regular_no_link(const fs::path& p) {
+// `p` when, resolved (all links followed), it is a regular file inside the
+// resolved root, else nothing. The unresolved path is returned so URIs stay
+// relative to the output directory as the caller spelled it.
+[[nodiscard]] std::optional<fs::path> resolve_inside(const fs::path& resolved_root, const fs::path& p) {
     std::error_code ec;
-    const fs::file_status st = fs::symlink_status(p, ec);
-    return !ec && fs::is_regular_file(st);
+    const fs::path real = fs::canonical(p, ec);
+    if (ec || resolved_root.empty() || core::relative_inside(resolved_root, real).empty()) {
+        return std::nullopt;
+    }
+    if (!fs::is_regular_file(real, ec) || ec) return std::nullopt;
+    return p;
 }
 
 } // namespace
@@ -69,7 +78,11 @@ TextureResolver::TextureResolver(const fs::path& fbx_dir, const fs::path& textur
                                  const fs::path& output_dir, const FbxLimits& limits)
     : fbx_dir_(fs::absolute(fbx_dir).lexically_normal()),
       root_(fs::absolute(texture_root).lexically_normal()),
-      output_dir_(fs::absolute(output_dir).lexically_normal()), limits_(limits) {}
+      output_dir_(fs::absolute(output_dir).lexically_normal()), limits_(limits) {
+    std::error_code ec;
+    resolved_root_ = fs::canonical(root_, ec);
+    if (ec) resolved_root_.clear(); // no root: nothing resolves inside it
+}
 
 void TextureResolver::index_root() {
     indexed_ = true;
@@ -91,8 +104,8 @@ std::optional<fs::path> TextureResolver::find_file(const ufbx_texture& texture) 
         std::string generic = rel;
         std::replace(generic.begin(), generic.end(), '\\', '/');
         const fs::path candidate = (fbx_dir_ / core::path_from_utf8(generic)).lexically_normal();
-        if (!core::relative_inside(root_, candidate).empty() && is_regular_no_link(candidate)) {
-            return candidate;
+        if (!core::relative_inside(root_, candidate).empty()) {
+            if (auto real = resolve_inside(resolved_root_, candidate)) return real;
         }
     }
     // Otherwise the file name, anywhere under the root: next to the FBX file
@@ -103,10 +116,16 @@ std::optional<fs::path> TextureResolver::find_file(const ufbx_texture& texture) 
     if (!indexed_) index_root();
     const auto hit = by_name_.find(lower(name));
     if (hit == by_name_.end()) return std::nullopt;
+    // The index skips links, but a directory on the way may be one: check
+    // every hit the same way.
     for (const fs::path& p : hit->second) {
-        if (p.parent_path() == fbx_dir_) return p;
+        if (p.parent_path() != fbx_dir_) continue;
+        if (auto real = resolve_inside(resolved_root_, p)) return real;
     }
-    return hit->second.front();
+    for (const fs::path& p : hit->second) {
+        if (auto real = resolve_inside(resolved_root_, p)) return real;
+    }
+    return std::nullopt;
 }
 
 std::expected<const TextureSource*, std::string> TextureResolver::resolve(const ufbx_texture& texture) {

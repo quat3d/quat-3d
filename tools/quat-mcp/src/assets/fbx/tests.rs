@@ -199,6 +199,55 @@ async fn fbx_copies_of_gltf_models_are_not_converted() {
 }
 
 #[tokio::test]
+async fn unrelated_models_sharing_a_name_are_both_kept() {
+    let fbx = fbx_bytes();
+    let dir = staged(&[
+        ("Characters/Knight.glb", &glb_triangle()),
+        ("Props/Knight.fbx", &fbx),
+        ("Idle.gltf", b"{}"),
+        ("Animations/Idle.fbx", &fbx),
+        // Kenney's layout: the same model in sibling format folders.
+        ("Models/GLTF format/tree.glb", &glb_triangle()),
+        ("Models/FBX format/tree.fbx", &fbx),
+    ]);
+    let conv: Arc<dyn FbxConverter> = Arc::new(FakeConverter::default());
+    let out = convert_all(dir.path(), Path::new("assets/p"), Some(&conv))
+        .await
+        .unwrap();
+    assert_eq!(out.duplicates, vec!["Models/FBX format/tree.fbx"]);
+    assert_eq!(out.count, 2);
+    assert!(dir.path().join("Props/Knight.glb").is_file());
+    assert!(dir.path().join("Animations/Idle.glb").is_file());
+}
+
+#[test]
+fn format_folders_are_recognised() {
+    for name in [
+        "FBX",
+        "glTF",
+        "GLB",
+        "FBX format",
+        "GLTF format",
+        "fbx_files",
+        "glTF-Binary",
+    ] {
+        let name = name.replace("-Binary", " binary");
+        assert!(super::is_format_folder(&name), "{name}");
+    }
+    for name in ["Characters", "Props", "Format", "fbxs"] {
+        assert!(!super::is_format_folder(name), "{name}");
+    }
+    assert_eq!(
+        super::model_key(Path::new("Pack/FBX/Tree.fbx")),
+        super::model_key(Path::new("Pack/glTF/tree.gltf"))
+    );
+    assert_ne!(
+        super::model_key(Path::new("Props/Knight.fbx")),
+        super::model_key(Path::new("Characters/Knight.glb"))
+    );
+}
+
+#[tokio::test]
 async fn fbx_without_a_converter_or_failing_is_refused() {
     let fbx = fbx_bytes();
     let dir = staged(&[("a.fbx", &fbx)]);

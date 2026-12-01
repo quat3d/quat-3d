@@ -153,6 +153,7 @@ private:
 
     std::filesystem::path fbx_dir_;
     std::filesystem::path root_;
+    std::filesystem::path resolved_root_; // root_ with every link followed
     std::filesystem::path output_dir_;
     FbxLimits             limits_;
     bool                  indexed_ = false;
@@ -214,7 +215,8 @@ convert_animations(const ufbx_scene& scene, const std::vector<std::optional<std:
                    const FbxConvertOptions& options, fastgltf::Asset& asset, GlbBuilder& glb,
                    FbxReport& report);
 
-// Fills report.clips without baking (inspection).
-void describe_animations(const ufbx_scene& scene, FbxReport& report);
+// Fills report.clips for inspection (baked under `options.limits`, nothing
+// written).
+void describe_animations(const ufbx_scene& scene, const FbxConvertOptions& options, FbxReport& report);
 
 } // namespace engine::cook::fbx_detail

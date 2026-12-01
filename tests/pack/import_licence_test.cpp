@@ -2,6 +2,7 @@
 // imported under a declared commercial licence (provenance.json says
 // "redistributable": false), never ships its source files (FBX, TGA, its
 // records), even from a content root, and ships its models only cooked.
+// Textures and audio the game uses directly ship in their runtime format.
 
 #include <algorithm>
 #include <cstdint>
@@ -46,6 +47,7 @@ protected:
         game.write("assets/scenes/main.json", R"({"entities": [
             {"name": "Soldier", "mesh": {"gltf": "assets/imported/local/modern-army/FBX/Soldier.glb"}},
             {"name": "Tree", "mesh": {"gltf": "assets/imported/kenney/nature/tree.gltf"}}]})");
+        game.write("assets/imported/local/modern-army/UI/badge.png", "png");
         const std::string army = k_army;
         game.write(army + "/provenance.json",
                    R"({"license": "LicenseRef-Commercial", "license_name": "Fab Standard License",
@@ -141,6 +143,10 @@ TEST_F(CommercialImport, ModelsShipOnlyCooked) {
                                "/LICENSE.md", "/Readme.txt", "/Textures/soldier_d.png"}) {
         EXPECT_FALSE(out.exists("data2/" + army + source)) << source;
     }
+    // A texture and a sound the game uses directly ship byte for byte in
+    // their runtime format (docs/asset-import.md, "Packaging").
+    EXPECT_EQ(out.read("data2/" + army + "/UI/badge.png"), "png");
+    EXPECT_EQ(out.read("data2/" + army + "/Audio/reload.wav"), "RIFF");
     const auto soldier = std::find_if(m->files.begin(), m->files.end(), [&](const project::ManifestFile& f) {
         return f.path == army + "/FBX/Soldier.glb";
     });

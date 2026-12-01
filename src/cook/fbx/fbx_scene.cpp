@@ -85,8 +85,9 @@ namespace {
 }
 
 void cap_allocator(ufbx_allocator_opts& a, const FbxLimits& limits) {
-    a.memory_limit = static_cast<std::size_t>(limits.max_parser_bytes);
-    a.allocation_limit = static_cast<std::size_t>(limits.max_allocations);
+    // Half of the budget each for the temporary and the result allocator.
+    a.memory_limit = static_cast<std::size_t>(limits.max_parser_bytes / 2);
+    a.allocation_limit = static_cast<std::size_t>(limits.max_allocations / 2);
 }
 
 // Binary FBX starts with this magic; ASCII FBX has an FBXHeaderExtension

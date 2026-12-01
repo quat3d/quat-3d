@@ -84,7 +84,7 @@ Files land in `assets/imported/<source>/<id>/` (or `dest` under `assets/`), next
 - Accepted: CC0-1.0, CC-BY-3.0/4.0, CC-BY-SA-3.0/4.0 and OGA-BY-3.0.
 - Refused: non-commercial, no-derivatives, personal-use, editorial and "standard" licences, and unknown ones.
 - Attribution licences add a credit line to `assets/CREDITS.md`. Ship that file with the game.
-- **Commercial** (#338): a store licence the user bought under (Fab Standard License, "royalty free"). The user declares it for a local file. It is not redistributable: the folder gets a `.gitignore`, no credits line is written, `provenance.json` says `redistributable: false`, and `quat-pack` ships only its cooked form ([docs/asset-import.md](../../docs/asset-import.md)).
+- **Commercial** (#338): a store licence the user bought under (Fab Standard License, "royalty free"). The user declares it for a local file. It is not redistributable: the folder gets a `.gitignore`, no credits line is written, `provenance.json` says `redistributable: false`, its files' hashes go into the committed `assets/.restricted-hashes`, and `quat-pack` ships its models only cooked and never its source files ([docs/asset-import.md](../../docs/asset-import.md)).
 
 **Safety.** Everything a site or file sends is treated as untrusted:
 - URLs must be https on a public host name, and redirects are limited. A name that resolves only to loopback, private, link-local, CGNAT or unique-local addresses is refused when connecting.
