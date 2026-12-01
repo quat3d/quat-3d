@@ -489,7 +489,8 @@ answers `macos=true`: the RHI and app layer (`src/rhi/**`,
 `cmake/**` (the MSL check, the SDK templates), any CMake file, preset,
 triplet, vcpkg manifest or port, the sources with platform branches
 (sockets, private files, session tokens, child processes, file durability,
-stderr capture, the SDL3 ImGui backend) and their tests, the HiDPI code,
+stderr capture, the SDL3 ImGui backend) and their tests, the HiDPI and
+display-change code (appearance, fonts, the ImGui atlas pass; #320),
 the player's entry point, macOS packaging, and CI's own definition and the
 scripts the macOS job runs. Otherwise the job skips, which reports success
 under the required name. `ci:full`, the merge queue, master pushes and

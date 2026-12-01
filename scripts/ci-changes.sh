@@ -128,8 +128,12 @@ is_macos() {
         src/project/build_job*|src/player/main.cpp) return 0 ;;
         tests/core/child_process*|tests/core/stderr_capture*|tests/core/durable_file*) return 0 ;;
         tests/project/build_job*|tests/remote/session_token*|tests/remote/socket*) return 0 ;;
-        # HiDPI: a pixel density of 2 is the normal case only on macOS (#320/#323).
-        src/editor/ui/appearance*|src/editor/ui/metrics*|include/engine/core/pixel_scale*) return 0 ;;
+        # HiDPI and moving between displays: a pixel density of 2 is the
+        # normal case only on macOS (#320/#323: the font rebuild in
+        # appearance/fonts and the ImGui atlas texture).
+        src/editor/ui/appearance*|src/editor/ui/metrics*|src/editor/ui/fonts*) return 0 ;;
+        include/engine/core/pixel_scale*|src/renderer/imgui_pass*) return 0 ;;
+        tests/editor/ui_appearance*) return 0 ;;
         src/editor/vendor/imgui_impl_sdl3*) return 0 ;;
         packaging/macos/*|packaging/README-RUN-macos.txt) return 0 ;;
         scripts/make-icns.sh|scripts/package-release.sh|scripts/package-sdk.sh) return 0 ;;
@@ -260,6 +264,9 @@ if [ "${1:-}" = --self-test ]; then
     check is_macos 0 tests/remote/session_token_test.cpp
     check is_macos 0 src/editor/ui/appearance.cpp
     check is_macos 0 include/engine/core/pixel_scale.hpp
+    check is_macos 0 src/editor/ui/fonts.cpp
+    check is_macos 0 src/renderer/imgui_pass.cpp
+    check is_macos 0 tests/editor/ui_appearance_dpi_test.cpp
     check is_macos 1 tests/core/log_test.cpp
     check is_macos 1 src/editor/inspector.cpp
     check is_macos 1 src/renderer/mesh_pass.cpp
