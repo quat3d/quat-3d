@@ -120,13 +120,17 @@ runs:
         hash=$(printf '%s' "$packages" | sha256sum | cut -c1-16)
         echo "packages=$packages" >> "$GITHUB_OUTPUT"
         echo "key=apt-${ID}${VERSION_ID}-$(dpkg --print-architecture)-$hash" >> "$GITHUB_OUTPUT"
+        # Under /var/cache/apt: apt's download sandbox user (_apt) cannot
+        # reach the runner's home, so a directory in $RUNNER_TEMP made apt
+        # download unsandboxed as root. The runner owns it for the restore.
+        sudo install -d -o "$(id -u)" /var/cache/apt/quat-archives
 
     - name: Restore apt downloads (Linux)
       id: apt-cache
       if: runner.os == 'Linux'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/apt-archives
+        path: /var/cache/apt/quat-archives
         key: ${{ steps.apt.outputs.key }}-${{ github.run_id }}
         restore-keys: ${{ steps.apt.outputs.key }}-
 
@@ -147,7 +151,7 @@ runs:
         # /var/cache/apt/archives (a docker-clean style hook empties that one).
         # Owned by _apt, apt's download sandbox user; the runner still reads it.
         shopt -s nullglob
-        cache="$RUNNER_TEMP/apt-archives"
+        cache=/var/cache/apt/quat-archives
         mkdir -p "$cache/partial"
         sudo chown -R _apt "$cache"
         restored=("$cache"/*.deb)
@@ -187,7 +191,7 @@ runs:
       if: runner.os == 'Linux' && steps.tool-cache.outputs.save == 'true' && steps.apt-install.outputs.changed == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/apt-archives
+        path: /var/cache/apt/quat-archives
         key: ${{ steps.apt-cache.outputs.cache-primary-key }}
 
     # ---- Windows: full SDK (headers, vulkan-1.lib) + loader runtime --------
