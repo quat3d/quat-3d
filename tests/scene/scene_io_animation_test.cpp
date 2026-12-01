@@ -144,8 +144,12 @@ TEST(GpuSceneIoAnimation, FilesSavedBeforeModelRootsStillAnimateTheirSkins) {
 }
 
 // #302: the morph demo scene (assets/scenes/morph_birds.json, written by
-// hand) stores no morph_weights: the wings get the glTF's default weights on
-// load, and each bird's saved Animator time sets its own flap phase.
+// hand) stores no morph_weights: the wings get MorphWeights and their rest
+// (ModelNode::rest_weights) from the glTF's defaults on load, and each
+// bird's saved Animator time sets its own flap phase. load_scene ends with a
+// zero-length tick (scene_io.cpp), so the wings are already posed at those
+// times on return: "Flap" has the wings up at 0 s, level at 0.2 s and down
+// at 0.4 s of its 0.8 s beat.
 TEST(GpuSceneIoAnimation, MorphSceneWingsFlapFromTheirSavedPhase) {
     QUAT_REQUIRE_GPU(g);
     // The scene names its glTF relative to the project root, as the game
@@ -155,38 +159,50 @@ TEST(GpuSceneIoAnimation, MorphSceneWingsFlapFromTheirSavedPhase) {
     s::Scene scene;
     ASSERT_OK(s::load_scene(scene, "assets/scenes/morph_birds.json", g->allocator, g->transfer, assets));
     auto& r = scene.registry();
-    std::vector<entt::entity> wings;
-    for (auto [e, n] : r.view<s::Name>().each()) {
-        if (n.value == "Wings") wings.push_back(e);
-    }
-    ASSERT_EQ(wings.size(), 3U);
-    for (const entt::entity w : wings) {
-        ASSERT_TRUE(r.all_of<s::MorphWeights>(w));
-        EXPECT_EQ(r.get<s::MorphWeights>(w).weights, (std::vector<float>{0.0F, 0.0F}));
-        const auto& mr = r.get<s::MeshRenderer>(w);
-        ASSERT_TRUE(mr.mesh.valid() && mr.mesh.is_loaded());
-        EXPECT_TRUE(mr.mesh->morphed()) << "the targets reached the GPU mesh";
-    }
     EXPECT_EQ(r.view<s::Animator>().size(), 3U);
 
-    // Saved times 0, 0.2 and 0.4 s of a 0.8 s beat: after 2 s, the first bird
-    // is at 0.4 (wings down), the third at 0.0 (wings up).
-    s::animation_system(r, 2.0F);
-    std::vector<std::vector<float>> by_bird;
-    for (const char* bird : {"Bird 1", "Bird 3"}) {
+    // The wings of `bird` (the "Wings" entity under its root).
+    const auto wings_of = [&](const char* bird) {
         const entt::entity root = by_name(scene, bird);
-        ASSERT_TRUE(root != entt::null) << bird;
-        for (const entt::entity w : wings) {
-            for (entt::entity p = w; p != entt::null;) {
-                if (p == root) by_bird.push_back(r.get<s::MorphWeights>(w).weights);
+        for (auto [e, n] : r.view<s::Name>().each()) {
+            if (n.value != "Wings") continue;
+            for (entt::entity p = e; p != entt::null;) {
+                if (p == root) return e;
                 const auto* parent = r.try_get<s::Parent>(p);
                 p = parent != nullptr ? parent->entity : entt::null;
             }
         }
+        return entt::entity{entt::null};
+    };
+    const auto expect_weights = [&](const char* bird, float up, float down) {
+        const entt::entity w = wings_of(bird);
+        ASSERT_TRUE(w != entt::null) << bird;
+        const std::vector<float>& got = r.get<s::MorphWeights>(w).weights;
+        ASSERT_EQ(got.size(), 2U) << bird;
+        EXPECT_NEAR(got[0], up, 1e-4F) << bird << ": Up";
+        EXPECT_NEAR(got[1], down, 1e-4F) << bird << ": Down";
+    };
+
+    for (const char* bird : {"Bird 1", "Bird 2", "Bird 3"}) {
+        const entt::entity w = wings_of(bird);
+        ASSERT_TRUE(w != entt::null) << bird;
+        ASSERT_TRUE(r.all_of<s::MorphWeights>(w)) << bird;
+        EXPECT_EQ(r.get<s::ModelNode>(w).rest_weights, (std::vector<float>{0.0F, 0.0F}))
+            << bird << ": rest at the glTF's default weights";
+        const auto& mr = r.get<s::MeshRenderer>(w);
+        ASSERT_TRUE(mr.mesh.valid() && mr.mesh.is_loaded());
+        EXPECT_TRUE(mr.mesh->morphed()) << "the targets reached the GPU mesh";
     }
-    ASSERT_EQ(by_bird.size(), 2U);
-    EXPECT_NEAR(by_bird[0][1], 1.0F, 1e-4F) << "Bird 1: down";
-    EXPECT_NEAR(by_bird[1][0], 1.0F, 1e-4F) << "Bird 3: up";
+    // Posed on load at the saved times 0, 0.2 and 0.4 s.
+    expect_weights("Bird 1", 1.0F, 0.0F);
+    expect_weights("Bird 2", 0.0F, 0.0F);
+    expect_weights("Bird 3", 0.0F, 1.0F);
+
+    // Two seconds later (2.5 beats): 0.4, 0.6 and 0.0 s into the beat.
+    s::animation_system(r, 2.0F);
+    expect_weights("Bird 1", 0.0F, 1.0F);
+    expect_weights("Bird 2", 0.0F, 0.0F);
+    expect_weights("Bird 3", 1.0F, 0.0F);
 }
 
 } // namespace
