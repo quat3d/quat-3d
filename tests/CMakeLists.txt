@@ -190,6 +190,11 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME check_capture_guards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capture_test.py)
+    # Look targets (S10): the schema tests always run; the metric and bless
+    # tests need scripts/requirements-looks.txt and skip without it (CI's
+    # look-target step runs them with QUAT_LOOKS_REQUIRE_DEPS=1).
+    add_test(NAME look_targets
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/look_targets_test.py)
 else()
     message(WARNING "check_capture_guards: no Python 3 interpreter; not registered")
 endif()

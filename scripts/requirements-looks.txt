@@ -1,0 +1,13 @@
+# Look targets (ROADMAP S10): scripts/look_metrics.py and its tests.
+# Installed by scripts/ci-look-targets.sh into a virtual environment; pinned
+# with every transitive dependency so CI measures the same way every run.
+flip-evaluator==1.7
+numpy==2.5.5
+pillow==13.0.0
+scikit-image==0.26.0
+scipy==1.18.1
+imageio==2.38.2
+lazy-loader==0.6
+networkx==3.7
+packaging==26.4
+tifffile==2026.11.26

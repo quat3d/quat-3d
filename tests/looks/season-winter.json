@@ -1,0 +1,53 @@
+{
+  "scene": "season-winter",
+  "note": "Mid-winter: lying snow, bare trees, light snowfall.",
+  "reference": {
+    "run": "runs/master/daa7bfbe",
+    "sha256": "ba5b23f07d8c7a459d28b4be041d344903618e64d261292d8b175ff717e5959b",
+    "flip_mean": {"max": 0.015},
+    "flip_p99": {"max": 0.12}
+  },
+  "global": {
+    "mean_luma": {
+      "value": 137.82,
+      "tol": 4.13,
+      "min": 130.3,
+      "max": 144.0,
+      "note": "#211 / #169: within 5 % of master"
+    },
+    "median_luma": {"value": 131.94, "tol": 3.96},
+    "p5_luma": {"value": 94.8, "tol": 2.84},
+    "p95_luma": {"value": 194.97, "tol": 5.85},
+    "clipped": {"value": 0.0, "tol": 0.006},
+    "crushed": {"value": 0.0, "tol": 0.006},
+    "contrast": {"value": 0.1219, "tol": 0.00732},
+    "chroma": {"value": 13.38, "tol": 0.9},
+    "noise": {"value": 5.4837, "tol": 0.822}
+  },
+  "regions": {
+    "sky": {
+      "rect": [0, 0, 1, 0.12],
+      "mean_luma": {"value": 118.69, "tol": 4.75},
+      "chroma": {"value": 24.29, "tol": 2.43},
+      "colour": {"lab": [50.47, 1.55, -24.17], "max_delta_e": 3.0},
+      "hue": {"min": 260, "max": 290}
+    },
+    "peaks": {
+      "rect": [0.35, 0.35, 0.6, 0.5],
+      "mean_luma": {"value": 161.74, "tol": 6.47},
+      "chroma": {"value": 10.14, "tol": 1.5},
+      "colour": {"lab": [66.42, 2.22, -5.33], "max_delta_e": 4.0}
+    },
+    "ground": {
+      "rect": [0, 0.78, 1, 1],
+      "mean_luma": {
+        "value": 127.72,
+        "tol": 5.11,
+        "min": 100,
+        "note": "lying snow keeps the ground bright (127.7 on master; summer's grass 70)"
+      },
+      "colour": {"lab": [53.35, 3.08, -0.46], "max_delta_e": 3.0},
+      "chroma": {"max": 12, "note": "near-neutral snow (snowfall 2.8, winter ground 8.3 on master)"}
+    }
+  }
+}

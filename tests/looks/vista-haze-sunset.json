@@ -1,0 +1,62 @@
+{
+  "scene": "vista-haze-sunset",
+  "note": "Warm haze toward the setting sun, layered ridges, dark cloud bases.",
+  "reference": {
+    "run": "runs/master/daa7bfbe",
+    "sha256": "88bd5baf6c099d679a9bbc8f2b324b93a3379fb921833df09c595473c248e0ab",
+    "flip_mean": {"max": 0.015},
+    "flip_p99": {"max": 0.12}
+  },
+  "global": {
+    "mean_luma": {"value": 117.25, "tol": 3.52},
+    "median_luma": {"value": 104.66, "tol": 3.14},
+    "p5_luma": {"value": 60.2, "tol": 2.4},
+    "p95_luma": {"value": 200.02, "tol": 6.0},
+    "clipped": {"value": 0.0, "tol": 0.006},
+    "crushed": {"value": 0.0, "tol": 0.006},
+    "contrast": {"value": 0.1757, "tol": 0.0106},
+    "chroma": {"value": 14.21, "tol": 0.9},
+    "noise": {"value": 1.7117, "tol": 0.3},
+    "horizon_step": {"max": 40, "note": "#222: no band over the horizon (29 on master)"}
+  },
+  "regions": {
+    "sky_sun": {
+      "rect": [0, 0, 0.12, 0.15],
+      "mean_luma": {"value": 181.16, "tol": 7.25},
+      "chroma": {"value": 18.86, "tol": 1.89},
+      "colour": {"lab": [73.4, 4.11, 17.36], "max_delta_e": 4.0},
+      "hue": {"min": 60, "max": 95}
+    },
+    "far_haze": {
+      "rect": [0, 0.45, 1, 0.55],
+      "mean_luma": {"value": 134.86, "tol": 5.39},
+      "chroma": {"value": 12.47, "tol": 1.5},
+      "colour": {"lab": [56.22, 5.09, 11.02], "max_delta_e": 4.0},
+      "hue": {"min": 45, "max": 85}
+    },
+    "near_ground": {
+      "rect": [0, 0.8, 1, 1],
+      "mean_luma": {"value": 71.69, "tol": 2.87},
+      "chroma": {"value": 14.97, "tol": 1.5},
+      "colour": {"lab": [30.71, 4.14, 14.04], "max_delta_e": 3.0},
+      "hue": {"min": 55, "max": 95}
+    },
+    "near_clouds": {
+      "rect": [0.69, 0, 1, 0.3],
+      "mean_luma": {"value": 129.73, "tol": 5.19},
+      "chroma": {"value": 16.2, "tol": 1.62},
+      "colour": {"lab": [53.93, 4.16, -3.42], "max_delta_e": 4.0},
+      "speckle": {"max": 0.003, "note": "#310: near-cloud specks; tighten when fixed"}
+    }
+  },
+  "relations": [
+    {
+      "a": "sky_sun",
+      "b": "near_ground",
+      "metric": "mean_luma",
+      "op": ">=",
+      "by": 70,
+      "note": "bright sky toward the sun over shadowed ground (109 on master)"
+    }
+  ]
+}
