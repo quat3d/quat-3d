@@ -98,6 +98,7 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 | #357 | #355 ocean-coast timeout + missing-row reporting, #360 per-job timeout-minutes | Draft, CI (macOS hit a GitHub CDN 500 on Slang; re-run). Reviewer when ready; check the cold-Windows-vcpkg vs 115 min claim. |
 | #358 | #356 ocean.heights batch bounds + float wrap in CascadeField::sample | Draft, CI running. |
 | #361 | Windows engine_tests_cpu hang (high) | Worker started 21:15. |
+| — | #363 (medium, security): load_scene doesn't confine glTF paths inside scene files | Triaged; start a worker at the next free slot. Found by the #352 reviewer; predates #302. |
 | #306 | This file, LEARNINGS, ROADMAP G21 + A14, docs/mcp-coverage.md | Docs PR; queue when the queue is quiet. |
 
 ## Next steps (the owner's order; don't re-litigate it)
