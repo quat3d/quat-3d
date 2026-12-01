@@ -14,6 +14,11 @@
 
 #include "cook/fbx/internal.hpp"
 
+#if defined(_MSC_VER)
+// stb's STATIC functions this TU does not call: MSVC reports C4505 at the end
+// of the translation unit, past any push / pop, so it is off for the file.
+#pragma warning(disable : 4505)
+#endif
 #if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Weverything"
