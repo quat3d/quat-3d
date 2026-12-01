@@ -68,8 +68,15 @@ TEST(SceneReferences, SpawnedModelRootsWithAnAnimator) {
     EXPECT_EQ((*refs)[0].kind, SceneRefKind::model);
     EXPECT_EQ((*refs)[0].path, "assets/meshes/bird.gltf");
     EXPECT_EQ((*refs)[0].where, "entities[0] 'Bird' model_node.gltf");
+    // Like mesh.gltf, the path is reported as written: the packer confines
+    // it to the project (tests/pack: Dependencies.ModelNodePaths...).
+    auto outside = engine::scene::scene_references(json::parse(
+        R"({"entities": [{"model_node": {"gltf": "../outside.gltf", "node": 0}}]})"));
+    ASSERT_OK(outside);
+    ASSERT_EQ(outside->size(), 1U);
+    EXPECT_EQ((*outside)[0].path, "../outside.gltf");
     EXPECT_ERR(engine::scene::scene_references(json::parse(
-        R"({"entities": [{"model_node": {"gltf": "../outside.gltf", "node": 0}}]})")));
+        R"({"entities": [{"model_node": {"gltf": 5, "node": 0}}]})")));
 }
 
 TEST(SceneReferences, SceneDocuments) {

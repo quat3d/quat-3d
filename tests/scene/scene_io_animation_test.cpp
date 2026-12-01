@@ -22,6 +22,7 @@
 #include "gltf_test_model.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
+#include "support/scoped_cwd.hpp"
 #include "support/temp_dir.hpp"
 
 namespace {
@@ -147,10 +148,12 @@ TEST(GpuSceneIoAnimation, FilesSavedBeforeModelRootsStillAnimateTheirSkins) {
 // load, and each bird's saved Animator time sets its own flap phase.
 TEST(GpuSceneIoAnimation, MorphSceneWingsFlapFromTheirSavedPhase) {
     QUAT_REQUIRE_GPU(g);
+    // The scene names its glTF relative to the project root, as the game
+    // runs it.
+    const quat::test::ScopedCwd in_project(engine::core::path_from_utf8(QUAT_PROJECT_ROOT));
     engine::asset::AssetManager assets;
     s::Scene scene;
-    const auto file = engine::core::path_from_utf8(QUAT_PROJECT_ROOT) / "assets/scenes/morph_birds.json";
-    ASSERT_OK(s::load_scene(scene, file, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(scene, "assets/scenes/morph_birds.json", g->allocator, g->transfer, assets));
     auto& r = scene.registry();
     std::vector<entt::entity> wings;
     for (auto [e, n] : r.view<s::Name>().each()) {
