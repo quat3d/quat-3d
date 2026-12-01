@@ -34,8 +34,10 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     ProbeRef probe = probe_of_linear(c, index);
     int3 local = probe_local_of_slot(c, probe);
     int2 texel = probe_tile(c, probe);
-    float4 data = probe_restarts(c, probe.level, local) ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE)
-                                                        : g_probe_data[texel];
+    bool restart = probe_restarts(c, probe.level, local);
+    // Probes not traced this frame keep their position and state.
+    if (!probe_updates(c, index, restart)) return;
+    float4 data = restart ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE) : g_probe_data[texel];
     float spacing = c.levels[probe.level].spacing.x;
 
     int backfaces = 0;

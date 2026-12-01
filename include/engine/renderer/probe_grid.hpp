@@ -199,10 +199,20 @@ struct GpuProbeVolume {
     glm::vec4  params{0.0F}; // x max ray distance m, y intensity, z relocation, w classification
     glm::vec4  blend{0.0F};  // x hysteresis, y enabled (0 = sample nothing)
     std::array<glm::vec4, 3> rotation{}; // this frame's ray rotation (columns)
-    glm::ivec4 atlas{0};  // x irradiance interior, y visibility interior
+    glm::ivec4 atlas{0};  // x irradiance interior, y visibility interior,
+                          // z update period, w this frame's phase in it
     std::array<GpuProbeLevel, k_max_cascades> levels{};
 };
 static_assert(sizeof(GpuProbeVolume) == 272, "must match lib/probe_volume.slang");
+
+// Amortised updates (GiSettings::update_period): probe `linear` (its
+// probe_linear_index) updates this frame when it has no history
+// (`restart`, also when it scrolled in) or its index falls on this frame's
+// phase of the period: consecutive indices update on consecutive frames,
+// so the probes updating together are spread across the volume. Mirrors
+// probe_updates in lib/probe_volume.slang.
+[[nodiscard]] bool probe_updates(std::uint32_t linear, int period, std::uint32_t frame,
+                                 bool restart);
 
 // Constants for `cascade` this frame; `previous` holds last frame's bases.
 // `restart` drops every probe's history (first frame, settings change,

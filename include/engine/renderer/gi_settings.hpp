@@ -28,6 +28,13 @@ struct GiSettings {
     // Share of a probe's previous value kept each frame (DDGI's hysteresis):
     // higher converges slower with less noise.
     float hysteresis = 0.97F;
+    // Amortised updates: each frame traces and blends 1 / update_period of
+    // the probes (interleaved, round robin), so every probe updates once
+    // every update_period frames; probes without history (scrolled in, a
+    // restart) update at once. The per-update hysteresis is
+    // hysteresis^update_period, so the light follows changes as fast (in
+    // frames) as with every probe updating, with fewer rays averaged.
+    int   update_period = 4;
     float intensity = 1.0F; // multiplies the indirect diffuse light
     // Shading-point offsets before the probe lookup, in probe spacings:
     // along the surface normal and toward the viewer (DDGI's surface bias).
@@ -48,6 +55,7 @@ struct GiSettings {
     static constexpr IntRange   k_rays{32, 256};
     static constexpr IntRange   k_cascades{1, 3};
     static constexpr FloatRange k_hysteresis{0.5F, 0.995F};
+    static constexpr IntRange   k_update_period{1, 8};
     static constexpr FloatRange k_intensity{0.0F, 4.0F};
     static constexpr FloatRange k_bias{0.0F, 1.0F};
 
@@ -59,6 +67,7 @@ struct GiSettings {
         s.rays_per_probe = k_rays.clamp(rays_per_probe);
         s.cascades = k_cascades.clamp(cascades);
         s.hysteresis = k_hysteresis.clamp(hysteresis);
+        s.update_period = k_update_period.clamp(update_period);
         s.intensity = k_intensity.clamp(intensity);
         s.normal_bias = k_bias.clamp(normal_bias);
         s.view_bias = k_bias.clamp(view_bias);

@@ -232,6 +232,11 @@ GpuVoxelScene make_gpu_voxel_scene(const VoxelVolume& volume, const glm::vec3& t
     return c;
 }
 
+bool probe_updates(std::uint32_t linear, int period, std::uint32_t frame, bool restart) {
+    const auto p = static_cast<std::uint32_t>(std::max(period, 1));
+    return restart || p == 1 || linear % p == frame % p;
+}
+
 GpuProbeVolume make_gpu_probe_volume(const ProbeCascade& cascade, const ProbeCascade& previous,
                                      bool restart, const GiSettings& settings,
                                      std::uint32_t frame) {
@@ -246,10 +251,15 @@ GpuProbeVolume make_gpu_probe_volume(const ProbeCascade& cascade, const ProbeCas
     const float max_distance = glm::length(glm::vec3(voxels.dims)) * voxels.voxel_size;
     c.params = {max_distance, s.intensity, s.relocation ? 1.0F : 0.0F,
                 s.classification ? 1.0F : 0.0F};
-    c.blend = {s.hysteresis, s.enabled ? 1.0F : 0.0F, 0.0F, 0.0F};
+    // A probe updated every `period` frames keeps hysteresis^period of its
+    // history per update: the same decay per frame as a full update.
+    const int period = s.update_period;
+    c.blend = {std::pow(s.hysteresis, static_cast<float>(period)), s.enabled ? 1.0F : 0.0F, 0.0F,
+               0.0F};
     const glm::mat3 r = random_rotation(frame);
     c.rotation = {glm::vec4(r[0], 0.0F), glm::vec4(r[1], 0.0F), glm::vec4(r[2], 0.0F)};
-    c.atlas = {k_irradiance_texels, k_visibility_texels, 0, 0};
+    c.atlas = {k_irradiance_texels, k_visibility_texels, period,
+               static_cast<int>(frame % static_cast<std::uint32_t>(period))};
     for (int l = 0; l < cascade.count; ++l) {
         const auto i = static_cast<std::size_t>(l);
         const ProbeGrid& g = cascade.levels[i];

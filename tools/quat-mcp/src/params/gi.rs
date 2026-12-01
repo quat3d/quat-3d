@@ -30,10 +30,13 @@ pub struct GiParams {
     /// Share of the previous light kept each frame, 0.5..0.995 (default 0.97; higher = smoother, slower).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hysteresis: Option<f64>,
+    /// Probes update every N frames, 1/N of them per frame, integer 1..8 (default 4; higher = cheaper, noisier).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_period: Option<u32>,
     /// Multiplier on the indirect diffuse light, 0..4 (default 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intensity: Option<f64>,
-    /// Lookup offset along the surface normal, in probe spacings, 0..1 (default 0.1).
+    /// Lookup offset along the surface normal, in probe spacings, 0..1 (default 0.25).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal_bias: Option<f64>,
     /// Lookup offset toward the viewer, in probe spacings, 0..1 (default 0.3).
@@ -54,10 +57,12 @@ mod tests {
     #[test]
     fn gi_params_round_trip_and_refuse_unknown_fields() {
         let p: GiParams =
-            serde_json::from_str(r#"{"enabled": true, "probe_spacing_m": 1.0, "probes_xz": 24}"#)
+            serde_json::from_str(r#"{"enabled": true, "probe_spacing_m": 1.0, "probes_xz": 24, "update_period": 2}"#,
+            )
                 .expect("valid gi params");
         assert_eq!(p.enabled, Some(true));
         assert_eq!(p.probes_xz, Some(24));
+        assert_eq!(p.update_period, Some(2));
         assert!(serde_json::from_str::<GiParams>(r#"{"bounces": 2}"#).is_err());
     }
 }

@@ -323,6 +323,36 @@ TEST(GpuGiProbeVolume, WallsBleedTheirColourOntoTheFloor) {
     EXPECT_LT(glm::length(last - prev), 0.05F * glm::length(last));
 }
 
+// Amortised updates (GiSettings::update_period): a quarter of the probes
+// per frame converges to the light of every probe updating every frame.
+TEST(GpuGiProbeVolume, AmortisedUpdatesConvergeToTheFullUpdate) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = room_camera();
+    auto scene = make_room(*g, cam);
+    ASSERT_OK(scene);
+    const r::DirectionalLightParams light = room_sun();
+    r::GiSettings full = test_gi();
+    full.update_period = 1;
+    r::GiSettings quarter = test_gi();
+    quarter.update_period = 4;
+    auto full_passes = make_passes(*g);
+    ASSERT_OK(full_passes);
+    auto a = render(*g, *full_passes, *scene, light, full, 24);
+    ASSERT_OK(a);
+    auto quarter_passes = make_passes(*g);
+    ASSERT_OK(quarter_passes);
+    auto b = render(*g, *quarter_passes, *scene, light, quarter, 24);
+    ASSERT_OK(b);
+    for (const glm::vec3& p : {glm::vec3(-4.9F, 0.0F, 0.0F), glm::vec3(0.0F, 0.0F, -2.0F),
+                               glm::vec3(4.9F, 0.0F, 0.0F)}) {
+        const glm::vec3 lit_full = at(a->last, cam, p);
+        const glm::vec3 lit_quarter = at(b->last, cam, p);
+        ASSERT_GT(luminance(lit_full), 0.0F);
+        EXPECT_NEAR(luminance(lit_quarter) / luminance(lit_full), 1.0F, 0.1F)
+            << p.x << " " << p.z;
+    }
+}
+
 // A closed 8 x 3 x 8 m box (0.4 m walls) on a wide sunlit floor, or the
 // same box with a 2 x 1.6 m window in its -x wall (facing away from the
 // sun: the sky shines in, the sun does not).

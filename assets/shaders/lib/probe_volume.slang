@@ -37,7 +37,8 @@ public struct ProbeVolumeConstants {
     public float4 params;    // x max ray distance m, y intensity, z relocation, w classification
     public float4 blend;     // x hysteresis, y enabled
     public float4 rotation[3]; // this frame's ray rotation (columns)
-    public int4   atlas;     // x irradiance interior, y visibility interior
+    public int4   atlas;     // x irradiance interior, y visibility interior,
+                             // z update period, w this frame's phase in it
     public ProbeLevel levels[PROBE_MAX_LEVELS];
 }
 
@@ -124,6 +125,15 @@ public bool probe_restarts(ProbeVolumeConstants c, int level, int3 local) {
     int3 a = c.levels[level].base.xyz + local;
     int3 pb = c.levels[level].prev_base.xyz;
     return any(a < pb) || any(a >= pb + c.counts.xyz);
+}
+
+// Amortised updates (probe_updates in probe_grid.hpp): probe `index` (its
+// linear index) is traced, relocated and blended this frame when it has no
+// history (`restart`) or its index falls on this frame's phase of the
+// update period.
+public bool probe_updates(ProbeVolumeConstants c, uint index, bool restart) {
+    uint period = uint(max(c.atlas.z, 1));
+    return restart || period == 1u || index % period == uint(c.atlas.w);
 }
 
 float pv_sign(float v) {

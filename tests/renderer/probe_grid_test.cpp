@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <set>
 #include <tuple>
+#include <vector>
 
 #include <glm/glm.hpp>
 #include <gtest/gtest.h>
@@ -261,6 +262,46 @@ TEST(ProbeGrid, GpuConstantsCarryTheCascadeAndRestart) {
     const r::GpuProbeVolume clamped = r::make_gpu_probe_volume(now, now, false, s, 0);
     EXPECT_EQ(clamped.info.y, r::GiSettings::k_rays.max);
     EXPECT_LE(clamped.blend.x, r::GiSettings::k_hysteresis.max);
+}
+
+TEST(ProbeGrid, AmortisedUpdatesVisitEveryProbeOncePerPeriod) {
+    constexpr int period = 4;
+    constexpr std::uint32_t probes = 6 * 4 * 6 * 3;
+    std::vector<int> updates(probes, 0);
+    for (std::uint32_t frame = 10; frame < 10 + period; ++frame) {
+        std::uint32_t this_frame = 0;
+        for (std::uint32_t i = 0; i < probes; ++i) {
+            if (r::probe_updates(i, period, frame, false)) {
+                ++updates[i];
+                ++this_frame;
+            }
+        }
+        EXPECT_EQ(this_frame, probes / period); // the same share every frame
+    }
+    for (std::uint32_t i = 0; i < probes; ++i) EXPECT_EQ(updates[i], 1) << "probe " << i;
+    // Neighbouring probes update on different frames.
+    EXPECT_NE(r::probe_updates(0, period, 0, false), r::probe_updates(1, period, 0, false));
+    // A probe without history updates at once; period 1 updates every probe.
+    EXPECT_TRUE(r::probe_updates(1, period, 0, true));
+    EXPECT_TRUE(r::probe_updates(3, 1, 0, false));
+}
+
+TEST(ProbeGrid, GpuConstantsCarryTheUpdatePeriod) {
+    r::GiSettings s = settings(8, 4, 2.0F);
+    s.enabled = true;
+    s.hysteresis = 0.9F;
+    s.update_period = 4;
+    const r::ProbeCascade now = r::probe_cascade_around(s, {0.0F, 0.0F, 0.0F});
+    const r::GpuProbeVolume c = r::make_gpu_probe_volume(now, now, false, s, 7);
+    EXPECT_EQ(c.atlas.z, 4);
+    EXPECT_EQ(c.atlas.w, 3); // frame 7 is phase 3 of 4
+    // Four frames of history decay per update: the same per frame as before.
+    EXPECT_NEAR(c.blend.x, 0.9F * 0.9F * 0.9F * 0.9F, 1e-6F);
+    s.update_period = 1;
+    EXPECT_FLOAT_EQ(r::make_gpu_probe_volume(now, now, false, s, 7).blend.x, 0.9F);
+    s.update_period = 100;
+    EXPECT_EQ(r::make_gpu_probe_volume(now, now, false, s, 7).atlas.z,
+              r::GiSettings::k_update_period.max);
 }
 
 } // namespace
