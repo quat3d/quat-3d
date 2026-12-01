@@ -1,0 +1,20 @@
+{
+  "scene": "ocean-sunset",
+  "reference": {
+    "run": "runs/master/17056b44",
+    "sha256": "451fd24cf4b82035ba44383c4ed0f4419f6e01d92e5bae28954edc85c485ce15",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 126.49, "tol": 6.32},
+    "median_luma": {"value": 127.57, "tol": 6.38},
+    "p5_luma": {"value": 32.47, "tol": 4.0},
+    "p95_luma": {"value": 228.23, "tol": 11.4},
+    "clipped": {"value": 0.0138, "tol": 0.01},
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.2439, "tol": 0.0244},
+    "chroma": {"value": 9.8808, "tol": 1.5},
+    "noise": {"value": 5.4276, "tol": 1.36}
+  }
+}

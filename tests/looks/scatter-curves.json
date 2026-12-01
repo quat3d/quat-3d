@@ -1,0 +1,20 @@
+{
+  "scene": "scatter-curves",
+  "reference": {
+    "run": "runs/master/daa7bfbe",
+    "sha256": "cc1919e73b1491edb7637e6e75e7e66f32eddf1e090613dcb08b8ac96761156f",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 131.57, "tol": 6.58},
+    "median_luma": {"value": 134.15, "tol": 6.71},
+    "p5_luma": {"value": 89.13, "tol": 4.46},
+    "p95_luma": {"value": 141.09, "tol": 7.05},
+    "clipped": {"value": 0.0, "tol": 0.01},
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.0705, "tol": 0.01},
+    "chroma": {"value": 50.57, "tol": 5.06},
+    "noise": {"value": 5.6316, "tol": 1.41}
+  }
+}
