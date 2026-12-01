@@ -164,7 +164,7 @@ Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement c
   - set the `master` ruleset's merge-queue "Maximum pull requests to build" to 2;
   - add macOS capacity: a larger plan, or a self-hosted runner such as the owner's M2.
 
-  Owner (2026-12-01) approved lighter macOS work on PRs: the macOS job runs on a PR only for macOS-relevant paths, and always in the merge queue and on master (`feat/ci-macos-pr-tier`, stacked on #348). The queue-concurrency setting and a self-hosted M2 runner are still the owner's to do.
+  Owner (2026-12-01) approved lighter macOS work on PRs: the macOS job runs on a PR only for macOS-relevant paths, and always in the merge queue and on master (added to PR #349 with the #348 tool cache; verify on the first renderer-only PR run after it lands). The queue-concurrency setting and a self-hosted M2 runner are still the owner's to do.
   Workers were told to push only when they need a CI result. #348 (cache pinned tools) cuts per-run downloads and the HTTP 618 failures.
 - **Queued at 16:25:** #292, #318, #340, #323. **Ready behind them:**
   - #314 (merges master after #292; it conflicts in `scripts/ci-screenshots.sh`);
