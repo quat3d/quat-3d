@@ -37,7 +37,8 @@ runs:
     # that version (@actions/tool-cache's find(): <tool cache>/sccache/
     # <version>/<arch> plus its .complete marker). That directory is restored
     # from actions/cache, saved by default-branch runs only, and the binary in
-    # it is checked against the pinned SHA-256 before the action may use it.
+    # it is checked against the pinned SHA-256 (and the directory for files
+    # that do not belong there) before the action may use it.
     - name: Restore sccache download
       id: sccache-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -68,6 +69,14 @@ runs:
           got=$($sum "$bin" | cut -d' ' -f1)
           [ "$got" = "$want" ] || { echo "::warning title=sccache::restored $bin has SHA-256 $got, pinned $want; downloading again"; ok=false; }
         done
+        # The action puts the whole directory on PATH, so nothing else may
+        # ride along: only the binary, the release's LICENSE/README and the
+        # tool cache's .complete marker.
+        extra=$(find "$dir" -type f ! -name "$name" ! -name 'LICENSE*' ! -name 'README*' ! -name '*.complete')
+        if [ -n "$extra" ]; then
+          echo "::warning title=sccache::restored tool cache holds unexpected files; downloading again: $(echo "$extra" | tr '\n' ' ')"
+          ok=false
+        fi
         if [ "$ok" = true ]; then
           echo "sccache: cache hit, verified ($want)"
           echo "- \`sccache\`: cache hit (verified)" >> "$GITHUB_STEP_SUMMARY"

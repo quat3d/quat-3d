@@ -112,6 +112,7 @@ jobs:
         run: |
           scripts/ci-changes.sh --self-test
           scripts/ci-full-rerun.sh --self-test
+          scripts/fetch-pinned.sh --self-test
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             printf 'code=true\nrender=true\nrust=true\nmacos=true\nfull=true\n' >> "$GITHUB_OUTPUT"
             echo "$GITHUB_EVENT_NAME run: full tier"
@@ -1040,7 +1041,9 @@ jobs:
   # or is labelled ci:full; a skipped job reports success under the required
   # name, as for a docs-only PR. The merge queue, master and manual runs
   # always run it. The plan has 5 concurrent macOS runners, and GitHub
-  # cancels jobs it cannot place, which drops PRs from the merge queue.
+  # cancels jobs it cannot place, which drops PRs from the merge queue. The
+  # trade-off: a macOS-only compile break elsewhere (Apple clang/libc++, LP64
+  # type differences) is caught by the merge queue; label ci:full if in doubt.
   macos:
     name: macOS (Apple clang, MoltenVK)
     needs: changes
@@ -1235,6 +1238,21 @@ jobs:
           path: ${{ runner.temp }}/moltenvk/downloads
           key: moltenvk-releases-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-moltenvk-release.sh') }}
 
+      # Every pinned tag, Homebrew's included (the test loop below skips that
+      # one), so the entry saved below is complete: it is saved only when all
+      # of them were fetched and verified, and the key is exact, so a hit means
+      # the whole pinned set. A failed fetch is reported by the test step.
+      - name: Fetch pinned MoltenVK releases
+        id: mvk-fetch
+        if: always() && steps.mvk-downloads.outcome == 'success'
+        continue-on-error: true
+        run: |
+          complete=true
+          for tag in $(scripts/fetch-moltenvk-release.sh --list); do
+            scripts/fetch-moltenvk-release.sh "$tag" "$RUNNER_TEMP/moltenvk" >/dev/null || complete=false
+          done
+          echo "complete=$complete" >> "$GITHUB_OUTPUT"
+
       - name: Tests (GPU on MoltenVK release builds, informational)
         if: always() && steps.mvk.outcome == 'success' && needs.changes.outputs.full != 'false'
         continue-on-error: true
@@ -1266,18 +1284,10 @@ jobs:
           done
           exit "$status"
 
-      # Only what the step above verified (a failed fetch leaves no file).
-      - name: List MoltenVK release downloads
-        id: mvk-kept
-        if: always() && steps.mvk-downloads.outcome == 'success' && steps.mvk-downloads.outputs.cache-hit != 'true'
-        run: |
-          files=$(find "$RUNNER_TEMP/moltenvk/downloads" -type f ! -name '*.part' 2>/dev/null || true)
-          echo "${files:-no MoltenVK release downloads}"
-          [ -z "$files" ] || echo "any=true" >> "$GITHUB_OUTPUT"
-
       - name: Save MoltenVK release downloads
         if: >-
-          always() && steps.mvk-kept.outputs.any == 'true' &&
+          always() && steps.mvk-downloads.outputs.cache-hit != 'true' &&
+          steps.mvk-fetch.outputs.complete == 'true' &&
           github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
           (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

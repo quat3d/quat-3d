@@ -50,9 +50,15 @@
 # preset, toolchain, triplet and vcpkg port, the sources with platform
 # branches (sockets, child processes, file durability, stderr capture, the
 # vendored SDL3 ImGui backend), macOS packaging, and CI's definition and
-# the scripts the macOS job runs. Renderer and gameplay C++ is left to the
-# merge queue: it compiles with the same libc++ on Linux, and the PR tier
-# runs no GPU suite on macOS anyway.
+# the scripts the macOS job runs, the tests of those platform sources, the
+# player's entry point and the HiDPI code. Everything else is a deliberate
+# trade-off, not a guarantee: macOS builds with Apple clang and Apple's libc++
+# against the arm64-osx-14 deployment target, and uint64_t is unsigned long
+# long there but unsigned long on Linux (size_t is unsigned long on both), so
+# e.g. std::min(size_t, uint64_t) compiles on Linux and Windows and fails only
+# on macOS. Such macOS-only compile breaks in other code are caught by the
+# merge queue (at the cost of one dropped queue entry); label a PR ci:full
+# when in doubt.
 #
 # Fails open: an empty list (no files reported) or GitHub's 3000-file cap on
 # the PR files API answers true everywhere, so an uncertain answer builds.
@@ -115,10 +121,15 @@ is_macos() {
         src/rhi/*|include/engine/rhi/*|tests/rhi/*) return 0 ;;
         src/app/*|tests/app/*) return 0 ;;
         assets/shaders/*|cmake/CompileShaders.cmake) return 0 ;;
-        CMakeLists.txt|*/CMakeLists.txt|*.cmake|*.cmake.in|CMakePresets.json) return 0 ;;
+        CMakeLists.txt|*/CMakeLists.txt|*.cmake|cmake/*|CMakePresets.json) return 0 ;;
         vcpkg.json|ports/*|triplets/*) return 0 ;;
         src/core/child_process*|src/core/stderr_capture*|src/core/durable_file*) return 0 ;;
-        src/remote/socket*|src/remote/session_token*|src/project/build_job*) return 0 ;;
+        src/remote/socket*|src/remote/session_token*|src/remote/private_file*) return 0 ;;
+        src/project/build_job*|src/player/main.cpp) return 0 ;;
+        tests/core/child_process*|tests/core/stderr_capture*|tests/core/durable_file*) return 0 ;;
+        tests/project/build_job*|tests/remote/session_token*|tests/remote/socket*) return 0 ;;
+        # HiDPI: a pixel density of 2 is the normal case only on macOS (#320/#323).
+        src/editor/ui/appearance*|src/editor/ui/metrics*|include/engine/core/pixel_scale*) return 0 ;;
         src/editor/vendor/imgui_impl_sdl3*) return 0 ;;
         packaging/macos/*|packaging/README-RUN-macos.txt) return 0 ;;
         scripts/make-icns.sh|scripts/package-release.sh|scripts/package-sdk.sh) return 0 ;;
@@ -239,6 +250,18 @@ if [ "${1:-}" = --self-test ]; then
     check is_macos 0 .github/workflows/ci.yml
     check is_macos 0 .github/actions/setup-build/action.yml
     check is_macos 0 scripts/msl-check.sh
+    check is_macos 0 cmake/quat_game_main.cpp.in
+    check is_macos 0 cmake/version.hpp.in
+    check is_macos 0 src/remote/private_file_posix.cpp
+    check is_macos 0 src/player/main.cpp
+    check is_macos 0 tests/core/stderr_capture_test.cpp
+    check is_macos 0 tests/core/child_process_test.cpp
+    check is_macos 0 tests/project/build_job_test.cpp
+    check is_macos 0 tests/remote/session_token_test.cpp
+    check is_macos 0 src/editor/ui/appearance.cpp
+    check is_macos 0 include/engine/core/pixel_scale.hpp
+    check is_macos 1 tests/core/log_test.cpp
+    check is_macos 1 src/editor/inspector.cpp
     check is_macos 1 src/renderer/mesh_pass.cpp
     check is_macos 1 src/scene/scatter.cpp
     check is_macos 1 src/remote/world/scene_commands.cpp

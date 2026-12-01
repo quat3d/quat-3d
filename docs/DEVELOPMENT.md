@@ -486,14 +486,20 @@ it cannot place ("not acquired by Runner"), which drops a PR from the
 merge queue. A PR now runs the macOS job only when `scripts/ci-changes.sh`
 answers `macos=true`: the RHI and app layer (`src/rhi/**`,
 `include/engine/rhi/**`, `src/app/**` and their tests), shaders and
-`cmake/CompileShaders.cmake` (the MSL check), any CMake file, preset,
+`cmake/**` (the MSL check, the SDK templates), any CMake file, preset,
 triplet, vcpkg manifest or port, the sources with platform branches
-(sockets, child processes, file durability, stderr capture, the SDL3 ImGui
-backend), macOS packaging, and CI's own definition and the scripts the
-macOS job runs. Otherwise the job skips, which reports success under the
-required name. Renderer and gameplay C++ wait for the merge queue: Linux
-builds it with the same libc++. `ci:full`, the merge queue, master pushes
-and manual runs always run macOS.
+(sockets, private files, session tokens, child processes, file durability,
+stderr capture, the SDL3 ImGui backend) and their tests, the HiDPI code,
+the player's entry point, macOS packaging, and CI's own definition and the
+scripts the macOS job runs. Otherwise the job skips, which reports success
+under the required name. `ci:full`, the merge queue, master pushes and
+manual runs always run macOS. **The trade-off:** macOS builds with Apple
+clang and Apple's libc++ (arm64-osx-14), and `uint64_t` is `unsigned long
+long` there but `unsigned long` on Linux, so code such as
+`std::min(size_t, uint64_t)` compiles on Linux and Windows and fails only on
+macOS. Such macOS-only compile breaks outside the list are caught by the
+merge queue, at the cost of one dropped queue entry; label the PR `ci:full`
+when in doubt.
 
 **Pinned downloads come from the cache (#348).** GitHub's release CDN
 and the runner's apt mirror failed about eight jobs in one day (HTTP 618
