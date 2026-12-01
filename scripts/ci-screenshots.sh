@@ -24,7 +24,9 @@
 # subset of the scene names below), KEEP_PPM (space-separated scene names
 # whose full-resolution <scene>.ppm is kept next to the PNG: CI's determinism
 # check compares them, scripts/compare_ppm.py), CAPTURE_DT (seconds each
-# frame advances, default 8/120 = 1/15 s; a row may set its own QUAT_FIXED_DT).
+# frame advances, default 8/120 = 1/15 s; a row may set its own QUAT_FIXED_DT),
+# SHARD (K/N: render only shard K of N, see SHARD_SCENES below; CI's
+# full tier renders three shards on parallel runners, #270).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -164,7 +166,60 @@ declare -A CAPTURE_CHECKS=(
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")
 
+# Shards for SHARD=K/N (#270): shard K < N renders SHARD_SCENES[K-1], the
+# last shard every scene no list names, so a new row lands there unless it
+# is placed. N is the number of lists plus one (CI's matrix must agree; the
+# script refuses any other N but 1). Balanced on lavapipe render times
+# (PR #281's ci:full run: 37 rows, ~60 min serial; runners vary ~1.5x). The
+# two vista rows, the slowest by far, go to different shards. The last shard
+# keeps the five time-of-day rows together, so its own order check sees them
+# all (ci-screenshots-merge.sh also re-checks the order over every shard's
+# rows), and renders the determinism scenes twice.
+SHARD_SCENES=(
+  "vista showcase-editor editor-inspector editor-time-of-day terrain physics procedural-village scatter-curves"
+  "vista-valley cinematic terrain-forest horizon"
+)
+
+shard_k=1
+shard_n=1
+if [ -n "${SHARD:-}" ]; then
+  if ! [[ "$SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]]; then
+    echo "ci-screenshots: SHARD must be K/N, got '$SHARD'" >&2; exit 2
+  fi
+  shard_k=${BASH_REMATCH[1]}
+  shard_n=${BASH_REMATCH[2]}
+  if [ "$shard_n" -ne 1 ] && [ "$shard_n" -ne $((${#SHARD_SCENES[@]} + 1)) ]; then
+    echo "ci-screenshots: SHARD=$SHARD: N must be 1 or $((${#SHARD_SCENES[@]} + 1)) (the SHARD_SCENES lists plus the rest)" >&2; exit 2
+  fi
+  if [ "$shard_k" -gt "$shard_n" ]; then
+    echo "ci-screenshots: SHARD=$SHARD: K exceeds N" >&2; exit 2
+  fi
+fi
+
+# A name no row has (a typo, or a removed scene) would silently move nothing.
+for list in "${SHARD_SCENES[@]}"; do
+  for want in $list; do
+    found=0
+    for row in "${SCENE_TABLE[@]}"; do
+      [ "${row%%|*}" = "$want" ] && { found=1; break; }
+    done
+    [ "$found" -eq 1 ] || { echo "ci-screenshots: SHARD_SCENES names '$want', which is not a scene" >&2; exit 2; }
+  done
+done
+
+# The shard (1-based) a scene belongs to when there are several.
+shard_of() {
+  local i
+  for i in "${!SHARD_SCENES[@]}"; do
+    case " ${SHARD_SCENES[$i]} " in *" $1 "*) echo $((i + 1)); return ;; esac
+  done
+  echo $((${#SHARD_SCENES[@]} + 1))
+}
+
 selected() {
+  if [ "$shard_n" -gt 1 ] && [ "$(shard_of "$1")" -ne "$shard_k" ]; then
+    return 1
+  fi
   [ -z "${SCENES:-}" ] && return 0
   case " $SCENES " in *" $1 "*) return 0 ;; esac
   return 1

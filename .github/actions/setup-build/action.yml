@@ -43,6 +43,12 @@ inputs:
   extra-apt-packages:
     description: Additional Ubuntu packages (e.g. xvfb patchelf for packaging).
     default: ""
+  toolchain:
+    description: >
+      'false' installs the system packages only, without Slang, vcpkg or its
+      binary cache: for ci.yml's jobs that run a downloaded build (the
+      screenshot shards) and compile nothing.
+    default: "true"
 
 outputs:
   cache-key:
@@ -59,9 +65,12 @@ runs:
       run: |
         # The runner image ships Microsoft's apt repo; nothing here comes from it,
         # and when it refuses (403) apt-get update fails the whole job.
+        # Acquire::Retries: a mirror's transient 5xx (a 503 from
+        # security.ubuntu.com failed merge-queue run 46425976178) is retried
+        # instead of failing the job.
         sudo find /etc/apt/sources.list.d -maxdepth 1 -name 'microsoft*' -delete
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends \
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
           clang libc++-dev libc++abi-dev ninja-build cmake pkg-config \
           libx11-dev libxext-dev libxft-dev libxcursor-dev libxrandr-dev libxi-dev \
           libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev \
@@ -101,7 +110,9 @@ runs:
         # Downloads (unless cached) and verifies; a mismatch deletes the file.
         function Get-Pinned([string]$Url, [string]$Sha256) {
           $out = Join-Path $dl ([IO.Path]::GetFileName($Url))
-          if (-not (Test-Path $out)) { Invoke-WebRequest -Uri $Url -OutFile $out }
+          if (-not (Test-Path $out)) {
+            Invoke-WebRequest -Uri $Url -OutFile $out -MaximumRetryCount 5 -RetryIntervalSec 5
+          }
           $hash = (Get-FileHash -Algorithm SHA256 $out).Hash
           if ($hash -ne $Sha256.ToUpperInvariant()) {
             Remove-Item $out
@@ -173,6 +184,9 @@ runs:
     - name: Homebrew packages (macOS)
       if: runner.os == 'macOS'
       shell: bash
+      # Homebrew retries each download HOMEBREW_CURL_RETRIES times.
+      env:
+        HOMEBREW_CURL_RETRIES: 5
       run: |
         brew install cmake ninja pkgconf molten-vk vulkan-loader vulkan-headers vulkan-tools
         echo "VULKAN_SDK=$(brew --prefix)" >> "$GITHUB_ENV"
@@ -180,7 +194,7 @@ runs:
     # ---- Slang: the same release everywhere (added to PATH after the SDK,
     # whose own slangc it shadows), checked against pinned SHA-256s ---------
     - name: Slang compiler (Linux / macOS)
-      if: runner.os != 'Windows'
+      if: runner.os != 'Windows' && inputs.toolchain != 'false'
       shell: bash
       env:
         SLANG_VERSION: ${{ inputs.slang-version }}
@@ -192,21 +206,23 @@ runs:
           macOS) asset="macos-aarch64"; sha="$SHA_MACOS"; check="shasum -a 256 -c" ;;
         esac
         mkdir -p "$HOME/slang"
-        curl -fsSL -o "$RUNNER_TEMP/slang.tgz" \
+        # Retried: GitHub's release CDN answered one merge-queue run
+        # (46420050815) with HTTP 500.
+        curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/slang.tgz" \
           "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-${asset}.tar.gz"
         echo "$sha  $RUNNER_TEMP/slang.tgz" | $check
         tar -xzf "$RUNNER_TEMP/slang.tgz" -C "$HOME/slang"
         echo "$HOME/slang/bin" >> "$GITHUB_PATH"
 
     - name: Slang compiler (Windows)
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && inputs.toolchain != 'false'
       shell: pwsh
       env:
         SLANG_VERSION: ${{ inputs.slang-version }}
         SHA_WINDOWS: ${{ inputs.slang-sha256-windows }}
       run: |
         $url = "https://github.com/shader-slang/slang/releases/download/v$env:SLANG_VERSION/slang-$env:SLANG_VERSION-windows-x86_64.zip"
-        Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\slang.zip"
+        Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\slang.zip" -MaximumRetryCount 5 -RetryIntervalSec 5
         $hash = (Get-FileHash -Algorithm SHA256 "$env:RUNNER_TEMP\slang.zip").Hash
         if ($hash -ne $env:SHA_WINDOWS) { throw "slang.zip SHA-256 mismatch: $hash" }
         Expand-Archive "$env:RUNNER_TEMP\slang.zip" -DestinationPath "$env:USERPROFILE\slang"
@@ -215,25 +231,37 @@ runs:
     # ---- vcpkg at the manifest baseline; binary cache in the workspace -----
     # (CMakePresets expect it at ~/vcpkg, %USERPROFILE%\vcpkg on Windows.)
     - name: vcpkg (Linux / macOS)
-      if: runner.os != 'Windows'
+      if: runner.os != 'Windows' && inputs.toolchain != 'false'
       shell: bash
       env:
         VCPKG_COMMIT: ${{ inputs.vcpkg-commit }}
       run: |
-        git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
+        # Up to three attempts: a clone is a download like any other.
+        for attempt in 1 2 3; do
+          rm -rf "$HOME/vcpkg"
+          git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg" && break
+          [ "$attempt" = 3 ] && exit 1
+          sleep $((attempt * 10))
+        done
         git -C "$HOME/vcpkg" checkout "$VCPKG_COMMIT"
         "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
         mkdir -p "$GITHUB_WORKSPACE/.vcpkg-archives"
         echo "VCPKG_BINARY_SOURCES=clear;files,$GITHUB_WORKSPACE/.vcpkg-archives,readwrite" >> "$GITHUB_ENV"
 
     - name: vcpkg (Windows)
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && inputs.toolchain != 'false'
       shell: pwsh
       env:
         VCPKG_COMMIT: ${{ inputs.vcpkg-commit }}
       run: |
-        git clone https://github.com/microsoft/vcpkg.git "$env:USERPROFILE\vcpkg"
-        if ($LASTEXITCODE) { exit 1 }
+        # Up to three attempts: a clone is a download like any other.
+        foreach ($attempt in 1..3) {
+          Remove-Item -Recurse -Force "$env:USERPROFILE\vcpkg" -ErrorAction SilentlyContinue
+          git clone https://github.com/microsoft/vcpkg.git "$env:USERPROFILE\vcpkg"
+          if (-not $LASTEXITCODE) { break }
+          if ($attempt -eq 3) { exit 1 }
+          Start-Sleep -Seconds (10 * $attempt)
+        }
         git -C "$env:USERPROFILE\vcpkg" checkout $env:VCPKG_COMMIT
         if ($LASTEXITCODE) { exit 1 }
         & "$env:USERPROFILE\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
@@ -246,6 +274,7 @@ runs:
     # (a failed run) is kept and completed next time.
     - name: Restore vcpkg binary cache
       id: vcpkg-cache
+      if: inputs.toolchain != 'false'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/.vcpkg-archives
@@ -257,6 +286,7 @@ runs:
     # How many archives the restore brought: ci.yml saves the cache again only
     # when configure added some.
     - name: Count restored vcpkg archives
+      if: inputs.toolchain != 'false'
       shell: bash
       run: |
         shopt -s nullglob # no globstar: macOS ships bash 3.2

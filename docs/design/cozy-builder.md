@@ -304,7 +304,7 @@ changes. Game CI never uses this mode.
 | Game modules | `engine/game/*` (`Registrar`, phases, services, field tables; `DynamicMeshes`, the runtime-mesh service, in `engine/game/dynamic_meshes.hpp`) |
 | Core | `engine/core/{error, json_fields, sim_clock, log, command_stack, path_confine, spring, utf8_path}.hpp` |
 | Input | `engine/input/{actions, action_map, device_state}.hpp` (G5) |
-| Scene and ECS | `engine/scene/{components, scene, scene_io, component_json, component_registry, field_table, terrain_edits, instanced_mesh, scatter, scatter_domains, ground_placement, camera_framing, navigation, camera_rig, spline}.hpp`, plus the season, decal and dynamic-mesh components |
+| Scene and ECS | `engine/scene/{components, scene, scene_io, component_json, component_registry, field_table, terrain_edits, instanced_mesh, scatter, scatter_domains, ground_placement, camera_framing, navigation, camera_rig, spline, world_clock_view, season_view}.hpp` (read-only clock, Sun and season views), plus the decal and dynamic-mesh components |
 | Splines | `engine/spline/{curve, frames, ground, network, queries, spline, stroke}.hpp` (G18) |
 | Geometry | `engine/geometry/*` (R23.1) |
 | Physics | `engine/physics/physics_world.hpp` (queries, bodies, characters) |

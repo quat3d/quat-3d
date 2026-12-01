@@ -1,1 +1,1 @@
-List glTF models available to spawn: `{models: [project-relative paths of .gltf/.glb files]}`.
+List glTF models available to spawn: `{models: [project-relative paths of .gltf/.glb files under assets/]}`. `asset_list` with `{"kind": "model"}` lists the same files (and every other kind of asset) with sizes and animation counts.

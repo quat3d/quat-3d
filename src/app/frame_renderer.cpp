@@ -288,6 +288,7 @@ void FrameRenderer::create_environment(engine::scene::Scene& scene,
                                                                   pipeline_cache, shader_dir);
             atmos) {
             atmosphere_ = std::move(*atmos);
+            atmosphere_->set_frames_in_flight(k_frames_in_flight);
             // With the night-sky floor from the start, so the probe's blocking
             // first bake below already holds a night sky (R22.2.1); the Moon
             // joins on the first frame's update.

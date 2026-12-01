@@ -73,9 +73,11 @@ inline constexpr std::size_t k_phase_count = 5;
 
 // What the application owns that modules may use. Each is null when the
 // running configuration lacks it (no physics world outside play mode, ...).
-// The job pool and command stack (E1) join as their items land. The world clock, weather and season are scene components
-// (engine/scene/world_clock.hpp, engine/weather/weather_state.hpp,
-// engine/scene/season.hpp), read through the registry; precipitation and
+// The job pool and command stack (E1) join as their items land. The world
+// clock and season are scene components a module reads through the registry
+// with engine/scene/world_clock_view.hpp and engine/scene/season_view.hpp
+// (read_world_clock, read_sun, read_daylight, read_season); the weather
+// (engine/weather/weather_state.hpp) is one too; precipitation and
 // lightning (R13.2) follow WeatherState, and a module requests a strike with
 // engine::scene::request_lightning (engine/scene/weather_api.hpp), collected
 // after the module phases, before rendering. Terrain edits (G19.1)

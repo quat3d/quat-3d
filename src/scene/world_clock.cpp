@@ -71,6 +71,15 @@ DayAlmanac day_almanac(const WorldClock& c) {
     return d;
 }
 
+double daylight_hours(const DayAlmanac& day) {
+    if (day.sunrise && day.sunset) {
+        double len = static_cast<double>(day.sunset->ns - day.sunrise->ns) * 1e-9 / 3600.0;
+        if (len < 0.0) len += 24.0; // the Sun set before it rose this local day
+        return std::clamp(len, 0.0, 24.0);
+    }
+    return day.polar_day ? 24.0 : (day.polar_night ? 0.0 : 12.0);
+}
+
 void world_clock_system(entt::registry& registry, float dt) {
     if (const entt::entity e = find_world_clock(registry); e != entt::null) {
         WorldClock& c = registry.get<WorldClock>(e);

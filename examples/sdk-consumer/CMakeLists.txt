@@ -17,8 +17,9 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# The SDK version this game is written against; 0.x accepts only 0.1.y.
-find_package(quat3d 0.2 CONFIG REQUIRED)
+# The SDK version this game is written against; under 0.x it accepts only the
+# same minor version (0.N.y).
+find_package(quat3d 0.3 CONFIG REQUIRED)
 find_package(GTest CONFIG REQUIRED) # from the SDK's bundled deps/
 
 # The game's native code, as a static library the game and its tests share.
@@ -50,7 +51,7 @@ quat_add_game(sdk_consumer_game
     REMOTE)
 
 enable_testing()
-add_executable(sdk_consumer_tests tests/spinner_test.cpp)
+add_executable(sdk_consumer_tests tests/spinner_test.cpp tests/world_time_test.cpp)
 target_link_libraries(sdk_consumer_tests PRIVATE sdk_consumer_game_module GTest::gtest GTest::gtest_main)
 quat_copy_runtime_dlls(sdk_consumer_tests) # Windows: the SDK's dependency DLLs
 add_test(NAME sdk_consumer_tests COMMAND sdk_consumer_tests)

@@ -41,13 +41,15 @@
 #include <entt/entity/fwd.hpp>
 
 #include "engine/astro/time.hpp"
+#include "engine/scene/season_view.hpp"
 #include "engine/weather/climate.hpp"
 
 namespace engine::scene {
 
 struct WorldClock;
 
-enum class SeasonMode : std::uint8_t { clock, independent, manual };
+// Season, SeasonMode, season_centre / season_weights / dominant_season and the
+// read-only SeasonView are public: engine/scene/season_view.hpp.
 
 struct SeasonState {
     bool       enabled = true;
@@ -81,11 +83,6 @@ inline constexpr double k_min_year_minutes = 1.0 / (60.0 * k_max_phase_rate);
 // k_max_phase_rate, so the result always round-trips through the codec.
 [[nodiscard]] double phase_rate_for_year_minutes(double minutes);
 
-enum class Season : std::uint8_t { spring, summer, autumn, winter };
-inline constexpr std::array<std::string_view, 4> k_season_names = {"spring", "summer", "autumn",
-                                                                   "winter"};
-// The phase of the middle of each season (0.125, 0.375, 0.625, 0.875).
-[[nodiscard]] double season_centre(Season season);
 [[nodiscard]] bool   parse_season(std::string_view name, Season& out);
 [[nodiscard]] std::string_view season_mode_name(SeasonMode mode);
 [[nodiscard]] bool             parse_season_mode(std::string_view name, SeasonMode& out);
@@ -137,10 +134,6 @@ struct SeasonSample {
 // Days since season day 0 (the 2000 season year's start): year × tropical
 // year + phase × tropical year; indexes the weather sequence.
 [[nodiscard]] double season_days(std::int32_t year, double phase);
-
-[[nodiscard]] std::array<float, 4> season_weights(double phase);
-// The season with the largest weight (the first on a tie).
-[[nodiscard]] Season dominant_season(const std::array<float, 4>& weights);
 
 // `clock.utc` moved to the local date whose Sun is at `phase` of season year
 // `year`, keeping the local time of day. Clamped to the supported years.

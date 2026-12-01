@@ -9,6 +9,7 @@
 // so stored entt::entity references — Parent/Children, the editor selection —
 // stay valid across a play/stop round trip.
 
+#include <cstddef>
 #include <expected>
 #include <vector>
 
@@ -54,6 +55,18 @@ void restore_scene(scene::Scene& scene, const SceneSnapshot& snapshot);
 // the next session start). Children are not cloned. Returns the copy
 // (entt::null if `source` is invalid).
 entt::entity duplicate_entity(scene::Scene& scene, entt::entity source);
+
+// Clones `source` and, when `recursive`, its descendants (the remote
+// `scene.duplicate`, issue #275): the root as
+// duplicate_entity does (a sibling named "<name> copy"), each descendant
+// through the same codec duplicate hooks under its copied parent, keeping its
+// own name and its place among its siblings. The source's tree is read before
+// anything is created, so the copies never include themselves. At most
+// `max_entities` entities are copied (the rest of the tree is skipped).
+// Returns the copies breadth-first, the root first; empty when `source` is
+// invalid or `max_entities` is 0.
+[[nodiscard]] std::vector<entt::entity> duplicate_tree(scene::Scene& scene, entt::entity source,
+                                                       bool recursive, std::size_t max_entities);
 
 // Round-trip self-test: capture, mutate/destroy/create, restore, verify the
 // original entities (ids included) and component values are back.
