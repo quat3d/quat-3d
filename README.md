@@ -19,7 +19,9 @@ drive directly to build and debug worlds from a prompt.
 ## Screenshots
 
 Real engine output, rendered headless on a software Vulkan driver (lavapipe) by
-the CI screenshot pipeline.
+the CI screenshot pipeline. Every CI scene is also checked against its look
+target (`tests/looks/`: exposure, colours, named regions and a FLIP budget
+against a blessed reference), so a drifting look fails CI.
 
 ![mountain forest](docs/screenshots/mountain-forest.png)
 

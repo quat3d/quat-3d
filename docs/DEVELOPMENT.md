@@ -457,7 +457,7 @@ success).
 | `linux-tests` | — | build, every test, terrain set calibration |
 | `linux-noeditor` | — | no-editor build (`scripts/ci-build-noeditor.sh`), GPU suite on classic descriptor sets |
 | `linux-shots` | one job, after `linux-build`, only if the PR can change a frame | three shards (`SHARD=K/3`, `scripts/ci-screenshots.sh`), as soon as `linux-build` is done; each re-renders the determinism scenes it holds |
-| `linux-screenshots` | merges the shards (`scripts/ci-screenshots-merge.sh`), uploads `linux-screenshots`, runs the capture checks | same |
+| `linux-screenshots` | merges the shards (`scripts/ci-screenshots-merge.sh`), checks the look targets (`scripts/ci-look-targets.sh`, ~15 s plus the package install), uploads `linux-screenshots`, runs the capture checks | same |
 | `linux` | the required check: sums up the jobs above | same |
 
 The shards run `linux-build`'s binaries rather than compiling the game
@@ -892,9 +892,10 @@ produced no image or failed its frame checks, any scene in
 `ci-screenshots.sh --list` without a row, and a missing results table. Only
 a scene skipped because its downloaded assets are missing passes. The frame
 checks (`scripts/check_capture.py`, per scene): no large exact-black
-rectangle (a NaN/Inf spreading through the HDR chain), the editor scenes
-must show the docked editor UI, and the night/dusk rows have ground-luma
-bounds.
+rectangle (a NaN/Inf spreading through the HDR chain) and the editor scenes
+must show the docked editor UI. Everything a scene must look like — its
+exposure, colours, regions and its distance from a blessed reference — is
+its look target (see "Look targets" below).
 
 Where the images land:
 
@@ -914,7 +915,9 @@ Where the images land:
   branch grows too large, re-root it by hand — the only force-push allowed,
   on this machine-owned branch only: check out `ci-screenshots`, `git
   checkout --orphan tmp && git commit -m "Re-root ci-screenshots"`, then
-  `git push --force origin tmp:ci-screenshots`. To read them without the browser:
+  `git push --force origin tmp:ci-screenshots` (an orphan commit of the
+  current tip keeps `looks/`, the blessed look-target references; never
+  drop that folder). To read them without the browser:
   `git fetch origin ci-screenshots && git show origin/ci-screenshots:index.md`.
 
 Scenes built from downloaded CC0 assets (the `cinematic` row) need them
@@ -929,6 +932,60 @@ manifests, the fetch script and the cooker sources). Fetching is
 Run locally: `scripts/ci-screenshots.sh build/release/game /tmp/shots`
 (`SCENES="showcase physics"` picks a subset; needs `xvfb` and
 `mesa-vulkan-drivers`).
+
+### Look targets
+
+Every CI scene has a **look target**, `tests/looks/<scene>.json` (ROADMAP
+S10, #321): what the capture must look like, not just that it rendered.
+`linux-screenshots` checks each merged capture against it with
+`scripts/ci-look-targets.sh` (one generic checker, `scripts/look_targets.py`;
+it runs on the PNGs already rendered, so it adds ~15 s plus the package
+install, not a render). A target holds:
+
+- **global bands**: mean / median / p5 / p95 luma, clipped and crushed
+  shares, RMS contrast, CIELAB chroma (saturation), noise, and the horizon
+  step (#222);
+- **regions** (rects in fractions of the frame) with bands, a mean colour
+  within a CIEDE2000 ΔE of a target, a hue range, speckle (#310), snow-white
+  share, an emitter's glow / halo / glare;
+- **relations** between two regions ("the far ridges are bluer than the near
+  slopes by at least 15 b*");
+- a **reference**: a published capture on `ci-screenshots`, pinned by its
+  SHA-256, and a FLIP budget (NVIDIA's reference implementation) against it.
+
+The format, every metric and why each hand-set band is what it is are in
+[`tests/looks/README.md`](../tests/looks/README.md). A failed look turns
+the scene's `results.tsv` row into `bad look: <check> <value> outside
+<band>`, which fails the capture checks; the step summary and each
+published run's `looks.md` list every check with its measured value and
+band, and `entry.md` gains a **Look** column.
+
+**Blessing a look change.** A PR that changes a look on purpose updates
+the scene's target in the same PR, from its own published run:
+
+```sh
+git fetch origin ci-screenshots
+python3 -m venv .venv-looks && .venv-looks/bin/pip install -r scripts/requirements-looks.txt
+.venv-looks/bin/python scripts/look_targets.py bless --run runs/pr-<N>/<short-sha> \
+    --scenes cinematic clouds-sunset        # omit --scenes for every scene
+git diff tests/looks                        # the reviewable change
+```
+
+`bless` sets every band's `value` and every region colour to the run's
+measurements and points the reference at the run; `min` / `max`
+invariants, tolerances, regions and relations stay as written, and a run
+that breaks an invariant is refused (change the invariant by hand, with a
+reason in its `note`). `--new` seeds a target for a new scene. The
+reviewer sees the new numbers in the diff and the new reference in the
+run. The publish job then copies each referenced image to
+`looks/<scene>-<sha16>.png` on `ci-screenshots`, which run retention never
+prunes. Check locally against the branch with
+`scripts/look_targets.py check --images <dir of PNGs> --refs-rev origin/ci-screenshots`,
+or run the CI step itself: `REFS_REV=origin/ci-screenshots scripts/ci-look-targets.sh <dir>`
+(the directory needs the run's `results.tsv`).
+
+Never widen a band to make an unintended change pass: find what moved it
+(see LEARNINGS, "re-derive the bands from master's current renders").
 
 ## Generated assets
 
