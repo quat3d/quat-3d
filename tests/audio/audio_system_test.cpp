@@ -108,6 +108,31 @@ TEST_F(AudioSystemTest, SourcesWithoutPlayOnStartWaitForACommand) {
     EXPECT_EQ(src.state, a::Playback::playing);
 }
 
+// Issue #280: the play cursor is read back (audio_source.state.position_s).
+TEST_F(AudioSystemTest, PlayCursorIsReadBack) {
+    const entt::entity e = make_source();
+    auto& src = r.get<s::AudioSource>(e);
+    src.play_on_start = false;
+    src.command = s::AudioCommand::play;
+    tick(true);
+    EXPECT_EQ(src.state, a::Playback::playing);
+    (void)level(0.25F); // mix a quarter second
+    tick(true);
+    EXPECT_GT(src.position_s, 0.2F);
+    EXPECT_LT(src.position_s, 0.3F);
+
+    src.command = s::AudioCommand::pause;
+    tick(true);
+    const float paused_at = src.position_s;
+    (void)level(0.1F);
+    tick(true);
+    EXPECT_FLOAT_EQ(src.position_s, paused_at) << "pause keeps the cursor";
+
+    src.command = s::AudioCommand::stop;
+    tick(true);
+    EXPECT_FLOAT_EQ(src.position_s, 0.0F) << "stop rewinds";
+}
+
 TEST_F(AudioSystemTest, EditModePreviewPlaysOnCommand) {
     const entt::entity e = make_source();
     r.get<s::AudioSource>(e).command = s::AudioCommand::play;

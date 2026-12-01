@@ -63,6 +63,25 @@ pub struct Cli {
     #[arg(long, env = "QUAT_MCP_ASSET_MAX_MB", default_value_t = 512)]
     pub asset_max_mb: u64,
 
+    /// Largest `asset_import` download (a pack zip before unpacking), in MiB.
+    #[arg(long, env = "QUAT_MCP_IMPORT_MAX_MB", default_value_t = 1024)]
+    pub import_max_mb: u64,
+
+    /// Folders `asset_import` may read local files from, separated like
+    /// PATH (default: the project root and the user's Downloads folder).
+    #[arg(long, env = "QUAT_MCP_IMPORT_ROOTS")]
+    pub import_roots: Option<String>,
+
+    /// Poly Pizza API key for `asset_import` / `asset_search`
+    /// (<https://poly.pizza/settings/api>).
+    #[arg(long, env = "QUAT_MCP_POLYPIZZA_KEY", hide_env_values = true)]
+    pub polypizza_key: Option<String>,
+
+    /// Sketchfab API token for `asset_import` downloads
+    /// (<https://sketchfab.com/settings/password>).
+    #[arg(long, env = "QUAT_MCP_SKETCHFAB_TOKEN", hide_env_values = true)]
+    pub sketchfab_token: Option<String>,
+
     /// Serve the workflow skills over the MCP skills extension
     /// (`skills/list`, `skills/get`, `skill://` resources).
     #[arg(long, env = "QUAT_MCP_SKILLS", default_value_t = true, action = ArgAction::Set)]
@@ -101,6 +120,17 @@ impl Cli {
         }
         c.api.clone_from(&self.polyhaven_api);
         c.max_bytes = self.asset_max_mb.clamp(1, 16 * 1024) * 1024 * 1024;
+        c.import_max_bytes = self.import_max_mb.clamp(1, 16 * 1024) * 1024 * 1024;
+        c.import_roots = match self.import_roots.as_deref().filter(|r| !r.is_empty()) {
+            Some(list) => std::env::split_paths(list).collect(),
+            None => [Some(c.project_root.clone()), dirs::download_dir()]
+                .into_iter()
+                .flatten()
+                .collect(),
+        };
+        let secret = |s: &Option<String>| s.clone().filter(|v| !v.trim().is_empty());
+        c.keys.poly_pizza = secret(&self.polypizza_key);
+        c.keys.sketchfab = secret(&self.sketchfab_token);
         c
     }
 

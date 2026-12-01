@@ -89,9 +89,10 @@ On Linux and Windows, the Vulkan loader and driver come from the system.
 the rest of quat-3d. The archive's copy of this file lists every Rust crate
 compiled into it, with its version and licence, followed by the crate's own
 licence files. The list is generated from `Cargo.lock` with `cargo metadata`
-(`scripts/rust-notices.py`). Most crates are MIT and/or Apache-2.0. One,
-`option-ext`, is MPL-2.0; it is used unmodified, and its source is on
-crates.io.
+(`scripts/rust-notices.py`). Most crates are MIT and/or Apache-2.0. A few
+are MPL-2.0: `option-ext`, and `cssparser`, `dtoa-short` and `selectors`,
+which `asset_import`'s HTML parser (`scraper`) uses. They are used
+unmodified, and their source is on crates.io.
 
 ## Not in the archives
 

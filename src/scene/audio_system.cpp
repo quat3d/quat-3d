@@ -124,6 +124,7 @@ void audio_system(entt::registry& registry, audio::AudioEngine& engine, float dt
         if (src.sound == audio::invalid_sound) {
             src.command = AudioCommand::none;
             src.state = audio::Playback::stopped;
+            src.position_s = 0.0F;
             continue;
         }
 
@@ -158,6 +159,7 @@ void audio_system(entt::registry& registry, audio::AudioEngine& engine, float dt
         }
         src.command = AudioCommand::none;
         src.state = engine.state(src.sound);
+        src.position_s = engine.cursor_seconds(src.sound);
     }
 }
 

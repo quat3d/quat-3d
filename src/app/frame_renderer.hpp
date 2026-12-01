@@ -67,6 +67,8 @@
 #include "engine/renderer/motion_blur_pass.hpp"
 #include "engine/renderer/motion_history.hpp"
 #include "engine/renderer/non_finite_counters.hpp"
+#include "engine/renderer/ocean_sim_pass.hpp"
+#include "engine/renderer/ocean_surface_pass.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/renderer/shadow_pass.hpp"
@@ -87,6 +89,7 @@
 #include "engine/rhi/render_graph.hpp"
 #include "engine/scene/material_override.hpp"
 #include "engine/scene/dynamic_mesh.hpp"
+#include "engine/scene/ocean.hpp"
 #include "engine/scene/season.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/weather/wind_field.hpp"
@@ -176,6 +179,7 @@ struct DeferredFrame {
     engine::renderer::WindFieldPass  wind;          // R13.1 global wind field
     engine::renderer::CloudShadowPass cloud_shadow; // R13.1 cloud shadow map
     engine::renderer::WeatherGBufferPass weather_gbuffer; // R14.1 wet ground in the GBuffer
+    engine::renderer::OceanSurfacePass ocean;       // R16.1 water surface (invalid: no ocean)
     // R20 cinematic post (optional: they need extended storage formats).
     engine::renderer::DofPass        dof;
     engine::renderer::MotionBlurPass motion_blur;
@@ -232,6 +236,9 @@ struct FrameScene {
     std::optional<engine::scene::FrameSeason> season;
     // R22.1: the world clock's sky (none without an enabled clock).
     std::optional<engine::astro::SkyState> sky;
+    // R16.1: the scene's enabled ocean (none without one, or with the
+    // render settings' ocean group off).
+    std::optional<engine::scene::OceanFrame> ocean;
 };
 
 // Everything record() draws besides the gathered scene.
@@ -481,6 +488,18 @@ private:
     // The media add_volumetrics composited this frame (none without
     // volumetrics), for the passes drawn over the composite (R27.4).
     [[nodiscard]] engine::renderer::FrameMedia frame_media() const;
+    // ---- R16.1 ocean (frame_ocean.cpp) --------------------------------------
+    // The FFT simulation's compute passes (nothing without an ocean), and the
+    // water surface over the composited HDR, writing the GBuffer depth and
+    // velocity.
+    // Failures are logged and leave the frame without water.
+    [[nodiscard]] std::optional<engine::renderer::OceanSimOutput>
+    add_ocean_simulation(engine::rhi::RenderGraph& graph, const FrameScene& fs);
+    void add_ocean_surface(engine::rhi::RenderGraph& graph, DeferredFrame& fr, const FrameScene& fs,
+                           const engine::scene::CameraMatrices& cam,
+                           const engine::renderer::OceanSimOutput& sim,
+                           const engine::renderer::GBufferTargets& gbuffer, engine::rhi::ResourceHandle hdr,
+                           const engine::renderer::IblViewSet& ibl);
     // The editor's R12 settings (defaults in headless builds).
     // R22.2.1 night sky (frame_night_sky.cpp): the exposure this frame's
     // HDR is pre-exposed with, the sky-view LUT's extra lights, and the star
@@ -572,6 +591,10 @@ private:
     // by both slots; each owns its own cross-frame state).
     std::optional<engine::renderer::HdriEnvironment> hdri_;
     std::optional<engine::renderer::SsrPass>         ssr_;
+    // R16.1: the FFT ocean's simulation (shared by both slots: its foam
+    // carries over between frames) and the wave time it last ran at.
+    std::optional<engine::renderer::OceanSimPass>    ocean_sim_;
+    std::optional<double>                            ocean_time_s_;
     HdriStatus                                       hdri_status_;
     bool hdri_was_active_ = false; // last frame lit by the HDRI (SSR history reset on change)
     // Debug NaN/Inf counters of the bloom / TAA guards (issue #45); empty
