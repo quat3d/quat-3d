@@ -32,7 +32,8 @@ enum class PackageConfig : std::uint8_t { development, shipping };
 // What a shipped file is (for tools and the build log). engine_data: the
 // engine's own runtime data (the star catalogue, ...), not the game's.
 enum class FileKind : std::uint8_t { project, scene, model, model_data, audio, script, icon,
-                                     shader, content, engine_data };
+                                     shader, content, engine_data,
+                                     terrain_set }; // a terrain texture set's file (#187)
 
 [[nodiscard]] std::string_view to_string(FileKind kind);
 

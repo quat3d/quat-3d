@@ -87,7 +87,16 @@ pub struct TerrainShapeFields {
     /// World height where snow takes over, metres (shading only: no regeneration).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snowline: Option<f64>,
+    /// The ground material (shading only): a preset name, or `{preset?, layers:[{texture,
+    /// ...}], ...}`. A layer's `texture` is a built-in set or a project texture-set folder
+    /// such as "assets/imported/ambientcg/rock023" (cooked first when needed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<serde_json::Value>,
 }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainTextureSetsParams {}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

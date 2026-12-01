@@ -57,7 +57,7 @@ impl Default for AssetConfig {
 
 /// The configured clients (or why there are none).
 pub(super) struct AssetService {
-    config: AssetConfig,
+    pub(super) config: AssetConfig,
     client: Result<PolyHaven<ReqwestHttp>, String>,
     /// `asset_import`: any public https host (sources check their own).
     importer: Result<Importer<ReqwestHttp>, String>,

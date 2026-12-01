@@ -166,6 +166,9 @@ declare -A CAPTURE_CHECKS=(
   # The peaks keep their snow caps (issue #156): master's procedural splat
   # shows ~3.5% snow-white pixels here, the regression 0.7%.
   [mountain-forest]="--near-white 0.35,0.33,0.66,0.52,0.015"
+  # Rain water stands in the foreground hollow and the grass gives way to it
+  # (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it.
+  [season-spring]="--standing-water 0.0,0.80,0.36,0.98,0.25"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")

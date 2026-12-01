@@ -8,11 +8,15 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <imgui_stdlib.h>
 
 #include "engine/terrain/material.hpp"
+#include "engine/core/utf8_path.hpp"
+#include "engine/terrain/texture_set.hpp"
 #include "ui/icons.hpp"
 #include "ui/widgets.hpp"
 
@@ -33,18 +37,55 @@ constexpr ui::EnumItem k_paint_channels[] = {
     {static_cast<int>(terrain::LayerPaint::b), "Soil (B)", "Terrain edit paint channel B"},
 };
 
-// Combo over the built-in texture sets; true when changed.
-bool texture_set_combo(const char* label, std::string& set) {
-    ui::prop_begin(label, "Built-in CC0 texture set (assets/terrain/layers.json)", false, false);
+// Combo over the built-in texture sets and the project's texture-set
+// folders (#295, scanned when the combo opens), plus a typed folder path;
+// true when changed.
+bool texture_set_combo(const char* label, std::string& set, const std::filesystem::path& root) {
+    static std::vector<std::string> project_sets;
+    static std::string              typed;
+    static std::string              state_of; // the folder `state` describes
+    static std::string              state;
+    ui::prop_begin(label,
+                   "A built-in CC0 set (assets/terrain/layers.json) or a project folder of "
+                   "PBR maps under assets/ (cooked with quat-cook --terrain-set)",
+                   false, false);
     bool changed = false;
-    if (ImGui::BeginCombo("##set", set.c_str())) {
-        for (const std::string_view name : terrain::texture_set_names) {
+    if (ImGui::BeginCombo("##set", set.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::IsWindowAppearing()) {
+            project_sets = terrain::find_project_texture_sets(root);
+            typed = terrain::is_project_texture_set(set) ? set : std::string("assets/");
+            state_of.clear();
+        }
+        const auto item = [&](const std::string& name) {
             const bool selected = name == set;
-            if (ImGui::Selectable(std::string(name).c_str(), selected)) {
-                set = std::string(name);
+            if (ImGui::Selectable(name.c_str(), selected)) {
+                set = name;
                 changed = true;
             }
             if (selected) ImGui::SetItemDefaultFocus();
+        };
+        for (const std::string_view name : terrain::texture_set_names) item(std::string(name));
+        if (!project_sets.empty()) ImGui::SeparatorText("Project");
+        for (const std::string& name : project_sets) item(name);
+        ImGui::SeparatorText("Folder");
+        ImGui::SetNextItemWidth(-1.0F);
+        if (ImGui::InputText("##folder", &typed, ImGuiInputTextFlags_EnterReturnsTrue)) {
+            if (terrain::validate_texture_set_name(typed)) {
+                set = typed;
+                changed = true;
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        if (auto ok = terrain::validate_texture_set_name(typed); !ok) {
+            ImGui::TextDisabled("%s", ok.error().message.c_str());
+        } else if (terrain::is_project_texture_set(typed)) {
+            // Reads the folder: once per typed path (and each time the combo opens).
+            if (state_of != typed) {
+                state_of = typed;
+                state = terrain::to_string(
+                    terrain::texture_set_state(root / core::path_from_utf8(typed)));
+            }
+            ImGui::TextDisabled("%s", state.c_str());
         }
         ImGui::EndCombo();
     }
@@ -85,7 +126,8 @@ void draw_rule(terrain::LayerRule& r) {
 }
 
 // One layer; returns a stack action: 0 none, 1 up, -1 down, 2 remove.
-int draw_layer(terrain::MaterialLayer& l, std::size_t index, std::size_t count) {
+int draw_layer(terrain::MaterialLayer& l, std::size_t index, std::size_t count,
+               const std::filesystem::path& root) {
     int action = 0;
     ImGui::PushID(static_cast<int>(index));
     const std::string title = std::to_string(index) + "  " + l.name +
@@ -108,7 +150,7 @@ int draw_layer(terrain::MaterialLayer& l, std::size_t index, std::size_t count) 
     }
     (void)ui::prop_end(false, false);
     (void)ui::prop_text("Name", l.name);
-    (void)texture_set_combo("Texture set", l.texture_set);
+    (void)texture_set_combo("Texture set", l.texture_set, root);
     (void)ui::prop_color3("Tint", l.tint, {.reset = glm::vec3(1.0F)});
     (void)ui::prop_float("Tile size", l.uv_scale_m,
                          {.speed = 0.05F, .min = 0.05F, .max = 1000.0F, .format = "%.2f m"});
@@ -132,7 +174,7 @@ int draw_layer(terrain::MaterialLayer& l, std::size_t index, std::size_t count) 
 
 } // namespace
 
-void draw_terrain_material(terrain::TerrainMaterial& m) {
+void draw_terrain_material(terrain::TerrainMaterial& m, const std::filesystem::path& root) {
     ui::prop_separator("Material");
     ui::prop_begin("Preset", "Replace the material with a preset", false, false);
     if (ImGui::BeginCombo("##preset", m.preset.empty() ? "custom" : m.preset.c_str())) {
@@ -174,7 +216,7 @@ void draw_terrain_material(terrain::TerrainMaterial& m) {
     std::size_t act_index = 0;
     int act = 0;
     for (std::size_t i = m.layers.size(); i-- > 0;) {
-        const int a = draw_layer(m.layers[i], i, m.layers.size());
+        const int a = draw_layer(m.layers[i], i, m.layers.size(), root);
         if (a != 0) {
             act = a;
             act_index = i;

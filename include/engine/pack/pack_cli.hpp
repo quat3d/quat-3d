@@ -41,6 +41,7 @@ struct PackOptions {
     std::optional<std::filesystem::path> quat_cook;
     std::optional<std::filesystem::path> shaders;
     std::optional<std::filesystem::path> engine_root;
+    bool terrain_sets = true; // --terrain-sets auto|off (#187)
     bool stage_only = false;
     bool smoke_test = false;
 };

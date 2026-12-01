@@ -7,9 +7,12 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use rmcp::{tool, tool_router};
 
+use serde_json::Value;
+
 use super::QuatServer;
-use super::results::{invalid_input, to_params};
-use crate::params::{TerrainGetParams, TerrainSetParams};
+use super::results::{error_result, invalid_input, json_result, to_params};
+use crate::assets::terrain_set::{cook_if_needed, project_sets};
+use crate::params::{TerrainGetParams, TerrainSetParams, TerrainTextureSetsParams};
 
 #[tool_router(router = terrain_shape_tools, vis = "pub(super)")]
 impl QuatServer {
@@ -28,7 +31,38 @@ impl QuatServer {
                  {\"fields\": {\"synthesis\": \"vista\", \"relief\": 2500}}.",
             );
         }
-        self.run("terrain.set", Some(to_params(&params.0))).await
+        // Project texture sets are cooked before the engine sees them (#295).
+        let mut cooked = Vec::new();
+        if let Some(material) = &params.0.fields.material {
+            let root = &self.assets.config.project_root;
+            for name in project_sets(material) {
+                match cook_if_needed(root, &name).await {
+                    Ok(true) => cooked.push(Value::String(name)),
+                    Ok(false) => {}
+                    Err(e) => return invalid_input(format!("terrain_set: {e}")),
+                }
+            }
+        }
+        match self.engine.call("terrain.set", Some(to_params(&params.0))).await {
+            Ok(mut v) => {
+                if !cooked.is_empty()
+                    && let Some(obj) = v.as_object_mut()
+                {
+                    obj.insert("cooked_texture_sets".to_owned(), Value::Array(cooked));
+                }
+                json_result(&v)
+            }
+            Err(e) => error_result(&e),
+        }
+    }
+
+    #[doc = include_str!("../../content/tools/terrain_texture_sets.md")]
+    #[tool]
+    async fn terrain_texture_sets(
+        &self,
+        params: Parameters<TerrainTextureSetsParams>,
+    ) -> CallToolResult {
+        self.run("terrain.texture_sets", Some(to_params(&params.0))).await
     }
 }
 
@@ -41,4 +75,5 @@ use super::policy::{Policy, read, write};
 pub(super) const POLICIES: &[Policy] = &[
     read("terrain_get", "Read terrain shape", World),
     write("terrain_set", "Set terrain shape", World, true),
+    read("terrain_texture_sets", "List terrain texture sets", World),
 ];

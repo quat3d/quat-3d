@@ -25,6 +25,10 @@ namespace engine::scene {
 class Scene;
 }
 
+namespace engine::terrain {
+struct TerrainMaterial;
+}
+
 namespace engine::remote::world {
 
 // State every handler shares. Captured by shared_ptr so the handlers own it.
@@ -153,6 +157,15 @@ struct SurfaceSample {
 [[nodiscard]] std::expected<std::filesystem::path, RpcError>
 project_path(const Context& ctx, core::JsonFields& fields, std::string_view key,
              std::string& relative);
+
+// ---- Terrain texture sets (terrain_texture_sets.cpp, #295) ---------------------
+
+// {name, builtin, state?, error?}: a set's cooked state in the project.
+[[nodiscard]] Json texture_set_json(const Context& ctx, const std::string& name);
+// Every project set the material names exists and is cooked or has valid
+// sources; the error names the layer, the set and what is missing.
+[[nodiscard]] std::expected<void, RpcError>
+check_material_texture_sets(const Context& ctx, const terrain::TerrainMaterial& material);
 
 // ---- Registration ------------------------------------------------------------
 

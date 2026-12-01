@@ -262,6 +262,7 @@ private:
     // STORAGE when the device supports it for the albedo format: the grass
     // ground cover (GrassPass) tints the ground's albedo in place.
     VkImageUsageFlags    albedo_storage_ = 0;
+    VkImageUsageFlags    material_storage_ = 0; // R14.1: the weather GBuffer pass
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       material_layout_;

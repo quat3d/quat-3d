@@ -62,8 +62,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   [`docs/volumetrics.md`](docs/volumetrics.md)
 - Weather: wind, cloud cover, rain or snow, wet ground and snow cover, set
   in the editor's Renderer panel, saved with the scene, and scriptable over
-  MCP. Wet surfaces darken and turn glossy, with puddles on flat ground; snow
-  settles on upward-facing surfaces and lowers the terrain's snowline; the
+  MCP. Wet surfaces darken and turn glossy, with puddles on flat ground (on
+  terrain they collect in hollows and drainage lines, and grass gives way to
+  them) that mirror the bank, the trees and the hills around them through
+  the screen-space reflections; snow settles on upward-facing surfaces and lowers the terrain's snowline; the
   clouds cast moving shadows (a cloud shadow map computed on the GPU). With
   accumulation on, rain soaks the ground, snow settles in the cold and melts
   in the warm, and the ground slowly dries.
@@ -153,7 +155,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   triplanar cliffs, hex-tiled stochastic texturing and distance colour;
   presets `temperate_meadow` (default), `alpine`, `desert`, `forest_floor`.
   Fetch the textures with `python3 scripts/fetch-polyhaven.py
-  assets/terrain/layers.json --cook-with build/release/quat-cook`.
+  assets/terrain/layers.json --cook-with build/release/quat-cook`. A layer
+  can also use the game's own textures: a folder of PBR maps under `assets/`,
+  cooked with `quat-cook --terrain-set <folder>` (docs/DEVELOPMENT.md).
 - Foliage: hashed alpha testing on coverage-preserving mips, resolved by TAA
   (no single-pixel leaf speckle), with matching shadow coverage.
 - Procedural terrain: seeded generation with erosion, level of detail, and
