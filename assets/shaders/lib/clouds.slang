@@ -217,8 +217,11 @@ public float3 cloud_light_irradiance(Texture2D transmittance_lut, SamplerState l
 // it is low where the low-frequency (un-eroded) density `d_lod` is thin, at
 // edges and in the crevices between billows, which the 2017 talk raises to
 // a power growing with height (soft, bright bases; defined, dark-creviced
-// tops), and low near the base, where light has had little cloud to
-// scatter through (the vertical term). Schneider applies it to all the
+// tops). The talk's second, vertical term (low near the base, where light
+// has had little cloud to scatter through) is left out: the ambient's
+// column transmittance (cloud_ambient) already darkens bases under their
+// column physically, and both together made fair-weather bases near-black
+// (#316's review). Schneider applies it to all the
 // light; here it scales only the multiple-scattering octaves (i >= 1,
 // cloud_light_scattering): the single-scattering octave stays the exact
 // Beer-Lambert term of Hillaire 2016, and the octaves, which Wrenninge et al.
@@ -229,8 +232,7 @@ public float cloud_in_scatter_probability(float h, float d_lod) {
     // The exponent is clamped to the talk's [0.5, 2] range: below h = 0.3 the
     // unclamped remap turns negative, and pow(0, negative) x 0 is NaN.
     float depth = 0.05 + pow(saturate(d_lod), lerp(0.5, 2.0, saturate((h - 0.3) / 0.55)));
-    float vertical = pow(saturate(remap(h, 0.07, 0.14, 0.1, 1.0)), 0.8);
-    return saturate(depth * vertical);
+    return saturate(depth);
 }
 
 // In-scattered radiance (per unit length, before the step integration) of
@@ -273,14 +275,18 @@ public float3 integrate_step(float3 s, float sigma_t, float dt, inout float tran
 // at doubling distances inside the shell (Schneider 2015's cone, without the
 // lateral offsets — the temporal accumulation supplies the jitter), the last
 // two cheap, plus one long-range cheap sample for the shadow of distant
-// towers. `jitter` (0..1) places each sample anywhere in its step
-// (stratified over the frames the temporal pass accumulates); each
-// sample's footprint is its step or the view sample's `footprint_km`,
-// whichever is wider. A sample stands for up to 0.8 km of path: confined to
-// the middle half of its step (as before), one that landed in a dense lump
-// did so in every frame, and the texel's sun stayed ~30x dimmer than its
-// neighbours' (optical depth 10 vs 0.1-0.4): the dark specks of #212's
-// near-cloud checker.
+// towers. Each sample sits in the middle half of its step at its own
+// offset: `jitter` (0..1) advanced along the golden-ratio sequence per
+// sample (Roberts 2018, as the march's own jitter), so each sample moves
+// through its step over the frames the temporal pass accumulates,
+// independently of the others. Each sample's footprint is its step or the
+// view sample's `footprint_km`, whichever is wider. A sample stands for up
+// to 0.8 km of path. With one shared offset fixed per texel, one that
+// landed in a dense lump did so in every frame (optical depth 10 against
+// 0.1-0.4 next to it: #212's near-cloud checker, #310); with one shared
+// offset over the whole step, the optical depth swung so far between frames
+// that the temporal blend's steady-state noise printed dark grain on near,
+// low-sun clouds (#316's review).
 public static const int CLOUD_LIGHT_SAMPLES = 6;
 
 public float cloud_light_depth(CloudLayer L, Texture3D base, Texture3D detail, Texture2D curl,
@@ -290,7 +296,7 @@ public float cloud_light_depth(CloudLayer L, Texture3D base, Texture3D detail, T
     float t = 0.0;
     float ds = 0.04 * L.shell.y; // first step: 4 % of the shell
     for (int i = 0; i < CLOUD_LIGHT_SAMPLES; ++i) {
-        float3 q = p + to_light * (t + ds * jitter);
+        float3 q = p + to_light * (t + ds * (0.25 + 0.5 * frac(jitter + float(i) * 0.6180340)));
         float lod = cloud_detail_lod(L, max(ds, footprint_km));
         tau += cloud_density(L, base, detail, curl, weather, samp, q, i >= 4, lod) * ds;
         t += ds;

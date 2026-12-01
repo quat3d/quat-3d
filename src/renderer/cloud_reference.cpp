@@ -120,11 +120,10 @@ float height_profile(float h, float type, float precip) {
 }
 
 float in_scatter_probability(float h, float d_lod) {
-    using cloud_noise::remap;
+    // The talk's depth term only (see the shader for the vertical term).
     const float depth =
         0.05F + std::pow(saturate(d_lod), mix(0.5F, 2.0F, saturate((h - 0.3F) / 0.55F)));
-    const float vertical = std::pow(saturate(remap(h, 0.07F, 0.14F, 0.1F, 1.0F)), 0.8F);
-    return saturate(depth * vertical);
+    return saturate(depth);
 }
 
 glm::vec3 integrate_step(const glm::vec3& s, float sigma_t, float dt, float& trans) {

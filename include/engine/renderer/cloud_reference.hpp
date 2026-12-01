@@ -83,7 +83,7 @@ namespace cloud_reference {
 // precipitation (which deepens the convective types only).
 [[nodiscard]] glm::vec3 type_gradient(float type);
 [[nodiscard]] float height_profile(float h, float type, float precip = 0.0F);
-// lib/clouds.slang cloud_in_scatter_probability (Nubis 2017).
+// lib/clouds.slang cloud_in_scatter_probability (Nubis 2017's depth term).
 [[nodiscard]] float in_scatter_probability(float h, float d_lod);
 
 // Hillaire 2015's step integration: returns trans x (S - S e^{-sigma dt}) /

@@ -238,11 +238,12 @@ TEST(CloudLayer, PrecipitationDeepensConvectiveTypes) {
 }
 
 TEST(CloudReference, InScatterProbabilityWeightsOnlyTheMultipleScattering) {
-    // Nubis 2017: low at thin edges (low-frequency density -> 0) and near the
-    // base, ~1 deep inside the cloud above its base.
+    // Nubis 2017's depth term: low at thin edges (low-frequency density -> 0),
+    // ~1 deep inside the cloud at any height (the base's darkening is the
+    // ambient column's, not a second height curve).
     EXPECT_LT(cr::in_scatter_probability(0.5F, 0.0F), 0.06F);
     EXPECT_GT(cr::in_scatter_probability(0.5F, 1.0F), 0.99F);
-    EXPECT_LT(cr::in_scatter_probability(0.02F, 1.0F), 0.2F);
+    EXPECT_GT(cr::in_scatter_probability(0.02F, 1.0F), 0.99F);
     EXPECT_LT(cr::in_scatter_probability(0.6F, 0.3F), cr::in_scatter_probability(0.6F, 0.6F));
     // Higher up the same thin density scatters less (sharper, darker crevices).
     EXPECT_LT(cr::in_scatter_probability(0.9F, 0.4F), cr::in_scatter_probability(0.3F, 0.4F));

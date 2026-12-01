@@ -67,8 +67,9 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
 - **Light**: energy-conserving integration of each step, a dual-lobe
   Henyey-Greenstein phase function, multiple scattering by Wrenninge's
   octaves, the multiple-scattering octaves weighted by Nubis 2017's
-  in-scatter probability (low at thin edges, in crevices and near the
-  base). The **ambient** comes from the sky above and the ground below,
+  in-scatter probability's depth term (low at thin edges and in crevices;
+  its vertical term is left out, as the ambient's column transmittance
+  already darkens the bases). The **ambient** comes from the sky above and the ground below,
   each through the cloud between the sample and the layer's top or base
   (three stratified cheap density samples up and three down give the
   optical depths; the
