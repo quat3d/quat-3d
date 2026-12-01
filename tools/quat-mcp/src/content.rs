@@ -27,6 +27,14 @@ const DOCUMENTS: &[(&str, &str)] = &[
         "asset_license",
         include_str!("../content/assets/license.md"),
     ),
+    (
+        "asset_import_license",
+        include_str!("../content/assets/import_license.md"),
+    ),
+    (
+        "asset_credits_header",
+        include_str!("../content/assets/credits_header.md"),
+    ),
 ];
 
 static TEMPLATES: LazyLock<Environment<'static>> = LazyLock::new(|| {

@@ -18,7 +18,8 @@ struct Scatter;
 
 namespace engine::editor {
 
-void draw_terrain(scene::Terrain& terrain);
+// `project_root` lists the project's terrain texture sets.
+void draw_terrain(scene::Terrain& terrain, const std::filesystem::path& project_root);
 void draw_primitive(scene::Primitive& primitive);
 // `project_root` confines the model path picker.
 void draw_instanced_mesh(entt::registry& registry, entt::entity entity, scene::InstancedMesh& mesh,

@@ -17,8 +17,9 @@ and fails, naming the source line, for any path that is neither in the list
   assets/input        the game's input action map
   assets/scripts      the game's Lua scripts
   assets/shaders      shader sources (cooked shaders ship separately)
-  assets/terrain/sets terrain texture sets: fetched by scripts/fetch-polyhaven.py,
-                      a game that uses one ships its own (docs/game-packaging.md)
+  assets/terrain/sets terrain texture sets: fetched by scripts/fetch-polyhaven.py;
+                      quat-pack stages the ones a game's scenes use (#187,
+                      docs/game-packaging.md)
   assets/scenes       the engine's demo scenes (the `game` binary only)
   assets/fonts        the editor's fonts (editor builds; quat_add_game copies them)
 

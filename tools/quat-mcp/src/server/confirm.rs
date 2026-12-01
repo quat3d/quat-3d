@@ -86,12 +86,28 @@ impl Confirmations {
     }
 
     /// Decide whether `request` for the tool of `policy` may run now.
+    /// `extra` adds server-side facts to the question's template (e.g. the
+    /// planned import's licence and size); it never binds the answer.
     pub async fn gate(
         &self,
         policy: &Policy,
         mut request: CallToolRequestParams,
         context: &RequestContext<RoleServer>,
+        extra: Option<&JsonObject>,
     ) -> Gate {
+        // Only calls with the argument that makes them act are asked about.
+        if let Some(arg) = policy.confirm_when
+            && request
+                .arguments
+                .as_ref()
+                .and_then(|a| a.get(arg))
+                .is_none_or(Value::is_null)
+        {
+            if let Some(a) = request.arguments.as_mut() {
+                a.remove(CONFIRM_ARG);
+            }
+            return Gate::Proceed(request);
+        }
         let confirmed = match request
             .arguments
             .as_mut()
@@ -137,7 +153,7 @@ impl Confirmations {
             };
         }
 
-        let question = question(policy, request.arguments.as_ref());
+        let question = question_with(policy, request.arguments.as_ref(), extra);
         if !can_elicit {
             return respond(format!(
                 "{name} needs the user's confirmation and this client cannot ask them \
@@ -264,9 +280,23 @@ fn confirm_schema(policy: &Policy) -> ElicitationSchema {
 }
 
 /// The question for the user, from `content/confirm/<tool>.md`.
+#[cfg(test)]
 #[must_use]
 pub fn question(policy: &Policy, arguments: Option<&JsonObject>) -> String {
-    let args = arguments.cloned().unwrap_or_default();
+    question_with(policy, arguments, None)
+}
+
+/// [`question`] with `extra` template variables beside the arguments.
+#[must_use]
+pub fn question_with(
+    policy: &Policy,
+    arguments: Option<&JsonObject>,
+    extra: Option<&JsonObject>,
+) -> String {
+    let mut args = arguments.cloned().unwrap_or_default();
+    if let Some(extra) = extra {
+        args.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
     content::render_str(policy.confirm.unwrap_or_default(), &args).map_or_else(
         |e| {
             tracing::error!(

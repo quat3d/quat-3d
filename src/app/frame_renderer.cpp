@@ -179,6 +179,25 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
             break;
         }
         f.cloud_shadow = std::move(*cloud_shadow);
+        // R14.1: wet ground written into the GBuffer before GTAO and SSR.
+        // It rewrites GBuffer targets as storage images; without that
+        // support surfaces stay dry (never expected on a Vulkan 1.3 device).
+        if (auto wet = engine::renderer::WeatherGBufferPass::create(device, allocator,
+                                                                    pipeline_cache, shader_dir)) {
+            f.weather_gbuffer = std::move(*wet);
+        } else if (&f == &frames_[0]) {
+            std::fprintf(stderr, "[warn] wet surfaces unavailable: %s\n",
+                         wet.error().message.c_str());
+        }
+        // R16.1: the ocean's surface (optional: without it a scene's ocean
+        // is not drawn).
+        if (auto ocean = engine::renderer::OceanSurfacePass::create(device, allocator, pipeline_cache,
+                                                                    setup_transfer, shader_dir)) {
+            f.ocean = std::move(*ocean);
+        } else if (&f == &frames_[0]) {
+            std::fprintf(stderr, "[warn] ocean surface pass unavailable: %s\n",
+                         ocean.error().message.c_str());
+        }
         // Hi-Z and GTAO are optional (they need extended storage formats):
         // without them the cascades are fitted on the CPU and there is no AO.
         if (auto hiz = engine::renderer::HiZPass::create(device, allocator, pipeline_cache,

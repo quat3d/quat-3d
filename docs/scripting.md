@@ -172,8 +172,10 @@ Every component of the engine's codec can be read and written as a Lua
 table: `transform`, `primitive`, `dynamic_mesh`, `instanced_mesh`, `scatter`, `scatter_masks`,
 `scatter_brush`, `point_light`,
 `dir_light`, `camera`, `collider`, `rigidbody`, `character`, `nav_agent`,
-`behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `audio_source`,
-`audio_listener`, `animator` (edit only) and `mesh` (read only). Field names
+`behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `ocean`, `buoyancy`,
+`audio_source`, `audio_listener`, `animator` (edit only; on an animated
+model's root, it drives every skin and animated node of the model), `mesh`
+and `model_node` (read only). Field names
 and values are exactly those of the remote API / MCP component reference
 (`scene.components`, docs/remote-control.md).
 
@@ -225,7 +227,7 @@ collider with `sensor = true`.
 | `scene.find_all(name)` | Array of every entity with that name. |
 | `scene.with_component(name)` | Array of every entity carrying that component. |
 | `scene.spawn(spec)` | Create an entity. `spec` keys: `name`, `parent` (Entity), and any component (`transform` is local to the parent). Fails without leaving anything behind when a component is wrong. |
-| `scene.spawn_model(path, spec?)` | Instantiate a `.gltf` / `.glb` (path relative to the project root, e.g. `"assets/meshes/crate.glb"`); several root nodes are grouped under one entity. `spec` as for `spawn`. Returns the root. |
+| `scene.spawn_model(path, spec?)` | Instantiate a `.gltf` / `.glb` (path relative to the project root, e.g. `"assets/meshes/crate.glb"`); several root nodes are grouped under one entity. `spec` as for `spawn`. Returns the root, which carries the `animator` of an animated model (`root:get("animator").clips` lists its clips; `root:set("animator", {clip = "Run"})` switches every part of the model). |
 | `scene.clone(e)` | Copy `e` and its children (a prefab-style duplicate), as a sibling. Physics bodies, sounds and scripts of the copy start fresh. |
 | `scene.destroy(e)` | Same as `e:destroy()`. |
 | `scene.count()` | Number of entities. |
@@ -383,6 +385,26 @@ The scene's weather (R13.1, R13.2): the same surface as the remote
 ```lua
 -- A storm rolls in over a minute when the player reaches the gate.
 weather.set({ precipitation = 0.95, cloud_cover = 1, wind_speed = 16, lightning = 0.7 }, 60)
+```
+
+## `ocean`
+
+The scene's FFT ocean (R16.1): the same surface as the remote `ocean.*`
+methods ([`remote-control.md`](remote-control.md#ocean-roadmap-r161)).
+Bodies with a `buoyancy` component float on it.
+
+| Call | Returns |
+|---|---|
+| `ocean.get()` | The ocean's fields plus `in_scene`, `sea_level`, `time_s`, `effective_wind_speed`, `significant_height_m`, `peak_period_s`. |
+| `ocean.set{...}` | Merge ocean fields (creating the ocean if needed), e.g. `{wind_from_weather = false, wind_speed = 15, sea_level = -1}`. Bad fields raise an error and change nothing. Returns `ocean.get()`. |
+| `ocean.height(x, z)` | The water surface's world y there, from the CPU wave model buoyancy uses. |
+
+```lua
+-- Keep a buoy on the water.
+function on_update(self, dt)
+    local p = self:position()
+    self:set_position(vec3(p.x, ocean.height(p.x, p.z), p.z))
+end
 ```
 
 ## `geometry`

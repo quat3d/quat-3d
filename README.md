@@ -62,8 +62,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   [`docs/volumetrics.md`](docs/volumetrics.md)
 - Weather: wind, cloud cover, rain or snow, wet ground and snow cover, set
   in the editor's Renderer panel, saved with the scene, and scriptable over
-  MCP. Wet surfaces darken and turn glossy, with puddles on flat ground; snow
-  settles on upward-facing surfaces and lowers the terrain's snowline; the
+  MCP. Wet surfaces darken and turn glossy, with puddles on flat ground (on
+  terrain they collect in hollows and drainage lines, and grass gives way to
+  them) that mirror the bank, the trees and the hills around them through
+  the screen-space reflections; snow settles on upward-facing surfaces and lowers the terrain's snowline; the
   clouds cast moving shadows (a cloud shadow map computed on the GPU). With
   accumulation on, rain soaks the ground, snow settles in the cold and melts
   in the warm, and the ground slowly dries.
@@ -128,7 +130,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Compressed meshes: glTF `EXT_meshopt_compression` and `KHR_mesh_quantization`
 
 **Animation**
-- Skeletal animation from glTF files, skinned on the GPU
+- Skeletal animation from glTF files, skinned on the GPU, for any joint
+  hierarchy (scaled or rotated armatures, several root joints, nodes between
+  joints) as the glTF spec defines it
+- Node animation: one animator per model plays its clips on skins, rigid
+  parts and animated nodes alike, so props parented under a bone follow it;
+  LINEAR, STEP and CUBICSPLINE keys
 - Blending between clips, additive layers, and a state machine
 - Inertialized transitions (Gears of War style): switching clips evaluates
   only the new clip while the old pose's offset decays smoothly; crossfades
@@ -145,7 +152,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   triplanar cliffs, hex-tiled stochastic texturing and distance colour;
   presets `temperate_meadow` (default), `alpine`, `desert`, `forest_floor`.
   Fetch the textures with `python3 scripts/fetch-polyhaven.py
-  assets/terrain/layers.json --cook-with build/release/quat-cook`.
+  assets/terrain/layers.json --cook-with build/release/quat-cook`. A layer
+  can also use the game's own textures: a folder of PBR maps under `assets/`,
+  cooked with `quat-cook --terrain-set <folder>` (docs/DEVELOPMENT.md).
 - Foliage: hashed alpha testing on coverage-preserving mips, resolved by TAA
   (no single-pixel leaf speckle), with matching shadow coverage.
 - Procedural terrain: seeded generation with erosion, level of detail, and
@@ -182,6 +191,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   lightning, flashes that light the scene and thunder; a rain-occlusion map
   keeps everything under roofs and trees dry; weather changes can ease in
   over time (`weather.set` with `transition_s`, Lua `weather.set`)
+- An open ocean: FFT waves from a JONSWAP sea state (wind from the weather,
+  fetch, depth, swell) simulated on the GPU in three cascades, with
+  whitecaps, sun glitter, sky and screen-space reflections, the colour of
+  the water column over what lies beneath, and light through thin crests;
+  boats and crates float on it (`buoyancy` component) through a deterministic
+  CPU model of the same waves (`ocean.set`, Lua `ocean`, MCP `ocean_set`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity
@@ -655,6 +670,11 @@ For world building it reports entity bounds, sets models down on terrain or
 colliders (`world_place_on_ground`), takes screenshots from any camera without
 moving yours, and searches and downloads CC0 models from Poly Haven
 (`asset_search` / `asset_fetch`, into the gitignored `assets/meshes/polyhaven/`).
+`asset_import` imports models, textures, HDRIs and audio from Poly Haven,
+ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https
+link or a local file (such as a KayKit zip from itch.io). It checks the
+licence, validates the files, and records provenance and credits
+(`tools/quat-mcp/README.md`, "Importing assets").
 Physics in a running game: read and set body velocities, push
 bodies with impulses and forces, change the scene's gravity, query every hit
 along a ray, overlaps and shape casts, follow a feed of contact and trigger

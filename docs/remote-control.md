@@ -285,8 +285,12 @@ Details the contract leaves open, as implemented:
   frame's `keyboard_blocked` (`pointer_blocked`) is cleared, so editor UI
   focus does not swallow it. Names are those of [`input.md`](input.md).
   **`asset.spawn_model`**: a model with several root nodes is grouped under a
-  new entity (named `name`, else the file stem) when `name`, `parent` or
-  `components` are given, so they apply to the model as a whole.
+  new entity (named `name`, else the file stem) when it is animated or when
+  `name`, `parent` or `components` are given, so they apply to the model as a
+  whole. An animated model has one `animator`, on its root: it plays the
+  clips on every skin and every animated node of the model (rigid parts,
+  bones that carry attachments), and the result names it (`animator`) and
+  its `clips`.
 - **`sim.play` / `sim.stop`** toggle play mode (the transition runs later
   that frame), in the editor and in the non-editor game alike (which starts
   playing for a `QUAT_SCENE` / `QUAT_PLAY` run); `unavailable` in the physics
@@ -410,20 +414,27 @@ shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 `gpu` picks the generator of the next tile), `net_replicated`,
 `fog_volume` (a local fog volume placed by the transform: `shape` box/ellipsoid,
 `density` 0..1 /m, `albedo`, `edge_fade` 0..1, `height_falloff` 0..20),
+`ocean` (the scene's FFT ocean, one per scene; see "Ocean" below),
+`buoyancy` (floats the entity's dynamic rigid body on the ocean: `half_extents`,
+`samples` 1..8, `drag` 0..50 /s, `volume_scale` 0..4),
 `audio_source` (`clip`: a project-relative file — absolute paths, `..`
 escapes, symlinks leading out of the project and non-regular files are
 refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
 `bus`: master/music/sfx/ui/ambience, `volume`,
 `pitch`, `loop`, `play_on_start`, `spatial`, `min_distance`, `max_distance`,
-`rolloff`, `doppler`, plus write-only `command`: play/stop/pause/resume),
+`rolloff`, `doppler`, plus write-only `command`: play/stop/pause/resume and
+read-only `state`: `{playing, paused, position_s}` — reported by `scene.get`,
+ignored when written, left out of scene files),
 `audio_listener` (`active`), `script` (`path` relative to `assets/scripts/`,
 `enabled`, `properties`: `{name: number | bool | string | [x,y,z]}`, merged
 per name, `null` removes one; see [scripting.md](scripting.md)), `animator`
-(edit only: `clip` switches by name among read-only `clips`, `blend`
-inertialize/crossfade, `blend_time`, `time`, `speed`, `looping`), `foot_ik`
-(`enabled`, `pelvis` / `left_foot` / `right_foot` joint names, empty = auto,
+(edit only, on an animated model's root: `clip` switches by name among
+read-only `clips`, `blend` inertialize/crossfade, `blend_time`, `time`,
+`speed`, `looping`), `foot_ik` (on a skinned entity or the model root:
+`enabled`, `pelvis` / `left_foot` / `right_foot` joint names, empty = auto,
 `ray_up`, `ray_down`, `max_adjust`, `max_foot_angle`, `smoothing`), `mesh`
-(read only). Updates merge: omitted fields keep their
+(read only), `model_node` (read only: `gltf`, `node`, `model_root`, the
+glTF node an entity was spawned from). Updates merge: omitted fields keep their
 values. Unknown fields are errors (they name the known fields).
 
 | Method | Params | Result |
@@ -444,6 +455,7 @@ values. Unknown fields are errors (they name the known fields).
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
 | `terrain.status` | — | `{present, entity, streaming, generating, tiles_loaded, tiles_wanted, anchor, tile_size, bounds:{min,max} \| null}` (`{present:false}` without terrain) |
 | `terrain.get` / `terrain.set` | — / `{fields}` | see [Terrain shape](#terrain-shape-roadmap-r261) |
+| `terrain.texture_sets` | — | `{builtin:[names], project:[{name, builtin, state, error?}]}`; see [Terrain shape](#terrain-shape-roadmap-r261) |
 | `world.place_on_ground` | `{entity, at?:[x,z], align_to_normal?=false, max_tilt_deg?=30, offset?=0}` | `{id, position, world_bounds, moved_y, tilt_deg, surface:{kind, entity, y, normal} \| null}` |
 | `camera.get` | — | `{position, yaw_deg, pitch_deg, fov_deg, near, far, near_auto, far_auto, lens: {aperture_f, shutter_s, iso, sensor_height_mm, focal_length_mm, focus_distance_m}}` |
 | `camera.set` | `{position?, look_at?, yaw_deg?, pitch_deg?, fov_deg?, near?, far?, cut?, lens?}` (`lens` merges: omitted fields keep their values) | `camera.get` result |
@@ -467,10 +479,12 @@ values. Unknown fields are errors (they name the known fields).
 | `input.inject_device` | `{device: keyboard\|mouse\|gamepad, key? \| button? \| axis?, value?, frames?=1}` or `{clear:true, device?}` | `{device, key\|button\|axis, value, frames, active}` or `{cleared, active, device?}`; raw device input, see below |
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |
 | `input.context` | `{push: name}` or `{pop: name}` | `{contexts, stack}` |
+| `editor.selection.get` | — | `{entity: id \| null, name?}`: what the person has selected in the editor (editor builds only; elsewhere `unavailable` "unavailable in this build") |
+| `editor.select` | `{entity: id \| name \| null, frame?=false}` | `{entity, name?, camera?}`: selects it (null deselects); `frame` moves the viewport camera as `camera.frame` does and returns it; a camera that cannot move fails the call and keeps the old selection (editor builds only) |
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}}` | `{mime:"image/png", width, height, data:<base64>}` |
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
-| `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids]}` |
+| `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
 | `sim.play` / `sim.stop` | — | `{playing}` |
 | `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}` |
 | `nav.bake` | — | `{polygons}` |
@@ -628,6 +642,7 @@ Settings groups (the renderer implements exactly these):
 | `contact_shadows` | `enabled`, `length` [0.01, 4] m, `steps` integer [2, 64], `thickness` [0.01, 4] m, `intensity` [0, 1] |
 | `ibl` | `intensity` [0, 4] — scales image-based ambient light and reflections |
 | `clouds` | as `environment.*`: `enabled`, `coverage` [0, 1], `density` [0, 128] /km, `bottom_km` [0.2, 15], `thickness_km` [0.2, 10], `size_km` [1, 80], `detail` [0, 1], `wind_speed` [0, 100] m/s, `wind_dir_deg` [-180, 180], `shadows` (with weather: clouds shadow the sun on the ground). While the scene has a weather, its `cloud_cover` replaces `coverage` and its wind drives the drift |
+| `ocean` | how the scene's FFT ocean is drawn (R16.1; its sea state is the `ocean` component): `enabled`, `reflections` (screen-space reflections of the scene on the water; off = sky only), `view_distance_m` [500, 100000] (the farthest water drawn), `grid_m` [0.05, 4] (finest vertex spacing near the camera) |
 | `night_sky` | `stars` (the bright star catalogue over the world clock's sky; needs an enabled world clock and the atmosphere sky), `scintillation` [0, 4] (twinkle strength, growing toward the horizon; 0 = steady) |
 | `dof` | depth of field from the active camera's lens (`camera` component: `aperture_f`, `focal_length_mm`, `focus_distance_m`, `sensor_height_mm`): `enabled` (default off), `max_radius_px` [4, 64], `rings` integer [2, 6] |
 | `motion_blur` | `enabled` (default off), `max_radius_px` [8, 64] (also the tile size), `samples` integer [4, 32], `scale` [0, 2] × the camera's shutter fraction (`shutter_s` / frame time, at most 1) |
@@ -700,7 +715,7 @@ Fields:
 | `precipitation` | [0, 1] | 0 dry, 1 downpour or blizzard |
 | `precipitation_type` | `"rain"` \| `"snow"` | what falls; near freezing (about -2..+6 C) the other phase mixes in (sleet, Dai 2008) |
 | `lightning` | [0, 1] | thunderstorm activity: 1 = about 12 strikes a minute within 4 km |
-| `wetness` | [0, 1] | surface wetness; puddles on flat ground from about 0.55 |
+| `wetness` | [0, 1] | surface wetness; puddles on flat ground from about 0.55 (on terrain they collect in hollows and drainage lines first, and grass gives way to them) |
 | `snow` | [0, 1] | snow lying on upward-facing surfaces |
 | `temperature_c` | [-40, 45] C | snow settles at or below 1 C and melts above 0 C |
 | `accumulate` | bool | let rain, snowfall, melt and drying evolve `wetness` / `snow` over simulated time |
@@ -767,6 +782,18 @@ The synthesis itself is described in [`terrain-synthesis.md`](terrain-synthesis.
 |---|---|---|
 | `terrain.get` | — | `{present, entity, regenerating, terrain:{...}}`, or `{present:false}` |
 | `terrain.set` | `{fields:{...}}` (non-empty) | `{entity, regenerating, terrain:{...}}`; `not_found` without terrain, `invalid_params` naming the field |
+| `terrain.texture_sets` | — | `{builtin:[names], project:[{name, builtin, state: cooked\|stale\|uncooked, error?}]}` |
+
+A `material` layer's `texture` is a built-in set or a project texture-set
+folder under `assets/` (issue #295; `engine/terrain/texture_set.hpp` has
+the layout). `terrain.set` refuses a folder that is not in the project, or
+one whose maps are neither cooked nor valid sources. The error names the layer,
+the set and the missing map. An uncooked folder is accepted, and its layer draws
+untextured until `quat-cook --terrain-set <folder>` runs. The MCP
+`terrain_set` tool runs the cook itself before sending the call.
+`terrain.texture_sets` lists the built-in names and the project folders
+that hold a `terrain_set.json`, cooked maps, or images named like an albedo
+and a normal map (a fresh `asset_import`).
 
 Vista fields (`"synthesis": "vista"`):
 
@@ -1135,6 +1162,17 @@ when everything verified, next to `LICENSE.md` (CC0, authors, source) and
 cooked to `<id>.glb`. The folder is gitignored. The engine then loads the
 files through `asset.spawn_model` / `instanced_mesh` like any other model.
 
+`asset_import` (#293) is the general path. It imports from Poly Haven, ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https URL, or a local file. It works in two calls: a `preview` that resolves the asset and writes nothing, then an import of the returned `plan`, which the user confirms. The confirmation question names the licence and size.
+
+Code layout (`tools/quat-mcp/src/assets/`):
+- `sources/`: one adapter per site.
+- `import/`: the staged import, with provenance and credits.
+- `archive.rs`: zip unpacking with zip-slip, symlink, size, entry-count and extension checks.
+- `validate/`: glTF bounds, image decoding, and HDR/EXR/KTX2/audio headers.
+- `license.rs`: SPDX licences and refusals.
+
+`tools/quat-mcp/README.md` ("Importing assets") lists the sources and the keys they need. As with `asset_fetch`, the engine only ever loads files that are already in the project.
+
 ## Physics control (ROADMAP A10.1)
 
 Runtime control of the simulation. The engine side is
@@ -1482,6 +1520,32 @@ time of day). Weather presets follow the season: `showers` and `storm` fall
 as snow when Dai's (2008) snow fraction at the current temperature is at
 least one half; `rain` raises the temperature to at least +2 °C and `snow`
 lowers it to at most −1 °C.
+
+## Ocean (ROADMAP R16.1)
+
+The scene's FFT ocean (one per scene, the `ocean` component): a JONSWAP sea
+(Horvath 2015) evolved and transformed on the GPU for rendering, and by a
+deterministic CPU reference that floats bodies carrying `buoyancy` (sampled
+before every 1/120 s physics tick). The ocean entity's world height is the
+sea level.
+
+Fields: `enabled`; sea state `wind_from_weather` (true: the scene weather's
+10 m wind, quantised to 0.25 m/s and 1°), `wind_speed` (0..40 m/s),
+`wind_dir_deg` (heading the wind blows toward, +X toward +Z), `fetch_km`
+(0.1..2000; capped where the sea is fully developed), `depth_m` (0.5..10000),
+`peak_enhancement` (1..7), `swell` (0..1), `amplitude` (0..4), `choppiness`
+(0..2), `seed`; grid `resolution` (64, 128, 256) and `cascade_m` (three
+decreasing patch sizes; each at most resolution / 12 times the next); look
+`absorption` / `scattering` ([r, g, b] per metre, 0..10), `subsurface`
+(0..4), `foam` (0..4), `foam_decay_s` (0.05..30), `roughness` (0..0.5);
+physics `density_kg_m3` (1..5000) and `physics_cascades` (1..3: buoyancy
+samples the longest waves, by default leaving out the centimetre cascade).
+
+| Method | Params | Result |
+|---|---|---|
+| `ocean.get` | `{}` | ocean fields + `in_scene`, `entity`, `sea_level`, `time_s` (the wave clock; repeats every 256 s), `effective_wind_speed`, `effective_wind_dir_deg`, `significant_height_m`, `peak_period_s` |
+| `ocean.set` | any ocean field, plus `sea_level` (world y) | `ocean.get` result; creates the ocean; all or nothing |
+| `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
 
 ## Errors
 

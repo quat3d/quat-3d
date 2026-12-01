@@ -14,7 +14,12 @@ use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
 
-const PROFILE_TOOLS: [&str; 3] = ["profile_frame", "profile_capture", "profile_counters"];
+const PROFILE_TOOLS: [&str; 4] = [
+    "profile_frame",
+    "profile_capture",
+    "profile_counters",
+    "profile_reset",
+];
 
 fn summary(id: u64) -> Value {
     json!({
@@ -70,6 +75,7 @@ fn profile_handler(
             "frame": 900, "counters": {"draws": 12, "triangles": 3400},
             "gpu_memory": null, "entities": {"total": 5}
         })),
+        "profile.reset" => Action::Reply(json!({"reset": true, "frame": 901})),
         _ => Action::Error(-32601, format!("unknown method '{method}'")),
     }
 }
@@ -237,6 +243,20 @@ async fn profile_counters_calls_the_engine_without_params() {
     assert_eq!(
         engine.methods().last().map(String::as_str),
         Some("profile.counters")
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn profile_reset_calls_the_engine_without_params() {
+    let engine = MockEngine::start(None, profile_handler(1)).await;
+    let client = connect(&engine.addr_string()).await;
+    let r = call(&client, "profile_reset", json!({})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("\"reset\":true"), "{}", text(&r));
+    assert_eq!(
+        engine.methods().last().map(String::as_str),
+        Some("profile.reset")
     );
     client.cancel().await.unwrap();
 }

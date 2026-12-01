@@ -12,8 +12,9 @@ struct ComponentInspector<scene::Terrain> {
     static constexpr const char* codec = "terrain";
     static constexpr const char* icon = icon::mountain;
     static constexpr bool property_grid = true;
-    static void draw(entt::registry&, entt::entity, scene::Terrain& terrain) {
-        draw_terrain(terrain);
+    static void draw(entt::registry&, entt::entity, scene::Terrain& terrain,
+                     const panels::InspectorState& state) {
+        draw_terrain(terrain, state.project_root);
     }
 };
 

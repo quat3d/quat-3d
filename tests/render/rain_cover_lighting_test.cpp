@@ -24,6 +24,7 @@
 #include "engine/renderer/lighting_pass.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/rain_occlusion_pass.hpp"
+#include "engine/renderer/weather_gbuffer_pass.hpp"
 #include "engine/renderer/weather_surfaces.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "support/expect_ok.hpp"
@@ -110,6 +111,8 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const Scene& s
     if (!mesh_pass) return std::unexpected(mesh_pass.error());
     auto lighting = r::LightingPass::create(g.device, g.allocator, g.cache, g.shader_dir);
     if (!lighting) return std::unexpected(lighting.error());
+    auto wet = r::WeatherGBufferPass::create(g.device, g.allocator, g.cache, g.shader_dir);
+    if (!wet) return std::unexpected(wet.error());
     auto occlusion = r::RainOcclusionPass::create(g.device, g.allocator, g.cache, g.shader_dir, 1);
     if (!occlusion) return std::unexpected(occlusion.error());
 
@@ -159,6 +162,15 @@ std::expected<HostImage, Error> render(quat::test::GpuContext& g, const Scene& s
     const r::DrawItem item{&*seen, &*material, glm::mat4(1.0F)};
     auto targets = mesh_pass->add_to_graph(graph, k_extent, vp, {&item, 1});
     if (!targets) return std::unexpected(targets.error());
+    // Wet ground into the GBuffer first, as the frame does (R14.1).
+    const r::WeatherGBufferInputs wet_in{.weather = sc.weather,
+                                         .precipitation = tuning.precipitation,
+                                         .inv_view_proj = glm::inverse(vp),
+                                         .camera_pos = sc.camera,
+                                         .extent = k_extent};
+    auto water = wet->add_to_graph(graph, *targets, wet_in);
+    if (!water) return std::unexpected(water.error());
+    tuning.standing_water = *water;
     auto hdr = lighting->add_to_graph(graph, *targets, k_extent, light, glm::inverse(vp), sc.camera,
                                       {}, {}, false, {}, VK_NULL_HANDLE, VK_NULL_HANDLE,
                                       tuning);

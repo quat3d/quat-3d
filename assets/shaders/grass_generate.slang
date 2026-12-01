@@ -5,7 +5,8 @@
 // frustum exits before touching memory. Each surviving cell hashes its world
 // cell index (blades never move with the camera), pulls its root toward its
 // clump centre (grass v2), samples the terrain height and normal, applies
-// the slope / height limits, the distance LOD and the pixel-footprint LOD
+// the slope / height limits, standing water (R14.1: blades give way where the
+// lighting pass draws puddles), the distance LOD and the pixel-footprint LOD
 // (density thinning with a height fade before a blade drops out, survivors
 // widened to keep coverage), tests the blade's bounding sphere against the
 // frustum, records the ground's albedo under the root (root tint), and
@@ -32,6 +33,14 @@ import grass_common;
 [[vk::binding(11)]] Texture2D                   g_paint1;
 [[vk::binding(12)]] Texture2D                   g_paint2;
 [[vk::binding(13)]] Texture2D                   g_paint3;
+// The height tiles' surface attributes (R26.1): standing water (R14.1).
+[[vk::binding(14)]] Texture2D                   g_attr0;
+[[vk::binding(15)]] Texture2D                   g_attr1;
+[[vk::binding(16)]] Texture2D                   g_attr2;
+[[vk::binding(17)]] Texture2D                   g_attr3;
+// The rain-occlusion map (R13.2; read when water.y > 0.5): covered ground
+// holds no water.
+[[vk::binding(18)]] Texture2D<float>            g_rain_occlusion;
 
 static const uint TILE = 8;
 
@@ -153,9 +162,14 @@ void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID,
             blade.root.y = ground_y;
             dist = length(blade.root - cam);
             const float footprint = grass_footprint_keep(g_params, dist);
-            const float fade = grass_blade_fade(
-                grass_keep(g_params, dist) * grass_ground_keep(g_params, n.y, mask) * footprint,
-                threshold);
+            // Blades give way to standing water (R14.1, #255).
+            const float water =
+                grass_water_keep_at(g_params, g_attr0, g_attr1, g_attr2, g_attr3,
+                                    g_rain_occlusion, g_sampler, blade.root, n);
+            const float fade = grass_blade_fade(grass_keep(g_params, dist) *
+                                                    grass_ground_keep(g_params, n.y, mask) *
+                                                    water * footprint,
+                                                threshold);
             if (fade > 0.0) {
                 placed = true;
                 const BladeShape shape = blade_shape(g_params, hash, clump_hash);

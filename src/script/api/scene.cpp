@@ -67,6 +67,10 @@ constexpr std::size_t k_max_clone_entities = 4096;
         const scene::MeshSource value = *ms;
         r.emplace_or_replace<scene::MeshSource>(copy, value);
     }
+    if (const auto* mn = r.try_get<scene::ModelNode>(source)) { // animation reaches it by node
+        const scene::ModelNode value = *mn;
+        r.emplace_or_replace<scene::ModelNode>(copy, value);
+    }
     if (const auto* sk = r.try_get<scene::SkinnedMesh>(source)) {
         const scene::SkinnedMesh value = *sk;
         r.emplace_or_replace<scene::SkinnedMesh>(copy, value);

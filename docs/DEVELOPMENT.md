@@ -359,6 +359,37 @@ Without them the terrain still renders: each layer falls back to its tinted
 mean colour with procedural detail. CI fetches and caches them with the
 showcase assets.
 
+**Project texture sets** (#295): a game can use its own ground textures. A
+material layer's `texture` then names a folder under the project's `assets/`
+instead of a built-in set, for example `"assets/imported/ambientcg/rock023"`.
+The folder holds the source maps as PNG or JPEG. The albedo and normal maps
+are required; ARM, or roughness and AO, and height are optional. Maps are
+found by the role word at the end of the file name, after any resolution or
+format word, as asset sites name them (`_diff`, `_color`, `_nor_gl`,
+`_NormalGL`, `_NormalDX`, `_arm`, `_rough`, `_ao`, `_disp`, ...), which is
+the layout `asset_import` writes. Words of the asset's own name do not count
+(`rough_concrete_diff_1k.jpg` is an albedo map). Poly Haven's combined
+`_rough_ao_` map is not used, and neither are separate roughness and AO maps
+when an ARM map is present. Map files may not be links out of the folder. An optional `terrain_set.json` sets
+`size` (default 1024), `albedo_luminance` and `max_saturation` (the
+calibration fields of `layers.json`), `normal` (`opengl` or `directx`) and
+`maps` (explicit file names). Cook it in place:
+
+```sh
+build/release/quat-cook --terrain-set assets/imported/ambientcg/rock023
+```
+
+This writes `albedo.ktx2`, `normal.ktx2` and `packed.ktx2` next to the
+sources, and a `cook-stamp` that records the cook version, the settings and
+each input's name, size and time. The set is stale when any of these
+changes, for example after an edited `terrain_set.json`, a replaced map
+(even one with an older time) or a new engine cook version.
+`quat-cook --terrain-set <folder> --check` prints the state. The MCP
+`terrain_set` tool cooks a set that is new or stale before it applies the
+material, and a running engine reloads a set within a second of its cooked
+files changing. Errors name the set and the map: a missing or ambiguous map,
+a bad `terrain_set.json` field, or a file over the size cap.
+
 At load the engine picks the transcode target from what the device samples
 (`rhi::TextureCaps`, enabled at device creation):
 

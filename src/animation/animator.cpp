@@ -28,12 +28,13 @@ glm::mat4 joint_matrix(const JointPose& p) {
 
 std::vector<glm::mat4> pose_world_matrices(const SkeletonAsset& skeleton,
                                            std::span<const JointPose> pose,
-                                           const glm::mat4& root_transform) {
+                                           const glm::mat4& root_transform,
+                                           std::span<const glm::mat4> offsets) {
     std::vector<glm::mat4> local(pose.size());
     for (std::size_t i = 0; i < pose.size(); ++i) {
         local[i] = joint_matrix(pose[i]);
     }
-    return compute_world_matrices(skeleton, local, root_transform);
+    return compute_world_matrices(skeleton, local, root_transform, offsets);
 }
 
 std::vector<JointPose> bind_pose(const SkeletonAsset& skeleton) {
@@ -72,21 +73,23 @@ std::vector<JointPose> sample_local_pose(const SkeletonAsset& skeleton, const An
             ch.sampler >= clip.samplers.size()) {
             continue;
         }
-        const std::size_t j = it->second;
-        const AnimSampler& s = clip.samplers[ch.sampler];
-        switch (ch.path) {
-        case AnimPath::translation:
-            pose[j].translation = s.sample_vec3(time);
-            break;
-        case AnimPath::rotation:
-            pose[j].rotation = s.sample_quat(time);
-            break;
-        case AnimPath::scale:
-            pose[j].scale = s.sample_vec3(time);
-            break;
-        }
+        apply_channel(clip.samplers[ch.sampler], ch.path, time, pose[it->second]);
     }
     return pose;
+}
+
+void apply_channel(const AnimSampler& sampler, AnimPath path, float time, JointPose& pose) {
+    switch (path) {
+    case AnimPath::translation:
+        pose.translation = sampler.sample_vec3(time);
+        break;
+    case AnimPath::rotation:
+        pose.rotation = sampler.sample_quat(time);
+        break;
+    case AnimPath::scale:
+        pose.scale = sampler.sample_vec3(time);
+        break;
+    }
 }
 
 std::vector<JointPose> blend_poses(const std::vector<JointPose>& a, const std::vector<JointPose>& b,
@@ -125,8 +128,10 @@ std::vector<JointPose> apply_additive(const std::vector<JointPose>& base,
 
 std::vector<glm::mat4> pose_skinning_matrices(const SkeletonAsset& skeleton,
                                               const std::vector<JointPose>& pose,
-                                              const glm::mat4& root_transform) {
-    const std::vector<glm::mat4> world = pose_world_matrices(skeleton, pose, root_transform);
+                                              const glm::mat4& root_transform,
+                                              std::span<const glm::mat4> offsets) {
+    const std::vector<glm::mat4> world =
+        pose_world_matrices(skeleton, pose, root_transform, offsets);
     std::vector<glm::mat4> out(skeleton.joints.size());
     for (std::size_t i = 0; i < skeleton.joints.size(); ++i) {
         out[i] = world[i] * skeleton.joints[i].inverse_bind;

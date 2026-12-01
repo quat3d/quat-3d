@@ -31,7 +31,7 @@ void merge_point(asset::Aabb& into, const glm::vec3& p);
 
 // What `e` itself draws, in its own local (model) space: the space its
 // Transform::world maps to the world. Skinned meshes are placed through their
-// armature (SkinnedMesh::root_transform), as the renderer does. nullopt when
+// joints' bind pose, as the renderer places them. nullopt when
 // the entity draws nothing yet (no drawable component, a mesh still loading,
 // an instanced glTF model not resolved, no instances).
 [[nodiscard]] std::optional<asset::Aabb> local_draw_bounds(const entt::registry& registry,

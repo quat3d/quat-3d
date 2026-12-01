@@ -60,3 +60,43 @@ TEST(AnimClip, ShortOutputClampsToTheLastValue) {
 }
 
 } // namespace
+
+namespace {
+
+// CUBICSPLINE: cubic Hermite through the values with the file's tangents
+// (glTF 2.0 Appendix C), not a straight line between them.
+TEST(AnimClip, CubicSplineFollowsTheHermiteCurve) {
+    AnimSampler s;
+    s.interpolation = Interpolation::cubic_spline;
+    s.input = {0.0F, 2.0F};
+    s.output = {{0, 0, 0, 0}, {1, 0, 0, 0}};
+    s.in_tangents = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+    s.out_tangents = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+    // Flat tangents: smoothstep 3f^2 - 2f^3 between the values.
+    for (const float f : {0.25F, 0.5F, 0.75F}) {
+        EXPECT_VEC_NEAR(s.sample_vec3(2.0F * f), glm::vec3(3 * f * f - 2 * f * f * f, 0, 0), 1e-5F);
+    }
+    // Tangents are per second, scaled by the key spacing: an out-tangent of
+    // 1/s over 2 s adds 2 * (f^3 - 2f^2 + f) at fraction f.
+    s.out_tangents[0] = {1, 0, 0, 0};
+    const float f = 0.25F;
+    EXPECT_VEC_NEAR(s.sample_vec3(0.5F),
+                    glm::vec3(3 * f * f - 2 * f * f * f + 2.0F * (f * f * f - 2 * f * f + f), 0, 0),
+                    1e-5F);
+    // Keys are hit exactly.
+    EXPECT_VEC_NEAR(s.sample_vec3(2.0F), glm::vec3(1, 0, 0), 1e-6F);
+}
+
+TEST(AnimClip, CubicSplineRotationIsNormalized) {
+    AnimSampler s;
+    s.interpolation = Interpolation::cubic_spline;
+    s.input = {0.0F, 1.0F};
+    s.output = {{0, 0, 0, 1}, {0, 0.70710678F, 0, 0.70710678F}};
+    s.in_tangents = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+    s.out_tangents = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+    const glm::quat q = s.sample_quat(0.5F);
+    EXPECT_NEAR(glm::length(glm::vec4(q.x, q.y, q.z, q.w)), 1.0F, 1e-5F);
+    EXPECT_GT(q.y, 0.0F);
+}
+
+} // namespace

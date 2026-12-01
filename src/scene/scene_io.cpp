@@ -56,7 +56,7 @@ constexpr int k_scene_version = 2;
 // Entity-level keys handled by scene_io itself; every other key is a
 // component decoded by the shared codec.
 [[nodiscard]] bool is_entity_key(std::string_view key) {
-    return key == "name" || key == "parent" || key == "mesh";
+    return key == "name" || key == "parent" || key == "mesh" || key == "model_node";
 }
 
 struct MeshRef {
@@ -72,12 +72,25 @@ struct MeshRef {
     return mesh_key + "@node" + std::to_string(node);
 }
 
+// The glTF node an entity was spawned from (absent in files saved before
+// #302, whose animators sit on skinned primitives).
+struct ModelRef {
+    std::string gltf;
+    int         node = -1; // -1: the group entity of a model with several roots
+    bool        model_root = false;
+};
+
+[[nodiscard]] std::string node_key(const std::string& gltf, int node) {
+    return gltf + "@node" + std::to_string(node);
+}
+
 // Validated view of one file entity (before anything touches a scene).
 struct FileEntity {
-    std::string            name;
-    int                    parent = -1;
-    std::optional<MeshRef> mesh;
-    const json*            object = nullptr;
+    std::string             name;
+    int                     parent = -1;
+    std::optional<MeshRef>  mesh;
+    std::optional<ModelRef> model;
+    const json*             object = nullptr;
 };
 
 [[nodiscard]] std::expected<std::vector<FileEntity>, core::Error> read_entities(const json& root) {
@@ -110,6 +123,15 @@ struct FileEntity {
             mf.integer("node", ref.node, -1, std::numeric_limits<int>::max());
             if (auto ok = mf.finish(); !ok) return std::unexpected(ok.error());
             fe.mesh = std::move(ref);
+        }
+        if (const json* mn = f.raw("model_node")) {
+            core::JsonFields nf(*mn, where + ".model_node", /*strict=*/false);
+            ModelRef ref;
+            nf.string("gltf", ref.gltf, 4096);
+            nf.integer("node", ref.node, -1, std::numeric_limits<int>::max());
+            nf.boolean("model_root", ref.model_root);
+            if (auto ok = nf.finish(); !ok) return std::unexpected(ok.error());
+            if (!ref.gltf.empty()) fe.model = std::move(ref);
         }
         if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
         if (fe.parent == static_cast<int>(i)) return fail(where + ".parent: an entity cannot parent itself");
@@ -158,6 +180,11 @@ std::expected<void, core::Error> save_scene(const Scene& scene, const std::files
                           {"material_key", src->material_key},
                           {"gltf", src->gltf_path}};
             if (src->gltf_node >= 0) je["mesh"]["node"] = src->gltf_node;
+        }
+        // Spawned glTF nodes: what animation re-binds to on load.
+        if (const auto* mn = r.try_get<ModelNode>(e); mn != nullptr && !mn->gltf.empty()) {
+            je["model_node"] = {{"gltf", mn->gltf}, {"node", mn->node}};
+            if (mn->model_root) je["model_node"]["model_root"] = true;
         }
         entities.push_back(std::move(je));
     }
@@ -263,19 +290,26 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     std::set<std::string> gltf_paths;
     for (const FileEntity& fe : *file_entities) {
         if (fe.mesh && !fe.mesh->gltf.empty()) gltf_paths.insert(fe.mesh->gltf);
+        if (fe.model) gltf_paths.insert(fe.model->gltf);
     }
     // The scene file does not persist SkinnedMesh/Animator (asset handles are
-    // not serializable); harvest them from the scratch instantiation instead,
-    // keyed by (primitive mesh key, instancing node), and re-attach below.
-    // root_transform is entity-relative, so the copied value is valid wherever
-    // the saved entity ended up. Files saved before the node was recorded fall
-    // back to the first node instancing the mesh.
+    // not serializable) or a node's rest pose; harvest them from the scratch
+    // instantiation instead, skins keyed by (primitive mesh key, instancing
+    // node) and nodes by (glTF, node), and re-attach below. root_transform is
+    // entity-relative, so the copied value is valid wherever the saved entity
+    // ended up. Files saved before the node was recorded fall back to the
+    // first node instancing the mesh.
     struct SkinRef {
-        SkinnedMesh             skin;
-        std::optional<Animator> animator;
+        SkinnedMesh skin;
+    };
+    struct NodeRef {
+        ModelNode               node;
+        std::optional<Animator> animator; // the model root's
     };
     std::unordered_map<std::string, SkinRef> skin_by_node;
     std::unordered_map<std::string, SkinRef> skin_by_mesh_key;
+    std::unordered_map<std::string, NodeRef> node_by_key;
+    std::unordered_map<std::string, Animator> model_animator; // per glTF
     for (const std::string& p : gltf_paths) {
         Scene scratch;
         if (auto roots = GltfLoader::instantiate(p, allocator, transfer, assets, scratch);
@@ -284,13 +318,18 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
         }
         for (auto [se, ssrc, sskin] :
              scratch.registry().view<MeshSource, SkinnedMesh>().each()) {
-            SkinRef ref{sskin, std::nullopt};
+            SkinRef ref{sskin};
             ref.skin.joint_matrices.clear(); // rewritten by the animation system
-            if (const auto* sanim = scratch.registry().try_get<Animator>(se)) {
-                ref.animator = *sanim;
-            }
             skin_by_node.emplace(skin_key(ssrc.mesh_key, ssrc.gltf_node), ref);
             skin_by_mesh_key.emplace(ssrc.mesh_key, std::move(ref));
+        }
+        for (auto [se, smn] : scratch.registry().view<ModelNode>().each()) {
+            NodeRef ref{smn, std::nullopt};
+            if (const auto* sanim = scratch.registry().try_get<Animator>(se)) {
+                ref.animator = *sanim;
+                model_animator.emplace(smn.gltf, *sanim);
+            }
+            node_by_key.emplace(node_key(smn.gltf, smn.node), std::move(ref));
         }
     }
 
@@ -354,9 +393,33 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
             }
             if (skin != nullptr) {
                 r.emplace<SkinnedMesh>(e, skin->skin);
-                if (skin->animator) r.emplace<Animator>(e, *skin->animator);
+                // A file saved before #302 keeps its animator on the skinned
+                // primitive: give it the model's, driving that skin alone.
+                if (!fe.model && fe.object->contains("animator")) {
+                    if (const auto it = model_animator.find(src.gltf_path);
+                        it != model_animator.end()) {
+                        r.emplace<Animator>(e, it->second);
+                    }
+                }
             }
             r.emplace<MeshSource>(e, std::move(src));
+        }
+        if (fe.model) {
+            // The node's rest pose and, on a model root, its Animator, from
+            // the glTF as it is now.
+            const auto it = node_by_key.find(node_key(fe.model->gltf, fe.model->node));
+            ModelNode mn = it != node_by_key.end() ? it->second.node : ModelNode{};
+            mn.gltf = fe.model->gltf;
+            mn.node = fe.model->node;
+            mn.model_root = fe.model->model_root;
+            if (it == node_by_key.end()) {
+                std::fprintf(stderr, "[scene] entities[%zu]: '%s' has no node %d; not animated\n", i,
+                             fe.model->gltf.c_str(), fe.model->node);
+            }
+            r.emplace_or_replace<ModelNode>(e, std::move(mn));
+            if (it != node_by_key.end() && it->second.animator && fe.object->contains("animator")) {
+                r.emplace_or_replace<Animator>(e, *it->second.animator);
+            }
         }
         if (const auto it = fe.object->find("animator");
             it != fe.object->end() && r.all_of<Animator>(e)) {

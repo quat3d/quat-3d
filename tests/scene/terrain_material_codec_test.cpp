@@ -89,6 +89,18 @@ TEST_F(TerrainMaterialCodec, MaterialEditsDoNotRegenerate) {
     EXPECT_FALSE(r.get<s::Terrain>(e).regenerate);
 }
 
+TEST_F(TerrainMaterialCodec, LayersNameProjectTextureSets) {
+    ASSERT_OK(apply({{"material", {{"preset", "alpine"},
+                                   {"layers", {json::object(), {{"texture", "assets/imported/ambientcg/rock023"}}}}}}}));
+    EXPECT_EQ(material().layers[1].texture_set, "assets/imported/ambientcg/rock023");
+    EXPECT_EQ(encoded()["layers"][1]["texture"], "assets/imported/ambientcg/rock023");
+    entt::registry r2;
+    const entt::entity e2 = r2.create();
+    ASSERT_OK(s::apply_component(r2, e2, "terrain", {{"material", encoded()}}, true));
+    EXPECT_EQ(r2.get<s::Terrain>(e2).material.layers[1].texture_set,
+              "assets/imported/ambientcg/rock023");
+}
+
 TEST_F(TerrainMaterialCodec, RejectsBadInputPrecisely) {
     ASSERT_OK(apply(json::object()));
     auto bad = apply({{"material", "lunar"}});
@@ -98,6 +110,14 @@ TEST_F(TerrainMaterialCodec, RejectsBadInputPrecisely) {
     bad = apply({{"material", {{"layers", {{{"texture", "lava"}}}}}}});
     ASSERT_FALSE(bad);
     EXPECT_NE(bad.error().message.find("layers[0].texture"), std::string::npos) << bad.error().message;
+
+    // Project texture-set folders (#295): a path under assets/, checked by name.
+    bad = apply({{"material", {{"layers", {{{"texture", "textures/rock"}}}}}}});
+    ASSERT_FALSE(bad);
+    EXPECT_NE(bad.error().message.find("under assets/"), std::string::npos) << bad.error().message;
+    bad = apply({{"material", {{"layers", {{{"texture", "assets/../rock"}}}}}}});
+    ASSERT_FALSE(bad);
+    EXPECT_NE(bad.error().message.find("'..'"), std::string::npos) << bad.error().message;
 
     bad = apply({{"material", {{"layers", {{{"slope", {60, 10}}}}}}}});
     ASSERT_FALSE(bad);

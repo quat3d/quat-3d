@@ -45,6 +45,13 @@ With --near-white X0,Y0,X1,Y1,SHARE (fractions of the frame), at least SHARE
 of the region's pixels must be near-white and not sky-blue: lit or shaded snow
 (a scene whose peaks must keep their snow caps, issue #156).
 
+With --standing-water X0,Y0,X1,Y1,SHARE (fractions of the frame), at least
+SHARE of the region's pixels must look like still water reflecting the sky
+(blue at least green, not dark) rather than grass or soil: a foreground
+hollow that must hold a puddle after rain (issue #255). The same region may
+hold almost no near-black holes in bright surroundings: the specular of the
+water killed by occlusion meant for the dry ground (R14.1 review, B1).
+
 With --results RESULTS.TSV (ci-screenshots.sh's table: scene, status,
 seconds, description), the run as a whole: every row's status is "ok" or a
 skip for assets that were not fetched; a crashed, timed-out, imageless or
@@ -56,7 +63,8 @@ Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
                          --max-glare F]
                         [--print-mean] [--min-mean-luma N] [--max-mean-luma N]
                         [--max-clipped F] [--near-white X0,Y0,X1,Y1,SHARE]
-                        [--max-horizon-step N] INPUT.ppm
+                        [--max-horizon-step N] [--standing-water X0,Y0,X1,Y1,SHARE]
+                        INPUT.ppm
        check_capture.py --results RESULTS.TSV [--expect SCENE ...]
 Exit 0 = passed, 1 = failed (reasons on stderr), 2 = unreadable input.
 """
@@ -235,6 +243,22 @@ def glare_share(width, height, data, box):
 NEAR_WHITE_MIN = 185      # brightest channel (8-bit, display-referred)
 NEAR_WHITE_FLAT = 0.78    # darkest channel at least this share of the brightest
 NEAR_WHITE_MAX_BLUE = 25  # blue above red by at most this much (sky is bluer)
+# Still water reflecting the sky (--standing-water): blue >= green and the
+# brightest channel at least this. Measured on season-spring's hollow
+# (issue #255): 66% with the puddle (R14.1), 0% under the grass on master
+# 8b4a1510; season-summer's dry hollow 0%.
+WATER_MIN = 90
+# A hole in the water (--standing-water): a pixel whose brightest channel is
+# below WATER_HOLE_MAX while the four pixels WATER_HOLE_RING away average at
+# least WATER_HOLE_RING_MIN (bright water around a black speckle; grass
+# shadows sit among darker grass). At most WATER_HOLE_MAX_SHARE of the
+# region. Measured on season-spring (R14.1 review): 0.27% at 3cbb18c8, where
+# GTAO's cone test punched the water's specular out (the black wedge and the
+# speckles); 0% on master daa7bfbe and on season-autumn.
+WATER_HOLE_MAX = 45
+WATER_HOLE_RING = 6
+WATER_HOLE_RING_MIN = 130
+WATER_HOLE_MAX_SHARE = 0.0005
 
 
 def parse_region(text):
@@ -352,11 +376,54 @@ def cloud_form(width, height, data):
     return (total / windows if windows else 0.0), windows
 
 
+def standing_water_share(width, height, data, region):
+    """Share of the region's pixels that look like still water reflecting the
+    sky: blue at least green and not dark (grass and wet soil are greener or
+    darker)."""
+    x0, y0, x1, y1 = (int(region[0] * width), int(region[1] * height),
+                      int(region[2] * width), int(region[3] * height))
+    hits = total = 0
+    for y in range(y0, y1):
+        row = y * width * 3
+        for x in range(x0, x1):
+            r, g, b = data[row + 3 * x], data[row + 3 * x + 1], data[row + 3 * x + 2]
+            total += 1
+            if b >= g and max(r, g, b) >= WATER_MIN:
+                hits += 1
+    return hits / total if total else 0.0
+
+
+def water_hole_share(width, height, data, region):
+    """Share of the region's pixels that are near-black holes in bright
+    surroundings (see WATER_HOLE_MAX)."""
+    x0, y0, x1, y1 = (int(region[0] * width), int(region[1] * height),
+                      int(region[2] * width), int(region[3] * height))
+
+    def brightest(x, y):
+        x = min(max(x, 0), width - 1)
+        y = min(max(y, 0), height - 1)
+        i = (y * width + x) * 3
+        return max(data[i], data[i + 1], data[i + 2])
+
+    holes = total = 0
+    d = WATER_HOLE_RING
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            total += 1
+            if brightest(x, y) >= WATER_HOLE_MAX:
+                continue
+            ring = (brightest(x + d, y) + brightest(x - d, y) + brightest(x, y + d) +
+                    brightest(x, y - d))
+            if ring >= 4 * WATER_HOLE_RING_MIN:
+                holes += 1
+    return holes / total if total else 0.0
+
+
 def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
           max_ground_luma=None, glow_box=None, min_glow_peak=None, min_halo=None,
           min_mean_luma=None, max_mean_luma=None, max_glare=None, near_white=None,
           max_horizon_step=None, max_blue_sky_share=None, min_sky_low_luma=None,
-          min_cloud_form=None):
+          min_cloud_form=None, standing_water=None):
     area, box = largest_black_rectangle(width, height, data)
     if area > MAX_BLACK_SHARE * width * height:
         x0, y0, x1, y1 = box
@@ -425,6 +492,17 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
         if share < near_white[4]:
             return (f"only {100.0 * share:.1f}% near-white pixels in region "
                     f"{near_white[:4]} (want >= {100.0 * near_white[4]:.1f}%): snow missing?")
+    if standing_water is not None:
+        share = standing_water_share(width, height, data, standing_water)
+        if share < standing_water[4]:
+            return (f"only {100.0 * share:.1f}% standing-water pixels in region "
+                    f"{standing_water[:4]} (want >= {100.0 * standing_water[4]:.1f}%): "
+                    "no puddle?")
+        holes = water_hole_share(width, height, data, standing_water)
+        if holes > WATER_HOLE_MAX_SHARE:
+            return (f"{100.0 * holes:.2f}% near-black holes in the water in region "
+                    f"{standing_water[:4]} (want <= {100.0 * WATER_HOLE_MAX_SHARE:.2f}%): "
+                    "the water's specular is occluded?")
     return check_editor(width, height, data) if editor else None
 
 
@@ -510,6 +588,8 @@ def main():
                              "self-shadowed form) is below this: flat clouds")
     parser.add_argument("--near-white", type=parse_region, metavar="X0,Y0,X1,Y1,SHARE",
                         help="region (fractions) that must hold at least SHARE near-white pixels")
+    parser.add_argument("--standing-water", type=parse_region, metavar="X0,Y0,X1,Y1,SHARE",
+                        help="region (fractions) that must hold at least SHARE still-water pixels")
     parser.add_argument("input")
     args = parser.parse_args()
     try:
@@ -534,7 +614,7 @@ def main():
                    args.max_ground_luma, glow_box, args.min_glow_peak, args.min_halo,
                    args.min_mean_luma, args.max_mean_luma, args.max_glare, args.near_white,
                    args.max_horizon_step, args.max_blue_sky_share, args.min_sky_low_luma,
-                   args.min_cloud_form)
+                   args.min_cloud_form, args.standing_water)
     if reason is not None:
         print(f"check_capture: {args.input}: {reason}", file=sys.stderr)
         return 1

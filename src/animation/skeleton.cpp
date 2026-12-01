@@ -15,7 +15,8 @@ glm::mat4 SkeletonAsset::local_bind(std::size_t i) const {
 
 std::vector<glm::mat4> compute_world_matrices(const SkeletonAsset& skeleton,
                                               std::span<const glm::mat4> local,
-                                              const glm::mat4& root_transform) {
+                                              const glm::mat4& root_transform,
+                                              std::span<const glm::mat4> offsets) {
     const std::size_t n = skeleton.joints.size();
     std::vector<glm::mat4> world(n, glm::mat4(1.0F));
     std::vector<char> resolved(n, 0);
@@ -33,9 +34,11 @@ std::vector<glm::mat4> compute_world_matrices(const SkeletonAsset& skeleton,
         }
         for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
             if (resolved[*it] != 0) continue;
-            const int parent = skeleton.joints[*it].parent;
-            world[*it] = (parent < 0 ? root_transform : world[static_cast<std::size_t>(parent)]) *
-                         local[*it];
+            const Joint& joint = skeleton.joints[*it];
+            const glm::mat4& offset = *it < offsets.size() ? offsets[*it] : joint.parent_offset;
+            world[*it] = (joint.parent < 0 ? root_transform
+                                           : world[static_cast<std::size_t>(joint.parent)]) *
+                         offset * local[*it];
             resolved[*it] = 1;
         }
     }
@@ -48,6 +51,16 @@ std::vector<glm::mat4> compute_bind_world(const SkeletonAsset& skeleton) {
         local[i] = skeleton.local_bind(i);
     }
     return compute_world_matrices(skeleton, local);
+}
+
+glm::mat4 joint_parent_frame(const SkeletonAsset& skeleton, std::size_t joint,
+                             std::span<const glm::mat4> world, const glm::mat4& root_transform,
+                             std::span<const glm::mat4> offsets) {
+    const Joint& j = skeleton.joints[joint];
+    const bool has_parent =
+        j.parent >= 0 && static_cast<std::size_t>(j.parent) < world.size();
+    return (has_parent ? world[static_cast<std::size_t>(j.parent)] : root_transform) *
+           (joint < offsets.size() ? offsets[joint] : j.parent_offset);
 }
 
 } // namespace engine::animation

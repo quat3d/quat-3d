@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-// Kernels from fdlibm 5.3 (k_sin.c, k_cos.c, s_atan.c):
+// Kernels from fdlibm 5.3 (k_sin.c, k_cos.c, s_atan.c, e_exp.c, e_log.c):
 //   Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
 //   Developed at SunSoft, a Sun Microsystems, Inc. business. Permission to
 //   use, copy, modify, and distribute this software is freely granted,
@@ -180,7 +180,87 @@ double acos(double x) {
     return atan2(std::sqrt((1.0 - x) * (1.0 + x)), x);
 }
 
+double exp(double x) {
+    // fdlibm e_exp.c: x = k ln2 + r, |r| <= 0.5 ln2, then a Remez
+    // approximation of r (e^r - 1) / (e^r + 1) and 2^k by ldexp (exact).
+    constexpr double ln2_hi = 6.93147180369123816490e-01;
+    constexpr double ln2_lo = 1.90821492927058770002e-10;
+    constexpr double inv_ln2 = 1.44269504088896338700e+00;
+    constexpr double p1 = 1.66666666666666019037e-01;
+    constexpr double p2 = -2.77777777770155933842e-03;
+    constexpr double p3 = 6.61375632143793436117e-05;
+    constexpr double p4 = -1.65339022054652515390e-06;
+    constexpr double p5 = 4.13813679705723846039e-08;
+    constexpr double o_threshold = 7.09782712893383973096e+02;
+    constexpr double u_threshold = -7.45133219101941108420e+02;
+    if (x != x) return x; // NaN
+    if (x > o_threshold) return HUGE_VAL;
+    if (x < u_threshold) return 0.0;
+    if (std::fabs(x) < 3.7252902984e-09) return 1.0 + x; // |x| < 2^-28
+    const double k = std::nearbyint(x * inv_ln2);
+    const double hi = x - k * ln2_hi;
+    const double lo = k * ln2_lo;
+    const double r = hi - lo;
+    const double t = r * r;
+    const double c = r - t * (p1 + t * (p2 + t * (p3 + t * (p4 + t * p5))));
+    const double y = 1.0 - ((lo - (r * c) / (2.0 - c)) - hi);
+    return std::ldexp(y, static_cast<int>(k));
+}
+
+double log(double x) {
+    // fdlibm e_log.c: x = 2^k (1 + f) with sqrt(2)/2 < 1 + f < sqrt(2), then
+    // log(1 + f) = f - hfsq + s (hfsq + R) for s = f / (2 + f).
+    constexpr double ln2_hi = 6.93147180369123816490e-01;
+    constexpr double ln2_lo = 1.90821492927058770002e-10;
+    constexpr double lg1 = 6.666666666666735130e-01;
+    constexpr double lg2 = 3.999999999940941908e-01;
+    constexpr double lg3 = 2.857142874366239149e-01;
+    constexpr double lg4 = 2.222219843214978396e-01;
+    constexpr double lg5 = 1.818357216161805012e-01;
+    constexpr double lg6 = 1.531383769920937332e-01;
+    constexpr double lg7 = 1.479819860511658591e-01;
+    if (x != x || x < 0.0) return std::nan("");
+    if (x == 0.0) return -HUGE_VAL;
+    if (x == HUGE_VAL) return x;
+    int e = 0;
+    double m = std::frexp(x, &e); // x = m 2^e, m in [0.5, 1), exact
+    if (m < 0.70710678118654752440) {
+        m *= 2.0;
+        --e;
+    }
+    const double f = m - 1.0;
+    const double k = static_cast<double>(e);
+    const double s = f / (2.0 + f);
+    const double z = s * s;
+    const double w = z * z;
+    const double t1 = w * (lg2 + w * (lg4 + w * lg6));
+    const double t2 = z * (lg1 + w * (lg3 + w * (lg5 + w * lg7)));
+    const double r = t2 + t1;
+    const double hfsq = 0.5 * f * f;
+    return k * ln2_hi - ((hfsq - (s * (hfsq + r) + k * ln2_lo)) - f);
+}
+
+double pow(double x, double y) {
+    if (y == 0.0) return 1.0; // IEEE / C: pow(x, 0) = 1 for every x, 0 included
+    if (x == 0.0) return y > 0.0 ? 0.0 : HUGE_VAL;
+    return exp(y * log(x));
+}
+
+double tanh(double x) {
+    const double a = std::fabs(x);
+    if (a > 22.0) return x > 0.0 ? 1.0 : -1.0;
+    const double e = exp(-2.0 * a);
+    const double t = (1.0 - e) / (1.0 + e);
+    return x < 0.0 ? -t : t;
+}
+
+double cbrt(double x) {
+    if (x <= 0.0) return 0.0;
+    return exp(log(x) / 3.0);
+}
+
 } // namespace engine::geometry::det
+
 
 // C-linkage entry points for the vendored MikkTSpace (vendor/mikktspace/mikktspace.c)
 // and Clipper2 (vendor/clipper2/src/clipper.offset.cpp).

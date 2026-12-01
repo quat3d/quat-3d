@@ -70,6 +70,9 @@ pub struct Policy {
     /// the question, a `MiniJinja` template over the call's arguments
     /// (`content/confirm/<tool>.md`).
     pub confirm: Option<&'static str>,
+    /// Ask only when this argument is given (`asset_import` asks when it
+    /// runs a `plan`; its previews change nothing).
+    pub confirm_when: Option<&'static str>,
     /// Typed result: the `outputSchema` and the check of each reply.
     pub output: Option<outputs::Contract>,
     /// The resource a successful result links to.
@@ -103,6 +106,7 @@ const fn row(
         open_world: false,
         results: Results::Small,
         confirm: None,
+        confirm_when: None,
         output: None,
         link: None,
     }
@@ -143,6 +147,13 @@ impl Policy {
     #[must_use]
     pub const fn confirm(mut self, question: &'static str) -> Self {
         self.confirm = Some(question);
+        self
+    }
+
+    /// Confirm only calls that pass the argument `arg` (not null).
+    #[must_use]
+    pub const fn confirm_when(mut self, arg: &'static str) -> Self {
+        self.confirm_when = Some(arg);
         self
     }
 
@@ -292,8 +303,8 @@ mod tests {
             }
             assert_eq!(
                 ow,
-                name.starts_with("asset_search") || name.starts_with("asset_fetch"),
-                "{name}: only the Poly Haven tools reach outside the engine"
+                matches!(name, "asset_search" | "asset_fetch" | "asset_import"),
+                "{name}: only the asset tools reach outside the engine"
             );
         }
     }
@@ -307,10 +318,12 @@ mod tests {
         for p in QuatServer::policy_rows().filter(|p| p.confirm.is_some()) {
             assert_eq!(p.effect, Effect::Destructive, "{}", p.name);
         }
-        // Whole-scene and file deletions ask; per-entity edits do not.
+        // Whole-scene and file deletions ask, and so do imports from the web
+        // (the licence and size); per-entity edits do not.
         assert_eq!(
             confirm,
             BTreeSet::from([
+                "asset_import",
                 "scene_clear",
                 "scene_load",
                 "script_delete",

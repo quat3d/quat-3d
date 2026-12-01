@@ -13,6 +13,9 @@
 //   models                a .gltf's external buffers and images
 //   scripts               require()d modules and string literals naming a
 //                         script or a project file (lua_refs.hpp)
+//   terrain sets          every texture set a scene's terrain material names
+//                         (#187): built-in names, and project folders, which
+//                         must exist (stage.hpp stages their cooked files)
 // Every path is confined to the project root. A scene reference that leaves
 // the project or names a missing file is an error that says which scene and
 // entity wrote it; a script literal that names nothing is only a warning
@@ -51,8 +54,16 @@ struct PathRewrite {
     std::string to;   // project-relative replacement
 };
 
+// A terrain texture set a scene uses (#187): a built-in name or a project
+// folder path (engine/terrain/texture_set.hpp).
+struct TerrainSetUse {
+    std::string name;
+    std::string reason; // the first scene and entity that named it
+};
+
 struct GameFiles {
     std::vector<PackFile> files; // sorted by path, unique
+    std::vector<TerrainSetUse> terrain_sets; // sorted by name, unique
     // Scene path -> absolute-to-relative rewrites its staged copy needs.
     std::map<std::string, std::vector<PathRewrite>> scene_rewrites;
     std::vector<std::string> warnings;
