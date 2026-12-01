@@ -247,4 +247,40 @@ TEST(PackKinds, ByExtension) {
     EXPECT_EQ(engine::pack::kind_for_path("a/b.png"), FileKind::content);
 }
 
+// #187: the terrain texture sets a scene's terrain material names are
+// found, the default preset's included; a project folder must exist.
+TEST_F(Dependencies, FindsTerrainTextureSets) {
+    dir.write("assets/extra/terrain.json", R"({"entities": [
+        {"name": "Ground", "terrain": {"material": {"preset": "alpine",
+            "layers": [{}, {"texture": "assets/ground/moss"}, {"texture": "assets/ground/moss"}]}}},
+        {"name": "Meadow", "terrain": {}}]})");
+    dir.write("assets/ground/moss/moss_diff.png", "png");
+    auto files = collect();
+    ASSERT_OK(files);
+    std::vector<std::string> names;
+    for (const auto& s : files->terrain_sets) names.push_back(s.name);
+    // alpine's base layer, the project folder (once), and every set of the
+    // default preset the second terrain draws.
+    EXPECT_NE(std::find(names.begin(), names.end(), "assets/ground/moss"), names.end());
+    for (const char* builtin : {"grass", "dirt", "rock", "snow"}) {
+        EXPECT_NE(std::find(names.begin(), names.end(), builtin), names.end()) << builtin;
+    }
+    EXPECT_TRUE(std::is_sorted(names.begin(), names.end()));
+    EXPECT_EQ(std::adjacent_find(names.begin(), names.end()), names.end()) << "duplicates";
+    const auto moss = std::find_if(files->terrain_sets.begin(), files->terrain_sets.end(),
+                                   [](const auto& s) { return s.name == "assets/ground/moss"; });
+    ASSERT_NE(moss, files->terrain_sets.end());
+    EXPECT_TRUE(contains(moss->reason, "assets/extra/terrain.json")) << moss->reason;
+    EXPECT_TRUE(contains(moss->reason, "terrain.material.layers[1].texture")) << moss->reason;
+
+    dir.write("assets/extra/terrain.json", R"({"entities": [
+        {"name": "Ground", "terrain": {"material": {"layers": [{"texture": "assets/ground/gone"}]}}}]})");
+    files = collect();
+    ASSERT_FALSE(files);
+    EXPECT_TRUE(contains(files.error().message, "'Ground' terrain.material.layers[0].texture"))
+        << files.error().message;
+    EXPECT_TRUE(contains(files.error().message, "no texture-set folder 'assets/ground/gone'"))
+        << files.error().message;
+}
+
 } // namespace

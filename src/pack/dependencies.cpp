@@ -15,6 +15,7 @@
 #include "engine/pack/gltf_refs.hpp"
 #include "engine/pack/lua_refs.hpp"
 #include "engine/scene/scene_references.hpp"
+#include "engine/terrain/texture_set.hpp"
 
 namespace engine::pack {
 
@@ -105,6 +106,7 @@ public:
             file.owners.erase(std::unique(file.owners.begin(), file.owners.end()), file.owners.end());
             out.files.push_back(std::move(file));
         }
+        for (auto& [name, reason] : terrain_sets_) out.terrain_sets.push_back({name, std::move(reason)});
         out.scene_rewrites = std::move(rewrites_);
         out.warnings = std::move(warnings_);
         return out;
@@ -224,6 +226,10 @@ private:
         auto refs = scene::scene_file_references(root_ / core::path_from_utf8(scene));
         if (!refs) return std::unexpected(refs.error());
         for (const scene::SceneReference& ref : *refs) {
+            if (ref.kind == scene::SceneRefKind::terrain_set) {
+                if (auto ok = add_terrain_set(scene, ref); !ok) return ok;
+                continue;
+            }
             if (ref.kind == scene::SceneRefKind::script) {
                 if (auto ok = project::validate_project_path(ref.path); !ok) {
                     return fail("scene '" + scene + "' " + ref.where + ": " + ok.error().message);
@@ -240,6 +246,26 @@ private:
                 ref.kind == scene::SceneRefKind::model ? FileKind::model : FileKind::audio;
             add(*path, kind, "scene '" + scene + "' " + ref.where);
         }
+        return {};
+    }
+
+    // A terrain texture set (#187): built-in sets are found when staging; a
+    // project folder must be in the project now.
+    std::expected<void, core::Error> add_terrain_set(const std::string& scene,
+                                                     const scene::SceneReference& ref) {
+        const std::string who = "scene '" + scene + "' " + ref.where;
+        if (auto ok = terrain::validate_texture_set_name(ref.path); !ok) {
+            return fail(who + ": " + ok.error().message);
+        }
+        if (terrain::is_project_texture_set(ref.path)) {
+            auto abs = core::confine_to_root(root_, ref.path);
+            if (!abs) return fail(who + ": '" + ref.path + "': " + abs.error().message);
+            std::error_code ec;
+            if (!fs::is_directory(*abs, ec)) {
+                return fail(who + ": no texture-set folder '" + ref.path + "' in the project");
+            }
+        }
+        terrain_sets_.try_emplace(ref.path, who);
         return {};
     }
 
@@ -329,6 +355,7 @@ private:
     std::map<std::string, std::vector<PathRewrite>>  rewrites_;
     std::vector<std::string>                         warnings_;
     std::vector<std::string>                         native_modules_; // game.json "modules"
+    std::map<std::string, std::string>               terrain_sets_;   // name -> first user
 };
 
 void rewrite_string(json& value, std::span<const PathRewrite> rewrites, std::size_t& changed) {

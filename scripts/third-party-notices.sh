@@ -8,6 +8,7 @@
 #     or the FETCHCONTENT_SOURCE_DIR_<NAME> an offline build points at;
 #   - the fonts in assets/fonts/, the XeGTAO port and the vendored MikkTSpace
 #     (texts in the repository);
+#   - the cooked terrain texture sets' LICENSE.md, when the tree has them;
 #   - the Rust crates compiled into quat-mcp (scripts/rust-notices.py over
 #     `cargo metadata`, texts from the Cargo registry: build quat-mcp first),
 #     unless --no-rust (a package without quat-mcp: games from quat-pack);
@@ -197,6 +198,16 @@ fi
     [ ${#files[@]} -gt 0 ] || { echo "no licence file in assets/fonts/$name" >&2; exit 1; }
     emit "$name" "${files[@]}"
   done
+
+  # The cooked terrain texture sets in this tree (#187; CC0 Poly Haven
+  # textures, fetched and cooked by scripts/fetch-polyhaven.py). Each also
+  # ships its LICENSE.md in its own folder.
+  if compgen -G "$root/assets/terrain/sets/*/LICENSE.md" > /dev/null; then
+    printf '\n### Terrain texture sets\n'
+    for f in "$root"/assets/terrain/sets/*/LICENSE.md; do
+      emit "terrain set $(basename "$(dirname "$f")")" "$f"
+    done
+  fi
 
   tr -d '\r' < "$rust_notices"
 

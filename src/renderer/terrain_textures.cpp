@@ -99,8 +99,12 @@ TerrainTextures::set_dir(const std::string& set) const {
         // The game's own copy wins; else the engine's (a game run from its
         // project folder during development).
         const std::filesystem::path own = project_root_ / rel;
-        if (std::filesystem::is_directory(own, ec) || engine_root_.empty()) return own;
-        return engine_root_ / rel;
+        if (std::filesystem::is_directory(own, ec)) return own;
+        if (!engine_root_.empty() && std::filesystem::is_directory(engine_root_ / rel, ec)) {
+            return engine_root_ / rel;
+        }
+        return fail("set not cooked (" + core::path_to_generic_utf8(rel) +
+                    "; fetch it with scripts/fetch-polyhaven.py assets/terrain/layers.json)");
     }
     // Project sets: a validated relative path, confined to the project root.
     auto dir = core::confine_to_root(project_root_.empty() ? std::filesystem::path(".") : project_root_,
@@ -124,6 +128,12 @@ TerrainTextures::set_dir(const std::string& set) const {
 
 void TerrainTextures::start(const std::string& set, Entry& entry) {
     auto where = set_dir(set);
+    // Logged at once (the load finishes later): package smoke tests check
+    // that a terrain finds its sets (#187).
+    if (where) {
+        std::fprintf(stderr, "[terrain] texture set \"%s\" found: %s\n", set.c_str(),
+                     core::path_to_utf8(*where).c_str());
+    }
     asset::Ktx2DecodeOptions options;
     options.caps = transfer_.texture_caps;
     entry.pending = std::async(std::launch::async, [where = std::move(where), options]() mutable

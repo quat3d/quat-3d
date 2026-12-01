@@ -31,7 +31,8 @@ manifest entry has a `terrain_layer` ({"set": "grass", "size": 1024}, and
 optionally "albedo_luminance" / "max_saturation", the cook's albedo
 calibration): the terrain material's texture set
 assets/terrain/sets/<set>/{albedo,normal,packed}.ktx2 (`quat-cook
---terrain-layer`, from the Diffuse, nor_gl, arm and Displacement maps), and for each model whose manifest
+--terrain-layer`, from the Diffuse, nor_gl, arm and Displacement maps, with
+the texture's LICENSE.md, which quat-pack ships with the set), and for each model whose manifest
 entry has a `cook` list: one GLB per entry (KTX2 textures, meshopt meshes,
 `--simplify` levels of detail), <id>.glb unless the entry names its
 `output`; the scene files reference those. A cooked file is rebuilt only
@@ -82,6 +83,8 @@ RESOLUTIONS = ("1k", "2k", "4k")
 TERRAIN_SETS_DIR = pathlib.Path("assets/terrain/sets")
 TERRAIN_LAYER_MAPS = ("Diffuse", "nor_gl", "arm", "Displacement")
 TERRAIN_LAYER_FILES = ("albedo.ktx2", "normal.ktx2", "packed.ktx2")
+# Shipped with each cooked set (quat-pack, #187): the source's licence record.
+TERRAIN_LAYER_LICENSE = "LICENSE.md"
 TEXTURE_MAPS = ("Diffuse", "nor_gl", "arm", "Rough", "AO", "Displacement")
 
 
@@ -476,6 +479,21 @@ def cook_terrain_layer(asset, plan, folder, cooker, force):
     return True
 
 
+def write_terrain_layer_license(asset, folder):
+    """The cooked set's LICENSE.md: the source texture's record plus how the
+    set was made. Rewritten on every run, so sets restored from a cache made
+    before the file existed get it too."""
+    name = terrain_layer_spec(asset)[0]
+    out = ROOT / TERRAIN_SETS_DIR / name
+    if not all((out / f).is_file() for f in TERRAIN_LAYER_FILES):
+        return
+    record = (folder / "LICENSE.md").read_text()
+    note = (f"\nThe terrain layer set `{name}` (albedo.ktx2, normal.ktx2, packed.ktx2) was "
+            f"cooked from this texture by `quat-cook --terrain-layer` "
+            f"(assets/terrain/layers.json).\n")
+    (out / TERRAIN_LAYER_LICENSE).write_text(record.rstrip("\n") + "\n" + note)
+
+
 def cook(asset, folder, cooker, gltf_rel, force):
     """Cooks every output that is missing or stale; returns how many ran."""
     ran = 0
@@ -546,7 +564,8 @@ def expected_outputs(asset):
     if asset["type"] == "texture" and asset.get("ground"):
         outs.append(folder / asset["ground"]["file"])
     if (layer := terrain_layer_spec(asset)) is not None:
-        outs += [ROOT / TERRAIN_SETS_DIR / layer[0] / f for f in TERRAIN_LAYER_FILES]
+        outs += [ROOT / TERRAIN_SETS_DIR / layer[0] / f
+                 for f in (*TERRAIN_LAYER_FILES, TERRAIN_LAYER_LICENSE)]
     return outs
 
 
@@ -578,6 +597,7 @@ def fetch_asset(asset, cooker, recook):
             note += "; terrain layer not cooked (no --cook-with)"
         elif cook_terrain_layer(asset, plan, folder, cooker, recook):
             note += "; terrain layer cooked"
+        write_terrain_layer_license(asset, folder)
     if kind == "model" and asset.get("cook") is not None:
         if cooker is None:
             note += "; not cooked (no --cook-with)"

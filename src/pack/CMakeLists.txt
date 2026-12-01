@@ -12,7 +12,7 @@ add_library(engine_pack STATIC
     dependencies.cpp
     stage.cpp
     pack_cli.cpp)
-target_link_libraries(engine_pack PUBLIC engine_flags engine_core engine_project engine_scene)
+target_link_libraries(engine_pack PUBLIC engine_flags engine_core engine_project engine_scene engine_terrain)
 target_link_libraries(engine_pack PRIVATE OpenSSL::Crypto)
 target_include_directories(engine_pack PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 # The engine runtime data every package carries (#260), from the one list in
