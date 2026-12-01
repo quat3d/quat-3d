@@ -45,7 +45,7 @@ impl Default for AssetConfig {
 /// The configured client (or why there is none).
 #[derive(Debug)]
 pub(super) struct AssetService {
-    config: AssetConfig,
+    pub(super) config: AssetConfig,
     client: Result<PolyHaven<ReqwestHttp>, String>,
 }
 
