@@ -63,7 +63,7 @@ build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::Asse
     }
 
     // Clips are ACL-compressed once, when they first enter the cache.
-    std::vector<animation::AnimClipAsset> clips = extract_animations(a);
+    std::vector<animation::AnimClipAsset> clips = extract_animations(a, key_prefix);
     const auto clip_key = [&](std::size_t i) { return key_prefix + "#anim" + std::to_string(i); };
     bool cached = !clips.empty();
     for (std::size_t i = 0; i < clips.size() && cached; ++i) {

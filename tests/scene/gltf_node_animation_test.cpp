@@ -175,4 +175,24 @@ TEST(GltfNodeAnimation, MovingTheModelRootMovesEverything) {
                     move * m::node_globals(doc)[5], 1e-4F);
 }
 
+TEST(GltfNodeAnimation, CubicSplineChannelsUseTheirTangents) {
+    m::Builder b;
+    b.doc["nodes"] = json::array({{{"name", "Base"}, {"children", {1}}}, {{"name", "Bob"}}});
+    b.doc["scene"] = 0;
+    b.doc["scenes"] = json::array({{{"nodes", {0}}}});
+    const int input = b.scalars({0.0F, 1.0F});
+    // [in-tangent, value, out-tangent] per key; flat tangents.
+    const int output = b.floats({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0}, "VEC3", 3);
+    b.doc["animations"] = json::array(
+        {{{"name", "bob"},
+          {"samplers", json::array({{{"input", input}, {"output", output}, {"interpolation", "CUBICSPLINE"}}})},
+          {"channels", json::array({{{"sampler", 0}, {"target", {{"node", 1}, {"path", "translation"}}}}})}}});
+    m::Assembled a;
+    ASSERT_NO_FATAL_FAILURE(m::assemble(b.text(), a));
+    a.scene.registry().get<s::Animator>(a.roots[0]).looping = false;
+    m::tick(a.scene, 0.25F);
+    // Smoothstep 3f^2 - 2f^3 at f = 0.25, not the linear 0.25.
+    EXPECT_NEAR(a.scene.registry().get<s::Transform>(entity_of(a.scene, 1)).world[3].y, 0.15625F, 1e-5F);
+}
+
 } // namespace
