@@ -256,7 +256,13 @@ the analytic transmittance, or the device's read-back LUTs.
   editor it is the `fog_volume` component: `shape` (`box` / `ellipsoid`),
   `density` (0..1 /m), `albedo` (rgb), `edge_fade` (0..1) and
   `height_falloff` (0..20). Each frame the volumes whose bounds are in view and
-  within `fog.max_distance_m` are kept, nearest first, up to 64.
+  within `fog.max_distance_m` are kept, nearest first, up to 256, and a
+  compute pass bins them into R10.1's clustered grid
+  (`fog_volume_cull.slang`): each froxel tests only the volumes whose
+  bounding sphere overlaps its cluster. A cluster whose list does not fit
+  the index list tests every volume that frame (an overflow marker, never a
+  truncated list), and beyond the clusters' far plane, or without a grid,
+  a froxel tests the nearest 64.
 - **Light**: the directional light through the cascaded shadow map and the
   cloud shadow map (light shafts), the clustered point and spot lights of
   R10.1 (each froxel reads its cluster's list), the sky's ambient (the IBL

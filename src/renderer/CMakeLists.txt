@@ -41,6 +41,7 @@ add_library(engine_renderer STATIC
     shadow_pass.cpp
     transparent_pass.cpp
     ibl_pass.cpp
+    ibl_kernels.cpp
     dynamic_ibl.cpp
     compute_kernel.cpp
     hdri_environment.cpp
@@ -89,6 +90,7 @@ add_library(engine_renderer STATIC
     aerial_perspective_pass.cpp
     aerial_perspective_frame.cpp
     fog_pass.cpp
+    fog_volume_bins.cpp
     atmospherics_pass.cpp
     media_binding.cpp)
 target_link_libraries(engine_renderer PUBLIC
