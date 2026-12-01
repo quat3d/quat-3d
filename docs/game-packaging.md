@@ -199,6 +199,17 @@ KTX2/Basis textures, meshoptimizer-compressed, quantised meshes — and the
 manifest marks it cooked. Without it (or with `--cook off`) models are copied
 as authored.
 
+**Bought assets (#338).** An `asset_import` under a declared commercial
+licence has `"redistributable": false` in its `provenance.json`
+(`engine/pack/import_licence.hpp` reads it; a file it cannot parse counts as
+restricted). Such a folder contributes only runtime formats to a package,
+even through a `content` root. Its source files are withheld, with one
+warning per import: FBX, the pack's TGA / PSD textures, `provenance.json`,
+`LICENSE.md` and readmes. Its models ship only as `quat-cook`'s output, so
+staging without `quat-cook` fails and names the model. Audio and textures
+the engine loads as they are ship as game data. See
+[asset-import.md](asset-import.md).
+
 `manifest.json` at the data root lists every shipped data file with its
 size, SHA-256 and kind, plus the game's id/name/version, the package config,
 the target and the build id.

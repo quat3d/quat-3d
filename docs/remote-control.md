@@ -1145,12 +1145,15 @@ files through `asset.spawn_model` / `instanced_mesh` like any other model.
 
 `asset_import` (#293) is the general path. It imports from Poly Haven, ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https URL, or a local file. It works in two calls: a `preview` that resolves the asset and writes nothing, then an import of the returned `plan`, which the user confirms. The confirmation question names the licence and size.
 
+FBX packs (#338) are converted to GLB on import by the engine's `quat-cook --fbx`. A local file's preview lists its FBX files and inspects the first few (`fbx`: meshes, skins, clips, materials, conversion notes); the import report lists every conversion. A pack the user bought can be declared as `license: {"kind": "commercial", "name", "proof"?}`, for local files only. The question then says the files are not redistributable. The import gets `redistributable: false` in `provenance.json`, a `.gitignore`, and no credits line, and `quat-pack` ships only its cooked form. See [asset-import.md](asset-import.md).
+
 Code layout (`tools/quat-mcp/src/assets/`):
 - `sources/`: one adapter per site.
 - `import/`: the staged import, with provenance and credits.
 - `archive.rs`: zip unpacking with zip-slip, symlink, size, entry-count and extension checks.
+- `fbx.rs`: FBX conversion through `quat-cook --fbx` (behind the `FbxConverter` trait) and the preview inspection.
 - `validate/`: glTF bounds, image decoding, and HDR/EXR/KTX2/audio headers.
-- `license.rs`: SPDX licences and refusals.
+- `license.rs`: SPDX licences, refusals, and declared commercial licences.
 
 `tools/quat-mcp/README.md` ("Importing assets") lists the sources and the keys they need. As with `asset_fetch`, the engine only ever loads files that are already in the project.
 

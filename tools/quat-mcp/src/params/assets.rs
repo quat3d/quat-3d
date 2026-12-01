@@ -80,7 +80,7 @@ pub enum LicenseParam {
 #[serde(deny_unknown_fields)]
 pub struct AssetImportParams {
     /// An asset page (Poly Haven, ambientCG, Kenney, Quaternius, Poly Pizza,
-    /// Sketchfab, `OpenGameArt`) or a direct https link to a .glb/.gltf/.zip/
+    /// Sketchfab, `OpenGameArt`) or a direct https link to a .glb/.gltf/.fbx/.zip/
     /// .png/.jpg/.ktx2/.hdr/.exr/.ogg/.wav file (then `license` is required).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,

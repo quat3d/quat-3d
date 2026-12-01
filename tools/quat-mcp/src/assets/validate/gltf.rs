@@ -211,16 +211,31 @@ fn data_uri_len(uri: &str) -> Option<u64> {
 
 /// A relative glTF URI resolved against the model's directory, if it stays
 /// inside the import.
+/// The import-relative path a model in `dir` names with `uri`
+/// (percent-decoded). `..` may climb within the import (an FBX pack's
+/// converted `FBX/x.glb` reads `../Textures/x.png`, #338) but never out of
+/// it; the result must still be a safe pack path.
 fn external_file(dir: &Path, uri: &str) -> Option<PathBuf> {
     let decoded = percent_encoding::percent_decode_str(uri)
         .decode_utf8()
         .ok()?;
-    if decoded.contains(':') {
+    if decoded.contains(':') || decoded.contains('\\') || decoded.starts_with('/') {
         return None;
     }
-    let rel = safe_pack_relative(&decoded)?;
-    // `safe_pack_relative` refuses `..`, so the join stays below `dir`.
-    Some(dir.join(rel))
+    let mut parts: Vec<String> = dir
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    for segment in decoded.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name.to_owned()),
+        }
+    }
+    safe_pack_relative(&parts.join("/"))
 }
 
 fn component_size(component_type: u64) -> Option<u64> {
@@ -476,6 +491,10 @@ mod tests {
             ),
             (
                 "escaping uri",
+                Box::new(|d| d["buffers"][0]["uri"] = json!("../../tri.bin")),
+            ),
+            (
+                "uri to a file the import lacks",
                 Box::new(|d| d["buffers"][0]["uri"] = json!("../tri.bin")),
             ),
             (
@@ -497,6 +516,17 @@ mod tests {
             assert!(run(&doc, &ok_files).is_err(), "{what} passed");
         }
         assert!(check(Path::new("a.gltf"), b"not json", &files(&[])).is_err());
+    }
+
+    #[test]
+    fn uris_may_climb_within_the_import() {
+        // A converted FBX pack: FBX/m.gltf next to Textures/ (#338).
+        let mut doc = triangle();
+        doc["images"][0]["uri"] = json!("../shared/a%20b.png");
+        let refs = run(&doc, &[("model/tri.bin", 36), ("shared/a b.png", 9)]).unwrap();
+        assert!(refs.contains(Path::new("shared/a b.png")), "{refs:?}");
+        doc["images"][0]["uri"] = json!("./../../a.png");
+        assert!(run(&doc, &[("model/tri.bin", 36)]).is_err());
     }
 
     #[test]
