@@ -221,8 +221,9 @@ public float probe_volume_coverage(ProbeVolumeConstants c, float3 position) {
 
 // A radiance cache the lighting pass reads indirect diffuse light from.
 // irradiance(): rgb the cosine-weighted mean radiance (E / pi) around
-// `normal` at `position`, a the cache's coverage there (0..1; the caller
-// blends to its fallback ambient by it). `view` points from the camera to
+// `normal` at `position` (not premultiplied by coverage), a the cache's
+// coverage there (0..1; the caller blends to its fallback ambient by it,
+// once). `view` points from the camera to
 // the surface.
 public interface IRadianceCache {
     public float4 irradiance(float3 position, float3 normal, float3 view);
@@ -249,7 +250,11 @@ public struct ProbeVolumeCache : IRadianceCache {
             sum += remaining * coverage * level_irradiance(l, position, normal, view);
             remaining *= 1.0 - coverage;
         }
-        return float4(sum, 1.0 - remaining);
+        // The levels' light normalised by the share they cover, so the
+        // caller's blend by that share applies it once (rgb premultiplied
+        // by coverage and blended again read 1 - a + a^2 in the fade band).
+        float covered = 1.0 - remaining;
+        return float4(covered > 1e-4 ? sum / covered : float3(0.0, 0.0, 0.0), covered);
     }
 
     // One level's sample. A point with no valid probe around it (all inside

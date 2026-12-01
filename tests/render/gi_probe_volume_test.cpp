@@ -235,6 +235,54 @@ TEST(GpuGiProbeVolume, FloorUnderAUniformSkyMatchesTheFlatAmbient) {
                 0.03F);
 }
 
+// The fade band: over the volume's outermost spacing the cache's light
+// blends into the fallback by its coverage a, once. Under a uniform sky the
+// cache's light equals the flat ambient, so GI on matches GI off across the
+// band (coverage applied twice read 1 - a + a^2: 0.75 at a = 0.5), and half
+// the cache's intensity gives 1 - a / 2, a change only the cache causes.
+TEST(GpuGiProbeVolume, FadeBandBlendsTheCacheIntoTheFallbackOnce) {
+    QUAT_REQUIRE_GPU(g);
+    r::GiSettings gi = test_gi();
+    gi.cascades = 1;
+    const glm::vec3 eye(0.0F, 3.0F, 0.0F);
+    // The lattice's +x edge and the fade band's width (one spacing).
+    const r::ProbeGrid grid = r::probe_grid_around(gi, eye);
+    const float edge = grid.min_corner().x + grid.extent().x;
+    const occ::Camera cam = occ::look_at(eye, {edge - 0.75F, 0.0F, 0.0F});
+    auto scene = make_scene(*g, {{{-60.0F, -1.0F, -60.0F}, {60.0F, 0.0F, 60.0F}, 0}},
+                            {glm::vec3(0.5F)}, cam);
+    ASSERT_OK(scene);
+    r::DirectionalLightParams light;
+    light.color = {1.0F, 1.0F, 1.0F, 0.0F};
+    light.ambient = {1.0F, 1.0F, 1.0F, 0.0F};
+    r::GiSettings half = gi;
+    half.intensity = 0.5F;
+    r::GiSettings off = gi;
+    off.enabled = false;
+    auto p1 = make_passes(*g);
+    ASSERT_OK(p1);
+    auto on = render(*g, *p1, *scene, light, gi, 12);
+    ASSERT_OK(on);
+    auto p2 = make_passes(*g);
+    ASSERT_OK(p2);
+    auto dim = render(*g, *p2, *scene, light, half, 12);
+    ASSERT_OK(dim);
+    auto flat = render(*g, *p1, *scene, light, off, 1);
+    ASSERT_OK(flat);
+    // A point well inside calibrates the cache's own error (its light over
+    // the flat ambient's there).
+    const glm::vec3 inside(edge - 3.0F * grid.spacing, 0.0F, 0.0F);
+    const float calib = luminance(at(on->last, cam, inside)) / luminance(at(flat->last, cam, inside));
+    for (const float a : {0.25F, 0.5F, 0.75F}) {
+        const glm::vec3 p(edge - a * grid.spacing, 0.0F, 0.0F);
+        const float lit_on = luminance(at(on->last, cam, p));
+        const float ratio = lit_on / luminance(at(flat->last, cam, p)) / calib;
+        EXPECT_NEAR(ratio, 1.0F, 0.05F) << "coverage " << a;
+        EXPECT_NEAR(luminance(at(dim->last, cam, p)) / lit_on, 1.0F - 0.5F * a, 0.04F)
+            << "coverage " << a;
+    }
+}
+
 // Cascades: a floor point beyond the finest level's volume (12 probes x
 // 1.5 m around the camera: +-8.25 m) but inside the next one (+-16.5 m) is
 // lit by the cache — halving its intensity halves the light — while with a
