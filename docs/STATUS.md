@@ -98,7 +98,7 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 | #357 | #355 ocean-coast timeout + missing-row reporting, #360 per-job timeout-minutes | Draft, CI (macOS hit a GitHub CDN 500 on Slang; re-run). Reviewer when ready; check the cold-Windows-vcpkg vs 115 min claim. |
 | #358 | #356 ocean.heights batch bounds + float wrap in CascadeField::sample | Draft, CI running. |
 | #361 | Windows engine_tests_cpu hang (high) | Worker started 21:15. |
-| — | G21 RTS design doc (`docs/design/rts.md`, docs only) | Owner said yes 2026-12-01 21:47 and will review it personally. Design worker `session_015P3uaKxVMWpevprk3NxpDn`, branch `docs/g21-rts-design`. |
+| #364 | G21 RTS design doc (`docs/design/rts.md`, docs only) | Ready 22:09 for the **owner's review**. The 5 owner decisions are in §18: fixed point; GPU sim stages in v0.6.0 or after; new G21.0 sim core + G21.0b map bake; C++ rules vs Lua; skirmish scope/art. ROADMAP and mcp-coverage links get added in #306 once the owner approves. |
 | — | #363 (medium, security): load_scene doesn't confine glTF paths inside scene files | Triaged; start a worker at the next free slot. Found by the #352 reviewer; predates #302. |
 | #306 | This file, LEARNINGS, ROADMAP G21 + A14, docs/mcp-coverage.md | Docs PR; queue when the queue is quiet. |
 
