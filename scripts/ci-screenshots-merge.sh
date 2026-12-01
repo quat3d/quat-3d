@@ -12,7 +12,8 @@
 # shards' summaries, with each failed scene's log tail, in shard order). A
 # scene no shard reported gets a "no result" row, so the capture checks fail
 # for it and the published entry shows it as not rendered instead of leaving
-# it out, which read like "no change" (#355).
+# it out, which read like "no change" (#355). When no shard reported anything
+# the table stays empty, so the capture checks report that instead.
 # The time-of-day order check (scripts/check_capture_order.py) runs again
 # over the merged luma.tsv, whichever shards hold its rows; its row replaces
 # the shards' own (which saw only their part of the day). Exits 2 when a
@@ -54,7 +55,8 @@ scenes="$(env -u SHARD -u SCENES "$ROOT/scripts/ci-screenshots.sh" --list)" ||
   die "ci-screenshots.sh --list failed"
 {
   while IFS= read -r name; do
-    if ! awk -F'\t' -v n="$name" '$1 == n { found = 1; print } END { exit !found }' "$all"; then
+    if ! awk -F'\t' -v n="$name" '$1 == n { found = 1; print } END { exit !found }' "$all" &&
+       [ -s "$all" ]; then
       printf '%s\t%s\t%s\t%s\t\n' "$name" "no result (no shard reported it)" 0 ""
       echo "- \`$name\`: no result (no shard reported it)" >>"$unreported"
     fi

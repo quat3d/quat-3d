@@ -511,32 +511,39 @@ runner minutes triple for that run.
 
 **Job timeouts (#360).** Each job's `timeout-minutes` is about twice its p95
 duration, measured over 160 green `push`, `merge_group` and `pull_request`
-runs (2026-12-01), with 10 min as the floor. A hung job then fails within
+runs (2026-12-01), with 10 min as the floor. Jobs that build the vcpkg ports
+must also fit a **cold** dependency build (a `vcpkg.json` or baseline
+change), measured from the `vcpkg archives: 0 restored, N now` log line:
+Windows 57 min (run 46433512933, configure 47), `linux-tests` 34 min (run
+46675930350, configure 24); no cold macOS run was found, estimated 45–55. A hung job then fails within
 an hour or two instead of holding a runner and a merge-queue group for
 GitHub's 3 h job limit (#323's no-editor build hung for 3 h). A timeout reads
 "cancelled" and drops the PR from the queue (#181, #272), so re-measure
 before tightening further, and raise a limit along with a job's p95 when the
-job grows. A cold vcpkg dependency build that runs out of time keeps its
-partial binary cache (the save steps run on cancellation), so a re-run
-continues from where it stopped.
+job grows. A cold dependency build must finish within the limit by itself:
+re-running a timed-out job continues from the partial binary cache its
+attempt saved (keys are per run attempt; the save steps run on
+cancellation), but only within the same run. A merge-queue run sees only
+master's cache, so a PR that changes the dependencies builds them cold
+there, and a timeout drops it from the queue every time.
 
-| Job | Median | p95 | Max | `timeout-minutes` |
-|---|---|---|---|---|
-| `changes` | 0.1 | 0.3 | 0.4 | 10 |
-| `linux-build` (full tier: game only) | 5.1 | 14.4 | 18.7 | 60 |
-| `linux-build` (PR: build + tests + no-editor) | 14.4 | 26.1 | 30.2 | 60 |
-| `linux-tests` | 18.3 | 30.9 | 40.8 | 65 |
-| `linux-noeditor` | 9.8 | 26.5 | 28.9 | 55 |
-| `linux-shots`, one of three shards | 18.1 | 36.3 | 39.4 | 75 |
-| `linux-shots`, single shard (PR) | 52.6 | 65.2 | 69.0 | 135 |
-| `linux-screenshots` | 0.2 | 0.3 | 0.7 | 15 |
-| `linux` | 0.1 | 0.1 | 0.1 | 10 |
-| `publish-screenshots` | 0.7 | 1.1 | 1.2 | 15 (push-race retries) |
-| `windows` | 29.4 | 55.7 | 66.7 | 115 |
-| `macos` | 14.4 | 24.8 | 29.1 | 50 |
-| `rust` | 2.4 | 3.3 | 3.8 | 10 |
+| Job | Median | p95 | Max | Cold vcpkg | `timeout-minutes` |
+|---|---|---|---|---|---|
+| `changes` | 0.1 | 0.3 | 0.4 | — | 10 |
+| `linux-build` (full tier: game only) | 5.1 | 14.4 | 18.7 | ~40 (est.) | 70 |
+| `linux-build` (PR: build + tests + no-editor) | 14.4 | 26.1 | 30.2 | ~50 (est.) | 70 |
+| `linux-tests` | 18.3 | 30.9 | 40.8 | 34 | 65 |
+| `linux-noeditor` | 9.8 | 26.5 | 28.9 | ~50 (est.) | 65 |
+| `linux-shots`, one of three shards | 18.1 | 36.3 | 39.4 | — | 75 |
+| `linux-shots`, single shard (PR) | 52.6 | 65.2 | 69.0 | — | 135 |
+| `linux-screenshots` | 0.2 | 0.3 | 0.7 | — | 15 |
+| `linux` | 0.1 | 0.1 | 0.1 | — | 10 |
+| `publish-screenshots` | 0.7 | 1.1 | 1.2 | — | 15 (push-race retries) |
+| `windows` | 29.4 | 55.7 | 66.7 | 57 | 115 |
+| `macos` | 14.4 | 24.8 | 29.1 | ~45–55 (est.) | 70 |
+| `rust` | 2.4 | 3.3 | 3.8 | — | 10 |
 
-Minutes, from job start to completion. Re-measure with
+Minutes, from job start to completion; "est." is the warm p95 plus the cold configure measured on Linux (24 min). Re-measure with
 `gh api repos/quat3d/quat-3d/actions/runs/<id>/jobs` over recent green runs.
 
 - **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
@@ -950,7 +957,8 @@ still renders and publishes; the **`Capture checks` step of
 produced no image or failed its frame checks, any scene in
 `ci-screenshots.sh --list` without a row, and a missing results table. Only
 a scene skipped because its downloaded assets are missing passes. A scene no
-shard reported gets a `no result` row in the merged table, and the published
+shard reported gets a `no result` row in the merged table (unless no shard
+reported anything: the empty table fails as such), and the published
 `entry.md` names every scene without an image on a **Not rendered** line, so
 a dropped row never reads as "no change" (#355). A scene that rendered but
 used 80 % or more of its timeout passes with a `::warning` and a line in the

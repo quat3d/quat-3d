@@ -488,6 +488,22 @@ class MergeShards(unittest.TestCase):
         self.assertEqual(failures, ["ocean-coast: no result (no shard reported it)"])
         self.assertIn("`ocean-coast`: no result", summary)
 
+    def test_no_shard_results_leave_the_table_empty(self):
+        # Review of #357: placeholder rows for every scene would hide the
+        # Capture checks' "no results from any screenshot shard" error.
+        merge = os.path.join(self.SCRIPTS, "ci-screenshots-merge.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            shard = os.path.join(tmp, "shard")
+            out = os.path.join(tmp, "out")
+            os.makedirs(shard)
+            open(os.path.join(shard, "results.tsv"), "w", encoding="utf-8").close()
+            subprocess.run(["bash", merge, out, shard], capture_output=True, check=True)
+            self.assertEqual(os.path.getsize(os.path.join(out, "results.tsv")), 0)
+            missing = subprocess.run(["bash", merge, os.path.join(tmp, "out2"), os.path.join(tmp, "none")],
+                                     capture_output=True)
+            self.assertEqual(missing.returncode, 2)
+            self.assertEqual(os.path.getsize(os.path.join(tmp, "out2", "results.tsv")), 0)
+
     def test_ci_script_gives_ocean_coast_600_s(self):
         with open(os.path.join(self.SCRIPTS, "ci-screenshots.sh"), encoding="utf-8") as f:
             text = f.read()

@@ -81,8 +81,9 @@ entry="$(mktemp)"
   echo "[CI run]($run_url) · ref \`$ref\` · commit [\`$short\`]($SERVER/$GITHUB_REPOSITORY/commit/$sha)"
   echo
   # Rows without an image, named up front: a dropped row is easy to miss in
-  # the table and reads like "no change" (#355).
-  missing="$(awk -F'\t' '$2 != "ok" && $2 !~ /^skipped/ { printf "%s`%s` (%s)", sep, $1, $2; sep = ", " }' \
+  # the table and reads like "no change" (#355). time-of-day-order is a check
+  # over rendered rows, not a scene.
+  missing="$(awk -F'\t' '$1 != "time-of-day-order" && $2 != "ok" && $2 !~ /^skipped/ { printf "%s`%s` (%s)", sep, $1, $2; sep = ", " }' \
     "$OUT/results.tsv")"
   if [ -n "$missing" ]; then
     echo "**Not rendered:** $missing"
