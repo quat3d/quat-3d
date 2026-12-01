@@ -44,6 +44,8 @@ TWILIGHT_MIN_PEAK = 245.0  # ...--min-glow-peak
 TWILIGHT_MIN_HALO = 1.10   # ...--min-halo
 TWILIGHT_MAX_GLARE = 0.40  # ...--max-glare
 CINEMATIC_MIN_MEAN = 100.0  # ci-screenshots.sh cinematic) --min-mean-luma
+OVERCAST_MAX_BLUE = 0.10    # ci-screenshots.sh clouds-overcast) --max-blue-sky-share
+NIGHT_MIN_SKY_LOW = 4.0     # ci-screenshots.sh night) --min-sky-low-luma
 
 
 def frame(sky, ground, spread, seed=1):
@@ -100,6 +102,45 @@ def night(data):
 def twilight(data):
     return check_capture.check(WIDTH, HEIGHT, data, False, max_ground_luma=TWILIGHT_MAX_GROUND,
                                max_clipped=0.02)
+
+
+def sky_frame(sky_rgb, cloud_rgb, cloud_share, seed=3):
+    """RGB bytes: a sky of `sky_rgb` over the top 55 % of the rows with
+    `cloud_share` of its pixels (at random) `cloud_rgb`, a grey ground below."""
+    rng = random.Random(seed)
+    data = bytearray()
+    for y in range(HEIGHT):
+        for _ in range(WIDTH):
+            if y < HEIGHT * 0.55:
+                data += bytes(cloud_rgb if rng.random() < cloud_share else sky_rgb)
+            else:
+                data += bytes((90, 90, 90))
+    return bytes(data)
+
+
+class SkyGuards(unittest.TestCase):
+    # #343: clouds-overcast measured 32 % (master daa7bfbe) and 23 %
+    # (33e63410) open blue sky in the top 40 % of the rows; night's clouds
+    # rendered black at 33e63410 (2nd-percentile sky luma 1.0; master 9.9).
+    def overcast(self, data):
+        return check_capture.check(WIDTH, HEIGHT, data, False,
+                                   max_blue_sky_share=OVERCAST_MAX_BLUE)
+
+    def night_sky(self, data):
+        return check_capture.check(WIDTH, HEIGHT, data, False,
+                                   min_sky_low_luma=NIGHT_MIN_SKY_LOW)
+
+    def test_rejects_an_overcast_with_a_third_blue_sky(self):
+        self.assertIsNotNone(self.overcast(sky_frame((70, 110, 200), (180, 180, 185), 0.68)))
+
+    def test_accepts_a_closed_grey_deck(self):
+        self.assertIsNone(self.overcast(sky_frame((70, 110, 200), (160, 162, 170), 0.97)))
+
+    def test_rejects_black_clouds_in_the_night_sky(self):
+        self.assertIsNotNone(self.night_sky(sky_frame((60, 60, 64), (1, 1, 1), 0.2)))
+
+    def test_accepts_dim_clouds_in_the_night_sky(self):
+        self.assertIsNone(self.night_sky(sky_frame((60, 60, 64), (12, 12, 13), 0.2)))
 
 
 class NightGuard(unittest.TestCase):
