@@ -7,7 +7,7 @@
 // (lib/weather_surface.slang): Lagarde's wet surfaces darken and gloss porous
 // ground, and where water stands the surface becomes still water — its
 // roughness, metal-free material and flat (rain-rippled) normal are written
-// back in place, so the passes after it all see one surface. That is the
+// back, so the passes after it all see one surface. That is the
 // deferred form of Lagarde, "Water drop 3b - Physically based wet surfaces"
 // (2013), where the wet modification is part of building the GBuffer: SSR
 // traces the puddle's mirror lobe and the bank, the trees and the hills show
@@ -49,7 +49,11 @@ struct WeatherGBufferConstants {
 ConstantBuffer<WeatherGBufferConstants> g_frame;
 
 Texture2D                              g_depth;
-[format("rgba8")] RWTexture2D<float4>  g_albedo;
+[format("rgba8")] RWTexture2D<float4>  g_albedo;    // read-modify-write in place
+// The normal goes to a new target (every pixel written; the frame reads it
+// from here on): read-write access to an RG16F storage image is not portable
+// (Metal's read-write textures have no two-channel formats).
+Texture2D                              g_normal_in;
 [format("rg16f")] RWTexture2D<float2>  g_normal;
 [format("rgba8")] RWTexture2D<float4>  g_material;  // r metallic, g roughness, b occlusion, a coverage
 [format("r8")]    RWTexture2D<float>   g_water;     // share of standing water (0 dry .. 1 open water)
@@ -138,7 +142,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     const int2 coord = int2(tid.xy);
     const uint2 size = uint2(width, height);
     const float4 mat = g_material[coord];
+    const float2 encoded = g_normal_in.Load(int3(coord, 0)).xy;
     if (mat.a < 0.5) { // background
+        g_normal[coord] = encoded;
         g_water[coord] = 0.0;
         return;
     }
@@ -149,7 +155,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
 
     ShadingSurface s;
     s.albedo = albedo.rgb;
-    s.normal = oct_decode(g_normal[coord]);
+    s.normal = oct_decode(encoded);
     s.metallic = mat.r;
     s.roughness = mat.g;
     s.dielectric_f0 = 0.04;
@@ -184,12 +190,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     apply_surface_layer(wet, s, p);
 
     g_water[coord] = s.water;
+    // Dry pixels keep the normal bit for bit (no decode / encode round trip).
+    g_normal[coord] = s.water > 0.0 ? oct_encode(s.normal) : encoded;
     if (wet.wetness <= 0.0 && s.water <= 0.0) {
-        return; // dry: the GBuffer stays bit for bit as drawn
+        return; // dry: the albedo and material stay bit for bit as drawn
     }
     g_albedo[coord] = float4(s.albedo, albedo.a);
     g_material[coord] = float4(s.metallic, s.roughness, mat.b, mat.a);
-    if (s.water > 0.0) {
-        g_normal[coord] = oct_encode(s.normal);
-    }
 }

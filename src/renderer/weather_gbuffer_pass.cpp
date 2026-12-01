@@ -47,7 +47,7 @@ static_assert(sizeof(WeatherGBufferConstants) == 320,
 // weather_gbuffer.slang's resources by name; slots_ holds their reflected
 // bindings in this order.
 enum Slot : std::uint8_t {
-    s_frame, s_depth, s_albedo, s_normal, s_material, s_water, s_rain_occlusion,
+    s_frame, s_depth, s_albedo, s_normal_in, s_normal, s_material, s_water, s_rain_occlusion,
     s_terrain_sampler, s_terrain_height0, s_terrain_height1, s_terrain_height2,
     s_terrain_height3, s_terrain_attr0, s_terrain_attr1, s_terrain_attr2, s_terrain_attr3,
     s_count
@@ -56,6 +56,7 @@ constexpr std::array<rhi::BindingRequest, s_count> kResources{{
     {"g_frame", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_depth", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_albedo", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {"g_normal_in", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_normal", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_material", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_water", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
@@ -103,9 +104,9 @@ PuddleTerrainReach puddle_terrain_reach(std::span<const TerrainHeightTile> neare
 std::expected<WeatherGBufferPass, core::Error>
 WeatherGBufferPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                            rhi::PipelineCache& cache, const std::string& cooked_shader_dir) {
-    // The pass rewrites the GBuffer in place: its formats must be storage
-    // images (mandatory for RGBA8 in Vulkan; R16G16F and R8 come with the
-    // extended formats the device already requires).
+    // The pass writes GBuffer formats as storage images (mandatory for RGBA8
+    // in Vulkan; R16G16F and R8 come with the extended formats the device
+    // already requires).
     for (const VkFormat format : {gbuffer_albedo_format, gbuffer_normal_format,
                                   gbuffer_material_format, standing_water_format}) {
         VkFormatProperties props{};
@@ -164,7 +165,7 @@ WeatherGBufferPass::create(const rhi::Device& device, rhi::GpuAllocator& allocat
 }
 
 std::expected<rhi::ResourceHandle, core::Error>
-WeatherGBufferPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffer,
+WeatherGBufferPass::add_to_graph(rhi::RenderGraph& graph, GBufferTargets& gbuffer,
                                  const WeatherGBufferInputs& in) {
     const WeatherSurfaces w = in.weather.sanitized();
     if (w.wetness <= 0.0F) return rhi::ResourceHandle{};
@@ -206,6 +207,13 @@ WeatherGBufferPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& 
     std::memcpy(constants_.mapped(), &c, sizeof(c));
     if (auto f = constants_.flush(0, sizeof(c)); !f) return std::unexpected(f.error());
 
+    // The wet normal target (see weather_gbuffer.slang): GBuffer usage, so
+    // every later reader treats it as the GBuffer's normal.
+    const rhi::ResourceHandle normal_in = gbuffer.normal;
+    const rhi::ResourceHandle normal = graph.create_transient_image(
+        "gbuffer_normal_wet", gbuffer_normal_format, in.extent,
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     const rhi::ResourceHandle water = graph.create_transient_image(
         "standing_water", standing_water_format, in.extent,
         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
@@ -216,16 +224,18 @@ WeatherGBufferPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& 
     auto pass = graph.add_pass("weather_gbuffer", rhi::PassType::compute);
     pass.reads(gbuffer.depth, rhi::ResourceUsage::sampled_compute)
         .reads(fallback, rhi::ResourceUsage::sampled_compute)
+        .reads(normal_in, rhi::ResourceUsage::sampled_compute)
         .writes(gbuffer.albedo, rhi::ResourceUsage::storage_read_write)
-        .writes(gbuffer.normal, rhi::ResourceUsage::storage_read_write)
+        .writes(normal, rhi::ResourceUsage::storage_write)
         .writes(gbuffer.material, rhi::ResourceUsage::storage_read_write)
         .writes(water, rhi::ResourceUsage::storage_write);
     if (rain_map.valid()) pass.reads(rain_map, rhi::ResourceUsage::sampled_compute);
     const VkDeviceAddress constants_address =
         rhi::buffer_device_address(device_->handle(), constants_);
     const VkExtent2D extent = in.extent;
-    pass.execute([this, gbuffer, water, fallback, rain_map, heights, attributes, extent,
-                  constants_address](rhi::PassContext& ctx) {
+    const GBufferTargets targets = gbuffer;
+    pass.execute([this, targets, normal_in, normal, water, fallback, rain_map, heights, attributes,
+                  extent, constants_address](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
         constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         constexpr VkImageLayout rw = VK_IMAGE_LAYOUT_GENERAL;
@@ -233,10 +243,11 @@ WeatherGBufferPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& 
         const auto& s = slots_;
         const VkImageView standin = ctx.resolve(fallback).view;
         d.write_uniform_buffer(s[s_frame], constants_address, sizeof(WeatherGBufferConstants));
-        d.write_sampled_image(s[s_depth], ctx.resolve(gbuffer.depth).view, ro);
-        d.write_storage_image(s[s_albedo], ctx.resolve(gbuffer.albedo).view, rw);
-        d.write_storage_image(s[s_normal], ctx.resolve(gbuffer.normal).view, rw);
-        d.write_storage_image(s[s_material], ctx.resolve(gbuffer.material).view, rw);
+        d.write_sampled_image(s[s_depth], ctx.resolve(targets.depth).view, ro);
+        d.write_storage_image(s[s_albedo], ctx.resolve(targets.albedo).view, rw);
+        d.write_sampled_image(s[s_normal_in], ctx.resolve(normal_in).view, ro);
+        d.write_storage_image(s[s_normal], ctx.resolve(normal).view, rw);
+        d.write_storage_image(s[s_material], ctx.resolve(targets.material).view, rw);
         d.write_storage_image(s[s_water], ctx.resolve(water).view, rw);
         d.write_sampled_image(s[s_rain_occlusion],
                               rain_map.valid() ? ctx.resolve(rain_map).view : standin, ro);
@@ -250,6 +261,7 @@ WeatherGBufferPass::add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& 
         d.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.layout(), 0);
         vkCmdDispatch(cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
     });
+    gbuffer.normal = normal; // the frame reads the wet normal from here on
     return water;
 }
 

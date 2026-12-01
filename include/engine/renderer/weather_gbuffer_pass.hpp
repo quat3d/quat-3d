@@ -93,16 +93,18 @@ public:
     [[nodiscard]] bool valid() const { return device_ != nullptr; }
 
     // Declares the pass when the weather wets surfaces (wetness > 0): rewrites
-    // `gbuffer`'s albedo, normal and material in place and returns the
-    // standing-water target. Dry weather declares nothing and returns an
-    // invalid handle (the GBuffer stays as drawn). The descriptor buffer and
-    // constants live until the next call.
+    // `gbuffer`'s albedo and material in place, writes the wet normal to a
+    // new target and points `gbuffer.normal` at it (RG16F has no portable
+    // read-write storage access), and returns the standing-water target. Dry
+    // weather declares nothing and returns an invalid handle (the GBuffer
+    // stays as drawn). The descriptor buffer and constants live until the
+    // next call.
     [[nodiscard]] std::expected<rhi::ResourceHandle, core::Error>
-    add_to_graph(rhi::RenderGraph& graph, const GBufferTargets& gbuffer,
+    add_to_graph(rhi::RenderGraph& graph, GBufferTargets& gbuffer,
                  const WeatherGBufferInputs& in);
 
 private:
-    static constexpr std::size_t k_slot_count = 16;
+    static constexpr std::size_t k_slot_count = 17;
 
     const rhi::Device* device_ = nullptr;   // non-owning
     rhi::GpuAllocator* allocator_ = nullptr; // non-owning
