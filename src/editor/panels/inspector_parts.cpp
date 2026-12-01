@@ -158,8 +158,9 @@ std::vector<std::string_view> addable_components(const entt::registry& r, entt::
     for (const scene::ComponentInfo& c : scene::component_infos()) {
         if (!c.addable) continue;
         if (std::find(present.begin(), present.end(), c.name) != present.end()) continue;
-        // Foot IK drives a skinned, animated rig; it does nothing elsewhere.
-        if (c.name == "foot_ik" && !r.all_of<scene::SkinnedMesh>(e)) continue;
+        // Foot IK drives a skinned, animated rig (on the skin or on the
+        // model root's Animator); it does nothing elsewhere.
+        if (c.name == "foot_ik" && !r.any_of<scene::SkinnedMesh, scene::Animator>(e)) continue;
         if (!ui::matches_filter(component_title(c.name), filter) &&
             !ui::matches_filter(c.summary, filter)) {
             continue;

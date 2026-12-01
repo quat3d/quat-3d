@@ -266,12 +266,15 @@ struct SkinnedMesh {
     glm::mat4                                    root_transform{1.0F};
 };
 
-// Plays an animation clip on a skinned entity. The AnimationSystem advances
-// `time` by dt*speed each tick (wrapping when `looping`), samples the clip, and
-// writes the result into the entity's SkinnedMesh::joint_matrices. Switching
-// `clip` (normally to another of `clips`, the source glTF's animations)
-// transitions over `blend_time` seconds: inertialized (only the new clip is
-// evaluated) or crossfaded.
+// Plays an animation clip on a spawned glTF model. It sits on the model's root
+// entity and drives everything below it: every skin (SkinnedMesh) and every
+// node a channel targets (ModelNode transforms: rigid parts, bones carrying
+// attachments, an animated armature), all from one clock. Scenes saved before
+// that kept one Animator per skinned primitive, which drives only that skin.
+// The animation systems advance `time` by dt*speed each tick (wrapping when
+// `looping`) and sample the clip. Switching `clip` (normally to another of
+// `clips`, the source glTF's animations) transitions over `blend_time`
+// seconds: inertialized (only the new clip is evaluated) or crossfaded.
 struct Animator {
     asset::AssetHandle<animation::AnimClipAsset> clip;
     float time    = 0.0F;
@@ -282,9 +285,28 @@ struct Animator {
     std::vector<asset::AssetHandle<animation::AnimClipAsset>> clips;
 };
 
+// An entity instanced from glTF node `node` of the model file `gltf` (the
+// AssetManager key prefix: its path). Animation channels address nodes, so
+// this is how they reach entities: the systems find a model's nodes in the
+// subtree of its root (`model_root`; a model spawned with several root nodes
+// and clips gets a group entity, node -1, as its root). The rest pose is the
+// node's own TRS, used for the paths a clip leaves unanimated. Written by the
+// glTF loader; scene files record gltf / node / model_root and take the rest
+// pose from the file again on load.
+struct ModelNode {
+    std::string gltf;
+    int         node = -1;
+    bool        model_root = false;
+    glm::vec3   rest_translation{0.0F};
+    glm::quat   rest_rotation{1.0F, 0.0F, 0.0F, 0.0F};
+    glm::vec3   rest_scale{1.0F};
+};
+
 // Foot placement for a skinned, animated entity: legs reach the ground
 // (physics raycasts, else the terrain height) and the pelvis lowers to the
-// lower foot. Runs after animation sampling, before skinning. Joint names
+// lower foot. Put it on a skinned entity, or on the model's root (the entity
+// with the Animator) to cover every skin the Animator drives that has the
+// named joints. Runs after animation sampling, before skinning. Joint names
 // pick the ankles (knee = parent, hip = grandparent) and pelvis; empty names
 // are detected from common rig conventions.
 struct FootIK {

@@ -3,6 +3,7 @@
 // assembly (minus uploads) runs in CPU tests.
 
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <utility>
@@ -87,13 +88,20 @@ build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::Asse
             std::string name(n.name.begin(), n.name.end());
             const entt::entity e = scene.create_entity(std::move(name));
             reg.get<Transform>(e).local = node_local_matrix(n);
+            // Animation channels reach the node through this (and scene
+            // files re-bind it on load).
+            const animation::JointPose rest = node_rest_pose(n);
+            reg.emplace<ModelNode>(e, key_prefix, static_cast<int>(node_index),
+                                   parent == entt::null, rest.translation, rest.rotation,
+                                   rest.scale);
             if (parent != entt::null) {
                 scene.set_parent(e, parent);
             } else {
                 roots.push_back(e);
             }
 
-            // Attach skin + animator to whichever entity carries the MeshRenderer.
+            // Attach the skin to whichever entity carries the MeshRenderer;
+            // the model root's Animator drives it.
             const auto attach_skin = [&](entt::entity ent) {
                 if (n.skinIndex.has_value() && n.skinIndex.value() < skel_handles.size()) {
                     SkinnedMesh& sm = reg.emplace<SkinnedMesh>(
@@ -108,11 +116,6 @@ build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::Asse
                     // them.
                     sm.root_transform =
                         glm::inverse(node_global_of(static_cast<int>(node_index)));
-                    if (!clip_handles.empty()) {
-                        Animator& anim = reg.emplace<Animator>(ent);
-                        anim.clip = clip_handles[0];
-                        anim.clips = clip_handles; // what the animator can switch to
-                    }
                 }
             };
 
@@ -156,6 +159,24 @@ build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::Asse
             if (!is_child[i]) build(i, entt::null);
         }
     }
+    if (clip_handles.empty() || roots.empty()) return roots;
+
+    // One Animator per model, on its root, drives every skin and animated
+    // node below it from one clock. A file with several root nodes gets a
+    // group entity to carry it (a model root with no node of its own).
+    entt::entity model_root = roots.front();
+    if (roots.size() > 1) {
+        model_root = scene.create_entity(std::filesystem::path(key_prefix).stem().string());
+        reg.emplace<ModelNode>(model_root, key_prefix, -1, true);
+        for (const entt::entity r : roots) {
+            reg.get<ModelNode>(r).model_root = false;
+            (void)scene.set_parent(r, model_root);
+        }
+        roots = {model_root};
+    }
+    Animator& anim = reg.emplace<Animator>(model_root);
+    anim.clip = clip_handles[0];
+    anim.clips = clip_handles; // what the animator can switch to
     return roots;
 }
 

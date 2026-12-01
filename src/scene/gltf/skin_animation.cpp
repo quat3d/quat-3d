@@ -65,6 +65,28 @@ namespace gltf_detail {
         node.transform);
 }
 
+// A node's local transform as TRS (a matrix is decomposed; glTF requires
+// animated nodes to use TRS, so only static nodes take this path).
+[[nodiscard]] animation::JointPose node_rest_pose(const fastgltf::Node& node) {
+    animation::JointPose out;
+    std::visit(fastgltf::visitor{
+                   [&](const fastgltf::TRS& trs) {
+                       out.translation = to_glm(trs.translation);
+                       // fastgltf quaternion is [x,y,z,w]; glm::quat is (w,x,y,z).
+                       out.rotation = glm::quat(trs.rotation[3], trs.rotation[0],
+                                                trs.rotation[1], trs.rotation[2]);
+                       out.scale = to_glm(trs.scale);
+                   },
+                   [&](const fastgltf::math::fmat4x4& m) {
+                       glm::vec3 skew;
+                       glm::vec4 perspective;
+                       glm::decompose(to_glm_mat4(m), out.scale, out.rotation, out.translation,
+                                      skew, perspective);
+                   }},
+               node.transform);
+    return out;
+}
+
 // Convert a fastgltf column-major 4x4 to glm (also column-major).
 [[nodiscard]] glm::mat4 to_glm_mat4(const fastgltf::math::fmat4x4& m) {
     glm::mat4 out(1.0F);
@@ -124,21 +146,10 @@ namespace {
             pn = parent_node[static_cast<std::size_t>(pn)];
         }
 
-        std::visit(fastgltf::visitor{
-                       [&](const fastgltf::TRS& trs) {
-                           j.translation = to_glm(trs.translation);
-                           // fastgltf quaternion is [x,y,z,w]; glm::quat is (w,x,y,z).
-                           j.rotation = glm::quat(trs.rotation[3], trs.rotation[0],
-                                                  trs.rotation[1], trs.rotation[2]);
-                           j.scale = to_glm(trs.scale);
-                       },
-                       [&](const fastgltf::math::fmat4x4& m) {
-                           glm::vec3 skew;
-                           glm::vec4 perspective;
-                           glm::decompose(to_glm_mat4(m), j.scale, j.rotation, j.translation, skew,
-                                          perspective);
-                       }},
-                   node.transform);
+        const animation::JointPose rest = node_rest_pose(node);
+        j.translation = rest.translation;
+        j.rotation = rest.rotation;
+        j.scale = rest.scale;
     }
 
     if (skin.inverseBindMatrices.has_value()) {

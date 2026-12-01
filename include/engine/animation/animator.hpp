@@ -31,8 +31,13 @@ struct JointPose {
 
 // Sample `clip` at `time` into per-joint local TRS (bind pose for unanimated
 // joints; channels override their joint via the node->joint mapping).
+// Channels whose target is not a joint of `skeleton` are ignored here; the
+// node animation pass plays them on the model's entities.
 [[nodiscard]] std::vector<JointPose>
 sample_local_pose(const SkeletonAsset& skeleton, const AnimClipAsset& clip, float time);
+
+// Writes `sampler` at `time` into the `path` component of `pose`.
+void apply_channel(const AnimSampler& sampler, AnimPath path, float time, JointPose& pose);
 
 // Linear 1D blend: per joint lerp translation/scale and slerp rotation
 // (weight 0 -> a, 1 -> b).
@@ -50,16 +55,20 @@ apply_additive(const std::vector<JointPose>& base, const std::vector<JointPose>&
 // Local matrix of one joint (T * R * S).
 [[nodiscard]] glm::mat4 joint_matrix(const JointPose& pose);
 
-// World matrices of a pose, the skeleton resolved under `root_transform`.
+// World matrices of a pose, the skeleton resolved under `root_transform` (the
+// world transform of the glTF scene it came from). `offsets`, when given,
+// replace the joints' stored parent offsets (compute_world_matrices).
 [[nodiscard]] std::vector<glm::mat4>
 pose_world_matrices(const SkeletonAsset& skeleton, std::span<const JointPose> pose,
-                    const glm::mat4& root_transform = glm::mat4(1.0F));
+                    const glm::mat4& root_transform = glm::mat4(1.0F),
+                    std::span<const glm::mat4> offsets = {});
 
 // Compose a pose into skinning matrices (joint_world * inverse_bind), with the
-// skeleton resolved under `root_transform` (its armature/ancestor world transform).
+// skeleton resolved as in pose_world_matrices.
 [[nodiscard]] std::vector<glm::mat4>
 pose_skinning_matrices(const SkeletonAsset& skeleton, const std::vector<JointPose>& pose,
-                       const glm::mat4& root_transform = glm::mat4(1.0F));
+                       const glm::mat4& root_transform = glm::mat4(1.0F),
+                       std::span<const glm::mat4> offsets = {});
 
 // 1D blend of two clips plus an optional masked additive layer, all sampled at
 // the same `time`. clip_b/additive may be null.

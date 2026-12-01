@@ -69,11 +69,12 @@ compute_world_matrices(const SkeletonAsset& skeleton, std::span<const glm::mat4>
 // in the glTF scene's frame.
 [[nodiscard]] std::vector<glm::mat4> compute_bind_world(const SkeletonAsset& skeleton);
 
-// The frame a joint's local transform is relative to: `parent_world` (the
-// parent joint's world, or the scene's root transform for a root joint) times
-// the joint's parent offset.
+// The frame a joint's local transform is relative to: the parent joint's
+// world (or `root_transform` for a root joint) times the joint's parent
+// offset (`offsets[joint]` when given).
 [[nodiscard]] glm::mat4 joint_parent_frame(const SkeletonAsset& skeleton, std::size_t joint,
                                            std::span<const glm::mat4> world,
-                                           const glm::mat4& root_transform);
+                                           const glm::mat4& root_transform,
+                                           std::span<const glm::mat4> offsets = {});
 
 } // namespace engine::animation

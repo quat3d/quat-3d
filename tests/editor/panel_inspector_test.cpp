@@ -200,6 +200,11 @@ TEST(EditorInspector, AddComponentListsWhatTheEntityLacks) {
 
     r.emplace<s::SkinnedMesh>(e);
     EXPECT_TRUE(has(p::addable_components(r, e, ""), "foot_ik"));
+
+    // A model root's Animator drives its skins: foot IK can sit there too.
+    const entt::entity root = scene.create_entity("model");
+    r.emplace<s::Animator>(root);
+    EXPECT_TRUE(has(p::addable_components(r, root, ""), "foot_ik"));
 }
 
 } // namespace

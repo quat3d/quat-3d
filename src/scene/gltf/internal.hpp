@@ -32,6 +32,7 @@
 #include <fastgltf/types.hpp>
 #include <glm/glm.hpp>
 
+#include "engine/animation/animator.hpp"
 #include "engine/animation/clip.hpp"
 #include "engine/animation/skeleton.hpp"
 #include "engine/asset/asset_manager.hpp"
@@ -103,6 +104,7 @@ parse_and_extract(fastgltf::GltfDataBuffer& data, const std::filesystem::path& b
 // skin_animation.cpp
 [[nodiscard]] glm::mat4 node_local_matrix(const fastgltf::Node& node);
 [[nodiscard]] glm::mat4 to_glm_mat4(const fastgltf::math::fmat4x4& m);
+[[nodiscard]] animation::JointPose node_rest_pose(const fastgltf::Node& node);
 [[nodiscard]] std::vector<animation::SkeletonAsset> extract_skeletons(const fastgltf::Asset& asset);
 [[nodiscard]] std::expected<std::vector<animation::SkeletonAsset>, core::Error>
 parse_and_extract_skeletons(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir);

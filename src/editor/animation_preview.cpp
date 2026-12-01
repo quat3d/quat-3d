@@ -77,9 +77,19 @@ void draw_animation_preview(scene::Scene& scene, entt::entity selected,
         return;
     }
     entt::registry& r = scene.registry();
-    auto* animator =
-        (selected != entt::null && r.valid(selected)) ? r.try_get<scene::Animator>(selected)
-                                                      : nullptr;
+    // The Animator playing the selection: its own, else its model root's (a
+    // skinned part or a bone of an animated model).
+    entt::entity owner = entt::null;
+    for (std::size_t guard = 0; selected != entt::null && r.valid(selected) && guard < 4096;
+         ++guard) {
+        if (r.all_of<scene::Animator>(selected)) {
+            owner = selected;
+            break;
+        }
+        const auto* p = r.try_get<scene::Parent>(selected);
+        selected = p != nullptr ? p->entity : entt::null;
+    }
+    auto* animator = owner != entt::null ? r.try_get<scene::Animator>(owner) : nullptr;
     if (animator == nullptr) {
         (void)ui::empty_state(icon::clapperboard, "No animation",
                               "Select an entity with an Animator (an animated glTF) to scrub "
@@ -115,9 +125,19 @@ void draw_animation_preview(scene::Scene& scene, entt::entity selected,
     }
     ImGui::Text("clip duration: %.2fs", duration);
 
-    if (state.show_joints) {
-        if (const auto* skinned = r.try_get<scene::SkinnedMesh>(selected)) {
-            draw_joint_overlay(*skinned, view_proj, viewport_rect);
+    if (state.show_joints) { // every skin the Animator drives
+        std::vector<entt::entity> stack{owner};
+        for (std::size_t guard = 0; !stack.empty() && guard < 100'000; ++guard) {
+            const entt::entity e = stack.back();
+            stack.pop_back();
+            if (const auto* skinned = r.try_get<scene::SkinnedMesh>(e)) {
+                draw_joint_overlay(*skinned, view_proj, viewport_rect);
+            }
+            if (const auto* kids = r.try_get<scene::Children>(e)) {
+                for (const entt::entity k : kids->entities) {
+                    if (r.valid(k) && !r.all_of<scene::Animator>(k)) stack.push_back(k);
+                }
+            }
         }
     }
     ImGui::End();

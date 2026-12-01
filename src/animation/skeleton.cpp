@@ -54,12 +54,13 @@ std::vector<glm::mat4> compute_bind_world(const SkeletonAsset& skeleton) {
 }
 
 glm::mat4 joint_parent_frame(const SkeletonAsset& skeleton, std::size_t joint,
-                             std::span<const glm::mat4> world, const glm::mat4& root_transform) {
+                             std::span<const glm::mat4> world, const glm::mat4& root_transform,
+                             std::span<const glm::mat4> offsets) {
     const Joint& j = skeleton.joints[joint];
     const bool has_parent =
         j.parent >= 0 && static_cast<std::size_t>(j.parent) < world.size();
     return (has_parent ? world[static_cast<std::size_t>(j.parent)] : root_transform) *
-           j.parent_offset;
+           (joint < offsets.size() ? offsets[joint] : j.parent_offset);
 }
 
 } // namespace engine::animation
