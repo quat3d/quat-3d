@@ -9,6 +9,7 @@
 
 pub mod archive;
 pub mod dns;
+pub mod fbx;
 pub mod fetch;
 pub mod http;
 pub mod import;

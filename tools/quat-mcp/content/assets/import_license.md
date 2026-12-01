@@ -2,11 +2,20 @@
 
 Imported from {{ source }}{% if source_url is defined %}: {{ source_url }}{% endif %}
 
+{% if license_name is defined -%}
+License: **{{ license_name }}**, a commercial licence declared by the project's owner, who bought the asset{% if license_proof is defined %} (proof of purchase: {{ license_proof }}){% endif %}. quat-mcp does not verify it.
+
+**Not redistributable.** Games may use these assets under that licence's terms, but the files themselves must not be shared:
+- This folder has a `.gitignore` that keeps every file in it out of version control. Do not commit them, and never add them to the SDK or sample repositories (`scripts/check-commercial-assets.py` checks this).
+- `quat-pack` ships only the cooked runtime form of these models (GLB and KTX2 written by `quat-cook`), never the source files (FBX, the pack's original textures, `provenance.json`, this file).
+- No line is written to `assets/CREDITS.md`. If the store licence asks for credit, add it yourself.
+{%- else -%}
 License: [{{ license }}]({{ license_url }}){% if license_origin == "declared" %}, as declared by the user who imported it (the source does not state one){% endif %}.
 {%- if attribution_required %}
 This licence requires attribution: a game that ships these files must credit the authors. quat-mcp added a line to `assets/CREDITS.md`; keep it, and ship that file with the game.
 {%- else %}
 A public domain dedication: you may use, modify and redistribute these files, commercially or not, without asking permission. Attribution is not required but appreciated.
+{%- endif %}
 {%- endif %}
 
 Authors:

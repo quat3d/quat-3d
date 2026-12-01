@@ -501,6 +501,7 @@ async fn resolved_imports_run_end_to_end() {
         limits: Limits::default(),
         overwrite: false,
         local_roots: Vec::new(),
+        fbx: None,
     };
     let report = run(
         &http,
