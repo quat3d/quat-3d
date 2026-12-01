@@ -304,6 +304,8 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
     has_weather_ = out.has_weather;
     // R25.2: the season seasonal materials and grass draw with.
     out.season = engine::scene::frame_season(scene.registry());
+    // R16.1: the scene's ocean (its sea state resolved against the weather).
+    if (settings_.ocean.enabled) out.ocean = engine::scene::frame_ocean(scene.registry());
     camera_pos_ = cam.position;
     return out;
 }
@@ -394,6 +396,10 @@ bool FrameRenderer::record(const FrameInputs& in) {
     } else {
         prev_wind_params_.reset(); // weather (re)appearing starts without field motion
     }
+
+    // R16.1: the FFT ocean's simulation (the surface is drawn after the
+    // atmospherics composite, below).
+    const std::optional<engine::renderer::OceanSimOutput> ocean = add_ocean_simulation(graph, fs);
 
     // R9.1: draws sharing mesh + material collapse into instanced draws;
     // R9.2: InstancedMesh placements join them, one draw per (mesh,
@@ -562,6 +568,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // lit image (frame_volumetrics.cpp), before the transparents.
     add_volumetrics(graph, fs, cam, *gbuffer, *hdr, occlusion.shadows, cloud_shadow, clustered,
                     ibl_views, in.registry);
+    // R16.1: the water over the composited opaque scene (it applies the
+    // same media in front), writing depth so what lies behind stays hidden.
+    if (ocean) add_ocean_surface(graph, fr, fs, cam, *ocean, *gbuffer, *hdr, ibl_views);
     // Forward-blend transparent geometry over the lit HDR, depth-tested
     // against the opaque GBuffer depth.
     if (!fs.transparent_draws.empty()) {

@@ -14,6 +14,7 @@
 #include "engine/core/event_ring.hpp"
 #include "engine/physics/physics_world.hpp"
 #include "engine/scene/dynamic_mesh.hpp"
+#include "engine/scene/ocean.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/physics_settings.hpp"
 #include "engine/terrain/generator.hpp"
@@ -147,8 +148,17 @@ void physics_system(entt::registry& registry, physics::PhysicsWorld& world, floa
         }
     }
 
-    // 3. Step the simulation.
-    world.update(dt);
+    // 3. Step the simulation; with an ocean, buoyancy samples the water
+    // before every fixed tick (R16.1), and physics owns the ocean clock for
+    // this frame even when it takes no tick.
+    if (find_ocean(registry) != entt::null) {
+        world.update(dt, [&registry](physics::PhysicsWorld& w, float step_dt) {
+            ocean_buoyancy_step(registry, w, step_dt);
+        });
+        ocean_physics_frame(registry, world.pending_time());
+    } else {
+        world.update(dt);
+    }
 
     // 4. Pull dynamic bodies' world poses back into the ECS. The body centre
     // carries the collider offset, so it is subtracted (in the body's current

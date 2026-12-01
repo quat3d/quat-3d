@@ -25,6 +25,7 @@
 #include "engine/renderer/precipitation_settings.hpp"
 #include "engine/renderer/reflection_settings.hpp"
 #include "engine/renderer/lod_settings.hpp"
+#include "engine/renderer/ocean_settings.hpp"
 #include "engine/renderer/photometry.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/upscaler_settings.hpp"
@@ -109,6 +110,7 @@ struct RenderSettings {
     AtmosphereSettings atmosphere;   // R27.4: the air's medium, aerial perspective
     NightSkySettings night_sky; // R22.2.1
     PrecipitationSettings precipitation; // R13.2: rain, snow, splashes, lightning
+    OceanSettings      ocean;        // R16.1: how the scene's ocean is drawn
     // R20: the cinematic post stack (post_settings.hpp).
     DofSettings        dof;
     MotionBlurSettings motion_blur;

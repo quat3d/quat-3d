@@ -186,6 +186,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   lightning, flashes that light the scene and thunder; a rain-occlusion map
   keeps everything under roofs and trees dry; weather changes can ease in
   over time (`weather.set` with `transition_s`, Lua `weather.set`)
+- An open ocean: FFT waves from a JONSWAP sea state (wind from the weather,
+  fetch, depth, swell) simulated on the GPU in three cascades, with
+  whitecaps, sun glitter, sky and screen-space reflections, the colour of
+  the water column over what lies beneath, and light through thin crests;
+  boats and crates float on it (`buoyancy` component) through a deterministic
+  CPU model of the same waves (`ocean.set`, Lua `ocean`, MCP `ocean_set`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity
@@ -659,6 +665,11 @@ For world building it reports entity bounds, sets models down on terrain or
 colliders (`world_place_on_ground`), takes screenshots from any camera without
 moving yours, and searches and downloads CC0 models from Poly Haven
 (`asset_search` / `asset_fetch`, into the gitignored `assets/meshes/polyhaven/`).
+`asset_import` imports models, textures, HDRIs and audio from Poly Haven,
+ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https
+link or a local file (such as a KayKit zip from itch.io). It checks the
+licence, validates the files, and records provenance and credits
+(`tools/quat-mcp/README.md`, "Importing assets").
 Physics in a running game: read and set body velocities, push
 bodies with impulses and forces, change the scene's gravity, query every hit
 along a ray, overlaps and shape casts, follow a feed of contact and trigger

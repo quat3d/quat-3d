@@ -73,6 +73,7 @@ set(QUAT_APP_SOURCES
     frame_environment.cpp
     frame_gi.cpp
     frame_volumetrics.cpp
+    frame_ocean.cpp
     volumetrics_runtime.cpp
     frame_renderer.cpp
     frame_screenshot.cpp
