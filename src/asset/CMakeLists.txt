@@ -4,8 +4,11 @@
 # are PUBLIC: any consumer of the asset headers needs them transitively.
 # ---------------------------------------------------------------------------
 # engine_image — graphics-free texture data, limits and the guarded PNG/JPEG
-# and Radiance HDR decoders (stb_image), shared by engine_asset and the cooker.
+# and Radiance HDR decoders (stb_image), shared by engine_asset and the cooker;
+# also the asset-kind table (by extension) the editor's asset browser and the
+# remote asset.list share.
 add_library(engine_image STATIC
+    asset_kind.cpp
     alpha_coverage.cpp
     texture_data.cpp
     image_decode.cpp

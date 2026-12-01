@@ -179,6 +179,52 @@ pub struct SetParentParams {
     pub keep_world: Option<bool>,
 }
 
+/// Where `scene_duplicate` puts the copy when `parent` is given.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum NewParent {
+    /// Under this entity (id or unique name).
+    Entity(EntityRef),
+    /// `null`: a root entity.
+    Root(()),
+}
+
+/// `parent: null` must reach the engine as `Root` (a root entity), not be
+/// read as "absent" (next to the source), so the field is never `None` once
+/// given.
+fn new_parent<'de, D>(d: D) -> Result<Option<NewParent>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    NewParent::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneDuplicateParams {
+    /// The entity to clone (its children come along): id or exact unique
+    /// name, or "@N" inside `scene_batch`.
+    pub entity: EntityRef,
+    /// Parent of the copy (id or unique name); null makes it a root entity.
+    /// Omit to put it next to the source, under the same parent.
+    #[serde(
+        default,
+        deserialize_with = "new_parent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parent: Option<NewParent>,
+    /// Name of the copy (default: the source's name + " copy"). Its children
+    /// keep their names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// World position [x, y, z] for the copy (default: where the source is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f64; 3]>,
+    /// Copy the children too (default true); false copies the entity alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recursive: Option<bool>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SceneClearParams {
@@ -465,6 +511,61 @@ mod tests {
         assert_eq!(p.entity, EntityRef::Id(42));
         let p: EntityParams = serde_json::from_value(json!({"entity": "@3"})).unwrap();
         assert_eq!(p.entity, EntityRef::Name("@3".into()));
+    }
+
+    #[test]
+    fn duplicate_keeps_null_parent_apart_from_absent() {
+        let same: SceneDuplicateParams = serde_json::from_value(json!({"entity": 7})).unwrap();
+        assert!(same.parent.is_none());
+        assert_eq!(serde_json::to_value(&same).unwrap(), json!({"entity": 7}));
+        let root: SceneDuplicateParams =
+            serde_json::from_value(json!({"entity": "@0", "parent": null})).unwrap();
+        assert_eq!(root.parent, Some(NewParent::Root(())));
+        assert_eq!(
+            serde_json::to_value(&root).unwrap(),
+            json!({"entity": "@0", "parent": null})
+        );
+        let under: SceneDuplicateParams = serde_json::from_value(
+            json!({"entity": "lamp", "parent": 3, "position": [1, 2, 3], "recursive": false}),
+        )
+        .unwrap();
+        assert_eq!(under.parent, Some(NewParent::Entity(EntityRef::Id(3))));
+        assert!(
+            serde_json::from_value::<SceneDuplicateParams>(json!({"entity": 1, "deep": true}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn device_injection_and_asset_list_params_round_trip() {
+        let p: InputInjectDeviceParams = serde_json::from_value(
+            json!({"device": "mouse", "axis": "delta", "value": [3, -2], "frames": 4}),
+        )
+        .unwrap();
+        assert_eq!(p.device, Some(InputDevice::Mouse));
+        assert_eq!(p.value, Some(InjectValue::Axis2d([3.0, -2.0])));
+        assert_eq!(
+            serde_json::to_value(&p).unwrap(),
+            json!({"device": "mouse", "axis": "delta", "value": [3.0, -2.0], "frames": 4})
+        );
+        let key: InputInjectDeviceParams =
+            serde_json::from_value(json!({"device": "keyboard", "key": "space"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&key).unwrap(),
+            json!({"device": "keyboard", "key": "space"})
+        );
+        assert!(
+            serde_json::from_value::<InputInjectDeviceParams>(json!({"device": "joystick"}))
+                .is_err()
+        );
+
+        let a: AssetListParams =
+            serde_json::from_value(json!({"kind": "hdri", "under": "assets/sky"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&a).unwrap(),
+            json!({"kind": "hdri", "under": "assets/sky"})
+        );
+        assert!(serde_json::from_value::<AssetListParams>(json!({"kind": "mesh"})).is_err());
     }
 
     #[test]

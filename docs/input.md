@@ -12,8 +12,8 @@ Input System and Unreal's Enhanced Input (see
 - C++: `engine/input/actions.hpp` (`input::Actions`).
 - Lua: `input.action`, `input.axis`, `input.vector`, … in
   [`scripting.md`](scripting.md#input).
-- Remote / MCP: `input.actions`, `input.inject`, `input.bind`, `input.context`
-  in [`remote-control.md`](remote-control.md).
+- Remote / MCP: `input.actions`, `input.inject`, `input.inject_device`,
+  `input.bind`, `input.context` in [`remote-control.md`](remote-control.md).
 
 ## Where maps come from
 
@@ -178,3 +178,10 @@ action read a value for N frames. The value goes after the action's bindings
 and modifiers and before its trigger, so a `pressed` or `drag` action
 behaves as it would for a real press. Tests and MCP playtests use this to
 drive gameplay without a device.
+
+Remote `input.inject_device` (`engine/input/device_injection.hpp`) injects
+one level lower: keys, mouse buttons, motion, pointer position and wheel,
+and gamepad buttons and axes, overlaid on each frame's sampled device state.
+Everything that reads the devices sees it — scripts' `input.key` /
+`input.mouse_delta` / `input.gamepad_axis` and the action bindings alike —
+with the same pressed / held / released edges as real input.

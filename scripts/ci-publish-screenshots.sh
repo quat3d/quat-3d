@@ -144,7 +144,7 @@ apply_run() {
   {
     echo "# CI screenshots"
     echo
-    echo "Rendered by the \`linux\` job of \`.github/workflows/ci.yml\` (lavapipe under"
+    echo "Rendered by the Linux screenshot jobs of \`.github/workflows/ci.yml\` (lavapipe under"
     echo "Xvfb, \`scripts/ci-screenshots.sh\`) for pushes and same-repository pull"
     echo "requests, and committed here by \`scripts/ci-publish-screenshots.sh\`."
     echo "Newest first. Images live under \`runs/<pr-N or branch>/<commit>/\`."

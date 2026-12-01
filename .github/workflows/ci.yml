@@ -13,11 +13,14 @@ name: CI
 # code; later patterns win. Pushes filter by path.
 # Pull requests always start a run, because branch protection (and the merge
 # queue) needs the four required checks to report even for a docs-only PR:
-# the `changes` job applies the same rules (scripts/ci-changes.sh) and the
-# required jobs skip, which reports success, when nothing is code.
+# the `changes` job applies the same rules (scripts/ci-changes.sh) and, when
+# nothing is code, the jobs skip (which reports success) and the required
+# Linux aggregator reports success.
 #
-# Two tiers, selected by the `changes` job's `full` output (step conditions,
-# never separate jobs, so the four required check names stay the same):
+# Two tiers, selected by the `changes` job's `full` output. The four required
+# check names stay the same in both: Windows, macOS and quat-mcp switch with
+# step conditions; on Linux the full tier runs parallel jobs (#270) that the
+# `linux` job, holding the required name, sums up (see linux-build below):
 # - pull_request: the build and CPU tests on every OS, a GPU smoke subset on
 #   Linux (ctest label gpu-smoke, tests/CMakeLists.txt), and the screenshots
 #   and capture checks only when the PR touches something that can change a
@@ -130,14 +133,39 @@ jobs:
           # echoed source).
           echo "::notice title=CI tier::$tier"
 
-  linux:
-    name: Linux (clang + libc++, lavapipe)
+  # The Linux work runs as parallel jobs on the full tier (#270): it ran the
+  # build, the tests, the no-editor build, the classic-descriptor-set GPU
+  # tests and ~46 min of screenshots one after another on one runner, about
+  # two hours per merge-queue entry. A job starts only when every job it
+  # needs has finished, so the screenshot shards wait for a job that builds
+  # the game alone:
+  # - linux-build: configure and build. Full tier: only `game` + `quat-cook`,
+  #   handed to the shards (with cooked/) as an artifact, plus the showcase
+  #   asset caches. Pull-request tier: as before, everything in one job (the
+  #   build, the tests, the no-editor build), then the artifact for the
+  #   screenshots of a render-affecting PR.
+  # - linux-tests (full tier): the build and the tests.
+  # - linux-noeditor (full tier): the no-editor build and the GPU suite on
+  #   classic descriptor sets.
+  # - linux-shots: the screenshots, three shards on the full tier (one on a
+  #   render-affecting PR), each with the determinism render of its own
+  #   scenes; linux-screenshots merges them and runs the capture checks.
+  # - linux: the required check `Linux (clang + libc++, lavapipe)`; it only
+  #   checks that every job above that should have run passed.
+  # The shards run linux-build's binaries instead of compiling them again:
+  # merge-queue and PR runs only read the compiler cache, so each job would
+  # recompile what the PR changed, and three more compiling jobs would
+  # compete for the cache service's rate limit. linux-tests compiles the
+  # game's code a second time on the full tier (in parallel; a build tree
+  # artifact for the tests would be gigabytes of objects).
+  # Every job that builds, tests or renders has the Windows and macOS
+  # ceiling (180 min): a job killed by its timeout reads "cancelled" and
+  # silently drops a PR from the merge queue (#181, #272).
+  linux-build:
+    name: ${{ needs.changes.outputs.full != 'false' && 'Linux build (game for the screenshots)' || 'Linux build + tests' }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
-    # Same ceiling as Windows and macOS. The full tier runs build, tests, the
-    # no-editor build, classic descriptor sets and screenshots serially and
-    # passed 120 min with #181's vista rows; #270 splits it into parallel jobs.
     timeout-minutes: 180
     # Builds and runs code from the PR: read-only token, not persisted in the
     # checkout. Publishing screenshots happens in publish-screenshots below.
@@ -146,6 +174,8 @@ jobs:
     env:
       # 'true' unless the changes job said this is a pull-request tier run.
       CI_FULL: ${{ needs.changes.outputs.full != 'false' }}
+      # Whether linux-shots renders in this run (it needs the game artifact).
+      CI_SHOTS: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,21 +187,21 @@ jobs:
       - name: Third-party notices
         run: python3 -I scripts/check-third-party-notices.py
 
-      # xvfb: the Screenshots step runs the game under xvfb-run. patchelf: the
-      # package_licences test lays out a game package (scripts/package-release.sh).
-      # vulkan-validationlayers: the GPU tests run under the Khronos layer.
+      # patchelf: the package_licences test lays out a game package
+      # (scripts/package-release.sh). vulkan-validationlayers: the GPU tests
+      # run under the Khronos layer.
       - name: Set up build
         id: setup
         uses: ./.github/actions/setup-build
         with:
-          extra-apt-packages: xvfb patchelf vulkan-validationlayers
+          extra-apt-packages: patchelf vulkan-validationlayers
 
       - name: Set up sccache
         uses: ./.github/actions/setup-sccache
 
       # The release preset compiles the Tracy client in (ENGINE_PROFILE=ON,
       # on demand: it costs nothing without a viewer), so the tests run with
-      # it; the no-editor game below keeps ENGINE_PROFILE=OFF compiling.
+      # it; the no-editor game keeps ENGINE_PROFILE=OFF compiling.
       # ENGINE_WERROR: first-party warnings fail the build (every OS).
       # ENGINE_VALIDATE_SHADERS: every cooked .spv must pass
       # spirv-val --target-env vulkan1.3 (#136), on all three OSes.
@@ -189,7 +219,9 @@ jobs:
       # engine compile/test failure discards the dependencies already built.
       # Only when configure built something: every entry is a full copy of
       # the archives, and an unchanged copy per run crowded the repository's
-      # 10 GB cache (and evicted sccache's entries).
+      # 10 GB cache (and evicted sccache's entries). On the full tier the
+      # other Linux build jobs build a changed dependency at the same time;
+      # whichever saves second finds the key taken, which only warns.
       - name: Look for new vcpkg archives
         id: vcpkg-new
         if: always() && steps.setup.outputs.cache-key != ''
@@ -211,78 +243,50 @@ jobs:
       - name: Build
         id: build
         if: steps.configure.outcome == 'success'
-        run: cmake --build --preset release
-
-      # Mesa's software Vulkan driver. The manifest's file name differs between
-      # distro releases (lvp_icd.json on Ubuntu 24.04, lvp_icd.<arch>.json
-      # elsewhere), so find it instead of hard-coding it. QUAT_VALIDATION: the
-      # GPU tests run under the validation layer, and any error-severity
-      # message fails the test that caused it (tests/support/gpu_context.hpp).
-      # Full tier: every test but the smoke subset (a subset of
-      # engine_tests_gpu). Pull-request tier: every test without a GPU label,
-      # then the smoke subset (tests/CMakeLists.txt, ENGINE_GPU_SMOKE_SUITES).
-      - name: Tests (CPU + GPU on lavapipe, validation layer; GPU smoke subset on PRs)
-        env:
-          QUAT_VALIDATION: 1
         run: |
-          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | sort | head -n1)
-          echo "Using Vulkan ICD: $icd"
-          export VK_ICD_FILENAMES="$icd"
-          # Includes the engine SDK guards (label sdk, ROADMAP P8): install
-          # into a fresh prefix, build + test examples/sdk-consumer against
-          # it alone, self-contained public headers, refusals, layering.
           if [ "$CI_FULL" = true ]; then
-            ctest --test-dir build/release --output-on-failure --timeout 1800 -LE '^gpu-smoke$'
+            cmake --build --preset release --target game quat-cook
           else
-            # -LE is a regular expression: 'gpu' excludes gpu and gpu-smoke.
-            status=0
-            ctest --test-dir build/release --output-on-failure --timeout 1800 -LE gpu || status=1
-            ctest --test-dir build/release --output-on-failure --timeout 1800 -L '^gpu-smoke$' || status=1
-            exit "$status"
+            cmake --build --preset release
           fi
 
-      # The game without the editor layer (and without Tracy) compiles other
-      # code paths (it broke once unnoticed). Shares the release build's vcpkg_installed tree, so
-      # no dependency is rebuilt; only the `game` target is built. Manifest
-      # install is off: with ENGINE_PROFILE=OFF the manifest no longer asks
-      # for the `profiling` feature, and an install would remove Tracy from
-      # the shared tree under the release build. The same build directory
-      # also carries ENGINE_DESCRIPTOR_SETS_FALLBACK (additive #ifdef code;
-      # the release build above covers the build without it), so the next
-      # step reuses its engine libraries instead of compiling them again.
-      #
-      # The same build leaves the in-tree samples out (QUAT_BUILD_SAMPLES=OFF,
-      # ROADMAP G17.1): the engine configures, builds and passes its layering
-      # check alone, so nothing in it depends on a game.
+      # What the screenshot shards run. A tarball keeps the executable bits
+      # (artifacts drop them). The executables find assets/ and
+      # cooked/shaders/ through the source-tree path compiled into them, the
+      # same checkout path on every runner.
+      - name: Pack the game for the screenshots
+        id: pack
+        if: steps.build.outcome == 'success' && env.CI_SHOTS == 'true'
+        run: |
+          tar -cf "$RUNNER_TEMP/linux-game.tar" build/release/game build/release/quat-cook cooked
+          ls -l "$RUNNER_TEMP/linux-game.tar"
+
+      # Named per run attempt: a re-run (ci:full re-runs the PR's run) must
+      # never hand the shards an earlier attempt's game.
+      - name: Upload the game for the screenshots
+        if: steps.pack.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-game-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/linux-game.tar
+          retention-days: 1
+          compression-level: 1
+
+      # Pull-request tier only; the full tier tests in linux-tests.
+      - name: Tests (CPU, GPU smoke subset on lavapipe, validation layer)
+        if: steps.build.outcome == 'success' && env.CI_FULL != 'true'
+        env:
+          QUAT_VALIDATION: 1
+        run: scripts/ci-linux-tests.sh
+
+      # The game without the editor, Tracy or the samples
+      # (scripts/ci-build-noeditor.sh). Pull-request tier only: the full tier
+      # builds it in linux-noeditor.
       - name: Build game without the editor or samples (ENGINE_EDITOR=OFF, ENGINE_PROFILE=OFF, QUAT_BUILD_SAMPLES=OFF)
-        id: noeditor
-        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-        run: |
-          cmake --preset release -B build/release-noeditor -DENGINE_WERROR=ON \
-            -DENGINE_PROFILE=OFF -DENGINE_EDITOR=OFF -DQUAT_BUILD_SAMPLES=OFF -DVCPKG_MANIFEST_INSTALL=OFF \
-            -DENGINE_DESCRIPTOR_SETS_FALLBACK=ON \
-            -DVCPKG_INSTALLED_DIR="${{ github.workspace }}/build/release/vcpkg_installed" \
-            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          cmake --build build/release-noeditor --target game quat-player
-          ctest --test-dir build/release-noeditor -R "^layering_check$" --output-on-failure
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' && env.CI_FULL != 'true' }}
+        run: scripts/ci-build-noeditor.sh
 
-      # Every macOS run (MoltenVK) uses the classic descriptor-set fallback.
-      # QUAT_FORCE_DESCRIPTOR_SETS=1 selects that path on lavapipe, so the GPU
-      # suite covers it; only engine_tests' own sources compile here (the
-      # engine libraries come from the step above). Full tier only (merge
-      # queue, master, ci:full), like the full GPU suite it repeats. The ICD
-      # is found as in the main GPU step (its file name differs by distro).
-      - name: Tests (GPU on lavapipe, classic descriptor sets)
-        if: ${{ !cancelled() && steps.noeditor.outcome == 'success' && env.CI_FULL == 'true' }}
-        run: |
-          cmake --build build/release-noeditor --target engine_tests
-          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | sort | head -n1)
-          echo "Using Vulkan ICD: $icd"
-          export VK_ICD_FILENAMES="$icd"
-          export QUAT_FORCE_DESCRIPTOR_SETS=1
-          ctest --test-dir build/release-noeditor -R '^engine_tests_gpu$' --output-on-failure --timeout 900
-
-      # Hits and misses of both builds above (one sccache server per job).
+      # Hits and misses of the builds above (one sccache server per job).
       # Pull requests only read the cache master's pushes write, so their
       # misses are the translation units the PR changed or invalidated.
       - name: sccache stats
@@ -296,14 +300,14 @@ jobs:
       # sources), so a cooker change re-cooks without re-downloading ~560 MB.
       # Most runs only verify checksums. A Poly Haven outage or a slow cook
       # does not fail the job (continue-on-error, timeout): ci-screenshots.sh
-      # then skips the scenes whose assets are missing.
-      # These steps, the screenshots and the capture checks run on a pull
-      # request only when it changes something a capture can show (the
-      # changes job's `render`, scripts/ci-changes.sh) or carries ci:full:
-      # the orchestrator diffs those PRs' published renders before merging.
+      # then skips the scenes whose assets are missing. This job saves the
+      # caches before the shards start, so they restore them; linux-tests
+      # restores them too, for the terrain set calibration. Only when the
+      # screenshots run: on a pull request, when it changes something a
+      # capture can show (the changes job's `render`) or carries ci:full.
       - name: Restore showcase downloads
         id: showcase-downloads
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -316,7 +320,7 @@ jobs:
 
       - name: Restore showcase cooked models
         id: showcase-cooked
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -327,7 +331,7 @@ jobs:
 
       - name: Fetch showcase assets
         id: showcase-fetch
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
         continue-on-error: true
         timeout-minutes: 25
         run: |
@@ -338,8 +342,9 @@ jobs:
       # The cooked terrain sets meet their albedo calibration (issue #156;
       # tests/scene/terrain_layer_sets_test.cpp skips without the sets, so it
       # runs again here, after the fetch, with the sets required).
+      # Pull-request tier; linux-tests runs it on the full tier.
       - name: Terrain set calibration
-        if: ${{ !cancelled() && steps.showcase-fetch.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.showcase-fetch.outcome == 'success' && env.CI_FULL != 'true' }}
         run: |
           tests="$(find build/release -name engine_tests -type f -perm -u+x | head -n1)"
           QUAT_REQUIRE_TERRAIN_SETS=1 "$tests" --gtest_filter='TerrainLayerSets.*'
@@ -366,10 +371,310 @@ jobs:
             assets/terrain/sets
           key: ${{ steps.showcase-cooked.outputs.cache-primary-key }}
 
-      # Real engine frames on lavapipe under Xvfb (scripts/ci-screenshots.sh),
-      # also when the tests failed. continue-on-error is TEMPORARY, until the
-      # headless scenes have proven stable in CI: a crashed or hung scene is
-      # reported (step summary + ::error annotation) without failing the job.
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-logs
+          path: |
+            build/release/vcpkg-manifest-install.log
+            build/release/Testing/Temporary/LastTest.log
+            build/release/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: ignore
+
+  # Full tier only (merge queue, master, ci:full): the whole build and every
+  # test (scripts/ci-linux-tests.sh), then the terrain set calibration over
+  # the showcase assets linux-build fetched.
+  linux-tests:
+    name: Linux tests (CPU + GPU on lavapipe, validation layer)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.full != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      CI_FULL: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up build
+        id: setup
+        uses: ./.github/actions/setup-build
+        with:
+          extra-apt-packages: patchelf vulkan-validationlayers
+
+      - name: Set up sccache
+        uses: ./.github/actions/setup-sccache
+
+      # The same configure as linux-build's.
+      - name: Configure
+        id: configure
+        run: |
+          cmake --preset release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Look for new vcpkg archives
+        id: vcpkg-new
+        if: always() && steps.setup.outputs.cache-key != ''
+        shell: bash
+        run: |
+          shopt -s nullglob # no globstar: macOS ships bash 3.2
+          archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
+          n=${#archives[@]}
+          echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
+          if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
+
+      - name: Save vcpkg binary cache
+        if: always() && steps.vcpkg-new.outputs.new == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-archives
+          key: ${{ steps.setup.outputs.cache-key }}
+
+      - name: Build
+        id: build
+        if: steps.configure.outcome == 'success'
+        run: cmake --build --preset release
+
+      - name: Tests (CPU + GPU on lavapipe, validation layer)
+        if: steps.build.outcome == 'success'
+        env:
+          QUAT_VALIDATION: 1
+        run: scripts/ci-linux-tests.sh
+
+      - name: sccache stats
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: bash scripts/ci-sccache-stats.sh
+
+      # The caches linux-build saves (see there). The fetch only verifies
+      # them; on a miss (linux-build's fetch failed) it downloads and cooks a
+      # copy for this job alone.
+      - name: Restore showcase downloads
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            assets/meshes/polyhaven
+            !assets/meshes/polyhaven/*/*.glb
+            !assets/meshes/polyhaven/*/*.cook-stamp
+            assets/textures/polyhaven
+            assets/hdri/polyhaven
+          key: showcase-downloads-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}
+
+      - name: Restore showcase cooked models
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            assets/meshes/polyhaven/*/*.glb
+            assets/meshes/polyhaven/*/*.cook-stamp
+            assets/terrain/sets
+          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'src/cook/**', 'include/engine/cook/**', 'tools/quat-cook/**') }}
+
+      - name: Fetch showcase assets
+        id: showcase-fetch
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          for manifest in assets/showcase/*/assets.json assets/terrain/layers.json; do
+            python3 scripts/fetch-polyhaven.py "$manifest" --cook-with build/release/quat-cook
+          done
+
+      # As in linux-build (issue #156).
+      - name: Terrain set calibration
+        if: ${{ !cancelled() && steps.showcase-fetch.outcome == 'success' }}
+        run: |
+          tests="$(find build/release -name engine_tests -type f -perm -u+x | head -n1)"
+          QUAT_REQUIRE_TERRAIN_SETS=1 "$tests" --gtest_filter='TerrainLayerSets.*'
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-tests-logs
+          path: |
+            build/release/vcpkg-manifest-install.log
+            build/release/Testing/Temporary/LastTest.log
+            build/release/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: ignore
+
+  # Full tier only (merge queue, master, ci:full): the no-editor build
+  # (scripts/ci-build-noeditor.sh), then the GPU suite on classic descriptor
+  # sets, in parallel with linux-build. Configures build/release first only
+  # for the dependency tree the no-editor build shares (vcpkg's binary cache:
+  # no build).
+  linux-noeditor:
+    name: Linux no-editor build + classic descriptor sets
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.full != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up build
+        id: setup
+        uses: ./.github/actions/setup-build
+
+      - name: Set up sccache
+        uses: ./.github/actions/setup-sccache
+
+      - name: Configure the dependency tree (release preset)
+        id: configure
+        run: |
+          cmake --preset release -DENGINE_WERROR=ON -DENGINE_VALIDATE_SHADERS=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      # As in linux-build: a dependency change builds the ports in both jobs
+      # at once; whichever saves second finds the key taken, which only warns.
+      - name: Look for new vcpkg archives
+        id: vcpkg-new
+        if: always() && steps.setup.outputs.cache-key != ''
+        shell: bash
+        run: |
+          shopt -s nullglob # no globstar: macOS ships bash 3.2
+          archives=(.vcpkg-archives/*/*.zip) # vcpkg's files cache: <2 hex>/<abi>.zip
+          n=${#archives[@]}
+          echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
+          if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
+
+      - name: Save vcpkg binary cache
+        if: always() && steps.vcpkg-new.outputs.new == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-archives
+          key: ${{ steps.setup.outputs.cache-key }}
+
+      - name: Build game without the editor or samples (ENGINE_EDITOR=OFF, ENGINE_PROFILE=OFF, QUAT_BUILD_SAMPLES=OFF)
+        id: noeditor
+        if: steps.configure.outcome == 'success'
+        run: scripts/ci-build-noeditor.sh
+
+      # Every macOS run (MoltenVK) uses the classic descriptor-set fallback.
+      # QUAT_FORCE_DESCRIPTOR_SETS=1 selects that path on lavapipe, so the GPU
+      # suite covers it; only engine_tests' own sources compile here (the
+      # engine libraries come from the step above). The ICD is found as in
+      # linux-build (its file name differs by distro).
+      - name: Tests (GPU on lavapipe, classic descriptor sets)
+        if: ${{ !cancelled() && steps.noeditor.outcome == 'success' }}
+        run: |
+          cmake --build build/release-noeditor --target engine_tests
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | sort | head -n1)
+          echo "Using Vulkan ICD: $icd"
+          export VK_ICD_FILENAMES="$icd"
+          export QUAT_FORCE_DESCRIPTOR_SETS=1
+          ctest --test-dir build/release-noeditor -R '^engine_tests_gpu$' --output-on-failure --timeout 900
+
+      - name: sccache stats
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: bash scripts/ci-sccache-stats.sh
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-noeditor-logs
+          path: |
+            build/release/vcpkg-manifest-install.log
+            build/release/CMakeFiles/CMakeConfigureLog.yaml
+            build/release-noeditor/Testing/Temporary/LastTest.log
+            build/release-noeditor/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: ignore
+
+  # Real engine frames on lavapipe under Xvfb (scripts/ci-screenshots.sh),
+  # rendered by linux-build's `game` (the linux-game artifact). The full tier
+  # starts them once linux-build has built the game alone, while linux-tests
+  # and linux-noeditor still run, and splits the scene table into three
+  # shards (SHARD=K/3; the lists are in ci-screenshots.sh, balanced on render
+  # times). A render-affecting PR renders it in one, after linux-build's
+  # tests, as before. Runs on a pull request only when it changes something
+  # a capture can show (the changes job's `render`) or carries ci:full: the
+  # orchestrator diffs those PRs' published renders before merging.
+  linux-shots:
+    name: Linux screenshots ${{ matrix.shard }}
+    needs: [changes, linux-build]
+    # linux-build's own result does not matter here (a failed test still
+    # renders, as before), only whether it uploaded the game.
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
+      (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    strategy:
+      # Every shard renders its scenes whatever another shard does.
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.full != 'false' && '["1/3", "2/3", "3/3"]' || '["1/1"]') }}
+    env:
+      CI_FULL: ${{ needs.changes.outputs.full != 'false' }}
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The system packages only (xvfb, lavapipe, libc++): this job compiles
+      # nothing.
+      - name: Set up runtime packages
+        uses: ./.github/actions/setup-build
+        with:
+          toolchain: "false"
+          extra-apt-packages: xvfb
+
+      - name: Download the game
+        id: game
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-game-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+
+      - name: Unpack the game
+        run: tar -xf "$RUNNER_TEMP/linux-game.tar"
+
+      # The caches linux-build saves (see its steps). On a miss this shard
+      # downloads and cooks its own copy; linux-build saves it.
+      - name: Restore showcase downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            assets/meshes/polyhaven
+            !assets/meshes/polyhaven/*/*.glb
+            !assets/meshes/polyhaven/*/*.cook-stamp
+            assets/textures/polyhaven
+            assets/hdri/polyhaven
+          key: showcase-downloads-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}
+
+      - name: Restore showcase cooked models
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            assets/meshes/polyhaven/*/*.glb
+            assets/meshes/polyhaven/*/*.cook-stamp
+            assets/terrain/sets
+          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'src/cook/**', 'include/engine/cook/**', 'tools/quat-cook/**') }}
+
+      - name: Fetch showcase assets
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          for manifest in assets/showcase/*/assets.json assets/terrain/layers.json; do
+            python3 scripts/fetch-polyhaven.py "$manifest" --cook-with build/release/quat-cook
+          done
+
+      # Also when a scene fails: continue-on-error is TEMPORARY, until the
+      # headless scenes have proven stable in CI. A crashed or hung scene is
+      # reported (step summary + ::error annotation) and linux-screenshots'
+      # capture checks fail the run for it.
       # KEEP_PPM: the full-resolution frames the determinism check compares.
       # QUAT_PIPELINE_CACHE_DIR: every scene (and the determinism render)
       # shares one on-disk VkPipelineCache (#76) instead of the runner's
@@ -377,7 +682,6 @@ jobs:
       # no compile time there yet; it keeps the persisted path exercised.
       - name: Screenshots
         id: shots
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
         continue-on-error: true
         env:
           KEEP_PPM: mountain-forest showcase
@@ -388,17 +692,37 @@ jobs:
       # fixed 1/60 s (QUAT_MAX_FRAMES), so a second render of these scenes
       # must be bit-identical to the Screenshots step's. mountain-forest has
       # the most time-driven content (grass wind, foliage, clouds); showcase
-      # is the control. Fails the job; the PPMs are uploaded for diffing.
-      # Full tier only (merge queue, master, ci:full): a PR that breaks
-      # determinism is caught before it merges, without every PR push paying
-      # for a second render.
+      # is the control. Each shard re-renders the ones it rendered, with the
+      # same binary on the same runner (both sit in the last shard today).
+      # Fails the job; the PPMs are uploaded for diffing. Full tier only
+      # (merge queue, master, ci:full): a PR that breaks determinism is
+      # caught before it merges, without every PR push paying for a second
+      # render.
       - name: Determinism check (second render must be identical)
         id: determinism
-        if: ${{ !cancelled() && steps.shots.outcome != 'skipped' && env.CI_FULL == 'true' }}
+        if: ${{ !cancelled() && env.CI_FULL == 'true' }}
         env:
           QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
         run: |
-          scenes="mountain-forest showcase"
+          # The scenes must exist in the table: a renamed or removed one
+          # would otherwise leave every shard with nothing to compare.
+          all=$(env -u SHARD scripts/ci-screenshots.sh --list)
+          for scene in mountain-forest showcase; do
+            if ! grep -qxF "$scene" <<<"$all"; then
+              echo "::error title=Determinism check::$scene is not a scene of scripts/ci-screenshots.sh"
+              exit 1
+            fi
+          done
+          mine=$(scripts/ci-screenshots.sh --list)
+          scenes=""
+          for scene in mountain-forest showcase; do
+            if grep -qxF "$scene" <<<"$mine"; then scenes="$scenes $scene"; fi
+          done
+          scenes="${scenes# }"
+          if [ -z "$scenes" ]; then
+            echo "No determinism scene in shard $SHARD"
+            exit 0
+          fi
           GITHUB_STEP_SUMMARY="" KEEP_PPM="$scenes" SCENES="$scenes" \
             scripts/ci-screenshots.sh build/release/game determinism >/dev/null || true
           status=0
@@ -420,36 +744,83 @@ jobs:
         if: ${{ failure() && steps.determinism.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-determinism
+          name: linux-determinism-${{ strategy.job-index }}
           path: |
             screenshots/*.ppm
             determinism/*.ppm
           retention-days: 7
 
-      - name: Upload screenshots
-        if: ${{ !cancelled() && steps.shots.outcome != 'skipped' }}
+      # For linux-screenshots, which merges the shards. A shard that ran
+      # leaves at least results.tsv, so an empty upload (ci-screenshots.sh
+      # stopped before rendering) fails the shard. Named per run attempt, so
+      # the merge never reads an earlier attempt's shards.
+      - name: Upload this shard's screenshots
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-screenshots
+          name: linux-screenshots-shard-${{ github.run_attempt }}-${{ strategy.job-index }}
           path: |
             screenshots/
             !screenshots/*.ppm
+          retention-days: 1
+          if-no-files-found: error
+
+  # Merges the shards into the linux-screenshots artifact
+  # (scripts/ci-screenshots-merge.sh) and fails for any scene that is not
+  # "ok" (or skipped for unfetched assets): a crash (e.g. a scene JSON the
+  # loader rejects), a timeout, no image, or a bad capture
+  # (scripts/check_capture.py, run per scene by ci-screenshots.sh: an
+  # exact-black block from a NaN/Inf, an editor capture without the UI). So
+  # does a scene with no row (a shard that stopped or never ran), or no rows
+  # at all. Runs whatever the shards' result, so their partial work is still
+  # merged and published.
+  linux-screenshots:
+    name: Linux screenshots (merge + capture checks)
+    needs: [changes, linux-shots]
+    if: ${{ !cancelled() && needs.linux-shots.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Download the shards' screenshots
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-screenshots-shard-${{ github.run_attempt }}-*
+          path: shards
+
+      # Also re-runs the time-of-day order check over all shards' rows, and
+      # shows every shard's table (with failed scenes' log tails) here.
+      # The shard directories are the ones holding a results.tsv:
+      # download-artifact unpacks one matching artifact straight into
+      # `shards/` and several into `shards/<artifact>/` (a PR's single shard
+      # was merged as 77 one-file "shards", run 46433512933).
+      - name: Merge the shards
+        run: |
+          mkdir -p shards
+          mapfile -t dirs < <(find shards -name results.tsv -printf '%h\n' | sort)
+          [ "${#dirs[@]}" -gt 0 ] || dirs=(shards)
+          scripts/ci-screenshots-merge.sh screenshots "${dirs[@]}" || true
+          if [ -f screenshots/summary.md ]; then cat screenshots/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-screenshots
+          path: screenshots/
           retention-days: 14
           if-no-files-found: ignore
 
-      # The Screenshots step keeps going (continue-on-error) so every scene is
-      # rendered, the determinism check runs and publish-screenshots shows the
-      # whole table; this step is what fails the job for it. Any row that is
-      # not "ok" (or skipped for unfetched assets) fails: a crash (e.g. a
-      # scene JSON the loader rejects), a timeout, no image, or a bad capture
-      # (scripts/check_capture.py, run per scene by ci-screenshots.sh: an
-      # exact-black block from a NaN/Inf, an editor capture without the UI).
-      # So does a scene with no row, or no results table at all.
       - name: Capture checks
-        if: ${{ !cancelled() && steps.shots.outcome != 'skipped' }}
         run: |
-          if [ ! -f screenshots/results.tsv ]; then
-            echo "::error title=Capture checks::no screenshots/results.tsv (the Screenshots step stopped before rendering)"
+          if [ ! -s screenshots/results.tsv ]; then
+            echo "::error title=Capture checks::no results from any screenshot shard (they stopped before rendering)"
             exit 1
           fi
           # shellcheck disable=SC2046 # one word per scene name
@@ -461,33 +832,68 @@ jobs:
             exit 1
           fi
 
-      - name: Upload logs on failure
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: linux-logs
-          path: |
-            build/release/vcpkg-manifest-install.log
-            build/release/Testing/Temporary/LastTest.log
-            build/release/CMakeFiles/CMakeConfigureLog.yaml
-          if-no-files-found: ignore
+  # The required check (branch protection and the merge queue name it): one
+  # result for all the Linux jobs above. A skipped job reports success, so
+  # this job checks each one that should have run for this tier and change
+  # set (the changes job's outputs; empty means true, as everywhere) and
+  # fails unless it succeeded; a cancelled, failed or skipped expected job
+  # fails it. always(): it also reports (as failed) when the run was
+  # cancelled, instead of skipping, which would read as success.
+  linux:
+    name: Linux (clang + libc++, lavapipe)
+    needs: [changes, linux-build, linux-tests, linux-noeditor, linux-shots, linux-screenshots]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Check the Linux jobs
+        env:
+          CODE: ${{ needs.changes.outputs.code != 'false' }}
+          FULL: ${{ needs.changes.outputs.full != 'false' }}
+          RENDER: ${{ needs.changes.outputs.render != 'false' }}
+          BUILD: ${{ needs.linux-build.result }}
+          TESTS: ${{ needs.linux-tests.result }}
+          NOEDITOR: ${{ needs.linux-noeditor.result }}
+          SHOTS: ${{ needs.linux-shots.result }}
+          MERGE: ${{ needs.linux-screenshots.result }}
+        run: |
+          status=0
+          # check <job> <result> <expected: true|false>
+          check() {
+            if [ "$3" = true ]; then
+              if [ "$2" = success ]; then echo "$1: success"
+              else echo "::error title=Linux::$1: $2 (expected to run and pass)"; status=1; fi
+            elif [ "$2" = skipped ] || [ "$2" = success ]; then echo "$1: $2 (not needed for this run)"
+            else echo "::error title=Linux::$1: $2"; status=1; fi
+          }
+          want_shots=false
+          if [ "$CODE" = true ] && { [ "$FULL" = true ] || [ "$RENDER" = true ]; }; then want_shots=true; fi
+          want_full=false
+          if [ "$CODE" = true ] && [ "$FULL" = true ]; then want_full=true; fi
+          check linux-build "$BUILD" "$CODE"
+          check linux-tests "$TESTS" "$want_full"
+          check linux-noeditor "$NOEDITOR" "$want_full"
+          check linux-shots "$SHOTS" "$want_shots"
+          check linux-screenshots "$MERGE" "$want_shots"
+          exit "$status"
 
-  # Commits the linux job's screenshots to the ci-screenshots branch
-  # (runs/<pr-N|branch>/<sha>/, index.md newest first) and shows them inline
-  # in the step summary, so they can be viewed without downloading the
+  # Commits the merged screenshots (linux-screenshots) to the ci-screenshots
+  # branch (runs/<pr-N|branch>/<sha>/, index.md newest first) and shows them
+  # inline in the step summary, so they can be viewed without downloading the
   # artifact. The only job with a write token; it runs no build output, and
   # never for fork PRs, and never for merge-queue runs (their temporary
   # gh-readonly-queue refs have no PR key; the PR's own run already published
-  # its captures). Runs also when the linux job failed (a bad capture is
-  # exactly what needs looking at); skips PR runs whose linux job rendered
-  # nothing (no render-affecting change). The fork check compares repository
-  # ids, not names: a PR event stored before the repository moved names the
-  # old repository, so a re-run of it compared unequal and never published.
+  # its captures). Runs also when a capture check failed (a bad capture is
+  # exactly what needs looking at); skips PR runs that rendered nothing (no
+  # render-affecting change). The fork check compares repository ids, not
+  # names: a PR event stored before the repository moved names the old
+  # repository, so a re-run of it compared unequal and never published.
   publish-screenshots:
     name: Publish screenshots
-    needs: [changes, linux]
+    needs: [changes, linux-screenshots]
     if: >-
-      ${{ !cancelled() && needs.linux.result != 'skipped' &&
+      ${{ !cancelled() && needs.linux-screenshots.result != 'skipped' &&
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') &&
       (github.event_name == 'push' ||
       github.event.pull_request.head.repo.id == github.event.repository.id) }}

@@ -495,6 +495,7 @@ void Application::connect_remote() {
     // terrain.status only (remote control): wired here, not in WorldRuntime,
     // whose library the shipping player shares with quat-player.
     remote_targets.terrain_status = [this] { return world_.terrain_status(); };
+    remote_targets.device_input = &device_injection_; // input.inject_device (#276)
 #endif
     remote_targets.play = world_.has_demo_physics() ? nullptr : play_mode_.request();
 #ifdef ENGINE_EDITOR
@@ -588,6 +589,11 @@ bool Application::run_frame() {
         }
     }
     remote_->poll();
+#if !defined(QUAT_SHIPPING)
+    // Device input injected over remote control (#276) joins this frame's
+    // sampled state before actions and scripts read it.
+    input_.apply(device_injection_);
+#endif
 #ifdef ENGINE_EDITOR
     {
         QUAT_ZONE_N("editor_begin");

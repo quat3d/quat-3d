@@ -10,7 +10,7 @@ use super::QuatServer;
 use super::results::{invalid_input, to_params};
 use crate::params::{
     CameraRigFrameParams, CameraRigGetParams, CameraRigSetParams, InputActionsParams,
-    InputBindParams, InputContextParams, InputInjectParams,
+    InputBindParams, InputContextParams, InputInjectDeviceParams, InputInjectParams,
 };
 
 /// `camera.rig.set` takes the `camera_rig` fields at the top level: the
@@ -46,6 +46,21 @@ impl QuatServer {
     #[tool]
     async fn input_inject(&self, params: Parameters<InputInjectParams>) -> CallToolResult {
         self.run("input.inject", Some(to_params(&params.0))).await
+    }
+
+    #[doc = include_str!("../../content/tools/input_inject_device.md")]
+    #[tool]
+    async fn input_inject_device(
+        &self,
+        params: Parameters<InputInjectDeviceParams>,
+    ) -> CallToolResult {
+        let p = &params.0;
+        if p.device.is_none() && p.clear != Some(true) {
+            return invalid_input(
+                "input_inject_device: give `device` (keyboard, mouse or gamepad), or `clear: true`.",
+            );
+        }
+        self.run("input.inject_device", Some(to_params(p))).await
     }
 
     #[doc = include_str!("../../content/tools/input_bind.md")]
@@ -95,6 +110,7 @@ pub(super) const POLICIES: &[Policy] = &[
     write("camera_rig_frame", "Frame with camera rig", Camera, true),
     read("input_actions", "Input actions", Sim),
     write("input_inject", "Inject input", Sim, false),
+    write("input_inject_device", "Inject device input", Sim, false),
     // Persists the player's rebinding file, replacing the action's bindings.
     destroy("input_bind", "Bind input", Sim, true),
     write("input_context", "Push/pop input context", Sim, false),

@@ -11,8 +11,9 @@
 
 #include <nlohmann/json.hpp>
 
-#include "engine/scene/components.hpp"
+#include "engine/asset/asset_kind.hpp"
 #include "engine/core/utf8_path.hpp"
+#include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 #include "internal.hpp"
 
@@ -33,8 +34,7 @@ constexpr std::uintmax_t k_max_scene_bytes = 256ULL << 20;
 }
 
 [[nodiscard]] bool is_model(const fs::path& p) {
-    const std::string ext = lower_extension(p);
-    return ext == ".gltf" || ext == ".glb";
+    return asset::asset_kind_from_extension(p) == asset::AssetKind::model;
 }
 
 // An existing file may only be overwritten by scene.save when it already is

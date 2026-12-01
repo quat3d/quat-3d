@@ -11,6 +11,7 @@ add_library(engine_input STATIC
     default_map.cpp
     source_read.cpp
     actions.cpp
+    device_injection.cpp
     overrides.cpp)
 target_link_libraries(engine_input PUBLIC engine_flags engine_core nlohmann_json::nlohmann_json)
 target_include_directories(engine_input PUBLIC ${ENGINE_PUBLIC_INCLUDE})

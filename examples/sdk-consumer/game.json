@@ -5,5 +5,5 @@
   "version": "0.1.0",
   "start_scene": "assets/scenes/spinners.json",
   "modules": ["sdk_consumer"],
-  "engine": ">=0.1,<0.3"
+  "engine": ">=0.1,<0.4"
 }

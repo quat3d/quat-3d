@@ -166,7 +166,12 @@ check:
   multi-scattering / sky-irradiance bakes or the `atmosphere` group's
   defaults, then check `photometry::k_dusk_illuminance_lux` (its knees are
   this table's values at -8, -6, 0 and +6 deg;
-  `AmbientIlluminance.DuskKneesAreTheReferenceSunsLandmarks`).
+  `AmbientIlluminance.DuskKneesAreTheReferenceSunsLandmarks`). At run time
+  the renderer does not read this table: `AtmospherePass` cooks one from its
+  own LUTs after every bake (`photometry::cook_ambient_table`, the function
+  the cook test prints with; #271), so a tuned `atmosphere` medium is
+  followed. `k_atmosphere` is the default medium's, the deterministic
+  reference for tests and callers without a renderer.
 
 
 ## Script hot reload
@@ -416,7 +421,7 @@ demand (`workflow_dispatch`):
 
 | Job | Runner | Preset | Tests |
 |---|---|---|---|
-| `linux` | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; then `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree); screenshots, capture checks, determinism render |
+| `linux` (+ `linux-build`, `linux-tests`, `linux-noeditor`, `linux-shots`, `linux-screenshots`) | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree), whose build runs the GPU suite on classic descriptor sets; screenshots, capture checks, determinism render. Parallel jobs on the full tier; `linux` sums them up (below) |
 | `windows` | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer |
 | `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate |
 | `rust` | ubuntu-24.04 | — | `tools/quat-mcp` fmt, clippy, tests |
@@ -426,7 +431,8 @@ demand (`workflow_dispatch`):
 Not every run does all of that. The `changes` job decides, and the four
 required jobs (`Linux (clang + libc++, lavapipe)`, `Windows (MSVC,
 lavapipe)`, `macOS (Apple clang, MoltenVK)`, `quat-mcp (Rust fmt, clippy,
-tests)`) always keep their names; the tiers are step conditions inside them.
+tests)`) always keep their names. On Windows, macOS and quat-mcp the tiers
+are step conditions inside the job.
 
 | | Pull request | Merge queue, push to master, manual run, PR labelled `ci:full` |
 |---|---|---|
@@ -435,6 +441,44 @@ tests)`) always keep their names; the tiers are step conditions inside them.
 | macOS | build; CPU tests; SDK; MSL check | + the informational MoltenVK GPU runs |
 | quat-mcp | **only if the PR changes something quat-mcp reads** | always |
 | Publish screenshots | when the Linux job rendered (same-repository PRs only) | pushes only |
+
+**Linux jobs (#270).** Linux's full tier used to run its build, tests,
+no-editor build, classic-descriptor-set GPU tests and ~46 min of screenshots
+one after another, about two hours per merge-queue entry. It now runs them
+as parallel jobs; the required name belongs to a small `linux` job that
+`needs:` all of them and fails unless each job this run should have run
+(per tier and change set) succeeded, so a failed, cancelled or wrongly
+skipped job fails the required check (a skipped job alone would read as
+success).
+
+| Job | Pull request | Full tier |
+|---|---|---|
+| `linux-build` | everything above, in this order: build, tests, no-editor build; then hands `game`, `quat-cook` and `cooked/` to the screenshots (artifact `linux-game`) | builds `game` + `quat-cook` only, uploads `linux-game` and saves the showcase asset caches |
+| `linux-tests` | — | build, every test, terrain set calibration |
+| `linux-noeditor` | — | no-editor build (`scripts/ci-build-noeditor.sh`), GPU suite on classic descriptor sets |
+| `linux-shots` | one job, after `linux-build`, only if the PR can change a frame | three shards (`SHARD=K/3`, `scripts/ci-screenshots.sh`), as soon as `linux-build` is done; each re-renders the determinism scenes it holds |
+| `linux-screenshots` | merges the shards (`scripts/ci-screenshots-merge.sh`), uploads `linux-screenshots`, runs the capture checks | same |
+| `linux` | the required check: sums up the jobs above | same |
+
+The shards run `linux-build`'s binaries rather than compiling the game
+again: merge-queue and PR runs only read the compiler cache, so every
+compiling job recompiles what the PR changed, and more of them compete for
+the cache service's rate limit. A job only starts when the jobs it needs
+have finished, so on the full tier `linux-build` builds just the game and
+`linux-tests` compiles the engine a second time in parallel (a build-tree
+artifact for the tests would be gigabytes of objects). Shard lists live in
+`ci-screenshots.sh` (`SHARD_SCENES`), balanced on lavapipe render times;
+the last shard takes every scene no list names, and keeps the time-of-day
+rows together, though the merge job also re-runs their order check over
+all shards' rows, so it does not depend on where they land. The determinism
+step fails if `mountain-forest` or `showcase` is no longer a scene. Shard
+artifacts are named per run attempt, and a shard that uploads nothing
+fails, so a re-run never merges an earlier attempt's frames. A vcpkg
+dependency change builds the ports in `linux-build`, `linux-tests` and
+`linux-noeditor` at once on the full tier: the wall clock is unchanged, the
+runner minutes triple for that run. Every Linux job that builds, tests or
+renders has the Windows and macOS timeout (180 min): a job killed by its
+timeout reads "cancelled" and silently drops a PR from the merge queue.
 
 - **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
   label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
@@ -553,17 +597,19 @@ Gates and policies:
   history follow that frame clock. Not yet: async asset loads and particle
   flipbook decoding finish when their worker thread does, so a scene that
   depends on them can differ between runs (#215). The `Determinism check`
-  step renders `mountain-forest` and `showcase` a second time and requires
+  step renders `mountain-forest` and `showcase` a second time, in the
+  screenshot shard that rendered them, with the same binary, and requires
   the PPM to be bit-identical to the Screenshots step's
   (`scripts/compare_ppm.py`); on failure the PPMs are uploaded as
-  `linux-determinism`. New per-frame state must read the frame
+  `linux-determinism-<shard index>`. New per-frame state must read the frame
   `dt`, not a clock.
 - **Docs-only pull requests:** pushes skip CI by path, but every pull
   request starts a run, so the required checks always report (branch
   protection and the merge queue wait for them). Its `changes` job
   classifies the PR's files with `scripts/ci-changes.sh` (the same rules as
-  the push filter); when none is code, the four required jobs skip, which
-  counts as success. If `changes` itself fails, everything builds. A
+  the push filter); when none is code, Windows, macOS, quat-mcp and every
+  Linux job skip, which counts as success, and the required Linux check (the
+  `linux` aggregator, which always runs) reports success. If `changes` itself fails, everything builds. A
   renamed file counts at both its old and its new path. Markdown that the
   build or quat-mcp reads counts as code: everything under
   `tools/quat-mcp/` (its `content/` is compiled in, and its tests read the
@@ -770,7 +816,7 @@ followed by the licence text of every vcpkg port (`share/<port>/copyright`),
 FetchContent package, font, bundled runtime and Rust crate in quat-mcp
 (`scripts/rust-notices.py markdown`, over `cargo metadata`). CI fails in two
 cases:
-- `scripts/check-third-party-notices.py` (linux job) fails when a
+- `scripts/check-third-party-notices.py` (`linux-build` job) fails when a
   `vcpkg.json` dependency, a FetchContent package or a font directory has no
   row in the summary;
 - `scripts/rust-notices.py check` (rust job) fails when a crate in
@@ -822,7 +868,8 @@ may not equal, lie inside or contain a content root or the start scene's
 folder.
 ### Screenshots
 
-After the tests (also when they fail), the `linux` job renders a fixed set of
+In the `linux-shots` jobs (also when the tests fail; see "What runs when"
+for the shards), CI renders a fixed set of
 scenes with the real `game` binary on lavapipe under Xvfb —
 `scripts/ci-screenshots.sh`: the showcase with and without the editor UI,
 `QUAT_TERRAIN=1`, `QUAT_PHYSICS=1`, the mountain-forest showcase
@@ -838,8 +885,8 @@ own) so a hang fails that scene instead of the job. Each final frame is converte
 (`scripts/ppm_to_png.py`, halved when 1280 px or wider, except the editor capture, kept full size so its UI stays readable). A crash, timeout or
 missing image is listed in the step summary with the log tail and an
 `::error` annotation. The step itself is `continue-on-error`, so every scene
-still renders and publishes; the **`Capture checks` step fails the job**
-for it (`scripts/check_capture.py --results`, tested in
+still renders and publishes; the **`Capture checks` step of
+`linux-screenshots` fails the run** for it, after merging the shards (`scripts/check_capture.py --results`, tested in
 `tests/scripts/check_capture_test.py`): any scene that crashed, timed out,
 produced no image or failed its frame checks, any scene in
 `ci-screenshots.sh --list` without a row, and a missing results table. Only
@@ -851,15 +898,16 @@ bounds.
 
 Where the images land:
 
-- the `linux-screenshots` artifact (PNGs, per-scene logs, `results.tsv`);
+- the `linux-screenshots` artifact (PNGs, per-scene logs, `results.tsv`;
+  each shard's own output is `linux-screenshots-shard-<index>`, kept a day);
 - for pushes and same-repository PRs, `scripts/ci-publish-screenshots.sh`
   commits them to the **`ci-screenshots` branch** under
   `runs/<pr-N or branch>/<short-sha>/` and rebuilds `index.md` there (newest
   first, images inline), then shows them inline in the step summary. Commits
   are append-only (no force-push; a lost push race re-applies on the new
   tip). Fork PRs never publish. Publishing runs in its own
-  `publish-screenshots` job (the only one with a write token; the build job
-  is read-only), from the uploaded artifact. Retention: each publish keeps
+  `publish-screenshots` job (the only one with a write token; the build and
+  screenshot jobs are read-only), from the uploaded artifact. Retention: each publish keeps
   the newest 10 runs per PR/branch and the newest 20 of `master`
   (`KEEP_RUNS`, `KEEP_DEFAULT_RUNS`) at the branch tip; older run
   directories are deleted there but stay in the branch history. When the

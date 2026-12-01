@@ -36,6 +36,7 @@
 #include "app/surface_health.hpp"
 #include "app/world_runtime.hpp"
 #include "engine/asset/asset_manager.hpp"
+#include "engine/input/device_injection.hpp"
 #include "engine/project/build_job.hpp"
 #include "engine/core/frame_timer.hpp"
 #include "engine/rhi/device.hpp"
@@ -148,6 +149,10 @@ private:
     FlyCamera                   camera_;
     InputSampler                input_;
     InputRuntime                input_runtime_; // G5 actions + G15 camera rigs
+#if !defined(QUAT_SHIPPING)
+    // input.inject_device (#276): overlaid on input_ after remote requests.
+    engine::input::DeviceInjection device_injection_;
+#endif
     float                       view_yaw_ = 0.0F; // last frame's view heading (camera_relative)
     PlayMode                    play_mode_; // Play/Stop (editor and non-editor game)
     std::optional<RemoteBridge> remote_;
