@@ -443,6 +443,63 @@ runs:
         path: ${{ runner.temp }}/pinned-tools/vcpkg-tool
         key: ${{ steps.vcpkg-tool-cache.outputs.cache-primary-key }}
 
+    # vcpkg fetches the CMake its tool release requires (4.3.2 for this
+    # commit) from GitHub releases when the runner's is older: Linux and
+    # Windows, during configure. `vcpkg fetch cmake` does it here instead,
+    # from the cached archive when there is one: vcpkg checks the archive in
+    # its downloads directory against the SHA-512 in its own tool table; on
+    # a mismatch the step deletes it and fetches again (#348).
+    - name: Restore vcpkg's CMake download
+      id: vcpkg-cmake-cache
+      if: inputs.toolchain != 'false'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/vcpkg/downloads/cmake-*.tar.gz
+          ~/vcpkg/downloads/cmake-*.zip
+        key: vcpkg-cmake-${{ inputs.vcpkg-commit }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: vcpkg's CMake
+      id: vcpkg-cmake
+      if: inputs.toolchain != 'false'
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = Windows ]; then
+          root="$(cygpath -u "$USERPROFILE")/vcpkg"; exe="$root/vcpkg.exe"
+        else
+          root="$HOME/vcpkg"; exe="$root/vcpkg"
+        fi
+        shopt -s nullglob
+        before=("$root"/downloads/cmake-*.tar.gz "$root"/downloads/cmake-*.zip)
+        # vcpkg refuses (rather than replaces) an archive with the wrong hash:
+        # drop the cached archives and fetch once more.
+        if ! "$exe" fetch cmake --disable-metrics; then
+          echo "::warning title=vcpkg cmake::vcpkg fetch cmake failed; retrying without the cached archive"
+          rm -f "$root"/downloads/cmake-*.tar.gz "$root"/downloads/cmake-*.zip
+          before=()
+          "$exe" fetch cmake --disable-metrics
+        fi
+        after=("$root"/downloads/cmake-*.tar.gz "$root"/downloads/cmake-*.zip)
+        if [ ${#after[@]} -eq 0 ]; then
+          result="not needed (the runner's CMake is new enough)"
+        elif [ ${#before[@]} -gt 0 ]; then
+          result="cache hit (verified by vcpkg)"
+        else
+          result="downloaded (cache miss)"
+          echo "kept=true" >> "$GITHUB_OUTPUT"
+        fi
+        echo "vcpkg cmake: $result"
+        echo "- \`vcpkg-cmake\`: $result" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Save vcpkg's CMake download
+      if: inputs.toolchain != 'false' && steps.tool-cache.outputs.save == 'true' && steps.vcpkg-cmake.outputs.kept == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/vcpkg/downloads/cmake-*.tar.gz
+          ~/vcpkg/downloads/cmake-*.zip
+        key: ${{ steps.vcpkg-cmake-cache.outputs.cache-primary-key }}
+
     # Cache entries are immutable, so every run saves under its own key and
     # restores the newest one with the same prefix: a partial dependency build
     # (a failed run) is kept and completed next time.

@@ -497,6 +497,7 @@ counts reused and downloaded `.deb`s.
 |---|---|---|
 | `slang-<version>-<OS>-<arch>-<sha256>` | the Slang release archive | `setup-build` |
 | `vcpkg-tool-<vcpkg commit>-<OS>-<arch>` | the vcpkg executable for the release the commit's `vcpkg-tool-metadata.txt` names | `setup-build` (`scripts/fetch-vcpkg-tool.sh`) |
+| `vcpkg-cmake-<vcpkg commit>-<OS>-<arch>` | the CMake archive vcpkg's tool requires (fetched up front with `vcpkg fetch cmake`, which checks it against vcpkg's own SHA-512; Linux and Windows, whose runner CMake is older) | `setup-build` |
 | `vulkan-downloads-<sdk sha256>-<lavapipe sha256>` | Windows: Vulkan SDK installer + lavapipe zip | `setup-build` |
 | `apt-<distro><version>-<dpkg arch>-<package-list hash>-<run id>` | Linux: the `.deb`s for that package list (restored by prefix, newest first; saved only when the set changed, after `apt-get autoclean` dropped superseded ones) | `setup-build` |
 | `sccache-<version>-<OS>-<arch>` | the runner tool-cache directory the sccache action looks in before downloading | `setup-sccache` |
