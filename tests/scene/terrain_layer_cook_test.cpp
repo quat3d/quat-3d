@@ -194,7 +194,7 @@ TEST_F(TerrainLayerCook, CooksAProjectTextureSetFolder) {
     write_png(set / "Rock023_1K-JPG_NormalGL.png", solid(128, 200, 220));
     write_png(set / "Rock023_1K-JPG_Roughness.png", solid(180, 180, 180));
     write_png(set / "Rock023_1K-JPG_AmbientOcclusion.png", solid(90, 90, 90));
-    std::ofstream(set / "terrain_set.json") << R"({"size": 32, "albedo_luminance": 0.22})";
+    std::ofstream(set / "terrain_set.json") << R"({"size": 64, "albedo_luminance": 0.22})";
     EXPECT_EQ(engine::terrain::texture_set_state(set), engine::terrain::TextureSetState::uncooked);
 
     engine::cook::TerrainSetCookOptions o;
@@ -207,7 +207,7 @@ TEST_F(TerrainLayerCook, CooksAProjectTextureSetFolder) {
     d.color_space = a::TextureColorSpace::linear;
     auto packed = a::load_ktx2_file(set / "packed.ktx2", d);
     ASSERT_TRUE(packed) << packed.error().message;
-    EXPECT_EQ(packed->width, 32U);
+    EXPECT_EQ(packed->width, 64U);
     const std::byte* p = packed->pixels.data() + packed->levels[0].offset;
     EXPECT_NEAR(std::to_integer<int>(p[0]), 180, 10); // roughness map
     EXPECT_NEAR(std::to_integer<int>(p[1]), 90, 10);  // occlusion map
