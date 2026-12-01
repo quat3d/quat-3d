@@ -397,6 +397,17 @@ public:
                                                    LayerMask layers = solid_layers,
                                                    std::size_t max_hits = 64) const;
 
+    // The nearest body a shape swept from `from` to `to` touches, skipping
+    // sensors and bodies whose owner is in `ignore_owners` (fraction 0:
+    // already overlapping at `from`). Unlike cast_shape it collects only the
+    // closest hit and allocates nothing: for per-frame queries such as the
+    // follow rig's camera collision (G15.2). nullopt when the path is clear.
+    [[nodiscard]] std::optional<QueryHit> cast_shape_first(const ShapeDesc& shape, const glm::vec3& from,
+                                                           const glm::vec3& to, const glm::quat& rotation,
+                                                           LayerMask layers = solid_layers,
+                                                           std::span<const std::uint32_t> ignore_owners = {})
+        const;
+
 private:
     PhysicsWorld() = default;
 

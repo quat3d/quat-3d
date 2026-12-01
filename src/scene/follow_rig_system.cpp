@@ -3,6 +3,7 @@
 // include/engine/scene/follow_rig.hpp and docs/follow-rig.md.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -24,9 +25,6 @@ namespace {
 // Deep hierarchies are not followed further (cycles are refused by the
 // scene, this only bounds the walk).
 constexpr std::size_t k_max_ignored = 256;
-// The nearest hits are enough: only the target's own bodies, which the
-// cast skips, can come before the first real obstruction.
-constexpr std::size_t k_max_cast_hits = 8;
 
 [[nodiscard]] float action_x(const input::Actions& actions, const std::string& name) {
     if (name.empty()) return 0.0F;
@@ -131,14 +129,20 @@ void follow_rig_system(entt::registry& registry, float dt, const FollowEnvironme
         }
         FollowRig& rig = registry.get<FollowRig>(e);
 
+        // The closure captures one pointer, so std::function stores it inline
+        // (no allocation on any standard library).
+        struct CastContext {
+            const FollowEnvironment*       env;
+            std::span<const entt::entity> skip;
+        } ctx{&env, {}};
         FollowCastFn cast;
         if (env.cast && rig.collision) {
             ignore.clear();
             ignore.push_back(e);
             collect_subtree(registry, target, ignore);
-            const std::span<const entt::entity> skip(ignore);
-            cast = [&env, skip](const glm::vec3& from, const glm::vec3& to, float radius) {
-                return env.cast(from, to, radius, skip);
+            ctx.skip = ignore;
+            cast = [c = &ctx](const glm::vec3& from, const glm::vec3& to, float radius) {
+                return c->env->cast(from, to, radius, c->skip);
             };
         }
         const FollowView v = follow_rig_resolve(rig, follow_pivot_goal(rig, t), pose, cast, dt);
@@ -159,22 +163,20 @@ follow_physics_cast(const physics::PhysicsWorld& world) {
                     std::span<const entt::entity> ignore) -> std::optional<float> {
         const float length = glm::length(to - from);
         if (!(length > 0.0F) || !std::isfinite(length)) return std::nullopt;
+        // The bodies' owners are entity ids: the camera's and the target's
+        // hierarchy are skipped inside the query (no per-frame allocation).
+        std::array<std::uint32_t, k_max_ignored> owners{};
+        const std::size_t n = std::min(ignore.size(), owners.size());
+        for (std::size_t i = 0; i < n; ++i) owners[i] = static_cast<std::uint32_t>(entt::to_integral(ignore[i]));
         physics::PhysicsWorld::ShapeDesc sphere;
         sphere.type = physics::PhysicsWorld::QueryShape::sphere;
         sphere.radius = std::max(radius, 1.0e-3F);
         constexpr physics::LayerMask layers =
             physics::layer_bit(physics::Layer::static_body) | physics::layer_bit(physics::Layer::dynamic);
-        const auto hits = world.cast_shape(sphere, from, to, glm::quat(1.0F, 0.0F, 0.0F, 0.0F), layers,
-                                           k_max_cast_hits);
-        for (const auto& h : hits) { // nearest first
-            if (h.sensor) continue;
-            const bool own = std::any_of(ignore.begin(), ignore.end(), [&h](entt::entity e) {
-                return static_cast<std::uint32_t>(entt::to_integral(e)) == h.owner;
-            });
-            if (own) continue;
-            return std::clamp(h.fraction, 0.0F, 1.0F) * length;
-        }
-        return std::nullopt;
+        const auto hit = world.cast_shape_first(sphere, from, to, glm::quat(1.0F, 0.0F, 0.0F, 0.0F), layers,
+                                                std::span<const std::uint32_t>(owners.data(), n));
+        if (!hit) return std::nullopt;
+        return std::clamp(hit->fraction, 0.0F, 1.0F) * length;
     };
 }
 
