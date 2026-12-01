@@ -104,7 +104,7 @@ If you read only a few things, read these. They underpin most of the engine.
 
 | | Reading | In quat-3d |
 |---|---|---|
-| ✅ | **Microfacet Models for Refraction through Rough Surfaces** — Walter et al., EGSR 2007 (the GGX distribution). [PDF](https://www.cs.cornell.edu/~srm/publications/EGSR07-btdf.pdf) | `assets/shaders/lighting.slang`, `lib/pbr.slang` |
+| ✅ | **Microfacet Models for Refraction through Rough Surfaces** — Walter et al., EGSR 2007 (the GGX distribution). [PDF](https://www.cs.cornell.edu/~srm/publications/EGSR07-btdf.pdf) | `assets/shaders/lighting.slang`, `lib/pbr.slang`; its Blinn-Phong / Beckmann correspondence (α = √(2 / (n + 2))) converts FBX Phong shininess to roughness on import, `src/cook/fbx/fbx_materials.cpp` (#338) |
 | ✅ | **Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs** — Heitz, JCGT 2014 (height-correlated Smith). [JCGT](https://jcgt.org/published/0003/02/03/) | `lib/pbr.slang` |
 | ✅ | **Physically-Based Shading at Disney** — Burley, SIGGRAPH 2012. [PDF](https://media.disneyanimation.com/uploads/production/publication_asset/48/asset/s2012_pbs_disney_brdf_notes_v3.pdf) | Material parameterisation |
 | ✅ | **Real Shading in Unreal Engine 4** — Karis 2013 (see *Where to start*) | Split-sum IBL, `lib/pbr.slang` |

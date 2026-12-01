@@ -181,11 +181,12 @@ std::size_t GlbBuilder::add_image(std::span<const std::byte> encoded, fastgltf::
 }
 
 void GlbBuilder::finish() {
+    asset_.buffers.clear();
+    if (data_.empty()) return; // glTF buffers must not be empty
     data_.resize((data_.size() + 3) / 4 * 4);
     fastgltf::Buffer b{};
     b.byteLength = data_.size();
     b.data = fastgltf::sources::Vector{std::move(data_), fastgltf::MimeType::None};
-    asset_.buffers.clear();
     asset_.buffers.push_back(std::move(b));
 }
 
@@ -333,7 +334,11 @@ std::expected<FbxReport, core::Error> convert_fbx(const fs::path& input, const f
         if (m.emissiveStrength != 1.0F) use_extension(asset, "KHR_materials_emissive_strength");
         if (m.transmission) use_extension(asset, "KHR_materials_transmission");
     }
-    if (asset.meshes.empty()) report.notes.push_back("the file has no meshes placed in its scene");
+    if (asset.meshes.empty() && asset.animations.empty()) {
+        return fail("'" + core::path_to_utf8(input) +
+                    "' has no meshes placed in its scene and no animations: nothing to convert");
+    }
+    if (asset.meshes.empty()) report.notes.push_back("the file has no meshes: animation only");
     glb.finish();
     if (auto ok = export_validated(asset, output); !ok) return std::unexpected(ok.error());
     return report;

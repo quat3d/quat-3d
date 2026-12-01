@@ -34,10 +34,21 @@ std::string_view axis_name(int axis) noexcept {
 
 namespace {
 
-// What went wrong, in words a user can act on, plus ufbx's own detail.
+// ufbx 0.23 reports reading past the end of the data from these checks
+// rather than as UFBX_ERROR_TRUNCATED_FILE (binary records whose end offset
+// lies past the file, an ASCII file that stops mid-token).
+[[nodiscard]] bool ends_early(const ufbx_error& e) {
+    if (e.stack_size == 0) return false;
+    const std::string_view check(e.stack[0].description.data, e.stack[0].description.length);
+    return check == "!uc->eof" || check == "c != '\\0'";
+}
+
+// What went wrong, in words a user can act on, plus ufbx's own detail (the
+// failed check and the parser function it is in).
 [[nodiscard]] std::string describe_error(const ufbx_error& e, const FbxLimits& limits) {
     std::string what;
-    switch (e.type) {
+    const ufbx_error_type type = ends_early(e) ? UFBX_ERROR_TRUNCATED_FILE : e.type;
+    switch (type) {
     case UFBX_ERROR_TRUNCATED_FILE: what = "the file is truncated (it ends in the middle of its data)"; break;
     case UFBX_ERROR_UNRECOGNIZED_FILE_FORMAT: what = "not an FBX file (no binary or ASCII FBX header)"; break;
     case UFBX_ERROR_EMPTY_FILE: what = "the file is empty"; break;
@@ -59,6 +70,12 @@ namespace {
     default: what = "the file is malformed"; break;
     }
     std::string detail(e.description.data, e.description.length);
+    // The innermost check that failed (ufbx_impl.cpp enables the stack).
+    if (e.stack_size > 0) {
+        const ufbx_error_frame& f = e.stack[0];
+        detail += " in " + std::string(f.function.data, f.function.length) + ": " +
+                  std::string(f.description.data, f.description.length);
+    }
     if (e.info_length > 0) {
         if (!detail.empty()) detail += ": ";
         detail.append(e.info, e.info_length);
@@ -70,6 +87,15 @@ namespace {
 void cap_allocator(ufbx_allocator_opts& a, const FbxLimits& limits) {
     a.memory_limit = static_cast<std::size_t>(limits.max_parser_bytes);
     a.allocation_limit = static_cast<std::size_t>(limits.max_allocations);
+}
+
+// Binary FBX starts with this magic; ASCII FBX has an FBXHeaderExtension
+// (after comments) near the start.
+[[nodiscard]] bool looks_like_fbx(const std::vector<char>& bytes) {
+    static constexpr std::string_view k_magic{"Kaydara FBX Binary  \0", 21};
+    const std::string_view all(bytes.data(), bytes.size());
+    if (all.starts_with(k_magic)) return true;
+    return all.substr(0, 64 * 1024).find("FBXHeaderExtension") != std::string_view::npos;
 }
 
 } // namespace
@@ -89,6 +115,10 @@ std::expected<ScenePtr, core::Error> load_scene(const fs::path& input, const Fbx
     std::vector<char> bytes(static_cast<std::size_t>(size));
     in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     if (static_cast<std::uintmax_t>(in.gcount()) != size) return fail("cannot read '" + name + "'");
+    if (bytes.empty()) return fail("'" + name + "': the file is empty");
+    if (!looks_like_fbx(bytes)) {
+        return fail("'" + name + "': not an FBX file (no binary or ASCII FBX header)");
+    }
 
     ufbx_load_opts o{};
     cap_allocator(o.temp_allocator, limits);
@@ -109,6 +139,7 @@ std::expected<ScenePtr, core::Error> load_scene(const fs::path& input, const Fbx
     // glTF only has standard scale inheritance.
     o.inherit_mode_handling = UFBX_INHERIT_MODE_HANDLING_COMPENSATE;
     o.unicode_error_handling = UFBX_UNICODE_ERROR_HANDLING_UNDERSCORE;
+    o.file_format = UFBX_FILE_FORMAT_FBX; // never OBJ / MTL / DXF
     o.filename.data = name.c_str();
     o.filename.length = name.size();
 

@@ -16,6 +16,7 @@ file(GLOB_RECURSE ENGINE_TEST_SOURCES CONFIGURE_DEPENDS
 add_executable(engine_tests
     test_main.cpp
     support/alloc_probe.cpp
+    support/fbx_writer.cpp # ASCII FBX fixtures (#338)
     support/gpu_context.cpp
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only

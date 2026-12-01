@@ -40,10 +40,20 @@ struct Layout {
     [[nodiscard]] std::size_t floats() const { return skinned ? weights() + k_influences : joints(); }
 };
 
+// Counted per logical vertex (a vertex appears in several corners).
 struct SkinStats {
-    std::uint32_t max_influences = 0;
-    std::uint32_t reduced = 0;
-    std::uint32_t unweighted = 0;
+    std::uint32_t             max_influences = 0;
+    std::uint32_t             reduced = 0;
+    std::uint32_t             unweighted = 0;
+    std::vector<std::uint8_t> seen;
+
+    // True the first time `vi` is seen.
+    bool first(std::uint32_t vi) {
+        if (vi >= seen.size()) seen.resize(std::size_t{vi} + 1, 0);
+        const bool was = seen[vi] != 0;
+        seen[vi] = 1;
+        return !was;
+    }
 };
 
 // The four strongest influences of logical vertex `vi`, renormalised.
@@ -51,14 +61,15 @@ void skin_corner(const ufbx_skin_deformer& skin, std::uint32_t vi, float* joints
                  SkinStats& stats) {
     std::fill(joints, joints + k_influences, 0.0F);
     std::fill(weights, weights + k_influences, 0.0F);
+    const bool first = stats.first(vi);
     if (vi >= skin.vertices.count) {
         weights[0] = 1.0F;
-        ++stats.unweighted;
+        if (first) ++stats.unweighted;
         return;
     }
     const ufbx_skin_vertex& sv = skin.vertices.data[vi];
     stats.max_influences = std::max(stats.max_influences, sv.num_weights);
-    if (sv.num_weights > k_influences) ++stats.reduced;
+    if (first && sv.num_weights > k_influences) ++stats.reduced;
     // ufbx sorts a vertex's weights by decreasing weight.
     const std::size_t n = std::min<std::size_t>(sv.num_weights, k_influences);
     double sum = 0.0;
@@ -71,7 +82,7 @@ void skin_corner(const ufbx_skin_deformer& skin, std::uint32_t vi, float* joints
     if (n == 0 || sum <= 0.0) {
         std::fill(weights, weights + k_influences, 0.0F);
         weights[0] = 1.0F;
-        ++stats.unweighted;
+        if (first) ++stats.unweighted;
         return;
     }
     for (std::size_t k = 0; k < n; ++k) weights[k] = static_cast<float>(weights[k] / sum);
@@ -244,7 +255,7 @@ std::expected<ConvertedMesh, core::Error> convert_mesh(const ufbx_mesh& mesh, Ge
         }
         if (stats.unweighted > 0) {
             ctx.report.notes.push_back("mesh '" + name + "': " + std::to_string(stats.unweighted) +
-                                       " corners had no bone weight; bound to the skin's first bone");
+                                       " vertices had no bone weight; bound to the skin's first bone");
         }
     }
     ctx.report.meshes.push_back(std::move(info));
