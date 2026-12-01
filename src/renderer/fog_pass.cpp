@@ -11,6 +11,7 @@
 #include "engine/renderer/ibl_pass.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "fog_volume_bins.hpp"
 #include "tracked_image.hpp"
 
 namespace engine::renderer {
@@ -28,13 +29,15 @@ namespace {
 }
 
 enum ScatterSlot : std::uint8_t {
-    s_fog, s_volumes, s_shadow_map, s_shadow_cmp, s_cascades, s_cloud_shadow, s_linear,
+    s_fog, s_volumes, s_volume_grid, s_volume_indices, s_shadow_map, s_shadow_cmp, s_cascades, s_cloud_shadow, s_linear,
     s_cluster_params, s_lights, s_cluster_grid, s_cluster_indices, s_irradiance, s_history,
     s_out, s_transmittance, s_count
 };
 constexpr std::array<rhi::BindingRequest, s_count> k_scatter_bindings{{
     {"g_fog", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
     {"g_volumes", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_volume_grid", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_volume_indices", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_shadow_map", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_shadow_cmp", VK_DESCRIPTOR_TYPE_SAMPLER},
     {"g_cascades", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
@@ -71,8 +74,9 @@ struct FogFrameGpu {
     glm::vec4 cloud_shadow_u{0.0F};
     glm::vec4 cloud_shadow_v{0.0F};
     glm::vec4 atmosphere{0.0F};
+    glm::vec4 volume_bins{0.0F}; // x: 1 = volumes binned into the clustered grid
 };
-static_assert(sizeof(FogFrameGpu) == 304, "must match FogFrame in lib/fog.slang");
+static_assert(sizeof(FogFrameGpu) == 320, "must match FogFrame in lib/fog.slang");
 
 struct IntegratePush {
     glm::vec4 params{0.0F}; // far m, pre-exposure
@@ -113,6 +117,14 @@ float fog_slice_w(float depth_m, float far_m) {
            std::log2(far_m / fog_depth_offset_m + 1.0F);
 }
 
+glm::vec4 fog_volume_bounds(const glm::mat4& world) {
+    // The unit volume lies within |x|, |y|, |z| <= 1: its image within the
+    // sum of the axis lengths of the centre.
+    const float radius = glm::length(glm::vec3(world[0])) + glm::length(glm::vec3(world[1])) +
+                         glm::length(glm::vec3(world[2]));
+    return {glm::vec3(world[3]), radius};
+}
+
 std::vector<FogVolumeGpu> select_fog_volumes(std::span<const FogVolumeCandidate> candidates,
                                              const glm::mat4& view_proj, const glm::vec3& camera,
                                              float max_distance_m) {
@@ -128,12 +140,9 @@ std::vector<FogVolumeGpu> select_fog_volumes(std::span<const FogVolumeCandidate>
     std::vector<Ranked> kept;
     kept.reserve(candidates.size());
     for (const FogVolumeCandidate& c : candidates) {
-        const glm::vec3 centre(c.world[3]);
-        // The unit volume lies within |x|, |y|, |z| <= 1: its image within
-        // the sum of the axis lengths of the centre.
-        const float radius = glm::length(glm::vec3(c.world[0])) +
-                             glm::length(glm::vec3(c.world[1])) +
-                             glm::length(glm::vec3(c.world[2]));
+        const glm::vec4 bounds = fog_volume_bounds(c.world);
+        const glm::vec3 centre(bounds);
+        const float radius = bounds.w;
         const float near_m = std::max(glm::length(centre - camera) - radius, 0.0F);
         if (!(near_m <= max_distance_m)) continue;
         bool outside = false;
@@ -167,6 +176,7 @@ FogVolumeGpu make_fog_volume(const glm::mat4& world, bool ellipsoid, float extin
                         std::max(extinction, 0.0F)};
     v.params = {ellipsoid ? 1.0F : 0.0F, std::clamp(edge_fade, 0.0F, 1.0F),
                 std::max(height_falloff, 0.0F), 0.0F};
+    v.bounds = fog_volume_bounds(world);
     return v;
 }
 
@@ -241,6 +251,10 @@ FogPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.integrate_layout_ = std::move(integrate->layout);
     out.integrate_pipeline_ = std::move(integrate->pipeline);
     out.integrate_slots_ = std::move(integrate->slots);
+
+    auto bins = detail::FogVolumeBins::create(device, allocator, cache, cooked_shader_dir);
+    if (!bins) return std::unexpected(bins.error());
+    out.bins_ = std::make_unique<detail::FogVolumeBins>(std::move(*bins));
 
     auto constants = mapped(allocator, sizeof(FogFrameGpu), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     if (!constants) return std::unexpected(constants.error());
@@ -334,6 +348,10 @@ std::expected<rhi::ResourceHandle, core::Error> FogPass::add_to_graph(rhi::Rende
     f.atmosphere = {in.transmittance != VK_NULL_HANDLE ? 1.0F : 0.0F, pre,
                     pre / positive_or_one(in.previous_pre_exposure),
                     std::max(in.media.camera_radius_km, 0.0F)};
+    // Bin the volumes into the clustered grid when the light cull built one
+    // this frame (its parameters are real; the stand-in's are zero).
+    const bool binned = has_lights && count > 0;
+    f.volume_bins = {binned ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
     std::memcpy(constants_.mapped(), &f, sizeof(f));
     if (auto r = constants_.flush(0, sizeof(f)); !r) return std::unexpected(r.error());
     if (count > 0) {
@@ -374,6 +392,10 @@ std::expected<rhi::ResourceHandle, core::Error> FogPass::add_to_graph(rhi::Rende
                                sizeof(FogFrameGpu));
         d.write_storage_buffer(s[s_volumes], rhi::buffer_device_address(vk, volumes_),
                                sizeof(FogVolumeGpu) * fog_max_volumes);
+        d.write_storage_buffer(s[s_volume_grid], bins_->grid_address(),
+                               detail::FogVolumeBins::grid_bytes());
+        d.write_storage_buffer(s[s_volume_indices], bins_->indices_address(),
+                               detail::FogVolumeBins::indices_bytes());
         d.write_sampler(s[s_shadow_cmp], shadow_sampler_.handle());
         d.write_storage_buffer(s[s_cascades], cascades, sizeof(GpuCascades));
         d.write_sampler(s[s_linear], linear_sampler_.handle());
@@ -395,7 +417,19 @@ std::expected<rhi::ResourceHandle, core::Error> FogPass::add_to_graph(rhi::Rende
     const rhi::ResourceHandle prev_h = prev_slot.scatter.import(graph, "fog_scatter_history", false);
     const rhi::ResourceHandle integrated = fb.integrated.import(graph, "fog_integrated", true);
 
+    detail::FogVolumeBins::Lists bins{};
+    if (binned) {
+        auto lists = bins_->add_to_graph(graph, *in.lights,
+                                         rhi::buffer_device_address(vk, volumes_),
+                                         sizeof(FogVolumeGpu) * fog_max_volumes, count);
+        if (!lists) return std::unexpected(lists.error());
+        bins = *lists;
+    }
     auto pass = graph.add_pass("fog_scatter", rhi::PassType::compute);
+    if (binned) {
+        pass.reads(bins.grid, rhi::ResourceUsage::buffer_read_compute)
+            .reads(bins.indices, rhi::ResourceUsage::buffer_read_compute);
+    }
     pass.reads(shadow_map, rhi::ResourceUsage::sampled_compute)
         .reads(cloud_map, rhi::ResourceUsage::sampled_compute)
         .reads(prev_h, rhi::ResourceUsage::sampled_compute)

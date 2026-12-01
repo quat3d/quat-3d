@@ -28,9 +28,9 @@ public static const uint FOG_X = 160;
 public static const uint FOG_Y = 90;
 public static const uint FOG_Z = 64;
 public static const float FOG_DEPTH_OFFSET_M = 2.0;
-public static const uint FOG_MAX_VOLUMES = 64;
+public static const uint FOG_MAX_VOLUMES = 256;
 
-// Per-frame fog values (std140, 304 bytes; engine::renderer::FogFrameGpu).
+// Per-frame fog values (std140, 320 bytes; engine::renderer::FogFrameGpu).
 public struct FogFrame {
     public float4 inv_view_proj[4];  // clip -> world (render jitter removed), glm columns
     public float4 prev_view_proj[4]; // last frame world -> clip (render jitter removed)
@@ -48,17 +48,20 @@ public struct FogFrame {
                                      // x: 1 = the light reaches the fog through the
                                      // transmittance LUT (as the lit surfaces do),
                                      // y pre-exposure, z pre-exposure / last frame's
+    public float4 volume_bins;       // x: 1 = the volumes are binned into the clustered
+                                     // grid (fog_volume_cull.slang), 0 = test them all; yzw unused
 }
 
-// One local fog volume (std430, 80 bytes; engine::renderer::FogVolumeGpu):
+// One local fog volume (std430, 96 bytes; engine::renderer::FogVolumeGpu):
 // rows of the world -> unit-volume transform (the box spans [-1, 1]³, the
-// ellipsoid is the unit sphere).
+// ellipsoid is the unit sphere), and its world bounding sphere (binning).
 public struct FogVolumeGpu {
     public float4 row0;
     public float4 row1;
     public float4 row2;
     public float4 albedo_density; // rgb albedo, w extinction /m
     public float4 params;         // x shape (0 box, 1 ellipsoid), y edge fade (0..1), z height falloff /unit, w unused
+    public float4 bounds;         // xyz world centre (m), w radius (m): conservative for both shapes
 }
 
 public float fog_depth(float w, float far_m) {

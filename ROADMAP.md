@@ -411,7 +411,7 @@ JSON-RPC over loopback TCP to the engine.
       R25.3's snow masks). (c) The occlusion map covers ±48 m: mid-layer
       particles beyond it are never under cover. Grow it, or cascade it.
       *(needs R13.2)*
-  - [ ] **R13.3 Volumetrics.** Froxel volumetric fog + local fog volumes
+  - [x] **R13.3 Volumetrics.** Froxel volumetric fog + local fog volumes
     (Wronski 2014; Hillaire 2015): exponential height fog and box /
     ellipsoid `FogVolume`s voxelised into a 160x90x64 froxel grid, lit by
     the sun through the CSM and the cloud shadow map, by R10.1's clustered
@@ -420,11 +420,11 @@ JSON-RPC over loopback TCP to the engine.
     energy-conservingly; the analytic height fog continues it beyond the
     grid's range; Hillaire 2020's aerial perspective volume on opaque
     pixels and clouds; the `fog_volume` codec, Inspector and remote/MCP
-    docs. Volumes are frustum- and range-culled on the CPU and the nearest
-    64 kept. Transparents and particles read the fog and aerial perspective
-    since #178 (R27.4). Remaining: binning the
-    volumes into the clustered grid (or per-tile lists) so a froxel tests
-    only its cluster's volumes.
+    docs. Volumes are frustum- and range-culled on the CPU (the nearest 256
+    kept) and binned on the GPU into R10.1's clustered grid
+    (`fog_volume_cull.slang`, #212), so a froxel tests only its cluster's
+    volumes. Transparents and particles read the fog and aerial perspective
+    since #178 (R27.4).
   - [x] **R13.4 Volumetric clouds v2** *(owner request: "clouds are nice but
     would like them to be better")*: Nubis-style (Schneider 2015 / 2017)
     weather-driven coverage and type, Perlin-Worley base + curl-distorted
