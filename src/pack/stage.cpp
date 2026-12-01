@@ -182,22 +182,17 @@ private:
         return copy(from, dst(rel));
     }
 
-    [[nodiscard]] static bool has_cooked_files(const fs::path& dir) {
-        std::error_code ec;
-        for (const std::string_view f : terrain::texture_set_cooked_files) {
-            if (!fs::is_regular_file(dir / std::string(f), ec)) return false;
-        }
-        return true;
-    }
-
-    // A built-in set: the game's own copy, else the engine's, cooked by
+    // A built-in set: the game's own copy when complete (the runtime's rule,
+    // has_cooked_texture_set), else the engine's, cooked by
     // scripts/fetch-polyhaven.py with its LICENSE.md.
     std::expected<void, core::Error> stage_builtin_set(const TerrainSetUse& use) {
         const fs::path rel = terrain::texture_set_folder(use.name);
         fs::path from = o_.project_root / rel;
-        if (!has_cooked_files(from) && o_.engine_data_root) from = *o_.engine_data_root / rel;
+        if (!terrain::has_cooked_texture_set(from) && o_.engine_data_root) {
+            from = *o_.engine_data_root / rel;
+        }
         const std::string relu = core::path_to_generic_utf8(rel);
-        if (!has_cooked_files(from)) {
+        if (!terrain::has_cooked_texture_set(from)) {
             return fail("terrain set '" + use.name + "' (" + use.reason + ") is not cooked in the "
                         "project or the engine root (" + relu + "/{albedo,normal,packed}.ktx2); "
                         "fetch and cook the engine's sets with `python3 scripts/fetch-polyhaven.py "
@@ -241,8 +236,8 @@ private:
                         "`quat-cook --terrain-set " + use.name + "` in the project, or package "
                         "with quat-cook available");
         } else if (state == terrain::TextureSetState::stale) {
-            log("warning: terrain set " + use.name + ": sources are newer than the cooked files "
-                "(no quat-cook to re-cook them)");
+            log("warning: terrain set " + use.name + ": the cooked files are not from the current "
+                "sources (no quat-cook to re-cook them)");
         }
         for (const std::string_view f : terrain::texture_set_cooked_files) {
             if (auto ok = stage_set_file(from / std::string(f), use.name + "/" + std::string(f), cook);

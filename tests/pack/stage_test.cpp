@@ -3,7 +3,6 @@
 // the command line.
 
 #include <algorithm>
-#include <chrono>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -17,6 +16,7 @@
 #include "engine/pack/stage.hpp"
 #include "engine/project/build_job.hpp"
 #include "engine/project/game_project.hpp"
+#include "engine/terrain/texture_set.hpp"
 #include "support/expect_ok.hpp"
 #include "support/temp_project.hpp"
 
@@ -246,13 +246,16 @@ protected:
         game.write("assets/ground/moss/moss_nor_gl.png", "src");
         game.write("assets/ground/moss/provenance.json", "{}");
     }
+    // What quat-cook --terrain-set leaves: the three maps and the cook-stamp.
     void cook_moss() {
         for (const char* f : {"albedo.ktx2", "normal.ktx2", "packed.ktx2"}) {
             game.write(std::string("assets/ground/moss/") + f, std::string("moss ") + f);
-            fs::last_write_time(game.path() / "assets/ground/moss" / f,
-                                fs::last_write_time(game.path() / "assets/ground/moss/moss_diff.png") +
-                                    std::chrono::seconds(5));
         }
+        const fs::path moss = game.path() / "assets/ground/moss";
+        auto sources = engine::terrain::find_texture_set_sources(moss, "assets/ground/moss");
+        ASSERT_OK(sources);
+        ASSERT_OK(engine::terrain::write_texture_set_stamp(moss, *sources));
+        ASSERT_EQ(engine::terrain::texture_set_state(moss), engine::terrain::TextureSetState::cooked);
     }
 };
 
@@ -275,10 +278,19 @@ TEST_F(StageTerrainSets, ShipsBuiltInAndProjectSetsWithLicences) {
     ASSERT_NE(it, m->files.end());
     EXPECT_EQ(it->kind, project::FileKind::terrain_set);
 
-    // The game's own copy of a built-in set wins over the engine's.
+    // An incomplete copy of a built-in set in the game (here only its
+    // licence) does not count, as at runtime (has_cooked_texture_set).
+    game.write("assets/terrain/sets/rock/LICENSE.md", "own");
+    o.data_dir = out.path() / "data1";
+    ASSERT_OK(engine::pack::stage_game_data(o));
+    EXPECT_EQ(out.read("data1/assets/terrain/sets/rock/albedo.ktx2"), "rock albedo.ktx2");
+    EXPECT_FALSE(engine::terrain::has_cooked_texture_set(game.path() / "assets/terrain/sets/rock"));
+
+    // The game's own complete copy of a built-in set wins over the engine's.
     for (const char* f : {"albedo.ktx2", "normal.ktx2", "packed.ktx2", "LICENSE.md"}) {
         game.write(std::string("assets/terrain/sets/rock/") + f, "own");
     }
+    EXPECT_TRUE(engine::terrain::has_cooked_texture_set(game.path() / "assets/terrain/sets/rock"));
     o.data_dir = out.path() / "data2";
     ASSERT_OK(engine::pack::stage_game_data(o));
     EXPECT_EQ(out.read("data2/assets/terrain/sets/rock/albedo.ktx2"), "own");
