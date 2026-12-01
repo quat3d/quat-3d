@@ -104,8 +104,24 @@ ctest --test-dir build/release --output-on-failure
 ./build/release/engine_tests --gtest_filter='Nav.*:Ai.*'
 ./build/release/engine_tests --validation              # GPU tests under the validation layer
 ./build/release/engine_tests --require-gpu             # fail (not skip) GPU tests without a device
+./build/release/engine_tests --test-timeout=30         # per-test watchdog limit (default 120 s, 0: off)
+./build/release/engine_tests --test-progress           # name each test on stderr as it starts
 ctest --test-dir build/release -L '^gpu-smoke$'        # the GPU smoke subset pull-request CI runs
 ```
+
+**Per-test watchdog (`--test-timeout=<s>` / `QUAT_TEST_TIMEOUT`, default
+120 s).** A test that runs past the limit ends the run: `[  HUNG    ]
+<Suite>.<Test> has run for N s`, then every thread with its stack (Windows:
+thread descriptions and dbghelp stacks, named from the PDB that
+`engine_tests` links with `/DEBUG`; Linux: name, state and kernel wait
+channel from `/proc`, then each thread's `backtrace()`; macOS: the test's
+stack), and exit code 124. The dump writes to the stderr descriptor
+directly, so a test hung while holding a C runtime stream lock cannot block
+it. `--test-progress` / `QUAT_TEST_PROGRESS=1` prints `[ RUN      ]
+<Suite>.<Test>` to stderr as each test starts; CI sets it where `GTEST_BRIEF`
+hides GoogleTest's own lines (stdout is block-buffered in a pipe, so its
+last lines are lost when a run is killed). See `tests/support/test_watchdog.hpp`
+(#361).
 
 **GPU smoke subset (label `gpu-smoke`).** `engine_tests_gpu_smoke` runs a
 few `Gpu*` suites per area (device creation, memory, descriptor buffers, the
@@ -150,6 +166,7 @@ Test layout:
 | `tests/<module>/*_test.cpp` | Test cases (new tests go here) |
 | `tests/support/expect_ok.hpp` | `ASSERT_OK` / `EXPECT_OK` / `ASSERT_ERR` for `std::expected` results |
 | `tests/support/gpu_context.hpp` | Shared surface-less Vulkan device; start GPU tests with `QUAT_REQUIRE_GPU(ctx)` and name the suite `Gpu*` |
+| `tests/support/test_watchdog.hpp` | Per-test watchdog and progress listener (installed by `tests/test_main.cpp`); `thread_dump.hpp` lists threads and stacks |
 | `tests/support/render_readback.hpp` | GPU pass tests: `upload_mesh`, `render_to_host` (appends a read-back pass to a graph, runs it, returns the pixels), `read_rgba16f` (baked LUTs / probes) |
 | `tests/legacy/` | Wrappers around the old `run_*_self_test()` functions, removed as their bodies migrate into `tests/<module>/` |
 

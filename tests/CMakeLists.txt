@@ -17,6 +17,9 @@ add_executable(engine_tests
     test_main.cpp
     support/alloc_probe.cpp
     support/gpu_context.cpp
+    support/test_watchdog.cpp      # per-test watchdog (#361)
+    support/thread_dump_posix.cpp  # its thread dump, one file per platform
+    support/thread_dump_windows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
@@ -37,6 +40,16 @@ target_link_libraries(engine_tests PRIVATE
 # references through it): engine_asset then links KTX::ktx instead of
 # KTX::ktx_read, see the root CMakeLists. The tests also call libktx directly.
 set_target_properties(engine_tests PROPERTIES QUAT_KTX_FULL ON)
+if(WIN32)
+    # The watchdog's thread dump walks stacks with dbghelp (#361). /DEBUG at
+    # link time only writes a PDB with the public symbols, so its stacks carry
+    # function names without compiling the Release objects with debug info;
+    # /OPT:REF,ICF keep the optimisations /DEBUG would otherwise turn off.
+    target_link_libraries(engine_tests PRIVATE dbghelp)
+    if(MSVC)
+        target_link_options(engine_tests PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+    endif()
+endif()
 target_include_directories(engine_tests SYSTEM PRIVATE
     $<TARGET_PROPERTY:KTX::ktx,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_definitions(engine_tests PRIVATE
