@@ -429,10 +429,21 @@ JSON-RPC over loopback TCP to the engine.
     would like them to be better")*: Nubis-style (Schneider 2015 / 2017)
     weather-driven coverage and type, Perlin-Worley base + curl-distorted
     Worley detail baked by compute, a cirrus layer; Hillaire 2016's
-    energy-conserving lighting with Wrenninge's multiple-scattering octaves,
+    energy-conserving lighting with two-stream multiple scattering (R13.4.11;
+    Wrenninge's octaves before it, now only the shadow map's softening),
     sun and moon (R22.1 SkyState) through the transmittance LUT; quarter
     resolution with temporal reprojection; cloud shadows and aerial
     perspective from the same model; the IBL probe bakes the same clouds.
+    - [x] **R13.4.11 Clouds v2 look pass** (#157, #212, #223, #246, #310,
+      #341, #343): 16-bit noise (the #223 streaks); per-type height
+      gradients, erosion in shape units and Nubis's in-scatter probability
+      (Schneider 2015 / 2017); precipitation sets a cover floor, deepens and
+      darkens the deck, and the air under the layer is in its shadow (#246);
+      light-march samples at independent golden-ratio offsets (the #310
+      specks); two-stream multiple scattering, both streams inside the
+      cloud (Stephens, AT622 sec. 15), so thick decks are grey, night clouds
+      lit and cumulus white on top and grey below (#341, #343); capture
+      checks on the overcast deck and the night sky.
 - [ ] **R14 — Foliage.** Main + detail wind bending, two-sided foliage shading
   model ID in the GBuffer, hashed alpha (coverage-preserving mips: R12.11), GPU
   instance cull + LOD cross-fade (with R9.4), octahedral impostors, GPU

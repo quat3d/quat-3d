@@ -106,9 +106,10 @@ namespace cloud_reference {
 // is the slab's transmittance (two_stream_transmittance).
 [[nodiscard]] float two_stream_streams(float tau, float tau_away);
 // One light's in-scattered radiance (per unit length, before integration):
-// single scattering of the direct beam plus the two-stream diffuse light
-// (both streams less the direct beam), the latter weighted by `in_scatter`
-// (lib/clouds.slang cloud_light_scattering).
+// single scattering of the direct beam plus the two-stream diffuse light of
+// the stream travelling toward the viewer (F- less the direct beam looking
+// toward the light, F+ looking away, blended by (1 + cos_theta) / 2; each
+// F / pi), weighted by `in_scatter` (lib/clouds.slang cloud_light_scattering).
 [[nodiscard]] glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance,
                                          float sigma_s, float tau, float tau_away,
                                          float cos_theta, float in_scatter = 1.0F);

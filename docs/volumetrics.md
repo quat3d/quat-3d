@@ -53,8 +53,9 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   thick (dark bases) whatever the coverage. Curl-distorted detail (Worley
   cells of 195-780 m at the default size) erodes the shape in its own units
   before the renormalisation, so it carves billows into the surface (wisps
-  at the base, billows at the top); the carve is lifted by the erosion's
-  mean so the coverage still means the covered fraction. The detail is read
+  at the base, billows at the top); the carve is lifted to make up for the
+  erosion (`CLOUD_EROSION_LIFT`, calibrated so a coverage covers master's
+  fraction of the sky within ~10 %). The detail is read
   at the mip level its sample's
   footprint covers (the cone of a cloud texel at that distance; a light
   march or shadow step's length), so distant erosion is the filtered noise

@@ -326,6 +326,10 @@ for row in "${SCENE_TABLE[@]}"; do
       # #343: the overcast deck is closed (open blue sky in the top 40 % of
       # the rows: master 32 %, 33e63410 23 %).
       clouds-overcast) check_args+=(--max-blue-sky-share 0.10) ;;
+      # #316 review: the fair-weather cumulus keep their self-shadowed form
+      # (mean 9x9 interior luma std at 640 wide: master 17056b44 5.21; 3.92
+      # at bc316292, whose diffusion lit the shaded sides like the lit ones).
+      clouds-cumulus) check_args+=(--min-cloud-form 4.7) ;;
       # Thresholds calibrated in tests/scripts/check_capture_test.py against
       # the frames #166 reported (keep in sync).
       # #211 / #214: at twilight the showcase's emissive cube (a ~1 500 cd/m²

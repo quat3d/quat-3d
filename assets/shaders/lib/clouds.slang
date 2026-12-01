@@ -85,11 +85,17 @@ public float cloud_phase(CloudLayer L, float cos_theta, float c_pow) {
 // (#157). CPU twin: cloud_reference::height_profile.
 // Smallest coverage the density is renormalised by (cloud_density).
 public static const float CLOUD_MIN_RENORM = 0.2;
-// How deep (in the shape's 0..1 units) full detail erosion cuts, and the
-// erosion noise's mean (lerp of the detail fBm and its inverse; the fBm's
-// median is 0.485, cloud_noise_test).
+// How deep (in the shape's 0..1 units) full detail erosion cuts, and how
+// far (in units of that depth) the coverage carve is lifted to make up for
+// it. The erosion noise's mean is ~0.5 (cloud_noise_test), but lifting by
+// all of it covered 1.27x (cumulus) to 1.47x (fair weather) master's sky at
+// the same coverage (#316's review): the new type gradients change how
+// coverage maps to covered sky. With 0.35 the covered fraction is master's
+// +10 % (coverage 0.45, cumulus) / -7 % (0.12, fair weather) in the
+// volumetrics harness, so scenes authored for master's coverage keep their
+// sky.
 public static const float CLOUD_EROSION_DEPTH = 0.6;
-public static const float CLOUD_EROSION_MEAN = 0.5;
+public static const float CLOUD_EROSION_LIFT = 0.35;
 
 // x base fully covered, y top fade start, z top fade end (height fractions).
 public float3 cloud_type_gradient(float type) {
@@ -135,9 +141,13 @@ public float3 cloud_weather(CloudLayer L, Texture2D weather, SamplerState samp, 
 // `cheap` skips the detail erosion (empty-space stepping and light marches
 // far from the sample). `detail_lod` is the detail volume's mip level for
 // the sample's footprint (cloud_detail_lod).
-public float cloud_density(CloudLayer L, Texture3D base, Texture3D detail, Texture2D curl,
-                           Texture2D weather, SamplerState samp, float3 p, bool cheap,
-                           float detail_lod) {
+// Also returns, in `cheap_density`, the un-eroded density at p (what
+// `cheap` returns), so a caller needing both evaluates the field once.
+public float cloud_density_and_cheap(CloudLayer L, Texture3D base, Texture3D detail,
+                                     Texture2D curl, Texture2D weather, SamplerState samp,
+                                     float3 p, bool cheap, float detail_lod,
+                                     out float cheap_density) {
+    cheap_density = 0.0;
     float h = (p.y - L.shell.x) / L.shell.y;
     if (h <= 0.0 || h >= 1.0) return 0.0;
     float3 w = cloud_weather(L, weather, samp, p.xz);
@@ -158,16 +168,17 @@ public float cloud_density(CloudLayer L, Texture3D base, Texture3D detail, Textu
     // would otherwise amplify the noise's filtering error without bound, so
     // tops fade softly instead.
     // Detail erosion (below) cuts into the shape by `depth` x the detail
-    // noise, CLOUD_EROSION_MEAN x `depth` on average; the carve is lifted by
-    // that mean so the eroded field still covers the weather's fraction of
-    // the sky, and the cheap (un-eroded) density stays an upper bound of the
-    // full one, as the empty-space stepping needs.
+    // noise; the carve is lifted by CLOUD_EROSION_LIFT x `depth` so the
+    // eroded field still covers master's fraction of the sky at the same
+    // coverage, and the cheap (un-eroded) density stays an upper bound of
+    // the full one, as the empty-space stepping needs.
     float cov = w.x * profile;
     float depth = L.medium.z * CLOUD_EROSION_DEPTH;
-    float threshold = 1.0 - cov - depth * CLOUD_EROSION_MEAN;
+    float threshold = 1.0 - cov - depth * CLOUD_EROSION_LIFT;
     float renorm = 1.0 / max(cov, CLOUD_MIN_RENORM);
     float d = saturate((shape - threshold) * renorm);
-    if (d <= 0.0 || cheap) return d * (1.0 + 2.0 * w.z);
+    cheap_density = d * (1.0 + 2.0 * w.z);
+    if (d <= 0.0 || cheap) return cheap_density;
 
     // Curl-distorted detail, stronger toward the base (wisps).
     float2 c = curl.SampleLevel(samp, anchored.xz * L.scale.x * 4.0, 0.0).rg * 2.0 - 1.0;
@@ -185,6 +196,15 @@ public float cloud_density(CloudLayer L, Texture3D base, Texture3D detail, Textu
     d = saturate((shape - depth * erode - threshold) * renorm);
     // Rain clouds are optically thicker (larger droplets, more water).
     return d * (1.0 + 2.0 * w.z);
+}
+
+// cloud_density without the un-eroded density.
+public float cloud_density(CloudLayer L, Texture3D base, Texture3D detail, Texture2D curl,
+                           Texture2D weather, SamplerState samp, float3 p, bool cheap,
+                           float detail_lod) {
+    float unused;
+    return cloud_density_and_cheap(L, base, detail, curl, weather, samp, p, cheap, detail_lod,
+                                   unused);
 }
 
 // The detail volume's mip level for a sample whose footprint (the width of
@@ -242,14 +262,19 @@ public float cloud_in_scatter_probability(float h, float d_lod) {
 // side (Stephens, AT622 notes sec. 15, Example 15.3; k = 1 - g):
 //   F-(tau) = E (2 + k tau_away) / (2 + k (tau + tau_away))   (toward the far side)
 //   F+(tau) = E k tau_away / (2 + k (tau + tau_away))          (reflected back)
-// less the direct beam: F_d = F- + F+ - E exp(-tau). At the far side F- is
-// the slab's transmittance T (eq. 15.20b); at the lit side of a thick cloud
-// F+ is its reflectance, which makes lit tops white; a thin cloud adds
-// almost nothing to its single scattering. Without F+ (the transmitted
-// stream alone) the lit and the shaded sides were lit alike, and fair-weather
-// cumulus read flat (#316's review). Each stream is spread over a
-// hemisphere (radiance F / pi), so an isotropic scatterer sends out
-// sigma_s F_d / (2 pi); weighted by the in-scatter
+// (F- less the direct beam). At the far side F- is the slab's
+// transmittance T (eq. 15.20b); at the lit side of a thick cloud F+ is its
+// reflectance R, which makes lit tops white; a thin cloud adds almost
+// nothing to its single scattering. Each stream's radiance is F / pi over
+// its hemisphere (the two-stream's hemispheric-isotropic field), so the
+// diffuse light a sample sends toward the viewer is that of the stream
+// travelling toward it: F- / pi looking toward the light, F+ / pi looking
+// away, blended by (1 + cos theta) / 2 between. A thick slab's lit face then
+// leaves at R / pi and its shaded face at T / pi, as the two-stream solution
+// has it. Without F+, and with both streams scattered isotropically
+// ((F- + F+) / 2 pi: half each face's radiance), the lit and the shaded sides
+// were lit alike and fair-weather cumulus read flat (#316's review). The
+// diffuse light is weighted by the in-scatter
 // probability `in_scatter` (cloud_in_scatter_probability: low at thin
 // edges and in crevices, where little light has scattered many times).
 // This replaces Wrenninge et al.'s octaves (a = b = 1/2, 3 terms): their
@@ -261,12 +286,17 @@ public float cloud_in_scatter_probability(float h, float d_lod) {
 public float3 cloud_light_scattering(CloudLayer L, float3 irradiance, float sigma_s, float tau,
                                      float tau_away, float cos_theta, float in_scatter) {
     float direct = exp(-tau);
-    float k = 1.0 - CLOUD_ASYMMETRY;
-    float streams = 2.0 * (1.0 + k * max(tau_away, 0.0)) /
-                    (2.0 + k * (max(tau, 0.0) + max(tau_away, 0.0)));
-    float diffuse = max(streams - direct, 0.0);
+    float gamma = 0.5 * (1.0 - CLOUD_ASYMMETRY);
+    float away = max(tau_away, 0.0);
+    float t_slab = 1.0 / (1.0 + gamma * (max(tau, 0.0) + away)); // T(tau*), eq. 15.20b
+    float down = max(t_slab * (1.0 + gamma * away) - direct, 0.0); // diffuse F-
+    float up = t_slab * gamma * away;                                // F+
+    // The stream travelling toward the viewer: down when it looks toward
+    // the light (cos_theta = 1), up when it looks away from it (-1).
+    float toward = 0.5 * (1.0 + cos_theta);
     return irradiance * (sigma_s * (cloud_phase(L, cos_theta, 1.0) * direct +
-                                    in_scatter * diffuse / (2.0 * ATMOS_PI)));
+                                    in_scatter * (toward * down + (1.0 - toward) * up) /
+                                        ATMOS_PI));
 }
 
 // Energy-conserving step integration (Hillaire 2015, eq. in sec. 5.6.3):
@@ -587,8 +617,9 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
             continue;
         }
         float footprint = t * pixel_angle;
-        float d = cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler, p, false,
-                                cloud_detail_lod(L, footprint));
+        float d_cheap;
+        float d = cloud_density_and_cheap(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
+                                          p, false, cloud_detail_lod(L, footprint), d_cheap);
         if (d <= 0.0) {
             if (++empty >= CLOUD_EMPTY_FINE) {
                 in_cloud = false;
@@ -600,9 +631,7 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
         empty = 0;
         float sigma_t = d * L.medium.x;
         float h_frac = (alt - bottom) / L.shell.y;
-        float in_scatter = cloud_in_scatter_probability(
-            h_frac, cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler, p, true,
-                                  0.0));
+        float in_scatter = cloud_in_scatter_probability(h_frac, d_cheap);
         float sigma_s = sigma_t * L.medium.y;
         // Optical depth to the layer's top and base (cloud_column_depth).
         float up = max(top - alt, 0.0);

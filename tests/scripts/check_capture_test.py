@@ -46,6 +46,7 @@ TWILIGHT_MAX_GLARE = 0.40  # ...--max-glare
 CINEMATIC_MIN_MEAN = 100.0  # ci-screenshots.sh cinematic) --min-mean-luma
 OVERCAST_MAX_BLUE = 0.10    # ci-screenshots.sh clouds-overcast) --max-blue-sky-share
 NIGHT_MIN_SKY_LOW = 4.0     # ci-screenshots.sh night) --min-sky-low-luma
+CUMULUS_MIN_FORM = 4.7      # ci-screenshots.sh clouds-cumulus) --min-cloud-form
 
 
 def frame(sky, ground, spread, seed=1):
@@ -141,6 +142,55 @@ class SkyGuards(unittest.TestCase):
 
     def test_accepts_dim_clouds_in_the_night_sky(self):
         self.assertIsNone(self.night_sky(sky_frame((60, 60, 64), (12, 12, 13), 0.2)))
+
+
+def cumulus_frame(shade_depth, scale=1, seed=4):
+    """RGB bytes (WIDTH*scale x HEIGHT*scale): a blue sky with round grey-white
+    clouds whose luma falls from 240 at the top to 240 - shade_depth at the
+    base (self-shadowed form), over a ground."""
+    rng = random.Random(seed)
+    w, h = WIDTH * scale, HEIGHT * scale
+    clouds = [(rng.uniform(0.1, 0.9) * w, rng.uniform(0.15, 0.45) * h,
+               rng.uniform(0.04, 0.06) * w) for _ in range(16)]
+    data = bytearray()
+    for y in range(h):
+        for x in range(w):
+            if y > 0.62 * h:
+                data += bytes((90, 110, 60))
+                continue
+            v = None
+            for cx, cy, r in clouds:
+                dx, dy = x - cx, y - cy
+                if dx * dx + dy * dy < r * r:
+                    v = int(240 - shade_depth * (dy + r) / (2 * r))
+                    break
+            data += bytes((v, v, v + 3)) if v is not None else bytes((70, 110, 200))
+    return w, h, bytes(data)
+
+
+class CloudFormGuard(unittest.TestCase):
+    # #316 review: master's clouds-cumulus 5.21, the flat bc316292 3.92.
+    def form(self, frame):
+        w, h, data = frame
+        return check_capture.check(w, h, data, False, min_cloud_form=CUMULUS_MIN_FORM)
+
+    def test_rejects_flat_clouds(self):
+        self.assertIsNotNone(self.form(cumulus_frame(30)))
+
+    def test_accepts_shaded_clouds(self):
+        self.assertIsNone(self.form(cumulus_frame(125)))
+
+    def test_is_measured_at_the_reference_width(self):
+        # A 1280-wide capture of the same scene measures as the 640-wide one.
+        w1, h1, d1 = cumulus_frame(125)
+        w2, h2, d2 = cumulus_frame(125, scale=2)
+        f1, _ = check_capture.cloud_form(w1, h1, d1)
+        f2, _ = check_capture.cloud_form(w2, h2, d2)
+        self.assertAlmostEqual(f1, f2, delta=0.15 * f1)
+
+    def test_rejects_a_frame_without_clouds(self):
+        self.assertIsNotNone(self.form(cumulus_frame(110, seed=4)[:2] + (bytes(
+            (70, 110, 200)) * (WIDTH * HEIGHT),)))
 
 
 class NightGuard(unittest.TestCase):

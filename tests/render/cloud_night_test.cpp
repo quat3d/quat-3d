@@ -2,11 +2,11 @@
 // only light is the natural night-sky floor (stars, airglow, zodiacal
 // light), a uniform dome in the sky-view LUT. The clouds scatter it like any
 // sky light: their texels are lit, a fair fraction of the dome's radiance,
-// not black holes in the starry sky. (Through the transmittance of the
-// column's mean depth, a thick cloud's interior went black: the ambient's
-// paths cross different parts of a broken field, so it is the mean of their
-// transmittances that reaches a sample, lib/clouds.slang
-// cloud_column_transmittance.)
+// not black holes in the starry sky. The ambient crosses the column above
+// a sample with the two-stream diffuse transmittance (lib/clouds.slang
+// cloud_two_stream_transmittance, #341); Wrenninge's octaves, whose
+// smallest depth scale is 1/4, let almost nothing through a thick cloud's
+// column, and its interior rendered black (#343).
 
 #include <cstdint>
 #include <cstdio>

@@ -24,9 +24,9 @@ constexpr float k_weather_tile_per_size = 7.0F;
 constexpr float k_curl_km = 0.25F;     // detail displacement by the curl field
 // lib/clouds.slang CLOUD_MIN_RENORM: the density renormalisation's largest gain is 1 / this.
 constexpr float k_cloud_min_renorm = 0.2F;
-// lib/clouds.slang CLOUD_EROSION_DEPTH / CLOUD_EROSION_MEAN.
+// lib/clouds.slang CLOUD_EROSION_DEPTH / CLOUD_EROSION_LIFT.
 constexpr float k_cloud_erosion_depth = 0.6F;
-constexpr float k_cloud_erosion_mean = 0.5F;
+constexpr float k_cloud_erosion_lift = 0.35F;
 constexpr float k_cirrus_tile_km = 45.0F;
 constexpr float k_cirrus_drift = 2.5F; // jet-stream winds aloft vs the cumulus drift
 constexpr float k_detail_drift = 0.35F; // detail churns faster than the base
@@ -156,10 +156,15 @@ float two_stream_streams(float tau, float tau_away) {
 glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance, float sigma_s,
                            float tau, float tau_away, float cos_theta, float in_scatter) {
     const float direct = std::exp(-tau);
-    const float diffuse = std::max(two_stream_streams(tau, tau_away) - direct, 0.0F);
-    constexpr float k_two_pi = 6.28318530717958647692F;
-    return irradiance *
-           (sigma_s * (cloud_phase(l, cos_theta, 1.0F) * direct + in_scatter * diffuse / k_two_pi));
+    const float gamma = 0.5F * (1.0F - k_cloud_asymmetry);
+    const float away = std::max(tau_away, 0.0F);
+    const float t_slab = two_stream_transmittance(std::max(tau, 0.0F) + away);
+    const float down = std::max(t_slab * (1.0F + gamma * away) - direct, 0.0F);
+    const float up = t_slab * gamma * away;
+    const float toward = 0.5F * (1.0F + cos_theta);
+    constexpr float k_pi = 3.14159265358979323846F;
+    return irradiance * (sigma_s * (cloud_phase(l, cos_theta, 1.0F) * direct +
+                                    in_scatter * (toward * down + (1.0F - toward) * up) / k_pi));
 }
 
 namespace {
@@ -208,7 +213,7 @@ float density(const CloudLayerGpu& l, const cloud_noise::Volumes& n, const glm::
                        cloud_noise::k_shape_lo, cloud_noise::k_shape_hi, 0.0F, 1.0F));
     const float cov = w.x * profile;
     const float depth = l.medium.z * k_cloud_erosion_depth;
-    const float threshold = 1.0F - cov - depth * k_cloud_erosion_mean;
+    const float threshold = 1.0F - cov - depth * k_cloud_erosion_lift;
     const float renorm = 1.0F / std::max(cov, k_cloud_min_renorm);
     float d = saturate((shape - threshold) * renorm);
     if (d <= 0.0F || cheap) return d * (1.0F + 2.0F * w.z);

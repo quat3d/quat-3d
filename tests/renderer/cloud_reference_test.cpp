@@ -65,15 +65,16 @@ TEST(CloudReference, PhaseFunctionsAreNormalised) {
 }
 
 TEST(CloudReference, MultipleScatteringConservesEnergy) {
-    // Over the sphere of view directions the phase integrates to 1 and the
-    // diffuse term (the two streams, radiance F / pi each over a hemisphere,
-    // scattered isotropically) to 2 F_d: the scattered energy is
-    // sigma_s E (exp(-tau) + 2 (F- + F+ - exp(-tau))). The streams never
-    // carry more than the light entering the slab (F- + F+ <= 2 at the lit
-    // face), nor does the total fall below single scattering.
+    // Over the sphere of view directions the phase integrates to 1, and the
+    // diffuse term (each stream's radiance F / pi over the hemisphere it
+    // travels in) to 2 (F-diffuse + F+). The streams are written here from
+    // Stephens' Example 15.3 directly (gamma = (1 - g) / 2, slab depth
+    // tau + away): F- = T (1 + gamma away), F+ = T gamma away,
+    // T = 1 / (1 + gamma (tau + away)).
     const r::CloudLayerGpu l = default_layer();
     const glm::vec3 e(1.0F);
     const float sigma_s = 2.0F;
+    const double gamma = 0.5 * (1.0 - static_cast<double>(r::k_cloud_asymmetry));
     for (const float tau : {0.0F, 0.5F, 2.0F, 8.0F, 30.0F, 200.0F}) {
         for (const float away : {0.0F, 1.0F, 20.0F, 300.0F}) {
             double total = 0.0;
@@ -83,13 +84,63 @@ TEST(CloudReference, MultipleScatteringConservesEnergy) {
                 total += cr::light_scattering(l, e, sigma_s, tau, away, static_cast<float>(mu)).x *
                          (2.0 / n) * 2.0 * std::numbers::pi;
             }
-            const double streams = cr::two_stream_streams(tau, away);
+            const double t = 1.0 / (1.0 + gamma * (tau + away));
             const double direct = std::exp(-static_cast<double>(tau));
-            EXPECT_NEAR(total, sigma_s * (direct + 2.0 * (streams - direct)), 2e-3 * sigma_s)
+            const double down = std::max(t * (1.0 + gamma * away) - direct, 0.0);
+            const double up = t * gamma * away;
+            EXPECT_NEAR(total, sigma_s * (direct + 2.0 * (down + up)), 3e-3 * sigma_s)
                 << tau << " " << away;
-            EXPECT_LE(streams, 2.0 + 1e-6) << tau << " " << away;
+            // The streams never carry more than the light entering the lit
+            // face and its reflection (F- + F+ <= 2 E), so the scalar flux
+            // 2 (F- + F+) stays under 4 E.
+            EXPECT_LE(t * (1.0 + 2.0 * gamma * away), 2.0 + 1e-9) << tau << " " << away;
+            EXPECT_LE(total, sigma_s * 4.0 * 1.002) << tau << " " << away;
             EXPECT_GE(total, sigma_s * direct * 0.998) << tau << " " << away;
         }
+    }
+}
+
+// A homogeneous non-absorbing slab of optical depth tau* under an overhead
+// light, marched with light_scattering and integrate_step: the radiance
+// leaving its lit face (seen from above) and its shaded face (from below)
+// against the two-stream solution's reflectance and transmittance, R / pi
+// and T / pi (Stephens eq. 15.20; R / T = gamma tau*). Checked independently
+// of the implementation's formula: it failed with one stream scattered
+// isotropically (lit face ~2.5x too dim, #316's review).
+TEST(CloudReference, SlabFacesMatchTheTwoStreamSolution) {
+    r::CloudLayerGpu l = default_layer();
+    l.medium.y = 1.0F; // conservative scattering, as the two-stream solution
+    const float gamma = 0.5F * (1.0F - r::k_cloud_asymmetry);
+    const glm::vec3 e(1.0F);
+    for (const float tau_star : {15.0F, 30.0F, 60.0F}) {
+        constexpr int steps = 4000;
+        const float dtau = tau_star / steps;
+        // Seen from above: the view ray travels down, against the light
+        // (cos theta = -1); depth from the lit face is the march's depth.
+        float trans = 1.0F;
+        glm::vec3 top(0.0F);
+        for (int i = 0; i < steps; ++i) {
+            const float depth = (static_cast<float>(i) + 0.5F) * dtau;
+            const glm::vec3 s =
+                cr::light_scattering(l, e, 1.0F, depth, tau_star - depth, -1.0F, 1.0F);
+            top += cr::integrate_step(s, 1.0F, dtau, trans);
+        }
+        // Seen from below: the view ray travels up, toward the light.
+        trans = 1.0F;
+        glm::vec3 bottom(0.0F);
+        for (int i = 0; i < steps; ++i) {
+            const float depth = tau_star - (static_cast<float>(i) + 0.5F) * dtau;
+            const glm::vec3 s =
+                cr::light_scattering(l, e, 1.0F, depth, tau_star - depth, 1.0F, 1.0F);
+            bottom += cr::integrate_step(s, 1.0F, dtau, trans);
+        }
+        const float t = 1.0F / (1.0F + gamma * tau_star);
+        const float r_slab = 1.0F - t;
+        const float pi = std::numbers::pi_v<float>;
+        EXPECT_NEAR(top.x, r_slab / pi, 0.25F * r_slab / pi) << "tau* " << tau_star;
+        EXPECT_NEAR(bottom.x, t / pi, 0.25F * t / pi) << "tau* " << tau_star;
+        EXPECT_NEAR(top.x / bottom.x, gamma * tau_star, 0.25F * gamma * tau_star)
+            << "tau* " << tau_star;
     }
 }
 
