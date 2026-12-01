@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -56,6 +57,12 @@ public:
     // need more simulated time per frame (the debug time scale) call update()
     // several times with slices of at most max_update_dt (core::slice_sim_dt).
     void update(float dt);
+    // update() that calls `before_step` before every fixed tick, with the
+    // tick's length: what it adds (add_force / add_torque for one
+    // fixed_timestep) acts on that tick. Buoyancy (R16.1) samples the water
+    // per tick through it.
+    using StepHook = std::function<void(PhysicsWorld& world, float step_dt)>;
+    void update(float dt, const StepHook& before_step);
 
     // Fixed simulation timestep.
     static constexpr float fixed_timestep = 1.0F / 120.0F;

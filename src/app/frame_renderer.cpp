@@ -179,6 +179,15 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
             break;
         }
         f.cloud_shadow = std::move(*cloud_shadow);
+        // R16.1: the ocean's surface (optional: without it a scene's ocean
+        // is not drawn).
+        if (auto ocean = engine::renderer::OceanSurfacePass::create(device, allocator, pipeline_cache,
+                                                                    setup_transfer, shader_dir)) {
+            f.ocean = std::move(*ocean);
+        } else if (&f == &frames_[0]) {
+            std::fprintf(stderr, "[warn] ocean surface pass unavailable: %s\n",
+                         ocean.error().message.c_str());
+        }
         // Hi-Z and GTAO are optional (they need extended storage formats):
         // without them the cascades are fitted on the CPU and there is no AO.
         if (auto hiz = engine::renderer::HiZPass::create(device, allocator, pipeline_cache,

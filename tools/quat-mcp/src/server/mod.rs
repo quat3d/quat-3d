@@ -95,7 +95,9 @@ tool_groups! {
     debug_tools,
     editor_tools,
     geometry_tools,
+    import_tools,
     input_tools,
+    ocean_tools,
     physics_tools,
     profile_tools,
     project_tools,
@@ -226,8 +228,18 @@ impl QuatServer {
     ) -> Result<CallToolResponse, ErrorData> {
         let name = request.name.to_string();
         let policy = policy::get(&name);
+        if let Some(refused) =
+            import_tools::refuse_before_confirm(&name, request.arguments.as_ref())
+        {
+            return Ok(refused.into());
+        }
+        let extra = self.confirm_context(&name, request.arguments.as_ref());
         let request = match policy.filter(|p| p.confirm.is_some()) {
-            Some(p) => match self.confirmations.gate(p, request, &context).await {
+            Some(p) => match self
+                .confirmations
+                .gate(p, request, &context, extra.as_ref())
+                .await
+            {
                 confirm::Gate::Proceed(request) => request,
                 confirm::Gate::Respond(response) => return Ok(response),
             },

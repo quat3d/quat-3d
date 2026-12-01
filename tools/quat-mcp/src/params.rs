@@ -18,6 +18,7 @@ macro_rules! param_groups {
 }
 
 param_groups! {
+    assets,
     atmosphere,
     behavior,
     debug,
@@ -25,6 +26,7 @@ param_groups! {
     geometry,
     input,
     lod,
+    ocean,
     physics,
     post,
     profile,

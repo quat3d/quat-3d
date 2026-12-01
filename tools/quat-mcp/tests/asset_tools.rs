@@ -90,6 +90,8 @@ fn config(root: &std::path::Path, api: String) -> AssetConfig {
         api,
         max_bytes: 1 << 20,
         timeout: Duration::from_secs(5),
+        import_roots: vec![root.to_path_buf()],
+        ..AssetConfig::default()
     }
 }
 
@@ -190,4 +192,117 @@ async fn unreachable_api_is_a_clear_error() {
         assert!(t.contains("asset_list_models"), "{t}");
     }
     client.cancel().await.unwrap();
+}
+
+/// A zip holding one valid glTF triangle and its buffer.
+fn pack_zip() -> Vec<u8> {
+    use std::io::Write;
+    let gltf = json!({
+        "asset": {"version": "2.0"},
+        "buffers": [{"uri": "tree.bin", "byteLength": 36}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "nodes": [{"mesh": 0}],
+        "scenes": [{"nodes": [0]}]
+    })
+    .to_string();
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    w.start_file("Forest/Models/glTF/tree.gltf", opts).unwrap();
+    w.write_all(gltf.as_bytes()).unwrap();
+    w.start_file("Forest/Models/glTF/tree.bin", opts).unwrap();
+    w.write_all(&[0u8; 36]).unwrap();
+    w.finish().unwrap().into_inner()
+}
+
+#[tokio::test]
+async fn asset_import_previews_then_imports_after_confirmation() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("assets")).unwrap();
+    std::fs::write(root.path().join("KayKit_Forest.zip"), pack_zip()).unwrap();
+    let client = connect(config(root.path(), "http://127.0.0.1:9".to_owned())).await;
+
+    // Two steps are required.
+    let r = call(
+        &client,
+        "asset_import",
+        json!({"path": "KayKit_Forest.zip", "source": "kaykit"}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("preview: true"), "{}", text(&r));
+
+    // The preview is not confirmed and writes nothing.
+    let r = call(
+        &client,
+        "asset_import",
+        json!({"path": "KayKit_Forest.zip", "source": "kaykit", "preview": true}),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let preview: Value = serde_json::from_str(&text(&r)).unwrap();
+    assert_eq!(preview["license"], "CC0-1.0");
+    assert_eq!(preview["source"], "KayKit");
+    assert_eq!(preview["dest"], "assets/imported/kaykit/kaykit_forest");
+    assert!(!root.path().join("assets/imported").exists());
+    let plan = preview["plan"].as_str().unwrap().to_owned();
+
+    // `plan` with an asset is refused before any question is asked.
+    let r = call(
+        &client,
+        "asset_import",
+        json!({"plan": plan, "url": "https://example.com/a.glb"}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("not both"), "{}", text(&r));
+
+    // This client cannot elicit: the refusal carries the question, which
+    // names the plan's licence and destination.
+    let r = call(&client, "asset_import", json!({"plan": plan})).await;
+    let question = text(&r);
+    assert!(question.contains("CC0-1.0"), "{question}");
+    assert!(
+        question.contains("as declared; not read from the file"),
+        "{question}"
+    );
+    assert!(
+        question.contains("assets/imported/kaykit/kaykit_forest"),
+        "{question}"
+    );
+    assert!(question.contains("from KayKit"), "{question}");
+    assert!(question.contains("Kay Lousberg"), "{question}");
+    assert!(question.contains("unpacked at most 2048 MiB"), "{question}");
+    assert!(!root.path().join("assets/imported").exists());
+
+    let r = call(
+        &client,
+        "asset_import",
+        json!({"plan": plan, "confirm": true}),
+    )
+    .await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let report: Value = serde_json::from_str(&text(&r)).unwrap();
+    assert_eq!(
+        report["models"][0],
+        "assets/imported/kaykit/kaykit_forest/Forest/Models/glTF/tree.gltf"
+    );
+    let dest = root.path().join("assets/imported/kaykit/kaykit_forest");
+    assert!(dest.join("provenance.json").is_file());
+    assert!(dest.join("LICENSE.md").is_file());
+
+    // A local file outside the import roots is refused at preview.
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("x.zip"), pack_zip()).unwrap();
+    let r = call(
+        &client,
+        "asset_import",
+        json!({"path": outside.path().join("x.zip"), "source": "kaykit", "preview": true}),
+    )
+    .await;
+    // Refused before any question is asked.
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("not inside a directory"), "{}", text(&r));
 }
