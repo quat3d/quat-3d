@@ -129,6 +129,9 @@ public:
     void stop_all();
     // A non-looping sound that played to its end reports `stopped`.
     [[nodiscard]] Playback state(SoundHandle sound) const;
+    // Play cursor in seconds from the start of the clip (0 for an invalid
+    // handle or a sound that could not report one).
+    [[nodiscard]] float cursor_seconds(SoundHandle sound) const;
 
     void set_volume(SoundHandle sound, float volume);
     void set_pitch(SoundHandle sound, float pitch); // playback-rate multiplier (> 0)

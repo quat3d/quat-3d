@@ -59,6 +59,7 @@ pub enum SettingsGroup {
     Fog,
     Atmosphere,
     Precipitation,
+    Ocean,
     #[serde(rename = "night_sky")]
     NightSky,
     Dof,
@@ -110,6 +111,25 @@ pub struct ExposureParams {
     /// Expose from the active camera's aperture, shutter and ISO (EV100); overrides `auto`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physical: Option<bool>,
+}
+
+/// The `ocean` group: how the scene's FFT ocean is drawn (ROADMAP R16.1; its
+/// sea state is the `ocean` component, `ocean_set`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OceanRenderParams {
+    /// Draw the scene's ocean (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Screen-space reflections of the scene on the water (default true; off = sky only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reflections: Option<bool>,
+    /// The farthest water drawn, metres, 500..100000 (default 30000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_distance_m: Option<f64>,
+    /// Finest vertex spacing near the camera, metres, 0.05..4 (default 0.25).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_m: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -423,6 +443,9 @@ pub struct RenderSettingsSetParams {
     /// Falling rain / snow, splashes, sheets and lightning (the weather decides what falls).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub precipitation: Option<PrecipitationParams>,
+    /// How the scene's ocean is drawn (its sea state is the `ocean` component).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocean: Option<OceanRenderParams>,
     /// Stars of the world clock's night sky.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub night_sky: Option<NightSkyParams>,
@@ -462,6 +485,7 @@ impl RenderSettingsSetParams {
             && self.fog.is_none()
             && self.atmosphere.is_none()
             && self.precipitation.is_none()
+            && self.ocean.is_none()
             && self.night_sky.is_none()
             && self.dof.is_none()
             && self.motion_blur.is_none()

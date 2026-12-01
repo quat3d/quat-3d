@@ -53,6 +53,15 @@ impl Http for FakeHttp {
         }
         Ok(body.clone())
     }
+
+    async fn get_with_header(
+        &self,
+        url: &str,
+        max_bytes: u64,
+        _header: (&str, &str),
+    ) -> Result<Vec<u8>, HttpError> {
+        self.get(url, max_bytes).await
+    }
 }
 
 fn md5_hex(b: &[u8]) -> String {

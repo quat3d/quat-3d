@@ -42,6 +42,39 @@ pub fn safe_relative(path: &str) -> Option<PathBuf> {
     (depth > 0 && depth <= 8).then_some(out)
 }
 
+/// [`safe_relative`] for names inside downloaded packs (#293), which use
+/// spaces and brackets ("Tree 1.gltf", "Rock (Large).png"): also allows
+/// ` `, `(`, `)`, `+`, `,`, `'`, `&` and up to 16 levels. Still refuses `.`/`..`,
+/// absolute and drive prefixes, `:`, backslashes, hidden files and control
+/// characters. `None` when unsafe.
+#[must_use]
+pub fn safe_pack_relative(path: &str) -> Option<PathBuf> {
+    if path.is_empty() || path.len() > 512 || path.contains(['\\', ':']) {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    let mut depth = 0;
+    for component in Path::new(path).components() {
+        let Component::Normal(part) = component else {
+            return None;
+        };
+        let part = part.to_str()?;
+        let allowed = |b: u8| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'.' | b'_' | b'-' | b' ' | b'(' | b')' | b'+' | b',' | b'\'' | b'&'
+                )
+        };
+        if part.starts_with('.') || part.ends_with(' ') || !part.bytes().all(allowed) {
+            return None;
+        }
+        depth += 1;
+        out.push(part);
+    }
+    (depth > 0 && depth <= 16).then_some(out)
+}
+
 /// The last path segment of a download URL (the glTF file's own name, which
 /// its `include` files are relative to).
 #[must_use]
@@ -98,6 +131,19 @@ mod tests {
             "a/b/c/d/e/f/g/h/i.png",
         ] {
             assert_eq!(safe_relative(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn pack_paths() {
+        assert_eq!(
+            safe_pack_relative("Pack/Tree 1 (Large).gltf"),
+            Some(PathBuf::from("Pack").join("Tree 1 (Large).gltf"))
+        );
+        for bad in [
+            "../a.png", "/a.png", "C:a.png", "a\\b.png", ".hidden", "a\tb.png", "", "a /b.png",
+        ] {
+            assert_eq!(safe_pack_relative(bad), None, "{bad}");
         }
     }
 
