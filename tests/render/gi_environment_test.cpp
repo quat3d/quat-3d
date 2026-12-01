@@ -214,6 +214,14 @@ TEST(GpuGiEnvironment, OpenSkyDiffuseMatchesTheIbl) {
     EXPECT_NEAR(ratio, 1.0F, 0.06F);
     // The same colour (the sky's blue, not a grey stand-in).
     EXPECT_NEAR(lit_on.b / lit_on.r, lit_off.b / lit_off.r, 0.1F * (lit_off.b / lit_off.r));
+    // ...and it is the cache's light, not the IBL fallback's (which the two
+    // checks above cannot tell apart): half the cache's intensity halves the
+    // floor's light (rough, so almost all diffuse).
+    r::GiSettings half = test_gi(true);
+    half.intensity = 0.5F;
+    auto dim = render(*g, *env, *scene, half, 16);
+    ASSERT_OK(dim);
+    EXPECT_NEAR(luminance(at(*dim, cam, p)) / luminance(lit_on), 0.5F, 0.05F);
 }
 
 TEST(GpuGiEnvironment, ClosedRoomDimsTheSkysReflection) {
