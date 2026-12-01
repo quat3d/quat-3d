@@ -188,6 +188,7 @@ fi
   emit "xegtao" "$root/packaging/licenses/XeGTAO-LICENSE.txt"
   emit "mikktspace" "$root/src/geometry/vendor/mikktspace/LICENSE.txt"
   emit "clipper2" "$root/src/geometry/vendor/clipper2/LICENSE.txt"
+  emit "ufbx" "$root/src/cook/vendor/ufbx/LICENSE"
 
   printf '\n### Fonts and icons\n'
   for dir in "$root"/assets/fonts/*/; do

@@ -62,6 +62,7 @@ in the archives. They include `protobuf` (BSD-3-Clause), `abseil`
 |---|---|---|---|---|
 | `xegtao` | XeGTAO: `assets/shaders/gtao.slang` and `gtao_denoise.slang` are Slang ports of it | MIT | https://github.com/GameTechDev/XeGTAO | shader sources and compiled SPIR-V |
 | `mikktspace` | MikkTSpace, vendored in `src/geometry/vendor/mikktspace/` (altered: deterministic `cos` / `acos`, marked in the source) | Zlib | https://github.com/mmikk/MikkTSpace | linked |
+| `ufbx` | ufbx 0.23.1, vendored in `src/cook/vendor/ufbx/` (unaltered; compiled as C++), the FBX reader of `quat-cook --fbx` | MIT (or Unlicense, at the user's choice) | https://github.com/ufbx/ufbx | linked into `quat-cook` |
 | `clipper2` | Clipper2 2.0.1, vendored in `src/geometry/vendor/clipper2/` (altered: deterministic `acos` / `sin` / `cos` / `atan2` in `clipper.offset.cpp`, marked in the source) | BSL-1.0 | https://github.com/AngusJohnson/Clipper2 | linked |
 
 ## Fonts and icons (`assets/fonts/`)
