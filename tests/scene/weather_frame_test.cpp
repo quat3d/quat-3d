@@ -134,3 +134,29 @@ TEST(WeatherFrame, WithWeatherTheCloudsFollowItAndStayAnchored) {
 }
 
 } // namespace
+
+namespace {
+
+// #246: a frame's clouds take the larger of the weather's cover and the
+// cover its precipitation falls from, so rain never falls from a clear sky;
+// dry weather keeps its own cover.
+TEST(WeatherFrame, PrecipitationClosesTheSky) {
+    r::CloudSettings settings;
+    w::WeatherState rain;
+    rain.cloud_cover = 0.0F;
+    rain.precipitation = 0.7F;
+    const r::CloudSettings wet = s::frame_clouds(settings, 0.0F, &rain, {}, glm::vec3(0.0F));
+    EXPECT_FLOAT_EQ(wet.coverage, 1.0F);
+    EXPECT_FLOAT_EQ(wet.precipitation, 0.7F);
+    w::WeatherState dry;
+    dry.cloud_cover = 0.3F;
+    dry.precipitation = 0.0F;
+    EXPECT_FLOAT_EQ(s::frame_clouds(settings, 0.0F, &dry, {}, glm::vec3(0.0F)).coverage, 0.3F);
+    w::WeatherState showers = dry;
+    showers.cloud_cover = 0.9F;
+    showers.precipitation = 0.1F;
+    EXPECT_FLOAT_EQ(s::frame_clouds(settings, 0.0F, &showers, {}, glm::vec3(0.0F)).coverage, 0.9F)
+        << "a cover above the floor is kept";
+}
+
+} // namespace
