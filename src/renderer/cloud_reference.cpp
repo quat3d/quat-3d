@@ -14,13 +14,19 @@ namespace {
 
 // Tile sizes relative to the base feature size (CloudSettings::size_km):
 // the base volume's Perlin octave spans tile / 4 (about 2.5 x size_km / 4
-// per cloud cluster), its Worley octaves tile / 8 .. tile / 128 (billows).
+// per cloud cluster), its Worley octaves tile / 8 .. tile / 32. The detail
+// tile is base / 16 (1.56 km at the default size): its Worley cells, 780 /
+// 390 / 195 m, are the billows that erode a cumulus' edges. At base / 8 the
+// dominant octave was as large as the clouds and only shrank them (#157).
 constexpr float k_base_tile_per_size = 2.5F;
-constexpr float k_detail_tile_per_base = 1.0F / 8.0F;
+constexpr float k_detail_tile_per_base = 1.0F / 16.0F;
 constexpr float k_weather_tile_per_size = 7.0F;
 constexpr float k_curl_km = 0.25F;     // detail displacement by the curl field
 // lib/clouds.slang CLOUD_MIN_RENORM: the density renormalisation's largest gain is 1 / this.
 constexpr float k_cloud_min_renorm = 0.2F;
+// lib/clouds.slang CLOUD_EROSION_DEPTH / CLOUD_EROSION_MEAN.
+constexpr float k_cloud_erosion_depth = 0.6F;
+constexpr float k_cloud_erosion_mean = 0.5F;
 constexpr float k_cirrus_tile_km = 45.0F;
 constexpr float k_cirrus_drift = 2.5F; // jet-stream winds aloft vs the cumulus drift
 constexpr float k_detail_drift = 0.35F; // detail churns faster than the base
@@ -94,12 +100,31 @@ float cloud_phase(const CloudLayerGpu& l, float cos_theta, float c_pow) {
                l.phase.z);
 }
 
-float height_profile(float h, float type) {
+glm::vec3 type_gradient(float type) {
+    constexpr glm::vec3 k_stratus{0.06F, 0.08F, 0.20F};
+    constexpr glm::vec3 k_stratocumulus{0.10F, 0.25F, 0.55F};
+    constexpr glm::vec3 k_cumulus{0.10F, 0.40F, 0.95F};
+    const float t = saturate(type);
+    return t < 0.5F ? glm::mix(k_stratus, k_stratocumulus, t * 2.0F)
+                    : glm::mix(k_stratocumulus, k_cumulus, t * 2.0F - 1.0F);
+}
+
+float height_profile(float h, float type, float precip) {
+    glm::vec3 g = type_gradient(type);
+    const float rain = saturate(precip);
+    g.y = mix(g.y, 0.85F, rain);
+    g.z = mix(g.z, 1.0F, rain);
+    const float base = smoothstep(0.0F, g.x, h);
+    const float top = 1.0F - saturate((h - g.y) / std::max(g.z - g.y, 1e-3F));
+    return base * top;
+}
+
+float in_scatter_probability(float h, float d_lod) {
     using cloud_noise::remap;
-    const float base = saturate(remap(h, 0.0F, 0.05F, 0.0F, 1.0F));
-    const float top = mix(0.22F, 1.0F, saturate(type));
-    const float r = saturate(h / top);
-    return base * std::sqrt(saturate(1.0F - r * r));
+    const float depth =
+        0.05F + std::pow(saturate(d_lod), mix(0.5F, 2.0F, saturate((h - 0.3F) / 0.55F)));
+    const float vertical = std::pow(saturate(remap(h, 0.07F, 0.14F, 0.1F, 1.0F)), 0.8F);
+    return saturate(depth * vertical);
 }
 
 glm::vec3 integrate_step(const glm::vec3& s, float sigma_t, float dt, float& trans) {
@@ -120,7 +145,7 @@ float cirrus_transmitted(float tau, float mu_s, float mu_v) {
 }
 
 glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance, float sigma_s,
-                           float tau, float cos_theta) {
+                           float tau, float cos_theta, float in_scatter) {
     glm::vec3 s(0.0F);
     float a = 1.0F;
     float b = 1.0F;
@@ -128,7 +153,8 @@ glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance, 
     const int octaves = static_cast<int>(l.octaves.w);
     for (int i = 0; i < 4; ++i) {
         if (i >= octaves) break;
-        s += irradiance * (sigma_s * a * cloud_phase(l, cos_theta, c) * std::exp(-tau * b));
+        const float w = i == 0 ? 1.0F : in_scatter;
+        s += irradiance * (sigma_s * a * w * cloud_phase(l, cos_theta, c) * std::exp(-tau * b));
         a *= l.octaves.x;
         b *= l.octaves.y;
         c *= l.octaves.z;
@@ -171,7 +197,7 @@ float density(const CloudLayerGpu& l, const cloud_noise::Volumes& n, const glm::
     if (h <= 0.0F || h >= 1.0F) return 0.0F;
     const glm::vec3 w = weather(l, n, glm::vec2(p.x, p.z));
     if (w.x <= 0.001F) return 0.0F;
-    const float profile = height_profile(h, w.y);
+    const float profile = height_profile(h, w.y, w.z);
     if (profile <= 0.0F) return 0.0F;
     const glm::vec3 anchored(p.x + l.offset.x, p.y, p.z + l.offset.y);
     const glm::vec4 b = cloud_noise::sample3d(n.base, cloud_noise::k_base_size, anchored * l.scale.x,
@@ -181,7 +207,10 @@ float density(const CloudLayerGpu& l, const cloud_noise::Volumes& n, const glm::
         saturate(remap(saturate(remap(b.r, low_fbm - 1.0F, 1.0F, 0.0F, 1.0F)),
                        cloud_noise::k_shape_lo, cloud_noise::k_shape_hi, 0.0F, 1.0F));
     const float cov = w.x * profile;
-    float d = saturate((shape - (1.0F - cov)) / std::max(cov, k_cloud_min_renorm));
+    const float depth = l.medium.z * k_cloud_erosion_depth;
+    const float threshold = 1.0F - cov - depth * k_cloud_erosion_mean;
+    const float renorm = 1.0F / std::max(cov, k_cloud_min_renorm);
+    float d = saturate((shape - threshold) * renorm);
     if (d <= 0.0F || cheap) return d * (1.0F + 2.0F * w.z);
     const glm::vec4 cu = cloud_noise::sample2d(n.curl, cloud_noise::k_curl_size,
                                                glm::vec2(anchored.x, anchored.z) * l.scale.x * 4.0F,
@@ -193,7 +222,7 @@ float density(const CloudLayerGpu& l, const cloud_noise::Volumes& n, const glm::
     const glm::vec4 dn = cloud_noise::sample_detail(n, q * l.scale.y, detail_lod);
     const float high_fbm = dn.r * 0.625F + dn.g * 0.25F + dn.b * 0.125F;
     const float erode = mix(high_fbm, 1.0F - high_fbm, saturate(h * 6.0F));
-    d = saturate(remap(d, erode * l.medium.z, 1.0F, 0.0F, 1.0F));
+    d = saturate((shape - depth * erode - threshold) * renorm);
     return d * (1.0F + 2.0F * w.z);
 }
 

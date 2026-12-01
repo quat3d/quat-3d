@@ -43,13 +43,18 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   stratocumulus, cumulus) and precipitation come from the weather
   (`weather.cloud_cover`, `weather.precipitation`) and the `clouds` render
   settings. The weather noise varies them over the world. Coverage carves
-  the base shape, narrowed with height by a per-type vertical profile
-  (Nubis 2017): every cloud has a flat base, then narrows like a dome whose
-  top rises with the type (stratus: the bottom fifth of the shell; cumulus:
-  all of it), so only the strongest noise cores tower into rounded tops.
-  What survives is renormalised, so cores are optically thick (dark bases)
-  whatever the coverage. Curl-distorted detail erodes the edges (wisps at
-  the base, billows at the top), read at the mip level its sample's
+  the base shape, scaled with height by a per-type gradient (GPU Pro 7 /
+  Nubis 2017): every cloud has a flat base, then fades over the top of its
+  layer (stratus: the bottom fifth of the shell; stratocumulus: about half;
+  cumulus: nearly all of it), so only the strongest noise cores tower.
+  Precipitation deepens every type toward the full shell (nimbostratus,
+  cumulonimbus). What survives is renormalised, so cores are optically
+  thick (dark bases) whatever the coverage. Curl-distorted detail (Worley
+  cells of 195-780 m at the default size) erodes the shape in its own units
+  before the renormalisation, so it carves billows into the surface (wisps
+  at the base, billows at the top); the carve is lifted by the erosion's
+  mean so the coverage still means the covered fraction. The detail is read
+  at the mip level its sample's
   footprint covers (the cone of a cloud texel at that distance; a light
   march or shadow step's length), so distant erosion is the filtered noise
   rather than an aliased point sample that the temporal pass would average
@@ -59,9 +64,12 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   (Chandrasekhar 1960: light above, viewer below).
 - **Light**: energy-conserving integration of each step, a dual-lobe
   Henyey-Greenstein phase function, multiple scattering by Wrenninge's
-  octaves. The **ambient** comes from the sky above and the ground below,
+  octaves, the multiple-scattering octaves weighted by Nubis 2017's
+  in-scatter probability (low at thin edges, in crevices and near the
+  base). The **ambient** comes from the sky above and the ground below,
   each through the cloud between the sample and the layer's top or base
-  (one cheap density probe up and one down give the optical depths; the
+  (three stratified cheap density samples up and three down give the
+  optical depths; the
   diffusivity factor 1.66 and the same octaves give the diffuse
   transmittance): tops see the sky, bases see the ground. The ground is
   Lambertian, lit by the sun through the layer's shadow and by the sky

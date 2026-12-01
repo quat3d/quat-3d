@@ -61,23 +61,50 @@ public float cloud_phase(CloudLayer L, float cos_theta, float c_pow) {
                 L.phase.z);
 }
 
-// Type-dependent vertical profile (Schneider, GPU Pro 7 and "Nubis:
-// Authoring Real-Time Volumetric Cloudscapes", SIGGRAPH 2017): the fraction
-// of the local coverage left at height fraction `h`. It scales the coverage
-// threshold, not the shape: a cell exists where the base noise beats
-// 1 - coverage x profile, so the profile carves a flat base (a sharp ramp
-// over the bottom 5 %) and narrows the cloud upward like a dome, so only the
-// strongest noise cores tower into rounded tops. The dome's top rises with
-// the cloud type: 0 stratus (the bottom ~22 % of the shell), 0.5
-// stratocumulus (~60 %), 1 cumulus (the whole shell).
+// Type-dependent vertical profile (Schneider, "Real-Time Volumetric
+// Cloudscapes", GPU Pro 7, 2016, and "Nubis: Authoring Real-Time Volumetric
+// Cloudscapes with the Decima Engine", SIGGRAPH 2017 Advances): the fraction
+// of the local coverage left at height fraction `h`. Each cloud type is a
+// gradient that rises over the bottom of its layer and fades over its top
+// (GPU Pro 7's stratus / stratocumulus / cumulus gradients), and the type
+// field interpolates them: 0 stratus (a sheet in the bottom ~20 % of the
+// shell), 0.5 stratocumulus (to ~55 %), 1 cumulus (to ~95 %).
+// Precipitation (0..1) deepens every type toward the full shell: heavy rain
+// falls from nimbostratus (type ~0) and cumulonimbus (type ~1), which reach
+// the top (Nubis 2017's precipitation-driven anvil, without the anvil).
+// The profile scales the coverage threshold, not the shape: a cell exists
+// where the base noise beats 1 - coverage x profile. The base ramp is short
+// (flat bases, rounded only at their edges where the ramp leaves only the
+// strongest cores) and the long linear top fade lets only the strongest
+// noise cores tower: the billowing, cauliflower tops of Nubis's cumulus,
+// instead of the flat-bottomed lens a profile widest at the base carved
+// (#157). CPU twin: cloud_reference::height_profile.
 // Smallest coverage the density is renormalised by (cloud_density).
 public static const float CLOUD_MIN_RENORM = 0.2;
+// How deep (in the shape's 0..1 units) full detail erosion cuts, and the
+// erosion noise's mean (lerp of the detail fBm and its inverse; the fBm's
+// median is 0.485, cloud_noise_test).
+public static const float CLOUD_EROSION_DEPTH = 0.6;
+public static const float CLOUD_EROSION_MEAN = 0.5;
 
-public float cloud_height_profile(float h, float type) {
-    float base = saturate(remap(h, 0.0, 0.05, 0.0, 1.0));
-    float top = lerp(0.22, 1.0, saturate(type));
-    float r = saturate(h / top);
-    return base * sqrt(saturate(1.0 - r * r));
+// x base fully covered, y top fade start, z top fade end (height fractions).
+public float3 cloud_type_gradient(float type) {
+    const float3 stratus = float3(0.06, 0.08, 0.20);
+    const float3 stratocumulus = float3(0.10, 0.25, 0.55);
+    const float3 cumulus = float3(0.10, 0.40, 0.95);
+    float t = saturate(type);
+    return t < 0.5 ? lerp(stratus, stratocumulus, t * 2.0)
+                   : lerp(stratocumulus, cumulus, t * 2.0 - 1.0);
+}
+
+public float cloud_height_profile(float h, float type, float precip) {
+    float3 g = cloud_type_gradient(type);
+    // Rain deepens the layer: the top fade moves toward the shell's top.
+    float rain = saturate(precip);
+    g.yz = lerp(g.yz, float2(0.85, 1.0), rain);
+    float base = smoothstep(0.0, g.x, h);
+    float top = 1.0 - saturate((h - g.y) / max(g.z - g.y, 1e-3));
+    return base * top;
 }
 
 // Local weather at world-anchored xz (km): x coverage, y type, z
@@ -111,7 +138,7 @@ public float cloud_density(CloudLayer L, Texture3D base, Texture3D detail, Textu
     if (h <= 0.0 || h >= 1.0) return 0.0;
     float3 w = cloud_weather(L, weather, samp, p.xz);
     if (w.x <= 0.001) return 0.0;
-    float profile = cloud_height_profile(h, w.y);
+    float profile = cloud_height_profile(h, w.y, w.z);
     if (profile <= 0.0) return 0.0;
 
     float3 anchored = float3(p.x + L.offset.x, p.y, p.z + L.offset.y);
@@ -122,12 +149,20 @@ public float cloud_density(CloudLayer L, Texture3D base, Texture3D detail, Textu
     // Coverage, narrowed with height by the profile, carves the shape
     // (Schneider 2015 / Nubis 2017). What survives is renormalised to 0..1,
     // so the cores of small and large clouds alike are optically thick:
-    // dark flat bases, bright billowing tops.
-    // The renormalisation's gain is capped (1 / CLOUD_MIN_RENORM): where the
-    // dome narrows to nothing it would otherwise amplify the 8-bit noise's
-    // filtering error without bound, so tops fade softly instead.
+    // dark flat bases, bright billowing tops. The renormalisation's gain is
+    // capped (1 / CLOUD_MIN_RENORM): where the profile fades to nothing it
+    // would otherwise amplify the noise's filtering error without bound, so
+    // tops fade softly instead.
+    // Detail erosion (below) cuts into the shape by `depth` x the detail
+    // noise, CLOUD_EROSION_MEAN x `depth` on average; the carve is lifted by
+    // that mean so the eroded field still covers the weather's fraction of
+    // the sky, and the cheap (un-eroded) density stays an upper bound of the
+    // full one, as the empty-space stepping needs.
     float cov = w.x * profile;
-    float d = saturate((shape - (1.0 - cov)) / max(cov, CLOUD_MIN_RENORM));
+    float depth = L.medium.z * CLOUD_EROSION_DEPTH;
+    float threshold = 1.0 - cov - depth * CLOUD_EROSION_MEAN;
+    float renorm = 1.0 / max(cov, CLOUD_MIN_RENORM);
+    float d = saturate((shape - threshold) * renorm);
     if (d <= 0.0 || cheap) return d * (1.0 + 2.0 * w.z);
 
     // Curl-distorted detail, stronger toward the base (wisps).
@@ -136,8 +171,14 @@ public float cloud_density(CloudLayer L, Texture3D base, Texture3D detail, Textu
     q.xz += c * L.scale.w * (1.0 - h);
     float4 dn = detail.SampleLevel(samp, q * L.scale.y, detail_lod);
     float high_fbm = dn.r * 0.625 + dn.g * 0.25 + dn.b * 0.125;
+    // Wispy (Worley) toward the base, billowy (inverted Worley) above it.
     float erode = lerp(high_fbm, 1.0 - high_fbm, saturate(h * 6.0));
-    d = saturate(remap(d, erode * L.medium.z, 1.0, 0.0, 1.0));
+    // Erosion in the shape's own units, before the renormalisation: it moves
+    // the cloud's surface by a distance the detail noise sets, whatever the
+    // renormalisation's gain. Applied to the renormalised density instead (as
+    // before), it could only nibble the steep edge ramp, and the clouds stayed
+    // smooth discs (#157).
+    d = saturate((shape - depth * erode - threshold) * renorm);
     // Rain clouds are optically thicker (larger droplets, more water).
     return d * (1.0 + 2.0 * w.z);
 }
@@ -163,11 +204,37 @@ public float3 cloud_light_irradiance(Texture2D transmittance_lut, SamplerState l
     return light.w * sun_transmittance_above_ground(transmittance_lut, lut_samp, r, light.y);
 }
 
+// Nubis's in-scatter probability (Schneider, "Nubis: Authoring Real-Time
+// Volumetric Cloudscapes with the Decima Engine", SIGGRAPH 2017 Advances):
+// the chance that light has scattered many times before it reaches a
+// sample. Multiple scattering builds up with the cloud around a sample, so
+// it is low where the low-frequency (un-eroded) density `d_lod` is thin, at
+// edges and in the crevices between billows, which the 2017 talk raises to
+// a power growing with height (soft, bright bases; defined, dark-creviced
+// tops), and low near the base, where light has had little cloud to
+// scatter through (the vertical term). Schneider applies it to all the
+// light; here it scales only the multiple-scattering octaves (i >= 1,
+// cloud_light_scattering): the single-scattering octave stays the exact
+// Beer-Lambert term of Hillaire 2016, and the octaves, which Wrenninge et al.
+// derive for light deep inside the medium, are what overestimates the
+// thin edges (the "powder" effect that Beer-Powder fakes). CPU twin:
+// cloud_reference::in_scatter_probability.
+public float cloud_in_scatter_probability(float h, float d_lod) {
+    // The exponent is clamped to the talk's [0.5, 2] range: below h = 0.3 the
+    // unclamped remap turns negative, and pow(0, negative) x 0 is NaN.
+    float depth = 0.05 + pow(saturate(d_lod), lerp(0.5, 2.0, saturate((h - 0.3) / 0.55)));
+    float vertical = pow(saturate(remap(h, 0.07, 0.14, 0.1, 1.0)), 0.8);
+    return saturate(depth * vertical);
+}
+
 // In-scattered radiance (per unit length, before the step integration) of
 // one light at a sample whose optical depth toward it is `tau`: the octave
-// sum of Wrenninge et al. 2013. `sigma_s` is the scattering coefficient.
+// sum of Wrenninge et al. 2013, the multiple-scattering octaves (i >= 1)
+// weighted by the in-scatter probability `in_scatter`
+// (cloud_in_scatter_probability; 1 = Wrenninge's octaves unchanged).
+// `sigma_s` is the scattering coefficient.
 public float3 cloud_light_scattering(CloudLayer L, float3 irradiance, float sigma_s, float tau,
-                                     float cos_theta) {
+                                     float cos_theta, float in_scatter) {
     float3 s = float3(0.0, 0.0, 0.0);
     float a = 1.0;
     float b = 1.0;
@@ -175,7 +242,8 @@ public float3 cloud_light_scattering(CloudLayer L, float3 irradiance, float sigm
     int octaves = int(L.octaves.w);
     for (int i = 0; i < CLOUD_MAX_OCTAVES; ++i) {
         if (i >= octaves) break;
-        s += irradiance * (sigma_s * a * cloud_phase(L, cos_theta, c) * exp(-tau * b));
+        float w = i == 0 ? 1.0 : in_scatter;
+        s += irradiance * (sigma_s * a * w * cloud_phase(L, cos_theta, c) * exp(-tau * b));
         a *= L.octaves.x;
         b *= L.octaves.y;
         c *= L.octaves.z;
@@ -199,9 +267,14 @@ public float3 integrate_step(float3 s, float sigma_t, float dt, inout float tran
 // at doubling distances inside the shell (Schneider 2015's cone, without the
 // lateral offsets — the temporal accumulation supplies the jitter), the last
 // two cheap, plus one long-range cheap sample for the shadow of distant
-// towers. `jitter` (0..1) shifts the samples within their steps; each
+// towers. `jitter` (0..1) places each sample anywhere in its step
+// (stratified over the frames the temporal pass accumulates); each
 // sample's footprint is its step or the view sample's `footprint_km`,
-// whichever is wider.
+// whichever is wider. A sample stands for up to 0.8 km of path: confined to
+// the middle half of its step (as before), one that landed in a dense lump
+// did so in every frame, and the texel's sun stayed ~30x dimmer than its
+// neighbours' (optical depth 10 vs 0.1-0.4): the dark specks of #212's
+// near-cloud checker.
 public static const int CLOUD_LIGHT_SAMPLES = 6;
 
 public float cloud_light_depth(CloudLayer L, Texture3D base, Texture3D detail, Texture2D curl,
@@ -211,7 +284,7 @@ public float cloud_light_depth(CloudLayer L, Texture3D base, Texture3D detail, T
     float t = 0.0;
     float ds = 0.04 * L.shell.y; // first step: 4 % of the shell
     for (int i = 0; i < CLOUD_LIGHT_SAMPLES; ++i) {
-        float3 q = p + to_light * (t + ds * (0.5 + 0.5 * (jitter - 0.5)));
+        float3 q = p + to_light * (t + ds * jitter);
         float lod = cloud_detail_lod(L, max(ds, footprint_km));
         tau += cloud_density(L, base, detail, curl, weather, samp, q, i >= 4, lod) * ds;
         t += ds;
@@ -291,6 +364,29 @@ public float3 cloud_ambient(CloudLayer L, float3 sky, float3 ground, float tau_u
 public float3 cloud_ground_radiance(CloudLayer L, float3 sky, float sky_trans, float3 e_sun,
                                     float mu_sun, float sun_trans) {
     return L.ground.rgb * (sky * sky_trans + e_sun * (max(mu_sun, 0.0) * sun_trans / ATMOS_PI));
+}
+
+// The optical depth of the vertical column from `p` over `length_km`
+// (negative: downward) to the layer's top or base, for the ambient light:
+// CLOUD_COLUMN_SAMPLES cheap samples, stratified over the column and jittered
+// within their strata (the temporal accumulation averages the jitter).
+// A single probe standing for the whole column (as before) made the ambient
+// binary: one sample in a dense core turned the column opaque (tau ~ 48), and
+// rays whose first samples drew that printed dark specks on near, dense
+// clouds that the temporal clamp kept (#212's 2-pixel checker).
+public static const int CLOUD_COLUMN_SAMPLES = 3;
+
+public float cloud_column_depth(CloudLayer L, Texture3D base, Texture3D detail, Texture2D curl,
+                                Texture2D weather, SamplerState samp, float3 p, float length_km,
+                                float jitter) {
+    float seg = length_km / float(CLOUD_COLUMN_SAMPLES);
+    float sum = 0.0;
+    for (int i = 0; i < CLOUD_COLUMN_SAMPLES; ++i) {
+        float y = (float(i) + 0.25 + 0.5 * jitter) * seg;
+        sum += cloud_density(L, base, detail, curl, weather, samp, p + float3(0.0, y, 0.0), true,
+                             0.0);
+    }
+    return sum * abs(seg) * L.medium.x;
 }
 
 // ---------------------------------------------------------------------------
@@ -456,23 +552,24 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
         }
         empty = 0;
         float sigma_t = d * L.medium.x;
+        float h_frac = (alt - bottom) / L.shell.y;
+        float in_scatter = cloud_in_scatter_probability(
+            h_frac, cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler, p, true,
+                                  0.0));
         float sigma_s = sigma_t * L.medium.y;
-        // Optical depth to the layer's top and base: one cheap probe each,
-        // jittered along the column (the temporal accumulation averages it).
+        // Optical depth to the layer's top and base (cloud_column_depth).
         float up = max(top - alt, 0.0);
         float down = max(alt - bottom, 0.0);
-        float f = 0.25 + 0.5 * jitter;
-        float d_up = cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
-                                   p + float3(0.0, up * f, 0.0), true, 0.0);
-        float d_down = cloud_density(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
-                                     p - float3(0.0, down * f, 0.0), true, 0.0);
-        float3 s = sigma_s * cloud_ambient(L, ambient_top, ground, d_up * L.medium.x * up,
-                                           d_down * L.medium.x * down);
+        float tau_up = cloud_column_depth(L, g_base, g_detail, g_curl, g_weather,
+                                          g_noise_sampler, p, up, jitter);
+        float tau_down = cloud_column_depth(L, g_base, g_detail, g_curl, g_weather,
+                                            g_noise_sampler, p, -down, jitter);
+        float3 s = sigma_s * cloud_ambient(L, ambient_top, ground, tau_up, tau_down);
         float3 e_sun = cloud_light_irradiance(g_transmittance, g_lut_sampler, L.sun, alt);
         if (any(e_sun > 0.0)) {
             float tau = cloud_light_depth(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
                                           p, L.sun.xyz, jitter, footprint);
-            s += cloud_light_scattering(L, e_sun, sigma_s, tau, cos_sun);
+            s += cloud_light_scattering(L, e_sun, sigma_s, tau, cos_sun, in_scatter);
         }
         // The moon's own light march only where it is not negligible next to
         // the sun (~1e-6 of it by day): at night and in twilight.
@@ -480,7 +577,7 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
         if (any(e_moon > 0.0) && max3(e_moon) > CLOUD_MOON_MIN_RATIO * max3(e_sun)) {
             float tau = cloud_light_depth(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
                                           p, L.moon.xyz, jitter, footprint);
-            s += cloud_light_scattering(L, e_moon, sigma_s, tau, cos_moon);
+            s += cloud_light_scattering(L, e_moon, sigma_s, tau, cos_moon, in_scatter);
         }
         float step_len = min(dt, t_out - t);
         float before = trans;

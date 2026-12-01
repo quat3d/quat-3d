@@ -77,15 +77,24 @@ namespace cloud_reference {
 
 [[nodiscard]] float hg_phase(float cos_theta, float g);
 [[nodiscard]] float cloud_phase(const CloudLayerGpu& l, float cos_theta, float c_pow);
-[[nodiscard]] float height_profile(float h, float type);
+// lib/clouds.slang cloud_type_gradient / cloud_height_profile: the type's
+// gradient (x base fully covered, y top fade start, z top fade end) and the
+// share of the coverage left at height fraction h for that type and
+// precipitation.
+[[nodiscard]] glm::vec3 type_gradient(float type);
+[[nodiscard]] float height_profile(float h, float type, float precip = 0.0F);
+// lib/clouds.slang cloud_in_scatter_probability (Nubis 2017).
+[[nodiscard]] float in_scatter_probability(float h, float d_lod);
 
 // Hillaire 2015's step integration: returns trans x (S - S e^{-sigma dt}) /
 // sigma and multiplies `trans` by e^{-sigma dt}.
 [[nodiscard]] glm::vec3 integrate_step(const glm::vec3& s, float sigma_t, float dt, float& trans);
 
-// The octave sum for one light (per unit length, before integration).
+// The octave sum for one light (per unit length, before integration), the
+// multiple-scattering octaves (i >= 1) weighted by `in_scatter`.
 [[nodiscard]] glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance,
-                                         float sigma_s, float tau, float cos_theta);
+                                         float sigma_s, float tau, float cos_theta,
+                                         float in_scatter = 1.0F);
 
 // lib/cirrus.slang cirrus_transmitted: single scattering transmitted through
 // a slab of optical depth tau lit from above (cosine mu_s) and seen from

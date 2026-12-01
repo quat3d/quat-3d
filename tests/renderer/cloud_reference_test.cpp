@@ -184,24 +184,77 @@ TEST(CloudLayer, FollowsSettingsWeatherAndLights) {
 }
 
 TEST(CloudLayer, HeightProfilesFollowTheType) {
-    // Stratus hug the base; cumulus reach the top of the shell. Every type
-    // has a flat base (full coverage from 5 % of the shell up) and narrows
-    // upward like a dome, monotonically, so tops are rounded.
-    EXPECT_GT(cr::height_profile(0.1F, 0.0F), 0.5F);
-    EXPECT_EQ(cr::height_profile(0.5F, 0.0F), 0.0F);
-    EXPECT_GT(cr::height_profile(0.5F, 1.0F), 0.85F);
-    EXPECT_GT(cr::height_profile(0.9F, 1.0F), 0.3F);
+    // GPU Pro 7's per-type gradients: stratus hug the base, stratocumulus
+    // reach about half the shell, cumulus nearly all of it. Every type has a
+    // flat base (fully covered within its base ramp) and a top that only
+    // fades with height, so only the strongest cores tower (#157: a profile
+    // widest at the base carved flat lenses).
+    EXPECT_GT(cr::height_profile(0.07F, 0.0F), 0.9F);
+    EXPECT_EQ(cr::height_profile(0.3F, 0.0F), 0.0F);
+    EXPECT_GT(cr::height_profile(0.3F, 0.5F), 0.8F);
+    EXPECT_EQ(cr::height_profile(0.6F, 0.5F), 0.0F);
+    EXPECT_FLOAT_EQ(cr::height_profile(0.4F, 1.0F), 1.0F);
+    EXPECT_GT(cr::height_profile(0.8F, 1.0F), 0.2F);
     EXPECT_EQ(cr::height_profile(0.0F, 1.0F), 0.0F);
     EXPECT_EQ(cr::height_profile(1.0F, 1.0F), 0.0F);
-    for (const float type : {0.0F, 0.5F, 1.0F}) {
-        EXPECT_GT(cr::height_profile(0.06F, type), 0.95F) << "flat base, type " << type;
-        float prev = 2.0F;
-        for (float h = 0.06F; h < 1.0F; h += 0.02F) {
+    for (const float type : {0.0F, 0.25F, 0.5F, 0.75F, 1.0F}) {
+        const glm::vec3 g = cr::type_gradient(type);
+        EXPECT_FLOAT_EQ(cr::height_profile(g.x, type), 1.0F) << "flat base, type " << type;
+        // Rising over the base ramp, then never rising again.
+        float prev = -1.0F;
+        for (float h = 0.0F; h <= g.x; h += 0.01F) {
+            const float p = cr::height_profile(h, type);
+            EXPECT_GE(p, prev - 1e-6F) << "h " << h << " type " << type;
+            prev = p;
+        }
+        prev = 2.0F;
+        for (float h = g.x; h < 1.0F; h += 0.02F) {
             const float p = cr::height_profile(h, type);
             EXPECT_LE(p, prev + 1e-6F) << "h " << h << " type " << type;
             prev = p;
         }
     }
+}
+
+TEST(CloudLayer, PrecipitationDeepensEveryType) {
+    // Heavy rain falls from nimbostratus (type ~0) and cumulonimbus (type ~1),
+    // which fill the shell; without rain the profiles are unchanged.
+    for (const float type : {0.0F, 0.5F, 1.0F}) {
+        for (float h = 0.0F; h < 1.0F; h += 0.05F) {
+            EXPECT_EQ(cr::height_profile(h, type, 0.0F), cr::height_profile(h, type));
+            EXPECT_GE(cr::height_profile(h, type, 0.7F), cr::height_profile(h, type) - 1e-6F)
+                << "h " << h << " type " << type;
+        }
+        EXPECT_GT(cr::height_profile(0.8F, type, 1.0F), 0.9F) << "type " << type;
+    }
+}
+
+TEST(CloudReference, InScatterProbabilityWeightsOnlyTheMultipleScattering) {
+    // Nubis 2017: low at thin edges (low-frequency density -> 0) and near the
+    // base, ~1 deep inside the cloud above its base.
+    EXPECT_LT(cr::in_scatter_probability(0.5F, 0.0F), 0.06F);
+    EXPECT_GT(cr::in_scatter_probability(0.5F, 1.0F), 0.99F);
+    EXPECT_LT(cr::in_scatter_probability(0.02F, 1.0F), 0.2F);
+    EXPECT_LT(cr::in_scatter_probability(0.6F, 0.3F), cr::in_scatter_probability(0.6F, 0.6F));
+    // Higher up the same thin density scatters less (sharper, darker crevices).
+    EXPECT_LT(cr::in_scatter_probability(0.9F, 0.4F), cr::in_scatter_probability(0.3F, 0.4F));
+    for (float h = 0.0F; h <= 1.0F; h += 0.05F) {
+        for (float d = 0.0F; d <= 1.0F; d += 0.1F) {
+            const float p = cr::in_scatter_probability(h, d);
+            EXPECT_TRUE(std::isfinite(p) && p >= 0.0F && p <= 1.0F) << h << " " << d;
+        }
+    }
+    // The single-scattering octave is untouched; with probability 0 the sum
+    // is octave 0 alone, with 1 it is Wrenninge's full sum.
+    const r::CloudLayerGpu l = r::make_cloud_layer(r::CloudSettings{}, false, glm::vec3(0.0F),
+                                                   r::CloudLights{});
+    const glm::vec3 e(1.0F);
+    const float tau = 2.0F;
+    const float single = l.medium.y * cr::cloud_phase(l, 0.3F, 1.0F) * std::exp(-tau);
+    EXPECT_NEAR(cr::light_scattering(l, e, l.medium.y, tau, 0.3F, 0.0F).x, single, 1e-6F);
+    EXPECT_EQ(cr::light_scattering(l, e, l.medium.y, tau, 0.3F, 1.0F).x,
+              cr::light_scattering(l, e, l.medium.y, tau, 0.3F).x);
+    EXPECT_GT(cr::light_scattering(l, e, l.medium.y, tau, 0.3F, 0.5F).x, single);
 }
 
 } // namespace
