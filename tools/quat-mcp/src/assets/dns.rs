@@ -8,9 +8,9 @@
 //! Through an HTTP proxy the proxy resolves the target, and this resolver
 //! sees only the proxy's own name (which the user configured).
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use ipnet::Ipv4Net;
+use ipnet::{Ipv4Net, Ipv6Net};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use thiserror::Error;
 
@@ -38,7 +38,7 @@ pub fn is_public(ip: IpAddr) -> bool {
                 || a.is_multicast()
                 || NON_PUBLIC_V4.iter().any(|n| n.contains(&a)))
         }
-        IpAddr::V6(a) => match a.to_ipv4_mapped() {
+        IpAddr::V6(a) => match a.to_ipv4_mapped().or_else(|| embedded_v4(a)) {
             Some(v4) => is_public(IpAddr::V4(v4)),
             None => {
                 !(a.is_loopback()
@@ -48,6 +48,24 @@ pub fn is_public(ip: IpAddr) -> bool {
                     || a.is_multicast())
             }
         },
+    }
+}
+
+/// NAT64 (RFC 6052, `64:ff9b::/96`) and 6to4 (RFC 3056, `2002::/16`)
+/// prefixes, whose addresses carry an IPv4 address that is reached in
+/// the end.
+const NAT64: Ipv6Net = Ipv6Net::new_assert(Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, 0, 0), 96);
+const SIX_TO_FOUR: Ipv6Net = Ipv6Net::new_assert(Ipv6Addr::new(0x2002, 0, 0, 0, 0, 0, 0, 0), 16);
+
+/// The IPv4 address a NAT64 or 6to4 address embeds.
+fn embedded_v4(a: Ipv6Addr) -> Option<Ipv4Addr> {
+    let o = a.octets();
+    if NAT64.contains(&a) {
+        Some(Ipv4Addr::new(o[12], o[13], o[14], o[15]))
+    } else if SIX_TO_FOUR.contains(&a) {
+        Some(Ipv4Addr::new(o[2], o[3], o[4], o[5]))
+    } else {
+        None
     }
 }
 
@@ -104,6 +122,10 @@ mod tests {
             "fe80::1",
             "::ffff:127.0.0.1",
             "::ffff:10.0.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "2002:c0a8:0101::1",
+            "2002:7f00:1::",
         ] {
             assert!(!is_public(local.parse().unwrap()), "{local}");
         }
