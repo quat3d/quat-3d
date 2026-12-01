@@ -149,7 +149,7 @@ Windows the command ends in `quat-mcp.exe`.
 |---|---|---|
 | `engine_info` | `engine.info` | Frame, entity count, play state |
 | `engine_methods` | `rpc.methods` | Methods the running engine implements |
-| `engine_call` | any | Raw escape hatch for newer engine methods |
+| `engine_call` | any | Calls game-module methods (listed by `engine_methods`) and newer engine methods |
 | `scene_components` | `scene.components` | Component types and whether they can be added |
 | `scene_list` / `scene_get` | `scene.list` / `scene.get` | Find entities; read one in full |
 | `scene_create` / `scene_update` | `scene.create` / `scene.update` | Create; rename / merge-update components |
@@ -172,6 +172,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `spline_get` / `spline_set` / `spline_sample` / `spline_closest` / `spline_crossings` / `spline_offset` | `spline.*` | Read, edit and query an entity's spline (samples with frames, closest point, crossings, offsets) |
 | `spline_network` / `spline_fit` | `spline.network` / `spline.fit` | A curve network's junction graph; fit a drawn stroke into a spline |
 | `scatter_stroke` / `scatter_undo` / `scatter_info` | `scatter.*` | Paint and undo seeded scatter-brush strokes; read what a scatter or brush generated |
+| `editor_selection` / `editor_select` | `editor.selection.get` / `editor.select` | Read or set what the person has selected in the editor, optionally framing it in their viewport (editor builds only) |
 | `input_actions` / `input_inject` / `input_bind` / `input_context` | `input.*` | List input actions and contexts; make an action read a value for N frames (playtests); rebind (saved per user); push / pop contexts |
 | `input_inject_device` | `input.inject_device` | Hold keys, mouse / gamepad buttons, or move the mouse and sticks for N frames as raw device input (playtests of scripts that read the devices) |
 | `screenshot` | `render.screenshot` | The viewport (or an explicit camera, leaving the viewport alone) as an MCP **image** (PNG) plus a caption |

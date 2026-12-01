@@ -1,1 +1,1 @@
-Call any engine remote-control method by name with a params object, and return its raw result. Escape hatch for methods newer than this server; prefer the dedicated tools, which document their parameters.
+Call any engine remote-control method by name with a params object, and return its raw result. Use it for the methods a game's native modules add (listed by `engine_methods` with their `params_schema`), and as an escape hatch for methods newer than this server; prefer the dedicated tools, which document their parameters.

@@ -412,6 +412,13 @@ struct RemoteBridge::Impl {
         }
         s.device_input = t.device_input;
         s.view_aspect = t.view_aspect;
+#ifdef ENGINE_EDITOR
+        // editor.selection.get / editor.select (#279): editor builds only.
+        if (t.editor != nullptr) {
+            s.editor_selection = [this] { return t.editor->selected(); };
+            s.editor_select = [this](entt::entity e) { t.editor->set_selected(e); };
+        }
+#endif
         return s;
     }
 

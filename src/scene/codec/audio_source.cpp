@@ -50,6 +50,7 @@ constexpr std::size_t k_max_clip_path = 4096;
 void clear_playback(AudioSource& src) {
     src.command = AudioCommand::none;
     src.state = audio::Playback::stopped;
+    src.position_s = 0.0F;
     src.started = false;
     src.sound = audio::invalid_sound;
     src.resolved = 0;
@@ -63,19 +64,27 @@ std::expected<void, core::Error> register_audio_source(ComponentRegistry& regist
                          .addable = true,
                          .writable = true,
                          .order = 2300};
-    codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& /*options*/) {
+    codec.encode = [](const entt::registry& r, entt::entity e, const EncodeOptions& options) {
         const AudioSource& a = r.get<AudioSource>(e);
-        return json({{"clip", a.clip},
-                     {"bus", enum_name(k_audio_buses, a.bus)},
-                     {"volume", a.volume},
-                     {"pitch", a.pitch},
-                     {"loop", a.loop},
-                     {"play_on_start", a.play_on_start},
-                     {"spatial", a.spatial},
-                     {"min_distance", a.min_distance},
-                     {"max_distance", a.max_distance},
-                     {"rolloff", a.rolloff},
-                     {"doppler", a.doppler}});
+        json out({{"clip", a.clip},
+                  {"bus", enum_name(k_audio_buses, a.bus)},
+                  {"volume", a.volume},
+                  {"pitch", a.pitch},
+                  {"loop", a.loop},
+                  {"play_on_start", a.play_on_start},
+                  {"spatial", a.spatial},
+                  {"min_distance", a.min_distance},
+                  {"max_distance", a.max_distance},
+                  {"rolloff", a.rolloff},
+                  {"doppler", a.doppler}});
+        // Read-only playback state (issue #280), so a remote `command: "play"`
+        // can be verified; scene files (include_read_only false) leave it out.
+        if (options.include_read_only) {
+            out["state"] = json({{"playing", a.state == audio::Playback::playing},
+                                 {"paused", a.state == audio::Playback::paused},
+                                 {"position_s", a.position_s}});
+        }
+        return out;
     };
     codec.apply = [](entt::registry& r, entt::entity e, const json& v, bool strict)
         -> std::expected<void, core::Error> {
@@ -93,6 +102,7 @@ std::expected<void, core::Error> register_audio_source(ComponentRegistry& regist
             f.number("max_distance", a.max_distance, 0.01F, 1.0e6F);
             f.number("rolloff", a.rolloff, 0.0F, 100.0F).number("doppler", a.doppler, 0.0F, 10.0F);
             f.enumeration("command", a.command, k_audio_commands);
+            (void)f.raw("state"); // read-only (encoded for readers)
             if (a.max_distance < a.min_distance) f.fail("max_distance", "must be >= min_distance");
         });
     };

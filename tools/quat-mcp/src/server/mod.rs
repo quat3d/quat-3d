@@ -93,6 +93,7 @@ tool_groups! {
     asset_tools,
     behavior_tools,
     debug_tools,
+    editor_tools,
     geometry_tools,
     input_tools,
     physics_tools,

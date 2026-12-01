@@ -129,18 +129,26 @@ impl QuatServer {
     async fn profile_counters(&self) -> CallToolResult {
         self.run("profile.counters", None).await
     }
+
+    #[doc = include_str!("../../content/tools/profile_reset.md")]
+    #[tool]
+    async fn profile_reset(&self) -> CallToolResult {
+        self.run("profile.reset", None).await
+    }
 }
 
 // ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
 
 use super::icons::Group::Debug;
-use super::policy::{Policy, read, write};
+use super::policy::{Policy, destroy, read, write};
 
 /// The policy row of every tool in this group.
 pub(super) const POLICIES: &[Policy] = &[
     read("profile_frame", "Frame profile", Debug).large(),
     write("profile_capture", "Capture profile", Debug, false).large(),
     read("profile_counters", "Profile counters", Debug),
+    // Drops the collected statistics and finished capture summaries.
+    destroy("profile_reset", "Reset profiler", Debug, true),
 ];
 
 #[cfg(test)]
