@@ -216,8 +216,6 @@ namespace {
             fastgltf::iterateAccessor<fastgltf::math::fvec4>(
                 asset, out_acc, [&](fastgltf::math::fvec4 v) { raw.push_back(to_glm(v)); });
         } else if (out_acc.type == fastgltf::AccessorType::Scalar) {
-            // Morph-target weights: kept so the sampler indices stay intact;
-            // no channel reads them.
             fastgltf::iterateAccessor<float>(
                 asset, out_acc, [&](float v) { raw.emplace_back(v, 0.0F, 0.0F, 0.0F); });
         } else {
@@ -226,7 +224,13 @@ namespace {
                 [&](fastgltf::math::fvec3 v) { raw.emplace_back(to_glm(v), 0.0F); });
         }
 
-        if (cubic) {
+        // Morph-target weights hold one value per target per key (times
+        // three for CUBICSPLINE): kept whole so the sampler indices stay
+        // intact; no channel reads them yet.
+        const bool weights = out_acc.type == fastgltf::AccessorType::Scalar;
+        if (weights) {
+            out.output = std::move(raw);
+        } else if (cubic) {
             // [inTangent, value, outTangent] per key (glTF 2.0 Appendix C).
             const std::size_t keys = std::min(out.input.size(), raw.size() / 3);
             out.output.reserve(keys);
@@ -244,7 +248,7 @@ namespace {
         // A sampler's output must hold one value per input key. Malformed
         // files can disagree; keep only the keys that have a value (the
         // sampler also clamps, but the duration must not outrun the data).
-        if (out.output.size() != out.input.size()) {
+        if (!weights && out.output.size() != out.input.size()) {
             std::fprintf(stderr,
                          "[gltf] animation '%s': sampler has %zu keys but %zu values; "
                          "truncating\n",

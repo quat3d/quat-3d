@@ -22,15 +22,17 @@ namespace {
 using animation::JointPose;
 using playback::ClipHandle;
 
-// Every clip the Animator can play: its list, plus the playing clip if it is
-// not in the list (set from code).
+// The playing clip, when it is not in the Animator's list (set from code).
+[[nodiscard]] bool extra_clip(const Animator& anim) {
+    return anim.clip.valid() &&
+           std::none_of(anim.clips.begin(), anim.clips.end(),
+                        [&](const ClipHandle& c) { return c.id() == anim.clip.id(); });
+}
+
+// Every clip the Animator can play: its list, plus an extra playing clip.
 [[nodiscard]] std::vector<ClipHandle> clip_set(const Animator& anim) {
     std::vector<ClipHandle> clips = anim.clips;
-    if (anim.clip.valid() &&
-        std::none_of(clips.begin(), clips.end(),
-                     [&](const ClipHandle& c) { return c.id() == anim.clip.id(); })) {
-        clips.push_back(anim.clip);
-    }
+    if (extra_clip(anim)) clips.push_back(anim.clip);
     return clips;
 }
 
@@ -41,10 +43,20 @@ using playback::ClipHandle;
     return ids;
 }
 
+// `ids` names exactly clip_set(anim), without building it.
+[[nodiscard]] bool same_clips(const std::vector<asset::AssetId>& ids, const Animator& anim) {
+    const bool extra = extra_clip(anim);
+    if (ids.size() != anim.clips.size() + (extra ? 1U : 0U)) return false;
+    for (std::size_t i = 0; i < anim.clips.size(); ++i) {
+        if (ids[i] != anim.clips[i].id()) return false;
+    }
+    return !extra || ids.back() == anim.clip.id();
+}
+
 // The runtime still describes the model: same clips, same live entities.
 [[nodiscard]] bool binding_current(const entt::registry& registry, const ModelAnimationRuntime& rt,
-                                   const std::vector<asset::AssetId>& clip_ids) {
-    if (rt.clip_ids != clip_ids) return false;
+                                   const Animator& anim) {
+    if (!same_clips(rt.clip_ids, anim)) return false;
     for (std::size_t i = 0; i < rt.entities.size(); ++i) {
         const entt::entity e = rt.entities[i];
         if (!registry.valid(e)) return false;
@@ -128,8 +140,7 @@ void node_animation_system(entt::registry& registry, float dt) {
         const auto* model = registry.try_get<ModelNode>(e);
         if (model == nullptr || !model->model_root) continue; // drives a single skin
         ModelAnimationRuntime& rt = registry.get_or_emplace<ModelAnimationRuntime>(e);
-        const std::vector<ClipHandle> clips = clip_set(anim);
-        if (!binding_current(registry, rt, ids_of(clips))) bind_nodes(registry, e, *model, clips, rt);
+        if (!binding_current(registry, rt, anim)) bind_nodes(registry, e, *model, clip_set(anim), rt);
         if (rt.nodes.empty()) continue;
 
         const auto sample = [&rt](const ClipHandle& clip, float time) {
