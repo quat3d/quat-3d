@@ -38,14 +38,42 @@ constexpr int k_dump_signal = SIGUSR2;
 constexpr int k_max_frames = 64;
 constexpr std::chrono::seconds k_stack_wait{2};
 
-std::atomic<bool> g_stack_written{false};
+// The thread whose stack is being printed answers with its own id, so an
+// answer that arrives after its wait ran out is never credited to the next
+// thread asked (each handler prints its own header too).
+std::atomic<std::uint64_t> g_answered{0};
+std::atomic<std::uint64_t> g_hung_thread{0};
+// One handler prints at a time: a late answer does not interleave with the
+// current one.
+std::atomic_flag g_printing = ATOMIC_FLAG_INIT;
+
+// Formats `value` in decimal into the end of `buf`; returns the first digit
+// (async-signal-safe, unlike snprintf).
+char* format_u64(std::uint64_t value, char* end) {
+    char* p = end;
+    do {
+        *--p = static_cast<char>('0' + value % 10);
+        value /= 10;
+    } while (value != 0);
+    return p;
+}
 
 void print_own_stack(int /*signal*/) {
     const int saved_errno = errno;
+    const std::uint64_t self = current_thread_ref().value;
+    while (g_printing.test_and_set(std::memory_order_acquire)) {
+    }
+    char digits[24];
+    char* const end = digits + sizeof(digits);
+    const char* first = format_u64(self, end);
+    write_stderr("--- stack of thread ");
+    write_stderr(std::string_view(first, static_cast<std::size_t>(end - first)));
+    write_stderr(self == g_hung_thread.load(std::memory_order_relaxed) ? " (the test) ---\n" : " ---\n");
     void* frames[k_max_frames];
     const int n = backtrace(frames, k_max_frames);
     backtrace_symbols_fd(frames, n, STDERR_FILENO);
-    g_stack_written.store(true, std::memory_order_release);
+    g_printing.clear(std::memory_order_release);
+    g_answered.store(self, std::memory_order_release);
     errno = saved_errno;
 }
 
@@ -67,22 +95,25 @@ void print_own_stack(int /*signal*/) {
 #endif
 }
 
-// Has `thread` print its stack; false when it did not within k_stack_wait
-// (blocked signals, or stuck where a signal is not delivered).
+// Has `thread` print its stack (with its own header); false when it did not
+// answer within k_stack_wait (blocked signals, or stuck where a signal is not
+// delivered).
 bool print_stack_of(ThreadRef thread) {
-    g_stack_written.store(false, std::memory_order_release);
     if (!signal_thread(thread)) return false;
     const auto deadline = std::chrono::steady_clock::now() + k_stack_wait;
-    while (!g_stack_written.load(std::memory_order_acquire)) {
+    while (g_answered.load(std::memory_order_acquire) != thread.value) {
         if (std::chrono::steady_clock::now() >= deadline) return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return true;
 }
 
-void print_stack_section(ThreadRef thread, const char* what) {
-    print_stderr("--- stack of thread %llu%s ---\n", static_cast<unsigned long long>(thread.value), what);
-    if (!print_stack_of(thread)) write_stderr("    (no stack: the thread did not answer the signal)\n");
+void print_stack_section(ThreadRef thread) {
+    if (!print_stack_of(thread)) {
+        print_stderr("--- stack of thread %llu%s ---\n    (no stack: the thread did not answer the signal)\n",
+                     static_cast<unsigned long long>(thread.value),
+                     thread.value == g_hung_thread.load(std::memory_order_relaxed) ? " (the test)" : "");
+    }
 }
 
 #if defined(__linux__)
@@ -142,6 +173,7 @@ void prepare_thread_dump() {
 }
 
 void dump_threads(ThreadRef hung, ThreadRef skip_a, ThreadRef skip_b) {
+    g_hung_thread.store(hung.value, std::memory_order_relaxed);
     if (!install_handler()) {
         write_stderr("[ WATCHDOG ] cannot install the stack-dump signal handler\n");
         return;
@@ -152,7 +184,7 @@ void dump_threads(ThreadRef hung, ThreadRef skip_a, ThreadRef skip_b) {
     std::size_t count = 0;
     DIR* dir = opendir("/proc/self/task");
     if (dir == nullptr) {
-        print_stack_section(hung, " (the test)");
+        print_stack_section(hung);
         return;
     }
     write_stderr("[ WATCHDOG ] threads (id, name, state, kernel wait channel):\n");
@@ -178,16 +210,16 @@ void dump_threads(ThreadRef hung, ThreadRef skip_a, ThreadRef skip_b) {
     }
     closedir(dir);
     // The test's thread first: if a later one hangs the dump, it is out.
-    print_stack_section(hung, " (the test)");
+    print_stack_section(hung);
     for (std::size_t i = 0; i < count; ++i) {
         const ThreadRef t{tids[i]};
         if (t.value == hung.value || t.value == skip_a.value || t.value == skip_b.value) continue;
-        print_stack_section(t, "");
+        print_stack_section(t);
     }
 #else
     (void)skip_a;
     (void)skip_b;
-    print_stack_section(hung, " (the test)");
+    print_stack_section(hung);
 #endif
 }
 

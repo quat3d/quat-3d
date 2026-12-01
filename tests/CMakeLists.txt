@@ -18,7 +18,8 @@ add_executable(engine_tests
     support/alloc_probe.cpp
     support/gpu_context.cpp
     support/test_watchdog.cpp      # per-test watchdog (#361)
-    support/thread_dump_posix.cpp  # its thread dump, one file per platform
+    support/thread_dump_common.cpp # its thread dump (thread_dump.hpp)
+    support/thread_dump_posix.cpp  # one file per platform
     support/thread_dump_windows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only

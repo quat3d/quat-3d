@@ -7,7 +7,6 @@
 #include <atomic>
 #include <charconv>
 #include <condition_variable>
-#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -22,16 +21,6 @@
 #include "support/thread_dump.hpp"
 
 namespace quat::test {
-
-void print_stderr(const char* format, ...) {
-    char line[1024];
-    va_list args;
-    va_start(args, format);
-    const int n = std::vsnprintf(line, sizeof(line), format, args);
-    va_end(args);
-    if (n <= 0) return;
-    write_stderr(std::string_view(line, std::min(static_cast<std::size_t>(n), sizeof(line) - 1)));
-}
 
 namespace {
 
@@ -159,22 +148,58 @@ private:
 
 std::unique_ptr<Watchdog> g_watchdog;
 
+// Arms the watchdog for every step GoogleTest runs: each test, and the
+// set-up / tear-down around it (global environments, suite fixtures).
 class WatchdogListener final : public testing::EmptyTestEventListener {
 public:
     WatchdogListener(Watchdog* watchdog, bool progress) : watchdog_(watchdog), progress_(progress) {}
+
+    void OnEnvironmentsSetUpStart(const testing::UnitTest& /*unit*/) override {
+        arm("(global set-up)");
+    }
+    void OnEnvironmentsSetUpEnd(const testing::UnitTest& /*unit*/) override { disarm(); }
+
+    void OnTestSuiteStart(const testing::TestSuite& suite) override {
+        TestName name{};
+        std::snprintf(name.data(), name.size(), "%s (suite set-up)", suite.name());
+        arm(name);
+    }
 
     void OnTestStart(const testing::TestInfo& info) override {
         TestName name{};
         std::snprintf(name.data(), name.size(), "%s.%s", info.test_suite_name(), info.name());
         if (progress_) print_stderr("[ RUN      ] %s\n", name.data());
-        if (watchdog_ != nullptr) watchdog_->begin(name);
+        arm(name);
     }
 
-    void OnTestEnd(const testing::TestInfo& /*info*/) override {
+    // Until the next test starts or the suite ends: the suite's tear-down.
+    void OnTestEnd(const testing::TestInfo& info) override {
+        TestName name{};
+        std::snprintf(name.data(), name.size(), "%s (suite tear-down, after %s)",
+                      info.test_suite_name(), info.name());
+        arm(name);
+    }
+
+    void OnTestSuiteEnd(const testing::TestSuite& /*suite*/) override { disarm(); }
+
+    void OnEnvironmentsTearDownStart(const testing::UnitTest& /*unit*/) override {
+        arm("(global tear-down)");
+    }
+    void OnEnvironmentsTearDownEnd(const testing::UnitTest& /*unit*/) override { disarm(); }
+
+private:
+    void arm(const char* step) {
+        TestName name{};
+        std::snprintf(name.data(), name.size(), "%s", step);
+        arm(name);
+    }
+    void arm(const TestName& name) {
+        if (watchdog_ != nullptr) watchdog_->begin(name);
+    }
+    void disarm() {
         if (watchdog_ != nullptr) watchdog_->end();
     }
 
-private:
     Watchdog* watchdog_;
     bool      progress_;
 };
@@ -231,6 +256,17 @@ void install_test_watchdog(const WatchdogConfig& config) {
     // GoogleTest's listener list takes ownership of a raw pointer.
     testing::UnitTest::GetInstance()->listeners().Append(
         std::make_unique<WatchdogListener>(g_watchdog.get(), config.progress).release());
+}
+
+void watch_step(const char* name) {
+    if (g_watchdog == nullptr) return;
+    TestName step{};
+    std::snprintf(step.data(), step.size(), "%s", name);
+    g_watchdog->begin(step);
+}
+
+void end_step() {
+    if (g_watchdog != nullptr) g_watchdog->end();
 }
 
 void stop_test_watchdog() {

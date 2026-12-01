@@ -10,6 +10,7 @@
 #include <future>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -85,7 +86,8 @@ TEST(TestWatchdog, MalformedValuesKeepTheDefault) {
 // The hang the parent test below provokes: the test thread joins a worker
 // that waits for a signal nobody sends (the shape of issue #361's hang).
 TEST(TestWatchdogSelfTest, HangsWhenAsked) {
-    if (std::getenv(k_hang_env) == nullptr) {
+    const char* hang = std::getenv(k_hang_env);
+    if (hang == nullptr || std::string_view(hang) != "test") {
         GTEST_SKIP() << "run by TestWatchdog.NamesAndEndsAHungTest";
     }
     std::promise<void> never;
@@ -97,8 +99,24 @@ TEST(TestWatchdogSelfTest, Passes) {
     SUCCEED();
 }
 
+// A suite whose set-up hangs when asked: the watchdog covers fixture set-up,
+// not only test bodies.
+class TestWatchdogSuiteSelfTest : public ::testing::Test {
+protected:
+    static void SetUpTestSuite() {
+        const char* hang = std::getenv(k_hang_env);
+        if (hang == nullptr || std::string_view(hang) != "suite") return;
+        std::promise<void> never;
+        never.get_future().wait(); // never returns: the watchdog ends the process
+    }
+};
+
+TEST_F(TestWatchdogSuiteSelfTest, Runs) {
+    SUCCEED();
+}
+
 TEST(TestWatchdog, NamesAndEndsAHungTest) {
-    const quat::test::ScopedEnv hang(k_hang_env, "1");
+    const quat::test::ScopedEnv hang(k_hang_env, "test");
     const auto start = std::chrono::steady_clock::now();
     const auto run = run_self("TestWatchdogSelfTest.HangsWhenAsked", {"--test-timeout=1"});
     ASSERT_TRUE(run.has_value());
@@ -113,6 +131,15 @@ TEST(TestWatchdog, NamesAndEndsAHungTest) {
     // Every thread is listed: the test's, its worker and the watchdog's two.
     EXPECT_TRUE(contains(out, "(watchdog)")) << out;
 #endif
+}
+
+TEST(TestWatchdog, NamesAHungSuiteSetUp) {
+    const quat::test::ScopedEnv hang(k_hang_env, "suite");
+    const auto run = run_self("TestWatchdogSuiteSelfTest.*", {"--test-timeout=1"});
+    ASSERT_TRUE(run.has_value());
+    EXPECT_EQ(run->exit_code, quat::test::k_watchdog_exit_code) << run->output;
+    EXPECT_TRUE(contains(run->output, "[  HUNG    ] TestWatchdogSuiteSelfTest (suite set-up) has run for"))
+        << run->output;
 }
 
 TEST(TestWatchdog, ProgressNamesEachTestOnStderr) {

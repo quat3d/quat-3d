@@ -1012,9 +1012,13 @@ jobs:
       # subset on Linux's lavapipe.
       - name: Tests (GPU on lavapipe, validation layer)
         if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
+        # QUAT_TEST_TIMEOUT: per-test watchdog limit (#361). On master
+        # (job 143028601995) this step's stderr was silent for at most 342 s,
+        # which bounds any single GPU test here; 700 s is over twice that.
         env:
           GTEST_BRIEF: 1
           QUAT_TEST_PROGRESS: 1
+          QUAT_TEST_TIMEOUT: 700
           QUAT_VALIDATION: 1
         run: |
           vulkaninfoSDK --summary
@@ -1188,6 +1192,7 @@ jobs:
         continue-on-error: true
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_TIMEOUT: 700 # as the Windows GPU step (#361)
           MVK_DEBUG_REQUESTED: ${{ inputs.mvk_debug }}
         run: |
           prefix="$(brew --prefix molten-vk)"
@@ -1224,6 +1229,7 @@ jobs:
         continue-on-error: true
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_TIMEOUT: 700 # as the Windows GPU step (#361)
           BREW_TAG: ${{ steps.mvk.outputs.brew }}
           LATEST_TAG: ${{ steps.mvk.outputs.latest }}
         run: |

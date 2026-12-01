@@ -1,9 +1,11 @@
 // Thread dump for Windows (see thread_dump.hpp).
 //
-// Each thread is suspended only for GetThreadContext and resumed before its
-// stack is walked: dbghelp allocates, and a thread suspended while it holds
-// the heap lock would otherwise deadlock the dump. A hung thread is blocked,
-// so its stack does not change while it is walked.
+// While a thread is suspended, its context is read and its stack (from the
+// stack pointer up to the TEB's stack base) copied into a buffer allocated
+// up front; it is resumed before dbghelp walks that copy. dbghelp allocates,
+// and a thread suspended while it holds the heap lock would otherwise
+// deadlock the dump. Walking a copy keeps the frames of a thread that is
+// spinning (livelock, busy-wait) consistent: its live stack keeps changing.
 
 #if defined(_WIN32)
 
@@ -11,8 +13,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstddef>
 #include <cstring>
 #include <utility>
+#include <vector>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -32,6 +36,61 @@ namespace {
 constexpr int k_max_frames = 48;
 
 bool g_symbols = false; // SymInitialize succeeded (dbghelp: watchdog thread only)
+
+// The stack copy StackWalk64 reads from (watchdog thread only): 1 MiB, the
+// default stack size; deeper frames are read live.
+constexpr std::size_t k_stack_copy_bytes = std::size_t{1} << 20;
+std::vector<std::byte> g_stack_copy;
+DWORD64                g_copy_base = 0; // address of g_stack_copy[0] in the thread's stack
+DWORD64                g_copy_size = 0;
+
+// NtQueryInformationThread(ThreadBasicInformation): the thread's TEB, whose
+// NT_TIB holds the top (StackBase) of its stack.
+struct ThreadBasicInformation {
+    LONG      exit_status;
+    PVOID     teb_base_address;
+    HANDLE    unique_process;
+    HANDLE    unique_thread;
+    ULONG_PTR affinity_mask;
+    LONG      priority;
+    LONG      base_priority;
+};
+using NtQueryInformationThreadFn = LONG(NTAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
+constexpr int k_thread_basic_information = 0;
+
+[[nodiscard]] NtQueryInformationThreadFn query_thread_fn() {
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (ntdll == nullptr) return nullptr;
+    const FARPROC proc = GetProcAddress(ntdll, "NtQueryInformationThread");
+    return reinterpret_cast<NtQueryInformationThreadFn>(reinterpret_cast<void*>(proc));
+}
+
+// The highest address of `thread`'s stack (0 if unknown).
+[[nodiscard]] DWORD64 stack_top(HANDLE thread) {
+    static const NtQueryInformationThreadFn query = query_thread_fn();
+    ThreadBasicInformation info{};
+    if (query == nullptr ||
+        query(thread, k_thread_basic_information, &info, sizeof(info), nullptr) < 0 ||
+        info.teb_base_address == nullptr) {
+        return 0;
+    }
+    return reinterpret_cast<DWORD64>(static_cast<const NT_TIB*>(info.teb_base_address)->StackBase);
+}
+
+// StackWalk64's memory reads: the copied stack where it covers the range,
+// else the live process memory.
+BOOL CALLBACK read_memory(HANDLE process, DWORD64 address, PVOID buffer, DWORD size, LPDWORD read) {
+    if (address >= g_copy_base && address - g_copy_base <= g_copy_size &&
+        size <= g_copy_size - (address - g_copy_base)) {
+        std::memcpy(buffer, g_stack_copy.data() + (address - g_copy_base), size);
+        *read = size;
+        return TRUE;
+    }
+    SIZE_T got = 0;
+    const BOOL ok = ReadProcessMemory(process, reinterpret_cast<LPCVOID>(address), buffer, size, &got);
+    *read = static_cast<DWORD>(got);
+    return ok;
+}
 
 // GetThreadDescription (Windows 10 1607+), looked up at run time.
 using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
@@ -85,9 +144,25 @@ void print_frame(HANDLE process, int index, DWORD64 pc) {
 void print_stack(HANDLE process, HANDLE thread) {
     CONTEXT context{};
     context.ContextFlags = CONTEXT_FULL;
+    const DWORD64 top = stack_top(thread); // before suspending: nothing below allocates
+    g_copy_base = 0;
+    g_copy_size = 0;
     bool captured = false;
     if (SuspendThread(thread) != static_cast<DWORD>(-1)) {
         captured = GetThreadContext(thread, &context) != 0;
+#if defined(_M_X64)
+        const DWORD64 sp = context.Rsp;
+#elif defined(_M_ARM64)
+        const DWORD64 sp = context.Sp;
+#else
+        const DWORD64 sp = 0;
+#endif
+        if (captured && sp != 0 && top > sp && !g_stack_copy.empty()) {
+            g_copy_size = std::min<DWORD64>(top - sp, g_stack_copy.size());
+            std::memcpy(g_stack_copy.data(), reinterpret_cast<const void*>(sp),
+                        static_cast<std::size_t>(g_copy_size));
+            g_copy_base = sp;
+        }
         ResumeThread(thread);
     }
     if (!captured) {
@@ -114,7 +189,7 @@ void print_stack(HANDLE process, HANDLE thread) {
     frame.AddrStack.Mode = AddrModeFlat;
     frame.AddrFrame.Mode = AddrModeFlat;
     for (int i = 0; i < k_max_frames; ++i) {
-        if (!StackWalk64(machine, process, thread, &frame, &context, nullptr,
+        if (!StackWalk64(machine, process, thread, &frame, &context, read_memory,
                          SymFunctionTableAccess64, SymGetModuleBase64, nullptr) ||
             frame.AddrPC.Offset == 0) {
             break;
@@ -146,6 +221,7 @@ void write_stderr(std::string_view text) {
 void prepare_thread_dump() {
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_NO_PROMPTS);
     g_symbols = SymInitialize(GetCurrentProcess(), nullptr, TRUE) != 0;
+    g_stack_copy.resize(k_stack_copy_bytes);
 }
 
 void dump_threads(ThreadRef hung, ThreadRef skip_a, ThreadRef skip_b) {
@@ -174,7 +250,7 @@ void dump_threads(ThreadRef hung, ThreadRef skip_a, ThreadRef skip_b) {
     for (std::size_t i = 0; i < count; ++i) {
         const DWORD id = ids[i];
         const HANDLE thread = OpenThread(
-            THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION, FALSE, id);
+            THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, id);
         char name[128];
         thread_name(thread, name, sizeof(name));
         const bool skip = id == skip_a.value || id == skip_b.value;
