@@ -119,9 +119,11 @@ public:
     // constants and requests its texture sets, which load in the background
     // (untextured layers draw their procedural fallback meanwhile).
     void set_material(const terrain::TerrainMaterial& material);
-    // Directory holding assets/terrain/sets (the engine's data root).
-    void set_texture_root(const std::filesystem::path& root) {
-        if (textures_) textures_->set_root(root);
+    // Where texture sets are found (TerrainTextures::set_roots): the game
+    // project (its own sets) and the engine's data root (built-in sets).
+    void set_texture_roots(const std::filesystem::path& project_root,
+                           const std::filesystem::path& engine_root) {
+        if (textures_) textures_->set_roots(project_root, engine_root);
     }
     // Waits for the requested texture sets and applies them (tests, tools).
     void wait_for_textures();

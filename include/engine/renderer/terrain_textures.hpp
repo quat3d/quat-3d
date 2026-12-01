@@ -4,9 +4,12 @@
 // set the terrain material uses, as three texture arrays (sRGB albedo, X/Y
 // normal, packed roughness / occlusion / height) with one slice per set.
 //
-// Sets live in <data root>/assets/terrain/sets/<set>/{albedo,normal,packed}.ktx2,
-// written by `quat-cook --terrain-layer` (scripts/fetch-polyhaven.py cooks
-// them from the CC0 Poly Haven sources assets/terrain/layers.json lists).
+// Built-in sets live in <data root>/assets/terrain/sets/<set>/{albedo,normal,
+// packed}.ktx2, written by `quat-cook --terrain-layer` (scripts/fetch-polyhaven.py
+// cooks them from the CC0 Poly Haven sources assets/terrain/layers.json
+// lists); project sets in their own folder, written by `quat-cook
+// --terrain-set` (engine/terrain/texture_set.hpp). Every map is size-capped
+// and must be a square power of two.
 // They decode and transcode on worker threads (the device's best format: BC7
 // / BC5, ASTC 4x4, else RGBA8); the arrays are rebuilt on the main thread
 // once every requested set has finished. A set that is missing or does not
@@ -46,9 +49,12 @@ public:
     TerrainTextures(const TerrainTextures&) = delete;
     TerrainTextures& operator=(const TerrainTextures&) = delete;
 
-    // Directory holding assets/terrain/sets (the engine's data root). Sets
-    // already requested are looked up again.
-    void set_root(const std::filesystem::path& root);
+    // Where sets are found: project sets (a folder path, texture_set.hpp)
+    // under `project_root`; built-in sets in the project's
+    // assets/terrain/sets/<set>, else the engine data root's. Sets already
+    // requested are looked up again. Empty roots mean the working directory.
+    void set_roots(const std::filesystem::path& project_root,
+                   const std::filesystem::path& engine_root);
 
     // The sets the material uses (any order, duplicates allowed). Starts
     // loading sets not seen before; sets no longer used stay cached.
@@ -93,10 +99,13 @@ private:
 
     [[nodiscard]] std::expected<void, core::Error> rebuild();
     void start(const std::string& set, Entry& entry);
+    [[nodiscard]] std::expected<std::filesystem::path, core::Error>
+    set_dir(const std::string& set) const;
 
     rhi::GpuAllocator*         allocator_ = nullptr;
     rhi::TransferContext       transfer_{}; // handles only: copied
-    std::filesystem::path      root_;
+    std::filesystem::path      project_root_;
+    std::filesystem::path      engine_root_;
     std::map<std::string, Entry, std::less<>> sets_;
     std::map<std::string, int, std::less<>> slices_;
     bool                       dirty_ = false;

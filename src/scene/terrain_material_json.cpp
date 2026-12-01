@@ -8,6 +8,10 @@
 // `layers` replaces the stack: the result has one layer per entry, and each
 // entry is merged over the layer that was at its index (fields an entry
 // omits keep that layer's values; new layers start from the defaults).
+// A layer's `texture` is a built-in set or a project texture-set folder
+// ("assets/textures/my_rock"; engine/terrain/texture_set.hpp). Only its
+// name is checked here (the codec has no project root): the remote
+// terrain.set and the renderer check the folder.
 
 #include <expected>
 #include <string>
@@ -17,6 +21,7 @@
 
 #include "component_json_internal.hpp"
 #include "engine/terrain/material.hpp"
+#include "engine/terrain/texture_set.hpp"
 
 namespace engine::scene::detail {
 
@@ -41,14 +46,6 @@ constexpr float k_altitude_limit = 100000.0F;
 [[nodiscard]] std::string preset_list() {
     std::string s;
     for (const std::string_view n : terrain::material_preset_names) {
-        s += (s.empty() ? "\"" : ", \"") + std::string(n) + "\"";
-    }
-    return s;
-}
-
-[[nodiscard]] std::string texture_set_list() {
-    std::string s;
-    for (const std::string_view n : terrain::texture_set_names) {
         s += (s.empty() ? "\"" : ", \"") + std::string(n) + "\"";
     }
     return s;
@@ -91,12 +88,12 @@ template <typename E, std::size_t N>
     JsonFields f(v, "", strict);
     f.string("name", l.name, 64);
     std::string set = l.texture_set;
-    f.string("texture", set, 64);
+    f.string("texture", set, terrain::max_texture_set_path);
     if (set != l.texture_set) {
-        if (terrain::is_texture_set(set)) {
+        if (auto ok = terrain::validate_texture_set_name(set); ok) {
             l.texture_set = set;
         } else {
-            f.fail("texture", "expected one of " + texture_set_list());
+            f.fail("texture", ok.error().message);
         }
     }
     f.color3("tint", l.tint, 4.0F);

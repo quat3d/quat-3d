@@ -11,6 +11,7 @@
 
 #include "engine/cook/gltf_cooker.hpp"
 #include "engine/cook/terrain_layer.hpp"
+#include "engine/cook/terrain_set.hpp"
 
 namespace {
 
@@ -45,6 +46,11 @@ constexpr std::string_view k_usage =
     "  power of two, default 1024); --normal-dx for DirectX-convention normal maps;\n"
     "  --albedo-luminance scales the albedo to mean linear luminance Y (0..1),\n"
     "  --max-saturation caps its mean colour's saturation (0..1)\n"
+    "usage: quat-cook --terrain-set <folder> [--out <dir>] [--threads N]\n"
+    "  a project terrain texture set: finds the folder's albedo / normal / ARM /\n"
+    "  roughness / AO / height maps by name (or terrain_set.json \"maps\") and cooks\n"
+    "  them like --terrain-layer, with terrain_set.json's size and calibration,\n"
+    "  into the folder (or --out)\n"
     "usage: quat-cook --terrain-layer-version   prints the terrain layer cook version\n";
 
 [[nodiscard]] bool parse_codec(std::string_view s, engine::cook::BasisCodec& out) {
@@ -122,6 +128,34 @@ constexpr std::string_view k_usage =
     return 0;
 }
 
+// quat-cook --terrain-set <folder> ... (#295).
+[[nodiscard]] int cook_terrain_set_cli(int argc, char** argv) {
+    if (argc < 3) return usage_error("missing texture-set folder");
+    engine::cook::TerrainSetCookOptions o;
+    for (int i = 3; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (i + 1 >= argc) return usage_error("missing value: " + std::string(arg));
+        const char* value = argv[++i];
+        double n = 0;
+        if (arg == "--out") o.out_dir = value;
+        else if (arg != "--threads") return usage_error("unknown option: " + std::string(arg));
+        else if (!parse_number(value, n) || n < 0) return usage_error("bad number for --threads");
+        else o.threads = static_cast<std::uint32_t>(n);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    auto stats = engine::cook::cook_terrain_set(argv[2], argv[2], o);
+    if (!stats) {
+        std::fprintf(stderr, "%s\n", stats.error().message.c_str());
+        return 1;
+    }
+    const double secs =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    std::printf("terrain set %s in %.1fs\n  total   %llu -> %llu bytes\n", argv[2], secs,
+                static_cast<unsigned long long>(stats->input_bytes),
+                static_cast<unsigned long long>(stats->output_bytes));
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -131,6 +165,9 @@ int main(int argc, char** argv) {
     }
     if (argc >= 2 && std::string_view(argv[1]) == "--terrain-layer") {
         return cook_terrain_layer_cli(argc, argv);
+    }
+    if (argc >= 2 && std::string_view(argv[1]) == "--terrain-set") {
+        return cook_terrain_set_cli(argc, argv);
     }
     if (argc < 3) return usage_error("missing input or output");
     engine::cook::CookOptions o;
