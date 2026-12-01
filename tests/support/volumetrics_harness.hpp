@@ -57,6 +57,9 @@ struct VolumetricsScene {
     // fog, which then bins the volumes into it (#212); off: no grid, every
     // froxel tests every volume.
     bool       cluster_fog_volumes = false;
+    // FogInputs::volume_bin_capacity (0: the default).
+    std::uint32_t fog_bin_capacity = 0;
+    float         cluster_far_m = 5000.0F; // the clustered grid's far plane
     glm::vec4  background{0.0F, 0.0F, 0.0F, 1.0F}; // HDR clear colour
     // The frame's pre-exposure (R22.2.1): the volumes are stored scaled by
     // it (the clouds and the aerial perspective in LUT units times it) and
@@ -285,13 +288,15 @@ public:
             if (scene.cluster_fog_volumes) {
                 const float aspect = static_cast<float>(scene.extent.width) /
                                      static_cast<float>(scene.extent.height);
-                glm::mat4 proj = glm::perspective(glm::radians(scene.fov_deg), aspect, 0.1F, 5000.0F);
+                glm::mat4 proj = glm::perspective(glm::radians(scene.fov_deg), aspect, 0.1F,
+                                                  scene.cluster_far_m);
                 proj[1][1] *= -1.0F;
                 const glm::mat4 view = glm::lookAt(scene.camera, scene.target, glm::vec3(0, 1, 0));
                 auto culled = light_cull_->add_to_graph(graph, view, proj, {});
                 if (!culled) return std::unexpected(culled.error());
                 clusters = *culled;
                 fi.lights = &clusters;
+                fi.volume_bin_capacity = scene.fog_bin_capacity;
             }
             fi.inv_view_proj = glm::inverse(vp);
             fi.prev_view_proj = has_prev_ ? prev_vp_ : vp;

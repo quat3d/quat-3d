@@ -29,6 +29,12 @@ public static const uint FOG_Y = 90;
 public static const uint FOG_Z = 64;
 public static const float FOG_DEPTH_OFFSET_M = 2.0;
 public static const uint FOG_MAX_VOLUMES = 256;
+// A cluster whose volume list did not fit the index list
+// (fog_volume_cull.slang) has this count: its froxels test every volume.
+public static const uint FOG_BINS_OVERFLOW = 0xFFFFFFFFu;
+// Without a grid, or beyond the clusters' far plane, a froxel tests at most
+// the nearest this many volumes (the bound before binning, #212).
+public static const uint FOG_UNBINNED_MAX_VOLUMES = 64;
 
 // Per-frame fog values (std140, 320 bytes; engine::renderer::FogFrameGpu).
 public struct FogFrame {

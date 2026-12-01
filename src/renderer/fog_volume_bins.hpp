@@ -31,8 +31,10 @@ struct ClusteredLights;
 
 namespace engine::renderer::detail {
 
-// Index-list capacity: an average of 64 volumes per cluster (a frame asking
-// for more keeps truncated lists, as the light cull does).
+// Index-list capacity: an average of 64 volumes per cluster. A cluster
+// whose list does not fit is marked overflowed and its froxels test every
+// volume (fog_volume_cull.slang), so a frame asking for more is only
+// slower.
 inline constexpr std::uint32_t fog_volume_bin_capacity = cluster_count * 64;
 
 class FogVolumeBins {
@@ -53,7 +55,9 @@ public:
 
     // Records the reset and the cull of `count` volumes (the FogVolumeGpu
     // buffer at `volumes`, `volumes_bytes` long) against `clusters`' grid.
-    // Returns the grid and index handles a consumer reads.
+    // `capacity` (entries of the index list) is clamped to
+    // fog_volume_bin_capacity; 0 means that. Returns the grid and index
+    // handles a consumer reads.
     struct Lists {
         rhi::ResourceHandle grid;
         rhi::ResourceHandle indices;
@@ -61,7 +65,7 @@ public:
     // Fails only when the frame's descriptor buffer cannot be created.
     [[nodiscard]] std::expected<Lists, core::Error>
     add_to_graph(rhi::RenderGraph& graph, const ClusteredLights& clusters, VkDeviceAddress volumes,
-                 VkDeviceSize volumes_bytes, std::uint32_t count);
+                 VkDeviceSize volumes_bytes, std::uint32_t count, std::uint32_t capacity);
 
 private:
     const rhi::Device*             device_ = nullptr;    // non-owning

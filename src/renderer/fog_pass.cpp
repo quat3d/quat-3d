@@ -421,7 +421,8 @@ std::expected<rhi::ResourceHandle, core::Error> FogPass::add_to_graph(rhi::Rende
     if (binned) {
         auto lists = bins_->add_to_graph(graph, *in.lights,
                                          rhi::buffer_device_address(vk, volumes_),
-                                         sizeof(FogVolumeGpu) * fog_max_volumes, count);
+                                         sizeof(FogVolumeGpu) * fog_max_volumes, count,
+                                         in.volume_bin_capacity);
         if (!lists) return std::unexpected(lists.error());
         bins = *lists;
     }

@@ -4,6 +4,9 @@
 // field of volumes scattered through the view renders bit for bit as it does
 // without a grid (every froxel testing every volume), since a froxel's
 // cluster list holds every volume that can reach it, in the same order.
+// That holds when the index list overflows (a cluster that does not fit
+// tests every volume) and beyond the grid's far plane (every volume, up to
+// the unbinned cap of 64, which these scenes stay under).
 
 #include <cstdint>
 #include <vector>
@@ -47,6 +50,21 @@ using quat::test::VolumetricsScene;
     return s;
 }
 
+// `n` large volumes that each enclose the camera: every one reaches most
+// clusters, so a small index list overflows.
+[[nodiscard]] VolumetricsScene enclosing_volumes(int n) {
+    VolumetricsScene s = quat::test::fog_scene(0.002F, quat::test::depth_at(180.0F));
+    for (int i = 0; i < n; ++i) {
+        const float fi = static_cast<float>(i);
+        glm::mat4 world = glm::translate(glm::mat4(1.0F), glm::vec3(0.0F, 2.0F, -20.0F - fi));
+        world = glm::rotate(world, 0.21F * fi, glm::vec3(0.0F, 1.0F, 0.0F));
+        world = glm::scale(world, glm::vec3(60.0F + 2.0F * fi, 30.0F, 70.0F + 2.0F * fi));
+        s.volumes.push_back(r::make_fog_volume(world, i % 2 == 0, 0.004F + 0.0005F * fi,
+                                               glm::vec3(0.9F, 0.8F, 0.7F), 0.3F, 0.1F));
+    }
+    return s;
+}
+
 [[nodiscard]] HostImage render(quat::test::GpuContext& g, VolumetricsScene s, bool binned) {
     s.cluster_fog_volumes = binned;
     auto h = VolumetricsHarness::create(g);
@@ -83,4 +101,49 @@ TEST(GpuFogVolumeBins, BinningChangesNothingButTheCost) {
     EXPECT_EQ(differing, 0U) << "binned fog differs from testing every volume";
 }
 
+[[nodiscard]] std::size_t differing_texels(const HostImage& a, const HostImage& b) {
+    std::size_t n = 0;
+    for (std::uint32_t y = 0; y < a.extent.height; ++y) {
+        for (std::uint32_t x = 0; x < a.extent.width; ++x) {
+            if (glm::vec4(a.rgba16f(x, y)) != glm::vec4(b.rgba16f(x, y))) ++n;
+        }
+    }
+    return n;
+}
+
+TEST(GpuFogVolumeBins, AnOverflowingIndexListChangesNothing) {
+    QUAT_REQUIRE_GPU(g);
+    // 40 volumes that each enclose the camera, binned into a list of 256
+    // entries: most clusters' lists (up to 40 each over thousands of
+    // clusters) cannot fit, so they are marked overflowed and test every
+    // volume. Truncated lists instead would drop volumes from whichever
+    // clusters reserved last, an order that changes from frame to frame.
+    VolumetricsScene s = enclosing_volumes(40);
+    const HostImage all = render(*g, s, false);
+    s.fog_bin_capacity = 256;
+    const HostImage overflowed = render(*g, s, true);
+    ASSERT_EQ(all.bytes.size(), overflowed.bytes.size());
+    ASSERT_FALSE(all.bytes.empty());
+    VolumetricsScene empty = s;
+    empty.volumes.clear();
+    EXPECT_NE(render(*g, empty, false).bytes, all.bytes)
+        << "the volumes do not show; the comparison proves nothing";
+    EXPECT_EQ(differing_texels(all, overflowed), 0U)
+        << "an overflowing index list changed the fog";
+}
+
+TEST(GpuFogVolumeBins, BeyondTheGridsFarPlaneEveryVolumeCounts) {
+    QUAT_REQUIRE_GPU(g);
+    // The grid ends 20 m out, the volumes reach 170 m: the froxels past it
+    // take the unbinned path, and the image is the same.
+    VolumetricsScene s = volume_field();
+    s.cluster_far_m = 20.0F;
+    const HostImage all = render(*g, s, false);
+    const HostImage binned = render(*g, s, true);
+    ASSERT_EQ(all.bytes.size(), binned.bytes.size());
+    ASSERT_FALSE(all.bytes.empty());
+    EXPECT_EQ(differing_texels(all, binned), 0U) << "binned fog differs past the grid's far plane";
+}
+
 } // namespace
+

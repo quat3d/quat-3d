@@ -259,8 +259,10 @@ the analytic transmittance, or the device's read-back LUTs.
   within `fog.max_distance_m` are kept, nearest first, up to 256, and a
   compute pass bins them into R10.1's clustered grid
   (`fog_volume_cull.slang`): each froxel tests only the volumes whose
-  bounding sphere overlaps its cluster (every volume beyond the clusters'
-  far plane).
+  bounding sphere overlaps its cluster. A cluster whose list does not fit
+  the index list tests every volume that frame (an overflow marker, never a
+  truncated list), and beyond the clusters' far plane, or without a grid,
+  a froxel tests the nearest 64.
 - **Light**: the directional light through the cascaded shadow map and the
   cloud shadow map (light shafts), the clustered point and spot lights of
   R10.1 (each froxel reads its cluster's list), the sky's ambient (the IBL

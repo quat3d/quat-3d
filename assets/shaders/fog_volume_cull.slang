@@ -8,8 +8,13 @@
 // sphere (FogVolumeGpu.bounds) moved to view space.
 //
 // Output: g_grid[cluster] = (offset, count) into g_indices. g_counter[0]
-// must be zero before the dispatch; past the capacity, lists are truncated
-// (g_counter[0] still holds the requested total).
+// must be zero before the dispatch. A cluster whose list does not fit the
+// capacity left after its reservation gets (0, FOG_BINS_OVERFLOW) instead,
+// and fog_scatter tests every volume for it: always correct, only slower in
+// that frame. Truncating the list (as the light cull does) would drop
+// volumes from whichever clusters reserved last, an order that changes
+// every frame, so the fog would flicker in cluster-sized blocks (#318's
+// review). g_counter[0] still holds the requested total.
 
 import clustered_lights;
 import fog;
@@ -74,7 +79,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint local : SV_GroupIndex) {
 
     uint offset = 0;
     if (active && count > 0) InterlockedAdd(g_counter[0], count, offset);
-    uint stored = offset >= pc.capacity ? 0 : min(count, pc.capacity - offset);
+    bool fits = offset <= pc.capacity && count <= pc.capacity - offset;
+    uint stored = fits ? count : 0;
 
     uint written = 0;
     for (uint base = 0; base < pc.volume_count; base += CULL_GROUP_SIZE) {
@@ -90,5 +96,5 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint local : SV_GroupIndex) {
         }
         GroupMemoryBarrierWithGroupSync();
     }
-    if (active) g_grid[cluster] = uint2(offset, stored);
+    if (active) g_grid[cluster] = fits ? uint2(offset, count) : uint2(0, FOG_BINS_OVERFLOW);
 }

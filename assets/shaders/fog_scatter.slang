@@ -66,8 +66,10 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 scatter = sigma_t * g_fog.albedo.rgb;
     uint count = min(uint(g_fog.ambient.w), FOG_MAX_VOLUMES);
     // Binned (#212): only the volumes whose bounding sphere overlaps this
-    // point's cluster; beyond the clusters' far plane (or without a grid),
-    // every volume.
+    // point's cluster; for a cluster whose list overflowed, every volume (in
+    // the same order, so the result is the same). Beyond the clusters' far
+    // plane, or without a grid, the nearest FOG_UNBINNED_MAX_VOLUMES (the
+    // list is sorted nearest first): the per-froxel bound before binning.
     bool binned = false;
     if (g_fog.volume_bins.x > 0.5 && count > 0) {
         float3 v = cluster_mul(g_cluster_params.view, float4(p, 1.0)).xyz;
@@ -75,14 +77,23 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     }
     if (binned) {
         uint2 range = g_volume_grid[cluster_index_of_world(g_cluster_params, p)];
-        for (uint k = 0; k < range.y; ++k) {
-            FogVolumeGpu v = g_volumes[g_volume_indices[range.x + k]];
-            float e = fog_volume_density(v, p);
-            sigma_t += e;
-            scatter += e * v.albedo_density.rgb;
+        if (range.y == FOG_BINS_OVERFLOW) {
+            for (uint i = 0; i < count; ++i) {
+                FogVolumeGpu v = g_volumes[i];
+                float e = fog_volume_density(v, p);
+                sigma_t += e;
+                scatter += e * v.albedo_density.rgb;
+            }
+        } else {
+            for (uint k = 0; k < range.y; ++k) {
+                FogVolumeGpu v = g_volumes[g_volume_indices[range.x + k]];
+                float e = fog_volume_density(v, p);
+                sigma_t += e;
+                scatter += e * v.albedo_density.rgb;
+            }
         }
     } else {
-        for (uint i = 0; i < count; ++i) {
+        for (uint i = 0; i < min(count, FOG_UNBINNED_MAX_VOLUMES); ++i) {
             FogVolumeGpu v = g_volumes[i];
             float e = fog_volume_density(v, p);
             sigma_t += e;

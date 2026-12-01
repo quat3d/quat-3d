@@ -130,6 +130,9 @@ struct FogInputs {
     const CascadedShadows* shadows = nullptr;      // CSM (nullptr / invalid: unshadowed)
     const CloudShadowMap*  cloud_shadow = nullptr; // nullptr / invalid: no cloud shadows
     const ClusteredLights* lights = nullptr;       // nullptr / invalid: no local lights
+    // Entries of the volumes' cluster index list (0: the default). Tests
+    // lower it to force the overflow path (fog_volume_cull.slang).
+    std::uint32_t          volume_bin_capacity = 0;
     VkImageView            irradiance = VK_NULL_HANDLE; // IBL diffuse cube (ambient)
     // The atmosphere's transmittance LUT: the sun reaches the fog through
     // it, as it reaches lit surfaces (null: the LUT sky is off).

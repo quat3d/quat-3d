@@ -1,5 +1,6 @@
 #include "fog_volume_bins.hpp"
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -73,7 +74,7 @@ FogVolumeBins::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
 std::expected<FogVolumeBins::Lists, core::Error>
 FogVolumeBins::add_to_graph(rhi::RenderGraph& graph, const ClusteredLights& clusters,
                             VkDeviceAddress volumes, VkDeviceSize volumes_bytes,
-                            std::uint32_t count) {
+                            std::uint32_t count, std::uint32_t capacity) {
     // The function table is loaded here, into this (heap-held) object, so
     // the descriptor buffer that references it outlives no copy of it.
     if (!fns_.valid()) fns_ = rhi::DescriptorBufferFunctions::load(device_->handle());
@@ -100,7 +101,8 @@ FogVolumeBins::add_to_graph(rhi::RenderGraph& graph, const ClusteredLights& clus
         });
     FogCullPush push;
     push.volume_count = count;
-    push.capacity = fog_volume_bin_capacity;
+    push.capacity = capacity == 0 ? fog_volume_bin_capacity
+                                  : std::min(capacity, fog_volume_bin_capacity);
     (void)graph.add_pass("fog_volume_cull", rhi::PassType::compute)
         .reads(clusters.params, rhi::ResourceUsage::buffer_read_compute)
         .writes(counter, rhi::ResourceUsage::buffer_write_compute)
