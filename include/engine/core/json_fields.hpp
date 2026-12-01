@@ -246,6 +246,42 @@ public:
         return *this;
     }
 
+    // Array of at most `max_count` [a, b] pairs, each component a finite
+    // number in [lo, hi] (horizontal sample points). `names` labels the two
+    // components in errors, which name the element:
+    // "points[3]: x: expected a number in [-1000000, 1000000]". `out` changes
+    // only when every element is valid.
+    JsonFields& vec2_list(std::string_view key, std::vector<glm::vec2>& out, std::size_t max_count,
+                          float lo, float hi, std::string_view name_a = "x", std::string_view name_b = "y") {
+        const Json* v = take(key);
+        if (v == nullptr) return *this;
+        if (!v->is_array() || v->size() > max_count) {
+            fail(key, "expected an array of at most " + std::to_string(max_count) + " [" +
+                          std::string(name_a) + ", " + std::string(name_b) + "] pairs");
+            return *this;
+        }
+        std::vector<glm::vec2> pts;
+        pts.reserve(v->size());
+        for (std::size_t i = 0; i < v->size(); ++i) {
+            const Json& p = (*v)[i];
+            const std::string at = std::string(key) + "[" + std::to_string(i) + "]";
+            if (!p.is_array() || p.size() != 2) {
+                fail(at, "expected [" + std::string(name_a) + ", " + std::string(name_b) + "]");
+                return *this;
+            }
+            glm::vec2 q{};
+            for (glm::length_t c = 0; c < 2; ++c) {
+                if (!read_float(p[static_cast<std::size_t>(c)], q[c]) || q[c] < lo || q[c] > hi) {
+                    fail(at, std::string(c == 0 ? name_a : name_b) + ": " + range_message(lo, hi));
+                    return *this;
+                }
+            }
+            pts.push_back(q);
+        }
+        out = std::move(pts);
+        return *this;
+    }
+
     // Array of [x, y, z] (double) points (at most `max_count`), e.g. paths.
     JsonFields& dvec3_list(std::string_view key, std::vector<glm::dvec3>& out,
                            std::size_t max_count = 4096) {
