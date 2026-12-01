@@ -26,9 +26,9 @@ The owner's release plan, re-ordered on 2026-11-29. Do not re-litigate it withou
 | **v0.3.0** | vistas and weather | clouds v2 + AP + froxel fog, vista terrain, aerial perspective at range, weather, packaging fixes, world-clock SDK views |
 | v0.4.0 | lighting and world | R15 GI, R16 water, R14 foliage, R24 decals, #212 / #246, #192, asset and texture import via MCP, look-target CI |
 | v0.5.0 | editor | E1, E2, E3, E8 |
-| v0.6.0 | shipping a game | G6.1 in-game UI, G20 window and display modes (incl. starting a scene fullscreen), G11, P7, P8.1 |
+| v0.6.0 | shipping a game: **an RTS skirmish** | G21 RTS building blocks + the G21.5 sample skirmish, G6.1 in-game UI, G20 window and display modes (incl. starting a scene fullscreen), G11, P7, P8.1 |
 
-Standing direction: **MCP and Claude Code should reach almost everything.** Anything a Lua script or the editor can do needs an MCP path too (the "MCP parity" rule below). A coverage audit is still to do.
+**The engine's edge (owner, 2026-12-01): RTS building blocks (G21) plus a comprehensive MCP for debugging and editing (A14).** v0.6.0 ships an RTS skirmish as its sample game. A14 has one continuous worker once a slot frees up. Standing direction: **MCP and Claude Code should reach almost everything.** Anything a Lua script or the editor can do needs an MCP path too (the "MCP parity" rule below). A coverage audit is still to do.
 
 Decisions already made:
 
@@ -101,7 +101,7 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 3. Bugs and packaging first: #187 + #295 (worker running), then the clouds bundle #157 / #223 / #212 / #246 (worker running), then #184, #186, #191 and #213.
 4. The animation bugs by severity: #301 (high), #302, #300 (worker running). Owner requests started on 2026-12-01: #309 (follow camera), #320 (Mac crash), #321 (look-target CI). Triaged and next when a slot frees: R24 decals and #192 (v0.4.0 scope, not started), #303 (.ogg has no decoder), #304 (`spawn_model` ignores `parent`), #305 (the `scene_update` teleport, the game-camera toggle and model invalidation are real; HUD text belongs with G6.1).
 5. **Deferred by the owner (2026-12-01):** #324, Apple GPU performance. "Necessary, but can wait a little." Start it after the current worker wave; it needs the owner's M2 profiling runs.
-6. **Proposal, waiting for the owner's go:** #325, RTS building blocks. The owner finds it interesting; it is not a ROADMAP item yet.
+6. **G21 RTS (owner, 2026-12-01):** v0.6.0's game, in ROADMAP. Its blocks start during v0.5.0 alongside G6.1. **A14 comprehensive MCP:** one continuous worker as soon as a slot frees up, working from the coverage audit.
 7. **Owner-held, waiting for the owner's go:** cozy-builder G16.2 (unblocked by v0.3.0) and #257 bone attachments. No new roadmap items for now (the owner's request).
 
 ## Live sessions (account of 2026-12-01)

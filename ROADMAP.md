@@ -223,6 +223,27 @@ JSON-RPC over loopback TCP to the engine.
     contacts, events), playtest with A10.4 (`input.inject`,
     `sim.run_until`) and R4 profiling (`profile_*`).
 
+- [ ] **A14 — Comprehensive MCP: debug and editing** *(owner, 2026-12-01: the
+  engine's edge is "a good comprehensive MCP that has debug capabilities as well
+  as editing capabilities", together with G21's RTS blocks)*. One worker closes
+  gaps continuously, by priority, alongside feature work. The gap list comes from
+  the 2026-12-01 coverage audit (`docs/mcp-coverage.md`), and every gap has its
+  own issue. The per-PR parity rule (CLAUDE.md) still applies to new features.
+  - [ ] **A14.1 Parity gaps.** Everything Lua, the editor or scene JSON can
+    drive gets an MCP path: editor menus, palette commands, inspector-only
+    edits, and components without remote get/set.
+  - [ ] **A14.2 Debugging.** Physics, nav and AI debug draw visible to
+    screenshots (#277). Lua error stacks with breakpoints and watches.
+    Per-entity event traces. Frame stepping while paused. Entity queries by
+    component or predicate. World-state diffs between two moments. Crash and
+    assert report retrieval. Per-system performance counters. Builds on A5.
+  - [ ] **A14.3 Editing.** Undo and redo over MCP (E1), multi-entity
+    transactions, prefabs, animation state machines, input-map and audio-mix
+    editing, `game.json` and packaging.
+  - [ ] **A14.4 RTS tools** (with G21): spawn and command many units, query
+    the selection, crowd and flow-field debug views, fog-of-war view,
+    deterministic record and replay.
+
 ## R — Rendering & performance
 
 - [ ] **R1 — Async asset loading.** Thread-pool loads, `is_ready()` handles,
@@ -1085,6 +1106,27 @@ the engine.
     terrain pass, Jolt height fields, Scatter revisions, the grass mask and
     nav regions; `terrain.edit.*` remote / MCP / Lua and a `TerrainEdits`
     service. *(needs R10.2)*
+
+- [ ] **G21 — RTS building blocks** *(owner, 2026-12-01: "RTS could be the
+  engine's edge". The sample RTS skirmish is v0.6.0's shipped game; proposal
+  #325)*. Generic engine blocks with Lua and MCP parity (A14.4); game rules
+  stay in the game. These build on G15.1's strategy camera, terrain, the
+  navmesh, G2 behaviour trees and instanced GPU rendering.
+  - [ ] **G21.1 Selection and orders.** Box selection from a screen rect to
+    entities (GPU-assisted for large counts), control groups, a command queue
+    (move, attack, build, patrol), and formations.
+  - [ ] **G21.2 Crowds.** Local avoidance (RVO/ORCA or Detour's crowd) and
+    flow fields for large groups sharing a goal, with a GPU path for large
+    counts and a CPU reference where determinism matters.
+  - [ ] **G21.3 Fog of war.** A GPU visibility grid fed by sight radii, with a
+    rendered overlay and Lua and MCP queries.
+  - [ ] **G21.4 Crowd animation.** Animation LOD and crowd rendering for
+    thousands of units: vertex-animation textures, or shared animation updates
+    per clip and time bucket.
+  - [ ] **G21.5 RTS sample skirmish** (v0.6.0). Single player against a G2 AI
+    opponent, with G6.1 UI (HUD, unit panel, minimap), packaged on every OS.
+  - [ ] **G21.6 Deterministic lockstep multiplayer** (later). A deterministic
+    simulation end to end (`det_math`), command lockstep and desync detection.
 
 ## E — Editor (production readiness)
 
