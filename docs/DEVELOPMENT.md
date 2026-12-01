@@ -507,9 +507,37 @@ artifacts are named per run attempt, and a shard that uploads nothing
 fails, so a re-run never merges an earlier attempt's frames. A vcpkg
 dependency change builds the ports in `linux-build`, `linux-tests` and
 `linux-noeditor` at once on the full tier: the wall clock is unchanged, the
-runner minutes triple for that run. Every Linux job that builds, tests or
-renders has the Windows and macOS timeout (180 min): a job killed by its
-timeout reads "cancelled" and silently drops a PR from the merge queue.
+runner minutes triple for that run.
+
+**Job timeouts (#360).** Each job's `timeout-minutes` is about twice its p95
+duration, measured over 160 green `push`, `merge_group` and `pull_request`
+runs (2026-12-01), with 10 min as the floor. A hung job then fails within
+an hour or two instead of holding a runner and a merge-queue group for
+GitHub's 3 h job limit (#323's no-editor build hung for 3 h). A timeout reads
+"cancelled" and drops the PR from the queue (#181, #272), so re-measure
+before tightening further, and raise a limit along with a job's p95 when the
+job grows. A cold vcpkg dependency build that runs out of time keeps its
+partial binary cache (the save steps run on cancellation), so a re-run
+continues from where it stopped.
+
+| Job | Median | p95 | Max | `timeout-minutes` |
+|---|---|---|---|---|
+| `changes` | 0.1 | 0.3 | 0.4 | 10 |
+| `linux-build` (full tier: game only) | 5.1 | 14.4 | 18.7 | 60 |
+| `linux-build` (PR: build + tests + no-editor) | 14.4 | 26.1 | 30.2 | 60 |
+| `linux-tests` | 18.3 | 30.9 | 40.8 | 65 |
+| `linux-noeditor` | 9.8 | 26.5 | 28.9 | 55 |
+| `linux-shots`, one of three shards | 18.1 | 36.3 | 39.4 | 75 |
+| `linux-shots`, single shard (PR) | 52.6 | 65.2 | 69.0 | 135 |
+| `linux-screenshots` | 0.2 | 0.3 | 0.7 | 15 |
+| `linux` | 0.1 | 0.1 | 0.1 | 10 |
+| `publish-screenshots` | 0.7 | 1.1 | 1.2 | 15 (push-race retries) |
+| `windows` | 29.4 | 55.7 | 66.7 | 115 |
+| `macos` | 14.4 | 24.8 | 29.1 | 50 |
+| `rust` | 2.4 | 3.3 | 3.8 | 10 |
+
+Minutes, from job start to completion. Re-measure with
+`gh api repos/quat3d/quat-3d/actions/runs/<id>/jobs` over recent green runs.
 
 - **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
   label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
