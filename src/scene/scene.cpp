@@ -202,6 +202,17 @@ entt::entity find_active_camera(const entt::registry& registry) {
     return entt::null;
 }
 
+std::expected<void, core::Error> set_active_camera(entt::registry& registry, entt::entity camera) {
+    if (camera == entt::null || !registry.valid(camera)) {
+        return std::unexpected(core::Error{"not a live entity"});
+    }
+    if (!registry.all_of<Camera, Transform>(camera)) {
+        return std::unexpected(core::Error{"the entity has no camera component (add one: {\"camera\": {}})"});
+    }
+    for (auto [e, cam] : registry.view<Camera>().each()) cam.is_active = e == camera;
+    return {};
+}
+
 renderer::PhysicalCamera active_camera_lens(const entt::registry& registry,
                                             const renderer::PhysicalCamera& fallback) {
     const entt::entity e = find_active_camera(registry);

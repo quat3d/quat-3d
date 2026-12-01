@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -205,6 +206,59 @@ std::vector<PhysicsWorld::QueryHit> PhysicsWorld::cast_shape(const ShapeDesc& sh
         out.push_back(hit);
     }
     return out;
+}
+
+namespace {
+
+// Skips sensors and bodies owned by one of `ignore` (cast_shape_first).
+class OwnerBodyFilter final : public JPH::BodyFilter {
+public:
+    OwnerBodyFilter(const PhysicsWorld& world, std::span<const std::uint32_t> ignore)
+        : world_(world), ignore_(ignore) {}
+    [[nodiscard]] bool ShouldCollide(const JPH::BodyID& id) const override {
+        if (ignore_.empty()) return true;
+        const std::uint32_t owner = world_.body_owner(id.GetIndexAndSequenceNumber());
+        return owner == PhysicsWorld::no_owner || std::find(ignore_.begin(), ignore_.end(), owner) == ignore_.end();
+    }
+    [[nodiscard]] bool ShouldCollideLocked(const JPH::Body& body) const override { return !body.IsSensor(); }
+
+private:
+    const PhysicsWorld&            world_;
+    std::span<const std::uint32_t> ignore_;
+};
+
+} // namespace
+
+std::optional<PhysicsWorld::QueryHit> PhysicsWorld::cast_shape_first(const ShapeDesc& shape,
+                                                                     const glm::vec3& from, const glm::vec3& to,
+                                                                     const glm::quat& rotation, LayerMask layers,
+                                                                     std::span<const std::uint32_t> ignore_owners)
+    const {
+    const glm::vec3 delta = to - from;
+    if (!impl_ || !valid_shape(shape) || !(glm::length(delta) > 1e-6F)) return std::nullopt;
+    const JPH::ShapeRefC s = query_shape(shape);
+    const JPH::RVec3 base = to_jph_r(from);
+    const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
+        s, JPH::Vec3::sOne(), JPH::RMat44::sRotationTranslation(to_jph(rotation), base), to_jph(delta));
+    JPH::ShapeCastSettings settings;
+    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
+    settings.mReturnDeepestPoint = true;
+    JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+    const LayerMaskFilter layer_filter(layers);
+    const OwnerBodyFilter body_filter(*this, ignore_owners);
+    impl_->system.GetNarrowPhaseQuery().CastShape(cast, settings, base, collector, JPH::BroadPhaseLayerFilter{},
+                                                  layer_filter, body_filter);
+    if (!collector.HadHit()) return std::nullopt;
+    const JPH::ShapeCastResult& r = collector.mHit;
+    QueryHit hit;
+    impl_->describe_hit(*this, r.mBodyID2, hit);
+    hit.point = to_glm(base + r.mContactPointOn2);
+    const float axis_len = r.mPenetrationAxis.Length();
+    if (axis_len > 0.0F) hit.normal = -to_glm(r.mPenetrationAxis / axis_len);
+    hit.fraction = r.mFraction;
+    hit.distance = r.mFraction * glm::length(delta);
+    hit.penetration = r.mFraction <= 0.0F ? r.mPenetrationDepth : 0.0F;
+    return hit;
 }
 
 } // namespace engine::physics

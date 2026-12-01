@@ -211,6 +211,8 @@ Windows the command ends in `quat-mcp.exe`.
 | `world_place_on_ground` | `world.place_on_ground` | Rest an entity's bounds on the terrain or colliders below it, optionally tilted to the slope |
 | `camera_get` / `camera_set` / `camera_frame` | `camera.*` | Read, place or auto-frame the viewport camera |
 | `camera_rig_get` / `camera_rig_set` / `camera_rig_frame` | `camera.rig.*` | Read, drive (optionally snapping) or frame an entity's orbit / strategy camera rig |
+| `camera_follow_get` / `camera_follow_set` | `camera.follow.*` | Read, attach or drive a third-person follow rig (target, framing, springs, collision; optionally cutting) |
+| `camera_active_get` / `camera_active_set` | `camera.active.*` | Read or choose the game camera, and look through it in the editor's Play view so `screenshot` shows what the player sees |
 | `spline_get` / `spline_set` / `spline_sample` / `spline_closest` / `spline_crossings` / `spline_offset` | `spline.*` | Read, edit and query an entity's spline (samples with frames, closest point, crossings, offsets) |
 | `spline_network` / `spline_fit` | `spline.network` / `spline.fit` | A curve network's junction graph; fit a drawn stroke into a spline |
 | `scatter_stroke` / `scatter_undo` / `scatter_info` | `scatter.*` | Paint and undo seeded scatter-brush strokes; read what a scatter or brush generated |

@@ -6,6 +6,7 @@
 #include "engine/core/log.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/physics/physics_world.hpp"
+#include "engine/project/game_project.hpp"
 #include "engine/scene/camera_rig.hpp"
 #include "engine/scene/scene.hpp"
 
@@ -20,7 +21,8 @@ using engine::core::LogLevel;
 void InputRuntime::init(const std::filesystem::path& project_root,
                         std::optional<std::filesystem::path> user_overrides_path) {
     engine::input::ActionMap map = engine::input::default_action_map();
-    const std::filesystem::path project_map = project_root / "assets" / "input" / "actions.json";
+    const std::filesystem::path project_map =
+        project_root / std::filesystem::path(engine::project::k_input_action_map_file);
     std::error_code ec;
     if (std::filesystem::exists(project_map, ec)) {
         auto loaded = engine::input::load_action_map_file(project_map);

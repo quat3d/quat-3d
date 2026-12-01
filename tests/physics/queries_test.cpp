@@ -142,6 +142,42 @@ TEST_F(Queries, ShapeCastStopsAtTheFirstSurface) {
     EXPECT_NEAR(hits[0].point.x, 4.5F, 0.02F);
 }
 
+TEST_F(Queries, FirstShapeHitSkipsIgnoredOwnersAndSensors) {
+    box(glm::vec3(2.0F, 1.0F, 0.0F), 5);                                           // ignored owner
+    box(glm::vec3(3.0F, 1.0F, 0.0F), 6, Motion::static_body, Layer::static_body, true); // sensor
+    const std::uint32_t wall = box(glm::vec3(5.0F, 1.0F, 0.0F), 9);
+    box(glm::vec3(7.0F, 1.0F, 0.0F), 10); // behind the wall
+    PhysicsWorld::ShapeDesc sphere;
+    sphere.radius = 0.25F;
+    const glm::vec3 from(0.0F, 1.0F, 0.0F);
+    const glm::vec3 to(10.0F, 1.0F, 0.0F);
+    const std::uint32_t ignore[] = {5};
+    const auto hit = world->cast_shape_first(sphere, from, to, k_identity, layer_bit(Layer::static_body), ignore);
+    ASSERT_TRUE(hit.has_value());
+    // The sphere meets the wall's face (x = 4.5) after 4.25 m.
+    EXPECT_EQ(hit->body, wall);
+    EXPECT_EQ(hit->owner, 9U);
+    EXPECT_NEAR(hit->distance, 4.25F, 0.02F);
+    EXPECT_NEAR(hit->fraction, 0.425F, 0.002F);
+    EXPECT_NEAR(hit->normal.x, -1.0F, 0.01F);
+    // Without the ignore list the owned box in front is the first hit, and
+    // it agrees with the all-hits cast.
+    const auto first = world->cast_shape_first(sphere, from, to, k_identity, layer_bit(Layer::static_body));
+    const auto all = world->cast_shape(sphere, from, to, k_identity, layer_bit(Layer::static_body));
+    ASSERT_TRUE(first.has_value());
+    ASSERT_FALSE(all.empty());
+    EXPECT_EQ(first->owner, 5U);
+    EXPECT_EQ(first->body, all[0].body);
+    EXPECT_NEAR(first->distance, all[0].distance, 1e-4F);
+    // A clear path, and degenerate input, return nothing.
+    EXPECT_FALSE(world->cast_shape_first(sphere, glm::vec3(0.0F, 5.0F, 0.0F), glm::vec3(10.0F, 5.0F, 0.0F),
+                                         k_identity)
+                     .has_value());
+    EXPECT_FALSE(world->cast_shape_first(sphere, from, from, k_identity).has_value());
+    EXPECT_FALSE(world->cast_shape_first(PhysicsWorld::ShapeDesc{.radius = -1.0F}, from, to, k_identity)
+                     .has_value());
+}
+
 TEST_F(Queries, BadInputReturnsNothing) {
     PhysicsWorld::ShapeDesc bad;
     bad.radius = -1.0F;

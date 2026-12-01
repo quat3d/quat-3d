@@ -41,6 +41,11 @@
       "parent": -1,
       "transform": { "position": [0, 5, 8], "rotation": [-25, 0, 0] },
       "camera": { "fov_deg": 60, "near": 0.1, "far": 500 },
+      "follow_rig": { "target": "Player", "pivot_offset": [0, 0.8, 0], "yaw_deg": -90, "pitch_deg": -20,
+                      "distance": 7, "min_distance": 2.5, "max_distance": 12, "max_pitch_deg": 30,
+                      "look_ahead_s": 0.25, "look_ahead_max": 1.5 },
+      "follow_rig_input": { "orbit": "look_x", "pitch": "look_y", "orbit_delta": "camera.orbit_mouse",
+                            "pitch_delta": "camera.pitch_mouse", "zoom": "camera.zoom" },
       "script": { "path": "coin_collector/follow_camera.lua", "enabled": true, "properties": {} }
     },
     {
