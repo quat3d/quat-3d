@@ -93,6 +93,18 @@ std::expected<std::vector<SceneReference>, core::Error> scene_references(const j
                     refs.push_back({SceneRefKind::script, std::move(*path), where + " script.path"});
                 }
             }
+            // A spawned model's node (#302): the loader instantiates its glTF.
+            if (key == "model_node") {
+                auto gltf = read_path_field(value, "gltf", where + ".model_node");
+                if (!gltf) return std::unexpected(gltf.error());
+                if (!gltf->empty()) {
+                    refs.push_back({SceneRefKind::model, std::move(*gltf), where + " model_node.gltf"});
+                }
+                continue;
+            }
+            // The loader decodes an animator only after the model's glTF
+            // re-attaches it (scene_io.cpp); there is none to edit here.
+            if (key == "animator") continue;
             if (find_component_info(key) == nullptr) continue; // the loader skips these too
             // Decode exactly like the loader (lenient) so a file it would
             // refuse fails here as well, with the same message.

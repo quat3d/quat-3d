@@ -55,6 +55,23 @@ TEST(SceneReferences, FailsLikeTheLoader) {
     EXPECT_ERR(engine::scene::scene_references(json::parse(R"({"version": 2})")));
 }
 
+// #302: a spawned model's root names its glTF in model_node and carries the
+// model's animator, which the loader re-attaches from the glTF before it
+// applies the saved settings: both pass, and the glTF is reported.
+TEST(SceneReferences, SpawnedModelRootsWithAnAnimator) {
+    auto refs = engine::scene::scene_references(json::parse(R"({"entities": [
+      {"name": "Bird", "parent": -1,
+       "model_node": {"gltf": "assets/meshes/bird.gltf", "node": 0, "model_root": true},
+       "animator": {"clip": "Flap", "time": 0.2}}]})"));
+    ASSERT_OK(refs);
+    ASSERT_EQ(refs->size(), 1U);
+    EXPECT_EQ((*refs)[0].kind, SceneRefKind::model);
+    EXPECT_EQ((*refs)[0].path, "assets/meshes/bird.gltf");
+    EXPECT_EQ((*refs)[0].where, "entities[0] 'Bird' model_node.gltf");
+    EXPECT_ERR(engine::scene::scene_references(json::parse(
+        R"({"entities": [{"model_node": {"gltf": "../outside.gltf", "node": 0}}]})")));
+}
+
 TEST(SceneReferences, SceneDocuments) {
     EXPECT_TRUE(engine::scene::is_scene_document(json::parse(R"({"entities": []})")));
     EXPECT_FALSE(engine::scene::is_scene_document(json::parse(R"({"entities": {}})")));
