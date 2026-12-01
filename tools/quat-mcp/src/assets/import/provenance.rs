@@ -10,7 +10,9 @@ use std::time::SystemTime;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::{FileRecord, ImportError, Landed, LicenseOrigin, Resolved, io_err};
+use super::{
+    FileRecord, ImportError, Landed, LicenseOrigin, MAX_NAME_CHARS, Resolved, io_err, one_line,
+};
 use crate::assets::archive;
 use crate::assets::paths::slash_path;
 use crate::assets::validate::{self, gltf};
@@ -195,10 +197,15 @@ pub(super) async fn write(
 /// The credits line for `r` landed at `dest`.
 #[must_use]
 pub fn credit_line(r: &Resolved, dest: &Path) -> String {
+    let clean = |t: &str| one_line(t, MAX_NAME_CHARS);
     let authors = if r.authors.is_empty() {
         "unknown author".to_owned()
     } else {
-        r.authors.join(", ")
+        r.authors
+            .iter()
+            .map(|a| clean(a))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
     let page = r
         .page_url
@@ -206,7 +213,7 @@ pub fn credit_line(r: &Resolved, dest: &Path) -> String {
         .map_or_else(String::new, |u| format!(" ({u})"));
     format!(
         "- \"{}\" by {authors}{page}, {} ({}), from {}; `{}`",
-        r.title.replace(['\n', '\r'], " "),
+        clean(&r.title),
         r.license.spdx(),
         r.license.url(),
         r.source.name(),
@@ -225,6 +232,10 @@ pub(super) async fn credit(
     r: &Resolved,
     dest: &Path,
 ) -> Result<Option<String>, ImportError> {
+    // Concurrent imports in this process would each read the file and the
+    // later write would drop the earlier one's line.
+    static CREDITS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = CREDITS_LOCK.lock().await;
     let path = root.join(CREDITS_FILE);
     let line = credit_line(r, dest);
     let mut text = match tokio::fs::read_to_string(&path).await {

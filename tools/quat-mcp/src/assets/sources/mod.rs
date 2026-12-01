@@ -26,7 +26,7 @@ use reqwest::Url;
 use serde::de::DeserializeOwned;
 
 use super::http::{Http, HttpError, UrlPolicy};
-use super::import::{ImportError, Resolved, SourceKind};
+use super::import::{ImportError, Refresh, Resolved, SourceKind};
 
 /// Largest API (JSON) response accepted.
 pub const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
@@ -111,12 +111,34 @@ pub fn detect(url: &Url) -> Option<(SourceKind, String)> {
         })
 }
 
+/// Renews every short-lived download URL of `r` (see [`Refresh`]).
+///
+/// # Errors
+/// The source's errors.
+pub async fn refresh<H: Http>(ctx: &Ctx<'_, H>, r: &mut Resolved) -> Result<(), ImportError> {
+    for item in &mut r.items {
+        match item.refresh.clone() {
+            Some(Refresh::Sketchfab { uid, gltf }) => {
+                sketchfab::refresh(ctx, item, &uid, gltf).await?;
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
 /// Resolves `req` through its source.
 ///
 /// # Errors
 /// The adapter's errors; a request naming neither a URL, a path nor a
 /// source and id.
 pub async fn resolve<H: Http>(ctx: &Ctx<'_, H>, req: &Request) -> Result<Resolved, ImportError> {
+    let mut resolved = resolve_raw(ctx, req).await?;
+    resolved.sanitize();
+    Ok(resolved)
+}
+
+async fn resolve_raw<H: Http>(ctx: &Ctx<'_, H>, req: &Request) -> Result<Resolved, ImportError> {
     if let Some(path) = &req.path {
         return direct::local(path, req);
     }
@@ -281,5 +303,7 @@ pub mod html {
     }
 }
 
+#[cfg(test)]
+mod sketchfab_tests;
 #[cfg(test)]
 mod tests;

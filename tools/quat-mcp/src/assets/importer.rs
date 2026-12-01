@@ -178,6 +178,12 @@ impl<H: Http> Importer<H> {
                 PLAN_TTL.as_secs() / 60
             ))
         })?;
+        let mut resolved = kept.resolved;
+        let ctx = Ctx {
+            http: &self.http,
+            keys: &self.config.keys,
+        };
+        sources::refresh(&ctx, &mut resolved).await?;
         let opts = ImportOptions {
             max_bytes: self.config.max_bytes,
             limits: self.config.limits,
@@ -187,7 +193,7 @@ impl<H: Http> Importer<H> {
         import::run(
             &self.http,
             &self.config.project_root,
-            &kept.resolved,
+            &resolved,
             &kept.dest,
             &opts,
         )

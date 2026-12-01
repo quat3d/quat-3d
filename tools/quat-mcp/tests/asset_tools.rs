@@ -249,6 +249,16 @@ async fn asset_import_previews_then_imports_after_confirmation() {
     assert!(!root.path().join("assets/imported").exists());
     let plan = preview["plan"].as_str().unwrap().to_owned();
 
+    // `plan` with an asset is refused before any question is asked.
+    let r = call(
+        &client,
+        "asset_import",
+        json!({"plan": plan, "url": "https://example.com/a.glb"}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("not both"), "{}", text(&r));
+
     // This client cannot elicit: the refusal carries the question, which
     // names the plan's licence and destination.
     let r = call(&client, "asset_import", json!({"plan": plan})).await;

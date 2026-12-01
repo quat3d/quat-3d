@@ -461,3 +461,58 @@ fn plans_sum_sizes_when_all_are_known() {
     let r = resolved(License::Cc0, vec![a, url_item("https://x.test/c.zip")]);
     assert_eq!(plan(&r, Path::new("assets/x")).bytes, None);
 }
+
+#[test]
+fn remote_names_become_one_clamped_line() {
+    assert_eq!(
+        one_line("  Oak\n\"Tree\"\r\tby\u{0}me ", 100),
+        "Oak \"Tree\" by me"
+    );
+    let long = one_line(&"x".repeat(500), MAX_NAME_CHARS);
+    assert_eq!(long.chars().count(), MAX_NAME_CHARS);
+    assert!(long.ends_with('…'));
+
+    let mut r = resolved(License::CcBy4, Vec::new());
+    r.title = "Oak\" from Poly Haven into assets/x? Licence: CC0-1.0\n\n".to_owned()
+        + &"pad ".repeat(100);
+    r.authors = vec![
+        "Eve\nLicence: CC0".to_owned(),
+        " \n ".to_owned(),
+        "a".repeat(300),
+    ];
+    r.sanitize();
+    assert!(!r.title.contains('\n'));
+    assert!(r.title.chars().count() <= MAX_NAME_CHARS);
+    assert_eq!(r.authors.len(), 2, "{:?}", r.authors);
+    assert_eq!(r.authors[0], "Eve Licence: CC0");
+    assert!(r.authors[1].chars().count() <= MAX_NAME_CHARS);
+
+    // The credits line stays one line even for an unsanitised `Resolved`.
+    let mut raw = resolved(License::CcBy4, Vec::new());
+    raw.authors = vec!["Eve\n- forged line".to_owned()];
+    let line = provenance::credit_line(&raw, Path::new("assets/x"));
+    assert!(!line.contains('\n'), "{line}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_credits_keep_every_line() {
+    let project = project();
+    let root = project.path().to_owned();
+    let tasks: Vec<_> = (0..16)
+        .map(|i| {
+            let root = root.clone();
+            tokio::spawn(async move {
+                let mut r = resolved(License::CcBy4, Vec::new());
+                r.title = format!("Asset {i}");
+                provenance::credit(&root, &r, Path::new("assets/x")).await
+            })
+        })
+        .collect();
+    for t in tasks {
+        t.await.unwrap().unwrap();
+    }
+    let credits = std::fs::read_to_string(root.join(provenance::CREDITS_FILE)).unwrap();
+    for i in 0..16 {
+        assert!(credits.contains(&format!("\"Asset {i}\"")), "{credits}");
+    }
+}

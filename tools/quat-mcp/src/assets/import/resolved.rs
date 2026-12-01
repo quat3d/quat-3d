@@ -77,6 +77,15 @@ impl Origin {
     }
 }
 
+/// A download whose URL is short-lived: the import asks the source for a
+/// fresh one right before fetching (the preview's may have expired).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refresh {
+    /// Sketchfab's signed `/download` URL (about 5 minutes) of model `uid`,
+    /// the glTF zip when `gltf`, else the GLB.
+    Sketchfab { uid: String, gltf: bool },
+}
+
 /// One download (or local file) of an import.
 #[derive(Debug, Clone)]
 pub struct Item {
@@ -92,6 +101,8 @@ pub struct Item {
     pub archive: bool,
     /// MD5 the source publishes (Poly Haven), checked after the download.
     pub md5: Option<String>,
+    /// How to renew a short-lived URL before the download.
+    pub refresh: Option<Refresh>,
 }
 
 impl Item {
@@ -104,6 +115,7 @@ impl Item {
             size: None,
             archive: false,
             md5: None,
+            refresh: None,
         }
     }
 
@@ -116,6 +128,7 @@ impl Item {
             size: None,
             archive: false,
             md5: None,
+            refresh: None,
         }
     }
 

@@ -25,13 +25,7 @@ pub fn check_media(ext: &str, bytes: &[u8]) -> Result<(), String> {
         "png" | "jpg" | "jpeg" => decode_image(ext, bytes),
         "ktx2" => ktx2(bytes),
         "hdr" => radiance(bytes),
-        "exr" => {
-            if bytes.starts_with(&[0x76, 0x2f, 0x31, 0x01]) {
-                Ok(())
-            } else {
-                Err("not an OpenEXR file".to_owned())
-            }
-        }
+        "exr" => exr(bytes),
         "ogg" => signature(bytes, b"OggS", "Ogg"),
         "wav" => {
             if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
@@ -120,6 +114,73 @@ fn radiance(bytes: &[u8]) -> Result<(), String> {
     }
 }
 
+/// `OpenEXR`: the magic number and version, then each part's header
+/// attributes (`name\0type\0size:i32 value`, ending in an empty name)
+/// until `dataWindow` (`box2i`: xMin, yMin, xMax, yMax) gives the size.
+/// A multi-part file has one header per part, ending in an empty header;
+/// every part is checked. Layout: "The `OpenEXR` File Layout",
+/// <https://openexr.com/en/latest/OpenEXRFileLayout.html>.
+fn exr(bytes: &[u8]) -> Result<(), String> {
+    const MULTI_PART: u32 = 0x1000;
+    if bytes.len() < 8 || bytes[..4] != [0x76, 0x2f, 0x31, 0x01] {
+        return Err("not an OpenEXR file".to_owned());
+    }
+    let truncated = || "OpenEXR header is truncated".to_owned();
+    let i32_at = |o: usize| -> Result<i32, String> {
+        bytes
+            .get(o..o + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(i32::from_le_bytes)
+            .ok_or_else(truncated)
+    };
+    let c_str = |o: usize| -> Result<(&[u8], usize), String> {
+        let rest = bytes.get(o..).ok_or_else(truncated)?;
+        let end = rest.iter().position(|&b| b == 0).ok_or_else(truncated)?;
+        Ok((&rest[..end], o + end + 1))
+    };
+    let version = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    let multi_part = version & MULTI_PART != 0;
+    let mut at = 8;
+    let mut parts = 0;
+    loop {
+        let mut window = None;
+        let mut attributes = 0;
+        loop {
+            let (name, next) = c_str(at)?;
+            at = next;
+            if name.is_empty() {
+                break;
+            }
+            let (kind, next) = c_str(at)?;
+            let size = usize::try_from(i32_at(next)?).map_err(|_| truncated())?;
+            let value = next + 4;
+            if bytes.len() < value || bytes.len() - value < size {
+                return Err(truncated());
+            }
+            if name == b"dataWindow" {
+                if kind != b"box2i" || size != 16 {
+                    return Err("OpenEXR dataWindow is not a box2i".to_owned());
+                }
+                let [x0, y0, x1, y1] =
+                    [0, 4, 8, 12].map(|d| i64::from(i32_at(value + d).unwrap_or(0)));
+                window = Some((x1 - x0 + 1, y1 - y0 + 1));
+            }
+            at = value + size;
+            attributes += 1;
+        }
+        if attributes == 0 && multi_part && parts > 0 {
+            return Ok(());
+        }
+        let (w, h) = window.ok_or("OpenEXR header has no dataWindow")?;
+        let edge = |v: i64| u64::try_from(v).unwrap_or(0);
+        edge_check(edge(w), edge(h))?;
+        parts += 1;
+        if !multi_part {
+            return Ok(());
+        }
+    }
+}
+
 /// Lowercase extension of `path`, empty when it has none.
 #[must_use]
 pub fn ext_of(path: &Path) -> String {
@@ -139,6 +200,33 @@ pub(crate) mod tests {
         let mut out = Cursor::new(Vec::new());
         img.write_to(&mut out, image::ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    /// An `OpenEXR` header (no pixel data) with one part per data window.
+    fn exr_header(windows: &[(i32, i32, i32, i32)], multi_part: bool) -> Vec<u8> {
+        let mut out = vec![0x76, 0x2f, 0x31, 0x01];
+        out.extend_from_slice(&(2u32 | if multi_part { 0x1000 } else { 0 }).to_le_bytes());
+        let attr = |out: &mut Vec<u8>, name: &str, kind: &str, value: &[u8]| {
+            out.extend_from_slice(name.as_bytes());
+            out.push(0);
+            out.extend_from_slice(kind.as_bytes());
+            out.push(0);
+            out.extend_from_slice(&i32::try_from(value.len()).unwrap().to_le_bytes());
+            out.extend_from_slice(value);
+        };
+        for &(x0, y0, x1, y1) in windows {
+            attr(&mut out, "compression", "compression", &[0]);
+            let window: Vec<u8> = [x0, y0, x1, y1]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+            attr(&mut out, "dataWindow", "box2i", &window);
+            out.push(0);
+        }
+        if multi_part {
+            out.push(0);
+        }
+        out
     }
 
     #[test]
@@ -169,7 +257,23 @@ pub(crate) mod tests {
         );
         assert!(check_media("hdr", b"#?RADIANCE\n\n-Y 0 +X 1024\n").is_err());
         assert!(check_media("hdr", b"P6 not hdr").is_err());
-        assert!(check_media("exr", &[0x76, 0x2f, 0x31, 0x01, 2, 0, 0, 0]).is_ok());
+        assert!(check_media("exr", &exr_header(&[(0, 0, 2047, 1023)], false)).is_ok());
+        assert!(check_media("exr", &exr_header(&[(-8, -8, 7, 7)], false)).is_ok());
+        let err = check_media("exr", &exr_header(&[(0, 0, 20_000, 99)], false)).unwrap_err();
+        assert!(err.contains("20001x100"), "{err}");
+        assert!(check_media("exr", &exr_header(&[(5, 0, 4, 9)], false)).is_err());
+        assert!(check_media("exr", &exr_header(&[(0, 0, 63, 63), (0, 0, 31, 31)], true)).is_ok());
+        assert!(
+            check_media(
+                "exr",
+                &exr_header(&[(0, 0, 63, 63), (0, 0, 16_384, 1)], true)
+            )
+            .is_err()
+        );
+        let mut cut = exr_header(&[(0, 0, 63, 63)], false);
+        cut.truncate(cut.len() - 12);
+        assert!(check_media("exr", &cut).is_err());
+        assert!(check_media("exr", &[0x76, 0x2f, 0x31, 0x01, 2, 0, 0, 0, 0]).is_err());
         assert!(check_media("exr", b"nope").is_err());
         assert!(check_media("ogg", b"OggS\0\x02").is_ok());
         assert!(check_media("ogg", b"ID3").is_err());

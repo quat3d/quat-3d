@@ -10,22 +10,26 @@ use crate::assets::fake::FakeHttp;
 use crate::assets::import::{LicenseOrigin, Origin, SourceKind};
 use crate::assets::license::License;
 
-fn ctx<'a>(http: &'a FakeHttp, keys: &'a Keys) -> Ctx<'a, FakeHttp> {
+pub(super) fn ctx<'a>(http: &'a FakeHttp, keys: &'a Keys) -> Ctx<'a, FakeHttp> {
     Ctx { http, keys }
 }
 
-fn url_req(url: &str) -> Request {
+pub(super) fn url_req(url: &str) -> Request {
     Request {
         url: Some(url.to_owned()),
         ..Request::default()
     }
 }
 
-async fn resolve_url(http: &FakeHttp, keys: &Keys, url: &str) -> Result<Resolved, ImportError> {
+pub(super) async fn resolve_url(
+    http: &FakeHttp,
+    keys: &Keys,
+    url: &str,
+) -> Result<Resolved, ImportError> {
     resolve(&ctx(http, keys), &url_req(url)).await
 }
 
-fn urls(r: &Resolved) -> Vec<String> {
+pub(super) fn urls(r: &Resolved) -> Vec<String> {
     r.items
         .iter()
         .map(|i| match &i.origin {
@@ -412,74 +416,6 @@ async fn poly_pizza_needs_its_key_and_reads_the_licence() {
     let http = FakeHttp::default().json(api, &pizza("Personal Use"));
     assert!(matches!(
         resolve_url(&http, &keys, page).await,
-        Err(ImportError::License(_))
-    ));
-}
-
-const UID: &str = "0123456789abcdef0123456789abcdef";
-
-fn sketchfab_model(slug: &str, downloadable: bool) -> serde_json::Value {
-    json!({"uid": UID, "name": "Old Oak", "isDownloadable": downloadable,
-           "license": {"slug": slug, "label": "x", "url": "https://creativecommons.org/"},
-           "user": {"username": "oakmaker", "displayName": "Oak Maker"}, "faceCount": 12000})
-}
-
-#[tokio::test]
-async fn sketchfab_downloads_only_redistributable_models_with_a_token() {
-    let info = format!("https://api.sketchfab.com/v3/models/{UID}");
-    let dl = format!("https://api.sketchfab.com/v3/models/{UID}/download");
-    let page = format!("https://sketchfab.com/3d-models/old-oak-{UID}");
-    let downloads = json!({
-        "glb": {"url": "https://media.sketchfab.com/archives/signed/old_oak.glb?sig=1", "size": 1234, "expires": 300},
-        "gltf": {"url": "https://media.sketchfab.com/archives/signed/old_oak.zip?sig=1", "size": 2345, "expires": 300}
-    });
-    let keys = Keys {
-        sketchfab: Some("t0k".to_owned()),
-        ..Keys::default()
-    };
-    let http = FakeHttp::default()
-        .json(&info, &sketchfab_model("by", true))
-        .json(&dl, &downloads)
-        .requires(&dl, "Authorization", "Token t0k");
-
-    let err = resolve_url(&http, &Keys::default(), &page)
-        .await
-        .unwrap_err();
-    assert!(
-        err.to_string().contains("QUAT_MCP_SKETCHFAB_TOKEN"),
-        "{err}"
-    );
-
-    let r = resolve_url(&http, &keys, &page).await.unwrap();
-    assert_eq!(r.license, License::CcBy4);
-    assert_eq!(r.authors, vec!["Oak Maker"]);
-    assert_eq!(
-        urls(&r),
-        vec!["https://media.sketchfab.com/archives/signed/old_oak.glb?sig=1"]
-    );
-    assert_eq!(
-        r.items[0].path.as_deref(),
-        Some(std::path::Path::new("old-oak.glb"))
-    );
-    // The signed download URL is fetched later, without the token.
-    assert!(!http.requested("https://media.sketchfab.com/archives/signed/old_oak.glb?sig=1"));
-
-    let mut req = url_req(&page);
-    req.variant = Some("gltf".to_owned());
-    let r = resolve(&ctx(&http, &keys), &req).await.unwrap();
-    assert!(r.items[0].archive);
-
-    for slug in ["by-nc", "by-nd", "st", "ed"] {
-        let http = FakeHttp::default()
-            .json(&info, &sketchfab_model(slug, true))
-            .json(&dl, &downloads);
-        let err = resolve_url(&http, &keys, &page).await.unwrap_err();
-        assert!(matches!(err, ImportError::License(_)), "{slug}: {err}");
-        assert!(!http.requested(&dl), "{slug}: asked for a download");
-    }
-    let http = FakeHttp::default().json(&info, &sketchfab_model("cc0", false));
-    assert!(matches!(
-        resolve_url(&http, &keys, &page).await,
         Err(ImportError::License(_))
     ));
 }

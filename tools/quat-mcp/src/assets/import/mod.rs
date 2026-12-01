@@ -13,7 +13,7 @@ pub mod provenance;
 mod resolved;
 mod swap;
 
-pub use resolved::{Item, LicenseOrigin, Origin, Resolved, SourceKind};
+pub use resolved::{Item, LicenseOrigin, Origin, Refresh, Resolved, SourceKind};
 pub use swap::check_target;
 
 use std::path::{Path, PathBuf};
@@ -112,6 +112,46 @@ fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> ImportError + '_ {
     move |source| ImportError::Io {
         path: path.display().to_string(),
         source,
+    }
+}
+
+/// Longest title or author name kept from a source (the confirmation
+/// question, provenance and credits quote them).
+pub const MAX_NAME_CHARS: usize = 100;
+/// Most authors kept from a source.
+pub const MAX_AUTHORS: usize = 8;
+
+/// `text` as one line of at most `max` characters: control characters
+/// (newlines included) become spaces, runs of whitespace collapse, and a
+/// longer text ends in `…`. Remote titles and authors pass through it.
+#[must_use]
+pub fn one_line(text: &str, max: usize) -> String {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let line = words.join(" ");
+    if line.chars().count() <= max {
+        return line;
+    }
+    let mut out: String = line.chars().take(max.saturating_sub(1)).collect();
+    out.truncate(out.trim_end().len());
+    out.push('…');
+    out
+}
+
+impl Resolved {
+    /// Makes the source-supplied title and authors safe to quote: one line
+    /// each, clamped, empty authors dropped, at most [`MAX_AUTHORS`].
+    pub fn sanitize(&mut self) {
+        self.title = one_line(&self.title, MAX_NAME_CHARS);
+        let authors = std::mem::take(&mut self.authors);
+        self.authors = authors
+            .iter()
+            .map(|a| one_line(a, MAX_NAME_CHARS))
+            .filter(|a| !a.is_empty())
+            .take(MAX_AUTHORS)
+            .collect();
     }
 }
 

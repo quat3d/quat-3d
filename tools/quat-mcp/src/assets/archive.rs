@@ -152,18 +152,6 @@ pub fn unpack_zip(data: &[u8], dest: &Path, limits: Limits) -> Result<Unpacked, 
                 limit: limits.max_unpacked_bytes,
             });
         }
-        let mut bytes = Vec::new();
-        (&mut entry)
-            .take(budget + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| ArchiveError::Corrupt(format!("{name}: {e}")))?;
-        let len = bytes.len() as u64;
-        if len > budget {
-            return Err(ArchiveError::TooLarge {
-                limit: limits.max_unpacked_bytes,
-            });
-        }
-        budget -= len;
         let path = dest.join(&rel);
         let io = |source| ArchiveError::Io {
             path: path.display().to_string(),
@@ -175,10 +163,17 @@ pub fn unpack_zip(data: &[u8], dest: &Path, limits: Limits) -> Result<Unpacked, 
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(io)?;
         }
-        std::fs::write(&path, &bytes).map_err(|e| ArchiveError::Io {
-            path: path.display().to_string(),
-            source: e,
-        })?;
+        // Streamed to the file: at most `budget + 1` bytes are read, and
+        // memory stays at the copy buffer however large the entry is.
+        let mut file = std::fs::File::create(&path).map_err(io)?;
+        let len = std::io::copy(&mut (&mut entry).take(budget + 1), &mut file)
+            .map_err(|e| ArchiveError::Corrupt(format!("{name}: {e}")))?;
+        if len > budget {
+            return Err(ArchiveError::TooLarge {
+                limit: limits.max_unpacked_bytes,
+            });
+        }
+        budget -= len;
         out.bytes += len;
         out.files.push(rel);
     }

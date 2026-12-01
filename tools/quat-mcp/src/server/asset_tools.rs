@@ -112,9 +112,21 @@ pub(super) fn import_error(tool: &str, e: &ImportError) -> CallToolResult {
             "\nHint: the source cannot be reached from this machine (offline, or blocked by a \
              proxy or firewall). A file downloaded in the browser can be imported with `path`."
         }
-        ImportError::Http(HttpError::Status { status: 401 | 403, .. }) => {
+        ImportError::Http(HttpError::Status {
+            status: 401 | 403,
+            url,
+        }) if [sketchfab::API, polypizza::API]
+            .iter()
+            .any(|api| url.starts_with(api)) =>
+        {
             "\nHint: the source refused the request: check the API key or token quat-mcp was \
              started with."
+        }
+        ImportError::Http(HttpError::Status {
+            status: 401 | 403, ..
+        }) => {
+            "\nHint: the download server refused the file. Download links can expire or be \
+             withdrawn: call asset_import with `preview: true` again for a fresh plan."
         }
         _ => "",
     };
@@ -245,3 +257,30 @@ pub(super) const POLICIES: &[Policy] = &[
     // `overwrite: true` replaces a downloaded model's files.
     destroy("asset_fetch", "Download from Poly Haven", Asset, true).open_world(),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hint_of(url: &str, status: u16) -> String {
+        let e = ImportError::Http(HttpError::Status {
+            url: url.to_owned(),
+            status,
+        });
+        import_error("asset_import", &e).content[0]
+            .as_text()
+            .unwrap()
+            .text
+            .clone()
+    }
+
+    #[test]
+    fn refused_downloads_and_refused_keys_get_different_hints() {
+        let api = format!("{}/models/x/download", sketchfab::API);
+        assert!(hint_of(&api, 401).contains("API key or token"));
+        let signed = "https://media.sketchfab.com/archives/signed/a.glb?sig=1";
+        let text = hint_of(signed, 403);
+        assert!(text.contains("preview: true"), "{text}");
+        assert!(!text.contains("API key"), "{text}");
+    }
+}

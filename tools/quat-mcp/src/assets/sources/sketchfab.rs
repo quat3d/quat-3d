@@ -22,7 +22,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{Ctx, Request, Source, check_url, get_json, host_is, not_found, segments};
 use crate::assets::http::{Http, UrlPolicy};
-use crate::assets::import::{ImportError, Item, LicenseOrigin, Resolved, SourceKind, slug};
+use crate::assets::import::{
+    ImportError, Item, LicenseOrigin, Origin, Refresh, Resolved, SourceKind, slug,
+};
 use crate::assets::license::License;
 
 pub const API: &str = "https://api.sketchfab.com/v3";
@@ -148,48 +150,22 @@ impl Source for Sketchfab {
             })
             .unwrap_or_default();
         let license = License::parse(&stated).map_err(|r| ImportError::License(r.to_string()))?;
-        let token = ctx
-            .keys
-            .sketchfab
-            .as_deref()
-            .filter(|t| !t.is_empty())
-            .ok_or_else(|| {
-                ImportError::Source(
-                    "Sketchfab downloads need your API token: copy it from \
-                 https://sketchfab.com/settings/password and set QUAT_MCP_SKETCHFAB_TOKEN (or \
-                 --sketchfab-token) where quat-mcp starts"
-                        .to_owned(),
-                )
-            })?;
-        let auth = format!("Token {token}");
-        let download: Download = get_json(
-            ctx.http,
-            &format!("{API}/models/{id}/download"),
-            Some(("Authorization", &auth)),
-        )
-        .await?;
         let want_gltf = req
             .variant
             .as_deref()
             .is_some_and(|v| v.eq_ignore_ascii_case("gltf"));
-        let (archive, is_zip) = match (want_gltf, download.glb, download.gltf) {
-            (false, Some(glb), _) | (true, Some(glb), None) => (glb, false),
-            (_, _, Some(gltf)) => (gltf, true),
-            (_, None, None) => {
-                return Err(ImportError::Source(format!(
-                    "Sketchfab offers no glTF or GLB download of `{id}`"
-                )));
-            }
-        };
-        let policy = UrlPolicy::public_https();
-        let url = check_url(&policy, &archive.url)?;
+        let (url, size, is_zip) = download(ctx, id, want_gltf).await?;
         let title = if model.name.is_empty() {
             id.to_owned()
         } else {
             model.name.clone()
         };
         let mut item = Item::url(url);
-        item.size = archive.size;
+        item.size = size;
+        item.refresh = Some(Refresh::Sketchfab {
+            uid: id.to_owned(),
+            gltf: is_zip,
+        });
         item = if is_zip {
             item.zip()
         } else {
@@ -216,6 +192,70 @@ impl Source for Sketchfab {
             title,
         })
     }
+}
+
+/// A signed download URL of model `uid`: the GLB, or the glTF zip when
+/// `want_gltf` (or when no GLB is offered). Returns the checked URL, its
+/// announced size and whether it is the zip. Signed URLs expire after
+/// minutes, so [`refresh`] asks again at import time.
+async fn download<H: Http>(
+    ctx: &Ctx<'_, H>,
+    uid: &str,
+    want_gltf: bool,
+) -> Result<(String, Option<u64>, bool), ImportError> {
+    let token = ctx
+        .keys
+        .sketchfab
+        .as_deref()
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| {
+            ImportError::Source(
+                "Sketchfab downloads need your API token: copy it from \
+                 https://sketchfab.com/settings/password and set QUAT_MCP_SKETCHFAB_TOKEN (or \
+                 --sketchfab-token) where quat-mcp starts"
+                    .to_owned(),
+            )
+        })?;
+    let auth = format!("Token {token}");
+    let download: Download = get_json(
+        ctx.http,
+        &format!("{API}/models/{uid}/download"),
+        Some(("Authorization", &auth)),
+    )
+    .await?;
+    let (archive, is_zip) = match (want_gltf, download.glb, download.gltf) {
+        (false, Some(glb), _) | (true, Some(glb), None) => (glb, false),
+        (_, _, Some(gltf)) => (gltf, true),
+        (_, None, None) => {
+            return Err(ImportError::Source(format!(
+                "Sketchfab offers no glTF or GLB download of `{uid}`"
+            )));
+        }
+    };
+    let url = check_url(&UrlPolicy::public_https(), &archive.url)?;
+    Ok((url, archive.size, is_zip))
+}
+
+/// Renews `item`'s signed URL (see [`Refresh::Sketchfab`]) right before the
+/// import downloads it.
+///
+/// # Errors
+/// The API's errors; a model that no longer offers the previewed format.
+pub async fn refresh<H: Http>(
+    ctx: &Ctx<'_, H>,
+    item: &mut Item,
+    uid: &str,
+    gltf: bool,
+) -> Result<(), ImportError> {
+    let (url, size, is_zip) = download(ctx, uid, gltf).await?;
+    if is_zip != gltf {
+        return Err(ImportError::Source(format!(
+            "Sketchfab no longer offers the previewed format of `{uid}`; preview it again"
+        )));
+    }
+    item.origin = Origin::Url(url);
+    item.size = size;
+    Ok(())
 }
 
 /// Downloadable models matching `query`, at most `limit`.
