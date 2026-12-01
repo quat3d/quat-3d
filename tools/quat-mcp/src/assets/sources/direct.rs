@@ -1,8 +1,11 @@
 //! Imports that name a file rather than a source's asset page: a direct
 //! https URL on any public host, or a local file (a zip the user downloaded,
-//! for example from itch.io). The licence must be declared (`license`),
-//! except for local files of the all-CC0 sources (`source: "kaykit"`,
-//! `"kenney"`, `"quaternius"`), whose licence is known.
+//! for example from itch.io). The licence must be declared (`license`).
+//! A local file marked as a pack of an all-CC0 creator (`source: "kaykit"`,
+//! `"kenney"`, `"quaternius"`) defaults to that creator's usual licence, but
+//! it stays *declared*: nothing proves the file is that creator's pack, so
+//! provenance and the confirmation question never present it as stated by
+//! the source.
 
 use std::path::Path;
 
@@ -63,7 +66,7 @@ pub fn url(url: &Url, req: &Request) -> Result<Resolved, ImportError> {
     })
 }
 
-/// The licence and page of a local pack from a known all-CC0 source.
+/// The author and page of a local pack from a known all-CC0 creator.
 fn known_local(kind: SourceKind) -> Option<(&'static str, &'static str)> {
     match kind {
         SourceKind::KayKit => Some(("Kay Lousberg (KayKit)", "https://kaylousberg.itch.io/")),
@@ -76,7 +79,8 @@ fn known_local(kind: SourceKind) -> Option<(&'static str, &'static str)> {
 /// A local file.
 ///
 /// # Errors
-/// No or a refused declared licence (unless `source` is a known CC0 one).
+/// No or a refused declared licence (unless `source` is a known CC0
+/// creator, whose usual licence is then declared).
 pub fn local(path: &Path, req: &Request) -> Result<Resolved, ImportError> {
     let name = path
         .file_name()
@@ -84,29 +88,17 @@ pub fn local(path: &Path, req: &Request) -> Result<Resolved, ImportError> {
         .ok_or_else(|| ImportError::Source(format!("`{}` has no file name", path.display())))?
         .to_owned();
     let known = req.source.and_then(|k| known_local(k).map(|v| (k, v)));
-    let (source, license, origin, authors, page) = match (known, &req.license) {
-        // A declared licence wins: the user knows better than the default.
-        (Some((kind, (author, page))), None) => (
-            kind,
-            License::Cc0,
-            LicenseOrigin::Source,
-            vec![author.to_owned()],
-            Some(page.to_owned()),
-        ),
-        (known, _) => (
-            known.map_or(SourceKind::Local, |(k, _)| k),
-            declared(req, "a local file")?,
-            LicenseOrigin::Declared,
-            known
-                .map(|(_, (a, _))| vec![a.to_owned()])
-                .unwrap_or_default(),
-            known.map(|(_, (_, p))| p.to_owned()),
-        ),
+    // A declared licence wins over the creator's usual one.
+    let license = match (known, &req.license) {
+        (Some(_), None) => License::Cc0,
+        _ => declared(req, "a local file")?,
     };
+    let source = known.map_or(SourceKind::Local, |(k, _)| k);
     let mut notes = Vec::new();
-    if origin == LicenseOrigin::Source {
+    if known.is_some() && req.license.is_none() {
         notes.push(format!(
-            "{} packs are CC0; the licence was not read from the file",
+            "{} packs are usually CC0, so CC0 is declared for this file; the licence was not \
+             read from the file",
             source.name()
         ));
     }
@@ -114,10 +106,12 @@ pub fn local(path: &Path, req: &Request) -> Result<Resolved, ImportError> {
         source,
         id: stem_slug(&name),
         title: name,
-        page_url: page,
-        authors,
+        page_url: known.map(|(_, (_, page))| page.to_owned()),
+        authors: known
+            .map(|(_, (author, _))| vec![author.to_owned()])
+            .unwrap_or_default(),
         license,
-        license_origin: origin,
+        license_origin: LicenseOrigin::Declared,
         items: vec![Item::file(path)],
         notes,
     })

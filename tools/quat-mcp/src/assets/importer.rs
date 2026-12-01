@@ -121,7 +121,7 @@ impl<H: Http> Importer<H> {
     pub async fn preview(&self, args: &PreviewArgs) -> Result<Preview, ImportError> {
         let mut request = args.request.clone();
         if let Some(path) = &request.path {
-            request.path = Some(self.local_path(path));
+            request.path = Some(self.local_file(path).await?);
         }
         let ctx = Ctx {
             http: &self.http,
@@ -130,7 +130,13 @@ impl<H: Http> Importer<H> {
         let resolved = sources::resolve(&ctx, &request).await?;
         let dest = import::destination(args.dest.as_deref(), &resolved)?;
         let details = import::plan(&resolved, &dest);
-        let exists = self.config.project_root.join(&dest).exists();
+        let target = self.config.project_root.join(&dest);
+        // Refused before anyone is asked; `run` checks again.
+        match import::check_target(&target, &dest, args.overwrite) {
+            Ok(()) | Err(ImportError::Exists { .. }) => {}
+            Err(e) => return Err(e),
+        }
+        let exists = target.exists();
         let id = self.issue();
         let preview = Preview {
             plan: id.clone(),
@@ -188,13 +194,31 @@ impl<H: Http> Importer<H> {
         .await
     }
 
-    /// A relative local path is relative to the project root.
-    fn local_path(&self, path: &Path) -> PathBuf {
-        if path.is_absolute() {
+    /// The canonical form of a local `path` (relative to the project root
+    /// when relative), refused unless it lies under an import root. `run`
+    /// checks again when it reads the file.
+    async fn local_file(&self, path: &Path) -> Result<PathBuf, ImportError> {
+        let joined = if path.is_absolute() {
             path.to_owned()
         } else {
             self.config.project_root.join(path)
+        };
+        let canonical =
+            tokio::fs::canonicalize(&joined)
+                .await
+                .map_err(|source| ImportError::Io {
+                    path: path.display().to_string(),
+                    source,
+                })?;
+        if !self
+            .config
+            .local_roots
+            .iter()
+            .any(|r| canonical.starts_with(r))
+        {
+            return Err(ImportError::LocalNotAllowed(path.display().to_string()));
         }
+        Ok(canonical)
     }
 
     fn issue(&self) -> String {

@@ -11,8 +11,10 @@
 
 pub mod provenance;
 mod resolved;
+mod swap;
 
 pub use resolved::{Item, LicenseOrigin, Origin, Resolved, SourceKind};
+pub use swap::check_target;
 
 use std::path::{Path, PathBuf};
 
@@ -61,6 +63,11 @@ pub enum ImportError {
          another `dest`"
     )]
     Exists { dest: String },
+    #[error(
+        "{dest} already exists and is not an earlier asset_import (it has no provenance.json \
+         written by quat-mcp), so it is never replaced; choose another `dest`"
+    )]
+    NotAnImport { dest: String },
     #[error("`{file}` failed validation: {reason}")]
     Invalid { file: String, reason: String },
     #[error(
@@ -166,6 +173,9 @@ pub struct Plan {
     pub license: &'static str,
     pub license_url: &'static str,
     pub license_origin: LicenseOrigin,
+    /// Every download is a local file (a declared licence was not read
+    /// from it).
+    pub local: bool,
     /// Credits are required (attribution licence).
     pub attribution: bool,
     pub dest: String,
@@ -194,6 +204,7 @@ pub fn plan(r: &Resolved, dest: &Path) -> Plan {
         license: r.license.spdx(),
         license_url: r.license.url(),
         license_origin: r.license_origin,
+        local: r.items.iter().all(|i| matches!(i.origin, Origin::File(_))),
         attribution: r.license.requires_attribution(),
         dest: slash_path(dest),
         downloads: r.items.iter().map(|i| i.origin.label()).collect(),
@@ -248,11 +259,7 @@ pub async fn run<H: Http>(
         return Err(ImportError::NoAssetsDir(root.display().to_string()));
     }
     let target = root.join(dest);
-    if target.exists() && !opts.overwrite {
-        return Err(ImportError::Exists {
-            dest: slash_path(dest),
-        });
-    }
+    check_target(&target, dest, opts.overwrite)?;
     let parent = target.parent().unwrap_or(root).to_owned();
     tokio::fs::create_dir_all(&parent)
         .await
@@ -282,31 +289,37 @@ pub async fn run<H: Http>(
 
     let staged = staging.path().to_owned();
     let limits = opts.limits;
-    let landed = tokio::task::spawn_blocking(move || land(&staged, fetched, limits))
-        .await
-        .map_err(|e| ImportError::Io {
-            path: "import".to_owned(),
-            source: std::io::Error::other(e.to_string()),
-        })??;
+    let landed = blocking(move || land(&staged, fetched, limits)).await?;
 
     provenance::write(staging.path(), r, dest, &landed.records).await?;
 
+    // Checked again right before the swap: the destination may have
+    // changed since the start of the download.
+    check_target(&target, dest, opts.overwrite)?;
     let kept = staging.keep();
-    if target.exists() {
-        tokio::fs::remove_dir_all(&target)
-            .await
-            .map_err(io_err(&target))?;
-    }
-    if let Err(e) = tokio::fs::rename(&kept, &target).await {
-        let _ = tokio::fs::remove_dir_all(&kept).await;
-        return Err(io_err(&target)(e));
-    }
-    // After the files are in place: a failed import leaves no credit.
+    let swap_target = target.clone();
+    let swap =
+        blocking(move || swap::swap_in(&kept, &swap_target, &|a, b| std::fs::rename(a, b))).await?;
+    // After the files are in place, so a failed import leaves no credit; a
+    // failed credit undoes the import (the earlier one comes back).
     let credits = if r.license.requires_attribution() {
-        provenance::credit(root, r, dest).await?
+        match provenance::credit(root, r, dest).await {
+            Ok(line) => line,
+            Err(e) => {
+                if let Err(undo) = blocking(move || swap.rollback()).await {
+                    tracing::error!("asset_import: rollback after a failed credit: {undo}");
+                }
+                return Err(e);
+            }
+        }
     } else {
         None
     };
+    blocking(move || {
+        swap.commit();
+        Ok(())
+    })
+    .await?;
 
     let rel = |p: &Path| slash_path(&dest.join(p));
     let mut models: Vec<String> = landed.models.iter().map(|p| rel(p)).collect();
@@ -327,6 +340,18 @@ pub async fn run<H: Http>(
         other_models: landed.other_models,
         notes: r.notes.clone(),
     })
+}
+
+/// Runs blocking filesystem work off the async runtime.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, ImportError> + Send + 'static,
+) -> Result<T, ImportError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| ImportError::Io {
+            path: "import".to_owned(),
+            source: std::io::Error::other(e.to_string()),
+        })?
 }
 
 /// One item's bytes: downloaded within `budget` (and its announced size),

@@ -24,6 +24,24 @@ fn json_result(value: &impl serde::Serialize) -> CallToolResult {
     )])
 }
 
+const PLAN_ALONE: &str = "asset_import: pass either `plan` alone (to import a preview) or the \
+     asset with `preview: true`, not both";
+
+/// Calls refused before the confirmation gate, so the user is never asked
+/// about a call that cannot run: `asset_import` with `plan` and an asset or
+/// `preview`.
+pub(super) fn refuse_before_confirm(tool: &str, args: Option<&JsonObject>) -> Option<CallToolResult> {
+    if tool != "asset_import" {
+        return None;
+    }
+    let args = args?;
+    let set = |k: &str| args.get(k).is_some_and(|v| !v.is_null());
+    let mixed = set("plan")
+        && (["url", "path", "source", "id"].iter().any(|k| set(k))
+            || args.get("preview").and_then(serde_json::Value::as_bool) == Some(true));
+    mixed.then(|| invalid_input(PLAN_ALONE.to_owned()))
+}
+
 impl QuatServer {
     /// Template variables for a confirmation question beyond the call's
     /// arguments: for `asset_import {plan}`, the plan (`_plan`).
@@ -57,11 +75,7 @@ impl QuatServer {
         let names_asset = p.url.is_some() || p.path.is_some() || p.source.is_some() || p.id.is_some();
         if let Some(plan) = &p.plan {
             if names_asset || p.preview == Some(true) {
-                return invalid_input(
-                    "asset_import: pass either `plan` alone (to import a preview) or the asset \
-                     with `preview: true`, not both"
-                        .to_owned(),
-                );
+                return invalid_input(PLAN_ALONE.to_owned());
             }
             return match importer.import(plan).await {
                 Ok(report) => json_result(&report),

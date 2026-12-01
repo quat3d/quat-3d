@@ -137,7 +137,7 @@ async fn direct_urls_need_a_declared_licence() {
 }
 
 #[test]
-fn local_packs_of_cc0_sources_know_their_licence() {
+fn local_packs_of_cc0_creators_declare_their_usual_licence() {
     let req = Request {
         path: Some("/home/me/Downloads/KayKit_Forest_Nature_Pack_1.0_FREE.zip".into()),
         source: Some(SourceKind::KayKit),
@@ -146,7 +146,24 @@ fn local_packs_of_cc0_sources_know_their_licence() {
     let r = direct::local(req.path.as_deref().unwrap(), &req).unwrap();
     assert_eq!(r.source, SourceKind::KayKit);
     assert_eq!(r.license, License::Cc0);
+    // Nothing proves the file is a KayKit pack: the licence is declared.
+    assert_eq!(r.license_origin, LicenseOrigin::Declared);
+    assert!(
+        r.notes[0].contains("not read from the file"),
+        "{:?}",
+        r.notes
+    );
     assert_eq!(r.id, "kaykit_forest_nature_pack_1-0_free");
+
+    // A licence the user declares replaces the default.
+    let by = Request {
+        license: Some("CC-BY-4.0".to_owned()),
+        ..req.clone()
+    };
+    let r = direct::local(by.path.as_deref().unwrap(), &by).unwrap();
+    assert_eq!(r.license, License::CcBy4);
+    assert_eq!(r.license_origin, LicenseOrigin::Declared);
+    assert!(r.notes.is_empty());
 
     let plain = Request {
         path: req.path.clone(),

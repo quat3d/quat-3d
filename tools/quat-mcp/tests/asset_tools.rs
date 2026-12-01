@@ -255,6 +255,10 @@ async fn asset_import_previews_then_imports_after_confirmation() {
     let question = text(&r);
     assert!(question.contains("CC0-1.0"), "{question}");
     assert!(
+        question.contains("as declared; not read from the file"),
+        "{question}"
+    );
+    assert!(
         question.contains("assets/imported/kaykit/kaykit_forest"),
         "{question}"
     );
@@ -288,14 +292,7 @@ async fn asset_import_previews_then_imports_after_confirmation() {
         json!({"path": outside.path().join("x.zip"), "source": "kaykit", "preview": true}),
     )
     .await;
-    // Resolved, but reading it is refused at import.
-    let plan: Value = serde_json::from_str(&text(&r)).unwrap();
-    let r = call(
-        &client,
-        "asset_import",
-        json!({"plan": plan["plan"], "confirm": true}),
-    )
-    .await;
+    // Refused before any question is asked.
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("not inside a directory"), "{}", text(&r));
 }

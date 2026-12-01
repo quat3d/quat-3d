@@ -169,6 +169,116 @@ async fn an_existing_import_is_not_replaced_without_overwrite() {
     assert!(matches!(err, ImportError::Exists { .. }), "{err}");
 }
 
+fn names(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    out.sort();
+    out
+}
+
+#[tokio::test]
+async fn overwrite_replaces_an_earlier_import() {
+    const NEW_URL: &str = "https://kenney.nl/media/kenney_nature-kit-2.zip";
+    let project = project();
+    let http = FakeHttp::default()
+        .with(ZIP_URL, pack_zip())
+        .with(NEW_URL, zip_of(&[("grass.png", &png(2, 2))]));
+    let r = resolved(License::Cc0, vec![url_item(ZIP_URL)]);
+    import(&http, project.path(), &r, &options()).await.unwrap();
+    let r2 = resolved(License::Cc0, vec![url_item(NEW_URL)]);
+    let opts = ImportOptions {
+        overwrite: true,
+        ..options()
+    };
+    let report = import(&http, project.path(), &r2, &opts).await.unwrap();
+    assert_eq!(report.textures, 1);
+    let dest = project.path().join("assets/imported/kenney/nature-kit");
+    assert_eq!(
+        names(&dest),
+        ["LICENSE.md", "grass.png", "provenance.json"],
+        "the old files are gone"
+    );
+    // No staging or backup directory is left beside it.
+    assert_eq!(names(dest.parent().unwrap()), ["nature-kit"]);
+}
+
+#[tokio::test]
+async fn overwrite_never_replaces_a_folder_that_is_not_an_import() {
+    let project = project();
+    let scenes = project.path().join("assets/scenes");
+    std::fs::create_dir_all(&scenes).unwrap();
+    std::fs::write(scenes.join("main.json"), "{}").unwrap();
+    let http = FakeHttp::default().with(ZIP_URL, pack_zip());
+    let r = resolved(License::Cc0, vec![url_item(ZIP_URL)]);
+    let opts = ImportOptions {
+        overwrite: true,
+        ..options()
+    };
+    for dest in ["assets/scenes", "assets"] {
+        let err = match destination(Some(dest), &r) {
+            Ok(d) => run(&http, project.path(), &r, &d, &opts).await.unwrap_err(),
+            Err(e) => e,
+        };
+        assert!(
+            matches!(
+                err,
+                ImportError::NotAnImport { .. } | ImportError::BadDestination { .. }
+            ),
+            "{dest}: {err}"
+        );
+    }
+    assert_eq!(names(&scenes), ["main.json"]);
+    assert!(http.requests().is_empty(), "nothing downloaded");
+    // The folder holding every import is not an import either.
+    import(&http, project.path(), &r, &options()).await.unwrap();
+    let d = destination(Some("assets/imported"), &r).unwrap();
+    let err = run(&http, project.path(), &r, &d, &opts).await.unwrap_err();
+    assert!(matches!(err, ImportError::NotAnImport { .. }), "{err}");
+}
+
+#[tokio::test]
+async fn a_failed_credit_rolls_the_import_back() {
+    let project = project();
+    let http = FakeHttp::default().with(ZIP_URL, pack_zip());
+    // An earlier CC0 import of the same destination.
+    import(
+        &http,
+        project.path(),
+        &resolved(License::Cc0, vec![url_item(ZIP_URL)]),
+        &options(),
+    )
+    .await
+    .unwrap();
+    let dest = project.path().join("assets/imported/kenney/nature-kit");
+    let before = names(&dest);
+    // CREDITS.md cannot be read: a directory stands in its place.
+    std::fs::create_dir(project.path().join(provenance::CREDITS_FILE)).unwrap();
+    let opts = ImportOptions {
+        overwrite: true,
+        ..options()
+    };
+    let r = resolved(License::CcBy4, vec![url_item(ZIP_URL)]);
+    let err = import(&http, project.path(), &r, &opts).await.unwrap_err();
+    assert!(matches!(err, ImportError::Io { .. }), "{err}");
+    // The earlier import is back, unchanged, with nothing beside it.
+    assert_eq!(names(&dest), before);
+    let prov = std::fs::read_to_string(dest.join("provenance.json")).unwrap();
+    assert!(prov.contains("CC0-1.0"), "{prov}");
+    assert_eq!(names(dest.parent().unwrap()), ["nature-kit"]);
+
+    // A fresh destination rolls back to nothing.
+    let d = destination(Some("assets/models/kit"), &r).unwrap();
+    run(&http, project.path(), &r, &d, &options())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        names(&project.path().join("assets/models")),
+        Vec::<String>::new()
+    );
+}
+
 /// Every refusal leaves nothing in the project (no destination, no staging
 /// directory, no credits).
 async fn refused(http: &FakeHttp, r: &Resolved, opts: &ImportOptions) -> ImportError {
