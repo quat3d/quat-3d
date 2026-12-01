@@ -302,6 +302,16 @@ struct ModelNode {
     glm::vec3   rest_scale{1.0F};
 };
 
+// Morph-target weights of the entity's mesh (glTF 2.0 3.7.2.2): one per
+// target of MeshRenderer::mesh. A spawned glTF primitive whose mesh has
+// targets gets it, from its node's (else its mesh's) default weights; clips
+// with weights channels drive it through the model root's Animator (#302).
+// The morph compute pass blends the targets by these, before skinning.
+// Weights past the mesh's target count are ignored, missing ones are 0.
+struct MorphWeights {
+    std::vector<float> weights;
+};
+
 // Foot placement for a skinned, animated entity: legs reach the ground
 // (physics raycasts, else the terrain height) and the pelvis lowers to the
 // lower foot. Put it on a skinned entity, or on the model's root (the entity

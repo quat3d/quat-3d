@@ -25,9 +25,12 @@ namespace {
                         rtm::vector_set(p.scale.x, p.scale.y, p.scale.z));
 }
 
-// Every channel drives a joint of `skeleton` (the raw keys are redundant).
+// Every channel drives a joint's transform of `skeleton` (the raw keys are
+// redundant). Morph weights are not compressed: a clip with them keeps its
+// raw keys.
 [[nodiscard]] bool covered_by(const AnimClipAsset& clip, const SkeletonAsset& skeleton) {
     for (const AnimChannel& ch : clip.channels) {
+        if (ch.path == AnimPath::weights) return false;
         const bool found = std::any_of(skeleton.joints.begin(), skeleton.joints.end(),
                                        [&](const Joint& j) { return j.node == ch.target_node; });
         if (!found) return false;
