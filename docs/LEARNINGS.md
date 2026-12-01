@@ -141,6 +141,12 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Build and CI
 
+- **A macOS-only red in the merge queue on a PR that skipped macOS** (#349's PR tier) means `scripts/ci-changes.sh`'s `macos` path list missed something (extend it), or the PR needed `ci:full`. The tier trades macOS compile coverage of renderer and gameplay code for runner capacity: Apple clang/libc++ and `uint64_t` vs `unsigned long` differences break only there.
+- **A cache verifier must cover everything the consumer uses** (#349). The sccache action puts its whole tool-cache directory on PATH, so checking only the binary's digest left room for a shim.
+- **Shared tool caches are saved only by default-branch pushes** (#348). PR and merge-queue cache scopes are private to their ref, so a cache saved from a PR helps nobody else. To demo a master-only cache from a PR, push a temporary "PR saves too" commit and revert it in the next push.
+- **apt caching:** `_apt` cannot read `/home/runner`, and docker-clean style hooks empty `/var/cache/apt/archives`. Point `Dir::Cache::Archives` at a separate directory (e.g. `/var/cache/apt/quat-archives`) created before the restore and handed to `_apt` (#348).
+- **After caching downloads, grep the warm run's log for every `releases/download`** (#348). vcpkg itself fetches the CMake it needs from GitHub releases during configure, which stayed invisible until the other tools stopped downloading.
+
 - **A PR that conflicts with its base gets no `pull_request` CI run** (#87).
   GitHub cannot build the merge commit, so it skips the workflow without
   showing a failure. → When a push starts no run, check the PR's
