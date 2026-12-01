@@ -319,7 +319,13 @@ for row in "${SCENE_TABLE[@]}"; do
     # night sky (not exact black), and the dusk row is not blown out by its
     # lamps and emitters.
     case "$name" in
-      night) check_args+=(--min-ground-luma 2) ;;
+      # #343: the night's clouds are lit by the night sky, not black holes
+      # (2nd-percentile luma of the top 40 % of the rows: master 9.9, 1.0 with
+      # black clouds); calibrated in tests/scripts/check_capture_test.py.
+      night) check_args+=(--min-ground-luma 2 --min-sky-low-luma 4) ;;
+      # #343: the overcast deck is closed (open blue sky in the top 40 % of
+      # the rows: master 32 %, 33e63410 23 %).
+      clouds-overcast) check_args+=(--max-blue-sky-share 0.10) ;;
       # Thresholds calibrated in tests/scripts/check_capture_test.py against
       # the frames #166 reported (keep in sync).
       # #211 / #214: at twilight the showcase's emissive cube (a ~1 500 cd/m²

@@ -82,6 +82,9 @@ HORIZON_COLUMNS = 48      # ...in this many columns across the frame
 GLOW_CORE_DROP = 25       # --glow-box: the emitter is the pixels this close to the peak
 REFERENCE_WIDTH = 640.0   # --glow-box ring radii are in pixels at this width
 GLARE_LEVEL = 200         # --max-glare: a glow-box pixel at least this bright is glare
+SKY_SHARE = 0.4           # --max-blue-sky-share / --min-sky-low-luma: the top share of the rows
+BLUE_SKY_MIN = 60         # ...a pixel whose blue exceeds its red by this is open blue sky
+SKY_LOW_PERCENTILE = 2.0  # --min-sky-low-luma: this percentile of the sky rows' luma
 
 
 def largest_black_rectangle(width, height, data):
@@ -258,10 +261,30 @@ def near_white_share(width, height, data, region):
     return hits / total if total else 0.0
 
 
+def sky_rows(width, height):
+    """Byte offsets of the pixels of the top SKY_SHARE of the rows."""
+    return range(0, max(1, int(height * SKY_SHARE)) * width * 3, 3)
+
+
+def blue_sky_share(width, height, data):
+    """Share of the sky rows' pixels that are open blue sky (see
+    --max-blue-sky-share)."""
+    rows = sky_rows(width, height)
+    blue = sum(1 for i in rows if data[i + 2] - data[i] > BLUE_SKY_MIN)
+    return blue / len(rows)
+
+
+def sky_low_luma(width, height, data):
+    """The SKY_LOW_PERCENTILE-th percentile of the sky rows' luma (see
+    --min-sky-low-luma)."""
+    lumas = sorted(pixel_luma(data, i) for i in sky_rows(width, height))
+    return lumas[min(len(lumas) - 1, int(len(lumas) * SKY_LOW_PERCENTILE / 100.0))]
+
+
 def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
           max_ground_luma=None, glow_box=None, min_glow_peak=None, min_halo=None,
           min_mean_luma=None, max_mean_luma=None, max_glare=None, near_white=None,
-          max_horizon_step=None):
+          max_horizon_step=None, max_blue_sky_share=None, min_sky_low_luma=None):
     area, box = largest_black_rectangle(width, height, data)
     if area > MAX_BLACK_SHARE * width * height:
         x0, y0, x1, y1 = box
@@ -308,6 +331,17 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
         if step > max_horizon_step:
             return (f"the sky just above the horizon brightens by {step:.1f} luma levels "
                     f"(> {max_horizon_step:g}): a band over the horizon")
+    if max_blue_sky_share is not None:
+        share = blue_sky_share(width, height, data)
+        if share > max_blue_sky_share:
+            return (f"{100.0 * share:.1f}% of the top {int(SKY_SHARE * 100)}% of the rows is "
+                    f"open blue sky (> {100.0 * max_blue_sky_share:g}%): the deck is not closed")
+    if min_sky_low_luma is not None:
+        luma = sky_low_luma(width, height, data)
+        if luma < min_sky_low_luma:
+            return (f"the darkest {SKY_LOW_PERCENTILE:g}% of the top {int(SKY_SHARE * 100)}% "
+                    f"of the rows reach luma {luma:.1f} (< {min_sky_low_luma:g}): "
+                    "black holes in the sky (unlit clouds?)")
     if near_white is not None:
         share = near_white_share(width, height, data, near_white)
         if share < near_white[4]:
@@ -387,6 +421,12 @@ def main():
                         help="at most this fraction of the pixels may be clipped to white")
     parser.add_argument("--max-horizon-step", type=float, default=None,
                         help="the sky above the land's far edge may brighten by at most this")
+    parser.add_argument("--max-blue-sky-share", type=float, default=None,
+                        help="fail if more than this share of the top rows is open blue sky "
+                             "(blue - red > 60): an overcast row")
+    parser.add_argument("--min-sky-low-luma", type=float, default=None,
+                        help="fail if the 2nd-percentile luma of the top rows is below this: "
+                             "black (unlit) clouds in a night sky")
     parser.add_argument("--near-white", type=parse_region, metavar="X0,Y0,X1,Y1,SHARE",
                         help="region (fractions) that must hold at least SHARE near-white pixels")
     parser.add_argument("input")
@@ -412,7 +452,7 @@ def main():
     reason = check(width, height, data, args.editor, args.min_ground_luma, args.max_clipped,
                    args.max_ground_luma, glow_box, args.min_glow_peak, args.min_halo,
                    args.min_mean_luma, args.max_mean_luma, args.max_glare, args.near_white,
-                   args.max_horizon_step)
+                   args.max_horizon_step, args.max_blue_sky_share, args.min_sky_low_luma)
     if reason is not None:
         print(f"check_capture: {args.input}: {reason}", file=sys.stderr)
         return 1
