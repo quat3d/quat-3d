@@ -120,12 +120,15 @@ TEST(WeatherFrame, WithWeatherTheCloudsFollowItAndStayAnchored) {
     r::CloudSettings settings;
     w::WeatherState state;
     state.cloud_cover = 0.9F;
-    state.precipitation = 0.5F;
+    // Light rain: its cover floor (#246) stays under the weather's cover, so
+    // the cover passes through (PrecipitationClosesTheSky covers the floor).
+    state.precipitation = 0.1F;
+    ASSERT_LT(w::precipitation_cover_floor(state.precipitation), state.cloud_cover);
     const glm::vec3 camera(4000.0F, 12.0F, -2500.0F);
     const r::CloudSettings c = s::frame_clouds(settings, 99.0F, &state, {7.0F, -3.0F}, camera);
     EXPECT_FLOAT_EQ(c.coverage, 0.9F);
     EXPECT_FLOAT_EQ(c.density, settings.density) << "rain thickens the clouds in the shader";
-    EXPECT_FLOAT_EQ(c.precipitation, 0.5F);
+    EXPECT_FLOAT_EQ(c.precipitation, 0.1F);
     EXPECT_EQ(c.time_s, 0.0F) << "drift comes from the integrated weather wind";
     // Field coordinate = world - drift: features move downwind (R13.4 fixed
     // the sign; they used to drift upwind).
