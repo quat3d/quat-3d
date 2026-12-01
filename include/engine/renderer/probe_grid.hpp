@@ -206,13 +206,16 @@ struct GpuProbeVolume {
 };
 static_assert(sizeof(GpuProbeVolume) == 272, "must match lib/probe_volume.slang");
 
-// Amortised updates (GiSettings::update_period): probe `linear` (its
-// probe_linear_index) updates this frame when it has no history
-// (`restart`, also when it scrolled in) or its index falls on this frame's
-// phase of the period: consecutive indices update on consecutive frames,
-// so the probes updating together are spread across the volume. Mirrors
-// probe_updates in lib/probe_volume.slang.
-[[nodiscard]] bool probe_updates(std::uint32_t linear, int period, std::uint32_t frame,
+// Amortised updates (GiSettings::update_period): the probe at absolute
+// lattice coordinate `lattice` (its level's base + local) updates this frame
+// when it has no history (`restart`, also when it scrolled in) or its phase
+// (x + 11 y + 13 z) mod period equals this frame's (frame mod period).
+// Neighbours along every axis differ in phase by 1, 11 or 13, none a
+// multiple of any period up to 8, so no two face neighbours update on the
+// same frame, and the phase of a probe does not change as the volume
+// scrolls. Mirrors probe_updates in lib/probe_volume.slang.
+[[nodiscard]] int probe_update_phase(const glm::ivec3& lattice, int period);
+[[nodiscard]] bool probe_updates(const glm::ivec3& lattice, int period, std::uint32_t frame,
                                  bool restart);
 
 // Constants for `cascade` this frame; `previous` holds last frame's bases.

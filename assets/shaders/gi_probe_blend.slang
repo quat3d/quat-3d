@@ -73,7 +73,7 @@ void blend_tile<let DISTANCE : int>(uint3 group, uint3 thread, int n) {
     bool restart = probe_restarts(c, probe.level, local);
     // Not traced this frame: the tile keeps its texels (uniform over the
     // workgroup, so the early return precedes every barrier).
-    if (!probe_updates(c, uint(probe_linear(c, probe)), restart)) return;
+    if (!probe_updates(c, probe.level, local, restart)) return;
     bool interior = all(t >= 1) && all(t <= n);
     if (interior) {
         int2 texel = origin + t;

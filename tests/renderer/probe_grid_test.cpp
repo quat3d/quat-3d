@@ -265,25 +265,51 @@ TEST(ProbeGrid, GpuConstantsCarryTheCascadeAndRestart) {
 }
 
 TEST(ProbeGrid, AmortisedUpdatesVisitEveryProbeOncePerPeriod) {
-    constexpr int period = 4;
-    constexpr std::uint32_t probes = 6 * 4 * 6 * 3;
-    std::vector<int> updates(probes, 0);
-    for (std::uint32_t frame = 10; frame < 10 + period; ++frame) {
-        std::uint32_t this_frame = 0;
-        for (std::uint32_t i = 0; i < probes; ++i) {
-            if (r::probe_updates(i, period, frame, false)) {
-                ++updates[i];
-                ++this_frame;
+    // A 16 x 8 x 16 level at a lattice offset with negative coordinates.
+    const glm::ivec3 counts(16, 8, 16);
+    const glm::ivec3 base(-7, -3, 5);
+    for (int period = 1; period <= r::GiSettings::k_update_period.max; ++period) {
+        std::vector<int> updates(static_cast<std::size_t>(counts.x * counts.y * counts.z), 0);
+        const auto index = [&](const glm::ivec3& l) {
+            return static_cast<std::size_t>((l.z * counts.y + l.y) * counts.x + l.x);
+        };
+        for (std::uint32_t frame = 10; frame < 10U + static_cast<std::uint32_t>(period); ++frame) {
+            int this_frame = 0;
+            for (int z = 0; z < counts.z; ++z) {
+                for (int y = 0; y < counts.y; ++y) {
+                    for (int x = 0; x < counts.x; ++x) {
+                        if (r::probe_updates(base + glm::ivec3(x, y, z), period, frame, false)) {
+                            ++updates[index({x, y, z})];
+                            ++this_frame;
+                        }
+                    }
+                }
+            }
+            // About the same share every frame (each x row splits evenly
+            // up to one probe).
+            const int rows = counts.y * counts.z;
+            EXPECT_GE(this_frame, rows * (counts.x / period)) << "period " << period;
+            EXPECT_LE(this_frame, rows * ((counts.x + period - 1) / period)) << "period " << period;
+        }
+        for (const int u : updates) EXPECT_EQ(u, 1) << "period " << period;
+        // No two face neighbours share a frame, along any axis.
+        if (period == 1) continue;
+        for (int z = 0; z < counts.z; ++z) {
+            for (int y = 0; y < counts.y; ++y) {
+                for (int x = 0; x < counts.x; ++x) {
+                    const glm::ivec3 p = base + glm::ivec3(x, y, z);
+                    const int phase = r::probe_update_phase(p, period);
+                    for (const glm::ivec3 d : {glm::ivec3(1, 0, 0), glm::ivec3(0, 1, 0),
+                                               glm::ivec3(0, 0, 1)}) {
+                        EXPECT_NE(phase, r::probe_update_phase(p + d, period))
+                            << "period " << period << " at " << p.x << "," << p.y << "," << p.z;
+                    }
+                }
             }
         }
-        EXPECT_EQ(this_frame, probes / period); // the same share every frame
     }
-    for (std::uint32_t i = 0; i < probes; ++i) EXPECT_EQ(updates[i], 1) << "probe " << i;
-    // Neighbouring probes update on different frames.
-    EXPECT_NE(r::probe_updates(0, period, 0, false), r::probe_updates(1, period, 0, false));
-    // A probe without history updates at once; period 1 updates every probe.
-    EXPECT_TRUE(r::probe_updates(1, period, 0, true));
-    EXPECT_TRUE(r::probe_updates(3, 1, 0, false));
+    // A probe without history updates at once.
+    EXPECT_TRUE(r::probe_updates({1, 0, 0}, 4, 0, true));
 }
 
 TEST(ProbeGrid, GpuConstantsCarryTheUpdatePeriod) {

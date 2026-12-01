@@ -128,13 +128,17 @@ public bool probe_restarts(ProbeVolumeConstants c, int level, int3 local) {
     return any(a < pb) || any(a >= pb + c.counts.xyz);
 }
 
-// Amortised updates (probe_updates in probe_grid.hpp): probe `index` (its
-// linear index) is traced, relocated and blended this frame when it has no
-// history (`restart`) or its index falls on this frame's phase of the
-// update period.
-public bool probe_updates(ProbeVolumeConstants c, uint index, bool restart) {
-    uint period = uint(max(c.atlas.z, 1));
-    return restart || period == 1u || index % period == uint(c.atlas.w);
+// Amortised updates (probe_updates in probe_grid.hpp): the probe at
+// `local` of `level` is traced, relocated and blended this frame when it has
+// no history (`restart`) or its lattice phase (x + 11 y + 13 z) mod period
+// equals this frame's: face neighbours never share a frame, and a probe
+// keeps its phase as the volume scrolls.
+public bool probe_updates(ProbeVolumeConstants c, int level, int3 local, bool restart) {
+    int period = max(c.atlas.z, 1);
+    if (restart || period == 1) return true;
+    int3 a = ((c.levels[level].base.xyz + local) % period + period) % period;
+    int phase = (a.x + 11 * a.y + 13 * a.z) % period;
+    return phase == c.atlas.w;
 }
 
 float pv_sign(float v) {

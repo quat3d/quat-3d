@@ -232,9 +232,17 @@ GpuVoxelScene make_gpu_voxel_scene(const VoxelVolume& volume, const glm::vec3& t
     return c;
 }
 
-bool probe_updates(std::uint32_t linear, int period, std::uint32_t frame, bool restart) {
-    const auto p = static_cast<std::uint32_t>(std::max(period, 1));
-    return restart || p == 1 || linear % p == frame % p;
+int probe_update_phase(const glm::ivec3& lattice, int period) {
+    const int p = std::max(period, 1);
+    // Reduced per axis first: no overflow, and negative coordinates wrap.
+    const auto wrap = [p](long long v) { return static_cast<int>(((v % p) + p) % p); };
+    return wrap(wrap(lattice.x) + 11LL * wrap(lattice.y) + 13LL * wrap(lattice.z));
+}
+
+bool probe_updates(const glm::ivec3& lattice, int period, std::uint32_t frame, bool restart) {
+    const int p = std::max(period, 1);
+    return restart || p == 1 ||
+           probe_update_phase(lattice, p) == static_cast<int>(frame % static_cast<std::uint32_t>(p));
 }
 
 GpuProbeVolume make_gpu_probe_volume(const ProbeCascade& cascade, const ProbeCascade& previous,

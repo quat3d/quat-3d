@@ -194,7 +194,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     int3 local = probe_local_of_slot(c, probe);
     bool restart = probe_restarts(c, probe.level, local);
     // Not this frame's share of the probes: its rays stay unread.
-    if (!probe_updates(c, index, restart)) return;
+    if (!probe_updates(c, probe.level, local, restart)) return;
     float4 data = restart ? float4(0.0, 0.0, 0.0, PROBE_ACTIVE)
                           : g_probe_data.Load(int3(probe_tile(c, probe), 0));
     int2 out_texel = probe_ray_texel(c, index, ray);
