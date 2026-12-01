@@ -172,8 +172,10 @@ Every component of the engine's codec can be read and written as a Lua
 table: `transform`, `primitive`, `dynamic_mesh`, `instanced_mesh`, `scatter`, `scatter_masks`,
 `scatter_brush`, `point_light`,
 `dir_light`, `camera`, `collider`, `rigidbody`, `character`, `nav_agent`,
-`behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `ocean`, `buoyancy`, `audio_source`,
-`audio_listener`, `animator` (edit only) and `mesh` (read only). Field names
+`behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `ocean`, `buoyancy`,
+`audio_source`, `audio_listener`, `animator` (edit only; on an animated
+model's root, it drives every skin and animated node of the model), `mesh`
+and `model_node` (read only). Field names
 and values are exactly those of the remote API / MCP component reference
 (`scene.components`, docs/remote-control.md).
 
@@ -225,7 +227,7 @@ collider with `sensor = true`.
 | `scene.find_all(name)` | Array of every entity with that name. |
 | `scene.with_component(name)` | Array of every entity carrying that component. |
 | `scene.spawn(spec)` | Create an entity. `spec` keys: `name`, `parent` (Entity), and any component (`transform` is local to the parent). Fails without leaving anything behind when a component is wrong. |
-| `scene.spawn_model(path, spec?)` | Instantiate a `.gltf` / `.glb` (path relative to the project root, e.g. `"assets/meshes/crate.glb"`); several root nodes are grouped under one entity. `spec` as for `spawn`. Returns the root. |
+| `scene.spawn_model(path, spec?)` | Instantiate a `.gltf` / `.glb` (path relative to the project root, e.g. `"assets/meshes/crate.glb"`); several root nodes are grouped under one entity. `spec` as for `spawn`. Returns the root, which carries the `animator` of an animated model (`root:get("animator").clips` lists its clips; `root:set("animator", {clip = "Run"})` switches every part of the model). |
 | `scene.clone(e)` | Copy `e` and its children (a prefab-style duplicate), as a sibling. Physics bodies, sounds and scripts of the copy start fresh. |
 | `scene.destroy(e)` | Same as `e:destroy()`. |
 | `scene.count()` | Number of entities. |

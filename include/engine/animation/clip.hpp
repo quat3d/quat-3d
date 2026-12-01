@@ -3,10 +3,10 @@
 // AnimClipAsset — a sampled animation clip (Phase 5, Slice 5.2).
 //
 // A glTF animation flattened into samplers (keyframe times + values) and channels
-// (which node/path each sampler drives). Supports LINEAR and STEP interpolation;
-// CUBICSPLINE is approximated as LINEAR over its value keyframes (proper cubic is
-// a Phase 11 stretch). The animator (5.3) samples each channel at the current
-// time and maps the target node onto a skeleton joint.
+// (which node/path each sampler drives). Supports LINEAR, STEP and CUBICSPLINE
+// (cubic Hermite with the file's tangents) interpolation. The animation systems
+// sample each channel at the current time and apply it to a skeleton joint or
+// to the model node's entity.
 
 #include <cstdint>
 #include <memory>
@@ -21,15 +21,18 @@ namespace engine::animation {
 // Which component of a joint's local transform a channel drives.
 enum class AnimPath : std::uint8_t { translation, rotation, scale };
 
-// Keyframe interpolation. CUBICSPLINE is collapsed to `linear` at load time.
-enum class Interpolation : std::uint8_t { linear, step };
+// Keyframe interpolation (glTF 2.0 §3.11.7 and Appendix C).
+enum class Interpolation : std::uint8_t { linear, step, cubic_spline };
 
 // Keyframe times + values for one animated quantity. `output` holds a vec3 in
 // xyz (translation/scale, w unused) or a quaternion as (x, y, z, w) (rotation),
-// one per input time.
+// one per input time. A cubic spline also has an in- and an out-tangent per
+// key (same layout, units per second); they are empty otherwise.
 struct AnimSampler {
     std::vector<float>     input;  // ascending keyframe times (seconds)
     std::vector<glm::vec4> output; // one value per input time
+    std::vector<glm::vec4> in_tangents;  // cubic_spline only, one per key
+    std::vector<glm::vec4> out_tangents; // cubic_spline only, one per key
     Interpolation          interpolation = Interpolation::linear;
 
     // Sample at time `t` (clamped to the keyframe range).

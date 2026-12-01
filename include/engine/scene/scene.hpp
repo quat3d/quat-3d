@@ -106,12 +106,17 @@ private:
 // Systems — stateless, exposed for explicit ordering and direct testing.
 // ---------------------------------------------------------------------------
 
-// animation_system (Animator playback, FootIK, skinning): animation_system.hpp.
+// node_animation_system / skin_animation_system (Animator playback, node
+// animation, FootIK, skinning): animation_system.hpp.
 
 // Propagate world-space transforms down the Parent/Children hierarchy:
 // world = parent.world * local, starting from roots (entities with no Parent, or
 // Parent == entt::null).
 void transform_system(entt::registry& registry);
+
+// transform_system for one subtree: recompute the world transforms of `root`
+// and everything below it from root's parent's current world.
+void propagate_transforms(entt::registry& registry, entt::entity root);
 
 // Place `e` at world pose `world` without leaving its parent's space: sets
 // Transform.world and rewrites Transform.local = inverse(parent.world) * world,

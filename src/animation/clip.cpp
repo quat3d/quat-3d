@@ -2,6 +2,8 @@
 
 #include "engine/animation/clip.hpp"
 
+#include <algorithm>
+
 #include <glm/gtc/quaternion.hpp>
 
 namespace engine::animation {
@@ -24,10 +26,9 @@ struct Segment {
         const std::size_t last = input.size() - 1;
         return {last, last, 0.0F};
     }
-    std::size_t i1 = 1;
-    while (i1 < input.size() && input[i1] <= t) {
-        ++i1;
-    }
+    // First key after t (input is ascending; t is inside the range here).
+    const auto i1 = static_cast<std::size_t>(
+        std::upper_bound(input.begin(), input.end(), t) - input.begin());
     const std::size_t i0 = i1 - 1;
     const float span = input[i1] - input[i0];
     const float f = span > 0.0F ? (t - input[i0]) / span : 0.0F;
@@ -43,6 +44,27 @@ struct Segment {
     return s;
 }
 
+// Cubic Hermite spline between keys i0 and i1 (glTF 2.0 Appendix C):
+//   p(f) = (2f^3 - 3f^2 + 1) v0 + d (f^3 - 2f^2 + f) b0
+//        + (-2f^3 + 3f^2) v1 + d (f^3 - f^2) a1
+// with v the values, b0 the out-tangent of i0, a1 the in-tangent of i1 and
+// d the time between the keys.
+[[nodiscard]] glm::vec4 hermite(const AnimSampler& smp, const Segment& s,
+                                const std::vector<float>& input) {
+    const float f = s.f;
+    const float f2 = f * f;
+    const float f3 = f2 * f;
+    const float d = input[s.i1] - input[s.i0];
+    return (2.0F * f3 - 3.0F * f2 + 1.0F) * smp.output[s.i0] +
+           d * (f3 - 2.0F * f2 + f) * smp.out_tangents[s.i0] +
+           (-2.0F * f3 + 3.0F * f2) * smp.output[s.i1] + d * (f3 - f2) * smp.in_tangents[s.i1];
+}
+
+[[nodiscard]] bool cubic(const AnimSampler& smp, const Segment& s) {
+    return smp.interpolation == Interpolation::cubic_spline && s.i1 < smp.in_tangents.size() &&
+           s.i0 < smp.out_tangents.size();
+}
+
 } // namespace
 
 glm::vec3 AnimSampler::sample_vec3(float t) const {
@@ -52,6 +74,7 @@ glm::vec3 AnimSampler::sample_vec3(float t) const {
     if (interpolation == Interpolation::step || s.i0 == s.i1) {
         return a;
     }
+    if (cubic(*this, s)) return glm::vec3(hermite(*this, s, input));
     return glm::mix(a, glm::vec3(output[s.i1]), s.f);
 }
 
@@ -62,6 +85,10 @@ glm::quat AnimSampler::sample_quat(float t) const {
     const glm::quat a(output[s.i0].w, output[s.i0].x, output[s.i0].y, output[s.i0].z);
     if (interpolation == Interpolation::step || s.i0 == s.i1) {
         return glm::normalize(a);
+    }
+    if (cubic(*this, s)) {
+        const glm::vec4 q = hermite(*this, s, input);
+        return glm::normalize(glm::quat(q.w, q.x, q.y, q.z));
     }
     const glm::quat b(output[s.i1].w, output[s.i1].x, output[s.i1].y, output[s.i1].z);
     return glm::normalize(glm::slerp(a, b, s.f));

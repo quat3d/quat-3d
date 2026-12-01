@@ -1,11 +1,22 @@
 #pragma once
 
-// Animation system: clip playback with inertialized / crossfaded clip
-// switches, foot placement, and skinning matrices (Phase 5, G8).
+// Animation systems: clip playback with inertialized / crossfaded clip
+// switches, node (TRS) animation, foot placement, and skinning matrices
+// (Phase 5, G8, #301 / #302).
 //
-// Per skinned entity and tick: advance the Animator, sample its clip into a
-// local pose (applying any running transition), run FootIK on that pose,
-// then compose SkinnedMesh::joint_matrices under the entity's world root.
+// Each Animator drives one glTF model (or, in older scenes, one skin). A tick
+// runs in this order:
+//   1. node_animation_system (before transform_system): advance every
+//      Animator's clock, then write the channels that target the model's
+//      non-joint nodes into their entities' Transform.local.
+//   2. transform_system: world transforms, including the animated nodes.
+//   3. skin_animation_system, in phases so skins sharing joints all see this
+//      tick's pose: every skin samples its joints' pose (applying any running
+//      transition) and writes its joints' entities' Transform.local; the
+//      posed models propagate; FootIK corrects poses against those
+//      transforms (and propagates again); then every skin's
+//      SkinnedMesh::joint_matrices = joint world * inverse bind. Rigid parts
+//      parented under bones follow them in the same tick.
 
 #include <cstdint>
 #include <functional>
@@ -14,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include <entt/entity/entity.hpp>
 #include <entt/entity/fwd.hpp>
 #include <glm/glm.hpp>
 
@@ -32,7 +44,9 @@ using FootGroundProbe = std::function<std::optional<animation::GroundHit>(
 
 // System-managed per-entity animation state (not serialized; recreated on
 // demand). Holds the pose history inertialization starts from, a running
-// crossfade, and the resolved foot rig with its smoothed offsets.
+// crossfade, and the resolved foot rig with its smoothed offsets. On a
+// skinned entity it covers the skin's joints; on a model root (as part of
+// ModelAnimationRuntime) the model's animated non-joint nodes.
 struct AnimationRuntime {
     std::vector<animation::JointPose> last_pose; // previous tick's pose (before FootIK)
     std::vector<animation::JointPose> prev_pose; // the one before it
@@ -52,11 +66,40 @@ struct AnimationRuntime {
     animation::FootPlacementState     feet;
     animation::FootPlacementResult    foot_result;
     std::vector<entt::entity>         probe_ignore; // reused buffer for the probes
+
+    // A skin's joints bound to the entities of their glTF nodes (ModelNode),
+    // one per joint (entt::null where none is found). Empty when the skin is
+    // not part of a spawned model (then its skeleton's stored hierarchy is
+    // used). Rebuilt whenever an entity goes away or changes.
+    const animation::SkeletonAsset* bound_skeleton = nullptr;
+    std::vector<entt::entity>       joint_entities;
+    entt::entity                    model_root = entt::null;
 };
 
-// Advance every Animator by `dt`, sample it against the entity's SkinnedMesh
-// skeleton (switching clips per Animator::blend_mode), apply FootIK where
-// present with `ground` probing, and write SkinnedMesh::joint_matrices.
+// On an Animator entity that roots a spawned model: the pose state of the
+// model's animated non-joint nodes, and which entities they are.
+struct ModelAnimationRuntime {
+    AnimationRuntime                  pose;
+    std::vector<int>                  nodes;    // glTF nodes, ascending
+    std::vector<entt::entity>         entities; // parallel to `nodes`
+    std::vector<animation::JointPose> rest;     // parallel to `nodes`
+    std::vector<asset::AssetId>       clip_ids; // the clip set `nodes` was gathered from
+};
+
+// Step 1 above: advance every Animator by `dt`, then pose the non-joint nodes
+// its clips animate. Run before transform_system.
+void node_animation_system(entt::registry& registry, float dt);
+
+// Step 3 above: pose every skin from the Animator that drives it (its own, else
+// the nearest ancestor's; a skin with none is held in its bind pose), apply
+// FootIK with `ground` probing, write its joints' entities and
+// SkinnedMesh::joint_matrices. Run after transform_system, with the same `dt`
+// as node_animation_system (transitions keep their own clocks).
+void skin_animation_system(entt::registry& registry, float dt,
+                           const FootGroundProbe& ground = {});
+
+// The whole sequence (node animation, transform_system, skins) for callers
+// that tick animation on its own.
 void animation_system(entt::registry& registry, float dt, const FootGroundProbe& ground = {});
 
 } // namespace engine::scene

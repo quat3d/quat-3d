@@ -354,6 +354,26 @@ TEST_F(ComponentJson, RefusesReadOnlyEditOnlyAndUnknownComponents) {
     EXPECT_FALSE(s::remove_component(r, e, "transform"));
 }
 
+// #302: model_node lists the glTF node a spawned entity came from, marks the
+// model root, and is read-only (a load rebuilds it from the glTF).
+TEST_F(ComponentJson, ModelNodeEncodesItsBindingAndRefusesEdits) {
+    r.emplace<s::ModelNode>(e, "assets/robot.glb", 3, false);
+    const json node = encode_components(r, e)["model_node"];
+    EXPECT_EQ(node, (json{{"gltf", "assets/robot.glb"}, {"node", 3}})) << node.dump();
+
+    const entt::entity root = r.create();
+    r.emplace<s::ModelNode>(root, "assets/robot.glb", -1, true);
+    const json group = encode_components(r, root)["model_node"];
+    EXPECT_EQ(group.value("node", 0), -1);
+    EXPECT_EQ(group.value("model_root", false), true);
+
+    EXPECT_FALSE(apply("model_node", {{"node", 4}}));
+    EXPECT_EQ(r.get<s::ModelNode>(e).node, 3) << "a refused write changes nothing";
+    const entt::entity bare = r.create();
+    EXPECT_FALSE(apply_component(r, bare, "model_node", {{"gltf", "x.glb"}, {"node", 0}}, true));
+    EXPECT_FALSE(r.all_of<s::ModelNode>(bare)) << "not addable";
+}
+
 // R20: the camera's physical lens travels with the component, and a focal
 // length sets the projection's field of view.
 TEST_F(ComponentJson, CameraLensRoundTripsAndFocalLengthSetsTheFov) {
