@@ -16,6 +16,7 @@ add_library(engine_terrain STATIC
     material.cpp
     streamer.cpp
     talus_relax.cpp
+    texture_set.cpp
     threads.cpp
     vista_blocks.cpp
     vista_generate.cpp

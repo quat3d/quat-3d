@@ -455,6 +455,7 @@ values. Unknown fields are errors (they name the known fields).
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
 | `terrain.status` | — | `{present, entity, streaming, generating, tiles_loaded, tiles_wanted, anchor, tile_size, bounds:{min,max} \| null}` (`{present:false}` without terrain) |
 | `terrain.get` / `terrain.set` | — / `{fields}` | see [Terrain shape](#terrain-shape-roadmap-r261) |
+| `terrain.texture_sets` | — | `{builtin:[names], project:[{name, builtin, state, error?}]}`; see [Terrain shape](#terrain-shape-roadmap-r261) |
 | `world.place_on_ground` | `{entity, at?:[x,z], align_to_normal?=false, max_tilt_deg?=30, offset?=0}` | `{id, position, world_bounds, moved_y, tilt_deg, surface:{kind, entity, y, normal} \| null}` |
 | `camera.get` | — | `{position, yaw_deg, pitch_deg, fov_deg, near, far, near_auto, far_auto, lens: {aperture_f, shutter_s, iso, sensor_height_mm, focal_length_mm, focus_distance_m}}` |
 | `camera.set` | `{position?, look_at?, yaw_deg?, pitch_deg?, fov_deg?, near?, far?, cut?, lens?}` (`lens` merges: omitted fields keep their values) | `camera.get` result |
@@ -781,6 +782,18 @@ The synthesis itself is described in [`terrain-synthesis.md`](terrain-synthesis.
 |---|---|---|
 | `terrain.get` | — | `{present, entity, regenerating, terrain:{...}}`, or `{present:false}` |
 | `terrain.set` | `{fields:{...}}` (non-empty) | `{entity, regenerating, terrain:{...}}`; `not_found` without terrain, `invalid_params` naming the field |
+| `terrain.texture_sets` | — | `{builtin:[names], project:[{name, builtin, state: cooked\|stale\|uncooked, error?}]}` |
+
+A `material` layer's `texture` is a built-in set or a project texture-set
+folder under `assets/` (issue #295; `engine/terrain/texture_set.hpp` has
+the layout). `terrain.set` refuses a folder that is not in the project, or
+one whose maps are neither cooked nor valid sources. The error names the layer,
+the set and the missing map. An uncooked folder is accepted, and its layer draws
+untextured until `quat-cook --terrain-set <folder>` runs. The MCP
+`terrain_set` tool runs the cook itself before sending the call.
+`terrain.texture_sets` lists the built-in names and the project folders
+that hold a `terrain_set.json`, cooked maps, or images named like an albedo
+and a normal map (a fresh `asset_import`).
 
 Vista fields (`"synthesis": "vista"`):
 

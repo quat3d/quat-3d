@@ -35,8 +35,9 @@ namespace engine::terrain {
 inline constexpr std::size_t max_material_layers = 8;
 
 // Built-in texture sets a layer can use (assets/terrain/layers.json lists the
-// CC0 Poly Haven source of each). A set that is not fetched / cooked falls
-// back to the layer's tint with procedural detail.
+// CC0 Poly Haven source of each). A layer may also name a project texture
+// set folder (engine/terrain/texture_set.hpp). A set that is not fetched /
+// cooked falls back to the layer's tint with procedural detail.
 inline constexpr std::array<std::string_view, 7> texture_set_names = {
     "grass", "dirt", "rock", "cliff", "forest_floor", "sand", "snow"};
 
@@ -77,7 +78,7 @@ struct LayerRule {
 
 struct MaterialLayer {
     std::string name;          // label (editor / tools)
-    std::string texture_set;   // one of texture_set_names
+    std::string texture_set;   // a built-in name or a project set folder (texture_set.hpp)
     glm::vec3   tint{1.0F};    // linear multiplier on the albedo (or the colour, untextured)
     float       uv_scale_m = 4.0F;        // metres one texture repeat covers
     float       normal_strength = 1.0F;   // 0..2
@@ -126,6 +127,7 @@ inline constexpr std::array<std::string_view, 4> material_preset_names = {
 // The default terrain material (temperate_meadow).
 [[nodiscard]] TerrainMaterial default_terrain_material();
 
+// A built-in set name or a valid project set path (validate_texture_set_name).
 [[nodiscard]] bool is_texture_set(std::string_view name);
 
 // Layer-stack edits (inspector actions; false when not applicable). A new
