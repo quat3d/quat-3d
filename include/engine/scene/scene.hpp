@@ -149,6 +149,14 @@ struct CameraMatrices {
 // exists" is what decides whether play mode renders through the scene.
 [[nodiscard]] entt::entity find_active_camera(const entt::registry& registry);
 
+// Makes `camera` the scene's active camera (the game camera) and clears
+// is_active on every other camera. This is the one way the active camera is
+// chosen at runtime: the Inspector's Active box, Lua camera.set_active and
+// remote camera.active.set all call it. Fails, changing nothing, unless
+// `camera` is a live entity with a Camera and a Transform.
+[[nodiscard]] std::expected<void, core::Error> set_active_camera(entt::registry& registry,
+                                                                 entt::entity camera);
+
 // R20: the lens of the view when it renders through the scene: the active
 // camera's lens, or `fallback` (the fly camera's) when there is none. Remote
 // camera.get / camera.set read it in builds without the editor, so a pose

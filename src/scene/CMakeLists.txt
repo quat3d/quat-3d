@@ -61,7 +61,10 @@ add_library(engine_scene STATIC
     camera_framing.cpp
     camera_rig.cpp
     camera_rig_system.cpp
+    follow_rig.cpp
+    follow_rig_system.cpp
     component_json_camera_rig.cpp
+    component_json_follow_rig.cpp
     component_json_spline.cpp
     spline_system.cpp
     world_clock.cpp
