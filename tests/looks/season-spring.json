@@ -2,46 +2,46 @@
   "scene": "season-spring",
   "note": "Mid-spring: fresh green ground, wet after rain, cloudy sky.",
   "reference": {
-    "run": "runs/master/daa7bfbe",
-    "sha256": "9483022de66baad8a613d84f735edd750efa3030541d09356a94ff5c5f77fe29",
+    "run": "runs/master/61f907a3",
+    "sha256": "ebb0cfd408a973f72b8780e167af5170592548e959dff117fc57d864a134beb8",
     "flip_mean": {"max": 0.015},
     "flip_p99": {"max": 0.12}
   },
   "global": {
     "mean_luma": {
-      "value": 137.27,
+      "value": 139.52,
       "tol": 4.12,
       "min": 131.8,
       "max": 145.7,
       "note": "#211: within 5 % of master 1b5927d9"
     },
-    "median_luma": {"value": 128.55, "tol": 3.86},
-    "p5_luma": {"value": 41.36, "tol": 2.4},
-    "p95_luma": {"value": 238.08, "tol": 7.14},
+    "median_luma": {"value": 147.6, "tol": 3.86},
+    "p5_luma": {"value": 43.01, "tol": 2.4},
+    "p95_luma": {"value": 235.94, "tol": 7.14},
     "clipped": {"value": 0.0, "tol": 0.006},
     "crushed": {"value": 0.0, "tol": 0.006},
-    "contrast": {"value": 0.2734, "tol": 0.0164},
-    "chroma": {"value": 13.8, "tol": 0.9},
-    "noise": {"value": 5.608, "tol": 0.84}
+    "contrast": {"value": 0.2614, "tol": 0.0164},
+    "chroma": {"value": 12.86, "tol": 0.9},
+    "noise": {"value": 4.8829, "tol": 0.84}
   },
   "regions": {
     "sky": {
       "rect": [0, 0, 1, 0.12],
-      "mean_luma": {"value": 204.41, "tol": 8.18},
-      "chroma": {"value": 13.4, "tol": 1.5},
-      "colour": {"lab": [82.38, -3.1, -12.93], "max_delta_e": 4.0}
+      "mean_luma": {"value": 199.47, "tol": 8.18},
+      "chroma": {"value": 14.31, "tol": 1.5},
+      "colour": {"lab": [80.62, -2.94, -13.92], "max_delta_e": 4.0}
     },
     "peaks": {
       "rect": [0.35, 0.35, 0.6, 0.5],
-      "mean_luma": {"value": 150.24, "tol": 6.01},
-      "chroma": {"value": 11.15, "tol": 1.5},
-      "colour": {"lab": [62.11, 0.38, -9.03], "max_delta_e": 4.0}
+      "mean_luma": {"value": 143.67, "tol": 6.01},
+      "chroma": {"value": 11.47, "tol": 1.5},
+      "colour": {"lab": [59.6, 0.51, -9.28], "max_delta_e": 4.0}
     },
     "ground": {
       "rect": [0, 0.78, 1, 1],
-      "mean_luma": {"value": 57.34, "tol": 2.29},
-      "chroma": {"value": 21.3, "tol": 2.13},
-      "colour": {"lab": [24.35, -12.71, 16.85], "max_delta_e": 3.0},
+      "mean_luma": {"value": 82.46, "tol": 2.29},
+      "chroma": {"value": 16.09, "tol": 2.13},
+      "colour": {"lab": [34.36, -9.15, 8.33], "max_delta_e": 3.0},
       "hue": {"min": 110, "max": 145}
     }
   },
