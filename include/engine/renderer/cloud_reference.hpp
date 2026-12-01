@@ -99,13 +99,19 @@ namespace cloud_reference {
 // two-stream diffuse transmittance, 2 / (2 + (1 - g) tau) (Stephens, AT622
 // notes sec. 15, eq. 15.20b), g = k_cloud_asymmetry.
 [[nodiscard]] float two_stream_transmittance(float tau);
+// The two-stream fluxes F- + F+ (per unit incident flux) at optical depth
+// `tau` from the lit side of a non-absorbing slab with `tau_away` beyond
+// (Stephens, AT622 notes sec. 15, Example 15.3): 2 (1 + k tau_away) /
+// (2 + k (tau + tau_away)), k = 1 - k_cloud_asymmetry. With tau_away = 0 it
+// is the slab's transmittance (two_stream_transmittance).
+[[nodiscard]] float two_stream_streams(float tau, float tau_away);
 // One light's in-scattered radiance (per unit length, before integration):
-// single scattering of the direct beam plus the two-stream diffuse light,
-// the latter weighted by `in_scatter` (lib/clouds.slang
-// cloud_light_scattering).
+// single scattering of the direct beam plus the two-stream diffuse light
+// (both streams less the direct beam), the latter weighted by `in_scatter`
+// (lib/clouds.slang cloud_light_scattering).
 [[nodiscard]] glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance,
-                                         float sigma_s, float tau, float cos_theta,
-                                         float in_scatter = 1.0F);
+                                         float sigma_s, float tau, float tau_away,
+                                         float cos_theta, float in_scatter = 1.0F);
 
 // lib/cirrus.slang cirrus_transmitted: single scattering transmitted through
 // a slab of optical depth tau lit from above (cosine mu_s) and seen from

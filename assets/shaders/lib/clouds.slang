@@ -234,13 +234,22 @@ public float cloud_in_scatter_probability(float h, float d_lod) {
 }
 
 // In-scattered radiance (per unit length, before the step integration) of
-// one light at a sample whose optical depth toward it is `tau`: single
-// scattering of the direct beam, E exp(-tau) p(theta) (Hillaire 2016's
-// exact Beer-Lambert term), plus the multiply scattered light, the beam's
-// two-stream transmission less its direct part, F_d = E (T(tau) - exp(-tau))
-// (cloud_two_stream_transmittance). That diffuse flux arrives over the
-// hemisphere away from the light with radiance F_d / pi, so an isotropic
-// scatterer sends out sigma_s F_d / (2 pi); weighted by the in-scatter
+// one light at a sample whose optical depth toward it is `tau` and away
+// from it (out of the cloud's far side) `tau_away`: single scattering of
+// the direct beam, E exp(-tau) p(theta) (Hillaire 2016's exact Beer-Lambert
+// term), plus the multiply scattered light of the two-stream solution
+// inside a non-absorbing slab of depth tau + tau_away lit from the light's
+// side (Stephens, AT622 notes sec. 15, Example 15.3; k = 1 - g):
+//   F-(tau) = E (2 + k tau_away) / (2 + k (tau + tau_away))   (toward the far side)
+//   F+(tau) = E k tau_away / (2 + k (tau + tau_away))          (reflected back)
+// less the direct beam: F_d = F- + F+ - E exp(-tau). At the far side F- is
+// the slab's transmittance T (eq. 15.20b); at the lit side of a thick cloud
+// F+ is its reflectance, which makes lit tops white; a thin cloud adds
+// almost nothing to its single scattering. Without F+ (the transmitted
+// stream alone) the lit and the shaded sides were lit alike, and fair-weather
+// cumulus read flat (#316's review). Each stream is spread over a
+// hemisphere (radiance F / pi), so an isotropic scatterer sends out
+// sigma_s F_d / (2 pi); weighted by the in-scatter
 // probability `in_scatter` (cloud_in_scatter_probability: low at thin
 // edges and in crevices, where little light has scattered many times).
 // This replaces Wrenninge et al.'s octaves (a = b = 1/2, 3 terms): their
@@ -250,9 +259,12 @@ public float cloud_in_scatter_probability(float h, float d_lod) {
 // `sigma_s` is the scattering coefficient. CPU twin:
 // cloud_reference::light_scattering.
 public float3 cloud_light_scattering(CloudLayer L, float3 irradiance, float sigma_s, float tau,
-                                     float cos_theta, float in_scatter) {
+                                     float tau_away, float cos_theta, float in_scatter) {
     float direct = exp(-tau);
-    float diffuse = max(cloud_two_stream_transmittance(tau) - direct, 0.0);
+    float k = 1.0 - CLOUD_ASYMMETRY;
+    float streams = 2.0 * (1.0 + k * max(tau_away, 0.0)) /
+                    (2.0 + k * (max(tau, 0.0) + max(tau_away, 0.0)));
+    float diffuse = max(streams - direct, 0.0);
     return irradiance * (sigma_s * (cloud_phase(L, cos_theta, 1.0) * direct +
                                     in_scatter * diffuse / (2.0 * ATMOS_PI)));
 }
@@ -302,6 +314,28 @@ public float cloud_light_depth(CloudLayer L, Texture3D base, Texture3D detail, T
     }
     float3 far_q = p + to_light * (t + 0.5 * L.shell.y);
     tau += cloud_density(L, base, detail, curl, weather, samp, far_q, true, 0.0) * 0.5 * L.shell.y;
+    return tau * L.medium.x;
+}
+
+// The optical depth from `p` out of the cloud away from the light (along
+// -`to_light`): four cheap samples at doubling distances from 4 % of the
+// shell, each at its own golden-ratio offset in the middle half of its step
+// (as cloud_light_depth). The cloud beyond a sample reflects the light back
+// toward it (the two-stream's upward stream, cloud_light_scattering).
+public static const int CLOUD_AWAY_SAMPLES = 4;
+
+public float cloud_away_depth(CloudLayer L, Texture3D base, Texture3D detail, Texture2D curl,
+                              Texture2D weather, SamplerState samp, float3 p, float3 to_light,
+                              float jitter) {
+    float tau = 0.0;
+    float t = 0.0;
+    float ds = 0.04 * L.shell.y;
+    for (int i = 0; i < CLOUD_AWAY_SAMPLES; ++i) {
+        float3 q = p - to_light * (t + ds * (0.25 + 0.5 * frac(jitter + float(i) * 0.6180340 + 0.5)));
+        tau += cloud_density(L, base, detail, curl, weather, samp, q, true, 0.0) * ds;
+        t += ds;
+        ds *= 2.0;
+    }
     return tau * L.medium.x;
 }
 
@@ -582,7 +616,9 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
         if (any(e_sun > 0.0)) {
             float tau = cloud_light_depth(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
                                           p, L.sun.xyz, jitter, footprint);
-            s += cloud_light_scattering(L, e_sun, sigma_s, tau, cos_sun, in_scatter);
+            float away = cloud_away_depth(L, g_base, g_detail, g_curl, g_weather,
+                                          g_noise_sampler, p, L.sun.xyz, jitter);
+            s += cloud_light_scattering(L, e_sun, sigma_s, tau, away, cos_sun, in_scatter);
         }
         // The moon's own light march only where it is not negligible next to
         // the sun (~1e-6 of it by day): at night and in twilight.
@@ -590,7 +626,9 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
         if (any(e_moon > 0.0) && max3(e_moon) > CLOUD_MOON_MIN_RATIO * max3(e_sun)) {
             float tau = cloud_light_depth(L, g_base, g_detail, g_curl, g_weather, g_noise_sampler,
                                           p, L.moon.xyz, jitter, footprint);
-            s += cloud_light_scattering(L, e_moon, sigma_s, tau, cos_moon, in_scatter);
+            float away = cloud_away_depth(L, g_base, g_detail, g_curl, g_weather,
+                                          g_noise_sampler, p, L.moon.xyz, jitter);
+            s += cloud_light_scattering(L, e_moon, sigma_s, tau, away, cos_moon, in_scatter);
         }
         float step_len = min(dt, t_out - t);
         float before = trans;

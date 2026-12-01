@@ -68,8 +68,13 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   light's direct beam, and multiple scattering by the two-stream
   approximation (#341; Stephens, AT622 notes sec. 15, eq. 15.20b): a
   non-absorbing slab of optical depth tau passes T = 2 / (2 + (1 - g) tau)
-  of the light (g = 0.85, water droplets), so the beam's diffuse part
-  T - exp(-tau) lights the cloud isotropically, weighted by Nubis 2017's
+  of the light (g = 0.85, water droplets). Inside the cloud the two
+  streams of that solution (Example 15.3; the depth toward the light from
+  the light march, the depth beyond the sample from four cheap samples
+  away from it) less the direct beam light the cloud isotropically: the
+  reflected stream makes the lit sides of thick clouds white, and the
+  shaded sides get the transmitted light. The diffuse light is weighted by
+  Nubis 2017's
   in-scatter probability's depth term (low at thin edges and in crevices;
   its vertical term is left out, as the ambient's column transmittance
   already darkens the bases). It replaced Wrenninge's octaves, whose

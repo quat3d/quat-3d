@@ -147,10 +147,16 @@ float two_stream_transmittance(float tau) {
     return 2.0F / (2.0F + (1.0F - k_cloud_asymmetry) * std::max(tau, 0.0F));
 }
 
+float two_stream_streams(float tau, float tau_away) {
+    const float k = 1.0F - k_cloud_asymmetry;
+    const float away = std::max(tau_away, 0.0F);
+    return 2.0F * (1.0F + k * away) / (2.0F + k * (std::max(tau, 0.0F) + away));
+}
+
 glm::vec3 light_scattering(const CloudLayerGpu& l, const glm::vec3& irradiance, float sigma_s,
-                           float tau, float cos_theta, float in_scatter) {
+                           float tau, float tau_away, float cos_theta, float in_scatter) {
     const float direct = std::exp(-tau);
-    const float diffuse = std::max(two_stream_transmittance(tau) - direct, 0.0F);
+    const float diffuse = std::max(two_stream_streams(tau, tau_away) - direct, 0.0F);
     constexpr float k_two_pi = 6.28318530717958647692F;
     return irradiance *
            (sigma_s * (cloud_phase(l, cos_theta, 1.0F) * direct + in_scatter * diffuse / k_two_pi));

@@ -66,28 +66,52 @@ TEST(CloudReference, PhaseFunctionsAreNormalised) {
 
 TEST(CloudReference, MultipleScatteringConservesEnergy) {
     // Over the sphere of view directions the phase integrates to 1 and the
-    // diffuse term (radiance F_d / pi over a hemisphere, scattered
-    // isotropically) to 2 F_d: the scattered energy is
-    // sigma_s E (exp(-tau) + 2 (T(tau) - exp(-tau))), T the two-stream
-    // transmittance. It never exceeds the light a non-absorbing slab lets
-    // through (2 T, its scalar flux) nor falls below single scattering.
+    // diffuse term (the two streams, radiance F / pi each over a hemisphere,
+    // scattered isotropically) to 2 F_d: the scattered energy is
+    // sigma_s E (exp(-tau) + 2 (F- + F+ - exp(-tau))). The streams never
+    // carry more than the light entering the slab (F- + F+ <= 2 at the lit
+    // face), nor does the total fall below single scattering.
     const r::CloudLayerGpu l = default_layer();
     const glm::vec3 e(1.0F);
     const float sigma_s = 2.0F;
     for (const float tau : {0.0F, 0.5F, 2.0F, 8.0F, 30.0F, 200.0F}) {
-        double total = 0.0;
-        constexpr int n = 8000;
-        for (int i = 0; i < n; ++i) {
-            const double mu = -1.0 + (static_cast<double>(i) + 0.5) * 2.0 / n;
-            total += cr::light_scattering(l, e, sigma_s, tau, static_cast<float>(mu)).x *
-                     (2.0 / n) * 2.0 * std::numbers::pi;
+        for (const float away : {0.0F, 1.0F, 20.0F, 300.0F}) {
+            double total = 0.0;
+            constexpr int n = 8000;
+            for (int i = 0; i < n; ++i) {
+                const double mu = -1.0 + (static_cast<double>(i) + 0.5) * 2.0 / n;
+                total += cr::light_scattering(l, e, sigma_s, tau, away, static_cast<float>(mu)).x *
+                         (2.0 / n) * 2.0 * std::numbers::pi;
+            }
+            const double streams = cr::two_stream_streams(tau, away);
+            const double direct = std::exp(-static_cast<double>(tau));
+            EXPECT_NEAR(total, sigma_s * (direct + 2.0 * (streams - direct)), 2e-3 * sigma_s)
+                << tau << " " << away;
+            EXPECT_LE(streams, 2.0 + 1e-6) << tau << " " << away;
+            EXPECT_GE(total, sigma_s * direct * 0.998) << tau << " " << away;
         }
-        const double t = cr::two_stream_transmittance(tau);
-        const double direct = std::exp(-static_cast<double>(tau));
-        EXPECT_NEAR(total, sigma_s * (direct + 2.0 * (t - direct)), 2e-3 * sigma_s) << tau;
-        EXPECT_LE(total, sigma_s * 2.0 * t * 1.002) << tau;
-        EXPECT_GE(total, sigma_s * direct * 0.998) << tau;
     }
+}
+
+TEST(CloudReference, TwoStreamFluxesFollowStephens) {
+    // Example 15.3: inside a non-absorbing slab of depth tau* lit from above
+    // (k = 1 - g), F- = (2 + k (tau* - tau)) / (2 + k tau*) and
+    // F+ = k (tau* - tau) / (2 + k tau*). At the far face F- is the
+    // transmittance (eq. 15.20b), at the lit face F+ the reflectance
+    // (15.20a), and R + T = 1.
+    const float k = 1.0F - r::k_cloud_asymmetry;
+    for (const float total : {1.0F, 20.0F, 200.0F}) {
+        const float t = cr::two_stream_transmittance(total);
+        EXPECT_FLOAT_EQ(cr::two_stream_streams(total, 0.0F), t);
+        const float reflect = k * total / (2.0F + k * total);
+        EXPECT_NEAR(cr::two_stream_streams(0.0F, total), 1.0F + reflect, 1e-6F);
+        EXPECT_NEAR(reflect + t, 1.0F, 1e-6F);
+        // The lit side of a cloud is brighter than its shaded side.
+        EXPECT_GT(cr::two_stream_streams(0.1F * total, 0.9F * total),
+                  cr::two_stream_streams(0.9F * total, 0.1F * total));
+    }
+    // A thin cloud's streams are the light entering it.
+    EXPECT_NEAR(cr::two_stream_streams(0.0F, 0.0F), 1.0F, 1e-6F);
 }
 
 TEST(CloudReference, TwoStreamTransmittanceFollowsStephens) {
@@ -121,7 +145,8 @@ TEST(CloudReference, LitSlabMatchesItsClosedForm) {
     for (int i = 0; i < steps; ++i) {
         const float depth = (static_cast<float>(i) + 0.5F) * dt; // below the top
         // In-scatter probability 0: single scattering only.
-        const glm::vec3 s = cr::light_scattering(l, e, sigma_s, sigma * depth, cos_theta, 0.0F);
+        const glm::vec3 s =
+            cr::light_scattering(l, e, sigma_s, sigma * depth, 0.0F, cos_theta, 0.0F);
         lum += cr::integrate_step(s, sigma, dt, trans);
     }
     const float p = cr::cloud_phase(l, cos_theta, 1.0F);
@@ -267,10 +292,10 @@ TEST(CloudReference, InScatterProbabilityWeightsOnlyTheMultipleScattering) {
     const glm::vec3 e(1.0F);
     const float tau = 2.0F;
     const float single = l.medium.y * cr::cloud_phase(l, 0.3F, 1.0F) * std::exp(-tau);
-    EXPECT_NEAR(cr::light_scattering(l, e, l.medium.y, tau, 0.3F, 0.0F).x, single, 1e-6F);
-    EXPECT_EQ(cr::light_scattering(l, e, l.medium.y, tau, 0.3F, 1.0F).x,
-              cr::light_scattering(l, e, l.medium.y, tau, 0.3F).x);
-    EXPECT_GT(cr::light_scattering(l, e, l.medium.y, tau, 0.3F, 0.5F).x, single);
+    EXPECT_NEAR(cr::light_scattering(l, e, l.medium.y, tau, 4.0F, 0.3F, 0.0F).x, single, 1e-6F);
+    EXPECT_EQ(cr::light_scattering(l, e, l.medium.y, tau, 4.0F, 0.3F, 1.0F).x,
+              cr::light_scattering(l, e, l.medium.y, tau, 4.0F, 0.3F).x);
+    EXPECT_GT(cr::light_scattering(l, e, l.medium.y, tau, 4.0F, 0.3F, 0.5F).x, single);
 }
 
 } // namespace

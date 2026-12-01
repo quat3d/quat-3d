@@ -105,7 +105,7 @@ TEST(GpuVolumetricCloudsGround, BasesAreLitThroughTheCloud) {
     ASSERT_GT(base.cloudy, 0.05F);
     const float y = glm::dot(base.lum, glm::vec3(0.2126F, 0.7152F, 0.0722F));
     std::printf("[clouds ground] cumulus base luminance %.5f\n", static_cast<double>(y));
-    // Measured: 0.074 with the two-stream diffusion; master 0.044 (octaves,
+    // Measured: 0.084 with the two-stream diffusion; master 0.044 (octaves,
     // read bright through its single noisy ambient probe); 0.020 with the
     // octaves and a three-sample column. Not darker than master.
     EXPECT_GT(y, 0.0435F) << "cumulus bases darker than master's";
