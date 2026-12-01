@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "entities": [
+    {"name": "Sun", "parent": -1, "transform": {"position": [0, 10, 0]}, "dir_light": {"direction": [-0.45, -0.8, -0.4], "color": [1.0, 0.95, 0.88], "intensity": 4.0}},
+    {"name": "Ground", "parent": -1, "transform": {"position": [0, -0.5, 0], "scale": [40, 1, 40]}, "primitive": {"shape": "cube", "color": "#6f8f5a", "roughness": 0.9}},
+    {"name": "Camera", "parent": -1, "transform": {"position": [0, 1.5, 4.2], "look_at": [0, 1.55, 0]}, "camera": {"fov_deg": 45, "near": 0.1, "far": 500, "active": true}},
+    {"name": "Bird 1", "parent": -1, "transform": {"position": [-1.5, 1.35, 0.0], "rotation": [0, 55, 0]}, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 0, "model_root": true}, "animator": {"clip": "Flap", "time": 0.0, "looping": true}},
+    {"name": "Rig", "parent": 3, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 1}},
+    {"name": "Body", "parent": 4, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 2}},
+    {"name": "Body.prim0", "parent": 5, "mesh": {"mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh0.prim0", "material_key": "assets/meshes/morph/flapping_bird.gltf#mat0", "gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 2}},
+    {"name": "Body.prim1", "parent": 5, "mesh": {"mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh0.prim1", "material_key": "assets/meshes/morph/flapping_bird.gltf#mat1", "gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 2}},
+    {"name": "Wings", "parent": 4, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 3}, "mesh": {"mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh1.prim0", "material_key": "assets/meshes/morph/flapping_bird.gltf#mat2", "gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 3}},
+    {"name": "Bird 2", "parent": -1, "transform": {"position": [0.0, 1.75, -0.4], "rotation": [0, -30, 0]}, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 0, "model_root": true}, "animator": {"clip": "Flap", "time": 0.2, "looping": true}},
+    {"name": "Rig", "parent": 9, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 1}},
+    {"name": "Body", "parent": 10, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 2}},
+    {"name": "Body.prim0", "parent": 11, "mesh": {"mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh0.prim0", "material_key": "assets/meshes/morph/flapping_bird.gltf#mat0", "gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 2}},
+    {"name": "Body.prim1", "parent": 11, "mesh": {"mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh0.prim1", "material_key": "assets/meshes/morph/flapping_bird.gltf#mat1", "gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 2}},
+    {"name": "Wings", "parent": 10, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 3}, "mesh": {"mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh1.prim0", "material_key": "assets/meshes/morph/flapping_bird.gltf#mat2", "gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 3}},
+    {"name": "Bird 3", "parent": -1, "transform": {"position": [1.5, 1.4, 0.1], "rotation": [0, -70, 0]}, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 0, "model_root": true}, "animator": {"clip": "Flap", "time": 0.4, "looping": true}},
+    {"name": "Rig", "parent": 15, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 1}},
+    {"name": "Body", "parent": 16, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 2}},
+    {"name": "Body.prim0", "parent": 17, "mesh": {"mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh0.prim0", "material_key": "assets/meshes/morph/flapping_bird.gltf#mat0", "gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 2}},
+    {"name": "Body.prim1", "parent": 17, "mesh": {"mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh0.prim1", "material_key": "assets/meshes/morph/flapping_bird.gltf#mat1", "gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 2}},
+    {"name": "Wings", "parent": 16, "model_node": {"gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 3}, "mesh": {"mesh_key": "assets/meshes/morph/flapping_bird.gltf#mesh1.prim0", "material_key": "assets/meshes/morph/flapping_bird.gltf#mat2", "gltf": "assets/meshes/morph/flapping_bird.gltf", "node": 3}}
+  ]
+}

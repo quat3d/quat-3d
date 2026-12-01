@@ -68,6 +68,7 @@ set(QUAT_APP_SOURCES
     app_config.cpp
     build_service.cpp
     fly_camera_events.cpp
+    frame_deform.cpp
     frame_graph.cpp
     frame_temporal.cpp
     frame_post.cpp

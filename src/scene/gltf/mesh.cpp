@@ -261,6 +261,8 @@ extract_primitive(const fastgltf::Asset& asset, const fastgltf::Primitive& prim,
             [&](fastgltf::math::fvec4 v, std::size_t i) { out.skin[i].weights = to_glm(v); });
     }
 
+    if (auto ok = extract_morph_targets(asset, prim, out); !ok) return std::unexpected(ok.error());
+
     if (auto ok = append_indices(asset, prim, pos_acc.count, 0, out.indices); !ok) {
         return std::unexpected(ok.error());
     }
@@ -320,11 +322,13 @@ upload_mesh(const MeshData& data, rhi::GpuAllocator& allocator,
     QUAT_ZONE_N("upload_mesh");
     asset::MeshAsset mesh;
     const bool skinned = !data.skin.empty();
+    const bool morphed = data.morph_target_count > 0 && !data.morph_deltas.empty() &&
+                         data.morph_offsets.size() == data.vertices.size() + 1;
 
-    // A skinned mesh's vertex buffer is also read by the skinning compute pass as
-    // a storage buffer (via its device address).
+    // A skinned or morphed mesh's vertex buffer is also read by the skinning
+    // and morph compute passes as a storage buffer (via its device address).
     VkBufferUsageFlags vertex_usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-    if (skinned) {
+    if (skinned || morphed) {
         vertex_usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     }
@@ -348,6 +352,24 @@ upload_mesh(const MeshData& data, rhi::GpuAllocator& allocator,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
         if (!skin_buffer) return std::unexpected(skin_buffer.error());
         mesh.skin_buffer = std::move(*skin_buffer);
+    }
+
+    if (morphed) {
+        constexpr VkBufferUsageFlags storage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        auto offsets = rhi::upload_device_buffer(allocator, transfer, data.morph_offsets.data(),
+                                                 data.morph_offsets.size() * sizeof(std::uint32_t),
+                                                 storage);
+        if (!offsets) return std::unexpected(offsets.error());
+        auto deltas = rhi::upload_device_buffer(allocator, transfer, data.morph_deltas.data(),
+                                                data.morph_deltas.size() * sizeof(asset::MorphDelta),
+                                                storage);
+        if (!deltas) return std::unexpected(deltas.error());
+        mesh.morph_offsets = std::move(*offsets);
+        mesh.morph_deltas = std::move(*deltas);
+        mesh.morph_target_count = data.morph_target_count;
+        mesh.morph_delta_count = static_cast<std::uint32_t>(data.morph_deltas.size());
+        mesh.morph_target_bounds = data.morph_target_bounds;
     }
 
     mesh.vertex_count = static_cast<std::uint32_t>(data.vertices.size());

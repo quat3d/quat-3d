@@ -208,6 +208,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME version_consistency
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-versions.py
                 --root ${PROJECT_SOURCE_DIR})
+    # The committed morph demo asset is the generator's output (#302).
+    add_test(NAME morph_bird_asset_current
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/gen-morph-bird.py --check)
     add_test(NAME version_consistency_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-versions.py --self-test)
     # Every engine asset the player loads (src/app, src/renderer) is in

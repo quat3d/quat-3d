@@ -1149,6 +1149,7 @@ git clone --depth 1 --branch v3.16.0 https://github.com/skypjack/entt.git
 git clone --depth 1 --branch v3.4.0  https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git vma
 git clone --depth 1 --branch v5.5.0  https://github.com/jrouwe/JoltPhysics.git jolt
 git clone --depth 1 --branch v0.9.0  https://github.com/spnda/fastgltf.git
+patch -d fastgltf -p1 < <repo>/ports/fastgltf/0001-parse-node-weights.patch  # the overlay port's fix
 git clone --depth 1 https://github.com/nothings/stb.git
 git clone --depth 1 --branch release-3.4.10 https://github.com/libsdl-org/SDL.git sdl
 git clone --depth 1 --branch 0.11.25 https://github.com/mackron/miniaudio.git

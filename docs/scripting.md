@@ -175,7 +175,8 @@ table: `transform`, `primitive`, `dynamic_mesh`, `instanced_mesh`, `scatter`, `s
 `dir_light`, `camera`, `collider`, `rigidbody`, `character`, `nav_agent`,
 `behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `ocean`, `buoyancy`,
 `audio_source`, `audio_listener`, `animator` (edit only; on an animated
-model's root, it drives every skin and animated node of the model), `mesh`
+model's root, it drives every skin and animated node of the model),
+`morph_weights` (a mesh's blend-shape weights, one per morph target), `mesh`
 and `model_node` (read only). Field names
 and values are exactly those of the remote API / MCP component reference
 (`scene.components`, docs/remote-control.md).

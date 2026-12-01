@@ -187,6 +187,32 @@ parse_and_extract_skeletons(fastgltf::GltfDataBuffer& data,
 namespace {
 // Flatten one glTF animation into an AnimClipAsset. Channels the engine cannot
 // play are left out and described in `skipped` (one entry each).
+// Binds a weights channel's sampler (already in `clip`) to the target
+// node's morph targets: one value per target per key, three groups of them
+// per key for a cubic spline. Returns why the channel cannot play, or empty.
+[[nodiscard]] std::string bind_weights(const fastgltf::Asset& asset,
+                                       const fastgltf::AnimationChannel& ch,
+                                       animation::AnimClipAsset& clip) {
+    const fastgltf::Node& node = asset.nodes[*ch.nodeIndex];
+    const std::size_t targets = node.meshIndex.has_value() &&
+                                        !asset.meshes[*node.meshIndex].primitives.empty()
+                                    ? asset.meshes[*node.meshIndex].primitives[0].targets.size()
+                                    : 0;
+    if (targets == 0) return "the node's mesh has no morph targets";
+    if (ch.samplerIndex >= clip.samplers.size()) return "sampler out of range";
+    animation::AnimSampler& smp = clip.samplers[ch.samplerIndex];
+    if (smp.weight_count != 0 && smp.weight_count != targets) {
+        return "sampler shared with a mesh of " + std::to_string(smp.weight_count) + " targets";
+    }
+    const std::size_t groups = smp.interpolation == animation::Interpolation::cubic_spline ? 3 : 1;
+    const std::size_t want = smp.input.size() * targets * groups;
+    if (!smp.in_tangents.empty() || smp.output.size() != want) {
+        return std::to_string(smp.output.size()) + " values, expected " + std::to_string(want);
+    }
+    smp.weight_count = static_cast<std::uint32_t>(targets);
+    return {};
+}
+
 [[nodiscard]] animation::AnimClipAsset extract_animation(const fastgltf::Asset& asset,
                                                          const fastgltf::Animation& anim,
                                                          std::vector<std::string>& skipped) {
@@ -289,9 +315,14 @@ namespace {
         case fastgltf::AnimationPath::Scale:
             out.path = animation::AnimPath::scale;
             break;
-        case fastgltf::AnimationPath::Weights:
-            skipped.push_back(target + " weights (morph targets)");
-            continue;
+        case fastgltf::AnimationPath::Weights: {
+            if (auto why = bind_weights(asset, ch, clip); !why.empty()) {
+                skipped.push_back(target + " weights (" + why + ")");
+                continue;
+            }
+            out.path = animation::AnimPath::weights;
+            break;
+        }
         default:
             skipped.push_back(target + " (unsupported path)");
             continue;
