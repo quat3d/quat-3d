@@ -3,7 +3,8 @@
 tests/looks/<scene>.json and blesses new targets from a published run.
 
   look_targets.py check --images DIR [--results RESULTS.TSV] [--report MD]
-                        [--tsv TSV] [--refs DIR | --refs-rev REV] [--scenes S...]
+                        [--tsv TSV] [--summary TSV] [--refs DIR | --refs-rev REV]
+                        [--scenes S...]
   look_targets.py bless --run runs/<key>/<sha> [--images DIR | --rev REV]
                         [--scenes S...] [--new]
   look_targets.py refs                      reference paths CI fetches
@@ -188,6 +189,12 @@ def run_check(args):
         print(f"look_targets: {scene}: target for a scene this run has no row for", file=sys.stderr)
     if args.report:
         Path(args.report).write_text(render_report(outcomes, stale, lm), encoding="utf-8")
+    if args.summary:
+        with open(args.summary, "w", encoding="utf-8") as f:
+            for scene, (result, checks, _) in outcomes.items():
+                flip = next((c.value for c in checks if c.name == "reference.flip_mean"), None)
+                f.write(f"{scene}\t{result}\t{sum(c.ok for c in checks)}/{len(checks)}\t"
+                        f"{'-' if flip is None else f'{flip:.4f}'}\n")
     if args.tsv:
         with open(args.tsv, "w", encoding="utf-8") as f:
             for scene, (_, checks, _) in outcomes.items():
@@ -401,6 +408,7 @@ def main(argv=None):
     c.add_argument("--results", help="ci-screenshots.sh results.tsv to rewrite")
     c.add_argument("--report", help="write a Markdown report here")
     c.add_argument("--tsv", help="write every measurement here (scene, check, value, lo, hi, ok)")
+    c.add_argument("--summary", help="write one line per scene (scene, result, passed/total, FLIP)")
     refs = c.add_mutually_exclusive_group()
     refs.add_argument("--refs", help="directory laid out like the ci-screenshots branch")
     refs.add_argument("--refs-rev", help="git revision of the ci-screenshots branch")
