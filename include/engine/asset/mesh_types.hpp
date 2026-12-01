@@ -27,6 +27,20 @@ struct SkinVertex {
     glm::vec4  weights{0.0F};
 };
 
+// One morph target's displacement of one vertex (glTF 2.0 3.7.2.2), as the
+// morph compute pass reads it. A mesh stores only the non-zero ones, grouped
+// by vertex (MeshAsset::morph_offsets): the pass gathers each vertex's own
+// deltas, so targets that leave most of the mesh alone (a blink, a wing
+// fold) cost nothing for the vertices they do not move. Tangent deltas move
+// the xyz direction only (the handedness stays the base vertex's).
+struct MorphDelta {
+    std::uint32_t target = 0;
+    glm::vec3     position{0.0F};
+    glm::vec3     normal{0.0F};
+    glm::vec3     tangent{0.0F};
+};
+static_assert(sizeof(MorphDelta) == 40, "morph.slang reads 40-byte deltas");
+
 // Axis-aligned bounding box in mesh-local space.
 struct Aabb {
     glm::vec3 min{0.0F};
