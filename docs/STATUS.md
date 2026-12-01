@@ -41,7 +41,7 @@ Decisions already made:
 
 - **v0.1.0** on `b6741a5`; **v0.2.0** on `8cbfa4d7` (2026-11-29). cozy-builder pins v0.2.0.
 - **v0.3.0** on `8b4a1510`, published 2026-11-30 13:48 UTC with 9 archives; the `release.yml` run was green.
-- **Owner to delete** (this account's sessions get HTTP 403 on branch deletes): `claude/release-v0.3.0-dryrun`, the merged `feat/asset-import-293-wip` and `feat/mcp-parity-275-276-278-wip`, and the stray `V0.2.0` tag (capital V).
+- **Owner to delete** (this account's sessions get HTTP 403 on branch deletes): `claude/release-v0.3.0-dryrun`, the merged `feat/asset-import-293-wip` and `feat/mcp-parity-275-276-278-wip`. (The stray `V0.2.0` tag was deleted by the owner on 2026-12-01; the real `v0.2.0` stays.)
 - Release steps: `docs/RELEASING.md`. Notes plus version bumps (`scripts/check-versions.py` lists every place), the dry run, then **the owner pushes the tag** (cloud sessions get HTTP 403 on tag pushes).
 
 ## Merged since v0.3.0 (2026-11-30)
