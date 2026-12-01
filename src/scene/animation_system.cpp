@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <entt/entity/registry.hpp>
+#include <glm/glm.hpp>
 
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
@@ -156,9 +157,9 @@ void bind_joints(const entt::registry& registry, entt::entity e,
 
 // The live transform of the nodes above each joint (Joint::parent_offset's
 // meaning, read from the entities): a root joint's parent world relative to
-// `root` (the glTF scene's frame in the world), or the locals of the
-// non-joint nodes between a joint and its parent joint. Unbound joints keep
-// their stored offset.
+// `root` (the glTF scene's frame in the world, which must be invertible),
+// or the locals of the non-joint nodes between a joint and its parent joint.
+// Unbound joints keep their stored offset.
 void live_offsets(const entt::registry& registry, const animation::SkeletonAsset& skeleton,
                   const AnimationRuntime& rt, const glm::mat4& root, std::vector<glm::mat4>& out) {
     const std::size_t n = skeleton.joints.size();
@@ -203,12 +204,83 @@ void live_offsets(const entt::registry& registry, const animation::SkeletonAsset
     return playback::animate(sample, skeleton.joints.size(), *anim, rt, dt);
 }
 
+// The glTF scene's frame in the world for a skin: its entity's world times
+// the load-time offset to it. Skinned draws use an identity model matrix, so
+// this and the joints' ancestors place (and move) the model.
+[[nodiscard]] glm::mat4 skin_root(const entt::registry& registry, entt::entity e) {
+    return registry.get<Transform>(e).world * registry.get<SkinnedMesh>(e).root_transform;
+}
+
+// Whether `m` has a usable inverse (a zero or collapsed scale has none).
+[[nodiscard]] bool invertible(const glm::mat4& m) {
+    const float det = glm::determinant(glm::mat3(m));
+    return std::isfinite(det) && std::abs(det) > 1e-12F;
+}
+
+// The joints' entities follow the pose, so whatever hangs off a bone (a
+// helmet, a weapon, another skin's joints) moves with it this tick.
+void write_joint_locals(entt::registry& registry, const AnimationRuntime& rt,
+                        std::span<const JointPose> pose) {
+    for (std::size_t j = 0; j < rt.joint_entities.size() && j < pose.size(); ++j) {
+        if (rt.joint_entities[j] == entt::null) continue;
+        registry.get<Transform>(rt.joint_entities[j]).local = animation::joint_matrix(pose[j]);
+    }
+}
+
+// A skin's matrices, joint world * inverse bind (glTF 2.0 3.7.3). A bound
+// skin reads its joints' live worlds, which every skin of the model wrote
+// this tick; an unbound one composes its pose over its stored hierarchy. A
+// bound skin missing a joint's entity composes over live offsets, and keeps
+// its last matrices while its frame is degenerate.
+void skinning_matrices(const entt::registry& registry, const animation::SkeletonAsset& skeleton,
+                       const AnimationRuntime& rt, const std::vector<JointPose>& pose,
+                       const glm::mat4& root, std::vector<glm::mat4>& scratch,
+                       std::vector<glm::mat4>& out) {
+    if (rt.model_root == entt::null) {
+        out = animation::pose_skinning_matrices(skeleton, pose, root);
+        return;
+    }
+    const bool complete = std::none_of(rt.joint_entities.begin(), rt.joint_entities.end(),
+                                       [](entt::entity je) { return je == entt::null; });
+    if (complete) {
+        out.resize(skeleton.joints.size());
+        for (std::size_t j = 0; j < out.size(); ++j) {
+            out[j] = registry.get<Transform>(rt.joint_entities[j]).world *
+                     skeleton.joints[j].inverse_bind;
+        }
+        return;
+    }
+    if (!invertible(root)) return;
+    scratch.clear();
+    live_offsets(registry, skeleton, rt, root, scratch);
+    out = animation::pose_skinning_matrices(skeleton, pose, root, scratch);
+}
+
+// One skin's state between the phases of skin_animation_system.
+struct PosedSkin {
+    entt::entity entity = entt::null;
+    entt::entity driver = entt::null; // the entity whose Animator drives it
+    std::vector<JointPose> pose;
+};
+
 } // namespace
 
 void skin_animation_system(entt::registry& registry, float dt, const FootGroundProbe& ground) {
+    // In phases, so skins that share joints (one skin per mesh over subsets
+    // of a rig, or one skin bound by several meshes) see each other's joints
+    // from this tick whatever order the SkinnedMesh pool visits them in:
+    //   1. every skin samples its pose and writes its joints' entities,
+    //   2. the posed models propagate once,
+    //   3. foot placement corrects poses against those fresh transforms,
+    //   4. every skin builds its matrices from its joints' live worlds.
+    std::vector<PosedSkin> skins;
     std::vector<entt::entity> posed_models; // model roots whose joints moved
-    std::vector<glm::mat4> offsets;
-    for (auto [e, skinned, transform] : registry.view<SkinnedMesh, Transform>().each()) {
+    const auto mark = [](std::vector<entt::entity>& models, entt::entity m) {
+        if (std::find(models.begin(), models.end(), m) == models.end()) models.push_back(m);
+    };
+
+    for (const entt::entity e : registry.view<SkinnedMesh, Transform>()) {
+        const SkinnedMesh& skinned = registry.get<SkinnedMesh>(e);
         if (!skinned.skeleton.valid() || !skinned.skeleton.is_loaded()) continue;
         const animation::SkeletonAsset& skeleton = *skinned.skeleton;
         if (skeleton.joints.empty()) continue;
@@ -216,40 +288,55 @@ void skin_animation_system(entt::registry& registry, float dt, const FootGroundP
         if (rt.last_pose.size() != skeleton.joints.size()) rt = AnimationRuntime{};
         if (!joints_bound(registry, skeleton, rt)) bind_joints(registry, e, skeleton, rt);
 
-        // The glTF scene's frame in the world: the entity's current world
-        // transform (fresh — transform_system runs first) times the load-time
-        // offset to it. Skinned draws use an identity model matrix, so this
-        // and the joints' ancestors place (and move) the model.
-        const glm::mat4 root = transform.world * skinned.root_transform;
-        const bool bound = rt.model_root != entt::null;
-        offsets.clear();
-        if (bound) live_offsets(registry, skeleton, rt, root, offsets);
-
         const entt::entity driver = driver_of(registry, e);
         const Animator* anim = driver != entt::null ? &registry.get<Animator>(driver) : nullptr;
-        std::vector<JointPose> pose = skin_pose(skeleton, anim, rt, dt);
-
-        const auto* fik = registry.try_get<FootIK>(e);
-        if (fik == nullptr && driver != entt::null) fik = registry.try_get<FootIK>(driver);
-        if (anim != nullptr && fik != nullptr && fik->enabled) {
-            place_feet(registry, e, *fik, skeleton, pose, root, offsets, rt, ground, dt);
-        } else {
-            rt.feet = {};
-        }
-        skinned.joint_matrices = animation::pose_skinning_matrices(skeleton, pose, root, offsets);
-
-        // The joints' entities follow the pose, so whatever hangs off a bone
-        // (a helmet, a weapon, an attachment) moves with it this tick.
-        if (!bound) continue;
-        for (std::size_t j = 0; j < rt.joint_entities.size(); ++j) {
-            if (rt.joint_entities[j] == entt::null) continue;
-            registry.get<Transform>(rt.joint_entities[j]).local = animation::joint_matrix(pose[j]);
-        }
-        if (std::find(posed_models.begin(), posed_models.end(), rt.model_root) == posed_models.end()) {
-            posed_models.push_back(rt.model_root);
-        }
+        PosedSkin& skin = skins.emplace_back();
+        skin.entity = e;
+        skin.driver = driver;
+        skin.pose = skin_pose(skeleton, anim, rt, dt);
+        if (rt.model_root == entt::null) continue;
+        write_joint_locals(registry, rt, skin.pose);
+        mark(posed_models, rt.model_root);
     }
     for (const entt::entity m : posed_models) propagate_transforms(registry, m);
+
+    std::vector<entt::entity> corrected_models;
+    std::vector<glm::mat4> offsets;
+    for (PosedSkin& skin : skins) {
+        auto& rt = registry.get<AnimationRuntime>(skin.entity);
+        const auto* fik = registry.try_get<FootIK>(skin.entity);
+        if (fik == nullptr && skin.driver != entt::null) fik = registry.try_get<FootIK>(skin.driver);
+        if (skin.driver == entt::null || fik == nullptr || !fik->enabled) {
+            rt.feet = {};
+            continue;
+        }
+        const glm::mat4 root = skin_root(registry, skin.entity);
+        const bool bound = rt.model_root != entt::null;
+        offsets.clear();
+        if (bound) {
+            // A zero-scale model (a pop-in, or hidden by scale) has no frame
+            // to place feet in: skip, and keep no state from it.
+            if (!invertible(root)) {
+                rt.feet = {};
+                continue;
+            }
+            live_offsets(registry, *registry.get<SkinnedMesh>(skin.entity).skeleton, rt, root,
+                         offsets);
+        }
+        place_feet(registry, skin.entity, *fik, *registry.get<SkinnedMesh>(skin.entity).skeleton,
+                   skin.pose, root, offsets, rt, ground, dt);
+        if (!bound) continue;
+        write_joint_locals(registry, rt, skin.pose);
+        mark(corrected_models, rt.model_root);
+    }
+    for (const entt::entity m : corrected_models) propagate_transforms(registry, m);
+
+    for (const PosedSkin& skin : skins) {
+        auto& skinned = registry.get<SkinnedMesh>(skin.entity);
+        const auto& rt = registry.get<AnimationRuntime>(skin.entity);
+        skinning_matrices(registry, *skinned.skeleton, rt, skin.pose,
+                          skin_root(registry, skin.entity), offsets, skinned.joint_matrices);
+    }
 }
 
 void animation_system(entt::registry& registry, float dt, const FootGroundProbe& ground) {

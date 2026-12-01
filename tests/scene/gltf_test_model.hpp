@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
@@ -296,13 +297,23 @@ struct Clip {
     std::vector<Channel> channels;
 };
 
-// A model: `nodes` (node 0 is skinned by `joints` when that is not empty),
-// `roots`, and clips.
+// A further skin: mesh 0 instanced on node `node`, skinned by `joints` (a
+// skin of its own), or by skin 0 itself when `share_first` is set.
+struct ExtraSkin {
+    int              node = 0;
+    std::vector<int> joints;
+    bool             share_first = false;
+};
+
+// A model: `nodes` (node 0 is skinned by `joints` when that is not empty, and
+// each of `more_skins` instances mesh 0 with a skin of its own), `roots`, and
+// clips.
 struct ModelSpec {
-    json              nodes;
-    std::vector<int>  roots;
-    std::vector<int>  joints;
-    std::vector<Clip> clips;
+    json                   nodes;
+    std::vector<int>       roots;
+    std::vector<int>       joints;
+    std::vector<ExtraSkin> more_skins;
+    std::vector<Clip>      clips;
 };
 
 struct Built {
@@ -312,6 +323,7 @@ struct Built {
     std::vector<glm::uvec4> vjoints;
     std::vector<glm::vec4> weights{{1, 0, 0, 0}, {0.5F, 0.5F, 0, 0}, {1, 0, 0, 0}};
     std::vector<glm::mat4> inverse_binds;
+    std::vector<std::vector<glm::mat4>> more_inverse_binds; // per ModelSpec::more_skins
 };
 
 inline Built build(const ModelSpec& spec) {
@@ -337,6 +349,21 @@ inline Built build(const ModelSpec& spec) {
         b.doc["nodes"][0]["mesh"] = 0;
         b.doc["nodes"][0]["skin"] = 0;
         b.doc["skins"] = json::array({{{"joints", spec.joints}, {"inverseBindMatrices", ibm}}});
+        for (const ExtraSkin& extra : spec.more_skins) {
+            b.doc["nodes"][extra.node]["mesh"] = 0;
+            if (extra.share_first) {
+                b.doc["nodes"][extra.node]["skin"] = 0;
+                out.more_inverse_binds.push_back(out.inverse_binds);
+                continue;
+            }
+            std::vector<glm::mat4> ibms;
+            for (const int j : extra.joints) {
+                ibms.push_back(glm::inverse(bind[static_cast<std::size_t>(j)]));
+            }
+            b.doc["skins"].push_back({{"joints", extra.joints}, {"inverseBindMatrices", b.mat4s(ibms)}});
+            b.doc["nodes"][extra.node]["skin"] = b.doc["skins"].size() - 1;
+            out.more_inverse_binds.push_back(std::move(ibms));
+        }
     } else {
         b.doc["meshes"] =
             json::array({{{"primitives", json::array({{{"attributes", {{"POSITION", pos}}}}})}}});

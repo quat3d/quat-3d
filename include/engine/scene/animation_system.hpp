@@ -10,11 +10,13 @@
 //      Animator's clock, then write the channels that target the model's
 //      non-joint nodes into their entities' Transform.local.
 //   2. transform_system: world transforms, including the animated nodes.
-//   3. skin_animation_system: per skin, sample the joints' pose (applying any
-//      running transition), run FootIK on it, write the joints' entities'
-//      Transform.local and re-propagate the model, and compose
-//      SkinnedMesh::joint_matrices from the joints' live ancestors. Rigid
-//      parts parented under bones follow them in the same tick.
+//   3. skin_animation_system, in phases so skins sharing joints all see this
+//      tick's pose: every skin samples its joints' pose (applying any running
+//      transition) and writes its joints' entities' Transform.local; the
+//      posed models propagate; FootIK corrects poses against those
+//      transforms (and propagates again); then every skin's
+//      SkinnedMesh::joint_matrices = joint world * inverse bind. Rigid parts
+//      parented under bones follow them in the same tick.
 
 #include <cstdint>
 #include <functional>
