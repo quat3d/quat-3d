@@ -22,7 +22,8 @@ Input System and Unreal's Enhanced Input (see
    `sprint`, `pause` (button), all in the always-active `default` context.
    Scripts written against G7 keep working.
 2. **The project map**, `assets/input/actions.json`, is merged on top. An
-   action or context with an existing name replaces it.
+   action or context with an existing name replaces it. `quat-pack` ships
+   it whenever it exists, although nothing in `game.json` names it.
 3. **The player's rebinding file** is applied last. It holds only the actions
    whose bindings differ from 1 + 2. It lives in SDL's per-user preferences
    directory (`input.json`), or at `QUAT_INPUT_USER_FILE`, where an empty
