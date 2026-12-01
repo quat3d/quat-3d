@@ -229,20 +229,23 @@ JSON-RPC over loopback TCP to the engine.
   gaps continuously, by priority, alongside feature work. The gap list comes from
   the 2026-12-01 coverage audit (`docs/mcp-coverage.md`), and every gap has its
   own issue. The per-PR parity rule (CLAUDE.md) still applies to new features.
-  - [ ] **A14.1 Parity gaps.** Everything Lua, the editor or scene JSON can
-    drive gets an MCP path: editor menus, palette commands, inspector-only
-    edits, and components without remote get/set.
+  - [ ] **A14.1 Parity gaps.** The audit found strict parity almost complete
+    (132 typed tools; every remote method and codec reachable). What remains:
+    overlays in screenshots (#277), the game camera, teleport and model
+    reload (#305, #309), viewport picking and skeleton pose (#333).
   - [ ] **A14.2 Debugging.** Physics, nav and AI debug draw visible to
     screenshots (#277). Lua error stacks with breakpoints and watches.
     Per-entity event traces. Frame stepping while paused. Entity queries by
     component or predicate. World-state diffs between two moments. Crash and
-    assert report retrieval. Per-system performance counters. Builds on A5.
+    assert report retrieval. Builds on A5. Issues: #326 query, #327 Lua
+    inspect/eval, #328 snapshot/diff, #329 crash reports, #330 trace,
+    #331 Lua breakpoints, #332 GPU capture.
   - [ ] **A14.3 Editing.** Undo and redo over MCP (E1), multi-entity
-    transactions, prefabs, animation state machines, input-map and audio-mix
-    editing, `game.json` and packaging.
+    transactions (#334), prefabs (E3), animation state machines and audio
+    buses (#336), input maps, `game.json` and data files (#335).
   - [ ] **A14.4 RTS tools** (with G21): spawn and command many units, query
     the selection, crowd and flow-field debug views, fog-of-war view,
-    deterministic record and replay.
+    deterministic record and replay (#337).
 
 ## R — Rendering & performance
 
