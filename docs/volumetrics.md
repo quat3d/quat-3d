@@ -68,13 +68,20 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   Henyey-Greenstein phase function for the single scattering of each
   light's direct beam, and multiple scattering by the two-stream
   approximation (#341; Stephens, AT622 notes sec. 15, eq. 15.20b): a
-  non-absorbing slab of optical depth tau passes T = 2 / (2 + (1 - g) tau)
-  of the light (g = 0.85, water droplets). Inside the cloud the two
-  streams of that solution (Example 15.3; the depth toward the light from
-  the light march, the depth beyond the sample from four cheap samples
-  away from it) less the direct beam light the cloud isotropically: the
-  reflected stream makes the lit sides of thick clouds white, and the
-  shaded sides get the transmitted light. The diffuse light is weighted by
+  non-absorbing slab of optical depth tau passes T = 1 / (1 + gamma tau)
+  of the light, with the Eddington closure's gamma = 3 (1 - g) / 4
+  (Meador & Weaver 1980; Toon et al. 1989, Table 1; g = 0.85, water
+  droplets), whose thick-slab limit is the diffusion limit (Stephens'
+  hemispheric (1 - g) / 2 let 1.5x that through and left fair-weather
+  cumulus flat). Inside the cloud the two streams of that solution
+  (Example 15.3; the depth toward the light from the light march, the
+  depth beyond the sample from four cheap samples away from it) less the
+  direct beam light the cloud, each seen as F / pi by a viewer it travels
+  toward: the reflected stream makes the lit sides of thick clouds white,
+  and the shaded sides get the transmitted light. The coverage carve's
+  renormalised density reaches the core two thirds of the way across the
+  surviving band (`CLOUD_EDGE_GAIN` 1.5), so cumulus have thick cores and
+  crisp edges. The diffuse light is weighted by
   Nubis 2017's
   in-scatter probability's depth term (low at thin edges and in crevices;
   its vertical term is left out, as the ambient's column transmittance
@@ -343,7 +350,7 @@ froxel.
   noise tiling and ranges, GPU bake = CPU bake (the detail's mips: each
   level the box mean of the device's level above), exact step integration,
   normalised phase functions, the two-stream term's energy bounds and its
-  closed form (Stephens eq. 15.20b), a lit slab against its
+  closed form (Stephens eq. 15.20b, Eddington closure), a lit slab against its
   closed form, the layer the frame builds.
 - `tests/renderer/cloud_ambient_test.cpp` (CPU): the detail's mip level
   follows the footprint, the chain ends in the mean, the ambient's diffuse

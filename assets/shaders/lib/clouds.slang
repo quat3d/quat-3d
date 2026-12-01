@@ -85,6 +85,16 @@ public float cloud_phase(CloudLayer L, float cos_theta, float c_pow) {
 // (#157). CPU twin: cloud_reference::height_profile.
 // Smallest coverage the density is renormalised by (cloud_density).
 public static const float CLOUD_MIN_RENORM = 0.2;
+// How fast the renormalised density rises from the cloud's edge: it reaches
+// the core's value two thirds of the way across the coverage band that
+// survives the carve. Spread over the whole band (a gain of 1), the density
+// ramped up across most of each cloud, and fair-weather cumulus had fringes
+// hundreds of metres wide and no optically thick core: soft, flat clouds
+// (the --min-cloud-form check). A gain of 2 made them thick enough that the
+// night sky alone no longer lit them (GpuCloudNight). The carve's
+// threshold is unchanged, so the covered sky is too. CPU twin:
+// cloud_reference k_cloud_edge_gain.
+public static const float CLOUD_EDGE_GAIN = 1.5;
 // How deep (in the shape's 0..1 units) full detail erosion cuts, and how
 // far (in units of that depth) the coverage carve is lifted to make up for
 // it. The erosion noise's mean is ~0.5 (cloud_noise_test), but lifting by
@@ -175,7 +185,7 @@ public float cloud_density_and_cheap(CloudLayer L, Texture3D base, Texture3D det
     float cov = w.x * profile;
     float depth = L.medium.z * CLOUD_EROSION_DEPTH;
     float threshold = 1.0 - cov - depth * CLOUD_EROSION_LIFT;
-    float renorm = 1.0 / max(cov, CLOUD_MIN_RENORM);
+    float renorm = CLOUD_EDGE_GAIN / max(cov, CLOUD_MIN_RENORM);
     float d = saturate((shape - threshold) * renorm);
     cheap_density = d * (1.0 + 2.0 * w.z);
     if (d <= 0.0 || cheap) return cheap_density;
@@ -259,9 +269,10 @@ public float cloud_in_scatter_probability(float h, float d_lod) {
 // the direct beam, E exp(-tau) p(theta) (Hillaire 2016's exact Beer-Lambert
 // term), plus the multiply scattered light of the two-stream solution
 // inside a non-absorbing slab of depth tau + tau_away lit from the light's
-// side (Stephens, AT622 notes sec. 15, Example 15.3; k = 1 - g):
-//   F-(tau) = E (2 + k tau_away) / (2 + k (tau + tau_away))   (toward the far side)
-//   F+(tau) = E k tau_away / (2 + k (tau + tau_away))          (reflected back)
+// side (Stephens, AT622 notes sec. 15, Example 15.3, with the Eddington
+// closure's gamma = CLOUD_TWO_STREAM_GAMMA):
+//   F-(tau) = E (1 + gamma tau_away) / (1 + gamma (tau + tau_away))   (toward the far side)
+//   F+(tau) = E gamma tau_away / (1 + gamma (tau + tau_away))          (reflected back)
 // (F- less the direct beam). At the far side F- is the slab's
 // transmittance T (eq. 15.20b); at the lit side of a thick cloud F+ is its
 // reflectance R, which makes lit tops white; a thin cloud adds almost
@@ -286,7 +297,7 @@ public float cloud_in_scatter_probability(float h, float d_lod) {
 public float3 cloud_light_scattering(CloudLayer L, float3 irradiance, float sigma_s, float tau,
                                      float tau_away, float cos_theta, float in_scatter) {
     float direct = exp(-tau);
-    float gamma = 0.5 * (1.0 - CLOUD_ASYMMETRY);
+    float gamma = CLOUD_TWO_STREAM_GAMMA;
     float away = max(tau_away, 0.0);
     float t_slab = 1.0 / (1.0 + gamma * (max(tau, 0.0) + away)); // T(tau*), eq. 15.20b
     float down = max(t_slab * (1.0 + gamma * away) - direct, 0.0); // diffuse F-
@@ -400,13 +411,20 @@ public float3 cloud_sky_ambient(Texture2D skyview, SamplerState samp, float3 sun
 // ---------------------------------------------------------------------------
 
 // Two-stream diffuse transmittance of a non-absorbing slab of optical
-// depth `tau` (Stephens, "Radiative Transfer Revisited: Two-Stream Models",
-// AT622 notes, sec. 15, eq. 15.20b): T = 2 / (2 + (1 - g) tau), g the
-// droplets' asymmetry (0.8-0.85 for water clouds, ibid.).
+// depth `tau`: T = 1 / (1 + gamma tau) (Stephens, "Radiative Transfer
+// Revisited: Two-Stream Models", AT622 notes, sec. 15, eq. 15.20b), g the
+// droplets' asymmetry (0.8-0.85 for water clouds, ibid.). gamma is the
+// Eddington closure's gamma1 = gamma2 = (7 - w (4 + 3g)) / 4 at single-
+// scattering albedo w = 1, i.e. 3 (1 - g) / 4 (Meador & Weaver 1980; Toon
+// et al. 1989, Table 1): its T falls off as 1 / (3/4 (1 - g) tau), the
+// diffusion limit of thick slabs. Stephens' hemispheric (1 - g) / 2 lets
+// 1.5x that through thick clouds, which lit fair-weather cumulus through
+// and through: pale shaded sides, flat clouds (the --min-cloud-form check).
 public static const float CLOUD_ASYMMETRY = 0.85;
+public static const float CLOUD_TWO_STREAM_GAMMA = 0.75 * (1.0 - CLOUD_ASYMMETRY);
 
 public float cloud_two_stream_transmittance(float tau) {
-    return 2.0 / (2.0 + (1.0 - CLOUD_ASYMMETRY) * max(tau, 0.0));
+    return 1.0 / (1.0 + CLOUD_TWO_STREAM_GAMMA * max(tau, 0.0));
 }
 
 public float cloud_ambient_transmittance(CloudLayer L, float tau) {

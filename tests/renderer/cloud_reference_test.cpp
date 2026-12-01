@@ -68,13 +68,15 @@ TEST(CloudReference, MultipleScatteringConservesEnergy) {
     // Over the sphere of view directions the phase integrates to 1, and the
     // diffuse term (each stream's radiance F / pi over the hemisphere it
     // travels in) to 2 (F-diffuse + F+). The streams are written here from
-    // Stephens' Example 15.3 directly (gamma = (1 - g) / 2, slab depth
-    // tau + away): F- = T (1 + gamma away), F+ = T gamma away,
+    // Stephens' Example 15.3 directly (slab depth tau + away; gamma the
+    // Eddington closure's gamma1 at w = 1, Toon et al. 1989 Table 1):
+    // F- = T (1 + gamma away), F+ = T gamma away,
     // T = 1 / (1 + gamma (tau + away)).
     const r::CloudLayerGpu l = default_layer();
     const glm::vec3 e(1.0F);
     const float sigma_s = 2.0F;
-    const double gamma = 0.5 * (1.0 - static_cast<double>(r::k_cloud_asymmetry));
+    const double g = static_cast<double>(r::k_cloud_asymmetry);
+    const double gamma = (7.0 - (4.0 + 3.0 * g)) / 4.0;
     for (const float tau : {0.0F, 0.5F, 2.0F, 8.0F, 30.0F, 200.0F}) {
         for (const float away : {0.0F, 1.0F, 20.0F, 300.0F}) {
             double total = 0.0;
@@ -110,7 +112,8 @@ TEST(CloudReference, MultipleScatteringConservesEnergy) {
 TEST(CloudReference, SlabFacesMatchTheTwoStreamSolution) {
     r::CloudLayerGpu l = default_layer();
     l.medium.y = 1.0F; // conservative scattering, as the two-stream solution
-    const float gamma = 0.5F * (1.0F - r::k_cloud_asymmetry);
+    // Eddington closure (Toon et al. 1989, Table 1), w = 1.
+    const float gamma = (7.0F - (4.0F + 3.0F * r::k_cloud_asymmetry)) / 4.0F;
     const glm::vec3 e(1.0F);
     for (const float tau_star : {15.0F, 30.0F, 60.0F}) {
         constexpr int steps = 4000;
@@ -145,16 +148,18 @@ TEST(CloudReference, SlabFacesMatchTheTwoStreamSolution) {
 }
 
 TEST(CloudReference, TwoStreamFluxesFollowStephens) {
-    // Example 15.3: inside a non-absorbing slab of depth tau* lit from above
-    // (k = 1 - g), F- = (2 + k (tau* - tau)) / (2 + k tau*) and
-    // F+ = k (tau* - tau) / (2 + k tau*). At the far face F- is the
+    // Example 15.3: inside a non-absorbing slab of depth tau* lit from above,
+    // F- = (1 + gamma (tau* - tau)) / (1 + gamma tau*) and
+    // F+ = gamma (tau* - tau) / (1 + gamma tau*), with the Eddington
+    // closure's gamma1 = gamma2 at w = 1 (Meador & Weaver 1980; Toon et al.
+    // 1989, Table 1: (7 - w (4 + 3g)) / 4). At the far face F- is the
     // transmittance (eq. 15.20b), at the lit face F+ the reflectance
     // (15.20a), and R + T = 1.
-    const float k = 1.0F - r::k_cloud_asymmetry;
+    const float gamma = (7.0F - (4.0F + 3.0F * r::k_cloud_asymmetry)) / 4.0F;
     for (const float total : {1.0F, 20.0F, 200.0F}) {
         const float t = cr::two_stream_transmittance(total);
         EXPECT_FLOAT_EQ(cr::two_stream_streams(total, 0.0F), t);
-        const float reflect = k * total / (2.0F + k * total);
+        const float reflect = gamma * total / (1.0F + gamma * total);
         EXPECT_NEAR(cr::two_stream_streams(0.0F, total), 1.0F + reflect, 1e-6F);
         EXPECT_NEAR(reflect + t, 1.0F, 1e-6F);
         // The lit side of a cloud is brighter than its shaded side.
@@ -166,16 +171,19 @@ TEST(CloudReference, TwoStreamFluxesFollowStephens) {
 }
 
 TEST(CloudReference, TwoStreamTransmittanceFollowsStephens) {
-    // Stephens, AT622 notes sec. 15, eq. 15.20b: T = 2 / (2 + (1 - g) tau)
-    // for a non-absorbing slab; R = 1 - T. Deep decks still pass light,
-    // falling as 1 / tau, not exponentially.
+    // Stephens, AT622 notes sec. 15, eq. 15.20b: T = 1 / (1 + gamma tau)
+    // for a non-absorbing slab, R = 1 - T, here with the Eddington closure's
+    // gamma = 3 (1 - g) / 4 (Toon et al. 1989, Table 1, w = 1): the
+    // diffusion limit of thick slabs. Deep decks still pass light, falling
+    // as 1 / tau, not exponentially.
     const float g = r::k_cloud_asymmetry;
     EXPECT_FLOAT_EQ(cr::two_stream_transmittance(0.0F), 1.0F);
     for (const float tau : {1.0F, 10.0F, 60.0F, 200.0F}) {
-        EXPECT_FLOAT_EQ(cr::two_stream_transmittance(tau), 2.0F / (2.0F + (1.0F - g) * tau));
+        EXPECT_FLOAT_EQ(cr::two_stream_transmittance(tau),
+                        1.0F / (1.0F + 0.75F * (1.0F - g) * tau));
     }
-    // A raining nimbostratus (tau ~ 200) still lets ~6 % through.
-    EXPECT_NEAR(cr::two_stream_transmittance(200.0F), 0.0625F, 1e-6F);
+    // A raining nimbostratus (tau ~ 200) still lets ~4 % through.
+    EXPECT_NEAR(cr::two_stream_transmittance(200.0F), 1.0F / 23.5F, 1e-6F);
     EXPECT_FLOAT_EQ(cr::two_stream_transmittance(-1.0F), 1.0F);
 }
 

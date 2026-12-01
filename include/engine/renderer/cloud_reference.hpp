@@ -49,6 +49,10 @@ inline constexpr int   k_cloud_octaves = 3;
 // The cloud droplets' asymmetry parameter g for the two-stream multiple
 // scattering (water clouds: 0.8-0.85, Stephens AT622 sec. 15; #341).
 inline constexpr float k_cloud_asymmetry = 0.85F;
+// lib/clouds.slang CLOUD_TWO_STREAM_GAMMA: the Eddington closure's
+// gamma1 = gamma2 at single-scattering albedo 1, 3 (1 - g) / 4 (Meador &
+// Weaver 1980; Toon et al. 1989, Table 1).
+inline constexpr float k_cloud_two_stream_gamma = 0.75F * (1.0F - k_cloud_asymmetry);
 // Single-scattering albedo of cloud droplets in the visible (absorption is
 // negligible; Hillaire 2016).
 inline constexpr float k_cloud_albedo = 0.99F;
@@ -96,13 +100,13 @@ namespace cloud_reference {
 [[nodiscard]] glm::vec3 integrate_step(const glm::vec3& s, float sigma_t, float dt, float& trans);
 
 // lib/clouds.slang cloud_two_stream_transmittance: a non-absorbing slab's
-// two-stream diffuse transmittance, 2 / (2 + (1 - g) tau) (Stephens, AT622
-// notes sec. 15, eq. 15.20b), g = k_cloud_asymmetry.
+// two-stream diffuse transmittance, 1 / (1 + gamma tau) (Stephens, AT622
+// notes sec. 15, eq. 15.20b), gamma = k_cloud_two_stream_gamma.
 [[nodiscard]] float two_stream_transmittance(float tau);
 // The two-stream fluxes F- + F+ (per unit incident flux) at optical depth
 // `tau` from the lit side of a non-absorbing slab with `tau_away` beyond
-// (Stephens, AT622 notes sec. 15, Example 15.3): 2 (1 + k tau_away) /
-// (2 + k (tau + tau_away)), k = 1 - k_cloud_asymmetry. With tau_away = 0 it
+// (Stephens, AT622 notes sec. 15, Example 15.3): (1 + 2 gamma tau_away) /
+// (1 + gamma (tau + tau_away)), gamma = k_cloud_two_stream_gamma. With tau_away = 0 it
 // is the slab's transmittance (two_stream_transmittance).
 [[nodiscard]] float two_stream_streams(float tau, float tau_away);
 // One light's in-scattered radiance (per unit length, before integration):
