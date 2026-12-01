@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-12-01 14:40 UTC by the orchestrator session `session_015P3uaHvjtKGZbT52tEQbCB` (new account; it took over from `session_012i2vySKTmnuwx1Gi4o8Q15`, which stopped on 2026-11-30 for a usage pause). This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
+_Last updated: 2026-12-01 16:25 UTC by the orchestrator session `session_015P3uaHvjtKGZbT52tEQbCB` (new account; it took over from `session_012i2vySKTmnuwx1Gi4o8Q15`, which stopped on 2026-11-30 for a usage pause). This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
 
@@ -159,6 +159,16 @@ Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement c
 - `tools/quat-mcp`: idiomatic Rust built on well-known crates (rmcp, serde, schemars, thiserror/anyhow, tokio-util codecs, tracing, clap) — never hand-roll what a standard crate does.
 
 ## Blockers
+
+- **CI runner capacity (2026-12-01, owner action).** Nothing merged from about 14:00 to 16:25. Every merge-queue entry runs a full macOS job, and with about 6 queue builds plus PR runs, GitHub cancels macOS jobs ("not acquired by Runner of type hosted"). A cancellation drops the PR from the queue (#323 twice, #340 once). The orchestrator re-queues infra drops. **Owner levers:**
+  - set the `master` ruleset's merge-queue "Maximum pull requests to build" to 2;
+  - add macOS capacity: a larger plan, or a self-hosted runner such as the owner's M2.
+
+  Workers were told to push only when they need a CI result. #348 (cache pinned tools) cuts per-run downloads and the HTTP 618 failures.
+- **Queued at 16:25:** #292, #318, #340, #323. **Ready behind them:**
+  - #314 (merges master after #292; it conflicts in `scripts/ci-screenshots.sh`);
+  - #313 and #322 (CI);
+  - #315 (CI on c0daff56).
 
 - **Release tags:** only the owner can push them (v0.3.0 next).
 - **Merge-queue latency:** the full tier takes ~2 h per PR on Linux (#270).
