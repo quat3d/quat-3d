@@ -78,7 +78,7 @@ Decisions already made:
   - #272 Linux job timeout of 180 min.
 - **Other:** #245 persisted pipeline cache, #250 S9.7.2 snapshot hooks, #239 editor input and app icon.
 
-## Open PRs (2026-12-01 14:40 UTC)
+## Open PRs (2026-12-01 19:35 UTC)
 
 Merge rule: CI green on every OS, no open blocking review, and every render row diffed against the **latest** master run (mean abs + max), with every unintended row over ~2 explained. cinematic and terrain-forest render in one of two states from run to run (#319, bistable; the pair 0.046/60 and 0.021/29 marks it). Table those two rows as #319 when the numbers match exactly.
 
@@ -89,12 +89,12 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 | #313 | #187 + #295 terrain sets | Green except Windows: `engine_tests_cpu` hit the 900 s timeout (possible hang from the master merge). Orchestrator re-runs it; if it recurs it gets filed as high severity. Then `ci:full`, ready, reviewer. |
 | #314 | G15.2 follow camera (#309) | Review: 2 blockers (camera behind thin walls; no target→pivot cast). Worker fixing. |
 | #315 | glTF animation (#301/#302/#300) | Draft; master merged; CI running. |
-| #316 | Clouds look pass (#157/#223/#246/#310) | Draft; CI on 6f504ce6. The rain decks rendered blue, fixed in 43ef531c. #343 (overcast not closed, black night clouds) is with the worker. Cumulus bases stay darker than master until #341. |
+| #316 | Clouds look pass (#157/#223/#246/#310, folds #341/#343) | Two-stream multiple scattering. d78153fd added the reflected stream: cumulus have shaded bases and form again, night clouds are dark grey, the rain deck is grey (sheet sent to the owner 19:35). 733de255 adds the Eddington closure and crisper edges; CI pending. Reviewer re-reviewing bc316292..733de255. Cost follow-up #351. |
 | #318 | Fog cluster binning + IBL reflected bindings (#212 2–3, ticks R13.3) | Review clean after a fix (overflow flicker). Queue when CI is green; the orchestrator checks at 14:59. |
 | #322 | S10 look-target CI (#321) | Review: 2 blockers (the speckle metric misses #310; ocean rows need targets) and 5 fixes. Worker fixing. |
 | #323 | #320 macOS editor crash on display move | Review clean (crash reproduced against ImGui 1.92.8). **Queued** (auto-merge) at 3bd56094; renders = 8784cd9b (editor fps text + #319). |
 | #340 | #308 CI: pinned and checksummed vcpkg-tool download on every OS | Draft; CI running. Land first: the curl-618 flake failed 5+ jobs today. |
-| #342 | #338 FBX import (ufbx) + declared commercial licences | Draft, worker running (owner request). |
+| #342 | #338 FBX import (ufbx) + declared commercial licences | Re-review clean at c051be57 (packaging option A: models and their textures ship cooked, loose images and audio in runtime format, sources never; KTX2 for loose images is #354). Queue when CI on c051be57 is green. |
 | #306 | This file, LEARNINGS, ROADMAP G21 + A14, docs/mcp-coverage.md | Docs PR; queue when the queue is quiet. |
 
 ## Next steps (the owner's order; don't re-litigate it)
@@ -167,7 +167,7 @@ Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement c
 
   Owner (2026-12-01) approved lighter macOS work on PRs: the macOS job runs on a PR only for macOS-relevant paths, and always in the merge queue and on master (added to PR #349 with the #348 tool cache; verify on the first renderer-only PR run after it lands). The queue-concurrency setting and a self-hosted M2 runner are still the owner's to do.
   Workers were told to push only when they need a CI result. #348 (cache pinned tools) cuts per-run downloads and the HTTP 618 failures.
-- **Queued at 18:55:** #292, #315, #313, #318, #323. #323 has been dropped 3× on macOS capacity, re-queued each time. **Ready behind them:**
+- **Queued at 18:55:** #292, #315, #313, #318, #323. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Obsolete queue builds still hold runners: 46713477033, 46717098439, and 46699580553 (a job hung since 17:18). Cancelling them is the owner's (sessions are denied). **Ready behind them:**
   - #314 (merges master after #292; it conflicts in `scripts/ci-screenshots.sh`);
   - #313 and #322 (CI);
   - #315 (CI on c0daff56).
