@@ -123,12 +123,12 @@ FootPlacementResult apply_foot_placement(const SkeletonAsset& skeleton, std::spa
                                          const glm::mat4& root_transform, const FootRig& rig,
                                          const FootPlacementSettings& settings,
                                          const GroundProbe& probe, FootPlacementState& state,
-                                         float dt) {
+                                         float dt, std::span<const glm::mat4> offsets) {
     FootPlacementResult result;
     const std::size_t n = skeleton.joints.size();
     if (!rig.valid() || pose.size() != n || rig.pelvis_subtree.size() != n) return result;
 
-    std::vector<glm::mat4> world = pose_world_matrices(skeleton, pose, root_transform);
+    std::vector<glm::mat4> world = pose_world_matrices(skeleton, pose, root_transform, offsets);
     const float ground_ref = root_transform[3].y;
     const float max_adjust = std::max(settings.max_adjust, 0.0F);
 
@@ -176,7 +176,8 @@ FootPlacementResult apply_foot_placement(const SkeletonAsset& skeleton, std::spa
     // Pelvis: move it (and, in world space, everything under it) along +Y.
     const auto pelvis = static_cast<std::size_t>(rig.pelvis);
     const glm::vec3 delta = k_up * state.pelvis;
-    const glm::mat4 parent_world = joint_parent_frame(skeleton, pelvis, world, root_transform);
+    const glm::mat4 parent_world =
+        joint_parent_frame(skeleton, pelvis, world, root_transform, offsets);
     pose[pelvis].translation += glm::inverse(glm::mat3(parent_world)) * delta;
     for (std::size_t j = 0; j < n; ++j) {
         if (rig.pelvis_subtree[j] != 0) world[j][3] += glm::vec4(delta, 0.0F);

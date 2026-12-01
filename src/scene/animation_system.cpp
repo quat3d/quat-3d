@@ -1,118 +1,28 @@
-// Animation system: playback, clip transitions, foot placement, skinning.
+// Skin animation: each skin posed by the Animator that drives it, with clip
+// transitions, foot placement, its joints' entities and skinning matrices
+// (Phase 5, G8, #301 / #302). The node pass and the clocks live in
+// node_animation.cpp; animation_system.hpp gives the tick order.
 
 #include "engine/scene/animation_system.hpp"
 
 #include <algorithm>
-#include <vector>
 #include <cmath>
+#include <span>
 #include <utility>
+#include <vector>
 
 #include <entt/entity/registry.hpp>
 
 #include "engine/scene/components.hpp"
+#include "engine/scene/scene.hpp"
+#include "scene/animation_playback.hpp"
 
 namespace engine::scene {
 
 namespace {
 
 using animation::JointPose;
-using ClipHandle = asset::AssetHandle<animation::AnimClipAsset>;
-
-[[nodiscard]] bool playable(const ClipHandle& clip) {
-    return clip.valid() && clip.is_loaded() && clip->valid();
-}
-
-[[nodiscard]] float wrap_time(float time, float duration, bool looping) {
-    if (!(duration > 0.0F)) return time;
-    if (looping) {
-        time = std::fmod(time, duration);
-        return time < 0.0F ? time + duration : time;
-    }
-    return std::clamp(time, 0.0F, duration);
-}
-
-[[nodiscard]] std::vector<JointPose> sample(const animation::SkeletonAsset& skeleton,
-                                            const ClipHandle& clip, float time) {
-    return playable(clip) ? animation::sample_local_pose(skeleton, *clip, time)
-                          : animation::bind_pose(skeleton);
-}
-
-// Starts a transition after `anim.clip` replaced `rt.playing`; returns this
-// tick's pose when the transition already sampled it. A switch during a
-// running transition always inertializes from the last output pose (which
-// carries that transition's state), so it never pops: a crossfade would
-// restart from the pure outgoing clip and drop the running offset.
-[[nodiscard]] std::vector<JointPose> begin_switch(const animation::SkeletonAsset& skeleton,
-                                                  const Animator& anim, AnimationRuntime& rt,
-                                                  float dt) {
-    const std::size_t joints = skeleton.joints.size();
-    const bool transitioning = rt.inertializer.active() || rt.fade_from.valid();
-    if (!(anim.blend_time > 0.0F)) { // a cut
-        rt.inertializer.reset();
-        rt.fade_from = {};
-        return {};
-    }
-
-    if (anim.blend_mode == animation::BlendMode::crossfade && !transitioning) {
-        if (!playable(rt.playing)) return {};
-        rt.fade_from = rt.playing;
-        rt.fade_time = rt.playing_time;
-        rt.fade_elapsed = 0.0F;
-        rt.fade_duration = anim.blend_time;
-        return {};
-    }
-    if (rt.last_pose.size() != joints || rt.prev_pose.size() != joints) {
-        rt.inertializer.reset(); // no history yet: a cut
-        rt.fade_from = {};
-        return {};
-    }
-    rt.fade_from = {}; // its blend lives on in last_pose, now the source
-    const float duration = playable(anim.clip) ? anim.clip->duration : 0.0F;
-    std::vector<JointPose> now = sample(skeleton, anim.clip, anim.time);
-    const std::vector<JointPose> before =
-        sample(skeleton, anim.clip, wrap_time(anim.time - dt * anim.speed, duration, anim.looping));
-    rt.inertializer.begin(rt.last_pose, rt.prev_pose, rt.last_dt, before, now, dt,
-                          anim.blend_time);
-    rt.inertializer.advance(dt);
-    return now;
-}
-
-[[nodiscard]] std::vector<JointPose> animate(const animation::SkeletonAsset& skeleton,
-                                             Animator& anim, AnimationRuntime& rt, float dt) {
-    const bool has_clip = playable(anim.clip);
-    if (has_clip) {
-        anim.time = wrap_time(anim.time + dt * anim.speed, anim.clip->duration, anim.looping);
-    }
-    // The outgoing clip keeps its own clock while it fades out.
-    if (rt.fade_from.valid()) {
-        rt.fade_elapsed += dt;
-        rt.fade_time = wrap_time(rt.fade_time + dt * anim.speed,
-                                 playable(rt.fade_from) ? rt.fade_from->duration : 0.0F,
-                                 anim.looping);
-        if (rt.fade_elapsed >= rt.fade_duration) rt.fade_from = {};
-    }
-    if (rt.inertializer.active()) rt.inertializer.advance(dt);
-
-    std::vector<JointPose> pose;
-    const bool switched = rt.playing.valid() && anim.clip.id() != rt.playing.id();
-    if (switched) {
-        // The previous clip's clock, as if it had played this tick too.
-        rt.playing_time = wrap_time(rt.playing_time + dt * anim.speed,
-                                    playable(rt.playing) ? rt.playing->duration : 0.0F,
-                                    anim.looping);
-        pose = begin_switch(skeleton, anim, rt, dt);
-    }
-    if (pose.empty()) pose = sample(skeleton, anim.clip, anim.time);
-
-    if (rt.fade_from.valid() && rt.fade_duration > 0.0F) {
-        const float w = std::clamp(rt.fade_elapsed / rt.fade_duration, 0.0F, 1.0F);
-        pose = animation::blend_poses(sample(skeleton, rt.fade_from, rt.fade_time), pose, w);
-    }
-    rt.inertializer.apply(pose);
-    rt.playing = anim.clip;
-    rt.playing_time = anim.time;
-    return pose;
-}
+using playback::ClipHandle;
 
 // The entity and its ancestors: colliders foot probes must not hit.
 // Everything the character owns, which foot probes must not stand on: the
@@ -143,8 +53,8 @@ void probe_ignores(const entt::registry& registry, entt::entity e,
 
 void place_feet(entt::registry& registry, entt::entity e, const FootIK& fik,
                 const animation::SkeletonAsset& skeleton, std::vector<JointPose>& pose,
-                const glm::mat4& root, AnimationRuntime& rt, const FootGroundProbe& ground,
-                float dt) {
+                const glm::mat4& root, std::span<const glm::mat4> offsets, AnimationRuntime& rt,
+                const FootGroundProbe& ground, float dt) {
     const std::string names = fik.pelvis + '|' + fik.left_foot + '|' + fik.right_foot;
     if (rt.foot_rig_skeleton != &skeleton || rt.foot_rig_names != names) {
         rt.foot_rig = animation::find_foot_rig(skeleton, fik.pelvis, fik.left_foot,
@@ -169,49 +79,183 @@ void place_feet(entt::registry& registry, entt::entity e, const FootIK& fik,
         })
                : animation::GroundProbe{};
     rt.foot_result = animation::apply_foot_placement(skeleton, pose, root, rt.foot_rig, settings,
-                                                     probe, rt.feet, dt);
+                                                     probe, rt.feet, dt, offsets);
+}
+
+
+[[nodiscard]] entt::entity parent_of(const entt::registry& registry, entt::entity e) {
+    const auto* p = registry.try_get<Parent>(e);
+    return p != nullptr && p->entity != entt::null && registry.valid(p->entity) ? p->entity
+                                                                                : entt::null;
+}
+
+// The Animator driving a skin: its own, else the nearest ancestor's.
+[[nodiscard]] entt::entity driver_of(const entt::registry& registry, entt::entity e) {
+    std::size_t guard = 0;
+    for (entt::entity a = e; a != entt::null && guard++ < 4096; a = parent_of(registry, a)) {
+        if (registry.all_of<Animator>(a)) return a;
+    }
+    return entt::null;
+}
+
+// The root of the spawned model a skin belongs to: the nearest ancestor (or
+// the entity) whose ModelNode is a model root of the skin's glTF file.
+[[nodiscard]] entt::entity model_root_of(const entt::registry& registry, entt::entity e) {
+    const auto* src = registry.try_get<MeshSource>(e);
+    std::size_t guard = 0;
+    for (entt::entity a = e; a != entt::null && guard++ < 4096; a = parent_of(registry, a)) {
+        const auto* mn = registry.try_get<ModelNode>(a);
+        if (mn == nullptr || !mn->model_root) continue;
+        return src == nullptr || src->gltf_path == mn->gltf ? a : entt::null;
+    }
+    return entt::null;
+}
+
+[[nodiscard]] bool joints_bound(const entt::registry& registry,
+                                const animation::SkeletonAsset& skeleton,
+                                const AnimationRuntime& rt) {
+    if (rt.bound_skeleton != &skeleton || rt.joint_entities.size() != skeleton.joints.size()) {
+        return false;
+    }
+    if (rt.model_root != entt::null && !registry.valid(rt.model_root)) return false;
+    for (std::size_t j = 0; j < rt.joint_entities.size(); ++j) {
+        const entt::entity je = rt.joint_entities[j];
+        if (je == entt::null) continue;
+        const auto* mn = registry.valid(je) ? registry.try_get<ModelNode>(je) : nullptr;
+        if (mn == nullptr || mn->node != skeleton.joints[j].node) return false;
+    }
+    return true;
+}
+
+// Binds each joint to the entity of its glTF node in the skin's model. A skin
+// outside a spawned model (an older scene, or code-built) stays unbound and
+// uses its skeleton's stored hierarchy.
+void bind_joints(const entt::registry& registry, entt::entity e,
+                 const animation::SkeletonAsset& skeleton, AnimationRuntime& rt) {
+    rt.bound_skeleton = &skeleton;
+    rt.joint_entities.assign(skeleton.joints.size(), entt::null);
+    rt.model_root = model_root_of(registry, e);
+    if (rt.model_root == entt::null) return;
+    const std::string& gltf = registry.get<ModelNode>(rt.model_root).gltf;
+    std::vector<std::pair<int, entt::entity>> nodes;
+    playback::for_each_in_model(registry, rt.model_root, [&](entt::entity n) {
+        if (const auto* mn = registry.try_get<ModelNode>(n);
+            mn != nullptr && mn->node >= 0 && mn->gltf == gltf && registry.all_of<Transform>(n)) {
+            nodes.emplace_back(mn->node, n);
+        }
+    });
+    std::stable_sort(nodes.begin(), nodes.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (std::size_t j = 0; j < skeleton.joints.size(); ++j) {
+        const auto it = std::lower_bound(
+            nodes.begin(), nodes.end(), skeleton.joints[j].node,
+            [](const std::pair<int, entt::entity>& a, int n) { return a.first < n; });
+        if (it != nodes.end() && it->first == skeleton.joints[j].node) rt.joint_entities[j] = it->second;
+    }
+}
+
+// The live transform of the nodes above each joint (Joint::parent_offset's
+// meaning, read from the entities): a root joint's parent world relative to
+// `root` (the glTF scene's frame in the world), or the locals of the
+// non-joint nodes between a joint and its parent joint. Unbound joints keep
+// their stored offset.
+void live_offsets(const entt::registry& registry, const animation::SkeletonAsset& skeleton,
+                  const AnimationRuntime& rt, const glm::mat4& root, std::vector<glm::mat4>& out) {
+    const std::size_t n = skeleton.joints.size();
+    out.resize(n);
+    const glm::mat4 inverse_root = glm::inverse(root);
+    for (std::size_t j = 0; j < n; ++j) {
+        const animation::Joint& joint = skeleton.joints[j];
+        out[j] = joint.parent_offset;
+        const entt::entity je = rt.joint_entities[j];
+        if (je == entt::null) continue;
+        const entt::entity p = parent_of(registry, je);
+        if (joint.parent < 0) {
+            const glm::mat4 parent_world =
+                p != entt::null && registry.all_of<Transform>(p) ? registry.get<Transform>(p).world
+                                                                 : glm::mat4(1.0F);
+            out[j] = inverse_root * parent_world;
+            continue;
+        }
+        const entt::entity pj = rt.joint_entities[static_cast<std::size_t>(joint.parent)];
+        if (pj == entt::null) continue;
+        glm::mat4 between(1.0F);
+        entt::entity a = p;
+        for (std::size_t guard = 0; a != entt::null && a != pj && guard < 4096; ++guard) {
+            const auto* t = registry.try_get<Transform>(a);
+            if (t == nullptr) break;
+            between = t->local * between;
+            a = parent_of(registry, a);
+        }
+        if (a == pj) out[j] = between; // else the hierarchy was edited: keep the stored one
+    }
+}
+
+// This tick's pose of a skin: from its driving Animator, else the bind pose.
+[[nodiscard]] std::vector<JointPose> skin_pose(const animation::SkeletonAsset& skeleton,
+                                               const Animator* anim, AnimationRuntime& rt,
+                                               float dt) {
+    if (anim == nullptr) return animation::bind_pose(skeleton);
+    const auto sample = [&skeleton](const ClipHandle& clip, float time) {
+        return playback::playable(clip) ? animation::sample_local_pose(skeleton, *clip, time)
+                                        : animation::bind_pose(skeleton);
+    };
+    return playback::animate(sample, skeleton.joints.size(), *anim, rt, dt);
 }
 
 } // namespace
 
-void animation_system(entt::registry& registry, float dt, const FootGroundProbe& ground) {
-    // A skin without an Animator (a glTF with no clips) is drawn in its bind
-    // pose: the bind-shape vertices only reach the model's space through the
-    // joints, so it needs joint matrices like any other skin.
-    for (auto [e, skinned, transform] :
-         registry.view<SkinnedMesh, Transform>(entt::exclude<Animator>).each()) {
+void skin_animation_system(entt::registry& registry, float dt, const FootGroundProbe& ground) {
+    std::vector<entt::entity> posed_models; // model roots whose joints moved
+    std::vector<glm::mat4> offsets;
+    for (auto [e, skinned, transform] : registry.view<SkinnedMesh, Transform>().each()) {
         if (!skinned.skeleton.valid() || !skinned.skeleton.is_loaded()) continue;
-        skinned.joint_matrices = animation::bind_skinning_matrices(
-            *skinned.skeleton, transform.world * skinned.root_transform);
-    }
-
-    for (auto [e, anim, skinned, transform] :
-         registry.view<Animator, SkinnedMesh, Transform>().each()) {
-        if (!skinned.skeleton.valid() || !skinned.skeleton.is_loaded()) {
-            continue;
-        }
         const animation::SkeletonAsset& skeleton = *skinned.skeleton;
+        if (skeleton.joints.empty()) continue;
         AnimationRuntime& rt = registry.get_or_emplace<AnimationRuntime>(e);
         if (rt.last_pose.size() != skeleton.joints.size()) rt = AnimationRuntime{};
+        if (!joints_bound(registry, skeleton, rt)) bind_joints(registry, e, skeleton, rt);
 
-        // The armature root in world space: the entity's current world transform
-        // (fresh — transform_system runs first) times the load-time offset from
-        // the entity's frame to the armature. Skinned draws use an identity
-        // model matrix, so this is what places (and moves) the model.
+        // The glTF scene's frame in the world: the entity's current world
+        // transform (fresh — transform_system runs first) times the load-time
+        // offset to it. Skinned draws use an identity model matrix, so this
+        // and the joints' ancestors place (and move) the model.
         const glm::mat4 root = transform.world * skinned.root_transform;
+        const bool bound = rt.model_root != entt::null;
+        offsets.clear();
+        if (bound) live_offsets(registry, skeleton, rt, root, offsets);
 
-        std::vector<JointPose> pose = animate(skeleton, anim, rt, dt);
-        std::swap(rt.prev_pose, rt.last_pose); // reuse both buffers
-        rt.last_pose.assign(pose.begin(), pose.end());
-        rt.last_dt = dt;
+        const entt::entity driver = driver_of(registry, e);
+        const Animator* anim = driver != entt::null ? &registry.get<Animator>(driver) : nullptr;
+        std::vector<JointPose> pose = skin_pose(skeleton, anim, rt, dt);
 
-        if (const auto* fik = registry.try_get<FootIK>(e); fik != nullptr && fik->enabled) {
-            place_feet(registry, e, *fik, skeleton, pose, root, rt, ground, dt);
+        const auto* fik = registry.try_get<FootIK>(e);
+        if (fik == nullptr && driver != entt::null) fik = registry.try_get<FootIK>(driver);
+        if (anim != nullptr && fik != nullptr && fik->enabled) {
+            place_feet(registry, e, *fik, skeleton, pose, root, offsets, rt, ground, dt);
         } else {
             rt.feet = {};
         }
-        skinned.joint_matrices = animation::pose_skinning_matrices(skeleton, pose, root);
+        skinned.joint_matrices = animation::pose_skinning_matrices(skeleton, pose, root, offsets);
+
+        // The joints' entities follow the pose, so whatever hangs off a bone
+        // (a helmet, a weapon, an attachment) moves with it this tick.
+        if (!bound) continue;
+        for (std::size_t j = 0; j < rt.joint_entities.size(); ++j) {
+            if (rt.joint_entities[j] == entt::null) continue;
+            registry.get<Transform>(rt.joint_entities[j]).local = animation::joint_matrix(pose[j]);
+        }
+        if (std::find(posed_models.begin(), posed_models.end(), rt.model_root) == posed_models.end()) {
+            posed_models.push_back(rt.model_root);
+        }
     }
+    for (const entt::entity m : posed_models) propagate_transforms(registry, m);
+}
+
+void animation_system(entt::registry& registry, float dt, const FootGroundProbe& ground) {
+    node_animation_system(registry, dt);
+    transform_system(registry);
+    skin_animation_system(registry, dt, ground);
 }
 
 } // namespace engine::scene

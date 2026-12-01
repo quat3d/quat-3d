@@ -224,9 +224,9 @@ inline void assemble(const std::string& text, Assembled& out,
     out.roots = *roots;
 }
 
-// One tick of the systems that pose a model (transforms, then animation).
+// One tick of the systems that pose a model (node animation, transforms,
+// skins), as Scene::tick runs them.
 inline void tick(engine::scene::Scene& scene, float dt) {
-    engine::scene::transform_system(scene.registry());
     engine::scene::animation_system(scene.registry(), dt);
 }
 
