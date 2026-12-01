@@ -182,11 +182,29 @@ float3 ibl_ambient(float3 N, float3 V, float3 albedo, float metallic, float roug
            (e.multi * irradiance + e.diffuse * diffuse_irradiance) * diffuse_occlusion;
 }
 
-// R15: indirect diffuse light from the radiance cache around `n` at
-// `world_pos` (rgb E / pi, times the cache's intensity) blended over
-// `fallback` (the IBL irradiance or the flat ambient) by its coverage.
-float3 gi_irradiance(float3 world_pos, float3 n, float3 view_dir, float3 fallback) {
-    if (g_frame.gi.x < 0.5) return fallback;
+// R15: the radiance cache at a point. `irradiance` is its indirect diffuse
+// light around `n` at `world_pos` (rgb E / pi, times the cache's intensity)
+// blended over `fallback` (the IBL irradiance or the flat ambient) by its
+// coverage. `specular` scales the environment's prefiltered radiance there:
+// that radiance is the whole, unoccluded sky, and inside a room it outshines
+// the cache's (much darker, correctly occluded) diffuse light, which
+// desaturates every surface once exposure adapts. Environment-map
+// normalisation (Lazarov 2013, "Getting More Physical in Call of Duty: Black
+// Ops II", SIGGRAPH PBS course) scales it by the ratio of the local diffuse
+// irradiance to the environment's own, here the cache's over the IBL's
+// (luminance; at most 1: bounce light brighter than the sky does not
+// brighten the sky's reflection). The ratio ignores the cache's intensity, an
+// artistic gain on the diffuse term alone.
+struct GiSample {
+    float3 irradiance;
+    float  specular;
+};
+
+GiSample gi_sample(float3 world_pos, float3 n, float3 view_dir, float3 fallback) {
+    GiSample s;
+    s.irradiance = fallback;
+    s.specular = 1.0;
+    if (g_frame.gi.x < 0.5) return s;
     ProbeVolumeCache cache;
     cache.c = g_gi_volume;
     cache.irradiance_atlas = g_gi_irradiance;
@@ -194,7 +212,16 @@ float3 gi_irradiance(float3 world_pos, float3 n, float3 view_dir, float3 fallbac
     cache.probe_data = g_gi_probe_data;
     cache.linear_clamp = g_ibl_sampler;
     float4 gi = cache.irradiance(world_pos, n, view_dir);
-    return lerp(fallback, gi.rgb * g_frame.gi.y, gi.a);
+    s.irradiance = lerp(fallback, gi.rgb * g_frame.gi.y, gi.a);
+    const float3 lum_w = float3(0.2126, 0.7152, 0.0722);
+    float sky = dot(fallback, lum_w);
+    float ratio = sky > 1e-6 ? saturate(dot(gi.rgb, lum_w) / sky) : 1.0;
+    s.specular = lerp(1.0, ratio, gi.a);
+    return s;
+}
+
+float3 gi_irradiance(float3 world_pos, float3 n, float3 view_dir, float3 fallback) {
+    return gi_sample(world_pos, n, view_dir, fallback).irradiance;
 }
 
 // Reconstruct world position from the pixel's screen UV + sampled depth. The
@@ -581,10 +608,14 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         // multiplies it (diffuse_occ): the probes resolve occlusion at their
         // spacing, GTAO the contact-scale occlusion below it, so the two
         // overlap only in the GTAO radius's outer part.
+        // The environment's specular is normalised by the cache where it
+        // covers this point (gi_sample); screen-space hits are not.
         float scale = g_frame.ambient.w;
-        float3 irradiance = gi_irradiance(
+        GiSample gi = gi_sample(
             world_pos, diffuse_n, -v,
             decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, diffuse_n, 0.0)) * scale);
+        float3 irradiance = gi.irradiance;
+        specular_occ *= gi.specular;
         float3 back_irradiance = float3(0.0, 0.0, 0.0);
         if (transmission > 0.0) {
             back_irradiance = gi_irradiance(
@@ -593,7 +624,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float3 ambient = ibl_ambient(n, v, base_color, metallic, roughness, f0, diffuse_occ,
                                      specular_occ, dfg, reflection, transmission, irradiance,
                                      back_irradiance, scale);
-        color += layer_clearcoat_ibl(ambient, n, v, cc, ccr, scale);
+        color += layer_clearcoat_ibl(ambient, n, v, cc, ccr, scale * gi.specular);
     } else {
         // Uniform ambient: the transmitted share sees the same light from
         // behind as the reflected share from the front, so no split (R15:
