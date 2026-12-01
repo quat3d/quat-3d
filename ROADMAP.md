@@ -72,6 +72,16 @@ chain on separate workers; it does not reorder it.
   `src/scene/component_json.cpp` (1076 lines after the #93 train and R22.1, past the limit already;
   master alone was 1061): move per-component codecs into their own files
   as `world_clock_json.cpp` / `component_json_animation.cpp` do.
+- [ ] **S10 — Look-target CI.** Every CI screenshot scene has a look target
+  (`tests/looks/<scene>.json`): global statistics with bands (luminance
+  mean / median / percentiles, clipped and crushed shares, contrast,
+  chroma, noise), named regions with colour (CIEDE2000), hue, luminance and
+  speckle expectations, relations between regions, and a perceptual budget
+  (FLIP) against a blessed reference image kept on the `ci-screenshots`
+  branch. One generic checker (`scripts/look_targets.py`) runs on the
+  rendered PNGs in CI, the per-scene capture flags migrate into targets,
+  and `--bless` rewrites a target from a run. Seeded for every scene from
+  two master runs; key scenes tightened by hand (#321).
 
 ## A — AI tooling: MCP server in Rust
 
