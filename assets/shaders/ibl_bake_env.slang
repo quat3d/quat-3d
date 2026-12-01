@@ -92,7 +92,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             float trans = ray.trans * ci.a;
             // Aerial perspective toward the clouds, from the transmittance
             // LUT: the air between dims them and the sky's in-scattering
-            // replaces what they hide.
+            // replaces what they hide, in the layer's shadow from below it
+            // (CloudRay::air_sun, #246).
             if (ray.weight_sum > 1e-4) {
                 float d = ray.depth_sum / ray.weight_sum;
                 float r = ATMOS_VIEW_HEIGHT;
@@ -101,7 +102,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                 float3 t_ap = sample_transmittance(g_transmittance, g_samp, r, dir.y) /
                               max(sample_transmittance(g_transmittance, g_samp, rd, mud), 1e-4);
                 float t = saturate(dot(t_ap, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)));
-                lum = lum * t + sky_rgb * (1.0 - t) * (1.0 - trans);
+                lum = lum * t + sky_rgb * ((1.0 - t) * (1.0 - trans) * ray.air_sun);
             }
             clouds = float4(lum, trans);
         }

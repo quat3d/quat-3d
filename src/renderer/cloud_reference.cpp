@@ -111,7 +111,7 @@ glm::vec3 type_gradient(float type) {
 
 float height_profile(float h, float type, float precip) {
     glm::vec3 g = type_gradient(type);
-    const float rain = saturate(precip);
+    const float rain = saturate(precip) * smoothstep(0.5F, 1.0F, type);
     g.y = mix(g.y, 0.85F, rain);
     g.z = mix(g.z, 1.0F, rain);
     const float base = smoothstep(0.0F, g.x, h);

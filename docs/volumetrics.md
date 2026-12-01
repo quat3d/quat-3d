@@ -47,8 +47,10 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   Nubis 2017): every cloud has a flat base, then fades over the top of its
   layer (stratus: the bottom fifth of the shell; stratocumulus: about half;
   cumulus: nearly all of it), so only the strongest noise cores tower.
-  Precipitation deepens every type toward the full shell (nimbostratus,
-  cumulonimbus). What survives is renormalised, so cores are optically
+  Precipitation deepens the convective types toward the full shell
+  (cumulonimbus) and makes every cloud denser. Stratiform rain keeps its
+  type's depth: a nimbostratus deck as deep as the shell is too thick for
+  the octave multiple scattering to light (#341). What survives is renormalised, so cores are optically
   thick (dark bases) whatever the coverage. Curl-distorted detail (Worley
   cells of 195-780 m at the default size) erodes the shape in its own units
   before the renormalisation, so it carves billows into the surface (wisps
@@ -90,7 +92,11 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   frame's result through the camera motion and the wind drift and blends,
   so a still view converges to a clean image. The composite upsamples it
   over the lit image (the sun's disc is dimmed by the real transmittance)
-  with the aerial perspective in front of the clouds. The upsample is
+  with the aerial perspective in front of the clouds. Seen from below the
+  layer, that air is in the layer's shadow: its light is scaled by the
+  sun's area-mean transmittance through the layer above it (#246), so a
+  closed deck reads grey rather than veiled in clear-sky blue (the IBL bake
+  does the same). The upsample is
   depth-aware (`lib/cloud_upsample.slang`, #157): each cloud texel stores
   the scene distance its march stopped at (the open sky, or the farthest
   surface of its 2x2 block) as its depth class, and a full-resolution pixel

@@ -216,16 +216,24 @@ TEST(CloudLayer, HeightProfilesFollowTheType) {
     }
 }
 
-TEST(CloudLayer, PrecipitationDeepensEveryType) {
-    // Heavy rain falls from nimbostratus (type ~0) and cumulonimbus (type ~1),
-    // which fill the shell; without rain the profiles are unchanged.
-    for (const float type : {0.0F, 0.5F, 1.0F}) {
+TEST(CloudLayer, PrecipitationDeepensConvectiveTypes) {
+    // Raining cumulus grows into cumulonimbus, which fills the shell; without
+    // rain the profiles are unchanged, and rain never thins a cloud.
+    for (const float type : {0.0F, 0.3F, 0.5F, 0.75F, 1.0F}) {
         for (float h = 0.0F; h < 1.0F; h += 0.05F) {
             EXPECT_EQ(cr::height_profile(h, type, 0.0F), cr::height_profile(h, type));
             EXPECT_GE(cr::height_profile(h, type, 0.7F), cr::height_profile(h, type) - 1e-6F)
                 << "h " << h << " type " << type;
         }
-        EXPECT_GT(cr::height_profile(0.8F, type, 1.0F), 0.9F) << "type " << type;
+    }
+    EXPECT_GT(cr::height_profile(0.8F, 1.0F, 1.0F), 0.9F);
+    // Stratiform rain (nimbostratus) keeps its type's depth: a deck as deep
+    // as the shell is too thick for the octave model to light (#341).
+    for (const float type : {0.0F, 0.3F, 0.5F}) {
+        for (float h = 0.0F; h < 1.0F; h += 0.05F) {
+            EXPECT_EQ(cr::height_profile(h, type, 1.0F), cr::height_profile(h, type))
+                << "h " << h << " type " << type;
+        }
     }
 }
 

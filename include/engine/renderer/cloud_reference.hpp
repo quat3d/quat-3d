@@ -80,7 +80,7 @@ namespace cloud_reference {
 // lib/clouds.slang cloud_type_gradient / cloud_height_profile: the type's
 // gradient (x base fully covered, y top fade start, z top fade end) and the
 // share of the coverage left at height fraction h for that type and
-// precipitation.
+// precipitation (which deepens the convective types only).
 [[nodiscard]] glm::vec3 type_gradient(float type);
 [[nodiscard]] float height_profile(float h, float type, float precip = 0.0F);
 // lib/clouds.slang cloud_in_scatter_probability (Nubis 2017).

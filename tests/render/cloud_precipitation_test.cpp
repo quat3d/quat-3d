@@ -3,6 +3,9 @@
 // reaching the ground through them (the cloud shadow map the lighting pass
 // multiplies the sun with: its diffuse, its specular and the shadows it
 // casts) is a fraction of the clear-sky sun. Dry weather keeps the clear sky.
+// Seen from below, that deck is grey: the air between the camera and its
+// base lies in its shadow, so the air light in front of it is dimmed with
+// the sun (lib/clouds.slang CloudRay::air_sun).
 
 #include <cstdint>
 #include <cstdio>
@@ -22,6 +25,7 @@
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
 #include "support/render_readback.hpp"
+#include "support/volumetrics_harness.hpp"
 
 namespace {
 
@@ -85,4 +89,62 @@ TEST(GpuCloudPrecipitation, RainDimsTheSunThroughTheDeck) {
     EXPECT_LT(rain, 0.15F);
 }
 
+// The mean radiance of the cloud texels (transmittance < 0.5) in the upper
+// half of the view of a camera on the ground looking 20 degrees up under a
+// raining sky with no cover set, and their share of that half (the lower
+// half reaches below the horizon).
+struct DeckView {
+    glm::dvec3 lum{0.0};
+    double     cloudy = 0.0;
+};
+
+[[nodiscard]] DeckView rain_deck_view(quat::test::GpuContext& g, float precipitation) {
+    engine::weather::WeatherState w;
+    w.cloud_cover = 0.0F;
+    w.precipitation = precipitation;
+    quat::test::VolumetricsScene s;
+    s.camera = {0.0F, 2.0F, 0.0F};
+    s.target = s.camera + glm::vec3(0.0F, 3.64F, -10.0F);
+    s.sun_to = glm::normalize(glm::vec3(0.5F, 0.6F, 0.4F));
+    s.clouds = engine::scene::frame_clouds(r::CloudSettings{}, 0.0F, &w, glm::vec2(0.0F), s.camera);
+    s.clouds.cirrus_coverage = 0.0F;
+    auto h = quat::test::VolumetricsHarness::create(g);
+    EXPECT_TRUE(h.has_value());
+    if (!h) return {};
+    quat::test::HostImage last;
+    for (std::uint64_t f = 0; f < 8; ++f) {
+        auto out = (*h)->render(s, f, 0.0F);
+        EXPECT_TRUE(out.has_value());
+        if (!out) return {};
+        last = out->clouds;
+    }
+    DeckView v;
+    std::size_t n = 0;
+    const std::uint32_t rows = last.extent.height / 2;
+    for (std::uint32_t y = 0; y < rows; ++y) {
+        for (std::uint32_t x = 0; x < last.extent.width; ++x) {
+            const glm::vec4 c = last.rgba16f(x, y);
+            if (c.a >= 0.5F) continue;
+            v.lum += glm::dvec3(c);
+            ++n;
+        }
+    }
+    if (n > 0) v.lum /= static_cast<double>(n);
+    v.cloudy = static_cast<double>(n) / (static_cast<double>(last.extent.width) * rows);
+    return v;
+}
+
+TEST(GpuCloudPrecipitation, TheRainDeckIsGreyFromBelow) {
+    QUAT_REQUIRE_GPU(g);
+    const DeckView rain = rain_deck_view(*g, 0.7F);
+    std::printf("[cloud precipitation] rain deck from below: rgb %.5f %.5f %.5f, cloudy %.2f\n",
+                rain.lum.r, rain.lum.g, rain.lum.b, rain.cloudy);
+    EXPECT_GT(rain.cloudy, 0.95) << "the deck closes the sky";
+    EXPECT_GT(rain.lum.r, 0.0) << "the base is lit, not black";
+    // The base's own light is near-neutral; lit as clear air, the air in
+    // front of it painted it sky blue (blue / red ~4.4 before #246's fix).
+    EXPECT_LT(rain.lum.b, 1.8 * rain.lum.r) << "the deck reads as clear blue sky";
+}
+
 } // namespace
+

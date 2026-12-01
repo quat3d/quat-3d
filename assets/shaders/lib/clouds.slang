@@ -69,9 +69,14 @@ public float cloud_phase(CloudLayer L, float cos_theta, float c_pow) {
 // (GPU Pro 7's stratus / stratocumulus / cumulus gradients), and the type
 // field interpolates them: 0 stratus (a sheet in the bottom ~20 % of the
 // shell), 0.5 stratocumulus (to ~55 %), 1 cumulus (to ~95 %).
-// Precipitation (0..1) deepens every type toward the full shell: heavy rain
-// falls from nimbostratus (type ~0) and cumulonimbus (type ~1), which reach
-// the top (Nubis 2017's precipitation-driven anvil, without the anvil).
+// Precipitation (0..1) deepens the convective types toward the full shell:
+// raining cumulus grows into cumulonimbus (Nubis 2017's precipitation-driven
+// anvil, without the anvil). Stratiform rain (nimbostratus) keeps its type's
+// depth and darkens through the density alone (cloud_density): a deck as
+// deep as the shell is optically ~200 thick, and the octave model's
+// multiple scattering (whose smallest depth scale is b^2 = 1/4) lets almost
+// nothing through past ~25, so its base rendered black (#246; the thick-deck
+// diffusion is #341).
 // The profile scales the coverage threshold, not the shape: a cell exists
 // where the base noise beats 1 - coverage x profile. The base ramp is short
 // (flat bases, rounded only at their edges where the ramp leaves only the
@@ -99,8 +104,9 @@ public float3 cloud_type_gradient(float type) {
 
 public float cloud_height_profile(float h, float type, float precip) {
     float3 g = cloud_type_gradient(type);
-    // Rain deepens the layer: the top fade moves toward the shell's top.
-    float rain = saturate(precip);
+    // Rain deepens convective cells (stratocumulus and up): the top fade
+    // moves toward the shell's top.
+    float rain = saturate(precip) * smoothstep(0.5, 1.0, type);
     g.yz = lerp(g.yz, float2(0.85, 1.0), rain);
     float base = smoothstep(0.0, g.x, h);
     float top = 1.0 - saturate((h - g.y) / max(g.z - g.y, 1e-3));
@@ -417,6 +423,12 @@ public struct CloudRay {
     public float  trans;
     public float  depth_sum;
     public float  weight_sum;
+    // The sun's (area-mean) transmittance through the layer above the air
+    // between a camera below the layer and the clouds the ray meets; 1 from
+    // inside or above the layer. Scales the air light in front of the clouds
+    // (#246): under a closed deck that air is in the deck's shadow, and lit
+    // as clear air it veiled the dark base in blue.
+    public float  air_sun;
 }
 
 public float cloud_layer_distance(float r, float mu, float shell_radius) {
@@ -470,6 +482,7 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
     out.trans = 1.0;
     out.depth_sum = 0.0;
     out.weight_sum = 0.0;
+    out.air_sun = 1.0;
     float r = ATMOS_GROUND_RADIUS + view_alt_km;
     float mu = dir.y;
     float bottom_r = ATMOS_GROUND_RADIUS + L.shell.x;
@@ -514,6 +527,9 @@ public CloudRay march_cloud_layer(CloudLayer L, Texture3D g_base, Texture3D g_de
             sun_trans = lerp(1.0, cloud_octave_transmittance(L, tau_sun), L.shell.z);
         }
         ground = cloud_ground_radiance(L, ambient_top, sky_trans, e_ground, L.sun.y, sun_trans);
+        // From below the layer, the air in front of the clouds lies under the
+        // same stretch of layer as this ground.
+        if (r < bottom_r) out.air_sun = sun_trans;
     }
     float t = t_in + jitter * coarse;
     bool in_cloud = false;
