@@ -60,6 +60,7 @@ the remote API / MCP, `scene.update {entity, components: {script: {path:
 | `on_trigger_enter(self, other)` | A sensor overlap began: either this entity's sensor collider was entered by `other`, or this entity entered `other`'s sensor. |
 | `on_trigger_exit(self, other)` | That overlap ended. |
 | `on_destroy(self)` | The instance ends: the entity was destroyed, its script removed, disabled or pointed at another file, or the file was hot-reloaded. |
+| `on_camera(self, dt, pose)` | A camera with a `follow_rig` (G15.2): every rendered frame, after the rig's springs and before its collision. Edit `pose` in place; see [Cameras](#cameras-camera). |
 
 Order within a frame: physics steps, trigger callbacks fire, new instances
 start (`on_start`), `on_fixed_update`, `on_update`, then the destroys
@@ -306,6 +307,67 @@ Key names: `a`–`z`, `0`–`9`, `f1`–`f12`, `space`, `enter` (`return`),
 `grave`, `comma`, `period`, `slash`, `caps_lock`. Unknown names raise an
 error listing what exists.
 
+## Cameras: `camera`
+
+| Call | Does |
+|---|---|
+| `camera.active()` | The scene's active camera, the one the game renders through (an `Entity`), or `nil`. |
+| `camera.set_active(e)` | Makes `e`, which needs a `camera` component, the active camera, and every other camera inactive. The Inspector's *Active* box and remote `camera.active.set` do the same. |
+
+A third-person camera is a `follow_rig` component on a camera entity
+([`follow-rig.md`](follow-rig.md)). The engine follows the target with
+springs, look-ahead and wall collision. A script on that camera entity
+changes the rig in two ways:
+
+- **Targets** (smoothed by the springs): `self.entity:set("follow_rig",
+  {distance = 3, shoulder_offset = -0.5})` and `self.entity:get("follow_rig")`
+  reach every field. Do this on events, such as a button press, not every
+  frame.
+- **The frame's pose**: `on_camera(self, dt, pose)` runs each rendered frame
+  between the rig's springs and its collision. It edits `pose` in place and
+  returns nothing. `pose` has `pivot` (vec3, world), `yaw`, `pitch`
+  (degrees), `distance`, `shoulder` and `look_height` (metres). The edits
+  shape only this frame's camera and never feed back into the springs.
+  Collision runs afterwards, so the camera stays out of walls whatever the
+  hook asks for. The engine passes the same `pose` object every frame and
+  allocates nothing for the call; reading `pose.pivot` creates a vec3. Input
+  reads in `on_camera` see the frame's last `on_update` sample. `dt` is
+  real time, so the hook runs, with `dt` > 0, even while the game is paused.
+
+A third-person player camera with a shoulder swap and an aim zoom. The
+scene puts `camera`, `follow_rig` (target `"Player"`) and this script on
+one entity:
+
+```lua
+local Cam = {
+    properties = { shoulder = 0.5, aim_distance = 2.0, aim_shoulder = 0.8 },
+}
+
+function Cam:on_start()
+    self.side = 1
+    self.aim = 0 -- 0..1, eased so aiming glides in and out
+    camera.set_active(self.entity)
+end
+
+function Cam:on_update(dt)
+    if input.action_pressed("swap_shoulder") then -- a button in the project's action map
+        self.side = -self.side
+        -- A target: the rig's shoulder spring glides it across.
+        self.entity:set("follow_rig", { shoulder_offset = self.side * self.shoulder })
+    end
+end
+
+function Cam:on_camera(dt, pose)
+    -- Aim zoom: blend the solved pose toward a close over-the-shoulder view.
+    local want = input.action("aim") and 1 or 0
+    self.aim = self.aim + (want - self.aim) * (1 - math.exp(-12 * dt))
+    pose.distance = pose.distance + (self.aim_distance - pose.distance) * self.aim
+    pose.shoulder = pose.shoulder + (self.side * self.aim_shoulder - pose.shoulder) * self.aim
+end
+
+return Cam
+```
+
 ## `spline`
 
 Queries on an entity's spline (G18, [`splines.md`](splines.md)) in world
@@ -442,6 +504,14 @@ ring of spinning coins; the score and a win message go to the log.
 QUAT_SCENE=assets/scenes/coin_collector.json QUAT_PLAY=1 ./build/release/game
 ```
 
+The camera is the engine's follow rig (`follow_rig` on the Camera entity,
+[`follow-rig.md`](follow-rig.md)): right stick or right-drag to orbit, the
+wheel to zoom, Tab or a right stick click to swap shoulders.
+`follow_camera.lua` adds the game's behaviour on top: it swaps the shoulder,
+and in `on_camera` it leans the camera back as the player runs.
+
 In the editor, *File → Load* the scene, press *Play* and tick *Game camera*
-to look through the follow camera. Over MCP: `scene_load`, `sim_play`, then
-`debug_log` with `category: "script"`.
+to look through the follow camera. Over MCP: `scene_load`,
+`camera_active_set {"entity": "Camera", "view": true}`, `sim_play`, then
+`screenshot` to see what the player sees, and `debug_log` with
+`category: "script"`.

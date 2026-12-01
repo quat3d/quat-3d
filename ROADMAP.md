@@ -1020,8 +1020,21 @@ is JSON/Lua so it is authorable over MCP.
     focus height and camera ground clearance, soft bounds, framing via
     `frame_box()`; optional `CameraRigInput` mapping G5 actions; remote
     `camera.rig.get / set / frame`, quat-mcp tools, Lua. *(needs G5.1)*
-  - [ ] **G15.2 Third-person follow rig**: collision by sphere cast
-    (A10.1), lock-on framing (G14).
+  - [x] **G15.2 Third-person follow rig** (#309, design:
+    [`docs/follow-rig.md`](docs/follow-rig.md)): a generic `FollowRig`
+    component following a target entity — target-local pivot offset,
+    camera-relative shoulder offset, look height; yaw / pitch / distance
+    targets with limits on G15.1's exact critically damped springs (separate
+    position, vertical, rotation, zoom and shoulder half-lives); look-ahead
+    along the target's velocity; cuts on teleports; collision by A10.1
+    sphere cast from the pivot (shoulder cast too), pulling in at once and
+    easing out, ignoring the target's own bodies; optional
+    `FollowRigInput` (G5 actions); a Lua `on_camera` hook between the solve
+    and collision; `camera.active` / `camera.set_active` in Lua and one
+    path for choosing the game camera (Inspector, Lua, `QUAT_GAME_CAMERA`,
+    remote `camera.active.*`); remote `camera.follow.get / set` and the
+    quat-mcp tools; Coin Collector on the rig. Lock-on framing stays with
+    G14 (it plugs into the same solve → hook → collision order).
   - [ ] **G15.3 Cutscene camera tracks** on G18 splines.
 
 **Generic building blocks for game projects** (first consumer: the Cozy

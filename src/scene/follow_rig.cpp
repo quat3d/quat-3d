@@ -54,7 +54,12 @@ FollowTarget follow_target_of(const glm::mat4& world) {
     glm::mat3 basis(world);
     for (int i = 0; i < 3; ++i) {
         const float len = glm::length(basis[i]);
-        basis[i] = len > k_up_eps ? basis[i] / len : glm::vec3(i == 0, i == 1, i == 2);
+        if (len > k_up_eps) {
+            basis[i] /= len;
+        } else { // a degenerate (zero-scale) axis: fall back to the world axis
+            basis[i] = glm::vec3(0.0F);
+            basis[i][i] = 1.0F;
+        }
     }
     t.rotation = glm::normalize(glm::quat_cast(basis));
     return t;

@@ -30,7 +30,7 @@ using engine::physics::PhysicsWorld;
 
 constexpr float k_dt = 1.0F / 60.0F;
 
-[[nodiscard]] s::FollowTarget at(const glm::vec3& p) { return s::FollowTarget{p, glm::quat(1, 0, 0, 0)}; }
+[[nodiscard]] s::FollowTarget at(const glm::vec3& p) { return s::FollowTarget{p, glm::quat(1.0F, 0.0F, 0.0F, 0.0F)}; }
 
 // A wall: the half-space z >= wall_z is solid. The level rig looks along -Z,
 // so the camera backs away along +Z into it. Exact swept-sphere distance
@@ -79,7 +79,7 @@ TEST(FollowRig, PivotFollowsTheTargetRotationNotItsScale) {
     // A target turned 90 degrees about Y and scaled like the Coin Collector
     // player capsule: the offset turns with it but is not scaled.
     glm::mat4 world = glm::translate(glm::mat4(1.0F), glm::vec3(1.0F, 2.0F, 3.0F)) *
-                      glm::rotate(glm::mat4(1.0F), glm::radians(90.0F), glm::vec3(0, 1, 0)) *
+                      glm::rotate(glm::mat4(1.0F), glm::radians(90.0F), glm::vec3(0.0F, 1.0F, 0.0F)) *
                       glm::scale(glm::mat4(1.0F), glm::vec3(0.6F, 0.9F, 0.6F));
     const glm::vec3 pivot = s::follow_pivot_goal(rig, s::follow_target_of(world));
     EXPECT_NEAR(pivot.x, 1.0F, 1e-5F);
@@ -226,8 +226,8 @@ TEST(FollowRig, ViewMatrixLooksFromEyeToAim) {
     v.aim = glm::vec3(0.0F, 2.0F, 0.0F);
     const glm::mat4 m = s::follow_view_matrix(v);
     EXPECT_NEAR(glm::length(glm::vec3(m[3]) - v.eye), 0.0F, 1e-5F);
-    EXPECT_NEAR(glm::length(-glm::vec3(m[2]) - glm::vec3(0, 0, -1)), 0.0F, 1e-5F);
-    EXPECT_NEAR(glm::length(glm::vec3(m[1]) - glm::vec3(0, 1, 0)), 0.0F, 1e-5F);
+    EXPECT_NEAR(glm::length(-glm::vec3(m[2]) - glm::vec3(0.0F, 0.0F, -1.0F)), 0.0F, 1e-5F);
+    EXPECT_NEAR(glm::length(glm::vec3(m[1]) - glm::vec3(0.0F, 1.0F, 0.0F)), 0.0F, 1e-5F);
 }
 
 // ---- The system --------------------------------------------------------------
