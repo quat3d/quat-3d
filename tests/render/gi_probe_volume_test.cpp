@@ -661,6 +661,48 @@ TEST(GpuGiProbeVolume, AMovedDrawRevoxelisesOnlyItsRegion) {
     }
 }
 
+// Several draws can share a (mesh, material) key (InstancedMesh buckets
+// split by LOD bias, an entity draw beside an InstancedMesh): a static
+// scene with such duplicates still voxelises once.
+TEST(GpuGiProbeVolume, DuplicateDrawKeysDoNotRevoxeliseAStaticScene) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = room_camera();
+    auto scene = make_room(*g, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    // Two placements of the red wall's mesh, split into two draws.
+    std::vector<r::DrawItem> items = scene->draws();
+    items.push_back({&scene->meshes[1], &scene->materials[1],
+                     glm::translate(glm::mat4(1.0F), glm::vec3(2.0F, 0.0F, 0.0F))});
+    r::InstancedDrawList list = r::batch_draws(items);
+    std::size_t split = list.draws.size();
+    for (std::size_t i = 0; i < list.draws.size(); ++i) {
+        if (list.draws[i].mesh == &scene->meshes[1] && list.draws[i].instance_count == 2) split = i;
+    }
+    ASSERT_LT(split, list.draws.size());
+    r::InstancedDraw second = list.draws[split];
+    list.draws[split].instance_count = 1;
+    second.first_instance += 1;
+    second.instance_count = 1;
+    second.lod_bias = 1.0F;
+    list.draws.push_back(second);
+    r::GiSettings gi = test_gi();
+    for (int f = 0; f < 4; ++f) {
+        rhi::TransientImagePool pool(g->device, g->allocator);
+        rhi::RenderGraph graph(pool);
+        const r::ProbeCascade& grid = passes->probes.place(gi, cam.position);
+        r::VoxelSceneInputs in;
+        in.draws = &list;
+        ASSERT_OK(passes->tracer->prepare(graph, 0, grid, in));
+        ASSERT_OK(graph.compile());
+        ASSERT_OK(quat::test::submit_and_wait(g->device,
+                                              [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
+    }
+    EXPECT_EQ(passes->tracer->voxelisations(), 1U);
+    EXPECT_TRUE(passes->tracer->last_region().empty());
+}
+
 TEST(GpuGiProbeVolume, DirtyRegionCoversOnlyTheMovedDraw) {
     QUAT_REQUIRE_GPU(g);
     const occ::Camera cam = room_camera();

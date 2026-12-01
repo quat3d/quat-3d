@@ -190,24 +190,37 @@ VoxelTracer::Impl::Batch batch_record(const Footprint& f, const VoxelVolume& vol
 }
 
 // The voxels to rebuild: the old and new regions of every batch that
-// appeared, disappeared, moved or deforms (skinned).
+// appeared, disappeared, moved or deforms (skinned). Batches are matched by
+// key and occurrence: several draws can share a (mesh, material, skinned)
+// key (InstancedMesh buckets split by LOD bias, an entity draw beside an
+// InstancedMesh of the same mesh), and the n-th of a key this frame is
+// compared with the n-th of the last voxelisation, so none reads as new.
 VoxelRegion dirty_region(const std::vector<VoxelTracer::Impl::Batch>& before,
                          const std::vector<VoxelTracer::Impl::Batch>& now) {
-    std::unordered_map<std::uint64_t, const VoxelTracer::Impl::Batch*> old;
-    for (const auto& b : before) old.emplace(b.key, &b);
+    struct Slots {
+        std::vector<const VoxelTracer::Impl::Batch*> batches;
+        std::size_t matched = 0;
+    };
+    std::unordered_map<std::uint64_t, Slots> old;
+    for (const auto& b : before) old[b.key].batches.push_back(&b);
     VoxelRegion dirty;
     for (const auto& b : now) {
         const auto it = old.find(b.key);
-        if (it == old.end()) {
+        if (it == old.end() || it->second.matched >= it->second.batches.size()) {
             dirty = region_union(dirty, b.region);
             continue;
         }
-        if (it->second->hash != b.hash || b.skinned) {
-            dirty = region_union(dirty, region_union(it->second->region, b.region));
+        const VoxelTracer::Impl::Batch& was = *it->second.batches[it->second.matched++];
+        if (was.hash != b.hash || b.skinned) {
+            dirty = region_union(dirty, region_union(was.region, b.region));
         }
-        old.erase(it);
     }
-    for (const auto& [key, b] : old) dirty = region_union(dirty, b->region);
+    // Batches of the last voxelisation with no counterpart now: removed.
+    for (const auto& [key, slots] : old) {
+        for (std::size_t i = slots.matched; i < slots.batches.size(); ++i) {
+            dirty = region_union(dirty, slots.batches[i]->region);
+        }
+    }
     return dirty;
 }
 
