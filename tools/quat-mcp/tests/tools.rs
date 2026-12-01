@@ -94,6 +94,8 @@ async fn lists_tools_prompts_and_resources() {
         "camera_active_set",
         "camera_follow_get",
         "camera_follow_set",
+        "editor_selection",
+        "editor_select",
     ] {
         assert!(
             names.contains(&expected),

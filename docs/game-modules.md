@@ -161,6 +161,9 @@ JSON-RPC method (see [`remote-control.md`](remote-control.md)).
   `params.size[1]: expected a number <= 64`. A handler's own error returns
   `failed`.
 - `rpc.methods` lists both schemas, ready for G17.2's dynamic MCP tools.
+  Until then quat-mcp reaches them through `engine_methods` (the listing)
+  and `engine_call` (`{"method": "<namespace>.<verb>", "params": {...}}`);
+  its server instructions tell models so.
 
 Supported schema subset (`engine/game/json_schema.hpp`): `type`,
 `properties`, `required`, `additionalProperties` (boolean), `items`,

@@ -659,6 +659,11 @@ For world building it reports entity bounds, sets models down on terrain or
 colliders (`world_place_on_ground`), takes screenshots from any camera without
 moving yours, and searches and downloads CC0 models from Poly Haven
 (`asset_search` / `asset_fetch`, into the gitignored `assets/meshes/polyhaven/`).
+`asset_import` imports models, textures, HDRIs and audio from Poly Haven,
+ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https
+link or a local file (such as a KayKit zip from itch.io). It checks the
+licence, validates the files, and records provenance and credits
+(`tools/quat-mcp/README.md`, "Importing assets").
 Physics in a running game: read and set body velocities, push
 bodies with impulses and forces, change the scene's gravity, query every hit
 along a ray, overlaps and shape casts, follow a feed of contact and trigger

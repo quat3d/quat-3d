@@ -18,10 +18,12 @@ macro_rules! param_groups {
 }
 
 param_groups! {
+    assets,
     atmosphere,
     behavior,
     camera,
     debug,
+    editor,
     geometry,
     input,
     lod,

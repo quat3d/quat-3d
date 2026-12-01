@@ -340,6 +340,14 @@ struct WorldServices {
     // Writes the user's rebinding file (input.bind with save).
     std::function<std::expected<void, core::Error>()> save_input_bindings;
 
+    // ---- Editor (issue #279) ---------------------------------------------------------
+
+    // The editor's selection: editor.selection.get / editor.select. Set only
+    // in editor builds (the editor layer exists); empty elsewhere, where the
+    // methods answer `unavailable`.
+    std::function<entt::entity()>    editor_selection;
+    std::function<void(entt::entity)> editor_select;
+
     // ---- Camera rigs (ROADMAP G15.1) ----------------------------------------------
 
     // Width / height of the scene view (camera.rig.frame); 16:9 without it.

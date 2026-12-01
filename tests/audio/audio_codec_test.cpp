@@ -44,7 +44,9 @@ TEST_F(AudioCodec, RoundTripsSourceAndListener) {
     EXPECT_FALSE(r.get<s::AudioListener>(e).active);
 
     const json first = s::encode_components(r, e);
-    EXPECT_EQ(first["audio_source"], authored["audio_source"]);
+    json authored_fields = first["audio_source"];
+    authored_fields.erase("state"); // read-only playback state (issue #280)
+    EXPECT_EQ(authored_fields, authored["audio_source"]);
     const entt::entity copy = r.create();
     for (const auto& [name, value] : first.items()) {
         ASSERT_OK(s::apply_component(r, copy, name, value, true)) << name;
@@ -60,6 +62,26 @@ TEST_F(AudioCodec, CommandIsWriteOnlyAndMergesKeepOtherFields) {
     EXPECT_EQ(src.clip, "a.wav");
     EXPECT_FLOAT_EQ(src.volume, 0.3F);
     EXPECT_FALSE(s::encode_components(r, e)["audio_source"].contains("command"));
+}
+
+// Issue #280: scene.get reports playback so a remote play can be verified;
+// scene files leave it out, and writing it back is ignored.
+TEST_F(AudioCodec, PlaybackStateIsReadOnly) {
+    ASSERT_OK(apply("audio_source", {{"clip", "a.wav"}}));
+    auto& src = r.get<s::AudioSource>(e);
+    EXPECT_EQ(s::encode_components(r, e)["audio_source"]["state"],
+              json({{"playing", false}, {"paused", false}, {"position_s", 0.0}}));
+    src.state = a::Playback::paused;
+    src.position_s = 1.5F;
+    EXPECT_EQ(s::encode_components(r, e)["audio_source"]["state"],
+              json({{"playing", false}, {"paused", true}, {"position_s", 1.5}}));
+    EXPECT_FALSE(s::encode_components(r, e, {.include_read_only = false})["audio_source"].contains("state"))
+        << "scene files hold authored data only";
+
+    ASSERT_OK(apply("audio_source", {{"state", {{"playing", true}, {"position_s", 9}}}, {"volume", 0.5}}));
+    EXPECT_EQ(src.state, a::Playback::paused) << "state cannot be written";
+    EXPECT_FLOAT_EQ(src.position_s, 1.5F);
+    EXPECT_FLOAT_EQ(src.volume, 0.5F);
 }
 
 TEST_F(AudioCodec, RejectsMalformedValues) {

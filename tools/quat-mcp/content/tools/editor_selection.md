@@ -1,0 +1,1 @@
+What the person at the editor has selected: `{entity: id, name}` or `{entity: null}`. Use it when the user says "this", "the selected one" or "what I clicked": read the selection, then inspect it with `scene_get`. Only an editor build has a selection; elsewhere (a player or a shipped game) the tool reports that it is unavailable in this build.
