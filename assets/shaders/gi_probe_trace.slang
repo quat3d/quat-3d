@@ -235,14 +235,14 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     cache.visibility_atlas = g_visibility;
     cache.probe_data = g_probe_data;
     cache.linear_clamp = g_linear_clamp;
-    // On a restart the atlases hold nothing yet: inside the volume the
+    // Probes without history (a restart, scrolled in) are skipped: their
+    // slots hold the light of the probes that left. Where none is left the
     // bounce starts dark and builds up over the next frames (the sky there
     // would light closed rooms until the hysteresis let it decay); outside
-    // it, the sky.
+    // the volume, the sky.
+    cache.history_only = true;
     float3 bounce_at = hit + n * (0.5 * vs);
-    float4 bounce = c.info.w != 0
-                        ? float4(0.0, 0.0, 0.0, probe_volume_coverage(c, bounce_at))
-                        : cache.irradiance(bounce_at, n, dir);
+    float4 bounce = cache.irradiance(bounce_at, n, dir);
     float3 indirect = lerp(sky_irradiance(n), bounce.rgb, bounce.a);
     float3 radiance = emission + albedo.rgb * (irradiance / TRACE_PI + indirect);
     g_rays[out_texel] = float4(radiance, h.t);

@@ -211,6 +211,7 @@ GiSample gi_sample(float3 world_pos, float3 n, float3 view_dir, float3 fallback)
     cache.visibility_atlas = g_gi_visibility;
     cache.probe_data = g_gi_probe_data;
     cache.linear_clamp = g_ibl_sampler;
+    cache.history_only = false; // read after this frame's blend
     float4 gi = cache.irradiance(world_pos, n, view_dir);
     s.irradiance = lerp(fallback, gi.rgb * g_frame.gi.y, gi.a);
     const float3 lum_w = float3(0.2126, 0.7152, 0.0722);

@@ -531,6 +531,50 @@ TEST(GpuGiProbeVolume, LightEntersARoomOnlyThroughItsOpening) {
     EXPECT_LT(indirect[1], indirect[2]) << values();
 }
 
+// A scroll recycles probe slots: the probes entering must not inherit the
+// light of the probes that left (the opposite side of the volume). The
+// camera converges outside a closed room on a sunlit floor, then jumps
+// inside, scrolling most slots; the room stays dark from the first frames
+// on, as it does with no history at all.
+TEST(GpuGiProbeVolume, ScrolledInProbesStartWithoutTheirSlotsHistory) {
+    QUAT_REQUIRE_GPU(g);
+    r::DirectionalLightParams light;
+    light.direction = {0.3F, 1.0F, 0.2F, 0.0F};
+    light.color = {1.0F, 1.0F, 1.0F, 3.0F};
+    light.ambient = {0.2F, 0.2F, 0.2F, 0.0F};
+    const occ::Camera outside_cam = occ::look_at({0.0F, 2.0F, 14.0F}, {0.0F, 0.0F, 10.0F});
+    const occ::Camera inside_cam = occ::look_at({0.0F, 2.0F, 2.5F}, {0.0F, 0.0F, -1.0F});
+    auto outside = make_scene(*g, box_room(false), {glm::vec3(0.7F)}, outside_cam);
+    ASSERT_OK(outside);
+    auto inside = make_scene(*g, box_room(false), {glm::vec3(0.7F)}, inside_cam);
+    ASSERT_OK(inside);
+    r::GiSettings gi = test_gi();
+    gi.update_period = 1;
+    r::GiSettings off = gi;
+    off.enabled = false;
+    const glm::vec3 floor_out(0.0F, 0.0F, 10.0F);
+    const glm::vec3 floor_in(0.0F, 0.0F, -1.0F);
+    const glm::vec3 flat = glm::vec3(0.7F) * glm::vec3(light.ambient);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    auto before = render(*g, *passes, *outside, light, gi, 16);
+    ASSERT_OK(before);
+    auto after = render(*g, *passes, *inside, light, gi, 2); // the same history
+    ASSERT_OK(after);
+    auto out_off = render(*g, *passes, *outside, light, off, 1);
+    ASSERT_OK(out_off);
+    auto in_off = render(*g, *passes, *inside, light, off, 1);
+    ASSERT_OK(in_off);
+    const float lit_outside = luminance(at(before->last, outside_cam, floor_out) -
+                                        (at(out_off->last, outside_cam, floor_out) - flat));
+    const float lit_inside = luminance(at(after->last, inside_cam, floor_in) -
+                                       (at(in_off->last, inside_cam, floor_in) - flat));
+    RecordProperty("inside_over_outside", std::to_string(lit_inside / lit_outside));
+    ASSERT_GT(lit_outside, 0.0F);
+    // The closed-room leak bound (LightEntersARoomOnlyThroughItsOpening).
+    EXPECT_LT(lit_inside, 0.02F * lit_outside);
+}
+
 TEST(GpuGiProbeVolume, AMovedDrawRevoxelisesOnlyItsRegion) {
     QUAT_REQUIRE_GPU(g);
     const occ::Camera cam = room_camera();

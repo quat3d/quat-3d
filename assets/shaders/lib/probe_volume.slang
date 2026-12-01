@@ -240,6 +240,12 @@ public struct ProbeVolumeCache : IRadianceCache {
     public Texture2D            visibility_atlas; // rg mean, mean^2 distance
     public Texture2D            probe_data;       // xyz offset (spacings), a state
     public SamplerState         linear_clamp;
+    // Read only probes with history: skip those that restart this frame
+    // (scrolled in, a level or global restart), whose slots still hold the
+    // light of the probe that left. The probe trace reads last frame's
+    // cache before this frame's blend has replaced them; the lighting pass
+    // reads after it and sets false.
+    public bool                 history_only;
 
     public float4 irradiance(float3 position, float3 normal, float3 view) {
         float3 sum = float3(0.0, 0.0, 0.0);
@@ -282,6 +288,7 @@ public struct ProbeVolumeCache : IRadianceCache {
             p.slot = probe_slot_of_local(c, level, local);
             float4 data = probe_data.Load(int3(probe_tile(c, p), 0));
             if (data.a > 0.5) continue; // inactive (inside geometry / nothing near)
+            if (history_only && probe_restarts(c, level, local)) continue;
             float3 probe = probe_position(c, level, local, data);
 
             float3 trilinear = max(0.001, lerp(1.0 - alpha, alpha, float3(offset)));
