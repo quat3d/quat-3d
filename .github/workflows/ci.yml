@@ -1006,20 +1006,6 @@ jobs:
           QUAT_TEST_PROGRESS: 1
         run: ctest --test-dir build/windows-release -R '^engine_tests_cpu$' -V --timeout 900
 
-      # TEMPORARY (#361; removed before the PR is ready): the tests that run
-      # between the clip-compression tests and the next one that logs, where
-      # three Windows runs hung, repeated under the watchdog. A hang names its
-      # test and prints every thread's stack.
-      - name: Stress the tests after clip compression (#361, temporary)
-        if: always() && steps.build.outcome == 'success'
-        timeout-minutes: 20
-        env:
-          GTEST_BRIEF: 1
-        shell: bash
-        run: |
-          tests=$(find build/windows-release -name engine_tests.exe | head -n1)
-          "$tests" --test-timeout=60 --gtest_repeat=300 --gtest_filter='ClipCompression.*:ComponentJson.*:ComponentRegistry.*:EngineComponents.*:DynamicMeshApi.*:DynamicMeshCodec.*:DynamicMeshPhysics.*:DynamicMeshStore.*:FogVolumeCodec.*:FrameDrawStats.*:GeometrySpec.*:GltfAccessorBounds.*'
-
       # Under the SDK's validation layer (registered by setup-build),
       # failing on any error-severity message as on Linux. Full tier only
       # (merge queue, master, ci:full): pull requests run the GPU smoke
