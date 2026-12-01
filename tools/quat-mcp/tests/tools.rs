@@ -90,6 +90,8 @@ async fn lists_tools_prompts_and_resources() {
         "camera_rig_get",
         "camera_rig_set",
         "camera_rig_frame",
+        "editor_selection",
+        "editor_select",
     ] {
         assert!(
             names.contains(&expected),

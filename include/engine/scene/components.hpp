@@ -621,6 +621,7 @@ struct AudioSource {
     AudioCommand    command = AudioCommand::none;
     // System-managed.
     audio::Playback    state = audio::Playback::stopped;
+    float              position_s = 0.0F; // play cursor (seconds), read back by scene.get
     bool               started = false; // play_on_start consumed this play session
     audio::SoundHandle sound = audio::invalid_sound;
     std::uint64_t      resolved = 0;    // hash of (clip, bus, spatial) the sound was made from
