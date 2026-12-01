@@ -154,6 +154,8 @@ Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement c
 
 ## Standing instructions from the owner
 
+- **2026-12-01: the orchestrator may cancel superseded CI runs** (owner's permission, given in chat). Allowed: merge-queue builds for an entry that was removed or rebuilt, and PR runs for a head that is no longer the PR's head. Never cancel the newest run of a PR, a live queue entry's current build, or a master push run, which publishes the screenshot baselines. Workers don't cancel runs.
+
 - Keep `src/main.cpp` thin — new features get their own modules (S7).
 - No very long files: aim under ~600 lines per `.cpp`, split past ~1000 (S8).
 - Tests in GoogleTest under `tests/`; no new `run_*_self_test()` functions.
@@ -170,7 +172,7 @@ Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement c
 
   Owner (2026-12-01) approved lighter macOS work on PRs: the macOS job runs on a PR only for macOS-relevant paths, and always in the merge queue and on master (added to PR #349 with the #348 tool cache; verify on the first renderer-only PR run after it lands). The queue-concurrency setting and a self-hosted M2 runner are still the owner's to do.
   Workers were told to push only when they need a CI result. #348 (cache pinned tools) cuts per-run downloads and the HTTP 618 failures.
-- **2026-12-01 19:52:** #292 (R14.1 wet ground) merged; #314, #322 and #285 were told to merge master. **Queued at 21:15:** #323 (re-queued 20:49 after macOS capacity drop #4; queue run 46699580553's no-editor job had hung to the 3 h limit, filed #360), #349 (queued 20:52). **Windows test hang #361 (high):** engine_tests_cpu hangs right after the ACL clip-compression tests, intermittently (#313 at 13:33, #285 at 20:42); worker `session_015P3uaMfPWoNkUcgpktf2ZQ`. Re-run Windows on a PR when it shows that signature. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Obsolete queue builds still hold runners: 46713477033, 46717098439, and 46699580553 (a job hung since 17:18). Cancelling them is the owner's (sessions are denied). **Ready behind them:**
+- **2026-12-01 19:52:** #292 (R14.1 wet ground) merged; #314, #322 and #285 were told to merge master. **Queued at 21:15:** #323 (re-queued 20:49 after macOS capacity drop #4; queue run 46699580553's no-editor job had hung to the 3 h limit, filed #360), #349 (queued 20:52). **Windows test hang #361 (high):** engine_tests_cpu hangs right after the ACL clip-compression tests, intermittently (#313 at 13:33, #285 at 20:42); worker `session_015P3uaMfPWoNkUcgpktf2ZQ`. Re-run Windows on a PR when it shows that signature. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Those obsolete queue builds finished on their own by 21:35 (the orchestrator may now cancel superseded runs; see Standing instructions). **Ready behind them:**
   - #314 (merges master after #292; it conflicts in `scripts/ci-screenshots.sh`);
   - #313 and #322 (CI);
   - #315 (CI on c0daff56).
