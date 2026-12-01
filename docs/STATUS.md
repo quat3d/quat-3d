@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-12-01 12:45 UTC by the orchestrator session `session_015P3uaHvjtKGZbT52tEQbCB` (new account; it took over from `session_012i2vySKTmnuwx1Gi4o8Q15`, which stopped on 2026-11-30 for a usage pause). This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
+_Last updated: 2026-12-01 14:40 UTC by the orchestrator session `session_015P3uaHvjtKGZbT52tEQbCB` (new account; it took over from `session_012i2vySKTmnuwx1Gi4o8Q15`, which stopped on 2026-11-30 for a usage pause). This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
 
@@ -46,6 +46,7 @@ Decisions already made:
 
 ## Merged since v0.3.0 (2026-11-30)
 
+- 2026-12-01: #282 R16.1 FFT ocean (renders checked: only the 3 ocean rows are new).
 - 2026-12-01:
   - #291: MCP parity for editor selection, audio state and `profile_reset` (#279, #280).
   - #294: `asset_import` (#293). Every review finding is fixed, plus a DNS filter for private addresses. **The owner smoke-tests the live sources on master.**
@@ -76,23 +77,24 @@ Decisions already made:
   - #272 Linux job timeout of 180 min.
 - **Other:** #245 persisted pipeline cache, #250 S9.7.2 snapshot hooks, #239 editor input and app icon.
 
-## Open PRs (2026-12-01 12:45 UTC)
+## Open PRs (2026-12-01 14:40 UTC)
 
-Merge rule: CI green on every OS, no open blocking review, and every render row diffed against master (mean abs and max), with every unintended row over ~2 explained. **PR runs differ from master in `cinematic` (max 60) and `terrain-forest` (max 29) whatever the PR changes (#319: 1 shard vs 3).** Also diff against a render-neutral PR run (`runs/pr-291/5dcb5e5d`).
+Merge rule: CI green on every OS, no open blocking review, and every render row diffed against the **latest** master run (mean abs + max), with every unintended row over ~2 explained. Master's cinematic and terrain-forest renders flipped once between master runs daa7bfbe and ef4fc59c (#319, environmental). Diff against ef4fc59c or later.
 
-| PR | Branch | What | State / next |
-|---|---|---|---|
-| #282 | `feat/r16-1-fft-ocean` | R16.1 FFT ocean | **In the merge queue** at 51341a01. Its renders are checked (table on the PR): only the 3 ocean rows are new. After it lands, the owner deletes `feat/r16-1-fft-ocean-wip`. |
-| #285 | `feat/r15-1-gi-probes` | R15.1 GI tier 0 | Draft, worker running. Washed-out frame: root-caused and fixed (environment-map normalisation, Lazarov 2013; the IBL specular reflected the whole sky inside a closed room). Amortised probe updates are added (`gi.update_period`). Next: the gi-room render check, then the owner's RTX 3070 timing. The orchestrator decides when it is ready. |
-| #292 | `feat/r14-1-wet-ground` | R14.1 wet ground | Ready at 3cbb18c8; Windows re-running (vcpkg flake). Reviewer running. The render comment flags the season-spring puddle: a near-white mirror that shifts exposure, dark speckles, a black wedge. It needs a fix worker after the review (the original worker is gone). Lands after #282. |
-| #313 | `feat/terrain-sets-187-295` | #187 + #295 custom terrain sets, shipped in packages | Draft, worker running. |
-| #314 | `feat/g15-2-follow-rig` | G15.2 follow camera, Lua hook, game camera over MCP (#309, owner request) | Draft, worker running. |
-| #315 | `feat/anim-301-302` | glTF animation: skinning hierarchy (#301), u16 joints (#300), node TRS + morph targets (#302) | Draft, worker running. |
-| #316 | `feat/clouds-look-157-223-212-246` | Clouds look pass, #223 streaks, #310 specks, #246 rain clouds | Draft, worker running (head 33e63410; render table pending). |
-| #318 | `feat/r13-4-11-fog-ibl` | #212 items 2–3: fog-volume cluster binning (ticks R13.3), reflected IBL bindings | Draft, same worker as #316. |
-| #322 | `feat/s10-look-targets` | S10 look-target CI (#321, owner request for v0.4.0) | Draft, worker running. |
-| — | `feat/editor-dpi-crash-320` | #320: macOS editor crash on moving to a display with a different scale (null ImFontBaked after `atlas.Clear()`) | Worker running; the PR opens on first push. The owner checks it on their Mac. |
-| #306 | `claude/kind-heisenberg-ur6962` | This file and LEARNINGS | Docs PR. Queue it when the queue is quiet. |
+| PR | What | State / next |
+|---|---|---|
+| #285 | R15.1 GI tier 0 | Ready; gi-room accepted at e2098352 (washed-out frame fixed by environment normalisation). Master merged (0f6f1f6d). Review: 1 blocker (coverage applied twice in the fade band) and 7 fixes, with the worker. Owner's RTX 3070 timing does not block merge (GI is off by default). |
+| #292 | R14.1 wet ground | Review: 5 blockers (water occlusion, SSR roughness, grass/lighting mask mismatch, tests, ROADMAP). Fix worker pushed 752d6cb6; re-review next. Lands after #282 (landed). |
+| #313 | #187 + #295 terrain sets | Green except Windows: `engine_tests_cpu` hit the 900 s timeout (possible hang from the master merge). Orchestrator re-runs it; if it recurs it gets filed as high severity. Then `ci:full`, ready, reviewer. |
+| #314 | G15.2 follow camera (#309) | Review: 2 blockers (camera behind thin walls; no target→pivot cast). Worker fixing. |
+| #315 | glTF animation (#301/#302/#300) | Draft; master merged; CI running. |
+| #316 | Clouds look pass (#157/#223/#246/#310) | Draft; CI on 6f504ce6. The rain decks rendered blue, fixed in 43ef531c. #343 (overcast not closed, black night clouds) is with the worker. Cumulus bases stay darker than master until #341. |
+| #318 | Fog cluster binning + IBL reflected bindings (#212 2–3, ticks R13.3) | Review clean after a fix (overflow flicker). Queue when CI is green; the orchestrator checks at 14:59. |
+| #322 | S10 look-target CI (#321) | Review: 2 blockers (the speckle metric misses #310; ocean rows need targets) and 5 fixes. Worker fixing. |
+| #323 | #320 macOS editor crash on display move | Review clean (crash reproduced against ImGui 1.92.8). Windows green on 3bd56094. Queue when the screenshots finish. |
+| #340 | #308 CI: pinned and checksummed vcpkg-tool download on every OS | Draft; CI running. Land first: the curl-618 flake failed 5+ jobs today. |
+| #342 | #338 FBX import (ufbx) + declared commercial licences | Draft, worker running (owner request). |
+| #306 | This file, LEARNINGS, ROADMAP G21 + A14, docs/mcp-coverage.md | Docs PR; queue when the queue is quiet. |
 
 ## Next steps (the owner's order; don't re-litigate it)
 
@@ -106,21 +108,9 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 
 ## Live sessions (account of 2026-12-01)
 
-| Role | Session | Branch / notes |
-|---|---|---|
-| Orchestrator | `session_015P3uaHvjtKGZbT52tEQbCB` | `claude/kind-heisenberg-ur6962`; hourly check-in at minute 33 |
-| Worker R15.1 | `session_015P3uaHLmUfhMfsw3cLofvQ` | #285 |
-| Worker terrain sets | `session_015P3uaMgMoNcQQyPYKWsKQq` | #313 |
-| Worker animation | `session_015P3uaKscR83KtCdPbqgchj` | #315 |
-| Worker clouds | `session_015P3uaKXYRvRa3iBTdgBUxD` | #316, #318 |
-| Worker follow camera | `session_015P3uaKxHDMdNzWeSec5Ghq` | #314 |
-| Worker editor DPI crash | `session_015P3uaHUxrGufU99XYu81Eh` | `feat/editor-dpi-crash-320` |
-| Worker look-target CI | `session_015P3uaJcuMj4hzMbF4xxpv4` | #322 |
-| Reviewer #292 | `session_015P3uaJ4GZws141xBnuktZN` | |
-| Scanner | `session_015P3uaLz5PQp5SDxnbAiXyk` | hourly at minute 32 (rotation: rhi → renderer → scene …) |
-| Visual QA | `session_015P3uaKhwVpEW4DsUHpFafo` | hourly at minute 5 |
-
-Seven workers are running, against CYCLE.md's limit of 8. Drop to ~4 at the usage warning level.
+Workers: #285 `session_015P3uaHLmUfhMfsw3cLofvQ`, #292 `session_015P3uaJrzSGS5wWXF5LigWF`, #313 `session_015P3uaMgMoNcQQyPYKWsKQq`, #314 `session_015P3uaKxHDMdNzWeSec5Ghq`, #315 `session_015P3uaKscR83KtCdPbqgchj`, #316/#318/#341 `session_015P3uaKXYRvRa3iBTdgBUxD`, #322 `session_015P3uaJcuMj4hzMbF4xxpv4`, #323 `session_015P3uaHUxrGufU99XYu81Eh`, #340 `session_015P3uaHsfqULYdM87AUcK9S`, #342 `session_015P3uaLURRyADbC3bk8r5Bn`.
+Reviewers: #285 `session_015P3uaKMRy4o1DWV9qyFjbt`, #292 `session_015P3uaJ4GZws141xBnuktZN`, #314 `session_015P3uaMiMcUUht94H6d9WnK`, #318 `session_015P3uaKtx3RPBDtDQCHmEdm`, #322 `session_015P3uaHnT4hhGBx8TBmvooB`, #323 `session_015P3uaHryAwthviaYJM1A5J`.
+Scanner `session_015P3uaLz5PQp5SDxnbAiXyk` (minute 32), Visual QA `session_015P3uaKhwVpEW4DsUHpFafo` (minute 5), orchestrator `session_015P3uaHvjtKGZbT52tEQbCB` (minute 33, branch `claude/kind-heisenberg-ur6962`).
 
 Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement cycle (this session)`, `quat-3d factory: hourly scan` and `quat-3d factory: hourly visual QA`.
 
