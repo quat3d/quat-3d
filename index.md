@@ -5,6 +5,13 @@ Xvfb, `scripts/ci-screenshots.sh`) for pushes and same-repository pull
 requests, and committed here by `scripts/ci-publish-screenshots.sh`.
 Newest first. Images live under `runs/<pr-N or branch>/<commit>/`.
 
+## pr-362 @ `530bc5d2` — 2026-12-01 21:59 UTC
+
+[CI run](https://github.com/quat3d/quat-3d/actions/runs/46751998737) · ref `fix/windows-test-hang-361` · commit [`530bc5d2`](https://github.com/quat3d/quat-3d/commit/530bc5d2598747a90bf5f342a9e96ead7843607b)
+
+| Scene | Result | Image |
+|---|---|---|
+
 ## pr-349 @ `0bc3c924` — 2026-12-01 20:51 UTC
 
 [CI run](https://github.com/quat3d/quat-3d/actions/runs/46729447798) · ref `feat/ci-tool-cache-348` · commit [`0bc3c924`](https://github.com/quat3d/quat-3d/commit/0bc3c92410ff7b7f865d92c75f3d3f2ac8ef6402)
