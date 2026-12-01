@@ -135,6 +135,8 @@ protected:
     std::vector<fs::path>  loaded;
     std::vector<fs::path>  spawned;
     int                    spawn_roots = 1;
+    bool                   spawn_animated = false; // the first root gets an Animator (two clips)
+    engine::asset::AssetManager clip_assets;
     engine::remote::TerrainStatus terrain{.generating = false,
                                           .tiles_loaded = 1,
                                           .tiles_wanted = 1,
@@ -197,6 +199,21 @@ protected:
             std::vector<entt::entity> roots;
             for (int i = 0; i < spawn_roots; ++i) {
                 roots.push_back(scene.create_entity("node" + std::to_string(i)));
+            }
+            if (spawn_animated && !roots.empty()) {
+                const auto clip = [&](const char* name) {
+                    return clip_assets.load<engine::animation::AnimClipAsset>(
+                        name, [&](const auto&) {
+                            engine::animation::AnimClipAsset c;
+                            c.name = name;
+                            c.duration = 1.0F;
+                            c.channels = {engine::animation::AnimChannel{}};
+                            return c;
+                        });
+                };
+                auto& anim = scene.registry().emplace<s::Animator>(roots.front());
+                anim.clips = {clip("idle"), clip("walk")};
+                anim.clip = anim.clips[0];
             }
             return roots;
         };
@@ -575,6 +592,16 @@ TEST_F(WorldWithServices, ModelsSpawnAndGroup) {
     // ... and without any of them, the roots are returned as they are.
     r = ok("asset.spawn_model", {{"path", "assets/models/tree.glb"}});
     EXPECT_EQ(r["roots"].size(), 3U);
+
+    // An animated model names its animator entity and clips (#302).
+    spawn_roots = 1;
+    spawn_animated = true;
+    r = ok("asset.spawn_model", {{"path", "assets/models/tree.glb"}});
+    ASSERT_EQ(r["roots"].size(), 1U);
+    EXPECT_EQ(r["animator"], r["roots"][0]) << r.dump();
+    EXPECT_EQ(r["clips"], Json::array({"idle", "walk"})) << r.dump();
+    spawn_animated = false;
+    EXPECT_FALSE(ok("asset.spawn_model", {{"path", "assets/models/tree.glb"}}).contains("animator"));
 
     const std::size_t calls = spawned.size();
     err("asset.spawn_model", {{"path", "assets/models/readme.txt"}}, code::invalid_params);

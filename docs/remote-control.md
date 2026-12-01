@@ -285,8 +285,12 @@ Details the contract leaves open, as implemented:
   frame's `keyboard_blocked` (`pointer_blocked`) is cleared, so editor UI
   focus does not swallow it. Names are those of [`input.md`](input.md).
   **`asset.spawn_model`**: a model with several root nodes is grouped under a
-  new entity (named `name`, else the file stem) when `name`, `parent` or
-  `components` are given, so they apply to the model as a whole.
+  new entity (named `name`, else the file stem) when it is animated or when
+  `name`, `parent` or `components` are given, so they apply to the model as a
+  whole. An animated model has one `animator`, on its root: it plays the
+  clips on every skin and every animated node of the model (rigid parts,
+  bones that carry attachments), and the result names it (`animator`) and
+  its `clips`.
 - **`sim.play` / `sim.stop`** toggle play mode (the transition runs later
   that frame), in the editor and in the non-editor game alike (which starts
   playing for a `QUAT_SCENE` / `QUAT_PLAY` run); `unavailable` in the physics
@@ -419,11 +423,13 @@ refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
 `audio_listener` (`active`), `script` (`path` relative to `assets/scripts/`,
 `enabled`, `properties`: `{name: number | bool | string | [x,y,z]}`, merged
 per name, `null` removes one; see [scripting.md](scripting.md)), `animator`
-(edit only: `clip` switches by name among read-only `clips`, `blend`
-inertialize/crossfade, `blend_time`, `time`, `speed`, `looping`), `foot_ik`
-(`enabled`, `pelvis` / `left_foot` / `right_foot` joint names, empty = auto,
+(edit only, on an animated model's root: `clip` switches by name among
+read-only `clips`, `blend` inertialize/crossfade, `blend_time`, `time`,
+`speed`, `looping`), `foot_ik` (on a skinned entity or the model root:
+`enabled`, `pelvis` / `left_foot` / `right_foot` joint names, empty = auto,
 `ray_up`, `ray_down`, `max_adjust`, `max_foot_angle`, `smoothing`), `mesh`
-(read only). Updates merge: omitted fields keep their
+(read only), `model_node` (read only: `gltf`, `node`, `model_root`, the
+glTF node an entity was spawned from). Updates merge: omitted fields keep their
 values. Unknown fields are errors (they name the known fields).
 
 | Method | Params | Result |
@@ -470,7 +476,7 @@ values. Unknown fields are errors (they name the known fields).
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}}` | `{mime:"image/png", width, height, data:<base64>}` |
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
-| `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids]}` |
+| `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
 | `sim.play` / `sim.stop` | — | `{playing}` |
 | `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}` |
 | `nav.bake` | — | `{polygons}` |

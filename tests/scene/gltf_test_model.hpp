@@ -276,4 +276,125 @@ inline void expect_near(const std::vector<glm::vec3>& got, const std::vector<glm
     }
 }
 
+// ---- Animated models (#302) ------------------------------------------------
+
+inline json quat_json(float deg, glm::vec3 axis) {
+    const glm::quat q = glm::angleAxis(glm::radians(deg), glm::normalize(axis));
+    return {q.x, q.y, q.z, q.w};
+}
+
+// One channel: values at t = 0, 1, 2 (vec3 for translation / scale, quat
+// [x, y, z, w] for rotation).
+struct Channel {
+    int               node = 0;
+    std::string       path;
+    std::vector<json> keys;
+};
+
+struct Clip {
+    std::string          name;
+    std::vector<Channel> channels;
+};
+
+// A model: `nodes` (node 0 is skinned by `joints` when that is not empty),
+// `roots`, and clips.
+struct ModelSpec {
+    json              nodes;
+    std::vector<int>  roots;
+    std::vector<int>  joints;
+    std::vector<Clip> clips;
+};
+
+struct Built {
+    std::string            text;
+    json                   doc;
+    std::vector<glm::vec3> positions{{0, 0, 0}, {0.5F, 0, 0}, {0, 0.5F, 0}};
+    std::vector<glm::uvec4> vjoints;
+    std::vector<glm::vec4> weights{{1, 0, 0, 0}, {0.5F, 0.5F, 0, 0}, {1, 0, 0, 0}};
+    std::vector<glm::mat4> inverse_binds;
+};
+
+inline Built build(const ModelSpec& spec) {
+    Builder b;
+    Built out;
+    b.doc["nodes"] = spec.nodes;
+    b.doc["scene"] = 0;
+    b.doc["scenes"] = json::array({{{"nodes", spec.roots}}});
+    const int pos = b.positions(out.positions);
+    if (!spec.joints.empty()) {
+        const auto last = static_cast<unsigned>(spec.joints.size() - 1);
+        out.vjoints = {{0U, 0U, 0U, 0U}, {0U, last, 0U, 0U}, {last, 0U, 0U, 0U}};
+        const std::vector<glm::mat4> bind = node_globals(b.doc);
+        for (const int j : spec.joints) {
+            out.inverse_binds.push_back(glm::inverse(bind[static_cast<std::size_t>(j)]));
+        }
+        const int jnt = b.joints(out.vjoints, 5121);
+        const int wgt = b.vec4s(out.weights);
+        const int ibm = b.mat4s(out.inverse_binds);
+        b.doc["meshes"] = json::array(
+            {{{"primitives", json::array({{{"attributes",
+                                            {{"POSITION", pos}, {"JOINTS_0", jnt}, {"WEIGHTS_0", wgt}}}}})}}});
+        b.doc["nodes"][0]["mesh"] = 0;
+        b.doc["nodes"][0]["skin"] = 0;
+        b.doc["skins"] = json::array({{{"joints", spec.joints}, {"inverseBindMatrices", ibm}}});
+    } else {
+        b.doc["meshes"] =
+            json::array({{{"primitives", json::array({{{"attributes", {{"POSITION", pos}}}}})}}});
+    }
+    if (!spec.clips.empty()) {
+        const int input = b.scalars({0.0F, 1.0F, 2.0F});
+        json animations = json::array();
+        for (const Clip& clip : spec.clips) {
+            json samplers = json::array();
+            json channels = json::array();
+            for (const Channel& ch : clip.channels) {
+                std::vector<float> values;
+                for (const json& k : ch.keys) {
+                    for (const json& v : k) values.push_back(v.get<float>());
+                }
+                const bool rotation = ch.path == "rotation";
+                const int output = b.floats(values, rotation ? "VEC4" : "VEC3", rotation ? 4 : 3);
+                samplers.push_back({{"input", input}, {"output", output}});
+                channels.push_back({{"sampler", samplers.size() - 1},
+                                    {"target", {{"node", ch.node}, {"path", ch.path}}}});
+            }
+            animations.push_back({{"name", clip.name}, {"samplers", samplers}, {"channels", channels}});
+        }
+        b.doc["animations"] = animations;
+    }
+    out.doc = b.doc;
+    out.text = b.text();
+    return out;
+}
+
+// The node JSON with `clip` applied at key `key` (t = key seconds).
+inline json posed(const json& doc, const Clip& clip, std::size_t key) {
+    json out = doc;
+    for (const Channel& ch : clip.channels) out["nodes"][ch.node][ch.path] = ch.keys[key];
+    return out;
+}
+
+// A character: skinned body (node 0), armature (1) with joints hip (2) and
+// head (3); a rigid helmet (4, a mesh) under the head bone, and a rigid
+// visor (5) under the helmet that a clip opens.
+inline ModelSpec character() {
+    ModelSpec c;
+    c.nodes = json::array(
+        {{{"name", "Body"}},
+         {{"name", "Armature"}, {"scale", {0.5, 0.5, 0.5}}, {"children", {2}}},
+         {{"name", "Hip"}, {"translation", {0, 1, 0}}, {"children", {3}}},
+         {{"name", "Head"}, {"translation", {0, 1, 0}}, {"children", {4}}},
+         {{"name", "Helmet"}, {"translation", {0, 0.25, 0}}, {"children", {5}}},
+         {{"name", "Visor"}, {"translation", {0, 0, 0.1}}}});
+    c.roots = {0, 1};
+    c.joints = {2, 3};
+    c.clips = {{"nod",
+                {{3, "rotation", {quat_json(0, {1, 0, 0}), quat_json(30, {1, 0, 0}), quat_json(60, {1, 0, 0})}},
+                 {5, "rotation", {quat_json(0, {1, 0, 0}), quat_json(-45, {1, 0, 0}), quat_json(-90, {1, 0, 0})}}}},
+               {"turn",
+                {{2, "rotation", {quat_json(0, {0, 1, 0}), quat_json(90, {0, 1, 0}), quat_json(180, {0, 1, 0})}},
+                 {1, "translation", {json{0, 0, 0}, json{0, 0, 2}, json{0, 0, 4}}}}}};
+    return c;
+}
+
 } // namespace quat::test::gltf_model
