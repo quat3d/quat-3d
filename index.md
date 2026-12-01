@@ -5,6 +5,13 @@ Xvfb, `scripts/ci-screenshots.sh`) for pushes and same-repository pull
 requests, and committed here by `scripts/ci-publish-screenshots.sh`.
 Newest first. Images live under `runs/<pr-N or branch>/<commit>/`.
 
+## pr-292 @ `a3aeddcc` — 2026-12-01 13:47 UTC
+
+[CI run](https://github.com/quat3d/quat-3d/actions/runs/46659276414) · ref `feat/r14-1-wet-ground` · commit [`a3aeddcc`](https://github.com/quat3d/quat-3d/commit/a3aeddcc12c49c46cb329d9d059301dceeb14c57)
+
+| Scene | Result | Image |
+|---|---|---|
+
 ## pr-323 @ `8784cd9b` — 2026-12-01 13:31 UTC
 
 [CI run](https://github.com/quat3d/quat-3d/actions/runs/46647667437) · ref `feat/editor-dpi-crash-320` · commit [`8784cd9b`](https://github.com/quat3d/quat-3d/commit/8784cd9bba6d9b3e3b7fe7c84ea658cd14a02a42)
