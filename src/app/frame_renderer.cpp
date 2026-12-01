@@ -105,6 +105,8 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
                                                             shader_dir);
         auto tone = engine::renderer::TonemapPass::create(device, allocator, pipeline_cache,
                                                           shader_dir, ldr_format);
+        auto morph = engine::renderer::MorphPass::create(device, allocator, pipeline_cache,
+                                                         shader_dir);
         auto skin = engine::renderer::SkinningPass::create(device, allocator, pipeline_cache,
                                                            shader_dir);
         auto shadow = engine::renderer::ShadowPass::create(device, allocator, pipeline_cache,
@@ -129,12 +131,13 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
             f.imgui = std::move(*ui);
         }
 #endif
-        if (!mesh || !light || !tone || !skin || !shadow || !transp || !bloom || !expo) {
+        if (!mesh || !light || !tone || !morph || !skin || !shadow || !transp || !bloom || !expo) {
             frames_ok = false;
             std::fprintf(stderr, "[fatal] deferred pass creation failed: %s\n",
                          (!mesh    ? mesh.error()
                           : !light  ? light.error()
                           : !tone   ? tone.error()
+                          : !morph  ? morph.error()
                           : !skin   ? skin.error()
                           : !shadow ? shadow.error()
                           : !transp ? transp.error()
@@ -146,6 +149,7 @@ bool FrameRenderer::create_passes(const engine::rhi::Device& device,
         f.mesh = std::move(*mesh);
         f.lighting = std::move(*light);
         f.tonemap = std::move(*tone);
+        f.morph = std::move(*morph);
         f.skinning = std::move(*skin);
         f.shadow = std::move(*shadow);
         f.transparent = std::move(*transp);

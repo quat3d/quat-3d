@@ -23,6 +23,8 @@
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
 
+#include "engine/asset/mesh_types.hpp"
+
 namespace engine::asset {
 struct MeshAsset;
 struct MaterialAsset;
@@ -39,6 +41,10 @@ namespace engine::renderer {
 // (unset: same as `model`, camera-only velocity); `prev_positions`, for
 // skinned items, addresses last frame's skinned positions (one float4 per
 // vertex, written by the skinning pass) in the same space as the vertices.
+//
+// `bounds` overrides the mesh's bounds when `skinned_vertices` holds a
+// deformed shape with a known box (a morphed mesh, #302); deformed vertices
+// without one (skinned) are never culled.
 struct DrawItem {
     const asset::MeshAsset*     mesh     = nullptr;
     const asset::MaterialAsset* material = nullptr;
@@ -46,6 +52,7 @@ struct DrawItem {
     VkBuffer                    skinned_vertices = VK_NULL_HANDLE;
     std::optional<glm::mat4>    prev_model{};
     VkDeviceAddress             prev_positions = 0;
+    std::optional<asset::Aabb>  bounds{};
 };
 
 // Per-instance GPU data, mirrors InstanceData in lib/instancing.slang (112
@@ -97,6 +104,7 @@ struct InstancedDraw {
     const asset::MaterialAsset* material = nullptr;
     VkBuffer                    skinned_vertices = VK_NULL_HANDLE; // see DrawItem
     VkDeviceAddress             prev_positions = 0;                // see DrawItem
+    std::optional<asset::Aabb>  bounds{};                          // see DrawItem
     std::uint32_t               first_instance = 0;
     std::uint32_t               instance_count = 0;
     // Shadow passes (R9.4): instances farther than this from the camera cast

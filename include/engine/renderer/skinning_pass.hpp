@@ -37,7 +37,9 @@ namespace engine::renderer {
 // Velocity (R11): when `prev_positions_out` is set, the vertices are also
 // skinned with `prev_joints` (last frame's palette, same joint count; unset =
 // `joints`) and their positions written there as one float4 per vertex — the
-// DrawItem::prev_positions the GBuffer computes skinned motion from.
+// DrawItem::prev_positions the GBuffer computes skinned motion from. When
+// `prev_vertices_in` is also set (a morphed mesh), those previous positions
+// skin last frame's morphed positions rather than this frame's.
 struct SkinDispatch {
     VkDeviceAddress vertices_in = 0;
     VkDeviceSize    vertices_in_size = 0;
@@ -51,6 +53,10 @@ struct SkinDispatch {
     VkDeviceAddress prev_joints = 0;
     VkDeviceAddress prev_positions_out = 0;
     VkDeviceSize    prev_positions_out_size = 0;
+    // A morphed mesh (MorphPass): last frame's morphed positions, one float4
+    // per vertex, skinned with `prev_joints` instead of `vertices_in`'s.
+    VkDeviceAddress prev_vertices_in = 0;
+    VkDeviceSize    prev_vertices_in_size = 0;
 };
 
 class SkinningPass {

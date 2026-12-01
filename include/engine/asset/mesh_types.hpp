@@ -4,7 +4,10 @@
 // the glTF loader and runtime-generated geometry (engine_geometry, ROADMAP
 // R23). Graphics-API free, so it is part of the SDK header set.
 
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 
 #include <glm/glm.hpp>
 
@@ -46,6 +49,25 @@ struct Aabb {
     glm::vec3 min{0.0F};
     glm::vec3 max{0.0F};
 };
+
+// The box of a morphed mesh (glTF 2.0 3.7.2.2): `base` grown by each
+// target's POSITION delta box scaled by its weight (a negative weight flips
+// the box). Conservative: it contains p0 + sum_t w_t * dp_t for every vertex.
+// Weights past `target_bounds` (or non-finite ones) are ignored.
+[[nodiscard]] inline Aabb morphed_bounds(const Aabb& base, std::span<const Aabb> target_bounds,
+                                         std::span<const float> weights) {
+    Aabb out = base;
+    const std::size_t n = target_bounds.size() < weights.size() ? target_bounds.size() : weights.size();
+    for (std::size_t t = 0; t < n; ++t) {
+        const float w = weights[t];
+        if (!std::isfinite(w) || w == 0.0F) continue;
+        const glm::vec3 a = target_bounds[t].min * w;
+        const glm::vec3 b = target_bounds[t].max * w;
+        out.min += glm::min(a, b);
+        out.max += glm::max(a, b);
+    }
+    return out;
+}
 
 // One renderable primitive: a contiguous range into the shared index buffer and
 // (resolved in Phase 3.4) a material slot. A glTF mesh can hold several.
