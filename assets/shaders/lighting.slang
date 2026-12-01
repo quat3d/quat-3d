@@ -15,9 +15,10 @@
 // specular occlusion (lib/occlusion.slang). Resource bindings come from
 // reflection (no explicit indices); per-frame values are in g_frame.
 // R13.1: each pixel's surface passes through the weather's snow layer
-// (lib/weather_surface.slang) before it is shaded, and the sun is also shadowed by the cloud layer above the point
-// (one bilinear fetch of the cloud shadow map, CloudShadowPass), composed with
-// the CSM and contact shadows. Without weather neither applies.
+// (lib/weather_surface.slang) before it is shaded, and the sun is also
+// shadowed by the cloud layer above the point (one bilinear fetch of the
+// cloud shadow map, CloudShadowPass), composed with the CSM and contact
+// shadows. Without weather neither applies.
 // R14.1: wet surfaces and standing water are already in the GBuffer
 // (weather_gbuffer.slang wrote them before GTAO and SSR), so this pass applies
 // only the snow layer; it reads the share of standing water (g_water) for
