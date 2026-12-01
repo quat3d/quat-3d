@@ -34,7 +34,8 @@ void GrassRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
                                 const engine::scene::CameraMatrices& camera,
                                 const engine::renderer::TerrainPass* terrain,
                                 const glm::vec3& terrain_anchor, float dt,
-                                const engine::renderer::WindFieldOutput& wind) {
+                                const engine::renderer::WindFieldOutput& wind,
+                                const GrassWater& water) {
     const double prev_wind_time_s = wind_time_s_;
     wind_time_s_ += static_cast<double>(dt);
     const auto settings = active_grass(registry);
@@ -72,6 +73,9 @@ void GrassRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
                                       engine::renderer::grass_max_height_tiles);
     }
     frame.terrain = tiles;
+    frame.puddle_level = water.puddle_level;
+    frame.rain_occlusion = water.rain_occlusion;
+    frame.rain_frame = water.rain_frame;
     if (auto r = pass_->add_to_graph(graph, slot, frame, &gbuffer, extent); !r) {
         if (r.error().message != last_error_) {
             last_error_ = r.error().message;

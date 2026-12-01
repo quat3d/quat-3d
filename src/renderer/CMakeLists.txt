@@ -64,6 +64,8 @@ add_library(engine_renderer STATIC
     terrain_attributes.cpp
     terrain_cdlod.cpp
     terrain_material_gpu.cpp
+    standing_water.cpp
+    weather_gbuffer_pass.cpp
     terrain_pass.cpp
     terrain_pass_material.cpp
     terrain_textures.cpp

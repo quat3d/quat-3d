@@ -5,7 +5,7 @@ With `transition_s` (seconds of simulated time, up to 3600) the given fields eas
 The weather drives:
 - the wind the grass bends in (gust fronts sweep downwind);
 - the cloud cover, the clouds' drift and the clouds' shadows on the ground (scenes without a weather have no cloud shadows);
-- wet surfaces: darker and glossier, with puddles on flat ground once `wetness` passes about 0.55;
+- wet surfaces: darker and glossier, with puddles on flat ground once `wetness` passes about 0.55 (on terrain they collect in hollows and drainage lines first, and grass gives way to them);
 - snow lying on upward-facing surfaces (it also lowers the terrain's snowline);
 - falling precipitation around the camera, at `precipitation` intensity: velocity-stretched rain streaks, tumbling snowflakes, or sleet (a mix of both) near freezing (about -2 to +6 C, from `temperature_c`). Wind blows it, splashes and snow puffs land on the first surface below, puddles ripple, distant sheets and haze fill the view. Nothing falls, and nothing gets wet or snowy, under roofs, trees or overhangs;
 - lightning at `lightning` 0..1 (strikes a minute nearby: about 12 at 1), with flashes that light the scene and thunder after the sound's travel time. `weather_strike` adds a strike on demand.

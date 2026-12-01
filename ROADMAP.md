@@ -454,6 +454,17 @@ JSON-RPC over loopback TCP to the engine.
   instance cull + LOD cross-fade (with R9.4), octahedral impostors, GPU
   density placement from R10.2 terrain maps with **biome recipes authored
   over MCP**. *(quick win → medium)*
+  - [x] **R14.1 Wet ground** (#255, #202): rain water stands where the
+    terrain gathers it (R26.1 concavity + flow on the nearest four tiles,
+    fading into the R13.1 noise field toward the edge of their reach) and
+    grass gives way to it, both judged by one shared module
+    (`lib/standing_water.slang`) on the same geometric normal. A GBuffer pass
+    (`WeatherGBufferPass`) writes the wet surface before GTAO and SSR, so
+    puddles mirror the scene around them (Lagarde 2013, "Water drop 2b /
+    3b"); still water takes its own specular occlusion (Lagarde & de
+    Rousiers 2014). No new MCP knob: the weather tools drive wetness and the
+    puddle level follows. Placed meshes keep the noise field (a concavity
+    bake from the rain-occlusion map is a follow-up).
 - [ ] **R15 — Global illumination tiers.** One world-space radiance-cache
   interface with pluggable tracers: probe volume (tier 0), compute SDF tracer
   à la AMD Brixelizer GI (tier 1, runs on macOS), `VK_KHR_ray_query` tracer +
