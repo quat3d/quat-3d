@@ -1083,6 +1083,10 @@ the queue is empty, or land them first and only then start the others' CI.
 
 ## Factory and merge-queue lessons (2026-11-29 / 30)
 
+- **Push first, then add `ci:full` (2026-12-01, #362).** Adding the label starts a full-tier run on the current head; a push a second later then wastes it. Push the commit, then label. The `changes` job reads the label at run time, so the run on the pushed head runs the full tier.
+- **The engine already has hue-preserving tonemappers (2026-12-01, #316/#367).** A "colour looks wrong" look target can be the default per-channel ACES fit skewing bright saturated colours (orange → yellow) rather than the lighting. Invert sRGB + ACES to scene-referred values and compare against a CPU reference before blaming the renderer; AgX and PBR Neutral exist (`TonemapOperator`).
+- **Look targets encode master's look, including its bugs (2026-12-01, #316).** A PR that corrects lighting can fail invariants written around the old, wrong frame (e.g. near-white sunset tops). Dry-run `look_targets.py bless` first; for each refused invariant, show from physics or the issue's requirement why the new bound is right, and never derive it from "measured value minus a margin".
+
 ### Merging and the queue
 - **Merging a broad PR first sends the rest back for master merges.** Merging #171 and #135 at the head of the pile forced re-merges of five PRs, one with a 14-file conflict. → Before merging, run `git merge-tree` of every other ready PR against the would-be master. Land the release-critical PR first and broad renderer PRs (shared gbuffer, shadow or material paths) last.
 - **The merge queue is required; a direct merge returns 405.** → Queue with `enable_pr_auto_merge` (MERGE). Queued PRs build stacked and in parallel, so simulate the stack with `merge-tree` before queueing.
