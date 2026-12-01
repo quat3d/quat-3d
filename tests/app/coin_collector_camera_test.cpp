@@ -1,3 +1,7 @@
+// Since G15.2 the camera is the engine's follow rig (follow_rig on the Camera
+// entity, with follow_camera.lua's on_camera on top), run here as the app
+// runs it (app::update_follow_rigs, after the simulation).
+//
 // Regression (v0.1.0 bug report): in the packaged Coin Collector, moving with
 // the arrow keys flew the engine's free camera along its downward-pitched
 // forward vector, overwrote the follow script's camera every frame, and the
@@ -27,6 +31,7 @@
 #include <nlohmann/json.hpp>
 
 #include "app/fly_camera.hpp"
+#include "app/follow_rigs.hpp"
 #include "app/input_runtime.hpp"
 #include "engine/core/json_fields.hpp"
 #include "engine/game/module.hpp"
@@ -193,6 +198,7 @@ TEST(CoinCollectorCamera, HoldingUpKeepsTheFollowCameraAboveTheGround) {
         runtime.dispatch_triggers(*world);
         runtime.update(dt);
         scene.tick(0.0F);
+        app::update_follow_rigs(r, &*world, &runtime, &input.actions(), dt);
 
         const glm::mat4& cam_world = r.get<Transform>(camera).world;
         const glm::vec3 eye(cam_world[3]);
@@ -200,15 +206,21 @@ TEST(CoinCollectorCamera, HoldingUpKeepsTheFollowCameraAboveTheGround) {
         view_yaw = std::atan2(view_forward.z, view_forward.x);
         const glm::vec3 focus = glm::vec3(r.get<Transform>(player).world[3]) + glm::vec3(0.0F, 1.0F, 0.0F);
         ASSERT_GT(eye.y, 1.0F) << "frame " << frame << ": the camera went below the floor";
-        ASSERT_GT(glm::dot(glm::normalize(view_forward), glm::normalize(focus - eye)), 0.99F)
+        // The player stays near the middle of the view: the shoulder offset
+        // and the look-ahead frame it off-centre by a few degrees.
+        ASSERT_GT(glm::dot(glm::normalize(view_forward), glm::normalize(focus - eye)), 0.94F)
             << "frame " << frame << ": the camera stopped looking at the player";
     }
 
     const glm::vec3 player_end = glm::vec3(r.get<Transform>(player).world[3]);
     EXPECT_LT(player_end.z, player_start.z - 2.0F) << "up walked the player forward (-Z)";
     const glm::vec3 eye(r.get<Transform>(camera).world[3]);
-    EXPECT_NEAR(eye.y - player_end.y, 4.0F, 1.0F) << "the follow script's height";
-    EXPECT_NEAR(eye.z - player_end.z, 7.0F, 1.5F) << "the follow script's distance";
+    // The scene's rig: 0.8 m pivot, pitch -20, distance 7 (plus up to 1.5 m
+    // of run pull-back from follow_camera.lua), behind the player (+Z).
+    EXPECT_GT(eye.y - player_end.y, 2.0F) << "the follow rig's height";
+    EXPECT_LT(eye.y - player_end.y, 5.0F) << "the follow rig's height";
+    EXPECT_GT(eye.z - player_end.z, 5.5F) << "the follow rig's distance";
+    EXPECT_LT(eye.z - player_end.z, 10.0F) << "the follow rig's distance";
     for (const auto& s : runtime.statuses()) {
         EXPECT_EQ(s.state, engine::script::ScriptStatus::State::ok) << s.path << ": " << s.message;
     }

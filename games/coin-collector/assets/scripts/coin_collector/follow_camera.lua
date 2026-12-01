@@ -20,12 +20,15 @@ local Cam = {
 function Cam:on_start()
     self.side = 1
     self.speed = 0
+    -- The swap action comes from assets/input/actions.json; a project
+    -- without it simply has no shoulder swap.
+    self.can_swap = pcall(input.action_pressed, "camera.shoulder")
     self.entity:set("follow_rig", { shoulder_offset = self.shoulder })
     camera.set_active(self.entity)
 end
 
 function Cam:on_update(dt)
-    if input.action_pressed("camera.shoulder") then
+    if self.can_swap and input.action_pressed("camera.shoulder") then
         self.side = -self.side
         self.entity:set("follow_rig", { shoulder_offset = self.side * self.shoulder })
     end
