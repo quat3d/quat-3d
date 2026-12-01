@@ -59,7 +59,7 @@ protected:
         appearance_.init(dpi, engine::core::path_from_utf8(QUAT_PROJECT_ROOT), theme);
         ASSERT_TRUE(ui::fonts().inter);
         ASSERT_TRUE(ui::fonts().icons);
-        upload_atlas(); // ImGuiPass::create
+        (void)upload_atlas(); // ImGuiPass::create
     }
 
     // One editor frame as EditorLayer::begin_frame + Application run it:
@@ -68,9 +68,23 @@ protected:
     // Returns whether update() rebuilt the atlas.
     bool frame(ui::DpiScale dpi) {
         const bool changed = appearance_.update(dpi);
+        ImFontAtlas& atlas = *ImGui::GetIO().Fonts;
+        // The fix's contract: a rebuilt atlas is built once, before
+        // NewFrame. The renderer's later upload must get exactly those
+        // pixels; a second build there (e.g. a format mismatch) would repack
+        // the locked atlas under this frame's glyph UVs.
+        const ImTextureData* built = atlas.TexData;
+        const unsigned char* built_pixels = built != nullptr ? built->Pixels : nullptr;
+        if (changed) {
+            EXPECT_TRUE(atlas.TexIsBuilt);
+            EXPECT_NE(built_pixels, nullptr);
+        }
         ImGui::GetIO().DisplayFramebufferScale = ImVec2(dpi.raster, dpi.raster);
         ImGui::NewFrame();
-        if (changed) upload_atlas();
+        if (changed) {
+            EXPECT_EQ(upload_atlas(), built_pixels);
+            EXPECT_EQ(atlas.TexData, built);
+        }
         ImGui::Begin("Inspector");
         for (const ui::FontRole role : k_roles) {
             ui::FontScope scope(role);
@@ -85,14 +99,16 @@ protected:
         return changed;
     }
 
-    static void upload_atlas() {
+    // What ImGuiPass::upload_font_atlas reads; returns the pixels it got.
+    static const unsigned char* upload_atlas() {
         unsigned char* pixels = nullptr;
         int w = 0;
         int h = 0;
         ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
-        ASSERT_NE(pixels, nullptr);
-        ASSERT_GT(w, 0);
-        ASSERT_GT(h, 0);
+        EXPECT_NE(pixels, nullptr);
+        EXPECT_GT(w, 0);
+        EXPECT_GT(h, 0);
+        return pixels;
     }
 
     // The baked size `role` draws at, read inside a frame.
