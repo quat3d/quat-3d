@@ -44,7 +44,8 @@ dir="$work/$tag"
 rm -rf "$dir"
 mkdir -p "$dir"
 
-curl -fsSL -o "$dir/$asset" "https://github.com/$repo/releases/download/$tag/$asset"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$dir/$asset" \
+    "https://github.com/$repo/releases/download/$tag/$asset"
 if command -v sha256sum >/dev/null; then
     got=$(sha256sum "$dir/$asset" | cut -d' ' -f1)
 else

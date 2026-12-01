@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-11-30 08:45 UTC. This file and the PR bodies are the
+_Last updated: 2026-11-30 14:00 UTC by the orchestrator session `session_012i2vySKTmnuwx1Gi4o8Q15`. **Usage paused until Saturday evening**: every session stops; resume from this file, the PR bodies' Handoff sections and FACTORY.md "Scheduled tasks"._012i2vySKTmnuwx1Gi4o8Q15`. This file and the PR bodies are the
 whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
@@ -42,7 +42,7 @@ Decisions already made:
 
 - **v0.1.0** on `b6741a5`; **v0.2.0** on `8cbfa4d7`, published 2026-11-29 17:49 UTC (9 archives). cozy-builder pins v0.2.0.
 - A stray `V0.2.0` tag (capital V) points at the same commit; the owner deletes it.
-- **v0.3.0 is ready to tag once #256 lands** (#178 merged 2026-11-30 08:18, `c44834b7`).
+- **v0.3.0 tagged by the owner on `8b4a1510`** (2026-11-30 ~13:48 UTC). The dry run was green with all 9 archives. The tag's release run (`release.yml` run 46432237224) was in progress at 14:00. **First thing on resume:** check that it published the GitHub Release with 9 archives and the notes from `docs/releases/v0.3.0.md`. If it failed, diagnose it (a re-tag needs the owner). Delete the leftover branch `claude/release-v0.3.0-dryrun` (the proxy refused the delete; the owner can do it).
   - The release dry run on master `1be5dab8` was green on all three OSes, with all 9 archives uploaded by upload-artifact v7.
   - The Windows smoke test passes again (#269).
   - #266's star-field check passed on every OS in a verify run.
@@ -57,6 +57,7 @@ Decisions already made:
   - #181 vista terrain (R27.1);
   - #169 precipitation;
   - #214 exposure key / dusk compensation;
+  - #283 v0.3.0 notes and version bumps; #274 (#271) ambient estimate from the live atmosphere;
   - #178 R27.4 aerial perspective at range + height fog;
   - #263 lightning strike requests in the registry context.
 - **SDK and packaging:**
@@ -71,23 +72,43 @@ Decisions already made:
   - #272 Linux job timeout of 180 min.
 - **Other:** #245 persisted pipeline cache, #250 S9.7.2 snapshot hooks, #239 editor input and app icon.
 
-## Open PRs
+## Open PRs (2026-11-30 14:00)
 
-#256 is in the merge queue. Merge rule: CI green on every OS, no open blocking review, renders checked.
+Merge rule: CI green on every OS, no open blocking review, renders checked numerically against master. Every PR body has What / Verified / Open / **Handoff**; resume from the branch + body (+ the `feat/<id>-wip` branch named there).
 
-| PR | What | State |
-|---|---|---|
-| #256 | P8.1 world clock / Sun / season SDK views (fixes #173) | Review fixes in; re-queued after a `docs/sdk.md` conflict with #181 (d7998693). |
+| PR | Branch | What | State / next |
+|---|---|---|---|
+| #284 | `claude/status-handoff` | This file, FACTORY docs-only wording, lessons | Docs-only; queued twice and dropped twice by transient CI network errors. Re-queue (auto-merge MERGE). |
+| #286 | `feat/mcp-parity-275-276-278` | MCP parity: `scene.duplicate`, `input.inject_device`, `asset.list` (#275, #276, #278) | Review clean (both blockers fixed at 7acebe7b); auto-merge on; check it landed. Leftovers: unnamed descendants get an empty name; large embedded-buffer glTFs land in `unchecked`. |
+| #282 | `feat/r16-1-fft-ocean` | R16.1 FFT ocean, shading, buoyancy | Head eba9dd23 (all pushed). Review clean at eba9dd23 (clock fix, det::sincos heading, render-lead clamp). Remaining: confirm eba9dd23's renders (ocean rows vs e7df8c1e, the rest vs master c44834b7), then queue. Follow-ups #289, #290. |
+| #285 | `feat/r15-1-gi-probes` | R15.1 GI tier 0 (voxel + DDA tracer, DDGI probes, cascades) | Draft, head f51eb91f (normal bias 0.25). At cedabfde the corner seam and blotches are fixed and the bleed passes the `--red-excess` check. **Still blocking:** with GI on, `gi-room` is washed out (desaturated walls, pale box, hazy ceiling; see the orchestrator's PR comment). Suspect GI double-counting the sky/IBL diffuse, or exposure. Check with the indirect-only view; re-check the wall-base marks at f51eb91f. R15.2 list is in the PR. Then performance (owner, RTX 3070): per-pass GPU timing via `profile_capture`, amortised probe updates, target ~1.5 ms at 1080p; see the PR comment. Tier 2 (ray query) follows R15.1. |
+| #291 | `feat/mcp-parity-279-280` | MCP parity: editor selection (#279), audio state / profile_reset / module-method docs (#280) | Draft, head 5dcb5e5d; take out of draft and review once CI is green. |
+| #292 | `feat/r14-1-wet-ground` | #255 + #202: one `standing_water` module drives puddles (concavity + flow) and grass thinning | Draft, head 034642a1; CI green apart from the screenshots; render table pending (expected: season-spring/autumn change in the foreground hollow). Land after #282 (shared weather/frame-graph code). |
+| #294 | `feat/asset-import-293` (head 773efbe3) | #293 `asset_import`: Poly Haven, ambientCG, Kenney, Quaternius, Poly Pizza (key), Sketchfab (token), OpenGameArt, URL, local file; licences, provenance, CREDITS | Ready (out of draft); CI green on 773efbe3. **Next: start its Reviewer session** (close look at confirm.rs `extra`, policy.rs `confirm_when`; held for the usage pause). The ROADMAP A13 edit is reverted at 773efbe3. Owner smoke-tests the sources on their machine (list in the PR). Follow-ups at merge: quat-pack ships assets/CREDITS.md; plugin userConfig for the keys. |
+| #296 | `feat/ci-network-retries` | CI: curl/apt/Invoke-WebRequest/brew retries + 3-attempt vcpkg clone in setup (two queue drops on #284: Slang download 500, apt 503) | Orchestrator-reviewed, no blockers; auto-merge on. If Windows setup fails with "parameter cannot be found", the steps need `shell: pwsh` (`-MaximumRetryCount` is PowerShell 7+). |
 
 ## Next steps
 
-1. **Land #256**, then the v0.3.0 notes and bumps PR, the dry run, and the owner's tag.
-2. **#178's worker takes #271** (branch `feat/r26-4-aerial-perspective`, draft PR to open) (the ambient estimate from the live LUTs, with a non-default-medium test) plus the vista.json cloud base, in one PR.
-3. **#255 (high):** the mountain-forest foreground stream has been buried under grass since #183. Check it against master's renders and fix it before v0.3.0 if possible.
-4. **#257 bone attachments** (the owner's agent needed a lantern in a hand). Waiting on the owner's go, because usage is at the warning level.
-5. **#270:** split the full-tier Linux CI job. Each queue run takes ~2 h; the target is ≤ 50 min.
-6. **Reversed-Z (R27.2.3):** a fresh session. Use #183's handoff notes (view_clip.hpp near/far, rain occlusion keeps the shadow convention, fixture in terrain_cdlod_gpu_test.cpp).
-7. **MCP parity:** a coverage audit (Lua and editor actions vs MCP tools). File the gaps as issues.
+1. **Release:** confirm v0.3.0 published (above).
+2. **Queue / merge:** #284, #286, the CI-retry PR, then #282 once its renders are confirmed.
+3. **Reviews:** #285 (after gi-room is clean), #291, #292, #294; one Reviewer session each.
+4. **Next work, bugs and packaging first:** #187 + #295 (ship the terrain sets in packages; custom terrain texture sets), then the clouds bundle #157/#223/#212/#246, then medium bugs #184, #186, #191, #213.
+5. **Owner-held:** cozy-builder G16.2 (unblocked by v0.3.0; waits on the owner's go), #257 bone attachments. The owner asked not to add roadmap items now (ships/floaters can wait).
+
+## Live sessions (2026-11-30; they do not carry over to a new account)
+
+| Role | Session | Notes |
+|---|---|---|
+| Orchestrator | `session_012i2vySKTmnuwx1Gi4o8Q15` | hourly check-in task at minute 33 |
+| Worker #270 | `session_012i2vyTp8DcuDAMeku5ZKef` | #281 |
+| Worker R15.1 | `session_012i2vyT87vFWfEkAYpmonMd` | `feat/r15-1-gi-probes` |
+| Worker R16.1 | `session_012i2vyRVSmWRLpmokDKj37X` | #282 |
+| Worker MCP parity | `session_012i2vyT2ZYh8geyyFYrbyY9` | `feat/mcp-parity-275-276-278` |
+| Reviewer #274 | `session_012i2vyVaZhckZoLKQTzBxeT` | |
+| Reviewer #281 | `session_012i2vyVcDQpmRDAh9rkCxvY` | |
+| Scanner / Visual QA | `session_012i2vyTyubF5jNPBRKmpzez` / `session_012i2vyTWnw2oHFrqz3i4TDu` | created before the repo move: cannot write to quat3d/quat-3d, so they send findings to the orchestrator, which files them |
+
+**Durability rule (owner, 2026-11-30):** usage can hit 100 % at any time and the owner must be able to continue from a new account with only GitHub. Workers commit and push WIP (compiling) at every step and at least every ~30 min, and keep their PR body's Handoff section current after every push. While a PR's CI run must finish (a PR push cancels it), WIP goes to `feat/<id>-wip` (no PR, so no CI), and the PR body's Handoff names its head; the orchestrator deletes `-wip` branches after merge. The orchestrator keeps this file current in a docs PR.
 
 ## cozy-builder (`quat3d/cozy-builder`, tools still reach it as `tomerab1/cozy-builder`)
 
@@ -103,15 +124,14 @@ Decisions already made:
 - Workers never edit `LEARNINGS.md` or `STATUS.md`; lessons go in their PR body.
 - **MCP parity:** a feature reachable from Lua, the editor or scene JSON ships with its MCP path in the same PR, or the PR says why not.
 - Release tags are pushed by the owner. cozy-builder PRs are merged by the orchestrator.
-- **Never spend the owner's free usage reset.** At the usage warning level, start no new worker sessions without the owner's go; reuse idle sessions where their brief allows.
+- **Never spend the owner's free usage reset.** The orchestrator provisions workers itself (owner, 2026-11-30: "you provision agents that work on features based on the roadmap and your decisions"); at the usage warning level, at most ~4 workers at once, and idle sessions are reused for read-only work.
 - S9 per-file registration (#129 / #158): components, inspectors, remote modules and tool groups live in their own files with `order` / `after`; never add to a central list.
-- CI runners are the bottleneck: batch commits and push once per CI run. Never use `[skip ci]`, and don't dispatch extra runs needlessly.
+- CI runners are the bottleneck, but durability comes first: push WIP at least every ~30 min (a push cancels the PR's previous run). Never use `[skip ci]`, and don't dispatch extra runs needlessly.
 
 ## Known issues
 
-- **#255 (high):** the foreground stream in mountain-forest and the season scenes is buried under grass (since #183).
-- #208 / #222: horizon and vista-haze bands. Re-check after #178.
-- #223: the vista foreground cloud is streaked.
+- #255 (now an R14 feature): grass hides rain puddles. Not a #183 regression: #183 un-buried grass that the old terrain had buried (see #183's body).
+- #223: cloud streaks remain in `physics` (gone in `vista`); #157 flat cloud bases.
 - #212: the cloud look pass, plus a faint 2-pixel checker in near dense clouds (from the #145 render check).
 - #251: editor screenshots depend on the CI cache state.
 - #237: macOS paravirtual GPU tests (KTX2 BC vs ASTC).

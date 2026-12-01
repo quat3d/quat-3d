@@ -9,7 +9,7 @@ use serde::Deserialize;
 use super::QuatServer;
 use super::results::{error_result, invalid_input, to_params};
 use crate::params::{
-    CameraFrameParams, CameraSetParams, EnvironmentSetParams, GroundHeightParams,
+    AssetListParams, CameraFrameParams, CameraSetParams, EnvironmentSetParams, GroundHeightParams,
     PlaceOnGroundParams, ScreenshotParams, SpawnModelParams,
 };
 
@@ -147,6 +147,12 @@ impl QuatServer {
 
     // ---- assets -----------------------------------------------------------
 
+    #[doc = include_str!("../../content/tools/asset_list.md")]
+    #[tool]
+    async fn asset_list(&self, params: Parameters<AssetListParams>) -> CallToolResult {
+        self.run("asset.list", Some(to_params(&params.0))).await
+    }
+
     #[doc = include_str!("../../content/tools/asset_list_models.md")]
     #[tool]
     async fn asset_list_models(&self) -> CallToolResult {
@@ -182,6 +188,7 @@ pub(super) const POLICIES: &[Policy] = &[
     write("camera_set", "Move camera", Camera, true),
     write("camera_frame", "Frame entities", Camera, true),
     read("screenshot", "Screenshot", Camera),
+    read("asset_list", "List assets", Asset).large(),
     read("asset_list_models", "List models", Asset),
     write("asset_spawn_model", "Spawn model", Asset, false)
         .link(Link::Entity),

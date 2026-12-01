@@ -156,6 +156,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `scene_remove_components` | `scene.remove_components` | Remove components |
 | `scene_destroy` / `scene_clear` | `scene.destroy` / `scene.clear` | Delete one subtree / everything |
 | `scene_set_parent` | `scene.set_parent` | Re-parent (keeping the world transform by default) |
+| `scene_duplicate` | `scene.duplicate` | Clone an entity and its children (fresh physics bodies, sounds and network ids) |
 | `scene_batch` | `scene.batch` | Many commands in one frame, with `"@N"` back-references |
 | `environment_get` / `environment_set` | `environment.*` | Sun angles and colour, volumetric clouds |
 | `time_get` / `time_set` / `time_skip` | `time.*` | World clock: date, time, place and speed; the real Sun and Moon, sunrise / sunset, Moon phase |
@@ -172,8 +173,10 @@ Windows the command ends in `quat-mcp.exe`.
 | `spline_network` / `spline_fit` | `spline.network` / `spline.fit` | A curve network's junction graph; fit a drawn stroke into a spline |
 | `scatter_stroke` / `scatter_undo` / `scatter_info` | `scatter.*` | Paint and undo seeded scatter-brush strokes; read what a scatter or brush generated |
 | `input_actions` / `input_inject` / `input_bind` / `input_context` | `input.*` | List input actions and contexts; make an action read a value for N frames (playtests); rebind (saved per user); push / pop contexts |
+| `input_inject_device` | `input.inject_device` | Hold keys, mouse / gamepad buttons, or move the mouse and sticks for N frames as raw device input (playtests of scripts that read the devices) |
 | `screenshot` | `render.screenshot` | The viewport (or an explicit camera, leaving the viewport alone) as an MCP **image** (PNG) plus a caption |
-| `asset_list_models` / `asset_spawn_model` | `asset.*` | Find and spawn glTF models |
+| `asset_list` | `asset.list` | List the project's assets by kind (model, animation, texture, hdri, audio, scene, data, script, ...), folder or glob |
+| `asset_list_models` / `asset_spawn_model` | `asset.*` | Find and spawn glTF models (`asset_list_models` is the models-only form of `asset_list`) |
 | `asset_search` / `asset_fetch` | — (Poly Haven API) | Search CC0 models on Poly Haven; download one (glTF + includes, size-capped, checksummed, with `LICENSE.md` / `polyhaven.json`) into `assets/meshes/polyhaven/<id>/`, cooked with `quat-cook` when it is on PATH |
 | `sim_play` / `sim_stop` | `sim.*` | Enter / leave play mode |
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |

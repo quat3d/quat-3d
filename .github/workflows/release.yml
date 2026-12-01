@@ -226,6 +226,8 @@ jobs:
       # consumer check and every game built against it need them again.
       - name: Restore Homebrew Vulkan (macOS)
         if: runner.os == 'macOS'
+        env:
+          HOMEBREW_CURL_RETRIES: 5
         run: brew install molten-vk vulkan-loader vulkan-tools
 
       - name: SDK build (libraries, tools)

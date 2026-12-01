@@ -7,12 +7,14 @@
 # Prints three lines for $GITHUB_OUTPUT on stdout, and one summary line per
 # answer on stderr:
 #   code=true|false    anything the build or tests read changed. On false the
-#                      four required jobs skip, which reports success to
-#                      branch protection, so docs-only PRs enter the merge
-#                      queue without a build.
+#                      Windows, macOS and quat-mcp jobs and every Linux job
+#                      skip, and the required Linux check (an aggregator over
+#                      the Linux jobs, #270) reports success; skips report
+#                      success too, so docs-only PRs enter the merge queue
+#                      without a build.
 #   render=true|false  anything that can change a rendered frame changed: the
-#                      Linux job's Screenshots and Capture checks steps run on
-#                      a PR only then (the full tier always renders).
+#                      Linux screenshot jobs run on a PR only then (the full
+#                      tier always renders).
 #   rust=true|false    anything quat-mcp builds, tests or checks changed: the
 #                      quat-mcp job skips otherwise.
 #
@@ -57,6 +59,7 @@ is_render() {
         .github/workflows/ci.yml|.github/actions/*) return 0 ;;
         scripts/ci-changes.sh|scripts/ci-sccache-stats.sh) return 0 ;;
         scripts/ci-screenshots.sh|scripts/ci-publish-screenshots.sh) return 0 ;;
+        scripts/ci-screenshots-merge.sh) return 0 ;;
         scripts/check_capture.py|scripts/compare_ppm.py|scripts/ppm_to_png.py) return 0 ;;
         scripts/fetch-polyhaven.py|scripts/fetch-hdri.sh|scripts/editor-screenshots.sh) return 0 ;;
         # Not reachable from a capture: other workflows and repository
@@ -138,6 +141,8 @@ if [ "${1:-}" = --self-test ]; then
     check is_render 0 ports/tracy/portfile.cmake
     check is_render 0 tools/quat-cook/main.cpp
     check is_render 0 scripts/ci-screenshots.sh
+    check is_render 0 scripts/ci-screenshots-merge.sh
+    check is_render 1 scripts/ci-linux-tests.sh
     check is_render 0 scripts/check_capture.py
     check is_render 0 scripts/editor-screenshots.sh
     check is_render 0 .github/workflows/ci.yml

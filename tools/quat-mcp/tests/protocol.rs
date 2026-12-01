@@ -63,6 +63,7 @@ fn handler(method: &str, params: &Value) -> Action {
             Action::Reply(json!({"name": params["name"], "source": "import material;"}))
         }
         "scene.destroy" => Action::Reply(json!({"destroyed": 3})),
+        "scene.duplicate" => Action::Reply(json!({"id": 43, "name": "Box copy", "ids": [43, 44]})),
         "world.ground_height" => {
             Action::Reply(json!({"heights": [1.5, null], "generating": false}))
         }
@@ -562,6 +563,7 @@ async fn structured_content_matches_the_declared_schemas() {
         ("scene_list", json!({})),
         ("scene_create", json!({"name": "Box"})),
         ("scene_destroy", json!({"entity": 1})),
+        ("scene_duplicate", json!({"entity": 42, "parent": null})),
         ("scene_clear", json!({"confirm": true})),
         ("scene_save", json!({"path": "levels/a.json"})),
         (
