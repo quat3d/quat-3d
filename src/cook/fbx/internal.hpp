@@ -188,7 +188,7 @@ std::size_t convert_material(const ufbx_material& material, MaterialContext& ctx
 // A converted ufbx mesh: one glTF mesh, and the glTF skin its nodes use.
 struct ConvertedMesh {
     std::size_t                mesh = 0;
-    std::optional<std::size_t> skin_deformer; // index into scene.skin_deformers
+    std::optional<std::uint32_t> skin_deformer; // index into scene.skin_deformers
 };
 
 struct GeometryContext {
