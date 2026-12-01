@@ -41,6 +41,7 @@ add_library(engine_renderer STATIC
     shadow_pass.cpp
     transparent_pass.cpp
     ibl_pass.cpp
+    ibl_kernels.cpp
     dynamic_ibl.cpp
     compute_kernel.cpp
     hdri_environment.cpp

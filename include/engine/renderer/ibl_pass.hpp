@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,10 @@ class PipelineCache;
 }
 
 namespace engine::renderer {
+
+namespace detail {
+struct IblKernels;
+} // namespace detail
 
 // Prefiltered specular cube mip count. The highest roughness samples lod
 // (mip_count - 1); must match PREFILTER_MAX_LOD in lighting.slang (= 4.0).
@@ -82,9 +87,10 @@ public:
     create(const rhi::Device& device, rhi::GpuAllocator& allocator, rhi::PipelineCache& cache,
            const std::string& cooked_shader_dir);
 
-    IblBaker() = default;
-    IblBaker(IblBaker&&) noexcept = default;
-    IblBaker& operator=(IblBaker&&) noexcept = default;
+    IblBaker();
+    ~IblBaker();
+    IblBaker(IblBaker&&) noexcept;
+    IblBaker& operator=(IblBaker&&) noexcept;
     IblBaker(const IblBaker&) = delete;
     IblBaker& operator=(const IblBaker&) = delete;
 
@@ -107,13 +113,8 @@ private:
     rhi::GpuAllocator* allocator_ = nullptr;
 
     rhi::DescriptorBufferFunctions db_fns_{};
-    rhi::DescriptorSetLayout       env_layout_;   // b0 storage, b1-2 LUTs, b3 sampler
-    rhi::DescriptorSetLayout       conv_layout_;  // b0 sampled, b1 sampler, b2 storage
-    rhi::DescriptorSetLayout       lut_layout_;   // b0 storage
-    rhi::ManagedPipeline           env_pipeline_;
-    rhi::ManagedPipeline           irradiance_pipeline_;
-    rhi::ManagedPipeline           prefilter_pipeline_;
-    rhi::ManagedPipeline           lut_pipeline_;
+    // The bake's kernels, their layouts reflected from the shaders (#212).
+    std::unique_ptr<detail::IblKernels> kernels_;
     rhi::Sampler                   env_sampler_;
     rhi::GpuImage                  fallback_lut_;      // 1x1 black for unused LUT slots
     rhi::ImageView                 fallback_lut_view_;
