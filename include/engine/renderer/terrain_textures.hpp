@@ -12,11 +12,13 @@
 // and must be a square power of two.
 // They decode and transcode on worker threads (the device's best format: BC7
 // / BC5, ASTC 4x4, else RGBA8); the arrays are rebuilt on the main thread
-// once every requested set has finished. A set that is missing or does not
-// match the others' extent / format / mip count is left out: its layers fall
-// back to their tinted procedural colour (slice -1). Until the first build
-// the arrays are 1x1 placeholders.
+// once every requested set has finished. A set whose cooked files change on
+// disk is reloaded (poll() rechecks about once a second). A set that is
+// missing or does not match the others' extent / format / mip count is left
+// out: its layers fall back to their tinted procedural colour (slice -1).
+// Until the first build the arrays are 1x1 placeholders.
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -60,14 +62,20 @@ public:
     // loading sets not seen before; sets no longer used stay cached.
     void request(std::span<const std::string> sets);
 
-    // Main-thread upkeep: collects finished loads and, once none is pending,
-    // rebuilds the arrays when the set of loaded textures changed. Returns
-    // true when the views / slices changed (descriptors must be rewritten).
-    // Old arrays are kept alive for a few frames.
+    // Reloads every set whose cooked files changed on disk since it was
+    // (or failed to be) loaded: size and time of the three maps, in each
+    // folder the set may come from. Cheap (stat calls only).
+    void recheck();
+
+    // Main-thread upkeep: rechecks the sets about once a second, collects
+    // finished loads and, once none is pending, rebuilds the arrays when the
+    // set of loaded textures changed. Returns true when the views / slices
+    // changed (descriptors must be rewritten). Old arrays are kept alive for
+    // a few frames.
     [[nodiscard]] bool poll();
 
-    // Blocks until every requested set has loaded or failed, then poll()s
-    // (tools and tests that need the final arrays at once).
+    // Rechecks, blocks until every requested set has loaded or failed, then
+    // poll()s (tools and tests that need the final arrays at once).
     [[nodiscard]] bool wait();
 
     // Array slice of `set`, or -1 when it has no textures.
@@ -90,6 +98,7 @@ private:
         std::future<std::expected<SetTextures, core::Error>> pending;
         std::optional<SetTextures> loaded;
         bool failed = false;
+        std::string stamp; // files_stamp when the load started
     };
     struct Arrays {
         asset::TextureArray albedo;
@@ -99,6 +108,9 @@ private:
 
     [[nodiscard]] std::expected<void, core::Error> rebuild();
     void start(const std::string& set, Entry& entry);
+    // Size and time of the set's cooked files in each folder it may be
+    // loaded from ("" for an invalid name).
+    [[nodiscard]] std::string files_stamp(const std::string& set) const;
     [[nodiscard]] std::expected<std::filesystem::path, core::Error>
     set_dir(const std::string& set) const;
 
@@ -109,6 +121,7 @@ private:
     std::map<std::string, Entry, std::less<>> sets_;
     std::map<std::string, int, std::less<>> slices_;
     bool                       dirty_ = false;
+    std::chrono::steady_clock::time_point next_check_{};
 
     asset::TextureArray albedo_;
     asset::TextureArray normal_;

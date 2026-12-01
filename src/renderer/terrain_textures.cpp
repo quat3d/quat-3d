@@ -98,8 +98,9 @@ TerrainTextures::set_dir(const std::string& set) const {
     if (terrain::is_builtin_texture_set(set)) {
         // The game's own copy wins; else the engine's (a game run from its
         // project folder during development).
+        // Same rule as quat-pack: a copy counts only when it is complete.
         const std::filesystem::path own = project_root_ / rel;
-        if (std::filesystem::is_directory(own, ec)) return own;
+        if (terrain::has_cooked_texture_set(own)) return own;
         if (!engine_root_.empty() && std::filesystem::is_directory(engine_root_ / rel, ec)) {
             return engine_root_ / rel;
         }
@@ -117,8 +118,8 @@ TerrainTextures::set_dir(const std::string& set) const {
             return fail("'" + set + "' is not cooked (run quat-cook --terrain-set " + set + ")");
         case terrain::TextureSetState::stale:
             std::fprintf(stderr,
-                         "[terrain] texture set \"%s\": sources are newer than the cooked files "
-                         "(re-run quat-cook --terrain-set %s)\n",
+                         "[terrain] texture set \"%s\": the cooked files are not from the current "
+                         "sources (re-run quat-cook --terrain-set %s)\n",
                          set.c_str(), set.c_str());
             break;
         case terrain::TextureSetState::cooked: break;
@@ -126,7 +127,40 @@ TerrainTextures::set_dir(const std::string& set) const {
     return *dir;
 }
 
+std::string TerrainTextures::files_stamp(const std::string& set) const {
+    if (!terrain::validate_texture_set_name(set)) return {};
+    const std::filesystem::path rel = terrain::texture_set_folder(set);
+    std::string out;
+    const auto dir_stamp = [&](const std::filesystem::path& dir) {
+        for (const std::string_view f : terrain::texture_set_cooked_files) {
+            std::error_code ec;
+            const std::filesystem::path p = dir / std::string(f);
+            const std::uintmax_t bytes = std::filesystem::file_size(p, ec);
+            if (ec) {
+                out += "-;";
+                continue;
+            }
+            const auto time = std::filesystem::last_write_time(p, ec);
+            out += std::to_string(bytes) + ":" +
+                   std::to_string(ec ? 0 : static_cast<long long>(time.time_since_epoch().count())) + ";";
+        }
+    };
+    dir_stamp(project_root_ / rel);
+    if (terrain::is_builtin_texture_set(set) && !engine_root_.empty()) dir_stamp(engine_root_ / rel);
+    return out;
+}
+
+void TerrainTextures::recheck() {
+    for (auto& [name, entry] : sets_) {
+        if (entry.pending.valid()) continue;
+        if (files_stamp(name) == entry.stamp) continue;
+        std::fprintf(stderr, "[terrain] texture set \"%s\" changed on disk: reloading\n", name.c_str());
+        start(name, entry);
+    }
+}
+
 void TerrainTextures::start(const std::string& set, Entry& entry) {
+    entry.stamp = files_stamp(set);
     auto where = set_dir(set);
     // Logged at once (the load finishes later): package smoke tests check
     // that a terrain finds its sets (#187).
@@ -198,6 +232,13 @@ void TerrainTextures::request(std::span<const std::string> sets) {
 }
 
 bool TerrainTextures::poll() {
+    // Re-cooked sets (quat-mcp's terrain_set, quat-cook, an editor import)
+    // and sets cooked after a failed load are picked up within a second.
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= next_check_) {
+        next_check_ = now + std::chrono::seconds(1);
+        recheck();
+    }
     for (auto it = retired_.begin(); it != retired_.end();) {
         if (--it->first <= 0) {
             it = retired_.erase(it);
@@ -215,8 +256,12 @@ bool TerrainTextures::poll() {
         auto result = entry.pending.get();
         if (result) {
             entry.loaded = std::move(*result);
+            entry.failed = false;
             std::fprintf(stderr, "[terrain] texture set \"%s\" loaded\n", name.c_str());
         } else {
+            // A reload that fails drops the old textures too: draw what is
+            // on disk (nothing), not what was.
+            entry.loaded.reset();
             entry.failed = true;
             std::fprintf(stderr, "[terrain] texture set \"%s\" unavailable (%s): untextured\n",
                          name.c_str(), result.error().message.c_str());
@@ -233,6 +278,7 @@ bool TerrainTextures::poll() {
 }
 
 bool TerrainTextures::wait() {
+    recheck();
     for (auto& [name, entry] : sets_) {
         if (entry.pending.valid()) entry.pending.wait();
     }
