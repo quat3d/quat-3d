@@ -362,6 +362,8 @@ def decode(scene, text):
         raise TargetError(f"{scene}: {e}") from None
     except json.JSONDecodeError as e:
         raise TargetError(f"{scene}: not JSON: {e.msg} at line {e.lineno} column {e.colno}") from None
+    except RecursionError:
+        raise TargetError(f"{scene}: nested too deeply") from None
     return parse_target(scene, doc), doc
 
 

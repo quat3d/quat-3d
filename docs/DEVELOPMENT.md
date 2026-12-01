@@ -984,6 +984,11 @@ prunes. Check locally against the branch with
 or run the CI step itself: `REFS_REV=origin/ci-screenshots scripts/ci-look-targets.sh <dir>`
 (the directory needs the run's `results.tsv`).
 
+The packages are pinned with hashes in `scripts/requirements-looks.txt`,
+generated from `scripts/requirements-looks.in` with
+`pip-compile --generate-hashes --allow-unsafe` (pip-tools); change the `.in`
+file and regenerate, never edit the `.txt` by hand.
+
 Never widen a band to make an unintended change pass: find what moved it
 (see LEARNINGS, "re-derive the bands from master's current renders").
 

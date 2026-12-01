@@ -50,19 +50,20 @@ else
   REFS="$(mktemp -d)"
   trap 'rm -rf "$REFS"' EXIT
   export REFS GITHUB_REPOSITORY
-  # fetch <store path> <run path>: the first that the branch holds.
+  # fetch <store path> <run path>: the first that the branch holds. A 404
+  # moves on to the next path at once (a store path is missing until the
+  # publish job stores it); any other error is retried.
   fetch() {
-    local path attempt
+    local path attempt err
     for path in "$1" "$2"; do
       mkdir -p "$REFS/$(dirname "$path")"
-      for attempt in 1 2; do
-        if gh api -H "Accept: application/vnd.github.raw" \
-             "repos/$GITHUB_REPOSITORY/contents/$path?ref=ci-screenshots" >"$REFS/$path.part" 2>/dev/null; then
+      for attempt in 1 2 3; do
+        if err="$(gh api -H "Accept: application/vnd.github.raw" \
+             "repos/$GITHUB_REPOSITORY/contents/$path?ref=ci-screenshots" 2>&1 >"$REFS/$path.part")"; then
           mv "$REFS/$path.part" "$REFS/$path"
           return 0
         fi
-        # A missing store path is normal until the publish job stores it.
-        [ "$path" = "$1" ] && break
+        case "$err" in *"HTTP 404"*) break ;; esac
         sleep "$attempt"
       done
       rm -f "$REFS/$path.part"

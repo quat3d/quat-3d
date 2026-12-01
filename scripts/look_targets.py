@@ -426,6 +426,10 @@ def main(argv=None):
     s.add_argument("--run-dir", required=True, help="this run's runs/<key>/<sha>")
     s.add_argument("--images", help="this run's PNGs")
     args = parser.parse_args(argv)
+    bad = [n for n in (getattr(args, "scenes", None) or []) if not schema.NAME_RE.match(n)]
+    if bad:
+        print(f"look_targets: --scenes: {bad[0]!r} is not a scene name", file=sys.stderr)
+        return 2
     if not Path(args.targets).is_dir() and args.command != "bless":
         print(f"look_targets: no target directory {args.targets}", file=sys.stderr)
         return 2

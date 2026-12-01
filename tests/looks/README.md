@@ -127,9 +127,21 @@ clipped ≤ 2 %, the lamp box's glow peak ≥ 245, halo ≥ 1.10, glare ≤ 40 %
 `CAPTURE_CHECKS` flag stays until #285 / #292's flags move here too.
 
 **Specks (#310)**: `terrain-materials`, `vista-valley` and
-`vista-haze-sunset` bound the speckle share in their near-cloud region at
-0.003 (master 0.001 on the halved PNG) so the specks cannot get worse;
-tighten it when #310 is fixed.
+`vista-haze-sunset` have a `cloud_specks` region: the near cloud's shaded
+side, cloud pixels only (the peaks' edges would read as specks). A speck is
+a pixel more than 3 levels below its 5×5 median. The 2× downscale of the
+published PNG halves a speck's depth, so the drop is calibrated there:
+`terrain-materials` reads 0.015 at master `daa7bfbe` and 0.0000 at
+`1be5dab8`, before clouds v2 brought the specks (at 10 levels both read
+~0.0003). `tests/scripts/look_targets_test.py` keeps crops of both renders
+and checks the separation. While #310 is open the bands sit just above
+today's value (0.0175, 0.0087, 0.0194), so more specks fail; set them to
+0.002 when it is fixed. A region `flip_p99` of 0.05 guards the same pixels
+against the reference (master vs a despeckled copy: 0.059).
+
+**Ocean** (`ocean-afternoon`, `ocean-coast`, `ocean-sunset`, from #282):
+seeded from master `17056b44` with the default bands. Tightening them with
+regions belongs with the ocean's next look work.
 
 Measured on the PNG, a few legacy numbers read differently from the
 full-resolution PPM they were set on: twilight's glare share is 17.5 % (26 %

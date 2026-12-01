@@ -45,8 +45,19 @@
       "rect": [0.69, 0, 1, 0.3],
       "mean_luma": {"value": 129.73, "tol": 5.19},
       "chroma": {"value": 16.2, "tol": 1.62},
-      "colour": {"lab": [53.93, 4.16, -3.42], "max_delta_e": 4.0},
-      "speckle": {"max": 0.003, "note": "#310: near-cloud specks; tighten when fixed"}
+      "colour": {"lab": [53.93, 4.16, -3.42], "max_delta_e": 4.0}
+    },
+    "cloud_specks": {
+      "rect": [0.69, 0, 1, 0.25],
+      "note": "#310's dark specks on the near cloud's shaded side, cloud pixels only",
+      "speckle": {
+        "max": 0.0194,
+        "note": "#310 still open: master reads 0.0168, a render without the specks 0.0000 (1be5dab8); set max 0.002 when #310 is fixed"
+      },
+      "flip_p99": {
+        "max": 0.05,
+        "note": "a speck change shows here before the global FLIP (#310 vs despeckled: 0.059)"
+      }
     }
   },
   "relations": [

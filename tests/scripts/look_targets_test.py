@@ -158,7 +158,8 @@ class Schema(unittest.TestCase):
                             (text.replace('"max": 0.03', '"max": NaN'), "NaN is not a number"),
                             (text.replace('"max": 0.03', '"max": Infinity'), "Infinity"),
                             ('{"scene": ', "not JSON"),
-                            (" " * (schema.MAX_FILE_BYTES + 1), "larger than")]:
+                            (" " * (schema.MAX_FILE_BYTES + 1), "larger than"),
+                            ("[" * 50000 + "]" * 50000, "nested too deeply")]:
             with self.assertRaises(schema.TargetError) as ctx:
                 schema.decode("demo", bad)
             self.assertIn(needle, str(ctx.exception))
@@ -293,6 +294,34 @@ class Metrics(unittest.TestCase):
 
 
 @needs_deps
+class SpeckleCalibration(unittest.TestCase):
+    """#310: the speckle metric separates the near cloud of terrain-materials
+    at master daa7bfbe (speckled) from 1be5dab8 (before clouds v2), cropped
+    from the published PNGs to the target's cloud_specks rect, and the
+    committed band passes today's render but not a worse one."""
+
+    DATA = ROOT / "tests" / "scripts" / "data"
+
+    def speckle(self, run):
+        rgb = lm.load_png(self.DATA / f"speckle-terrain-materials-{run}.png")
+        return lm.metric(lm.Frame(rgb), "speckle")
+
+    def test_speckled_and_clean_clouds_separate(self):
+        speckled, clean = self.speckle("daa7bfbe"), self.speckle("1be5dab8")
+        self.assertGreater(speckled, 0.01)
+        self.assertLess(clean, 0.0005)
+        self.assertGreater(speckled, 20 * max(clean, 1e-4))
+
+    def test_committed_band_holds_today_and_catches_worse(self):
+        doc = json.loads((ROOT / "tests/looks/terrain-materials.json").read_text(encoding="utf-8"))
+        band = doc["regions"]["cloud_specks"]["speckle"]["max"]
+        speckled = self.speckle("daa7bfbe")
+        self.assertLessEqual(speckled, band)
+        self.assertLess(band, speckled * 1.25)      # a third more specks fails
+        self.assertEqual(doc["regions"]["cloud_specks"]["rect"], [0.52, 0, 1, 0.45])
+
+
+@needs_deps
 class BlessRoundTrip(unittest.TestCase):
     RUN = "runs/pr-1/abcdef12"
 
@@ -392,6 +421,12 @@ class BlessRoundTrip(unittest.TestCase):
         shutil.rmtree(self.refs / "runs")                            # retention pruned the run
         self.assertEqual(self.check(), 0)
         self.assertEqual(self.row()[0].split("\t")[1], "ok")
+
+    def test_scene_names_are_checked(self):
+        self.assertEqual(self.cli("bless", "--run", self.RUN, "--images", self.run, "--new",
+                                  "--scenes", "../../x"), 2)
+        self.assertFalse((self.dir / "x.json").exists())
+        self.assertEqual(self.cli("check", "--images", self.images, "--scenes", "Bad/Name"), 2)
 
     def test_plain_check_exits_1_on_a_failed_look(self):
         self.assertEqual(self.cli("bless", "--run", self.RUN, "--images", self.run, "--new"), 0)

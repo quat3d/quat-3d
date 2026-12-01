@@ -61,8 +61,8 @@ is_render() {
         scripts/ci-screenshots.sh|scripts/ci-publish-screenshots.sh) return 0 ;;
         scripts/ci-screenshots-merge.sh|scripts/ci-look-targets.sh) return 0 ;;
         # Look targets (S10): the checker and the targets the captures meet.
-        scripts/look_*.py|scripts/requirements-looks.txt|tests/looks/*) return 0 ;;
-        tests/scripts/look_targets_test.py) return 0 ;;
+        scripts/look_*.py|scripts/requirements-looks.*|tests/looks/*) return 0 ;;
+        tests/scripts/look_targets_test.py|tests/scripts/data/*) return 0 ;;
         scripts/check_capture.py|scripts/compare_ppm.py|scripts/ppm_to_png.py) return 0 ;;
         scripts/fetch-polyhaven.py|scripts/fetch-hdri.sh|scripts/editor-screenshots.sh) return 0 ;;
         # Not reachable from a capture: other workflows and repository

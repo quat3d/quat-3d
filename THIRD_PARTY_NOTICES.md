@@ -96,6 +96,12 @@ unmodified, and their source is on crates.io.
 
 ## Not in the archives
 
+- **Look-target CI packages** (`scripts/requirements-looks.txt`, ROADMAP S10)
+  are installed into a CI-only virtual environment and never shipped:
+  flip-evaluator (NVIDIA FLIP, BSD-3-Clause; its wheel bundles tinyexr,
+  BSD-3-Clause, and stb_image, MIT), NumPy, SciPy and scikit-image
+  (BSD-3-Clause), Pillow (MIT-CMU), networkx, imageio, tifffile and
+  lazy-loader (BSD-2/3-Clause) and packaging (Apache-2.0 / BSD-2-Clause).
 - **Poly Haven models** that `asset_fetch` downloads are CC0. Each is saved
   with a `LICENSE.md` in the gitignored `assets/meshes/polyhaven/<id>/`.
 - **Terrain layer texture sets** (`assets/terrain/layers.json`) are CC0 Poly

@@ -18,9 +18,17 @@
     "noise": {"value": 5.3515, "tol": 1.34}
   },
   "regions": {
-    "near_cloud": {
-      "rect": [0.52, 0, 1, 0.5],
-      "speckle": {"max": 0.003, "note": "#310: near-cloud specks; tighten when fixed"}
+    "cloud_specks": {
+      "rect": [0.52, 0, 1, 0.45],
+      "note": "#310's dark specks on the near cloud's shaded side, cloud pixels only",
+      "speckle": {
+        "max": 0.0175,
+        "note": "#310 still open: master reads 0.0152, a render without the specks 0.0000 (1be5dab8); set max 0.002 when #310 is fixed"
+      },
+      "flip_p99": {
+        "max": 0.05,
+        "note": "a speck change shows here before the global FLIP (#310 vs despeckled: 0.059)"
+      }
     }
   }
 }

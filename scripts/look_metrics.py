@@ -34,7 +34,11 @@ from look_target_schema import FLIP_METRICS  # noqa: E402
 LUMA_WEIGHTS = np.array([0.2126, 0.7152, 0.0722])  # Rec. 709, as check_capture
 CLIP_LEVEL = check_capture.CLIP_LEVEL               # every channel >= this: clipped
 CRUSH_LEVEL = 4                                     # every channel <= this: crushed
-SPECKLE_DROP = 10.0                                 # #310: levels below the 5x5 median
+# #310: a speck is this many levels below its 5x5 median. Calibrated on the
+# halved PNG, where the 2x box filter halves a speck's depth: terrain-materials'
+# near cloud reads 0.015 at master daa7bfbe (speckled) and 0.0000 at 1be5dab8
+# (before clouds v2); at 10 levels both read ~0.0003 (tests/scripts/look_targets_test.py).
+SPECKLE_DROP = 3.0
 MAX_PIXELS = 4096 * 4096
 
 

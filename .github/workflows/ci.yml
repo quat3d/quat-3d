@@ -832,7 +832,10 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # Also when the look-target step failed (a package outage, a bad
+      # target): crashes, timeouts and missing rows still get reported.
       - name: Capture checks
+        if: ${{ !cancelled() }}
         run: |
           if [ ! -s screenshots/results.tsv ]; then
             echo "::error title=Capture checks::no results from any screenshot shard (they stopped before rendering)"
