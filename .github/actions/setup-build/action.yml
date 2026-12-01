@@ -82,7 +82,8 @@ runs:
         REF: ${{ github.ref }}
         DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
       run: |
-        if { [ "$EVENT" = push ] || [ "$EVENT" = workflow_dispatch ]; } && [ "$REF" = "$DEFAULT_REF" ]; then
+        # TEMPORARY (#348 warm-cache demo, reverted before merge): PR runs save too.
+        if [ "$EVENT" = pull_request ] || { { [ "$EVENT" = push ] || [ "$EVENT" = workflow_dispatch ]; } && [ "$REF" = "$DEFAULT_REF" ]; }; then
           save=true
         else
           save=false
