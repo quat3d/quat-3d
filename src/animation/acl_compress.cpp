@@ -26,8 +26,8 @@ namespace {
 }
 
 // Every channel drives a joint's transform of `skeleton` (the raw keys are
-// redundant). Morph weights are not compressed: a clip with them keeps its
-// raw keys.
+// redundant). Morph weights are not compressed: a clip with them keeps all
+// its raw keys, joint tracks included (#359 keeps those compressed only).
 [[nodiscard]] bool covered_by(const AnimClipAsset& clip, const SkeletonAsset& skeleton) {
     for (const AnimChannel& ch : clip.channels) {
         if (ch.path == AnimPath::weights) return false;

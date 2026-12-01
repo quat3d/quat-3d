@@ -133,6 +133,7 @@ build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::Asse
                 for (std::size_t t = 0; t < targets && t < defaults.size(); ++t) {
                     mw.weights[t] = static_cast<float>(defaults[t]);
                 }
+                reg.get<ModelNode>(e).rest_weights = mw.weights;
             };
 
             if (n.meshIndex.has_value()) {

@@ -4,6 +4,7 @@
 // LINEAR, STEP and CUBICSPLINE samplers and clip-switch transitions.
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -28,8 +29,9 @@ struct WeightsClip {
 
 // Node 0 ("Base") holds node 1 ("Wing"), a two-target mesh with `primitives`
 // primitives; each clip animates the wing's weights.
+// With `still`, a last clip ("still") animates only the base's translation.
 std::string winged(const std::vector<WeightsClip>& clips, int primitives = 1,
-                   const json& node_weights = nullptr) {
+                   const json& node_weights = nullptr, bool still = false) {
     m::Builder b;
     const int pos = b.positions({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}});
     const int up = b.positions({{0, 0, 0}, {0, 1, 0}, {0, 0, 0}});
@@ -52,6 +54,14 @@ std::string winged(const std::vector<WeightsClip>& clips, int primitives = 1,
             {{"name", c.name},
              {"samplers", json::array({{{"input", in}, {"output", values}, {"interpolation", c.interpolation}}})},
              {"channels", json::array({{{"sampler", 0}, {"target", {{"node", 1}, {"path", "weights"}}}}})}});
+    }
+    if (still) {
+        const int in = b.scalars({0.0F, 1.0F});
+        const int at = b.floats({0, 0, 0, 0, 0, 0}, "VEC3", 3);
+        animations.push_back(
+            {{"name", "still"},
+             {"samplers", json::array({{{"input", in}, {"output", at}}})},
+             {"channels", json::array({{{"sampler", 0}, {"target", {{"node", 0}, {"path", "translation"}}}}})}});
     }
     if (!animations.empty()) b.doc["animations"] = animations;
     return b.text();
@@ -129,6 +139,24 @@ TEST(GltfMorphAnimation, ClipSwitchCrossfadesWeights) {
     expect_weights(a.scene, {0.5F, 0.5F}, 1e-4F);
     m::tick(a.scene, 1.0F);
     expect_weights(a.scene, {1.0F, 1.0F});
+}
+
+// A rebind (the clip set changed) while the wings are mid-flap must not
+// make that shape their rest: a clip without a weights channel for them
+// returns them to the file's defaults, as nodes return to their rest TRS.
+TEST(GltfMorphAnimation, RebindRestsWeightsAtTheFileDefaults) {
+    m::Assembled a;
+    ASSERT_NO_FATAL_FAILURE(
+        m::assemble(winged({{"flap", {0.0F, 1.0F}, {0.0F, 0.0F, 1.0F, 1.0F}}}, 1, nullptr, true), a));
+    auto& anim = a.scene.registry().get<s::Animator>(a.roots[0]);
+    ASSERT_EQ(anim.clips.size(), 2U);
+    m::tick(a.scene, 0.5F);
+    expect_weights(a.scene, {0.5F, 0.5F});
+    std::swap(anim.clips[0], anim.clips[1]); // a new clip set: rebinds next tick
+    anim.clip = anim.clips[0];               // "still": no weights channel
+    anim.blend_time = 0.0F;
+    m::tick(a.scene, 0.1F);
+    expect_weights(a.scene, {0.25F, 0.5F});
 }
 
 TEST(GltfMorphAnimation, MalformedWeightsChannelIsSkipped) {

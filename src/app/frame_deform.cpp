@@ -2,6 +2,7 @@
 // skinning. See frame_deform.hpp.
 
 #include "app/frame_deform.hpp"
+#include "app/deform_policy.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -127,15 +128,10 @@ const MorphEntityGpu* morph(DeferredFrame& frame, entt::entity e, std::uint64_t 
                             const MeshAsset& mesh, std::span<const float> weights,
                             const DeformContext& ctx, FrameScene& out,
                             std::optional<engine::asset::Aabb>& box) {
-    std::vector<float> w(mesh.morph_target_count, 0.0F);
-    for (std::size_t t = 0; t < w.size() && t < weights.size(); ++t) {
-        w[t] = std::isfinite(weights[t]) ? weights[t] : 0.0F;
-    }
+    std::vector<float>& w = frame.morph_weights_scratch;
+    morph_weights_for(weights, mesh.morph_target_count, w);
     const std::span<const float> prev = ctx.motion->advance_weights(key, w);
-    const auto zero = [](float x) { return x == 0.0F; };
-    if (std::all_of(w.begin(), w.end(), zero) && std::all_of(prev.begin(), prev.end(), zero)) {
-        return nullptr;
-    }
+    if (!morph_needed(w, prev)) return nullptr;
     MorphEntityGpu* g = ensure_morph_gpu(frame, e, mesh, ctx);
     if (g == nullptr) return nullptr;
     const VkDeviceSize bytes = w.size() * sizeof(float);
@@ -232,8 +228,8 @@ void deform_draw(DeferredFrame& frame, const entt::registry& registry, entt::ent
 }
 
 void prune_deform_buffers(DeferredFrame& frame, std::uint64_t frame_number) {
-    std::erase_if(frame.morph_gpu, [&](const auto& kv) { return kv.second.used_frame != frame_number; });
-    std::erase_if(frame.skin_gpu, [&](const auto& kv) { return kv.second.used_frame != frame_number; });
+    prune_unused(frame.morph_gpu, frame_number);
+    prune_unused(frame.skin_gpu, frame_number);
 }
 
 } // namespace quat::app

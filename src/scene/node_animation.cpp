@@ -142,17 +142,27 @@ void bind_nodes(const entt::registry& registry, entt::entity root, const ModelNo
         rt.entities.push_back(it->second);
         rt.rest.push_back({mn.rest_translation, mn.rest_rotation, mn.rest_scale});
     }
-    // Morph weights after the transforms; their rest is what the primitives
-    // hold now (the file's defaults, or a later edit).
+    // Morph weights after the transforms. Their rest is the node's default
+    // weights from the file (ModelNode::rest_weights), not what the
+    // primitives hold now: a rebind mid-clip would freeze them mid-motion.
+    // Primitives without one (code-built) rest at what they hold.
     for (const int node : weight_targets) {
         MorphWeightBinding m;
         m.node = node;
         m.entities = morph_holders(registry, root, model, node);
         if (m.entities.empty()) continue;
         const std::vector<float>& now = registry.get<MorphWeights>(m.entities.front()).weights;
+        const auto it = std::lower_bound(
+            node_entities.begin(), node_entities.end(), node,
+            [](const std::pair<int, entt::entity>& a, int n) { return a.first < n; });
+        const ModelNode* owner = it != node_entities.end() && it->first == node
+                                     ? &registry.get<ModelNode>(it->second)
+                                     : nullptr;
+        const std::vector<float>& rest =
+            owner != nullptr && owner->rest_weights.size() == now.size() ? owner->rest_weights : now;
         m.first = static_cast<std::uint32_t>(rt.rest.size());
         m.count = static_cast<std::uint32_t>(now.size());
-        for (const float w : now) {
+        for (const float w : rest) {
             rt.rest.push_back(
                 {glm::vec3(w, 0.0F, 0.0F), glm::quat(1.0F, 0.0F, 0.0F, 0.0F), glm::vec3(1.0F)});
         }

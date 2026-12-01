@@ -225,6 +225,7 @@ struct DeferredFrame {
     // (keyed by entity), released once an entity stops being drawn.
     std::unordered_map<entt::entity, MorphEntityGpu>   morph_gpu;
     std::unordered_map<entt::entity, SkinnedEntityGpu> skin_gpu;
+    std::vector<float>                                 morph_weights_scratch; // frame_deform.cpp
 };
 
 // The scene's render inputs for one frame, gathered after the simulation.

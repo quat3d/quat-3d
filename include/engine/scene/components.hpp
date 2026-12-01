@@ -300,6 +300,10 @@ struct ModelNode {
     glm::vec3   rest_translation{0.0F};
     glm::quat   rest_rotation{1.0F, 0.0F, 0.0F, 0.0F};
     glm::vec3   rest_scale{1.0F};
+    // A mesh node's default morph weights (its own, else its mesh's; #302):
+    // the rest pose a clip without a weights channel for the node returns
+    // the primitives to.
+    std::vector<float> rest_weights;
 };
 
 // Morph-target weights of the entity's mesh (glTF 2.0 3.7.2.2): one per

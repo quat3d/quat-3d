@@ -3,7 +3,9 @@
 // deltas are bounded, and malformed targets are rejected by validate_asset
 // before anything reads them (glTF files are untrusted input).
 
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <string>
@@ -85,6 +87,59 @@ TEST(GltfMorphTargets, DeltasAreSparseAndGroupedByVertex) {
     EXPECT_EQ(data->morph_target_bounds[0].min, glm::vec3(0));
     EXPECT_EQ(data->morph_target_bounds[0].max, glm::vec3(0, 1, 0));
     EXPECT_EQ(data->morph_target_bounds[1].max, glm::vec3(1, 0, 0));
+}
+
+// Exporters usually write targets as sparse accessors without a buffer view
+// (zeros, overridden at the vertices the target moves): only those deltas
+// are stored.
+TEST(GltfMorphTargets, SparseTargetsWithoutABufferViewStoreTheirOverrides) {
+    auto asset = parse(triangle([](m::Builder& b) {
+        const std::uint32_t index = 2;
+        const std::array<float, 3> value{0.0F, 3.0F, 0.0F};
+        const int ia = b.accessor(&index, sizeof(index), 5125, 1, "SCALAR");
+        const int va = b.accessor(value.data(), sizeof(value), 5126, 1, "VEC3");
+        b.doc["accessors"].push_back(
+            {{"componentType", 5126}, {"count", 3}, {"type", "VEC3"},
+             {"sparse", {{"count", 1},
+                         {"indices", {{"bufferView", b.doc["accessors"][ia]["bufferView"]},
+                                      {"componentType", 5125}}},
+                         {"values", {{"bufferView", b.doc["accessors"][va]["bufferView"]}}}}}});
+        b.doc["meshes"][0]["primitives"][0]["targets"][0]["POSITION"] = b.doc["accessors"].size() - 1;
+    }));
+    ASSERT_TRUE(asset) << asset.error().message;
+    auto data = g::extract_primitive(*asset, asset->meshes[0].primitives[0]);
+    ASSERT_TRUE(data) << data.error().message;
+    // Vertex 0: target 1. Vertex 1: none (the sparse target 0 leaves it).
+    // Vertex 2: target 0's override, then target 1's normal.
+    ASSERT_EQ(data->morph_offsets, (std::vector<std::uint32_t>{0, 1, 1, 3}));
+    ASSERT_EQ(data->morph_deltas.size(), 3U);
+    EXPECT_EQ(data->morph_deltas[1].target, 0U);
+    EXPECT_EQ(data->morph_deltas[1].position, glm::vec3(0, 3, 0));
+    EXPECT_EQ(data->morph_target_bounds[0].max, glm::vec3(0, 3, 0));
+}
+
+// KHR_mesh_quantization: a normalized SHORT normal delta reads as float; a
+// non-normalized one is not a direction and is refused.
+TEST(GltfMorphTargets, QuantizedTargetsAreNormalizedAndUnnormalizedDirectionsRefused) {
+    const auto with_short_normal = [](bool normalized) {
+        return triangle([normalized](m::Builder& b) {
+            // x, y, z plus padding: vertex attributes keep 4-byte alignment.
+            const std::array<std::int16_t, 12> n{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32767, 0};
+            const int acc = b.accessor(n.data(), sizeof(n), 5122, 3, "VEC3",
+                                       {{"normalized", normalized}});
+            b.doc["bufferViews"][b.doc["accessors"][acc]["bufferView"].get<int>()]["byteStride"] = 8;
+            b.doc["meshes"][0]["primitives"][0]["targets"][1]["NORMAL"] = acc;
+        });
+    };
+    auto asset = parse(with_short_normal(true));
+    ASSERT_TRUE(asset) << asset.error().message;
+    auto data = g::extract_primitive(*asset, asset->meshes[0].primitives[0]);
+    ASSERT_TRUE(data) << data.error().message;
+    ASSERT_EQ(data->morph_deltas.size(), 3U);
+    EXPECT_EQ(data->morph_deltas[2].target, 1U);
+    EXPECT_NEAR(data->morph_deltas[2].normal.z, 1.0F, 1e-6F);
+
+    expect_rejected(with_short_normal(false), "is not VEC3 float");
 }
 
 TEST(GltfMorphTargets, PrimitivesWithoutTargetsStoreNone) {
