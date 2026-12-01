@@ -17,6 +17,8 @@
 
 #include "engine/asset/ktx2_texture.hpp"
 #include "engine/cook/terrain_layer.hpp"
+#include "engine/cook/terrain_set.hpp"
+#include "engine/terrain/texture_set.hpp"
 #include "support/expect_ok.hpp"
 
 namespace {
@@ -178,6 +180,50 @@ TEST_F(TerrainLayerCook, RejectsBadInput) {
     EXPECT_FALSE(engine::cook::cook_terrain_layer(src, dir / "out", o));
     src.height = dir / "src/missing.png";
     EXPECT_FALSE(engine::cook::cook_terrain_layer(src, dir / "out"));
+}
+
+// quat-cook --terrain-set (#295): a project folder laid out as ambientCG
+// ships a texture (Color / NormalGL / Roughness / AmbientOcclusion /
+// Displacement) cooks in place, at terrain_set.json's size, with the
+// calibration it names; a folder without a normal map names the set and
+// the map.
+TEST_F(TerrainLayerCook, CooksAProjectTextureSetFolder) {
+    const fs::path set = dir / "assets/imported/ambientcg/rock023";
+    fs::create_directories(set);
+    write_png(set / "Rock023_1K-JPG_Color.png", solid(200, 120, 60));
+    write_png(set / "Rock023_1K-JPG_NormalGL.png", solid(128, 200, 220));
+    write_png(set / "Rock023_1K-JPG_Roughness.png", solid(180, 180, 180));
+    write_png(set / "Rock023_1K-JPG_AmbientOcclusion.png", solid(90, 90, 90));
+    std::ofstream(set / "terrain_set.json") << R"({"size": 32, "albedo_luminance": 0.22})";
+    EXPECT_EQ(engine::terrain::texture_set_state(set), engine::terrain::TextureSetState::uncooked);
+
+    engine::cook::TerrainSetCookOptions o;
+    o.threads = 1;
+    ASSERT_OK(engine::cook::cook_terrain_set(set, "assets/imported/ambientcg/rock023", o));
+    EXPECT_EQ(engine::terrain::texture_set_state(set), engine::terrain::TextureSetState::cooked);
+
+    a::Ktx2DecodeOptions d;
+    d.role = a::TextureRole::color;
+    d.color_space = a::TextureColorSpace::linear;
+    auto packed = a::load_ktx2_file(set / "packed.ktx2", d);
+    ASSERT_TRUE(packed) << packed.error().message;
+    EXPECT_EQ(packed->width, 32U);
+    const std::byte* p = packed->pixels.data() + packed->levels[0].offset;
+    EXPECT_NEAR(std::to_integer<int>(p[0]), 180, 10); // roughness map
+    EXPECT_NEAR(std::to_integer<int>(p[1]), 90, 10);  // occlusion map
+    d.color_space = a::TextureColorSpace::srgb;
+    auto albedo = a::load_ktx2_file(set / "albedo.ktx2", d);
+    ASSERT_TRUE(albedo) << albedo.error().message;
+    const std::span<const std::byte> top(albedo->pixels.data() + albedo->levels[0].offset,
+                                         static_cast<std::size_t>(albedo->width) * albedo->height * 4);
+    EXPECT_NEAR(engine::cook::albedo_stats(top).luminance, 0.22F, 0.02F); // calibrated
+
+    fs::remove(set / "Rock023_1K-JPG_NormalGL.png");
+    auto bad = engine::cook::cook_terrain_set(set, "assets/imported/ambientcg/rock023", o);
+    ASSERT_FALSE(bad);
+    EXPECT_NE(bad.error().message.find("terrain set 'assets/imported/ambientcg/rock023'"),
+              std::string::npos) << bad.error().message;
+    EXPECT_NE(bad.error().message.find("no normal map"), std::string::npos) << bad.error().message;
 }
 
 } // namespace

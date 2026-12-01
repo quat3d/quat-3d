@@ -145,7 +145,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   triplanar cliffs, hex-tiled stochastic texturing and distance colour;
   presets `temperate_meadow` (default), `alpine`, `desert`, `forest_floor`.
   Fetch the textures with `python3 scripts/fetch-polyhaven.py
-  assets/terrain/layers.json --cook-with build/release/quat-cook`.
+  assets/terrain/layers.json --cook-with build/release/quat-cook`. A layer
+  can also use the game's own textures: a folder of PBR maps under `assets/`,
+  cooked with `quat-cook --terrain-set <folder>` (docs/DEVELOPMENT.md).
 - Foliage: hashed alpha testing on coverage-preserving mips, resolved by TAA
   (no single-pixel leaf speckle), with matching shadow coverage.
 - Procedural terrain: seeded generation with erosion, level of detail, and
