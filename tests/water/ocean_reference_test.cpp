@@ -5,6 +5,8 @@
 
 #include <cmath>
 #include <complex>
+#include <cstdint>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -293,6 +295,77 @@ TEST(OceanReference, SamplingWrapsPeriodically) {
     // At a texel centre the sample is the texel.
     const float texel = f.patch_m() / static_cast<float>(f.resolution());
     EXPECT_NEAR(f.sample(glm::vec2(3.0F * texel, 5.0F * texel)).y, f.texel(3, 5).y, 1e-5F);
+}
+
+// sample() as it was before #356 (floor, int conversion, integer wrap):
+// valid while |x| * N / L < 2^31.
+static glm::vec3 int_wrapped_sample(w::CascadeField& f, glm::vec2 xz) {
+    const auto n = static_cast<int>(f.resolution());
+    const float scale = static_cast<float>(f.resolution()) / f.patch_m();
+    const float u = xz.x * scale;
+    const float v = xz.y * scale;
+    const float fu = std::floor(u);
+    const float fv = std::floor(v);
+    const float tu = u - fu;
+    const float tv = v - fv;
+    const auto wrap = [n](int i) { return static_cast<std::uint32_t>(((i % n) + n) % n); };
+    const std::uint32_t i0 = wrap(static_cast<int>(fu));
+    const std::uint32_t j0 = wrap(static_cast<int>(fv));
+    const std::uint32_t i1 = (i0 + 1) % f.resolution();
+    const std::uint32_t j1 = (j0 + 1) % f.resolution();
+    const glm::vec3 top = f.texel(i0, j0) * (1.0F - tu) + f.texel(i1, j0) * tu;
+    const glm::vec3 bottom = f.texel(i0, j1) * (1.0F - tu) + f.texel(i1, j1) * tu;
+    return top * (1.0F - tv) + bottom * tv;
+}
+
+TEST(OceanReference, InRangeSamplesAreBitIdenticalToTheIntegerWrap) {
+    // #356 moved the periodic wrap into floating point; with N a power of two
+    // it is exact, so every in-range sample is unchanged (the golden ocean
+    // heights and the GPU comparison depend on it).
+    const w::OceanSurfaceParams p = small_ocean();
+    w::OceanReference ref;
+    ASSERT_TRUE(ref.configure(p));
+    for (int c = 0; c < 3; ++c) {
+        w::CascadeField f;
+        ref.evaluate(c, 12.25, f);
+        for (const float x : {0.0F, 0.37F, -0.37F, 13.7F, -201.2F, 999.99F, -5000.5F, 123456.7F, -1.0e6F, 1.0e6F}) {
+            for (const float z : {0.0F, 2.5F, -77.125F, 640.3F, -999999.0F}) {
+                const glm::vec3 a = f.sample(glm::vec2(x, z));
+                const glm::vec3 b = int_wrapped_sample(f, glm::vec2(x, z));
+                EXPECT_EQ(a, b) << "cascade " << c << " at (" << x << ", " << z << ")";
+            }
+        }
+    }
+}
+
+TEST(OceanReference, HugeCoordinatesSampleFinitely) {
+    // #356: |x| * N / L >= 2^31 made the int conversion undefined, and a
+    // coordinate whose texel position overflows a float gave NaN. Buoyancy
+    // samples arbitrary body positions, so any finite input must be safe.
+    const w::OceanSurfaceParams p = small_ocean();
+    w::OceanReference ref;
+    ASSERT_TRUE(ref.configure(p));
+    w::CascadeField f;
+    ref.evaluate(2, 3.0, f); // 8 m patch, 64 texels: 8 texels per metre
+    constexpr float big = std::numeric_limits<float>::max();
+    for (const glm::vec2 xz : {glm::vec2(3.0e9F, -5.0e9F), glm::vec2(1.0e30F, 0.0F), glm::vec2(-1.0e30F, 1.0e20F),
+                               glm::vec2(big, -big), glm::vec2(1.0e38F, 0.5F)}) {
+        const glm::vec3 d = f.sample(xz);
+        EXPECT_TRUE(std::isfinite(d.x) && std::isfinite(d.y) && std::isfinite(d.z))
+            << "(" << xz.x << ", " << xz.y << ")";
+    }
+    // Lazy row resolution takes the same path: at most the two rows a
+    // bilinear read touches.
+    w::CascadeField lazy;
+    lazy.prepare(ref, 2, 3.0);
+    lazy.resolve_rows(1.0e30F, 1.0e30F);
+    EXPECT_LE(lazy.rows_resolved(), 2U);
+    lazy.resolve_rows(5.0F, 4.0F); // empty span
+    EXPECT_LE(lazy.rows_resolved(), 2U);
+    EXPECT_TRUE(std::isfinite(lazy.sample(glm::vec2(0.0F, 1.0e30F)).y));
+    // A span the float can no longer resolve (inf) falls back to every row.
+    lazy.resolve_rows(-big, big);
+    EXPECT_EQ(lazy.rows_resolved(), lazy.resolution());
 }
 
 TEST(OceanReference, LazyRowsMatchTheWholeField) {

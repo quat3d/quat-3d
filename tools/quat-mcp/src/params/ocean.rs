@@ -83,13 +83,13 @@ pub struct OceanSetParams {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OceanHeightParams {
-    /// World x of one sample (with z).
+    /// World x of one sample (with z), within +-1e6 m.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<f64>,
-    /// World z of one sample (with x).
+    /// World z of one sample (with x), within +-1e6 m.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<f64>,
-    /// Several samples as [x, z] pairs, at most 1024 (instead of x and z).
+    /// Several samples as [x, z] pairs within +-1e6 m, at most 1024 (instead of x and z).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub points: Option<Vec<[f64; 2]>>,
 }
