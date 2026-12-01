@@ -72,6 +72,7 @@ set(QUAT_APP_SOURCES
     frame_night_sky.cpp
     frame_environment.cpp
     frame_volumetrics.cpp
+    frame_ocean.cpp
     volumetrics_runtime.cpp
     frame_renderer.cpp
     frame_screenshot.cpp

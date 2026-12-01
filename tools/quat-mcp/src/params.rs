@@ -26,6 +26,7 @@ param_groups! {
     geometry,
     input,
     lod,
+    ocean,
     physics,
     post,
     profile,
