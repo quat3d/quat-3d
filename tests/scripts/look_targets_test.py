@@ -178,7 +178,7 @@ class CommittedTargets(unittest.TestCase):
     """Every tests/looks/*.json is valid and names a scene of the CI table."""
 
     def scenes(self):
-        text = (ROOT / "scripts" / "ci-screenshots.sh").read_text(encoding="utf-8")
+        text = (ROOT / "scripts" / "ci-screenshots.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
         table = text.split("SCENE_TABLE=(", 1)[1].split("\n)", 1)[0]
         return {line.strip()[1:].split("|", 1)[0] for line in table.splitlines()
                 if line.strip().startswith('"')}

@@ -14,6 +14,8 @@ ci-screenshots.sh wrote, halved when 1280 px or wider), the same image a
 reference is blessed from.
 """
 
+from __future__ import annotations
+
 import math
 import os
 import sys

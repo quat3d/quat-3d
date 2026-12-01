@@ -7,6 +7,8 @@ are untrusted input, so every field is checked and a refusal names the scene,
 the field and the reason. The format is documented in tests/looks/README.md.
 """
 
+from __future__ import annotations
+
 import json
 import math
 import re
