@@ -3,7 +3,8 @@ description: >
   Per-OS toolchain for the CMake presets: system packages / Vulkan SDK /
   Homebrew Vulkan-on-Metal, the pinned Slang compiler, vcpkg at the manifest
   baseline with the binary cache restored, and (Windows) the MSVC developer
-  environment. Shared by ci.yml and release.yml. The cache is only restored
+  environment. Pinned downloads and apt's .deb files come from actions/cache
+  when master has saved them (#348). Shared by ci.yml and release.yml. The cache is only restored
   here; the caller saves it right after configure (composite actions have no
   post step) under the `cache-key` output.
 
@@ -64,10 +65,76 @@ outputs:
 runs:
   using: composite
   steps:
+    # ---- Pinned tool caches (#348) ------------------------------------------
+    # GitHub's release CDN failed whole runs with HTTP 500/618 even through
+    # curl's retries, so pinned downloads (Slang, the vcpkg tool, the Windows
+    # Vulkan SDK + lavapipe, sccache) and Ubuntu's .deb files live in
+    # actions/cache, keyed by tool, version, OS and arch. Every run restores;
+    # only pushes and manual runs on the default branch save, so the entries
+    # sit in its scope, which every PR and merge-queue run can read (their
+    # own scopes are readable by nobody else). Restored files are checked
+    # against the same pinned digests as downloads (scripts/fetch-pinned.sh).
+    - name: Pinned tool cache policy
+      id: tool-cache
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+      run: |
+        if { [ "$EVENT" = push ] || [ "$EVENT" = workflow_dispatch ]; } && [ "$REF" = "$DEFAULT_REF" ]; then
+          save=true
+        else
+          save=false
+        fi
+        echo "save=$save" >> "$GITHUB_OUTPUT"
+        echo "Pinned tool caches: restored on every run; saved on a miss: $save ($EVENT on $REF)"
+        printf '### Pinned tool downloads\n\n' >> "$GITHUB_STEP_SUMMARY"
+
     # ---- Linux: clang + libc++, SDL3's X11/Wayland deps, lavapipe ----------
-    - name: System packages (Linux)
+    # The .deb files apt downloads are cached per package list (restored by
+    # prefix, newest first; saved under a per-run key when the set changed),
+    # so a warm run downloads only what Ubuntu updated since master's last
+    # save. apt-get update still needs a mirror: when the runner's mirror
+    # fails (azure.archive.ubuntu.com and security.ubuntu.com both have),
+    # update + install run once more against archive.ubuntu.com. apt checks
+    # the archive signatures either way, and a second failure fails the job.
+    - name: apt package list (Linux)
+      id: apt
       if: runner.os == 'Linux'
       shell: bash
+      env:
+        EXTRA: ${{ inputs.extra-apt-packages }}
+      run: |
+        # shellcheck disable=SC2086 # word splitting is the point
+        packages=$(printf '%s\n' \
+          clang libc++-dev libc++abi-dev ninja-build cmake pkg-config \
+          libx11-dev libxext-dev libxft-dev libxcursor-dev libxrandr-dev libxi-dev \
+          libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev \
+          libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
+          libvulkan-dev mesa-vulkan-drivers autoconf automake libtool \
+          $EXTRA | sort -u | tr '\n' ' ')
+        # shellcheck source=/dev/null
+        . /etc/os-release
+        hash=$(printf '%s' "$packages" | sha256sum | cut -c1-16)
+        echo "packages=$packages" >> "$GITHUB_OUTPUT"
+        echo "key=apt-${ID}${VERSION_ID}-$(dpkg --print-architecture)-$hash" >> "$GITHUB_OUTPUT"
+
+    - name: Restore apt downloads (Linux)
+      id: apt-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/apt-archives
+        key: ${{ steps.apt.outputs.key }}-${{ github.run_id }}
+        restore-keys: ${{ steps.apt.outputs.key }}-
+
+    - name: System packages (Linux)
+      id: apt-install
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        PACKAGES: ${{ steps.apt.outputs.packages }}
       run: |
         # The runner image ships Microsoft's apt repo; nothing here comes from it,
         # and when it refuses (403) apt-get update fails the whole job.
@@ -75,14 +142,52 @@ runs:
         # security.ubuntu.com failed merge-queue run 46425976178) is retried
         # instead of failing the job.
         sudo find /etc/apt/sources.list.d -maxdepth 1 -name 'microsoft*' -delete
-        sudo apt-get -o Acquire::Retries=5 update
-        sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
-          clang libc++-dev libc++abi-dev ninja-build cmake pkg-config \
-          libx11-dev libxext-dev libxft-dev libxcursor-dev libxrandr-dev libxi-dev \
-          libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev \
-          libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
-          libvulkan-dev mesa-vulkan-drivers autoconf automake libtool \
-          ${{ inputs.extra-apt-packages }}
+        # apt keeps its .debs in the restored cache directory itself, not in
+        # /var/cache/apt/archives (a docker-clean style hook empties that one).
+        # Owned by _apt, apt's download sandbox user; the runner still reads it.
+        shopt -s nullglob
+        cache="$RUNNER_TEMP/apt-archives"
+        mkdir -p "$cache/partial"
+        sudo chown -R _apt "$cache"
+        restored=("$cache"/*.deb)
+        apt_get() {
+          sudo apt-get -o Acquire::Retries=5 -o "Dir::Cache::Archives=$cache" \
+            -o APT::Keep-Downloaded-Packages=true "$@"
+        }
+        update_install() {
+          # shellcheck disable=SC2086 # PACKAGES is a word list
+          apt_get update && apt_get install -y --no-install-recommends $PACKAGES
+        }
+        if ! update_install; then
+          echo "::warning title=apt::update/install failed on the runner's mirror; retrying once on archive.ubuntu.com"
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            sudo sed -i -E 's#^URIs:.*#URIs: http://archive.ubuntu.com/ubuntu/#' /etc/apt/sources.list.d/ubuntu.sources
+          fi
+          if [ -f /etc/apt/sources.list ]; then
+            sudo sed -i -E 's#^(deb(-src)?( \[[^]]*\])?) https?://[^ ]+/ubuntu/?( |$)#\1 http://archive.ubuntu.com/ubuntu/\4#' /etc/apt/sources.list
+          fi
+          update_install
+        fi
+        # Drop .debs the archive no longer offers; what is left is the cache.
+        apt_get autoclean -y >/dev/null
+        sudo rm -rf "$cache/partial" "$cache/lock"
+        now=("$cache"/*.deb)
+        before=$(for f in "${restored[@]}"; do basename "$f"; done | sort)
+        after=$(for f in "${now[@]}"; do basename "$f"; done | sort)
+        downloaded=$(comm -13 <(echo "$before") <(echo "$after") | grep -c . || true)
+        reused=$(comm -12 <(echo "$before") <(echo "$after") | grep -c . || true)
+        echo "apt: $reused .deb from the cache, $downloaded downloaded"
+        echo "- \`apt\`: $reused .deb from the cache, $downloaded downloaded" >> "$GITHUB_STEP_SUMMARY"
+        if [ "$before" != "$after" ] && [ ${#now[@]} -gt 0 ]; then
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Save apt downloads (Linux)
+      if: runner.os == 'Linux' && steps.tool-cache.outputs.save == 'true' && steps.apt-install.outputs.changed == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/apt-archives
+        key: ${{ steps.apt-cache.outputs.cache-primary-key }}
 
     # ---- Windows: full SDK (headers, vulkan-1.lib) + loader runtime --------
     # engine_tests links vulkan-1.dll, so even the CPU tests need it, and the
@@ -157,9 +262,10 @@ runs:
         New-ItemProperty -Path $key -Name $icd -PropertyType DWord -Value 0 -Force | Out-Null
         Write-Output "Vulkan SDK $env:SDK_VERSION at $root; lavapipe ICD: $icd"
 
-    # Saved here, once verified (composite actions have no post step).
+    # Saved here, once verified (composite actions have no post step), by
+    # default-branch runs only (see "Pinned tool caches" above).
     - name: Save Vulkan SDK + lavapipe downloads (Windows)
-      if: runner.os == 'Windows' && steps.vulkan-downloads.outputs.cache-hit != 'true'
+      if: runner.os == 'Windows' && steps.tool-cache.outputs.save == 'true' && steps.vulkan-downloads.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/vulkan-downloads
@@ -199,39 +305,63 @@ runs:
 
     # ---- Slang: the same release everywhere (added to PATH after the SDK,
     # whose own slangc it shadows), checked against pinned SHA-256s ---------
-    - name: Slang compiler (Linux / macOS)
-      if: runner.os != 'Windows' && inputs.toolchain != 'false'
+    - name: Restore Slang download
+      id: slang-cache
+      if: inputs.toolchain != 'false'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pinned-tools/slang
+        key: slang-${{ inputs.slang-version }}-${{ runner.os }}-${{ runner.arch }}-${{ runner.os == 'Linux' && inputs.slang-sha256-linux || runner.os == 'macOS' && inputs.slang-sha256-macos || inputs.slang-sha256-windows }}
+
+    # Verified after a restore as after a download; downloaded with retries
+    # only on a miss (GitHub's release CDN answered runs 46420050815 and
+    # 46671321852 with HTTP 500 / 618).
+    - name: Slang download
+      id: slang
+      if: inputs.toolchain != 'false'
       shell: bash
       env:
         SLANG_VERSION: ${{ inputs.slang-version }}
         SHA_LINUX: ${{ inputs.slang-sha256-linux }}
         SHA_MACOS: ${{ inputs.slang-sha256-macos }}
+        SHA_WINDOWS: ${{ inputs.slang-sha256-windows }}
       run: |
         case "$RUNNER_OS" in
-          Linux) asset="linux-x86_64"; sha="$SHA_LINUX"; check="sha256sum -c" ;;
-          macOS) asset="macos-aarch64"; sha="$SHA_MACOS"; check="shasum -a 256 -c" ;;
+          Linux) asset=linux-x86_64.tar.gz; sha=$SHA_LINUX; dir="$RUNNER_TEMP" ;;
+          macOS) asset=macos-aarch64.tar.gz; sha=$SHA_MACOS; dir="$RUNNER_TEMP" ;;
+          Windows) asset=windows-x86_64.zip; sha=$SHA_WINDOWS; dir=$(cygpath -u "$RUNNER_TEMP") ;;
+          *) echo "::error::no pinned Slang for $RUNNER_OS"; exit 1 ;;
         esac
+        file="slang-${SLANG_VERSION}-${asset}"
+        "$GITHUB_WORKSPACE/scripts/fetch-pinned.sh" slang \
+          "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/$file" \
+          sha256 "$sha" "$dir/pinned-tools/slang/$file"
+        echo "file=$file" >> "$GITHUB_OUTPUT"
+
+    - name: Save Slang download
+      if: inputs.toolchain != 'false' && steps.tool-cache.outputs.save == 'true' && steps.slang-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pinned-tools/slang
+        key: ${{ steps.slang-cache.outputs.cache-primary-key }}
+
+    - name: Slang compiler (Linux / macOS)
+      if: runner.os != 'Windows' && inputs.toolchain != 'false'
+      shell: bash
+      env:
+        ARCHIVE: ${{ runner.temp }}/pinned-tools/slang/${{ steps.slang.outputs.file }}
+      run: |
         mkdir -p "$HOME/slang"
-        # Retried: GitHub's release CDN answered one merge-queue run
-        # (46420050815) with HTTP 500.
-        curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/slang.tgz" \
-          "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-${asset}.tar.gz"
-        echo "$sha  $RUNNER_TEMP/slang.tgz" | $check
-        tar -xzf "$RUNNER_TEMP/slang.tgz" -C "$HOME/slang"
+        tar -xzf "$ARCHIVE" -C "$HOME/slang"
         echo "$HOME/slang/bin" >> "$GITHUB_PATH"
 
     - name: Slang compiler (Windows)
       if: runner.os == 'Windows' && inputs.toolchain != 'false'
       shell: pwsh
       env:
-        SLANG_VERSION: ${{ inputs.slang-version }}
-        SHA_WINDOWS: ${{ inputs.slang-sha256-windows }}
+        ARCHIVE: ${{ runner.temp }}/pinned-tools/slang/${{ steps.slang.outputs.file }}
       run: |
-        $url = "https://github.com/shader-slang/slang/releases/download/v$env:SLANG_VERSION/slang-$env:SLANG_VERSION-windows-x86_64.zip"
-        Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\slang.zip" -MaximumRetryCount 5 -RetryIntervalSec 5
-        $hash = (Get-FileHash -Algorithm SHA256 "$env:RUNNER_TEMP\slang.zip").Hash
-        if ($hash -ne $env:SHA_WINDOWS) { throw "slang.zip SHA-256 mismatch: $hash" }
-        Expand-Archive "$env:RUNNER_TEMP\slang.zip" -DestinationPath "$env:USERPROFILE\slang"
+        Expand-Archive $env:ARCHIVE -DestinationPath "$env:USERPROFILE\slang"
         "$env:USERPROFILE\slang\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
     # ---- vcpkg at the manifest baseline; binary cache in the workspace -----
@@ -275,7 +405,18 @@ runs:
     # The vcpkg executable, in place of bootstrap-vcpkg (whose single,
     # unretried download failed Windows setup on an HTTP 618, #308): the
     # release the checkout pins, downloaded with retries and SHA-512-checked.
+    # The verified binary is cached per vcpkg commit (which names the tool
+    # release) and re-checked against its SHA-512 after a restore (#348).
+    - name: Restore vcpkg tool download
+      id: vcpkg-tool-cache
+      if: inputs.toolchain != 'false'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pinned-tools/vcpkg-tool
+        key: vcpkg-tool-${{ inputs.vcpkg-commit }}-${{ runner.os }}-${{ runner.arch }}
+
     - name: vcpkg tool
+      id: vcpkg-tool
       if: inputs.toolchain != 'false'
       shell: bash
       env:
@@ -283,10 +424,20 @@ runs:
       run: |
         if [ "$RUNNER_OS" = Windows ]; then
           root="$(cygpath -u "$USERPROFILE")/vcpkg"
+          tmp=$(cygpath -u "$RUNNER_TEMP")
         else
           root="$HOME/vcpkg"
+          tmp=$RUNNER_TEMP
         fi
+        export VCPKG_TOOL_DOWNLOADS="$tmp/pinned-tools/vcpkg-tool"
         "$GITHUB_WORKSPACE/scripts/fetch-vcpkg-tool.sh" "$root" "$VCPKG_TOOL_SHA512_WINDOWS"
+
+    - name: Save vcpkg tool download
+      if: inputs.toolchain != 'false' && steps.tool-cache.outputs.save == 'true' && steps.vcpkg-tool-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pinned-tools/vcpkg-tool
+        key: ${{ steps.vcpkg-tool-cache.outputs.cache-primary-key }}
 
     # Cache entries are immutable, so every run saves under its own key and
     # restores the newest one with the same prefix: a partial dependency build

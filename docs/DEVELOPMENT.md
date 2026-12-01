@@ -480,6 +480,37 @@ runner minutes triple for that run. Every Linux job that builds, tests or
 renders has the Windows and macOS timeout (180 min): a job killed by its
 timeout reads "cancelled" and silently drops a PR from the merge queue.
 
+**Pinned downloads come from the cache (#348).** GitHub's release CDN
+and the runner's apt mirror failed about eight jobs in one day (HTTP 618
+even through `curl --retry 5`), so no run downloads a pinned tool while
+the cache is warm. Every entry is restored by every run (PR, merge queue,
+push, manual) and **saved only by pushes and manual runs on the default
+branch**: entries in master's scope are readable from every PR and queue
+run, while a PR's or queue ref's own entries serve nobody else. Restored
+files are checked against the same pinned digests as fresh downloads
+(`scripts/fetch-pinned.sh`); a mismatch is reported and downloaded again.
+A miss downloads with retries, as before. Each job's summary lists, per
+tool, "cache hit (verified)" or "downloaded (cache miss)", and the apt line
+counts reused and downloaded `.deb`s.
+
+| Cache key | Holds | Where |
+|---|---|---|
+| `slang-<version>-<OS>-<arch>-<sha256>` | the Slang release archive | `setup-build` |
+| `vcpkg-tool-<vcpkg commit>-<OS>-<arch>` | the vcpkg executable for the release the commit's `vcpkg-tool-metadata.txt` names | `setup-build` (`scripts/fetch-vcpkg-tool.sh`) |
+| `vulkan-downloads-<sdk sha256>-<lavapipe sha256>` | Windows: Vulkan SDK installer + lavapipe zip | `setup-build` |
+| `apt-<distro><version>-<dpkg arch>-<package-list hash>-<run id>` | Linux: the `.deb`s for that package list (restored by prefix, newest first; saved only when the set changed, after `apt-get autoclean` dropped superseded ones) | `setup-build` |
+| `sccache-<version>-<OS>-<arch>` | the runner tool-cache directory the sccache action looks in before downloading | `setup-sccache` |
+| `moltenvk-releases-<OS>-<arch>-<hash of fetch-moltenvk-release.sh>` | macOS full tier: the pinned MoltenVK release tarballs | `ci.yml` (`macos`) |
+
+apt still needs a mirror for `apt-get update`. When the runner's mirror
+fails, update and install run once more against `archive.ubuntu.com`
+(signatures are checked either way); a second failure fails the job.
+Downloads that are not pinned stay as they were: the vcpkg checkout
+(a retried `git clone`), Homebrew, rustup, the Poly Haven assets (cached
+separately) and the SPIRV-Cross sources (their builds are cached). A
+version bump changes the key, so the first master push after it downloads
+once and saves.
+
 - **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
   label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
   CI run for the PR's current head, read from the API

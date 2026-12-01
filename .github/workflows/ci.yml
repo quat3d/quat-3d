@@ -1214,6 +1214,17 @@ jobs:
       # upstream release than the pinned set is reported, not run, until its
       # digest is added. Informational like the Homebrew step until #109's
       # remaining failures are fixed; each leg prints its failed tests.
+      # The pinned release tarballs, keyed by the script that pins them and
+      # re-checked against its SHA-256s after a restore (#348); saved by
+      # default-branch pushes and manual runs only, like the setup-build tools.
+      - name: Restore MoltenVK release downloads
+        id: mvk-downloads
+        if: always() && steps.mvk.outcome == 'success' && needs.changes.outputs.full != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/moltenvk/downloads
+          key: moltenvk-releases-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-moltenvk-release.sh') }}
+
       - name: Tests (GPU on MoltenVK release builds, informational)
         if: always() && steps.mvk.outcome == 'success' && needs.changes.outputs.full != 'false'
         continue-on-error: true
@@ -1244,6 +1255,25 @@ jobs:
             grep -E 'mvk-error|error: ' "$log" | sed 's/^[0-9]*: //' | sort | uniq -c | sort -rn | head -n 15
           done
           exit "$status"
+
+      # Only what the step above verified (a failed fetch leaves no file).
+      - name: List MoltenVK release downloads
+        id: mvk-kept
+        if: always() && steps.mvk-downloads.outcome == 'success' && steps.mvk-downloads.outputs.cache-hit != 'true'
+        run: |
+          files=$(find "$RUNNER_TEMP/moltenvk/downloads" -type f ! -name '*.part' 2>/dev/null || true)
+          echo "${files:-no MoltenVK release downloads}"
+          [ -z "$files" ] || echo "any=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save MoltenVK release downloads
+        if: >-
+          always() && steps.mvk-kept.outputs.any == 'true' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/moltenvk/downloads
+          key: ${{ steps.mvk-downloads.outputs.cache-primary-key }}
 
       - name: Upload MoltenVK debug log
         if: always() && inputs.mvk_debug
