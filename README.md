@@ -128,7 +128,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Compressed meshes: glTF `EXT_meshopt_compression` and `KHR_mesh_quantization`
 
 **Animation**
-- Skeletal animation from glTF files, skinned on the GPU
+- Skeletal animation from glTF files, skinned on the GPU, for any joint
+  hierarchy (scaled or rotated armatures, several root joints, nodes between
+  joints) as the glTF spec defines it
+- Node animation: one animator per model plays its clips on skins, rigid
+  parts and animated nodes alike, so props parented under a bone follow it;
+  LINEAR, STEP and CUBICSPLINE keys
 - Blending between clips, additive layers, and a state machine
 - Inertialized transitions (Gears of War style): switching clips evaluates
   only the new clip while the old pose's offset decays smoothly; crossfades

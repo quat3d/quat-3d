@@ -23,6 +23,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -108,7 +109,10 @@ parse_and_extract(fastgltf::GltfDataBuffer& data, const std::filesystem::path& b
 [[nodiscard]] std::vector<animation::SkeletonAsset> extract_skeletons(const fastgltf::Asset& asset);
 [[nodiscard]] std::expected<std::vector<animation::SkeletonAsset>, core::Error>
 parse_and_extract_skeletons(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir);
-[[nodiscard]] std::vector<animation::AnimClipAsset> extract_animations(const fastgltf::Asset& asset);
+// Channels it cannot play (morph-target weights, unknown paths, no target)
+// are left out, with one warning on stderr naming them (`label`: the file).
+[[nodiscard]] std::vector<animation::AnimClipAsset>
+extract_animations(const fastgltf::Asset& asset, std::string_view label = "glTF");
 [[nodiscard]] std::expected<std::vector<animation::AnimClipAsset>, core::Error>
 parse_and_extract_animations(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir);
 
