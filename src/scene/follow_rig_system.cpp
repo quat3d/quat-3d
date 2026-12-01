@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -23,8 +24,8 @@ namespace engine::scene {
 namespace {
 
 // Deep hierarchies are not followed further (cycles are refused by the
-// scene, this only bounds the walk).
-constexpr std::size_t k_max_ignored = 256;
+// scene, this only bounds the walk and the cast's owner list).
+constexpr std::size_t k_max_ignored = follow_max_ignored;
 
 [[nodiscard]] float action_x(const input::Actions& actions, const std::string& name) {
     if (name.empty()) return 0.0F;
@@ -166,6 +167,9 @@ follow_physics_cast(const physics::PhysicsWorld& world) {
         // The bodies' owners are entity ids: the camera's and the target's
         // hierarchy are skipped inside the query (no per-frame allocation).
         std::array<std::uint32_t, k_max_ignored> owners{};
+        // follow_rig_system never passes more (collect_subtree stops there);
+        // another caller past the limit would have the excess not ignored.
+        assert(ignore.size() <= owners.size() && "follow_physics_cast: ignore list exceeds follow_max_ignored");
         const std::size_t n = std::min(ignore.size(), owners.size());
         for (std::size_t i = 0; i < n; ++i) owners[i] = static_cast<std::uint32_t>(entt::to_integral(ignore[i]));
         physics::PhysicsWorld::ShapeDesc sphere;

@@ -29,6 +29,7 @@
 // sin p, cos p sin y), degrees, pitch negative looking down. Yaw -90 looks
 // along -Z.
 
+#include <cstddef>
 #include <functional>
 #include <optional>
 #include <span>
@@ -209,12 +210,17 @@ using FollowCastFn =
 
 // ---- System -------------------------------------------------------------------
 
+// The most entities a rig's cast ignores: the camera and the target's
+// hierarchy, breadth-first. Deeper descendants are not ignored, so their
+// colliders can block the camera.
+inline constexpr std::size_t follow_max_ignored = 256;
+
 struct FollowEnvironment {
     // G5 actions for FollowRigInput (null: no input this update).
     const input::Actions* actions = nullptr;
     // Swept-sphere query against the world, skipping bodies owned by the
-    // `ignore` entities (the camera and the target's hierarchy). Empty: no
-    // collision.
+    // `ignore` entities (the camera and the target's hierarchy; at most
+    // follow_max_ignored). Empty: no collision.
     std::function<std::optional<float>(const glm::vec3& from, const glm::vec3& to, float radius,
                                        std::span<const entt::entity> ignore)>
         cast;

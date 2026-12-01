@@ -103,7 +103,9 @@ link may pass a hit (Haigh-Hutchinson, *Real-Time Cameras*, 2009, ch. 7):
    *Real-Time Cameras*, 2009, ch. 7; Nesky, *50 Game Camera Mistakes*,
    GDC 2014).
 
-The cast ignores the camera, the target and the target's children. Because
+The cast ignores the camera, the target and the target's children, up to
+256 entities (`follow_max_ignored`); deeper descendants of a larger hierarchy
+can block the camera. Because
 the sphere is swept rather than sampled, thin obstacles such as poles,
 railings and thin walls stop it too. A rig without a physics world, as in
 edit mode, has no collision.

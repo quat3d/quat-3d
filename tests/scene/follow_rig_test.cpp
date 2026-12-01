@@ -397,6 +397,28 @@ TEST(FollowRigSystem, HookAdjustsTheSolvedPoseBeforeCollision) {
     EXPECT_NE(std::find(ignored.begin(), ignored.end(), w.hand), ignored.end());
 }
 
+TEST(FollowRigSystem, IgnoreListIsBoundedForHugeHierarchies) {
+    // A target with more children than follow_max_ignored: the cast gets the
+    // camera, the target and its first children, never more than the limit
+    // (follow_physics_cast keeps them in a fixed array).
+    FollowWorld w;
+    auto& kids = w.r.get<s::Children>(w.player).entities;
+    for (std::size_t i = 0; i < s::follow_max_ignored + 50; ++i) {
+        const entt::entity c = w.r.create();
+        w.r.emplace<s::Transform>(c);
+        w.r.emplace<s::Parent>(c, w.player);
+        kids.push_back(c);
+    }
+    std::size_t seen = 0;
+    s::FollowEnvironment env;
+    env.cast = [&](const glm::vec3&, const glm::vec3&, float, std::span<const entt::entity> ignore) {
+        seen = std::max(seen, ignore.size());
+        return std::optional<float>{};
+    };
+    s::follow_rig_system(w.r, k_dt, env);
+    EXPECT_EQ(seen, s::follow_max_ignored);
+}
+
 TEST(FollowRigSystem, HookCannotMoveThePivotPastAWall) {
     // Review #314: collision has the last word over the hook. The hook moves
     // the pivot 3 m forward, past a wall at z = -1; the camera stays on the
