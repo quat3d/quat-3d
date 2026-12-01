@@ -26,7 +26,8 @@ constexpr std::string_view k_usage =
     "usage: quat-pack <project dir | game.json> --player <quat-player> --out <dir>\n"
     "                 [--config shipping|development] [--build-id <id>]\n"
     "                 [--cook auto|off] [--quat-cook <exe>] [--shaders <dir>]\n"
-    "                 [--engine-root <dir>] [--stage-only] [--smoke-test]\n";
+    "                 [--engine-root <dir>] [--terrain-sets auto|off]\n"
+    "                 [--stage-only] [--smoke-test]\n";
 
 constexpr std::chrono::minutes k_layout_timeout{30};
 constexpr std::chrono::minutes k_smoke_timeout{10};
@@ -209,6 +210,7 @@ private:
         so.data_dir = work / "data";
         so.shader_dir = shaders;
         so.quat_cook = cook;
+        so.terrain_sets = o_.terrain_sets;
         so.config = o_.config;
         so.target = target;
         so.build_id = o_.build_id;
@@ -362,7 +364,7 @@ std::expected<PackOptions, core::Error> parse_pack_args(std::span<const std::str
             o.smoke_test = true;
         } else if (a == "--player" || a == "--out" || a == "--config" || a == "--build-id" ||
                    a == "--cook" || a == "--quat-cook" || a == "--shaders" ||
-                   a == "--engine-root") {
+                   a == "--engine-root" || a == "--terrain-sets") {
             auto v = value();
             if (!v) return std::unexpected(v.error());
             if (a == "--player") {
@@ -381,6 +383,9 @@ std::expected<PackOptions, core::Error> parse_pack_args(std::span<const std::str
                 o.cook = *v == "off" ? CookMode::off : CookMode::automatic;
             } else if (a == "--quat-cook") {
                 o.quat_cook = path_from_utf8(*v);
+            } else if (a == "--terrain-sets") {
+                if (*v != "auto" && *v != "off") return fail("--terrain-sets: expected auto or off");
+                o.terrain_sets = *v == "auto";
             } else if (a == "--shaders") {
                 o.shaders = path_from_utf8(*v);
             } else {

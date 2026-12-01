@@ -13,6 +13,7 @@ add_library(engine_cook STATIC
     mesh_simplify.cpp
     mesh_streams.cpp
     terrain_layer.cpp
+    terrain_set.cpp
     texture_encode.cpp
     fbx/fbx_animation.cpp
     fbx/fbx_convert.cpp
@@ -25,7 +26,7 @@ add_library(engine_cook STATIC
 target_link_libraries(engine_cook PUBLIC engine_flags)
 target_link_libraries(engine_cook PRIVATE
     engine_core engine_image engine_gltf_io fastgltf::fastgltf KTX::ktx meshoptimizer::meshoptimizer glm::glm
-    nlohmann_json::nlohmann_json)
+    nlohmann_json::nlohmann_json engine_terrain)
 target_include_directories(engine_cook PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 target_include_directories(engine_cook PRIVATE ${PROJECT_SOURCE_DIR}/src)
 # ufbx (vendored, MIT) and stb (the FBX converter's own TGA/BMP/PSD decoder,
@@ -35,7 +36,7 @@ target_include_directories(engine_cook SYSTEM PRIVATE
 set_source_files_properties(fbx/ufbx_impl.cpp PROPERTIES COMPILE_OPTIONS "${ENGINE_THIRD_PARTY_TU_FLAGS}")
 
 add_executable(quat-cook ${PROJECT_SOURCE_DIR}/tools/quat-cook/main.cpp)
-target_link_libraries(quat-cook PRIVATE engine_flags engine_cook)
+target_link_libraries(quat-cook PRIVATE engine_flags engine_cook engine_terrain)
 # Full libktx (engine_cook encodes); see engine_asset.
 set_target_properties(quat-cook PROPERTIES QUAT_KTX_FULL ON)
 set_target_properties(quat-cook PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})

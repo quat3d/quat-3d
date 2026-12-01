@@ -59,7 +59,8 @@ bool CompressedClip::binds(const SkeletonAsset& skeleton) const noexcept {
 std::size_t raw_clip_bytes(const AnimClipAsset& clip) {
     std::size_t bytes = clip.channels.size() * sizeof(AnimChannel);
     for (const AnimSampler& s : clip.samplers) {
-        bytes += s.input.size() * sizeof(float) + s.output.size() * sizeof(glm::vec4);
+        bytes += s.input.size() * sizeof(float) +
+                 (s.output.size() + s.in_tangents.size() + s.out_tangents.size()) * sizeof(glm::vec4);
     }
     return bytes;
 }

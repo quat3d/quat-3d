@@ -95,7 +95,7 @@ set(ENGINE_GPU_SMOKE_SUITES
     GpuRenderGraph GpuTransientPool
     GpuSkinning GpuCsm GpuGBuffer GpuLighting GpuAtmosphere GpuParticleDraw
     GpuBloom GpuTonemap GpuImGuiPass GpuTerrainPass GpuInstanceCull
-    GpuMaterialShader GpuRenderScene)
+    GpuMaterialShader GpuRenderScene GpuWetGBuffer)
 if(NOT ENGINE_EDITOR)
     list(REMOVE_ITEM ENGINE_GPU_SMOKE_SUITES GpuImGuiPass) # the ImGui pass is editor-only
 endif()

@@ -1,6 +1,7 @@
-// Weather in the deferred lighting pass (R13.1): Lagarde's wet surfaces and
-// puddles, snow cover, and cloud shadows on the sun — on a flat floor (normal
-// +Y) seen from above, read back from the HDR target.
+// Weather on the deferred surface (R13.1): Lagarde's wet surfaces and
+// puddles (written into the GBuffer by WeatherGBufferPass, R14.1, then lit),
+// snow cover, and cloud shadows on the sun — on a flat floor (normal +Y)
+// seen from above, read back from the HDR target.
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -22,9 +24,12 @@
 #include "engine/renderer/cloud_shadow_pass.hpp"
 #include "engine/renderer/lighting_pass.hpp"
 #include "engine/renderer/mesh_pass.hpp"
+#include "engine/renderer/weather_gbuffer_pass.hpp"
 #include "engine/renderer/weather_surfaces.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "render/pbr_reference.hpp"
+#include "render/wet_ground_fixture.hpp"
+#include "engine/renderer/standing_water.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
 #include "support/render_readback.hpp"
@@ -62,6 +67,7 @@ struct Floor {
     bool                  sky = false; // atmosphere LUTs + clouds
     r::CloudSettings      clouds{};
     bool                  cloud_map = false; // run CloudShadowPass (as the frame does with weather)
+    std::span<const r::TerrainHeightTile> terrain{}; // R14.1: puddles follow its attributes
 };
 
 std::expected<HostImage, Error> render_floor(quat::test::GpuContext& g, const Floor& f) {
@@ -88,6 +94,8 @@ std::expected<HostImage, Error> render_floor(quat::test::GpuContext& g, const Fl
     if (!mesh_pass) return std::unexpected(mesh_pass.error());
     auto lighting = r::LightingPass::create(g.device, g.allocator, g.cache, g.shader_dir);
     if (!lighting) return std::unexpected(lighting.error());
+    auto wet = r::WeatherGBufferPass::create(g.device, g.allocator, g.cache, g.shader_dir);
+    if (!wet) return std::unexpected(wet.error());
     std::optional<r::AtmospherePass> atmosphere;
     if (f.sky) {
         auto a = r::AtmospherePass::create(g.device, g.allocator, g.cache, g.shader_dir);
@@ -125,6 +133,17 @@ std::expected<HostImage, Error> render_floor(quat::test::GpuContext& g, const Fl
     const r::DrawItem item{&*mesh, &*material, glm::mat4(1.0F)};
     auto targets = mesh_pass->add_to_graph(graph, k_extent, vp, {&item, 1});
     if (!targets) return std::unexpected(targets.error());
+    // Wet ground into the GBuffer first, as the frame does (R14.1).
+    const r::WeatherGBufferInputs wet_in{
+        .weather = f.weather,
+        .terrain = f.terrain,
+        .terrain_reach = r::puddle_terrain_reach(f.terrain, {f.camera.x, f.camera.z}, 1.0e5F),
+        .inv_view_proj = glm::inverse(vp),
+        .camera_pos = f.camera,
+        .extent = k_extent};
+    auto water = wet->add_to_graph(graph, *targets, wet_in);
+    if (!water) return std::unexpected(water.error());
+    tuning.standing_water = *water;
     auto hdr = lighting->add_to_graph(
         graph, *targets, k_extent, light, glm::inverse(vp), f.camera, {}, {}, f.sky, {},
         atmosphere ? atmosphere->skyview_view() : VK_NULL_HANDLE,
@@ -220,6 +239,79 @@ TEST(GpuWeatherLighting, SoakedFlatGroundGrowsMirrorPuddles) {
     const float fraction = static_cast<float>(glints) / static_cast<float>(soaked_l.size());
     EXPECT_GT(fraction, 0.05F) << "puddles appear on soaked flat ground";
     EXPECT_LT(fraction, 0.97F) << "puddles are patches, not a lake";
+}
+
+// R14.1 (#202): on terrain, puddles collect where its attributes gather
+// water (concavity rising across X here), not by the noise field: pixel by
+// pixel the still water matches the CPU mirror of lib/standing_water.slang.
+TEST(GpuWeatherLighting, PuddlesCollectWhereTheTerrainGathersWater) {
+    QUAT_REQUIRE_GPU(g);
+    auto tile = quat::test::make_water_tile(*g, glm::vec2(-k_half_m), 2.0F * k_half_m, 41,
+                                            [](glm::vec2 xz) { return glm::vec2(xz.x / 25.0F, 0.0F); });
+    ASSERT_OK(tile);
+    const std::array<r::TerrainHeightTile, 1> tiles{tile->tile};
+    Floor f;
+    f.camera = glm::vec3(-k_sun.x, k_sun.y, -k_sun.z) * 2000.0F; // the sun's mirror direction
+    f.weather.wetness = 0.5F;
+    auto damp = render_floor(*g, f);
+    ASSERT_OK(damp);
+    f.weather.wetness = 1.0F;
+    f.terrain = tiles;
+    auto soaked = render_floor(*g, f);
+    ASSERT_OK(soaked);
+
+    const std::vector<float> damp_l = luminances(*damp);
+    const float glint = 10.0F * *std::max_element(damp_l.begin(), damp_l.end());
+    const float level = f.weather.puddle_level();
+    std::uint32_t water = 0;
+    std::uint32_t ground = 0;
+    std::uint32_t mismatches = 0;
+    for (std::uint32_t y = 0; y < k_extent.height; ++y) {
+        for (std::uint32_t x = 0; x < k_extent.width; ++x) {
+            const glm::vec3 p = floor_point(x, y);
+            const glm::vec2 xz(p.x, p.z);
+            const float cover =
+                r::standing_water::cover(level, 1.0F, xz, tile->ground(xz));
+            const bool glints = luminance(soaked->rgba16f(x, y)) > glint;
+            if (cover > 0.95F) {
+                ++water;
+                mismatches += glints ? 0U : 1U;
+            } else if (cover <= 0.0F) {
+                ++ground;
+                mismatches += glints ? 1U : 0U;
+            }
+        }
+    }
+    EXPECT_GT(water, k_extent.width * k_extent.height / 6) << "the hollow side floods";
+    EXPECT_GT(ground, k_extent.width * k_extent.height / 6) << "the crest side stays dry";
+    EXPECT_LE(mismatches, (water + ground) / 100) << "GPU puddles differ from the CPU mirror";
+}
+
+// Off the terrain surface (a mesh well above the tile) the attributes do not
+// apply: the noise field's puddles, as without terrain.
+TEST(GpuWeatherLighting, MeshesAboveTheTerrainKeepTheNoisePuddles) {
+    QUAT_REQUIRE_GPU(g);
+    auto tile = quat::test::make_water_tile(*g, glm::vec2(-k_half_m), 2.0F * k_half_m, 41,
+                                            [](glm::vec2) { return glm::vec2(-1.0F, 0.0F); });
+    ASSERT_OK(tile);
+    // The floor (y = 0) is a mesh 50 m above the terrain: beyond the
+    // "on the surface" tolerance, which grows with distance (the camera is
+    // 2 km away, for the sun's mirror direction: ~8 m there).
+    tile->tile.base_y = -50.0F;
+    const std::array<r::TerrainHeightTile, 1> tiles{tile->tile};
+    Floor f;
+    f.camera = glm::vec3(-k_sun.x, k_sun.y, -k_sun.z) * 2000.0F;
+    f.weather.wetness = 1.0F;
+    auto plain = render_floor(*g, f);
+    ASSERT_OK(plain);
+    f.terrain = tiles;
+    auto over_terrain = render_floor(*g, f);
+    ASSERT_OK(over_terrain);
+    for (std::uint32_t y = 0; y < k_extent.height; ++y) {
+        for (std::uint32_t x = 0; x < k_extent.width; ++x) {
+            ASSERT_EQ(plain->rgba16f(x, y), over_terrain->rgba16f(x, y)) << x << ", " << y;
+        }
+    }
 }
 
 TEST(GpuWeatherLighting, SnowCoversUpwardFacingGround) {

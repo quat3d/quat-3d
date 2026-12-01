@@ -39,14 +39,13 @@ void draw_joint_overlay(const scene::SkinnedMesh& skinned, const glm::mat4& view
         return;
     }
 
-    // joint_matrices are skinning matrices (root * world * inverse_bind), so
-    // applying one to its joint's bind-pose world position yields the joint's
-    // current world position.
-    const std::vector<glm::mat4> bind_world = animation::compute_bind_world(skeleton);
+    // joint_matrices are skinning matrices (joint world * inverse_bind), so
+    // undoing the inverse bind leaves the joint's current world transform.
     std::vector<glm::vec3> positions(skeleton.joints.size());
     for (std::size_t i = 0; i < skeleton.joints.size(); ++i) {
-        const glm::vec3 bind_pos = glm::vec3(bind_world[i][3]);
-        positions[i] = glm::vec3(skinned.joint_matrices[i] * glm::vec4(bind_pos, 1.0F));
+        const glm::mat4 world =
+            skinned.joint_matrices[i] * glm::inverse(skeleton.joints[i].inverse_bind);
+        positions[i] = glm::vec3(world[3]);
     }
 
     ImDrawList* draw = ImGui::GetForegroundDrawList();
@@ -78,9 +77,19 @@ void draw_animation_preview(scene::Scene& scene, entt::entity selected,
         return;
     }
     entt::registry& r = scene.registry();
-    auto* animator =
-        (selected != entt::null && r.valid(selected)) ? r.try_get<scene::Animator>(selected)
-                                                      : nullptr;
+    // The Animator playing the selection: its own, else its model root's (a
+    // skinned part or a bone of an animated model).
+    entt::entity owner = entt::null;
+    for (std::size_t guard = 0; selected != entt::null && r.valid(selected) && guard < 4096;
+         ++guard) {
+        if (r.all_of<scene::Animator>(selected)) {
+            owner = selected;
+            break;
+        }
+        const auto* p = r.try_get<scene::Parent>(selected);
+        selected = p != nullptr ? p->entity : entt::null;
+    }
+    auto* animator = owner != entt::null ? r.try_get<scene::Animator>(owner) : nullptr;
     if (animator == nullptr) {
         (void)ui::empty_state(icon::clapperboard, "No animation",
                               "Select an entity with an Animator (an animated glTF) to scrub "
@@ -116,9 +125,19 @@ void draw_animation_preview(scene::Scene& scene, entt::entity selected,
     }
     ImGui::Text("clip duration: %.2fs", duration);
 
-    if (state.show_joints) {
-        if (const auto* skinned = r.try_get<scene::SkinnedMesh>(selected)) {
-            draw_joint_overlay(*skinned, view_proj, viewport_rect);
+    if (state.show_joints) { // every skin the Animator drives
+        std::vector<entt::entity> stack{owner};
+        for (std::size_t guard = 0; !stack.empty() && guard < 100'000; ++guard) {
+            const entt::entity e = stack.back();
+            stack.pop_back();
+            if (const auto* skinned = r.try_get<scene::SkinnedMesh>(e)) {
+                draw_joint_overlay(*skinned, view_proj, viewport_rect);
+            }
+            if (const auto* kids = r.try_get<scene::Children>(e)) {
+                for (const entt::entity k : kids->entities) {
+                    if (r.valid(k) && !r.all_of<scene::Animator>(k)) stack.push_back(k);
+                }
+            }
         }
     }
     ImGui::End();

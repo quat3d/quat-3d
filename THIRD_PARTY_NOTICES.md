@@ -73,6 +73,20 @@ in the archives. They include `protobuf` (BSD-3-Clause), `abseil`
 | `jetbrains-mono` | JetBrains Mono | OFL-1.1 | https://github.com/JetBrains/JetBrainsMono | `assets/fonts/jetbrains-mono/` |
 | `lucide` | Lucide icons | ISC | https://lucide.dev | `assets/fonts/lucide/` |
 
+## Terrain texture sets (`assets/terrain/sets/`)
+
+The built-in terrain layer sets (`assets/terrain/layers.json`) are CC0
+textures from Poly Haven. `scripts/fetch-polyhaven.py` cooks them with
+`quat-cook --terrain-layer` into `assets/terrain/sets/<set>/`. Each set ships
+with a `LICENSE.md` that names its source asset and authors. The engine's
+archives and SDK carry every set, and a game package built by `quat-pack`
+carries the sets its scenes use. Textures a game imports itself (project
+texture sets, #295) ship with their own `LICENSE.md` and `provenance.json`.
+
+| ID | Component | Licence | Upstream | In the archives |
+|---|---|---|---|---|
+| `polyhaven-terrain-sets` | Poly Haven textures `leafy_grass`, `dirt`, `rocks_ground_02`, `rock_face_03`, `forrest_ground_01`, `sand_01`, `snow_02` | CC0-1.0 | https://polyhaven.com | `assets/terrain/sets/<set>/` (cooked KTX2 + `LICENSE.md`) |
+
 ## Platform runtimes shipped with the game
 
 | ID | Component | Licence | Upstream | In the archives |
@@ -99,9 +113,6 @@ unmodified, and their source is on crates.io.
 
 - **Poly Haven models** that `asset_fetch` downloads are CC0. Each is saved
   with a `LICENSE.md` in the gitignored `assets/meshes/polyhaven/<id>/`.
-- **Terrain layer texture sets** (`assets/terrain/layers.json`) are CC0 Poly
-  Haven textures. `scripts/fetch-polyhaven.py` downloads them, with a
-  `LICENSE.md` each, into the gitignored `assets/textures/polyhaven/<id>/`,
-  and cooks them into the gitignored `assets/terrain/sets/<set>/`. Neither
-  directory is in the archives yet: packaged games use the untextured
-  fallback.
+- **Terrain layer texture sources**: the full-resolution Poly Haven maps
+  that the terrain texture sets above are cooked from. `scripts/fetch-polyhaven.py`
+  downloads them into the gitignored `assets/textures/polyhaven/<id>/`.

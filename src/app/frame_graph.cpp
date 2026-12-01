@@ -44,6 +44,11 @@
 namespace quat::app {
 namespace {
 
+// R14.1: terrain tiles within this of the camera shape the puddles (beyond,
+// a puddle is a few pixels); their shape fades into the noise field toward
+// the edge of the nearest tiles' reach (puddle_terrain_reach).
+constexpr float k_puddle_tile_radius_m = 2000.0F;
+
 #ifdef ENGINE_EDITOR
 // (Re)creates the slot's offscreen viewport image at `extent`. Safe to replace
 // here: the slot's fence was waited before its frame is rebuilt. The image is
@@ -442,10 +447,63 @@ bool FrameRenderer::record(const FrameInputs& in) {
                                  in.terrain_anchor, in.terrain_snowline, fov_y,
                                  current_csm().enabled ? &fs.shadow_cull_view_proj : nullptr);
     }
+    // R13.2: the rain-occlusion map (covered ground stays dry), puddle
+    // ripples and the lightning flash (precipitation_runtime.cpp). Before
+    // the grass, which keeps its blades where covered ground holds no water
+    // (R14.1), and GTAO, which reads the map to skip occluders buried in
+    // lying snow.
+    const engine::renderer::WeatherSurfaces surfaces = engine::renderer::WeatherSurfaces::from(
+        fs.weather,
+        in.terrain != nullptr ? in.terrain_snowline : engine::renderer::k_no_snowline_m);
+    engine::renderer::PrecipitationLighting precipitation{};
+    if (in.precipitation != nullptr) {
+        precipitation = in.precipitation->prepare(
+            graph, {.slot = frame_, .registry = in.registry, .cam = &cam,
+                    .jittered_proj = fs.jittered_vp * glm::inverse(cam.view),
+                    .extent = render_extent, .weather = fs.has_weather ? &fs.weather : nullptr,
+                    .settings = settings.precipitation, .cloud_bottom_km = clouds.bottom_km,
+                    .sun = fs.light, .wind = wind, .casters = fs.shadow_draws,
+                    .terrain = in.terrain, .terrain_anchor = in.terrain_anchor,
+                    .sim_dt = in.sim_dt, .dt = in.dt, .pre_exposure = pre_exposure_});
+    }
     if (in.grass != nullptr) {
+        // R14.1 (#255): blades give way where the lighting draws puddles.
+        const quat::app::GrassWater water{.puddle_level = surfaces.puddle_level(),
+                                          .rain_occlusion = precipitation.occlusion,
+                                          .rain_frame = precipitation.frame};
         in.grass->add_to_graph(graph, frame_, *in.registry, *gbuffer, render_extent,
                                fs.jittered_vp, cam, in.terrain, in.terrain_anchor, in.sim_dt,
-                               wind);
+                               wind, water);
+    }
+    // R14.1: wet ground into the GBuffer, after every opaque writer and
+    // before GTAO and the screen-space reflections, so they and the lighting
+    // see the puddles' still water. On the terrain tiles nearest the camera
+    // the water collects in hollows and drainage lines, judged on the same
+    // tiles and normals as the grass above.
+    engine::rhi::ResourceHandle standing_water{};
+    if (fr.weather_gbuffer.valid() && surfaces.wetness > 0.0F) {
+        std::vector<engine::renderer::TerrainHeightTile> puddle_tiles;
+        const glm::vec2 centre(cam.position.x, cam.position.z);
+        if (in.terrain != nullptr && surfaces.puddle_level() > 0.0F) {
+            // One more than is bound: the nearest tile left out bounds the reach.
+            puddle_tiles = in.terrain->height_tiles(centre, k_puddle_tile_radius_m,
+                                                    in.terrain_anchor,
+                                                    engine::renderer::k_weather_terrain_tiles + 1);
+        }
+        engine::renderer::WeatherGBufferInputs wet{
+            .weather = surfaces,
+            .precipitation = precipitation,
+            .terrain = puddle_tiles,
+            .terrain_reach = engine::renderer::puddle_terrain_reach(puddle_tiles, centre,
+                                                                    k_puddle_tile_radius_m),
+            .inv_view_proj = fs.jittered_inv_vp,
+            .camera_pos = cam.position,
+            .extent = render_extent};
+        if (auto w = fr.weather_gbuffer.add_to_graph(graph, *gbuffer, wet)) {
+            standing_water = *w;
+        } else {
+            std::fprintf(stderr, "[warn] weather gbuffer pass: %s\n", w.error().message.c_str());
+        }
     }
     // R11: camera-only velocity where no geometry was drawn (after every
     // opaque writer).
@@ -479,23 +537,6 @@ bool FrameRenderer::record(const FrameInputs& in) {
     if (!shadows) {
         std::fprintf(stderr, "[fatal] shadow pass: %s\n", shadows.error().message.c_str());
         return false;
-    }
-    // R13.2: the rain-occlusion map (covered ground stays dry), puddle
-    // ripples and the lightning flash (precipitation_runtime.cpp). Before
-    // GTAO, which reads the map to skip occluders buried in lying snow.
-    const engine::renderer::WeatherSurfaces surfaces = engine::renderer::WeatherSurfaces::from(
-        fs.weather,
-        in.terrain != nullptr ? in.terrain_snowline : engine::renderer::k_no_snowline_m);
-    engine::renderer::PrecipitationLighting precipitation{};
-    if (in.precipitation != nullptr) {
-        precipitation = in.precipitation->prepare(
-            graph, {.slot = frame_, .registry = in.registry, .cam = &cam,
-                    .jittered_proj = fs.jittered_vp * glm::inverse(cam.view),
-                    .extent = render_extent, .weather = fs.has_weather ? &fs.weather : nullptr,
-                    .settings = settings.precipitation, .cloud_bottom_km = clouds.bottom_km,
-                    .sun = fs.light, .wind = wind, .casters = fs.shadow_draws,
-                    .terrain = in.terrain, .terrain_anchor = in.terrain_anchor,
-                    .sim_dt = in.sim_dt, .dt = in.dt, .pre_exposure = pre_exposure_});
     }
     engine::renderer::LightingOcclusion occlusion;
     occlusion.shadows = *shadows;
@@ -551,6 +592,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     tuning.pre_exposure = pre_exposure_;
     tuning.reflection_pre_exposure = previous_pre_exposure_;
     tuning.skyview_radius_km = atmosphere_ ? atmosphere_->skyview_radius_km() : 0.0F;
+    tuning.standing_water = standing_water; // R14.1
     auto hdr = fr.lighting.add_to_graph(graph, *gbuffer, render_extent, fs.light,
                                         fs.jittered_inv_vp, cam.position, occlusion, clustered,
                                         /*enable_sky=*/true, ibl_views, atmos_skyview(),

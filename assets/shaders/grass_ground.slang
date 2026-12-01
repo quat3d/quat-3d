@@ -35,6 +35,13 @@ import grass_common;
 [[vk::binding(9)]] Texture2D                   g_paint1;
 [[vk::binding(10)]] Texture2D                  g_paint2;
 [[vk::binding(11)]] Texture2D                  g_paint3;
+// The height tiles' surface attributes (R26.1): no cover where water stands
+// (R14.1), so a puddle's bed and its muddy margin show the wet ground.
+[[vk::binding(12)]] Texture2D                  g_attr0;
+[[vk::binding(13)]] Texture2D                  g_attr1;
+[[vk::binding(14)]] Texture2D                  g_attr2;
+[[vk::binding(15)]] Texture2D                  g_attr3;
+[[vk::binding(16)]] Texture2D<float>           g_rain_occlusion; // read when water.y > 0.5
 
 float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
@@ -64,7 +71,10 @@ void compute_main(uint3 id : SV_DispatchThreadID) {
     // 0 near the camera, 1 from the thinning start to the radius and beyond.
     const float far = smoothstep(g_params.cell.w, g_params.cell.y, dist);
     float cover = lerp(g_params.footprint.z, g_params.footprint.w, far) *
-                  grass_ground_keep(g_params, n.y, mask);
+                  grass_ground_keep(g_params, n.y, mask) *
+                  grass_water_keep_at(g_params, g_attr0, g_attr1, g_attr2, g_attr3,
+                                      g_rain_occlusion, g_sampler,
+                                      float3(world.x, ground_y, world.z), n);
     // Near the camera the cover follows the clumps: densest at their centres.
     if (g_params.clump.x > 0.0) {
         const Clump clump = grass_clump(g_params, world.xz);

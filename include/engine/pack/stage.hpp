@@ -6,7 +6,8 @@
 // meshoptimizer meshes; required for models of an import licensed for use
 // only, #338), rewrites absolute in-project scene paths, adds the
 // engine's cooked shaders and its runtime data (#260: the star catalogue and
-// the like, engine_runtime_data()), and writes manifest.json. The result is
+// the like, engine_runtime_data()), the terrain texture sets the scenes use
+// (#187), and writes manifest.json. The result is
 // what the player expects next to itself: game.json, manifest.json,
 // assets/..., cooked/shaders/. Deterministic: same inputs, same bytes.
 
@@ -36,6 +37,11 @@ struct StageOptions {
     std::filesystem::path shader_dir;
     // quat-cook executable: cook models when set.
     std::optional<std::filesystem::path> quat_cook;
+    // Stage the terrain texture sets the scenes use (#187): built-in sets
+    // from the project or engine_data_root (cooked, with LICENSE.md), project
+    // sets cooked with quat_cook when stale or copied. A set that cannot be
+    // staged fails the build; false ships the terrain untextured.
+    bool terrain_sets = true;
     // An engine data root (the source tree, or an SDK's share/quat3d) to
     // stage engine_runtime_data() from. Every listed file must exist there;
     // a game file at the same path wins. Unset: none is staged (the player

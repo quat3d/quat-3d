@@ -272,6 +272,12 @@ foreach(file IN LISTS QUAT3D_RUNTIME_DATA)
     get_filename_component(dir "${file}" DIRECTORY)
     install(FILES ${PROJECT_SOURCE_DIR}/${file} DESTINATION ${QUAT3D_SHARE_DIR}/${dir})
 endforeach()
+# The built-in terrain texture sets (#187), when this tree has them (cooked
+# by scripts/fetch-polyhaven.py, which release builds run): quat-pack stages
+# the ones a game's scenes use from here, each with its LICENSE.md.
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/assets/terrain/sets/
+    DESTINATION ${QUAT3D_SHARE_DIR}/assets/terrain/sets OPTIONAL
+    PATTERN "cook-stamp" EXCLUDE)
 # Licences of code compiled into the SDK's libraries that does not come
 # through vcpkg (deps/share/<port>/copyright covers those): ACL and RTM are
 # header-only FetchContent dependencies built into libengine_animation

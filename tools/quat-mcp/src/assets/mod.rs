@@ -6,6 +6,7 @@
 //! - [`polyhaven`]: API types and search.
 //! - [`fetch`]: confined, size-capped, verified downloads with provenance.
 //! - [`paths`]: id and path validation.
+//! - [`terrain_set`]: cooking project terrain texture sets (#295).
 
 pub mod archive;
 pub mod dns;
@@ -18,6 +19,7 @@ pub mod license;
 pub mod paths;
 pub mod polyhaven;
 pub mod sources;
+pub mod terrain_set;
 pub mod validate;
 
 #[cfg(test)]
