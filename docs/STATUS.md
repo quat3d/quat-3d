@@ -79,7 +79,7 @@ Decisions already made:
 
 ## Open PRs (2026-12-01 14:40 UTC)
 
-Merge rule: CI green on every OS, no open blocking review, and every render row diffed against the **latest** master run (mean abs + max), with every unintended row over ~2 explained. Master's cinematic and terrain-forest renders flipped once between master runs daa7bfbe and ef4fc59c (#319, environmental). Diff against ef4fc59c or later.
+Merge rule: CI green on every OS, no open blocking review, and every render row diffed against the **latest** master run (mean abs + max), with every unintended row over ~2 explained. cinematic and terrain-forest render in one of two states from run to run (#319, bistable; the pair 0.046/60 and 0.021/29 marks it). Table those two rows as #319 when the numbers match exactly.
 
 | PR | What | State / next |
 |---|---|---|
@@ -91,7 +91,7 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 | #316 | Clouds look pass (#157/#223/#246/#310) | Draft; CI on 6f504ce6. The rain decks rendered blue, fixed in 43ef531c. #343 (overcast not closed, black night clouds) is with the worker. Cumulus bases stay darker than master until #341. |
 | #318 | Fog cluster binning + IBL reflected bindings (#212 2–3, ticks R13.3) | Review clean after a fix (overflow flicker). Queue when CI is green; the orchestrator checks at 14:59. |
 | #322 | S10 look-target CI (#321) | Review: 2 blockers (the speckle metric misses #310; ocean rows need targets) and 5 fixes. Worker fixing. |
-| #323 | #320 macOS editor crash on display move | Review clean (crash reproduced against ImGui 1.92.8). Windows green on 3bd56094. Queue when the screenshots finish. |
+| #323 | #320 macOS editor crash on display move | Review clean (crash reproduced against ImGui 1.92.8). **Queued** (auto-merge) at 3bd56094; renders = 8784cd9b (editor fps text + #319). |
 | #340 | #308 CI: pinned and checksummed vcpkg-tool download on every OS | Draft; CI running. Land first: the curl-618 flake failed 5+ jobs today. |
 | #342 | #338 FBX import (ufbx) + declared commercial licences | Draft, worker running (owner request). |
 | #306 | This file, LEARNINGS, ROADMAP G21 + A14, docs/mcp-coverage.md | Docs PR; queue when the queue is quiet. |
