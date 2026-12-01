@@ -243,11 +243,20 @@ def glare_share(width, height, data, box):
 NEAR_WHITE_MIN = 185      # brightest channel (8-bit, display-referred)
 NEAR_WHITE_FLAT = 0.78    # darkest channel at least this share of the brightest
 NEAR_WHITE_MAX_BLUE = 25  # blue above red by at most this much (sky is bluer)
-# Still water reflecting the sky (--standing-water): blue >= green and the
-# brightest channel at least this. Measured on season-spring's hollow
-# (issue #255): 66% with the puddle (R14.1), 0% under the grass on master
-# 8b4a1510; season-summer's dry hollow 0%.
+# Still water reflecting the sky (--standing-water): a blue sky's reflection
+# (blue >= green, brightest channel >= WATER_MIN) or an overcast one (chroma
+# <= WATER_GREY_CHROMA, brightest channel >= WATER_GREY_MIN), never greener
+# than max(red, blue) + WATER_MAX_GREEN (grass). Measured on season-spring's
+# hollow: 66% with the puddle (R14.1), 0% under the grass on master 8b4a1510
+# (issue #255); under #316's overcast deck the blue rule alone saw 1.7%, the
+# grey one 76% (fa0d3244; master 820f743a's blue-sky puddle 79.5%);
+# season-summer's dry hollow 0%. Colour cannot tell grey water from snow
+# under an overcast sky (season-winter scores 64%), so the check only proves
+# the puddle against grass and soil.
 WATER_MIN = 90
+WATER_GREY_MIN = 110
+WATER_GREY_CHROMA = 20
+WATER_MAX_GREEN = 4
 # A hole in the water (--standing-water): a pixel whose brightest channel is
 # below WATER_HOLE_MAX while the four pixels WATER_HOLE_RING away average at
 # least WATER_HOLE_RING_MIN (bright water around a black speckle; grass
@@ -378,8 +387,8 @@ def cloud_form(width, height, data):
 
 def standing_water_share(width, height, data, region):
     """Share of the region's pixels that look like still water reflecting the
-    sky: blue at least green and not dark (grass and wet soil are greener or
-    darker)."""
+    sky, blue or overcast (see WATER_MIN): grass is greener, wet soil darker
+    or browner."""
     x0, y0, x1, y1 = (int(region[0] * width), int(region[1] * height),
                       int(region[2] * width), int(region[3] * height))
     hits = total = 0
@@ -388,7 +397,10 @@ def standing_water_share(width, height, data, region):
         for x in range(x0, x1):
             r, g, b = data[row + 3 * x], data[row + 3 * x + 1], data[row + 3 * x + 2]
             total += 1
-            if b >= g and max(r, g, b) >= WATER_MIN:
+            hi = max(r, g, b)
+            blue = b >= g and hi >= WATER_MIN
+            grey = hi - min(r, g, b) <= WATER_GREY_CHROMA and hi >= WATER_GREY_MIN
+            if (blue or grey) and g <= max(r, b) + WATER_MAX_GREEN:
                 hits += 1
     return hits / total if total else 0.0
 

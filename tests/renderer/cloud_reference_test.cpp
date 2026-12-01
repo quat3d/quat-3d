@@ -153,7 +153,7 @@ TEST(CloudReference, TwoStreamFluxesFollowStephens) {
     // F+ = gamma (tau* - tau) / (1 + gamma tau*), with the Eddington
     // closure's gamma1 = gamma2 at w = 1 (Meador & Weaver 1980; Toon et al.
     // 1989, Table 1: (7 - w (4 + 3g)) / 4). At the far face F- is the
-    // transmittance (eq. 15.20b), at the lit face F+ the reflectance
+    // transmittance (eq. 15.20b's form), at the lit face F+ the reflectance
     // (15.20a), and R + T = 1.
     const float gamma = (7.0F - (4.0F + 3.0F * r::k_cloud_asymmetry)) / 4.0F;
     for (const float total : {1.0F, 20.0F, 200.0F}) {
@@ -171,7 +171,7 @@ TEST(CloudReference, TwoStreamFluxesFollowStephens) {
 }
 
 TEST(CloudReference, TwoStreamTransmittanceFollowsStephens) {
-    // Stephens, AT622 notes sec. 15, eq. 15.20b: T = 1 / (1 + gamma tau)
+    // The form of Stephens' eq. 15.20b (AT622 notes sec. 15): T = 1 / (1 + gamma tau)
     // for a non-absorbing slab, R = 1 - T, here with the Eddington closure's
     // gamma = 3 (1 - g) / 4 (Toon et al. 1989, Table 1, w = 1): the
     // diffusion limit of thick slabs. Deep decks still pass light, falling

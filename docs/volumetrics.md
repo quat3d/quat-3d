@@ -67,7 +67,8 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
 - **Light**: energy-conserving integration of each step, a dual-lobe
   Henyey-Greenstein phase function for the single scattering of each
   light's direct beam, and multiple scattering by the two-stream
-  approximation (#341; Stephens, AT622 notes sec. 15, eq. 15.20b): a
+  approximation (#341; the form of Stephens' eq. 15.20b, AT622 notes
+  sec. 15, with the Eddington gamma1 of Toon et al. 1989, Table 1): a
   non-absorbing slab of optical depth tau passes T = 1 / (1 + gamma tau)
   of the light, with the Eddington closure's gamma = 3 (1 - g) / 4
   (Meador & Weaver 1980; Toon et al. 1989, Table 1; g = 0.85, water
@@ -350,7 +351,7 @@ froxel.
   noise tiling and ranges, GPU bake = CPU bake (the detail's mips: each
   level the box mean of the device's level above), exact step integration,
   normalised phase functions, the two-stream term's energy bounds and its
-  closed form (Stephens eq. 15.20b, Eddington closure), a lit slab against its
+  closed form (the form of Stephens' eq. 15.20b with the Eddington gamma1), a lit slab against its
   closed form, the layer the frame builds.
 - `tests/renderer/cloud_ambient_test.cpp` (CPU): the detail's mip level
   follows the footprint, the chain ends in the mean, the ambient's diffuse

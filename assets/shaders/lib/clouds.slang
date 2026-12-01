@@ -274,7 +274,7 @@ public float cloud_in_scatter_probability(float h, float d_lod) {
 //   F-(tau) = E (1 + gamma tau_away) / (1 + gamma (tau + tau_away))   (toward the far side)
 //   F+(tau) = E gamma tau_away / (1 + gamma (tau + tau_away))          (reflected back)
 // (F- less the direct beam). At the far side F- is the slab's
-// transmittance T (eq. 15.20b); at the lit side of a thick cloud F+ is its
+// transmittance T (eq. 15.20b's form); at the lit side of a thick cloud F+ is its
 // reflectance R, which makes lit tops white; a thin cloud adds almost
 // nothing to its single scattering. Each stream's radiance is F / pi over
 // its hemisphere (the two-stream's hemispheric-isotropic field), so the
@@ -299,7 +299,7 @@ public float3 cloud_light_scattering(CloudLayer L, float3 irradiance, float sigm
     float direct = exp(-tau);
     float gamma = CLOUD_TWO_STREAM_GAMMA;
     float away = max(tau_away, 0.0);
-    float t_slab = 1.0 / (1.0 + gamma * (max(tau, 0.0) + away)); // T(tau*), eq. 15.20b
+    float t_slab = 1.0 / (1.0 + gamma * (max(tau, 0.0) + away)); // T(tau*), eq. 15.20b's form
     float down = max(t_slab * (1.0 + gamma * away) - direct, 0.0); // diffuse F-
     float up = t_slab * gamma * away;                                // F+
     // The stream travelling toward the viewer: down when it looks toward
@@ -411,8 +411,10 @@ public float3 cloud_sky_ambient(Texture2D skyview, SamplerState samp, float3 sun
 // ---------------------------------------------------------------------------
 
 // Two-stream diffuse transmittance of a non-absorbing slab of optical
-// depth `tau`: T = 1 / (1 + gamma tau) (Stephens, "Radiative Transfer
-// Revisited: Two-Stream Models", AT622 notes, sec. 15, eq. 15.20b), g the
+// depth `tau`: T = 1 / (1 + gamma tau), the form of Stephens' eq. 15.20b
+// ("Radiative Transfer Revisited: Two-Stream Models", AT622 notes, sec. 15,
+// whose hemispheric closure has gamma = (1 - g) / 2) with the Eddington
+// gamma1 (Toon et al. 1989, Table 1), g the
 // droplets' asymmetry (0.8-0.85 for water clouds, ibid.). gamma is the
 // Eddington closure's gamma1 = gamma2 = (7 - w (4 + 3g)) / 4 at single-
 // scattering albedo w = 1, i.e. 3 (1 - g) / 4 (Meador & Weaver 1980; Toon

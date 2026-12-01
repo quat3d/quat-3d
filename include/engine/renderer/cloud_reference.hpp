@@ -100,8 +100,9 @@ namespace cloud_reference {
 [[nodiscard]] glm::vec3 integrate_step(const glm::vec3& s, float sigma_t, float dt, float& trans);
 
 // lib/clouds.slang cloud_two_stream_transmittance: a non-absorbing slab's
-// two-stream diffuse transmittance, 1 / (1 + gamma tau) (Stephens, AT622
-// notes sec. 15, eq. 15.20b), gamma = k_cloud_two_stream_gamma.
+// two-stream diffuse transmittance, 1 / (1 + gamma tau): the form of
+// Stephens' eq. 15.20b (AT622 notes sec. 15) with the Eddington gamma1
+// (Toon et al. 1989, Table 1), gamma = k_cloud_two_stream_gamma.
 [[nodiscard]] float two_stream_transmittance(float tau);
 // The two-stream fluxes F- + F+ (per unit incident flux) at optical depth
 // `tau` from the lit side of a non-absorbing slab with `tau_away` beyond

@@ -163,7 +163,8 @@ declare -A CAPTURE_CHECKS=(
   # shows ~3.5% snow-white pixels here, the regression 0.7%.
   [mountain-forest]="--near-white 0.35,0.33,0.66,0.52,0.015"
   # Rain water stands in the foreground hollow and the grass gives way to it
-  # (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it.
+  # (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it
+  # (76% reflecting #316's overcast deck).
   [season-spring]="--standing-water 0.0,0.80,0.36,0.98,0.25"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
@@ -344,6 +345,12 @@ for row in "${SCENE_TABLE[@]}"; do
       # (mean 9x9 interior luma std at 640 wide: master 17056b44 5.21; 3.92
       # at bc316292, whose diffusion lit the shaded sides like the lit ones).
       clouds-cumulus) check_args+=(--min-cloud-form 4.7) ;;
+      # ...and the clear sky's scattered cumulus and the sunset's (fa0d3244:
+      # 4.39 and 1.63; master 17056b44 5.77 and 2.44): floors against the
+      # clouds going flat again (bc316292's clear sky 3.92). The sunset's
+      # bases are lit by a horizon sun, so it has little form to keep.
+      clouds-clear) check_args+=(--min-cloud-form 4.0) ;;
+      clouds-sunset) check_args+=(--min-cloud-form 1.4) ;;
       # Thresholds calibrated in tests/scripts/check_capture_test.py against
       # the frames #166 reported (keep in sync).
       # #211 / #214: at twilight the showcase's emissive cube (a ~1 500 cd/m²
