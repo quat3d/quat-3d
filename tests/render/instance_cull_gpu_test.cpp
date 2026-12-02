@@ -269,6 +269,16 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
         first_command += draws[d].command_count;
     }
 
+    // A half's survivor count, from its first command when the half is drawn
+    // at all. The draw counts are written on both paths; the commands of an
+    // empty half only without draw counts (with them they are never read and
+    // keep whatever the buffer held, #390 / #417 review).
+    const auto survivors = [&](std::size_t v, std::size_t d, std::uint32_t first,
+                               std::uint32_t half) -> std::uint32_t {
+        if (cnt[(v * 2 + d) * 2 + half] == 0U) return 0U;
+        return cmd[(v * commands + first) * 5 + 1];
+    };
+
     std::size_t compared = 0;
     for (std::size_t v = 0; v < views.size(); ++v) {
         const r::ResolvedCullView rv = r::resolve_cull_view(views[v], cascades, &receiver);
@@ -278,9 +288,10 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
             // Solid survivors, then (R9.4.2) the casters fading out over
             // their caster distance's last metres, both at LOD 0.
             const std::uint32_t submeshes = dr.command_count / 2;
-            const std::uint32_t kept = cmd[(v * commands + dr.first_command) * 5 + 1];
-            const std::uint32_t faded =
-                cmd[(v * commands + dr.first_command + submeshes) * 5 + 1];
+            const bool solid_drawn = cnt[(v * 2 + d) * 2] > 0U;
+            const bool fading_drawn = cnt[(v * 2 + d) * 2 + 1] > 0U;
+            const std::uint32_t kept = survivors(v, d, dr.first_command, 0);
+            const std::uint32_t faded = survivors(v, d, dr.first_command + submeshes, 1);
             ASSERT_LE(kept + faded, dr.instance_count);
             if (dr.shadow_distance <= 0.0F || !rv.shadow) EXPECT_EQ(faded, 0U);
             std::vector<std::uint32_t> gpu;
@@ -312,28 +323,39 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
             }
             // Each submesh's solid command: its index range, the
             // survivors, the bucket start (twice the draw's first
-            // instance); empty draws are zeroed and the draw count skips
-            // them. The fading half likewise, after the solid bucket.
+            // instance). An empty half has a draw count of 0; without draw
+            // counts (lavapipe) every command is drawn, so its commands are
+            // zeroed, while with them they are never read and are left as
+            // they were (#390). The fading half likewise, after the solid
+            // bucket.
+            const bool zeroed = !culler->uses_draw_count();
             for (std::uint32_t c = 0; c < submeshes; ++c) {
                 const std::size_t at = (v * commands + dr.first_command + c) * 5;
                 const asset::SubMesh& sm = culled.draws[d].mesh->submeshes[c];
-                EXPECT_EQ(cmd[at + 0], kept > 0 ? sm.index_count : 0U);
-                EXPECT_EQ(cmd[at + 1], kept);
-                EXPECT_EQ(cmd[at + 2], kept > 0 ? sm.index_offset : 0U);
-                EXPECT_EQ(cmd[at + 3], 0U);
-                EXPECT_EQ(cmd[at + 4], kept > 0 ? 2 * dr.first_instance : 0U);
+                if (solid_drawn || zeroed) {
+                    EXPECT_EQ(cmd[at + 0], kept > 0 ? sm.index_count : 0U);
+                    EXPECT_EQ(cmd[at + 1], kept);
+                    EXPECT_EQ(cmd[at + 2], kept > 0 ? sm.index_offset : 0U);
+                    EXPECT_EQ(cmd[at + 3], 0U);
+                    EXPECT_EQ(cmd[at + 4], kept > 0 ? 2 * dr.first_instance : 0U);
+                }
                 const std::size_t fading = (v * commands + dr.first_command + submeshes + c) * 5;
-                EXPECT_EQ(cmd[fading + 1], faded);
-                if (faded > 0) EXPECT_EQ(cmd[fading + 4], 2 * dr.first_instance + kept);
+                if (fading_drawn || zeroed) EXPECT_EQ(cmd[fading + 1], faded);
+                if (fading_drawn) EXPECT_EQ(cmd[fading + 4], 2 * dr.first_instance + kept);
             }
-            EXPECT_EQ(cnt[(v * 2 + d) * 2], kept > 0 ? submeshes : 0U);
-            EXPECT_EQ(cnt[(v * 2 + d) * 2 + 1], faded > 0 ? submeshes : 0U);
+            // A half is drawn with all its submeshes or not at all, and a
+            // drawn half is never empty.
+            EXPECT_EQ(cnt[(v * 2 + d) * 2], solid_drawn ? submeshes : 0U);
+            EXPECT_EQ(cnt[(v * 2 + d) * 2 + 1], fading_drawn ? submeshes : 0U);
+            EXPECT_EQ(solid_drawn, kept > 0U);
+            EXPECT_EQ(fading_drawn, faded > 0U);
         }
     }
     EXPECT_GT(compared, views.size() * n * 9 / 10);
     // The views really cull: the camera keeps a fraction, keep-all all.
     const auto kept_in = [&](std::size_t v) {
-        return cmd[(v * commands) * 5 + 1] + cmd[(v * commands + draws[1].first_command) * 5 + 1];
+        return survivors(v, 0, draws[0].first_command, 0) +
+               survivors(v, 1, draws[1].first_command, 0);
     };
     EXPECT_LT(kept_in(0), n / 2);
     EXPECT_LT(kept_in(1), n / 2);
