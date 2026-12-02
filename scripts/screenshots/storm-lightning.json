@@ -1,0 +1,17 @@
+{
+  "order": 3000,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_SCENE": "assets/scenes/storm.json",
+    "QUAT_STRIKE": "30:3"
+  },
+  "caption": "Storm (R13.2): downpour in a gale, haze and far rain sheets, a lightning bolt and its flash (seed 3, frame 30)",
+  "notes": [
+    "Precipitation (R13.2), third-person camera behind a capsule character.",
+    "storm-lightning forces a strike on its last frame (QUAT_STRIKE=<frame>:<seed>)",
+    "so the capture shows the bolt and its flash."
+  ]
+}

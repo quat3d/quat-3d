@@ -222,6 +222,9 @@ encode_image_ktx2(std::span<const std::byte> rgba, std::uint32_t width, std::uin
     ktxBasisParams params{};
     params.structSize = sizeof(params);
     params.uastc = codec == BasisCodec::uastc ? KTX_TRUE : KTX_FALSE;
+    // The encoded bytes do not depend on the thread count: the `ktx` overlay
+    // port fixes Basis Universal's work splits (0009), so cooks match on
+    // every machine (Ktx2EncodeThreads tests).
     params.threadCount =
         options.threads != 0 ? options.threads : std::max(std::thread::hardware_concurrency(), 1U);
     params.compressionLevel = KTX_ETC1S_DEFAULT_COMPRESSION_LEVEL;

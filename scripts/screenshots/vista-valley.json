@@ -1,0 +1,19 @@
+{
+  "order": 4100,
+  "frames": 260,
+  "timeout": 1200,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_DEMO": "vista",
+    "QUAT_CAMERA": "vista-valley",
+    "QUAT_WINDOW_SIZE": "1280x720"
+  },
+  "caption": "Vista terrain (R27): from the valley floor toward the range",
+  "shard": 2,
+  "notes": [
+    "R27.1 vista terrain: a 3x3 window of 8 km tiles from one world solve",
+    "(stream power, CPU worker, ~4 s) and GPU erosion blocks and",
+    "compositions, time-sliced: the window completes by frame ~200 on",
+    "lavapipe (~0.8 s a frame, 4 cores)."
+  ]
+}

@@ -2,20 +2,24 @@
 """Run engine_tests' GPU suite on a real GPU on Modal (default: one NVIDIA L4).
 
 The bundle (engine_tests + cooked/ + the tracked tree, scripts/pack-gpu-tests.sh)
-comes from CI's linux-gpu-tests-<attempt> artifact or a local tarball. Before
-anything is launched, this month's workspace spend plus the run's worst-case
-cost must stay under --budget-usd. The app is ephemeral: nothing is deployed,
-kept warm or scheduled, and no volume is created.
+comes from CI's linux-gpu-tests-<attempt> artifact of one of this repository's
+own branches, never a fork's, or from a local tarball. Before anything is
+launched, the cost guard in gpu_guard.py must pass: this billing month's
+spend plus this run's worst case stays under --budget-usd, and no other Modal
+app is running. The app is ephemeral: nothing is deployed, kept warm or
+scheduled, and no volume is created.
 
 Usage (docs/DEVELOPMENT.md, "Real GPU on Modal"):
     python3 tools/modal/gpu_tests.py --branch feat/x          # newest CI bundle
     python3 tools/modal/gpu_tests.py --run-id 123 --dry-run   # budget check only
-    python3 tools/modal/gpu_tests.py --spend                  # this month's spend
+    python3 tools/modal/gpu_tests.py --spend                  # this billing month's spend
 """
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import fcntl
 import json
 import os
 import pathlib
@@ -62,7 +66,10 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
         except (OSError, _subprocess.TimeoutExpired) as e:
             return f"$ {' '.join(cmd)}: {e}"
 
-    with _tarfile.open("/bundle/gpu-tests.tar") as tf:
+    # The bundle is mounted (add_local_file without copy) and only ever
+    # opened for reading; the report records whether the mount is writable.
+    bundle_writable = _os.access("/bundle/gpu-tests.tar", _os.W_OK)
+    with _tarfile.open("/bundle/gpu-tests.tar", "r:") as tf:
         member = tf.extractfile("gpu-tests-bundle.json")
         if member is None:
             return {"error": "bundle has no gpu-tests-bundle.json"}
@@ -71,7 +78,10 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
         root.mkdir(parents=True, exist_ok=True)
         tf.extractall(root, filter="data")
     tests = root / manifest["tests"]
-    env = dict(_os.environ, QUAT_REQUIRE_GPU="1", QUAT_TEST_PROGRESS="1")
+    # No Modal credentials or ids for the code under test (defence in depth;
+    # the function also runs with restrict_modal_access and no network).
+    env = {k: v for k, v in _os.environ.items() if not k.startswith("MODAL_")}
+    env.update(QUAT_REQUIRE_GPU="1", QUAT_TEST_PROGRESS="1")
     if validation:
         env["QUAT_VALIDATION"] = "1"
     diagnostics = "\n".join([
@@ -94,6 +104,7 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
         out, err, code, timed_out = e.stdout or b"", e.stderr or b"", None, True
     return {
         "sha": manifest.get("sha"),
+        "bundle_writable": bundle_writable,
         "command": " ".join(cmd),
         "diagnostics": diagnostics,
         "stdout": out.decode(errors="replace"),
@@ -129,13 +140,21 @@ def fetch_bundle(args) -> pathlib.Path:
         for run in runs.get("workflow_runs", []):
             listing = gh_json(f"repos/{REPO}/actions/runs/{run['id']}/artifacts?per_page=100")
             try:
-                chosen = guard.pick_artifact(listing.get("artifacts", []), None, branch)
-                break
-            except guard.GuardError:
+                candidate = guard.pick_artifact(listing.get("artifacts", []), None, branch)
+                jobs = gh_json(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")
+                guard.check_run_provenance(run, jobs.get("jobs", []), candidate)
+            except guard.GuardError as e:
+                print(f"skipping run {run['id']}: {e}")
                 continue
+            chosen = candidate
+            break
         if chosen is None:
             raise guard.GuardError(f"no {guard.ARTIFACT_PREFIX}* artifact in the last 10 CI "
                                    f"runs of {branch}")
+    run_id = (chosen.get("workflow_run") or {}).get("id")
+    jobs = gh_json(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100")
+    guard.check_run_provenance(gh_json(f"repos/{REPO}/actions/runs/{run_id}"),
+                               jobs.get("jobs", []), chosen)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     tar = CACHE_DIR / f"{chosen['id']}.tar"
     run = chosen.get("workflow_run") or {}
@@ -158,27 +177,76 @@ def fetch_bundle(args) -> pathlib.Path:
     return tar
 
 
-def month_spend(workspace) -> Decimal:
-    start, end = guard.month_bounds(dt.datetime.now(dt.timezone.utc))
-    rows = workspace.billing.report(start=start, end=end, resolution="d")
-    return guard.total_cost(dict(row.items()) for row in rows)
+def month_spend(workspace) -> tuple[Decimal, int]:
+    """Billing-report total over the spend window (gpu_guard.report_windows)
+    and its row count."""
+    total, rows = Decimal(0), 0
+    for start, end in guard.report_windows(dt.datetime.now(dt.timezone.utc)):
+        items = [dict(row.items()) for row in
+                 workspace.billing.report(start=start, end=end, resolution="d")]
+        total += guard.total_cost(items)
+        rows += len(items)
+    return total, rows
 
 
-def running_apps(attempts: int = 6) -> list[dict]:
-    """Apps not yet stopped, after giving a just-finished one ~30 s to stop.
-    Any deployed app counts: this workflow never deploys."""
-    leftovers: list[dict] = []
+def list_apps() -> list[dict]:
+    """`modal app list`; any failure refuses the run."""
+    r = subprocess.run(["modal", "app", "list", "--json", "--limit", "0"], capture_output=True,
+                       text=True, check=False)
+    if r.returncode != 0:
+        raise guard.GuardError(f"modal app list failed: {r.stderr.strip()}")
+    try:
+        apps = json.loads(r.stdout)
+    except json.JSONDecodeError as e:
+        raise guard.GuardError(f"modal app list: unparseable output ({e})") from e
+    if not isinstance(apps, list) or not all(isinstance(a, dict) for a in apps):
+        raise guard.GuardError("modal app list: unexpected output")
+    return apps
+
+
+def apps_still_running(attempts: int = 6) -> list[dict]:
+    """Apps not yet stopped after a run, giving a just-finished one ~30 s."""
+    busy: list[dict] = []
     for i in range(attempts):
-        r = subprocess.run(["modal", "app", "list", "--json"], capture_output=True, text=True,
-                           check=False)
-        if r.returncode != 0:
-            return [{"description": "?", "state": f"modal app list failed: {r.stderr.strip()}"}]
-        leftovers = [a for a in json.loads(r.stdout) if a.get("state") != "stopped"]
-        if not leftovers:
+        try:
+            busy = [a for a in list_apps() if a.get("state") != "stopped"]
+        except guard.GuardError as e:
+            return [{"description": str(e)}]
+        if not busy:
             return []
         if i + 1 < attempts:
             time.sleep(5)
-    return leftovers
+    return busy
+
+
+@contextlib.contextmanager
+def ledger():
+    """This machine's launch ledger (JSON lines under CACHE_DIR), locked for
+    the whole check-and-launch so two runs here can't both pass on the same
+    spend. Yields (entries, append)."""
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    path = CACHE_DIR / "ledger.jsonl"
+    with (CACHE_DIR / "ledger.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            entries = []
+            if path.is_file():
+                for line in path.read_text().splitlines():
+                    if line.strip():
+                        try:
+                            entries.append(json.loads(line))
+                        except json.JSONDecodeError as e:
+                            raise guard.GuardError(f"{path}: unreadable line ({e})") from e
+
+            def append(entry: dict) -> None:
+                with path.open("a") as f:
+                    f.write(json.dumps(entry) + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+
+            yield entries, append
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def launch(args, bundle: pathlib.Path) -> dict:
@@ -202,9 +270,14 @@ def launch(args, bundle: pathlib.Path) -> dict:
         .add_local_file(bundle, REMOTE_BUNDLE)
     )
     app = modal.App(APP_NAME)
+    cores = guard.DEFAULT_CPU_CORES
+    mib = guard.DEFAULT_MEMORY_GIB * 1024
+    # (request, limit) tuples: the container can't use (or be billed for)
+    # more than the estimate assumes.
     fn = app.function(image=image, gpu=args.gpu, timeout=args.timeout,
-                      cpu=guard.DEFAULT_CPU_CORES, memory=guard.DEFAULT_MEMORY_GIB * 1024,
+                      cpu=(cores, cores), memory=(mib, mib),
                       max_containers=1, retries=0, single_use_containers=True,
+                      restrict_modal_access=True, block_network=True,
                       serialized=True, name="run_suite")(run_suite)
     with modal.enable_output(), app.run():
         return fn.remote(args.filter, not args.no_validation, args.timeout)
@@ -221,7 +294,7 @@ def report(result: dict) -> int:
         print(result["stderr"])
     summary = guard.summarize_gtest(result["stdout"] + "\n" + result["stderr"])
     print("=== summary ===")
-    print(f"bundle sha: {result['sha']}")
+    print(f"bundle sha: {result['sha']} (mount {'WRITABLE' if result['bundle_writable'] else 'read-only'})")
     print(f"command: {result['command']}")
     print(f"exit: {result['returncode']}{' (timed out)' if result['timed_out'] else ''}; "
           f"tests {result['test_seconds']} s, container {result['container_seconds']} s")
@@ -237,9 +310,11 @@ def main(argv: list[str]) -> int:
         import modal
 
         workspace = modal.Workspace.from_context()
-        spend = month_spend(workspace)
+        reported, rows = month_spend(workspace)
         if args.spend:
-            print(f"this month's spend: ${spend:.6f}")
+            start = guard.month_window_start(dt.datetime.now(dt.timezone.utc))
+            print(f"spend since {start:%Y-%m-%d} (billing report, pre-credit, lags): "
+                  f"${reported:.6f} of the ${guard.MONTHLY_ALLOWANCE_USD} monthly allowance")
             return 0
         bundle = fetch_bundle(args)
         try:
@@ -250,22 +325,39 @@ def main(argv: list[str]) -> int:
         rates = guard.rates_for(args.gpu, table)
         estimate = guard.estimate_usd(rates, args.timeout, guard.DEFAULT_CPU_CORES,
                                       guard.DEFAULT_MEMORY_GIB)
+        # Another session may have run any GPU (--allow-gpu): price the lag
+        # at the dearest one known.
+        gpus = {*guard.FALLBACK_GPU_HOUR_USD, args.gpu}
+        dearest = max(guard.hourly_usd(guard.rates_for(g, table), guard.DEFAULT_CPU_CORES,
+                                       guard.DEFAULT_MEMORY_GIB) for g in gpus)
         print(f"rates ({rates.source}): GPU {args.gpu} ${rates.gpu_hour}/h, "
               f"CPU ${rates.cpu_core_hour}/core-h, memory ${rates.mem_gib_hour}/GiB-h")
-        print(guard.check_budget(spend, estimate, args.budget_usd))
+        with ledger() as (entries, append):
+            now = dt.datetime.now(dt.timezone.utc)
+            apps = list_apps()
+            guard.check_no_running_apps(apps)
+            guard.check_report_plausible(rows, apps, now)
+            pending = guard.ledger_pending(entries, now)
+            lag = guard.lag_allowance(apps, now, dearest)
+            spend = reported + pending + lag
+            print(f"this month's spend: reported ${reported:.4f} + "
+                  f"recent launches here ${pending:.4f} + report-lag allowance ${lag:.4f}")
+            print(guard.check_budget(spend, estimate, args.budget_usd))
+            if args.dry_run:
+                return 0
+            append({"started_at": now.isoformat(), "gpu": args.gpu, "timeout_s": args.timeout,
+                    "worst_case_usd": str(estimate)})
     except guard.GuardError as e:
         print(f"gpu_tests: {e}", file=sys.stderr)
         return 2
-    if args.dry_run:
-        return 0
     status = report(launch(args, bundle))
-    leftovers = running_apps()
+    leftovers = apps_still_running()
     if leftovers:
         print(f"WARNING: Modal apps still running: {leftovers}", file=sys.stderr)
         status = status or 1
     else:
         print("modal app list: nothing running")
-    print(f"spend before this run: ${spend:.6f} (the billing report lags; "
+    print(f"reported spend before this run: ${reported:.6f} (the report lags; "
           "re-check with --spend in a few minutes)")
     return status
 

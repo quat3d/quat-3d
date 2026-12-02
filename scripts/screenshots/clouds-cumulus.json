@@ -1,0 +1,21 @@
+{
+  "order": 1600,
+  "frames": 40,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_SCENE": "assets/scenes/sky_clouds.json",
+    "QUAT_WEATHER": "cumulus"
+  },
+  "caption": "Clouds v2: a cumulus field",
+  "checks": [
+    {
+      "args": "--min-cloud-form 4.7",
+      "why": "#316 review: the fair-weather cumulus keep their self-shadowed form (mean 9x9 interior luma std at 640 wide: master 17056b44 5.21; 3.92 at bc316292, whose diffusion lit the shaded sides like the lit ones)."
+    }
+  ],
+  "notes": [
+    "Volumetric clouds v2 (R13.4) under the weather presets (QUAT_WEATHER), a",
+    "sky-facing camera over a small terrain tile; the sunset row uses the",
+    "world clock (Paris, June solstice, 21:35, sun 2.5 deg up in the north-west)."
+  ]
+}

@@ -133,7 +133,8 @@ TEST(GpuWeatherSceneIo, WeatherRoundTripsThroughSceneFiles) {
     const auto path = std::filesystem::temp_directory_path() / "quat_weather_scene.json";
     ASSERT_OK(s::save_scene(scene, path));
     s::Scene loaded;
-    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path()}));
     std::filesystem::remove(path);
 
     const entt::entity le = w::find_weather(loaded.registry());

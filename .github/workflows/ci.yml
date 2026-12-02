@@ -285,10 +285,15 @@ jobs:
 
       # engine_tests + the tree it reads, for a real-GPU run on Modal
       # (scripts/pack-gpu-tests.sh, tools/modal/gpu_tests.py). Pull-request
-      # tier only; the full tier packs it in linux-tests.
+      # tier only; the full tier packs it in linux-tests. Never for a fork's
+      # PR: the runner executes the bundle under the owner's Modal account
+      # (it also refuses fork runs itself).
       - name: Pack engine_tests for a real-GPU run
         id: pack-gpu-tests
-        if: steps.build.outcome == 'success' && env.CI_FULL != 'true'
+        if: >-
+          steps.build.outcome == 'success' && env.CI_FULL != 'true' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
         run: scripts/pack-gpu-tests.sh "$RUNNER_TEMP/gpu-tests.tar"
 
       - name: Upload engine_tests for a real-GPU run
@@ -298,6 +303,7 @@ jobs:
           name: linux-gpu-tests-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gpu-tests.tar
           retention-days: 3
+          compression-level: 1
 
       # Pull-request tier only; the full tier tests in linux-tests.
       - name: Tests (CPU, GPU smoke subset on lavapipe, validation layer)
@@ -512,10 +518,13 @@ jobs:
           QUAT_VALIDATION: 1
         run: scripts/ci-linux-tests.sh
 
-      # As in linux-build (pull-request tier).
+      # As in linux-build (pull-request tier), forks excluded.
       - name: Pack engine_tests for a real-GPU run
         id: pack-gpu-tests
-        if: steps.build.outcome == 'success'
+        if: >-
+          steps.build.outcome == 'success' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
         run: scripts/pack-gpu-tests.sh "$RUNNER_TEMP/gpu-tests.tar"
 
       - name: Upload engine_tests for a real-GPU run
@@ -525,6 +534,7 @@ jobs:
           name: linux-gpu-tests-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gpu-tests.tar
           retention-days: 3
+          compression-level: 1
 
       - name: sccache stats
         if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
@@ -688,8 +698,8 @@ jobs:
   # rendered by linux-build's `game` (the linux-game artifact). The full tier
   # starts them once linux-build has built the game alone, while linux-tests
   # and linux-noeditor still run, and splits the scene table into three
-  # shards (SHARD=K/3; the lists are in ci-screenshots.sh, balanced on render
-  # times). A render-affecting PR renders it in one, after linux-build's
+  # shards (SHARD=K/3; a row file in scripts/screenshots/ names its shard,
+  # balanced on render times). A render-affecting PR renders it in one, after linux-build's
   # tests, as before. Runs on a pull request only when it changes something
   # a capture can show (the changes job's `render`) or carries ci:full: the
   # orchestrator diffs those PRs' published renders before merging.

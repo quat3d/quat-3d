@@ -2,9 +2,7 @@
 
 #include <cstdio>
 #include <fstream>
-#include <limits>
 #include <optional>
-#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -13,9 +11,9 @@
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
-#include "engine/core/utf8_path.hpp"
 #include "engine/asset/asset_manager.hpp"
 #include "engine/core/json_fields.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
@@ -24,6 +22,7 @@
 #include "engine/scene/render_settings_json.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_changes.hpp"
+#include "scene/scene_io_refs.hpp"
 
 namespace engine::scene {
 
@@ -31,7 +30,12 @@ namespace {
 
 using nlohmann::json;
 
-constexpr int k_scene_version = 2;
+using scene_io_detail::confine_gltf_references;
+using scene_io_detail::drop_gltf_references;
+using scene_io_detail::FileEntity;
+using scene_io_detail::gltf_key;
+using scene_io_detail::k_scene_version;
+using scene_io_detail::read_entities;
 
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{std::move(what)});
@@ -59,85 +63,14 @@ constexpr int k_scene_version = 2;
     return key == "name" || key == "parent" || key == "mesh" || key == "model_node";
 }
 
-struct MeshRef {
-    std::string mesh_key;
-    std::string material_key;
-    std::string gltf;
-    int         node = -1; // glTF node that instanced the mesh (absent in older files)
-};
-
 // Harvest key for a glTF-instanced primitive's skin: the mesh key alone is
 // shared by every node instancing the mesh (audit C12).
 [[nodiscard]] std::string skin_key(const std::string& mesh_key, int node) {
     return mesh_key + "@node" + std::to_string(node);
 }
 
-// The glTF node an entity was spawned from (absent in files saved before
-// #302, whose animators sit on skinned primitives).
-struct ModelRef {
-    std::string gltf;
-    int         node = -1; // -1: the group entity of a model with several roots
-    bool        model_root = false;
-};
-
 [[nodiscard]] std::string node_key(const std::string& gltf, int node) {
     return gltf + "@node" + std::to_string(node);
-}
-
-// Validated view of one file entity (before anything touches a scene).
-struct FileEntity {
-    std::string             name;
-    int                     parent = -1;
-    std::optional<MeshRef>  mesh;
-    std::optional<ModelRef> model;
-    const json*             object = nullptr;
-};
-
-[[nodiscard]] std::expected<std::vector<FileEntity>, core::Error> read_entities(const json& root) {
-    core::JsonFields top(root, "scene", /*strict=*/false);
-    int version = 1;
-    top.integer("version", version, 1, 1000);
-    const json* list = top.raw("entities");
-    if (auto ok = top.finish(); !ok) return std::unexpected(ok.error());
-    if (version > k_scene_version) {
-        std::fprintf(stderr, "[scene] file version %d is newer than %d; loading what is known\n",
-                     version, k_scene_version);
-    }
-    if (list == nullptr || !list->is_array()) return fail("scene: missing \"entities\" array");
-
-    std::vector<FileEntity> out;
-    out.reserve(list->size());
-    for (std::size_t i = 0; i < list->size(); ++i) {
-        const json& je = (*list)[i];
-        const std::string where = "entities[" + std::to_string(i) + "]";
-        core::JsonFields f(je, where, /*strict=*/false);
-        FileEntity fe;
-        fe.object = &je;
-        f.string("name", fe.name, 1024);
-        f.integer("parent", fe.parent, -1, static_cast<std::int64_t>(list->size()) - 1);
-        if (const json* m = f.raw("mesh")) {
-            core::JsonFields mf(*m, where + ".mesh", /*strict=*/false);
-            MeshRef ref;
-            mf.string("mesh_key", ref.mesh_key, 4096).string("material_key", ref.material_key, 4096);
-            mf.string("gltf", ref.gltf, 4096);
-            mf.integer("node", ref.node, -1, std::numeric_limits<int>::max());
-            if (auto ok = mf.finish(); !ok) return std::unexpected(ok.error());
-            fe.mesh = std::move(ref);
-        }
-        if (const json* mn = f.raw("model_node")) {
-            core::JsonFields nf(*mn, where + ".model_node", /*strict=*/false);
-            ModelRef ref;
-            nf.string("gltf", ref.gltf, 4096);
-            nf.integer("node", ref.node, -1, std::numeric_limits<int>::max());
-            nf.boolean("model_root", ref.model_root);
-            if (auto ok = nf.finish(); !ok) return std::unexpected(ok.error());
-            if (!ref.gltf.empty()) fe.model = std::move(ref);
-        }
-        if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
-        if (fe.parent == static_cast<int>(i)) return fail(where + ".parent: an entity cannot parent itself");
-        out.push_back(std::move(fe));
-    }
-    return out;
 }
 
 } // namespace
@@ -220,7 +153,12 @@ std::expected<void, core::Error> save_scene(const Scene& scene, const std::files
 std::expected<void, core::Error>
 load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& allocator,
            const rhi::TransferContext& transfer, asset::AssetManager& assets,
-           renderer::RenderSettings* render_settings, SceneEnvironment* environment) {
+           const SceneLoadOptions& options) {
+    if (options.project_root.empty()) {
+        return fail("load_scene: '" + core::path_to_utf8(path) + "': no project root given");
+    }
+    renderer::RenderSettings* const render_settings = options.render_settings;
+    SceneEnvironment* const environment = options.environment;
     // Loading replaces the scene: readers re-read it (A11.2).
     if (auto* log = change_log(scene.registry())) log->scene_loaded();
     std::ifstream in(path);
@@ -284,14 +222,15 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
         }
     }
 
+    // Every glTF the file names must lie in the project (the file is
+    // untrusted): a reference that does not loses its entity's mesh / model
+    // node, with a warning naming the entity and the field.
+    auto gltf_files = confine_gltf_references(*file_entities, options.project_root, path,
+                                              options.warnings);
+
     // Pre-load every referenced glTF: instantiating into a scratch scene fills
     // the AssetManager cache with the exact keys the entities reference; the
     // scratch entities are discarded with the scratch scene.
-    std::set<std::string> gltf_paths;
-    for (const FileEntity& fe : *file_entities) {
-        if (fe.mesh && !fe.mesh->gltf.empty()) gltf_paths.insert(fe.mesh->gltf);
-        if (fe.model) gltf_paths.insert(fe.model->gltf);
-    }
     // The scene file does not persist SkinnedMesh/Animator (asset handles are
     // not serializable) or a node's rest pose; harvest them from the scratch
     // instantiation instead, skins keyed by (primitive mesh key, instancing
@@ -311,11 +250,17 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     std::unordered_map<std::string, NodeRef> node_by_key;
     std::unordered_map<std::string, Animator> model_animator; // per glTF
     std::unordered_map<std::string, MorphWeights> morph_by_node; // file defaults, keyed as skins
-    for (const std::string& p : gltf_paths) {
+    for (const auto& [p, file] : gltf_files) {
         Scene scratch;
-        if (auto roots = GltfLoader::instantiate(p, allocator, transfer, assets, scratch);
+        if (auto roots = GltfLoader::instantiate(file, gltf_key(p), options.project_root,
+                                                 allocator, transfer, assets, scratch);
             !roots) {
-            return fail("load_scene: glTF '" + p + "' failed: " + roots.error().message);
+            // E.g. one of its own buffer / image URIs escapes the project:
+            // only the entities that use this glTF lose it.
+            drop_gltf_references(*file_entities, p,
+                                 "the glTF failed to load: " + roots.error().message, path,
+                                 options.warnings);
+            continue;
         }
         for (auto [se, ssrc, sskin] :
              scratch.registry().view<MeshSource, SkinnedMesh>().each()) {
@@ -514,7 +459,9 @@ run_scene_io_self_test(rhi::GpuAllocator& allocator, const rhi::TransferContext&
         std::filesystem::temp_directory_path() / "quat3d_scene_io_test.json";
     if (auto s = save_scene(scene, file); !s) return std::unexpected(s.error());
 
-    if (auto l = load_scene(scene, file, allocator, transfer, assets); !l) {
+    if (auto l = load_scene(scene, file, allocator, transfer, assets,
+                            {.project_root = file.parent_path()});
+        !l) {
         return std::unexpected(l.error());
     }
     std::error_code ec;

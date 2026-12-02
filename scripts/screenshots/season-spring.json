@@ -1,0 +1,33 @@
+{
+  "order": 3400,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_DEMO": "mountain",
+    "QUAT_WINDOW_SIZE": "960x540",
+    "QUAT_TIME": "2026-06-21T11:00:00+02:00",
+    "QUAT_LATLON": "48.8566,2.3522",
+    "QUAT_TIME_SCALE": "0",
+    "QUAT_SEASON": "spring",
+    "QUAT_SEASON_SEED": "29"
+  },
+  "caption": "Seasons: mid-spring (5 May; sun 43° up, south-east) under an overcast sky: fresh green grass and leaves, wet ground and puddles after rain",
+  "checks": [
+    {
+      "args": "--standing-water 0.0,0.80,0.36,0.98,0.25",
+      "why": "Rain water stands in the foreground hollow and the grass gives way to it (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it (76% reflecting #316's overcast deck)."
+    }
+  ],
+  "notes": [
+    "Seasons (R25.1): the same mountain forest at 11:00 in Paris in the middle",
+    "of each season, held (QUAT_SEASON), with weather seed 29: the season",
+    "writes the clock's date (sun height, day length) and drives the weather,",
+    "and five simulated minutes of a 12-minute day are lived through first so",
+    "the surfaces show it. R25.2 turns the deciduous trees and the grass with",
+    "the season; snow masks on objects are R25.3.",
+    "The sky draws WeatherState's cloud cover (R13.4), and falling rain and",
+    "snow are drawn (R13.2) whenever the season's weather has them. The",
+    "captions name the date and sun height the season drove, the vegetation,",
+    "what falls, and the ground's wetness and snow."
+  ]
+}

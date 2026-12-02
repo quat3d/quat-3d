@@ -104,6 +104,7 @@ tool_groups! {
     physics_tools,
     profile_tools,
     project_tools,
+    query_tools,
     scatter_tools,
     scene_tools,
     script_tools,

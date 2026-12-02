@@ -164,8 +164,11 @@ struct RemoteBridge::Impl {
     std::expected<std::vector<entt::entity>, Error> spawn_model(const std::filesystem::path& path) {
         std::expected<std::vector<entt::entity>, Error> roots = fail("not loaded");
         auto ctx = with_upload([&](const engine::rhi::TransferContext& transfer) {
-            roots = engine::scene::GltfLoader::instantiate(path, *t.allocator, transfer, *t.assets,
-                                                           *t.scene);
+            // The model's external files may come from anywhere in the
+            // project, not beyond it (#363).
+            roots = engine::scene::GltfLoader::instantiate(
+                path, engine::core::path_to_generic_utf8(path), t.project_root, *t.allocator,
+                transfer, *t.assets, *t.scene);
         });
         if (!ctx) return std::unexpected(ctx.error());
         if (roots) {
@@ -244,16 +247,20 @@ struct RemoteBridge::Impl {
         return {};
     }
 
-    std::expected<void, Error> load_scene(const std::filesystem::path& path) {
+    std::expected<std::vector<std::string>, Error> load_scene(const std::filesystem::path& path) {
         if (is_playing()) return fail("stop play mode first (sim.stop)");
         std::expected<void, Error> loaded = fail("not loaded");
         engine::scene::SceneEnvironment environment;
+        std::vector<std::string> warnings;
         auto ctx = with_upload([&](const engine::rhi::TransferContext& transfer) {
             loaded = engine::scene::load_scene(*t.scene, path, *t.allocator, transfer, *t.assets,
-                                               t.render_settings, &environment);
+                                               {.project_root = t.project_root,
+                                                .render_settings = t.render_settings,
+                                                .environment = &environment,
+                                                .warnings = &warnings});
         });
-        if (!ctx) return ctx;
-        if (!loaded) return loaded;
+        if (!ctx) return std::unexpected(ctx.error());
+        if (!loaded) return std::unexpected(loaded.error());
         // The file's HDRI (R21); a failed load is reported by environment.get.
         if (t.set_hdri) (void)t.set_hdri(environment.hdri);
         // Rebind the loop's cached entities to the new scene.
@@ -263,7 +270,7 @@ struct RemoteBridge::Impl {
 #endif
         if (t.reset_temporal) t.reset_temporal();
         std::fprintf(stderr, "[remote] loaded scene %s\n", engine::core::path_to_utf8(path).c_str());
-        return {};
+        return warnings;
     }
 
     std::expected<std::size_t, Error> nav_bake() {

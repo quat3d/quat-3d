@@ -1,0 +1,15 @@
+{
+  "order": 800,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_TIME": "2026-06-21T13:52:00+02:00",
+    "QUAT_LATLON": "48.8566,2.3522",
+    "QUAT_TIME_SCALE": "0"
+  },
+  "caption": "World clock: Paris, June solstice, solar noon (sun 64.6° up, south)",
+  "notes": [
+    "World clock (R22.1): Paris on the 2026 June solstice, the clock frozen.",
+    "Sunrise 05:47, solar noon 13:52, sunset 21:58 local (UTC+2)."
+  ]
+}
