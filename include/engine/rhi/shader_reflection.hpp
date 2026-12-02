@@ -35,8 +35,11 @@ struct DescriptorBinding {
 
 // Result of parsing a Slang `-reflection-json` file: entry points plus the
 // resource interface (push constants + descriptor bindings) the pipeline layout
-// is derived from. Stage visibility is reported as VK_SHADER_STAGE_ALL since the
-// global reflection does not attribute resources to individual stages.
+// is derived from. A ParameterBlock<T> contributes T's resources (and an
+// implicit uniform buffer named after the block when T has plain data), in
+// the set Slang gave the block. Stage visibility is reported as
+// VK_SHADER_STAGE_ALL since the global reflection does not attribute
+// resources to individual stages (spirv_entry_point_resources does).
 struct ShaderReflection {
     std::vector<EntryPoint>        entry_points;
     std::vector<PushConstantRange> push_constant_ranges;
@@ -58,13 +61,15 @@ struct BindingRequest {
 
 // Derives a pass's descriptor-set layout from reflection instead of
 // hard-coded indices: each request is looked up by name and must be a
-// set-0 binding of the requested type. Returns the bindings in request order
-// with `stages` set (ready for DescriptorSetLayout::create; `.binding` is the
-// index to write each descriptor at). The error names the shader parameter
-// that is missing, in another set, or of another type.
+// binding of the requested type in set `set`. Returns the bindings in
+// request order with `stages` set (ready for DescriptorSetLayout::create;
+// `.binding` is the index to write each descriptor at). The error names the
+// shader parameter that is missing, in another set, or of another type.
+// Members of a ParameterBlock are named `g_block.member` (as the SPIR-V
+// names them); the block's set is that of any member.
 [[nodiscard]] std::expected<std::vector<DescriptorBinding>, core::Error>
 reflected_bindings(const ShaderReflection& reflection, std::span<const BindingRequest> requests,
-                   VkShaderStageFlags stages);
+                   VkShaderStageFlags stages, std::uint32_t set = 0);
 
 // Whether a recompiled shader (`updated`) still fits the pipeline layout that
 // was built for `baseline` (shader hot reload keeps the layout; ROADMAP R2):
