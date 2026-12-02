@@ -510,7 +510,7 @@ demand (`workflow_dispatch`):
 | Job | Runner | Preset | Tests |
 |---|---|---|---|
 | `linux` (+ `linux-build`, `linux-tests`, `linux-noeditor`, `linux-shots`, `linux-screenshots`) | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree), whose build runs the GPU suite on classic descriptor sets; screenshots, capture checks, determinism render. Parallel jobs on the full tier; `linux` sums them up (below) |
-| `windows` | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer |
+| `windows` (+ `windows-shards`) | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer; the full tier splits the GPU suite over three jobs (GoogleTest sharding); `windows` sums them up |
 | `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate |
 | `rust` | ubuntu-24.04 | — | `tools/quat-mcp` fmt, clippy, tests |
 
@@ -519,13 +519,20 @@ demand (`workflow_dispatch`):
 Not every run does all of that. The `changes` job decides, and the four
 required jobs (`Linux (clang + libc++, lavapipe)`, `Windows (MSVC,
 lavapipe)`, `macOS (Apple clang, MoltenVK)`, `quat-mcp (Rust fmt, clippy,
-tests)`) always keep their names. On Windows, macOS and quat-mcp the tiers
-are step conditions inside the job.
+tests)`) always keep their names. On macOS and quat-mcp the tiers are step
+conditions inside the job. On Windows the tier also sets the number of
+`windows-shards` jobs: three on the full tier, each running a third of the
+GPU suite (`GTEST_TOTAL_SHARDS` / `GTEST_SHARD_INDEX`, 1500 s per shard, the
+duration logged as a notice); one on a pull request, which runs no GPU suite.
+Shard 1 also runs the CPU tests and the SDK check. Unsharded, the GPU step
+took 894-1776 s and reached its 1800 s limit as runner speed varied (#405's
+merge-queue run). `tests/scripts/ci_windows_shards_test.py` checks this
+structure, and that the required names stay plain job names.
 
 | | Pull request | Merge queue, push to master, manual run, PR labelled `ci:full` |
 |---|---|---|
 | Linux | build; every test without a GPU label; the GPU smoke subset (`gpu-smoke`); the no-editor build; screenshots + capture checks **only if the PR can change a frame** | build; every test, including the whole GPU suite; the no-editor build; screenshots, capture checks, determinism render |
-| Windows | build; CPU tests; SDK | + GPU tests on lavapipe |
+| Windows | build; CPU tests; SDK (one job) | + GPU tests on lavapipe, in three shard jobs |
 | macOS | build; CPU tests; SDK; MSL check, **only if the PR touches something macOS-specific** | + the informational MoltenVK GPU runs (always) |
 | quat-mcp | **only if the PR changes something quat-mcp reads** | always |
 | Publish screenshots | when the Linux job rendered (same-repository PRs only) | pushes only |
@@ -596,7 +603,9 @@ there, and a timeout drops it from the queue every time.
 | `linux-screenshots` | 0.2 | 0.3 | 0.7 | — | 15 |
 | `linux` | 0.1 | 0.1 | 0.1 | — | 10 |
 | `publish-screenshots` | 0.7 | 1.1 | 1.2 | — | 15 (push-race retries) |
-| `windows` | 29.4 | 55.7 | 66.7 | 57 | 115 |
+| `windows` (before sharding: one job) | 29.4 | 55.7 | 66.7 | 57 | 115 |
+| `windows-shards`, one of three (full tier) | — | — | — | 57 | 115 |
+| `windows` (aggregate) | — | — | — | — | 10 |
 | `macos` | 14.4 | 24.8 | 29.1 | ~45–55 (est.) | 70 |
 | `rust` | 2.4 | 3.3 | 3.8 | — | 10 |
 

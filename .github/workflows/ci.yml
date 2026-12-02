@@ -1149,12 +1149,26 @@ jobs:
           BASE_REPO_ID: ${{ github.event.repository.id }}
         run: scripts/ci-publish-screenshots.sh screenshots
 
-  windows:
-    name: Windows (MSVC, lavapipe)
+  # Windows build + tests. The full tier splits the GPU suite over three
+  # jobs with GoogleTest sharding (GTEST_TOTAL_SHARDS / GTEST_SHARD_INDEX):
+  # unsharded it took 894-1776 s on lavapipe + validation (merge-queue runs
+  # 46929344830..46978220423) and hit its 1800 s timeout as runner speed
+  # varies about 2x. Each shard builds for itself, as linux-tests does
+  # (sccache: ~12-18 min); shard 1 also runs the CPU tests and the SDK check
+  # and saves vcpkg's cache. The pull-request tier runs one job and no GPU
+  # suite. The required check `Windows (MSVC, lavapipe)` is the `windows`
+  # job below, which needs every shard.
+  windows-shards:
+    name: Windows ${{ matrix.shard }}/${{ strategy.job-total }} (MSVC, lavapipe)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-2022
-    timeout-minutes: 115   # p95 56 min; cold vcpkg measured 57 min
+    timeout-minutes: 115   # unsharded p95 56 min; cold vcpkg measured 57 min
+    strategy:
+      # Every shard runs its tests whatever another shard does.
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.full != 'false' && '[1, 2, 3]' || '[1]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1195,8 +1209,9 @@ jobs:
           echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
           if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
 
+      # Shard 1 only: the shards build the same tree, and one save per key.
       - name: Save vcpkg binary cache
-        if: always() && steps.vcpkg-new.outputs.new == 'true'
+        if: always() && steps.vcpkg-new.outputs.new == 'true' && matrix.shard == 1
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.vcpkg-archives
@@ -1216,6 +1231,7 @@ jobs:
       # QUAT_TEST_PROGRESS: each test's name on stderr as it starts, so a crash
       # names its test; a hang is ended by the per-test watchdog (#361).
       - name: Tests (CPU)
+        if: matrix.shard == 1
         env:
           GTEST_BRIEF: 1
           QUAT_TEST_PROGRESS: 1
@@ -1230,31 +1246,70 @@ jobs:
         # QUAT_TEST_TIMEOUT: per-test watchdog limit (#361). On master
         # (job 143028601995) this step's stderr was silent for at most 342 s,
         # which bounds any single GPU test here; 700 s is over twice that.
+        # GoogleTest runs every SHARDS-th test of the Gpu* filter from
+        # SHARD - 1; ctest passes the variables through. A shard's whole run
+        # has 1500 s, about 2.5x a third of the slowest unsharded run, and
+        # its duration is logged as a notice.
         env:
           GTEST_BRIEF: 1
           QUAT_TEST_PROGRESS: 1
           QUAT_TEST_TIMEOUT: 700
           QUAT_VALIDATION: 1
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
         run: |
+          $env:GTEST_TOTAL_SHARDS = $env:SHARDS
+          $env:GTEST_SHARD_INDEX = [int]$env:SHARD - 1
           vulkaninfoSDK --summary
-          ctest --test-dir build/windows-release -R '^engine_tests_gpu$' -V --timeout 1800
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          ctest --test-dir build/windows-release -R '^engine_tests_gpu$' -V --timeout 1500
+          $code = $LASTEXITCODE
+          $seconds = [int]$clock.Elapsed.TotalSeconds
+          Write-Output "::notice title=Windows GPU shard ${env:SHARD}/${env:SHARDS}::${seconds} s (ctest exit ${code})"
+          exit $code
 
       # Engine SDK (P8): install into a fresh prefix, then build and test
       # examples/sdk-consumer and the public headers against it alone.
       - name: SDK (install + consumer)
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.build.outcome == 'success' && matrix.shard == 1
         run: ctest --test-dir build/windows-release -L sdk --output-on-failure
 
       - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-logs
+          name: windows-logs-${{ matrix.shard }}
           path: |
             build/windows-release/vcpkg-manifest-install.log
             build/windows-release/Testing/Temporary/LastTest.log
             build/windows-release/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: ignore
+
+  # The required check `Windows (MSVC, lavapipe)`: every Windows shard ran
+  # and passed (or none was needed: a docs-only change).
+  windows:
+    name: Windows (MSVC, lavapipe)
+    needs: [changes, windows-shards]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Check the Windows jobs
+        env:
+          CODE: ${{ needs.changes.outputs.code != 'false' }}
+          SHARDS: ${{ needs.windows-shards.result }}
+        run: |
+          if [ "$CODE" = true ]; then
+            if [ "$SHARDS" = success ]; then echo "windows-shards: success"; exit 0; fi
+            echo "::error title=Windows::windows-shards: $SHARDS (expected to run and pass)"
+            exit 1
+          fi
+          if [ "$SHARDS" = skipped ] || [ "$SHARDS" = success ]; then
+            echo "windows-shards: $SHARDS (not needed for this run)"; exit 0
+          fi
+          echo "::error title=Windows::windows-shards: $SHARDS"
+          exit 1
 
   # On a pull request the macOS job runs only when the PR touches something
   # that builds or behaves differently on macOS (`macos`, scripts/ci-changes.sh)
