@@ -568,6 +568,61 @@ screenshot, clouds, glTF spawn, play/stop, save/load, nav bake, and the
 debugging services: log, clock, physics world, navmesh) return
 `unavailable` when the engine runs without it (e.g. in tests).
 
+## Viewport picking (A14.1)
+
+`render.pick {x, y}` says what the view shows at a viewport point (issue
+#333). `x` and `y` are fractions of the view, origin top-left: the view
+`render.screenshot` captures without a camera. The method is deferred: the
+reply comes when the next rendered frame's readback lands, a few frames
+later.
+
+| Method | Params | Result |
+|---|---|---|
+| `render.pick` | `{x, y}` in [0, 1] | `{hit: false}` or `{hit: true, kind: "mesh" \| "instance" \| "terrain", entity, name, instance?, point, normal, distance}` |
+
+How it works (`engine/renderer/pick.hpp`, `pick_pass.hpp`):
+
+- **Scope:** on a frame with a pending pick, the opaque geometry is redrawn
+  into a pick target covering only the picked pixel. The projection is the
+  camera's, unjittered and cropped to that pixel (`pick_view_proj`). Each
+  program's pick entry point writes an R32 id, the surface normal and the
+  eye-space depth (the clip position's `w`).
+- **Precision:** the point is placed on the pixel's ray at that eye-space
+  depth, in double precision on the CPU. Unprojecting a D32 depth through a
+  float inverse is off by decimetres far from the origin (0.4 m at 50 m with
+  the camera at (4000, 250, -3000)); this stays within a centimetre there.
+  An orthographic view, whose `w` is constant, unprojects the depth, which
+  is linear and exact there.
+- **Coverage matches the frame:** the pass reuses the GBuffer's programs,
+  instances, GPU cull, levels of detail, alpha tests (hashed alpha included)
+  and LOD crossfade.
+  - A cut-out leaf is not hit.
+  - A skinned mesh is hit where its skinned vertices are.
+  - The terrain is drawn from the frame's own CDLOD selection.
+- **Ids:** an id is an instance of the frame's instanced draw list. The list
+  carries an owner per instance (`InstancedDrawList::owners`: the entity,
+  and the placement of an `instanced_mesh`). The terrain has a reserved id.
+- **Cost:** frames without a pending pick add nothing: no pass, and no owner
+  list (`batch_draws(…, with_owners)` records owners only on pick frames).
+  The pick pipelines are created on the first pick, so players that never
+  pick never build them. A pick frame adds one 1x1 draw of the visible
+  instances, and nothing waits on the GPU.
+- **Not pickable:** grass blades and the ocean surface (the pick goes
+  through them), and translucent (blended) materials.
+- **Screenshot frames:** a frame rendered from a screenshot's own camera
+  never answers a pick; the next frame does.
+- **Rectangles:** the pass already takes a rectangular region of up to
+  `pick_max_extent` pixels per side. `distinct_pick_ids` reduces such a
+  readback to the visible instances, which is G21.1's occlusion-aware box
+  selection. Only the point form is exposed over remote for now.
+- **Errors:** without a renderer, `render.pick` returns `unavailable`. At
+  most 16 picks can wait at once; beyond that the call fails with `failed`.
+  A pick no frame answers within 5 s fails with `failed`, saying why: the
+  view draws no frames (window minimised or hidden), or the renderer is
+  stalled. A pick pipeline that cannot be created fails that pick.
+- **Not yet:** the `camera` parameter (picking through another camera) is
+  refused for now; picks use the view.
+
 ## Entity queries (A14.2)
 
 `scene.query` finds entities by component set, field values and position

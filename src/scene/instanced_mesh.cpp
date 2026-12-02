@@ -149,11 +149,13 @@ std::size_t append_instanced_draws(const entt::registry& registry,
         float                                lod_bias = 0.0F;
         std::vector<renderer::InstanceData>  instances;
         std::vector<renderer::InstanceMotion> motion;
+        std::vector<renderer::PickOwner>      owners;
     };
     std::vector<Bucket> buckets;
     std::vector<int>    part_bucket; // per part of the current entity; -1 = not drawn here
     const Planes planes = frustum_planes(cull_view_proj);
     const bool with_motion = out.motion.size() == out.instances.size();
+    const bool with_owners = out.with_owners && out.owners.size() == out.instances.size();
 
     for (auto [e, transform, mesh, parts] :
          registry.view<const Transform, const InstancedMesh, const InstancedMeshParts>().each()) {
@@ -178,7 +180,7 @@ std::size_t append_instanced_draws(const entt::registry& registry,
                        b.lod_bias == lod_bias;
             });
             if (it == buckets.end()) {
-                buckets.push_back(Bucket{m, mat, shadow_distance, lod_bias, {}, {}});
+                buckets.push_back(Bucket{m, mat, shadow_distance, lod_bias, {}, {}, {}});
                 it = buckets.end() - 1;
             }
             part_bucket[i] = static_cast<int>(it - buckets.begin());
@@ -218,6 +220,10 @@ std::size_t append_instanced_draws(const entt::registry& registry,
                     b.motion.push_back(renderer::make_instance_motion(prev_world * placement *
                                                                       parts.parts[i].local));
                 }
+                if (with_owners) {
+                    // render.pick reports the entity and the placement.
+                    b.owners.push_back({entt::to_integral(e), static_cast<std::uint32_t>(index)});
+                }
             }
         });
     }
@@ -234,6 +240,7 @@ std::size_t append_instanced_draws(const entt::registry& registry,
         draw.instance_count = static_cast<std::uint32_t>(b.instances.size());
         out.instances.insert(out.instances.end(), b.instances.begin(), b.instances.end());
         out.motion.insert(out.motion.end(), b.motion.begin(), b.motion.end());
+        out.owners.insert(out.owners.end(), b.owners.begin(), b.owners.end());
         out.draws.push_back(draw);
         appended += b.instances.size();
     }
@@ -274,8 +281,8 @@ FrameDrawLists build_frame_draw_lists(const entt::registry& registry,
                                       const glm::mat4& camera_view_proj,
                                       const glm::mat4& shadow_cull_view_proj,
                                       renderer::MotionHistory* opaque_motion,
-                                      renderer::LodSlots* lod_slots) {
-    FrameDrawLists lists{renderer::batch_draws(opaque_items), renderer::batch_draws(shadow_items)};
+                                      renderer::LodSlots* lod_slots, bool pick_owners) {
+    FrameDrawLists lists{renderer::batch_draws(opaque_items, pick_owners), renderer::batch_draws(shadow_items)};
     append_instanced_draws(registry, shadow_cull_view_proj, InstancedPass::shadow, lists.shadow,
                            nullptr, lod_slots);
     append_instanced_draws(registry, camera_view_proj, InstancedPass::opaque, lists.opaque,

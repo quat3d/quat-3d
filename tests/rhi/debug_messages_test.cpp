@@ -38,13 +38,13 @@ struct Received {
 
 // Sends a message through the instance's messengers, as the layer would.
 void submit(VkInstance instance, VkDebugUtilsMessageSeverityFlagBitsEXT severity,
-            const char* message) {
+            const char* message, const char* message_id = "quat-test") {
     const auto submit_message = reinterpret_cast<PFN_vkSubmitDebugUtilsMessageEXT>(
         vkGetInstanceProcAddr(instance, "vkSubmitDebugUtilsMessageEXT"));
     ASSERT_NE(submit_message, nullptr);
     VkDebugUtilsMessengerCallbackDataEXT data{};
     data.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT;
-    data.pMessageIdName = "quat-test";
+    data.pMessageIdName = message_id;
     data.pMessage = message;
     submit_message(instance, severity, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &data);
 }
@@ -94,6 +94,38 @@ TEST(GpuDeviceDebugMessages, SinkReceivesMessagesAcrossMoves) {
     EXPECT_EQ(received[1].severity, DebugMessageSeverity::warning);
     EXPECT_EQ(received[1].message, "quat-test-warning");
     EXPECT_EQ(received[2].message, "quat-test-moved");
+}
+
+// Newer validation layers (1.4.321 on Windows CI) leave the VUID out of
+// pMessage and pass it only as pMessageIdName; the sink still sees it, in
+// front, so a filter on "SYNC-HAZARD" works on every layer version. Text that
+// already names its ID (older layers) is passed unchanged.
+TEST(GpuDeviceDebugMessages, SinkMessageNamesTheMessageId) {
+    QUAT_REQUIRE_GPU(g);
+    (void)g;
+    if (!validation_layer_installed()) {
+        GTEST_SKIP() << "VK_LAYER_KHRONOS_validation is not installed";
+    }
+    std::vector<std::string> received;
+    auto device = engine::rhi::Device::create({
+        .enable_validation = true,
+        .application_name = "engine_tests_debug_messages",
+        .on_debug_message =
+            [&received](DebugMessageSeverity, std::string_view message) {
+                if (message.find("quat-id-") != std::string_view::npos) {
+                    received.emplace_back(message);
+                }
+            },
+    });
+    ASSERT_OK(device);
+    submit(device->instance(), VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT,
+           "vkCmdFillBuffer(): WRITE_AFTER_WRITE hazard detected.", "quat-id-SYNC-HAZARD");
+    submit(device->instance(), VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT,
+           "Validation Error: [ quat-id-VUID-x ] boom", "quat-id-VUID-x");
+    ASSERT_EQ(received.size(), 2U);
+    EXPECT_EQ(received[0],
+              "[ quat-id-SYNC-HAZARD ] vkCmdFillBuffer(): WRITE_AFTER_WRITE hazard detected.");
+    EXPECT_EQ(received[1], "Validation Error: [ quat-id-VUID-x ] boom");
 }
 
 } // namespace
