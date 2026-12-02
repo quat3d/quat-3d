@@ -65,6 +65,6 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float3 corner = lo + float3(col.x, y, col.y) * vs;
         float3 surface = float3(centre.x, hc, centre.y);
         voxel_accumulate(g_accum, v, int3(col.x, y, col.y), v.terrain_albedo.rgb, n,
-                         float3(0.0, 0.0, 0.0), (surface - corner) * v.voxel.y, n);
+                         float3(0.0, 0.0, 0.0), (surface - corner) * v.voxel.y);
     }
 }
