@@ -1860,20 +1860,24 @@ are integrated per triangle (Kerner 2015): hydrostatic pressure (exact
 Archimedes on calm water; `volume_scale` multiplies it), pressure drag on
 faces moving into the water (`pressure_drag`, a drag coefficient, default 1)
 and suction on faces moving away (`suction_drag`, default 0.5), viscous skin
-friction from the ITTC 1957 line (`skin_friction` multiplies it), heave added
-mass (`added_mass` times the displaced mass, default 0.5), and implicit
+friction from the ITTC 1957 line (`skin_friction` multiplies it), added mass
+(`added_mass` times the displaced mass, default 0.5; the physics solver
+carries it each tick, isotropically, so contacts, joints and loads on deck
+move hull and water together while the weight stays m g), and implicit
 `linear_drag` / `angular_drag` (1/s at full submersion, scaled by the
 submerged fraction; default 1). Everything runs on the CPU reference in a
 fixed order, so runs are deterministic. `ocean.buoyancy` reports the result.
-R16.1 scene files still load: their `drag` is read as `linear_drag` and
-`samples` (1..8) is accepted and ignored; neither is written back.
+R16.1 scene files still load: without a `hull`, their `samples` / `drag`
+keys mark them as R16.1, so they float their `half_extents` box
+(`hull: "box"`) as before; `drag` is read as `linear_drag` and `samples`
+(1..8) is accepted and ignored; neither is written back.
 
 | Method | Params | Result |
 |---|---|---|
 | `ocean.get` | `{}` | ocean fields + `in_scene`, `entity`, `sea_level`, `time_s` (the wave clock; repeats every 256 s), `effective_wind_speed`, `effective_wind_dir_deg`, `significant_height_m`, `peak_period_s` |
 | `ocean.set` | any ocean field, plus `sea_level` (world y) | `ocean.get` result; creates the ocean; all or nothing |
 | `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
-| `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force`, and the `force` / `torque` applied (N, N m, world; added mass included). Fails without a `buoyancy` component |
+| `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force`, `added_mass_kg`, and the `force` / `torque` the water applied (N, N m, world). Fails without a `buoyancy` component |
 
 ## Crash reports (ROADMAP A14.2)
 

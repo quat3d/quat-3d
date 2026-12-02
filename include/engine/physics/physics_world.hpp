@@ -257,6 +257,9 @@ public:
     [[nodiscard]] std::vector<ActiveContact> contacts_of(std::uint32_t owner) const;
     // Fixed steps simulated since create(), and the simulated seconds they make.
     [[nodiscard]] std::uint64_t step_count() const;
+    // Unique per world created in this process (never 0): body handles start
+    // over in a new world, so caches keyed on a body also key on this.
+    [[nodiscard]] std::uint64_t instance_id() const;
     [[nodiscard]] double        simulated_time() const;
 
     // ---- Body control (A10.1 remote, G7 scripts) ------------------------------
@@ -317,6 +320,16 @@ public:
     void set_restitution(std::uint32_t body, float restitution);
     void set_gravity_factor(std::uint32_t body, float factor);
     void set_damping(std::uint32_t body, float linear, float angular);
+    // Fluid added mass (R16.2 buoyancy) for the next fixed step only, so call
+    // it from the step hook: the body's mass and inertia rise by the factor
+    // (m + kg) / m and its gravity factor drops by m / (m + kg), so its
+    // weight stays m g while every force, contact and joint impulse of that
+    // step moves the body and the water it entrains, (m + kg) a = F. The
+    // scaling is isotropic. The body's own mass properties come back right
+    // after the step, so body_state() between steps reports them, and a body
+    // nobody renews it for returns to them by itself. A second call before
+    // the step replaces the first; kg <= 0 sets nothing.
+    void set_added_mass(std::uint32_t body, float kg);
     // Wakes a body up, or puts it to sleep.
     void set_awake(std::uint32_t body, bool awake);
 

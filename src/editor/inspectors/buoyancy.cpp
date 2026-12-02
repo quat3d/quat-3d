@@ -65,7 +65,7 @@ struct ComponentInspector<scene::Buoyancy> {
         (void)ui::prop_float("Skin friction", b.skin_friction, {.speed = 0.01F, .min = 0.0F, .max = 10.0F},
                              {.reset = d.skin_friction, .tooltip = "Multiplier on the ITTC 1957 friction line"});
         (void)ui::prop_float("Added mass", b.added_mass, {.speed = 0.01F, .min = 0.0F, .max = 2.0F},
-                             {.reset = d.added_mass, .tooltip = "Heave added mass, times the displaced mass"});
+                             {.reset = d.added_mass, .tooltip = "Water the hull drags along, times the displaced mass"});
         (void)ui::prop_float("Linear drag", b.linear_drag,
                              {.speed = 0.01F, .min = 0.0F, .max = 50.0F, .format = "%.2f /s"},
                              {.reset = d.linear_drag, .tooltip = "Velocity damping when fully submerged"});

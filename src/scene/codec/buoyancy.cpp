@@ -50,6 +50,9 @@ std::expected<void, core::Error> register_buoyancy(ComponentRegistry& registry) 
     codec.apply = [](entt::registry& r, entt::entity e, const json& v, bool strict)
         -> std::expected<void, core::Error> {
         return merge<Buoyancy>(r, e, v, "buoyancy", strict, [](JsonFields& f, Buoyancy& b) {
+            // An R16.1 scene (its encoder always wrote `samples` and `drag`)
+            // floated the box `half_extents`, independent of the collider.
+            if (!f.has("hull") && (f.has("samples") || f.has("drag"))) b.hull = BuoyancyHull::box;
             f.enumeration("hull", b.hull, k_hulls);
             f.vec3("half_extents", b.half_extents);
             if (f.has("half_extents") && (b.half_extents.x <= 0.0F || b.half_extents.y <= 0.0F ||

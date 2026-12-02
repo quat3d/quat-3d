@@ -80,9 +80,12 @@ struct Ocean {
 //    coefficient), suction on faces moving away (`suction_drag`), and
 //    viscous skin friction along the hull (ITTC 1957 line, x
 //    `skin_friction`);
-//  - heave added mass: the water a heaving hull drags along, `added_mass`
-//    times the displaced mass (0.5 is a deeply submerged sphere's exact
-//    value), so the hull's vertical motion is (m + m_a) a = F;
+//  - added mass: the water a moving hull drags along, `added_mass` times
+//    the displaced mass (0.5 is a deeply submerged sphere's exact value),
+//    carried by the physics solver for each tick (PhysicsWorld::
+//    set_added_mass) so every force on the body, contacts and joints
+//    included, moves body and water together: (m + m_a) a = F. It is
+//    isotropic (heave's value in every direction);
 //  - linear and angular drag (1/s at full submersion, in proportion to the
 //    submerged fraction), applied implicitly: the wave radiation damping
 //    the pressure terms leave out, and stable at any setting.
@@ -97,7 +100,7 @@ struct Buoyancy {
     float        pressure_drag = 1.0F; // drag coefficient of advancing faces, 0..10
     float        suction_drag = 0.5F;  // of receding faces, 0..10
     float        skin_friction = 1.0F; // x ITTC 1957 friction, 0..10
-    float        added_mass = 0.5F;    // heave added mass / displaced mass, 0..2
+    float        added_mass = 0.5F;    // added mass / displaced mass, 0..2
     float        linear_drag = 1.0F;   // 1/s when fully submerged, 0..50
     float        angular_drag = 1.0F;  // 1/s when fully submerged, 0..50
 };
@@ -109,6 +112,7 @@ struct BuoyancyRuntime {
     // What `hull` was built from: the physics body (a rebuilt body re-reads
     // the entity's scale, as its shape did) and the authored hull fields.
     struct Key {
+        std::uint64_t world = 0; // PhysicsWorld::instance_id(): handles restart per world
         std::uint32_t body = 0xFFFFFFFFU;
         BuoyancyHull  kind = BuoyancyHull::collider;
         glm::vec3     half_extents{0.0F};
@@ -119,9 +123,10 @@ struct BuoyancyRuntime {
     };
     Key             key;
     bool            built = false;
-    water::HullForces forces; // the hull integral at the last tick (before added mass)
+    water::HullForces forces; // the hull integral at the last tick
     glm::vec3       applied_force{0.0F};  // what reached the body, N
     glm::vec3       applied_torque{0.0F}; // N m
+    float           added_mass = 0.0F;    // kg the solver carried that tick
     std::uint64_t   step = 0;             // PhysicsWorld::step_count() then
 };
 

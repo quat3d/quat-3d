@@ -128,9 +128,22 @@ TEST(BuoyancyCodec, RoundTripsAndValidates) {
                                  true));
     EXPECT_FLOAT_EQ(r.get<s::Buoyancy>(old).linear_drag, 2.5F);
     EXPECT_FLOAT_EQ(r.get<s::Buoyancy>(old).volume_scale, 0.8F);
+    // ... and it floated its authored box, not the collider.
+    EXPECT_EQ(r.get<s::Buoyancy>(old).hull, s::BuoyancyHull::box);
+    EXPECT_EQ(r.get<s::Buoyancy>(old).half_extents, glm::vec3(2.0F, 0.5F, 6.0F));
     const json old_back = s::encode_components(r, old)["buoyancy"];
     EXPECT_FALSE(old_back.contains("samples"));
     EXPECT_FALSE(old_back.contains("drag"));
+    EXPECT_EQ(old_back["hull"], "box");
+    EXPECT_EQ(old_back["half_extents"], json({2.0, 0.5, 6.0}));
+    const entt::entity again = r.create();
+    ASSERT_OK(s::apply_component(r, again, "buoyancy", old_back, true));
+    EXPECT_EQ(r.get<s::Buoyancy>(again).hull, s::BuoyancyHull::box);
+    EXPECT_EQ(r.get<s::Buoyancy>(again).half_extents, glm::vec3(2.0F, 0.5F, 6.0F));
+    // An explicit hull wins over the legacy keys.
+    const entt::entity both = r.create();
+    ASSERT_OK(s::apply_component(r, both, "buoyancy", {{"hull", "collider"}, {"drag", 1.0}}, true));
+    EXPECT_EQ(r.get<s::Buoyancy>(both).hull, s::BuoyancyHull::collider);
     EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"samples", 9}}, true));
 }
 

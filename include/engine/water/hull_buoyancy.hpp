@@ -30,7 +30,8 @@
 //       quadratic term, with the fall-off exponent f = 0.5; his linear term
 //       is left to the body's implicit linear drag, and his slamming force
 //       to R16.3);
-//     - viscous skin friction along the face, 0.5 rho C_F |v_t| v_t A, with
+//     - viscous skin friction along the face, 0.5 rho C_F |v|^2 A along the
+//       tangential flow (Kerner's v_f = |v| u_t), with
 //       C_F from the ITTC 1957 model-ship correlation line,
 //       C_F = 0.075 / (log10 Rn - 2)^2, Rn = V L / nu.
 //     An explicit quadratic drag can overshoot on a light body in one tick,

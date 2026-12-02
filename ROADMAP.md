@@ -507,7 +507,8 @@ JSON-RPC over loopback TCP to the engine.
     CPU reference: hulls from the collider (or a box) clipped at the
     per-vertex waterline, the exact hydrostatic integral per submerged
     triangle with its centre of pressure, pressure / suction drag and ITTC
-    1957 skin friction, implicit heave added mass and linear / angular drag;
+    1957 skin friction, added mass carried by the solver (loads on deck
+    float at the right draft) and implicit linear / angular drag;
     `ocean.buoyancy` (remote, Lua, MCP), an inspector readout and an
     `ocean-buoyancy` screenshot row.
   - [ ] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'

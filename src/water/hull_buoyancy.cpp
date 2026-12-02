@@ -73,8 +73,11 @@ void integrate(const WetVertex& v0, const WetVertex& v1, const WetVertex& v2, co
     } else if (cos_theta < 0.0F) { // drawing away from it: suction
         f += (t.half_rho * t.suction_drag * speed2 * area * std::sqrt(-cos_theta)) * n;
     }
-    const glm::vec3 vt = v - vn * n; // along the face: skin friction
-    f -= (t.half_rho * t.friction * area * glm::length(vt)) * vt;
+    // Skin friction: Kerner turns the whole flow speed along the face,
+    // v_f = |v| u_t (u_t the tangential direction), F = 0.5 rho C_F A |v_f| v_f.
+    const glm::vec3 vt = v - vn * n;
+    const float vt_len = glm::length(vt);
+    if (vt_len > 1e-6F * speed) f -= (t.half_rho * t.friction * area * speed2 / vt_len) * vt;
     s.drag_force += f;
     s.drag_torque += glm::cross(c, f);
 }

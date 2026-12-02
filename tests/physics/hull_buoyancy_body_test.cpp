@@ -1,7 +1,9 @@
 // Hull buoyancy on rigid bodies (ROADMAP R16.2): the heave period matches
-// the analytic one with and without added mass, a sphere floats at its
-// analytic draft, the hull follows the collider or an explicit box, the
-// runtime reports what the water does, and extreme hulls never go NaN.
+// the analytic one with and without added mass, a loaded hull (a constant
+// load or a crate on deck) floats at the Archimedes draft of hull plus load
+// whatever its added mass, a sphere floats at its analytic draft, the hull
+// follows the collider or an explicit box, the runtime reports what the
+// water does, and extreme hulls never go NaN.
 
 #include <cmath>
 #include <numbers>
@@ -115,6 +117,50 @@ TEST(HullBuoyancy, HeavePeriodMatchesTheAnalyticPeriodWithAddedMass) {
         const float want = 2.0F * std::numbers::pi_v<float> * std::sqrt(1000.0F * (1.0F + ca) / k);
         EXPECT_NEAR(heave_period(ca), want, 0.01F * want) << "C_a " << ca;
     }
+}
+
+// Review of #452: added mass first rescaled only the forces known before
+// the step (water and gravity), so a load on the hull (contacts, joints,
+// add_force) was carried as if (1 + m_a / M) times heavier: a 1000 kg hull
+// with 500 kg on it at C_a = 0.5 floated 0.49 m deep instead of 0.37 m. The
+// solver now carries the added mass: equilibrium is Archimedes' for hull
+// plus load.
+TEST(HullBuoyancy, LoadedHullFloatsAtTheArchimedesDraftOfHullAndLoad) {
+    const float want_y = 0.5F - 1500.0F / (k_rho * 4.0F); // 2 x 2 m footprint
+    for (const float ca : {0.5F, 1.5F}) {
+        // A constant 500 kg load, pressing down through add_force.
+        Pool p;
+        p.add_ocean(0.0F, 0.0F);
+        const entt::entity box = p.add_body(glm::vec3(0.0F, want_y, 0.0F), s::ColliderShape::box,
+                                            glm::vec3(1.0F, 0.5F, 1.0F), 1000.0F);
+        auto& b = p.registry.get<s::Buoyancy>(box);
+        b.added_mass = ca;
+        b.linear_drag = 10.0F;
+        b.angular_drag = 10.0F;
+        p.frames(1);
+        p.world->add_force(p.registry.get<s::RigidBody>(box).body, glm::vec3(0.0F, -500.0F * k_g, 0.0F),
+                           PhysicsWorld::max_force_duration);
+        p.frames(120 * 8);
+        EXPECT_NEAR(p.state(box).position.y, want_y, 0.004F) << "C_a " << ca;
+        // Between steps the body reports its own mass and gravity factor.
+        EXPECT_FLOAT_EQ(p.state(box).mass, 1000.0F);
+        EXPECT_FLOAT_EQ(p.state(box).gravity_factor, 1.0F);
+        EXPECT_NEAR(p.registry.get<s::BuoyancyRuntime>(box).added_mass, ca * 1500.0F, 0.01F * ca * 1500.0F);
+    }
+    // A 500 kg crate resting on deck (a contact, not a force).
+    Pool p;
+    p.add_ocean(0.0F, 0.0F);
+    const entt::entity raft = p.add_body(glm::vec3(0.0F, want_y, 0.0F), s::ColliderShape::box,
+                                         glm::vec3(1.0F, 0.5F, 1.0F), 1000.0F);
+    auto& b = p.registry.get<s::Buoyancy>(raft);
+    b.linear_drag = 10.0F;
+    b.angular_drag = 10.0F;
+    const entt::entity crate = p.place(glm::vec3(0.0F, want_y + 0.5F + 0.25F, 0.0F));
+    p.registry.emplace<s::Collider>(crate, s::ColliderShape::box, glm::vec3(0.5F, 0.25F, 0.5F), glm::vec3(0.0F));
+    p.registry.emplace<s::RigidBody>(crate).mass = 500.0F;
+    p.frames(120 * 8);
+    EXPECT_NEAR(p.state(raft).position.y, want_y, 0.004F);
+    EXPECT_NEAR(p.state(crate).position.y, p.state(raft).position.y + 0.75F, 0.01F); // still on deck
 }
 
 TEST(HullBuoyancy, SphereFloatsAtItsAnalyticDraft) {

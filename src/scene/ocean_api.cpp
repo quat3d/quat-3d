@@ -155,6 +155,7 @@ std::expected<Json, core::Error> buoyancy_report(const entt::registry& r, entt::
     out["centre_of_buoyancy"] = vec(f.centre_of_buoyancy);
     out["hydrostatic_force"] = vec(f.hydrostatic_force);
     out["drag_force"] = vec(f.drag_force);
+    out["added_mass_kg"] = rt->added_mass;
     out["force"] = vec(rt->applied_force);
     out["torque"] = vec(rt->applied_torque);
     return out;

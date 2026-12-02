@@ -73,10 +73,12 @@ HullSource hull_source(const entt::registry& r, entt::entity e, const Buoyancy& 
 // as physics_system bakes it into the shape at creation. Re-reading it every
 // tick would rebuild the hull whenever the transform written back from the
 // body rounds its scale differently, which depends on the frame rate.
-const water::HullMesh* ensure_hull(entt::registry& r, entt::entity e, const Buoyancy& b, std::uint32_t body) {
+const water::HullMesh* ensure_hull(entt::registry& r, entt::entity e, const Buoyancy& b, std::uint32_t body,
+                                   std::uint64_t world) {
     const float res = std::clamp(b.resolution_m, 0.02F, 50.0F);
     const auto* col = r.try_get<Collider>(e);
     BuoyancyRuntime::Key key;
+    key.world = world;
     key.body = body;
     key.kind = b.hull;
     key.half_extents = b.hull == BuoyancyHull::box ? b.half_extents : glm::vec3(0.0F);
@@ -117,11 +119,16 @@ void float_bodies(entt::registry& r, physics::PhysicsWorld& world, const Ocean& 
     const water::HullWater water{std::max(ocean.density_kg_m3, 0.0F), std::max(-gravity.y, 0.0F),
                                  k_kinematic_viscosity};
     water::HullScratch& scratch = ort.hull_scratch;
+    // A body whose Buoyancy was removed keeps no hull.
+    {
+        auto orphans = r.view<BuoyancyRuntime>(entt::exclude<Buoyancy>);
+        r.remove<BuoyancyRuntime>(orphans.begin(), orphans.end());
+    }
     for (auto [e, b, rb] : r.view<const Buoyancy, const RigidBody>().each()) {
         if (rb.body == physics::PhysicsWorld::invalid_body || !world.is_dynamic(rb.body)) continue;
         const std::optional<physics::PhysicsWorld::BodyState> st = world.body_state(rb.body);
         if (!st || !(st->mass > 0.0F)) continue;
-        const water::HullMesh* hull = ensure_hull(r, e, b, rb.body);
+        const water::HullMesh* hull = ensure_hull(r, e, b, rb.body, world.instance_id());
         if (hull == nullptr || hull->indices.empty()) continue;
         // The wave height over every hull vertex (one tick's snapshot).
         water::hull_offsets(*hull, st->rotation, scratch);
@@ -145,20 +152,23 @@ void float_bodies(entt::registry& r, physics::PhysicsWorld& world, const Ocean& 
         rt.forces = f;
         rt.applied_force = glm::vec3(0.0F);
         rt.applied_torque = glm::vec3(0.0F);
+        rt.added_mass = 0.0F;
         rt.step = world.step_count();
         // Next tick samples around here: the body moves a little in one tick.
         regions.push_back({glm::vec2(st->position.x, st->position.z),
                            hull->radius + glm::length(st->linear_velocity) * step_dt});
         if (!f.valid) continue;
-        glm::vec3 force = f.hydrostatic_force + f.drag_force;
+        const glm::vec3 force = f.hydrostatic_force + f.drag_force;
         const glm::vec3 torque = f.hydrostatic_torque + f.drag_torque;
-        // Heave added mass: the net vertical force accelerates the body and
-        // the water it entrains, (m + m_a) a = F. Rescaling the force (not
-        // feeding back last tick's acceleration) is unconditionally stable.
+        // Added mass: the water the hull drags along, carried by the solver
+        // for this step, so every force on the body (contacts, joints, loads
+        // on deck as well as the water's) moves body and water together,
+        // (m + m_a) a = F, while its weight stays m g. A force rescale could
+        // only see the forces known here and floated loaded hulls too deep.
         const float added = std::max(b.added_mass, 0.0F) * water.density * f.submerged_volume;
         if (added > 0.0F) {
-            const float net = force.y + st->mass * st->gravity_factor * gravity.y;
-            force.y -= net * (added / (st->mass + added));
+            world.set_added_mass(rb.body, added);
+            rt.added_mass = added;
         }
         // Linear and angular drag, implicit (v / (1 + c dt) never overshoots).
         const float wet = f.submerged_fraction * step_dt;

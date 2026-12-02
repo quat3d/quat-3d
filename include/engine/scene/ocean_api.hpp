@@ -39,8 +39,9 @@ class Scene;
 // physics tick (R16.2): `simulated` (false until a tick floated it), `step`,
 // `hull` {triangles, vertices, volume_m3, area_m2, length_m},
 // `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`,
-// `centre_of_buoyancy` (world), `hydrostatic_force`, `drag_force`, and the
-// `force` / `torque` applied to the body (added mass included). Fails when
+// `centre_of_buoyancy` (world), `hydrostatic_force`, `drag_force`,
+// `added_mass_kg` (what the solver carried that tick) and the `force` /
+// `torque` applied to the body. Fails when
 // `e` has no buoyancy component.
 [[nodiscard]] std::expected<nlohmann::json, core::Error> buoyancy_report(const entt::registry& registry,
                                                                          entt::entity e);
