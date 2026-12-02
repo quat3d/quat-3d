@@ -21,6 +21,7 @@ param_groups! {
     animation,
     assets,
     atmosphere,
+    authoring,
     behavior,
     camera,
     debug,

@@ -136,6 +136,9 @@ struct GameProjectInfo {
 // A validated project.build request.
 struct ProjectBuildParams {
     std::string            target; // empty: the host's
+    // The game folder to package (absolute, holds a valid game.json); empty:
+    // the open game project.
+    std::filesystem::path  project;
     std::filesystem::path  output; // absolute, inside the game project
     project::PackageConfig config = project::PackageConfig::shipping;
     bool                   smoke_test = false;
@@ -321,8 +324,13 @@ struct WorldServices {
 
     // The open game project; nullopt when the engine runs without one.
     std::function<std::optional<GameProjectInfo>()> game_project;
-    // Starts packaging the open project in the background (quat-pack);
-    // returns the job number. Fails when a build runs or the tools are missing.
+    // project.set (#335): the open game's game.json was rewritten with this
+    // (validated) project; the application adopts it (window title, the
+    // project project.info reports). Unset: project.set is unavailable.
+    std::function<void(const project::GameProject&)> game_project_updated;
+    // Starts packaging a game project in the background (quat-pack):
+    // params.project, or the open project when that is empty; returns the
+    // job number. Fails when a build runs or the tools are missing.
     std::function<std::expected<std::uint64_t, core::Error>(const ProjectBuildParams&)>
         project_build;
     // The packaging job's state (idle before the first build).

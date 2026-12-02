@@ -1,0 +1,1 @@
+Read a game data file under `assets/data/`: balance tables, unit stats, dialogue, level lists, and anything else scripts load. `path` is project-relative, e.g. `"assets/data/units.json"`. Text formats only: `.json`, `.txt`, `.csv`, `.md`, at most 1 MiB. Returns `{path, bytes, text}`. Use `asset_list` to find the files.

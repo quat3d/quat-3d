@@ -207,7 +207,7 @@ struct RemoteBridgeTargets {
     // Game packaging (P4): the open game project (null: none) and the job
     // project.build runs quat-pack in. allow_endpoint false keeps the
     // endpoint closed whatever QUAT_REMOTE says (shipping game packages).
-    const OpenGame*             game = nullptr;
+    OpenGame*                   game = nullptr; // project.set updates its project
     engine::project::BuildJob* build_job = nullptr;
     bool                        allow_endpoint = true;
 };
