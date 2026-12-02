@@ -515,6 +515,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 - **"Could not get vkCreateInstance via vk_icdGetInstanceProcAddr" for libGLX_nvidia means missing user-space libraries, not a blocked GPU.** The first Modal probe blamed gVisor and stopped. The owner pushed back, and a second probe with `libglvnd0 libgl1 libglx0 libegl1 libgles2` got NVIDIA Vulkan 1.4 on an L4. → Before calling a platform incapable, rule out the cheap explanation (missing libraries, `ldd ... | grep "not found"`) and check the vendor's own claims. From a cloud session, the Modal client also needs `modal[api-proxy-support]` for HTTPS_PROXY. Debian's libgl1 pulls in Mesa's llvmpipe as a second device: pick the device by vendorID.
 
+- **Modal's function `timeout` does not bound a container that never starts.** #406's first CI-path run crash-looped for about 10 min (up to $0.29): `run_suite` was pickled by reference to a module the container couldn't import. → Ship remote code with `add_local_python_source`, and enforce a client-side deadline (timeout + 180 s) that cancels the call and terminates its containers. The cost guard's lag allowance then correctly refused further runs.
+- **Real GPUs find what lavapipe hides.** The first L4 run found 16 NVIDIA-only failures with validation clean, among them #389 (GI): the L4 driver evaluates a negative `OpSRem` as an unsigned remainder (`-1 % 12 = 3`). → Never use `%` on possibly negative ints in shaders; use `lib/int_mod.slang`'s `euclid_mod`.
+
 ## Releases, packaging and macOS
 
 - **Packaged-binary regressions are caught only by the release dry run.**
