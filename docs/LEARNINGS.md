@@ -141,6 +141,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Build and CI
 
+- **A public header goes in three lists** (#314): `docs/sdk.md`, `cmake/Quat3dSdkHeaders.cmake` and the §3.4 table of `docs/design/cozy-builder.md`; `sdk_docs_check` compares all three. Run `cmake -DROOT=$PWD -P cmake/CheckSdkDocs.cmake` after adding one.
+- **Changing a sample game's camera breaks the tests that drive its old one** (#314). `tests/app/coin_collector_camera_test.cpp` and `tests/script/demo_test.cpp` run Coin Collector with its scripts; grep `tests/` for the scene and script names before changing a sample.
+
 - **A macOS-only red in the merge queue on a PR that skipped macOS** (#349's PR tier) means `scripts/ci-changes.sh`'s `macos` path list missed something (extend it), or the PR needed `ci:full`. The tier trades macOS compile coverage of renderer and gameplay code for runner capacity: Apple clang/libc++ and `uint64_t` vs `unsigned long` differences break only there.
 - **A cache verifier must cover everything the consumer uses** (#349). The sccache action puts its whole tool-cache directory on PATH, so checking only the binary's digest left room for a shim.
 - **Shared tool caches are saved only by default-branch pushes** (#348). PR and merge-queue cache scopes are private to their ref, so a cache saved from a PR helps nobody else. To demo a master-only cache from a PR, push a temporary "PR saves too" commit and revert it in the next push.
@@ -530,6 +533,11 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
   under a minute.
 
 ## C++ in this codebase
+
+- **`std::function` allocates once a capture outgrows its inline buffer, and the buffer differs by library** (#314): 16 bytes in libstdc++, 24 in libc++. A per-frame closure capturing a reference plus a span allocates on GCC but not on Clang. Rule: a per-frame closure captures one pointer to a context struct on the stack. For physics queries in a loop, use a closest-hit collector with a body filter, not an all-hits query that returns a vector.
+- **Jolt asserts need NDEBUG to match the library** (#314). Linking engine physics sources against a Release Jolt without `-DNDEBUG` leaves `JPH::AssertFailed` unresolved. Compile with the library's exact `JPH_*` defines and NDEBUG (read them from `ninja -t commands`).
+- **A camera collision chain starts at the target, not the damped pivot** (#314 review). Spring lag, look-ahead and script hooks all move the pivot, so a cast starting there can begin inside or past a wall. A minimum distance never pushes the eye past a hit; report it instead (fade the target).
+- **A clamp can mask the branch it backs up** (#314). The follow rig's "pull in at once" branch was also implied by the ease-out branch's lower clamp, so deleting the branch alone passed every test. When checking that a test fails without a fix, mutate the behaviour, not one line.
 
 - **A legacy ImGui renderer needs the atlas built before `NewFrame`** (#320, PR #323). With Dear ImGui ≥ 1.92 and no `ImGuiBackendFlags_RendererHasTextures`, `NewFrame` locks the atlas, and an unbuilt atlas gives a null `ImFontBaked`. Release builds crash on the first text; debug builds assert. Rule: whoever rebuilds fonts builds the atlas in the same call. A renderer re-upload later in the frame is too late. Moving to dynamic fonts is #339.
 - **Reproduce UI crashes headlessly at the ImGui version vcpkg resolves** (#323). Read the version from `ports/imgui/vcpkg.json` at the `builtin-baseline` (raw.githubusercontent.com is reachable) and clone `v<ver>-docking`. ImGui's `master` and `docking` heads are a minor version ahead and behave differently.

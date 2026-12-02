@@ -47,6 +47,7 @@ Decisions already made:
 ## Merged since v0.3.0 (2026-11-30)
 
 - 2026-12-01 18:50: #340, the pinned, checksummed vcpkg-tool fetch (closes #308). It was the first merge after a 5-hour runner stall.
+- 2026-12-02 ~00:09: #314, G15.2 follow camera with Lua hooks (closes #309; covers #305's first point via `camera.active.set`). #358, ocean.heights batch bounds + float wrap (closes #356; follow-up #365).
 - 2026-12-01 23:48: #349, CI caches pinned tool downloads (verified digests) and apt `.deb`s (#348); macOS runs on PRs only for macOS-relevant paths (owner-approved), always in the queue and on master. Verify the skip on the first renderer-only PR run.
 - 2026-12-01 22:08: #323, the macOS editor crash when moving between displays (closes #320). Owner: the 2-minute manual Mac check is in the PR body. Follow-up #339.
 - 2026-12-01 ~20:45: #318, fog cluster binning + IBL reflected bindings (#212 parts 2–3, ticks R13.3).
@@ -90,13 +91,11 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 | PR | What | State / next |
 |---|---|---|
 | #285 | R15.1 GI tier 0 | Ready; gi-room accepted at e2098352 (washed-out frame fixed by environment normalisation). Master merged (0f6f1f6d). Review: 1 blocker (coverage applied twice in the fade band) and 7 fixes, with the worker. Owner's RTX 3070 timing does not block merge (GI is off by default). |
-| #314 | G15.2 follow camera (#309) | Review: 2 blockers (camera behind thin walls; no target→pivot cast). Worker fixing. |
 | #316 | Clouds look pass (#157/#223/#246/#310, folds #341/#343) | Two-stream multiple scattering. d78153fd added the reflected stream: cumulus have shaded bases and form again, night clouds are dark grey, the rain deck is grey (sheet sent to the owner 19:35). 733de255 adds the Eddington closure and crisper edges; CI pending. Reviewer re-reviewing bc316292..733de255. Cost follow-up #351. |
 | #322 | S10 look-target CI (#321) | Review: 2 blockers (the speckle metric misses #310; ocean rows need targets) and 5 fixes. Worker fixing. |
 | #340 | #308 CI: pinned and checksummed vcpkg-tool download on every OS | Draft; CI running. Land first: the curl-618 flake failed 5+ jobs today. |
 | #342 | #338 FBX import (ufbx) + declared commercial licences | Re-review clean at c051be57 (packaging option A: models and their textures ship cooked, loose images and audio in runtime format, sources never; KTX2 for loose images is #354). Queue when CI on c051be57 is green. |
 | #357 | #355 ocean-coast timeout + missing-row reporting, #360 per-job timeout-minutes | **Priority** (the ocean-coast timeout dropped #349 from the queue at 22:20). Review: 1 blocker (macOS 50 min too tight for a cold vcpkg build in the queue) + 1 required, fixed in f1aa902d; re-review by `session_015P3uaMk736CxBpsGSXTiik`. |
-| #358 | #356 ocean.heights batch bounds + float wrap in CascadeField::sample | Ready, green; reviewer `session_015P3uaJUnTmVHttTYvbpNQR` (incl. ocean render diff). |
 | #361 | Windows engine_tests_cpu hang (high) | Worker started 21:15. |
 | #364 | G21 RTS design doc (`docs/design/rts.md`, docs only) | Ready 22:09 for the **owner's review**. The 5 owner decisions are in §18: fixed point; GPU sim stages in v0.6.0 or after; new G21.0 sim core + G21.0b map bake; C++ rules vs Lua; skirmish scope/art. ROADMAP and mcp-coverage links get added in #306 once the owner approves. |
 | #363 | Scene asset paths not confined at load (medium, security) | Worker `session_015P3uaLxxQs11tqqQTTBeGq` started 22:34, branch `fix/scene-path-confinement-363`. |
@@ -174,7 +173,7 @@ Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement c
 
   Owner (2026-12-01) approved lighter macOS work on PRs: the macOS job runs on a PR only for macOS-relevant paths, and always in the merge queue and on master (added to PR #349 with the #348 tool cache; verify on the first renderer-only PR run after it lands). The queue-concurrency setting and a self-hosted M2 runner are still the owner's to do.
   Workers were told to push only when they need a CI result. #348 (cache pinned tools) cuts per-run downloads and the HTTP 618 failures.
-- **2026-12-01 19:52:** #292 (R14.1 wet ground) merged; #314, #322 and #285 were told to merge master. **Queued at 23:50:** #358 (22:36), #314 (re-queued 22:42 after a macOS capacity drop), #285 (23:11; renders = master apart from the new gi-room rows and known noise). #323 merged 22:08 after 4 macOS-capacity drops. **Windows test hang #361 (high):** engine_tests_cpu hangs right after the ACL clip-compression tests, intermittently (#313 at 13:33, #285 at 20:42); worker `session_015P3uaMfPWoNkUcgpktf2ZQ`. Re-run Windows on a PR when it shows that signature. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Those obsolete queue builds finished on their own by 21:35 (the orchestrator may now cancel superseded runs; see Standing instructions). **Ready behind them:**
+- **2026-12-01 19:52:** #292 (R14.1 wet ground) merged; #314, #322 and #285 were told to merge master. **Queued at 00:10:** #285 (23:11; renders = master apart from the new gi-room rows and known noise). #323 merged 22:08 after 4 macOS-capacity drops. **Windows test hang #361 (high):** engine_tests_cpu hangs right after the ACL clip-compression tests, intermittently (#313 at 13:33, #285 at 20:42); worker `session_015P3uaMfPWoNkUcgpktf2ZQ`. Re-run Windows on a PR when it shows that signature. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Those obsolete queue builds finished on their own by 21:35 (the orchestrator may now cancel superseded runs; see Standing instructions). **Ready behind them:**
   - #314 (merges master after #292; it conflicts in `scripts/ci-screenshots.sh`);
   - #313 and #322 (CI);
   - #315 (CI on c0daff56).
