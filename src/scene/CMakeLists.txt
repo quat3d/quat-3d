@@ -30,6 +30,7 @@ add_library(engine_scene STATIC
     bt_graph_edit.cpp
     scene_io.cpp
     scene_references.cpp
+    skeleton_pose.cpp
     component_json.cpp
     component_json_common.cpp
     component_registry.cpp

@@ -145,7 +145,38 @@ Details the contract leaves open, as implemented:
   only. The batch's shape is validated before anything runs. `results` always
   has one entry per command; with `stop_on_error` the commands after the
   first failure are reported as `{ok:false, error:{code:-32004, message:"not
-  run: ..."}}`. Batches cannot nest; edits are not rolled back.
+  run: ..."}}`. Batches cannot nest. A plain batch keeps the edits made
+  before a failure.
+- **Atomic `scene.batch`** (`atomic: true`, issue #334) is all or nothing.
+  - **Allowed methods:** only the methods a scene snapshot can undo:
+    `scene.create`, `scene.update`, `scene.remove_components`,
+    `scene.destroy`, `scene.set_parent`, `scene.duplicate` and `scene.clear`.
+    Any other method is `invalid_params` naming the command, and the batch
+    always stops at the first failure.
+  - **How it runs:** the engine captures the scene (the codec snapshot hooks
+    of S9.7.2, as Play/Stop does) and runs the batch on a scratch copy with
+    no application services. It applies the batch to the live scene only
+    when every command succeeded there.
+  - **On failure:** the reply is `{atomic: true, applied: false,
+    failed_command, error, results}`. Successful commands read `{ok: true,
+    applied: false}`, because their ids never existed.
+  - **On success:** the reply is `{atomic: true, applied: true, results}`.
+  - **Divergence:** should the live run still fail (it ran the same commands
+    on the same state, so this means an engine bug), the snapshot restores
+    the scene with its entity ids, and the reply adds `rolled_back: true`.
+    The restore is exact, session state included (a playing audio preview
+    keeps playing), and the scene change log goes back to its pre-batch
+    state, so `events.poll` and resource subscribers see nothing of a batch
+    that was not applied (and no `scene_loaded`). A committed batch reports
+    its edits as usual.
+  - **Cost:** an atomic batch copies the scene twice (the snapshot, then
+    the scratch copy it dry-runs on) and runs its commands twice, which is
+    O(scene) per batch. Prefer plain batches for bulk edits of very large
+    scenes when atomicity does not matter.
+  - **Play mode:** the runtime owns physics bodies there, so a divergence is
+    not restored: the call fails with `failed`, saying which commands stayed
+    applied.
+  - **Undo:** once E1 lands, an atomic batch becomes one undo step.
 - **`scene.clear`** with `keep_lights` keeps entities carrying `dir_light` or
   `point_light`, detached to the root at their world placement.
 - **`scene.duplicate`** (issue #275) copies an entity and, unless
@@ -452,7 +483,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scene.set_parent` | `{entity, parent, keep_world?=true}` | `{id}` |
 | `scene.duplicate` | `{entity, parent? (null = root), name?, position?: [x,y,z] (world), recursive?=true}` | `{id, name, ids}` — `ids` lists every copy, the root first, then breadth-first |
 | `scene.clear` | `{keep_lights?=true}` | `{destroyed: n}` |
-| `scene.batch` | `{commands:[{method, params}], stop_on_error?=true}` | `{results:[{ok:true, result} \| {ok:false, error:{code,message}}]}` — a string `"@N"` in an `entity`/`parent` field means the `id` returned by command N of this batch. Deferred methods cannot be batched. |
+| `scene.batch` | `{commands:[{method, params}], stop_on_error?=true, atomic?=false}` | `{results:[{ok:true, result} \| {ok:false, error:{code,message}}]}` — a string `"@N"` in an `entity`/`parent` field means the `id` returned by command N of this batch. Deferred methods cannot be batched. `atomic` adds `{atomic, applied, failed_command?, error?, rolled_back?}` (see above). |
 | `environment.get` | — | `{sun:{azimuth_deg, elevation_deg, intensity, color, source, driven_by_clock}, clouds:{enabled, coverage, density, bottom_km, thickness_km, size_km, detail, wind_speed, wind_dir_deg, shadows}, atmosphere:{aerial_perspective, rayleigh_density, rayleigh_scale_height_km, mie_density, mie_scale_height_km, mie_anisotropy, ozone_density, ground_albedo_r, ground_albedo_g, ground_albedo_b, world_origin_altitude_m}, fog:{enabled, density, height_falloff, base_height_m, albedo, anisotropy, max_distance_m}, sky, hdri:{path, loaded, width, height, sun_found, error?, intensity, rotation_deg, sun}}` |
 | `environment.set` | same shape, every field optional; `sky: "procedural" \| "hdri"`, `hdri.path` loads a file | `environment.get` result |
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
@@ -583,6 +614,40 @@ How it works (`engine/renderer/pick.hpp`, `pick_pass.hpp`):
   stalled. A pick pipeline that cannot be created fails that pick.
 - **Not yet:** the `camera` parameter (picking through another camera) is
   refused for now; picks use the view.
+
+## Animation (A14.1)
+
+`animation.pose` reads a skinned model's skeleton as the animation system
+last posed it (issue #333), so a model can check an animation without a
+screenshot.
+
+| Method | Params | Result |
+|---|---|---|
+| `animation.pose` | `{entity, joints?: [names] (at most 256), space?: "world" \| "local"}` | `{entity, space, skins:[{entity, name, joint_count, posed, joints:[{index, name, parent, position, rotation, quaternion, scale}]}], truncated?}` |
+
+- `entity` is a model root (the entity with the `animator`) or one skinned
+  mesh; every skinned mesh in its subtree is reported (at most 32).
+- Joints come in skeleton order. `parent` is the parent joint's index, or -1
+  for a root.
+- In `"local"` space a joint is relative to its parent joint, and a root
+  joint is relative to the model's frame: the skinned entity's
+  `Transform.world` times its import offset (`SkinnedMesh::root_transform`),
+  the frame the animation system poses it in. Armature nodes above the root
+  joint are therefore part of the root's local transform.
+- `rotation` is Euler degrees in the transform component's convention
+  (YXZ); `quaternion` is the same rotation as `[x, y, z, w]`.
+- `posed: false` (with no joints) means the animation system has not posed
+  that skin yet.
+- `joints` names are deduplicated. A name that no skin in the subtree has is
+  `invalid_params`; the message names each skin with a sample of its joints.
+  Names are checked against the skeletons before anything is collected, so
+  the joint budget never turns into a false unknown-name error. An entity
+  without a skinned mesh below it is `invalid_params` too.
+- At most 4096 joints come back per call. Past that, `truncated: true` is set
+  on the reply and on each skin that was cut short (query that skin alone).
+- Scripts read the same data with `e:joint(name, space?)`
+  ([scripting.md](scripting.md#skeleton)); the shared helper is
+  `engine/scene/skeleton_pose.hpp`.
 
 ## Debugging methods (ROADMAP A5)
 

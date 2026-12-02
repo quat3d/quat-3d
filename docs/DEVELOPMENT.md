@@ -540,9 +540,44 @@ artifacts are named per run attempt, and a shard that uploads nothing
 fails, so a re-run never merges an earlier attempt's frames. A vcpkg
 dependency change builds the ports in `linux-build`, `linux-tests` and
 `linux-noeditor` at once on the full tier: the wall clock is unchanged, the
-runner minutes triple for that run. Every Linux job that builds, tests or
-renders has the Windows and macOS timeout (180 min): a job killed by its
-timeout reads "cancelled" and silently drops a PR from the merge queue.
+runner minutes triple for that run.
+
+**Job timeouts (#360).** Each job's `timeout-minutes` is about twice its p95
+duration, measured over 160 green `push`, `merge_group` and `pull_request`
+runs (2026-12-01), with 10 min as the floor. Jobs that build the vcpkg ports
+must also fit a **cold** dependency build (a `vcpkg.json` or baseline
+change), measured from the `vcpkg archives: 0 restored, N now` log line:
+Windows 57 min (run 46433512933, configure 47), `linux-tests` 34 min (run
+46675930350, configure 24); no cold macOS run was found, estimated 45–55. A hung job then fails within
+an hour or two instead of holding a runner and a merge-queue group for
+GitHub's 3 h job limit (#323's no-editor build hung for 3 h). A timeout reads
+"cancelled" and drops the PR from the queue (#181, #272), so re-measure
+before tightening further, and raise a limit along with a job's p95 when the
+job grows. A cold dependency build must finish within the limit by itself:
+re-running a timed-out job continues from the partial binary cache its
+attempt saved (keys are per run attempt; the save steps run on
+cancellation), but only within the same run. A merge-queue run sees only
+master's cache, so a PR that changes the dependencies builds them cold
+there, and a timeout drops it from the queue every time.
+
+| Job | Median | p95 | Max | Cold vcpkg | `timeout-minutes` |
+|---|---|---|---|---|---|
+| `changes` | 0.1 | 0.3 | 0.4 | — | 10 |
+| `linux-build` (full tier: game only) | 5.1 | 14.4 | 18.7 | ~40 (est.) | 70 |
+| `linux-build` (PR: build + tests + no-editor) | 14.4 | 26.1 | 30.2 | ~50 (est.) | 70 |
+| `linux-tests` | 18.3 | 30.9 | 40.8 | 34 | 65 |
+| `linux-noeditor` | 9.8 | 26.5 | 28.9 | ~50 (est.) | 65 |
+| `linux-shots`, one of three shards | 18.1 | 36.3 | 39.4 | — | 75 |
+| `linux-shots`, single shard (PR) | 52.6 | 65.2 | 69.0 | — | 135 |
+| `linux-screenshots` | 0.2 | 0.3 | 0.7 | — | 15 |
+| `linux` | 0.1 | 0.1 | 0.1 | — | 10 |
+| `publish-screenshots` | 0.7 | 1.1 | 1.2 | — | 15 (push-race retries) |
+| `windows` | 29.4 | 55.7 | 66.7 | 57 | 115 |
+| `macos` | 14.4 | 24.8 | 29.1 | ~45–55 (est.) | 70 |
+| `rust` | 2.4 | 3.3 | 3.8 | — | 10 |
+
+Minutes, from job start to completion; "est." is the warm p95 plus the cold configure measured on Linux (24 min). Re-measure with
+`gh api repos/quat3d/quat-3d/actions/runs/<id>/jobs` over recent green runs.
 
 **macOS on pull requests.** The plan allows 5 concurrent macOS jobs,
 and every PR and merge-queue run used to need one; GitHub cancels a job
@@ -1008,7 +1043,14 @@ still renders and publishes; the **`Capture checks` step of
 `tests/scripts/check_capture_test.py`): any scene that crashed, timed out,
 produced no image or failed its frame checks, any scene in
 `ci-screenshots.sh --list` without a row, and a missing results table. Only
-a scene skipped because its downloaded assets are missing passes. The frame
+a scene skipped because its downloaded assets are missing passes. A scene no
+shard reported gets a `no result` row in the merged table (unless no shard
+reported anything: the empty table fails as such), and the published
+`entry.md` names every scene without an image on a **Not rendered** line, so
+a dropped row never reads as "no change" (#355). A scene that rendered but
+used 80 % or more of its timeout passes with a `::warning` and a line in the
+job summary: raise that row's `SCENE_TIMEOUT` before it starts timing out.
+The frame
 checks (`scripts/check_capture.py`, per scene): no large exact-black
 rectangle (a NaN/Inf spreading through the HDR chain) and the editor scenes
 must show the docked editor UI. Everything a scene must look like — its
