@@ -184,4 +184,61 @@ TEST_F(ConfinedFileRace, WriteIsNotRedirected) {
     EXPECT_EQ(slurp(outside.path() / "a.txt"), "secret");
 }
 
+// A symlink at the target itself is replaced (or deleted), never written or
+// deleted through.
+TEST(ConfinedFile, LeafLinksAreReplacedAndRemovedNotFollowed) {
+    quat::test::TempProject root("quat_confined_leaf");
+    put(root.path() / "real.txt", "target");
+    std::error_code ec;
+    fs::create_symlink("real.txt", root.path() / "link.txt", ec);
+    if (ec) GTEST_SKIP() << "no symlinks here: " << ec.message();
+    fs::create_symlink("real.txt", root.path() / "link2.txt", ec);
+    ASSERT_FALSE(ec) << ec.message();
+
+    ASSERT_TRUE(write_confined(root.path(), "link.txt", bytes_of("new")).has_value());
+    EXPECT_FALSE(fs::is_symlink(root.path() / "link.txt"));
+    EXPECT_EQ(slurp(root.path() / "link.txt"), "new");
+    EXPECT_EQ(slurp(root.path() / "real.txt"), "target");
+
+    ASSERT_TRUE(engine::core::remove_confined(root.path(), "link2.txt").has_value());
+    EXPECT_FALSE(fs::exists(fs::symlink_status(root.path() / "link2.txt")));
+    EXPECT_TRUE(fs::exists(root.path() / "real.txt"));
+}
+
+TEST(ConfinedFile, RemoveRefusesMissingDirectoriesAndEscapes) {
+    quat::test::TempProject root("quat_confined_rm");
+    put(root.path() / "a" / "f.txt", "x");
+    EXPECT_EQ(kind(engine::core::remove_confined(root.path(), "a/missing.txt")), Kind::not_found);
+    EXPECT_EQ(kind(engine::core::remove_confined(root.path(), "a")), Kind::not_regular);
+    EXPECT_EQ(kind(engine::core::remove_confined(root.path(), "../x")), Kind::escapes);
+    ASSERT_TRUE(engine::core::remove_confined(root.path(), "a/f.txt").has_value());
+    EXPECT_FALSE(fs::exists(root.path() / "a" / "f.txt"));
+}
+
+TEST(ConfinedFile, HandleReadsAndSeeks) {
+    quat::test::TempProject root("quat_confined_handle");
+    put(root.path() / "h.bin", "0123456789");
+    auto file = engine::core::open_confined(root.path(), "h.bin");
+    ASSERT_TRUE(file.has_value()) << file.error().message;
+    EXPECT_EQ(file->size(), 10U);
+    std::vector<std::byte> buf(4);
+    file->seek(6);
+    auto n = file->read(buf);
+    ASSERT_TRUE(n.has_value());
+    EXPECT_EQ(*n, 4U);
+    EXPECT_EQ(text(buf), "6789");
+    EXPECT_EQ(file->tell(), 10U);
+    auto end = file->read(buf);
+    ASSERT_TRUE(end.has_value());
+    EXPECT_EQ(*end, 0U);
+}
+
+TEST_F(ConfinedFileRace, RemoveIsNotRedirected) {
+    engine::core::detail::set_confine_step_hook(&swap_now, &swap);
+    auto removed = engine::core::remove_confined(root.path(), "assets/a.txt");
+    ASSERT_TRUE(swap.done && !swap.failed);
+    EXPECT_FALSE(removed.has_value());
+    EXPECT_TRUE(fs::exists(outside.path() / "a.txt"));
+}
+
 } // namespace

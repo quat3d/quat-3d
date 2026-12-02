@@ -129,9 +129,11 @@ follow_link(const fs::path& root, const fs::path& target, Resolved& at, std::deq
 }
 
 // Walks `relative` from the root. With `create_dirs`, missing directories
-// before the leaf are created (mkdirat, inside the walk).
+// before the leaf are created (mkdirat, inside the walk). With
+// `follow_leaf`, a symlink at the leaf is followed (reads); without it the
+// walk stops at the link itself (writes and removals replace or delete it).
 [[nodiscard]] std::expected<Resolved, ConfinedError>
-walk(const fs::path& root, std::string_view relative, bool create_dirs) {
+walk(const fs::path& root, std::string_view relative, bool create_dirs, bool follow_leaf) {
     auto parts = confined::split_relative(relative);
     if (!parts) return std::unexpected(parts.error());
 
@@ -167,7 +169,7 @@ walk(const fs::path& root, std::string_view relative, bool create_dirs) {
             todo.push_front(std::move(name)); // open what is there now
             continue;
         }
-        if (S_ISLNK(st.st_mode)) {
+        if (S_ISLNK(st.st_mode) && !(todo.empty() && !follow_leaf)) {
             if (++hops > confined::max_link_hops) {
                 return fail(Kind::io, "too many levels of symbolic links");
             }
@@ -209,7 +211,7 @@ walk(const fs::path& root, std::string_view relative, bool create_dirs) {
 std::expected<ConfinedFile, ConfinedError> open_confined(const fs::path& root,
                                                        std::string_view relative) {
     for (int attempt = 0; attempt < confined::max_attempts; ++attempt) {
-        auto at = walk(root, relative, /*create_dirs=*/false);
+        auto at = walk(root, relative, /*create_dirs=*/false, /*follow_leaf=*/true);
         if (!at) return std::unexpected(at.error());
         // O_NONBLOCK: opening a FIFO must not wait for a writer.
         Fd file(::openat(at->dir(), at->leaf.c_str(),
@@ -252,7 +254,7 @@ void ConfinedFile::close() {
 
 std::expected<void, ConfinedError> write_confined(const fs::path& root, std::string_view relative,
                                                   std::span<const std::byte> bytes) {
-    auto at = walk(root, relative, /*create_dirs=*/true);
+    auto at = walk(root, relative, /*create_dirs=*/true, /*follow_leaf=*/false);
     if (!at) return std::unexpected(at.error());
     struct stat st{};
     if (::fstatat(at->dir(), at->leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 &&
@@ -286,6 +288,21 @@ std::expected<void, ConfinedError> write_confined(const fs::path& root, std::str
         return fail(Kind::io, "cannot write: " + errno_text(err));
     }
     (void)sync_fd(at->dir()); // the rename itself; the data is complete either way
+    return {};
+}
+
+std::expected<void, ConfinedError> remove_confined(const fs::path& root, std::string_view relative) {
+    auto at = walk(root, relative, /*create_dirs=*/false, /*follow_leaf=*/false);
+    if (!at) return std::unexpected(at.error());
+    struct stat st{};
+    if (::fstatat(at->dir(), at->leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        return fail(kind_of(errno), errno == ENOENT ? "no such file" : "cannot inspect: " + errno_text(errno));
+    }
+    if (S_ISDIR(st.st_mode)) return fail(Kind::not_regular, "a directory, not a file");
+    // Relative to the walked directory: a link swapped in above it changes nothing.
+    if (::unlinkat(at->dir(), at->leaf.c_str(), 0) != 0) {
+        return fail(kind_of(errno), "cannot delete: " + errno_text(errno));
+    }
     return {};
 }
 

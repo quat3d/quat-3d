@@ -45,11 +45,15 @@ struct SceneEnvironment {
 };
 
 // Writes the scene (all entities) as JSON, plus `render_settings` and
-// `environment` when given. Creates parent directories.
+// `environment` when given. Creates parent directories. With a
+// `project_root` that holds `path` (a path a remote request named), the file
+// is replaced through core::write_confined: walked from the root, durable,
+// never written through a symlink swapped in after a check (#385).
 [[nodiscard]] std::expected<void, core::Error>
 save_scene(const Scene& scene, const std::filesystem::path& path,
            const renderer::RenderSettings* render_settings = nullptr,
-           const SceneEnvironment* environment = nullptr);
+           const SceneEnvironment* environment = nullptr,
+           const std::filesystem::path& project_root = {});
 
 // How load_scene reads a file.
 struct SceneLoadOptions {
@@ -57,7 +61,9 @@ struct SceneLoadOptions {
     // (mesh.gltf, model_node.gltf) are project-relative, or absolute inside
     // it; each is resolved and confined here (core::resolve_project_path) —
     // scene files are untrusted data (imported packs, downloads, files models
-    // write).
+    // write). A scene file inside it is itself read through
+    // core::read_confined (#385); one outside it (an operator's choice) is
+    // read by path.
     std::filesystem::path project_root;
     // Replaced by the file's block (decoded leniently: unknown fields
     // ignored, out-of-range numbers clamped), or reset to the defaults when

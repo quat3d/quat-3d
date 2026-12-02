@@ -173,26 +173,36 @@ void ConfinedFile::close() {
     }
 }
 
-std::expected<void, ConfinedError> write_confined(const fs::path& root, std::string_view relative,
-                                                  std::span<const std::byte> bytes) {
+namespace {
+
+// The directories of `relative` below the root, each opened without
+// FILE_SHARE_DELETE (so it cannot be renamed, deleted or replaced while the
+// handle is open) and refused when it is a reparse point (symlink,
+// junction) or resolves outside the root. With `create`, missing ones are
+// created first. Returns the leaf's full path.
+struct Pinned {
+    Handle              root{INVALID_HANDLE_VALUE};
+    std::vector<Handle> dirs;
+    fs::path            leaf;
+};
+
+[[nodiscard]] std::expected<Pinned, ConfinedError> pin_parents(const fs::path& root,
+                                                                std::string_view relative,
+                                                                bool create) {
     auto parts = confined::split_relative(relative);
     if (!parts) return std::unexpected(parts.error());
-    Handle root_handle(INVALID_HANDLE_VALUE);
-    auto canon_root = root_final_path(root, root_handle);
+    Pinned out;
+    auto canon_root = root_final_path(root, out.root);
     if (!canon_root) return std::unexpected(canon_root.error());
-
-    // Pin each directory below the root: opened without FILE_SHARE_DELETE it
-    // cannot be renamed, deleted or replaced until the write is done, and a
-    // reparse point (symlink, junction) is refused rather than followed.
-    std::vector<Handle> pinned;
-    fs::path            dir = root;
+    fs::path dir = root;
     for (std::size_t i = 0; i + 1 < parts->size(); ++i) {
         if ((*parts)[i] == "..") {
             return fail(Kind::invalid, "`..` is not supported in a path written to");
         }
         dir /= (*parts)[i];
         confined::step(i);
-        if (CreateDirectoryW(dir.c_str(), nullptr) == 0 && GetLastError() != ERROR_ALREADY_EXISTS) {
+        if (create && CreateDirectoryW(dir.c_str(), nullptr) == 0 &&
+            GetLastError() != ERROR_ALREADY_EXISTS) {
             return fail(Kind::io, "cannot create a directory: " + win_error(GetLastError()));
         }
         Handle h = open_dir(dir, FILE_FLAG_OPEN_REPARSE_POINT);
@@ -206,19 +216,43 @@ std::expected<void, ConfinedError> write_confined(const fs::path& root, std::str
             return fail(Kind::not_found, "a file is in the way of a directory");
         }
         if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-            return fail(Kind::escapes, "the path escapes the project root (a directory on it is a link, which writes do not follow)");
+            return fail(Kind::escapes, "the path escapes the project root (a directory on it is a "
+                                       "link, which writes do not follow)");
         }
         if (!inside(*canon_root, final_path(h.get()), /*allow_equal=*/false)) {
             return fail(Kind::escapes, "the path escapes the project root (it resolves outside it)");
         }
-        pinned.push_back(std::move(h));
+        out.dirs.push_back(std::move(h));
     }
     if (parts->back() == "..") return fail(Kind::invalid, "expected a file path");
+    out.leaf = dir / parts->back();
+    return out;
+}
+
+} // namespace
+
+std::expected<void, ConfinedError> write_confined(const fs::path& root, std::string_view relative,
+                                                  std::span<const std::byte> bytes) {
+    auto pinned = pin_parents(root, relative, /*create=*/true);
+    if (!pinned) return std::unexpected(pinned.error());
     // write_file_durably's temporary file and MoveFileExW stay in the pinned
     // directory; MoveFileExW replaces a link at the target instead of
     // following it.
-    if (auto ok = write_file_durably(dir / parts->back(), bytes); !ok) {
+    if (auto ok = write_file_durably(pinned->leaf, bytes); !ok) {
         return fail(Kind::io, ok.error().message);
+    }
+    return {};
+}
+
+std::expected<void, ConfinedError> remove_confined(const fs::path& root, std::string_view relative) {
+    auto pinned = pin_parents(root, relative, /*create=*/false);
+    if (!pinned) return std::unexpected(pinned.error());
+    // DeleteFileW removes a symlink itself, never its target.
+    if (DeleteFileW(pinned->leaf.c_str()) == 0) {
+        const DWORD err = GetLastError();
+        if (kind_of(err) == Kind::not_found) return fail(Kind::not_found, "no such file");
+        if (err == ERROR_ACCESS_DENIED) return fail(Kind::not_regular, "cannot delete (a directory?)");
+        return fail(Kind::io, "cannot delete: " + win_error(err));
     }
     return {};
 }

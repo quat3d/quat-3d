@@ -103,6 +103,11 @@ read_confined(const std::filesystem::path& root, std::string_view relative, std:
 write_confined(const std::filesystem::path& root, std::string_view relative,
                std::span<const std::byte> bytes);
 
+// Deletes the file (or symlink) `relative` under `root`; a symlink is
+// removed itself, never followed. Directories are refused.
+[[nodiscard]] std::expected<void, ConfinedError>
+remove_confined(const std::filesystem::path& root, std::string_view relative);
+
 namespace detail {
 // Test hook: called with a step counter before each component is opened, so
 // a test can swap a directory for a symlink between the steps. Not
