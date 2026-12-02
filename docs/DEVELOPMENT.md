@@ -1375,6 +1375,126 @@ clang++ -std=c++23 -stdlib=libc++ -Wall -Wextra -Wshadow -fno-exceptions -fno-rt
 /tmp/remote_tests
 ```
 
+## Real GPU on Modal
+
+CI's GPU tests run on lavapipe. `tools/modal/gpu_tests.py` runs the same
+suite (`engine_tests --gtest_filter=Gpu* --require-gpu --validation`) on a
+real NVIDIA GPU on [Modal](https://modal.com), from a cloud session or any
+machine with Modal credentials. The default is one L4 (Vulkan 1.4, driver
+620.x, under Modal's gVisor sandbox).
+
+**Where the binary comes from.** Nothing is compiled on Modal. CI's Linux
+job (`linux-build` on the pull-request tier, `linux-tests` on the full tier)
+runs `scripts/pack-gpu-tests.sh`. It packs `engine_tests`, `cooked/` and the
+tracked tree, because the test binary finds them through absolute paths
+compiled into it. CI uploads the result as the `linux-gpu-tests-<attempt>`
+artifact and keeps it for 3 days (not for forks' PRs). The runner downloads it with `gh`, caches
+it under `~/.cache/quat-gpu-tests/`, and unpacks it in the container at the
+CI checkout path. A cloud container can't run vcpkg (GitHub access is scoped
+to this repository), so the CI build is also the only full build available
+there. A local `scripts/pack-gpu-tests.sh` tarball from an Ubuntu 24.04
+build works too (`--bundle`).
+
+**Runtime image.** `ubuntu:24.04` plus `libc++1-18` (the CI build links
+libc++ dynamically), `libvulkan1`, `vulkan-validationlayers` and
+`vulkan-tools`. It also needs `libglvnd0 libgl1 libglx0 libegl1 libgles2
+libx11-6 libxext6`: without them the NVIDIA ICD that Modal mounts at
+`/etc/vulkan/icd.d/nvidia_icd.json` fails to load. Packages are installed
+with `--no-install-recommends`, so Mesa's Vulkan drivers stay out and the
+L4 is the only device (the RHI would prefer the discrete GPU anyway). Modal
+caches the image after the first build.
+
+```sh
+pip install 'modal[api-proxy-support]'   # plain `modal` can't use a cloud session's proxy
+# MODAL_TOKEN_ID / MODAL_TOKEN_SECRET in the environment
+python3 tools/modal/gpu_tests.py --spend                     # this billing month's spend
+python3 tools/modal/gpu_tests.py --branch feat/x --dry-run   # pick the bundle, check the budget
+python3 tools/modal/gpu_tests.py --branch feat/x             # run Gpu* on an L4
+python3 tools/modal/gpu_tests.py --run-id <id> --filter 'GpuGi*' --timeout 300
+```
+
+**Which GPU.** Tests run on the default L4, the cheapest GPU that runs
+the suite. Profiling and timing runs (`profile_capture`, GI timings) use
+`--gpu A10G`. It is Ampere, like the owner's RTX 3070, so its numbers can be
+compared with theirs.
+
+Without `--bundle`, `--run-id` or `--branch`, the runner uses master's newest
+bundle. It prints `nvidia-smi`, `vulkaninfo --summary`, the gtest output and
+a summary, and exits non-zero when a test fails or the run times out.
+The whole `Gpu*` suite (477 tests) takes about 65 s on the L4, about 70 s
+of container time, and costs about $0.02. Lavapipe takes 230 s on 4 cores
+for the same suite.
+
+**Rendering a game frame there (not built yet).** NVIDIA's driver on Modal
+does not offer `VK_EXT_headless_surface`, so the
+`GpuDevicePresent.HeadlessSurface…` and swapchain-rebuild tests skip.
+Xvfb gives it no presentable surface either. The game, and with it
+`profile_capture`, will run there only once the app has a present path with
+no surface: a surface-less device, with the frame graph rendering into an
+offscreen target that the screenshot capture reads.
+
+**Cost guard** (`tools/modal/gpu_guard.py`). The owner's Modal plan
+includes a **$30 monthly allowance** that resets on the 1st. The guard counts
+spend over the current billing month. Modal doesn't document whether the
+cycle starts at 00:00 UTC, so the window starts a day early (the last day of
+the previous month counts twice rather than not at all). Before launching
+anything, it adds up:
+- the billing report for that window (`workspace.billing.report`, in
+  requests of up to 31 days, ending at tomorrow's midnight so today counts),
+  which is pre-credit and lags a few minutes;
+- every launch from this machine in the last 24 h, at its worst case, from
+  a locked ledger in `~/.cache/quat-gpu-tests/ledger.jsonl`;
+- for each app that stopped in the last hour, its lifetime at the dearest
+  GPU's rate (any GPU another session might have used), and never less than
+  $0.50. This covers runs from sessions on other machines.
+
+A run is charged to the month it starts in. One that straddles midnight on
+the 1st is still counted by the next month's checks, through the margin day,
+the ledger and the lag reserve, which don't reset on the 1st.
+
+It refuses the run if that total plus this run's worst case would exceed
+`--budget-usd`. The default and hard cap are both $25 (`MAX_BUDGET_USD`);
+raising the cap is a reviewed code change. It also refuses when another
+Modal app is not `stopped`, when `modal app list` fails, and when the report
+is empty although apps have run in the window.
+
+**Concurrent sessions.** The ledger only covers one machine, and cloud
+sessions each have their own container. Between sessions, the protection is
+the running-app refusal plus the lag reserve. Two sessions can still both
+pass in the second between the app check and the launch, and the $5 between
+the cap and the allowance leaves room for one such run: a worst-case L40S
+hour with a preemption restart costs about $4.70. Don't raise the cap
+without also serialising launches across sessions.
+
+The worst case is the GPU, 4 cores and 8 GiB, billed for the whole
+`--timeout` (default 600 s, 60–3600) plus 180 s of start-up, twice. Modal
+restarts a preempted function on the same input whatever `retries` says, and
+`nonpreemptible` isn't offered for GPU functions. CPU and memory are passed
+as (request, limit) pairs, so the container can't use more. Rates come from
+`workspace.billing.rates()` and never fall below the published ones
+(L4 $0.80/h), so a bad rates table can only make the estimate larger. Any
+GPU other than L4, A10G or L40S needs `--allow-gpu`.
+
+The app is ephemeral (`app.run()`), with one single-use container, no
+retries, no network (`block_network`), no access to other Modal resources
+(`restrict_modal_access`) and no Modal Secrets. The bundle is mounted and
+only read, and the summary reports whether the mount is read-only. The test
+process gets no `MODAL_*` variables. There's no deploy, no warm
+containers, no schedule and no volume, and after the run the runner checks
+that `modal app list` shows nothing still running.
+
+**Provenance.** CI doesn't pack bundles for fork PRs. The runner accepts
+an artifact, with `--run-id` too, only when all of these hold:
+- the artifact belongs to the run;
+- the run is this repository's `ci.yml`, with head repository = repository;
+- its event is `push` to master, `pull_request` or `merge_group`;
+- the job that packed the bundle (`Linux tests` on the full tier, `Linux
+  build` otherwise) concluded `success`.
+
+A cancelled or red build's bundle is refused. `--bundle` runs a local
+tarball you built yourself. `tests/scripts/modal_gpu_guard_test.py` (ctest
+`modal_gpu_guard`) covers all of these rules without network access.
+
 ## Pitfalls
 
 - **No exceptions:** the engine builds with `-fno-exceptions`, so
