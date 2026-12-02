@@ -107,9 +107,14 @@ chain on separate workers; it does not reorder it.
     wait 60 mins for a PR"; top priority with S11.3)*. Three steps:
     1. PR screenshots in three shards, with a tighter render classifier so
        tool, docs and CI-only PRs skip them.
-    2. Once S11.3 lands, the screenshot suite and the GPU tests run on a
-       Modal GPU in the merge queue, behind the cost guard with a daily cap.
-       Merge-queue only, so fork code never reaches the Modal token.
+    2. **Owner's choice (2026-12-02): CI's screenshot job runs on a Modal
+       GPU instead of GitHub's CPU runners.** Phase A: the GPU test suite
+       on a Modal L4 in CI now. Phase B: the screenshot suite once S11.3
+       lands, with GPU-blessed references (the owner approves the re-bless).
+       It runs on PRs from this repo (never forks), the merge queue and
+       master, with the token in Actions secrets. The cost guard enforces a
+       daily cap ($0.80) and falls back to lavapipe, so budget never blocks
+       a merge.
     3. Lavapipe screenshots drop to a small sanity subset on PRs.
   - [ ] **S11.4 — Synchronisation validation in CI.** Run the GPU tests with
     the validation layer's synchronization validation on lavapipe, so
