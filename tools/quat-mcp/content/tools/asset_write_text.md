@@ -1,0 +1,3 @@
+Create or replace a game data file under `assets/data/`: tables and text that scripts read, such as unit stats, wave definitions, loot tables or dialogue. `path` is project-relative, e.g. `"assets/data/waves.json"`; missing folders are created. `text` is the whole new content; read the file with `asset_read_text` first to edit it.
+
+Writes are confined to `assets/data/`. Scenes, scripts and shaders have their own tools. Only `.json`, `.txt`, `.csv` and `.md` are accepted, at most 1 MiB. A `.json` file must parse, or nothing is written. The file is replaced atomically, so a reader never sees half of it. Returns `{path, bytes, created}`.

@@ -93,6 +93,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   sky below their horizon
 - Screen-space reflections traced through the depth pyramid, accumulated over
   frames, falling back to the environment where they miss
+- Global illumination (tier 0, runs on every GPU including Macs): a probe
+  volume that follows the camera, traced through a voxel copy of the scene in
+  compute, bounces sunlight and sky light — colour bleeding, darker interiors.
+  Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes
   (auto, native, quality, balanced, performance), set like every other render

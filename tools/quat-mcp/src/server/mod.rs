@@ -92,6 +92,7 @@ macro_rules! tool_groups {
 tool_groups! {
     animation_tools,
     asset_tools,
+    authoring_tools,
     behavior_tools,
     camera_tools,
     debug_tools,
@@ -104,6 +105,7 @@ tool_groups! {
     pick_tools,
     profile_tools,
     project_tools,
+    query_tools,
     scatter_tools,
     scene_tools,
     script_tools,

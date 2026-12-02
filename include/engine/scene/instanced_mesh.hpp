@@ -64,8 +64,10 @@ namespace engine::scene {
 
 // (Re)builds the InstancedMeshParts of every InstancedMesh whose source
 // changed. Primitive sources share the Primitive component's assets
-// (load_primitive_assets). glTF sources instantiate the file (relative paths
-// resolve against `root`) into a scratch scene — assets are cached by the
+// (load_primitive_assets). glTF sources instantiate the file (resolved and
+// confined under the project `root`, core::resolve_project_path: a path
+// leading out of the project, a symlink included, fails that entity) into a
+// scratch scene — assets are cached by the
 // AssetManager — and take every static mesh in the scene, or in the subtree
 // of the node named `gltf_node`, with its transform relative to that node
 // (skinned meshes are skipped: instances do not animate). Uploads block on

@@ -197,6 +197,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `scene_components` | `scene.components` | Component types and whether they can be added |
 | `scene_list` / `scene_get` | `scene.list` / `scene.get` | Find entities; read one in full |
 | `render_pick` | `render.pick` | What the view shows at a viewport point: entity (or instance / terrain), world point, normal, distance (GPU, pixel-exact) |
+| `scene_query` | `scene.query` | Find entities by component set, field predicates (`and`/`or`/`not`) and position (`near`, `box`), sorted and paged |
 | `animation_pose` | `animation.pose` | A skinned model's current joint transforms (world or parent-relative) |
 | `scene_create` / `scene_update` | `scene.create` / `scene.update` | Create; rename / merge-update components |
 | `scene_remove_components` | `scene.remove_components` | Remove components |
@@ -264,6 +265,9 @@ Windows the command ends in `quat-mcp.exe`.
 | `shader_delete` | `shader.delete` | Delete a material shader; entities using it fall back to the built-in |
 | `project_info` | `project.info` | The open game project (`game.json`), its executable name and the host target |
 | `project_build` / `project_build_status` | `project.build` / `project.build_status` | Package the game for the host OS in the background; poll progress, log tail and the archive path |
+| `project_set` | `project.set` | Edit `game.json` (a validated merge patch) |
+| `input_define` / `input_remove` | `input.define` / `input.remove` | Author the project's action map (`assets/input/actions.json`) |
+| `asset_read_text` / `asset_write_text` | `asset.read_text` / `asset.write_text` | Read / write data files under `assets/data/` |
 
 Tool descriptions spell out units and conventions (metres, Y up, Euler degrees
 in YXZ order, `"#rrggbb"` sRGB colours for primitives and linear `[r,g,b]` for

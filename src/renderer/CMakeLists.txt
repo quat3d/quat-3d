@@ -23,6 +23,10 @@ add_library(engine_renderer STATIC
     mesh_pass_pick.cpp
     material_pipelines.cpp
     lighting_pass.cpp
+    probe_grid.cpp
+    probe_volume.cpp
+    voxel_scene.cpp
+    voxel_tracer.cpp
     light_clusters.cpp
     light_cull_pass.cpp
     particles.cpp

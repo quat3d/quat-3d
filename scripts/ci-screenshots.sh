@@ -121,6 +121,12 @@ SCENE_TABLE=(
   # Precipitation (R13.2), third-person camera behind a capsule character.
   # storm-lightning forces a strike on its last frame (QUAT_STRIKE=<frame>:<seed>)
   # so the capture shows the bolt and its flash.
+  # Global illumination (R15.1): a skylit room, red and green side walls;
+  # a low sun lands on the red wall only, so all the red on the floor and
+  # ceiling is bounced light. gi-room-off renders the same scene with GI off
+  # (written to OUT_DIR from gi_room.json) for the comparison.
+  "gi-room|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/gi_room.json|Global illumination (R15.1): a low sun through the skylight lights the red wall, whose bounced light tints the floor and the room red; corners the sky cannot see darken (probe volume + voxel tracer)"
+  "gi-room-off|40|QUAT_NO_UI=1 QUAT_SCENE=@OUT@/gi_room_off.json|gi-room with GI off (the same scene, gi.enabled false): the flat ambient GI replaces, for a GI-off vs GI-on comparison"
   "rain-third-person|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/rain_porch.json|Rain (R13.2): streaks, splashes and rippling puddles on the path; the roofed porch stays dry (rain-occlusion map)"
   "snowfall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/snowfall.json|Snowfall (R13.2): tumbling flakes and snow puffs; no snow under the porch roof"
   "storm-lightning|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/storm.json QUAT_STRIKE=30:3|Storm (R13.2): downpour in a gale, haze and far rain sheets, a lightning bolt and its flash (seed 3, frame 30)"
@@ -173,6 +179,9 @@ declare -A CAPTURE_CHECKS=(
   # The peaks keep their snow caps (issue #156): master's procedural splat
   # shows ~3.5% snow-white pixels here, the regression 0.7%.
   [mountain-forest]="--near-white 0.35,0.33,0.66,0.52,0.015"
+  # PR #285: the floor next to the red wall takes its bounced colour (the
+  # visual QA measured a neutral rgb(122,119,128) there).
+  [gi-room]="--red-excess 0.10,0.72,0.28,0.85,10"
   # The camera is in front of the dark wall (G15.2): the lit ground fills the
   # bottom of the frame; behind the wall it would be near black.
   [follow-wall]="--min-ground-luma 40"
@@ -319,9 +328,21 @@ summary="$OUT/summary.md"
 failures=""
 failed=0
 
+# gi-room-off's scene: gi_room.json with GI off (@OUT@ in a row's
+# environment names OUT_DIR).
+if selected gi-room-off; then
+  python3 - "$ROOT/assets/scenes/gi_room.json" "$OUT/gi_room_off.json" <<'PY' || die "gi_room_off.json"
+import json, sys
+scene = json.load(open(sys.argv[1]))
+scene["render_settings"]["gi"]["enabled"] = False
+json.dump(scene, open(sys.argv[2], "w"), indent=2)
+PY
+fi
+
 for row in "${SCENE_TABLE[@]}"; do
   IFS='|' read -r name frames scene_env description manifest <<<"$row"
   selected "$name" || continue
+  scene_env=${scene_env//@OUT@/$OUT}
   if [ -n "$manifest" ] &&
      ! python3 "$ROOT/scripts/fetch-polyhaven.py" --check "$ROOT/$manifest" >"$OUT/$name.log" 2>&1; then
     echo "::warning title=Screenshot $name skipped::assets of $manifest not fetched (scripts/fetch-polyhaven.py)"

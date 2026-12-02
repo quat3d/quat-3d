@@ -62,7 +62,8 @@ TEST(GpuSceneIo, MalformedFilesFailAndKeepTheLiveScene) {
     };
     for (std::size_t i = 0; i < std::size(bad_files); ++i) {
         const auto path = write_temp("quat_bad_scene_" + std::to_string(i) + ".json", bad_files[i]);
-        EXPECT_ERR(s::load_scene(scene, path, g->allocator, g->transfer, assets))
+        EXPECT_ERR(s::load_scene(scene, path, g->allocator, g->transfer, assets,
+                                 {.project_root = path.parent_path()}))
             << "file: " << bad_files[i];
         std::filesystem::remove(path);
         EXPECT_NE(find_named(scene, "keep_me"), k_none) << "live scene lost after: " << bad_files[i];
@@ -78,7 +79,8 @@ TEST(GpuSceneIo, LoadsVersion1FilesWithIntegerEnums) {
          "collider": {"shape": 2, "half_extents": [0.4, 0.9, 0.4], "offset": [0, 0, 0], "sensor": false},
          "rigidbody": {"motion": 1, "mass": 3},
          "camera": {"fov_y": 1.0, "near": 0.1, "far": 100, "active": true}}]})");
-    ASSERT_OK(s::load_scene(scene, path, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(scene, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path()}));
     std::filesystem::remove(path);
     const entt::entity e = find_named(scene, "box");
     ASSERT_NE(e, k_none);
@@ -102,7 +104,8 @@ TEST(GpuSceneIo, RoundTripsComponentsVersion1DidNotSave) {
     const auto path = std::filesystem::temp_directory_path() / "quat_roundtrip_scene.json";
     ASSERT_OK(s::save_scene(scene, path));
     s::Scene loaded;
-    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path()}));
     std::filesystem::remove(path);
 
     const entt::entity le = find_named(loaded, "player");
@@ -129,7 +132,8 @@ TEST(GpuSceneIo, TerrainWithoutErosionKeyLoadsAsDroplets) {
          "terrain": {"seed": 42, "resolution": 257, "tile_size": 500, "height": 60,
                      "octaves": 5, "warp": 0.2, "droplets": 30000, "snowline": 40,
                      "streaming": false, "stream_radius": 1}}]})");
-    ASSERT_OK(s::load_scene(scene, path, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(scene, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path()}));
     const entt::entity te = find_named(scene, "terrain");
     ASSERT_NE(te, k_none);
     const s::Terrain& t = scene.registry().get<s::Terrain>(te);
@@ -139,7 +143,8 @@ TEST(GpuSceneIo, TerrainWithoutErosionKeyLoadsAsDroplets) {
 
     ASSERT_OK(s::save_scene(scene, path));
     s::Scene reloaded;
-    ASSERT_OK(s::load_scene(reloaded, path, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(reloaded, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path()}));
     std::filesystem::remove(path);
     const entt::entity re = find_named(reloaded, "terrain");
     ASSERT_NE(re, k_none);
@@ -183,7 +188,8 @@ TEST(GpuSceneIo, RoundTripsInstancedMeshAndScatter) {
     const auto path = std::filesystem::temp_directory_path() / "quat_instanced_scene.json";
     ASSERT_OK(s::save_scene(scene, path));
     s::Scene loaded;
-    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path()}));
     std::filesystem::remove(path);
 
     auto& r = loaded.registry();
@@ -231,7 +237,8 @@ TEST(GpuSceneIo, RenderSettingsAndMaterialOverridesRoundTrip) {
     engine::renderer::RenderSettings settings;
     settings.taa.feedback = 0.5F;  // the file has the default: restored
     settings.clouds.time_s = 7.0F; // frame-loop state is kept
-    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets, &settings));
+    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path(), .render_settings = &settings}));
     EXPECT_FLOAT_EQ(settings.exposure.compensation_ev, 1.25F);
     EXPECT_FALSE(settings.bloom.enabled);
     EXPECT_FLOAT_EQ(settings.shadows.pcf_radius, 3.0F);
@@ -255,7 +262,8 @@ TEST(GpuSceneIo, RenderSettingsAndMaterialOverridesRoundTrip) {
         const std::string text((std::istreambuf_iterator<char>(in)), {});
         EXPECT_EQ(text.find("render_settings"), std::string::npos);
     }
-    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets, &settings));
+    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path(), .render_settings = &settings}));
     EXPECT_FLOAT_EQ(settings.exposure.compensation_ev, 0.0F);
     EXPECT_TRUE(settings.bloom.enabled);
     std::filesystem::remove(path);
@@ -267,7 +275,8 @@ TEST(GpuSceneIo, RenderSettingsAndMaterialOverridesRoundTrip) {
          "material": {"clearcoat": 3, "ior": 0.5, "sheen": 1}}],
         "render_settings": {"version": 1, "bloom": {"intensity": 9, "flare": true},
                             "lens": {"dirt": 1}}})");
-    ASSERT_OK(s::load_scene(loaded, loose, g->allocator, g->transfer, assets, &settings));
+    ASSERT_OK(s::load_scene(loaded, loose, g->allocator, g->transfer, assets,
+                            {.project_root = loose.parent_path(), .render_settings = &settings}));
     EXPECT_FLOAT_EQ(settings.bloom.intensity, 1.0F);
     const entt::entity orb = find_named(loaded, "orb");
     ASSERT_NE(orb, k_none);
@@ -280,7 +289,9 @@ TEST(GpuSceneIo, RenderSettingsAndMaterialOverridesRoundTrip) {
     // A block newer than this build reads fails the load with a clear error.
     const auto newer = write_temp("quat_newer_settings.json", R"({"entities": [],
         "render_settings": {"version": 99, "bloom": {"intensity": 0.5}}})");
-    auto too_new = s::load_scene(loaded, newer, g->allocator, g->transfer, assets, &settings);
+    auto too_new = s::load_scene(loaded, newer, g->allocator, g->transfer, assets,
+                                 {.project_root = newer.parent_path(),
+                                  .render_settings = &settings});
     ASSERT_FALSE(too_new);
     EXPECT_NE(too_new.error().message.find("render_settings version 99 is newer"),
               std::string::npos)
@@ -293,7 +304,8 @@ TEST(GpuSceneIo, RenderSettingsAndMaterialOverridesRoundTrip) {
     settings.exposure.key = 0.3F;
     const auto bad = write_temp("quat_bad_settings.json", R"({"entities": [{"name": "x"}],
         "render_settings": {"taa": {"enabled": "yes"}}})");
-    auto result = s::load_scene(loaded, bad, g->allocator, g->transfer, assets, &settings);
+    auto result = s::load_scene(loaded, bad, g->allocator, g->transfer, assets,
+                                {.project_root = bad.parent_path(), .render_settings = &settings});
     ASSERT_FALSE(result);
     EXPECT_NE(result.error().message.find("render_settings: taa.enabled"), std::string::npos)
         << result.error().message;
@@ -354,7 +366,8 @@ TEST(GpuSceneIo, JointTargetsRoundTrip) {
         EXPECT_FALSE(list[door_index]["joint"].contains("active")) << "runtime state saved";
     }
     s::Scene loaded;
-    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path()}));
     std::filesystem::remove(path);
     const entt::entity lframe = find_named(loaded, "frame");
     const entt::entity ldoor = find_named(loaded, "door");
@@ -368,7 +381,8 @@ TEST(GpuSceneIo, JointTargetsRoundTrip) {
     // A target index out of range fails the load.
     const auto bad = write_temp("quat_joint_bad.json", R"({"entities": [
         {"name": "a", "joint": {"type": "point", "target": 5}}]})");
-    EXPECT_ERR(s::load_scene(loaded, bad, g->allocator, g->transfer, assets));
+    EXPECT_ERR(s::load_scene(loaded, bad, g->allocator, g->transfer, assets,
+                             {.project_root = bad.parent_path()}));
     std::filesystem::remove(bad);
 }
 
@@ -380,24 +394,28 @@ TEST(GpuSceneIo, PhysicsSettingsRoundTrip) {
     const auto path = std::filesystem::temp_directory_path() / "quat_physics_rt.json";
     ASSERT_OK(s::save_scene(scene, path));
     s::Scene loaded;
-    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path()}));
     std::filesystem::remove(path);
     EXPECT_EQ(s::physics_settings(loaded.registry()).gravity, glm::vec3(1.0F, -3.0F, 0.0F));
 
     // Older files have no block: the default gravity.
     const auto old = write_temp("quat_physics_old.json", R"({"entities": []})");
-    ASSERT_OK(s::load_scene(loaded, old, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(loaded, old, g->allocator, g->transfer, assets,
+                            {.project_root = old.parent_path()}));
     EXPECT_EQ(s::physics_settings(loaded.registry()).gravity, glm::vec3(0.0F, -9.81F, 0.0F));
     std::filesystem::remove(old);
 
     // Newer blocks and bad values fail the load.
     const auto newer = write_temp("quat_physics_new.json", R"({"entities": [],
         "physics_settings": {"version": 99, "gravity": [0, -1, 0]}})");
-    EXPECT_ERR(s::load_scene(loaded, newer, g->allocator, g->transfer, assets));
+    EXPECT_ERR(s::load_scene(loaded, newer, g->allocator, g->transfer, assets,
+                             {.project_root = newer.parent_path()}));
     std::filesystem::remove(newer);
     const auto bad = write_temp("quat_physics_bad.json", R"({"entities": [],
         "physics_settings": {"gravity": [0, -1e6, 0]}})");
-    EXPECT_ERR(s::load_scene(loaded, bad, g->allocator, g->transfer, assets));
+    EXPECT_ERR(s::load_scene(loaded, bad, g->allocator, g->transfer, assets,
+                             {.project_root = bad.parent_path()}));
     std::filesystem::remove(bad);
 }
 
@@ -419,20 +437,29 @@ TEST(GpuSceneIo, EnvironmentHdriRoundTrips) {
     s::Scene loaded;
     engine::renderer::RenderSettings settings;
     s::SceneEnvironment read{"stale.hdr"};
-    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets, &settings, &read));
+    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path(),
+                             .render_settings = &settings,
+                             .environment = &read}));
     EXPECT_EQ(read.hdri, "hdri-cache/sky_2k.hdr");
     EXPECT_EQ(settings.environment.source, static_cast<int>(engine::renderer::SkySource::hdri));
     EXPECT_FLOAT_EQ(settings.environment.hdri_rotation_deg, 120.0F);
     EXPECT_EQ(settings.ssr.quality, static_cast<int>(engine::renderer::SsrQuality::high));
 
     ASSERT_OK(s::save_scene(scene, path, &saved));
-    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets, &settings, &read));
+    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path(),
+                             .render_settings = &settings,
+                             .environment = &read}));
     EXPECT_TRUE(read.hdri.empty());
 
     const auto bad = write_temp("quat_bad_env.json", R"({"entities": [],
         "environment": {"hdri": 5}})");
     read.hdri = "keep.hdr";
-    auto result = s::load_scene(loaded, bad, g->allocator, g->transfer, assets, &settings, &read);
+    auto result = s::load_scene(loaded, bad, g->allocator, g->transfer, assets,
+                                {.project_root = bad.parent_path(),
+                                 .render_settings = &settings,
+                                 .environment = &read});
     ASSERT_FALSE(result);
     EXPECT_EQ(read.hdri, "keep.hdr");
     std::filesystem::remove(bad);

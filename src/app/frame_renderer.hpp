@@ -70,6 +70,7 @@
 #include "engine/renderer/non_finite_counters.hpp"
 #include "engine/renderer/ocean_sim_pass.hpp"
 #include "engine/renderer/ocean_surface_pass.hpp"
+#include "engine/renderer/probe_volume.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/renderer/shadow_pass.hpp"
@@ -85,6 +86,7 @@
 #include "engine/renderer/upscaler.hpp"
 #include "engine/renderer/velocity.hpp"
 #include "engine/renderer/velocity_pass.hpp"
+#include "engine/renderer/voxel_tracer.hpp"
 #include "engine/core/frame_profiler.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/gpu_profiler.hpp"
@@ -344,6 +346,7 @@ public:
     void reset_temporal() {
         temporal_.reset();
         prev_wind_params_.reset(); // a cut: no field motion across it
+        gi_reset_ = true;          // R15.1: the probes restart where the camera lands
     }
 #ifdef ENGINE_EDITOR
     // Re-uploads the editor's font atlas into every frame slot's UI pass
@@ -361,6 +364,10 @@ public:
     // renders without them.
     void create_reflections(engine::rhi::PipelineCache& pipeline_cache,
                             const std::string& shader_dir);
+    // R15.1: the radiance cache (probe volume) and its tier-0 voxel tracer
+    // (frame_gi.cpp). Optional: failures are logged and the frame renders
+    // with the IBL / flat ambient only.
+    void create_gi(engine::rhi::PipelineCache& pipeline_cache, const std::string& shader_dir);
     // R22.2.1: loads the bright star catalogue (`catalogue`, cooked
     // assets/sky/bright_stars.qsc) and creates each slot's star pass. A
     // missing or invalid file only warns: the sky renders without stars.
@@ -504,6 +511,13 @@ private:
     void add_reflection_color(engine::rhi::RenderGraph& graph, engine::rhi::ResourceHandle hdr);
     [[nodiscard]] engine::renderer::LightingTuning
     lighting_tuning(engine::rhi::ResourceHandle reflections, VkImageView background) const;
+    // R15.1 (frame_gi.cpp): voxelises the scene when it changed, traces and
+    // updates the probe volume around the camera; the view the lighting pass
+    // samples (invalid when GI is off or unavailable).
+    [[nodiscard]] engine::renderer::RadianceCacheView
+    add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, const FrameScene& fs,
+           const glm::vec3& camera, const engine::renderer::ClusteredLights& lights,
+           const engine::renderer::IblViewSet& ibl, const engine::renderer::LightingTuning& tuning);
     // ---- R13.3 / R13.4 volumetrics (frame_volumetrics.cpp) ------------------
     // Aerial perspective, volumetric clouds and froxel fog composited over
     // `hdr` (the lit image at the render extent). Failures are logged and
@@ -625,6 +639,12 @@ private:
     // by both slots; each owns its own cross-frame state).
     std::optional<engine::renderer::HdriEnvironment> hdri_;
     std::optional<engine::renderer::SsrPass>         ssr_;
+    // R15.1: the radiance cache and its tier-0 tracer, shared by both slots
+    // (each keeps per-slot constants and descriptors). Null when creation
+    // failed.
+    std::optional<engine::renderer::ProbeVolume>     gi_probes_;
+    std::unique_ptr<engine::renderer::VoxelTracer>   gi_tracer_;
+    bool                                             gi_reset_ = false; // camera cut
     // R16.1: the FFT ocean's simulation (shared by both slots: its foam
     // carries over between frames) and the wave time it last ran at.
     std::optional<engine::renderer::OceanSimPass>    ocean_sim_;

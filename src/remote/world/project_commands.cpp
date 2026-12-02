@@ -86,12 +86,42 @@ RpcResult project_info(Context& ctx, const Json& params) {
     return out;
 }
 
+// The game project.build packages: the open one, or (only when none is
+// open) the folder `project_dir` names under the project root, loaded and
+// checked as the player would.
+[[nodiscard]] std::expected<GameProjectInfo, RpcError> build_target(const Context& ctx,
+                                                                   const std::string& project_dir) {
+    const auto open = ctx.services.game_project();
+    if (project_dir.empty()) {
+        if (open) return *open;
+        return rpc_fail(rpc_code::failed,
+                        "no game project is open: pass `project` (a game folder under the project "
+                        "root, e.g. \"games/coin-collector\"), or start the engine with "
+                        "QUAT_GAME=<project dir>");
+    }
+    if (!ctx.services.project_root) return unavailable("project file access");
+    auto root = core::confine_to_root(ctx.services.project_root(), project_dir);
+    if (!root) return bad_params("project: " + root.error().message);
+    if (open) {
+        if (std::filesystem::path(*root).lexically_normal() == open->root.lexically_normal()) {
+            return *open;
+        }
+        return bad_params("project: a game project is open ('" + core::path_to_utf8(open->root) +
+                          "'); project.build packages that one (omit `project`)");
+    }
+    auto loaded = project::load_game_project(*root);
+    if (!loaded) return bad_params("project: " + loaded.error().message);
+    return GameProjectInfo{*root, std::move(*loaded)};
+}
+
 RpcResult project_build(Context& ctx, const Json& params) {
     core::JsonFields f(params, "");
     ProjectBuildParams p;
     std::string output(k_default_output);
     std::string config("shipping");
+    std::string project_dir;
     f.string("target", p.target, 32)
+        .string("project", project_dir, 4096)
         .string("output", output, 4096)
         .string("config", config, 32)
         .boolean("smoke_test", p.smoke_test);
@@ -106,22 +136,21 @@ RpcResult project_build(Context& ctx, const Json& params) {
     if (!ctx.services.game_project || !ctx.services.project_build) {
         return unavailable("game packaging");
     }
-    const auto game = ctx.services.game_project();
-    if (!game) {
-        return rpc_fail(rpc_code::failed,
-                        "no game project is open; start the engine with QUAT_GAME=<project dir>");
-    }
+    auto game = build_target(ctx, project_dir);
+    if (!game) return std::unexpected(game.error());
     auto out = core::confine_to_root(game->root, output);
     if (!out) return bad_params("output: " + out.error().message);
     // Packages must not land in (or swallow) what the game ships.
     if (auto ok = project::check_output_folder(game->project, game->root, *out); !ok) {
         return bad_params(ok.error().message);
     }
+    if (!project_dir.empty()) p.project = game->root;
     p.output = *out;
     auto job = ctx.services.project_build(p);
     if (!job) return rpc_fail(rpc_code::failed, job.error().message);
     return Json{{"job", *job},
                 {"state", "running"},
+                {"project", core::path_to_utf8(game->root)},
                 {"target", p.target.empty() ? std::string(project::host_target()) : p.target},
                 {"config", std::string(project::to_string(p.config))},
                 {"output", core::path_to_generic_utf8(
@@ -149,8 +178,9 @@ void register_project_commands(RpcServer& server, const ContextPtr& ctx) {
                       "host_target, build}.",
                       [ctx](const Json& p) { return project_info(*ctx, p); });
     server.add_method("project.build",
-                      "Package the game for the host OS in the background: {target?, output?, "
-                      "config?, smoke_test?} -> {job, state, target, config, output}.",
+                      "Package a game for the host OS in the background: {target?, project? (a "
+                      "game folder, when none is open), output?, config?, smoke_test?} -> {job, "
+                      "state, target, config, output, project}.",
                       [ctx](const Json& p) { return project_build(*ctx, p); });
     server.add_method("project.build_status",
                       "The packaging job: {log_lines?} -> {job, state, progress, step, steps, "
