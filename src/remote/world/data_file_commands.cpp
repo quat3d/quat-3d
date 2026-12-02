@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -31,6 +33,11 @@ constexpr std::array<std::string_view, 4> k_extensions = {".json", ".txt", ".csv
 struct DataPath {
     std::filesystem::path absolute;
     std::string           relative; // as reported back: "assets/data/..."
+
+    // Below assets/data/ (what the confined walk takes, #385/#434).
+    [[nodiscard]] std::string_view in_data() const {
+        return std::string_view(relative).substr(k_data_root.size() + 1);
+    }
 };
 
 // Whether `file` resolves (symlinks followed, as far as it exists) to a path
@@ -70,7 +77,12 @@ RpcResult asset_read_text(Context& ctx, const Json& params) {
     if (!p) return std::unexpected(p.error());
     // Opened by walking from the project root (#385): nothing re-opens the
     // path data_path checked.
-    auto bytes = core::read_confined(ctx.services.project_root(), p->relative, k_max_text);
+    // The boundary is assets/data/ itself: reached by a confined walk from
+    // the project root, then everything below it is confined to it (#434),
+    // so a folder under it swapped for a link to elsewhere in the project
+    // cannot reach game.json or actions.json.
+    auto bytes = core::read_confined(core::ConfinedRoot{ctx.services.project_root(), std::string(k_data_root)},
+                                     p->in_data(), k_max_text);
     if (!bytes) {
         using Kind = core::ConfinedError::Kind;
         switch (bytes.error().kind) {
@@ -108,8 +120,14 @@ RpcResult asset_write_text(Context& ctx, const Json& params) {
     if (!game) return std::unexpected(game.error());
     std::error_code ec;
     const bool existed = std::filesystem::exists(p->absolute, ec);
-    if (auto ok = write_project_file(*game, p->relative, text, "'" + p->relative + "'"); !ok) {
-        return std::unexpected(ok.error());
+    const auto* data = reinterpret_cast<const std::byte*>(text.data());
+    if (auto ok = core::write_confined(core::ConfinedRoot{*game, std::string(k_data_root)}, p->in_data(),
+                                       std::span<const std::byte>(data, text.size()));
+        !ok) {
+        if (ok.error().kind == core::ConfinedError::Kind::escapes) {
+            return bad_params("path: '" + p->relative + "' resolves outside " + std::string(k_data_root) + "/");
+        }
+        return rpc_fail(rpc_code::failed, "could not write '" + p->relative + "': " + ok.error().message);
     }
     return Json{{"path", p->relative}, {"bytes", text.size()}, {"created", !existed}};
 }

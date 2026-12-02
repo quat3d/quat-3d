@@ -1,8 +1,10 @@
 // Platform-independent part of core/confined_file.hpp: path validation and the
 // test hook. The walks are in confined_file_posix.cpp / confined_file_win32.cpp.
 
+#include <cwctype>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "confined_file_internal.hpp"
@@ -36,8 +38,8 @@ ConfinedFile& ConfinedFile::operator=(ConfinedFile&& other) noexcept {
 ConfinedFile::~ConfinedFile() { close(); }
 
 std::expected<std::vector<std::byte>, ConfinedError>
-read_confined(const std::filesystem::path& root, std::string_view relative, std::uint64_t max_bytes) {
-    auto file = open_confined(root, relative);
+read_confined(const ConfinedRoot& at, std::string_view relative, std::uint64_t max_bytes) {
+    auto file = open_confined(at, relative);
     if (!file) return std::unexpected(file.error());
     if (file->size() > max_bytes) {
         return confined::fail(ConfinedError::Kind::too_large,
@@ -57,6 +59,35 @@ read_confined(const std::filesystem::path& root, std::string_view relative, std:
 }
 
 namespace confined {
+
+namespace {
+
+#if defined(_WIN32)
+// Win32 name rules a component must not trip (#434): `:` names an alternate
+// data stream (scene.json:x), DOS device names open a device in any folder
+// and with any extension (NUL, COM1.json, CONIN$), and Win32 strips a
+// trailing dot or space, so `data.` would name `data`.
+[[nodiscard]] bool reserved_on_windows(const std::filesystem::path& part) {
+    const std::wstring name = part.native();
+    if (name.find(L':') != std::wstring::npos) return true;
+    if (!name.empty() && (name.back() == L'.' || name.back() == L' ')) return true;
+    std::wstring stem = name.substr(0, name.find(L'.'));
+    while (!stem.empty() && stem.back() == L' ') stem.pop_back();
+    for (wchar_t& c : stem) c = static_cast<wchar_t>(std::towupper(c));
+    static constexpr std::wstring_view k_devices[] = {L"CON", L"PRN", L"AUX", L"NUL", L"CONIN$", L"CONOUT$"};
+    for (const std::wstring_view d : k_devices) {
+        if (stem == d) return true;
+    }
+    // COM0-9 / LPT0-9, also with the superscript digits Windows accepts.
+    if (stem.size() == 4 && (stem.starts_with(L"COM") || stem.starts_with(L"LPT"))) {
+        const wchar_t d = stem[3];
+        return (d >= L'0' && d <= L'9') || d == L'\u00B9' || d == L'\u00B2' || d == L'\u00B3';
+    }
+    return false;
+}
+#endif
+
+} // namespace
 
 void step(std::size_t index) {
     if (g_hook != nullptr) g_hook(g_hook_user, index);
@@ -84,6 +115,13 @@ split_relative(std::string_view relative) {
         if (part == ".." && parts.empty()) {
             return fail(Kind::escapes, "the path escapes the project root");
         }
+#if defined(_WIN32)
+        if (part != ".." && reserved_on_windows(part)) {
+            return fail(Kind::invalid, "'" + path_to_utf8(part) +
+                                           "' is not a usable file name on Windows (a device name, a "
+                                           "`:` stream, or a trailing dot or space)");
+        }
+#endif
         parts.push_back(part);
     }
     if (parts.empty()) return fail(Kind::invalid, "expected a file path, not the project root");

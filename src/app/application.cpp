@@ -171,7 +171,7 @@ bool Application::init_platform() {
         return false;
     }
     if (config_.window_icon) {
-        if (auto icon = set_window_icon(platform_.window, *config_.window_icon); !icon) {
+        if (auto icon = set_window_icon(platform_.window, *config_.window_icon, config_.window_icon_root); !icon) {
             std::fprintf(stderr, "[warn] %s\n", icon.error().message.c_str());
         }
     } else if (std::error_code ec;

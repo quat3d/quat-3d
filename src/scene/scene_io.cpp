@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -36,6 +37,23 @@ namespace {
 
 // Scene files read from a project (#385); far above any real scene.
 constexpr std::uint64_t k_max_scene_file_bytes = std::uint64_t{1} << 30;
+
+// `path` relative to `root` when it is spelled inside it (the root as given,
+// or resolved: a root reached through a symlink), deciding lexically: the
+// path itself is never resolved. Resolving it would report "outside" exactly
+// when a directory on it was swapped for a link out, and the caller would
+// then fall back to opening it by path (#432 review). Empty: outside.
+[[nodiscard]] std::string project_relative(const std::filesystem::path& root,
+                                           const std::filesystem::path& path) {
+    if (root.empty()) return {};
+    std::filesystem::path rel = core::relative_inside(root, path);
+    if (rel.empty()) {
+        std::error_code ec;
+        const std::filesystem::path canon_root = std::filesystem::weakly_canonical(root, ec);
+        if (!ec) rel = core::relative_inside(canon_root, path);
+    }
+    return rel.empty() ? std::string() : core::path_to_generic_utf8(rel);
+}
 
 using nlohmann::json;
 
@@ -149,18 +167,18 @@ std::expected<void, core::Error> save_scene(const Scene& scene, const std::files
         root["environment"] = {{"hdri", environment->hdri}};
     }
 
-    if (!project_root.empty()) {
-        if (auto inside = core::resolve_project_path(project_root, core::path_to_utf8(path))) {
-            // Replace (not throw on) invalid UTF-8: names from glTF files are untrusted.
-            const std::string text = root.dump(2, ' ', false, json::error_handler_t::replace);
-            auto ok = core::write_confined(
-                project_root, core::path_to_generic_utf8(inside->relative),
-                std::span<const std::byte>(reinterpret_cast<const std::byte*>(text.data()), text.size()));
-            if (!ok) {
-                return fail("save_scene: cannot write '" + core::path_to_utf8(path) + "': " + ok.error().message);
-            }
-            return {};
+    // A file spelled inside the project is only ever written by the confined
+    // walk; its error is final (fail closed).
+    if (const std::string rel = project_relative(project_root, path); !rel.empty()) {
+        // Replace (not throw on) invalid UTF-8: names from glTF files are untrusted.
+        const std::string text = root.dump(2, ' ', false, json::error_handler_t::replace);
+        auto ok = core::write_confined(
+            project_root, rel,
+            std::span<const std::byte>(reinterpret_cast<const std::byte*>(text.data()), text.size()));
+        if (!ok) {
+            return fail("save_scene: cannot write '" + core::path_to_utf8(path) + "': " + ok.error().message);
         }
+        return {};
     }
     std::error_code ec;
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
@@ -185,9 +203,11 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     // Loading replaces the scene: readers re-read it (A11.2).
     if (auto* log = change_log(scene.registry())) log->scene_loaded();
     std::string text;
-    if (auto inside = core::resolve_project_path(options.project_root, core::path_to_utf8(path))) {
-        auto bytes = core::read_confined(options.project_root,
-                                         core::path_to_generic_utf8(inside->relative), k_max_scene_file_bytes);
+    // A file spelled inside the project is only ever read by the confined
+    // walk; its error is final (fail closed). Only a file outside it (an
+    // operator's choice) is read by path.
+    if (const std::string rel = project_relative(options.project_root, path); !rel.empty()) {
+        auto bytes = core::read_confined(options.project_root, rel, k_max_scene_file_bytes);
         if (!bytes) {
             return fail("load_scene: cannot read '" + core::path_to_utf8(path) + "': " + bytes.error().message);
         }

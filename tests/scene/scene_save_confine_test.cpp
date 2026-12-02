@@ -1,6 +1,7 @@
 // save_scene into a project (#385): with a project root, the scene file is
 // replaced through core::write_confined, so a directory swapped for a symlink
-// out of the project while the path is walked cannot redirect the write.
+// out of the project, before or while the path is walked, cannot redirect
+// the write.
 
 #include <cstddef>
 #include <filesystem>
@@ -70,6 +71,24 @@ TEST(SceneSaveConfine, DirectorySwappedForALinkIsNotWrittenThrough) {
     engine::core::detail::set_confine_step_hook(nullptr, nullptr);
     ASSERT_TRUE(swap.done);
     EXPECT_ERR(saved);
+    EXPECT_EQ(slurp(outside.path() / "level.json"), "untouched");
+}
+
+// The review's scenario: `scenes` is swapped for a link out *before*
+// save_scene runs (after the remote handler's check). The file is spelled
+// inside the project, so only the confined walk may write it: an error, and
+// nothing outside changes.
+TEST(SceneSaveConfine, FolderLinkedOutBeforeTheCallIsRefused) {
+    quat::test::TempDir project{"scene-save-before"};
+    quat::test::TempDir outside{"scene-save-before-out"};
+    std::ofstream(outside.path() / "level.json") << "untouched";
+    std::error_code ec;
+    fs::create_directory_symlink(outside.path(), project.path() / "scenes", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    s::Scene scene;
+    (void)scene.create_entity("crate");
+    EXPECT_ERR(s::save_scene(scene, project.path() / "scenes" / "level.json", nullptr, nullptr,
+                             project.path()));
     EXPECT_EQ(slurp(outside.path() / "level.json"), "untouched");
 }
 

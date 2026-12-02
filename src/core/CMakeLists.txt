@@ -37,6 +37,8 @@ target_include_directories(engine_core PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 if(WIN32)
     # Crash reports walk the faulting stack with dbghelp (A14.2, #329).
     target_link_libraries(engine_core PRIVATE dbghelp)
+    # NtCreateFile relative to a directory handle (confined writes, #385).
+    target_link_libraries(engine_core PRIVATE ntdll)
 endif()
 # QUAT_TRACY switches engine/core/profile.hpp's macros (and the GPU zones of
 # rhi::GpuProfiler) to Tracy as well; PUBLIC so every engine target that

@@ -183,13 +183,6 @@ project_path(const Context& ctx, core::JsonFields& fields, std::string_view key,
                                                                std::string_view relative,
                                                                std::string_view text, std::string_view what);
 
-// Reads `relative` under `root` (at most `max_bytes`) through
-// core::read_confined. Errors map to not_found (missing / not a regular
-// file) or failed, prefixed with `what`.
-[[nodiscard]] std::expected<std::string, RpcError> read_project_file(const std::filesystem::path& root,
-                                                                     std::string_view relative,
-                                                                     std::uint64_t max_bytes,
-                                                                     std::string_view what);
 
 // ---- Events -------------------------------------------------------------------------
 

@@ -269,20 +269,6 @@ std::expected<void, RpcError> write_project_file(const std::filesystem::path& ro
     return {};
 }
 
-std::expected<std::string, RpcError> read_project_file(const std::filesystem::path& root, std::string_view relative,
-                                                       std::uint64_t max_bytes, std::string_view what) {
-    auto bytes = core::read_confined(root, relative, max_bytes);
-    if (!bytes) {
-        using Kind = core::ConfinedError::Kind;
-        const Kind kind = bytes.error().kind;
-        const int code = kind == Kind::not_found || kind == Kind::not_regular ? rpc_code::not_found
-                         : kind == Kind::invalid || kind == Kind::escapes    ? rpc_code::invalid_params
-                                                                             : rpc_code::failed;
-        return rpc_fail(code, std::string(what) + ": " + bytes.error().message);
-    }
-    return std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-}
-
 } // namespace world
 
 std::expected<std::filesystem::path, core::Error> confine_to_root(const std::filesystem::path& root,

@@ -1,6 +1,11 @@
-// Windows side of core/confined_file.hpp: reads verify the opened handle's
-// final path; writes pin every directory on the way (no FILE_SHARE_DELETE, no
-// reparse points) before the durable write.
+// Windows side of core/confined_file.hpp. Reads verify the opened handle's
+// final path. Writes and removals open every component relative to its
+// parent's handle (NtCreateFile with OBJECT_ATTRIBUTES.RootDirectory and
+// FILE_OPEN_REPARSE_POINT: no link is followed), keep each directory open
+// without FILE_SHARE_DELETE and with a data access right (so the sharing
+// check applies and it cannot be renamed or replaced), and create, rename
+// and delete relative to the leaf's parent handle, as Go's os.Root does on
+// Windows (go.dev/blog/osroot).
 
 #if defined(_WIN32)
 
@@ -11,14 +16,19 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <winternl.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <random>
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "confined_file_internal.hpp"
-#include "engine/core/durable_file.hpp"
 
 namespace engine::core {
 
@@ -75,14 +85,16 @@ private:
     }
 }
 
-// Whether `path` is `root` or lies below it (case-insensitively, as NTFS
-// names compare by default).
+// Whether `path` is `root` or lies below it. Both come from
+// GetFinalPathNameByHandleW(FILE_NAME_NORMALIZED), which returns the on-disk
+// case, so the compare is exact: case-insensitively, a folder with
+// per-directory case sensitivity could pass for another.
 [[nodiscard]] bool inside(const std::wstring& root, const std::wstring& path, bool allow_equal) {
     std::wstring base = root;
     while (!base.empty() && (base.back() == L'\\' || base.back() == L'/')) base.pop_back();
     if (path.size() < base.size()) return false;
     if (CompareStringOrdinal(path.data(), static_cast<int>(base.size()), base.data(),
-                             static_cast<int>(base.size()), TRUE) != CSTR_EQUAL) {
+                             static_cast<int>(base.size()), FALSE) != CSTR_EQUAL) {
         return false;
     }
     if (path.size() == base.size()) return allow_equal;
@@ -90,10 +102,14 @@ private:
 }
 
 constexpr DWORD k_share_no_delete = FILE_SHARE_READ | FILE_SHARE_WRITE;
+// A data access right: the I/O manager applies the sharing check (and so the
+// missing FILE_SHARE_DELETE) only to opens asking for read, write or delete
+// access; FILE_READ_ATTRIBUTES alone would pin nothing.
+constexpr DWORD k_dir_access = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 
 [[nodiscard]] Handle open_dir(const fs::path& dir, DWORD extra_flags) {
-    return Handle(CreateFileW(dir.c_str(), FILE_READ_ATTRIBUTES, k_share_no_delete, nullptr,
-                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | extra_flags, nullptr));
+    return Handle(CreateFileW(dir.c_str(), k_dir_access, k_share_no_delete, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_BACKUP_SEMANTICS | extra_flags, nullptr));
 }
 
 [[nodiscard]] std::expected<std::wstring, ConfinedError> root_final_path(const fs::path& root,
@@ -110,16 +126,37 @@ constexpr DWORD k_share_no_delete = FILE_SHARE_READ | FILE_SHARE_WRITE;
 
 } // namespace
 
-std::expected<ConfinedFile, ConfinedError> open_confined(const fs::path& root,
+std::expected<ConfinedFile, ConfinedError> open_confined(const ConfinedRoot& at,
                                                        std::string_view relative) {
     auto parts = confined::split_relative(relative);
     if (!parts) return std::unexpected(parts.error());
-    fs::path file_path = root;
+    fs::path dir = at.root;
+    if (!at.base.empty()) {
+        auto base = confined::split_relative(at.base);
+        if (!base) return std::unexpected(base.error());
+        for (const fs::path& part : *base) dir /= part;
+    }
+    fs::path file_path = dir;
     for (const fs::path& part : *parts) file_path /= part;
 
     Handle root_handle(INVALID_HANDLE_VALUE);
-    auto canon_root = root_final_path(root, root_handle);
+    auto canon_root = root_final_path(at.root, root_handle);
     if (!canon_root) return std::unexpected(canon_root.error());
+    // The boundary: the base, pinned (no FILE_SHARE_DELETE: it cannot be
+    // renamed or replaced while open) and itself inside the root.
+    Handle base_handle(INVALID_HANDLE_VALUE);
+    if (!at.base.empty()) {
+        base_handle = open_dir(dir, 0);
+        if (!base_handle.valid()) {
+            const DWORD err = GetLastError();
+            return fail(kind_of(err), "cannot open '" + at.base + "': " + win_error(err));
+        }
+        std::wstring canon_base = final_path(base_handle.get());
+        if (!inside(*canon_root, canon_base, /*allow_equal=*/false)) {
+            return fail(Kind::escapes, "the path escapes the project root (it resolves outside it)");
+        }
+        *canon_root = std::move(canon_base);
+    }
 
     confined::step(0);
     Handle file(CreateFileW(file_path.c_str(), GENERIC_READ,
@@ -175,15 +212,73 @@ void ConfinedFile::close() {
 
 namespace {
 
-// The directories of `relative` below the root, each opened without
-// FILE_SHARE_DELETE (so it cannot be renamed, deleted or replaced while the
-// handle is open) and refused when it is a reparse point (symlink,
-// junction) or resolves outside the root. With `create`, missing ones are
-// created first. Returns the leaf's full path.
+#ifndef FILE_OPEN_REPARSE_POINT
+#define FILE_OPEN_REPARSE_POINT 0x00200000
+#endif
+#ifndef FILE_OPEN
+#define FILE_OPEN 0x00000001
+#endif
+#ifndef FILE_CREATE
+#define FILE_CREATE 0x00000002
+#endif
+#ifndef FILE_OPEN_IF
+#define FILE_OPEN_IF 0x00000003
+#endif
+#ifndef FILE_DIRECTORY_FILE
+#define FILE_DIRECTORY_FILE 0x00000001
+#endif
+#ifndef FILE_NON_DIRECTORY_FILE
+#define FILE_NON_DIRECTORY_FILE 0x00000040
+#endif
+#ifndef FILE_SYNCHRONOUS_IO_NONALERT
+#define FILE_SYNCHRONOUS_IO_NONALERT 0x00000020
+#endif
+
+constexpr NTSTATUS k_name_not_found = static_cast<NTSTATUS>(0xC0000034L);
+constexpr NTSTATUS k_path_not_found = static_cast<NTSTATUS>(0xC000003AL);
+constexpr NTSTATUS k_not_a_directory = static_cast<NTSTATUS>(0xC0000103L);
+constexpr NTSTATUS k_is_a_directory = static_cast<NTSTATUS>(0xC00000BAL);
+
+[[nodiscard]] bool nt_ok(NTSTATUS status) { return status >= 0; }
+
+[[nodiscard]] std::string nt_error(NTSTATUS status) { return win_error(RtlNtStatusToDosError(status)); }
+
+// NtCreateFile of the single component `name` relative to the directory
+// `dir`. FILE_OPEN_REPARSE_POINT: a symlink or junction there is opened
+// itself, never followed.
+[[nodiscard]] NTSTATUS open_at(HANDLE dir, const std::wstring& name, ACCESS_MASK access, ULONG share,
+                               ULONG disposition, ULONG options, Handle& out) {
+    if (name.size() * sizeof(wchar_t) > 0xFFF0U) return k_name_not_found;
+    UNICODE_STRING us{};
+    us.Buffer = const_cast<PWSTR>(name.c_str());
+    us.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
+    us.MaximumLength = us.Length;
+    OBJECT_ATTRIBUTES oa{};
+    oa.Length = sizeof(oa);
+    oa.RootDirectory = dir;
+    oa.ObjectName = &us;
+    oa.Attributes = OBJ_CASE_INSENSITIVE;
+    IO_STATUS_BLOCK io{};
+    HANDLE h = nullptr;
+    const NTSTATUS status = NtCreateFile(&h, access, &oa, &io, nullptr, FILE_ATTRIBUTE_NORMAL, share,
+                                         disposition,
+                                         options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                                         nullptr, 0);
+    out = Handle(nt_ok(status) ? h : INVALID_HANDLE_VALUE);
+    return status;
+}
+
+// The parent directories of `relative` below the root, each opened relative
+// to the one before it (no link followed, none may be a link), kept open
+// with a data access right and without FILE_SHARE_DELETE so none can be
+// renamed, deleted or replaced until the operation is done. With `create`,
+// missing ones are created inside the walk.
 struct Pinned {
     Handle              root{INVALID_HANDLE_VALUE};
     std::vector<Handle> dirs;
-    fs::path            leaf;
+    std::wstring        leaf;
+
+    [[nodiscard]] HANDLE dir() const { return dirs.empty() ? root.get() : dirs.back().get(); }
 };
 
 [[nodiscard]] std::expected<Pinned, ConfinedError> pin_parents(const fs::path& root,
@@ -192,68 +287,148 @@ struct Pinned {
     auto parts = confined::split_relative(relative);
     if (!parts) return std::unexpected(parts.error());
     Pinned out;
-    auto canon_root = root_final_path(root, out.root);
-    if (!canon_root) return std::unexpected(canon_root.error());
-    fs::path dir = root;
+    out.root = open_dir(root, 0);
+    if (!out.root.valid()) {
+        const DWORD err = GetLastError();
+        return fail(kind_of(err), "cannot open the project root: " + win_error(err));
+    }
     for (std::size_t i = 0; i + 1 < parts->size(); ++i) {
         if ((*parts)[i] == "..") {
             return fail(Kind::invalid, "`..` is not supported in a path written to");
         }
-        dir /= (*parts)[i];
         confined::step(i);
-        if (create && CreateDirectoryW(dir.c_str(), nullptr) == 0 &&
-            GetLastError() != ERROR_ALREADY_EXISTS) {
-            return fail(Kind::io, "cannot create a directory: " + win_error(GetLastError()));
+        Handle h(INVALID_HANDLE_VALUE);
+        const NTSTATUS status =
+            open_at(out.dir(), (*parts)[i].wstring(), k_dir_access, k_share_no_delete,
+                    create ? FILE_OPEN_IF : FILE_OPEN, FILE_DIRECTORY_FILE, h);
+        if (status == k_not_a_directory) return fail(Kind::not_found, "a file is in the way of a directory");
+        if (status == k_name_not_found || status == k_path_not_found) {
+            return fail(Kind::not_found, "no such file or directory");
         }
-        Handle h = open_dir(dir, FILE_FLAG_OPEN_REPARSE_POINT);
-        if (!h.valid()) {
-            const DWORD err = GetLastError();
-            return fail(kind_of(err), "cannot open a directory on the path: " + win_error(err));
-        }
+        if (!nt_ok(status)) return fail(Kind::io, "cannot open a directory on the path: " + nt_error(status));
         BY_HANDLE_FILE_INFORMATION info{};
-        if (GetFileInformationByHandle(h.get(), &info) == 0 ||
-            (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-            return fail(Kind::not_found, "a file is in the way of a directory");
+        if (GetFileInformationByHandle(h.get(), &info) == 0) {
+            return fail(Kind::io, "cannot inspect a directory on the path: " + win_error(GetLastError()));
         }
         if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
             return fail(Kind::escapes, "the path escapes the project root (a directory on it is a "
                                        "link, which writes do not follow)");
         }
-        if (!inside(*canon_root, final_path(h.get()), /*allow_equal=*/false)) {
-            return fail(Kind::escapes, "the path escapes the project root (it resolves outside it)");
-        }
         out.dirs.push_back(std::move(h));
     }
     if (parts->back() == "..") return fail(Kind::invalid, "expected a file path");
-    out.leaf = dir / parts->back();
+    out.leaf = parts->back().wstring();
     return out;
+}
+
+// `relative` below `at.base`, each validated on its own (`relative` may not
+// climb out of the base), as one path below the root. Nothing on it is
+// followed as a link, so lexical containment is real.
+[[nodiscard]] std::expected<std::string, ConfinedError> joined(const ConfinedRoot& at,
+                                                               std::string_view relative) {
+    if (auto parts = confined::split_relative(relative); !parts) return std::unexpected(parts.error());
+    if (at.base.empty()) return std::string(relative);
+    if (auto base = confined::split_relative(at.base); !base) return std::unexpected(base.error());
+    return at.base + "/" + std::string(relative);
+}
+
+// Unpredictable, so a link planted at the name in advance is unlikely to
+// exist (and FILE_CREATE + FILE_OPEN_REPARSE_POINT refuse one anyway).
+[[nodiscard]] std::wstring temp_name(const std::wstring& leaf) {
+    static std::atomic<std::uint64_t> counter{0};
+    std::random_device rd;
+    const std::uint64_t r = (std::uint64_t{rd()} << 32U) ^ rd() ^ counter.fetch_add(1);
+    return leaf + L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(r);
+}
+
+// Renames the open file `h` to `name` in the directory `dir` (replacing what
+// is there; a link at the name is replaced, not followed).
+[[nodiscard]] bool rename_at(HANDLE h, HANDLE dir, const std::wstring& name) {
+    const std::size_t name_bytes = name.size() * sizeof(wchar_t);
+    std::vector<std::uint64_t> buf((offsetof(FILE_RENAME_INFO, FileName) + name_bytes + sizeof(wchar_t) +
+                                    sizeof(std::uint64_t) - 1) /
+                                   sizeof(std::uint64_t));
+    auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buf.data());
+    info->ReplaceIfExists = TRUE;
+    info->RootDirectory = dir;
+    info->FileNameLength = static_cast<DWORD>(name_bytes);
+    std::copy(name.begin(), name.end(), info->FileName);
+    return SetFileInformationByHandle(h, FileRenameInfo, info,
+                                      static_cast<DWORD>(buf.size() * sizeof(std::uint64_t))) != 0;
+}
+
+[[nodiscard]] bool delete_open(HANDLE h) {
+    FILE_DISPOSITION_INFO info{};
+    info.DeleteFile = TRUE;
+    return SetFileInformationByHandle(h, FileDispositionInfo, &info, sizeof(info)) != 0;
 }
 
 } // namespace
 
-std::expected<void, ConfinedError> write_confined(const fs::path& root, std::string_view relative,
+std::expected<void, ConfinedError> write_confined(const ConfinedRoot& at, std::string_view relative,
                                                   std::span<const std::byte> bytes) {
-    auto pinned = pin_parents(root, relative, /*create=*/true);
+    auto path = joined(at, relative);
+    if (!path) return std::unexpected(path.error());
+    auto pinned = pin_parents(at.root, *path, /*create=*/true);
     if (!pinned) return std::unexpected(pinned.error());
-    // write_file_durably's temporary file and MoveFileExW stay in the pinned
-    // directory; MoveFileExW replaces a link at the target instead of
-    // following it.
-    if (auto ok = write_file_durably(pinned->leaf, bytes); !ok) {
-        return fail(Kind::io, ok.error().message);
+    confined::step(detail::k_step_after_walk);
+
+    // A directory at the target is refused up front (the rename would fail
+    // with a less useful error).
+    Handle existing(INVALID_HANDLE_VALUE);
+    if (nt_ok(open_at(pinned->dir(), pinned->leaf, FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, 0, existing))) {
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (GetFileInformationByHandle(existing.get(), &info) != 0 &&
+            (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+            (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
+            return fail(Kind::not_regular, "a directory is in the way");
+        }
+    }
+    existing = Handle(INVALID_HANDLE_VALUE);
+
+    // Temporary file, write, flush, rename over the target: all relative to
+    // the pinned parent (the durable-replace sequence of durable_file.hpp).
+    const std::wstring tmp_name = temp_name(pinned->leaf);
+    Handle tmp(INVALID_HANDLE_VALUE);
+    const NTSTATUS status = open_at(pinned->dir(), tmp_name, GENERIC_WRITE | DELETE | SYNCHRONIZE, 0,
+                                    FILE_CREATE, FILE_NON_DIRECTORY_FILE, tmp);
+    if (!nt_ok(status)) return fail(Kind::io, "cannot create a temporary file: " + nt_error(status));
+    DWORD       err = 0;
+    std::size_t off = 0;
+    while (err == 0 && off < bytes.size()) {
+        const auto chunk = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - off, 1U << 20U));
+        DWORD      written = 0;
+        if (WriteFile(tmp.get(), bytes.data() + off, chunk, &written, nullptr) == 0 || written == 0) {
+            err = GetLastError();
+            if (err == 0) err = ERROR_WRITE_FAULT;
+        }
+        off += written;
+    }
+    if (err == 0 && FlushFileBuffers(tmp.get()) == 0) err = GetLastError();
+    if (err == 0 && !rename_at(tmp.get(), pinned->dir(), pinned->leaf)) err = GetLastError();
+    if (err != 0) {
+        (void)delete_open(tmp.get());
+        return fail(Kind::io, "cannot write: " + win_error(err));
     }
     return {};
 }
 
-std::expected<void, ConfinedError> remove_confined(const fs::path& root, std::string_view relative) {
-    auto pinned = pin_parents(root, relative, /*create=*/false);
+std::expected<void, ConfinedError> remove_confined(const ConfinedRoot& at, std::string_view relative) {
+    auto path = joined(at, relative);
+    if (!path) return std::unexpected(path.error());
+    auto pinned = pin_parents(at.root, *path, /*create=*/false);
     if (!pinned) return std::unexpected(pinned.error());
-    // DeleteFileW removes a symlink itself, never its target.
-    if (DeleteFileW(pinned->leaf.c_str()) == 0) {
-        const DWORD err = GetLastError();
-        if (kind_of(err) == Kind::not_found) return fail(Kind::not_found, "no such file");
-        if (err == ERROR_ACCESS_DENIED) return fail(Kind::not_regular, "cannot delete (a directory?)");
-        return fail(Kind::io, "cannot delete: " + win_error(err));
-    }
+    confined::step(detail::k_step_after_walk);
+    // Opened relative to the pinned parent; a link is deleted itself.
+    Handle leaf(INVALID_HANDLE_VALUE);
+    const NTSTATUS status =
+        open_at(pinned->dir(), pinned->leaf, DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, leaf);
+    if (status == k_name_not_found || status == k_path_not_found) return fail(Kind::not_found, "no such file");
+    if (status == k_is_a_directory) return fail(Kind::not_regular, "a directory, not a file");
+    if (!nt_ok(status)) return fail(Kind::io, "cannot open for deletion: " + nt_error(status));
+    if (!delete_open(leaf.get())) return fail(Kind::io, "cannot delete: " + win_error(GetLastError()));
     return {};
 }
 

@@ -18,6 +18,7 @@
 
 #include "confined_file_internal.hpp"
 #include "engine/core/path_confine.hpp"
+#include "engine/core/utf8_path.hpp"
 
 namespace engine::core {
 
@@ -133,15 +134,13 @@ follow_link(const fs::path& root, const fs::path& target, Resolved& at, std::deq
 // `follow_leaf`, a symlink at the leaf is followed (reads); without it the
 // walk stops at the link itself (writes and removals replace or delete it).
 [[nodiscard]] std::expected<Resolved, ConfinedError>
-walk(const fs::path& root, std::string_view relative, bool create_dirs, bool follow_leaf) {
+walk_from(Fd start, const fs::path& root, std::string_view relative, bool create_dirs,
+          bool follow_leaf) {
     auto parts = confined::split_relative(relative);
     if (!parts) return std::unexpected(parts.error());
 
     Resolved at;
-    at.root = Fd(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    if (!at.root.valid()) {
-        return fail(kind_of(errno), "cannot open the project root: " + errno_text(errno));
-    }
+    at.root = std::move(start);
     std::deque<fs::path> todo(parts->begin(), parts->end());
     int         hops = 0;
     std::size_t steps = 0;
@@ -198,6 +197,33 @@ walk(const fs::path& root, std::string_view relative, bool create_dirs, bool fol
     return fail(Kind::invalid, "expected a file path, not the project root");
 }
 
+// Walks `relative` within `at`: the root is opened by path (trusted), the
+// base is reached by a confined walk from it, and `relative` is confined to
+// the base's directory descriptor.
+[[nodiscard]] std::expected<Resolved, ConfinedError>
+walk(const ConfinedRoot& at, std::string_view relative, bool create_dirs, bool follow_leaf) {
+    Fd root(::open(at.root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (!root.valid()) {
+        return fail(kind_of(errno), "cannot open the project root: " + errno_text(errno));
+    }
+    if (at.base.empty()) return walk_from(std::move(root), at.root, relative, create_dirs, follow_leaf);
+    for (int attempt = 0; attempt < confined::max_attempts; ++attempt) {
+        Fd again(::dup(root.get()));
+        if (!again.valid()) return fail(Kind::io, "cannot duplicate a descriptor: " + errno_text(errno));
+        auto base = walk_from(std::move(again), at.root, at.base, /*create_dirs=*/false,
+                              /*follow_leaf=*/true);
+        if (!base) return std::unexpected(base.error());
+        Fd dir(::openat(base->dir(), base->leaf.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        if (!dir.valid()) {
+            if (is_link_refusal(errno)) continue; // became a link since the walk
+            return fail(kind_of(errno), "cannot open '" + at.base + "': " + errno_text(errno));
+        }
+        return walk_from(std::move(dir), at.root / core::path_from_utf8(at.base), relative, create_dirs,
+                         follow_leaf);
+    }
+    return fail(Kind::io, "the path kept changing while it was opened");
+}
+
 [[nodiscard]] fs::path temp_name(const fs::path& leaf) {
     static std::atomic<std::uint64_t> counter{0};
     fs::path tmp = leaf;
@@ -208,7 +234,7 @@ walk(const fs::path& root, std::string_view relative, bool create_dirs, bool fol
 
 } // namespace
 
-std::expected<ConfinedFile, ConfinedError> open_confined(const fs::path& root,
+std::expected<ConfinedFile, ConfinedError> open_confined(const ConfinedRoot& root,
                                                        std::string_view relative) {
     for (int attempt = 0; attempt < confined::max_attempts; ++attempt) {
         auto at = walk(root, relative, /*create_dirs=*/false, /*follow_leaf=*/true);
@@ -252,10 +278,11 @@ void ConfinedFile::close() {
     if (handle_ != k_closed) (void)::close(static_cast<int>(std::exchange(handle_, k_closed)));
 }
 
-std::expected<void, ConfinedError> write_confined(const fs::path& root, std::string_view relative,
+std::expected<void, ConfinedError> write_confined(const ConfinedRoot& root, std::string_view relative,
                                                   std::span<const std::byte> bytes) {
     auto at = walk(root, relative, /*create_dirs=*/true, /*follow_leaf=*/false);
     if (!at) return std::unexpected(at.error());
+    confined::step(detail::k_step_after_walk);
     struct stat st{};
     if (::fstatat(at->dir(), at->leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 &&
         S_ISDIR(st.st_mode)) {
@@ -291,9 +318,10 @@ std::expected<void, ConfinedError> write_confined(const fs::path& root, std::str
     return {};
 }
 
-std::expected<void, ConfinedError> remove_confined(const fs::path& root, std::string_view relative) {
+std::expected<void, ConfinedError> remove_confined(const ConfinedRoot& root, std::string_view relative) {
     auto at = walk(root, relative, /*create_dirs=*/false, /*follow_leaf=*/false);
     if (!at) return std::unexpected(at.error());
+    confined::step(detail::k_step_after_walk);
     struct stat st{};
     if (::fstatat(at->dir(), at->leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
         return fail(kind_of(errno), errno == ENOENT ? "no such file" : "cannot inspect: " + errno_text(errno));

@@ -241,4 +241,96 @@ TEST_F(ConfinedFileRace, RemoveIsNotRedirected) {
     EXPECT_TRUE(fs::exists(outside.path() / "a.txt"));
 }
 
+// A base below the root (#434, the review of #432): `assets/data` is reached
+// by a confined walk, then paths are confined to it, so a folder under it
+// linked elsewhere in the project (game.json's folder) is refused.
+TEST(ConfinedFile, BaseBoundaryHoldsInsideTheProject) {
+    quat::test::TempProject root("quat_confined_base");
+    put(root.path() / "game.json", "project");
+    put(root.path() / "assets" / "data" / "units.json", "units");
+    const engine::core::ConfinedRoot data{root.path(), "assets/data"};
+    auto units = read_confined(data, "units.json", k_limit);
+    ASSERT_TRUE(units.has_value()) << units.error().message;
+    EXPECT_EQ(text(*units), "units");
+    EXPECT_EQ(kind(read_confined(data, "../../game.json", k_limit)), Kind::escapes);
+
+    std::error_code ec;
+    fs::create_directory_symlink(fs::path("..") / "..", root.path() / "assets" / "data" / "up", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    EXPECT_FALSE(read_confined(data, "up/game.json", k_limit).has_value());
+    EXPECT_FALSE(write_confined(data, "up/game.json", bytes_of("pwned")).has_value());
+    EXPECT_EQ(slurp(root.path() / "game.json"), "project");
+    // The same paths from the project root itself are fine: the base is what
+    // narrows them.
+    EXPECT_TRUE(read_confined(root.path(), "assets/data/up/game.json", k_limit).has_value());
+}
+
+// The review's scenario as a race: `assets/data/sub` is a real folder when
+// the path is checked and a link to the project root when it is walked.
+TEST(ConfinedFile, BaseBoundaryHoldsAgainstASwapBelowIt) {
+    quat::test::TempProject root("quat_confined_base_race");
+    put(root.path() / "game.json", "project");
+    put(root.path() / "assets" / "data" / "sub" / "game.json", "data");
+    std::error_code ec;
+    fs::create_directory_symlink(root.path(), root.path() / "probe", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    fs::remove(root.path() / "probe");
+
+    // `sub -> ../..`: the project root, reached the way #434 describes.
+    Swap swap{root.path() / "assets" / "data" / "sub", fs::path("..") / ".."};
+    // The walk opens "assets", then "data" (the base), then "sub": swap
+    // right before the third step, the first one below the base.
+    struct Late {
+        Swap*       inner;
+        std::size_t calls = 0;
+    } late{&swap};
+    engine::core::detail::set_confine_step_hook(
+        [](void* user, std::size_t) {
+            auto& l = *static_cast<Late*>(user);
+            if (++l.calls == 3) swap_now(l.inner, 0);
+        },
+        &late);
+    auto wrote = write_confined(engine::core::ConfinedRoot{root.path(), "assets/data"}, "sub/game.json",
+                                bytes_of("pwned"));
+    engine::core::detail::set_confine_step_hook(nullptr, nullptr);
+    ASSERT_TRUE(swap.done && !swap.failed);
+    EXPECT_FALSE(wrote.has_value());
+    EXPECT_EQ(slurp(root.path() / "game.json"), "project");
+}
+
+// Review of #432: after the walk, right before the file is created and
+// renamed, the leaf's parent is renamed away and a link out put in its place.
+// Windows: the pinned parent cannot be renamed (the swap fails) and the write
+// lands where it should. POSIX: the write follows the walked directory's
+// descriptor into its new name inside the root. Either way nothing is
+// written outside the root.
+TEST(ConfinedFile, ParentSwappedAfterTheWalkIsNotWrittenThrough) {
+    quat::test::TempProject root("quat_confined_after");
+    quat::test::TempProject outside("quat_confined_after_out");
+    put(root.path() / "assets" / "scenes" / "level.json", "old");
+    std::error_code ec;
+    fs::create_directory_symlink(outside.path(), root.path() / "probe", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    fs::remove(root.path() / "probe");
+
+    Swap swap{root.path() / "assets" / "scenes", outside.path()};
+    engine::core::detail::set_confine_step_hook(
+        [](void* user, std::size_t step) {
+            if (step == engine::core::detail::k_step_after_walk) swap_now(user, 0);
+        },
+        &swap);
+    auto wrote = write_confined(root.path(), "assets/scenes/level.json", bytes_of("new"));
+    engine::core::detail::set_confine_step_hook(nullptr, nullptr);
+    ASSERT_TRUE(swap.done);
+    EXPECT_FALSE(fs::exists(outside.path() / "level.json")) << "written through the swapped link";
+    if (swap.failed) {
+        // The parent was pinned (Windows): the write landed in place.
+        ASSERT_TRUE(wrote.has_value()) << wrote.error().message;
+        EXPECT_EQ(slurp(root.path() / "assets" / "scenes" / "level.json"), "new");
+    } else if (wrote) {
+        // The walked directory moved inside the root (POSIX): so did the write.
+        EXPECT_EQ(slurp(root.path() / "assets" / "scenes_old" / "level.json"), "new");
+    }
+}
+
 } // namespace

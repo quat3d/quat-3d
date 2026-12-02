@@ -14,8 +14,12 @@ struct SDL_Window;
 
 namespace quat::app {
 
+// With a `project_root` (the game the icon belongs to), a `png` spelled inside
+// it is read through core::read_confined (#385; a game.json is untrusted);
+// otherwise by path.
 [[nodiscard]] std::expected<void, engine::core::Error>
-set_window_icon(SDL_Window* window, const std::filesystem::path& png);
+set_window_icon(SDL_Window* window, const std::filesystem::path& png,
+                const std::filesystem::path& project_root = {});
 
 // The quat-3d icon (#236) under a data root: the window icon when the game
 // names none, the same image as the executables' and the app bundle's
