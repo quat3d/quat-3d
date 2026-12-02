@@ -109,12 +109,17 @@ public:
     // Called with each command as it is applied, in application order (the
     // replay recorder listens here).
     void set_command_observer(std::function<void(const Command&)> observer) { observer_ = std::move(observer); }
+    // Called at the end of each step(), after the hash (the recorder logs it).
+    void set_step_observer(std::function<void(const SimWorld&)> observer) { step_observer_ = std::move(observer); }
 
     // ---- stepping ----
     void step();
     // Ticks completed; the state after tick() ticks.
     [[nodiscard]] std::uint32_t tick() const { return tick_; }
     [[nodiscard]] std::uint32_t tick_hz() const { return tick_hz_; }
+    // The match seed the world was created with (informational: the RNG's
+    // state, which save() includes, is what determines results).
+    [[nodiscard]] std::uint64_t seed() const { return seed_; }
     // One tick's duration in seconds (1 / tick_hz, rounded toward zero).
     [[nodiscard]] Fix32 dt() const { return dt_; }
     // The hash of the current state (after the last step, or of the
@@ -172,6 +177,7 @@ private:
     [[nodiscard]] bool load_core(ByteReader& r);
     void set_tick_hz(std::uint32_t hz);
 
+    std::uint64_t seed_ = 0;
     std::uint32_t tick_ = 0;
     std::uint32_t tick_hz_ = 20;
     Fix32 dt_;
@@ -191,6 +197,7 @@ private:
     std::uint32_t ring_start_ = 0;         // the first tick of this world's (or load's) history
     ByteWriter scratch_;
     std::function<void(const Command&)> observer_;
+    std::function<void(const SimWorld&)> step_observer_;
 };
 
 } // namespace engine::sim

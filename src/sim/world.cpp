@@ -13,7 +13,7 @@
 namespace engine::sim {
 
 SimWorld::SimWorld(const SimConfig& config)
-    : rng_(config.seed), hash_ring_(std::max<std::uint32_t>(config.hash_history, 1U), 0U) {
+    : seed_(config.seed), rng_(config.seed), hash_ring_(std::max<std::uint32_t>(config.hash_history, 1U), 0U) {
     set_tick_hz(config.tick_hz);
     register_engine();
     rehash();
@@ -135,7 +135,7 @@ void SimWorld::step() {
     }
     for (const NamedSystem& s : systems_) s.fn(*this);
     rehash();
-    hash_ring_[tick_ % hash_ring_.size()] = hash_;
+    if (step_observer_) step_observer_(*this);
 }
 
 void SimWorld::rehash() {
