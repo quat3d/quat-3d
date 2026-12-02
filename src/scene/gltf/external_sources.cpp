@@ -111,7 +111,7 @@ load_source(fastgltf::DataSource& data, const fs::path& base_dir, const RootFor&
     // scheme: never loaded, but refused here so the error says why.
     if (const std::string_view scheme = uri->uri.scheme();
         scheme.size() == 1 && std::isalpha(static_cast<unsigned char>(scheme[0])) != 0) {
-        return fail(where + " uri '" + std::string(uri->uri.string()) +
+        return fail(where + " uri '" + std::string(scheme) + ":" + std::string(uri->uri.path()) +
                     "': absolute paths are not allowed; reference the file relative to the glTF");
     }
     if (!uri->uri.isLocalPath()) return {};
