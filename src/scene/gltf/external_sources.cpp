@@ -4,12 +4,14 @@
 // absolute path; parse_gltf() parses without them and this pass loads each
 // local file itself, after resolving and confining it.
 
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -104,7 +106,15 @@ template <typename RootFor>
 load_source(fastgltf::DataSource& data, const fs::path& base_dir, const RootFor& root_for,
             const std::string& where, std::uint64_t& total) {
     const auto* uri = std::get_if<fastgltf::sources::URI>(&data);
-    if (uri == nullptr || !uri->uri.isLocalPath()) return {};
+    if (uri == nullptr) return {};
+    // fastgltf reads a Windows drive path ("C:/x.bin") as a one-letter
+    // scheme: never loaded, but refused here so the error says why.
+    if (const std::string_view scheme = uri->uri.scheme();
+        scheme.size() == 1 && std::isalpha(static_cast<unsigned char>(scheme[0])) != 0) {
+        return fail(where + " uri '" + std::string(uri->uri.string()) +
+                    "': absolute paths are not allowed; reference the file relative to the glTF");
+    }
+    if (!uri->uri.isLocalPath()) return {};
     if (uri->fileByteOffset != 0) return fail(where + ": file byte offsets are not supported");
     auto loaded = read_external(*uri, base_dir, root_for(), where, total);
     if (!loaded) return std::unexpected(loaded.error());

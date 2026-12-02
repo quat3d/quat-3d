@@ -105,6 +105,10 @@ TEST_F(GltfExternalUri, EscapesAreRefused) {
         EXPECT_EQ(std::get_if<fastgltf::sources::Array>(&file_uri->buffers[0].data), nullptr)
             << "a file:// URI outside the root was read";
     }
+    // A drive-letter path (fastgltf reads "C:" as a URI scheme) on any OS.
+    auto drive = parse(gltf_with("C:/outside/secret.bin"));
+    ASSERT_ERR(drive);
+    EXPECT_TRUE(contains(drive.error().message, "absolute")) << drive.error().message;
     // Images are confined the same way.
     auto image = parse(gltf_with("crate.bin", outside_rel()));
     ASSERT_ERR(image);
