@@ -152,9 +152,10 @@ jobs:
   # - linux-tests (full tier): the build and the tests.
   # - linux-noeditor (full tier): the no-editor build and the GPU suite on
   #   classic descriptor sets.
-  # - linux-shots: the screenshots, three shards on the full tier (one on a
-  #   render-affecting PR), each with the determinism render of its own
-  #   scenes; linux-screenshots merges them and runs the capture checks.
+  # - linux-shots: the screenshots in three shards (on every tier, so a
+  #   render-affecting PR waits ~35 min for them, not ~80), each with the
+  #   determinism render of its own scenes; linux-screenshots merges them
+  #   and runs the capture checks.
   # - linux: the required check `Linux (clang + libc++, lavapipe)`; it only
   #   checks that every job above that should have run passed.
   # The shards run linux-build's binaries instead of compiling them again:
@@ -283,6 +284,28 @@ jobs:
           name: linux-game-${{ github.run_attempt }}
           path: ${{ runner.temp }}/linux-game.tar
           retention-days: 1
+          compression-level: 1
+
+      # engine_tests + the tree it reads, for a real-GPU run on Modal
+      # (scripts/pack-gpu-tests.sh, tools/modal/gpu_tests.py). Pull-request
+      # tier only; the full tier packs it in linux-tests. Never for a fork's
+      # PR: the runner executes the bundle under the owner's Modal account
+      # (it also refuses fork runs itself).
+      - name: Pack engine_tests for a real-GPU run
+        id: pack-gpu-tests
+        if: >-
+          steps.build.outcome == 'success' && env.CI_FULL != 'true' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        run: scripts/pack-gpu-tests.sh "$RUNNER_TEMP/gpu-tests.tar"
+
+      - name: Upload engine_tests for a real-GPU run
+        if: steps.pack-gpu-tests.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-gpu-tests-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gpu-tests.tar
+          retention-days: 3
           compression-level: 1
 
       # Pull-request tier only; the full tier tests in linux-tests.
@@ -498,6 +521,24 @@ jobs:
           QUAT_VALIDATION: 1
         run: scripts/ci-linux-tests.sh
 
+      # As in linux-build (pull-request tier), forks excluded.
+      - name: Pack engine_tests for a real-GPU run
+        id: pack-gpu-tests
+        if: >-
+          steps.build.outcome == 'success' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        run: scripts/pack-gpu-tests.sh "$RUNNER_TEMP/gpu-tests.tar"
+
+      - name: Upload engine_tests for a real-GPU run
+        if: steps.pack-gpu-tests.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-gpu-tests-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gpu-tests.tar
+          retention-days: 3
+          compression-level: 1
+
       - name: sccache stats
         if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
         run: bash scripts/ci-sccache-stats.sh
@@ -661,8 +702,8 @@ jobs:
   # starts them once linux-build has built the game alone, while linux-tests
   # and linux-noeditor still run, and splits the scene table into three
   # shards (SHARD=K/3; a row file in scripts/screenshots/ names its shard,
-  # balanced on render times). A render-affecting PR renders it in one, after linux-build's
-  # tests, as before. Runs on a pull request only when it changes something
+  # balanced on render times). A render-affecting PR renders the same three
+  # shards, after linux-build's tests. Runs on a pull request only when it changes something
   # a capture can show (the changes job's `render`) or carries ci:full: the
   # orchestrator diffs those PRs' published renders before merging.
   linux-shots:
@@ -674,14 +715,14 @@ jobs:
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.shard == '1/1' && 135 || 75 }}   # p95: one shard 65 min, each of three 36 min
+    timeout-minutes: 75   # p95 of each of three shards: 36 min
     permissions:
       contents: read
     strategy:
       # Every shard renders its scenes whatever another shard does.
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.full != 'false' && '["1/3", "2/3", "3/3"]' || '["1/1"]') }}
+        shard: ["1/3", "2/3", "3/3"]
     env:
       CI_FULL: ${{ needs.changes.outputs.full != 'false' }}
       SHARD: ${{ matrix.shard }}
@@ -883,8 +924,8 @@ jobs:
       # shows every shard's table (with failed scenes' log tails) here.
       # The shard directories are the ones holding a results.tsv:
       # download-artifact unpacks one matching artifact straight into
-      # `shards/` and several into `shards/<artifact>/` (a PR's single shard
-      # was merged as 77 one-file "shards", run 46433512933).
+      # `shards/` and several into `shards/<artifact>/` (a single shard, as
+      # PRs once rendered, was merged as 77 one-file "shards", run 46433512933).
       - name: Merge the shards
         run: |
           mkdir -p shards

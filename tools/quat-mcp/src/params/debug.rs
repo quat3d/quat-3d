@@ -33,9 +33,56 @@ pub struct DebugLogParams {
     /// Only lines whose message contains this text (case-sensitive).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contains: Option<String>,
+    /// Only lines about this entity (a script's prints and errors carry their
+    /// entity): an id, also of a destroyed entity, or a live entity's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity: Option<EntityRef>,
     /// Most lines to return, 1..1000 (default 100).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+}
+
+/// A source `debug_trace` merges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TraceSource {
+    /// The entity's script output and errors (log lines tagged with it).
+    Log,
+    /// Its scene events: components changed, behaviour-tree status, script
+    /// errors, created / destroyed.
+    Scene,
+    /// Its contacts and trigger overlaps.
+    Physics,
+}
+
+/// Where each source of a trace continues: the previous reply's `cursors`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TraceSince {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DebugTraceParams {
+    /// The entity: an id (also of one destroyed since) or a unique name.
+    pub entity: EntityRef,
+    /// Continue after the previous reply: pass its `cursors` unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<TraceSince>,
+    /// Only these sources (default all three).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 3))]
+    pub sources: Option<Vec<TraceSource>>,
+    /// Most timeline entries to return, 1..2000 (default 200).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 2000))]
+    pub max: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -103,6 +150,9 @@ pub struct LogLine {
     pub level: String,
     pub category: String,
     pub message: String,
+    /// The entity the line is about (a script's output), when tagged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity: Option<u64>,
 }
 
 /// The engine's `debug.log` reply.
