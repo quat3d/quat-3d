@@ -21,6 +21,8 @@
 #                    by check_capture.py --results (which warns about ok rows
 #                    near their timeout, #355) and ci-publish-screenshots.sh
 #   summary.md       the results table, with the log tail of every failure
+#   renderer.txt     which renderer drew the frames (scripts/renderer_id.py:
+#                    lavapipe, nvidia-l4, ...), from the logs
 # summary.md is also appended to $GITHUB_STEP_SUMMARY when set. Exits 1 when
 # any scene failed.
 #
@@ -141,7 +143,7 @@ summary="$OUT/summary.md"
 {
   echo "## Screenshots"
   echo
-  echo "Rendered on lavapipe $mode_note (\`scripts/ci-screenshots.sh\`, ${TIMEOUT} s timeout per scene unless a scene sets more)."
+  echo "Rendered $mode_note (\`scripts/ci-screenshots.sh\`, ${TIMEOUT} s timeout per scene unless a scene sets more); the renderer is below."
   echo
   echo "| Scene | Result | Time | Setup |"
   echo "|---|---|---|---|"
@@ -258,6 +260,13 @@ if ! order_reason="$(python3 "$ROOT/scripts/check_capture_order.py" "$OUT/luma.t
   echo "| \`time-of-day-order\` | $status | 0 s | — |" >>"$summary"
   failed=1
 fi
+
+# Which renderer drew these frames, from the logs' "selected GPU" line
+# (scripts/renderer_id.py): look targets and publishing are per renderer
+# (tests/looks/<renderer>/, review of #407 C4).
+renderer="$(python3 "$ROOT/scripts/renderer_id.py" logs "$OUT")" || renderer=unknown
+echo "$renderer" >"$OUT/renderer.txt"
+printf '\nRenderer: `%s`\n' "$renderer" >>"$summary"
 
 [ -n "$failures" ] && printf '%s\n' "$failures" >>"$summary"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$summary" >>"$GITHUB_STEP_SUMMARY"

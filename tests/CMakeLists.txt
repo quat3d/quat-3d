@@ -248,6 +248,10 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME compare_ppm
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_ppm_test.py)
     # GPU vs lavapipe screenshot sets, scene by scene (S11.5 phase B).
+    # Which renderer drew a screenshot set (look targets and publishing are
+    # per renderer: tests/looks/<renderer>/).
+    add_test(NAME renderer_id_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/renderer_id.py --self-test)
     add_test(NAME compare_png_sets_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/compare_png_sets.py --self-test)
     # The CI screenshot rows (scripts/screenshots/*.json, #369): every row

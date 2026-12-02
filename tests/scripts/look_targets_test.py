@@ -185,8 +185,13 @@ class CommittedTargets(unittest.TestCase):
 
     def test_every_target_is_valid_and_current(self):
         scenes = self.scenes()
+        # lavapipe's targets, then any other renderer's (tests/looks/<renderer>/).
         targets = sorted((ROOT / "tests" / "looks").glob("*.json"))
         self.assertGreater(len(targets), 30)
+        for sub in sorted(p for p in (ROOT / "tests" / "looks").iterdir() if p.is_dir()):
+            self.assertRegex(sub.name, r"^[a-z0-9]+(?:-[a-z0-9]+)*$", f"{sub}: not a renderer id")
+            self.assertNotIn(sub.name, ("lavapipe", "unknown", "mixed"), sub)
+            targets += sorted(sub.glob("*.json"))
         for path in targets:
             target, _ = schema.load(path)
             self.assertIn(target.scene, scenes, f"{path.name}: no such scene in scripts/screenshots/")
@@ -432,6 +437,64 @@ class BlessRoundTrip(unittest.TestCase):
         self.assertEqual(self.cli("bless", "--run", self.RUN, "--images", self.run, "--new"), 0)
         png(self.images / "demo.png", (self.good * 0.5).astype(np.uint8))
         self.assertEqual(self.cli("check", "--images", self.images, "--refs", self.refs), 1)
+
+    def test_targets_are_per_renderer(self):
+        # Review of #407, C4: a lavapipe target never judges a GPU frame, nor
+        # the other way round.
+        self.assertEqual(self.cli("bless", "--run", self.RUN, "--images", self.run, "--new"), 0)
+        lavapipe_doc = (self.targets / "demo.json").read_text(encoding="utf-8")
+        # An L4 run: brighter, and it says so (ci-screenshots.sh's renderer.txt).
+        gpu = np.clip(self.good.astype(int) + 40, 0, 255).astype(np.uint8)
+        l4_run = self.refs / "runs/pr-1/abcdef15"
+        l4_run.mkdir(parents=True)
+        png(l4_run / "demo.png", gpu)
+        png(self.images / "demo.png", gpu)
+        (self.images / "renderer.txt").write_text("nvidia-l4\n", encoding="utf-8")
+        # No L4 target yet: not checked against lavapipe's (no failure).
+        self.assertEqual(self.check(), 0)
+        self.assertEqual(self.row()[0].split("\t")[1], "ok")
+        self.assertIn("no target", (self.dir / "r.md").read_text(encoding="utf-8"))
+        # A run that doesn't record its renderer can't bless the L4's.
+        self.assertEqual(self.cli("bless", "--run", "runs/pr-1/abcdef15", "--images", l4_run,
+                                  "--renderer", "nvidia-l4"), 2)
+        (l4_run / "renderer.txt").write_text("nvidia-l4\n", encoding="utf-8")
+        # ... nor can an L4 run bless lavapipe's.
+        self.assertEqual(self.cli("bless", "--run", "runs/pr-1/abcdef15", "--images", l4_run), 2)
+        self.assertEqual(self.cli("bless", "--run", "runs/pr-1/abcdef15", "--images", l4_run,
+                                  "--renderer", "nvidia-l4"), 0)
+        l4_doc = json.loads((self.targets / "nvidia-l4" / "demo.json").read_text(encoding="utf-8"))
+        self.assertEqual(l4_doc["reference"]["run"], "runs/pr-1/abcdef15")
+        # Seeded from lavapipe's target, which is left as it was.
+        self.assertEqual((self.targets / "demo.json").read_text(encoding="utf-8"), lavapipe_doc)
+        self.assertEqual(set(l4_doc["global"]), set(json.loads(lavapipe_doc)["global"]))
+        self.assertGreater(l4_doc["global"]["mean_luma"]["value"],
+                           json.loads(lavapipe_doc)["global"]["mean_luma"]["value"] + 20)
+        # Each renderer's frame passes its own target ...
+        self.assertEqual(self.check(), 0)
+        self.assertEqual(self.row()[0].split("\t")[1], "ok")
+        (self.images / "renderer.txt").write_text("lavapipe\n", encoding="utf-8")
+        png(self.images / "demo.png", self.good)
+        self.assertEqual(self.check(), 0)
+        self.assertEqual(self.row()[0].split("\t")[1], "ok")
+        # ... and fails the other's.
+        png(self.images / "demo.png", gpu)
+        self.assertEqual(self.check(), 0)
+        self.assertTrue(self.row()[0].split("\t")[1].startswith("bad look"))
+        # The CI fetch lists one renderer's references, the store both.
+        self.assertEqual(self.cli("refs", "--renderer", "nvidia-l4"), 0)
+        self.assertEqual(self.cli("store", "--tree", self.refs, "--run-dir", "runs/x/00000000"), 0)
+        for doc in (json.loads(lavapipe_doc), l4_doc):
+            self.assertTrue((self.refs / schema.store_path("demo", doc["reference"]["sha256"]))
+                            .is_file())
+
+    def test_an_undetermined_renderer_fails_every_look(self):
+        self.assertEqual(self.cli("bless", "--run", self.RUN, "--images", self.run, "--new"), 0)
+        for renderer in ("mixed", "unknown"):
+            (self.images / "results.tsv").write_text("demo\tok\t3\tA demo\n", encoding="utf-8")
+            (self.images / "renderer.txt").write_text(renderer + "\n", encoding="utf-8")
+            self.assertEqual(self.check(), 0)
+            status = self.row()[0].split("\t")[1]
+            self.assertTrue(status.startswith("bad look: no look targets for renderer"), status)
 
     def test_dumps_keeps_bands_on_one_line(self):
         text = lt.dumps({"global": {"mean_luma": {"value": 1.5, "tol": 0.2}}, "rect": [0, 0, 1, 1]})

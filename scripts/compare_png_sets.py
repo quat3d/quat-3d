@@ -12,6 +12,11 @@ difference per channel, the largest one and the share of channels off by
 more than 2; scenes in only one set are listed too. Editor captures differ
 in the status bar's frame time on every run, so --ignore-bottom N skips each
 image's bottom N rows (scaled with the image).
+
+Each set's renderer comes from its renderer.txt (scripts/renderer_id.py;
+lavapipe when absent) and heads the table. --same-renderer (a PR against
+master: like with like) refuses, exit 2, two sets drawn by different
+renderers, whose differences would be the renderer's, not the change's.
 """
 
 from __future__ import annotations
@@ -90,8 +95,15 @@ def compare_dirs(ref: pathlib.Path, cand: pathlib.Path, ignore_bottom: int = 0,
     return out
 
 
+def renderer_of(directory: pathlib.Path) -> str:
+    """The set's renderer.txt (lavapipe for sets from before it existed)."""
+    f = directory / "renderer.txt"
+    return f.read_text().strip() if f.is_file() else "lavapipe"
+
+
 def markdown(rows: list[tuple[str, dict]], ref_label: str, cand_label: str) -> str:
-    lines = ["| scene | mean abs diff | max | channels > 2 |", "|---|---|---|---|"]
+    lines = [f"Renderers: {ref_label} vs {cand_label}", "",
+             "| scene | mean abs diff | max | channels > 2 |", "|---|---|---|---|"]
     for name, m in rows:
         if "missing" in m:
             lines.append(f"| {name} | only in {cand_label if m['missing'] == 'reference' else ref_label} | | |")
@@ -134,6 +146,11 @@ def _self_test() -> int:
             failures.append("ignore-bottom did not skip the bottom row")
         if "| diff | 5.00 | 10 | 50.0% |" not in markdown(list(res.items()), "a", "b"):
             failures.append("markdown row")
+        (b / "renderer.txt").write_text("nvidia-l4\n")
+        if (renderer_of(a), renderer_of(b)) != ("lavapipe", "nvidia-l4"):
+            failures.append("renderer.txt")
+        if main([str(a), str(b), "--same-renderer"]) != 2:
+            failures.append("--same-renderer accepted two renderers")
     for f in failures:
         print(f"compare_png_sets self-test: {f}", file=sys.stderr)
     if not failures:
@@ -150,6 +167,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--editor-scenes", default="",
                    help="comma-separated scenes --ignore-bottom applies to (default: all)")
     p.add_argument("--markdown", help="also write the table here")
+    p.add_argument("--same-renderer", action="store_true",
+                   help="refuse (exit 2) sets drawn by different renderers (renderer.txt)")
     p.add_argument("--self-test", action="store_true")
     args = p.parse_args(argv)
     if args.self_test:
@@ -157,9 +176,14 @@ def main(argv: list[str]) -> int:
     if not args.reference or not args.candidate:
         p.error("reference and candidate directories are required")
     editors = set(filter(None, args.editor_scenes.split(","))) or None
-    rows = compare_dirs(pathlib.Path(args.reference), pathlib.Path(args.candidate),
-                        args.ignore_bottom, editors)
-    table = markdown(rows, "reference", "candidate")
+    ref, cand = pathlib.Path(args.reference), pathlib.Path(args.candidate)
+    ref_r, cand_r = renderer_of(ref), renderer_of(cand)
+    if args.same_renderer and ref_r != cand_r:
+        print(f"compare_png_sets: the reference was drawn by {ref_r}, the candidate by "
+              f"{cand_r}: compare runs of the same renderer", file=sys.stderr)
+        return 2
+    rows = compare_dirs(ref, cand, args.ignore_bottom, editors)
+    table = markdown(rows, f"reference `{ref_r}`", f"candidate `{cand_r}`")
     print(table, end="")
     if args.markdown:
         pathlib.Path(args.markdown).write_text(table)

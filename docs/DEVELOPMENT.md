@@ -1274,6 +1274,27 @@ prunes. Check locally against the branch with
 or run the CI step itself: `REFS_REV=origin/ci-screenshots scripts/ci-look-targets.sh <dir>`
 (the directory needs the run's `results.tsv`).
 
+**Targets are per renderer.** A reference and its bands hold for the
+renderer they were blessed from: an L4 frame differs from lavapipe's by far
+more than any band (a mean difference of 15–65 levels on several scenes). So
+lavapipe's targets are `tests/looks/<scene>.json`, and any other renderer's
+are `tests/looks/<renderer>/<scene>.json` (`nvidia-l4`, …). The renderer
+comes from the run itself, never from a setting:
+- `ci-screenshots.sh` writes `renderer.txt` from its logs' `selected GPU`
+  line (`scripts/renderer_id.py`), the shard merge keeps it (or writes
+  `mixed`), and the publish job stores it with the run and names it in
+  `entry.md`.
+- `ci-look-targets.sh` checks a set only against its renderer's targets. A
+  scene without one there is "no target", which is not a failure, and is
+  never judged by another renderer's. `mixed` or `unknown` fails every look.
+- `bless --renderer nvidia-l4 --run …` writes only that renderer's targets,
+  and refuses a run whose `renderer.txt` names another (a run without one is
+  lavapipe's). A renderer's first target starts from lavapipe's, so regions,
+  relations and hand-set invariants carry over, and every measured value is
+  re-measured.
+- `scripts/compare_png_sets.py --same-renderer` refuses to diff two runs
+  drawn by different renderers.
+
 The packages are pinned with hashes in `scripts/requirements-looks.txt`,
 generated from `scripts/requirements-looks.in` with
 `pip-compile --generate-hashes --allow-unsafe` (pip-tools); change the `.in`
@@ -1668,9 +1689,13 @@ cap, a refusal once its app existed, a Modal error, a timeout, a partial run
 differing or missing determinism render, missing credentials or bundle, and
 `--admission-only` granting and refusing.
 
-Switch to `replace` only after the owner has blessed look targets from a
-GPU run (`scripts/look_targets.py bless --run runs/<key>/<sha>`). Until then
-the lavapipe targets fail the GPU captures.
+Switch to `alongside` and then `replace` only after the owner has approved
+the GPU's look targets, blessed from a GPU run (`scripts/look_targets.py bless
+--renderer nvidia-l4 --run runs/<key>/<sha>`, written to
+`tests/looks/nvidia-l4/`). Look targets are per renderer (see "Look
+targets"), so GPU captures are never checked against lavapipe's targets.
+Until GPU targets exist, a GPU run checks no looks at all ("no target"),
+however it renders.
 
 **Concurrent runs** (CI's jobs, other sessions) are what the lease admission
 is for: up to 3 at once, each admitted against the runs created before it.

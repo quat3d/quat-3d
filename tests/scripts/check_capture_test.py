@@ -666,6 +666,29 @@ class MergeShards(unittest.TestCase):
             self.assertEqual(missing.returncode, 2)
             self.assertEqual(os.path.getsize(os.path.join(tmp, "out2", "results.tsv")), 0)
 
+    def test_merged_renderer_is_the_shards_or_mixed(self):
+        # Review of #407, C4: look targets are per renderer, so the merged
+        # set records the shards' renderer, or `mixed` (which they refuse).
+        merge = os.path.join(self.SCRIPTS, "ci-screenshots-merge.sh")
+        for renderers, want in ((["lavapipe", "lavapipe"], "lavapipe"),
+                                (["nvidia-l4", None], "nvidia-l4"),
+                                (["lavapipe", "nvidia-l4"], "mixed"),
+                                ([None, None], "unknown")):
+            with tempfile.TemporaryDirectory() as tmp:
+                shards = []
+                for i, r in enumerate(renderers):
+                    shard = os.path.join(tmp, f"shard{i}")
+                    os.makedirs(shard)
+                    open(os.path.join(shard, "results.tsv"), "w", encoding="utf-8").close()
+                    if r:
+                        with open(os.path.join(shard, "renderer.txt"), "w", encoding="utf-8") as f:
+                            f.write(r + "\n")
+                    shards.append(shard)
+                out = os.path.join(tmp, "out")
+                subprocess.run(["bash", merge, out, *shards], capture_output=True, check=True)
+                with open(os.path.join(out, "renderer.txt"), encoding="utf-8") as f:
+                    self.assertEqual(f.read().strip(), want, renderers)
+
     def test_ci_script_gives_ocean_coast_600_s(self):
         self.assertEqual(row("ocean-coast").timeout, 600)
 
