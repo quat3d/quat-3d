@@ -259,9 +259,26 @@ struct Pinned {
     return leaf + L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(r);
 }
 
+// NtSetInformationFile, looked up in ntdll (winternl.h does not declare it
+// everywhere). The kernel32 wrapper SetFileInformationByHandle(FileRenameInfo)
+// rejects a non-null RootDirectory with ERROR_INVALID_PARAMETER (it rewrites
+// the name as a DOS path), so the handle-relative rename has to go to the
+// native call, as Go's os.Root does on Windows.
+using NtSetInformationFileFn = NTSTATUS(NTAPI*)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG);
+constexpr ULONG k_file_rename_information = 10; // FILE_INFORMATION_CLASS::FileRenameInformation
+
+[[nodiscard]] NtSetInformationFileFn nt_set_information_file() {
+    static const auto fn = reinterpret_cast<NtSetInformationFileFn>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtSetInformationFile")));
+    return fn;
+}
+
 // Renames the open file `h` to `name` in the directory `dir` (replacing what
-// is there; a link at the name is replaced, not followed).
-[[nodiscard]] bool rename_at(HANDLE h, HANDLE dir, const std::wstring& name) {
+// is there; a link at the name is replaced, not followed). FILE_RENAME_INFO
+// has FILE_RENAME_INFORMATION's layout.
+[[nodiscard]] NTSTATUS rename_at(HANDLE h, HANDLE dir, const std::wstring& name) {
+    const NtSetInformationFileFn set_information = nt_set_information_file();
+    if (set_information == nullptr) return static_cast<NTSTATUS>(0xC0000002L); // STATUS_NOT_IMPLEMENTED
     const std::size_t name_bytes = name.size() * sizeof(wchar_t);
     std::vector<std::uint64_t> buf((offsetof(FILE_RENAME_INFO, FileName) + name_bytes + sizeof(wchar_t) +
                                     sizeof(std::uint64_t) - 1) /
@@ -271,8 +288,9 @@ struct Pinned {
     info->RootDirectory = dir;
     info->FileNameLength = static_cast<DWORD>(name_bytes);
     std::copy(name.begin(), name.end(), info->FileName);
-    return SetFileInformationByHandle(h, FileRenameInfo, info,
-                                      static_cast<DWORD>(buf.size() * sizeof(std::uint64_t))) != 0;
+    IO_STATUS_BLOCK io{};
+    return set_information(h, &io, info, static_cast<ULONG>(buf.size() * sizeof(std::uint64_t)),
+                           k_file_rename_information);
 }
 
 [[nodiscard]] bool delete_open(HANDLE h) {
@@ -320,6 +338,13 @@ std::expected<ConfinedFile, ConfinedError> open_confined(const ConfinedRoot& at,
     if (!file.valid()) {
         const DWORD err = GetLastError();
         if (kind_of(err) == Kind::not_found) return fail(Kind::not_found, "no such file");
+        // A directory cannot be opened without FILE_FLAG_BACKUP_SEMANTICS:
+        // report it as what it is.
+        if (const DWORD attrs = GetFileAttributesW(file_path.c_str());
+            err == ERROR_ACCESS_DENIED && attrs != INVALID_FILE_ATTRIBUTES &&
+            (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            return fail(Kind::not_regular, "not a regular file");
+        }
         return fail(Kind::io, "cannot open: " + win_error(err));
     }
     // What was opened, wherever links led, must be inside the root.
@@ -394,22 +419,25 @@ std::expected<void, ConfinedError> write_confined(const ConfinedRoot& at, std::s
     const NTSTATUS status = open_at(pinned->dir(), tmp_name, GENERIC_WRITE | DELETE | SYNCHRONIZE, 0,
                                     FILE_CREATE, FILE_NON_DIRECTORY_FILE, tmp);
     if (!nt_ok(status)) return fail(Kind::io, "cannot create a temporary file: " + nt_error(status));
-    DWORD       err = 0;
+    const auto give_up = [&tmp](std::string what) {
+        (void)delete_open(tmp.get());
+        return fail(Kind::io, std::move(what));
+    };
     std::size_t off = 0;
-    while (err == 0 && off < bytes.size()) {
+    while (off < bytes.size()) {
         const auto chunk = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - off, 1U << 20U));
         DWORD      written = 0;
         if (WriteFile(tmp.get(), bytes.data() + off, chunk, &written, nullptr) == 0 || written == 0) {
-            err = GetLastError();
-            if (err == 0) err = ERROR_WRITE_FAULT;
+            const DWORD err = GetLastError();
+            return give_up("cannot write the temporary file: " + win_error(err == 0 ? ERROR_WRITE_FAULT : err));
         }
         off += written;
     }
-    if (err == 0 && FlushFileBuffers(tmp.get()) == 0) err = GetLastError();
-    if (err == 0 && !rename_at(tmp.get(), pinned->dir(), pinned->leaf)) err = GetLastError();
-    if (err != 0) {
-        (void)delete_open(tmp.get());
-        return fail(Kind::io, "cannot write: " + win_error(err));
+    if (FlushFileBuffers(tmp.get()) == 0) {
+        return give_up("cannot flush the temporary file: " + win_error(GetLastError()));
+    }
+    if (const NTSTATUS renamed = rename_at(tmp.get(), pinned->dir(), pinned->leaf); !nt_ok(renamed)) {
+        return give_up("cannot replace the file: " + nt_error(renamed));
     }
     return {};
 }
