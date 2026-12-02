@@ -12,6 +12,7 @@ another GPU is asked for explicitly.
 import datetime as dt
 import importlib.util
 import pathlib
+import subprocess
 import sys
 import unittest
 from decimal import Decimal
@@ -325,6 +326,28 @@ class ConcurrencyAndLag(unittest.TestCase):
                 remote.decode_result(bad)
         with self.assertRaises(ValueError):
             list(remote.stream("os.system", "true"))
+
+    def test_app_list_runs_the_cli_of_this_interpreter(self):
+        # CI installs the client in a venv whose bin/ is not on PATH: a bare
+        # `modal` was not found and every CI run fell back to lavapipe.
+        sys.path.insert(0, str(SCRIPT.parent))
+        try:
+            import gpu_tests
+            calls = []
+
+            def fake_run(cmd, **_):
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
+            real = gpu_tests.subprocess.run
+            gpu_tests.subprocess.run = fake_run
+            try:
+                self.assertEqual(gpu_tests.list_apps(), [])
+            finally:
+                gpu_tests.subprocess.run = real
+            self.assertEqual(calls[0][:3], [sys.executable, "-m", "modal"])
+            self.assertEqual(calls[0][3:5], ["app", "list"])
+        finally:
+            sys.path.remove(str(SCRIPT.parent))
 
     def test_function_options_suit_a_generator_and_stay_locked_down(self):
         sys.path.insert(0, str(SCRIPT.parent))
