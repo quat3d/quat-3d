@@ -193,7 +193,12 @@ tile edges too.
   un-eroded base tile on the GPU and on a CPU worker, holding vista results
   until the two compare bit for bit. If they differ, the held and in-flight
   tiles are regenerated on the CPU and vista generates on the CPU for the
-  rest of the session, logged once (`GpuTerrainVistaGuard`).
+  rest of the session, logged once (`GpuTerrainVistaGuard`). CI's macOS
+  runner (MoltenVK 1.4.2 on a paravirtual Metal device) is such a device
+  today: its base tile is up to 170 m off, which no rounding difference
+  explains (#448), so vista runs on the CPU there. The macOS gate asserts the
+  contract (exact GPU tiles, or CPU tiles through the guard); the tests that
+  drive `TerrainVistaSynth` past the guard measure and skip on MoltenVK only.
   `GpuDetFloat.MatchesTheCpuBitForBit` compares `det_float.slang` with
   `det_float.cpp` on 65 536 inputs, with a one-ULP negative control. The same functions also make CPU
   vista tiles identical across platforms, where libm's sin, cos and pow are

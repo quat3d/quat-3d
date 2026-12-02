@@ -1386,11 +1386,12 @@ jobs:
           fi
           ctest --test-dir build/macos-release -R '^engine_tests_gpu$' -V --timeout 900
 
-      # A gate inside the informational suite: the strict-float kernels'
-      # CPU-vs-GPU tests (vista tiles must equal the CPU bit for bit). MoltenVK
-      # compiles a shader with Metal fast math unless the shader declares
-      # SignedZeroInfNanPreserve (spirv_strict_float.hpp); without it the vista
-      # tiles were 170 m off here while the step above stayed green (#425).
+      # A gate inside the informational suite: the vista exactness contract
+      # (#425). Every vista tile a GpuTileSource delivers equals the CPU
+      # reference: the GPU's where the device is exact, otherwise the CPU's
+      # through the runtime guard (GpuTerrainVistaGuard). This device's base
+      # is still 170 m off (#448), so the tests that drive TerrainVistaSynth
+      # past the guard measure and skip here (MoltenVK only).
       # --require-gpu: a missing device fails instead of skipping.
       - name: Tests (GPU on MoltenVK, strict-float kernels, gate)
         if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'

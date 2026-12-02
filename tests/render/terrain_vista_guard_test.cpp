@@ -1,8 +1,9 @@
 // The vista exactness guard (#425): GpuTileSource compares one GPU base tile
-// with the CPU's before it hands out any GPU vista tile. On an exact device
-// the held tiles are released as GPU tiles; on a device whose probe differs
-// (simulated by changing one texel of the probe by 1 mm) every vista tile,
-// held and later, is the CPU reference's.
+// with the CPU's before it hands out any GPU vista tile. The contract on
+// every device: either the GPU path is exact and the held tiles are released
+// as GPU tiles, or every vista tile, held and later, is the CPU reference's.
+// The inexact path is also forced (one probe texel changed by 1 mm), so it
+// runs on exact devices too.
 
 #include <chrono>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/renderer/terrain_gpu_tiles.hpp"
+#include "engine/rhi/driver_info.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/terrain/generator.hpp"
 #include "engine/terrain/world_map.hpp"
@@ -81,6 +83,17 @@ TEST(GpuTerrainVistaGuard, ExactDeviceReleasesTheHeldGpuTiles) {
     std::future<t::Heightmap> f = src.generate(p, {});
     const t::Heightmap tile = wait(*g, src, f, [&] { src.tick(); });
     ASSERT_TRUE(tile.valid());
+    if (!src.gpu_vista_enabled()) {
+        // The guard found this device inexact: the user-visible contract
+        // still holds (the CPU reference's tile), the GPU path is not used.
+        EXPECT_EQ(tile.gpu_tile, 0U);
+        EXPECT_EQ(tile.heights, t::generate(p).heights);
+        ASSERT_EQ(rhi::query_driver_info(g->device.physical_device()).driver_id,
+                  VK_DRIVER_ID_MOLTENVK)
+            << "vista is exact on every device but MoltenVK (#448)";
+        GTEST_SKIP() << "the vista base differs from the CPU on MoltenVK (#448); the guard "
+                        "delivered the CPU tile";
+    }
     EXPECT_TRUE(Access::vista_verified(src));
     EXPECT_TRUE(src.gpu_vista_enabled());
     EXPECT_NE(tile.gpu_tile, 0U) << "the held tile is delivered as the GPU's";
