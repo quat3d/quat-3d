@@ -4,7 +4,10 @@
     "version": 1,
     "gi": {
       "enabled": true,
-      "hysteresis": 0.9
+      "hysteresis": 0.9,
+      "probe_spacing_m": 0.75,
+      "probes_xz": 32,
+      "probes_y": 16
     }
   },
   "entities": [
