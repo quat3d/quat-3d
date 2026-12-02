@@ -109,7 +109,8 @@ bool erase_named(Json& list, const std::string& name) {
     const Json canonical = input::action_map_json(*project_map);
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);
-    const std::filesystem::path tmp = file.string() + ".tmp";
+    std::filesystem::path tmp = file;
+    tmp += ".tmp";
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         out << canonical.dump(2) << '\n';

@@ -57,8 +57,14 @@ RpcResult project_set(Context& ctx, const Json& params) {
                         "no game project is open; start the engine with QUAT_GAME=<project dir>");
     }
     Json doc = project::game_project_json(game->project);
-    doc.erase("format");
     doc.merge_patch(params);
+    // The oldest format that holds the edit: format 2's keys need 2 (the
+    // canonical file below keeps it).
+    for (const char* key : {"modules", "mcp", "engine"}) {
+        if (doc.contains(key) && doc["format"].is_number_integer() && doc["format"].get<int>() < 2) {
+            doc["format"] = 2;
+        }
+    }
     auto edited = project::parse_game_project(doc);
     if (!edited) return bad_params(edited.error().message);
     if (auto ok = project::check_game_project(*edited, game->root); !ok) {
