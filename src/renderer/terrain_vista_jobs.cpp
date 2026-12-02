@@ -108,9 +108,8 @@ std::expected<KernelSet, core::Error>
 create_kernel_set(const rhi::Device& device, const rhi::DescriptorBufferFunctions& fns,
                   rhi::PipelineCache& cache, const std::string& spv,
                   std::span<const rhi::BindingRequest> resources,
-                  std::span<const char* const> entries, std::uint32_t push_bytes,
-                  bool strict_float) {
-    auto shader = cache.load(spv, rhi::ShaderLoadOptions{.strict_float = strict_float});
+                  std::span<const char* const> entries, std::uint32_t push_bytes) {
+    auto shader = cache.load(spv);
     if (!shader) return std::unexpected(shader.error());
     auto bindings = rhi::reflected_bindings((*shader)->reflection, resources, kCompute);
     if (!bindings) return fail(spv + ": " + bindings.error().message);

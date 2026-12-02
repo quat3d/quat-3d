@@ -43,16 +43,11 @@ struct KernelSet {
     std::uint32_t                     push_bytes = 0;
 };
 
-// `strict_float`: load without floating-point contraction
-// (rhi::ShaderLoadOptions::strict_float), for kernels that port a CPU
-// reference operation for operation (src/terrain is built with
-// -ffp-contract=off).
 [[nodiscard]] std::expected<KernelSet, core::Error>
 create_kernel_set(const rhi::Device& device, const rhi::DescriptorBufferFunctions& fns,
                   rhi::PipelineCache& cache, const std::string& spv,
                   std::span<const rhi::BindingRequest> resources,
-                  std::span<const char* const> entries, std::uint32_t push_bytes,
-                  bool strict_float);
+                  std::span<const char* const> entries, std::uint32_t push_bytes);
 
 // Shared GPU context of the jobs.
 struct Context {

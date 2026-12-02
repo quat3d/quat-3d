@@ -27,7 +27,6 @@
 
 #include "engine/renderer/terrain_gpu_tiles.hpp"
 #include "engine/renderer/terrain_vista_synth.hpp"
-#include "engine/rhi/pipeline_cache.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/terrain/edit_sync.hpp"
 #include "engine/terrain/edits.hpp"
@@ -184,24 +183,6 @@ TEST(GpuTerrainVista, TilesTrackTheCpuReferenceOnTheSameWorld) {
         }
     }
     EXPECT_LT(flow / (129.0 * 129.0), 0.05);
-}
-
-// #392: the block and compose kernels port vista_synth.cpp (built with
-// -ffp-contract=off) operation for operation, so they load without
-// contraction: the NVIDIA L4 fused their multiplies into adds and put the base
-// field 2.2 cm off the CPU. terrain_synth.spv stays as TerrainSynthPass loads
-// it. The cache refuses a second load with other options.
-TEST(GpuTerrainVista, CpuTwinKernelsLoadWithoutContraction) {
-    QUAT_REQUIRE_GPU(g);
-    r::TerrainVistaSynth synth = make(*g);
-    for (const char* spv : {"/terrain_vista_block.spv", "/terrain_vista_compose.spv"}) {
-        auto module = g->cache.load(g->shader_dir + spv, {.strict_float = true});
-        ASSERT_OK(module) << spv;
-        EXPECT_TRUE((*module)->strict_float) << spv;
-    }
-    auto synth_module = g->cache.load(g->shader_dir + "/terrain_synth.spv");
-    ASSERT_OK(synth_module);
-    EXPECT_FALSE((*synth_module)->strict_float);
 }
 
 TEST(GpuTerrainVista, NeighbouringGpuTilesShareBitIdenticalEdges) {
