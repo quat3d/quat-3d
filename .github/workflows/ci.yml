@@ -1263,10 +1263,12 @@ jobs:
   # engine_tests' GPU suite on a real NVIDIA GPU (Modal L4), next to the
   # lavapipe runs above (tools/modal/ci_gpu.py; docs/DEVELOPMENT.md, "Real
   # GPU on Modal"). It uses the bundle linux-build (pull-request tier) or
-  # linux-tests (full tier) packed in this run. Only where the code is ours,
-  # i.e. started by someone with write access: this repository's PRs (never
-  # forks), the merge queue, pushes to master and manual runs. The Modal
-  # secrets reach one step only (id: modal), which repeats that condition;
+  # linux-tests (full tier) packed in this run. Only on the merge queue,
+  # pushes to master and manual runs (the owner's allocation of the Modal
+  # budget, 2026-12-02): never on a pull request, so no PR, fork or not,
+  # reaches the secrets or the budget, and PRs keep the lavapipe GPU suite.
+  # All three are started by someone with write access. The Modal secrets
+  # reach one step only (id: modal), which repeats that condition;
   # scripts/check-modal-ci.py (changes job, ctest) fails CI if a workflow
   # widens any of this. Budget or infrastructure never fails it: no
   # credentials, the cost guard's monthly or daily pacing cap, another Modal
@@ -1280,16 +1282,12 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
       (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
-       (github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository)) }}
+       (github.event_name == 'push' && github.ref == 'refs/heads/master')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30   # the run's own client deadline is 8 min (300 s + start-up)
-    # A newer push to the same PR cancels the superseded Modal run (the
-    # client cancels its call and the app stops with it).
-    concurrency:
-      group: modal-gpu-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: true
+    # No job-level concurrency group: it would cancel a master push's Modal
+    # run when the next push lands. Concurrent runs are the lease
+    # admission's to order (tools/modal/admission.py).
     permissions:
       contents: read
     steps:
@@ -1319,10 +1317,10 @@ jobs:
 
       - name: GPU tests on Modal (or the lavapipe fallback)
         id: modal
-        # The job's condition again, next to the secrets: never a fork's PR.
+        # The job's events again, next to the secrets: never a pull request.
         if: >-
-          ${{ github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.full_name == github.repository }}
+          ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/master') }}
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}

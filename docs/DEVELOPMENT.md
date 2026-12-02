@@ -1585,12 +1585,14 @@ its containers, and the app stops. The function itself lives in
 `tools/modal/suite_remote.py`, which the image ships with
 `add_local_python_source`.
 
-**In CI** (job `modal-gpu`, `tools/modal/ci_gpu.py`). After `linux-build`
-(pull-request tier) or `linux-tests` (full tier), the job runs the suite on
-an L4 from the bundle packed in the same run, with a 300 s timeout. It runs
-only on this repository's PRs (never forks), the merge queue, pushes to
-master and manual dispatch, with the `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` Actions secrets. A
-`concurrency` group cancels a superseded PR push's run. Budget and
+**In CI** (job `modal-gpu`, `tools/modal/ci_gpu.py`). After `linux-tests`
+(the full tier), the job runs the suite on an L4 from the bundle packed in
+the same run, with a 300 s timeout. **It runs only on the merge queue,
+pushes to master and manual dispatch** (the owner's allocation of the Modal
+budget, 2026-12-02). Pull requests keep the lavapipe GPU suite and start no
+Modal job at all. It uses the `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` Actions
+secrets. There is no job-level concurrency group: concurrent runs (several
+queue entries) are the lease admission's to order. Budget and
 infrastructure never fail it. These all choose the **lavapipe fallback**,
 where the GPU results of the Linux jobs stand, and say so in the job summary
 and a notice:
@@ -1599,16 +1601,17 @@ and a notice:
   app the guard can't price (at either admission check);
 - a guard, billing or Modal error, or a missed deadline.
 
-**Who can start a Modal run from CI.** Only accounts with write access:
-- pushing a branch of this repository and opening or updating its PR;
+**Who can start a Modal run from CI.** Only accounts with write access,
+through:
 - the merge queue;
 - a push to master;
 - a manual `workflow_dispatch`.
 
-A fork's PR, someone else's comment, a label or a `workflow_run` cannot.
-This is enforced in layers:
-- the job's `if:` (this repository's PRs, `merge_group`, master pushes and
-  dispatch only), repeated on the step;
+No pull request can, whether from this repository or a fork, and neither
+can someone else's comment, a label or a `workflow_run`. This is enforced
+in layers:
+- the job's `if:` (`merge_group`, master pushes and dispatch only, never
+  `pull_request`), repeated on the step;
 - the `MODAL_*` secrets exist only as `env` on the one step with
   `id: modal`, never job- or workflow-level, and the job may only read the
   repository;
@@ -1617,8 +1620,9 @@ This is enforced in layers:
   `modal_ci_isolation`, fails CI if any workflow gains
   `pull_request_target`, `workflow_run`, `issue_comment` or
   `repository_dispatch`, uses a `MODAL_*` secret anywhere else, passes
-  secrets on wholesale (`secrets: inherit`, `toJSON(secrets)`), or drops the
-  same-repository condition from the job or the step;
+  secrets on wholesale (`secrets: inherit`, `toJSON(secrets)`), or lets the
+  job or the step run on anything but those three events (its `if:` must
+  hold the allowlist and never mention `pull_request`);
 - the runner's limits: one single-use container with `block_network`,
   `restrict_modal_access`, no `MODAL_*` in the test environment, the cost
   guard and the client deadline.
