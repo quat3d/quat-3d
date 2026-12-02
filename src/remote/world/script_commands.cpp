@@ -33,6 +33,14 @@ namespace fs = std::filesystem;
     return ctx.services.project_root() / std::string(scene::k_scripts_dir);
 }
 
+// assets/scripts as a confinement base below the project root (#385): it is
+// reached without following links and created by a write when missing, so a
+// first script.create works and the scripts folder itself cannot be swapped.
+[[nodiscard]] std::expected<core::ConfinedRoot, RpcError> scripts_base(const Context& ctx) {
+    if (!ctx.services.project_root) return unavailable("project file access");
+    return core::ConfinedRoot{ctx.services.project_root(), std::string(scene::k_scripts_dir)};
+}
+
 [[nodiscard]] script::ScriptRuntime* runtime(const Context& ctx) {
     return ctx.services.scripts ? ctx.services.scripts() : nullptr;
 }
@@ -98,7 +106,7 @@ namespace fs = std::filesystem;
 // temporary in the walked directory and renamed over the script, so readers
 // (the hot-reload watcher) never see a half-written script and a directory
 // swapped for a symlink meanwhile cannot redirect the write.
-[[nodiscard]] std::expected<void, RpcError> write_file(const fs::path& root, const std::string& relative,
+[[nodiscard]] std::expected<void, RpcError> write_file(const core::ConfinedRoot& root, const std::string& relative,
                                                        const std::string& source) {
     const auto* bytes = reinterpret_cast<const std::byte*>(source.data());
     auto ok = core::write_confined(root, relative, std::span<const std::byte>(bytes, source.size()));
@@ -167,9 +175,9 @@ RpcResult script_write(Context& ctx, const Json& params, bool create) {
         return rpc_fail(rpc_code::not_found, "no script assets/scripts/" + path + " (use script.create)");
     }
     if (auto ok = compile(path, source); !ok) return std::unexpected(ok.error());
-    auto root = scripts_root(ctx);
-    if (!root) return std::unexpected(root.error());
-    if (auto ok = write_file(*root, path, source); !ok) return std::unexpected(ok.error());
+    auto base = scripts_base(ctx);
+    if (!base) return std::unexpected(base.error());
+    if (auto ok = write_file(*base, path, source); !ok) return std::unexpected(ok.error());
     script::ScriptRuntime* rt = runtime(ctx);
     if (rt != nullptr) rt->reload(path); // restarts running instances (hot reload)
     Json out = {{"path", path}, {"bytes", source.size()}, {"entities", users(ctx, path)}};
@@ -185,10 +193,10 @@ RpcResult script_delete(Context& ctx, const Json& params) {
     std::string path;
     auto file = script_path(ctx, f, path);
     if (!file) return std::unexpected(file.error());
-    auto root = scripts_root(ctx);
-    if (!root) return std::unexpected(root.error());
     // Deleted relative to the walked directory (#385), never through a link.
-    if (auto ok = core::remove_confined(*root, path); !ok) {
+    auto base = scripts_base(ctx);
+    if (!base) return std::unexpected(base.error());
+    if (auto ok = core::remove_confined(*base, path); !ok) {
         if (ok.error().kind == core::ConfinedError::Kind::not_found ||
             ok.error().kind == core::ConfinedError::Kind::not_regular) {
             return rpc_fail(rpc_code::not_found, "no script assets/scripts/" + path);

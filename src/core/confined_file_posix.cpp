@@ -217,9 +217,13 @@ walk(const ConfinedRoot& at, std::string_view relative, bool create_dirs, bool f
         // The base is engine-chosen: reached without following any link, so
         // swapping it (or a folder above it) for a link cannot move the
         // boundary, not even to elsewhere inside the root.
-        auto base = walk_from(std::move(again), at.root, at.base, /*create_dirs=*/false,
+        // Writes create a missing base (and folders above it) inside the walk.
+        auto base = walk_from(std::move(again), at.root, at.base, create_dirs,
                               /*follow_leaf=*/false, /*allow_links=*/false);
         if (!base) return std::unexpected(base.error());
+        if (create_dirs && ::mkdirat(base->dir(), base->leaf.c_str(), 0755) != 0 && errno != EEXIST) {
+            return fail(Kind::io, "cannot create '" + at.base + "': " + errno_text(errno));
+        }
         Fd dir(::openat(base->dir(), base->leaf.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
         if (!dir.valid()) {
             if (is_link_refusal(errno)) continue; // became a link since the walk

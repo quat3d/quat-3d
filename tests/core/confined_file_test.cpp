@@ -347,4 +347,15 @@ TEST(ConfinedFile, BaseThatIsALinkIsRefused) {
     EXPECT_EQ(slurp(root.path() / "assets" / "scenes" / "level.json"), "scene");
 }
 
+// A write creates a missing base (asset.write_text into a project without
+// assets/data yet); a read of a missing base is simply not found.
+TEST(ConfinedFile, WriteCreatesAMissingBase) {
+    quat::test::TempProject root("quat_confined_base_new");
+    const engine::core::ConfinedRoot data{root.path(), "assets/data"};
+    EXPECT_EQ(kind(read_confined(data, "units.json", k_limit)), Kind::not_found);
+    auto wrote = write_confined(data, "units.json", bytes_of("{}"));
+    ASSERT_TRUE(wrote.has_value()) << wrote.error().message;
+    EXPECT_EQ(slurp(root.path() / "assets" / "data" / "units.json"), "{}");
+}
+
 } // namespace
