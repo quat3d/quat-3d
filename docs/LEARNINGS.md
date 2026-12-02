@@ -141,6 +141,10 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Build and CI
 
+- **`gh api` corrupts binary responses unless you ask for raw** (#322). With `Accept: application/vnd.github.raw+json` it failed on PNGs ("transform: short source buffer"). For binary files through the contents API use `-H "Accept: application/vnd.github.raw"`.
+- **Look-target bands are calibrated on the published PNG, not the PPM** (#322). The PNG is 2× box-downscaled, so thresholds read differently (twilight glare share 26 % on the PPM vs 17.5 % on the PNG). Calibrate on the PNG the reference is blessed from; it's also the only one a session can read.
+- **Append new test classes at the end of a shared test file** (#322). Two PRs adding classes at the same anchor in `check_capture_test.py` conflicted with #285 and #292. Also `git merge-tree` against every open PR that touches the file.
+
 - **A public header goes in three lists** (#314): `docs/sdk.md`, `cmake/Quat3dSdkHeaders.cmake` and the §3.4 table of `docs/design/cozy-builder.md`; `sdk_docs_check` compares all three. Run `cmake -DROOT=$PWD -P cmake/CheckSdkDocs.cmake` after adding one.
 - **Changing a sample game's camera breaks the tests that drive its old one** (#314). `tests/app/coin_collector_camera_test.cpp` and `tests/script/demo_test.cpp` run Coin Collector with its scripts; grep `tests/` for the scene and script names before changing a sample.
 
