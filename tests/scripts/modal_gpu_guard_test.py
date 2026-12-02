@@ -70,8 +70,8 @@ class Args(unittest.TestCase):
     def test_budget_has_a_hard_cap_below_the_credit(self):
         self.assertLess(guard.MAX_BUDGET_USD, guard.CREDIT_AT_EPOCH_USD)
         self.assertLessEqual(guard.DEFAULT_BUDGET_USD, guard.MAX_BUDGET_USD)
-        self.assertEqual(guard.parse_args(["--budget-usd", "29"]).budget_usd, Decimal("29"))
-        for bad in ("29.01", "500"):
+        self.assertEqual(guard.parse_args(["--budget-usd", "28"]).budget_usd, Decimal("28"))
+        for bad in ("28.01", "29", "500"):
             with self.assertRaises(guard.GuardError, msg=bad):
                 guard.parse_args(["--budget-usd", bad])
 
@@ -152,9 +152,9 @@ class Cost(unittest.TestCase):
     def test_spend_is_cumulative_across_months(self):
         # The cap protects a fixed credit: spend in December still counts in
         # January (a monthly window would reset to $0 on the 1st).
-        windows = guard.report_windows(dt.datetime(2027, 1, 2, 9, 0, tzinfo=UTC))
+        windows = guard.report_windows(dt.datetime(2027, 1, 1, 9, 0, tzinfo=UTC))
         self.assertEqual(windows[0][0], guard.CREDIT_EPOCH)
-        self.assertEqual(windows[-1][1], dt.datetime(2027, 1, 3, tzinfo=UTC))  # today included
+        self.assertEqual(windows[-1][1], dt.datetime(2027, 1, 2, tzinfo=UTC))  # today included
         for (_, end), (start, _) in zip(windows, windows[1:]):
             self.assertEqual(end, start)  # contiguous, no gap
         for start, end in windows:
@@ -162,6 +162,7 @@ class Cost(unittest.TestCase):
         self.assertEqual(len(windows), 2)  # 32 days: two report requests
         days = guard.report_windows(dt.datetime(2026, 12, 2, 7, 5, tzinfo=UTC))
         self.assertEqual(days, [(guard.CREDIT_EPOCH, dt.datetime(2026, 12, 3, tzinfo=UTC))])
+        self.assertLessEqual(guard.CREDIT_EPOCH, dt.datetime(2026, 12, 2, tzinfo=UTC))
 
 
 def app(state, created, stopped=None, desc="quat-gpu-tests"):
@@ -202,7 +203,13 @@ class ConcurrencyAndLag(unittest.TestCase):
             app("stopped", "2026-12-03 11:50:00+00:00", "2026-12-03 11:56:00+00:00"),  # 6 min
             app("stopped", "2026-12-03 08:00:00+00:00", "2026-12-03 09:00:00+00:00"),  # old
         ]
-        self.assertEqual(guard.lag_allowance(apps, NOW, Decimal("3.00")), Decimal("0.3000"))
+        self.assertEqual(guard.lag_allowance(apps, NOW, Decimal("6.00")), Decimal("0.6000"))
+
+    def test_lag_reserve_has_a_floor(self):
+        # Another machine's run that no app listing or ledger here shows yet.
+        self.assertEqual(guard.lag_allowance([], NOW, Decimal("3.00")),
+                         guard.LAG_RESERVE_MIN_USD)
+        self.assertGreaterEqual(guard.LAG_RESERVE_MIN_USD, Decimal("0.50"))
 
     def test_empty_report_with_past_apps_refuses(self):
         guard.check_report_plausible(0, [], NOW)
@@ -257,6 +264,55 @@ class ArtifactChoice(unittest.TestCase):
             guard.pick_artifact(self.LISTING, 13, None)  # expired
         with self.assertRaises(guard.GuardError):
             guard.pick_artifact(self.LISTING, 12, None)  # not a test bundle
+
+
+def ci_run(run_id=11, head=REPO_ID, repo=REPO_ID, event="pull_request", branch="feat/x",
+           path=".github/workflows/ci.yml"):
+    return {"id": run_id, "event": event, "head_branch": branch, "path": path,
+            "head_repository": {"id": head}, "repository": {"id": repo}}
+
+
+PR_JOBS = [{"name": "Changes", "conclusion": "success"},
+           {"name": "Linux build + tests", "conclusion": "success"},
+           {"name": "Linux tests (CPU + GPU on lavapipe, validation layer)",
+            "conclusion": "skipped"}]
+FULL_JOBS = [{"name": "Linux build (game for the screenshots)", "conclusion": "success"},
+             {"name": "Linux tests (CPU + GPU on lavapipe, validation layer)",
+              "conclusion": "success"}]
+
+
+class Provenance(unittest.TestCase):
+    ART = artifact(3, "linux-gpu-tests-1", 11, "feat/x", "2026-12-02T01:00:00Z")
+
+    def test_accepts_this_repositorys_ci_runs(self):
+        guard.check_run_provenance(ci_run(), PR_JOBS, self.ART)
+        guard.check_run_provenance(ci_run(event="merge_group"), FULL_JOBS, self.ART)
+        guard.check_run_provenance(ci_run(event="push", branch="master"), FULL_JOBS, self.ART)
+
+    def test_refuses_forks_and_foreign_repositories(self):
+        for run in (ci_run(head=999), ci_run(repo=999), ci_run(head=None)):
+            with self.assertRaises(guard.GuardError, msg=run):
+                guard.check_run_provenance(run, PR_JOBS, self.ART)
+
+    def test_refuses_failed_or_cancelled_builds(self):
+        for conclusion in ("failure", "cancelled", None):
+            jobs = [dict(PR_JOBS[1], conclusion=conclusion)]
+            with self.assertRaises(guard.GuardError, msg=conclusion):
+                guard.check_run_provenance(ci_run(), jobs, self.ART)
+        # Full tier: linux-tests packs; its failure counts even if linux-build passed.
+        failed_tests = [FULL_JOBS[0], dict(FULL_JOBS[1], conclusion="failure")]
+        with self.assertRaises(guard.GuardError):
+            guard.check_run_provenance(ci_run(event="merge_group"), failed_tests, self.ART)
+        with self.assertRaises(guard.GuardError):
+            guard.check_run_provenance(ci_run(), [], self.ART)
+
+    def test_refuses_untrusted_events_workflows_and_artifacts(self):
+        for run in (ci_run(event="pull_request_target"), ci_run(event="workflow_dispatch"),
+                    ci_run(event="push", branch="feat/x"), ci_run(path=".github/workflows/x.yml")):
+            with self.assertRaises(guard.GuardError, msg=run):
+                guard.check_run_provenance(run, PR_JOBS, self.ART)
+        with self.assertRaises(guard.GuardError):
+            guard.check_run_provenance(ci_run(run_id=12), PR_JOBS, self.ART)  # other run's
 
 
 class SlangPin(unittest.TestCase):

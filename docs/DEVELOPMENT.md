@@ -1376,17 +1376,18 @@ offscreen target that the screenshot capture reads.
 
 **Cost guard** (`tools/modal/gpu_guard.py`). The guard protects a fixed
 amount of credit, not a monthly allowance. Spend is counted cumulatively
-from `CREDIT_EPOCH` (2026-12-02, when $29.94 of credit remained). Before
-launching anything, it adds up:
+from `CREDIT_EPOCH` (2026-12-01; $29.94 of credit remained on 2026-12-02).
+Before launching anything, it adds up:
 - the billing report since then (`workspace.billing.report`, in windows of
   up to 31 days), which is pre-credit and lags a few minutes;
 - every launch from this machine in the last 24 h, at its worst case, from
   a locked ledger in `~/.cache/quat-gpu-tests/ledger.jsonl`;
 - for each app that stopped in the last hour, its lifetime at the dearest
-  allowed GPU's rate.
+  allowed GPU's rate, and never less than $0.50. This covers runs from
+  sessions on other machines, whose ledgers aren't visible here.
 
 It refuses the run if that total plus this run's worst case would exceed
-`--budget-usd` (default 25). The flag can't go above `MAX_BUDGET_USD` ($29):
+`--budget-usd` (default 25). The flag can't go above `MAX_BUDGET_USD` ($28):
 raising it is a reviewed code change, as is moving the epoch when credit is
 added. It also refuses when another Modal app is not `stopped`, when
 `modal app list` fails, and when the report is empty although apps have run.
@@ -1401,14 +1402,23 @@ as (request, limit) pairs, so the container can't use more. Rates come from
 GPU other than L4, A10G or L40S needs `--allow-gpu`.
 
 The app is ephemeral (`app.run()`), with one single-use container, no
-retries, no network, and no access to other Modal resources from inside.
-The test process gets no `MODAL_*` variables. There's no deploy, no warm
+retries, no network (`block_network`), no access to other Modal resources
+(`restrict_modal_access`) and no Modal Secrets. The bundle is mounted and
+only read, and the summary reports whether the mount is read-only. The test
+process gets no `MODAL_*` variables. There's no deploy, no warm
 containers, no schedule and no volume, and after the run the runner checks
 that `modal app list` shows nothing still running.
 
-**Bundles from forks are never run.** CI doesn't pack them, and the runner
-accepts an artifact only when its run's head repository is this repository,
-`--run-id` included. `tests/scripts/modal_gpu_guard_test.py` (ctest
+**Provenance.** CI doesn't pack bundles for fork PRs. The runner accepts
+an artifact, with `--run-id` too, only when all of these hold:
+- the artifact belongs to the run;
+- the run is this repository's `ci.yml`, with head repository = repository;
+- its event is `push` to master, `pull_request` or `merge_group`;
+- the job that packed the bundle (`Linux tests` on the full tier, `Linux
+  build` otherwise) concluded `success`.
+
+A cancelled or red build's bundle is refused. `--bundle` runs a local
+tarball you built yourself. `tests/scripts/modal_gpu_guard_test.py` (ctest
 `modal_gpu_guard`) covers all of these rules without network access.
 
 ## Pitfalls

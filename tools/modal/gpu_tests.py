@@ -66,7 +66,10 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
         except (OSError, _subprocess.TimeoutExpired) as e:
             return f"$ {' '.join(cmd)}: {e}"
 
-    with _tarfile.open("/bundle/gpu-tests.tar") as tf:
+    # The bundle is mounted (add_local_file without copy) and only ever
+    # opened for reading; the report records whether the mount is writable.
+    bundle_writable = _os.access("/bundle/gpu-tests.tar", _os.W_OK)
+    with _tarfile.open("/bundle/gpu-tests.tar", "r:") as tf:
         member = tf.extractfile("gpu-tests-bundle.json")
         if member is None:
             return {"error": "bundle has no gpu-tests-bundle.json"}
@@ -101,6 +104,7 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
         out, err, code, timed_out = e.stdout or b"", e.stderr or b"", None, True
     return {
         "sha": manifest.get("sha"),
+        "bundle_writable": bundle_writable,
         "command": " ".join(cmd),
         "diagnostics": diagnostics,
         "stdout": out.decode(errors="replace"),
@@ -136,13 +140,21 @@ def fetch_bundle(args) -> pathlib.Path:
         for run in runs.get("workflow_runs", []):
             listing = gh_json(f"repos/{REPO}/actions/runs/{run['id']}/artifacts?per_page=100")
             try:
-                chosen = guard.pick_artifact(listing.get("artifacts", []), None, branch)
-                break
-            except guard.GuardError:
+                candidate = guard.pick_artifact(listing.get("artifacts", []), None, branch)
+                jobs = gh_json(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")
+                guard.check_run_provenance(run, jobs.get("jobs", []), candidate)
+            except guard.GuardError as e:
+                print(f"skipping run {run['id']}: {e}")
                 continue
+            chosen = candidate
+            break
         if chosen is None:
             raise guard.GuardError(f"no {guard.ARTIFACT_PREFIX}* artifact in the last 10 CI "
                                    f"runs of {branch}")
+    run_id = (chosen.get("workflow_run") or {}).get("id")
+    jobs = gh_json(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100")
+    guard.check_run_provenance(gh_json(f"repos/{REPO}/actions/runs/{run_id}"),
+                               jobs.get("jobs", []), chosen)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     tar = CACHE_DIR / f"{chosen['id']}.tar"
     run = chosen.get("workflow_run") or {}
@@ -282,7 +294,7 @@ def report(result: dict) -> int:
         print(result["stderr"])
     summary = guard.summarize_gtest(result["stdout"] + "\n" + result["stderr"])
     print("=== summary ===")
-    print(f"bundle sha: {result['sha']}")
+    print(f"bundle sha: {result['sha']} (mount {'WRITABLE' if result['bundle_writable'] else 'read-only'})")
     print(f"command: {result['command']}")
     print(f"exit: {result['returncode']}{' (timed out)' if result['timed_out'] else ''}; "
           f"tests {result['test_seconds']} s, container {result['container_seconds']} s")

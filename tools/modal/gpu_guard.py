@@ -31,11 +31,13 @@ ALLOWED_GPUS = ("L4", "A10G", "L40S")
 DEFAULT_TIMEOUT_S = 600
 MIN_TIMEOUT_S = 60
 MAX_TIMEOUT_S = 3600
-# The owner's Modal credit on 2026-12-02 (earlier spend came from earlier
-# credit). Update all three together, in a reviewed PR, when credit is added.
-CREDIT_EPOCH = dt.datetime(2026, 12, 2, tzinfo=UTC)
+# The owner's Modal credit as of December 2026 ($29.94 remained on
+# 2026-12-02; earlier spend came from earlier credit). The epoch is the
+# start of that month, which is the conservative side. Update all three
+# together, in a reviewed PR, when credit is added.
+CREDIT_EPOCH = dt.datetime(2026, 12, 1, tzinfo=UTC)
 CREDIT_AT_EPOCH_USD = Decimal("29.94")
-MAX_BUDGET_USD = Decimal("29")
+MAX_BUDGET_USD = Decimal("28")
 DEFAULT_BUDGET_USD = Decimal("25")
 DEFAULT_CPU_CORES = 4.0
 DEFAULT_MEMORY_GIB = 8
@@ -50,6 +52,15 @@ PREEMPTION_RESTARTS = 1
 # this recently are assumed not yet in the report.
 LEDGER_WINDOW = dt.timedelta(hours=24)
 REPORT_LAG = dt.timedelta(hours=1)
+# Every estimate reserves at least this much for runs the report doesn't
+# have yet, from sessions on other machines (their ledgers aren't visible).
+LAG_RESERVE_MIN_USD = Decimal("0.50")
+# Runs whose bundles may be executed: CI's workflow, on these events.
+CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
+TRUSTED_EVENTS = ("push", "pull_request", "merge_group")
+# The job that packs and uploads the bundle: linux-tests on the full tier,
+# linux-build on the pull-request tier (ci.yml).
+UPLOADER_JOBS = ("Linux tests", "Linux build")
 # The longest a billing report request may span (Modal: daily reports up to 31 days).
 REPORT_MAX_SPAN = dt.timedelta(days=31)
 ARTIFACT_PREFIX = "linux-gpu-tests-"
@@ -233,7 +244,8 @@ def check_no_running_apps(apps: Iterable[Mapping[str, object]]) -> None:
 def lag_allowance(apps: Iterable[Mapping[str, object]], now: dt.datetime,
                   per_hour: Decimal) -> Decimal:
     """Apps that stopped within REPORT_LAG may be missing from the report;
-    each counts for its lifetime at `per_hour` (the dearest allowed GPU)."""
+    each counts for its lifetime at `per_hour` (the dearest allowed GPU).
+    Never less than LAG_RESERVE_MIN_USD."""
     total = Decimal(0)
     for app in apps:
         stopped = _app_time(app, "stopped_at")
@@ -242,7 +254,7 @@ def lag_allowance(apps: Iterable[Mapping[str, object]], now: dt.datetime,
             continue
         seconds = max(0.0, (stopped - created).total_seconds())
         total += per_hour * Decimal(str(seconds)) / Decimal(3600)
-    return total.quantize(Decimal("0.0001"))
+    return max(total, LAG_RESERVE_MIN_USD).quantize(Decimal("0.0001"))
 
 
 def check_report_plausible(report_rows: int, apps: Iterable[Mapping[str, object]],
@@ -321,6 +333,42 @@ def pick_artifact(artifacts: Iterable[Mapping[str, object]], run_id: int | None,
         note = f" ({forks} from a fork or unknown repository, refused)" if forks else ""
         raise GuardError(f"no unexpired {ARTIFACT_PREFIX}* artifact for {where}{note}")
     return max(candidates, key=lambda a: (str(a.get("created_at", "")), attempt(a)))
+
+
+def check_run_provenance(run: Mapping[str, object], jobs: Iterable[Mapping[str, object]],
+                         artifact: Mapping[str, object]) -> None:
+    """Refuses a bundle unless its run is this repository's CI workflow (not a
+    fork's or another repository's), on a trusted event (push to master,
+    pull_request or merge_group), the artifact belongs to that run, and the
+    job that packed it succeeded."""
+    run_id = run.get("id")
+    if run_id is None or (artifact.get("workflow_run") or {}).get("id") != run_id:
+        raise GuardError(f"artifact {artifact.get('id')} does not belong to run {run_id}")
+    head = (run.get("head_repository") or {}).get("id")
+    repo = (run.get("repository") or {}).get("id")
+    if head is None or repo is None or head != repo:
+        raise GuardError(f"run {run_id} is not from this repository's own branches "
+                         f"(head repository {head}, repository {repo})")
+    if run.get("path") != CI_WORKFLOW_PATH:
+        raise GuardError(f"run {run_id} is not {CI_WORKFLOW_PATH} ({run.get('path')!r})")
+    event = run.get("event")
+    if event not in TRUSTED_EVENTS:
+        raise GuardError(f"run {run_id}: event {event!r} is not one of {TRUSTED_EVENTS}")
+    if event == "push" and run.get("head_branch") != "master":
+        raise GuardError(f"run {run_id}: push to {run.get('head_branch')!r}, not master")
+    by_prefix = {}
+    for job in jobs:
+        name = str(job.get("name", ""))
+        for prefix in UPLOADER_JOBS:
+            if name.startswith(prefix):
+                by_prefix[prefix] = job.get("conclusion")
+    uploader = next((p for p in UPLOADER_JOBS
+                     if by_prefix.get(p) not in (None, "skipped")), None)
+    if uploader is None:
+        raise GuardError(f"run {run_id}: no job that packs the bundle ran")
+    if by_prefix[uploader] != "success":
+        raise GuardError(f"run {run_id}: {uploader!r} job concluded "
+                         f"{by_prefix[uploader]!r}, not success")
 
 
 def slang_pin(action_yml: str) -> tuple[str, str]:
