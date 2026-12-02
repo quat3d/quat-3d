@@ -236,7 +236,7 @@ int sandbox_require(lua_State* L) {
         if (!file) {
             std::snprintf(error, sizeof(error), "require '%s': %s", name,
                           file.error().message.c_str());
-        } else if (auto source = read_script(*file); !source) {
+        } else if (auto source = read_script(vm_of(L)->scripts_root, rel); !source) {
             std::snprintf(error, sizeof(error), "require '%s': %s", name,
                           source.error().message.c_str());
         } else {

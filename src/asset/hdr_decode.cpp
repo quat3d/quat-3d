@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/utf8_path.hpp"
 
 // Declarations only: the implementation (PNG, JPEG and HDR, dimension-capped)
@@ -184,6 +185,17 @@ std::expected<HdrImage, core::Error> load_radiance_hdr(const std::filesystem::pa
     in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
     if (static_cast<std::uintmax_t>(in.gcount()) != size) return fail("short read of '" + name + "'");
     auto image = decode_radiance_hdr(bytes, limits);
+    if (!image) return std::unexpected(core::Error{image.error().message + " ('" + name + "')"});
+    return image;
+}
+
+std::expected<HdrImage, core::Error> load_radiance_hdr(const std::filesystem::path& root,
+                                                       std::string_view relative,
+                                                       const TextureLimits& limits) {
+    const std::string name(relative);
+    auto bytes = core::read_confined(root, relative, limits.max_file_bytes);
+    if (!bytes) return fail("'" + name + "': " + bytes.error().message);
+    auto image = decode_radiance_hdr(*bytes, limits);
     if (!image) return std::unexpected(core::Error{image.error().message + " ('" + name + "')"});
     return image;
 }
