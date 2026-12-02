@@ -285,7 +285,10 @@ json decal_report(const entt::registry& registry, entt::entity e) {
 
 std::expected<std::vector<entt::entity>, core::Error>
 query_decals(const entt::registry& registry, const json& params, std::size_t* total) {
-    JsonFields f(params.is_null() ? json::object() : params, "", true);
+    // JsonFields keeps a reference: both arms must outlive it (a ternary with
+    // a temporary arm would yield a temporary copy of `params`).
+    static const json k_no_filter = json::object();
+    JsonFields f(params.is_null() ? k_no_filter : params, "", true);
     glm::vec3 at(0.0F);
     glm::vec3 near(0.0F);
     float radius = k_default_radius;
