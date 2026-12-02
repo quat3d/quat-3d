@@ -500,6 +500,17 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 - **Talk formulas assume clamped inputs** (Nubis): the in-scatter exponent goes negative below h = 0.3 and `pow(0, −x) × 0` is NaN. A CPU-twin test over the full input grid catches it.
 - **A capture check calibrated on one sky breaks when the sky changes.** #292's puddle rule (blue ≥ green) encoded a blue sky. Calibrate reflection/sky-lit checks under every sky the scene's caption allows, and say in the comment what the check cannot tell apart.
 
+## Global illumination (2026-12-02, #285)
+
+- **A fallback that equals "off" proves nothing.** The furnace test passed while the cache never covered the floor and lighting fell back to flat ambient, the expected value. → Every GI or cache test also asserts a change only the cache can cause (intensity 0.5 halves the light).
+- **A restart must not inject a stand-in that the history keeps.** Using the sky as the first frame's bounce lit a closed room at 4.7 % of outside for many frames (hysteresis). → On restart the cache reports "dark, covered" inside its volume. Likewise, reset state *before* placing it: `ensure()` reallocating after placement reset the levels, and the first frame traced an empty scene.
+- **When a feature replaces one lighting term, check every term sharing its assumption.** GI was energy-correct yet the frame washed out: GI darkened diffuse while the IBL specular stayed at full-sky level, and auto exposure amplified the imbalance. → Compare each term's *share* with and without the feature, at matched auto exposure.
+- **Pin a value-plus-weight contract at partial weight.** `irradiance()` returned radiance premultiplied by coverage, and all three callers blended by coverage again. → Test the fade band, not only 0 and 1.
+- **A regression test must fail on the unfixed code.** Two first-draft tests (floor on the probe lattice; walls beyond every probe) passed with the bug in place. → Run each new test against the old code and keep it only once it fails there.
+- **Buffer-device-address structs use the relaxed block layout:** a `float3` at offset 12 straddles a 16-byte boundary and fails spirv-val. → Mirror vertex layouts with scalar members.
+- **Lavapipe tolerates spec-limit violations** (oversized dispatches, saturating far float→int). → Run new GPU tests locally with `--validation`, as CI does.
+- **Hand-written local builds need header dependencies.** Without `-MMD`, objects that only included a grown constants header kept binding the old 160-byte range, which looked like a shader layout bug. → Build with ninja and `-MMD`, or rebuild every TU that includes an edited header, before debugging the GPU side. Whole-tree `check-compile.sh` now takes ~2 h on 4 cores; check the TUs that include changed headers instead.
+
 ## Releases, packaging and macOS
 
 - **Packaged-binary regressions are caught only by the release dry run.**

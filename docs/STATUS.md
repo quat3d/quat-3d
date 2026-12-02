@@ -47,6 +47,9 @@ Decisions already made:
 ## Merged since v0.3.0 (2026-11-30)
 
 - 2026-12-01 18:50: #340, the pinned, checksummed vcpkg-tool fetch (closes #308). It was the first merge after a 5-hour runner stall.
+- 2026-12-02 06:19: **#285, R15.1 dynamic GI tier 0** (DDGI-style probe cache over a voxel scene, off by default; the original GI goal). gi-room shows wall colour bleed. Follow-ups: #344 toroidal voxel scrolling and R15.2 in ROADMAP. **Owner:** RTX 3070 timings per #285's "For the owner" section (target ≈1.5 ms for all GI passes).
+- 2026-12-02 06:02: #377, cook stamps and the cooked-model cache key on the quat-cook binary hash (closes #376).
+- 2026-12-02 05:50: #375, A14.3 project authoring over remote and MCP: input map, game.json, data files, build folder (#335).
 - 2026-12-02 05:32: #357, CI per-job timeout-minutes (≈2× p95, cold-build headroom; closes #360) and the ocean-coast timeout + "Not rendered" reporting (closes #355).
 - 2026-12-02 ~05:00: #373 animation.pose (part of #333) and #374 atomic scene.batch with rollback (#334), the first A14 merges.
 - 2026-12-02 03:09: #316, clouds look pass: Eddington two-stream multiple scattering, closed overcast decks, mostly-cloudy seasons, grey night clouds, #310 speck fix (closes #157/#223/#246/#310/#341/#343). Look targets re-blessed (39 rows). Debt: sunset hue window pending the owner's #367 (ACES vs AgX); #368 IBL cloud fill; #351 cost (+40 % cloud pass).
@@ -97,7 +100,6 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 
 | PR | What | State / next |
 |---|---|---|
-| #285 | R15.1 GI tier 0 | Dropped from the queue 00:09 (ci-screenshots.sh conflict with #314); master merged at a1ae23db. Re-queue when CI is green and the renders match. |
 | #340 | #308 CI: pinned and checksummed vcpkg-tool download on every OS | Draft; CI running. Land first: the curl-618 flake failed 5+ jobs today. |
 | #357 | #355 ocean-coast timeout + missing-row reporting, #360 per-job timeout-minutes | Review clean at 165815b6 (second master merge). **Auto-merge set.** Nit for later: a "bad look" row also lists on the Not rendered line. |
 | #364 | G21 RTS design doc (`docs/design/rts.md`, docs only) | **Owner approved all nine §18 recommendations on 2026-12-02.** ROADMAP now has G21.0 sim core and G21.0b map bake plus the decisions, and mcp-coverage A14.4 links the doc (in #306). The design worker marks §18 decided in one push, then it queues. |
@@ -106,7 +108,6 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 | A14 | Continuous MCP worker: #326 scene.query → #333 → #334 → #327 → #335 → the rest of docs/mcp-coverage.md | Worker `session_015P3uaMvEyTUSfnk2dTwyeH` started 00:35; it sends a design note before #327 and anything larger. |
 | #366 | #363 confine asset paths in loaded scenes + glTF buffer/image URIs | Worker on CI. One confinement implementation (core::resolve_project_path on confine_to_root). Root-less entry points (SDK loaders, quat-cook) use the nearest game.json project. Reviewer when ready. |
 | #372–#375, #378–#380 | A14 (MCP): #326 scene.query, animation.pose (#333a), #334 atomic scene.batch, #335 project authoring, render.pick (#333b), #327 Lua inspect/call/eval, #328 snapshot/diff | #373 and #374 review-clean, auto-merge set. #372: 3 blocking (integer equality, type mismatch, paging). #375/#378 CI fixes. #379/#380 drafts. Worker capped at 3 PRs in flight (02:35). |
-| #377 | #376 cooked-model cache: cook stamp + CI key keyed on the quat-cook binary hash | Draft (the #357 worker); reviewer when ready. |
 | #306 | This file, LEARNINGS, ROADMAP G21 + A14, docs/mcp-coverage.md | Docs PR; queue when the queue is quiet. |
 
 ## Next steps (the owner's order; don't re-litigate it)
