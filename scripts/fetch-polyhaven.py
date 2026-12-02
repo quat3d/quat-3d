@@ -664,10 +664,30 @@ def fetch_asset(asset, cooker, recook):
     log(f"{aid} ({kind} {asset['resolution']}): {note}")
 
 
+# What Windows appends to an executable's name. A path to quat-cook given
+# without it (build/<preset>/quat-cook, the same spelling on every OS) means
+# quat-cook.exe there. Git Bash hides the difference (its `test -x quat-cook`
+# is true for quat-cook.exe), so the suffix is resolved here, not by callers.
+EXE_SUFFIX = ".exe" if os.name == "nt" else ""
+
+
+def resolve_executable(path, suffix=EXE_SUFFIX):
+    """The executable `path` names, absolute: `path` itself, else `path` plus
+    the platform's executable suffix. None when neither is an executable file."""
+    given = pathlib.Path(path).resolve()
+    candidates = [given]
+    if suffix and given.suffix.lower() != suffix:
+        candidates.append(given.with_name(given.name + suffix))
+    for c in candidates:
+        if c.is_file() and os.access(c, os.X_OK):
+            return c
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("manifest")
-    ap.add_argument("--cook-with", metavar="QUAT_COOK", help="path to the quat-cook binary")
+    ap.add_argument("--cook-with", metavar="QUAT_COOK", help="path to the quat-cook binary (on Windows, .exe may be left off)")
     ap.add_argument("--recook", action="store_true",
                     help="cook every output again, even when its stamp is current")
     ap.add_argument("--check", action="store_true",
@@ -686,9 +706,10 @@ def main():
         return 1 if missing else 0
     cooker = None
     if args.cook_with:
-        cooker = pathlib.Path(args.cook_with).resolve()
-        if not cooker.is_file() or not os.access(cooker, os.X_OK):
-            log(f"--cook-with: not an executable: {cooker}")
+        cooker = resolve_executable(args.cook_with)
+        if cooker is None:
+            log(f"--cook-with: not an executable: {pathlib.Path(args.cook_with).resolve()}"
+                + (f" (nor {EXE_SUFFIX})" if EXE_SUFFIX else ""))
             return 2
     failed = 0
     for asset in assets:

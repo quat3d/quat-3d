@@ -16,3 +16,7 @@ assets/sky/*.qsc binary
 assets/branding/*.svg text eol=lf
 assets/branding/png/*.png binary
 assets/branding/*.ico binary
+
+# SPDX reference licence texts (scripts/rust-notices.py): verbatim from
+# spdx.org/licenses, the same bytes on every platform.
+packaging/licenses/spdx/*.txt text eol=lf
