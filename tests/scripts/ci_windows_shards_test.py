@@ -11,14 +11,24 @@ whole-run timeout with headroom, and the work that must happen once (CPU
 tests, SDK check, vcpkg cache save) is pinned to one shard.
 """
 
+import os
 import pathlib
 import re
+import shutil
+import subprocess
+import sys
 import unittest
 
 try:
     import yaml
 except ImportError:  # pragma: no cover - the CI images ship PyYAML
-    yaml = None
+    # Without PyYAML nothing here can be checked: fail on CI, where it is
+    # installed, and report a skip (ctest SKIP_RETURN_CODE 77) elsewhere,
+    # instead of an empty pass.
+    if os.environ.get("CI"):
+        sys.exit("ci_windows_shards: PyYAML is missing on CI")
+    print("ci_windows_shards: skipped, PyYAML is not installed")
+    sys.exit(77)
 
 CI = pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
 
@@ -31,7 +41,6 @@ REQUIRED_CHECKS = (
 )
 
 
-@unittest.skipUnless(yaml, "PyYAML is not installed")
 class WindowsShards(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -49,21 +58,37 @@ class WindowsShards(unittest.TestCase):
         windows = next(j for j in self.jobs.values() if j.get("name") == "Windows (MSVC, lavapipe)")
         self.assertIn("windows-shards", windows["needs"])
         self.assertEqual(windows["if"], "always()")
-        script = windows["steps"][0]["run"]
         self.assertIn("needs.windows-shards.result", windows["steps"][0]["env"]["SHARDS"])
-        self.assertIn('"$SHARDS" = success', script)
+
+    @unittest.skipUnless(shutil.which("bash"), "no bash")
+    def test_the_aggregate_passes_only_when_every_needed_shard_passed(self):
+        script = next(j for j in self.jobs.values()
+                      if j.get("name") == "Windows (MSVC, lavapipe)")["steps"][0]["run"]
+        for code in ("true", "false"):
+            for shards in ("success", "failure", "cancelled", "skipped", ""):
+                env = dict(os.environ, CODE=code, SHARDS=shards)
+                result = subprocess.run(["bash", "-c", script], env=env, capture_output=True,
+                                        text=True, check=False)
+                passes = shards == "success" or (code == "false" and shards == "skipped")
+                self.assertEqual(result.returncode == 0, passes,
+                                 f"CODE={code} SHARDS={shards!r}: {result.stdout}")
 
     def test_full_tier_runs_three_shards_and_pull_requests_one(self):
         strategy = self.shards["strategy"]
         self.assertIs(strategy["fail-fast"], False)
-        lists = re.findall(r"'(\[[^']*\])'", strategy["matrix"]["shard"])
-        self.assertEqual(sorted(lists, key=len), ["[1]", "[1, 2, 3]"])
-        self.assertIn("needs.changes.outputs.full", strategy["matrix"]["shard"])
+        # `full != 'false' && <full tier> || <pull request>`, in that order.
+        chosen = re.fullmatch(
+            r"\$\{\{ fromJSON\(needs\.changes\.outputs\.full != 'false' && '(\[[^']*\])' "
+            r"\|\| '(\[[^']*\])'\) \}\}", strategy["matrix"]["shard"])
+        self.assertIsNotNone(chosen, strategy["matrix"]["shard"])
+        self.assertEqual(chosen.groups(), ("[1, 2, 3]", "[1]"))
         self.assertIn("matrix.shard", self.shards["name"])
         self.assertIn("strategy.job-total", self.shards["name"])
 
     def test_gpu_step_shards_with_googletest(self):
         gpu = self.steps["Tests (GPU on lavapipe, validation layer)"]
+        # Full tier only: pull requests run the Linux GPU smoke subset.
+        self.assertIn("needs.changes.outputs.full != 'false'", gpu["if"])
         env = gpu["env"]
         self.assertEqual(env["SHARD"], "${{ matrix.shard }}")
         self.assertEqual(env["SHARDS"], "${{ strategy.job-total }}")

@@ -223,6 +223,7 @@ if(Python3_Interpreter_FOUND)
     # names and the aggregate job that needs every shard.
     add_test(NAME ci_windows_shards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_windows_shards_test.py)
+    set_tests_properties(ci_windows_shards PROPERTIES SKIP_RETURN_CODE 77) # no PyYAML off CI
     # The CI screenshot rows (scripts/screenshots/*.json, #369): every row
     # file is valid and scripts/screenshot_rows.py selects as documented.
     # Discovers every tests/scripts/screenshot_rows*_test.py, so a test
