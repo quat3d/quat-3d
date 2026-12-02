@@ -29,6 +29,7 @@ param_groups! {
     lod,
     ocean,
     physics,
+    pick,
     post,
     profile,
     project,

@@ -100,6 +100,7 @@ tool_groups! {
     input_tools,
     ocean_tools,
     physics_tools,
+    pick_tools,
     profile_tools,
     project_tools,
     scatter_tools,

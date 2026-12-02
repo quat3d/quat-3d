@@ -95,6 +95,7 @@ InstancedDrawList batch_draws(std::span<const DrawItem> items) {
     // Pass 3: scatter the instance records (items keep their relative order).
     out.instances.resize(total);
     out.motion.resize(total);
+    out.owners.resize(total);
     std::vector<std::uint32_t> cursor(out.draws.size());
     for (std::size_t d = 0; d < out.draws.size(); ++d) cursor[d] = out.draws[d].first_instance;
     for (std::size_t i = 0; i < items.size(); ++i) {
@@ -102,6 +103,7 @@ InstancedDrawList batch_draws(std::span<const DrawItem> items) {
         const std::uint32_t slot = cursor[draw_of[i]]++;
         out.instances[slot] = make_instance_data(items[i].model);
         out.motion[slot] = motion_for(items[i]);
+        out.owners[slot] = items[i].pick;
     }
     return out;
 }
@@ -110,6 +112,7 @@ InstancedDrawList unbatched_draws(std::span<const DrawItem> items) {
     InstancedDrawList out;
     out.instances.reserve(items.size());
     out.motion.reserve(items.size());
+    out.owners.reserve(items.size());
     out.draws.reserve(items.size());
     for (const DrawItem& item : items) {
         if (item.mesh == nullptr) continue;
@@ -119,6 +122,7 @@ InstancedDrawList unbatched_draws(std::span<const DrawItem> items) {
         out.draws.push_back(d);
         out.instances.push_back(make_instance_data(item.model));
         out.motion.push_back(motion_for(item));
+        out.owners.push_back(item.pick);
     }
     return out;
 }
@@ -127,18 +131,22 @@ std::vector<std::uint32_t> partition_mirrored(InstancedDrawList& list) {
     std::vector<std::uint32_t> unmirrored;
     unmirrored.reserve(list.draws.size());
     const bool with_motion = list.motion.size() == list.instances.size();
+    const bool with_owners = list.owners.size() == list.instances.size();
     std::vector<InstanceData>   instances;
     std::vector<InstanceMotion> motion;
+    std::vector<PickOwner>      owners;
     for (const InstancedDraw& d : list.draws) {
         const std::size_t first = d.first_instance;
         const std::size_t end = std::min(first + d.instance_count, list.instances.size());
         instances.clear();
         motion.clear();
+        owners.clear();
         for (int pass = 0; pass < 2; ++pass) { // unmirrored, then mirrored
             for (std::size_t i = first; i < end; ++i) {
                 if (is_mirrored(list.instances[i]) != (pass == 1)) continue;
                 instances.push_back(list.instances[i]);
                 if (with_motion) motion.push_back(list.motion[i]);
+                if (with_owners) owners.push_back(list.owners[i]);
             }
             if (pass == 0) unmirrored.push_back(static_cast<std::uint32_t>(instances.size()));
         }
@@ -147,6 +155,10 @@ std::vector<std::uint32_t> partition_mirrored(InstancedDrawList& list) {
         if (with_motion) {
             std::copy(motion.begin(), motion.end(),
                       list.motion.begin() + static_cast<std::ptrdiff_t>(first));
+        }
+        if (with_owners) {
+            std::copy(owners.begin(), owners.end(),
+                      list.owners.begin() + static_cast<std::ptrdiff_t>(first));
         }
     }
     return unmirrored;

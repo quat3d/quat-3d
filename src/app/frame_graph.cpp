@@ -216,6 +216,7 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
         item.model = t.world;
         const auto key = static_cast<std::uint64_t>(entt::to_integral(e));
         item.prev_model = temporal_.motion().advance(key, t.world);
+        item.pick.object = entt::to_integral(e); // render.pick reports the entity
 
         const auto* sm = scene.registry().try_get<engine::scene::SkinnedMesh>(e);
         if (item.mesh != nullptr && item.mesh->skinned() && sm != nullptr &&
@@ -446,6 +447,14 @@ bool FrameRenderer::record(const FrameInputs& in) {
         in.terrain->add_to_graph(graph, *gbuffer, render_extent, fs.jittered_vp, cam.position,
                                  in.terrain_anchor, in.terrain_snowline, fov_y,
                                  current_csm().enabled ? &fs.shadow_cull_view_proj : nullptr);
+    }
+    // render.pick (#333): the frame's opaque surfaces again, into the picked
+    // pixel only (pick_readback.hpp), through the unjittered view.
+    failed_picks_[frame_].reset();
+    if (in.pick && !picks_[frame_].add_to_graph(graph, *allocator_, *in.pick, render_extent,
+                                                 cam.view_proj, cam.position, opaque_batches,
+                                                 fr.mesh, in.terrain)) {
+        failed_picks_[frame_] = in.pick->ticket;
     }
     // R13.2: the rain-occlusion map (covered ground stays dry), puddle
     // ripples and the lightning flash (precipitation_runtime.cpp). Before

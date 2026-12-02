@@ -1,4 +1,5 @@
 #include "engine/renderer/terrain_pass.hpp"
+#include "renderer/terrain_pass_internal.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,17 +26,8 @@ namespace {
 }
 
 // Mirrors PushConstants in terrain.slang (192 bytes).
-struct TerrainDrawPush {
-    glm::mat4  view_proj{1.0F};      // jittered, camera-relative
-    glm::mat4  prev_view_proj{1.0F}; // last frame, unjittered, camera-relative
-    glm::vec4  camera{0.0F};         // xyz camera world position, w snowline m
-    glm::vec4  shade{0.0F};          // x rock slope (n.y), y radians per pixel
-    glm::vec4  motion{0.0F};         // xy this frame's jitter (NDC)
-    glm::uvec4 draw{0U};             // x view, y bucket
-};
-static_assert(sizeof(TerrainDrawPush) == 192, "must match terrain.slang PushConstants");
-
-constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+using terrain_detail::TerrainDrawPush;
+using terrain_detail::kStages;
 constexpr float k_rock_slope = 0.72F;
 
 } // namespace
@@ -469,6 +461,7 @@ void TerrainPass::add_to_graph(rhi::RenderGraph& graph, const renderer::GBufferT
                                const glm::vec3& camera_pos, const glm::vec3& anchor,
                                float snowline_m, float fov_y, const glm::mat4* shadow_cull) {
     shadow_selected_ = false;
+    pick_frame_ = {};
     if (device_ == nullptr) return; // creation failed (logged)
     // GPU tile synthesis records its compute work into this frame (it is
     // independent of the draws below and of the GBuffer).
@@ -494,6 +487,8 @@ void TerrainPass::add_to_graph(rhi::RenderGraph& graph, const renderer::GBufferT
         2.0F * std::tan(0.5F * fov_y) / static_cast<float>(std::max(extent.height, 1U));
     base.shade = glm::vec4(k_rock_slope, pixel_angle, 0.0F, 0.0F);
     base.motion = glm::vec4(t.motion.jitter_ndc, 0.0F, 0.0F);
+    // The pick pass (add_pick_to_graph) redraws this selection.
+    pick_frame_ = PickFrame{true, camera_pos, base.camera, base.shade};
     graph.add_pass("terrain", rhi::PassType::graphics)
         .reads(out.draws, rhi::ResourceUsage::buffer_read_indirect)
         .reads(out.patches, rhi::ResourceUsage::buffer_read_vertex)

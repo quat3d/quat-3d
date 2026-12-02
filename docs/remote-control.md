@@ -526,6 +526,47 @@ screenshot, clouds, glTF spawn, play/stop, save/load, nav bake, and the
 debugging services: log, clock, physics world, navmesh) return
 `unavailable` when the engine runs without it (e.g. in tests).
 
+## Viewport picking (A14.1)
+
+`render.pick {x, y}` says what the view shows at a viewport point (issue
+#333). `x` and `y` are fractions of the view, origin top-left: the view
+`render.screenshot` captures without a camera. The method is deferred: the
+reply comes when the next rendered frame's readback lands, a few frames
+later.
+
+| Method | Params | Result |
+|---|---|---|
+| `render.pick` | `{x, y}` in [0, 1] | `{hit: false}` or `{hit: true, kind: "mesh" \| "instance" \| "terrain", entity, name, instance?, point, normal, distance}` |
+
+How it works (`engine/renderer/pick.hpp`, `pick_pass.hpp`):
+
+- **Scope:** on a frame with a pending pick, the opaque geometry is redrawn
+  into a pick target covering only the picked pixel. The projection is the
+  camera's, unjittered and cropped to that pixel (`pick_view_proj`). Each
+  program's pick entry point writes an R32 id and the surface normal; the
+  depth gives the point.
+- **Coverage matches the frame:** the pass reuses the GBuffer's programs,
+  instances, GPU cull, levels of detail, alpha tests (hashed alpha included)
+  and LOD crossfade.
+  - A cut-out leaf is not hit.
+  - A skinned mesh is hit where its skinned vertices are.
+  - The terrain is drawn from the frame's own CDLOD selection.
+- **Ids:** an id is an instance of the frame's instanced draw list. The list
+  carries an owner per instance (`InstancedDrawList::owners`: the entity,
+  and the placement of an `instanced_mesh`). The terrain has a reserved id.
+- **Cost:** frames without a pending pick add nothing. A pick frame adds
+  one 1x1 draw of the visible instances, and nothing waits on the GPU.
+- **Not pickable:** grass blades and the ocean surface (the pick goes
+  through them), and translucent (blended) materials.
+- **Screenshot frames:** a frame rendered from a screenshot's own camera
+  never answers a pick; the next frame does.
+- **Rectangles:** the pass already takes a rectangular region of up to
+  `pick_max_extent` pixels per side. `distinct_pick_ids` reduces such a
+  readback to the visible instances, which is G21.1's occlusion-aware box
+  selection. Only the point form is exposed over remote for now.
+- **Errors:** without a renderer, `render.pick` returns `unavailable`. At
+  most 16 picks can wait at once; beyond that the call fails with `failed`.
+
 ## Debugging methods (ROADMAP A5)
 
 Methods that let a model diagnose a running game. Contract first: the

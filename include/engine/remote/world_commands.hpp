@@ -172,6 +172,30 @@ struct TerrainStatus {
     std::uint32_t patches = 0; // CDLOD patches drawn for the camera (512 triangles each)
 };
 
+// A render.pick request (ROADMAP A14.1, #333): the point of the view under
+// the normalised viewport position (x, y) in [0, 1], origin top-left.
+struct PickRequest {
+    float x = 0.5F;
+    float y = 0.5F;
+};
+
+// What the application found there: the surface the frame shows at that
+// pixel (the GPU pick pass, engine/renderer/pick.hpp).
+struct PickResult {
+    bool        hit = false;
+    // The scene entity drawn there (entt::to_integral), or 0xFFFFFFFF for a
+    // surface with no entity of its own; `terrain` marks the terrain (its
+    // entity is the scene's Terrain entity).
+    std::uint32_t object = 0xFFFFFFFFU;
+    std::uint32_t element = 0; // the InstancedMesh placement, for instanced entities
+    bool          instanced = false;
+    bool          terrain = false;
+    glm::vec3     point{0.0F};   // world space
+    glm::vec3     normal{0.0F, 1.0F, 0.0F};
+    float         distance = 0.0F; // from the camera
+};
+using PickReply = std::function<void(std::expected<PickResult, core::Error>)>;
+
 // A render.screenshot request. With `camera`, the application renders one
 // frame from that view (instead of the viewport camera, which it leaves
 // untouched) and captures that frame.
@@ -239,6 +263,9 @@ struct WorldServices {
     // downscaled so its longer side is at most request.max_size, and reply
     // {mime, width, height, data} later.
     std::function<void(const ScreenshotRequest& request, Responder responder)> screenshot;
+    // render.pick (#333): picks on the next rendered frame and calls `reply`
+    // (main thread) once its readback landed; unset without a renderer.
+    std::function<void(const PickRequest& request, PickReply reply)> pick;
 
     std::function<bool()>                                    playing;
     std::function<std::expected<bool, core::Error>(bool play)> set_playing;

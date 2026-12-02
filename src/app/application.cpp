@@ -643,6 +643,9 @@ bool Application::run_frame() {
     remote_->release_retired(); // the slot's frame is done: free what it read
     if (shader_reload_) shader_reload_->update(presented_); // R2: swap rebuilt pipelines
     remote_->on_frame_complete(slot); // the slot's screenshot readback landed
+    if (const std::optional<PickAnswer> pick = renderer_.take_pick(slot)) {
+        remote_->answer_pick(*pick); // and its render.pick readback
+    }
     switch (renderer_.acquire_and_begin()) {
     case FrameRenderer::Acquire::retry:
 #ifdef ENGINE_EDITOR
@@ -707,6 +710,11 @@ bool Application::run_frame() {
     if (!editor_.through_scene_camera()) frame_inputs.view_lens = &camera_.lens;
 #else
     if (camera_.renders_own_view()) frame_inputs.view_lens = &camera_.lens;
+#endif
+#if !defined(QUAT_SHIPPING)
+    // render.pick (#333) picks what the user's view shows: never on a frame
+    // rendered from a screenshot's own camera.
+    if (!shot) frame_inputs.pick = remote_->pick_query();
 #endif
     frame_inputs.grass = world_.grass();
     frame_inputs.particles = world_.particles();

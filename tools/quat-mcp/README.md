@@ -196,6 +196,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `engine_call` | any | Calls game-module methods (listed by `engine_methods`) and newer engine methods |
 | `scene_components` | `scene.components` | Component types and whether they can be added |
 | `scene_list` / `scene_get` | `scene.list` / `scene.get` | Find entities; read one in full |
+| `render_pick` | `render.pick` | What the view shows at a viewport point: entity (or instance / terrain), world point, normal, distance (GPU, pixel-exact) |
 | `scene_create` / `scene_update` | `scene.create` / `scene.update` | Create; rename / merge-update components |
 | `scene_remove_components` | `scene.remove_components` | Remove components |
 | `scene_destroy` / `scene_clear` | `scene.destroy` / `scene.clear` | Delete one subtree / everything |

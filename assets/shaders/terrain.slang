@@ -27,6 +27,7 @@ import terrain_cdlod;
 import terrain_cdlod_draw;
 import terrain_material;
 import instancing; // vertex_index(): Vulkan VertexIndex (no DrawParameters)
+import pick;
 
 // Mirrors TerrainDrawPush in terrain_cdlod.cpp (192 bytes).
 struct PushConstants {
@@ -219,5 +220,18 @@ GBufferOut fragment_main(VsOut input) {
     o.clearcoat = float2(0.0, 0.0);
     o.emissive = float4(0.0, 0.0, 0.0, 0.0);
     o.velocity = surface_velocity(input.cur_clip, input.prev_clip, pc.motion.xy);
+    return o;
+}
+
+// The pick pass (render.pick, lib/pick.slang): the terrain's id and its
+// geometric normal (the rasterised surface's, from the position's screen
+// derivatives, turned up).
+[shader("fragment")]
+PickOut pick_main(VsOut input) {
+    float3 n = normalize(cross(ddy(input.world), ddx(input.world)));
+    if (n.y < 0.0) n = -n;
+    PickOut o;
+    o.id = k_pick_terrain;
+    o.normal = float4(n, 1.0);
     return o;
 }

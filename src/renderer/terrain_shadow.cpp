@@ -1,4 +1,5 @@
-// TerrainPass pipelines (R27.2): the GBuffer pipeline and the depth-only
+// TerrainPass pipelines (R27.2): the GBuffer pipeline (and its render.pick
+// twin) and the depth-only
 // shadow-caster pipeline, both drawing TerrainCdlod's patches (set 1), and
 // the sun-shadow caster recorded by ShadowPass inside each cascade (R12).
 
@@ -77,6 +78,15 @@ TerrainPass::create_pipelines(rhi::PipelineCache& cache, const std::string& cook
     auto pipeline = cache.create_graphics_pipeline(info);
     if (!pipeline) return std::unexpected(pipeline.error());
     pipeline_ = std::move(*pipeline);
+
+    // The pick pass's twin (render.pick): the same patches into the pick targets.
+    static constexpr std::array<VkFormat, 2> k_pick_formats{pick_id_format, pick_normal_format};
+    info.fragment_entry = "pick_main";
+    info.color_formats = k_pick_formats;
+    info.depth_format = pick_depth_format;
+    auto pick = cache.create_graphics_pipeline(info);
+    if (!pick) return std::unexpected(pick.error());
+    pick_pipeline_ = std::move(*pick);
     return {};
 }
 

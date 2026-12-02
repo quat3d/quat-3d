@@ -30,6 +30,17 @@ struct MaterialAsset;
 
 namespace engine::renderer {
 
+// Who an instance belongs to, for the pick pass (pick.hpp, render.pick): an
+// application object id (the scene's entity) and an element of it (an
+// InstancedMesh placement; `none` for an object drawn whole), opaque to the
+// renderer.
+struct PickOwner {
+    static constexpr std::uint32_t none = 0xFFFFFFFFU;
+    std::uint32_t object = none;
+    std::uint32_t element = none;
+    bool operator==(const PickOwner&) const = default;
+};
+
 // One thing to draw. `material` may be null — the pass then uses its built-in
 // default (white, untextured) material. `skinned_vertices`, when set, overrides
 // the mesh's bind-pose vertex buffer with a skinned buffer produced by the
@@ -46,6 +57,7 @@ struct DrawItem {
     VkBuffer                    skinned_vertices = VK_NULL_HANDLE;
     std::optional<glm::mat4>    prev_model{};
     VkDeviceAddress             prev_positions = 0;
+    PickOwner                   pick{}; // what render.pick reports for it
 };
 
 // Per-instance GPU data, mirrors InstanceData in lib/instancing.slang (112
@@ -111,10 +123,13 @@ struct InstancedDraw {
 // lies inside `instances`; ranges of different draws do not overlap.
 // `motion` is parallel to `instances` (same size and order) or empty, which
 // the GBuffer treats as "no previous-frame data" (camera-only velocity).
+// `owners` is parallel to `instances` too, or empty (nothing to report to the
+// pick pass); whoever appends instances keeps both in step.
 struct InstancedDrawList {
     std::vector<InstanceData>   instances;
     std::vector<InstanceMotion> motion;
     std::vector<InstancedDraw>  draws;
+    std::vector<PickOwner>      owners;
 };
 
 // Groups `items` by (mesh, material) into instanced draws. Deterministic:

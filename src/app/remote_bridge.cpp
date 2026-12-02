@@ -27,6 +27,7 @@
 #include "app/asset_root.hpp"
 #include "app/build_service.hpp"
 #include "app/module_methods.hpp"
+#include "app/pick_requests.hpp"
 #include "app/nav_bake.hpp"
 #include "engine/asset/asset_manager.hpp"
 #include "engine/core/event_ring.hpp"
@@ -111,6 +112,7 @@ struct RemoteBridge::Impl {
     // update replies are dropped while the server still exists.
     std::optional<engine::rhi::MaterialShaderRegistry> material_shaders;
     ScreenshotCapture                shots;
+    PickRequests                     picks; // render.pick (#333)
 #endif
     bool                             warned_primitives = false;
     bool                             camera_cut = false; // take_camera_cut()
@@ -371,6 +373,9 @@ struct RemoteBridge::Impl {
         s.spawn_model = [this](const std::filesystem::path& p) { return spawn_model(p); };
         s.screenshot = [this](const remote::ScreenshotRequest& req, remote::Responder r) {
             shots.request(req, std::move(r));
+        };
+        s.pick = [this](const remote::PickRequest& req, remote::PickReply reply) {
+            picks.request(req, std::move(reply));
         };
         s.save_scene = [this](const std::filesystem::path& p) -> std::expected<void, Error> {
             if (is_playing()) return fail("stop play mode first (sim.stop)");
@@ -774,6 +779,8 @@ engine::core::StderrCapture capture_stderr_for_remote(bool editor_console) {
 void RemoteBridge::record_capture(VkCommandBuffer /*cmd*/, std::uint32_t /*frame_slot*/,
                                   const CaptureSource& /*source*/) {}
 void RemoteBridge::on_frame_complete(std::uint32_t /*frame_slot*/) {}
+std::optional<PickQuery> RemoteBridge::pick_query() { return std::nullopt; }
+void RemoteBridge::answer_pick(const PickAnswer& /*answer*/) {}
 bool RemoteBridge::listening() const { return false; }
 std::uint16_t RemoteBridge::port() const { return 0; }
 std::size_t RemoteBridge::client_count() const { return 0; }
@@ -786,6 +793,10 @@ void RemoteBridge::record_capture(VkCommandBuffer cmd, std::uint32_t frame_slot,
 void RemoteBridge::on_frame_complete(std::uint32_t frame_slot) {
     impl_->shots.on_frame_complete(frame_slot);
 }
+
+std::optional<PickQuery> RemoteBridge::pick_query() { return impl_->picks.next_query(); }
+
+void RemoteBridge::answer_pick(const PickAnswer& answer) { impl_->picks.answer(answer); }
 
 bool RemoteBridge::listening() const { return impl_->server.has_value(); }
 
