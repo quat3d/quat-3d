@@ -214,6 +214,10 @@ if(Python3_Interpreter_FOUND)
     # by another cooker build is cooked again (#376).
     add_test(NAME fetch_polyhaven_stamps
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/fetch_polyhaven_test.py)
+    # The real-GPU runner's cost guard, argument rules and artifact choice
+    # (tools/modal/gpu_guard.py); no network, no Modal client.
+    add_test(NAME modal_gpu_guard
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_gpu_guard_test.py)
     # The CI screenshot rows (scripts/screenshots/*.json, #369): every row
     # file is valid and scripts/screenshot_rows.py selects as documented.
     # Discovers every tests/scripts/screenshot_rows*_test.py, so a test
