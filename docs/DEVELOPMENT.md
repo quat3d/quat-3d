@@ -1588,6 +1588,31 @@ known L4 failures (#388–#393) are open. Tests that fail on the L4 show as a
 warning with the list in the summary. `tests/scripts/modal_ci_policy_test.py`
 (ctest `modal_ci_policy`) covers the fallback cases and the pacing arithmetic.
 
+**Screenshots on the GPU** (job `modal-screenshots`,
+`tools/modal/ci_screenshots.py`). This job renders CI's whole screenshot
+suite headless on an L4 (`HEADLESS=1 scripts/ci-screenshots.sh`) from a
+bundle `scripts/pack-screenshot-bundle.sh` packs in the job: the tracked
+tree, the game and `cooked/`. The showcase assets and HDRIs come from
+linux-shots' caches (or are fetched on the runner, since the container has
+no network). They go into cached image layers, so an unchanged set is not
+uploaded again. Measured on 2026-12-02: 44 scenes rendered in 169 s, with
+186 s of client wall time and about $0.05 billed. The CI timeout is 360 s,
+for a worst case of $0.32.
+
+The trust rules, the secrets layout and the fallbacks are `modal-gpu`'s. A
+scene that fails on the GPU also falls back. The repository variable
+`MODAL_SCREENSHOTS` switches it:
+
+| `MODAL_SCREENSHOTS` | What runs |
+|---|---|
+| unset / `off` | lavapipe shards only; the job is skipped |
+| `alongside` | both. The GPU PNGs are the `linux-screenshots-modal-<attempt>` artifact, for comparing before the GPU look targets are blessed. `linux-shots` waits for the job (a few minutes). |
+| `replace` | the GPU PNGs are uploaded under the shard name and merged, checked and published like the shards. The lavapipe shards run only when the job fell back. |
+
+Switch to `replace` only after the owner has blessed look targets from a
+GPU run (`scripts/look_targets.py bless --run runs/<key>/<sha>`). Until then
+the lavapipe targets fail the GPU captures.
+
 **Concurrent sessions.** The ledger only covers one machine, and cloud
 sessions each have their own container. Between sessions, the protection is
 the running-app refusal plus the lag reserve. Two sessions can still both
