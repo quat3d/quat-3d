@@ -45,11 +45,42 @@ impl From<ImportSource> for SourceKind {
     }
 }
 
+/// The kind of a declared licence object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DeclaredLicenseKind {
+    /// A store licence the user bought (Fab Standard License, "royalty
+    /// free"): usable in their games, not redistributable as files.
+    Commercial,
+}
+
+/// A licence the user declares as an object (#338).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredLicense {
+    pub kind: DeclaredLicenseKind,
+    /// The store licence's name, e.g. "Fab Standard License".
+    pub name: String,
+    /// Proof of purchase: an order id or receipt reference (recorded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
+}
+
+/// `license`: an SPDX id, or a declared licence object.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum LicenseParam {
+    /// An SPDX id such as "CC0-1.0" or "CC-BY-4.0".
+    Id(String),
+    /// `{"kind": "commercial", "name": ..., "proof"?: ...}`.
+    Declared(DeclaredLicense),
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssetImportParams {
     /// An asset page (Poly Haven, ambientCG, Kenney, Quaternius, Poly Pizza,
-    /// Sketchfab, `OpenGameArt`) or a direct https link to a .glb/.gltf/.zip/
+    /// Sketchfab, `OpenGameArt`) or a direct https link to a .glb/.gltf/.fbx/.zip/
     /// .png/.jpg/.ktx2/.hdr/.exr/.ogg/.wav file (then `license` is required).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -66,9 +97,11 @@ pub struct AssetImportParams {
     pub id: Option<String>,
     /// The licence, when the source does not state one (direct URLs, local
     /// files): an SPDX id such as "CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0",
-    /// "OGA-BY-3.0". Only what the user told you; never guess.
+    /// "OGA-BY-3.0", or for a pack the user bought, `{"kind": "commercial",
+    /// "name": "Fab Standard License", "proof"?: "order id"}` (local files
+    /// only). Only what the user told you; never guess.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub license: Option<String>,
+    pub license: Option<LicenseParam>,
     /// Which download: a resolution ("1k", "2k", "4k") for Poly Haven and
     /// ambientCG (or an exact ambientCG one such as "2K-PNG"); "glb" or
     /// "gltf" for Sketchfab.

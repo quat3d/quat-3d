@@ -116,23 +116,10 @@ std::expected<Json, core::Error> ocean_heights(Scene& scene, const Json& params)
     f.number("x", x, -1.0e6F, 1.0e6F);
     f.number("z", z, -1.0e6F, 1.0e6F);
     std::vector<glm::vec2> points;
-    if (const Json* p = f.raw("points"); p != nullptr) {
-        if (!p->is_array() || p->size() > k_max_points) {
-            f.fail("points", "expected an array of at most 1024 [x, z] pairs");
-        } else {
-            for (const Json& q : *p) {
-                if (!q.is_array() || q.size() != 2 || !q[0].is_number() || !q[1].is_number() ||
-                    !std::isfinite(q[0].get<double>()) || !std::isfinite(q[1].get<double>())) {
-                    f.fail("points", "expected each point as [x, z] with finite numbers");
-                    break;
-                }
-                points.emplace_back(static_cast<float>(q[0].get<double>()),
-                                    static_cast<float>(q[1].get<double>()));
-            }
-        }
-    }
+    f.vec2_list("points", points, k_max_points, -1.0e6F, 1.0e6F, "x", "z");
     if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
-    const bool many = params.contains("points");
+    const auto pts = params.find("points");
+    const bool many = pts != params.end() && !pts->is_null(); // null == absent
     if (single == many) return fail("give either x and z, or points");
     if (single && (!params.contains("x") || !params.contains("z"))) return fail("give both x and z");
     const entt::entity e = find_ocean(r);

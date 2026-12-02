@@ -2,6 +2,7 @@
 
 #include "app/remote_bridge.hpp"
 
+#include "app/game_camera.hpp"
 #include "app/input_runtime.hpp"
 
 #include <array>
@@ -352,6 +353,16 @@ struct RemoteBridge::Impl {
         s.project_root = [this] { return t.project_root; };
         s.camera_get = [this] { return camera_get(); };
         s.camera_set = [this](const remote::CameraPose& p) { return camera_set(p); };
+        s.choose_game_camera = [this](std::optional<entt::entity> camera,
+                                      std::optional<bool> view) -> std::expected<void, Error> {
+            return choose_game_camera(&t.scene->registry(), t.game_camera_view,
+                                      {.camera = camera, .view = view});
+        };
+        s.game_camera_state = [this] {
+            return remote::GameCameraState{
+                .view = t.game_camera_view == nullptr || *t.game_camera_view,
+                .viewing = t.viewing_game_camera && t.viewing_game_camera()};
+        };
         s.render_settings = t.render_settings;
         s.dynamic_meshes = t.dynamic_meshes;
         s.wind_clock = t.wind_clock;

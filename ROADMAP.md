@@ -72,6 +72,22 @@ chain on separate workers; it does not reorder it.
   `src/scene/component_json.cpp` (1076 lines after the #93 train and R22.1, past the limit already;
   master alone was 1061): move per-component codecs into their own files
   as `world_clock_json.cpp` / `component_json_animation.cpp` do.
+- [x] **S10 — Look-target CI.** Every CI screenshot scene has a look target
+  (`tests/looks/<scene>.json`): global statistics with bands (luminance
+  mean / median / percentiles, clipped and crushed shares, contrast,
+  chroma, noise), named regions with colour (CIEDE2000), hue, luminance and
+  speckle expectations, relations between regions, and a perceptual budget
+  (FLIP) against a blessed reference image kept on the `ci-screenshots`
+  branch. One generic checker (`scripts/look_targets.py`) runs on the
+  rendered PNGs in CI, the per-scene capture flags migrate into targets,
+  and `--bless` rewrites a target from a run. Seeded for every scene from
+  two master runs; key scenes tightened by hand (#321).
+  - [ ] **S10.4 — The last capture flags.** Once #285 (`--red-excess`) and
+    #292 (`--standing-water`) land, turn their flags and mountain-forest's
+    snow-cap flag into target regions and relations, retire
+    `CAPTURE_CHECKS` in `ci-screenshots.sh`, and bless `gi-room` from a
+    good run with hand-set `chroma` / `p5_luma` invariants so a re-bless
+    cannot drift into the washed-out look.
 
 ## A — AI tooling: MCP server in Rust
 
@@ -1031,8 +1047,21 @@ is JSON/Lua so it is authorable over MCP.
     focus height and camera ground clearance, soft bounds, framing via
     `frame_box()`; optional `CameraRigInput` mapping G5 actions; remote
     `camera.rig.get / set / frame`, quat-mcp tools, Lua. *(needs G5.1)*
-  - [ ] **G15.2 Third-person follow rig**: collision by sphere cast
-    (A10.1), lock-on framing (G14).
+  - [x] **G15.2 Third-person follow rig** (#309, design:
+    [`docs/follow-rig.md`](docs/follow-rig.md)): a generic `FollowRig`
+    component following a target entity — target-local pivot offset,
+    camera-relative shoulder offset, look height; yaw / pitch / distance
+    targets with limits on G15.1's exact critically damped springs (separate
+    position, vertical, rotation, zoom and shoulder half-lives); look-ahead
+    along the target's velocity; cuts on teleports; collision by A10.1
+    sphere cast from the pivot (shoulder cast too), pulling in at once and
+    easing out, ignoring the target's own bodies; optional
+    `FollowRigInput` (G5 actions); a Lua `on_camera` hook between the solve
+    and collision; `camera.active` / `camera.set_active` in Lua and one
+    path for choosing the game camera (Inspector, Lua, `QUAT_GAME_CAMERA`,
+    remote `camera.active.*`); remote `camera.follow.get / set` and the
+    quat-mcp tools; Coin Collector on the rig. Lock-on framing stays with
+    G14 (it plugs into the same solve → hook → collision order).
   - [ ] **G15.3 Cutscene camera tracks** on G18 splines.
 
 **Generic building blocks for game projects** (first consumer: the Cozy

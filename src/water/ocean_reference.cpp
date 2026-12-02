@@ -21,6 +21,29 @@ int wrap(int i, int n) {
     return m < 0 ? m + n : m;
 }
 
+// Texel index (in [0, n)) of the integer-valued float `f`, wrapped with
+// period n in floating point so no out-of-range float ever reaches an int
+// conversion (|f| >= 2^31 is undefined behaviour there; #356). n is a power
+// of two, so f / n, its floor and n * floor are exact and the result equals
+// the integer wrap for every in-range f. A non-finite f gives 0.
+std::uint32_t wrap_texel(float f, std::uint32_t n) {
+    const auto nf = static_cast<float>(n);
+    float w = f - nf * std::floor(f / nf);
+    if (w >= nf) w -= nf; // rounding at huge |f| (never for a power-of-two n)
+    if (!(w >= 0.0F && w < nf)) return 0;
+    return static_cast<std::uint32_t>(w);
+}
+
+// Texel coordinate of world position x: x * scale, finite whenever x is.
+// When the product overflows a float (|x| near FLT_MAX), the coordinate is
+// wrapped by the period n in double first; only its position within the
+// period matters.
+float texel_coord(float x, float scale, std::uint32_t n) {
+    const float u = x * scale;
+    if (std::isfinite(u) || !std::isfinite(x)) return u;
+    return static_cast<float>(std::fmod(static_cast<double>(x) * static_cast<double>(scale), static_cast<double>(n)));
+}
+
 } // namespace
 
 float ocean_time_fraction(double time_s) {
@@ -155,9 +178,14 @@ void CascadeField::resolve_rows(float z_min, float z_max) {
         resolve_all();
         return;
     }
-    const auto n = static_cast<int>(resolution_);
-    for (auto j = static_cast<int>(first); j <= static_cast<int>(last); ++j) {
-        const auto row = static_cast<std::uint32_t>(wrap(j, n));
+    if (!(last >= first)) return; // an empty span (z_max < z_min)
+    // last - first is a small whole number here (the span is under one
+    // period), so the rows are counted from the wrapped first row: no world
+    // coordinate is converted to int.
+    const std::uint32_t start = wrap_texel(first, resolution_);
+    const auto count = static_cast<std::uint32_t>(last - first) + 1U;
+    for (std::uint32_t k = 0; k < count; ++k) {
+        const std::uint32_t row = (start + k) % resolution_;
         if (row_ready_[row] == 0) resolve_row(row);
     }
 }
@@ -168,16 +196,15 @@ glm::vec3 CascadeField::texel(std::uint32_t i, std::uint32_t j) {
 }
 
 glm::vec3 CascadeField::sample(glm::vec2 xz) {
-    const auto n = static_cast<int>(resolution_);
     const float scale = static_cast<float>(resolution_) / patch_m_;
-    const float u = xz.x * scale;
-    const float v = xz.y * scale;
+    const float u = texel_coord(xz.x, scale, resolution_);
+    const float v = texel_coord(xz.y, scale, resolution_);
     const float fu = std::floor(u);
     const float fv = std::floor(v);
     const float tu = u - fu;
     const float tv = v - fv;
-    const auto i0 = static_cast<std::uint32_t>(wrap(static_cast<int>(fu), n));
-    const auto j0 = static_cast<std::uint32_t>(wrap(static_cast<int>(fv), n));
+    const std::uint32_t i0 = wrap_texel(fu, resolution_);
+    const std::uint32_t j0 = wrap_texel(fv, resolution_);
     const std::uint32_t i1 = (i0 + 1) % resolution_;
     const std::uint32_t j1 = (j0 + 1) % resolution_;
     const glm::vec3 top = texel(i0, j0) * (1.0F - tu) + texel(i1, j0) * tu;

@@ -77,13 +77,14 @@ Files land in `assets/imported/<source>/<id>/` (or `dest` under `assets/`), next
 | Poly Pizza | `poly.pizza/m/<id>` | CC0 or CC-BY 3.0, per model | `QUAT_MCP_POLYPIZZA_KEY` ([poly.pizza/settings/api](https://poly.pizza/settings/api)) |
 | Sketchfab | `sketchfab.com/3d-models/<name>-<uid>`: GLB, or the glTF zip with `variant: "gltf"` | per model; only CC0, CC-BY, CC-BY-SA | `QUAT_MCP_SKETCHFAB_TOKEN` ([sketchfab.com/settings/password](https://sketchfab.com/settings/password)) |
 | OpenGameArt | `opengameart.org/content/<name>` | per submission; the most permissive accepted one | nothing |
-| Any https URL | a direct `.glb`/`.gltf`/`.zip`/`.png`/`.jpg`/`.ktx2`/`.hdr`/`.exr`/`.ogg`/`.wav` link | `license` must be given | nothing |
-| Local file | `path` inside the project or Downloads (`QUAT_MCP_IMPORT_ROOTS`; checked at preview) | `license`, or `source` kaykit/kenney/quaternius for their usual CC0, recorded as *declared* | nothing |
+| Any https URL | a direct `.glb`/`.gltf`/`.fbx`/`.zip`/`.png`/`.jpg`/`.ktx2`/`.hdr`/`.exr`/`.ogg`/`.wav` link | `license` must be given | nothing |
+| Local file | `path` inside the project or Downloads (`QUAT_MCP_IMPORT_ROOTS`; checked at preview) | `license`, or `source` kaykit/kenney/quaternius for their usual CC0, recorded as *declared*, or a pack you bought: `{"kind": "commercial", "name", "proof"?}` | nothing |
 
 **Licences.**
 - Accepted: CC0-1.0, CC-BY-3.0/4.0, CC-BY-SA-3.0/4.0 and OGA-BY-3.0.
 - Refused: non-commercial, no-derivatives, personal-use, editorial and "standard" licences, and unknown ones.
 - Attribution licences add a credit line to `assets/CREDITS.md`. Ship that file with the game.
+- **Commercial** (#338): a store licence the user bought under (Fab Standard License, "royalty free"). The user declares it for a local file. It is not redistributable: the folder gets a `.gitignore`, no credits line is written, `provenance.json` says `redistributable: false`, its files' hashes go into the committed `assets/.restricted-hashes`, and in a package its models and their textures ship cooked, loose images and audio the game uses directly ship in their runtime format, and source files never ship ([docs/asset-import.md](../../docs/asset-import.md)).
 
 **Safety.** Everything a site or file sends is treated as untrusted:
 - URLs must be https on a public host name, and redirects are limited. A name that resolves only to loopback, private, link-local, CGNAT or unique-local addresses is refused when connecting.
@@ -92,7 +93,7 @@ Files land in `assets/imported/<source>/<id>/` (or `dest` under `assets/`), next
 - glTF/GLB must be in bounds. Images must decode at 16384 px or less per side; KTX2, HDR and EXR headers are held to the same limit.
 - A failure leaves nothing in the project, and no credit line.
 - `overwrite: true` replaces only an earlier import (a folder with quat-mcp's `provenance.json`). The old folder is renamed aside and comes back if anything fails.
-- FBX/OBJ-only packs are reported with a hint to convert them to glTF.
+- FBX files are converted to GLB on import by the engine's `quat-cook --fbx`. FBX copies of the pack's glTF models are skipped. The preview of a local file lists and inspects them ([docs/asset-import.md](../../docs/asset-import.md)). OBJ-only packs are reported with a hint to convert them to glTF.
 
 **Verified offline only.** The adapters were built from each site's public API documentation or page structure and are tested against fixtures. Except for Poly Haven's API, which `asset_fetch` already uses, they have not run against the live sites from the development container. The PR lists what to smoke-test.
 
@@ -114,6 +115,7 @@ Every option is a flag or an environment variable:
 | `--asset-max-mb` | `QUAT_MCP_ASSET_MAX_MB` | `512` | Largest model download `asset_fetch` accepts |
 | `--import-max-mb` | `QUAT_MCP_IMPORT_MAX_MB` | `1024` | Largest `asset_import` download (a pack zip before unpacking) |
 | `--import-roots` | `QUAT_MCP_IMPORT_ROOTS` | project root and Downloads | Folders `asset_import` may read local files from (separated like `PATH`) |
+| `--quat-cook` | `QUAT_MCP_QUAT_COOK` | `quat-cook` on `PATH`, else next to quat-mcp | The engine's cooker, which converts FBX files on `asset_import` |
 | `--polypizza-key` | `QUAT_MCP_POLYPIZZA_KEY` | none | Poly Pizza API key, for importing and searching Poly Pizza models |
 | `--sketchfab-token` | `QUAT_MCP_SKETCHFAB_TOKEN` | none | Sketchfab API token, for downloading Sketchfab models |
 | `--skills` | `QUAT_MCP_SKILLS` | `true` | Serve the workflow skills over the MCP skills extension |
@@ -211,6 +213,8 @@ Windows the command ends in `quat-mcp.exe`.
 | `world_place_on_ground` | `world.place_on_ground` | Rest an entity's bounds on the terrain or colliders below it, optionally tilted to the slope |
 | `camera_get` / `camera_set` / `camera_frame` | `camera.*` | Read, place or auto-frame the viewport camera |
 | `camera_rig_get` / `camera_rig_set` / `camera_rig_frame` | `camera.rig.*` | Read, drive (optionally snapping) or frame an entity's orbit / strategy camera rig |
+| `camera_follow_get` / `camera_follow_set` | `camera.follow.*` | Read, attach or drive a third-person follow rig (target, framing, springs, collision; optionally cutting) |
+| `camera_active_get` / `camera_active_set` | `camera.active.*` | Read or choose the game camera, and look through it in the editor's Play view so `screenshot` shows what the player sees |
 | `spline_get` / `spline_set` / `spline_sample` / `spline_closest` / `spline_crossings` / `spline_offset` | `spline.*` | Read, edit and query an entity's spline (samples with frames, closest point, crossings, offsets) |
 | `spline_network` / `spline_fit` | `spline.network` / `spline.fit` | A curve network's junction graph; fit a drawn stroke into a spline |
 | `scatter_stroke` / `scatter_undo` / `scatter_info` | `scatter.*` | Paint and undo seeded scatter-brush strokes; read what a scatter or brush generated |

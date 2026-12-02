@@ -192,12 +192,24 @@ struct GpuMemoryHeap {
     std::uint32_t allocations = 0;
 };
 
+// The game camera's view state (camera.active.get).
+struct GameCameraState {
+    bool view = false;    // the editor's "Game camera" box (always true without the editor)
+    bool viewing = false; // the view renders through the scene's active camera now
+};
+
 struct WorldServices {
     // Project root that scene.save/load, asset.list_models and
     // asset.spawn_model paths are confined to.
     std::function<std::filesystem::path()> project_root;
 
     std::function<CameraPose()> camera_get;
+    // The game camera (G15.2): camera.active.set applies {camera?, view?}
+    // through one path (app/game_camera.hpp); unset, it sets the active
+    // camera itself and refuses `view`. camera.active.get reports the state.
+    std::function<std::expected<void, core::Error>(std::optional<entt::entity> camera, std::optional<bool> view)>
+        choose_game_camera;
+    std::function<GameCameraState()> game_camera_state;
     // Fails (camera.set / camera.frame answer `unavailable` with the message)
     // when the view cannot be moved: a packaged game owns its camera.
     std::function<std::expected<void, core::Error>(const CameraPose& pose)> camera_set;

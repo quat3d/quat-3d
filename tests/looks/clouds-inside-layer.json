@@ -1,0 +1,53 @@
+{
+  "scene": "clouds-inside-layer",
+  "note": "Inside the top of an overcast deck: blue above, neutral grey cloud around and below.",
+  "reference": {
+    "run": "runs/master/daa7bfbe",
+    "sha256": "745bc55e4f7936d60f45f7e6f079eb80a359e3e4584870d48e725d6696645948",
+    "flip_mean": {"max": 0.015},
+    "flip_p99": {"max": 0.12}
+  },
+  "global": {
+    "mean_luma": {"value": 139.19, "tol": 4.18},
+    "median_luma": {"value": 147.21, "tol": 4.42},
+    "p5_luma": {"value": 90.05, "tol": 2.7},
+    "p95_luma": {"value": 172.49, "tol": 5.17},
+    "clipped": {"value": 0.0, "tol": 0.006},
+    "crushed": {"value": 0.0, "tol": 0.006},
+    "contrast": {"value": 0.0995, "tol": 0.006},
+    "chroma": {"value": 8.8394, "tol": 0.9},
+    "noise": {"value": 0.2191, "tol": 0.3}
+  },
+  "regions": {
+    "above": {
+      "rect": [0, 0, 1, 0.3],
+      "mean_luma": {"value": 112.79, "tol": 4.51},
+      "chroma": {"value": 16.92, "tol": 1.69},
+      "colour": {"lab": [47.62, 1.9, -16.8], "max_delta_e": 3.0},
+      "hue": {"min": 260, "max": 290}
+    },
+    "deck": {
+      "rect": [0, 0.7, 1, 1],
+      "mean_luma": {"value": 153.74, "tol": 6.15},
+      "colour": {"lab": [63.49, 0.77, 0.2], "max_delta_e": 3.0}
+    }
+  },
+  "relations": [
+    {
+      "a": "above",
+      "b": "deck",
+      "metric": "chroma",
+      "op": ">=",
+      "by": 10,
+      "note": "the cloud is neutral, the sky above blue (15.8 on master)"
+    },
+    {
+      "a": "deck",
+      "b": "above",
+      "metric": "mean_luma",
+      "op": ">=",
+      "by": 20,
+      "note": "the lit cloud is brighter than the sky above (41 on master)"
+    }
+  ]
+}

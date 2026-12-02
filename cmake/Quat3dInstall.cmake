@@ -290,6 +290,9 @@ install(FILES ${PROJECT_SOURCE_DIR}/src/geometry/vendor/mikktspace/LICENSE.txt
     DESTINATION ${QUAT3D_SHARE_DIR}/licenses RENAME mikktspace-LICENSE)
 install(FILES ${PROJECT_SOURCE_DIR}/src/geometry/vendor/clipper2/LICENSE.txt
     DESTINATION ${QUAT3D_SHARE_DIR}/licenses RENAME clipper2-LICENSE)
+# ufbx (MIT), vendored into bin/quat-cook's FBX import (src/cook/vendor, #338).
+install(FILES ${PROJECT_SOURCE_DIR}/src/cook/vendor/ufbx/LICENSE
+    DESTINATION ${QUAT3D_SHARE_DIR}/licenses RENAME ufbx-LICENSE)
 # quat-pack's engine root (P4): the per-OS package layout script, the smoke
 # test it runs, and the README / Info.plist templates it fills in.
 install(PROGRAMS

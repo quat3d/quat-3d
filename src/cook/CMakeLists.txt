@@ -1,6 +1,7 @@
 # ---------------------------------------------------------------------------
 # engine_cook — offline asset cooker (R17): glTF textures -> KTX2/Basis,
-# meshes -> meshoptimizer passes, quantisation and EXT_meshopt_compression.
+# meshes -> meshoptimizer passes, quantisation and EXT_meshopt_compression;
+# FBX -> GLB conversion (#338, fbx/, ufbx vendored in vendor/ufbx).
 # Used by tools/quat-cook and the tests; never linked into the game.
 # ---------------------------------------------------------------------------
 add_library(engine_cook STATIC
@@ -13,13 +14,26 @@ add_library(engine_cook STATIC
     mesh_streams.cpp
     terrain_layer.cpp
     terrain_set.cpp
-    texture_encode.cpp)
+    texture_encode.cpp
+    fbx/fbx_animation.cpp
+    fbx/fbx_convert.cpp
+    fbx/fbx_geometry.cpp
+    fbx/fbx_image_codec.cpp
+    fbx/fbx_materials.cpp
+    fbx/fbx_scene.cpp
+    fbx/fbx_textures.cpp
+    fbx/ufbx_impl.cpp)
 target_link_libraries(engine_cook PUBLIC engine_flags)
 target_link_libraries(engine_cook PRIVATE
-    engine_image engine_gltf_io fastgltf::fastgltf KTX::ktx meshoptimizer::meshoptimizer glm::glm
+    engine_core engine_image engine_gltf_io fastgltf::fastgltf KTX::ktx meshoptimizer::meshoptimizer glm::glm
     nlohmann_json::nlohmann_json engine_terrain)
 target_include_directories(engine_cook PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 target_include_directories(engine_cook PRIVATE ${PROJECT_SOURCE_DIR}/src)
+# ufbx (vendored, MIT) and stb (the FBX converter's own TGA/BMP/PSD decoder,
+# fbx/fbx_image_codec.cpp) through SYSTEM dirs: MSVC /external:W0.
+target_include_directories(engine_cook SYSTEM PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/vendor/ufbx ${Stb_INCLUDE_DIR})
+set_source_files_properties(fbx/ufbx_impl.cpp PROPERTIES COMPILE_OPTIONS "${ENGINE_THIRD_PARTY_TU_FLAGS}")
 
 add_executable(quat-cook ${PROJECT_SOURCE_DIR}/tools/quat-cook/main.cpp)
 target_link_libraries(quat-cook PRIVATE engine_flags engine_cook engine_terrain)

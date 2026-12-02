@@ -10,6 +10,7 @@ add_library(engine_pack STATIC
     lua_refs.cpp
     gltf_refs.cpp
     dependencies.cpp
+    import_licence.cpp
     stage.cpp
     pack_cli.cpp)
 target_link_libraries(engine_pack PUBLIC engine_flags engine_core engine_project engine_scene engine_terrain)

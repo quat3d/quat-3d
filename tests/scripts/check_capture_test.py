@@ -21,10 +21,11 @@ column profiles of vista-haze-sunset: f30f580c's flat near-white fog band
 (the sky ~176 rising to ~239 over the 8 rows above the land, step 55.5 on
 the CI frame) against the smooth physical brightening of the sky toward the
 horizon from 2.8 km (cc3cc7ed 16.6, the fixed render 26.4, the same sky
-without fog 25.5). ci-screenshots.sh passes the same thresholds; keep them
-in sync.
+without fog 25.5). The look targets (tests/looks/<scene>.json, ROADMAP S10)
+carry the same thresholds; MigratedThresholds keeps them in sync.
 """
 
+import json
 import os
 import random
 import sys
@@ -36,14 +37,21 @@ import check_capture  # noqa: E402
 import check_capture_order  # noqa: E402
 
 WIDTH, HEIGHT = 640, 360
-NIGHT_MIN_GROUND = 2.0      # ci-screenshots.sh night) --min-ground-luma
-TWILIGHT_MAX_GROUND = 120.0  # ci-screenshots.sh twilight) --max-ground-luma
-HORIZON_MAX_STEP = 40.0      # ci-screenshots.sh vista-haze-*) --max-horizon-step
-TWILIGHT_GLOW_BOX = (0.156, 0.361, 0.375, 0.694)  # ci-screenshots.sh twilight) --glow-box
+NIGHT_MIN_GROUND = 2.0      # tests/looks/night.json (was --min-ground-luma)
+TWILIGHT_MAX_GROUND = 120.0  # tests/looks/twilight.json (was --max-ground-luma)
+HORIZON_MAX_STEP = 40.0      # tests/looks/vista-haze-*.json (was --max-horizon-step)
+TWILIGHT_GLOW_BOX = (0.156, 0.361, 0.375, 0.694)  # tests/looks/twilight.json lamp (was --glow-box)
 TWILIGHT_MIN_PEAK = 245.0  # ...--min-glow-peak
 TWILIGHT_MIN_HALO = 1.10   # ...--min-halo
 TWILIGHT_MAX_GLARE = 0.40  # ...--max-glare
-CINEMATIC_MIN_MEAN = 100.0  # ci-screenshots.sh cinematic) --min-mean-luma
+CINEMATIC_MIN_MEAN = 100.0  # tests/looks/cinematic.json (was --min-mean-luma)
+
+LOOKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "looks")
+
+
+def look(scene):
+    with open(os.path.join(LOOKS, f"{scene}.json"), encoding="utf-8") as f:
+        return json.load(f)
 
 
 def frame(sky, ground, spread, seed=1):
@@ -204,7 +212,7 @@ class CinematicExposureGuard(unittest.TestCase):
 
 
 class DaylightBrightnessGuard(unittest.TestCase):
-    # ci-screenshots.sh: master 1b5927d9 mean luma +-5 % per daylight row
+    # Look targets (tests/looks): master 1b5927d9 mean luma +-5 % per daylight row
     # (measured on #150's ea28cb15 renders, the same render code); the last
     # column is #214's first head 928f4a23, which darkened them 15-25 %.
     BANDS = {"mountain-forest": (125.9, 139.1, 132.5, 99.1),
@@ -213,14 +221,10 @@ class DaylightBrightnessGuard(unittest.TestCase):
              "season-autumn": (121.3, 134.1, 127.7, 108.5),
              "season-winter": (130.3, 144.0, 137.2, 117.1)}
 
-    def test_ci_script_uses_these_bands(self):
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
-                              "scripts", "ci-screenshots.sh")
-        with open(script, encoding="utf-8") as f:
-            text = f.read()
+    def test_look_targets_use_these_bands(self):
         for row, (lo, hi, _, _) in self.BANDS.items():
-            self.assertIn(f"{row}) check_args+=(--min-mean-luma {lo} --max-mean-luma {hi})",
-                          text, msg=row)
+            band = look(row)["global"]["mean_luma"]
+            self.assertEqual((band["min"], band["max"]), (lo, hi), msg=row)
 
     def test_bands_hold_master_and_reject_928f4a23(self):
         for row, (lo, hi, master, bad) in self.BANDS.items():
@@ -418,6 +422,26 @@ class ResultsTable(unittest.TestCase):
     def test_rejects_an_empty_table_and_malformed_rows(self):
         self.assertEqual(check_capture.check_results([]), ["no capture results"])
         self.assertEqual(len(check_capture.check_results(["garbage\n"])), 2)
+
+
+class MigratedThresholds(unittest.TestCase):
+    """The per-scene flags ci-screenshots.sh used to pass, calibrated above,
+    live in the scenes' look targets now (S10): the same numbers."""
+
+    def test_night_and_twilight(self):
+        self.assertEqual(look("night")["regions"]["ground"]["rect"], [0, 1 - check_capture.GROUND_SHARE, 1, 1])
+        self.assertEqual(look("night")["regions"]["ground"]["mean_luma"]["min"], NIGHT_MIN_GROUND)
+        twilight = look("twilight")["regions"]
+        self.assertEqual(twilight["ground"]["mean_luma"]["max"], TWILIGHT_MAX_GROUND)
+        self.assertEqual(tuple(twilight["lamp"]["rect"]), TWILIGHT_GLOW_BOX)
+        self.assertEqual(twilight["lamp"]["glow_peak"]["min"], TWILIGHT_MIN_PEAK)
+        self.assertEqual(twilight["lamp"]["glow_halo"]["min"], TWILIGHT_MIN_HALO)
+        self.assertEqual(twilight["lamp"]["glare"]["max"], TWILIGHT_MAX_GLARE)
+
+    def test_exposure_and_horizon(self):
+        self.assertEqual(look("cinematic")["global"]["mean_luma"]["min"], CINEMATIC_MIN_MEAN)
+        for scene in ("vista-haze-noon", "vista-haze-sunset"):
+            self.assertEqual(look(scene)["global"]["horizon_step"]["max"], HORIZON_MAX_STEP)
 
 
 if __name__ == "__main__":

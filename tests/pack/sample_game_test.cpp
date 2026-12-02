@@ -26,6 +26,7 @@ TEST(SampleGame, CoinCollectorPackages) {
     for (const auto& f : files->files) paths.push_back(f.path);
     const std::vector<std::string> want{
         "assets/icons/coin-collector.png",
+        "assets/input/actions.json",
         "assets/scenes/coin_collector.json",
         "assets/scripts/coin_collector/coin.lua",
         "assets/scripts/coin_collector/follow_camera.lua",

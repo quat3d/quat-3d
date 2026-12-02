@@ -20,6 +20,7 @@
 #include "app/asset_root.hpp"
 #include "app/demo_scenes.hpp"
 #include "app/device_loss.hpp"
+#include "app/follow_rigs.hpp"
 #include "app/window_display.hpp"
 #include "app/window_icon.hpp"
 #include "engine/core/event_ring.hpp"
@@ -478,6 +479,14 @@ void Application::connect_remote() {
     remote_targets.dynamic_meshes = &renderer_.dynamic_meshes();
     remote_targets.reset_temporal = [this] { renderer_.reset_temporal(); };
     remote_targets.input = &input_runtime_;
+    remote_targets.viewing_game_camera = [this] {
+#ifdef ENGINE_EDITOR
+        return editor_.through_scene_camera();
+#else
+        return !camera_.renders_own_view() &&
+               engine::scene::find_active_camera(scene_.registry()) != entt::null;
+#endif
+    };
     remote_targets.view_aspect = [this] {
         VkExtent2D e = renderer_.present_extent();
 #ifdef ENGINE_EDITOR
@@ -797,6 +806,8 @@ engine::scene::CameraMatrices Application::update_world(float dt, float sim_dt, 
     const bool rig_input = true;
 #endif
     input_runtime_.update_rigs(scene_, world_.ground_height(), world_.simulated_physics(), rig_input, dt);
+    // Follow rigs (G15.2) run inside the simulation, after the player moved.
+    world_.set_view_input(rig_input ? &input_runtime_.actions() : nullptr);
 
     const std::optional<PlayStep> play = play_step();
     world_.simulate(scene_, presented_, dt, sim_dt, play ? &*play : nullptr);
@@ -854,6 +865,9 @@ engine::scene::CameraMatrices Application::update_world(float dt, float sim_dt, 
         view_camera_ = view_camera;
         renderer_.reset_temporal();
     }
+    // A follow rig that cut (a teleported player, remote `immediate`) is a
+    // camera cut too (G15.2).
+    if (take_follow_cut(scene_.registry(), view_camera)) renderer_.reset_temporal();
     return cam;
 }
 
@@ -896,3 +910,4 @@ void Application::report_stats() const {
 }
 
 } // namespace quat::app
+

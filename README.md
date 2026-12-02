@@ -19,7 +19,9 @@ drive directly to build and debug worlds from a prompt.
 ## Screenshots
 
 Real engine output, rendered headless on a software Vulkan driver (lavapipe) by
-the CI screenshot pipeline.
+the CI screenshot pipeline. Every CI scene is also checked against its look
+target (`tests/looks/`: exposure, colours, named regions and a FLIP budget
+against a blessed reference), so a drifting look fails CI.
 
 ![mountain forest](docs/screenshots/mountain-forest.png)
 
@@ -226,6 +228,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)
+- Third-person follow rig: shoulder and over-the-head framing, springs,
+  look-ahead, sphere-cast wall collision, a Lua `on_camera` hook, and the
+  game camera chosen from Lua, the editor or MCP — see
+  [`docs/follow-rig.md`](docs/follow-rig.md)
 - Splines and curve networks: centripetal Catmull-Rom / Bézier / polyline
   curves with per-point width, height and tags, arc-length sampling,
   rotation-minimising frames, closest point, crossings, offsets, junction
@@ -463,7 +469,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_HDRI=<file>` | Light the scene with a Radiance `.hdr` panorama (project-relative). `scripts/fetch-hdri.sh <id>` downloads a CC0 one from Poly Haven into `hdri-cache/` |
 | `QUAT_GAME=<dir>` | Open a game project (a folder with a `game.json`, e.g. `games/coin-collector`): scene files, scripts and the asset browser use it — see [Make a game and ship it](#make-a-game-and-ship-it) |
 | `QUAT_PLAY=1` | Enter Play mode on the first frame (a non-editor build also plays a `QUAT_SCENE` game) |
-| `QUAT_GAME_CAMERA=1` | Editor builds: Play looks through the scene's active camera from the start ("Game camera"), e.g. for a scene's hero shot |
+| `QUAT_GAME_CAMERA=1` | Editor builds: Play looks through the scene's active camera from the start ("Game camera"), e.g. for a scene's hero shot or a follow camera. Over MCP, `camera_active_set {"view": true}` does the same at runtime |
 | `QUAT_FREE_CAMERA=1` | Builds without the editor (`quat-player`): fly the engine's free camera (right-drag, WASD / arrows) over a game that has its own camera, for debugging; the game's camera keeps running. Off by default — a game owns its camera, and a camera with a script, a camera rig or a parent is never moved by the free camera. Same as `"debug_free_camera": true` in `game.json`; shipping packages ignore both |
 | `QUAT_SCRIPT_HOT_RELOAD=0` / `=1` | Turn script hot reload off (editor) / on (non-editor builds) |
 | `QUAT_GLTF=<file>` | Load a glTF/GLB model instead of the showcase scene |
@@ -675,6 +681,12 @@ ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https
 link or a local file (such as a KayKit zip from itch.io). It checks the
 licence, validates the files, and records provenance and credits
 (`tools/quat-mcp/README.md`, "Importing assets").
+FBX packs are converted to GLB on import by `quat-cook --fbx` (units, axes,
+skins, clips and PBR materials; every approximation is reported), and a pack
+you bought can be imported under a declared commercial licence. Its files are
+then never committed; in a game package its models and their textures ship
+cooked, loose images and audio in their runtime format, and sources never
+([docs/asset-import.md](docs/asset-import.md)).
 Physics in a running game: read and set body velocities, push
 bodies with impulses and forces, change the scene's gravity, query every hit
 along a ray, overlaps and shape casts, follow a feed of contact and trigger
@@ -893,6 +905,7 @@ The plan lives in [`ROADMAP.md`](ROADMAP.md), grouped into tracks:
 | [`docs/scripting.md`](docs/scripting.md) | Lua gameplay scripting: callbacks, the engine API, limits, hot reload |
 | [`docs/input.md`](docs/input.md) | Input actions: action-map format, triggers, modifiers, contexts, rebinding |
 | [`docs/camera-rig.md`](docs/camera-rig.md) | The orbit / strategy camera rig and its input |
+| [`docs/follow-rig.md`](docs/follow-rig.md) | The third-person follow rig, its collision, the Lua hook and the game camera |
 | [`docs/geometry.md`](docs/geometry.md) | Runtime procedural geometry: polygons, straight-skeleton roofs, sweeps, stones, determinism |
 | [`docs/splines.md`](docs/splines.md) | Splines, curve networks and stroke capture (library, component, editor, remote, Lua) |
 | [`docs/scatter.md`](docs/scatter.md) | Scatter: terrain areas, curves, surfaces, masks and brush layers (components, determinism, remote, MCP, Lua) |

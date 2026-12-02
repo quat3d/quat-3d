@@ -210,7 +210,7 @@ Details the contract leaves open, as implemented:
   `FrameInputs::camera_cut`, which invalidates the TAA history.
 - **A game that owns its camera** (issue #179, `src/app/view_owner.hpp`): in
   builds without the editor, while a game's own camera is the view (a game
-  project, or a camera with a script, camera rig or parent), `camera.set` and
+  project, or a camera with a script, camera rig, follow rig or parent), `camera.set` and
   `camera.frame` fail with `unavailable` and change nothing, and `camera.get`
   reports that camera (its pose, lens and authored clip planes). Run with
   `QUAT_FREE_CAMERA=1` (or `"debug_free_camera": true` in `game.json`) to fly
@@ -468,6 +468,10 @@ values. Unknown fields are errors (they name the known fields).
 | `camera.rig.get` | `{entity?}` (the active camera's rig, or the only one) | `{entity, camera_rig:{...targets, limits, bounds, current:{focus, yaw_deg, pitch_deg, distance, eye}}, camera_rig_input?}` — see [`camera-rig.md`](camera-rig.md) |
 | `camera.rig.set` | `{entity?, immediate?=false, ...camera_rig fields}` | `camera.rig.get` result; `immediate` snaps the damped pose and places the entity |
 | `camera.rig.frame` | `{entity?, target?, margin?=0.1, immediate?=false}` | `camera.rig.get` result: focus at the content's centre, distance (and pitch) fitted at the rig's yaw |
+| `camera.follow.get` | `{entity?}` (the active camera's follow rig, or the only one) | `{entity, follow_rig:{target, ...framing, targets, limits, half-lives, look-ahead, collision, target_entity, current:{pivot, yaw_deg, pitch_deg, distance, shoulder, eye, aim, collision_distance, blocked}}, follow_rig_input?}` — see [`follow-rig.md`](follow-rig.md) |
+| `camera.follow.set` | `{entity?, immediate?=false, input?:{follow_rig_input fields}, ...follow_rig fields}` (adds a rig to `entity` when it has none; `target` is a unique name or an id) | `camera.follow.get` result; `immediate` cuts to the pose (collision included) and places the camera |
+| `camera.active.get` | — | `{entity \| null, name, view, viewing, playing}`: the scene's active (game) camera; `view` is the editor's *Game camera* box (true without the editor); `viewing` is true when the view renders through the active camera now |
+| `camera.active.set` | `{entity?, view?}` (at least one) | `camera.active.get` result. `entity` makes that camera the active one (as Lua `camera.set_active`); `view: true` makes the editor's Play view, and so `render.screenshot`, look through it (`false` fails without the editor, whose view always follows the game) |
 | `spline.get` | `{entity}` | `{entity, spline:{kind, closed, follow_ground, ground_offset, network, id, points}, valid, length, segments, bounds:{min,max}}` (`error` instead when invalid) — see [`splines.md`](splines.md) |
 | `spline.set` | `{entity, kind?, points?, closed?, follow_ground?, ground_offset?, network?, id?}` (adds the spline when absent; `points` replaces all; validated whole) | `spline.get` result |
 | `spline.sample` | `{entity, spacing?=1, phase?=0, fit_to_ends?=false, frames?: "up_locked" \| "rotation_minimising", ground?}` (at most 4096 samples) | `{entity, length, samples:[{position, tangent, width, height, tags, distance, up?, right?}], missing_ground}`; `unavailable` when draping without terrain |
@@ -1169,12 +1173,15 @@ files through `asset.spawn_model` / `instanced_mesh` like any other model.
 
 `asset_import` (#293) is the general path. It imports from Poly Haven, ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https URL, or a local file. It works in two calls: a `preview` that resolves the asset and writes nothing, then an import of the returned `plan`, which the user confirms. The confirmation question names the licence and size.
 
+FBX packs (#338) are converted to GLB on import by the engine's `quat-cook --fbx`. A local file's preview lists its FBX files and inspects the first few (`fbx`: meshes, skins, clips, materials, conversion notes); the import report lists every conversion. A pack the user bought can be declared as `license: {"kind": "commercial", "name", "proof"?}`, for local files only. The question then says the files are not redistributable. The import gets `redistributable: false` in `provenance.json`, a `.gitignore`, its files' hashes in the committed `assets/.restricted-hashes`, and no credits line; in a package its models and their textures ship cooked, loose images and audio the game uses directly ship in their runtime format, and source files never ship. See [asset-import.md](asset-import.md).
+
 Code layout (`tools/quat-mcp/src/assets/`):
 - `sources/`: one adapter per site.
 - `import/`: the staged import, with provenance and credits.
 - `archive.rs`: zip unpacking with zip-slip, symlink, size, entry-count and extension checks.
+- `fbx.rs`: FBX conversion through `quat-cook --fbx` (behind the `FbxConverter` trait) and the preview inspection.
 - `validate/`: glTF bounds, image decoding, and HDR/EXR/KTX2/audio headers.
-- `license.rs`: SPDX licences and refusals.
+- `license.rs`: SPDX licences, refusals, and declared commercial licences.
 
 `tools/quat-mcp/README.md` ("Importing assets") lists the sources and the keys they need. As with `asset_fetch`, the engine only ever loads files that are already in the project.
 

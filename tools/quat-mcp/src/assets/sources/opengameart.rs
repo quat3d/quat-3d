@@ -32,7 +32,7 @@ fn valid_slug(s: &str) -> bool {
 }
 
 /// Preference among accepted licences: most permissive first.
-fn rank(l: License) -> u8 {
+fn rank(l: &License) -> u8 {
     match l {
         License::Cc0 => 0,
         License::OgaBy3 => 1,
@@ -40,6 +40,8 @@ fn rank(l: License) -> u8 {
         License::CcBy3 => 3,
         License::CcBySa4 => 4,
         License::CcBySa3 => 5,
+        // Never parsed from a page; only ever declared.
+        License::Commercial(_) => u8::MAX,
     }
 }
 
@@ -49,9 +51,9 @@ fn best_license(names: &[String]) -> Result<License, String> {
     if let Some(best) = parsed
         .iter()
         .filter_map(|p| p.as_ref().ok())
-        .min_by_key(|l| rank(**l))
+        .min_by_key(|l| rank(l))
     {
-        return Ok(*best);
+        return Ok(best.clone());
     }
     match parsed.into_iter().find_map(Result::err) {
         Some(refusal) => Err(refusal.to_string()),

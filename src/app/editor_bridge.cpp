@@ -12,6 +12,7 @@
 
 #include "app/asset_root.hpp"
 #include "app/build_service.hpp"
+#include "app/game_camera.hpp"
 #include "app/load_transfer.hpp"
 #include "app/remote_bridge.hpp"
 #include "engine/core/env.hpp"
@@ -34,7 +35,9 @@ void EditorBridge::create(SDL_Window* window, bool enabled) {
     // QUAT_GAME_CAMERA=1: Play looks through the scene's active Camera entity
     // (the menu-bar "Game camera" box) from the start, with or without the
     // UI, so a QUAT_PLAY capture shows the scene's own framing.
-    play_use_scene_camera_ = engine::core::env_flag("QUAT_GAME_CAMERA");
+    if (engine::core::env_flag("QUAT_GAME_CAMERA")) {
+        (void)choose_game_camera(nullptr, &play_use_scene_camera_, {.view = true});
+    }
     if (!enabled) return;
     if (auto e = engine::editor::EditorLayer::create(
             window, engine::core::path_to_utf8(project_root()), // UTF-8 (#24)
@@ -66,6 +69,7 @@ void EditorBridge::create(SDL_Window* window, bool enabled) {
 
 void EditorBridge::fill_remote_targets(RemoteBridgeTargets& targets) {
     targets.editor = &editor_;
+    targets.game_camera_view = &play_use_scene_camera_; // camera.active.set {view}
 }
 
 void EditorBridge::process_event(const SDL_Event& event) {

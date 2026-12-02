@@ -166,6 +166,9 @@ public:
     // most PhysicsWorld::max_update_dt so physics advances it exactly.
     void simulate(engine::scene::Scene& scene, std::uint64_t frame_number, float dt,
                   float sim_dt, const PlayStep* play);
+    // Follow rigs (G15.2) take this frame's G5 actions while the game view
+    // is live (null: no rig input). Set before simulate(), which runs them.
+    void set_view_input(const engine::input::Actions* actions) { view_actions_ = actions; }
     void update_audio(engine::scene::Scene& scene, const glm::mat4& view, bool live, float dt);
     // Terrain upkeep around the rendered camera; uploads before the frame's
     // graph is built.
@@ -324,6 +327,7 @@ private:
     std::vector<std::uint32_t>     probe_owners_; // foot_probe_ scratch: owners to skip
     std::optional<AudioRuntime>   audio_;
     std::optional<engine::script::ScriptRuntime> scripts_;
+    const engine::input::Actions*                view_actions_ = nullptr; // follow rig input
     ModuleRuntime                                modules_;
     engine::script::ScriptServices               script_services_;
 };

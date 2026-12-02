@@ -51,6 +51,7 @@ class PhysicsWorld;
 namespace engine::scene {
 class DynamicMeshStore;
 class Scene;
+struct FollowPose;
 }
 namespace engine::input {
 class Actions;
@@ -137,6 +138,15 @@ public:
     // Trigger callbacks for the overlap events of the physics step that just
     // ran (physics_system). Call after it, before the next update().
     void dispatch_triggers(const physics::PhysicsWorld& world);
+
+    // ---- Camera hook (G15.2) -------------------------------------------------
+    // Runs `on_camera(self, dt, pose)` of the script on `camera`, if it is
+    // running and defines one, on a follow rig's solved pose (between the
+    // springs and collision; follow_rig.hpp). The script edits `pose` in
+    // place: one CameraPose object per session is reused, so the call
+    // allocates nothing. False when no hook ran (no session, no script on
+    // the entity, no on_camera, or it failed).
+    bool camera_hook(entt::entity camera, float dt, scene::FollowPose& pose);
 
     // ---- Files ----------------------------------------------------------------
     // Polls the file watcher (when on) and reloads changed scripts.

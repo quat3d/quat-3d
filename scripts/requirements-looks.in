@@ -1,0 +1,9 @@
+# Look targets (ROADMAP S10): the packages scripts/look_metrics.py imports.
+# requirements-looks.txt is generated from this file with every transitive
+# dependency pinned and hashed:
+#   pip-compile --generate-hashes --allow-unsafe scripts/requirements-looks.in
+flip-evaluator==1.7
+numpy==2.5.5
+pillow==13.0.0
+scikit-image==0.26.0
+scipy==1.18.1

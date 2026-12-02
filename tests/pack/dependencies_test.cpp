@@ -239,6 +239,27 @@ TEST(DependenciesFormat2, EveryPathTheLoaderRequiresIsCollected) {
     }
 }
 
+// G15.2 / G5: the player loads assets/input/actions.json by convention, so
+// it ships although no game.json field or scene names it.
+TEST(DependenciesFormat2, TheInputActionMapShipsByConvention) {
+    quat::test::TempProject dir{"quat_pack_input"};
+    dir.write("game.json", R"({"format": 2, "name": "Input Game", "id": "dev.quat3d.input-game",
+        "version": "1.0.0", "start_scene": "assets/scenes/main.json"})");
+    dir.write("assets/scenes/main.json", R"({"entities": []})");
+    auto p = project::load_game_project(dir.path());
+    ASSERT_OK(p);
+    auto files = engine::pack::collect_game_files(dir.path(), *p);
+    ASSERT_OK(files);
+    EXPECT_EQ(find(*files, std::string(project::k_input_action_map_file)), nullptr) << "absent: nothing to ship";
+
+    dir.write(std::string(project::k_input_action_map_file), R"({"version": 1, "actions": []})");
+    files = engine::pack::collect_game_files(dir.path(), *p);
+    ASSERT_OK(files);
+    const auto* entry = find(*files, std::string(project::k_input_action_map_file));
+    ASSERT_NE(entry, nullptr);
+    EXPECT_TRUE(contains(entry->reason, "input action map")) << entry->reason;
+}
+
 TEST(PackKinds, ByExtension) {
     EXPECT_EQ(engine::pack::kind_for_path("a/b.GLB"), FileKind::model);
     EXPECT_EQ(engine::pack::kind_for_path("a/b.lua"), FileKind::script);
