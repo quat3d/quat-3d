@@ -141,6 +141,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Build and CI
 
+- **With `GTEST_BRIEF` and a piped stdout, the last stderr line is the only position a hung run reports** (#362). stdout is block-buffered (4 KB) and lost when ctest kills the process. CI sets `QUAT_TEST_PROGRESS=1`, and the per-test watchdog names a hang within 120 s (CPU) instead of 900 s.
+- **Before calling a hang new, search older failed jobs for the same last line** (#361 had three occurrences, not two). Repeating the suspect window blindly (300× on Windows) didn't reproduce it; keep the watchdog on so the next natural occurrence names its test and stacks.
+
 - **vcpkg can build in a plain cloud container** (A14 worker, #378). The proxy refuses github.com archive URLs, but `git clone` works, and GitHub's tarballs are byte-identical to `git archive --format=tar --prefix=<repo>-<ref without v>/ <tag> | gzip -n` (default level). Use an `X_VCPKG_ASSET_SOURCES="x-script,<script> {url} {sha512} {dst}"` script that clones and archives, so downloads pass vcpkg's SHA-512 check, and export `GIT_LFS_SKIP_SMUDGE=1` (archives hold LFS pointer files; KTX failed without it). This replaces the "no-vcpkg local build" workaround for full local builds; see #378's body for the script.
 - **A pass that must match what the GBuffer shows reuses its programs, not copies** (#378). Pick entry points live in the same Slang modules and share `gbuffer_shade`'s body order, so they inherit every future material, alpha or LOD change; a SPIR-V test pins that each twin's discard behaviour matches.
 
