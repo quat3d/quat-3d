@@ -1,0 +1,45 @@
+showcase-editor	ok	14	Showcase scene with the editor UI (1600x900)	300
+editor-inspector	ok	2	Editor with an entity selected (Inspector)	300
+showcase	ok	2	Showcase scene, no UI	300
+terrain	ok	2	Showcase + GPU-generated terrain tile	300
+physics	ok	2	Physics demo (Jolt) after 6 simulated seconds (90 frames)	300
+cinematic	ok	2	Cinematic forest clearing at golden hour (CC0 Poly Haven assets), hero camera	900
+sunrise	ok	1	World clock: Paris, June solstice, 06:10 (sun 2.5° up, north-east)	300
+noon	ok	2	World clock: Paris, June solstice, solar noon (sun 64.6° up, south)	300
+sunset	ok	1	World clock: Paris, June solstice, 21:35 (sun 2.5° up, north-west)	300
+twilight	ok	1	World clock: Paris, June solstice, 22:30 (civil twilight, sun 4.8° down; half moon 27° up)	300
+night	bad capture: exact-black rectangle x 0-1279, y 0-58 (8.2% of the frame): a NaN/Inf in the HDR chain?	2	World clock: Paris, 2026-12-09 23:00, moonless night (new moon below the horizon) over the mountain scene: stars, night-sky ground	300
+editor-time-of-day	ok	1	Editor: the world clock in the Inspector at sunset	300
+showcase-hdri	ok	1	Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR)	300
+mountain-forest	ok	2	Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass	300
+clouds-clear	bad capture: the clouds' interior luma varies by 3.99 on average over 9x9 windows (737 windows; < 4): flat clouds without self-shadowed form	1	Clouds v2: clear sky, fair-weather cumuli under cirrus	300
+clouds-cumulus	ok	1	Clouds v2: a cumulus field	300
+clouds-overcast	ok	2	Clouds v2: overcast stratocumulus deck	300
+clouds-sunset	ok	1	Clouds v2: cumulus at sunset (world clock)	300
+clouds-inside-layer	ok	1	Clouds v2: inside the top of an overcast stratocumulus deck (camera at 2.15 km)	300
+foggy-valley	ok	2	Volumetric fog: a foggy valley in the mountain scene at sunrise	300
+vista-haze-noon	ok	1	Aerial perspective: open ranges receding into blue haze at midday under a cumulus deck 1 km above the camera, valley mist	600
+vista-haze-sunset	ok	1	Aerial perspective at sunset: warm haze toward the sun, layered ridges, cumulus above	600
+ocean-afternoon	ok	2	FFT ocean (R16.1): a wind sea in the afternoon, sun glitter, a sea stack and a boulder	300
+ocean-coast	ok	2	FFT ocean (R16.1) meeting terrain: grassy slopes, cliffs and a beach over depth colour and surf	600
+ocean-sunset	ok	1	FFT ocean (R16.1) at sunset: the glitter path to the low sun	300
+terrain-materials	ok	1	Terrain materials (R26.1): meadow valley floor, scree and rock flanks, snow above the snowline, dirt in wet gullies, side-lit to show the normal detail; GPU grass	300
+terrain-forest	ok	2	Fir forest on forest-floor terrain (R26.1 + hashed alpha foliage R26.3)	900
+gi-room	ok	2	Global illumination (R15.1): a low sun through the skylight lights the red wall, whose bounced light tints the floor and the room red; corners the sky cannot see darken (probe volume + voxel tracer)	300
+gi-room-off	ok	1	gi-room with GI off (the same scene, gi.enabled false): the flat ambient GI replaces, for a GI-off vs GI-on comparison	300
+rain-third-person	ok	1	Rain (R13.2): streaks, splashes and rippling puddles on the path; the roofed porch stays dry (rain-occlusion map)	300
+snowfall	ok	1	Snowfall (R13.2): tumbling flakes and snow puffs; no snow under the porch roof	300
+storm-lightning	ok	1	Storm (R13.2): downpour in a gale, haze and far rain sheets, a lightning bolt and its flash (seed 3, frame 30)	300
+procedural-village	ok	2	Runtime geometry (R23.2): swept garden wall, straight-skeleton gable / hip / spire roofs, extruded walls, seeded stones	300
+horizon	ok	2	Streamed terrain with the CDLOD far field to the geometric horizon on a curved planet, from 1.7 km up (R27.2)	600
+terrain-edits	ok	1	Terrain edits: flattened plinth, painted path and garden, grass mask over the slope fade	300
+season-spring	ok	1	Seasons: mid-spring (5 May; sun 43° up, south-east) under an overcast sky: fresh green grass and leaves, wet ground and puddles after rain	300
+season-summer	ok	2	Seasons: midsummer (7 August; sun 42° up, south-east) under a clear sky: full green canopies, dry ground	300
+season-autumn	ok	2	Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, a shower falling (R13.2) from a mostly cloudy sky (#246) on wet ground and puddles	300
+season-winter	ok	2	Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, light snow falling (R13.2) from a mostly cloudy sky (#246) on lying snow	300
+follow-wall	ok	2	Third-person follow rig (G15.2): its desired spot is behind the wall, so collision pulls it in over the player's shoulder	300
+scatter-curves	ok	2	Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)	300
+morph-birds	ok	1	Morph targets (#302): three birds flapping, their wings bent by two morph targets on the GPU (down, mid-stroke, up)	300
+vista	ok	2	Vista terrain (R27): aerial, ~1500 m above a valley, looking at an eroded range	1200
+vista-valley	ok	3	Vista terrain (R27): from the valley floor toward the range	1200
+time-of-day-order	bad capture: the moonless night (mean luma 113.7) is not darker than civil twilight (87.4)	0	Mean luma must order noon > sunrise, sunset >= twilight > night
