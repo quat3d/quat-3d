@@ -53,10 +53,14 @@ hold almost no near-black holes in bright surroundings: the specular of the
 water killed by occlusion meant for the dry ground (R14.1 review, B1).
 
 With --results RESULTS.TSV (ci-screenshots.sh's table: scene, status,
-seconds, description), the run as a whole: every row's status is "ok" or a
-skip for assets that were not fetched; a crashed, timed-out, imageless or
-bad capture fails, as does a scene named with --expect that has no row (the
-script stopped before reaching it) and an empty table.
+seconds, description and, optionally, the row's timeout in seconds), the run
+as a whole: every row's status is "ok" or a skip for assets that were not
+fetched; a crashed, timed-out, imageless or bad capture fails, as does a
+scene named with --expect that has no row (the script stopped before
+reaching it, or no shard reported it) and an empty table. An "ok" row that
+used at least SLOW_SHARE of its timeout passes with a warning on stdout
+("check_capture: slow: ..."): it is about to time out and drop its image
+(#355, ocean-coast at 292 s of 300 one run before it timed out).
 
 Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
                         [--glow-box X0,Y0,X1,Y1 --min-glow-peak N --min-halo R
@@ -97,6 +101,7 @@ CLOUD_ROWS = 0.6          # --min-cloud-form: the top share of the rows searched
 CLOUD_MIN_LUMA = 110      # ...a cloud pixel is at least this bright
 CLOUD_MAX_CHROMA = 40     # ...and this grey (max - min channel)
 CLOUD_WINDOW = 9          # ...interior: a cloud pixel whose whole window is cloud
+SLOW_SHARE = 0.8          # --results: an ok row using this share of its timeout warns
 
 
 def largest_black_rectangle(width, height, data):
@@ -544,6 +549,25 @@ def check_results(lines, expected=()):
     return failures
 
 
+def slow_results(lines, share=SLOW_SHARE):
+    """Warnings for "ok" rows that used at least `share` of their timeout (the
+    optional fifth column; rows without it are not checked)."""
+    warnings = []
+    for line in lines:
+        fields = line.rstrip("\n").split("\t")
+        if len(fields) < 5 or fields[1] != "ok":
+            continue
+        try:
+            seconds, timeout = float(fields[2]), float(fields[4])
+        except ValueError:
+            continue
+        if timeout > 0 and seconds >= share * timeout:
+            warnings.append(f"{fields[0]}: {fields[2]} s of its {fields[4]} s timeout "
+                            f"({seconds / timeout:.0%}); raise its SCENE_TIMEOUT "
+                            f"before it times out and drops its image")
+    return warnings
+
+
 def main_results(path, expected):
     try:
         with open(path, encoding="utf-8") as f:
@@ -551,6 +575,8 @@ def main_results(path, expected):
     except OSError as e:
         print(f"check_capture: {e}", file=sys.stderr)
         return 2
+    for warning in slow_results(lines):
+        print(f"check_capture: slow: {warning}")
     failures = check_results(lines, expected)
     for failure in failures:
         print(f"check_capture: {failure}", file=sys.stderr)
