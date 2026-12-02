@@ -699,24 +699,80 @@ class EmptyAndPartialRuns(unittest.TestCase):
 
     def test_an_empty_run_is_not_published(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out = os.path.join(tmp, "screenshots")
-            os.makedirs(out)
-            open(os.path.join(out, "results.tsv"), "w", encoding="utf-8").close()
-            summary = os.path.join(tmp, "summary.md")
-            env = dict(os.environ, GITHUB_REPOSITORY="o/r", GITHUB_SHA="0" * 40,
-                       GITHUB_RUN_ID="1", GITHUB_EVENT_NAME="push", GITHUB_REF_NAME="master",
-                       GITHUB_STEP_SUMMARY=summary, GIT_CEILING_DIRECTORIES=tmp)
-            # A copy of scripts/ outside any git repository: should the guard
-            # ever let the run through, the publish's git steps fail here
-            # instead of pushing anywhere.
-            scripts = os.path.join(tmp, "scripts")
-            shutil.copytree(self.SCRIPTS, scripts)
-            r = subprocess.run(["bash", os.path.join(scripts, "ci-publish-screenshots.sh"), out],
-                               capture_output=True, text=True, env=env)
+            r, dry = self.publish(tmp, [], dry=False)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("::warning title=Screenshots not published::no scene rendered", r.stdout)
-            with open(summary, encoding="utf-8") as f:
+            self.assertIn("::warning title=Screenshots not published::no scene reported", r.stdout)
+            with open(os.path.join(tmp, "summary.md"), encoding="utf-8") as f:
                 self.assertIn("**Not published:**", f.read())
+
+    def publish(self, tmp, rows, images=(), dry=True):
+        """Runs ci-publish-screenshots.sh on a copy of scripts/ outside any
+        git repository (a regression can't push); with `dry`, PUBLISH_DRY_RUN
+        stops it before git. Returns (process, dry-run directory)."""
+        out = os.path.join(tmp, "screenshots")
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, "results.tsv"), "w", encoding="utf-8") as f:
+            f.writelines(rows)
+        for name in images:
+            open(os.path.join(out, f"{name}.png"), "wb").close()
+        scripts = os.path.join(tmp, "scripts")
+        if not os.path.isdir(scripts):
+            shutil.copytree(self.SCRIPTS, scripts)
+        dry_dir = os.path.join(tmp, "dry")
+        env = dict(os.environ, GITHUB_REPOSITORY="o/r", GITHUB_SHA="0" * 40,
+                   GITHUB_RUN_ID="1", GITHUB_EVENT_NAME="push", GITHUB_REF_NAME="master",
+                   GITHUB_STEP_SUMMARY=os.path.join(tmp, "summary.md"),
+                   GIT_CEILING_DIRECTORIES=tmp)
+        if dry:
+            env["PUBLISH_DRY_RUN"] = dry_dir
+        r = subprocess.run(["bash", os.path.join(scripts, "ci-publish-screenshots.sh"), out],
+                           capture_output=True, text=True, env=env)
+        return r, dry_dir
+
+    def table(self):
+        listed = subprocess.run(["bash", os.path.join(self.SCRIPTS, "ci-screenshots.sh"), "--list"],
+                                capture_output=True, text=True, check=True,
+                                env={k: v for k, v in os.environ.items()
+                                     if k not in ("SHARD", "SCENES")})
+        return listed.stdout.split()
+
+    def test_a_run_whose_scenes_all_crashed_is_published(self):
+        # Review of #446: a PR that breaks start-up is a result, not a
+        # cancelled build: published with every scene on Not rendered (#357).
+        scenes = self.table()
+        with tempfile.TemporaryDirectory() as tmp:
+            r, dry = self.publish(tmp, [f"{s}\tcrashed (exit 134)\t2\t{s}\t300\n" for s in scenes])
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("not published", r.stdout)
+            with open(os.path.join(dry, "entry.md"), encoding="utf-8") as f:
+                entry = f.read()
+            self.assertIn(f"`{scenes[0]}` (crashed (exit 134))", entry)
+            self.assertNotIn("Incomplete run", entry)
+            self.assertFalse(os.path.exists(os.path.join(dry, "incomplete.txt")))
+
+    def test_a_partial_run_is_marked_incomplete(self):
+        scenes = self.table()
+        with tempfile.TemporaryDirectory() as tmp:
+            done = scenes[:3]
+            r, dry = self.publish(tmp, [f"{s}\tok\t2\t{s}\t300\n" for s in done], images=done)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(dry, "entry.md"), encoding="utf-8") as f:
+                entry = f.read()
+            self.assertIn(f"**Incomplete run:** 3 of {len(scenes)} scenes rendered", entry)
+            self.assertIn(f"`{scenes[3]}` (no result (no row in this run))", entry)
+            with open(os.path.join(dry, "incomplete.txt"), encoding="utf-8") as f:
+                self.assertTrue(f.read().startswith(f"3 of {len(scenes)} scenes rendered"))
+
+    def test_a_complete_run_is_not_marked(self):
+        scenes = self.table()
+        with tempfile.TemporaryDirectory() as tmp:
+            r, dry = self.publish(tmp, [f"{s}\tok\t2\t{s}\t300\n" for s in scenes], images=scenes)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(dry, "entry.md"), encoding="utf-8") as f:
+                entry = f.read()
+            self.assertNotIn("Incomplete run", entry)
+            self.assertNotIn("Not rendered", entry)
+            self.assertFalse(os.path.exists(os.path.join(dry, "incomplete.txt")))
 
     def test_capture_checks_need_each_ok_rows_image(self):
         with tempfile.TemporaryDirectory() as out:

@@ -15,9 +15,10 @@ test reads the workflow and pins the rules:
 - shard results are named per shard, then attempt, and the merge reads each
   shard's newest attempt (scripts/ci_shard_attempts.py, self-tested).
 
-Needs PyYAML; exits 77 (a ctest skip) without it.
+Needs PyYAML: without it, exits 77 (a ctest skip) locally and fails on CI.
 """
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -76,7 +77,9 @@ class RerunArtifacts(unittest.TestCase):
                                                   "actions/download-artifact"))
         self.assertEqual(download["with"]["pattern"], "linux-screenshots-shard-*")
         run = next(s["run"] for s in merge["steps"] if s.get("name") == "Merge the shards")
-        self.assertIn("scripts/ci_shard_attempts.py", run)
+        self.assertIn("scripts/ci_shard_attempts.py --min-attempt", run)
+        self.assertIn("needs.linux-build.outputs.game", run)
+        self.assertIn("linux-build", merge["needs"])
 
     def test_attempt_picker(self):
         r = subprocess.run([sys.executable, str(ROOT / "scripts" / "ci_shard_attempts.py"),
@@ -86,6 +89,10 @@ class RerunArtifacts(unittest.TestCase):
 
 if __name__ == "__main__":
     if yaml is None:
+        # On CI a missing PyYAML must not switch the guard off unnoticed.
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print("ci_rerun_artifacts: PyYAML is not installed on this CI runner", file=sys.stderr)
+            sys.exit(1)
         print("ci_rerun_artifacts: PyYAML is not installed: skipped")
         sys.exit(77)
     unittest.main()

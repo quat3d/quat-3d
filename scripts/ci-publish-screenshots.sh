@@ -95,8 +95,12 @@ run_status="$(python3 "$ROOT/scripts/screenshot_run_status.py" "$OUT" $scenes)" 
 rendered="$(awk -F'\t' '$1 == "rendered" { print $2 }' <<<"$run_status")"
 expected="$(awk -F'\t' '$1 == "expected" { print $2 }' <<<"$run_status")"
 no_row="$(awk -F'\t' '$1 == "missing" && $3 ~ /^no result/ { n++ } END { print n + 0 }' <<<"$run_status")"
-if [ "${rendered:-0}" -eq 0 ]; then
-  msg="no scene rendered (0 of ${expected:-?} images; the build or every shard stopped early): not published, so it never becomes the newest run"
+# Nothing reported at all (every scene of the table without a row): the
+# build or every shard stopped before rendering. A run whose scenes all ran
+# and failed (crashed, bad capture) is a result and is published with its
+# Not rendered line (#357), never refused as "stopped early".
+if [ "${expected:-0}" -gt 0 ] && [ "$no_row" -ge "$expected" ]; then
+  msg="no scene reported (0 of ${expected} rows; the build or every shard stopped early): not published, so it never becomes the newest run"
   echo "::warning title=Screenshots not published::$msg"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     printf '## Screenshots\n\n**Not published:** %s.\n' "$msg" >>"$GITHUB_STEP_SUMMARY"
@@ -151,6 +155,27 @@ entry="$(mktemp)"
   echo
 } >"$entry"
 
+# The marker a partial run carries next to its images (see apply_run).
+mark_incomplete() { # <run directory>
+  if [ "$no_row" -gt 0 ]; then
+    printf '%s of %s scenes rendered; %s without a result\n' "$rendered" "$expected" "$no_row" \
+      >"$1/incomplete.txt"
+  else
+    rm -f "$1/incomplete.txt"
+  fi
+}
+
+# PUBLISH_DRY_RUN=DIR: write this run's entry.md (and incomplete.txt) to DIR
+# and stop before any git work (tests/scripts/check_capture_test.py).
+if [ -n "${PUBLISH_DRY_RUN:-}" ]; then
+  mkdir -p "$PUBLISH_DRY_RUN"
+  cp "$entry" "$PUBLISH_DRY_RUN/entry.md"
+  mark_incomplete "$PUBLISH_DRY_RUN"
+  rm -f "$entry"
+  echo "ci-publish-screenshots: dry run: $run_dir written to $PUBLISH_DRY_RUN"
+  exit 0
+fi
+
 work="$(mktemp -d)"
 cleanup() {
   git -C "$ROOT" worktree remove --force "$work" >/dev/null 2>&1 || rm -rf "$work"
@@ -182,12 +207,7 @@ apply_run() {
   done
   # A partial run says so in a file of its own, for tools that pick the
   # newest complete run (render diffs, Visual QA): skip a run holding it.
-  if [ "$no_row" -gt 0 ]; then
-    printf '%s of %s scenes rendered; %s without a result\n' "$rendered" "$expected" "$no_row" \
-      >"$work/$run_dir/incomplete.txt"
-  else
-    rm -f "$work/$run_dir/incomplete.txt"
-  fi
+  mark_incomplete "$work/$run_dir"
   # Blessed look-target references (tests/looks/*.json) the branch does not
   # hold yet go to looks/, which retention never prunes (scripts/look_targets.py
   # store). A failure here only leaves them for the next publish.

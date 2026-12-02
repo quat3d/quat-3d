@@ -912,7 +912,7 @@ jobs:
   # merged and published.
   linux-screenshots:
     name: Linux screenshots (merge + capture checks)
-    needs: [changes, linux-shots]
+    needs: [changes, linux-build, linux-shots]
     if: ${{ !cancelled() && needs.linux-shots.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -946,9 +946,15 @@ jobs:
           mapfile -t found < <(find shards -name results.tsv -printf '%h\n' | sort)
           # Each shard's newest attempt only (a partial re-run leaves older
           # attempts' artifacts of the shards it re-ran).
+          # Not before the attempt whose game the shards rendered
+          # (linux-build's output): a full re-run never mixes in shards of an
+          # earlier build.
+          game="${{ needs.linux-build.outputs.game }}"
+          min="${game##*-}"
+          [[ "$min" =~ ^[0-9]+$ ]] || min=0
           dirs=()
           if [ "${#found[@]}" -gt 0 ]; then
-            mapfile -t dirs < <(python3 scripts/ci_shard_attempts.py "${found[@]}")
+            mapfile -t dirs < <(python3 scripts/ci_shard_attempts.py --min-attempt "$min" "${found[@]}")
           fi
           [ "${#dirs[@]}" -gt 0 ] || dirs=(shards)
           scripts/ci-screenshots-merge.sh screenshots "${dirs[@]}" || true

@@ -1085,7 +1085,10 @@ its PNG for the capture checks to pass. A run with no image at all (a
 cancelled build, every shard stopped) is **not published**, so it never
 becomes the newest run that diffs compare against (#440). A partial one is
 published with an **Incomplete run** banner and an `incomplete.txt` beside
-its images; tools that pick the newest run to compare with skip such runs.
+its images. The roles that compare runs (docs/FACTORY.md: Visual QA, the
+Reviewer) take the newest run *without* it as their baseline. A run whose
+scenes all ran and failed (a PR that breaks start-up) is a result, not a
+stopped one: it is published, with every scene on its Not rendered line.
 A scene that rendered but
 used 80 % or more of its timeout passes with a `::warning` and a line in the
 job summary: raise that row's `SCENE_TIMEOUT` before it starts timing out.
