@@ -1,6 +1,16 @@
 """Pure logic for tools/modal/gpu_tests.py: arguments, the cost guard, the
 CI artifact choice and the gtest summary. Imports nothing from Modal, so
-tests/scripts/modal_gpu_tests_test.py runs it without network or the client.
+tests/scripts/modal_gpu_guard_test.py runs it without network or the client.
+
+The guard protects a fixed amount of Modal credit, not a monthly allowance.
+Spend is counted from CREDIT_EPOCH, the day the remaining credit was
+CREDIT_AT_EPOCH_USD. Before a launch it adds up:
+- the billing report since then, which is pre-credit and lags a few minutes;
+- this machine's ledger of recent launches, at their worst case;
+- an allowance for apps that stopped within the report's lag;
+- this run's worst case, which assumes one preemption restart.
+The launch goes ahead only if the total stays under --budget-usd. That cap
+is at most MAX_BUDGET_USD: raising it is a reviewed code change, not a flag.
 """
 
 from __future__ import annotations
@@ -12,6 +22,8 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 
+UTC = dt.timezone.utc
+
 DEFAULT_GPU = "L4"
 # GPUs that run without --allow-gpu: L4 for tests; A10G (Ampere, like the
 # owner's RTX 3070) for profiling and timing runs whose numbers must compare.
@@ -19,16 +31,32 @@ ALLOWED_GPUS = ("L4", "A10G", "L40S")
 DEFAULT_TIMEOUT_S = 600
 MIN_TIMEOUT_S = 60
 MAX_TIMEOUT_S = 3600
+# The owner's Modal credit on 2026-12-02 (earlier spend came from earlier
+# credit). Update all three together, in a reviewed PR, when credit is added.
+CREDIT_EPOCH = dt.datetime(2026, 12, 2, tzinfo=UTC)
+CREDIT_AT_EPOCH_USD = Decimal("29.94")
+MAX_BUDGET_USD = Decimal("29")
 DEFAULT_BUDGET_USD = Decimal("25")
 DEFAULT_CPU_CORES = 4.0
 DEFAULT_MEMORY_GIB = 8
 DEFAULT_FILTER = "Gpu*"
 # Container start and image pull are billed but not covered by the timeout.
 STARTUP_ALLOWANCE_S = 180
+# Modal restarts a preempted function on the same input whatever `retries`
+# says, and `nonpreemptible` is not offered for GPU functions
+# (modal.com/docs/guide/preemption). The worst case assumes one restart.
+PREEMPTION_RESTARTS = 1
+# Ledger entries this recent are added to the reported spend; apps stopped
+# this recently are assumed not yet in the report.
+LEDGER_WINDOW = dt.timedelta(hours=24)
+REPORT_LAG = dt.timedelta(hours=1)
+# The longest a billing report request may span (Modal: daily reports up to 31 days).
+REPORT_MAX_SPAN = dt.timedelta(days=31)
 ARTIFACT_PREFIX = "linux-gpu-tests-"
 
-# Used when `modal billing rates` can't be read: USD per hour, rounded up
-# from Modal's published rates (2026-12).
+# Floors under the fetched rates (USD per hour, Modal's published rates,
+# 2026-12): a fetched rate can only raise the estimate. Also used when
+# `modal billing rates` can't be read.
 FALLBACK_GPU_HOUR_USD = {
     "T4": Decimal("0.60"),
     "L4": Decimal("0.80"),
@@ -63,14 +91,15 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S,
                    help=f"function timeout in seconds ({MIN_TIMEOUT_S}-{MAX_TIMEOUT_S})")
     p.add_argument("--budget-usd", type=Decimal, default=DEFAULT_BUDGET_USD,
-                   help="refuse if this month's spend plus the estimate exceeds this")
+                   help=f"cap on spend since {CREDIT_EPOCH:%Y-%m-%d} including this run "
+                   f"(at most {MAX_BUDGET_USD})")
     p.add_argument("--filter", default=DEFAULT_FILTER, help="gtest filter (default Gpu*)")
     p.add_argument("--no-validation", action="store_true",
                    help="run without the Khronos validation layer")
     p.add_argument("--dry-run", action="store_true",
                    help="check the budget and the bundle, launch nothing")
     p.add_argument("--spend", action="store_true",
-                   help="print this month's workspace spend and exit")
+                   help=f"print the spend since {CREDIT_EPOCH:%Y-%m-%d} and exit")
     args = p.parse_args(list(argv))
     validate_args(args)
     return args
@@ -89,6 +118,10 @@ def validate_args(args: argparse.Namespace) -> None:
             f"--timeout {args.timeout}: must be {MIN_TIMEOUT_S}-{MAX_TIMEOUT_S} seconds")
     if not args.budget_usd.is_finite() or args.budget_usd <= 0:
         raise GuardError(f"--budget-usd {args.budget_usd}: must be a positive amount")
+    if args.budget_usd > MAX_BUDGET_USD:
+        raise GuardError(f"--budget-usd {args.budget_usd}: above the hard cap ${MAX_BUDGET_USD} "
+                         f"(credit ${CREDIT_AT_EPOCH_USD} on {CREDIT_EPOCH:%Y-%m-%d}); "
+                         "raising it is a code change in tools/modal/gpu_guard.py")
     if not re.fullmatch(r"[A-Za-z0-9_*?.:/\-]+", args.filter):
         raise GuardError(f"--filter {args.filter!r}: unexpected characters")
 
@@ -109,43 +142,61 @@ def _decimal(value: object) -> Decimal | None:
     return d if d.is_finite() and d >= 0 else None
 
 
+def _at_least(fetched: Decimal | None, floor: Decimal | None) -> Decimal | None:
+    if fetched is None:
+        return floor
+    return fetched if floor is None else max(fetched, floor)
+
+
 def rates_for(gpu: str, table: Mapping[str, object] | None) -> Rates:
     """Rates for one GPU from `modal billing rates` (keys such as
-    gpu_hour_cost_l4), each missing or malformed one replaced by its
-    conservative fallback."""
+    gpu_hour_cost_l4). Each rate is at least its published fallback, so a
+    missing, zero or mis-scaled fetched value can only make the estimate
+    more conservative. A GPU with neither is refused."""
     key = "gpu_hour_cost_" + gpu.lower().replace("-", "_")
     table = table or {}
-    gpu_rate = _decimal(table.get(key))
-    cpu_rate = _decimal(table.get("cpu_hour_cost"))
-    mem_rate = _decimal(table.get("mem_gib_hour_cost"))
-    fallback_gpu = FALLBACK_GPU_HOUR_USD.get(gpu.upper())
-    if gpu_rate is None and fallback_gpu is None:
+    fetched = (_decimal(table.get(key)), _decimal(table.get("cpu_hour_cost")),
+               _decimal(table.get("mem_gib_hour_cost")))
+    gpu_rate = _at_least(fetched[0], FALLBACK_GPU_HOUR_USD.get(gpu.upper()))
+    if gpu_rate is None:
         raise GuardError(f"no rate known for GPU {gpu}: cannot estimate the cost")
-    complete = None not in (gpu_rate, cpu_rate, mem_rate)
     return Rates(
-        gpu_hour=gpu_rate if gpu_rate is not None else fallback_gpu,
-        cpu_core_hour=cpu_rate if cpu_rate is not None else FALLBACK_CPU_CORE_HOUR_USD,
-        mem_gib_hour=mem_rate if mem_rate is not None else FALLBACK_MEM_GIB_HOUR_USD,
-        source="modal billing rates" if complete else "fallback constants",
+        gpu_hour=gpu_rate,
+        cpu_core_hour=_at_least(fetched[1], FALLBACK_CPU_CORE_HOUR_USD),
+        mem_gib_hour=_at_least(fetched[2], FALLBACK_MEM_GIB_HOUR_USD),
+        source="modal billing rates" if None not in fetched else "fallback constants",
     )
 
 
+def hourly_usd(rates: Rates, cpu_cores: float, memory_gib: float) -> Decimal:
+    return (rates.gpu_hour + rates.cpu_core_hour * Decimal(str(cpu_cores))
+            + rates.mem_gib_hour * Decimal(str(memory_gib)))
+
+
 def estimate_usd(rates: Rates, timeout_s: int, cpu_cores: float, memory_gib: float) -> Decimal:
-    """Worst case: every resource billed for the whole timeout plus start-up."""
+    """Worst case: GPU, CPU and memory (which the function caps at the
+    requested amounts) billed for the whole timeout plus start-up, once per
+    attempt (one preemption restart)."""
     hours = Decimal(timeout_s + STARTUP_ALLOWANCE_S) / Decimal(3600)
-    per_hour = (rates.gpu_hour + rates.cpu_core_hour * Decimal(str(cpu_cores))
-                + rates.mem_gib_hour * Decimal(str(memory_gib)))
-    return (per_hour * hours).quantize(Decimal("0.0001"))
+    attempts = 1 + PREEMPTION_RESTARTS
+    return (hourly_usd(rates, cpu_cores, memory_gib) * hours * attempts).quantize(
+        Decimal("0.0001"))
 
 
-def month_bounds(now: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
-    """[first of this month, first of next month) in UTC. The report only
-    covers whole intervals, so the end must lie past today."""
-    now = now.astimezone(dt.timezone.utc)
-    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    end = start.replace(year=start.year + 1, month=1) if start.month == 12 \
-        else start.replace(month=start.month + 1)
-    return start, end
+def report_windows(now: dt.datetime, epoch: dt.datetime = CREDIT_EPOCH
+                   ) -> list[tuple[dt.datetime, dt.datetime]]:
+    """Whole-day windows of at most REPORT_MAX_SPAN from the epoch to the end
+    of today (UTC). The report counts only whole intervals, so the last
+    window ends at tomorrow's midnight to include today."""
+    now = now.astimezone(UTC)
+    end = now.replace(hour=0, minute=0, second=0, microsecond=0) + dt.timedelta(days=1)
+    windows = []
+    start = epoch
+    while start < end:
+        stop = min(start + REPORT_MAX_SPAN, end)
+        windows.append((start, stop))
+        start = stop
+    return windows
 
 
 def total_cost(items: Iterable[Mapping[str, object]]) -> Decimal:
@@ -158,11 +209,79 @@ def total_cost(items: Iterable[Mapping[str, object]]) -> Decimal:
     return total
 
 
+def _app_time(app: Mapping[str, object], key: str) -> dt.datetime | None:
+    value = app.get(key)
+    if not value:
+        return None
+    try:
+        t = dt.datetime.fromisoformat(str(value))
+    except ValueError as e:
+        raise GuardError(f"modal app list: unreadable {key} {value!r}") from e
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def check_no_running_apps(apps: Iterable[Mapping[str, object]]) -> None:
+    """Refuses while any app is not stopped: another session's run (whose
+    cost the guard can't see yet) or a deployment, which this workflow never
+    makes."""
+    busy = [f"{a.get('description')} ({a.get('app_id')}, {a.get('state')})"
+            for a in apps if a.get("state") != "stopped"]
+    if busy:
+        raise GuardError("refusing to start while Modal apps are running: " + ", ".join(busy))
+
+
+def lag_allowance(apps: Iterable[Mapping[str, object]], now: dt.datetime,
+                  per_hour: Decimal) -> Decimal:
+    """Apps that stopped within REPORT_LAG may be missing from the report;
+    each counts for its lifetime at `per_hour` (the dearest allowed GPU)."""
+    total = Decimal(0)
+    for app in apps:
+        stopped = _app_time(app, "stopped_at")
+        created = _app_time(app, "created_at")
+        if stopped is None or created is None or now - stopped > REPORT_LAG:
+            continue
+        seconds = max(0.0, (stopped - created).total_seconds())
+        total += per_hour * Decimal(str(seconds)) / Decimal(3600)
+    return total.quantize(Decimal("0.0001"))
+
+
+def check_report_plausible(report_rows: int, apps: Iterable[Mapping[str, object]],
+                           now: dt.datetime) -> None:
+    """An empty report looks the same as a broken one. Refuse when it is
+    empty although an app ran since the epoch, long enough ago for the
+    report to have it."""
+    if report_rows > 0:
+        return
+    for app in apps:
+        created = _app_time(app, "created_at")
+        if created is not None and created >= CREDIT_EPOCH and now - created > REPORT_LAG:
+            raise GuardError("the billing report is empty but apps ran since "
+                             f"{CREDIT_EPOCH:%Y-%m-%d}; refusing rather than counting $0")
+
+
+def ledger_pending(entries: Iterable[Mapping[str, object]], now: dt.datetime) -> Decimal:
+    """Worst cases of this machine's launches within LEDGER_WINDOW. They are
+    added on top of the report, which may not have them yet (better
+    over-counted than under)."""
+    total = Decimal(0)
+    for e in entries:
+        try:
+            started = dt.datetime.fromisoformat(str(e["started_at"]))
+        except (KeyError, ValueError) as err:
+            raise GuardError(f"unreadable ledger entry {e!r}") from err
+        cost = _decimal(e.get("worst_case_usd"))
+        if cost is None:
+            raise GuardError(f"ledger entry without a usable cost: {e!r}")
+        if now - started <= LEDGER_WINDOW:
+            total += cost
+    return total
+
+
 def check_budget(spend: Decimal, estimate: Decimal, budget: Decimal) -> str:
     """The line to print when the run may start; raises when it may not."""
     if spend + estimate > budget:
         raise GuardError(
-            f"refusing to start: this month's spend ${spend:.4f} + this run's "
+            f"refusing to start: spend since {CREDIT_EPOCH:%Y-%m-%d} ${spend:.4f} + this run's "
             f"worst case ${estimate:.4f} exceeds --budget-usd ${budget}")
     return (f"budget ok: spend ${spend:.4f} + worst case ${estimate:.4f} "
             f"<= ${budget} (headroom ${budget - spend - estimate:.4f})")
@@ -172,13 +291,16 @@ def pick_artifact(artifacts: Iterable[Mapping[str, object]], run_id: int | None,
                   branch: str | None) -> Mapping[str, object]:
     """The newest unexpired linux-gpu-tests-<attempt> artifact, optionally of
     one run or one branch (default: master). Within a run the highest
-    attempt wins."""
+    attempt wins. Only runs of this repository's own branches qualify: a
+    fork's PR run (head repository != repository) would put untrusted code
+    on the owner's GPU, so it is rejected, as is a run naming neither."""
     def attempt(a: Mapping[str, object]) -> int:
         tail = str(a.get("name", ""))[len(ARTIFACT_PREFIX):]
         return int(tail) if tail.isdigit() else -1
 
     want_branch = None if run_id is not None else (branch or "master")
     candidates = []
+    forks = 0
     for a in artifacts:
         run = a.get("workflow_run") or {}
         if not str(a.get("name", "")).startswith(ARTIFACT_PREFIX) or attempt(a) < 0:
@@ -189,10 +311,15 @@ def pick_artifact(artifacts: Iterable[Mapping[str, object]], run_id: int | None,
             continue
         if want_branch is not None and run.get("head_branch") != want_branch:
             continue
+        head, repo = run.get("head_repository_id"), run.get("repository_id")
+        if head is None or repo is None or head != repo:
+            forks += 1
+            continue
         candidates.append(a)
     if not candidates:
         where = f"run {run_id}" if run_id is not None else f"branch {want_branch}"
-        raise GuardError(f"no unexpired {ARTIFACT_PREFIX}* artifact for {where}")
+        note = f" ({forks} from a fork or unknown repository, refused)" if forks else ""
+        raise GuardError(f"no unexpired {ARTIFACT_PREFIX}* artifact for {where}{note}")
     return max(candidates, key=lambda a: (str(a.get("created_at", "")), attempt(a)))
 
 

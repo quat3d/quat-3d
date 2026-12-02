@@ -1329,7 +1329,7 @@ job (`linux-build` on the pull-request tier, `linux-tests` on the full tier)
 runs `scripts/pack-gpu-tests.sh`. It packs `engine_tests`, `cooked/` and the
 tracked tree, because the test binary finds them through absolute paths
 compiled into it. CI uploads the result as the `linux-gpu-tests-<attempt>`
-artifact and keeps it for 3 days. The runner downloads it with `gh`, caches
+artifact and keeps it for 3 days (not for forks' PRs). The runner downloads it with `gh`, caches
 it under `~/.cache/quat-gpu-tests/`, and unpacks it in the container at the
 CI checkout path. A cloud container can't run vcpkg (GitHub access is scoped
 to this repository), so the CI build is also the only full build available
@@ -1348,7 +1348,7 @@ caches the image after the first build.
 ```sh
 pip install 'modal[api-proxy-support]'   # plain `modal` can't use a cloud session's proxy
 # MODAL_TOKEN_ID / MODAL_TOKEN_SECRET in the environment
-python3 tools/modal/gpu_tests.py --spend                     # this month's workspace spend
+python3 tools/modal/gpu_tests.py --spend                     # spend since the credit epoch
 python3 tools/modal/gpu_tests.py --branch feat/x --dry-run   # pick the bundle, check the budget
 python3 tools/modal/gpu_tests.py --branch feat/x             # run Gpu* on an L4
 python3 tools/modal/gpu_tests.py --run-id <id> --filter 'GpuGi*' --timeout 300
@@ -1374,19 +1374,42 @@ Xvfb gives it no presentable surface either. The game, and with it
 no surface: a surface-less device, with the frame graph rendering into an
 offscreen target that the screenshot capture reads.
 
-**Cost guard.** Before launching anything, the runner reads this month's
-workspace spend (`workspace.billing.report`) and the current rates
-(`workspace.billing.rates`; if those can't be read, conservative constants,
-L4 $0.80/h). It refuses to start if spend plus the worst case would exceed
-`--budget-usd` (default 25). The worst case is GPU, 4 CPU cores and 8 GiB
-billed for the whole `--timeout` (default 600 s, 60–3600) plus 180 s for
-start-up. The report is pre-credit and lags a few minutes. Any GPU other
-than L4, A10G or L40S needs `--allow-gpu`. The estimate is priced for the
-chosen GPU from the rates table. The app is ephemeral (`app.run()`), with one
-single-use container, no retries, no deploy, no warm containers, schedules
-or volumes. After the run, the runner checks that `modal app list` shows
-nothing still running. `tests/scripts/modal_gpu_guard_test.py` (ctest
-`modal_gpu_guard`) covers the pure logic in `tools/modal/gpu_guard.py`.
+**Cost guard** (`tools/modal/gpu_guard.py`). The guard protects a fixed
+amount of credit, not a monthly allowance. Spend is counted cumulatively
+from `CREDIT_EPOCH` (2026-12-02, when $29.94 of credit remained). Before
+launching anything, it adds up:
+- the billing report since then (`workspace.billing.report`, in windows of
+  up to 31 days), which is pre-credit and lags a few minutes;
+- every launch from this machine in the last 24 h, at its worst case, from
+  a locked ledger in `~/.cache/quat-gpu-tests/ledger.jsonl`;
+- for each app that stopped in the last hour, its lifetime at the dearest
+  allowed GPU's rate.
+
+It refuses the run if that total plus this run's worst case would exceed
+`--budget-usd` (default 25). The flag can't go above `MAX_BUDGET_USD` ($29):
+raising it is a reviewed code change, as is moving the epoch when credit is
+added. It also refuses when another Modal app is not `stopped`, when
+`modal app list` fails, and when the report is empty although apps have run.
+
+The worst case is the GPU, 4 cores and 8 GiB, billed for the whole
+`--timeout` (default 600 s, 60–3600) plus 180 s of start-up, twice. Modal
+restarts a preempted function on the same input whatever `retries` says, and
+`nonpreemptible` isn't offered for GPU functions. CPU and memory are passed
+as (request, limit) pairs, so the container can't use more. Rates come from
+`workspace.billing.rates()` and never fall below the published ones
+(L4 $0.80/h), so a bad rates table can only make the estimate larger. Any
+GPU other than L4, A10G or L40S needs `--allow-gpu`.
+
+The app is ephemeral (`app.run()`), with one single-use container, no
+retries, no network, and no access to other Modal resources from inside.
+The test process gets no `MODAL_*` variables. There's no deploy, no warm
+containers, no schedule and no volume, and after the run the runner checks
+that `modal app list` shows nothing still running.
+
+**Bundles from forks are never run.** CI doesn't pack them, and the runner
+accepts an artifact only when its run's head repository is this repository,
+`--run-id` included. `tests/scripts/modal_gpu_guard_test.py` (ctest
+`modal_gpu_guard`) covers all of these rules without network access.
 
 ## Pitfalls
 

@@ -22,6 +22,9 @@ guard = importlib.util.module_from_spec(SPEC)
 sys.modules["gpu_guard"] = guard  # dataclasses resolve annotations through it
 SPEC.loader.exec_module(guard)
 
+UTC = dt.timezone.utc
+NOW = dt.datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+
 RATES_JSON = {
     "gpu_hour_cost_l4": "0.80000",
     "gpu_hour_cost_a10g": "1.10000",
@@ -64,6 +67,14 @@ class Args(unittest.TestCase):
             with self.assertRaises(guard.GuardError, msg=bad):
                 guard.parse_args(["--budget-usd", bad])
 
+    def test_budget_has_a_hard_cap_below_the_credit(self):
+        self.assertLess(guard.MAX_BUDGET_USD, guard.CREDIT_AT_EPOCH_USD)
+        self.assertLessEqual(guard.DEFAULT_BUDGET_USD, guard.MAX_BUDGET_USD)
+        self.assertEqual(guard.parse_args(["--budget-usd", "29"]).budget_usd, Decimal("29"))
+        for bad in ("29.01", "500"):
+            with self.assertRaises(guard.GuardError, msg=bad):
+                guard.parse_args(["--budget-usd", bad])
+
     def test_filter_is_a_plain_gtest_pattern(self):
         self.assertEqual(guard.parse_args(["--filter", "GpuGi*:ProbeGrid.*"]).filter,
                          "GpuGi*:ProbeGrid.*")
@@ -97,15 +108,28 @@ class Cost(unittest.TestCase):
         r = guard.rates_for("L4", {**RATES_JSON, "gpu_hour_cost_l4": "-1"})
         self.assertEqual(r.gpu_hour, Decimal("0.80"))
 
+    def test_fetched_rates_can_only_raise_the_estimate(self):
+        # "0" or a per-second figure under an _hour_ key must not make runs free.
+        low = {"gpu_hour_cost_l4": "0.000222", "cpu_hour_cost": "0",
+               "mem_gib_hour_cost": "0.0000022"}
+        r = guard.rates_for("L4", low)
+        self.assertEqual(r.gpu_hour, guard.FALLBACK_GPU_HOUR_USD["L4"])
+        self.assertEqual(r.cpu_core_hour, guard.FALLBACK_CPU_CORE_HOUR_USD)
+        self.assertEqual(r.mem_gib_hour, guard.FALLBACK_MEM_GIB_HOUR_USD)
+        self.assertEqual(guard.rates_for("L4", {"gpu_hour_cost_l4": "9.99"}).gpu_hour,
+                         Decimal("9.99"))
+
     def test_unknown_gpu_without_rate_refuses(self):
         with self.assertRaises(guard.GuardError):
             guard.rates_for("B999", RATES_JSON)
 
     def test_estimate_is_worst_case(self):
         r = guard.rates_for("L4", RATES_JSON)
-        # (0.80 + 4 * 0.0473 + 8 * 0.008) $/h * (600 + 180) s
-        expected = (Decimal("0.80") + 4 * Decimal("0.0473") + 8 * Decimal("0.008")) \
-            * Decimal(780) / Decimal(3600)
+        # (0.80 + 4 * 0.05 + 8 * 0.01) $/h (the published floors are above the
+        # fetched CPU and memory rates) * (600 + 180) s, twice: one preemption
+        # restart.
+        expected = (Decimal("0.80") + 4 * Decimal("0.05") + 8 * Decimal("0.01")) \
+            * Decimal(780) / Decimal(3600) * 2
         got = guard.estimate_usd(r, 600, 4.0, 8)
         self.assertAlmostEqual(float(got), float(expected), places=4)
         self.assertGreater(guard.estimate_usd(r, 1200, 4.0, 8), got)
@@ -125,17 +149,78 @@ class Cost(unittest.TestCase):
         with self.assertRaises(guard.GuardError):
             guard.total_cost([{"description": "no cost"}])
 
-    def test_month_bounds_cover_today(self):
-        start, end = guard.month_bounds(dt.datetime(2026, 12, 2, 7, 5, tzinfo=dt.timezone.utc))
-        self.assertEqual(start, dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc))
-        self.assertEqual(end, dt.datetime(2027, 1, 1, tzinfo=dt.timezone.utc))
-        start, end = guard.month_bounds(dt.datetime(2027, 2, 28, 23, 59, tzinfo=dt.timezone.utc))
-        self.assertEqual((start.month, end.month), (2, 3))
+    def test_spend_is_cumulative_across_months(self):
+        # The cap protects a fixed credit: spend in December still counts in
+        # January (a monthly window would reset to $0 on the 1st).
+        windows = guard.report_windows(dt.datetime(2027, 1, 2, 9, 0, tzinfo=UTC))
+        self.assertEqual(windows[0][0], guard.CREDIT_EPOCH)
+        self.assertEqual(windows[-1][1], dt.datetime(2027, 1, 3, tzinfo=UTC))  # today included
+        for (_, end), (start, _) in zip(windows, windows[1:]):
+            self.assertEqual(end, start)  # contiguous, no gap
+        for start, end in windows:
+            self.assertLessEqual(end - start, guard.REPORT_MAX_SPAN)
+        self.assertEqual(len(windows), 2)  # 32 days: two report requests
+        days = guard.report_windows(dt.datetime(2026, 12, 2, 7, 5, tzinfo=UTC))
+        self.assertEqual(days, [(guard.CREDIT_EPOCH, dt.datetime(2026, 12, 3, tzinfo=UTC))])
 
 
-def artifact(aid, name, run_id, branch, created, expired=False):
+def app(state, created, stopped=None, desc="quat-gpu-tests"):
+    return {"app_id": "ap-x", "description": desc, "state": state,
+            "created_at": created, "stopped_at": stopped}
+
+
+class ConcurrencyAndLag(unittest.TestCase):
+    def test_running_or_deployed_apps_refuse_a_launch(self):
+        guard.check_no_running_apps([app("stopped", "2026-12-03 11:00:00+00:00",
+                                         "2026-12-03 11:01:00+00:00")])
+        for state in ("ephemeral", "deployed", "initializing", None):
+            with self.assertRaises(guard.GuardError, msg=state):
+                guard.check_no_running_apps([app(state, "2026-12-03 11:00:00+00:00")])
+
+    def test_ledger_counts_recent_launches_at_their_worst_case(self):
+        entries = [
+            {"started_at": "2026-12-03T11:55:00+00:00", "worst_case_usd": "0.46"},
+            {"started_at": "2026-12-03T01:00:00+00:00", "worst_case_usd": "0.30"},
+            {"started_at": "2026-12-01T12:00:00+00:00", "worst_case_usd": "5.00"},  # > 24 h
+        ]
+        self.assertEqual(guard.ledger_pending(entries, NOW), Decimal("0.76"))
+        # Two sessions on the same spend: the second sees the first's entry.
+        spend = Decimal("24.50")
+        guard.check_budget(spend, Decimal("0.46"), Decimal("25"))
+        with self.assertRaises(guard.GuardError):
+            guard.check_budget(spend + guard.ledger_pending(entries[:1], NOW),
+                               Decimal("0.46"), Decimal("25"))
+
+    def test_unreadable_ledger_refuses(self):
+        for bad in ({"worst_case_usd": "1"}, {"started_at": "x", "worst_case_usd": "1"},
+                    {"started_at": "2026-12-03T11:00:00+00:00", "worst_case_usd": "?"}):
+            with self.assertRaises(guard.GuardError, msg=bad):
+                guard.ledger_pending([bad], NOW)
+
+    def test_recently_stopped_apps_are_charged_for_the_report_lag(self):
+        apps = [
+            app("stopped", "2026-12-03 11:50:00+00:00", "2026-12-03 11:56:00+00:00"),  # 6 min
+            app("stopped", "2026-12-03 08:00:00+00:00", "2026-12-03 09:00:00+00:00"),  # old
+        ]
+        self.assertEqual(guard.lag_allowance(apps, NOW, Decimal("3.00")), Decimal("0.3000"))
+
+    def test_empty_report_with_past_apps_refuses(self):
+        guard.check_report_plausible(0, [], NOW)
+        guard.check_report_plausible(3, [app("stopped", "2026-12-02 08:00:00+00:00")], NOW)
+        with self.assertRaises(guard.GuardError):
+            guard.check_report_plausible(0, [app("stopped", "2026-12-02 08:00:00+00:00")], NOW)
+        # A run younger than the report lag may legitimately be missing.
+        guard.check_report_plausible(0, [app("stopped", "2026-12-03 11:30:00+00:00")], NOW)
+
+
+REPO_ID = 1263140824
+
+
+def artifact(aid, name, run_id, branch, created, expired=False, head_repo=REPO_ID,
+             repo=REPO_ID):
     return {"id": aid, "name": name, "expired": expired, "created_at": created,
-            "workflow_run": {"id": run_id, "head_branch": branch}}
+            "workflow_run": {"id": run_id, "head_branch": branch,
+                             "head_repository_id": head_repo, "repository_id": repo}}
 
 
 class ArtifactChoice(unittest.TestCase):
@@ -154,6 +239,18 @@ class ArtifactChoice(unittest.TestCase):
     def test_by_run_and_branch(self):
         self.assertEqual(guard.pick_artifact(self.LISTING, 10, None)["id"], 1)
         self.assertEqual(guard.pick_artifact(self.LISTING, None, "feat/x")["id"], 6)
+
+    def test_fork_runs_are_never_picked(self):
+        # A fork PR from a branch named master, newer than everything else.
+        fork = artifact(7, "linux-gpu-tests-1", 15, "master", "2026-12-09T00:00:00Z",
+                        head_repo=999)
+        self.assertEqual(guard.pick_artifact(self.LISTING + [fork], None, None)["id"], 3)
+        with self.assertRaises(guard.GuardError):
+            guard.pick_artifact([fork], 15, None)  # --run-id checks it too
+        unknown = artifact(8, "linux-gpu-tests-1", 16, "master", "2026-12-09T00:00:00Z",
+                           head_repo=None)
+        with self.assertRaises(guard.GuardError):
+            guard.pick_artifact([unknown], 16, None)  # fail closed
 
     def test_nothing_suitable(self):
         with self.assertRaises(guard.GuardError):
