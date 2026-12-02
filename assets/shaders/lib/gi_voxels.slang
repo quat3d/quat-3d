@@ -68,15 +68,27 @@ public static const float VOXEL_HOLDS_BOX = 128.0 / 255.0; // the surface box (V
 // How far (voxels) a point may lie in front of a voxel's stored plane and
 // still count as on it: the bound on the error of dot(p - q, n) from storage.
 // The plane point q is stored to 0.5 / VOXEL_POSITION_SCALE per axis, at most
-// 0.5 / 255 x |n|_1 <= 0.87 / 255 along n. The normal is RGBA8_UNORM with a
-// x 0.5 + 0.5 bias, so a 0 component sits on the 127.5 tie and either
-// neighbour is a valid conversion (+-1 / 255 per component, which is the
-// lavapipe / NVIDIA L4 difference of #389), at most 1 / 255 x |p - q|_1 <=
-// 3 / 255 for p anywhere in the voxel. Total ~3.9 / 255, rounded up to 4 / 255.
-// This is ~1.6 % of a voxel: it switches off only probes that touch a
-// surface and cannot hide a leak. (Storing normals in an SNORM view, where 0
-// is exact, would remove the tie term.)
+// 0.5 / 255 x |n|_1 <= 0.87 / 255 along n. The normal is stored in steps of
+// 1 / 127 with 0 exact (voxel_normal_encode), so an axis-aligned plane's
+// normal has no error; a slanted one's is at most 0.5 / 127 per component,
+// 0.5 / 127 x |p - q|_1 <= 3 / 255 for p anywhere in the voxel. Total
+// ~3.9 / 255, rounded up to 4 / 255. This is ~1.6 % of a voxel: it switches
+// off only probes that touch a surface and cannot hide a leak.
 public static const float VOXEL_PLANE_EPSILON = 4.0 / 255.0;
+
+// The normal volume's encoding (RGBA8_UNORM): n x 127 + 128 as a whole
+// number of 255ths, so a 0 component is exactly 128 on every driver. With
+// n x 0.5 + 0.5 it sat on the 127.5 rounding tie, which lavapipe and an
+// NVIDIA L4 resolve differently: an axis-aligned plane tilted by 1 / 255 one
+// way or the other, and a probe 2 / 255 of a voxel off it read as touching
+// it on one driver and clear of it on the other (#389, #414).
+public float3 voxel_normal_encode(float3 n) {
+    return (round(clamp(n, -1.0, 1.0) * VOXEL_NORMAL_SCALE) + 128.0) / 255.0;
+}
+
+public float3 voxel_normal_decode(float3 stored) {
+    return (round(stored * 255.0) - 128.0) / VOXEL_NORMAL_SCALE;
+}
 // Rounding slack (voxels) on a ray's parameters at a surface box's faces.
 public static const float VOXEL_BOX_EPSILON = 1e-4;
 // The positions volume's alpha above this: a plane (VOXEL_HOLDS_PLANE).
@@ -366,7 +378,7 @@ public VoxelHit voxel_march_from(VoxelSceneConstants v, Texture3D<float4> albedo
     if (t_enter <= 0.0 && voxel_solid(v, albedo, cell)) {
         float4 stored = positions.Load(int4(voxel_texel(v, cell), 0));
         if (stored.a > VOXEL_HOLDS_PLANE_ABOVE) {
-            float3 n = normals.Load(int4(voxel_texel(v, cell), 0)).xyz * 2.0 - 1.0;
+            float3 n = voxel_normal_decode(normals.Load(int4(voxel_texel(v, cell), 0)).xyz);
             float3 q = float3(cell) + stored.xyz;
             // A start within VOXEL_PLANE_EPSILON of the stored plane is on the
             // surface, where the sign of its distance is rounding noise (#389).
@@ -411,7 +423,8 @@ public VoxelHit voxel_march_from(VoxelSceneConstants v, Texture3D<float4> albedo
             }
         } else if (solid) {
             if (plane) {
-                float3 n = normalize(normals.Load(int4(voxel_texel(v, cell), 0)).xyz * 2.0 - 1.0);
+                float3 n =
+                    normalize(voxel_normal_decode(normals.Load(int4(voxel_texel(v, cell), 0)).xyz));
                 float3 q = float3(cell) + stored.xyz;
                 float denom = dot(dir, n);
                 // Conservative: the ray passes only when it stays in front of

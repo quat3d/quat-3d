@@ -47,7 +47,8 @@ class PipelineCache;
 namespace engine::renderer {
 
 inline constexpr VkFormat gi_voxel_albedo_format = VK_FORMAT_R8G8B8A8_UNORM;     // rgb albedo, a solid
-inline constexpr VkFormat gi_voxel_normal_format = VK_FORMAT_R8G8B8A8_UNORM;     // normal, coherence
+// rgb the mean normal x 127 + 128 (0 is exactly 128), a its coherence.
+inline constexpr VkFormat gi_voxel_normal_format = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat gi_voxel_emission_format = VK_FORMAT_R16G16B16A16_SFLOAT; // emission
 // xyz the mean surface point in the voxel (a = 1: surfaces that agree, a
 // plane) or the voxel's surface box in 1/16 slices, first | last << 4 per

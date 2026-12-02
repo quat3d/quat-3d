@@ -20,7 +20,7 @@ struct ResolvePush {
 [[vk::push_constant]] ResolvePush pc;
 RWByteAddressBuffer                     g_accum;
 [format("rgba8")] RWTexture3D<float4>   g_albedo;   // rgb albedo, a solid
-[format("rgba8")] RWTexture3D<float4>   g_normals;  // rgb normal * 0.5 + 0.5, a coherence
+[format("rgba8")] RWTexture3D<float4>   g_normals;  // rgb voxel_normal_encode, a coherence
 [format("rgba16f")] RWTexture3D<float4> g_emission; // rgb emitted radiance
 // xyz the mean surface point in the voxel (0..1) or its surface box, a which.
 [format("rgba8")] RWTexture3D<float4>   g_positions;
@@ -45,7 +45,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     g_accum.Store2(at + 52, uint2(0, 0));
     if (a.w == 0) {
         g_albedo[texel] = float4(0.0, 0.0, 0.0, 0.0);
-        g_normals[texel] = float4(0.5, 0.5, 0.5, 0.0);
+        g_normals[texel] = float4(voxel_normal_encode(float3(0.0, 0.0, 0.0)), 0.0);
         g_emission[texel] = float4(0.0, 0.0, 0.0, 0.0);
         g_positions[texel] = float4(0.5, 0.5, 0.5, 0.0);
         return;
@@ -59,7 +59,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // short normal: stored short, the tracer falls back to the entry face.
     float3 emission = float3(float(nb.w), float(e.x), float(e.y)) / (VOXEL_EMISSION_SCALE * count);
     g_albedo[texel] = float4(saturate(albedo), 1.0);
-    g_normals[texel] = float4(n * coherence * 0.5 + 0.5, coherence);
+    g_normals[texel] = float4(voxel_normal_encode(n * coherence), coherence);
     g_emission[texel] = float4(emission, 0.0);
     // Surfaces that agree are a plane through their mean point; others are
     // the box of the slices they reach (lib/gi_voxels.slang, VoxelBox).
