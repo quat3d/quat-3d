@@ -31,6 +31,7 @@ public static const uint MATERIAL_TRANSMISSION = 1u << 6; // KHR_materials_trans
 public static const uint MATERIAL_DOUBLE_SIDED = 1u << 7; // glTF doubleSided
 public static const uint MATERIAL_ALPHA_MASK   = 1u << 9; // glTF MASK (lib/alpha_test.slang)
 public static const uint MATERIAL_SEASONAL     = 1u << 10; // seasonal foliage (lib/seasonal.slang)
+public static const uint MATERIAL_FOLIAGE      = 1u << 11; // foliage shading model + wind (R14.2)
 
 // Texture slot indices for the per-slot KHR_texture_transform arrays. Mirrors
 // engine::asset::MaterialTextureSlot.
@@ -42,7 +43,7 @@ public static const uint MATERIAL_SLOT_OCCLUSION          = 4;
 public static const uint MATERIAL_SLOT_THICKNESS          = 5;
 
 // Scalar material parameters. Layout mirrors engine::asset::PbrMaterialParams
-// (std140, 352 bytes) exactly — keep the two definitions in sync.
+// (std140, 384 bytes) exactly — keep the two definitions in sync.
 public struct PbrMaterialParams {
     public float4 base_color_factor;
     public float4 emissive_factor;     // xyz used; w is padding
@@ -74,6 +75,14 @@ public struct PbrMaterialParams {
     // season at its middle, rgb = base-colour multiplier, a = foliage density.
     public float4 season_ramp[4];
     public float4 season; // x = per-instance phase spread (years)
+    // Foliage (MATERIAL_FOLIAGE, R14.2; engine/asset/material_foliage.hpp):
+    // x = forward-scatter anisotropy g, y = back-face wrap (the GBuffer's
+    // foliage lobe, lib/shading_model.slang); z = leaf flutter amplitude
+    // (object units at 10 m/s), w = detail wave rate (Hz).
+    public float4 foliage;
+    // The model's main / branch bending (x bend, y branch, z sway, w natural
+    // frequency Hz): resolved per draw on the CPU (FoliageWindDraw), unread here.
+    public float4 foliage_wind;
 }
 
 // Applies the KHR_texture_transform of `slot` to `uv`.

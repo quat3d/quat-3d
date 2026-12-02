@@ -14,8 +14,30 @@ constexpr float k_tau = 6.28318530718F;
 constexpr float k_trunk_sink = 0.5F;
 
 Material make_material(std::string name, const glm::vec3& color, float roughness,
-                       std::optional<SeasonRamp> season = std::nullopt) {
-    return Material{std::move(name), glm::vec4(color, 1.0F), 0.0F, roughness, std::move(season)};
+                       std::optional<SeasonRamp> season = std::nullopt,
+                       std::optional<FoliageLook> foliage = std::nullopt) {
+    return Material{std::move(name), glm::vec4(color, 1.0F), 0.0F, roughness, std::move(season),
+                    foliage};
+}
+
+// Foliage looks (R14.2). Needles let less light through than broad leaves
+// and flutter less; a tall conifer bends least and sways slowest, a bush most
+// and fastest (natural frequencies fall with height: ~0.3 Hz for a 13 m
+// spruce, ~0.8 Hz for a 1.5 m bush).
+FoliageLook needle_look() {
+    return FoliageLook{.transmission = 0.2F, .scatter = 0.4F, .wrap = 0.3F, .flutter = 0.015F,
+                       .flutter_hz = 1.2F, .bend = 0.02F, .branch = 0.06F, .sway = 0.35F,
+                       .frequency_hz = 0.3F};
+}
+FoliageLook leaf_look() {
+    return FoliageLook{.transmission = 0.35F, .scatter = 0.55F, .wrap = 0.4F, .flutter = 0.04F,
+                       .flutter_hz = 1.6F, .bend = 0.025F, .branch = 0.08F, .sway = 0.4F,
+                       .frequency_hz = 0.35F};
+}
+FoliageLook bush_look() {
+    return FoliageLook{.transmission = 0.35F, .scatter = 0.5F, .wrap = 0.4F, .flutter = 0.03F,
+                       .flutter_hz = 2.0F, .bend = 0.04F, .branch = 0.05F, .sway = 0.4F,
+                       .frequency_hz = 0.8F};
 }
 
 // Deciduous ramps (R25.2): base-colour multipliers on the summer green and the
@@ -47,8 +69,8 @@ Model build_conifer(std::string_view name, const ConiferParams& params, std::uin
     Model m;
     m.name = std::string(name);
     m.materials = {make_material("bark", params.bark, 0.92F),
-                   make_material("needles_a", params.needles_a, 0.8F),
-                   make_material("needles_b", params.needles_b, 0.8F)};
+                   make_material("needles_a", params.needles_a, 0.8F, std::nullopt, needle_look()),
+                   make_material("needles_b", params.needles_b, 0.8F, std::nullopt, needle_look())};
 
     const float h = params.height;
     const float trunk_r = params.radius * 0.085F;
@@ -103,8 +125,10 @@ Model build_broadleaf(std::string_view name, const BroadleafParams& params, std:
     Model m;
     m.name = std::string(name);
     m.materials = {make_material("bark", params.bark, 0.9F),
-                   make_material("leaves_a", params.leaves_a, 0.75F, params.leaves_season),
-                   make_material("leaves_b", params.leaves_b, 0.75F, params.leaves_season)};
+                   make_material("leaves_a", params.leaves_a, 0.75F, params.leaves_season,
+                                 leaf_look()),
+                   make_material("leaves_b", params.leaves_b, 0.75F, params.leaves_season,
+                                 leaf_look())};
 
     const float h = params.height;
     const float cr = params.crown_radius;
@@ -174,8 +198,10 @@ Model build_bush(std::string_view name, const BushParams& params, std::uint32_t 
     Rng rng(seed);
     Model m;
     m.name = std::string(name);
-    m.materials = {make_material("leaves_a", params.leaves_a, 0.8F, params.leaves_season),
-                   make_material("leaves_b", params.leaves_b, 0.8F, params.leaves_season)};
+    m.materials = {make_material("leaves_a", params.leaves_a, 0.8F, params.leaves_season,
+                                 bush_look()),
+                   make_material("leaves_b", params.leaves_b, 0.8F, params.leaves_season,
+                                 bush_look())};
     const int blobs = std::max(params.blobs, 1);
     for (int i = 0; i < blobs; ++i) {
         const float a = k_tau * static_cast<float>(i) / static_cast<float>(blobs) +

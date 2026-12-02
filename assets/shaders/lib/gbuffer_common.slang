@@ -19,15 +19,17 @@
 
 __exported import material;
 __exported import seasonal;
+import foliage_wind;
 import instancing;
 import demote;
 import pbr;
 import velocity;
 __exported import pick;
+import shading_model;
 
-// Mirrors engine::renderer::GBufferPushConstants (208 bytes). Everything is
-// per pass except has_prev_positions / prev_positions, which the pass pushes
-// per draw.
+// Mirrors engine::renderer::GBufferPushConstants (240 bytes). Everything is
+// per pass except has_prev_positions / prev_positions and wind_draw, which
+// the pass pushes per draw.
 //
 // prev_positions lives here rather than in InstanceMotion: MoltenVK's SPIR-V
 // -> MSL translator (SPIRV-Cross) folds the index of an OpPtrAccessChain on a
@@ -65,6 +67,12 @@ public struct GBufferPushConstants {
     // xyz = camera position, w = 1; for an orthographic view w = 0 and xyz is
     // the unit direction toward the camera.
     public float4          camera;
+    // Foliage wind (R14.2, lib/foliage_wind.slang): the per-instance wind
+    // (parallel to `instances`) and the bending draws' records, both valid
+    // when some draw bends; per draw, its record or FOLIAGE_WIND_NONE.
+    public InstanceWind*    wind;
+    public FoliageWindDraw* wind_draws;
+    public uint             wind_draw;
 }
 [[vk::push_constant]] public GBufferPushConstants pc;
 
@@ -124,8 +132,6 @@ public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
     InstanceData inst = pc.instances[instance];
     GBufferVsOut o;
     float4 world = inst.world_position(input.position);
-    o.clip = mul(pc.view_proj, world);
-    o.world_pos = world.xyz;
 
     float4x4 prev_model = inst.model;
     float3 prev_position = input.position;
@@ -133,8 +139,20 @@ public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
         prev_model = pc.motion[instance].prev_model;
         if (pc.has_prev_positions != 0) prev_position = pc.prev_positions[vertex_index()].position.xyz;
     }
+    float4 prev_world = mul(prev_model, float4(prev_position, 1.0));
+    // Foliage wind (R14.2): this frame's bend, and last frame's for the
+    // velocity (its model, wind and time), as the shadow casters bend it.
+    if (pc.wind_draw != FOLIAGE_WIND_NONE) {
+        const FoliageWindDraw draw = pc.wind_draws[pc.wind_draw];
+        const InstanceWind wind = pc.wind[instance];
+        world = float4(foliage_wind_position(draw, inst.model, input.position, wind.current), 1.0);
+        prev_world = float4(foliage_wind_position(draw, prev_model, prev_position, wind.previous),
+                            1.0);
+    }
+    o.clip = mul(pc.view_proj, world);
+    o.world_pos = world.xyz;
     o.cur_clip = o.clip;
-    o.prev_clip = mul(pc.prev_view_proj, mul(prev_model, float4(prev_position, 1.0)));
+    o.prev_clip = mul(pc.prev_view_proj, prev_world);
 
     // Cofactor normal matrix (non-uniform scale) + mirrored tangent handedness.
     o.world_n = normalize(inst.world_normal(input.normal));
@@ -257,6 +275,12 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
     o.normal    = oct_encode(world_n);
     o.material  = float4(saturate(s.metallic), roughness, saturate(s.occlusion), 1.0);
     o.clearcoat = float2(saturate(s.clearcoat), coat_roughness);
+    // R14.2: foliage materials shade with the two-sided foliage model, its
+    // back-lighting lobe in place of the coat (lib/shading_model.slang).
+    if ((g_material.params.flags & MATERIAL_FOLIAGE) != 0) {
+        o.material.a = shading_model_encode(SHADING_MODEL_FOLIAGE);
+        o.clearcoat = foliage_lobe_pack(g_material.params.foliage.x, g_material.params.foliage.y);
+    }
     o.emissive  = float4(max(s.emissive, float3(0.0)), saturate(s.transmission));
     o.velocity  = surface_velocity(input.cur_clip, input.prev_clip, pc.jitter_ndc);
     return o;

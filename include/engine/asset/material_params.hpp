@@ -33,6 +33,10 @@ enum MaterialTextureFlags : std::uint32_t {
     // colour and thins the surface by the year phase (material_season.hpp).
     // Drawn with the alpha-tested pipelines, since leaves drop.
     material_seasonal               = 1u << 10,
+    // Foliage (ROADMAP R14.2, material_foliage.hpp): the GBuffer's two-sided
+    // foliage shading model (thin-translucency back lighting with the lobe
+    // in `foliage`), and the wind bending of the model it is part of.
+    material_foliage                = 1u << 11,
 };
 
 // Texture slot indices for the per-slot KHR_texture_transform arrays below.
@@ -47,7 +51,7 @@ enum MaterialTextureSlot : std::size_t {
     material_slot_count,
 };
 
-// GPU uniform-buffer layout, std140-compatible (352 bytes). Field order and
+// GPU uniform-buffer layout, std140-compatible (384 bytes). Field order and
 // padding mirror PbrMaterialParams in material.slang exactly.
 struct PbrMaterialParams {
     glm::vec4     base_color_factor{1.0F, 1.0F, 1.0F, 1.0F};
@@ -94,9 +98,17 @@ struct PbrMaterialParams {
     // x = per-instance spread of the phase (years, full width): neighbouring
     // trees turn and drop days apart; yzw spare.
     glm::vec4 season{0.0F};
+    // Foliage (material_foliage; R14.2, material_foliage.hpp): x = forward-
+    // scatter anisotropy g, y = back-face wrap, z = leaf flutter amplitude
+    // (object units at 10 m/s), w = detail wave rate (Hz).
+    glm::vec4 foliage{0.0F, 0.0F, 0.0F, 1.5F};
+    // The model's bending: x = tip bend (fraction of the height at 10 m/s),
+    // y = branch amplitude (object units at 10 m/s), z = sway (fraction of
+    // the bend), w = natural frequency (Hz). Read on the CPU only.
+    glm::vec4 foliage_wind{0.0F, 0.0F, 0.0F, 0.4F};
 };
-static_assert(sizeof(PbrMaterialParams) == 352,
-              "PbrMaterialParams must stay 352 bytes and std140-compatible to "
+static_assert(sizeof(PbrMaterialParams) == 384,
+              "PbrMaterialParams must stay 384 bytes and std140-compatible to "
               "match material.slang");
 
 } // namespace engine::asset

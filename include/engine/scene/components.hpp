@@ -144,6 +144,9 @@ struct InstancedMesh {
     // R9.4.2: bias of the model's level-of-detail selection — each unit
     // halves the projected size it sees (positive = coarser sooner).
     float                          lod_bias = 0.0F;
+    // R14.2: scale on how far the model bends in the wind (its foliage
+    // materials' authored motion; 0 = still, up to 4).
+    float                          wind_scale = 1.0F;
 };
 
 // One (mesh, material) of an InstancedMesh's model; `local` places it in the

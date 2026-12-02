@@ -14,6 +14,9 @@
 #include "engine/asset/asset_manager.hpp"
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/texture_asset.hpp"
+#include "engine/renderer/foliage_wind.hpp"
+#include "engine/renderer/foliage_wind_pass.hpp"
+#include "engine/weather/wind_field.hpp"
 #include "render/shadow_scene_fixture.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -194,4 +197,55 @@ TEST(GpuHashedAlpha, ShadowCastersMatchTheGBufferCoverage) {
     EXPECT_GT(cutoff, 0.2F);
     EXPECT_LT(cutoff, 0.95F);
     EXPECT_NEAR(hashed, cutoff, 0.15F);
+}
+
+// R14.2: a cut-out leaf bending in the wind keeps its hashed coverage. The
+// hash's domain is the object-space position, which the bend does not move,
+// so a leaf carries its dither with it (no re-rolled, swimming pattern):
+// translated by the wind, the same seed covers the same number of pixels as
+// the still leaf, and the shadow casters bend and hash alike.
+TEST(GpuHashedAlpha, BendingLeafKeepsItsCoverage) {
+    QUAT_REQUIRE_GPU(g);
+    Scene s;
+    make_scene(*g, s);
+    auto p = ss::make_passes(*g);
+    ASSERT_OK(p);
+    const occ::Camera cam = far_camera();
+    std::vector<r::DrawItem> items = draws(s);
+    // A plant 1 m tall whose top is the quad, bending as a whole downwind
+    // (no detail motion: the leaf translates rigidly at its height).
+    r::FoliageWindSettings settings;
+    settings.bend = 0.4F;
+    items[1].wind = r::make_foliage_wind_draw(settings, glm::vec3(0.0F),
+                                              glm::vec3(0.0F, 1.0F, 0.0F), 1.0F, 1.0F);
+    items[1].bounds = r::foliage_wind_bounds(s.quad.bounds, items[1].wind);
+    engine::weather::WindFieldParams wind;
+    wind.direction = {1.0F, 0.0F};
+    wind.speed = 12.0F;
+    const auto count = [&](bool bent) {
+        p->mesh.set_foliage_wind(bent ? r::make_foliage_wind_input(wind, wind, 3.0, 3.0)
+                                      : r::FoliageWindInput{});
+        p->mesh.set_alpha_hash(true, 0);
+        auto img = ss::render_albedo(*g, *p, cam, items);
+        EXPECT_TRUE(img.has_value());
+        std::uint32_t green = 0;
+        float sum_x = 0.0F;
+        if (!img) return glm::vec2(0.0F);
+        for (std::uint32_t y = 0; y < ss::k_extent.height; ++y) {
+            for (std::uint32_t x = 0; x < ss::k_extent.width; ++x) {
+                const glm::ivec4 px = img->rgba8(x, y);
+                if (px.g > px.r) {
+                    ++green;
+                    sum_x += static_cast<float>(x);
+                }
+            }
+        }
+        return glm::vec2(static_cast<float>(green), green > 0 ? sum_x / static_cast<float>(green)
+                                                               : 0.0F);
+    };
+    const glm::vec2 still = count(false);
+    const glm::vec2 bent = count(true);
+    ASSERT_GT(still.x, 100.0F);
+    EXPECT_NEAR(bent.x, still.x, still.x * 0.08F) << "coverage changed under the wind";
+    EXPECT_GT(std::abs(bent.y - still.y), 2.0F) << "the leaf did not move in the wind";
 }

@@ -170,6 +170,7 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
         // Morph targets, then skinning (#302): the item draws the deformed
         // vertices the compute passes write before the graph runs.
         deform_draw(fr, scene.registry(), e, key, deform, item, out);
+        engine::renderer::apply_foliage_wind(item, settings_.foliage); // R14.2
         // Route alpha-blended + transmissive (glass) materials to the forward pass.
         const bool is_transparent =
             item.material != nullptr &&
@@ -296,17 +297,29 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // Last frame's field is evaluated too, so grass motion vectors (R11)
     // carry the gusts sweeping through, not only the flutter.
     engine::renderer::WindFieldOutput wind{};
-    if (fs.has_weather && fr.wind.valid()) {
+    // R14.2: foliage bends in the same field, evaluated at each plant's root
+    // for this frame and the last (the velocity of a swaying tree).
+    engine::renderer::FoliageWindInput foliage_wind{};
+    if (fs.has_weather) {
         const engine::weather::WindFieldParams wind_params =
             engine::weather::wind_field_params(fs.weather, wind_clock_);
-        if (auto w = fr.wind.add_to_graph(graph, wind_params,
-                                          glm::vec2(cam.position.x, cam.position.z),
-                                          prev_wind_params_)) {
-            wind = *w;
-        } else {
-            std::fprintf(stderr, "[warn] wind field: %s\n", w.error().message.c_str());
+        if (fr.wind.valid()) {
+            if (auto w = fr.wind.add_to_graph(graph, wind_params,
+                                              glm::vec2(cam.position.x, cam.position.z),
+                                              prev_wind_params_)) {
+                wind = *w;
+            } else {
+                std::fprintf(stderr, "[warn] wind field: %s\n", w.error().message.c_str());
+            }
+        }
+        if (settings_.foliage.enabled) {
+            const bool continuous = prev_wind_params_.has_value();
+            foliage_wind = engine::renderer::make_foliage_wind_input(
+                wind_params, continuous ? *prev_wind_params_ : wind_params, wind_clock_.time_s,
+                continuous ? prev_wind_time_s_ : wind_clock_.time_s);
         }
         prev_wind_params_ = wind_params;
+        prev_wind_time_s_ = wind_clock_.time_s;
     } else {
         prev_wind_params_.reset(); // weather (re)appearing starts without field motion
     }
@@ -324,7 +337,8 @@ bool FrameRenderer::record(const FrameInputs& in) {
     lod_slots_.begin_frame();
     const engine::scene::FrameDrawLists batches = engine::scene::build_frame_draw_lists(
         *in.registry, fs.draws, fs.shadow_draws, cam.view_proj, fs.shadow_cull_view_proj,
-        &temporal_.motion(), &lod_slots_, /*pick_owners=*/static_cast<bool>(in.pick));
+        &temporal_.motion(), &lod_slots_, /*pick_owners=*/static_cast<bool>(in.pick),
+        &settings_.foliage);
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;
     const engine::renderer::InstancedDrawList& opaque_batches = batches.opaque;
     const engine::renderer::RenderSettings& settings = settings_;
@@ -342,6 +356,8 @@ bool FrameRenderer::record(const FrameInputs& in) {
         fs.season ? std::optional<float>(fs.season->year_phase) : std::nullopt;
     fr.mesh.set_season_phase(season_phase);
     fr.shadow.set_season_phase(season_phase);
+    fr.mesh.set_foliage_wind(foliage_wind);
+    fr.shadow.set_foliage_wind(foliage_wind);
     auto gbuffer = fr.mesh.add_to_graph(graph, render_extent, fs.jittered_vp, opaque_batches,
                                         fs.motion);
     if (!gbuffer) {

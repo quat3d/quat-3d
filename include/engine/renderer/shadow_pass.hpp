@@ -55,6 +55,7 @@
 #include "engine/core/error.hpp"
 #include "engine/renderer/csm.hpp"
 #include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/foliage_wind_pass.hpp"
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/instance_cull_pass.hpp"
 #include "engine/renderer/instance_lod_history.hpp"
@@ -95,20 +96,27 @@ inline constexpr VkFormat shadow_map_format_padded = VK_FORMAT_D32_SFLOAT;
 inline constexpr std::uint32_t translucent_shadow_map_size = 1024;
 inline constexpr VkFormat translucent_shadow_format = VK_FORMAT_R16G16B16A16_SFLOAT;
 
-// Push-constant block, mirrors PushConstants in shadow.slang (32 bytes).
+// Push-constant block, mirrors PushConstants in shadow.slang (56 bytes).
 struct ShadowPushConstants {
     VkDeviceAddress cascades = 0;
     VkDeviceAddress instances = 0;
     VkDeviceAddress visible = 0; // the cascade's culled list (InstanceCuller)
     std::uint32_t   cascade = 0;
     std::uint32_t   frame = 0; // the caster-distance fade dither (R9.4.2)
+    // Foliage wind (R14.2, FoliageWindBinding): per pass, and per draw.
+    VkDeviceAddress wind = 0;
+    VkDeviceAddress wind_draws = 0;
+    std::uint32_t   wind_draw = 0xFFFFFFFFU; // per draw
+    std::uint32_t   pad_wind = 0;
 };
 static_assert(sizeof(ShadowPushConstants) <= rhi::required_push_constant_bytes,
               "over the push-constant budget (engine/rhi/push_constants.hpp)");
-static_assert(sizeof(ShadowPushConstants) == 32, "must match shadow.slang PushConstants");
+static_assert(sizeof(ShadowPushConstants) == 56, "must match shadow.slang PushConstants");
+static_assert(offsetof(ShadowPushConstants, wind_draw) == 48,
+              "must match shadow.slang PushConstants");
 
 // Push-constant block of the casters that read their material, mirrors
-// PushConstants in shadow_material.slang (64 bytes).
+// PushConstants in shadow_material.slang (96 bytes).
 struct ShadowMaterialPushConstants {
     VkDeviceAddress              cascades = 0;
     VkDeviceAddress              instances = 0;
@@ -119,10 +127,17 @@ struct ShadowMaterialPushConstants {
     std::uint32_t                alpha_hash = 0; // 1: hashed alpha test (R26.3)
     float                        season_phase = -1.0F; // seasonal casters (R25.2); < 0: none
     std::uint32_t                frame = 0; // the caster-distance fade dither (R9.4.2)
+    // Foliage wind (R14.2, FoliageWindBinding): per pass, and per draw.
+    VkDeviceAddress              wind = 0;
+    VkDeviceAddress              wind_draws = 0;
+    std::uint32_t                wind_draw = 0xFFFFFFFFU; // per draw
+    std::array<std::uint32_t, 3> pad_wind{};
 };
 static_assert(sizeof(ShadowMaterialPushConstants) <= rhi::required_push_constant_bytes,
               "over the push-constant budget (engine/rhi/push_constants.hpp)");
-static_assert(sizeof(ShadowMaterialPushConstants) == 64,
+static_assert(sizeof(ShadowMaterialPushConstants) == 96,
+              "must match shadow_material.slang PushConstants");
+static_assert(offsetof(ShadowMaterialPushConstants, wind_draw) == 80,
               "must match shadow_material.slang PushConstants");
 static_assert(offsetof(ShadowMaterialPushConstants, cascade) == 48,
               "must match shadow_material.slang PushConstants");
@@ -259,6 +274,10 @@ public:
         frame_dither_ = frame;
     }
 
+    // This frame's wind for the casters that bend (R14.2,
+    // foliage_wind_pass.hpp); they bend as in the GBuffer.
+    void set_foliage_wind(const FoliageWindInput& wind) { wind_input_ = wind; }
+
     // The cascade buffer (host-visible: tests read what the GPU fitted).
     [[nodiscard]] const rhi::GpuBuffer& cascade_buffer() const { return cascades_; }
     [[nodiscard]] VkImage shadow_image() const { return shared_->map(); }
@@ -273,6 +292,7 @@ private:
         std::uint32_t                   instance_count = 0;
         std::uint32_t                   descriptor = 0; // material casters only
         std::uint32_t                   draw = 0;       // index in the caster list (culler)
+        std::uint32_t                   wind_draw = foliage_wind_none; // R14.2
     };
     struct SetupSlots {
         std::uint32_t params = 0;
@@ -319,6 +339,9 @@ private:
     VkDeviceAddress        frame_instances_ = 0;
     // Per-cascade GPU culling of the casters (one view per cascade).
     InstanceCuller         culler_;
+    FoliageWindPass        wind_pass_;   // R14.2
+    FoliageWindInput       wind_input_{};
+    FoliageWindBinding     frame_wind_{};
     LodSettings            lod_settings_{};
     std::uint32_t          lod_slots_ = 0;
     float                  lod_reference_height_ = 1080.0F;

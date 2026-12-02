@@ -24,6 +24,7 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/asset/mesh_types.hpp"
+#include "engine/renderer/foliage_wind.hpp"
 
 namespace engine::asset {
 struct MeshAsset;
@@ -65,6 +66,9 @@ struct DrawItem {
     VkDeviceAddress             prev_positions = 0;
     std::optional<asset::Aabb>  bounds{};
     PickOwner                   pick{}; // what render.pick reports for it
+    // How it bends in the wind (R14.2, foliage_wind.hpp); the default does
+    // not bend. `bounds` should already include foliage_wind_reach().
+    FoliageWindDraw             wind{};
 };
 
 // Per-instance GPU data, mirrors InstanceData in lib/instancing.slang (112
@@ -124,7 +128,8 @@ struct InstancedDraw {
     // R9.4.2: LOD selection bias (InstancedMesh::lod_bias): the projected
     // size is scaled by 2^-bias, so positive values pick coarser levels.
     float                       lod_bias = 0.0F;
-    std::optional<asset::Aabb>  bounds{}; // see DrawItem (last: draws are often brace-initialized)
+    std::optional<asset::Aabb>  bounds{}; // see DrawItem (draws are often brace-initialized up to here)
+    FoliageWindDraw             wind{};   // see DrawItem
 };
 
 // Draws plus the flat instance array they index. Every draw's instance range

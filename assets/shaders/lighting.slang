@@ -46,6 +46,7 @@ import depth_normal; // world_from_depth_cols, depth_geometric_normal
 import cloud_shadow_common;
 import brdf_energy;
 import diffuse_transmission; // thin-surface translucency (emissive.a)
+import shading_model;        // the GBuffer's shading-model ID (R14.2)
 import probe_volume; // R15: the radiance cache (indirect diffuse)
 
 static const float PI = 3.14159265358979;
@@ -368,6 +369,14 @@ float3 sun_visibility(int2 coord, uint2 size, float3 world_pos, float3 n, float3
     return vis;
 }
 
+// Light through a thin surface from behind, by shading model (R14.2): the
+// foliage lobe (wrap + forward scatter) or KHR diffuse transmission.
+float3 thin_transmission(float3 n, float3 v, float3 l, float3 albedo, float t, bool foliage,
+                         FoliageLobe lobe) {
+    if (foliage) return foliage_transmission(n, v, l, albedo, t, lobe.g, lobe.wrap);
+    return diffuse_transmission(n, v, l, albedo, t);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void compute_main(uint3 tid : SV_DispatchThreadID) {
@@ -447,6 +456,14 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float2 coat     = g_clearcoat.Load(int3(coord, 0)).rg;
     float  cc       = coat.r;
     float  ccr      = max(coat.g, 0.03); // floor keeps the smooth-coat GGX finite
+    // R14.2: foliage keeps its back-lighting lobe in the clearcoat target
+    // (it has no coat).
+    const bool foliage = shading_model_decode(mat.a) == SHADING_MODEL_FOLIAGE;
+    FoliageLobe lobe = foliage_lobe_unpack(coat);
+    if (foliage) {
+        cc = 0.0;
+        ccr = 0.03;
+    }
 
     float3 world_pos = world_from_depth(coord, width, height, depth);
     float3 v = normalize(g_frame.camera_pos.xyz - world_pos);
@@ -533,7 +550,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                                  transmission);
     float3 color  = layer_clearcoat_direct(sun, n, v, ldir, cc, ccr) * sun_radiance * shadow;
     // Thin surfaces lit from behind (leaves, grass): the same visibility.
-    color += diffuse_transmission(n, v, ldir, base_color * (1.0 - metallic), transmission) *
+    color += thin_transmission(n, v, ldir, base_color * (1.0 - metallic), transmission, foliage,
+                               lobe) *
              sun_radiance * shadow;
 
     // Clustered point/spot lights (no shadows): only this pixel's froxel list.
@@ -549,7 +567,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             float3 base = surface_brdf(n, v, lp, base_color, metallic, roughness, f0, energy,
                                        transmission);
             color += layer_clearcoat_direct(base, n, v, lp, cc, ccr) * radiance;
-            color += diffuse_transmission(n, v, lp, base_color * (1.0 - metallic), transmission) *
+            color += thin_transmission(n, v, lp, base_color * (1.0 - metallic), transmission,
+                                       foliage, lobe) *
                      radiance;
         }
     }
@@ -635,8 +654,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float3 flash_l = g_frame.flash.xyz;
         color += (surface_brdf(n, v, flash_l, base_color, metallic, roughness, f0, energy,
                                transmission) +
-                  diffuse_transmission(n, v, flash_l, base_color * (1.0 - metallic),
-                                       transmission)) *
+                  thin_transmission(n, v, flash_l, base_color * (1.0 - metallic),
+                                    transmission, foliage, lobe)) *
                  deck * exposure;
     }
     if (g_frame.csm_misc.x > 0.5) {

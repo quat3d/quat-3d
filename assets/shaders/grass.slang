@@ -25,6 +25,7 @@
 
 import grass_common;
 import instancing; // instance_index() / vertex_index(): Vulkan builtins (no DrawParameters)
+import shading_model;
 import velocity;
 import wind_common;
 
@@ -216,6 +217,12 @@ float2 oct_encode(float3 n) {
 // and diffuse components differentiation", Remote Sensing of Environment 2005:
 // microfacet roughness ~0.2-0.5), which is perceptual roughness ~0.6-0.7.
 static const float GRASS_ROUGHNESS = 0.7;
+// The foliage shading model's back lighting for blades (R14.2,
+// lib/diffuse_transmission.slang foliage_transmission): a moderate forward
+// lobe, and a little wrap since the shading normal leans up (GRASS_UP_BEND)
+// while the blade itself stands across a low sun.
+static const float GRASS_SCATTER_G = 0.4;
+static const float GRASS_WRAP = 0.2;
 // The shading normal's pull toward up. Besides the soft ground-cover look it
 // is what lets snow settle on the blades: the lighting pass's snow layer
 // covers surfaces by how far their normal faces up (lib/weather_surface.slang).
@@ -260,8 +267,9 @@ GBufferOut fragment_main(VsOut input) {
     GBufferOut o;
     o.albedo = float4(saturate(albedo), 1.0);
     o.normal = oct_encode(n);
-    o.material = float4(0.0, GRASS_ROUGHNESS, occlusion, 1.0);
-    o.clearcoat = float2(0.0, 0.0);
+    o.material = float4(0.0, GRASS_ROUGHNESS, occlusion,
+                        shading_model_encode(SHADING_MODEL_FOLIAGE));
+    o.clearcoat = foliage_lobe_pack(GRASS_SCATTER_G, GRASS_WRAP);
     // Diffuse transmission (lighting.slang, lib/diffuse_transmission.slang):
     // blades thin toward the tip, which lets more light through.
     o.emissive = float4(0.0, 0.0, 0.0, g_params.cover_color.w * lerp(0.75, 1.0, t));

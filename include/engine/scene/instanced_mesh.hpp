@@ -57,6 +57,17 @@ namespace engine::scene {
 // Bounding sphere (xyz centre, w radius) of `parts` in the instance frame,
 // from each mesh's AABB through its part matrix. Zero radius when empty.
 [[nodiscard]] glm::vec4 instanced_parts_bounds(std::span<const InstancedMeshPart> parts);
+// The same parts' box in the instance's frame (empty Aabb without meshes).
+[[nodiscard]] asset::Aabb instanced_parts_box(std::span<const InstancedMeshPart> parts);
+
+// How each part of an InstancedMesh model bends in the wind (R14.2,
+// renderer/foliage_wind.hpp), parallel to `parts`: the model bends as a whole
+// with its first foliage material's wind settings (scaled by `tuning` and
+// `wind_scale`), about the instance frame's origin; foliage parts' leaves
+// flutter with their own amplitude. All still without a foliage material.
+[[nodiscard]] std::vector<renderer::FoliageWindDraw>
+instanced_parts_wind(std::span<const InstancedMeshPart> parts,
+                     const renderer::FoliageWindTuning& tuning, float wind_scale);
 
 // True when some InstancedMesh lacks InstancedMeshParts or has stale ones.
 // Cheap (no GPU access) — decides whether to open an upload context.
@@ -106,7 +117,8 @@ std::size_t append_instanced_draws(const entt::registry& registry,
                                    const glm::mat4& cull_view_proj, InstancedPass pass,
                                    renderer::InstancedDrawList& out,
                                    renderer::MotionHistory* motion = nullptr,
-                                   renderer::LodSlots* lod_slots = nullptr);
+                                   renderer::LodSlots* lod_slots = nullptr,
+                                   const renderer::FoliageWindTuning* wind = nullptr);
 
 // Appends one DrawItem per visible placement of every alpha-blended or
 // transmissive part (for the forward pass, which sorts them back to front).
@@ -134,7 +146,8 @@ struct FrameDrawLists {
                                                     const glm::mat4& shadow_cull_view_proj,
                                                     renderer::MotionHistory* opaque_motion = nullptr,
                                                     renderer::LodSlots* lod_slots = nullptr,
-                                                    bool pick_owners = false);
+                                                    bool pick_owners = false,
+                                                    const renderer::FoliageWindTuning* wind = nullptr);
 
 // Draws the frame submits for its scene geometry (debug.stats, the editor's
 // Stats panel): one per batched opaque and shadow draw — instanced batches

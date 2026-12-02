@@ -88,6 +88,7 @@ std::expected<void, core::Error> register_instanced_mesh(ComponentRegistry& regi
         j["cast_shadows"] = m.cast_shadows;
         j["shadow_distance"] = m.shadow_distance;
         j["lod_bias"] = m.lod_bias;
+        j["wind_scale"] = m.wind_scale;
         j["instance_count"] = m.instances.size();
         // A scatter (or brush, R9.5) regenerates the placements: they are
         // derived data, not part of the entity's description (and can number
@@ -110,6 +111,7 @@ std::expected<void, core::Error> register_instanced_mesh(ComponentRegistry& regi
             f.boolean("cast_shadows", m.cast_shadows);
             f.number("shadow_distance", m.shadow_distance, 0.0F, 100000.0F);
             f.number("lod_bias", m.lod_bias, -8.0F, 8.0F);
+            f.number("wind_scale", m.wind_scale, 0.0F, 4.0F);
             f.known({"instance_count", "instances"});
             (void)f.raw("instance_count"); // echoed back by encode; ignored on input
             const json* list = f.raw("instances");

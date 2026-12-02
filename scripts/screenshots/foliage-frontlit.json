@@ -1,0 +1,19 @@
+{
+  "order": 3970,
+  "frames": 60,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_WINDOW_SIZE": "960x540",
+    "QUAT_SCENE": "assets/scenes/foliage_frontlit.json"
+  },
+  "caption": "Foliage wind (R14.2): the same grove with the sun behind the camera, front-lit, bent downwind (+X) in a 13 m/s gusty wind at a fixed time",
+  "notes": [
+    "R14.2: a small grove of the generated nature models (assets/meshes/nature,",
+    "with quat_foliage extras) on a flat meadow, weather wind 13 m/s toward +X",
+    "(across the view) with gusts and swirl. 60 frames at the capture's fixed",
+    "1/60 s step, so the wind clock, the sway and the leaf flutter are",
+    "deterministic. The back-lit and front-lit rows share the layout and differ",
+    "only in the sun: back light shows the foliage model's transmission, front",
+    "light the bend."
+  ]
+}

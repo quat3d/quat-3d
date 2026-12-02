@@ -27,12 +27,27 @@ struct SeasonRamp {
 };
 
 // glTF metallic-roughness factors (linear base colour).
+// Foliage shading and wind (R14.2), written as the material's `quat_foliage`
+// extras (engine/asset/material_foliage.hpp documents the fields).
+struct FoliageLook {
+    float transmission = 0.35F;
+    float scatter = 0.5F;
+    float wrap = 0.3F;
+    float flutter = 0.0F;    // leaf flutter, metres at 10 m/s
+    float flutter_hz = 1.5F;
+    float bend = 0.0F;       // the model's tip bend at 10 m/s (fraction of the height)
+    float branch = 0.0F;     // metres at 10 m/s
+    float sway = 0.0F;
+    float frequency_hz = 0.4F;
+};
+
 struct Material {
-    std::string               name;
-    glm::vec4                 base_color{1.0F};
-    float                     metallic = 0.0F;
-    float                     roughness = 0.9F;
-    std::optional<SeasonRamp> season; // deciduous foliage
+    std::string                name;
+    glm::vec4                  base_color{1.0F};
+    float                      metallic = 0.0F;
+    float                      roughness = 0.9F;
+    std::optional<SeasonRamp>  season;  // deciduous foliage
+    std::optional<FoliageLook> foliage; // leaves and needles
 };
 
 // One glTF primitive: a triangle list drawn with `material`.

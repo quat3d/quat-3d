@@ -175,6 +175,9 @@ ShadowPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     auto culler = InstanceCuller::create(device, allocator, cache, cooked_shader_dir);
     if (!culler) return std::unexpected(culler.error());
     out.culler_ = std::move(*culler);
+    auto wind = FoliageWindPass::create(device, allocator, cache, cooked_shader_dir);
+    if (!wind) return std::unexpected(wind.error());
+    out.wind_pass_ = std::move(*wind);
 
     // GPU cascade fitting.
     auto setup = cache.load(cooked_shader_dir + "/csm_setup.spv");
@@ -230,6 +233,12 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
     auto instances = instances_.upload(*device_, *allocator_, casters.instances);
     if (!instances) return std::unexpected(instances.error());
     frame_instances_ = *instances;
+    // R14.2: the wind at the bending casters' roots (no motion: shadows
+    // have no velocity).
+    auto wind = wind_pass_.add_to_graph(graph, "csm_wind", casters, frame_instances_, 0,
+                                        wind_input_);
+    if (!wind) return std::unexpected(wind.error());
+    frame_wind_ = std::move(*wind);
     frame_draws_.clear();
     frame_masked_.clear();
     frame_seasonal_.clear();
@@ -351,6 +360,9 @@ ShadowPass::add_to_graph(rhi::RenderGraph& graph, const CsmView& view,
     depth_pass.reads(out.cascades, rhi::ResourceUsage::buffer_read_vertex)
         .writes(out.shadow_map, rhi::ResourceUsage::depth_attachment);
     culler_.declare_reads(depth_pass);
+    if (frame_wind_.active()) {
+        depth_pass.reads(frame_wind_.buffer, rhi::ResourceUsage::buffer_read_vertex);
+    }
     for (const ShadowCaster& extra : frame_extra_) {
         for (const auto& [resource, usage] : extra.reads) depth_pass.reads(resource, usage);
     }
@@ -394,15 +406,23 @@ void ShadowPass::record_cascades(VkCommandBuffer cmd, std::uint32_t count) const
         push.visible = culler_.visible_address(c);
         push.cascade = c;
         push.frame = frame_dither_;
+        push.wind = frame_wind_.wind;
+        push.wind_draws = frame_wind_.draws;
         const auto draw_opaque = [&](const rhi::ManagedPipeline& pipeline, CullHalf half) {
             bool bound = false;
             for (const FrameDraw& fd : frame_draws_) {
                 if (half == CullHalf::fading && !culler_.may_fade(fd.draw)) continue;
+                const bool wind_changed = fd.wind_draw != push.wind_draw;
+                push.wind_draw = fd.wind_draw;
                 if (!bound) {
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
                     vkCmdPushConstants(cmd, pipeline.layout(), kShadowPushStages, 0,
                                        sizeof(push), &push);
                     bound = true;
+                } else if (wind_changed) {
+                    vkCmdPushConstants(cmd, pipeline.layout(), kShadowPushStages,
+                                       offsetof(ShadowPushConstants, wind_draw),
+                                       sizeof(push.wind_draw), &push.wind_draw);
                 }
                 const VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(cmd, 0, 1, &fd.vertex_buffer, &offset);

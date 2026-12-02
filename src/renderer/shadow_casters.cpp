@@ -193,6 +193,7 @@ std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d,
     fd.submeshes = d.mesh->submeshes;
     fd.first_instance = d.first_instance;
     fd.instance_count = d.instance_count;
+    fd.wind_draw = frame_wind_.active() ? frame_wind_.index(index) : foliage_wind_none;
     const CasterKind kind = caster_kind(d.material);
     if (kind == CasterKind::opaque) {
         frame_draws_.push_back(fd);
@@ -263,6 +264,7 @@ ShadowPass::add_translucent_pass(rhi::RenderGraph& graph, CascadedShadows& out,
     pass.reads(out.cascades, rhi::ResourceUsage::buffer_read_vertex)
         .writes(out.transmittance, rhi::ResourceUsage::color_attachment);
     culler_.declare_reads(pass);
+    if (frame_wind_.active()) pass.reads(frame_wind_.buffer, rhi::ResourceUsage::buffer_read_vertex);
     if (fallback.valid()) pass.reads(fallback, rhi::ResourceUsage::sampled);
     pass.execute([this, count](rhi::PassContext& ctx) { record_translucent(ctx.cmd(), count); });
     return {};
@@ -284,10 +286,18 @@ void ShadowPass::draw_material_casters(VkCommandBuffer cmd, const rhi::ManagedPi
     push.alpha_hash = alpha_hash_ ? 1U : 0U;
     push.season_phase = season_phase_.value_or(-1.0F);
     push.frame = frame_dither_;
+    push.wind = frame_wind_.wind;
+    push.wind_draws = frame_wind_.draws;
     vkCmdPushConstants(cmd, pipeline.layout(), kPushStages, 0, sizeof(push), &push);
     std::uint32_t bound = std::numeric_limits<std::uint32_t>::max();
     for (const FrameDraw& fd : draws) {
         if (half == CullHalf::fading && !fades(fd)) continue;
+        if (fd.wind_draw != push.wind_draw) {
+            push.wind_draw = fd.wind_draw;
+            vkCmdPushConstants(cmd, pipeline.layout(), kPushStages,
+                               offsetof(ShadowMaterialPushConstants, wind_draw),
+                               sizeof(push.wind_draw), &push.wind_draw);
+        }
         if (fd.descriptor != bound) {
             frame_descriptors_[fd.descriptor].bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                                    pipeline.layout(), 0);

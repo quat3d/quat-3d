@@ -10,10 +10,13 @@ namespace engine::renderer {
 
 namespace {
 
-// Batch key: draws merge when they share mesh and material (by identity).
+// Batch key: draws merge when they share mesh and material (by identity)
+// and bend alike in the wind (R14.2; the hash ignores the wind, equality
+// keeps the batches apart).
 struct BatchKey {
     const asset::MeshAsset*     mesh;
     const asset::MaterialAsset* material;
+    FoliageWindDraw             wind;
 
     bool operator==(const BatchKey&) const = default;
 };
@@ -39,6 +42,7 @@ constexpr std::uint32_t kDropped = std::numeric_limits<std::uint32_t>::max();
     d.skinned_vertices = item.skinned_vertices;
     d.prev_positions = item.prev_positions;
     d.bounds = item.bounds;
+    d.wind = item.wind;
     return d;
 }
 
@@ -80,7 +84,8 @@ InstancedDrawList batch_draws(std::span<const DrawItem> items, bool with_owners)
         // Per-vertex data (skinned vertices, last frame's positions) is the
         // draw's own: such items stay single-instance draws.
         if (item.skinned_vertices == VK_NULL_HANDLE && item.prev_positions == 0) {
-            d = batch_of.try_emplace(BatchKey{item.mesh, item.material}, next).first->second;
+            d = batch_of.try_emplace(BatchKey{item.mesh, item.material, item.wind}, next)
+                    .first->second;
         }
         if (d == next) out.draws.push_back(draw_for(item));
         ++out.draws[d].instance_count;

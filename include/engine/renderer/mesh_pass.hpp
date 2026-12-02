@@ -42,6 +42,7 @@
 #include "engine/asset/texture_asset.hpp"
 #include "engine/core/error.hpp"
 #include "engine/renderer/draw_batching.hpp"
+#include "engine/renderer/foliage_wind_pass.hpp"
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/instance_cull_pass.hpp"
 #include "engine/renderer/instance_lod_history.hpp"
@@ -114,7 +115,7 @@ struct GBufferVariant {
 [[nodiscard]] GBufferVariant gbuffer_variant(const asset::MaterialAsset& material);
 
 // Push-constant block, mirrors GBufferPushConstants in lib/gbuffer_common.slang
-// (208 bytes): the jittered view-projection, last frame's unjittered one, the
+// (240 bytes): the jittered view-projection, last frame's unjittered one, the
 // device addresses of the InstanceData and InstanceMotion arrays, this frame's
 // jitter, the material clock and the camera (materials' view direction), all
 // per pass; and, per draw, the address of last frame's skinned positions
@@ -139,10 +140,19 @@ struct GBufferPushConstants {
     // xyz = camera position, w = 1; orthographic: xyz = unit direction toward
     // the camera, w = 0.
     glm::vec4       camera{0.0F, 0.0F, 0.0F, 1.0F};
+    // Foliage wind (R14.2, FoliageWindBinding): per pass the InstanceWind
+    // and FoliageWindDraw arrays, per draw its record (foliage_wind_none:
+    // the draw does not bend).
+    VkDeviceAddress wind = 0;
+    VkDeviceAddress wind_draws = 0;
+    std::uint32_t   wind_draw = 0xFFFFFFFFU;
+    std::uint32_t   pad_wind[3]{};
 };
 static_assert(sizeof(GBufferPushConstants) <= rhi::required_push_constant_bytes,
               "over the push-constant budget (engine/rhi/push_constants.hpp)");
-static_assert(sizeof(GBufferPushConstants) == 208, "must match gbuffer_common.slang");
+static_assert(sizeof(GBufferPushConstants) == 240, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, wind) == 208, "must match gbuffer_common.slang");
+static_assert(offsetof(GBufferPushConstants, wind_draw) == 224, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, instances) == 128, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, visible) == 144, "must match gbuffer_common.slang");
 static_assert(offsetof(GBufferPushConstants, has_prev_positions) == 164,
@@ -225,6 +235,9 @@ public:
     // scene has no season: seasonal materials then draw their base colour in
     // full foliage.
     void set_season_phase(std::optional<float> phase) { season_phase_ = phase; }
+    // This frame's wind for the draws that bend (R14.2, foliage_wind_pass.hpp);
+    // the default (disabled) leaves every draw still.
+    void set_foliage_wind(const FoliageWindInput& wind) { wind_input_ = wind; }
     [[nodiscard]] float material_time() const;
 
     // The pick pass (render.pick, pick_pass.hpp): redraws this frame's opaque
@@ -255,6 +268,7 @@ private:
         VkBuffer                 index_buffer  = VK_NULL_HANDLE;
         std::span<const asset::SubMesh> submeshes{};
         VkDeviceAddress          prev_positions = 0; // per-draw push constant
+        std::uint32_t            wind_draw = foliage_wind_none; // per-draw push constant
         std::uint32_t            first_instance = 0;
         std::uint32_t            instance_count = 0;
         std::uint32_t            descriptor_index = 0;
@@ -307,6 +321,10 @@ private:
     InstanceBuffer                     motion_;
     // R6 / R9.4: the camera's GPU instance cull (one view).
     InstanceCuller                     culler_;
+    // R14.2: the wind at the bending instances' roots, and this frame's binding.
+    FoliageWindPass                    wind_pass_;
+    FoliageWindInput                   wind_input_{};
+    FoliageWindBinding                 frame_wind_{};
     std::shared_ptr<InstanceLodHistory> lod_history_;
     LodSettings                        lod_settings_{};
     std::uint32_t                      lod_slots_ = 0;

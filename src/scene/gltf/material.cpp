@@ -27,6 +27,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
 
+#include "engine/asset/material_foliage.hpp"
 #include "engine/asset/material_season.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/animation/clip.hpp"
@@ -175,6 +176,11 @@ void apply_uv_transform(asset::PbrMaterialParams& p, std::size_t slot,
             if (auto seasonal = asset::apply_season_extras(extras->materials[index], p); !seasonal) {
                 std::fprintf(stderr, "[gltf] material %zu ('%s'): %s; ignored\n", index,
                              std::string(mat.name).c_str(), seasonal.error().message.c_str());
+            }
+            // R14.2: foliage shading and wind, likewise.
+            if (auto foliage = asset::apply_foliage_extras(extras->materials[index], p); !foliage) {
+                std::fprintf(stderr, "[gltf] material %zu ('%s'): %s; ignored\n", index,
+                             std::string(mat.name).c_str(), foliage.error().message.c_str());
             }
         }
 
