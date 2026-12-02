@@ -142,6 +142,13 @@ std::expected<void, core::Error> ReplayPlayer::begin(SimWorld& world, Replay rep
     next_command_ = 0;
     next_tick_ = 0;
     check_ = ReplayCheck{};
+    // A header that disagrees with its snapshot is refused before anything
+    // loads, so the world (and its hash history) stays as it was.
+    if (const auto snapshot_tick = SimWorld::tick_of(replay_.snapshot);
+        snapshot_tick && *snapshot_tick != replay_.header.start_tick) {
+        return std::unexpected(replay_error("the snapshot is at tick " + std::to_string(*snapshot_tick) +
+                                            ", the header says " + std::to_string(replay_.header.start_tick)));
+    }
     if (auto loaded = world.load(replay_.snapshot); !loaded) {
         return std::unexpected(replay_error(loaded.error().message));
     }
