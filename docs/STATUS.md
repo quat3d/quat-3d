@@ -164,6 +164,7 @@ Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement c
 
 ## Standing instructions from the owner
 
+- 2026-12-02: **Modal GPU credits: $30 total; never spend more** (owner). MODAL_TOKEN_ID/SECRET are in the Default environment, so every session can read them. Only the orchestrator, or a session it starts for GPU work with a stated cap, uses Modal. Use `modal run` only, with function timeouts and no deploy/keep-warm, and log the cost of every run here. Ledger: probe session `session_015P3uaJyDVQvTwYDyBz5Qum` (cap $1, does Modal run Vulkan graphics?).
 - **2026-12-01: the orchestrator may cancel superseded CI runs** (owner's permission, given in chat). Allowed: merge-queue builds for an entry that was removed or rebuilt, and PR runs for a head that is no longer the PR's head. Never cancel the newest run of a PR, a live queue entry's current build, or a master push run, which publishes the screenshot baselines. Workers don't cancel runs.
 
 - Keep `src/main.cpp` thin — new features get their own modules (S7).
