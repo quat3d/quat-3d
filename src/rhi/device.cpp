@@ -504,6 +504,16 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     supported2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     supported2.pNext = &supported12;
     vkGetPhysicalDeviceFeatures2(dev.physical_device_, &supported2);
+    // Float controls (core 1.2 properties, nothing to enable): whether a
+    // shader may declare SignedZeroInfNanPreserve for 32-bit floats, which
+    // strict-float shaders do (spirv_strict_float.hpp, #425).
+    VkPhysicalDeviceVulkan12Properties props12{};
+    props12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+    VkPhysicalDeviceProperties2 props12_query{};
+    props12_query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    props12_query.pNext = &props12;
+    vkGetPhysicalDeviceProperties2(dev.physical_device_, &props12_query);
+    dev.signed_zero_inf_nan_preserve_f32_ = props12.shaderSignedZeroInfNanPreserveFloat32 == VK_TRUE;
 
     VkPhysicalDeviceVulkan12Features features12{};
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -757,6 +767,7 @@ Device& Device::operator=(Device&& other) noexcept {
         descriptor_buffer_props_ = other.descriptor_buffer_props_;
         max_sampler_anisotropy_  = other.max_sampler_anisotropy_;
         independent_blend_       = other.independent_blend_;
+        signed_zero_inf_nan_preserve_f32_ = other.signed_zero_inf_nan_preserve_f32_;
         indirect_caps_           = other.indirect_caps_;
         non_uniform_image_indexing_ = other.non_uniform_image_indexing_;
         simulated_indirect_      = other.simulated_indirect_;

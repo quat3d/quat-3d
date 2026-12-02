@@ -159,8 +159,10 @@ public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W wor
         float s = 1.0 - abs(n.value);
         float2 ds = n.value >= 0.0 ? -n.grad : n.grad;
         float e = o < 3 ? k.c.x : 2.0;
-        float ridge = det_pow01(s, e);
-        float dridge = e * det_pow01(s, e - 1.0);
+        float ridge;
+        float s_e1;
+        det_pow01_pair(s, e, ridge, s_e1);
+        float dridge = e * s_e1;
         float r = ridge * weight;
         float to_slope = weight * amplitude * amp_m * frequency * k.a.y;
         slope += n.grad * to_slope;
@@ -199,6 +201,9 @@ public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W wor
                 float2 point = (c + 0.1 + 0.8 * jitter) * wavelength;
                 float2 off = (local - point) * inv_l;
                 float d2 = off.x * off.x + off.y * off.y;
+                // Weight exactly 0 at d2 >= 1; its +-0 terms change no bit
+                // (vista_synth.cpp skips them too).
+                if (d2 >= 1.0) continue;
                 float fall = max(0.0, 1.0 - d2);
                 float wgt = fall * fall;
                 float phase = (off.x * across.x + off.y * across.y) * k_two_pi;

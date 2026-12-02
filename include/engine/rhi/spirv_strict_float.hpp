@@ -21,19 +21,35 @@
 
 namespace engine::rhi {
 
+struct StrictFloatOptions {
+    // Also declare SignedZeroInfNanPreserve for 32-bit floats on every entry
+    // point (float controls; the capability, plus SPV_KHR_float_controls
+    // before SPIR-V 1.4). NoContraction alone does not reach MoltenVK: it
+    // compiles a shader with Metal fast math unless its execution modes
+    // forbid it (SPIRV-Cross CompilerMSL::get_fp_fast_math_flags), and fast
+    // math put strict vista tiles 170 m off (#425). Only where the device
+    // offers shaderSignedZeroInfNanPreserveFloat32.
+    bool preserve_signed_zero_inf_nan = false;
+};
+
 // `spirv` with an OpDecorate NoContraction added (after the module's
 // existing annotations) for every float arithmetic result not already
 // decorated: OpFAdd, OpFSub, OpFMul, OpFDiv, OpFRem, OpFMod,
 // OpVectorTimesScalar, OpMatrixTimes*, OpVectorTimesMatrix, OpOuterProduct,
-// OpDot. Fails on a malformed module or one without an annotation section.
+// OpDot; and the float-controls mode `options` asks for. Idempotent. Fails on
+// a malformed module or one without an annotation section.
 [[nodiscard]] std::expected<std::vector<std::uint32_t>, core::Error>
-spirv_forbid_contraction(std::span<const std::uint32_t> spirv);
+spirv_forbid_contraction(std::span<const std::uint32_t> spirv, StrictFloatOptions options = {});
 
-// How many results of `spirv` carry NoContraction / are float arithmetic
-// (tests and diagnostics).
+// How many results of `spirv` carry NoContraction / are float arithmetic,
+// and how many entry points declare SignedZeroInfNanPreserve 32 (tests and
+// diagnostics).
 struct SpirvContractionCounts {
     std::uint32_t arithmetic = 0;
     std::uint32_t no_contraction = 0;
+    std::uint32_t entry_points = 0;
+    std::uint32_t preserving_entry_points = 0;
+    bool          preserve_capability = false;
 };
 [[nodiscard]] SpirvContractionCounts spirv_contraction_counts(std::span<const std::uint32_t> spirv);
 

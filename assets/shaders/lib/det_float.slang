@@ -74,6 +74,19 @@ public float det_pow01(float x, float e) {
     return det_exp_nonpositive(y);
 }
 
+// det_pow01(x, e) and det_pow01(x, e - 1) for e >= 1, sharing ln x: the same
+// bits as the two calls (det_float.cpp pow01_pair).
+public void det_pow01_pair(float x, float e, out float x_e, out float x_e1) {
+    if (!(x >= k_min_normal)) {
+        x_e = 0.0;
+        x_e1 = 0.0;
+        return;
+    }
+    float ln_x = det_log_normal(x);
+    x_e = det_exp_nonpositive(e * ln_x);
+    x_e1 = det_exp_nonpositive((e - 1.0) * ln_x);
+}
+
 // 1 / x for a positive normal x.
 public float det_rcp(float x) {
     float y = asfloat(0x7ef311c3u - asuint(x));

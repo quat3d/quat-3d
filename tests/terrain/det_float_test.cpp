@@ -3,6 +3,7 @@
 // platform. The GPU mirror (det_float.slang) is held to these bits by
 // GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld.
 
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -65,6 +66,24 @@ TEST(DetFloat, Pow01IsAccurateAndExactAtTheEnds) {
     EXPECT_EQ(detf::pow01(1.0F, 2.5F), 1.0F);
     EXPECT_EQ(detf::pow01(0.3F, 0.0F), 1.0F);
     EXPECT_EQ(detf::pow01(0.5F, 2.0F), 0.25F);
+}
+
+// The vista's ridge takes s^e and s^(e - 1) from one ln s (pow01_pair): the
+// same bits as the two calls, so sharing it changed no height.
+TEST(DetFloat, Pow01PairEqualsTheTwoCalls) {
+    for (int i = 0; i <= 2000; ++i) {
+        const float x = static_cast<float>(i) * 0.0005F;
+        for (const float e : {1.0F, 1.37F, 2.0F, 3.25F, 4.0F}) {
+            float x_e = -1.0F;
+            float x_e1 = -1.0F;
+            detf::pow01_pair(x, e, x_e, x_e1);
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(x_e), std::bit_cast<std::uint32_t>(detf::pow01(x, e)))
+                << x << " ^ " << e;
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(x_e1),
+                      std::bit_cast<std::uint32_t>(detf::pow01(x, e - 1.0F)))
+                << x << " ^ " << e << " - 1";
+        }
+    }
 }
 
 TEST(DetFloat, ReciprocalsAreWithinAFewUlp) {

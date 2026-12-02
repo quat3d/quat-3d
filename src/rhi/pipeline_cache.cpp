@@ -147,7 +147,12 @@ PipelineCache::read_shader(const std::string& key, ShaderLoadOptions options) co
     auto words = read_spirv(key);
     if (!words) return std::unexpected(words.error());
     if (options.strict_float) {
-        auto strict = spirv_forbid_contraction(*words);
+        // With float controls where the device offers them: MoltenVK
+        // compiles the shader without Metal fast math only then (#425).
+        const StrictFloatOptions strict_options{
+            .preserve_signed_zero_inf_nan =
+                device_ptr_ != nullptr && device_ptr_->signed_zero_inf_nan_preserve_f32()};
+        auto strict = spirv_forbid_contraction(*words, strict_options);
         if (!strict) return fail(strict.error().message + " (" + key + ")");
         *words = std::move(*strict);
     }

@@ -1386,6 +1386,26 @@ jobs:
           fi
           ctest --test-dir build/macos-release -R '^engine_tests_gpu$' -V --timeout 900
 
+      # A gate inside the informational suite: the strict-float kernels'
+      # CPU-vs-GPU tests (vista tiles must equal the CPU bit for bit). MoltenVK
+      # compiles a shader with Metal fast math unless the shader declares
+      # SignedZeroInfNanPreserve (spirv_strict_float.hpp); without it the vista
+      # tiles were 170 m off here while the step above stayed green (#425).
+      # --require-gpu: a missing device fails instead of skipping.
+      - name: Tests (GPU on MoltenVK, strict-float kernels, gate)
+        if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
+        env:
+          QUAT_TEST_TIMEOUT: 300
+        run: |
+          prefix="$(brew --prefix molten-vk)"
+          icd=""
+          for f in "$prefix"/etc/vulkan/icd.d/MoltenVK_icd.json "$prefix"/share/vulkan/icd.d/MoltenVK_icd.json; do
+            if [ -f "$f" ]; then icd=$f; break; fi
+          done
+          export VK_ICD_FILENAMES="$icd"
+          tests="$(find build/macos-release -name engine_tests -type f -perm -u+x | head -n1)"
+          "$tests" --require-gpu --gtest_filter='GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld:GpuTerrainVista.GpuTileMeetsACpuNeighbourAtTheSeam:GpuTerrainVista.CpuTwinKernelsLoadWithoutContraction'
+
       # The GPU suites again on MoltenVK release builds other than
       # Homebrew's: every tag scripts/fetch-moltenvk-release.sh pins (by
       # SHA-256: the newest release, which Homebrew can lag, and 1.4.1, the

@@ -12,8 +12,12 @@
 // is built from + - *, floor, comparisons and bit casts only, which IEEE-754
 // rounds identically everywhere once floating-point contraction is off
 // (engine_terrain builds with -ffp-contract=off; the GPU kernels load with
-// ShaderLoadOptions::strict_float). The results are not correctly rounded,
-// only identical: within a few ULP of the true values.
+// ShaderLoadOptions::strict_float, which on MoltenVK also takes the shader
+// out of Metal fast math). The results are not correctly rounded, only
+// identical. Measured against double-precision libm (#425 review, 20 M
+// inputs): sin / cos within 7.7e-8 absolute on [-20, 20] (up to 14 ULP near
+// their zeros), pow01 within 7.3e-8 absolute (up to 55 ULP on tiny results),
+// rcp within 1.5 ULP, rsqrt within 2.2 ULP.
 //
 // Sources (docs/reading/README.md):
 // - sin / cos: Cody & Waite's range reduction by pi/2 with the constant split
@@ -35,6 +39,9 @@ namespace engine::terrain::detf {
 void sincos(float x, float& s, float& c);
 // x^e for x in [0, 1] and e >= 0 (0 stays 0, as pow(0, e) for e > 0).
 [[nodiscard]] float pow01(float x, float e);
+// pow01(x, e) and pow01(x, e - 1) for e >= 1, sharing ln x: the same bits as
+// the two calls.
+void pow01_pair(float x, float e, float& x_e, float& x_e1);
 // 1 / x for a positive normal x.
 [[nodiscard]] float rcp(float x);
 // 1 / sqrt(x) for a positive normal x.

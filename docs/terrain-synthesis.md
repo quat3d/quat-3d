@@ -179,7 +179,12 @@ tile edges too.
     Newton steps.
 
   Both sides compile without contraction (`-ffp-contract=off`;
-  `ShaderLoadOptions::strict_float`). The same functions also make CPU
+  `ShaderLoadOptions::strict_float`). On MoltenVK, NoContraction alone isn't
+  enough: a shader is compiled with Metal fast math unless it declares
+  `SignedZeroInfNanPreserve`, and with fast math the tiles were up to 170 m
+  off. So strict-float shaders also declare that execution mode where the
+  device offers it (`spirv_strict_float.hpp`), and CI's macOS job gates on
+  these tests. The same functions also make CPU
   vista tiles identical across platforms, where libm's sin, cos and pow are
   not. `GpuTerrainVista` asserts, on 2600 m of relief:
 

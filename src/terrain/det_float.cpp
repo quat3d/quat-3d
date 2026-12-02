@@ -101,6 +101,17 @@ float pow01(float x, float e) {
     return exp_nonpositive(y);
 }
 
+void pow01_pair(float x, float e, float& x_e, float& x_e1) {
+    if (!(x >= k_min_normal)) {
+        x_e = 0.0F;
+        x_e1 = 0.0F;
+        return;
+    }
+    const float ln_x = log_normal(x);
+    x_e = exp_nonpositive(e * ln_x);
+    x_e1 = exp_nonpositive((e - 1.0F) * ln_x);
+}
+
 float rcp(float x) {
     float y = from_bits(0x7ef311c3U - to_bits(x));
     y = y * (2.0F - x * y);

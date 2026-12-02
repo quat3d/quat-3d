@@ -236,8 +236,10 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
         // octaves keep the plain ridge, or every texel-scale crest would
         // become a crease.
         const float e = o < 3 ? k.sharpness : 2.0F;
-        const float ridge = detf::pow01(s, e);
-        const float dridge = e * detf::pow01(s, e - 1.0F);
+        float ridge = 0.0F;
+        float s_e1 = 0.0F;
+        detf::pow01_pair(s, e, ridge, s_e1);
+        const float dridge = e * s_e1;
         const float r = ridge * weight;
         const float to_slope = weight * amplitude * amp_m * frequency * k.noise_per_m;
         // The damping accumulates the smooth noise's slope, not the ridge's:
@@ -290,7 +292,10 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
                 const float d2 = glm::dot(off, off);
                 // Radius one wavelength: a point outside the 3x3 cells is
                 // at least 1.1 wavelengths away (jitter keeps points 0.1
-                // from their cell's sides), so none is ever cut off.
+                // from their cell's sides), so none is ever cut off. A point
+                // at d2 >= 1 has weight exactly 0, and adding its +-0 terms
+                // changes no bit: skip its sincos (the GPU does the same).
+                if (d2 >= 1.0F) continue;
                 const float fall = glm::max(0.0F, 1.0F - d2);
                 const float wgt = fall * fall;
                 const float phase = glm::dot(off, across) * k_two_pi;
