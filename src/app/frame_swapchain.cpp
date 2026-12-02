@@ -2,7 +2,9 @@
 // frames (issue #234): after a resize, a move to another display or a change
 // of its backing scale, an out-of-date acquire / present, or a lost surface.
 // The sequence is quat::app::ensure_swapchain (swapchain_rebuild.cpp); this
-// file supplies its operations on the real swapchain and device.
+// file supplies its operations on the present target (the window's swapchain,
+// or the offscreen ring of headless present mode, which is rebuilt the same
+// way on a resolution change and never loses a surface) and the device.
 
 #include <cstdio>
 #include <string>
@@ -13,7 +15,7 @@
 #include "app/swapchain_rebuild.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/formats.hpp"
-#include "engine/rhi/swapchain.hpp"
+#include "engine/rhi/present_target.hpp"
 
 namespace quat::app {
 
@@ -21,8 +23,10 @@ class FrameSwapchainOps final : public SwapchainRebuildOps {
 public:
     explicit FrameSwapchainOps(FrameRenderer& r) : r_(r) {}
 
-    bool swapchain_ready() const override { return r_.swapchain_->ready(); }
-    VkExtent2D requested_extent() const override { return r_.swapchain_->requested_extent(); }
+    bool swapchain_ready() const override { return r_.present_target_->ready(); }
+    VkExtent2D requested_extent() const override {
+        return r_.present_target_->requested_extent();
+    }
 
     bool idle_presentation() override {
         // Every frame that used the old images, then every present of them:
@@ -42,7 +46,7 @@ public:
         return true;
     }
 
-    void release_swapchain() override { r_.swapchain_->release(); }
+    void release_swapchain() override { r_.present_target_->release(); }
 
     std::expected<VkSurfaceKHR, std::string> recreate_surface() override {
         if (!r_.recreate_surface_) return std::unexpected("no way to recreate the window surface");
@@ -51,11 +55,13 @@ public:
         return *surface;
     }
 
-    void set_surface(VkSurfaceKHR surface) override { r_.swapchain_->set_surface(surface); }
+    void set_surface(VkSurfaceKHR surface) override {
+        if (r_.attach_surface_) r_.attach_surface_(surface);
+    }
 
     std::expected<engine::rhi::SwapchainStatus, std::string>
     rebuild(VkExtent2D window_pixels) override {
-        auto rebuilt = r_.swapchain_->recreate(window_pixels);
+        auto rebuilt = r_.present_target_->recreate(window_pixels);
         if (!rebuilt) return std::unexpected(rebuilt.error().message);
         return *rebuilt;
     }
@@ -77,7 +83,7 @@ FrameRenderer::SwapchainState FrameRenderer::ensure_swapchain(VkExtent2D pixel_e
 
 std::expected<void, std::string> FrameRenderer::after_swapchain_rebuild() {
     recreate_render_finished();
-    const VkFormat format = swapchain_->format();
+    const VkFormat format = present_target_->format();
     if (format != built_format_) {
         // The swapchain keeps its format whenever the surface still offers
         // it; another surface (another display's) may not. Everything built
@@ -126,8 +132,9 @@ std::expected<void, std::string> FrameRenderer::after_swapchain_rebuild() {
         built_format_ = format;
     }
     std::fprintf(stderr, "[app] swapchain recreated: %ux%u px (window %ux%u px)\n",
-                 swapchain_->extent().width, swapchain_->extent().height,
-                 swapchain_->requested_extent().width, swapchain_->requested_extent().height);
+                 present_target_->extent().width, present_target_->extent().height,
+                 present_target_->requested_extent().width,
+                 present_target_->requested_extent().height);
     return {};
 }
 

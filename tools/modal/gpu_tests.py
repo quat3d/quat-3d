@@ -13,6 +13,9 @@ Usage (docs/DEVELOPMENT.md, "Real GPU on Modal"):
     python3 tools/modal/gpu_tests.py --branch feat/x          # newest CI bundle
     python3 tools/modal/gpu_tests.py --run-id 123 --dry-run   # budget check only
     python3 tools/modal/gpu_tests.py --spend                  # this billing month's spend
+    python3 tools/modal/gpu_tests.py --branch feat/x --filter 'GpuOffscreen*' \
+        --capture-frames 30 --capture-env QUAT_SCENE=assets/scenes/gi_room.json
+                       # then one headless scene capture (S11.3), saved as PPM
 """
 
 from __future__ import annotations
@@ -47,8 +50,12 @@ RUNTIME_PACKAGES = (
 )
 
 
-def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
-    """Runs inside the Modal container. Self-contained (serialized by value)."""
+def run_suite(gtest_filter: str, validation: bool, timeout_s: int,
+              capture_frames: int = 0, capture_env: dict | None = None) -> dict:
+    """Runs inside the Modal container. Self-contained (serialized by value).
+    With capture_frames, the bundle's game then renders that many frames in
+    headless present mode (QUAT_HEADLESS=1, no window surface) and the last
+    one comes back as PPM bytes."""
     import json as _json
     import os as _os
     import pathlib as _pathlib
@@ -102,7 +109,37 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
         out, err, code = r.stdout, r.stderr, r.returncode
     except _subprocess.TimeoutExpired as e:
         out, err, code, timed_out = e.stdout or b"", e.stderr or b"", None, True
+    capture: dict = {}
+    if capture_frames > 0:
+        capture = {"error": "the bundle has no game binary (scripts/pack-gpu-tests.sh)"}
+        if manifest.get("game"):
+            ppm = _pathlib.Path("/tmp/quat-capture.ppm")
+            cap_env = {k: v for k, v in env.items() if k not in ("QUAT_REQUIRE_GPU",
+                                                                  "QUAT_VALIDATION")}
+            cap_env.update(capture_env or {})
+            cap_env.update(QUAT_HEADLESS="1", QUAT_MAX_FRAMES=str(capture_frames),
+                           QUAT_SCREENSHOT=str(ppm), QUAT_NO_AUDIO="1")
+            cap_cmd = [str(root / manifest["game"])]
+            left = max(10, timeout_s - int(_time.monotonic() - started) - 30)
+            cap_started = _time.monotonic()
+            try:
+                r = _subprocess.run(cap_cmd, cwd=root, env=cap_env, capture_output=True,
+                                    timeout=left, check=False)
+                log = (r.stdout + r.stderr).decode(errors="replace")
+                capture = {"returncode": r.returncode, "timed_out": False}
+            except _subprocess.TimeoutExpired as e:
+                log = ((e.stdout or b"") + (e.stderr or b"")).decode(errors="replace")
+                capture = {"returncode": None, "timed_out": True}
+            lines = [ln for ln in log.splitlines() if "__unw_add_dynamic_fde" not in ln]
+            capture.update(
+                command=" ".join(f"{k}={v}" for k, v in sorted((capture_env or {}).items())),
+                frames=capture_frames,
+                log_tail="\n".join(lines[-60:]),
+                seconds=round(_time.monotonic() - cap_started, 1),
+                ppm=ppm.read_bytes() if ppm.is_file() else b"",
+            )
     return {
+        "capture": capture,
         "sha": manifest.get("sha"),
         "bundle_writable": bundle_writable,
         "command": " ".join(cmd),
@@ -280,7 +317,28 @@ def launch(args, bundle: pathlib.Path) -> dict:
                       restrict_modal_access=True, block_network=True,
                       serialized=True, name="run_suite")(run_suite)
     with modal.enable_output(), app.run():
-        return fn.remote(args.filter, not args.no_validation, args.timeout)
+        return fn.remote(args.filter, not args.no_validation, args.timeout,
+                         args.capture_frames, args.capture_env)
+
+
+def report_capture(capture: dict, out: str) -> int:
+    """Prints the headless capture's outcome and writes its PPM to `out`."""
+    if not capture:
+        return 0
+    print("=== headless capture (QUAT_HEADLESS=1) ===")
+    if "error" in capture:
+        print(f"capture error: {capture['error']}")
+        return 1
+    print(capture["log_tail"])
+    status = "timed out" if capture["timed_out"] else f"exit {capture['returncode']}"
+    print(f"capture: {capture['frames']} frames, {capture['command'] or '(defaults)'}: "
+          f"{status} in {capture['seconds']} s")
+    if not capture["ppm"]:
+        print("capture: no frame written")
+        return 1
+    pathlib.Path(out).write_bytes(capture["ppm"])
+    print(f"capture: {len(capture['ppm'])} bytes -> {out}")
+    return 0 if capture["returncode"] == 0 and not capture["timed_out"] else 1
 
 
 def report(result: dict) -> int:
@@ -350,7 +408,9 @@ def main(argv: list[str]) -> int:
     except guard.GuardError as e:
         print(f"gpu_tests: {e}", file=sys.stderr)
         return 2
-    status = report(launch(args, bundle))
+    result = launch(args, bundle)
+    status = report(result)
+    status = report_capture(result.get("capture", {}), args.capture_out) or status
     leftovers = apps_still_running()
     if leftovers:
         print(f"WARNING: Modal apps still running: {leftovers}", file=sys.stderr)

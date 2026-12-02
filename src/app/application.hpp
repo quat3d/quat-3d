@@ -43,6 +43,7 @@
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/rhi/shader_hot_reload.hpp"
+#include "engine/rhi/present_target.hpp"
 #include "engine/rhi/swapchain.hpp"
 #include "engine/scene/scene.hpp"
 #ifdef ENGINE_EDITOR
@@ -130,7 +131,11 @@ private:
     Platform                   platform_;
     engine::rhi::Device        device_;
     engine::rhi::GpuAllocator  allocator_;
-    engine::rhi::Swapchain     swapchain_;
+    // The window's swapchain, or the offscreen ring of headless present mode
+    // (QUAT_HEADLESS=1, present_mode.hpp). Declared after the allocator its
+    // offscreen images come from.
+    std::unique_ptr<engine::rhi::PresentTarget> present_target_;
+    engine::rhi::Swapchain* window_swapchain_ = nullptr; // present_target_, when a window
     engine::rhi::PipelineCache pipeline_cache_;
     std::string                shader_dir_;
     // R2: rebuilds pipelines when assets/shaders changes (null when off).

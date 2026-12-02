@@ -23,7 +23,7 @@
 #include <vulkan/vulkan.h>
 
 #include "app/surface_health.hpp"
-#include "engine/rhi/swapchain.hpp"
+#include "engine/rhi/present_target.hpp"
 
 namespace quat::app {
 
