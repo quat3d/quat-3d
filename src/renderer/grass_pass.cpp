@@ -42,70 +42,85 @@ constexpr VkDeviceSize kParamsBytes = sizeof(GrassParamsGpu);
 constexpr VkDeviceSize kArgsBytes = sizeof(GrassArgsGpu);
 constexpr VkDeviceSize kBladeBytes = sizeof(GrassBladeGpu);
 
-// grass_generate.slang set 0: params, blades, args, sampler, four height
-// tiles, the GBuffer albedo + depth (root tint), the tiles' edit paint
-// (G19.1 grass mask), the tiles' surface attributes and the rain-occlusion
-// map (R14.1 standing water).
-[[nodiscard]] std::array<rhi::DescriptorBinding, 19> generate_bindings() {
-    return {{
-        {0, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kCompute},
-        {0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kCompute},
-        {0, 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kCompute},
-        {0, 3, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kCompute},
-        {0, 4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 6, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 8, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 9, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 10, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 11, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 12, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 13, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 14, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 15, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 16, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 17, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 18, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-    }};
-}
+// The resources of each grass shader, bound by name: the slots come from the
+// shader's reflection (CLAUDE.md), so the C++ side never mirrors the
+// shader's binding order. Each enum indexes its request table and the slot
+// array in GrassPass::State.
+//
+// grass_generate.slang: params, blades, args, sampler, four height tiles,
+// the GBuffer albedo + depth (root tint), the tiles' edit paint (G19.1 grass
+// mask), the tiles' surface attributes and the rain-occlusion map (R14.1
+// standing water).
+enum GenerateSlot : std::size_t {
+    gn_params, gn_blades, gn_args, gn_sampler, gn_height0,
+    gn_albedo = gn_height0 + grass_max_height_tiles, gn_depth, gn_paint0,
+    gn_attr0 = gn_paint0 + grass_max_height_tiles,
+    gn_rain = gn_attr0 + grass_max_height_tiles, gn_count
+};
+constexpr std::array<rhi::BindingRequest, gn_count> kGenerateResources{{
+    {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_blades", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_args", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_height0", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_height1", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_height2", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_height3", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_albedo", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_depth", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_paint0", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_paint1", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_paint2", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_paint3", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_attr0", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_attr1", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_attr2", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_attr3", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_rain_occlusion", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+}};
 
-// grass_ground.slang set 0: params, sampler, four height tiles, GBuffer
-// depth, GBuffer albedo (storage, read-modify-write), the tiles' edit paint
-// and surface attributes, the rain-occlusion map.
-[[nodiscard]] std::array<rhi::DescriptorBinding, 17> ground_bindings() {
-    return {{
-        {0, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kCompute},
-        {0, 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kCompute},
-        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 6, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kCompute},
-        {0, 8, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 9, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 10, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 11, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 12, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 13, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 14, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 15, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-        {0, 16, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kCompute},
-    }};
-}
+// grass_ground.slang: params, sampler, four height tiles, GBuffer depth,
+// GBuffer albedo (storage, read-modify-write), the tiles' edit paint and
+// surface attributes, the rain-occlusion map.
+enum GroundSlot : std::size_t {
+    gd_params, gd_sampler, gd_height0, gd_depth = gd_height0 + grass_max_height_tiles, gd_albedo,
+    gd_paint0, gd_attr0 = gd_paint0 + grass_max_height_tiles,
+    gd_rain = gd_attr0 + grass_max_height_tiles, gd_count
+};
+constexpr std::array<rhi::BindingRequest, gd_count> kGroundResources{{
+    {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_height0", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_height1", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_height2", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_height3", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_depth", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_albedo", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {"g_paint0", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_paint1", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_paint2", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_paint3", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_attr0", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_attr1", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_attr2", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_attr3", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_rain_occlusion", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+}};
 
-// grass.slang set 0: params, blades, wind field texture + its sampler, last
-// frame's wind field (velocity).
-[[nodiscard]] std::array<rhi::DescriptorBinding, 5> draw_bindings() {
-    return {{
-        {0, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kDrawStages},
-        {0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT},
-        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_VERTEX_BIT},
-        {0, 3, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT},
-        {0, 4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_VERTEX_BIT},
-    }};
-}
+// grass.slang: params, blades, wind field texture + its sampler, last
+// frame's wind field (velocity). Only the params reach the fragment stage.
+enum DrawSlot : std::size_t {
+    dr_params, dr_blades, dr_wind, dr_wind_sampler, dr_wind_prev, dr_count
+};
+constexpr std::array<rhi::BindingRequest, dr_count> kDrawResources{{
+    {"g_params", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_blades", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_wind", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_wind_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_wind_prev", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+}};
+
+static_assert(grass_max_height_tiles == 4, "the request tables name four tiles");
 
 // Strip of `segments` levels (2 * segments + 1 vertices) as a triangle list.
 void append_strip(std::vector<std::uint32_t>& out, std::uint32_t segments) {
@@ -230,28 +245,35 @@ std::expected<void, core::Error> GrassPass::create_pipelines(rhi::PipelineCache&
                                                              const std::string& dir) {
     State& s = *state_;
     const rhi::Device& device = *s.device;
-    const auto make_layout = [&](std::span<const rhi::DescriptorBinding> bindings,
-                                 rhi::DescriptorSetLayout& out) -> std::expected<void, core::Error> {
-        auto layout = rhi::DescriptorSetLayout::create(device, s.fns, bindings);
-        if (!layout) return std::unexpected(layout.error());
-        out = std::move(*layout);
+    // Builds `layout` from `shader`'s reflection of `requests` (each visible
+    // to `stages`) and records each resource's slot.
+    const auto make_layout = [&](const rhi::LoadedShader& shader, const char* name,
+                                 std::span<const rhi::BindingRequest> requests,
+                                 VkShaderStageFlags stages, rhi::DescriptorSetLayout& layout,
+                                 std::span<std::uint32_t> slots,
+                                 std::uint32_t all_stage_slot) -> std::expected<void, core::Error> {
+        auto bindings = rhi::reflected_bindings(shader.reflection, requests, stages);
+        if (!bindings) {
+            return fail(std::string("grass pass (") + name + "): " + bindings.error().message);
+        }
+        if (all_stage_slot < bindings->size()) (*bindings)[all_stage_slot].stages = kDrawStages;
+        for (std::size_t i = 0; i < slots.size(); ++i) slots[i] = (*bindings)[i].binding;
+        auto created = rhi::DescriptorSetLayout::create(device, s.fns, *bindings);
+        if (!created) return std::unexpected(created.error());
+        layout = std::move(*created);
         return {};
     };
-    const auto gen_bindings = generate_bindings();
-    if (auto r = make_layout(gen_bindings, s.generate_layout); !r) return r;
-    const auto gnd_bindings = ground_bindings();
-    if (auto r = make_layout(gnd_bindings, s.ground_layout); !r) return r;
-    const auto drw_bindings = draw_bindings();
-    if (auto r = make_layout(drw_bindings, s.draw_layout); !r) return r;
+    constexpr std::uint32_t kNone = ~0U;
+    static_assert(std::tuple_size_v<decltype(s.generate_slots)> == gn_count);
+    static_assert(std::tuple_size_v<decltype(s.ground_slots)> == gd_count);
+    static_assert(std::tuple_size_v<decltype(s.draw_slots)> == dr_count);
 
-    const auto compute = [&](const std::string& file, const char* entry,
+    const auto compute = [&](const rhi::LoadedShader* shader, const char* entry,
                              const rhi::DescriptorSetLayout& layout,
                              rhi::ManagedPipeline& out) -> std::expected<void, core::Error> {
-        auto shader = cache.load(dir + "/" + file);
-        if (!shader) return std::unexpected(shader.error());
         const VkDescriptorSetLayout set = layout.handle();
         rhi::ComputePipeline::CreateInfo ci{};
-        ci.shader = *shader;
+        ci.shader = shader;
         if (entry != nullptr) ci.entry = entry;
         ci.set_layouts = {&set, 1};
         auto pipeline = cache.create_compute_pipeline(ci);
@@ -259,8 +281,30 @@ std::expected<void, core::Error> GrassPass::create_pipelines(rhi::PipelineCache&
         out = std::move(*pipeline);
         return {};
     };
-    if (auto r = compute("grass_generate.spv", nullptr, s.generate_layout, s.generate); !r) return r;
-    if (auto r = compute("grass_generate.spv", "finalize_main", s.generate_layout, s.finalize); !r) {
+    auto generate_shader = cache.load(dir + "/grass_generate.spv");
+    if (!generate_shader) return std::unexpected(generate_shader.error());
+    if (auto r = make_layout(**generate_shader, "grass_generate", kGenerateResources, kCompute,
+                             s.generate_layout, s.generate_slots, kNone);
+        !r) {
+        return r;
+    }
+    auto ground_shader = cache.load(dir + "/grass_ground.spv");
+    if (!ground_shader) return std::unexpected(ground_shader.error());
+    if (auto r = make_layout(**ground_shader, "grass_ground", kGroundResources, kCompute,
+                             s.ground_layout, s.ground_slots, kNone);
+        !r) {
+        return r;
+    }
+    auto draw_shader = cache.load(dir + "/grass.spv");
+    if (!draw_shader) return std::unexpected(draw_shader.error());
+    if (auto r = make_layout(**draw_shader, "grass", kDrawResources, VK_SHADER_STAGE_VERTEX_BIT,
+                             s.draw_layout, s.draw_slots, dr_params);
+        !r) {
+        return r;
+    }
+
+    if (auto r = compute(*generate_shader, nullptr, s.generate_layout, s.generate); !r) return r;
+    if (auto r = compute(*generate_shader, "finalize_main", s.generate_layout, s.finalize); !r) {
         return r;
     }
     // The ground cover writes the GBuffer albedo as a storage image. RGBA8
@@ -275,12 +319,10 @@ std::expected<void, core::Error> GrassPass::create_pipelines(rhi::PipelineCache&
     if (!s.ground_cover_supported) {
         std::fprintf(stderr, "[warn] grass: the GBuffer albedo format has no storage support; "
                              "ground cover disabled\n");
-    } else if (auto r = compute("grass_ground.spv", nullptr, s.ground_layout, s.ground); !r) {
+    } else if (auto r = compute(*ground_shader, nullptr, s.ground_layout, s.ground); !r) {
         return r;
     }
 
-    auto draw_shader = cache.load(dir + "/grass.spv");
-    if (!draw_shader) return std::unexpected(draw_shader.error());
     const VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GrassDrawPush)};
     const VkDescriptorSetLayout draw_set = s.draw_layout.handle();
     rhi::GraphicsPipeline::CreateInfo gi{};
@@ -366,43 +408,47 @@ GrassPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_index,
     const VkDeviceAddress blades_addr = rhi::buffer_device_address(vk, slot.blades);
     const VkDeviceSize blades_bytes = static_cast<VkDeviceSize>(slot.blade_capacity) * kBladeBytes;
     constexpr VkImageLayout k_read = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    slot.generate_set.write_uniform_buffer(0, params_addr, kParamsBytes);
-    slot.generate_set.write_storage_buffer(1, blades_addr, blades_bytes);
-    slot.generate_set.write_storage_buffer(2, rhi::buffer_device_address(vk, slot.args), kArgsBytes);
-    slot.generate_set.write_sampler(3, s.sampler.handle());
-    slot.ground_set.write_uniform_buffer(0, params_addr, kParamsBytes);
-    slot.ground_set.write_sampler(1, s.sampler.handle());
+    const auto& gn = s.generate_slots;
+    const auto& gd = s.ground_slots;
+    const auto& dr = s.draw_slots;
+    slot.generate_set.write_uniform_buffer(gn[gn_params], params_addr, kParamsBytes);
+    slot.generate_set.write_storage_buffer(gn[gn_blades], blades_addr, blades_bytes);
+    slot.generate_set.write_storage_buffer(gn[gn_args], rhi::buffer_device_address(vk, slot.args),
+                                           kArgsBytes);
+    slot.generate_set.write_sampler(gn[gn_sampler], s.sampler.handle());
+    slot.ground_set.write_uniform_buffer(gd[gd_params], params_addr, kParamsBytes);
+    slot.ground_set.write_sampler(gd[gd_sampler], s.sampler.handle());
     for (std::uint32_t k = 0; k < grass_max_height_tiles; ++k) {
         const VkImageView view = k < tiles.size() ? tiles[k].view : s.flat_height_view.handle();
-        slot.generate_set.write_sampled_image(4 + k, view, k_read);
-        slot.ground_set.write_sampled_image(2 + k, view, k_read);
+        slot.generate_set.write_sampled_image(gn[gn_height0 + k], view, k_read);
+        slot.ground_set.write_sampled_image(gd[gd_height0 + k], view, k_read);
         const VkImageView paint = k < tiles.size() && tiles[k].paint != VK_NULL_HANDLE
                                       ? tiles[k].paint
                                       : s.unpainted_view.handle();
-        slot.generate_set.write_sampled_image(10 + k, paint, k_read);
-        slot.ground_set.write_sampled_image(8 + k, paint, k_read);
+        slot.generate_set.write_sampled_image(gn[gn_paint0 + k], paint, k_read);
+        slot.ground_set.write_sampled_image(gd[gd_paint0 + k], paint, k_read);
         const VkImageView attributes = k < tiles.size() && tiles[k].attributes != VK_NULL_HANDLE
                                            ? tiles[k].attributes
                                            : s.flat_dry_view.handle();
-        slot.generate_set.write_sampled_image(14 + k, attributes, k_read);
-        slot.ground_set.write_sampled_image(12 + k, attributes, k_read);
+        slot.generate_set.write_sampled_image(gn[gn_attr0 + k], attributes, k_read);
+        slot.ground_set.write_sampled_image(gd[gd_attr0 + k], attributes, k_read);
     }
     // Without a rain-occlusion map (water.y = 0) a stand-in (never read).
     const rhi::ResourceHandle rain_map = frame.rain_occlusion;
     if (!rain_map.valid()) {
-        slot.generate_set.write_sampled_image(18, s.flat_height_view.handle(), k_read);
-        slot.ground_set.write_sampled_image(16, s.flat_height_view.handle(), k_read);
+        slot.generate_set.write_sampled_image(gn[gn_rain], s.flat_height_view.handle(), k_read);
+        slot.ground_set.write_sampled_image(gd[gd_rain], s.flat_height_view.handle(), k_read);
     }
     if (gbuffer == nullptr) { // no root tint (look.w = 0): stand-ins
-        slot.generate_set.write_sampled_image(8, s.no_albedo_view.handle(), k_read);
-        slot.generate_set.write_sampled_image(9, s.flat_height_view.handle(), k_read);
+        slot.generate_set.write_sampled_image(gn[gn_albedo], s.no_albedo_view.handle(), k_read);
+        slot.generate_set.write_sampled_image(gn[gn_depth], s.flat_height_view.handle(), k_read);
     }
-    slot.draw_set.write_uniform_buffer(0, params_addr, kParamsBytes);
-    slot.draw_set.write_storage_buffer(1, blades_addr, blades_bytes);
-    slot.draw_set.write_sampler(3, s.sampler.handle());
+    slot.draw_set.write_uniform_buffer(dr[dr_params], params_addr, kParamsBytes);
+    slot.draw_set.write_storage_buffer(dr[dr_blades], blades_addr, blades_bytes);
+    slot.draw_set.write_sampler(dr[dr_wind_sampler], s.sampler.handle());
     if (!frame.wind.valid()) {
-        slot.draw_set.write_sampled_image(2, s.calm_wind_view.handle(), k_read);
-        slot.draw_set.write_sampled_image(4, s.calm_wind_view.handle(), k_read);
+        slot.draw_set.write_sampled_image(dr[dr_wind], s.calm_wind_view.handle(), k_read);
+        slot.draw_set.write_sampled_image(dr[dr_wind_prev], s.calm_wind_view.handle(), k_read);
     }
 
     GrassOutput out;
@@ -436,14 +482,15 @@ GrassPass::add_to_graph(rhi::RenderGraph& graph, std::uint32_t slot_index,
         .execute([state = &s, set = &slot.generate_set, groups, rain_map,
                   targets = gbuffer != nullptr ? std::optional<GBufferTargets>(*gbuffer)
                                                : std::nullopt](rhi::PassContext& ctx) {
+            const auto& sl = state->generate_slots;
             if (rain_map.valid()) {
-                set->write_sampled_image(18, ctx.resolve(rain_map).view,
+                set->write_sampled_image(sl[gn_rain], ctx.resolve(rain_map).view,
                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             if (targets) { // the transient views exist once the graph compiled
-                set->write_sampled_image(8, ctx.resolve(targets->albedo).view,
+                set->write_sampled_image(sl[gn_albedo], ctx.resolve(targets->albedo).view,
                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                set->write_sampled_image(9, ctx.resolve(targets->depth).view,
+                set->write_sampled_image(sl[gn_depth], ctx.resolve(targets->depth).view,
                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             const VkCommandBuffer cmd = ctx.cmd();
@@ -474,13 +521,15 @@ void GrassPass::add_ground_cover(rhi::RenderGraph& graph, Slot& slot, const GBuf
         .writes(t.albedo, rhi::ResourceUsage::storage_read_write)
         .execute([state = state_.get(), set = &slot.ground_set, t, groups,
                   rain_map](rhi::PassContext& ctx) {
+            const auto& sl = state->ground_slots;
             if (rain_map.valid()) {
-                set->write_sampled_image(16, ctx.resolve(rain_map).view,
+                set->write_sampled_image(sl[gd_rain], ctx.resolve(rain_map).view,
                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
-            set->write_sampled_image(6, ctx.resolve(t.depth).view,
+            set->write_sampled_image(sl[gd_depth], ctx.resolve(t.depth).view,
                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            set->write_storage_image(7, ctx.resolve(t.albedo).view, VK_IMAGE_LAYOUT_GENERAL);
+            set->write_storage_image(sl[gd_albedo], ctx.resolve(t.albedo).view,
+                                     VK_IMAGE_LAYOUT_GENERAL);
             const VkCommandBuffer cmd = ctx.cmd();
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, state->ground.handle());
             set->bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, state->ground.layout(), 0);
@@ -516,9 +565,10 @@ void GrassPass::add_draw(rhi::RenderGraph& graph, Slot& slot, const GBufferTarge
                   far_base = out.capacity.near](rhi::PassContext& ctx) {
             const VkCommandBuffer cmd = ctx.cmd();
             if (wind.valid()) { // the transient views exist once the graph compiled
-                set->write_sampled_image(2, ctx.resolve(wind).view,
+                const auto& sl = state->draw_slots;
+                set->write_sampled_image(sl[dr_wind], ctx.resolve(wind).view,
                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                set->write_sampled_image(4, ctx.resolve(wind_prev).view,
+                set->write_sampled_image(sl[dr_wind_prev], ctx.resolve(wind_prev).view,
                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             const auto color_attachment = [](VkImageView view) {
