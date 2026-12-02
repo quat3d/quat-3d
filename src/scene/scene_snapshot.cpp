@@ -48,17 +48,26 @@ void duplicate_one(entt::registry& r, entt::entity source, entt::entity copy) {
     }
 }
 
-// Every registered component, through its codec's snapshot hook.
-void copy_components(const entt::registry& from, entt::registry& to) {
+// Every registered component, through its codec's snapshot hook (or, for an
+// exact snapshot, its copy hook).
+void copy_components(const entt::registry& from, entt::registry& to, SnapshotMode mode) {
     const ComponentRegistry& components = component_registry();
-    for (std::size_t i = 0; i < components.size(); ++i) components.at(i).snapshot(from, to);
+    for (std::size_t i = 0; i < components.size(); ++i) {
+        const ComponentCodec& c = components.at(i);
+        if (mode == SnapshotMode::exact && c.copy) {
+            c.copy(from, to);
+        } else {
+            c.snapshot(from, to);
+        }
+    }
 }
 
 } // namespace
 
-SceneSnapshot capture_scene(const scene::Scene& scene) {
+SceneSnapshot capture_scene(const scene::Scene& scene, SnapshotMode mode) {
     const entt::registry& r = scene.registry();
     SceneSnapshot snap;
+    snap.mode = mode;
 
     // Every live entity, so even component-less ones survive the round trip,
     // created with the same identifiers in the snapshot's registry.
@@ -67,7 +76,7 @@ SceneSnapshot capture_scene(const scene::Scene& scene) {
         (void)snap.components.create(e);
     }
     copy_structure(r, snap.components);
-    copy_components(r, snap.components);
+    copy_components(r, snap.components, mode);
     snap.physics_settings = scene::physics_settings(r);
     return snap;
 }
@@ -85,7 +94,7 @@ void restore_scene(scene::Scene& scene, const SceneSnapshot& snapshot) {
         (void)r.create(e);
     }
     copy_structure(snapshot.components, r);
-    copy_components(snapshot.components, r);
+    copy_components(snapshot.components, r, snapshot.mode);
     scene::physics_settings_mut(r) = snapshot.physics_settings; // gravity set during play reverts
 }
 

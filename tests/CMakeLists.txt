@@ -210,6 +210,10 @@ if(Python3_Interpreter_FOUND)
     # look-target step runs them with QUAT_LOOKS_REQUIRE_DEPS=1).
     add_test(NAME look_targets
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/look_targets_test.py)
+    # Cook stamps record the quat-cook binary, so a model or terrain set cooked
+    # by another cooker build is cooked again (#376).
+    add_test(NAME fetch_polyhaven_stamps
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/fetch_polyhaven_test.py)
     # The CI screenshot rows (scripts/screenshots/*.json, #369): every row
     # file is valid and scripts/screenshot_rows.py selects as documented.
     # Discovers every tests/scripts/screenshot_rows*_test.py, so a test

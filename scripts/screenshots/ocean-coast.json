@@ -1,6 +1,7 @@
 {
   "order": 2400,
   "frames": 40,
+  "timeout": 600,
   "env": {
     "QUAT_NO_UI": "1",
     "QUAT_SCENE": "assets/scenes/ocean_coast.json",

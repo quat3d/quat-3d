@@ -1,5 +1,5 @@
 """The CI screenshot table as scripts/ci-screenshots.sh held it before the
-one-file-per-row layout (#369), frozen at master 8b7b2263 (after #322 moved
+one-file-per-row layout (#369), frozen at master 76025069 (after #322 moved
 the per-scene `case` checks into look targets): SCENE_TABLE, CAPTURE_CHECKS,
 the editor rule, SHARD_SCENES and HDRIS, copied verbatim. screenshot_rows_migration_test.py proves the
 row files reproduce it. Do not edit; delete it with that test (see there).
@@ -30,10 +30,12 @@ SCENE_TABLE = [
     "vista-haze-noon|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T13:30:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective: open ranges receding into blue haze at midday under a cumulus deck 1 km above the camera, valley mist",
     "vista-haze-sunset|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T21:05:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective at sunset: warm haze toward the sun, layered ridges, cumulus above",
     "ocean-afternoon|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1): a wind sea in the afternoon, sun glitter, a sea stack and a boulder",
-    "ocean-coast|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean_coast.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) meeting terrain: grassy slopes, cliffs and a beach over depth colour and surf",
+    "ocean-coast|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean_coast.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) meeting terrain: grassy slopes, cliffs and a beach over depth colour and surf",
     "ocean-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T19:30:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) at sunset: the glitter path to the low sun",
     "terrain-materials|40|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_materials.json|Terrain materials (R26.1): meadow valley floor, scree and rock flanks, snow above the snowline, dirt in wet gullies, side-lit to show the normal detail; GPU grass",
     "terrain-forest|30|SCENE_TIMEOUT=900 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_WINDOW_SIZE=960x540 QUAT_SCENE=assets/scenes/terrain_forest.json|Fir forest on forest-floor terrain (R26.1 + hashed alpha foliage R26.3)|assets/showcase/cinematic/assets.json",
+    "gi-room|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/gi_room.json|Global illumination (R15.1): a low sun through the skylight lights the red wall, whose bounced light tints the floor and the room red; corners the sky cannot see darken (probe volume + voxel tracer)",
+    "gi-room-off|40|QUAT_NO_UI=1 QUAT_SCENE=@OUT@/gi_room_off.json|gi-room with GI off (the same scene, gi.enabled false): the flat ambient GI replaces, for a GI-off vs GI-on comparison",
     "rain-third-person|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/rain_porch.json|Rain (R13.2): streaks, splashes and rippling puddles on the path; the roofed porch stays dry (rain-occlusion map)",
     "snowfall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/snowfall.json|Snowfall (R13.2): tumbling flakes and snow puffs; no snow under the porch roof",
     "storm-lightning|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/storm.json QUAT_STRIKE=30:3|Storm (R13.2): downpour in a gale, haze and far rain sheets, a lightning bolt and its flash (seed 3, frame 30)",
@@ -53,6 +55,7 @@ SCENE_TABLE = [
 
 CAPTURE_CHECKS = {
     "mountain-forest": "--near-white 0.35,0.33,0.66,0.52,0.015",
+    "gi-room": "--red-excess 0.10,0.72,0.28,0.85,10",
     "follow-wall": "--min-ground-luma 40",
     "season-spring": "--standing-water 0.0,0.80,0.36,0.98,0.25",
     "night": "--min-sky-low-luma 4",

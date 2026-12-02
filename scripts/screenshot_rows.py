@@ -28,6 +28,8 @@ name, which the published renders and look targets key on):
   caption  string, required: the row's description in results.tsv and the
            published index.
   env      object of string values: the scene's environment, in order.
+           @OUT@ in a value stands for the run's OUT_DIR (for a scene file
+           ci-screenshots.sh writes there, e.g. gi-room-off's).
   timeout  int > 0: seconds before the scene counts as hung (default
            SCENE_TIMEOUT, 300).
   assets   string: a scripts/fetch-polyhaven.py manifest; the row is skipped,

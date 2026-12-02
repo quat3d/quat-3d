@@ -45,6 +45,11 @@ With --near-white X0,Y0,X1,Y1,SHARE (fractions of the frame), at least SHARE
 of the region's pixels must be near-white and not sky-blue: lit or shaded snow
 (a scene whose peaks must keep their snow caps, issue #156).
 
+With --red-excess X0,Y0,X1,Y1,MIN (fractions of the frame, MIN in 8-bit
+levels), the region's mean red must exceed its mean green by at least MIN:
+a neutral surface tinted by a red one's bounced light (gi-room's floor next
+to its red wall, PR #285).
+
 With --standing-water X0,Y0,X1,Y1,SHARE (fractions of the frame), at least
 SHARE of the region's pixels must look like still water reflecting the sky
 (blue at least green, not dark) rather than grass or soil: a foreground
@@ -53,16 +58,21 @@ hold almost no near-black holes in bright surroundings: the specular of the
 water killed by occlusion meant for the dry ground (R14.1 review, B1).
 
 With --results RESULTS.TSV (ci-screenshots.sh's table: scene, status,
-seconds, description), the run as a whole: every row's status is "ok" or a
-skip for assets that were not fetched; a crashed, timed-out, imageless or
-bad capture fails, as does a scene named with --expect that has no row (the
-script stopped before reaching it) and an empty table.
+seconds, description and, optionally, the row's timeout in seconds), the run
+as a whole: every row's status is "ok" or a skip for assets that were not
+fetched; a crashed, timed-out, imageless or bad capture fails, as does a
+scene named with --expect that has no row (the script stopped before
+reaching it, or no shard reported it) and an empty table. An "ok" row that
+used at least SLOW_SHARE of its timeout passes with a warning on stdout
+("check_capture: slow: ..."): it is about to time out and drop its image
+(#355, ocean-coast at 292 s of 300 one run before it timed out).
 
 Usage: check_capture.py [--editor] [--min-ground-luma N] [--max-ground-luma N]
                         [--glow-box X0,Y0,X1,Y1 --min-glow-peak N --min-halo R
                          --max-glare F]
                         [--print-mean] [--min-mean-luma N] [--max-mean-luma N]
                         [--max-clipped F] [--near-white X0,Y0,X1,Y1,SHARE]
+                        [--red-excess X0,Y0,X1,Y1,MIN]
                         [--max-horizon-step N] [--standing-water X0,Y0,X1,Y1,SHARE]
                         INPUT.ppm
        check_capture.py --results RESULTS.TSV [--expect SCENE ...]
@@ -97,6 +107,7 @@ CLOUD_ROWS = 0.6          # --min-cloud-form: the top share of the rows searched
 CLOUD_MIN_LUMA = 110      # ...a cloud pixel is at least this bright
 CLOUD_MAX_CHROMA = 40     # ...and this grey (max - min channel)
 CLOUD_WINDOW = 9          # ...interior: a cloud pixel whose whole window is cloud
+SLOW_SHARE = 0.8          # --results: an ok row using this share of its timeout warns
 
 
 def largest_black_rectangle(width, height, data):
@@ -281,6 +292,32 @@ def parse_region(text):
     return v
 
 
+def parse_tint(text):
+    """x0, y0, x1, y1 fractions in 0..1 (x0 < x1, y0 < y1), then MIN in 0..255."""
+    try:
+        v = [float(t) for t in text.split(",")]
+    except ValueError:
+        v = []
+    if len(v) != 5 or not all(0.0 <= t <= 1.0 for t in v[:4]) or not 0.0 <= v[4] <= 255.0 \
+            or v[0] >= v[2] or v[1] >= v[3]:
+        raise argparse.ArgumentTypeError(f"expected X0,Y0,X1,Y1 fractions and MIN, got {text!r}")
+    return v
+
+
+def red_excess(width, height, data, region):
+    """Mean red minus mean green over the region (8-bit levels)."""
+    x0, y0, x1, y1 = (int(region[0] * width), int(region[1] * height),
+                      int(region[2] * width), int(region[3] * height))
+    red = green = total = 0
+    for y in range(y0, y1):
+        row = y * width * 3
+        for x in range(x0, x1):
+            red += data[row + 3 * x]
+            green += data[row + 3 * x + 1]
+            total += 1
+    return (red - green) / total if total else 0.0
+
+
 def near_white_share(width, height, data, region):
     """Share of the region's pixels that are near-white (snow), not sky."""
     x0, y0, x1, y1 = (int(region[0] * width), int(region[1] * height),
@@ -435,7 +472,7 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
           max_ground_luma=None, glow_box=None, min_glow_peak=None, min_halo=None,
           min_mean_luma=None, max_mean_luma=None, max_glare=None, near_white=None,
           max_horizon_step=None, max_blue_sky_share=None, min_sky_low_luma=None,
-          min_cloud_form=None, standing_water=None):
+          min_cloud_form=None, red_excess_region=None, standing_water=None):
     area, box = largest_black_rectangle(width, height, data)
     if area > MAX_BLACK_SHARE * width * height:
         x0, y0, x1, y1 = box
@@ -504,6 +541,11 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
         if share < near_white[4]:
             return (f"only {100.0 * share:.1f}% near-white pixels in region "
                     f"{near_white[:4]} (want >= {100.0 * near_white[4]:.1f}%): snow missing?")
+    if red_excess_region is not None:
+        excess = red_excess(width, height, data, red_excess_region)
+        if excess < red_excess_region[4]:
+            return (f"region {red_excess_region[:4]} red exceeds green by {excess:.1f} levels "
+                    f"(want >= {red_excess_region[4]:g}): no colour bleed?")
     if standing_water is not None:
         share = standing_water_share(width, height, data, standing_water)
         if share < standing_water[4]:
@@ -544,6 +586,25 @@ def check_results(lines, expected=()):
     return failures
 
 
+def slow_results(lines, share=SLOW_SHARE):
+    """Warnings for "ok" rows that used at least `share` of their timeout (the
+    optional fifth column; rows without it are not checked)."""
+    warnings = []
+    for line in lines:
+        fields = line.rstrip("\n").split("\t")
+        if len(fields) < 5 or fields[1] != "ok":
+            continue
+        try:
+            seconds, timeout = float(fields[2]), float(fields[4])
+        except ValueError:
+            continue
+        if timeout > 0 and seconds >= share * timeout:
+            warnings.append(f"{fields[0]}: {fields[2]} s of its {fields[4]} s timeout "
+                            f"({seconds / timeout:.0%}); raise its SCENE_TIMEOUT "
+                            f"before it times out and drops its image")
+    return warnings
+
+
 def main_results(path, expected):
     try:
         with open(path, encoding="utf-8") as f:
@@ -551,6 +612,8 @@ def main_results(path, expected):
     except OSError as e:
         print(f"check_capture: {e}", file=sys.stderr)
         return 2
+    for warning in slow_results(lines):
+        print(f"check_capture: slow: {warning}")
     failures = check_results(lines, expected)
     for failure in failures:
         print(f"check_capture: {failure}", file=sys.stderr)
@@ -600,6 +663,8 @@ def main():
                              "self-shadowed form) is below this: flat clouds")
     parser.add_argument("--near-white", type=parse_region, metavar="X0,Y0,X1,Y1,SHARE",
                         help="region (fractions) that must hold at least SHARE near-white pixels")
+    parser.add_argument("--red-excess", type=parse_tint, metavar="X0,Y0,X1,Y1,MIN",
+                        help="region (fractions) whose mean red exceeds its mean green by MIN")
     parser.add_argument("--standing-water", type=parse_region, metavar="X0,Y0,X1,Y1,SHARE",
                         help="region (fractions) that must hold at least SHARE still-water pixels")
     parser.add_argument("input")
@@ -625,8 +690,9 @@ def main():
     reason = check(width, height, data, args.editor, args.min_ground_luma, args.max_clipped,
                    args.max_ground_luma, glow_box, args.min_glow_peak, args.min_halo,
                    args.min_mean_luma, args.max_mean_luma, args.max_glare, args.near_white,
-                   args.max_horizon_step, args.max_blue_sky_share, args.min_sky_low_luma,
-                   args.min_cloud_form, args.standing_water)
+                   args.max_horizon_step, max_blue_sky_share=args.max_blue_sky_share,
+                   min_sky_low_luma=args.min_sky_low_luma, min_cloud_form=args.min_cloud_form,
+                   red_excess_region=args.red_excess, standing_water=args.standing_water)
     if reason is not None:
         print(f"check_capture: {args.input}: {reason}", file=sys.stderr)
         return 1

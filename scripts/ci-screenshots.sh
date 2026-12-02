@@ -17,7 +17,9 @@
 #                    except editor scenes: their UI text must stay readable)
 #   <scene>.log      the scene's stdout + stderr
 #   results.tsv      scene, status (ok / crashed (exit N) / timed out / no image),
-#                    seconds, description — read by ci-publish-screenshots.sh
+#                    seconds, description, the row's timeout in seconds — read
+#                    by check_capture.py --results (which warns about ok rows
+#                    near their timeout, #355) and ci-publish-screenshots.sh
 #   summary.md       the results table, with the log tail of every failure
 # summary.md is also appended to $GITHUB_STEP_SUMMARY when set. Exits 1 when
 # any scene failed.
@@ -133,14 +135,27 @@ summary="$OUT/summary.md"
 failures=""
 failed=0
 
+# gi-room-off's scene: gi_room.json with GI off. A row's env value may name
+# OUT_DIR as @OUT@ (scripts/screenshot_rows.py), for scenes written here.
+listed="$(rows_py list)" || die "invalid screenshot rows (scripts/screenshots/)"
+if grep -qx gi-room-off <<<"$listed"; then
+  python3 - "$ROOT/assets/scenes/gi_room.json" "$OUT/gi_room_off.json" <<'PY' || die "gi_room_off.json"
+import json, sys
+scene = json.load(open(sys.argv[1]))
+scene["render_settings"]["gi"]["enabled"] = False
+json.dump(scene, open(sys.argv[2], "w"), indent=2)
+PY
+fi
+
 # scripts/screenshot_rows.py rows: name|frames|timeout|editor|checks|env|
 # assets|caption, the selected rows in table order.
 while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env manifest description; do
   [ -n "$name" ] || continue
+  scene_env=${scene_env//@OUT@/$OUT}
   if [ -n "$manifest" ] &&
      ! python3 "$ROOT/scripts/fetch-polyhaven.py" --check "$ROOT/$manifest" >"$OUT/$name.log" 2>&1; then
     echo "::warning title=Screenshot $name skipped::assets of $manifest not fetched (scripts/fetch-polyhaven.py)"
-    printf '%s\t%s\t%s\t%s\n' "$name" "skipped (assets not fetched)" 0 "$description" >>"$results"
+    printf '%s\t%s\t%s\t%s\t\n' "$name" "skipped (assets not fetched)" 0 "$description" >>"$results"
     echo "| \`$name\` | skipped: assets not fetched | 0 s | \`$scene_env\` |" >>"$summary"
     continue
   fi
@@ -205,7 +220,7 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
   if grep -q '^\[warn\] non-finite' "$log"; then
     echo "::warning title=Non-finite values in $name::$(grep -m1 '^\[warn\] non-finite' "$log")"
   fi
-  printf '%s\t%s\t%s\t%s\n' "$name" "$status" "$elapsed" "$description" >>"$results"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$status" "$elapsed" "$description" "$row_timeout" >>"$results"
   if [ "$status" != "ok" ]; then
     failed=1
     echo "::error title=Screenshot $name::$status after ${elapsed} s (log: $name.log)"

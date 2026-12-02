@@ -480,6 +480,23 @@ JSON-RPC over loopback TCP to the engine.
   interface with pluggable tracers: probe volume (tier 0), compute SDF tracer
   à la AMD Brixelizer GI (tier 1, runs on macOS), `VK_KHR_ray_query` tracer +
   denoiser on RT GPUs (tier 2), ReSTIR / path tracing long-term. Needs R12.
+  - [x] **R15.1 Tier 0: probe volume + voxel tracer.** The tracer-agnostic
+    radiance-cache interface (`RadianceTracer`, Slang `IRadianceCache`), a
+    DDGI probe volume (camera-centred, scrolling, up to 3 cascades,
+    relocation and classification, amortised updates) and the tier-0 voxel
+    tracer (compute voxelisation of meshes, instances, skinned meshes and
+    terrain tiles; 3D-DDA through the voxel cascade; terrain march beyond).
+    GI replaces the IBL / flat diffuse irradiance and normalises the
+    environment's specular; `gi` render settings + MCP; `gi-room` CI scene.
+    Off by default.
+  - [ ] **R15.2 Tier-0 follow-ups.** Toroidal voxel-volume scrolling (only
+    the entering slab re-voxelises; #344). Terrain albedo from the material
+    layers (today a constant). GI for transparents, particles, fog and the
+    ocean (they read the IBL irradiance, and their environment specular is
+    not normalised). Cloud shadows on the sun at ray hits. A sky-visibility
+    estimate for ray hits beyond every cascade level's probes (their bounce
+    is the open sky today). Real-GPU timings (desktop, Apple silicon) and
+    any budget work they call for.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*

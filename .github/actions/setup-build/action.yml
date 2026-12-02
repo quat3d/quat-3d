@@ -59,7 +59,7 @@ inputs:
 
 outputs:
   cache-key:
-    description: Key to save the vcpkg binary cache under (per run).
+    description: Key to save the vcpkg binary cache under (per run attempt).
     value: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
 runs:
@@ -500,16 +500,20 @@ runs:
           ~/vcpkg/downloads/cmake-*.zip
         key: ${{ steps.vcpkg-cmake-cache.outputs.cache-primary-key }}
 
-    # Cache entries are immutable, so every run saves under its own key and
-    # restores the newest one with the same prefix: a partial dependency build
-    # (a failed run) is kept and completed next time.
+    # Cache entries are immutable, so every run attempt saves under its own
+    # key and restores the newest one with the same prefix: a partial
+    # dependency build (a failed or timed-out attempt) is kept and completed by
+    # the next attempt, which saves its own progress in turn (#360: per run,
+    # attempt 2's extra ports hit "cache already exists"). Caches are scoped to
+    # the run's ref and the default branch, so a merge-queue run sees only
+    # master's.
     - name: Restore vcpkg binary cache
       id: vcpkg-cache
       if: inputs.toolchain != 'false'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/.vcpkg-archives
-        key: vcpkg-${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'windows' || 'macos' }}-${{ inputs.vcpkg-commit }}-${{ hashFiles('vcpkg.json', 'triplets/**', 'ports/**') }}-${{ github.run_id }}
+        key: vcpkg-${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'windows' || 'macos' }}-${{ inputs.vcpkg-commit }}-${{ hashFiles('vcpkg.json', 'triplets/**', 'ports/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
           vcpkg-${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'windows' || 'macos' }}-${{ inputs.vcpkg-commit }}-${{ hashFiles('vcpkg.json', 'triplets/**', 'ports/**') }}-
           vcpkg-${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'windows' || 'macos' }}-${{ inputs.vcpkg-commit }}-

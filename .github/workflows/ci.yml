@@ -161,15 +161,23 @@ jobs:
   # compete for the cache service's rate limit. linux-tests compiles the
   # game's code a second time on the full tier (in parallel; a build tree
   # artifact for the tests would be gigabytes of objects).
-  # Every job that builds, tests or renders has the Windows and macOS
-  # ceiling (180 min): a job killed by its timeout reads "cancelled" and
-  # silently drops a PR from the merge queue (#181, #272).
+  # Job timeouts (#360) are about twice each job's p95 duration over recent
+  # green runs (docs/DEVELOPMENT.md, "What runs when", has the numbers), so
+  # a hung job fails within the hour or two instead of holding a runner and
+  # a merge-queue group for GitHub's 3 h limit (#323's no-editor build). A
+  # timeout reads "cancelled" and drops the PR from the queue (#181, #272),
+  # so re-measure before tightening further, and raise a limit with the
+  # job's p95 when a job grows. Jobs that build the vcpkg ports also fit a
+  # cold dependency build (a vcpkg.json or baseline change): a merge-queue
+  # run restores only master's cache, so it builds them cold whatever the
+  # PR's own runs saved. Re-running a timed-out job continues from the
+  # partial cache its attempt saved, but only within the same run.
   linux-build:
     name: ${{ needs.changes.outputs.full != 'false' && 'Linux build (game for the screenshots)' || 'Linux build + tests' }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 70   # p95 14 min (full tier), 26 min (PR: build + tests + no-editor); cold vcpkg +24
     # Builds and runs code from the PR: read-only token, not persisted in the
     # checkout. Publishing screenshots happens in publish-screenshots below.
     permissions:
@@ -299,8 +307,10 @@ jobs:
       # CC0 Poly Haven assets of the showcase scenes (assets/showcase/*/assets.json),
       # downloaded and cooked with this build's quat-cook. Two caches: the
       # downloads (keyed on the manifests, which pin each asset's content, and
-      # the fetch script) and the cooked GLBs (also keyed on the cooker
-      # sources), so a cooker change re-cooks without re-downloading ~560 MB.
+      # the fetch script) and the cooked GLBs and terrain sets (keyed on the
+      # manifests, the fetch script and the SHA-256 of this build's quat-cook,
+      # which every cook stamp also records, #376), so a cooker change
+      # re-cooks without re-downloading ~560 MB.
       # Most runs only verify checksums. A Poly Haven outage or a slow cook
       # does not fail the job (continue-on-error, timeout): ci-screenshots.sh
       # then skips the scenes whose assets are missing. This job saves the
@@ -321,6 +331,20 @@ jobs:
             assets/hdri/polyhaven
           key: showcase-downloads-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}
 
+      # The cooked-model cache is keyed on the quat-cook binary itself (#376;
+      # scripts/fetch-polyhaven.py records the same hash in every cook stamp).
+      - name: Cooker fingerprint
+        id: cooker
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
+        run: |
+          set -o pipefail
+          h="$(sha256sum build/release/quat-cook | cut -d' ' -f1)"
+          if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=Cooker fingerprint::cannot hash build/release/quat-cook"
+            exit 1
+          fi
+          echo "sha256=$h" >> "$GITHUB_OUTPUT"
+
       - name: Restore showcase cooked models
         id: showcase-cooked
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
@@ -330,7 +354,7 @@ jobs:
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
             assets/terrain/sets
-          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'src/cook/**', 'include/engine/cook/**', 'tools/quat-cook/**') }}
+          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}-${{ steps.cooker.outputs.sha256 }}
 
       - name: Fetch showcase assets
         id: showcase-fetch
@@ -341,6 +365,22 @@ jobs:
           for manifest in assets/showcase/*/assets.json assets/terrain/layers.json; do
             python3 scripts/fetch-polyhaven.py "$manifest" --cook-with build/release/quat-cook
           done
+
+      # Cache hits and misses of the cooked models in the job summary: a miss
+      # means the quat-cook binary changed (a cooker change, or toolchain
+      # drift from an apt or runner-image update, #376) and cost a re-cook.
+      - name: Showcase cooked-model cache summary
+        if: ${{ !cancelled() && steps.cooker.outcome == 'success' }}
+        env:
+          KEY: ${{ steps.showcase-cooked.outputs.cache-primary-key }}
+          HIT: ${{ steps.showcase-cooked.outputs.cache-hit }}
+          FETCH: ${{ steps.showcase-fetch.outcome }}
+        run: |
+          {
+            echo "### Showcase cooked models"
+            echo
+            echo "Key \`$KEY\`: $([ "$HIT" = true ] && echo "cache hit" || echo "cache miss, re-cooked (fetch: $FETCH)")."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # The cooked terrain sets meet their albedo calibration (issue #156;
       # tests/scene/terrain_layer_sets_test.cpp skips without the sets, so it
@@ -364,6 +404,14 @@ jobs:
             assets/hdri/polyhaven
           key: ${{ steps.showcase-downloads.outputs.cache-primary-key }}
 
+      # Saved on pull-request and merge-queue runs too, unlike the pinned tool
+      # caches (#349), which every job fetches for itself: linux-tests and the
+      # screenshot shards restore, in the same run, what this job saves, so a
+      # cooker change cooks (and, on a downloads miss, fetches ~560 MB from
+      # Poly Haven) once per run instead of once per job (#377). The cost is
+      # bounded: a save happens only on a miss, i.e. when the quat-cook binary
+      # or the manifests change, and a PR-scoped entry is evicted after 7 days
+      # unused or first under the 10 GB cap (LRU).
       - name: Save showcase cooked models
         if: ${{ !cancelled() && steps.showcase-fetch.outcome == 'success' && steps.showcase-cooked.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -393,7 +441,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 65   # p95 31 min; cold vcpkg measured 34 min
     permissions:
       contents: read
     env:
@@ -467,6 +515,20 @@ jobs:
             assets/hdri/polyhaven
           key: showcase-downloads-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}
 
+      # The cooked-model cache is keyed on the quat-cook binary itself (#376;
+      # scripts/fetch-polyhaven.py records the same hash in every cook stamp).
+      - name: Cooker fingerprint
+        id: cooker
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          h="$(sha256sum build/release/quat-cook | cut -d' ' -f1)"
+          if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=Cooker fingerprint::cannot hash build/release/quat-cook"
+            exit 1
+          fi
+          echo "sha256=$h" >> "$GITHUB_OUTPUT"
+
       - name: Restore showcase cooked models
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -475,7 +537,7 @@ jobs:
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
             assets/terrain/sets
-          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'src/cook/**', 'include/engine/cook/**', 'tools/quat-cook/**') }}
+          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}-${{ steps.cooker.outputs.sha256 }}
 
       - name: Fetch showcase assets
         id: showcase-fetch
@@ -515,7 +577,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 65   # p95 27 min; cold vcpkg +24
     permissions:
       contents: read
     steps:
@@ -610,7 +672,7 @@ jobs:
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: ${{ matrix.shard == '1/1' && 135 || 75 }}   # p95: one shard 65 min, each of three 36 min
     permissions:
       contents: read
     strategy:
@@ -657,6 +719,19 @@ jobs:
             assets/hdri/polyhaven
           key: showcase-downloads-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}
 
+      # The cooked-model cache is keyed on the quat-cook binary itself (#376;
+      # scripts/fetch-polyhaven.py records the same hash in every cook stamp).
+      - name: Cooker fingerprint
+        id: cooker
+        run: |
+          set -o pipefail
+          h="$(sha256sum build/release/quat-cook | cut -d' ' -f1)"
+          if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=Cooker fingerprint::cannot hash build/release/quat-cook"
+            exit 1
+          fi
+          echo "sha256=$h" >> "$GITHUB_OUTPUT"
+
       - name: Restore showcase cooked models
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -664,7 +739,7 @@ jobs:
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
             assets/terrain/sets
-          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'src/cook/**', 'include/engine/cook/**', 'tools/quat-cook/**') }}
+          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}-${{ steps.cooker.outputs.sha256 }}
 
       - name: Fetch showcase assets
         continue-on-error: true
@@ -775,7 +850,8 @@ jobs:
   # (scripts/check_capture.py, run per scene by ci-screenshots.sh: an
   # exact-black block from a NaN/Inf, an editor capture without the UI). So
   # does a scene with no row (a shard that stopped or never ran), or no rows
-  # at all. Runs whatever the shards' result, so their partial work is still
+  # at all; an ok scene that used 80 % of its timeout warns (#355). Both are
+  # listed in the job summary. Runs whatever the shards' result, so their partial work is still
   # merged and published.
   linux-screenshots:
     name: Linux screenshots (merge + capture checks)
@@ -844,14 +920,35 @@ jobs:
             echo "::error title=Capture checks::no results from any screenshot shard (they stopped before rendering)"
             exit 1
           fi
+          # A row that is ok but near its timeout warns (#355: ocean-coast
+          # took 292 s of 300 one master run before it timed out); a failed or
+          # missing row fails. Both are listed in the job summary.
+          status=0
           # shellcheck disable=SC2046 # one word per scene name
-          if ! python3 scripts/check_capture.py --results screenshots/results.tsv \
-                 --expect $(scripts/ci-screenshots.sh --list) 2> "$RUNNER_TEMP/capture-checks.txt"; then
-            sed 's/^check_capture: //' "$RUNNER_TEMP/capture-checks.txt" | while IFS= read -r line; do
-              echo "::error title=Capture failed::$line"
-            done
-            exit 1
-          fi
+          python3 scripts/check_capture.py --results screenshots/results.tsv \
+            --expect $(scripts/ci-screenshots.sh --list) \
+            > "$RUNNER_TEMP/capture-slow.txt" 2> "$RUNNER_TEMP/capture-checks.txt" || status=1
+          sed -n 's/^check_capture: slow: //p' "$RUNNER_TEMP/capture-slow.txt" > "$RUNNER_TEMP/slow.txt"
+          sed 's/^check_capture: //' "$RUNNER_TEMP/capture-checks.txt" > "$RUNNER_TEMP/failed.txt"
+          while IFS= read -r line; do echo "::warning title=Capture near its timeout::$line"; done < "$RUNNER_TEMP/slow.txt"
+          while IFS= read -r line; do echo "::error title=Capture failed::$line"; done < "$RUNNER_TEMP/failed.txt"
+          {
+            echo "### Capture checks"
+            echo
+            if [ "$status" -eq 0 ]; then echo "Every scene rendered and passed its checks."; fi
+            if [ -s "$RUNNER_TEMP/failed.txt" ]; then
+              echo "**Failed or missing (no image this run):**"
+              echo
+              sed 's/^/- /' "$RUNNER_TEMP/failed.txt"
+              echo
+            fi
+            if [ -s "$RUNNER_TEMP/slow.txt" ]; then
+              echo "**Near their timeout (warning):**"
+              echo
+              sed 's/^/- /' "$RUNNER_TEMP/slow.txt"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
   # The required check (branch protection and the merge queue name it): one
   # result for all the Linux jobs above. A skipped job reports success, so
@@ -960,7 +1057,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-2022
-    timeout-minutes: 180
+    timeout-minutes: 115   # p95 56 min; cold vcpkg measured 57 min
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1077,7 +1174,7 @@ jobs:
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.macos != 'false') }}
     runs-on: macos-15
-    timeout-minutes: 180
+    timeout-minutes: 70   # p95 25 min; cold vcpkg unmeasured, ~45-55 estimated
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1354,7 +1451,7 @@ jobs:
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.rust != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10   # p95 3.3 min
     # Runs crates' build scripts and proc-macros: read-only token, not
     # persisted in the checkout.
     permissions:

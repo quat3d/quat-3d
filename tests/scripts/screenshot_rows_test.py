@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -89,6 +90,54 @@ class RepositoryRowsTest(unittest.TestCase):
             self.assertEqual(out.splitlines(), want, shard)
 
 
+FAKE_XVFB = """#!/usr/bin/env bash
+shift 3  # -a -s "<screen>"
+exec "$@"
+"""
+
+# Records the scene it was asked for and writes a small mid-grey frame.
+FAKE_GAME = """#!/usr/bin/env bash
+printf '%s\\n' "$QUAT_SCENE" >> "$FAKE_GAME_LOG"
+{ printf 'P6\\n64 36\\n255\\n'
+  head -c $((64 * 36 * 3)) /dev/zero | tr '\\0' '\\200'; } > "$QUAT_SCREENSHOT"
+"""
+
+
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash") or not shutil.which("timeout"),
+                 "needs bash and coreutils (CI runs it on Linux)")
+class GeneratedSceneTest(unittest.TestCase):
+    """gi-room-off renders a scene ci-screenshots.sh writes into OUT_DIR:
+    gi_room.json with GI off, named by @OUT@ in the row's env (#285)."""
+
+    def test_gi_room_off_renders_the_generated_scene(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = os.path.join(tmp, "bin")
+            os.makedirs(bin_dir)
+            for name, text in (("xvfb-run", FAKE_XVFB), ("game", FAKE_GAME)):
+                path = os.path.join(bin_dir, name)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
+            out = os.path.join(tmp, "out")
+            log = os.path.join(tmp, "scenes.log")
+            env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"],
+                       SCENES="gi-room-off", SHARD="", VK_ICD_FILENAMES=os.devnull,
+                       FAKE_GAME_LOG=log, GITHUB_STEP_SUMMARY="")
+            subprocess.run(["bash", os.path.join(ROOT, "scripts", "ci-screenshots.sh"),
+                            os.path.join(bin_dir, "game"), out],
+                           env=env, capture_output=True, text=True, check=False)
+            with open(log, encoding="utf-8") as fh:
+                scenes = fh.read().splitlines()
+            generated = os.path.join(os.path.realpath(out), "gi_room_off.json")
+            self.assertEqual(scenes, [generated])
+            with open(generated, encoding="utf-8") as fh:
+                self.assertIs(json.load(fh)["render_settings"]["gi"]["enabled"], False)
+            with open(os.path.join(out, "results.tsv"), encoding="utf-8") as fh:
+                fields = fh.readline().rstrip("\n").split("\t")
+            self.assertEqual(fields[0], "gi-room-off")
+            self.assertEqual(fields[4], "300")  # the row's timeout column (#355)
+
+
 class FieldsTest(unittest.TestCase):
     def test_minimal_row(self):
         (row,) = load({"plain": MINIMAL})
@@ -112,6 +161,10 @@ class FieldsTest(unittest.TestCase):
                          "full|30|900|1|--editor --min-mean-luma 100 --max-mean-luma 140|"
                          "SCENE_TIMEOUT=900 QUAT_NO_UI=1 QUAT_SCENE=a.json|assets/x/assets.json|"
                          "A scene")
+
+    def test_out_dir_placeholder_passes_through(self):
+        (row,) = load({"r": dict(MINIMAL, env={"QUAT_SCENE": "@OUT@/scene.json"})})
+        self.assertEqual(row.env_words(), ["QUAT_SCENE=@OUT@/scene.json"])
 
     def test_env_keeps_file_order(self):
         (row,) = load({"r": '{"order": 1, "frames": 1, "caption": "c",'

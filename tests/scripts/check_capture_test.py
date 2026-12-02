@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for scripts/check_capture.py's night and dusk guards (#166), the
-mountain-forest snow-cap guard (#156), the horizon-band guard (#222) and its
-results-table check (a crashed or missing capture fails CI).
+mountain-forest snow-cap guard (#156), the horizon-band guard (#222), its
+results-table check (a crashed or missing capture fails CI, an ok row near
+its timeout warns) and ci-screenshots-merge.sh's row for a scene no shard
+reported (#355).
 
 The frames are synthetic, built to match the statistics of the CI renders
 the owner reported broken, so the guards are calibrated against the frames
@@ -28,7 +30,10 @@ carry the same thresholds; MigratedThresholds keeps them in sync.
 import json
 import os
 import random
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
@@ -55,11 +60,14 @@ SUNSET_MIN_FORM = 1.4       # screenshots/clouds-sunset.json --min-cloud-form
 LOOKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "looks")
 
 
+def row(scene):
+    """The CI screenshot row of `scene` (scripts/screenshots/<scene>.json)."""
+    return {r.name: r for r in screenshot_rows.load()}[scene]
+
+
 def row_checks(scene):
-    """The check_capture.py words CI passes for `scene`
-    (scripts/screenshots/<scene>.json)."""
-    rows = {row.name: row for row in screenshot_rows.load()}
-    return " ".join(rows[scene].all_check_args())
+    """The check_capture.py words CI passes for `scene`."""
+    return " ".join(row(scene).all_check_args())
 
 
 def look(scene):
@@ -435,6 +443,33 @@ class SnowCapGuard(unittest.TestCase):
             check_capture.parse_region("0.5,0.2,0.1,0.9,0.1")  # x0 > x1
 
 
+class RedExcess(unittest.TestCase):
+    REGION = [0.25, 0.5, 0.75, 1.0, 10.0]
+
+    def frame(self, floor):
+        # Neutral upper half, the tested floor region in the lower half.
+        data = bytearray()
+        for y in range(HEIGHT):
+            for _ in range(WIDTH):
+                data += bytes(floor if y >= HEIGHT // 2 else (120, 120, 120))
+        return bytes(data)
+
+    def test_accepts_a_red_tinted_floor(self):
+        self.assertIsNone(check_capture.check(WIDTH, HEIGHT, self.frame((150, 128, 120)), False,
+                                              red_excess_region=self.REGION))
+
+    def test_rejects_the_neutral_floor_of_285(self):
+        # PR #285's visual QA: the floor next to the red wall, rgb(122,119,128).
+        reason = check_capture.check(WIDTH, HEIGHT, self.frame((122, 119, 128)), False,
+                                     red_excess_region=self.REGION)
+        self.assertIsNotNone(reason)
+        self.assertIn("no colour bleed", reason)
+
+    def test_rejects_a_malformed_tint(self):
+        with self.assertRaises(Exception):
+            check_capture.parse_tint("0.1,0.2,0.3,0.4,300")
+
+
 WATER_REGION = [0.0, 0.80, 0.36, 0.98, 0.25]  # screenshots/season-spring.json
 
 
@@ -550,6 +585,89 @@ class ResultsTable(unittest.TestCase):
     def test_rejects_an_empty_table_and_malformed_rows(self):
         self.assertEqual(check_capture.check_results([]), ["no capture results"])
         self.assertEqual(len(check_capture.check_results(["garbage\n"])), 2)
+
+    def test_reads_the_timeout_column(self):
+        lines = ["showcase\tok\t41\tShowcase\t300\n",
+                 "cinematic\tskipped (assets not fetched)\t0\tCinematic\t\n"]
+        self.assertEqual(check_capture.check_results(lines, ["showcase", "cinematic"]), [])
+        self.assertEqual(check_capture.slow_results(lines), [])
+
+    def test_warns_about_an_ok_row_near_its_timeout(self):
+        # #355: master 17056b44 rendered ocean-coast in 292 s of its 300 s;
+        # the next master run timed out and dropped the image.
+        lines = ["ocean-coast\tok\t292\tFFT ocean\t300\n",
+                 "horizon\tok\t239\tHorizon\t600\n",
+                 "physics\tok\t41\tPhysics\n"]
+        warnings = check_capture.slow_results(lines)
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith("ocean-coast: 292 s of its 300 s timeout (97%)"))
+        # A warning, not a failure.
+        self.assertEqual(check_capture.check_results(lines), [])
+
+    def test_slow_check_ignores_failed_and_malformed_rows(self):
+        lines = ["ocean-coast\ttimed out\t307\tFFT ocean\t300\n",
+                 "night\tok\tsoon\tNight\t300\n",
+                 "noon\tok\t250\tNoon\t0\n"]
+        self.assertEqual(check_capture.slow_results(lines), [])
+        self.assertEqual(check_capture.check_results(lines[:1]),
+                         ["ocean-coast: timed out"])
+
+
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash") or not shutil.which("awk"),
+                 "ci-screenshots-merge.sh needs bash and awk (CI runs it on Linux)")
+class MergeShards(unittest.TestCase):
+    """scripts/ci-screenshots-merge.sh gives a scene no shard reported a row of
+    its own, so it fails the capture checks and shows in the published entry
+    instead of silently going missing (#355)."""
+
+    SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts")
+
+    def test_unreported_scene_gets_a_failing_row(self):
+        merge = os.path.join(self.SCRIPTS, "ci-screenshots-merge.sh")
+        listed = subprocess.run(["bash", os.path.join(self.SCRIPTS, "ci-screenshots.sh"), "--list"],
+                                capture_output=True, text=True, check=True,
+                                env={k: v for k, v in os.environ.items()
+                                     if k not in ("SHARD", "SCENES")})
+        scenes = listed.stdout.split()
+        self.assertIn("ocean-coast", scenes)
+        with tempfile.TemporaryDirectory() as tmp:
+            shard = os.path.join(tmp, "shard")
+            out = os.path.join(tmp, "out")
+            os.makedirs(shard)
+            with open(os.path.join(shard, "results.tsv"), "w", encoding="utf-8") as f:
+                for name in scenes:
+                    if name != "ocean-coast":
+                        f.write(f"{name}\tok\t10\t{name}\t300\n")
+            subprocess.run(["bash", merge, out, shard], capture_output=True, check=True)
+            with open(os.path.join(out, "results.tsv"), encoding="utf-8") as f:
+                lines = f.readlines()
+            with open(os.path.join(out, "summary.md"), encoding="utf-8") as f:
+                summary = f.read()
+        names = [line.split("\t")[0] for line in lines]
+        # Every scene in table order, the unreported one included.
+        self.assertEqual(names[:len(scenes)], scenes)
+        failures = check_capture.check_results(lines, scenes)
+        self.assertEqual(failures, ["ocean-coast: no result (no shard reported it)"])
+        self.assertIn("`ocean-coast`: no result", summary)
+
+    def test_no_shard_results_leave_the_table_empty(self):
+        # Review of #357: placeholder rows for every scene would hide the
+        # Capture checks' "no results from any screenshot shard" error.
+        merge = os.path.join(self.SCRIPTS, "ci-screenshots-merge.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            shard = os.path.join(tmp, "shard")
+            out = os.path.join(tmp, "out")
+            os.makedirs(shard)
+            open(os.path.join(shard, "results.tsv"), "w", encoding="utf-8").close()
+            subprocess.run(["bash", merge, out, shard], capture_output=True, check=True)
+            self.assertEqual(os.path.getsize(os.path.join(out, "results.tsv")), 0)
+            missing = subprocess.run(["bash", merge, os.path.join(tmp, "out2"), os.path.join(tmp, "none")],
+                                     capture_output=True)
+            self.assertEqual(missing.returncode, 2)
+            self.assertEqual(os.path.getsize(os.path.join(tmp, "out2", "results.tsv")), 0)
+
+    def test_ci_script_gives_ocean_coast_600_s(self):
+        self.assertEqual(row("ocean-coast").timeout, 600)
 
 
 class MigratedThresholds(unittest.TestCase):
