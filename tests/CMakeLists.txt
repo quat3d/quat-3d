@@ -196,6 +196,10 @@ if(Python3_Interpreter_FOUND)
     # look-target step runs them with QUAT_LOOKS_REQUIRE_DEPS=1).
     add_test(NAME look_targets
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/look_targets_test.py)
+    # Cook stamps record the quat-cook binary, so a model or terrain set cooked
+    # by another cooker build is cooked again (#376).
+    add_test(NAME fetch_polyhaven_stamps
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/fetch_polyhaven_test.py)
 else()
     message(WARNING "check_capture_guards: no Python 3 interpreter; not registered")
 endif()
