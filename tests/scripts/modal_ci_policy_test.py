@@ -131,6 +131,41 @@ class Pacing(unittest.TestCase):
                 guard.parse_args(["--daily-budget-usd", bad])
 
 
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+
+class KnownFailures(unittest.TestCase):
+    def test_parse(self):
+        known = policy.parse_known_failures("# c\n\nGpuA.b #12\n  GpuC.d   #345  \n")
+        self.assertEqual(known, {"GpuA.b": "#12", "GpuC.d": "#345"})
+        for bad in ("GpuA.b\n", "GpuA.b #x\n", "not a test #1\n", "GpuA.b #1\nGpuA.b #2\n"):
+            with self.assertRaises(ValueError, msg=bad):
+                policy.parse_known_failures(bad)
+
+    def test_unknown_failure_fails_and_known_one_does_not(self):
+        known = {"GpuGi.y": "#389"}
+        self.assertTrue(policy.judge(guard.Summary(failed=["GpuGi.y"]), known, 1, False).ok)
+        v = policy.judge(guard.Summary(failed=["GpuGi.y", "GpuNew.x"]), known, 1, False)
+        self.assertFalse(v.ok)
+        self.assertEqual((v.unknown, v.known), (["GpuNew.x"], ["GpuGi.y"]))
+
+    def test_crash_or_hang_without_a_failed_test_fails(self):
+        self.assertFalse(policy.judge(guard.Summary(passed=["GpuA.b"]), {}, 139, False).ok)
+        self.assertFalse(policy.judge(guard.Summary(passed=["GpuA.b"]), {}, None, True).ok)
+        self.assertTrue(policy.judge(guard.Summary(passed=["GpuA.b"]), {}, 0, False).ok)
+
+    def test_the_repository_list_parses_and_names_real_tests(self):
+        known = policy.parse_known_failures(
+            (ROOT / "tests" / "gpu_known_failures.txt").read_text(encoding="utf-8"))
+        self.assertTrue(known)
+        sources = "\n".join(p.read_text(encoding="utf-8", errors="replace")
+                            for p in (ROOT / "tests").rglob("*.cpp"))
+        for name in known:
+            suite, test = name.split(".", 1)
+            self.assertRegex(sources, rf"TEST(?:_F|_P)?\(\s*{suite}\s*,\s*{test}\s*\)",
+                             f"{name} is listed but no such test exists")
+
+
 class Reporting(unittest.TestCase):
     def test_fallback_summary_and_annotation_say_why(self):
         d = policy.Decision(policy.LAVAPIPE, "cost guard: refusing to start: today's spend")
@@ -141,15 +176,35 @@ class Reporting(unittest.TestCase):
         note = policy.annotation(d, gpu="L4")
         self.assertTrue(note.startswith("::notice title=Real-GPU tests::lavapipe fallback"))
 
-    def test_modal_results_with_failures_warn(self):
-        s = guard.Summary(passed=["GpuA.x"], failed=["GpuGi.y"], skipped=[])
+    def test_modal_results_report_each_kind_of_result(self):
+        known = {"GpuGi.y": "#389", "GpuOld.z": "#390"}
+        s = guard.Summary(passed=["GpuA.x", "GpuOld.z"], failed=["GpuGi.y", "GpuNew.w"], skipped=[])
+        v = policy.judge(s, known, 1, False)
         d = policy.Decision(policy.MODAL, "cost guard passed")
         md = policy.summary_markdown(d, gpu="L4", summary=s, returncode=1, seconds=68.0,
-                                     estimate=Decimal("0.288"), pacing_cap=Decimal("0.80"))
+                                     estimate=Decimal("0.288"), pacing_cap=Decimal("0.80"),
+                                     verdict=v, known=known)
         self.assertIn("Path: Modal L4", md)
-        self.assertIn("`GpuGi.y`", md)
         self.assertIn("68.0 s", md)
-        self.assertTrue(policy.annotation(d, gpu="L4", summary=s).startswith("::warning"))
+        self.assertIn("new failure(s)", md)
+        self.assertIn("`GpuNew.w`", md)
+        self.assertIn("now pass", md)
+        self.assertIn("`GpuOld.z` (#390)", md)
+        self.assertIn("`GpuGi.y` (#389)", md)
+        self.assertTrue(policy.annotation(d, gpu="L4", summary=s, verdict=v).startswith("::error"))
+
+    def test_only_known_failures_pass_and_fixed_ones_warn(self):
+        known = {"GpuGi.y": "#389", "GpuOld.z": "#390"}
+        d = policy.Decision(policy.MODAL, "cost guard passed")
+        s = guard.Summary(passed=["GpuA.x"], failed=["GpuGi.y"], skipped=[])
+        v = policy.judge(s, known, 1, False)
+        self.assertTrue(v.ok)
+        self.assertTrue(policy.annotation(d, gpu="L4", summary=s, verdict=v).startswith("::notice"))
+        s = guard.Summary(passed=["GpuA.x", "GpuOld.z"], failed=[], skipped=[])
+        v = policy.judge(s, known, 0, False)
+        self.assertTrue(v.ok)
+        self.assertEqual(v.fixed, ["GpuOld.z"])
+        self.assertTrue(policy.annotation(d, gpu="L4", summary=s, verdict=v).startswith("::warning"))
 
     def test_annotation_stays_on_one_line(self):
         d = policy.Decision(policy.LAVAPIPE, "line one\nline two 100%")

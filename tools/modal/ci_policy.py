@@ -13,6 +13,7 @@ job says which path ran and why.
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Callable, Mapping
 from typing import TypeVar
 
@@ -66,6 +67,50 @@ def after_launch_error(error: BaseException) -> Decision:
     return Decision(LAVAPIPE, f"Modal run failed: {type(error).__name__}: {error}")
 
 
+def parse_known_failures(text: str) -> dict[str, str]:
+    """tests/gpu_known_failures.txt: `<Suite.Name> #<issue>` per line, `#`
+    comments and blank lines ignored. Raises ValueError on a malformed line
+    (a known failure must name the issue that tracks it)."""
+    known: dict[str, str] = {}
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.fullmatch(r"([A-Za-z0-9_]+\.[A-Za-z0-9_/]+)\s+(#\d+)", line)
+        if not m:
+            raise ValueError(f"known failures line {n}: expected '<Suite.Name> #<issue>', "
+                             f"got {raw!r}")
+        if m.group(1) in known:
+            raise ValueError(f"known failures line {n}: {m.group(1)} listed twice")
+        known[m.group(1)] = m.group(2)
+    return known
+
+
+@dataclasses.dataclass(frozen=True)
+class Verdict:
+    unknown: list[str]        # failed and not listed: fail the job
+    known: list[str]          # failed and listed: expected
+    fixed: list[str]          # listed but passed: remove the line
+    problem: str | None       # a crash or hang without a gtest failure
+
+    @property
+    def ok(self) -> bool:
+        return not self.unknown and self.problem is None
+
+
+def judge(summary: guard.Summary, known: Mapping[str, str], returncode: int | None,
+          timed_out: bool) -> Verdict:
+    unknown = [t for t in summary.failed if t not in known]
+    expected = [t for t in summary.failed if t in known]
+    fixed = [t for t in summary.passed if t in known]
+    problem = None
+    if timed_out:
+        problem = "engine_tests did not finish before the run's timeout (a hang?)"
+    elif returncode not in (0, None) and not summary.failed:
+        problem = f"engine_tests exited {returncode} without a failed test (a crash?)"
+    return Verdict(unknown, expected, fixed, problem)
+
+
 def _md_escape(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
@@ -73,7 +118,8 @@ def _md_escape(text: str) -> str:
 def summary_markdown(decision: Decision, *, gpu: str, summary: guard.Summary | None = None,
                      returncode: int | None = None, timed_out: bool = False,
                      seconds: float | None = None, estimate: object = None,
-                     pacing_cap: object = None) -> str:
+                     pacing_cap: object = None, verdict: Verdict | None = None,
+                     known: Mapping[str, str] | None = None) -> str:
     """The job summary: which path ran and why; on MODAL, the results."""
     lines = ["## Real-GPU tests", ""]
     if decision.fallback:
@@ -92,23 +138,39 @@ def summary_markdown(decision: Decision, *, gpu: str, summary: guard.Summary | N
     status = "timed out" if timed_out else f"exit {returncode}"
     rows.append(("engine_tests", status))
     lines += ["| | |", "|---|---|"] + [f"| {k} | {_md_escape(str(v))} |" for k, v in rows]
-    if summary is not None and summary.failed:
-        lines += ["", f"**{len(summary.failed)} test(s) failed on the real GPU** "
-                      "(informational: see the known L4 issues #388-#393):", ""]
-        lines += [f"- `{name}`" for name in summary.failed]
+    if verdict is not None:
+        known = known or {}
+        if verdict.problem:
+            lines += ["", f"**Failed: {_md_escape(verdict.problem)}.**"]
+        if verdict.unknown:
+            lines += ["", f"**{len(verdict.unknown)} new failure(s) on the real GPU** "
+                          "(not in `tests/gpu_known_failures.txt`; this fails the job):", ""]
+            lines += [f"- `{name}`" for name in verdict.unknown]
+        if verdict.fixed:
+            lines += ["", f"**{len(verdict.fixed)} known failure(s) now pass**: remove their "
+                          "lines from `tests/gpu_known_failures.txt`:", ""]
+            lines += [f"- `{name}` ({known.get(name, '?')})" for name in verdict.fixed]
+        if verdict.known:
+            lines += ["", f"{len(verdict.known)} known failure(s), as expected:", ""]
+            lines += [f"- `{name}` ({known.get(name, '?')})" for name in verdict.known]
     return "\n".join(lines) + "\n"
 
 
-def annotation(decision: Decision, *, gpu: str, summary: guard.Summary | None = None) -> str:
-    """One GitHub workflow command: a notice for the path taken, a warning
-    when tests failed on the real GPU."""
+def annotation(decision: Decision, *, gpu: str, summary: guard.Summary | None = None,
+               verdict: Verdict | None = None) -> str:
+    """One GitHub workflow command: an error for new failures, a crash or a
+    hang; a warning when known failures now pass; a notice otherwise."""
     if decision.fallback:
         return f"::notice title=Real-GPU tests::lavapipe fallback: {_one_line(decision.reason)}"
-    if summary is not None and summary.failed:
-        return (f"::warning title=Real-GPU tests::Modal {gpu}: {summary.line()}; failed: "
-                f"{_one_line(', '.join(summary.failed[:10]))}"
-                f"{' …' if len(summary.failed) > 10 else ''}")
     line = summary.line() if summary is not None else "no results"
+    if verdict is not None and not verdict.ok:
+        what = verdict.problem or ("new failures: " + ", ".join(verdict.unknown[:10]) +
+                                   (" …" if len(verdict.unknown) > 10 else ""))
+        return f"::error title=Real-GPU tests::Modal {gpu}: {line}; {_one_line(what)}"
+    if verdict is not None and verdict.fixed:
+        return (f"::warning title=Real-GPU tests::Modal {gpu}: {line}; known failures now "
+                f"pass (remove from tests/gpu_known_failures.txt): "
+                f"{_one_line(', '.join(verdict.fixed))}")
     return f"::notice title=Real-GPU tests::Modal {gpu}: {line}"
 
 

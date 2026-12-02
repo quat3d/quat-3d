@@ -1108,9 +1108,9 @@ jobs:
   # widens any of this. Budget or infrastructure never fails it: no
   # credentials, the cost guard's monthly or daily pacing cap, another Modal
   # run in progress, or a Modal or billing error all fall back to the
-  # lavapipe results, and the job summary says which path ran and why. It is
-  # informational (not part of the required `linux` check) while the known
-  # L4 failures (#388-#393) are open: failing tests show as a warning.
+  # lavapipe results, and the job summary says which path ran and why. On
+  # the GPU it fails only on a test failure not in tests/gpu_known_failures.txt
+  # (or a crash or hang); it is not part of the required `linux` check yet.
   modal-gpu:
     name: Real GPU (Modal L4)
     needs: [changes, linux-build, linux-tests]
@@ -1136,6 +1136,7 @@ jobs:
           sparse-checkout: |
             tools/modal
             .github/actions
+            tests
 
       # Packed by linux-build (pull-request tier) or linux-tests (full tier)
       # in this run attempt. Missing (a failed build) means the fallback.

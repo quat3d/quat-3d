@@ -7,9 +7,11 @@ Runs engine_tests' GPU suite on a Modal GPU through gpu_tests.py when the
 credentials, the bundle and every cost-guard check allow it; otherwise the
 lavapipe results of the Linux jobs stand (tools/modal/ci_policy.py). Writes
 the path taken and why, plus the results, to $GITHUB_STEP_SUMMARY,
-`path=modal|lavapipe` to $GITHUB_OUTPUT, and one annotation. Always exits 0:
-budget and infrastructure never fail a run, and tests that fail on the real
-GPU are reported as a warning while the known L4 issues are open.
+`path=modal|lavapipe` to $GITHUB_OUTPUT, and one annotation. Budget and
+infrastructure never fail a run (every fallback exits 0). On the GPU the job
+fails (exit 1) only on a failure not listed in tests/gpu_known_failures.txt,
+or a crash or hang without a gtest failure; a listed test that passes is
+reported so its line can be removed.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import ci_policy as policy  # noqa: E402  (sibling modules, no package)
 import gpu_guard as guard  # noqa: E402
+
+KNOWN_FAILURES = pathlib.Path(__file__).resolve().parents[2] / "tests" / "gpu_known_failures.txt"
 
 # A CI run's timeout: the whole suite takes ~65 s on an L4; 300 s leaves
 # room for a slow image pull while keeping the worst case near $0.29.
@@ -36,6 +40,8 @@ def _append(env_name: str, text: str) -> None:
 
 
 def main(argv: list[str]) -> int:
+    # Read first: a malformed list is this repository's bug, not the GPU's.
+    known = policy.parse_known_failures(KNOWN_FAILURES.read_text(encoding="utf-8"))
     args_in = list(argv)
     if "--timeout" not in args_in:
         args_in += ["--timeout", CI_TIMEOUT_S]
@@ -73,6 +79,7 @@ def main(argv: list[str]) -> int:
     print(f"path: {decision.path} ({decision.reason})")
 
     summary = None
+    verdict = None
     kwargs = {}
     if result is not None and not decision.fallback:
         if "error" in result:
@@ -80,15 +87,17 @@ def main(argv: list[str]) -> int:
                                                         f"{result['error']}")
         else:
             summary = guard.summarize_gtest(result["stdout"] + "\n" + result["stderr"])
+            verdict = policy.judge(summary, known, result["returncode"], result["timed_out"])
             kwargs = {"returncode": result["returncode"], "timed_out": result["timed_out"],
                       "seconds": result["container_seconds"],
                       "estimate": decision.checked.estimate,
                       "pacing_cap": decision.checked.pacing_cap}
     _append("GITHUB_STEP_SUMMARY",
-            policy.summary_markdown(decision, gpu=gpu, summary=summary, **kwargs))
+            policy.summary_markdown(decision, gpu=gpu, summary=summary, verdict=verdict,
+                                    known=known, **kwargs))
     _append("GITHUB_OUTPUT", f"path={decision.path}\n")
-    print(policy.annotation(decision, gpu=gpu, summary=summary))
-    return 0
+    print(policy.annotation(decision, gpu=gpu, summary=summary, verdict=verdict))
+    return 1 if verdict is not None and not verdict.ok else 0
 
 
 if __name__ == "__main__":
