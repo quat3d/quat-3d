@@ -13,8 +13,8 @@
       "source_url": "https://polyhaven.com/a/medieval_red_brick",
       "authors": {"Rob Tuytel": "All"},
       "maps": ["Diffuse", "nor_gl", "arm", "Displacement"],
-      "use": "Brick wall (generated wall.gltf, 8 m square, the texture repeating every 2 m; stood upright in the scene) with 2.5 cm of parallax relief: the mortar joints recessed.",
-      "ground": {"file": "wall.gltf", "size": 8, "tile": 2, "segments": 4,
+      "use": "Brick wall (generated wall.gltf, 16 m square, the texture repeating every 2 m; stood upright in the scene) with 2.5 cm of parallax relief: the mortar joints recessed.",
+      "ground": {"file": "wall.gltf", "size": 16, "tile": 2, "segments": 8,
                  "parallax": {"depth_m": 0.025, "reference": 0}},
       "content_sha256": "ecf482e149c10f7502d761e31a71705b005829b0d8a1045b4ba164e9661790f2"
     },
@@ -26,8 +26,8 @@
       "source_url": "https://polyhaven.com/a/cobblestone_floor_08",
       "authors": {"Rob Tuytel": "All"},
       "maps": ["Diffuse", "nor_gl", "arm", "Displacement"],
-      "use": "Cobblestone floor (generated ground.gltf, 16 m square, the texture repeating every 2 m) with 4 cm of parallax relief between the stones.",
-      "ground": {"file": "ground.gltf", "size": 16, "tile": 2, "segments": 8,
+      "use": "Cobblestone floor (generated ground.gltf, 40 m square, the texture repeating every 2 m) with 4 cm of parallax relief between the stones.",
+      "ground": {"file": "ground.gltf", "size": 40, "tile": 2, "segments": 20,
                  "parallax": {"depth_m": 0.04, "reference": 0}},
       "content_sha256": "93f0ec34b555f7db997f5c95388d7152cb4e8e3a4e35384320d384d64fd47163"
     }

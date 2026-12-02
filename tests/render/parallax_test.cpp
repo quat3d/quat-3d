@@ -102,23 +102,29 @@ TEST(Parallax, ReferencePlaneShiftsTheEntry) {
 }
 
 // A step: the ray must stop on the near wall of a raised block, not pass
-// through it (the linear search's job), at the wall's uv.
+// through it (the linear search's job).
 TEST(Parallax, MarchStopsAtAnOccludingStep) {
     const r::ParallaxFrame f = plane_frame();
-    // Low (0) for u < 0.29, high (1) beyond: the eye looks from +x, so the
-    // ray travels toward -x and into the low region's floor, unless the
-    // high region blocks it first.
-    const r::HeightField step = [](glm::vec2 uv) { return uv.x < 0.29F ? 0.0F : 1.0F; };
+    // Low (0) for u < 0.31, high (1) beyond; the pixel is at u = 0.3, on the
+    // low side, 0.01 uv from the step.
+    const r::HeightField step = [](glm::vec2 uv) { return uv.x < 0.31F ? 0.0F : 1.0F; };
     const glm::vec3 eye = glm::normalize(glm::vec3(1.0F, 0.0F, 1.0F));
-    const r::ParallaxHit hit = r::parallax_march(step, f, eye, params(0.02F));
-    // From u = 0.3 the floor (depth 1) is 0.02 uv away at 45 degrees: the
-    // ray crosses u = 0.29 at depth 0.5 and stops on the floor beyond it.
-    EXPECT_NEAR(hit.depth, 1.0F, 0.06F);
-    EXPECT_LT(hit.uv.x, 0.29F);
-    // Seen from -x the ray heads into the high side: it stays on the top.
-    const r::ParallaxHit blocked = r::parallax_march(step, f, glm::vec3(-eye.x, 0.0F, eye.z),
-                                                     params(0.02F));
-    EXPECT_EQ(blocked.depth, 0.0F);
+    // Seen from +x the ray heads away from the block (toward -x) and lands on
+    // the floor.
+    const r::ParallaxHit floor = r::parallax_march(step, f, eye, params(0.02F));
+    EXPECT_NEAR(floor.depth, 1.0F, 1e-6F);
+    EXPECT_LT(floor.uv.x, 0.3F);
+    // Seen from -x it heads into the block: 0.02 uv per full depth at 45
+    // degrees reaches u = 0.31 at depth 0.5, where it stops on the block's
+    // wall instead of reaching the floor at depth 1.
+    const r::ParallaxHit wall =
+        r::parallax_march(step, f, glm::vec3(-eye.x, 0.0F, eye.z), params(0.02F));
+    EXPECT_NEAR(wall.depth, 0.5F, 1.0F / r::parallax_min_steps);
+    EXPECT_NEAR(wall.uv.x, 0.31F, 0.02F / r::parallax_min_steps);
+    // From u = 0.32, on the block, the ray hits its top at once.
+    r::ParallaxParams on_top = params(0.02F);
+    on_top.uv.x = 0.32F;
+    EXPECT_EQ(r::parallax_march(step, f, eye, on_top).depth, 0.0F);
 }
 
 TEST(Parallax, StepCountFollowsAngleAndFootprint) {

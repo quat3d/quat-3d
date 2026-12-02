@@ -33,6 +33,7 @@
 #include "engine/renderer/parallax.hpp"
 #include "engine/renderer/velocity.hpp"
 #include "engine/rhi/compute_pipeline.hpp"
+#include "engine/rhi/pipeline_cache.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -283,8 +284,9 @@ struct Frame {
     std::vector<glm::ivec4> material;
 };
 
-[[nodiscard]] std::expected<Frame, Error> render(quat::test::GpuContext& g, Rig& rig,
-                                                 float scale, bool with_height) {
+[[nodiscard]] std::expected<Frame, Error>
+render(quat::test::GpuContext& g, Rig& rig, float scale, bool with_height,
+       glm::vec3 to_sun = glm::vec3(0.3F, 0.5F, 0.8F)) {
     asset::PbrMaterialParams params;
     params.base_color_factor = {0.6F, 0.5F, 0.4F, 1.0F};
     params.metallic_factor = 0.0F;
@@ -299,7 +301,7 @@ struct Frame {
     if (!material) return std::unexpected(material.error());
     auto pass = r::MeshPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir);
     if (!pass) return std::unexpected(pass.error());
-    pass->set_sun(glm::vec3(0.3F, 0.5F, 0.8F));
+    pass->set_sun(to_sun);
 
     rhi::TransientImagePool pool(g.device, g.allocator);
     rhi::RenderGraph graph(pool);
@@ -439,14 +441,20 @@ TEST(GpuParallax, WithoutReliefTheQuadDrawsFlat) {
 
 // The self-shadow rides in the material target's alpha (0.5 + 0.5 x
 // shadow): some relief pixels are shadowed by the wave crests under a
-// grazing sun, and every covered pixel keeps alpha >= 0.5 (coverage).
+// grazing sun across the wave (14 degrees up), and every covered pixel keeps
+// alpha >= 0.5 (coverage). A high sun leaves the gentle wave unshadowed.
 TEST(GpuParallax, SelfShadowStaysInTheCoverageChannel) {
     QUAT_REQUIRE_GPU(g);
     Rig rig;
     make_rig(*g, rig);
     ASSERT_OK(rig.quad);
-    auto relief = render(*g, rig, k_scale, true);
+    auto relief = render(*g, rig, k_scale, true, glm::vec3(-1.0F, 0.0F, 0.25F));
     ASSERT_OK(relief);
+    auto high_sun = render(*g, rig, k_scale, true, glm::vec3(0.0F, 0.0F, 1.0F));
+    ASSERT_OK(high_sun);
+    for (std::size_t i = 0; i < high_sun->material.size(); ++i) {
+        if (high_sun->depth[i] < 1.0F) ASSERT_GE(high_sun->material[i].a, 250);
+    }
     int shadowed = 0;
     for (std::size_t i = 0; i < relief->material.size(); ++i) {
         if (relief->depth[i] >= 1.0F) continue;
