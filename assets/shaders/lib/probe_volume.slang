@@ -61,7 +61,6 @@ public static const float PROBE_UNTRACED = -1.0e30;
 
 static const float PV_PI = 3.14159265358979;
 
-
 // A probe: its cascade level and storage slot (its local coordinate in the
 // level follows from the slot and the level's base).
 public struct ProbeRef {
