@@ -3,7 +3,9 @@
 // hash and serialisation.
 
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -255,6 +257,14 @@ TEST(SimWorld, SaveLoadRoundTripsAndContinuesIdentically) {
         ASSERT_EQ(a.hash(), b.hash()) << "tick " << a.tick();
     }
     EXPECT_EQ(b.units().size(), 3U);
+    // A spawn after the load gets the next id in both worlds (next_id was
+    // carried over, not reset).
+    ASSERT_TRUE(a.submit(spawn_command("late", 0, 0, {at(4, 4)})));
+    ASSERT_TRUE(b.submit(spawn_command("late", 0, 0, {at(4, 4)})));
+    a.step();
+    b.step();
+    EXPECT_EQ(b.units().id.back().value, 4U);
+    EXPECT_EQ(a.hash(), b.hash());
     EXPECT_EQ(eco_a.gold, eco_b.gold);
     EXPECT_FALSE(b.hash_at(2).has_value()) << "history starts at the loaded tick";
 }
@@ -286,6 +296,156 @@ TEST(SimWorld, LoadRefusesMalformedState) {
     const auto extra = b.load(c.save());
     ASSERT_FALSE(extra);
     EXPECT_EQ(extra.error().message, "sim state: unexpected block 'economy'");
+}
+
+namespace {
+
+// Rewrites one named block of a saved state (the container format of
+// world_state.cpp), to forge states the loader must refuse.
+std::vector<std::byte> with_block(const std::vector<std::byte>& state, const std::string& name,
+                                  const std::function<void(std::vector<std::byte>&)>& edit) {
+    s::ByteReader r(state);
+    s::ByteWriter w;
+    w.u32(r.u32());
+    w.u16(r.u16());
+    const std::uint32_t count = r.u32();
+    w.u32(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::string block = r.str(128);
+        const auto data = r.take(r.u32());
+        std::vector<std::byte> bytes(data.begin(), data.end());
+        if (block == name) edit(bytes);
+        w.str(block);
+        w.u32(static_cast<std::uint32_t>(bytes.size()));
+        w.raw(bytes);
+    }
+    EXPECT_TRUE(r.ok() && r.at_end());
+    return w.take();
+}
+
+void put_u32(std::vector<std::byte>& b, std::size_t at, std::uint32_t v) {
+    for (std::size_t k = 0; k < 4; ++k) b[at + k] = static_cast<std::byte>((v >> (8 * k)) & 0xFFU);
+}
+
+} // namespace
+
+// Saved states come from replay files and requests: a forged one is
+// refused with a precise message, and the world is left exactly as it was.
+TEST(SimWorld, LoadRefusesInconsistentStateAndChangesNothing) {
+    s::SimWorld a({});
+    ASSERT_TRUE(a.submit(spawn_command("tank", 0, 1, {at(1, 1)})));
+    a.step();
+    const std::vector<std::byte> saved = a.save(); // unit 1, next_id 2
+
+    // sim.core: tick u32, tick_hz u32, rng state u64, rng inc u64, next_id u32.
+    const auto next_id_one = with_block(saved, "sim.core", [](auto& b) { put_u32(b, 24, 1); });
+    // sim.units: count u32, then rows of id u32, def u16, team u8, owner u8,
+    // pos 2 x i32, vel 2 x i32, facing u16, radius i32.
+    const auto bad_def = with_block(saved, "sim.units", [](auto& b) {
+        b[8] = std::byte{7};
+        b[9] = std::byte{0};
+    });
+    const auto outside = with_block(saved, "sim.units", [](auto& b) { put_u32(b, 12, 0x7FFFFFFFU); });
+    const auto zero_radius = with_block(saved, "sim.units", [](auto& b) { put_u32(b, 30, 0); });
+    const auto twin_defs = with_block(saved, "sim.defs", [](auto& b) {
+        s::ByteWriter w;
+        w.u32(2);
+        w.str("tank");
+        w.str("tank");
+        b.assign(w.bytes().begin(), w.bytes().end());
+    });
+
+    s::SimWorld b({.seed = 77});
+    ASSERT_TRUE(b.submit(spawn_command("jeep", 2, 0, {at(9, 9), at(8, 8)})));
+    b.step();
+    const std::vector<std::byte> before = b.save();
+    const std::uint64_t hash_before = b.hash();
+    const std::size_t pending_before = b.pending().size();
+    for (const auto& [forged, message] : std::vector<std::pair<std::vector<std::byte>, std::string>>{
+             {next_id_one, "sim state: unit 1 is not below next_id 1"},
+             {bad_def, "sim state: unit 1 has def index 7 of 1"},
+             {outside, "sim state: unit 1 is outside the world"},
+             {zero_radius, "sim state: unit 1 has a radius <= 0"},
+             {twin_defs, "sim state: malformed block 'sim.defs'"},
+         }) {
+        const auto r = b.load(forged);
+        ASSERT_FALSE(r.has_value()) << message;
+        EXPECT_EQ(r.error().message, message);
+        EXPECT_EQ(b.save(), before) << "a refused load leaves the world as it was: " << message;
+        EXPECT_EQ(b.hash(), hash_before);
+        EXPECT_EQ(b.pending().size(), pending_before);
+    }
+    // The untouched original still loads, and the next spawn takes id 2.
+    ASSERT_TRUE(b.load(saved));
+    ASSERT_TRUE(b.submit(spawn_command("tank", 0, 1, {at(2, 2)})));
+    b.step();
+    EXPECT_EQ(b.units().id.back().value, 2U);
+}
+
+TEST(SimWorld, LoadPendingRefusesInconsistentCounters) {
+    s::SimWorld a({});
+    ASSERT_TRUE(a.submit(spawn_command("x", 3, 0, {at(0, 0)}), 5));
+    const std::vector<std::byte> good = a.save_pending();
+    s::SimWorld b({});
+    ASSERT_TRUE(b.load_pending(good));
+    EXPECT_EQ(b.pending().size(), 1U);
+
+    // Layout: u32 player count, (u8 player, u32 next) per player, then the queue.
+    auto twice = good;
+    twice[0] = std::byte{2};
+    const std::vector<std::byte> entry(good.begin() + 4, good.begin() + 9);
+    twice.insert(twice.begin() + 9, entry.begin(), entry.end());
+    s::SimWorld c({});
+    const auto dup = c.load_pending(twice);
+    ASSERT_FALSE(dup);
+    EXPECT_EQ(dup.error().message, "pending: player 3's counter is zero or listed twice");
+
+    auto behind = good;
+    put_u32(behind, 5, 0); // counter 0
+    EXPECT_FALSE(c.load_pending(behind));
+    auto stale_seq = good; // a command whose sequence is not below the counter
+    s::ByteWriter w;
+    w.u32(1);
+    w.u8(3);
+    w.u32(1);
+    s::Command cmd = a.pending()[0];
+    cmd.sequence = 1;
+    w.u32(1);
+    s::encode(w, cmd);
+    const auto r = c.load_pending(std::vector<std::byte>(w.bytes().begin(), w.bytes().end()));
+    ASSERT_FALSE(r);
+    EXPECT_EQ(r.error().message, "pending: player 3's sequence 1 is not below its counter");
+    EXPECT_TRUE(c.pending().empty());
+}
+
+TEST(SimWorld, IntegrateClampsInsteadOfWrapping) {
+    s::SimWorld w({.tick_hz = 1}); // dt = 1 s
+    ASSERT_TRUE(w.submit(spawn_command("fast", 0, 0, {at(16000, -16000)})));
+    w.step();
+    w.units().vel[0] = {Fix32::from_int(30000), Fix32::from_int(-30000)};
+    w.step();
+    EXPECT_EQ(w.units().pos[0].x.raw(), s::SimWorld::k_max_coordinate_raw);
+    EXPECT_EQ(w.units().pos[0].y.raw(), -s::SimWorld::k_max_coordinate_raw);
+}
+
+TEST(SimWorld, ConfigIsBoundedAndRegistrationClosesAtTheFirstTick) {
+    s::SimWorld huge({.tick_hz = 0, .hash_history = 0xFFFFFFFFU});
+    EXPECT_EQ(huge.tick_hz(), 1U);
+    for (int i = 0; i < 5; ++i) huge.step();
+    EXPECT_EQ(huge.oldest_hashed_tick(), 0U);
+
+    s::SimWorld w({});
+    const s::StateBlock block{[](const s::SimWorld&, s::ByteWriter& out) { out.u8(1); },
+                              [](s::SimWorld&, s::ByteReader& in) { return in.u8() == 1U; }};
+    const std::uint64_t before = w.hash();
+    ASSERT_TRUE(w.register_state("late", block));
+    EXPECT_NE(w.hash(), before) << "register_state rehashes";
+    EXPECT_EQ(w.hash_at(0), w.hash());
+    w.step();
+    const auto refused = w.register_state("later", block);
+    ASSERT_FALSE(refused);
+    EXPECT_NE(refused.error().message.find("before the first tick"), std::string::npos);
+    EXPECT_FALSE(w.register_system("sys", [](s::SimWorld&) {}));
 }
 
 namespace {

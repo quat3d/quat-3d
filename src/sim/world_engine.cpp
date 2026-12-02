@@ -1,5 +1,6 @@
 // The engine's command kinds, systems and state blocks (engine/sim/world.hpp).
 
+#include <algorithm>
 #include <string>
 
 #include "engine/sim/bytes.hpp"
@@ -9,14 +10,7 @@ namespace engine::sim {
 
 namespace {
 
-// Positions must stay inside the range where vector products are exact
-// (engine/sim/fixed.hpp): ±16 384 units.
-constexpr std::int32_t k_max_coordinate_raw = (std::int32_t{1} << 30) - 1;
-
-bool in_world(FixVec2 p) {
-    return p.x.raw() >= -k_max_coordinate_raw && p.x.raw() <= k_max_coordinate_raw &&
-           p.y.raw() >= -k_max_coordinate_raw && p.y.raw() <= k_max_coordinate_raw;
-}
+bool in_world(FixVec2 p) { return SimWorld::in_world(p); }
 
 std::expected<void, core::Error> validate_spawn(const SimWorld& world, const Command& c) {
     if (!c.units.empty()) return std::unexpected(core::make_error("takes no units"));
@@ -64,14 +58,21 @@ std::expected<void, core::Error> validate_remove(const SimWorld&, const Command&
 void apply_remove(SimWorld& world, const Command& c) { world.units().remove(c.units); }
 
 // pos += vel * dt, in SimId order, clamped to the world's coordinate range.
+// The sum is formed in int64, so a fast unit at a low tick rate (dt = 1 at
+// 1 Hz) clamps at the edge instead of wrapping to the far side.
+std::int32_t step_axis(Fix32 pos, Fix32 vel, Fix32 dt) {
+    const std::int64_t next = static_cast<std::int64_t>(pos.raw()) + detail::mul_q16(vel.raw(), dt.raw());
+    return static_cast<std::int32_t>(
+        std::clamp<std::int64_t>(next, -SimWorld::k_max_coordinate_raw, SimWorld::k_max_coordinate_raw));
+}
+
 void integrate(SimWorld& world) {
     UnitTable& u = world.units();
     const Fix32 dt = world.dt();
-    const Fix32 lim = Fix32::from_raw(k_max_coordinate_raw);
     for (std::size_t i = 0; i < u.size(); ++i) {
         if (u.vel[i] == FixVec2{}) continue;
-        const FixVec2 p = u.pos[i] + u.vel[i] * dt;
-        u.pos[i] = {clamp(p.x, -lim, lim), clamp(p.y, -lim, lim)};
+        u.pos[i] = {Fix32::from_raw(step_axis(u.pos[i].x, u.vel[i].x, dt)),
+                    Fix32::from_raw(step_axis(u.pos[i].y, u.vel[i].y, dt))};
     }
 }
 
