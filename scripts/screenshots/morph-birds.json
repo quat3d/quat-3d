@@ -1,0 +1,16 @@
+{
+  "order": 3950,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_SCENE": "assets/scenes/morph_birds.json"
+  },
+  "caption": "Morph targets (#302): three birds flapping, their wings bent by two morph targets on the GPU (down, mid-stroke, up)",
+  "notes": [
+    "Morph targets (#302): three birds (assets/meshes/morph/flapping_bird.gltf,",
+    "scripts/gen-morph-bird.py) a quarter beat apart, so after 2 simulated",
+    "seconds the wings show down, mid-stroke and up, bent by the morph pass."
+  ]
+}

@@ -16,6 +16,7 @@
 #include "engine/nav/navmesh.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 
 namespace engine::scene {
 
@@ -470,9 +471,21 @@ BtStatus bt_tick(BehaviorTree& bt, entt::registry& registry, entt::entity entity
         bt.node_state.assign(tree.nodes().size(), BtNodeState{});
         bt.tick_count = 1;
     }
+    // The root's last status, to report a change (events.poll bt_status).
+    const BtNodeResult before =
+        bt.last_result.size() > tree.root() ? bt.last_result[tree.root()] : BtNodeResult::idle;
     bt.last_result.assign(tree.nodes().size(), BtNodeResult::idle);
     Ticker t{tree, bt.node_state, bt.last_result, registry, entity, world, dt, bt.tick_count};
     const BtStatus status = t.tick(tree.root());
+    const BtNodeResult after = status == BtStatus::success   ? BtNodeResult::success
+                               : status == BtStatus::failure ? BtNodeResult::failure
+                                                             : BtNodeResult::running;
+    if (after != before) {
+        if (SceneChangeLog* log = change_log(registry)) {
+            log->note(core::EventKind::bt_status, static_cast<std::uint32_t>(entt::to_integral(entity)),
+                      static_cast<std::uint64_t>(status));
+        }
+    }
 
     // Pre-emption: whatever was not reached this tick is aborted.
     for (std::uint32_t i = 0; i < tree.nodes().size(); ++i) {

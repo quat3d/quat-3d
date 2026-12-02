@@ -21,6 +21,10 @@ std::span<const PhysicsWorld::ContactEvent> PhysicsWorld::contact_events() const
     return {impl_->contact_events.data(), impl_->contact_events.size()};
 }
 
+std::vector<PhysicsWorld::ActiveContact> PhysicsWorld::contacts_of(std::uint32_t owner) const {
+    return impl_->contact_tracker.contacts_of(owner);
+}
+
 std::uint32_t PhysicsWorld::dropped_contact_events() const {
     return impl_ ? impl_->dropped_contacts : 0;
 }

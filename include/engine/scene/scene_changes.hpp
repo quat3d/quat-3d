@@ -62,6 +62,11 @@ public:
     void selection_changed(entt::entity selected);
     // A script or a material shader changed (created, edited or deleted).
     void file_changed(core::EventKind kind);
+    // A one-off event (script_error, play / sim state, bt_status): never
+    // coalesced, flushed after the frame's changes in the order noted, at
+    // most `notes_per_frame` per frame (the rest count as dropped).
+    void note(core::EventKind kind, std::uint32_t entity, std::uint64_t value);
+    static constexpr std::size_t notes_per_frame = 512;
 
     [[nodiscard]] bool empty() const;
 
@@ -90,6 +95,13 @@ private:
     std::uint32_t                                   selection_ = core::Event::no_entity;
     bool                                            scripts_ = false;
     bool                                            shaders_ = false;
+    struct Note {
+        core::EventKind kind;
+        std::uint32_t   entity;
+        std::uint64_t   value;
+    };
+    std::vector<Note>                               notes_;
+    std::size_t                                     dropped_notes_ = 0;
 };
 
 // Put a SceneChangeLog into `registry`'s context (if it has none) and watch

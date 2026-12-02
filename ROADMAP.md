@@ -84,8 +84,8 @@ chain on separate workers; it does not reorder it.
   two master runs; key scenes tightened by hand (#321).
   - [ ] **S10.4 — The last capture flags.** Once #285 (`--red-excess`) and
     #292 (`--standing-water`) land, turn their flags and mountain-forest's
-    snow-cap flag into target regions and relations, retire
-    `CAPTURE_CHECKS` in `ci-screenshots.sh`, and bless `gi-room` from a
+    snow-cap flag into target regions and relations, retire the rows'
+    `checks` (`scripts/screenshots/<scene>.json`, #369), and bless `gi-room` from a
     good run with hand-set `chroma` / `p5_luma` invariants so a re-bless
     cannot drift into the washed-out look.
 - [ ] **S11 — Real-GPU testing** *(owner, 2026-12-02: Modal credits, $30

@@ -40,8 +40,10 @@ struct ScriptEntity {
 struct ApiContext {
     scene::Scene*  scene = nullptr; // null while only describing a script
     ScriptServices services;
-    // The script whose code is running (log prefix).
-    std::string current_path;
+    // The script whose code is running (log prefix), and its instance's
+    // entity (log lines are tagged with it; null outside an instance).
+    std::string  current_path;
+    entt::entity current_entity = entt::null;
     // Destroys requested this phase; the runtime runs on_destroy, then
     // destroys them (Unity's deferred Destroy).
     std::vector<entt::entity> pending_destroy;

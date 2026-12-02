@@ -94,7 +94,9 @@ Every brief contains:
 4. **What exists** — APIs to reuse (so the agent doesn't rebuild them).
 5. **What to build** — scope boundaries, including what NOT to touch, and
    the quality rules that apply (CLAUDE.md file sizes, "No prose in source",
-   standard libraries/crates over hand-rolled code).
+   standard libraries/crates over hand-rolled code). A new or changed CI
+   screenshot row is its own file, `scripts/screenshots/<scene>.json`
+   (DEVELOPMENT.md, "Adding or changing a screenshot row").
 6. **Verification** — `scripts/check-compile.sh` on every touched file (zero
    warnings); build and run CPU tests locally where they link; GPU tests
    named `Gpu*` for CI; shaders compiled with `slangc`.

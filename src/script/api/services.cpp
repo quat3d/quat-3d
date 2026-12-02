@@ -236,10 +236,14 @@ std::string describe_entity(const entt::registry& registry, entt::entity e) {
 }
 
 void log_from_script(const ApiContext& ctx, core::LogLevel level, std::string_view text) {
+    // Tagged with the running instance's entity, so debug.log {entity} and
+    // debug.trace find one entity's script output.
+    const std::uint32_t entity = ctx.current_entity == entt::null ? core::LogLine::no_entity
+                                                                   : entity_id(ctx.current_entity);
     if (ctx.current_path.empty()) {
-        core::log_message(level, "script", text);
+        core::log_message(level, "script", text, entity);
     } else {
-        core::log_message(level, "script", ctx.current_path + ": " + std::string(text));
+        core::log_message(level, "script", ctx.current_path + ": " + std::string(text), entity);
     }
 }
 

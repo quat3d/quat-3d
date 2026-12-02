@@ -9,6 +9,7 @@
 #include <string>
 #include <thread>
 
+#include "engine/core/crash_report.hpp"
 #include "engine/core/profile.hpp"
 #include "physics_world_impl.hpp"
 
@@ -52,7 +53,9 @@ std::expected<PhysicsWorld, core::Error> PhysicsWorld::create() {
     m.job_system->SetThreadInitFunction([](int index) {
         const std::string name = "physics worker " + std::to_string(index);
         QUAT_THREAD_NAME(name.c_str());
+        core::crash_thread_enter(); // its own signal stack: a fault in a job still reports
     });
+    m.job_system->SetThreadExitFunction([](int) { core::crash_thread_exit(); });
     m.job_system->Init(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, threads);
 
     constexpr JPH::uint max_bodies = 65536;

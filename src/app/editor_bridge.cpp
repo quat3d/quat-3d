@@ -178,7 +178,9 @@ void EditorBridge::apply_scene_file_requests() {
             engine::scene::SceneEnvironment environment;
             if (auto r = engine::scene::load_scene(scene, engine::core::path_from_utf8(path),
                                                    *t_.allocator, load_transfer, *t_.assets,
-                                                   t_.render_settings, &environment);
+                                                   {.project_root = project_root(),
+                                                    .render_settings = t_.render_settings,
+                                                    .environment = &environment});
                 r) {
                 std::fprintf(stderr, "[editor] loaded scene: %s\n", path.c_str());
                 editor_.notify(NoticeKind::success, "Loaded " + path);
@@ -213,8 +215,10 @@ void EditorBridge::apply_instantiate_request() {
     if (pending_instantiate_.empty()) return;
     const std::string path = std::exchange(pending_instantiate_, {});
     (void)with_load_transfer(*t_.device, [&](const engine::rhi::TransferContext& load_transfer) {
-        if (auto roots = engine::scene::GltfLoader::instantiate(engine::core::path_from_utf8(path), *t_.allocator,
-                                                                load_transfer, *t_.assets, scene);
+        const std::filesystem::path file = engine::core::path_from_utf8(path);
+        if (auto roots = engine::scene::GltfLoader::instantiate(
+                file, engine::core::path_to_generic_utf8(file), project_root(), *t_.allocator,
+                load_transfer, *t_.assets, scene);
             roots) {
             // Place the new roots in front of the camera (instead of at
             // their authored origin, which may be out of view) and
