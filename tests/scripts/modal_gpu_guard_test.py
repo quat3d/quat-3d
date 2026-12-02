@@ -84,6 +84,10 @@ class Args(unittest.TestCase):
         with self.assertRaises(guard.GuardError):
             guard.parse_args(["--filter", "Gpu*; rm -rf /"])
 
+    def test_sources_are_exclusive(self):
+        with self.assertRaises(SystemExit):
+            guard.parse_args(["--run-id", "1", "--bundle", "x.tar"])
+
     def test_no_capture_by_default(self):
         a = guard.parse_args([])
         self.assertEqual(a.capture_frames, 0)
@@ -108,10 +112,6 @@ class Args(unittest.TestCase):
                 guard.parse_args(["--capture-frames", bad])
         with self.assertRaises(guard.GuardError):
             guard.parse_args(["--capture-env", "QUAT_NO_UI=1"])  # without a capture
-
-    def test_sources_are_exclusive(self):
-        with self.assertRaises(SystemExit):
-            guard.parse_args(["--run-id", "1", "--bundle", "x.tar"])
 
 
 class Cost(unittest.TestCase):
@@ -154,10 +154,10 @@ class Cost(unittest.TestCase):
     def test_estimate_is_worst_case(self):
         r = guard.rates_for("L4", RATES_JSON)
         # (0.80 + 4 * 0.05 + 8 * 0.01) $/h (the published floors are above the
-        # fetched CPU and memory rates) * (600 + 180) s, twice: one preemption
-        # restart.
+        # fetched CPU and memory rates) * (600 + 180) s, once: the client
+        # deadline bounds a preemption restart too (review of #406, B2).
         expected = (Decimal("0.80") + 4 * Decimal("0.05") + 8 * Decimal("0.01")) \
-            * Decimal(780) / Decimal(3600) * 2
+            * Decimal(780) / Decimal(3600)
         got = guard.estimate_usd(r, 600, 4.0, 8)
         self.assertAlmostEqual(float(got), float(expected), places=4)
         self.assertGreater(guard.estimate_usd(r, 1200, 4.0, 8), got)
@@ -218,15 +218,6 @@ class Cost(unittest.TestCase):
         self.assertEqual(guard.month_window_start(dt.datetime(2026, 12, 31, 20, 0, tzinfo=tz)),
                          dt.datetime(2026, 12, 31, tzinfo=UTC))
 
-    def test_ledger_and_reserve_keep_counting_across_the_1st(self):
-        # A worst-case run launched at 23:50 on the 31st is still charged at
-        # 00:10 on the 1st, before the report has it.
-        just_after = dt.datetime(2027, 1, 1, 0, 10, tzinfo=UTC)
-        entry = {"started_at": "2026-12-31T23:50:00+00:00", "worst_case_usd": "4.70"}
-        self.assertEqual(guard.ledger_pending([entry], just_after), Decimal("4.70"))
-        straddler = app("stopped", "2026-12-31 23:50:00+00:00", "2027-01-01 00:05:00+00:00")
-        self.assertGreater(guard.lag_allowance([straddler], just_after, Decimal("40")),
-                           guard.LAG_RESERVE_MIN_USD)
 
 
 def app(state, created, stopped=None, desc="quat-gpu-tests"):
@@ -234,75 +225,7 @@ def app(state, created, stopped=None, desc="quat-gpu-tests"):
             "created_at": created, "stopped_at": stopped}
 
 
-class ConcurrencyAndLag(unittest.TestCase):
-    def test_running_or_deployed_apps_refuse_a_launch(self):
-        guard.check_no_running_apps([app("stopped", "2026-12-03 11:00:00+00:00",
-                                         "2026-12-03 11:01:00+00:00")])
-        for state in ("ephemeral", "deployed", "initializing", None):
-            with self.assertRaises(guard.GuardError, msg=state):
-                guard.check_no_running_apps([app(state, "2026-12-03 11:00:00+00:00")])
-
-    def test_ledger_counts_recent_launches_at_their_worst_case(self):
-        entries = [
-            {"started_at": "2026-12-03T11:55:00+00:00", "worst_case_usd": "0.46"},
-            {"started_at": "2026-12-03T01:00:00+00:00", "worst_case_usd": "0.30"},
-            {"started_at": "2026-12-01T12:00:00+00:00", "worst_case_usd": "5.00"},  # > 24 h
-        ]
-        self.assertEqual(guard.ledger_pending(entries, NOW), Decimal("0.76"))
-        # Two sessions on the same spend: the second sees the first's entry.
-        spend = Decimal("24.50")
-        guard.check_budget(spend, Decimal("0.46"), Decimal("25"))
-        with self.assertRaises(guard.GuardError):
-            guard.check_budget(spend + guard.ledger_pending(entries[:1], NOW),
-                               Decimal("0.46"), Decimal("25"))
-
-    def test_not_launched_marker_frees_its_entry_only(self):
-        failed = {"started_at": "2026-12-03T11:50:00+00:00", "worst_case_usd": "0.65"}
-        ran = {"started_at": "2026-12-03T11:55:00+00:00", "worst_case_usd": "0.46"}
-        marker = {"not_launched": failed["started_at"], "reason": "KeyError: manifest"}
-        self.assertEqual(guard.ledger_pending([failed, ran], NOW), Decimal("1.11"))
-        self.assertEqual(guard.ledger_pending([failed, ran, marker], NOW), Decimal("0.46"))
-        # A marker naming no launch is not trusted: the guard refuses.
-        stray = {"not_launched": "2026-12-03T09:00:00+00:00"}
-        with self.assertRaises(guard.GuardError):
-            guard.ledger_pending([ran, stray], NOW)
-
-    def test_runner_marks_a_launch_that_failed_before_any_app(self):
-        # gpu_tests with a fake `modal` whose App() fails: nothing reaches
-        # Modal, the error surfaces as NotLaunched and the marker frees the
-        # launch's ledger entry.
-        import tempfile
-        import types
-        runner = SCRIPT.parent
-        sys.path.insert(0, str(runner))
-        saved = sys.modules.get("modal")
-        fake = types.ModuleType("modal")
-
-        def broken_app(*_a, **_k):
-            raise RuntimeError("client broke")
-        fake.App = broken_app
-        sys.modules["modal"] = fake
-        try:
-            import gpu_tests
-            with tempfile.TemporaryDirectory() as tmp:
-                gpu_tests.CACHE_DIR = pathlib.Path(tmp)
-                key = NOW.isoformat()
-                with gpu_tests.ledger() as (_entries, append):
-                    append({"started_at": key, "worst_case_usd": "0.65"})
-                args = guard.parse_args(["--bundle", "b.tar"])
-                with self.assertRaises(gpu_tests.NotLaunched):
-                    gpu_tests._run_remote(args, pathlib.Path("b.tar"), print)
-                gpu_tests.mark_not_launched(key, "client broke")
-                with gpu_tests.ledger() as (entries, _append):
-                    self.assertEqual(guard.ledger_pending(entries, NOW), Decimal(0))
-                    self.assertEqual(len(entries), 2)  # appended, nothing rewritten
-        finally:
-            sys.path.remove(str(runner))
-            if saved is None:
-                sys.modules.pop("modal", None)
-            else:
-                sys.modules["modal"] = saved
-
+class RunnerAndReport(unittest.TestCase):
     def test_results_stream_back_in_chunks_under_modals_inline_limit(self):
         spec = importlib.util.spec_from_file_location("suite_remote",
                                                       SCRIPT.parent / "suite_remote.py")
@@ -326,6 +249,30 @@ class ConcurrencyAndLag(unittest.TestCase):
                 remote.decode_result(bad)
         with self.assertRaises(ValueError):
             list(remote.stream("os.system", "true"))
+
+    def test_unpacked_results_keep_every_row(self):
+        # results.tsv has no header (ci-screenshots.sh): the first scene
+        # must not be dropped (it was, until the #412 worker spotted it).
+        import io
+        import tarfile
+        import tempfile
+        sys.path.insert(0, str(SCRIPT.parent))
+        try:
+            import gpu_tests
+            rows = "showcase-editor\tok\t14\tShowcase\t300\nnight\tbad capture: x\t9\tNight\t300\n"
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+                data = rows.encode()
+                info = tarfile.TarInfo("screenshots/results.tsv")
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+            with tempfile.TemporaryDirectory() as tmp:
+                got = gpu_tests.unpack_screenshots({"output_tar_gz": buf.getvalue()},
+                                                   pathlib.Path(tmp))
+            self.assertEqual([r[0] for r in got], ["showcase-editor", "night"])
+            self.assertEqual(got[1][1], "bad capture: x")
+        finally:
+            sys.path.remove(str(SCRIPT.parent))
 
     def test_app_list_runs_the_cli_of_this_interpreter(self):
         # CI installs the client in a venv whose bin/ is not on PATH: a bare
@@ -369,104 +316,6 @@ class ConcurrencyAndLag(unittest.TestCase):
             modal.App("options-test").function(name="t", **opts)(suite_remote.stream)
         finally:
             sys.path.remove(str(SCRIPT.parent))
-
-    def test_billed_launches_stop_counting_at_their_worst_case(self):
-        # NOW is 12:00. A launch whose app stopped over REPORT_LAG ago is in
-        # the report: its worst case stops counting. Anything less certain
-        # keeps it.
-        key = "2026-12-03T10:00:00+00:00"
-        entry = {"started_at": key, "worst_case_usd": "0.65"}
-        line = {"app_id": "ap-1", "for": key}
-
-        def listed(state, stopped):
-            return [{"app_id": "ap-1", "state": state,
-                     "created_at": "2026-12-03 10:00:05+00:00", "stopped_at": stopped}]
-        settled = listed("stopped", "2026-12-03 10:05:00+00:00")
-        self.assertEqual(guard.ledger_pending([entry, line], NOW, settled), Decimal(0))
-        for why, entries, apps in (
-                ("no app line", [entry], settled),
-                ("app not listed", [entry, line], []),
-                ("no app list", [entry, line], None),
-                ("still running", [entry, line], listed("ephemeral", None)),
-                ("no stop time", [entry, line], listed("stopped", None)),
-                ("stopped within the lag", [entry, line],
-                 listed("stopped", "2026-12-03 11:30:00+00:00")),
-                ("a second app not stopped", [entry, line, {"app_id": "ap-2", "for": key}],
-                 settled)):
-            self.assertEqual(guard.ledger_pending(entries, NOW, apps), Decimal("0.65"), why)
-        for stray in ({"app_id": "ap-1", "for": "2026-12-03T09:00:00+00:00"},
-                      {"app_id": 7, "for": key}):
-            with self.assertRaises(guard.GuardError, msg=stray):
-                guard.ledger_pending([entry, stray], NOW, settled)
-
-    def test_lag_is_priced_by_the_gpu_the_app_name_records(self):
-        rates = {"L4": Decimal("1.00"), "L40S": Decimal("4.00")}
-        dearest = Decimal("4.00")
-
-        def stopped_app(name):  # six minutes, stopped four minutes ago
-            return app("stopped", "2026-12-03 11:50:00+00:00", "2026-12-03 11:56:00+00:00",
-                       desc=name)
-        self.assertEqual(guard.app_name("L4"), "quat-gpu-tests-l4")
-        self.assertEqual(guard.app_gpu(stopped_app("quat-gpu-tests-l40s")), "L40S")
-        priced = guard.lag_allowance([stopped_app(guard.app_name("L4"))], NOW, dearest,
-                                     floor=Decimal(0), per_hour_by_gpu=rates)
-        self.assertEqual(priced, Decimal("0.1000"))
-        # Fail closed to the dearest: an older plain name, an unknown GPU,
-        # another tool's app, a GPU without a rate, no table at all.
-        for name, table in (("quat-gpu-tests", rates), ("quat-gpu-tests-h100", rates),
-                            ("something-else", rates), (guard.app_name("A10G"), rates),
-                            (guard.app_name("L4"), None)):
-            self.assertEqual(guard.lag_allowance([stopped_app(name)], NOW, dearest,
-                                                 floor=Decimal(0), per_hour_by_gpu=table),
-                             Decimal("0.4000"), name)
-        # A name's rate never prices above the dearest.
-        self.assertEqual(guard.lag_allowance([stopped_app(guard.app_name("L4"))], NOW, dearest,
-                                             floor=Decimal(0),
-                                             per_hour_by_gpu={"L4": Decimal("9")}),
-                         Decimal("0.4000"))
-
-    def test_unpacked_results_keep_every_row(self):
-        # results.tsv has no header (ci-screenshots.sh): the first scene
-        # must not be dropped (it was, until the #412 worker spotted it).
-        import io
-        import tarfile
-        import tempfile
-        sys.path.insert(0, str(SCRIPT.parent))
-        try:
-            import gpu_tests
-            rows = "showcase-editor\tok\t14\tShowcase\t300\nnight\tbad capture: x\t9\tNight\t300\n"
-            buf = io.BytesIO()
-            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-                data = rows.encode()
-                info = tarfile.TarInfo("screenshots/results.tsv")
-                info.size = len(data)
-                tf.addfile(info, io.BytesIO(data))
-            with tempfile.TemporaryDirectory() as tmp:
-                got = gpu_tests.unpack_screenshots({"output_tar_gz": buf.getvalue()},
-                                                   pathlib.Path(tmp))
-            self.assertEqual([r[0] for r in got], ["showcase-editor", "night"])
-            self.assertEqual(got[1][1], "bad capture: x")
-        finally:
-            sys.path.remove(str(SCRIPT.parent))
-
-    def test_unreadable_ledger_refuses(self):
-        for bad in ({"worst_case_usd": "1"}, {"started_at": "x", "worst_case_usd": "1"},
-                    {"started_at": "2026-12-03T11:00:00+00:00", "worst_case_usd": "?"}):
-            with self.assertRaises(guard.GuardError, msg=bad):
-                guard.ledger_pending([bad], NOW)
-
-    def test_recently_stopped_apps_are_charged_for_the_report_lag(self):
-        apps = [
-            app("stopped", "2026-12-03 11:50:00+00:00", "2026-12-03 11:56:00+00:00"),  # 6 min
-            app("stopped", "2026-12-03 08:00:00+00:00", "2026-12-03 09:00:00+00:00"),  # old
-        ]
-        self.assertEqual(guard.lag_allowance(apps, NOW, Decimal("6.00")), Decimal("0.6000"))
-
-    def test_lag_reserve_has_a_floor(self):
-        # Another machine's run that no app listing or ledger here shows yet.
-        self.assertEqual(guard.lag_allowance([], NOW, Decimal("3.00")),
-                         guard.LAG_RESERVE_MIN_USD)
-        self.assertGreaterEqual(guard.LAG_RESERVE_MIN_USD, Decimal("0.50"))
 
     def test_empty_report_with_past_apps_refuses(self):
         guard.check_report_plausible(0, [], NOW)

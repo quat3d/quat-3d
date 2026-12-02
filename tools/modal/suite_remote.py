@@ -59,6 +59,17 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int,
         sh(["vulkaninfo", "--summary"], 60),
         sh(["ls", "-l", "/etc/vulkan/icd.d", "/usr/share/vulkan/icd.d"], 10),
     ])
+    # The tests the filter selects, from the same binary: the client checks
+    # that this many ran (a crash after a failed test would otherwise stop
+    # the run early and still look like gtest's ordinary failure exit).
+    # Its stdout only: stderr can carry loader noise between the lines.
+    try:
+        listing = _subprocess.run(
+            [str(tests), f"--gtest_filter={gtest_filter}", "--gtest_list_tests"], cwd=root,
+            env=env, capture_output=True, text=True, errors="replace", timeout=60,
+            check=False).stdout
+    except (OSError, _subprocess.TimeoutExpired):
+        listing = ""
     # Leave time to return the output before Modal's own timeout fires.
     remaining = max(30, timeout_s - int(_time.monotonic() - started) - 45)
     cmd = [str(tests), f"--gtest_filter={gtest_filter}", "--require-gpu"]
@@ -107,6 +118,7 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int,
         "bundle_writable": bundle_writable,
         "command": " ".join(cmd),
         "diagnostics": diagnostics,
+        "test_listing": listing,
         "stdout": out.decode(errors="replace"),
         "stderr": err.decode(errors="replace"),
         "returncode": code,
@@ -116,11 +128,17 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int,
     }
 
 
-def run_screenshots(timeout_s: int, scenes: str = "") -> dict:
+def run_screenshots(timeout_s: int, scenes: str = "", determinism: str = "") -> dict:
     """Runs CI's screenshot suite (scripts/ci-screenshots.sh) in headless
     present mode (HEADLESS=1, ROADMAP S11.3) on the container's GPU and
     returns its output directory (PNGs, results.tsv, luma.tsv, logs) as a
-    gzipped tar. `scenes` narrows it to a space-separated list (SCENES)."""
+    gzipped tar. `scenes` narrows it to a space-separated list (SCENES).
+
+    `determinism` (space-separated scenes; CI's full tier) re-renders those
+    scenes once more on the same GPU and compares the two frames byte for
+    byte (scripts/compare_ppm.py), as the lavapipe shards' Determinism check
+    (#128) does: `determinism` in the result maps each to compare_ppm's
+    verdict, or to why it couldn't be compared."""
     import io as _io
     import json as _json
     import os as _os
@@ -149,6 +167,9 @@ def run_screenshots(timeout_s: int, scenes: str = "") -> dict:
     env.pop("SHARD", None)
     if scenes:
         env["SCENES"] = scenes
+    twice = [s for s in determinism.split() if not scenes or s in scenes.split()]
+    if twice:
+        env["KEEP_PPM"] = " ".join(twice)
     remaining = max(30, timeout_s - int(_time.monotonic() - started) - 45)
     cmd = ["bash", str(root / "scripts" / "ci-screenshots.sh"), str(root / manifest["game"]),
            str(out)]
@@ -161,6 +182,28 @@ def run_screenshots(timeout_s: int, scenes: str = "") -> dict:
     except _subprocess.TimeoutExpired as e:
         log = ((e.stdout or b"") + (e.stderr or b"")).decode(errors="replace")
         code, timed_out = None, True
+    render_seconds = round(_time.monotonic() - run_started, 1)
+    compared: dict[str, str] = {}
+    if twice and not timed_out:
+        again = root / "determinism"
+        left = max(10, timeout_s - int(_time.monotonic() - started) - 30)
+        det_env = dict(env, SCENES=" ".join(twice), KEEP_PPM=" ".join(twice),
+                       GITHUB_STEP_SUMMARY="")
+        try:
+            _subprocess.run(["bash", str(root / "scripts" / "ci-screenshots.sh"),
+                             str(root / manifest["game"]), str(again)], cwd=root, env=det_env,
+                            capture_output=True, timeout=left, check=False)
+        except _subprocess.TimeoutExpired:
+            pass
+        for scene in twice:
+            first, second = out / f"{scene}.ppm", again / f"{scene}.ppm"
+            if not first.is_file() or not second.is_file():
+                compared[scene] = "missing: no capture in one of the two renders"
+                continue
+            r = _subprocess.run(["python3", str(root / "scripts" / "compare_ppm.py"), str(first),
+                                 str(second)], capture_output=True, text=True, check=False)
+            verdict = (r.stdout + r.stderr).strip()
+            compared[scene] = verdict if r.returncode == 0 else f"differs: {verdict}"
     buf = _io.BytesIO()
     if out.is_dir():
         with _tarfile.open(fileobj=buf, mode="w:gz") as tf:
@@ -173,7 +216,8 @@ def run_screenshots(timeout_s: int, scenes: str = "") -> dict:
         "timed_out": timed_out,
         "log_tail": "\n".join(log.splitlines()[-80:]),
         "unpack_seconds": unpack_seconds,
-        "render_seconds": round(_time.monotonic() - run_started, 1),
+        "render_seconds": render_seconds,
+        "determinism": compared,
         "container_seconds": round(_time.monotonic() - started, 1),
         "output_tar_gz": buf.getvalue(),
     }

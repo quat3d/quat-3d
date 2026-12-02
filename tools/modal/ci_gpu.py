@@ -9,9 +9,10 @@ lavapipe results of the Linux jobs stand (tools/modal/ci_policy.py). Writes
 the path taken and why, plus the results, to $GITHUB_STEP_SUMMARY,
 `path=modal|lavapipe` to $GITHUB_OUTPUT, and one annotation. Budget and
 infrastructure never fail a run (every fallback exits 0). On the GPU the job
-fails (exit 1) only on a failure not listed in tests/gpu_known_failures.txt,
-or a crash or hang without a gtest failure; a listed test that passes is
-reported so its line can be removed.
+fails (exit 1) on a failure not listed in tests/gpu_known_failures.txt, and on
+a run that did not finish (a crash, abort or hang, or fewer tests run than the
+filter selects: ci_policy.judge), known failures or not; a listed test that
+passes is reported so its line can be removed.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ import gpu_guard as guard  # noqa: E402
 KNOWN_FAILURES = pathlib.Path(__file__).resolve().parents[2] / "tests" / "gpu_known_failures.txt"
 
 # A CI run's timeout: the whole suite takes ~65 s on an L4; 300 s leaves
-# room for a slow image pull while keeping the worst case near $0.29.
+# room for a slow image pull while keeping the worst case at $0.144.
 CI_TIMEOUT_S = "300"
 
 
@@ -58,7 +59,7 @@ def main(argv: list[str]) -> int:
             import gpu_tests
             import modal
 
-            return gpu_tests.preflight(args, modal.Workspace.from_context(), record=True)
+            return gpu_tests.preflight(args, modal.Workspace.from_context())
 
         decision = policy.choose_path(os.environ, bundle_present, run_preflight)
 
@@ -69,18 +70,18 @@ def main(argv: list[str]) -> int:
 
         print("\n".join(decision.checked.lines))
         try:
-            result = gpu_tests.launch(args, pathlib.Path(args.bundle),
-                                      decision.checked.ledger_key)
-        except gpu_tests.NotLaunched as e:
-            gpu_tests.mark_not_launched(decision.checked.ledger_key, str(e))
-            decision = policy.after_launch_error(e, os.environ)
+            result = gpu_tests.launch(args, pathlib.Path(args.bundle), decision.checked)
+        except gpu_tests.NotAdmitted as e:
+            decision = policy.Decision(policy.LAVAPIPE, f"cost guard: {e}")
         except Exception as e:  # noqa: BLE001  any Modal failure: the lavapipe results stand
             decision = policy.after_launch_error(e, os.environ)
         else:
             gpu_tests.report(result)
-            leftovers = gpu_tests.apps_still_running()
-            if leftovers:
-                print(f"::warning title=Real-GPU tests::Modal apps still running: {leftovers}")
+        if decision.checked is not None and decision.checked.app_id:
+            leftover = gpu_tests.app_still_running(decision.checked.app_id)
+            if leftover:
+                print(f"::warning title=Real-GPU tests::this run's Modal app is not stopped: "
+                      f"{leftover}")
     # Every reason is redacted again before it leaves the process.
     decision = policy.Decision(decision.path, policy.redact(decision.reason, os.environ),
                                decision.checked)
@@ -95,11 +96,13 @@ def main(argv: list[str]) -> int:
                                                         f"{result['error']}")
         else:
             summary = guard.summarize_gtest(result["stdout"] + "\n" + result["stderr"])
-            verdict = policy.judge(summary, known, result["returncode"], result["timed_out"])
+            verdict = policy.judge(summary, known, result["returncode"], result["timed_out"],
+                                   guard.count_listed_tests(result.get("test_listing", "")))
             kwargs = {"returncode": result["returncode"], "timed_out": result["timed_out"],
                       "seconds": result["container_seconds"],
                       "estimate": decision.checked.estimate,
-                      "pacing_cap": decision.checked.pacing_cap}
+                      "pacing_cap": decision.checked.pacing_cap,
+                      "bucket_after": decision.checked.bucket_after}
     _append("GITHUB_STEP_SUMMARY",
             policy.summary_markdown(decision, gpu=gpu, summary=summary, verdict=verdict,
                                     known=known, **kwargs))

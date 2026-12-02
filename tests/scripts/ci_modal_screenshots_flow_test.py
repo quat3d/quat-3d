@@ -17,6 +17,7 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 import unittest
 
 try:
@@ -159,34 +160,34 @@ class ScreenshotFlow(unittest.TestCase):
                                          "success": True, "failure": False}).value())
 
     def simulate(self, mode, modal_path=None, fork=False, render=True, full=False,
-                 shots_result="success", merge_result="success"):
-        """modal_path: the job's `path` output if it runs ('' when it crashed
-        before its result step). Returns (jobs run, aggregate exit code)."""
+                 shots_result="success", merge_result="success", granted=True,
+                 headless_result="success"):
+        """granted: modal-admission's output if it runs (None: it crashed, no
+        output). modal_path: modal-screenshots' `path` if it runs ('' when it
+        crashed before its result step). Returns (jobs run, aggregate exit
+        code)."""
         needs = {"changes": {"result": "success", "outputs": {
                      "code": "true", "full": "true" if full else "false",
                      "render": "true" if render else "false"}},
                  "linux-build": {"result": "success", "outputs": {}}}
         ran = set()
         ctx = self.ctx(mode, needs, fork=fork)
-        if self.runs("modal-screenshots", ctx):
-            ran.add("modal-screenshots")
-            needs["modal-screenshots"] = {
-                "result": "success" if modal_path else "failure",
-                "outputs": {"path": modal_path or ""}}
-        else:
-            needs["modal-screenshots"] = {"result": "skipped", "outputs": {}}
-        if self.runs("linux-shots", ctx):
-            ran.add("linux-shots")
-            needs["linux-shots"] = {"result": shots_result, "outputs": {}}
-        else:
-            needs["linux-shots"] = {"result": "skipped", "outputs": {}}
-        if self.runs("linux-screenshots", ctx):
-            ran.add("linux-screenshots")
-            needs["linux-screenshots"] = {"result": merge_result, "outputs": {}}
-        else:
-            needs["linux-screenshots"] = {"result": "skipped", "outputs": {}}
-        for job in ("linux-tests", "linux-noeditor"):
-            needs[job] = {"result": "success" if full else "skipped", "outputs": {}}
+
+        def job(name, result, outputs=None):
+            if self.runs(name, ctx):
+                ran.add(name)
+                needs[name] = {"result": result, "outputs": outputs or {}}
+            else:
+                needs[name] = {"result": "skipped", "outputs": {}}
+        job("modal-admission", "success" if granted is not None else "failure",
+            {"granted": "" if granted is None else str(granted).lower()})
+        job("modal-screenshots", "success" if modal_path else "failure",
+            {"path": modal_path or ""})
+        job("linux-shots", shots_result)
+        job("linux-headless", headless_result)
+        job("linux-screenshots", merge_result)
+        for name in ("linux-tests", "linux-noeditor"):
+            needs[name] = {"result": "success" if full else "skipped", "outputs": {}}
         return ran, self.aggregate(ctx)
 
     def aggregate(self, ctx):
@@ -205,26 +206,44 @@ class ScreenshotFlow(unittest.TestCase):
     def test_alongside_renders_both(self):
         for path in ("modal", "lavapipe", ""):
             ran, code = self.simulate("alongside", path)
-            self.assertEqual(ran, {"modal-screenshots", "linux-shots", "linux-screenshots"},
-                             path)
+            self.assertEqual(ran, {"modal-admission", "modal-screenshots", "linux-shots",
+                                   "linux-screenshots"}, path)
             self.assertEqual(code, 0)
 
     def test_replace_skips_the_lavapipe_shards_when_the_gpu_rendered(self):
         ran, code = self.simulate("replace", "modal")
-        self.assertEqual(ran, {"modal-screenshots", "linux-screenshots"})
+        self.assertEqual(ran, {"modal-admission", "modal-screenshots", "linux-headless",
+                               "linux-screenshots"})
         self.assertEqual(code, 0)
-        # The merge job still has to pass on the GPU screenshots.
+        # The merge job still has to pass on the GPU screenshots ...
         _, code = self.simulate("replace", "modal", merge_result="failure")
         self.assertNotEqual(code, 0)
+        # ... and the headless check, now a job of its own (review C3).
+        _, code = self.simulate("replace", "modal", headless_result="failure")
+        self.assertNotEqual(code, 0)
+        _, code = self.simulate("replace", "modal", headless_result="skipped")
+        self.assertNotEqual(code, 0)
+
+    def test_replace_refused_at_admission_starts_the_shards_without_the_gpu_job(self):
+        # Review C2: a refused precheck (budget, pacing, live runs) or a
+        # crashed admission job skips modal-screenshots, so the shards need
+        # not wait for it.
+        for granted in (False, None):
+            ran, code = self.simulate("replace", "modal", granted=granted)
+            self.assertEqual(ran, {"modal-admission", "linux-shots", "linux-screenshots"},
+                             granted)
+            self.assertEqual(code, 0)
+            _, code = self.simulate("replace", "modal", granted=granted, shots_result="failure")
+            self.assertNotEqual(code, 0)
 
     def test_replace_falls_back_to_the_shards(self):
-        # lavapipe: a budget cap, a Modal error, a failed scene or upload
-        # (ci_screenshots.py and the result step); '': the job crashed
-        # before its result.
+        # Granted, then lavapipe: a refusal once its app existed, a Modal
+        # error, a failed scene or upload, a partial or non-deterministic run
+        # (ci_screenshots.py and the result step); '': the job crashed.
         for path in ("lavapipe", ""):
             ran, code = self.simulate("replace", path)
-            self.assertEqual(ran, {"modal-screenshots", "linux-shots", "linux-screenshots"},
-                             path)
+            self.assertEqual(ran, {"modal-admission", "modal-screenshots", "linux-shots",
+                                   "linux-headless", "linux-screenshots"}, path)
             self.assertEqual(code, 0)
             # ... and the fallback shards must then pass.
             _, code = self.simulate("replace", path, shots_result="failure")
@@ -243,8 +262,22 @@ class ScreenshotFlow(unittest.TestCase):
 
     def test_full_tier_replace(self):
         ran, code = self.simulate("replace", "modal", full=True)
-        self.assertEqual(ran, {"modal-screenshots", "linux-screenshots"})
+        self.assertEqual(ran, {"modal-admission", "modal-screenshots", "linux-headless",
+                               "linux-screenshots"})
         self.assertEqual(code, 0)
+
+    def test_the_gpu_checks_determinism_on_the_shards_scenes(self):
+        # Review C3: the full tier's determinism check (#128) runs on the GPU
+        # too, on the same scenes as the shards' step.
+        gpu = next(st for st in self.jobs["modal-screenshots"]["steps"]
+                   if st.get("id") == "modal")["run"]
+        shards = next(st for st in self.jobs["linux-shots"]["steps"]
+                      if st.get("id") == "determinism")["run"]
+        m = re.search(r'det="([^"]+)"', gpu)
+        self.assertIsNotNone(m)
+        self.assertIn('--determinism "$det"', gpu)
+        self.assertIn("needs.changes.outputs.full != 'false'", gpu)
+        self.assertIn(f"for scene in {m.group(1)}; do", shards)
 
     def result_step(self, ran, uploaded):
         step = next(s for s in self.jobs["modal-screenshots"]["steps"]
@@ -281,4 +314,8 @@ class Evaluator(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if yaml is None:
+        # ctest reports this as skipped (SKIP_RETURN_CODE), not passed.
+        print("ci_modal_screenshots_flow: PyYAML is not installed: skipped")
+        sys.exit(77)
     unittest.main()

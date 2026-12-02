@@ -16,22 +16,43 @@ import unittest
 from decimal import Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "modal"))
+import admission  # noqa: E402
 import ci_policy as policy  # noqa: E402
 import gpu_guard as guard  # noqa: E402
 
 UTC = dt.timezone.utc
+
+
+def done(passed=(), failed=(), skipped=()):
+    """A Summary of a run that reached gtest's closing line."""
+    passed, failed, skipped = list(passed), list(failed), list(skipped)
+    return guard.Summary(passed=passed, failed=failed, skipped=skipped,
+                         ran=len(passed) + len(failed) + len(skipped))
+
+
+def judge_done(summary, known, returncode, timed_out=False):
+    """judge() for a run whose listing selected exactly the tests that ran."""
+    return policy.judge(summary, known, returncode, timed_out, summary.ran)
+
+
 NOW = dt.datetime(2026, 12, 10, 15, 0, tzinfo=UTC)
 SECRETS = {"MODAL_TOKEN_ID": "ak-x", "MODAL_TOKEN_SECRET": "as-y"}
 
 
-def preflight_with(month_spend, today_spend, estimate=Decimal("0.29"),
+def preflight_with(month_spend, today_spend, gpu="L4", timeout=300,
                    budget=Decimal("25"), daily_floor=Decimal("0.80")):
-    """A preflight that runs the real monthly and daily checks."""
+    """A preflight that runs the real admission (admission.decide) on a
+    billing report with these totals and an empty app list."""
+    yesterday = NOW.replace(hour=0) - dt.timedelta(days=1)
+    rows = [{"object_id": "ap-old", "cost": str(month_spend - today_spend),
+             "interval_start": yesterday},
+            {"object_id": "ap-today", "cost": str(today_spend),
+             "interval_start": NOW.replace(hour=0)}]
+
     def run():
-        guard.check_budget(month_spend, estimate, budget)
-        cap = guard.pacing_cap(budget, month_spend - today_spend, NOW, daily_floor)
-        guard.check_daily(today_spend, estimate, cap)
-        return {"estimate": estimate, "cap": cap}
+        pricing = admission.pricing_from_rates(None, [gpu])
+        return admission.decide(admission.Request(gpu, timeout), [], rows, NOW, pricing,
+                                admission.Limits(budget, daily_floor))
     return run
 
 
@@ -40,7 +61,8 @@ class ChoosePath(unittest.TestCase):
         d = policy.choose_path(SECRETS, True, preflight_with(Decimal("3"), Decimal("0.1")))
         self.assertEqual(d.path, policy.MODAL)
         self.assertFalse(d.fallback)
-        self.assertEqual(d.checked["estimate"], Decimal("0.29"))
+        # L4 at the published floors: $1.08/h for 300 + 180 s.
+        self.assertEqual(d.checked.reservation, Decimal("0.1440"))
 
     def test_monthly_cap_reached_falls_back(self):
         d = policy.choose_path(SECRETS, True, preflight_with(Decimal("24.80"), Decimal("0")))
@@ -49,10 +71,12 @@ class ChoosePath(unittest.TestCase):
         self.assertIn("--budget-usd", d.reason)
 
     def test_pacing_cap_reached_falls_back(self):
-        # Mid-month, on budget: today's cap is about $0.80 and $0.60 is spent.
-        d = policy.choose_path(SECRETS, True, preflight_with(Decimal("7.60"), Decimal("0.60")))
+        # Mid-month, on budget: the bucket holds at most $0.35 and refills
+        # about $0.80 a day; today's $1.20 (drawn at the day's start, the
+        # report's resolution) is not refilled by 15:00.
+        d = policy.choose_path(SECRETS, True, preflight_with(Decimal("8.20"), Decimal("1.20")))
         self.assertEqual(d.path, policy.LAVAPIPE)
-        self.assertIn("pacing cap", d.reason)
+        self.assertIn("pacing bucket", d.reason)
 
     def test_guard_or_billing_error_falls_back(self):
         def broken():
@@ -131,11 +155,6 @@ class Pacing(unittest.TestCase):
         with self.assertRaises(guard.GuardError):
             guard.check_budget(Decimal("30"), Decimal("0.29"), Decimal("25"))
 
-    def test_daily_check(self):
-        guard.check_daily(Decimal("0.50"), Decimal("0.29"), Decimal("0.80"))
-        with self.assertRaises(guard.GuardError):
-            guard.check_daily(Decimal("0.52"), Decimal("0.29"), Decimal("0.80"))
-
     def test_split_today(self):
         rows = [{"cost": Decimal("1.5"), "interval_start": dt.datetime(2026, 12, 9, tzinfo=UTC)},
                 {"cost": Decimal("0.25"), "interval_start": dt.datetime(2026, 12, 10, tzinfo=UTC)},
@@ -164,15 +183,58 @@ class KnownFailures(unittest.TestCase):
 
     def test_unknown_failure_fails_and_known_one_does_not(self):
         known = {"GpuGi.y": "#389"}
-        self.assertTrue(policy.judge(guard.Summary(failed=["GpuGi.y"]), known, 1, False).ok)
-        v = policy.judge(guard.Summary(failed=["GpuGi.y", "GpuNew.x"]), known, 1, False)
+        self.assertTrue(judge_done(done(failed=["GpuGi.y"]), known, 1).ok)
+        v = judge_done(done(failed=["GpuGi.y", "GpuNew.x"]), known, 1)
         self.assertFalse(v.ok)
         self.assertEqual((v.unknown, v.known), (["GpuNew.x"], ["GpuGi.y"]))
 
     def test_crash_or_hang_without_a_failed_test_fails(self):
-        self.assertFalse(policy.judge(guard.Summary(passed=["GpuA.b"]), {}, 139, False).ok)
-        self.assertFalse(policy.judge(guard.Summary(passed=["GpuA.b"]), {}, None, True).ok)
-        self.assertTrue(policy.judge(guard.Summary(passed=["GpuA.b"]), {}, 0, False).ok)
+        self.assertFalse(judge_done(done(passed=["GpuA.b"]), {}, 139).ok)
+        self.assertFalse(policy.judge(guard.Summary(passed=["GpuA.b"]), {}, None, True, 1).ok)
+        self.assertTrue(judge_done(done(passed=["GpuA.b"]), {}, 0).ok)
+
+    def test_crash_after_a_known_failure_fails(self):
+        # Review of #406 (B1): a listed failure, then a segfault or abort.
+        known = {"GpuGi.y": "#389"}
+        crashed = guard.Summary(passed=["GpuA.b"], failed=["GpuGi.y"])  # no footer
+        for code in (-11, 134, 139, -6):
+            v = policy.judge(crashed, known, code, False, 30)
+            self.assertFalse(v.ok, code)
+            self.assertIn("crash or abort", v.problem)
+
+    def test_a_run_without_its_closing_line_fails(self):
+        known = {"GpuGi.y": "#389"}
+        v = policy.judge(guard.Summary(failed=["GpuGi.y"]), known, 1, False, 30)
+        self.assertFalse(v.ok)
+        self.assertIn("no closing gtest summary", v.problem)
+
+    def test_fewer_tests_than_selected_fail(self):
+        known = {"GpuGi.y": "#389"}
+        s = done(passed=["GpuA.b"], failed=["GpuGi.y"])
+        v = policy.judge(s, known, 1, False, 30)
+        self.assertFalse(v.ok)
+        self.assertIn("ran 2 of the 30 selected tests", v.problem)
+        self.assertTrue(policy.judge(s, known, 1, False, 2).ok)
+
+    def test_an_unknown_selection_fails(self):
+        v = policy.judge(done(passed=["GpuA.b"]), {}, 0, False, None)
+        self.assertFalse(v.ok)
+        self.assertIn("could not be listed", v.problem)
+
+    def test_listing_and_footer_parse_as_gtest_prints_them(self):
+        listing = ("GpuA.\n  One\n  DISABLED_Two\n"
+                   "DISABLED_GpuB.\n  Three\n"
+                   "Param/GpuC.\n  Four/0  # GetParam() = 1\n  Four/1  # GetParam() = 2\n")
+        self.assertEqual(guard.count_listed_tests(listing), 3)
+        self.assertIsNone(guard.count_listed_tests("engine_tests: error while loading"))
+        self.assertIsNone(guard.count_listed_tests(""))
+        out = ("[ RUN      ] GpuA.One\n[       OK ] GpuA.One (3 ms)\n"
+               "[==========] 1 test from 1 test suite ran. (3 ms total)\n")
+        s = guard.summarize_gtest(out)
+        self.assertEqual((s.passed, s.ran), (["GpuA.One"], 1))
+        self.assertEqual(guard.summarize_gtest(
+            "[==========] 507 tests from 133 test suites ran. (323431 ms total)").ran, 507)
+        self.assertIsNone(guard.summarize_gtest("[ RUN      ] GpuA.One\nSegmentation fault").ran)
 
     def test_the_repository_list_parses_and_names_real_tests(self):
         known = policy.parse_known_failures(
@@ -198,8 +260,8 @@ class Reporting(unittest.TestCase):
 
     def test_modal_results_report_each_kind_of_result(self):
         known = {"GpuGi.y": "#389", "GpuOld.z": "#390"}
-        s = guard.Summary(passed=["GpuA.x", "GpuOld.z"], failed=["GpuGi.y", "GpuNew.w"], skipped=[])
-        v = policy.judge(s, known, 1, False)
+        s = done(passed=["GpuA.x", "GpuOld.z"], failed=["GpuGi.y", "GpuNew.w"])
+        v = judge_done(s, known, 1)
         d = policy.Decision(policy.MODAL, "cost guard passed")
         md = policy.summary_markdown(d, gpu="L4", summary=s, returncode=1, seconds=68.0,
                                      estimate=Decimal("0.288"), pacing_cap=Decimal("0.80"),
@@ -216,12 +278,12 @@ class Reporting(unittest.TestCase):
     def test_only_known_failures_pass_and_fixed_ones_warn(self):
         known = {"GpuGi.y": "#389", "GpuOld.z": "#390"}
         d = policy.Decision(policy.MODAL, "cost guard passed")
-        s = guard.Summary(passed=["GpuA.x"], failed=["GpuGi.y"], skipped=[])
-        v = policy.judge(s, known, 1, False)
+        s = done(passed=["GpuA.x"], failed=["GpuGi.y"])
+        v = judge_done(s, known, 1)
         self.assertTrue(v.ok)
         self.assertTrue(policy.annotation(d, gpu="L4", summary=s, verdict=v).startswith("::notice"))
-        s = guard.Summary(passed=["GpuA.x", "GpuOld.z"], failed=[], skipped=[])
-        v = policy.judge(s, known, 0, False)
+        s = done(passed=["GpuA.x", "GpuOld.z"])
+        v = judge_done(s, known, 0)
         self.assertTrue(v.ok)
         self.assertEqual(v.fixed, ["GpuOld.z"])
         self.assertTrue(policy.annotation(d, gpu="L4", summary=s, verdict=v).startswith("::warning"))

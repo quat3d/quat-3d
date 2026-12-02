@@ -711,15 +711,18 @@ jobs:
   # orchestrator diffs those PRs' published renders before merging.
   linux-shots:
     name: Linux screenshots ${{ matrix.shard }}
-    needs: [changes, linux-build, modal-screenshots]
+    needs: [changes, linux-build, modal-admission, modal-screenshots]
     # linux-build's own result does not matter here (a failed test still
     # renders, as before), only whether it uploaded the game. With
     # vars.MODAL_SCREENSHOTS == 'replace', the lavapipe shards run only when
-    # the Modal run fell back (modal-screenshots).
+    # the Modal path did not render the screenshots: refused by
+    # modal-admission (modal-screenshots is then skipped, so the shards start
+    # right after linux-build), or fell back in modal-screenshots.
     if: >-
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') &&
-      (vars.MODAL_SCREENSHOTS != 'replace' || needs.modal-screenshots.outputs.path != 'modal') }}
+      (vars.MODAL_SCREENSHOTS != 'replace' || needs.modal-admission.outputs.granted != 'true' ||
+       needs.modal-screenshots.outputs.path != 'modal') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75   # p95 of each of three shards: 36 min
     permissions:
@@ -930,6 +933,114 @@ jobs:
   # at all; an ok scene that used 80 % of its timeout warns (#355). Both are
   # listed in the job summary. Runs whatever the shards' result, so their partial work is still
   # merged and published.
+  # The headless check (headless frame = windowed frame on lavapipe, S11.3)
+  # for runs whose screenshots the Modal GPU renders: there the lavapipe
+  # shards, which carry the check as a step, don't run (review of #407, C3).
+  # Two scenes, windowed under Xvfb and then headless, in parallel with the
+  # GPU job. Runs only once modal-admission granted the GPU under `replace`;
+  # if the GPU run then falls back, the shards repeat the check.
+  linux-headless:
+    name: Linux headless check
+    needs: [changes, linux-build, modal-admission]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
+      (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') &&
+      vars.MODAL_SCREENSHOTS == 'replace' && needs.modal-admission.outputs.granted == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The system packages only (xvfb, lavapipe, libc++): this job compiles
+      # nothing.
+      - name: Set up runtime packages
+        uses: ./.github/actions/setup-build
+        with:
+          toolchain: "false"
+          extra-apt-packages: xvfb
+
+      - name: Download the game
+        id: game
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-game-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+
+      - name: Unpack the game
+        run: tar -xf "$RUNNER_TEMP/linux-game.tar"
+
+      # The caches linux-build saves (see its steps). On a miss this shard
+      # downloads and cooks its own copy; linux-build saves it.
+      - name: Restore showcase downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            assets/meshes/polyhaven
+            !assets/meshes/polyhaven/*/*.glb
+            !assets/meshes/polyhaven/*/*.cook-stamp
+            assets/textures/polyhaven
+            assets/hdri/polyhaven
+          key: showcase-downloads-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}
+
+      # The cooked-model cache is keyed on the quat-cook binary itself (#376;
+      # scripts/fetch-polyhaven.py records the same hash in every cook stamp).
+      - name: Cooker fingerprint
+        id: cooker
+        run: |
+          set -o pipefail
+          h="$(sha256sum build/release/quat-cook | cut -d' ' -f1)"
+          if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=Cooker fingerprint::cannot hash build/release/quat-cook"
+            exit 1
+          fi
+          echo "sha256=$h" >> "$GITHUB_OUTPUT"
+
+      - name: Restore showcase cooked models
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            assets/meshes/polyhaven/*/*.glb
+            assets/meshes/polyhaven/*/*.cook-stamp
+            assets/terrain/sets
+          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}-${{ steps.cooker.outputs.sha256 }}
+
+      - name: Fetch showcase assets
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          for manifest in assets/showcase/*/assets.json assets/terrain/layers.json; do
+            python3 scripts/fetch-polyhaven.py "$manifest" --cook-with build/release/quat-cook
+          done
+
+      - name: Windowed renders
+        continue-on-error: true
+        env:
+          KEEP_PPM: editor-inspector noon
+          SCENES: editor-inspector noon
+          QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
+        run: scripts/ci-screenshots.sh build/release/game screenshots
+
+      - name: Headless check (no window, same frame)
+        id: headless
+        env:
+          QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
+        run: scripts/ci-headless-check.sh build/release/game screenshots headless editor-inspector:editor noon
+
+      - name: Upload headless captures on failure
+        if: ${{ failure() && steps.headless.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-headless-check
+          path: |
+            screenshots/editor-inspector.ppm
+            screenshots/noon.ppm
+            headless/
+          retention-days: 7
+
   linux-screenshots:
     name: Linux screenshots (merge + capture checks)
     needs: [changes, linux-shots, modal-screenshots]
@@ -1041,7 +1152,7 @@ jobs:
   linux:
     name: Linux (clang + libc++, lavapipe)
     needs: [changes, linux-build, linux-tests, linux-noeditor, linux-shots, linux-screenshots,
-            modal-screenshots]
+            modal-admission, modal-screenshots, linux-headless]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1057,9 +1168,15 @@ jobs:
           NOEDITOR: ${{ needs.linux-noeditor.result }}
           SHOTS: ${{ needs.linux-shots.result }}
           MERGE: ${{ needs.linux-screenshots.result }}
+          HEADLESS: ${{ needs.linux-headless.result }}
           # Only its path, never its result: the Modal run never fails CI.
           MODAL_REPLACED: >-
-            ${{ vars.MODAL_SCREENSHOTS == 'replace' && needs.modal-screenshots.outputs.path == 'modal' }}
+            ${{ vars.MODAL_SCREENSHOTS == 'replace' && needs.modal-admission.outputs.granted == 'true' &&
+            needs.modal-screenshots.outputs.path == 'modal' }}
+          # The GPU was granted under replace: linux-headless carries the
+          # headless check the shards would otherwise run.
+          HEADLESS_JOB: >-
+            ${{ vars.MODAL_SCREENSHOTS == 'replace' && needs.modal-admission.outputs.granted == 'true' }}
         run: |
           status=0
           # check <job> <result> <expected: true|false>
@@ -1082,6 +1199,9 @@ jobs:
           if [ "$MODAL_REPLACED" = true ]; then want_lavapipe_shots=false; fi
           check linux-shots "$SHOTS" "$want_lavapipe_shots"
           check linux-screenshots "$MERGE" "$want_shots"
+          want_headless=false
+          if [ "$want_shots" = true ] && [ "$HEADLESS_JOB" = true ]; then want_headless=true; fi
+          check linux-headless "$HEADLESS" "$want_headless"
           exit "$status"
 
   # Commits the merged screenshots (linux-screenshots) to the ci-screenshots
@@ -1231,13 +1351,71 @@ jobs:
   # step (id: modal) that repeats the condition (scripts/check-modal-ci.py).
   # It never fails CI: no credentials, the cost guard, another Modal run, an
   # error or a failed scene all fall back to the lavapipe shards.
-  modal-screenshots:
-    name: Screenshots on GPU (Modal L4)
-    needs: [changes, linux-build]
+  # Whether the Modal GPU may render this run's screenshots, decided right
+  # after `changes` and before any expensive work (review of #407, C2): the
+  # cost guard's precheck (tools/modal/admission.py), launching nothing. A
+  # refused run skips modal-screenshots, so the lavapipe shards start straight
+  # after linux-build. Only modal-screenshots' own check, made once its app
+  # exists, is binding; this one only saves a refused run the wait.
+  modal-admission:
+    name: Modal admission
+    needs: [changes]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') &&
       (vars.MODAL_SCREENSHOTS == 'alongside' || vars.MODAL_SCREENSHOTS == 'replace') &&
+      (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10   # pip install + the precheck's deadlines (60 s + 2 x 90 s)
+    permissions:
+      contents: read
+    outputs:
+      granted: ${{ steps.modal.outputs.granted }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/modal
+
+      - name: Install the Modal client
+        id: client
+        continue-on-error: true
+        run: |
+          python3 -m venv "$RUNNER_TEMP/modal-venv"
+          "$RUNNER_TEMP/modal-venv/bin/pip" install --quiet modal==1.7.0
+
+      - name: Admission precheck
+        id: modal
+        # The job's condition again, next to the secrets: never a fork's PR.
+        if: >-
+          ${{ github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          py="$RUNNER_TEMP/modal-venv/bin/python3"
+          if [ "${{ steps.client.outcome }}" != success ] || [ ! -x "$py" ]; then
+            echo "::notice title=Modal admission::refused: the Modal client failed to install (pip)"
+            echo "granted=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          "$py" tools/modal/ci_screenshots.py --admission-only
+
+  modal-screenshots:
+    name: Screenshots on GPU (Modal L4)
+    needs: [changes, linux-build, modal-admission]
+    # Only when modal-admission granted it (its precheck); this job's own
+    # admission, once its app exists, is the binding one.
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
+      (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') &&
+      (vars.MODAL_SCREENSHOTS == 'alongside' || vars.MODAL_SCREENSHOTS == 'replace') &&
+      needs.modal-admission.outputs.granted == 'true' &&
       (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
        (github.event_name == 'pull_request' &&
@@ -1354,8 +1532,15 @@ jobs:
             echo "path=lavapipe" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Full tier: the determinism scenes render twice on the GPU and
+          # must match byte for byte (#128), as the shards' check does.
+          det=""
+          if [ "${{ needs.changes.outputs.full != 'false' }}" = true ]; then
+            det="mountain-forest showcase"
+          fi
           "$py" tools/modal/ci_screenshots.py --bundle "$RUNNER_TEMP/shots-bundle.tar" \
-            --screenshots "$RUNNER_TEMP/modal-shots" --assets-from "$GITHUB_WORKSPACE"
+            --screenshots "$RUNNER_TEMP/modal-shots" --assets-from "$GITHUB_WORKSPACE" \
+            --determinism "$det"
 
       # replace: under the shard name, so linux-screenshots merges, checks
       # and publishes it as it would the lavapipe shards.

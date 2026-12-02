@@ -32,8 +32,8 @@ SAME_REPO = "github.event.pull_request.head.repo.full_name == github.repository"
 JOB = "modal-gpu"
 STEP_ID = "modal"
 # Every job that may hold the secrets, each in its one `id: modal` step:
-# the GPU tests and (S11.5 phase B) the screenshots.
-MODAL_JOBS = ("modal-gpu", "modal-screenshots")
+# the GPU tests and (S11.5 phase B) the screenshots and their admission.
+MODAL_JOBS = ("modal-gpu", "modal-admission", "modal-screenshots")
 ALLOWED_ENV = {
     "MODAL_TOKEN_ID": "${{ secrets.MODAL_TOKEN_ID }}",
     "MODAL_TOKEN_SECRET": "${{ secrets.MODAL_TOKEN_SECRET }}",

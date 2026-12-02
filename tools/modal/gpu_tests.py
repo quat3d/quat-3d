@@ -4,10 +4,13 @@
 The bundle (engine_tests + cooked/ + the tracked tree, scripts/pack-gpu-tests.sh)
 comes from CI's linux-gpu-tests-<attempt> artifact of one of this repository's
 own branches, never a fork's, or from a local tarball. Before anything is
-launched, the cost guard in gpu_guard.py must pass: this billing month's
-spend plus this run's worst case stays under --budget-usd, and no other Modal
-app is running. The app is ephemeral: nothing is deployed, kept warm or
-scheduled, and no volume is created.
+launched, the run must be admitted (admission.py): the month's spend, the
+live runs' reservations and this run's worst case fit --budget-usd, the
+pacing bucket has room, and at most admission.MAX_CONCURRENT runs are live.
+It is checked once before the app exists and again, against Modal's app list,
+once this run's app holds its place in it (before any container starts). The
+app is ephemeral: nothing is deployed, kept warm or scheduled, and no volume
+is created.
 
 Usage (docs/DEVELOPMENT.md, "Real GPU on Modal"):
     python3 tools/modal/gpu_tests.py --branch feat/x          # newest CI bundle
@@ -20,10 +23,8 @@ Usage (docs/DEVELOPMENT.md, "Real GPU on Modal"):
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import datetime as dt
-import fcntl
 import json
 import os
 import pathlib
@@ -34,11 +35,13 @@ import zipfile
 from decimal import Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import gpu_guard as guard  # noqa: E402  (sibling module, no package)
+import admission  # noqa: E402  (sibling modules, no package)
+import gpu_guard as guard  # noqa: E402
 import suite_remote  # noqa: E402
 
 REPO = "quat3d/quat-3d"
 REMOTE_BUNDLE = suite_remote.BUNDLE
+# Downloaded CI bundles.
 CACHE_DIR = pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache")) \
     / "quat-gpu-tests"
 # Runtime only: the libc++ the CI build links (Ubuntu 24.04's 18), the Vulkan
@@ -112,14 +115,32 @@ def fetch_bundle(args) -> pathlib.Path:
     return tar
 
 
+# Client-side deadlines on every Modal call (review of #406, B3): a stalled
+# API refuses the run (fail closed) instead of holding the job.
+APP_LIST_DEADLINE_S = 60
+BILLING_DEADLINE_S = 90
+
+
 def month_rows(workspace) -> list[dict]:
     """Daily billing-report rows over the spend window
-    (gpu_guard.report_windows)."""
-    rows: list[dict] = []
-    for start, end in guard.report_windows(dt.datetime.now(dt.timezone.utc)):
-        rows.extend(dict(row.items()) for row in
-                    workspace.billing.report(start=start, end=end, resolution="d"))
-    return rows
+    (gpu_guard.report_windows), under BILLING_DEADLINE_S."""
+    def fetch() -> list[dict]:
+        rows: list[dict] = []
+        for start, end in guard.report_windows(dt.datetime.now(dt.timezone.utc)):
+            rows.extend(dict(row.items()) for row in
+                        workspace.billing.report(start=start, end=end, resolution="d"))
+        return rows
+    return admission.with_deadline(fetch, BILLING_DEADLINE_S, "the Modal billing report")
+
+
+def billing_rates(workspace) -> dict | None:
+    """`modal billing rates`, or None (gpu_guard's floors apply) when it
+    fails or misses its deadline."""
+    try:
+        return dict(admission.with_deadline(lambda: workspace.billing.rates().items(),
+                                            BILLING_DEADLINE_S, "the Modal billing rates"))
+    except Exception:  # noqa: BLE001  any failure means: use the fallback rates
+        return None
 
 
 # The Modal CLI of the interpreter running this script (see list_apps).
@@ -130,8 +151,13 @@ def list_apps() -> list[dict]:
     """`modal app list`; any failure refuses the run. The CLI is run through
     this interpreter (`python -m modal`): CI installs the client in a venv
     whose bin/ is not on PATH, and a bare `modal` there was not found."""
-    r = subprocess.run(MODAL_CLI + ["app", "list", "--json", "--limit", "0"],
-                       capture_output=True, text=True, check=False)
+    try:
+        r = subprocess.run(MODAL_CLI + ["app", "list", "--json", "--limit", "0"],
+                           capture_output=True, text=True, check=False,
+                           timeout=APP_LIST_DEADLINE_S)
+    except subprocess.TimeoutExpired as e:
+        raise guard.GuardError(f"modal app list did not answer within "
+                               f"{APP_LIST_DEADLINE_S} s") from e
     if r.returncode != 0:
         raise guard.GuardError(f"modal app list failed: {r.stderr.strip()}")
     try:
@@ -143,49 +169,40 @@ def list_apps() -> list[dict]:
     return apps
 
 
-def apps_still_running(attempts: int = 6) -> list[dict]:
-    """Apps not yet stopped after a run, giving a just-finished one ~30 s."""
-    busy: list[dict] = []
+def app_still_running(app_id: str, attempts: int = 6) -> str | None:
+    """None once this run's app is stopped (giving a just-finished one ~30 s),
+    else what is wrong. Other runs' apps are theirs to watch."""
+    why = "unknown"
     for i in range(attempts):
         try:
-            busy = [a for a in list_apps() if a.get("state") != "stopped"]
+            mine = [a for a in list_apps() if a.get("app_id") == app_id]
         except guard.GuardError as e:
-            return [{"description": str(e)}]
-        if not busy:
-            return []
+            return str(e)
+        if not mine or mine[0].get("state") == "stopped":
+            return None
+        why = f"{app_id} is {mine[0].get('state')}"
         if i + 1 < attempts:
             time.sleep(5)
-    return busy
+    return why
 
 
-@contextlib.contextmanager
-def ledger():
-    """This machine's launch ledger (JSON lines under CACHE_DIR), locked for
-    the whole check-and-launch so two runs here can't both pass on the same
-    spend. Yields (entries, append)."""
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    path = CACHE_DIR / "ledger.jsonl"
-    with (CACHE_DIR / "ledger.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            entries = []
-            if path.is_file():
-                for line in path.read_text().splitlines():
-                    if line.strip():
-                        try:
-                            entries.append(json.loads(line))
-                        except json.JSONDecodeError as e:
-                            raise guard.GuardError(f"{path}: unreadable line ({e})") from e
+def function_options(args) -> dict:
+    """app.function's options for the single GPU run. Generator functions
+    (suite_remote.stream) never retry, and Modal refuses a `retries`
+    argument for them, so there is none."""
+    cores = guard.DEFAULT_CPU_CORES
+    mib = guard.DEFAULT_MEMORY_GIB * 1024
+    # (request, limit) tuples: the container can't use (or be billed for)
+    # more than the estimate assumes.
+    return {"gpu": args.gpu, "timeout": args.timeout, "cpu": (cores, cores),
+            "memory": (mib, mib), "max_containers": 1, "single_use_containers": True,
+            "restrict_modal_access": True, "block_network": True, "serialized": True}
 
-            def append(entry: dict) -> None:
-                with path.open("a") as f:
-                    f.write(json.dumps(entry) + "\n")
-                    f.flush()
-                    os.fsync(f.fileno())
 
-            yield entries, append
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
+class NotAdmitted(Exception):
+    """This run's app was created, but the second admission check, made
+    against the app list with this run in it, refused it. The app stopped
+    before any container started (about $0)."""
 
 
 # Showcase assets CI restores from its caches (and HDRIs scripts/fetch-hdri.sh
@@ -239,40 +256,26 @@ def _image(bundle: pathlib.Path, assets_from: pathlib.Path | None = None):
             .add_local_python_source("suite_remote"))
 
 
-def function_options(args) -> dict:
-    """app.function's options for the single GPU run. Generator functions
-    (suite_remote.stream) never retry, and Modal refuses a `retries`
-    argument for them, so there is none."""
-    cores = guard.DEFAULT_CPU_CORES
-    mib = guard.DEFAULT_MEMORY_GIB * 1024
-    # (request, limit) tuples: the container can't use (or be billed for)
-    # more than the estimate assumes.
-    return {"gpu": args.gpu, "timeout": args.timeout, "cpu": (cores, cores),
-            "memory": (mib, mib), "max_containers": 1, "single_use_containers": True,
-            "restrict_modal_access": True, "block_network": True, "serialized": True}
-
-
-def _run_remote(args, bundle: pathlib.Path, func, *call_args,
-                assets_from: pathlib.Path | None = None, ledger_key: str = "") -> dict:
-    """Runs `func` (from suite_remote) once on a single-use GPU container
-    and returns its result, streamed back in chunks (suite_remote.stream)."""
+def _run_remote(args, bundle: pathlib.Path, checked: "Preflight", func, *call_args,
+                assets_from: pathlib.Path | None = None) -> dict:
+    """Runs `func` (from suite_remote) once on a single-use GPU container, if
+    admitted again once its app exists (admission.py), and returns its
+    result, streamed back in chunks (suite_remote.stream). Raises
+    NotAdmitted when refused there (the app stops before any container)."""
     import asyncio
 
     import modal
 
-    # Nothing before app.run() creates a Modal app, so a failure here
-    # (a bad bundle, a missing asset, the client) cost nothing.
-    try:
-        app = modal.App(guard.app_name(args.gpu))
-        fn = app.function(image=_image(bundle, assets_from), name=func.__name__,
-                          **function_options(args))(suite_remote.stream)
-    except Exception as e:  # noqa: BLE001  re-raised as NotLaunched
-        raise NotLaunched(f"{type(e).__name__}: {e}") from e
+    app = modal.App(admission.app_name(args.gpu, args.timeout))
+    fn = app.function(image=_image(bundle, assets_from), name=func.__name__,
+                      **function_options(args))(suite_remote.stream)
 
     async def run() -> dict:
         async with app.run.aio():
-            if app.app_id:
-                mark_app(ledger_key, app.app_id)
+            # The app now holds its place in the app list, with no container
+            # yet: admit against the runs ordered before it, or leave (which
+            # stops the app) and fall back.
+            await asyncio.to_thread(verify, args, checked, app.app_id)
             items = [item async for item in fn.remote_gen.aio(func.__name__, *call_args)]
         return suite_remote.decode_result(items)
 
@@ -288,18 +291,18 @@ def _run_remote(args, bundle: pathlib.Path, func, *call_args,
             raise guard.GuardError(f"no result within the {deadline} s client deadline") from e
 
 
-def launch(args, bundle: pathlib.Path, ledger_key: str = "") -> dict:
+def launch(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
     """The GPU test suite (and #405's optional headless capture)."""
-    return _run_remote(args, bundle, suite_remote.run_suite, args.filter,
+    return _run_remote(args, bundle, checked, suite_remote.run_suite, args.filter,
                        not args.no_validation, args.timeout, args.capture_frames,
-                       args.capture_env, ledger_key=ledger_key)
+                       args.capture_env)
 
 
-def launch_screenshots(args, bundle: pathlib.Path, ledger_key: str = "") -> dict:
+def launch_screenshots(args, bundle: pathlib.Path, checked: "Preflight") -> dict:
     """CI's screenshot suite, headless, on the GPU (S11.5 phase B)."""
     assets = pathlib.Path(args.assets_from) if args.assets_from else None
-    return _run_remote(args, bundle, suite_remote.run_screenshots, args.timeout, args.scenes,
-                       assets_from=assets, ledger_key=ledger_key)
+    return _run_remote(args, bundle, checked, suite_remote.run_screenshots, args.timeout,
+                       args.scenes, args.determinism, assets_from=assets)
 
 
 def unpack_screenshots(result: dict, out: pathlib.Path) -> list[list[str]]:
@@ -362,85 +365,56 @@ def report(result: dict) -> int:
 
 @dataclasses.dataclass
 class Preflight:
-    """What the guard saw before a launch it allowed."""
+    """What the precheck saw before a launch it allowed; verify() reuses the
+    billing rows and prices with a fresh app list."""
     estimate: Decimal
     month_spend: Decimal
-    today_spend: Decimal
     pacing_cap: Decimal
+    bucket_after: Decimal
     lines: list[str]
-    ledger_key: str = ""   # this launch's ledger entry (`started_at`), when recorded
+    rows: list[dict]
+    pricing: admission.Pricing
+    limits: admission.Limits
+    app_id: str = ""
 
 
-def preflight(args, workspace, *, record: bool) -> Preflight:
-    """Every check before a launch; raises guard.GuardError on a refusal.
-    With `record`, the launch's worst case goes into the ledger (still under
-    its lock, so two runs on this machine can't pass on the same spend)."""
+def _limits(args) -> admission.Limits:
+    return admission.Limits(args.budget_usd, args.daily_budget_usd)
+
+
+def preflight(args, workspace) -> Preflight:
+    """The admission precheck, before this run's app exists: every Modal
+    call under a deadline; raises guard.GuardError on a refusal."""
     lines: list[str] = []
     rows = month_rows(workspace)
-    try:
-        table = dict(workspace.billing.rates().items())
-    except Exception as e:  # noqa: BLE001  any failure means: use the fallback rates
-        lines.append(f"billing rates unavailable ({e}); using fallback constants")
-        table = None
+    table = billing_rates(workspace)
+    if table is None:
+        lines.append("billing rates unavailable; using gpu_guard's published floors")
     rates = guard.rates_for(args.gpu, table)
-    estimate = guard.estimate_usd(rates, args.timeout, guard.DEFAULT_CPU_CORES,
-                                  guard.DEFAULT_MEMORY_GIB)
-    # Another session may have run any GPU (--allow-gpu): price the lag
-    # at the dearest one known.
-    gpus = {*guard.FALLBACK_GPU_HOUR_USD, args.gpu}
-    by_gpu = {g: guard.hourly_usd(guard.rates_for(g, table), guard.DEFAULT_CPU_CORES,
-                                  guard.DEFAULT_MEMORY_GIB) for g in gpus}
-    dearest = max(by_gpu.values())
+    pricing = admission.pricing_from_rates(table, [args.gpu])
     lines.append(f"rates ({rates.source}): GPU {args.gpu} ${rates.gpu_hour}/h, "
                  f"CPU ${rates.cpu_core_hour}/core-h, memory ${rates.mem_gib_hour}/GiB-h")
-    with ledger() as (entries, append):
-        now = dt.datetime.now(dt.timezone.utc)
-        apps = list_apps()
-        guard.check_no_running_apps(apps)
-        guard.check_report_plausible(len(rows), apps, now)
-        reported, today = guard.split_today(rows, now)
-        pending = guard.ledger_pending(entries, now, apps)
-        lag = guard.lag_allowance(apps, now, dearest, per_hour_by_gpu=by_gpu)
-        spend = reported + pending + lag
-        lines.append(f"this month's spend: reported ${reported:.4f} + recent launches here "
-                     f"${pending:.4f} + report-lag allowance ${lag:.4f}")
-        lines.append(guard.check_budget(spend, estimate, args.budget_usd))
-        # Today: the report's own day, this machine's recent launches and the
-        # lifetime of apps the report doesn't have yet (no floor: the
-        # running-app refusal already allows one Modal run at a time).
-        cap = guard.pacing_cap(args.budget_usd, reported - today, now, args.daily_budget_usd)
-        today_spend = today + pending + guard.lag_allowance(apps, now, dearest, floor=Decimal(0),
-                                                            per_hour_by_gpu=by_gpu)
-        lines.append(guard.check_daily(today_spend, estimate, cap))
-        key = ""
-        if record:
-            key = now.isoformat()
-            append({"started_at": key, "gpu": args.gpu, "timeout_s": args.timeout,
-                    "worst_case_usd": str(estimate)})
-    return Preflight(estimate, reported, today_spend, cap, lines, key)
+    now = dt.datetime.now(dt.timezone.utc)
+    apps = list_apps()
+    guard.check_report_plausible(len(rows), apps, now)
+    limits = _limits(args)
+    ok = admission.decide(admission.Request(args.gpu, args.timeout), apps, rows, now,
+                          pricing, limits)
+    return Preflight(ok.reservation, ok.month_spend, ok.pacing_cap, ok.bucket_after,
+                     lines + ok.lines, rows, pricing, limits)
 
 
-class NotLaunched(Exception):
-    """The launch failed before any Modal app existed: nothing was billed."""
-
-
-def mark_app(key: str, app_id: str) -> None:
-    """Records which Modal app ledger entry `key` launched, so that once the
-    app has stopped and the report has caught up, ledger_pending counts the
-    billed cost instead of the worst case."""
-    if not key:
-        return
-    with ledger() as (_entries, append):
-        append({"app_id": app_id, "for": key})
-
-
-def mark_not_launched(key: str, why: str) -> None:
-    """Appends a marker for this machine's ledger entry `key` (never edits
-    an entry): ledger_pending then stops counting it."""
-    if not key:
-        return
-    with ledger() as (_entries, append):
-        append({"not_launched": key, "reason": why[:200]})
+def verify(args, checked: Preflight, app_id: str) -> None:
+    """The second admission check, with this run's app in the list (called
+    inside app.run(), before any container): raises NotAdmitted."""
+    checked.app_id = app_id
+    try:
+        ok = admission.decide(admission.Request(args.gpu, args.timeout, app_id), list_apps(),
+                              checked.rows, dt.datetime.now(dt.timezone.utc), checked.pricing,
+                              checked.limits)
+    except guard.GuardError as e:
+        raise NotAdmitted(f"refused once this run's app existed: {e}") from e
+    print(f"admitted as {app_id} with {ok.ahead} run(s) ahead; {ok.lines[-1]}")
 
 
 def report_screenshots(result: dict, out: pathlib.Path) -> int:
@@ -476,31 +450,28 @@ def main(argv: list[str]) -> int:
                   f"${guard.MONTHLY_ALLOWANCE_USD} monthly allowance; today ${today:.6f}")
             return 0
         bundle = fetch_bundle(args)
-        checked = preflight(args, workspace, record=not args.dry_run)
+        checked = preflight(args, workspace)
         print("\n".join(checked.lines))
         if args.dry_run:
             return 0
-    except guard.GuardError as e:
+        if args.screenshots:
+            result = launch_screenshots(args, bundle, checked)
+        else:
+            result = launch(args, bundle, checked)
+    except (guard.GuardError, NotAdmitted) as e:
         print(f"gpu_tests: {e}", file=sys.stderr)
         return 2
-    try:
-        if args.screenshots:
-            status = report_screenshots(launch_screenshots(args, bundle, checked.ledger_key),
-                                        pathlib.Path(args.screenshots))
-        else:
-            result = launch(args, bundle, checked.ledger_key)
-            status = report(result)
-            status = report_capture(result.get("capture", {}), args.capture_out) or status
-    except NotLaunched as e:
-        mark_not_launched(checked.ledger_key, str(e))
-        print(f"gpu_tests: not launched (nothing billed): {e}", file=sys.stderr)
-        return 2
-    leftovers = apps_still_running()
-    if leftovers:
-        print(f"WARNING: Modal apps still running: {leftovers}", file=sys.stderr)
+    if args.screenshots:
+        status = report_screenshots(result, pathlib.Path(args.screenshots))
+    else:
+        status = report(result)
+        status = report_capture(result.get("capture", {}), args.capture_out) or status
+    leftover = app_still_running(checked.app_id)
+    if leftover:
+        print(f"WARNING: this run's Modal app is not stopped: {leftover}", file=sys.stderr)
         status = status or 1
     else:
-        print("modal app list: nothing running")
+        print(f"modal app list: {checked.app_id} stopped")
     print(f"reported spend before this run: ${checked.month_spend:.6f} (the report lags; "
           "re-check with --spend in a few minutes)")
     return status

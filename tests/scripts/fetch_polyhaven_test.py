@@ -133,16 +133,17 @@ class CiKey(unittest.TestCase):
         key = ("key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', "
                "'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}-"
                "${{ steps.cooker.outputs.sha256 }}")
-        # linux-build saves it; linux-shots and modal-screenshots restore it.
-        self.assertEqual(ci.count(key), 4)
-        self.assertEqual(ci.count("sha256sum build/release/quat-cook"), 4)
+        # linux-build saves it; linux-shots, linux-headless and
+        # modal-screenshots restore it.
+        self.assertEqual(ci.count(key), 5)
+        self.assertEqual(ci.count("sha256sum build/release/quat-cook"), 5)
         self.assertNotIn("'src/cook/**'", ci)
 
     def test_fingerprint_steps_fail_on_an_empty_hash(self):
         # An empty hash must never become a cache key (review of #377).
         ci = (SCRIPT.parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        self.assertEqual(ci.count('if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then'), 4)
-        self.assertEqual(ci.count("set -o pipefail\n          h=\"$(sha256sum build/release/quat-cook"), 4)
+        self.assertEqual(ci.count('if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then'), 5)
+        self.assertEqual(ci.count("set -o pipefail\n          h=\"$(sha256sum build/release/quat-cook"), 5)
 
 
 if __name__ == "__main__":

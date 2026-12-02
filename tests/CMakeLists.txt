@@ -223,6 +223,10 @@ if(Python3_Interpreter_FOUND)
     # pacing cap (tools/modal/ci_policy.py, gpu_guard.py); no network.
     add_test(NAME modal_ci_policy
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_policy_test.py)
+    # Who may start a Modal run: lease admission over the app list, the
+    # token-bucket pacing, per-app reconciliation, deadlines (admission.py).
+    add_test(NAME modal_admission
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_admission_test.py)
     # No workflow lets anyone without write access spend Modal credit
     # (scripts/check-modal-ci.py; the changes job runs it too).
     add_test(NAME modal_ci_isolation
@@ -238,6 +242,8 @@ if(Python3_Interpreter_FOUND)
     # outcome: ci.yml's real conditions (S11.5 phase B).
     add_test(NAME ci_modal_screenshots_flow
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_modal_screenshots_flow_test.py)
+    # Without PyYAML the test can't read ci.yml: reported as skipped.
+    set_tests_properties(ci_modal_screenshots_flow PROPERTIES SKIP_RETURN_CODE 77)
     # The PPM comparison of CI's determinism and headless checks (S11.3).
     add_test(NAME compare_ppm
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_ppm_test.py)
