@@ -1618,7 +1618,7 @@ target, then renamed over it).
     game's root.
   - **Canonical rewrite:** `game.json` is rewritten from the parsed
     project (`game_project_json`), with two-space indents and keys in alphabetical
-    order. The file's own formatting, key order and any unknown keys
+    order. The file's own formatting and key order
     are not kept, which is why the quat-mcp tool asks first.
   - **On success:** the file is written and the application adopts the
     project (`services.game_project_updated`).
