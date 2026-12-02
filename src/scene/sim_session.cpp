@@ -3,6 +3,7 @@
 #include "engine/scene/sim_session.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <string>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -160,16 +161,33 @@ void SimSession::clear_mirror(entt::registry& registry) {
 }
 
 std::expected<void, core::Error> SimSession::begin_replay(entt::registry& registry, sim::Replay replay) {
-    replay_error_.reset();
+    // The live state, to put back if the replay cannot start: load() is all
+    // or nothing, but a snapshot that loads can still disagree with its
+    // header, and loading drops the pending commands.
+    const std::vector<std::byte> live_state = world_.save();
+    const std::vector<std::byte> live_pending = world_.save_pending();
     if (auto ok = player_.begin(world_, std::move(replay)); !ok) {
-        replaying_ = false;
+        // A refused load changed nothing (hash history included); a load
+        // that went through and was then refused is undone.
+        if (world_.save() != live_state) {
+            [[maybe_unused]] const auto state = world_.load(live_state);
+            [[maybe_unused]] const auto pending = world_.load_pending(live_pending);
+            assert(state.has_value() && pending.has_value() && "the live state always loads back");
+        }
         return ok;
     }
+    replay_error_.reset();
     replaying_ = true;
+    replayed_ = true;
     scheduler_.reset();
     sync_mirror(registry);
     present(registry);
     return {};
+}
+
+std::optional<SimSession::ReplayOutcome> SimSession::last_replay() const {
+    if (!replayed_ || replaying_) return std::nullopt;
+    return ReplayOutcome{player_.check(), player_.replay().end_tick(), replay_error_};
 }
 
 std::expected<sim::ReplayCheck, core::Error>

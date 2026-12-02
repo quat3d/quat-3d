@@ -118,6 +118,11 @@ SimApiResult units_spawn(entt::registry& registry, const json& params) {
     }
     auto s = session(registry);
     if (!s) return std::unexpected(s.error());
+    if ((*s)->replay() != nullptr) {
+        // A live command would interleave with the recorded ones (and could
+        // take a recorded command's sequence number).
+        return invalid("units.spawn: a replay is playing (sim.status.replay); commands are refused until it ends");
+    }
     auto points = positions != nullptr ? read_positions(*positions) : read_grid(*grid);
     if (!points) return std::unexpected(points.error());
     spawn.positions = std::move(*points);

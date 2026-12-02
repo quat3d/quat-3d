@@ -2,12 +2,17 @@
 // surface of the deterministic simulation, on a bare scene whose session is
 // started the way Play starts it.
 
+#include <cstddef>
 #include <cstdint>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "engine/scene/sim_session.hpp"
+#include "engine/sim/replay.hpp"
 #include "remote/world_fixture.hpp"
 #include "support/temp_dir.hpp"
 
@@ -192,6 +197,90 @@ TEST_F(SimCommands, ReplayInPlayModeAdvancesWithTheFrameLoop) {
     EXPECT_EQ(status["tick"], 6) << "the replay stops at its end";
     EXPECT_EQ(status["paused"], true) << "and pauses there";
     EXPECT_TRUE(status["replay"].is_null());
+}
+
+namespace {
+
+std::vector<std::byte> read_file(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    const std::vector<char> chars((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::vector<std::byte> out(chars.size());
+    for (std::size_t i = 0; i < chars.size(); ++i) out[i] = static_cast<std::byte>(chars[i]);
+    return out;
+}
+
+void write_file(const std::filesystem::path& p, const std::vector<std::byte>& bytes) {
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+} // namespace
+
+// A replay that cannot start leaves the live simulation exactly as it was:
+// its tick, hash, units, pending commands and the next sim id.
+TEST_F(SimCommands, ARefusedReplayLeavesTheSessionUnchanged) {
+    play();
+    ok("units.spawn", {{"def", "inf"}, {"positions", {{0, 0}, {1, 0}}}});
+    ok("sim.record", {{"op", "start"}});
+    ok("sim.step", {{"ticks", 3}});
+    ok("sim.record", {{"op", "stop"}, {"path", "good.qreplay"}});
+    auto parsed = engine::sim::parse_replay(read_file(dir.path() / "good.qreplay"));
+    ASSERT_TRUE(parsed.has_value());
+
+    engine::sim::Replay malformed = *parsed; // a snapshot whose last block is cut short
+    malformed.snapshot.pop_back();
+    write_file(dir.path() / "malformed.qreplay", engine::sim::write_replay(malformed));
+    // Live state to protect: tick 6, three units, a spawn still pending.
+    ok("units.spawn", {{"def", "tank"}, {"positions", {{5, 5}}}});
+    ok("sim.step", {{"ticks", 2}});
+    // A well-formed file whose snapshot (this world at tick 5) disagrees with
+    // its header's start tick (0): it loads, then is refused.
+    engine::sim::Replay mismatched = *parsed;
+    mismatched.snapshot = s::find_sim_session(reg())->world().save();
+    write_file(dir.path() / "mismatched.qreplay", engine::sim::write_replay(mismatched));
+    ok("sim.step"); // move on, so a loaded snapshot would show
+    const Json pending = ok("units.spawn", {{"def", "jeep"}, {"positions", {{6, 6}}}});
+    const Json before = ok("sim.status");
+    const Json units_before = ok("units.query");
+    ASSERT_EQ(before["pending"], 1);
+
+    for (const char* file : {"malformed.qreplay", "mismatched.qreplay"}) {
+        const std::string msg = err("sim.replay", {{"path", file}}, code::invalid_params);
+        EXPECT_TRUE(contains(msg, "sim.replay.path")) << msg;
+        const Json after = ok("sim.status");
+        EXPECT_EQ(after["tick"], before["tick"]) << file;
+        EXPECT_EQ(after["hash"], before["hash"]) << file;
+        EXPECT_EQ(after["pending"], 1) << file;
+        EXPECT_TRUE(after["replay"].is_null()) << file;
+        EXPECT_EQ(ok("units.query"), units_before) << file;
+    }
+    // The pending spawn still applies at its tick, with the next fresh id.
+    ok("sim.step");
+    const Json q = ok("units.query", {{"def", "jeep"}});
+    ASSERT_EQ(q["total"], 1);
+    EXPECT_EQ(q["units"][0]["sim_id"], 4);
+    EXPECT_EQ(q["tick"], pending["tick"]);
+}
+
+TEST_F(SimCommands, CommandsAreRefusedWhileAReplayPlays) {
+    play();
+    ok("units.spawn", {{"def", "inf"}, {"positions", {{0, 0}}}});
+    ok("sim.record", {{"op", "start"}});
+    ok("sim.step", {{"ticks", 4}});
+    ok("sim.record", {{"op", "stop"}, {"path", "r.qreplay"}});
+    EXPECT_TRUE(ok("sim.status")["last_replay"].is_null());
+    ok("sim.replay", {{"path", "r.qreplay"}, {"mode", "play"}});
+    const std::string msg = err("units.spawn", {{"def", "x"}, {"positions", {{1, 1}}}}, code::invalid_params);
+    EXPECT_TRUE(contains(msg, "a replay is playing")) << msg;
+    ok("sim.step", {{"ticks", 10}}); // runs the replay to its end
+    const Json status = ok("sim.status");
+    EXPECT_TRUE(status["replay"].is_null());
+    ASSERT_TRUE(status["last_replay"].is_object());
+    EXPECT_EQ(status["last_replay"]["tick"], 4);
+    EXPECT_EQ(status["last_replay"]["end_tick"], 4);
+    EXPECT_TRUE(status["last_replay"]["first_mismatch_tick"].is_null());
+    EXPECT_TRUE(status["last_replay"]["error"].is_null());
+    ok("units.spawn", {{"def", "x"}, {"positions", {{1, 1}}}}); // live again
 }
 
 TEST_F(SimCommands, StoppingTheSessionRemovesItsMirror) {

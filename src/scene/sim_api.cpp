@@ -81,6 +81,15 @@ SimApiResult sim_status(entt::registry& registry, const json& params) {
     if (s->recorder().recording()) {
         out["recording"] = json{{"ticks", s->recorder().ticks()}, {"commands", s->recorder().commands()}};
     }
+    if (const auto last = s->last_replay()) {
+        out["last_replay"] = json{{"tick", last->check.tick},
+                                  {"end_tick", last->end_tick},
+                                  {"first_mismatch_tick",
+                                   last->check.first_mismatch ? json(*last->check.first_mismatch) : json(nullptr)},
+                                  {"error", last->error ? json(last->error->message) : json(nullptr)}};
+    } else {
+        out["last_replay"] = nullptr;
+    }
     if (const sim::ReplayPlayer* p = s->replay()) {
         const auto& check = p->check();
         out["replay"] = json{{"tick", check.tick},

@@ -79,7 +79,9 @@ public:
     [[nodiscard]] sim::ReplayRecorder& recorder() { return recorder_; }
     // Starts playing `replay` from its snapshot; the frame loop then advances
     // it at the scheduler's pace (or run_replay runs it at once). At its end
-    // the scheduler pauses on the last tick.
+    // the scheduler pauses on the last tick. A replay that cannot start (a
+    // malformed or foreign snapshot, a header that disagrees with it) leaves
+    // the session exactly as it was: state, pending commands and mirror.
     [[nodiscard]] std::expected<void, core::Error> begin_replay(entt::registry& registry, sim::Replay replay);
     // Runs the replay in progress until `until_tick` or its end (or its first
     // mismatch when stop_at_mismatch) and returns what it found.
@@ -87,6 +89,15 @@ public:
     run_replay(entt::registry& registry, std::optional<std::uint32_t> until_tick, bool stop_at_mismatch);
     [[nodiscard]] const sim::ReplayPlayer* replay() const { return replaying_ ? &player_ : nullptr; }
     void end_replay() { replaying_ = false; }
+    // The last replay that started, once it is no longer playing (its check
+    // and, when it stopped on one, the error), for sim.status; null before
+    // any replay.
+    struct ReplayOutcome {
+        sim::ReplayCheck           check;
+        std::uint32_t              end_tick = 0;
+        std::optional<core::Error> error;
+    };
+    [[nodiscard]] std::optional<ReplayOutcome> last_replay() const;
 
 private:
     // One tick, with the replay's commands when one is playing; false when a
@@ -102,6 +113,7 @@ private:
     sim::ReplayRecorder recorder_;
     sim::ReplayPlayer  player_;
     bool               replaying_ = false;
+    bool               replayed_ = false; // a replay started since the session began
     std::optional<core::Error> replay_error_;
 
     struct Pose {
