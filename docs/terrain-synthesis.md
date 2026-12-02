@@ -184,7 +184,11 @@ tile edges too.
   `SignedZeroInfNanPreserve`, and with fast math the tiles were up to 170 m
   off. So strict-float shaders also declare that execution mode where the
   device offers it (`spirv_strict_float.hpp`), and CI's macOS job gates on
-  these tests. The same functions also make CPU
+  these tests. They also declare `RoundingModeRTE` and `DenormPreserve` for
+  32-bit floats where offered, pinning what Vulkan otherwise leaves to the
+  implementation; the CPU side asserts `FLT_EVAL_METHOD == 0`.
+  `GpuDetFloat.MatchesTheCpuBitForBit` compares `det_float.slang` with
+  `det_float.cpp` on 65 536 inputs, with a one-ULP negative control. The same functions also make CPU
   vista tiles identical across platforms, where libm's sin, cos and pow are
   not. `GpuTerrainVista` asserts, on 2600 m of relief:
 

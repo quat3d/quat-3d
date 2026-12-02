@@ -8,8 +8,13 @@
 
 #include <algorithm>
 #include <bit>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
+
+// Every float operation must round to float, as the GPU's: no x87-style
+// evaluation in a wider type (the targets are SSE2 x86-64 and arm64).
+static_assert(FLT_EVAL_METHOD == 0, "det_float needs float arithmetic evaluated in float");
 
 namespace engine::terrain::detf {
 

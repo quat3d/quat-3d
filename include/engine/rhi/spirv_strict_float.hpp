@@ -7,6 +7,10 @@
 // compiled without contraction bit for bit (terrain_edit.slang against
 // engine/terrain/edits.hpp).
 //
+// Strict float also declares the 32-bit float-controls modes the device
+// offers (StrictFloatOptions): without SignedZeroInfNanPreserve, MoltenVK
+// compiles the shader with Metal fast math despite NoContraction (#425).
+//
 // Slang has `precise`, but slangc 2025.6.1 drops it when emitting SPIR-V
 // directly (no NoContraction appears), so shaders that need it are loaded
 // through PipelineCache::load(path, {.strict_float = true}), which applies
@@ -30,6 +34,12 @@ struct StrictFloatOptions {
     // math put strict vista tiles 170 m off (#425). Only where the device
     // offers shaderSignedZeroInfNanPreserveFloat32.
     bool preserve_signed_zero_inf_nan = false;
+    // RoundingModeRTE 32 / DenormPreserve 32: pin the rounding (to nearest
+    // even, as the CPU) and keep subnormals (as the CPU), which Vulkan
+    // otherwise leaves to the implementation. Only where the device offers
+    // them for 32-bit floats independently of the other widths.
+    bool rounding_rte = false;
+    bool denorm_preserve = false;
 };
 
 // `spirv` with an OpDecorate NoContraction added (after the module's
@@ -42,14 +52,18 @@ struct StrictFloatOptions {
 spirv_forbid_contraction(std::span<const std::uint32_t> spirv, StrictFloatOptions options = {});
 
 // How many results of `spirv` carry NoContraction / are float arithmetic,
-// and how many entry points declare SignedZeroInfNanPreserve 32 (tests and
-// diagnostics).
+// and how many entry points declare each 32-bit float-controls mode, with
+// whether the module declares its capability (tests and diagnostics).
 struct SpirvContractionCounts {
     std::uint32_t arithmetic = 0;
     std::uint32_t no_contraction = 0;
     std::uint32_t entry_points = 0;
-    std::uint32_t preserving_entry_points = 0;
+    std::uint32_t preserving_entry_points = 0; // SignedZeroInfNanPreserve 32
+    std::uint32_t rte_entry_points = 0;        // RoundingModeRTE 32
+    std::uint32_t denorm_entry_points = 0;     // DenormPreserve 32
     bool          preserve_capability = false;
+    bool          rte_capability = false;
+    bool          denorm_capability = false;
 };
 [[nodiscard]] SpirvContractionCounts spirv_contraction_counts(std::span<const std::uint32_t> spirv);
 

@@ -18,8 +18,15 @@ constexpr std::uint32_t k_op_capability = 17;
 constexpr std::uint32_t k_op_decorate = 71;
 constexpr std::uint32_t k_op_execution_mode_id = 331;
 constexpr std::uint32_t k_no_contraction = 42;
-constexpr std::uint32_t k_cap_signed_zero_inf_nan_preserve = 4466;
-constexpr std::uint32_t k_mode_signed_zero_inf_nan_preserve = 4461;
+// Float controls (SPIR-V 1.4 / SPV_KHR_float_controls): capability and
+// execution mode of each 32-bit mode strict float may declare.
+struct FloatMode {
+    std::uint32_t capability;
+    std::uint32_t mode;
+};
+constexpr FloatMode k_signed_zero_inf_nan_preserve{4466, 4461};
+constexpr FloatMode k_rounding_rte{4467, 4462};
+constexpr FloatMode k_denorm_preserve{4464, 4459};
 constexpr std::uint32_t k_version_1_4 = 0x00010400U;
 constexpr std::string_view k_float_controls_ext = "SPV_KHR_float_controls";
 
@@ -62,12 +69,12 @@ struct Scan {
     std::vector<std::uint32_t> results;           // float arithmetic result ids
     std::unordered_set<std::uint32_t> decorated;  // already NoContraction
     std::vector<std::uint32_t> entry_points;      // OpEntryPoint ids, in order
-    std::unordered_set<std::uint32_t> preserving; // SignedZeroInfNanPreserve 32 already
+    std::unordered_set<std::uint32_t> capabilities;
+    std::unordered_set<std::uint64_t> modes;      // (mode << 32 | entry point), 32-bit
     std::size_t capabilities_end = 0;             // word after the last OpCapability
     std::size_t extensions_end = 0;               // ... OpExtension (else capabilities_end)
     std::size_t modes_end = 0;                    // ... execution mode (else entry point)
     std::size_t annotations_end = 0;              // ... annotation
-    bool preserve_capability = false;
     bool float_controls_ext = false;
     bool ok = true;
 };
@@ -91,9 +98,7 @@ struct Scan {
         switch (op) {
         case k_op_capability:
             s.capabilities_end = end;
-            if (count >= 2 && spirv[i + 1] == k_cap_signed_zero_inf_nan_preserve) {
-                s.preserve_capability = true;
-            }
+            if (count >= 2) s.capabilities.insert(spirv[i + 1]);
             break;
         case k_op_extension:
             s.extensions_end = end;
@@ -109,9 +114,8 @@ struct Scan {
         case k_op_execution_mode:
         case k_op_execution_mode_id:
             s.modes_end = end;
-            if (op == k_op_execution_mode && count >= 4 &&
-                spirv[i + 2] == k_mode_signed_zero_inf_nan_preserve && spirv[i + 3] == 32U) {
-                s.preserving.insert(spirv[i + 1]);
+            if (op == k_op_execution_mode && count >= 4 && spirv[i + 3] == 32U) {
+                s.modes.insert((std::uint64_t{spirv[i + 2]} << 32U) | spirv[i + 1]);
             }
             break;
         default:
@@ -138,8 +142,11 @@ spirv_forbid_contraction(std::span<const std::uint32_t> spirv, StrictFloatOption
     if (s.annotations_end == 0) {
         return std::unexpected(core::Error{"strict float: the module has no annotations"});
     }
-    const bool preserve = options.preserve_signed_zero_inf_nan;
-    if (preserve && (s.capabilities_end == 0 || s.modes_end == 0)) {
+    std::vector<FloatMode> wanted;
+    if (options.preserve_signed_zero_inf_nan) wanted.push_back(k_signed_zero_inf_nan_preserve);
+    if (options.rounding_rte) wanted.push_back(k_rounding_rte);
+    if (options.denorm_preserve) wanted.push_back(k_denorm_preserve);
+    if (!wanted.empty() && (s.capabilities_end == 0 || s.modes_end == 0)) {
         return std::unexpected(
             core::Error{"strict float: the module has no capabilities or entry points"});
     }
@@ -147,25 +154,31 @@ spirv_forbid_contraction(std::span<const std::uint32_t> spirv, StrictFloatOption
     // (capabilities, extensions, execution modes, annotations), which come
     // in that order, so one pass in instruction order places them all.
     std::vector<std::uint32_t> out;
-    out.reserve(spirv.size() + 3 * s.results.size() + 4 * s.entry_points.size() + 16);
+    out.reserve(spirv.size() + 3 * s.results.size() +
+                (4 * s.entry_points.size() + 2) * wanted.size() + 8);
     const auto at_boundary = [&](std::size_t end) {
-        if (preserve && end == s.capabilities_end && !s.preserve_capability) {
-            out.push_back((2U << 16U) | k_op_capability);
-            out.push_back(k_cap_signed_zero_inf_nan_preserve);
+        if (end == s.capabilities_end) {
+            for (const FloatMode& m : wanted) {
+                if (s.capabilities.contains(m.capability)) continue;
+                out.push_back((2U << 16U) | k_op_capability);
+                out.push_back(m.capability);
+            }
         }
-        if (preserve && end == s.extensions_end && !s.float_controls_ext &&
+        if (!wanted.empty() && end == s.extensions_end && !s.float_controls_ext &&
             spirv[1] < k_version_1_4) {
             const std::vector<std::uint32_t> ext = string_words(k_float_controls_ext);
             out.push_back((static_cast<std::uint32_t>(1 + ext.size()) << 16U) | k_op_extension);
             out.insert(out.end(), ext.begin(), ext.end());
         }
-        if (preserve && end == s.modes_end) {
+        if (end == s.modes_end) {
             for (const std::uint32_t ep : s.entry_points) {
-                if (s.preserving.contains(ep)) continue;
-                out.push_back((4U << 16U) | k_op_execution_mode);
-                out.push_back(ep);
-                out.push_back(k_mode_signed_zero_inf_nan_preserve);
-                out.push_back(32U);
+                for (const FloatMode& m : wanted) {
+                    if (s.modes.contains((std::uint64_t{m.mode} << 32U) | ep)) continue;
+                    out.push_back((4U << 16U) | k_op_execution_mode);
+                    out.push_back(ep);
+                    out.push_back(m.mode);
+                    out.push_back(32U);
+                }
             }
         }
         if (end == s.annotations_end) {
@@ -198,10 +211,17 @@ SpirvContractionCounts spirv_contraction_counts(std::span<const std::uint32_t> s
         if (s.decorated.contains(id)) ++c.no_contraction;
     }
     c.entry_points = static_cast<std::uint32_t>(s.entry_points.size());
+    const auto declares = [&](const FloatMode& m, std::uint32_t ep) {
+        return s.modes.contains((std::uint64_t{m.mode} << 32U) | ep);
+    };
     for (const std::uint32_t ep : s.entry_points) {
-        if (s.preserving.contains(ep)) ++c.preserving_entry_points;
+        if (declares(k_signed_zero_inf_nan_preserve, ep)) ++c.preserving_entry_points;
+        if (declares(k_rounding_rte, ep)) ++c.rte_entry_points;
+        if (declares(k_denorm_preserve, ep)) ++c.denorm_entry_points;
     }
-    c.preserve_capability = s.preserve_capability;
+    c.preserve_capability = s.capabilities.contains(k_signed_zero_inf_nan_preserve.capability);
+    c.rte_capability = s.capabilities.contains(k_rounding_rte.capability);
+    c.denorm_capability = s.capabilities.contains(k_denorm_preserve.capability);
     return c;
 }
 
