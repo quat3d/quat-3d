@@ -1510,9 +1510,12 @@ anything, it adds up:
   stops counting. Anything less certain (no app line, the app not listed,
   not stopped, no stop time) keeps the worst case. A line that names no
   entry makes the guard refuse;
-- for each app that stopped in the last hour, its lifetime at the dearest
-  GPU's rate (any GPU another session might have used), and never less than
-  $0.50. This covers runs from sessions on other machines.
+- for each app that stopped in the last hour, its lifetime at the hourly
+  cost of the GPU its name records. Runs are named `quat-gpu-tests-<gpu>`,
+  for example `quat-gpu-tests-l4`. Any other name, including the plain
+  `quat-gpu-tests` older runners used, is priced at the dearest allowed
+  GPU. This allowance is never less than $0.50 for the monthly check, which
+  must also cover runs from sessions on other machines.
 
 A run is charged to the month it starts in. One that straddles midnight on
 the 1st is still counted by the next month's checks, through the margin day,

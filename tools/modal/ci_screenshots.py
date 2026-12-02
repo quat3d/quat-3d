@@ -26,9 +26,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import ci_policy as policy  # noqa: E402  (sibling modules, no package)
 import gpu_guard as guard  # noqa: E402
 
-# The whole suite on an L4 is measured in the PR body; the timeout leaves
-# room for the bundle unpack and a slow scene while bounding the worst case.
-CI_TIMEOUT_S = "900"
+# About twice the measured run (2026-12-02, L4: 44 scenes rendered in 169 s,
+# container 171 s); the client adds STARTUP_ALLOWANCE_S for the image and
+# start-up. Worst case $0.32 at L4 rates with the x2 preemption factor.
+CI_TIMEOUT_S = "360"
 
 
 def _append(env_name: str, text: str) -> None:

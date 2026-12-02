@@ -311,20 +311,43 @@ def check_no_running_apps(apps: Iterable[Mapping[str, object]]) -> None:
         raise GuardError("refusing to start while Modal apps are running: " + ", ".join(busy))
 
 
+APP_NAME_PREFIX = "quat-gpu-tests"
+
+
+def app_name(gpu: str) -> str:
+    """The Modal app name of a run on `gpu`: lag_allowance prices a recently
+    stopped app by the GPU its name records."""
+    return f"{APP_NAME_PREFIX}-{gpu.lower()}"
+
+
+def app_gpu(app: Mapping[str, object]) -> str | None:
+    """The allowed GPU an app's name records, or None (an older runner's
+    plain name, another tool's app, anything else)."""
+    name = app.get("description")
+    return next((g for g in ALLOWED_GPUS if name == app_name(g)), None)
+
+
 def lag_allowance(apps: Iterable[Mapping[str, object]], now: dt.datetime,
-                  per_hour: Decimal, floor: Decimal = LAG_RESERVE_MIN_USD) -> Decimal:
+                  per_hour: Decimal, floor: Decimal = LAG_RESERVE_MIN_USD,
+                  per_hour_by_gpu: Mapping[str, Decimal] | None = None) -> Decimal:
     """Apps that stopped within REPORT_LAG may be missing from the report;
-    each counts for its lifetime at `per_hour` (the dearest allowed GPU).
-    Never less than `floor` (LAG_RESERVE_MIN_USD for the monthly check, which
-    must also cover other machines' unseen runs)."""
+    each counts for its lifetime at the hourly cost of the GPU its name
+    records (`per_hour_by_gpu`), or at `per_hour` (the dearest allowed GPU)
+    when the name records none or that GPU has no rate: fail closed. Never
+    less than `floor` (LAG_RESERVE_MIN_USD for the monthly check, which must
+    also cover other machines' unseen runs)."""
     total = Decimal(0)
     for app in apps:
         stopped = _app_time(app, "stopped_at")
         created = _app_time(app, "created_at")
         if stopped is None or created is None or now - stopped > REPORT_LAG:
             continue
+        gpu = app_gpu(app)
+        rate = per_hour
+        if gpu is not None and per_hour_by_gpu and gpu in per_hour_by_gpu:
+            rate = min(per_hour, per_hour_by_gpu[gpu])
         seconds = max(0.0, (stopped - created).total_seconds())
-        total += per_hour * Decimal(str(seconds)) / Decimal(3600)
+        total += rate * Decimal(str(seconds)) / Decimal(3600)
     return max(total, floor).quantize(Decimal("0.0001"))
 
 

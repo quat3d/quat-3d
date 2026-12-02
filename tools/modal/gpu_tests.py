@@ -37,7 +37,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import gpu_guard as guard  # noqa: E402  (sibling module, no package)
 import suite_remote  # noqa: E402
 
-APP_NAME = "quat-gpu-tests"
 REPO = "quat3d/quat-3d"
 REMOTE_BUNDLE = suite_remote.BUNDLE
 CACHE_DIR = pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache")) \
@@ -258,7 +257,7 @@ def _run_remote(args, bundle: pathlib.Path, func, *call_args,
     # Nothing before app.run() creates a Modal app, so a failure here
     # (a bad bundle, a missing asset, the client) cost nothing.
     try:
-        app = modal.App(APP_NAME)
+        app = modal.App(guard.app_name(args.gpu))
         fn = app.function(image=_image(bundle, assets_from), name=func.__name__,
                           **function_options(args))(suite_remote.stream)
     except Exception as e:  # noqa: BLE001  re-raised as NotLaunched
@@ -381,8 +380,9 @@ def preflight(args, workspace, *, record: bool) -> Preflight:
     # Another session may have run any GPU (--allow-gpu): price the lag
     # at the dearest one known.
     gpus = {*guard.FALLBACK_GPU_HOUR_USD, args.gpu}
-    dearest = max(guard.hourly_usd(guard.rates_for(g, table), guard.DEFAULT_CPU_CORES,
-                                   guard.DEFAULT_MEMORY_GIB) for g in gpus)
+    by_gpu = {g: guard.hourly_usd(guard.rates_for(g, table), guard.DEFAULT_CPU_CORES,
+                                  guard.DEFAULT_MEMORY_GIB) for g in gpus}
+    dearest = max(by_gpu.values())
     lines.append(f"rates ({rates.source}): GPU {args.gpu} ${rates.gpu_hour}/h, "
                  f"CPU ${rates.cpu_core_hour}/core-h, memory ${rates.mem_gib_hour}/GiB-h")
     with ledger() as (entries, append):
@@ -392,7 +392,7 @@ def preflight(args, workspace, *, record: bool) -> Preflight:
         guard.check_report_plausible(len(rows), apps, now)
         reported, today = guard.split_today(rows, now)
         pending = guard.ledger_pending(entries, now, apps)
-        lag = guard.lag_allowance(apps, now, dearest)
+        lag = guard.lag_allowance(apps, now, dearest, per_hour_by_gpu=by_gpu)
         spend = reported + pending + lag
         lines.append(f"this month's spend: reported ${reported:.4f} + recent launches here "
                      f"${pending:.4f} + report-lag allowance ${lag:.4f}")
@@ -401,8 +401,8 @@ def preflight(args, workspace, *, record: bool) -> Preflight:
         # lifetime of apps the report doesn't have yet (no floor: the
         # running-app refusal already allows one Modal run at a time).
         cap = guard.pacing_cap(args.budget_usd, reported - today, now, args.daily_budget_usd)
-        today_spend = today + pending + guard.lag_allowance(apps, now, dearest,
-                                                            floor=Decimal(0))
+        today_spend = today + pending + guard.lag_allowance(apps, now, dearest, floor=Decimal(0),
+                                                            per_hour_by_gpu=by_gpu)
         lines.append(guard.check_daily(today_spend, estimate, cap))
         key = ""
         if record:

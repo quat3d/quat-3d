@@ -376,6 +376,32 @@ class ConcurrencyAndLag(unittest.TestCase):
             with self.assertRaises(guard.GuardError, msg=stray):
                 guard.ledger_pending([entry, stray], NOW, settled)
 
+    def test_lag_is_priced_by_the_gpu_the_app_name_records(self):
+        rates = {"L4": Decimal("1.00"), "L40S": Decimal("4.00")}
+        dearest = Decimal("4.00")
+
+        def stopped_app(name):  # six minutes, stopped four minutes ago
+            return app("stopped", "2026-12-03 11:50:00+00:00", "2026-12-03 11:56:00+00:00",
+                       desc=name)
+        self.assertEqual(guard.app_name("L4"), "quat-gpu-tests-l4")
+        self.assertEqual(guard.app_gpu(stopped_app("quat-gpu-tests-l40s")), "L40S")
+        priced = guard.lag_allowance([stopped_app(guard.app_name("L4"))], NOW, dearest,
+                                     floor=Decimal(0), per_hour_by_gpu=rates)
+        self.assertEqual(priced, Decimal("0.1000"))
+        # Fail closed to the dearest: an older plain name, an unknown GPU,
+        # another tool's app, a GPU without a rate, no table at all.
+        for name, table in (("quat-gpu-tests", rates), ("quat-gpu-tests-h100", rates),
+                            ("something-else", rates), (guard.app_name("A10G"), rates),
+                            (guard.app_name("L4"), None)):
+            self.assertEqual(guard.lag_allowance([stopped_app(name)], NOW, dearest,
+                                                 floor=Decimal(0), per_hour_by_gpu=table),
+                             Decimal("0.4000"), name)
+        # A name's rate never prices above the dearest.
+        self.assertEqual(guard.lag_allowance([stopped_app(guard.app_name("L4"))], NOW, dearest,
+                                             floor=Decimal(0),
+                                             per_hour_by_gpu={"L4": Decimal("9")}),
+                         Decimal("0.4000"))
+
     def test_unreadable_ledger_refuses(self):
         for bad in ({"worst_case_usd": "1"}, {"started_at": "x", "worst_case_usd": "1"},
                     {"started_at": "2026-12-03T11:00:00+00:00", "worst_case_usd": "?"}):
