@@ -27,6 +27,7 @@
 #include <vulkan/vulkan.h>
 
 #include "app/app_config.hpp"
+#include "app/capture_settle.hpp"
 #include "app/fly_camera.hpp"
 #include "app/frame_renderer.hpp"
 #include "app/input_runtime.hpp"
@@ -168,6 +169,9 @@ private:
     bool                               scene_bounds_valid_ = false;
 
     std::uint64_t presented_ = 0;
+    // Holds the captured frame of a bounded run until asynchronous work has
+    // landed (capture_settle.hpp).
+    CaptureSettle capture_settle_{0.0};
     double        frame_time_sum_ = 0.0; // avg-frame-time report at exit
     std::uint64_t frame_time_samples_ = 0;
     engine::core::FrameTimer frame_timer_; // real frame dt; skips minimised gaps (#61)

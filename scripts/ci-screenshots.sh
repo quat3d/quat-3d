@@ -17,9 +17,13 @@
 #                    except editor scenes: their UI text must stay readable)
 #   <scene>.log      the scene's stdout + stderr
 #   results.tsv      scene, status (ok / crashed (exit N) / timed out / no image),
-#                    seconds, description, the row's timeout in seconds — read
-#                    by check_capture.py --results (which warns about ok rows
-#                    near their timeout, #355) and ci-publish-screenshots.sh
+#                    seconds, description, the row's timeout in seconds, and
+#                    the seconds the game's capture settle waited for
+#                    asynchronous work ("-" when it wrote no report;
+#                    src/app/capture_settle.hpp; a settle that timed out is a
+#                    bad capture) — read by check_capture.py --results (which
+#                    warns about ok rows near their timeout, #355) and
+#                    ci-publish-screenshots.sh
 #   summary.md       the results table, with the log tail of every failure
 # summary.md is also appended to $GITHUB_STEP_SUMMARY when set. Exits 1 when
 # any scene failed.
@@ -163,7 +167,7 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
   ppm="$OUT/$name.ppm"
   png="$OUT/$name.png"
   log="$OUT/$name.log"
-  rm -f "$ppm" "$png"
+  rm -f "$ppm" "$png" "$ppm.settle.tsv"
   echo "::group::scene $name ($frames frames${scene_env:+, $scene_env})"
   start=$SECONDS
   # shellcheck disable=SC2086 # scene_env is a list of VAR=value words
@@ -175,6 +179,17 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
   elapsed=$((SECONDS - start))
   log_tail "$log" 20
   echo "::endgroup::"
+
+  # The game's capture settle (src/app/capture_settle.hpp): seconds it held
+  # the captured frame for asynchronous work, and whether it gave up.
+  settle_s="-"
+  settle_timed_out=0
+  settle_pending=""
+  if [ -f "$ppm.settle.tsv" ]; then
+    IFS=$'\t' read -r settle_s _held settle_timed_out settle_pending \
+      < <(sed -n 2p "$ppm.settle.tsv") || true
+    rm -f "$ppm.settle.tsv"
+  fi
 
   if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
     status="timed out"
@@ -198,6 +213,10 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
         >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"
     fi
+    # Captured before its asynchronous work landed (QUAT_SETTLE_TIMEOUT_S).
+    if [ "$status" = "ok" ] && [ "$settle_timed_out" = 1 ]; then
+      status="bad capture: settle timed out after ${settle_s} s, still pending: ${settle_pending}"
+    fi
     # Mean luma per row for the time-of-day order check after the loop.
     mean="$(grep '^mean_luma ' "$log" | tail -n1 | cut -d' ' -f2)"
     [ -n "$mean" ] && printf '%s\t%s\n' "$name" "$mean" >>"$OUT/luma.tsv"
@@ -220,7 +239,8 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
   if grep -q '^\[warn\] non-finite' "$log"; then
     echo "::warning title=Non-finite values in $name::$(grep -m1 '^\[warn\] non-finite' "$log")"
   fi
-  printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$status" "$elapsed" "$description" "$row_timeout" >>"$results"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$status" "$elapsed" "$description" "$row_timeout" \
+    "$settle_s" >>"$results"
   if [ "$status" != "ok" ]; then
     failed=1
     echo "::error title=Screenshot $name::$status after ${elapsed} s (log: $name.log)"
