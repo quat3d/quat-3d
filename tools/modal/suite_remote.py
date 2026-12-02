@@ -80,3 +80,76 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
         "test_seconds": round(_time.monotonic() - run_started, 1),
         "container_seconds": round(_time.monotonic() - started, 1),
     }
+
+
+# Results leave the container as a generator of chunks. A spawned (async)
+# call is returned inline only up to 8 KiB and a synchronous one up to
+# 2 MiB; anything larger goes through Modal's blob store, which
+# restrict_modal_access=True rightly forbids the container (2026-12-02: the
+# screenshot run's 30 MB result failed with a 401 after rendering). Generator
+# items are synchronous outputs, so each chunk stays well under 2 MiB.
+STREAM_CHUNK = 1 << 20
+STREAM_VERSION = 1
+
+
+def _jsonable(value):
+    if isinstance(value, (bytes, bytearray)):
+        import base64
+
+        return {"__bytes__": base64.b64encode(bytes(value)).decode("ascii")}
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    return value
+
+
+def encode_result(result: dict):
+    """Yields `result` as JSON (bytes as base64) in STREAM_CHUNK pieces: a
+    header with the total length, then the pieces."""
+    import json
+
+    data = json.dumps(_jsonable(result)).encode()
+    yield {"stream": STREAM_VERSION, "length": len(data)}
+    for i in range(0, len(data), STREAM_CHUNK):
+        yield data[i:i + STREAM_CHUNK]
+
+
+def decode_result(items) -> dict:
+    """The inverse of encode_result. The client trusts nothing in it: a
+    wrong header, a short or long stream or bad JSON raises ValueError."""
+    import base64
+    import json
+
+    items = iter(items)
+    header = next(items, None)
+    if not (isinstance(header, dict) and header.get("stream") == STREAM_VERSION
+            and isinstance(header.get("length"), int) and header["length"] >= 0):
+        raise ValueError(f"unexpected result stream header: {header!r:.200}")
+    parts, total = [], 0
+    for piece in items:
+        if not isinstance(piece, bytes) or len(piece) > STREAM_CHUNK:
+            raise ValueError("unexpected result stream piece")
+        total += len(piece)
+        if total > header["length"]:
+            raise ValueError("result stream longer than announced")
+        parts.append(piece)
+    if total != header["length"]:
+        raise ValueError(f"result stream ended at {total} of {header['length']} bytes")
+
+    def hook(obj):
+        if set(obj) == {"__bytes__"} and isinstance(obj["__bytes__"], str):
+            return base64.b64decode(obj["__bytes__"], validate=True)
+        return obj
+    result = json.loads(b"".join(parts), object_hook=hook)
+    if not isinstance(result, dict):
+        raise ValueError("result is not an object")
+    return result
+
+
+def stream(name: str, *args):
+    """Runs run_suite and streams its result."""
+    funcs = {"run_suite": run_suite}
+    if name not in funcs:
+        raise ValueError(f"unknown remote function {name!r}")
+    yield from encode_result(funcs[name](*args))
