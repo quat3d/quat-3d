@@ -60,6 +60,23 @@ constexpr const char* k_validation_layer = "VK_LAYER_KHRONOS_validation";
     return std::unexpected(core::Error{std::move(what)});
 }
 
+// The message text with its message ID (VUID, or e.g. SYNC-HAZARD-WRITE-AFTER-WRITE)
+// in front, as "[ <id> ] <text>". Validation layers up to 1.4.30x put that
+// header into pMessage themselves; newer ones (the 1.4.321 SDK on Windows CI)
+// pass only the text and leave the ID in pMessageIdName, so it is added here
+// unless the text already names it. Sinks and the log then see the same
+// format whatever the layer version.
+[[nodiscard]] std::string with_message_id(const VkDebugUtilsMessengerCallbackDataEXT* data) {
+    const std::string_view text = data != nullptr && data->pMessage != nullptr
+                                      ? std::string_view(data->pMessage)
+                                      : std::string_view("(no message)");
+    const std::string_view id = data != nullptr && data->pMessageIdName != nullptr
+                                    ? std::string_view(data->pMessageIdName)
+                                    : std::string_view();
+    if (id.empty() || text.find(id) != std::string_view::npos) return std::string(text);
+    return std::format("[ {} ] {}", id, text);
+}
+
 VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(
     VkDebugUtilsMessageSeverityFlagBitsEXT severity,
     VkDebugUtilsMessageTypeFlagsEXT /*types*/,
@@ -71,8 +88,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(
     core::LogLevel level = core::LogLevel::info;
     if (is_error)                                                        level = core::LogLevel::error;
     else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) level = core::LogLevel::warn;
-    const char* message = data != nullptr && data->pMessage != nullptr ? data->pMessage
-                                                                       : "(no message)";
+    const std::string message = with_message_id(data);
     core::log(level, "vulkan", "{}", message);
     if (user != nullptr) {
         const auto& sink = *static_cast<const DebugMessageFn*>(user);

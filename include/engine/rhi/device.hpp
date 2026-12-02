@@ -31,8 +31,10 @@ using CreateSurfaceFn = std::function<std::expected<VkSurfaceKHR, core::Error>(V
 // Severity of a debug-messenger (validation layer) message.
 enum class DebugMessageSeverity : std::uint8_t { warning, error };
 // Receives every message the debug messenger reports, after it went to the
-// engine log. Called on the thread that made the Vulkan call. See
-// Device::CreateInfo::on_debug_message.
+// engine log. Called on the thread that made the Vulkan call. The message
+// names its message ID (VUID, SYNC-HAZARD-...) as "[ <id> ] <text>" unless the
+// layer's text already contains it, so filters work across layer versions.
+// See Device::CreateInfo::on_debug_message.
 using DebugMessageFn = std::function<void(DebugMessageSeverity, std::string_view message)>;
 
 // Owns the core Vulkan objects: instance, (debug build) debug messenger, the
