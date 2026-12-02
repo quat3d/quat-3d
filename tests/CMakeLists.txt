@@ -206,6 +206,13 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME check_capture_guards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capture_test.py)
+    # A partial re-run finds the artifacts of the jobs it didn't re-run
+    # (ci.yml: producer-named downloads, each shard's newest attempt).
+    add_test(NAME ci_rerun_artifacts
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_rerun_artifacts_test.py)
+    set_tests_properties(ci_rerun_artifacts PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(NAME ci_shard_attempts_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/ci_shard_attempts.py --self-test)
     # Look targets (S10): the schema tests always run; the metric and bless
     # tests need scripts/requirements-looks.txt and skip without it (CI's
     # look-target step runs them with QUAT_LOOKS_REQUIRE_DEPS=1).
