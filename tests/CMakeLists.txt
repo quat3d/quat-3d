@@ -299,6 +299,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             COMMAND ${QUAT_BASH_FOR_TESTS} ${PROJECT_SOURCE_DIR}/tests/pack/package_licences_test.sh
                     ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR} $<TARGET_FILE:quat-player-shipping>)
         set_tests_properties(package_licences PROPERTIES SKIP_RETURN_CODE 77)
+        # The changes job's classification (code, render, rust, macos) of a
+        # PR's files; bash 4 (mapfile), so Linux only. CI's changes job runs
+        # it too.
+        add_test(NAME ci_changes_self_test
+            COMMAND ${QUAT_BASH_FOR_TESTS} ${PROJECT_SOURCE_DIR}/scripts/ci-changes.sh --self-test)
     endif()
 endif()
 

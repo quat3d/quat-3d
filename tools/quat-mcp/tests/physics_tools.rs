@@ -13,9 +13,10 @@ use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
 
-const PHYSICS_TOOLS: [&str; 10] = [
+const PHYSICS_TOOLS: [&str; 11] = [
     "events_poll",
     "physics_get",
+    "physics_contacts",
     "physics_set",
     "physics_apply",
     "physics_get_gravity",
@@ -42,6 +43,9 @@ fn physics_handler(method: &str, params: &Value) -> Action {
             "cursor": 3, "more": false, "dropped": 0, "oldest_seq": 1, "last_seq": 3,
             "capacity": 8192})),
         "physics.get" | "physics.set" | "physics.apply" => Action::Reply(body_state()),
+        "physics.contacts" => Action::Reply(json!({"entity": 7, "contacts": [
+            {"kind": "contact", "entity": null, "point": [0, 0, 0], "normal": [0, -1, 0],
+             "age_s": 2.5, "sleeping": true}]})),
         "physics.get_gravity" => {
             Action::Reply(json!({"gravity": [0, -9.81, 0], "magnitude": 9.81}))
         }
@@ -249,6 +253,20 @@ async fn engine_errors_come_back_readable() {
     assert_eq!(
         engine.last_params("character.move"),
         Some(json!({"entity": "Hero", "velocity": [9.0, 0.0, 0.0], "jump": true}))
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn physics_contacts_forwards_the_entity() {
+    let engine = MockEngine::start(None, physics_handler).await;
+    let client = connect(&engine.addr_string()).await;
+    let r = call(&client, "physics_contacts", json!({"entity": "Crate"})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("\"sleeping\""), "{}", text(&r));
+    assert_eq!(
+        engine.last_params("physics.contacts"),
+        Some(json!({"entity": "Crate"}))
     );
     client.cancel().await.unwrap();
 }

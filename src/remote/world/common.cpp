@@ -79,6 +79,18 @@ std::expected<entt::entity, RpcError> resolve_entity(const entt::registry& regis
     return e;
 }
 
+std::expected<std::uint32_t, RpcError> entity_id_ref(const entt::registry& registry, const Json& ref,
+                                                     std::string_view field) {
+    // 0xFFFFFFFF is entt::null (and core::Event::no_entity): never an entity.
+    constexpr std::int64_t k_max_id = 0xFFFFFFFELL;
+    if (std::int64_t id = 0; core::JsonFields::read_int(ref, id) && id >= 0 && id <= k_max_id) {
+        return static_cast<std::uint32_t>(id);
+    }
+    auto e = resolve_entity(registry, ref, field);
+    if (!e) return std::unexpected(e.error());
+    return static_cast<std::uint32_t>(entt::to_integral(*e));
+}
+
 std::expected<entt::entity, RpcError> resolve_parent(const entt::registry& registry,
                                                      const Json& ref, std::string_view field) {
     if (ref.is_null()) return entt::entity{entt::null};

@@ -62,9 +62,12 @@ class RepositoryRowsTest(unittest.TestCase):
         # A row naming a new shard raises N for every SHARD=K/N run; CI's
         # linux-shots matrix must render exactly those shards, or every PR's
         # screenshot jobs fail.
+        # The matrix is a plain list (every tier renders the same shards,
+        # #404) or an expression choosing between quoted lists.
         with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
-            matrix = next(line for line in fh if re.match(r"\s*shard: \$\{\{", line))
-        lists = re.findall(r"'(\[[^']*\])'", matrix)
+            matrix = next(line for line in fh if re.match(r"\s*shard: (\[|\$\{\{)", line))
+        plain = re.match(r"\s*shard: (\[.*\])\s*$", matrix)
+        lists = [plain.group(1)] if plain else re.findall(r"'(\[[^']*\])'", matrix)
         full = max((json.loads(text) for text in lists), key=len)
         n = screenshot_rows.shard_count(screenshot_rows.load())
         self.assertEqual(full, [f"{k}/{n}" for k in range(1, n + 1)],
