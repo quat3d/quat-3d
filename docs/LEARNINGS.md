@@ -141,6 +141,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Build and CI
 
+- **vcpkg can build in a plain cloud container** (A14 worker, #378). The proxy refuses github.com archive URLs, but `git clone` works, and GitHub's tarballs are byte-identical to `git archive --format=tar --prefix=<repo>-<ref without v>/ <tag> | gzip -n` (default level). Use an `X_VCPKG_ASSET_SOURCES="x-script,<script> {url} {sha512} {dst}"` script that clones and archives, so downloads pass vcpkg's SHA-512 check, and export `GIT_LFS_SKIP_SMUDGE=1` (archives hold LFS pointer files; KTX failed without it). This replaces the "no-vcpkg local build" workaround for full local builds; see #378's body for the script.
+- **A pass that must match what the GBuffer shows reuses its programs, not copies** (#378). Pick entry points live in the same Slang modules and share `gbuffer_shade`'s body order, so they inherit every future material, alpha or LOD change; a SPIR-V test pins that each twin's discard behaviour matches.
+
 - **`gh api` corrupts binary responses unless you ask for raw** (#322). With `Accept: application/vnd.github.raw+json` it failed on PNGs ("transform: short source buffer"). For binary files through the contents API use `-H "Accept: application/vnd.github.raw"`.
 - **Look-target bands are calibrated on the published PNG, not the PPM** (#322). The PNG is 2× box-downscaled, so thresholds read differently (twilight glare share 26 % on the PPM vs 17.5 % on the PNG). Calibrate on the PNG the reference is blessed from; it's also the only one a session can read.
 - **Append new test classes at the end of a shared test file** (#322). Two PRs adding classes at the same anchor in `check_capture_test.py` conflicted with #285 and #292. Also `git merge-tree` against every open PR that touches the file.

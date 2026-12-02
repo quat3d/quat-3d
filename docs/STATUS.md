@@ -103,7 +103,8 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 | #369 | Split ci-screenshots.sh rows into per-scene files (stops the central-list conflicts) | Worker `session_015P3uaMwPBhJbFEHQzaeERF` started 00:34, branch `feat/ci-screenshot-rows-369`. |
 | A14 | Continuous MCP worker: #326 scene.query → #333 → #334 → #327 → #335 → the rest of docs/mcp-coverage.md | Worker `session_015P3uaMvEyTUSfnk2dTwyeH` started 00:35; it sends a design note before #327 and anything larger. |
 | #366 | #363 confine asset paths in loaded scenes + glTF buffer/image URIs | Worker on CI. One confinement implementation (core::resolve_project_path on confine_to_root). Root-less entry points (SDK loaders, quat-cook) use the nearest game.json project. Reviewer when ready. |
-| #372–#375 | A14: #326 scene.query, animation.pose (part of #333), #334 atomic scene.batch, #335 project authoring | Drafts, CI running. Next: render.pick (GPU ID-buffer pass, approved), then #327 Lua inspect/call/eval (approved with 3 sandbox conditions). Reviewer per PR when ready. |
+| #372–#375, #378 | A14: #326 scene.query, animation.pose (#333a), #334 atomic scene.batch, #335 project authoring, render.pick (#333b, GPU ID-buffer) | #373 and #374 ready; reviewers `session_015P3uaJgKExTNFXjX8ZdvM5` / `session_015P3uaJ1qUBoFBmfDGFUASe`. #372 is green apart from screenshots. #375 fixes pushed (CI caught 2 real bugs). #378 draft. Next: #327 (approved with 3 sandbox conditions). |
+| #377 | #376 cooked-model cache: cook stamp + CI key keyed on the quat-cook binary hash | Draft (the #357 worker); reviewer when ready. |
 | #306 | This file, LEARNINGS, ROADMAP G21 + A14, docs/mcp-coverage.md | Docs PR; queue when the queue is quiet. |
 
 ## Next steps (the owner's order; don't re-litigate it)
