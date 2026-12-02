@@ -139,7 +139,7 @@ TEST_F(ProjectAuthoring, ProjectSetValidatesWritesAndUpdatesTheLiveProject) {
 TEST_F(ProjectAuthoring, DataFilesAreConfinedToAssetsData) {
     const Json w = ok("asset.write_text", {{"path", "assets/data/units.json"}, {"text", R"({"hp": 10})"}});
     EXPECT_EQ(w["created"], true);
-    EXPECT_EQ(w["bytes"], 9);
+    EXPECT_EQ(w["bytes"], 10);
     const Json r = ok("asset.read_text", {{"path", "assets/data/units.json"}});
     EXPECT_EQ(r["text"], R"({"hp": 10})");
     EXPECT_EQ(ok("asset.write_text", {{"path", "assets/data/units.json"}, {"text", "{}"}})["created"], false);
