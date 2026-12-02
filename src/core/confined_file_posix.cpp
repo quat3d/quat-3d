@@ -135,7 +135,7 @@ follow_link(const fs::path& root, const fs::path& target, Resolved& at, std::deq
 // walk stops at the link itself (writes and removals replace or delete it).
 [[nodiscard]] std::expected<Resolved, ConfinedError>
 walk_from(Fd start, const fs::path& root, std::string_view relative, bool create_dirs,
-          bool follow_leaf) {
+          bool follow_leaf, bool allow_links = true) {
     auto parts = confined::split_relative(relative);
     if (!parts) return std::unexpected(parts.error());
 
@@ -167,6 +167,10 @@ walk_from(Fd start, const fs::path& root, std::string_view relative, bool create
             }
             todo.push_front(std::move(name)); // open what is there now
             continue;
+        }
+        if (S_ISLNK(st.st_mode) && !allow_links) {
+            return fail(Kind::escapes, "the path escapes its boundary (a folder on the way to it is a "
+                                       "symbolic link)");
         }
         if (S_ISLNK(st.st_mode) && !(todo.empty() && !follow_leaf)) {
             if (++hops > confined::max_link_hops) {
@@ -210,8 +214,11 @@ walk(const ConfinedRoot& at, std::string_view relative, bool create_dirs, bool f
     for (int attempt = 0; attempt < confined::max_attempts; ++attempt) {
         Fd again(::dup(root.get()));
         if (!again.valid()) return fail(Kind::io, "cannot duplicate a descriptor: " + errno_text(errno));
+        // The base is engine-chosen: reached without following any link, so
+        // swapping it (or a folder above it) for a link cannot move the
+        // boundary, not even to elsewhere inside the root.
         auto base = walk_from(std::move(again), at.root, at.base, /*create_dirs=*/false,
-                              /*follow_leaf=*/true);
+                              /*follow_leaf=*/false, /*allow_links=*/false);
         if (!base) return std::unexpected(base.error());
         Fd dir(::openat(base->dir(), base->leaf.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
         if (!dir.valid()) {

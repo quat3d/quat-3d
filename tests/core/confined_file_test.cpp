@@ -333,4 +333,18 @@ TEST(ConfinedFile, ParentSwappedAfterTheWalkIsNotWrittenThrough) {
     }
 }
 
+// Review of #432: swapping the base folder itself for a link elsewhere in the
+// project (`data -> ../scenes`) must not move the boundary there.
+TEST(ConfinedFile, BaseThatIsALinkIsRefused) {
+    quat::test::TempProject root("quat_confined_base_link");
+    put(root.path() / "assets" / "scenes" / "level.json", "scene");
+    std::error_code ec;
+    fs::create_directory_symlink("scenes", root.path() / "assets" / "data", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    const engine::core::ConfinedRoot data{root.path(), "assets/data"};
+    EXPECT_EQ(kind(read_confined(data, "level.json", k_limit)), Kind::escapes);
+    EXPECT_EQ(kind(write_confined(data, "level.json", bytes_of("pwned"))), Kind::escapes);
+    EXPECT_EQ(slurp(root.path() / "assets" / "scenes" / "level.json"), "scene");
+}
+
 } // namespace

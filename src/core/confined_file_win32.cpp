@@ -19,6 +19,7 @@
 #include <winternl.h>
 
 #include <algorithm>
+#include <optional>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -126,90 +127,6 @@ constexpr DWORD k_dir_access = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_A
 
 } // namespace
 
-std::expected<ConfinedFile, ConfinedError> open_confined(const ConfinedRoot& at,
-                                                       std::string_view relative) {
-    auto parts = confined::split_relative(relative);
-    if (!parts) return std::unexpected(parts.error());
-    fs::path dir = at.root;
-    if (!at.base.empty()) {
-        auto base = confined::split_relative(at.base);
-        if (!base) return std::unexpected(base.error());
-        for (const fs::path& part : *base) dir /= part;
-    }
-    fs::path file_path = dir;
-    for (const fs::path& part : *parts) file_path /= part;
-
-    Handle root_handle(INVALID_HANDLE_VALUE);
-    auto canon_root = root_final_path(at.root, root_handle);
-    if (!canon_root) return std::unexpected(canon_root.error());
-    // The boundary: the base, pinned (no FILE_SHARE_DELETE: it cannot be
-    // renamed or replaced while open) and itself inside the root.
-    Handle base_handle(INVALID_HANDLE_VALUE);
-    if (!at.base.empty()) {
-        base_handle = open_dir(dir, 0);
-        if (!base_handle.valid()) {
-            const DWORD err = GetLastError();
-            return fail(kind_of(err), "cannot open '" + at.base + "': " + win_error(err));
-        }
-        std::wstring canon_base = final_path(base_handle.get());
-        if (!inside(*canon_root, canon_base, /*allow_equal=*/false)) {
-            return fail(Kind::escapes, "the path escapes the project root (it resolves outside it)");
-        }
-        *canon_root = std::move(canon_base);
-    }
-
-    confined::step(0);
-    Handle file(CreateFileW(file_path.c_str(), GENERIC_READ,
-                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (!file.valid()) {
-        const DWORD err = GetLastError();
-        if (kind_of(err) == Kind::not_found) return fail(Kind::not_found, "no such file");
-        return fail(Kind::io, "cannot open: " + win_error(err));
-    }
-    // What was opened, wherever links led, must be inside the root.
-    if (!inside(*canon_root, final_path(file.get()), /*allow_equal=*/false)) {
-        return fail(Kind::escapes, "the path escapes the project root (it resolves outside it)");
-    }
-    BY_HANDLE_FILE_INFORMATION info{};
-    if (GetFileType(file.get()) != FILE_TYPE_DISK ||
-        GetFileInformationByHandle(file.get(), &info) == 0 ||
-        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-        return fail(Kind::not_regular, "not a regular file");
-    }
-    LARGE_INTEGER size{};
-    if (GetFileSizeEx(file.get(), &size) == 0 || size.QuadPart < 0) {
-        return fail(Kind::io, "cannot read its size: " + win_error(GetLastError()));
-    }
-    ConfinedFile out;
-    out.handle_ = reinterpret_cast<std::intptr_t>(file.release());
-    out.size_ = static_cast<std::uint64_t>(size.QuadPart);
-    return out;
-}
-
-std::expected<std::size_t, ConfinedError> ConfinedFile::read(std::span<std::byte> out) {
-    if (!is_open()) return fail(Kind::io, "the file is closed");
-    if (out.empty()) return std::size_t{0};
-    OVERLAPPED at{};
-    at.Offset = static_cast<DWORD>(pos_ & 0xFFFFFFFFULL);
-    at.OffsetHigh = static_cast<DWORD>(pos_ >> 32U);
-    const auto chunk = static_cast<DWORD>(std::min<std::size_t>(out.size(), 1U << 30U));
-    DWORD      got = 0;
-    if (ReadFile(reinterpret_cast<HANDLE>(handle_), out.data(), chunk, &got, &at) == 0) {
-        const DWORD err = GetLastError();
-        if (err == ERROR_HANDLE_EOF) return std::size_t{0};
-        return fail(Kind::io, "cannot read: " + win_error(err));
-    }
-    pos_ += got;
-    return static_cast<std::size_t>(got);
-}
-
-void ConfinedFile::close() {
-    if (handle_ != k_closed) {
-        (void)CloseHandle(reinterpret_cast<HANDLE>(std::exchange(handle_, k_closed)));
-    }
-}
-
 namespace {
 
 #ifndef FILE_OPEN_REPARSE_POINT
@@ -283,7 +200,7 @@ struct Pinned {
 
 [[nodiscard]] std::expected<Pinned, ConfinedError> pin_parents(const fs::path& root,
                                                                 std::string_view relative,
-                                                                bool create) {
+                                                                bool create, bool leaf_is_dir = false) {
     auto parts = confined::split_relative(relative);
     if (!parts) return std::unexpected(parts.error());
     Pinned out;
@@ -292,7 +209,8 @@ struct Pinned {
         const DWORD err = GetLastError();
         return fail(kind_of(err), "cannot open the project root: " + win_error(err));
     }
-    for (std::size_t i = 0; i + 1 < parts->size(); ++i) {
+    const std::size_t dirs = leaf_is_dir ? parts->size() : parts->size() - 1;
+    for (std::size_t i = 0; i < dirs; ++i) {
         if ((*parts)[i] == "..") {
             return fail(Kind::invalid, "`..` is not supported in a path written to");
         }
@@ -364,6 +282,88 @@ struct Pinned {
 }
 
 } // namespace
+
+std::expected<ConfinedFile, ConfinedError> open_confined(const ConfinedRoot& at,
+                                                       std::string_view relative) {
+    auto parts = confined::split_relative(relative);
+    if (!parts) return std::unexpected(parts.error());
+    fs::path dir = at.root;
+    if (!at.base.empty()) {
+        auto base = confined::split_relative(at.base);
+        if (!base) return std::unexpected(base.error());
+        for (const fs::path& part : *base) dir /= part;
+    }
+    fs::path file_path = dir;
+    for (const fs::path& part : *parts) file_path /= part;
+
+    Handle root_handle(INVALID_HANDLE_VALUE);
+    auto canon_root = root_final_path(at.root, root_handle);
+    if (!canon_root) return std::unexpected(canon_root.error());
+    // The boundary: the base, reached component by component relative to
+    // each parent handle with no link followed (a reparse point on the way
+    // is refused), and pinned (data access, no FILE_SHARE_DELETE) while the
+    // file is opened and checked against it.
+    std::optional<Pinned> base_pin;
+    if (!at.base.empty()) {
+        auto pinned = pin_parents(at.root, at.base, /*create=*/false, /*leaf_is_dir=*/true);
+        if (!pinned) return std::unexpected(pinned.error());
+        base_pin.emplace(std::move(*pinned));
+        std::wstring canon_base = final_path(base_pin->dir());
+        if (canon_base.empty()) return fail(Kind::io, "cannot resolve '" + at.base + "'");
+        *canon_root = std::move(canon_base);
+    }
+
+    confined::step(0);
+    Handle file(CreateFileW(file_path.c_str(), GENERIC_READ,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!file.valid()) {
+        const DWORD err = GetLastError();
+        if (kind_of(err) == Kind::not_found) return fail(Kind::not_found, "no such file");
+        return fail(Kind::io, "cannot open: " + win_error(err));
+    }
+    // What was opened, wherever links led, must be inside the root.
+    if (!inside(*canon_root, final_path(file.get()), /*allow_equal=*/false)) {
+        return fail(Kind::escapes, "the path escapes the project root (it resolves outside it)");
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (GetFileType(file.get()) != FILE_TYPE_DISK ||
+        GetFileInformationByHandle(file.get(), &info) == 0 ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return fail(Kind::not_regular, "not a regular file");
+    }
+    LARGE_INTEGER size{};
+    if (GetFileSizeEx(file.get(), &size) == 0 || size.QuadPart < 0) {
+        return fail(Kind::io, "cannot read its size: " + win_error(GetLastError()));
+    }
+    ConfinedFile out;
+    out.handle_ = reinterpret_cast<std::intptr_t>(file.release());
+    out.size_ = static_cast<std::uint64_t>(size.QuadPart);
+    return out;
+}
+
+std::expected<std::size_t, ConfinedError> ConfinedFile::read(std::span<std::byte> out) {
+    if (!is_open()) return fail(Kind::io, "the file is closed");
+    if (out.empty()) return std::size_t{0};
+    OVERLAPPED at{};
+    at.Offset = static_cast<DWORD>(pos_ & 0xFFFFFFFFULL);
+    at.OffsetHigh = static_cast<DWORD>(pos_ >> 32U);
+    const auto chunk = static_cast<DWORD>(std::min<std::size_t>(out.size(), 1U << 30U));
+    DWORD      got = 0;
+    if (ReadFile(reinterpret_cast<HANDLE>(handle_), out.data(), chunk, &got, &at) == 0) {
+        const DWORD err = GetLastError();
+        if (err == ERROR_HANDLE_EOF) return std::size_t{0};
+        return fail(Kind::io, "cannot read: " + win_error(err));
+    }
+    pos_ += got;
+    return static_cast<std::size_t>(got);
+}
+
+void ConfinedFile::close() {
+    if (handle_ != k_closed) {
+        (void)CloseHandle(reinterpret_cast<HANDLE>(std::exchange(handle_, k_closed)));
+    }
+}
 
 std::expected<void, ConfinedError> write_confined(const ConfinedRoot& at, std::string_view relative,
                                                   std::span<const std::byte> bytes) {

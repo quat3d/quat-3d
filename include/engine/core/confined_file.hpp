@@ -66,10 +66,11 @@ struct ConfinedError {
 };
 
 // A confinement boundary below a trusted root: `base` (generic, relative to
-// `root`, may be empty) is reached by a confined walk from `root`, and every
-// path is then confined to it (e.g. a remote request limited to
-// assets/data/). Swapping `base` or anything below it for a symlink after a
-// check cannot move the boundary.
+// `root`, may be empty; engine-chosen, e.g. assets/data/ for remote data
+// files) is reached from `root` without following any link — a symlink or
+// junction on the way to it, or the base itself being one, is refused — and
+// every path is then confined to it. Swapping the base, a folder above it or
+// anything below it for a link after a check cannot move the boundary.
 struct ConfinedRoot {
     std::filesystem::path root;
     std::string           base;
