@@ -98,26 +98,30 @@ occ::Camera gi_room_camera() {
     return occ::look_at({0.0F, 1.7F, 3.2F}, {0.0F, 1.3F, -4.0F}, 78.0F);
 }
 
-// gi_room.json's settings (`scene`), or the engine's default probes; both
-// with a hysteresis that converges within the frames a test renders.
+// gi_room.json's probe spacing (`scene`) or the engine's default, in one
+// cascade that holds the room. Cut down from the scene's own settings to
+// keep the tests short on a software rasteriser: 24 probes across instead
+// of 32 (18 m around the camera still holds the room, 10.6 x 8.6 m), 128
+// rays instead of 256 (the scene's extra rays only smooth the noise its 40
+// captured frames leave), and a hysteresis that settles within k_frames.
 r::GiSettings gi_room_gi(bool scene) {
     r::GiSettings gi;
     gi.enabled = true;
     if (scene) {
         gi.probe_spacing_m = 0.75F;
-        gi.probes_xz = 32;
+        gi.probes_xz = 24;
         gi.probes_y = 16;
-        gi.cascades = 1; // the finest level holds the whole room
-        gi.rays_per_probe = 256;
     }
-    gi.hysteresis = 0.7F;
+    gi.cascades = 1;
+    gi.hysteresis = 0.5F;
     gi.update_period = 1;
     return gi;
 }
 
-// Frames for the hysteresis above to settle (0.7^32 < 1e-4) with the
-// recursive bounce's own convergence on top.
-constexpr int k_frames = 32;
+// Frames for the hysteresis above to settle (0.5^16 < 2e-5) and for the
+// recursive bounce to converge (it gains at most the albedo, 0.69, a frame:
+// 0.69^16 < 3e-3).
+constexpr int k_frames = 16;
 
 // The cache's E / pi under each pixel: (GI on - GI at intensity 0) / albedo.
 struct IndirectImage {
