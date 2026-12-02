@@ -120,10 +120,16 @@ def month_rows(workspace) -> list[dict]:
     return rows
 
 
+# The Modal CLI of the interpreter running this script (see list_apps).
+MODAL_CLI = [sys.executable, "-m", "modal"]
+
+
 def list_apps() -> list[dict]:
-    """`modal app list`; any failure refuses the run."""
-    r = subprocess.run(["modal", "app", "list", "--json", "--limit", "0"], capture_output=True,
-                       text=True, check=False)
+    """`modal app list`; any failure refuses the run. The CLI is run through
+    this interpreter (`python -m modal`): CI installs the client in a venv
+    whose bin/ is not on PATH, and a bare `modal` there was not found."""
+    r = subprocess.run(MODAL_CLI + ["app", "list", "--json", "--limit", "0"],
+                       capture_output=True, text=True, check=False)
     if r.returncode != 0:
         raise guard.GuardError(f"modal app list failed: {r.stderr.strip()}")
     try:
