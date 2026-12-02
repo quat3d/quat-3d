@@ -4,6 +4,7 @@
 // then each block in name order: string name, u32 byte length, bytes.
 
 #include <algorithm>
+#include <cassert>
 #include <string>
 #include <utility>
 
@@ -38,6 +39,41 @@ void SimWorld::save_into(ByteWriter& w) const {
 }
 
 std::expected<void, core::Error> SimWorld::load(std::span<const std::byte> bytes) {
+    // All or nothing: blocks load in place (game blocks write game state),
+    // so keep the current state and put it back when anything is refused.
+    const std::vector<std::byte> backup = save();
+    auto loaded = load_blocks(bytes);
+    if (loaded) loaded = check_consistent();
+    if (!loaded) {
+        [[maybe_unused]] const auto restored = load_blocks(backup);
+        assert(restored.has_value() && "a saved state always loads back");
+        return loaded;
+    }
+    pending_.clear();
+    next_sequence_ = {};
+    ring_start_ = tick_;
+    rehash();
+    return {};
+}
+
+std::expected<void, core::Error> SimWorld::check_consistent() const {
+    if (!units_.empty() && !(units_.id.back().value < next_id_)) {
+        return std::unexpected(core::make_error("sim state: unit " + std::to_string(units_.id.back().value) +
+                                                " is not below next_id " + std::to_string(next_id_)));
+    }
+    for (std::size_t i = 0; i < units_.size(); ++i) {
+        const std::string unit = "sim state: unit " + std::to_string(units_.id[i].value);
+        if (units_.def[i] >= defs_.size()) {
+            return std::unexpected(core::make_error(unit + " has def index " + std::to_string(units_.def[i]) + " of " +
+                                                    std::to_string(defs_.size())));
+        }
+        if (!in_world(units_.pos[i])) return std::unexpected(core::make_error(unit + " is outside the world"));
+        if (units_.radius[i] <= Fix32::zero()) return std::unexpected(core::make_error(unit + " has a radius <= 0"));
+    }
+    return {};
+}
+
+std::expected<void, core::Error> SimWorld::load_blocks(std::span<const std::byte> bytes) {
     ByteReader r(bytes);
     const std::uint32_t magic = r.u32();
     const std::uint16_t version = r.u16();
@@ -79,10 +115,6 @@ std::expected<void, core::Error> SimWorld::load(std::span<const std::byte> bytes
             return std::unexpected(core::make_error("sim state: malformed block '" + blocks_[i].name + "'"));
         }
     }
-    pending_.clear();
-    next_sequence_ = {};
-    ring_start_ = tick_;
-    rehash();
     return {};
 }
 
@@ -130,7 +162,12 @@ std::expected<void, core::Error> SimWorld::load_pending(std::span<const std::byt
     std::array<std::uint32_t, 256> sequences{};
     for (std::uint32_t i = 0; i < players; ++i) {
         const std::uint8_t p = r.u8();
-        sequences[p] = r.u32();
+        const std::uint32_t next = r.u32();
+        if (!r.ok() || next == 0U || sequences[p] != 0U) {
+            return std::unexpected(core::make_error("pending: player " + std::to_string(p) +
+                                                    "'s counter is zero or listed twice"));
+        }
+        sequences[p] = next;
     }
     const std::uint32_t n = r.u32();
     if (!r.ok() || n > k_max_pending) return std::unexpected(core::make_error("pending: malformed queue"));
@@ -144,6 +181,10 @@ std::expected<void, core::Error> SimWorld::load_pending(std::span<const std::byt
         }
         if (c->tick <= tick_ || handler(c->kind) == nullptr) {
             return std::unexpected(core::make_error("pending: a command is stale or of an unknown kind"));
+        }
+        if (c->sequence >= sequences[c->player]) {
+            return std::unexpected(core::make_error("pending: player " + std::to_string(c->player) + "'s sequence " +
+                                                    std::to_string(c->sequence) + " is not below its counter"));
         }
         pending.push_back(std::move(*c));
     }

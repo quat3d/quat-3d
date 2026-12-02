@@ -38,8 +38,12 @@ bool DefTable::load(ByteReader& r) {
     std::vector<std::string> names;
     names.reserve(n);
     for (std::uint32_t i = 0; i < n; ++i) {
-        names.push_back(r.str(k_max_name));
-        if (!r.ok()) return false;
+        std::string name = r.str(k_max_name);
+        if (!r.ok() || name.empty()) return false;
+        for (const std::string& seen : names) {
+            if (seen == name) return false; // a name maps to one index
+        }
+        names.push_back(std::move(name));
     }
     names_ = std::move(names);
     return true;

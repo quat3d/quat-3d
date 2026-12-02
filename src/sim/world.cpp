@@ -13,7 +13,9 @@
 namespace engine::sim {
 
 SimWorld::SimWorld(const SimConfig& config)
-    : seed_(config.seed), rng_(config.seed), hash_ring_(std::max<std::uint32_t>(config.hash_history, 1U), 0U) {
+    : seed_(config.seed),
+      rng_(config.seed),
+      hash_ring_(std::clamp<std::uint32_t>(config.hash_history, 1U, k_max_hash_history), 0U) {
     set_tick_hz(config.tick_hz);
     register_engine();
     rehash();
@@ -25,7 +27,17 @@ void SimWorld::set_tick_hz(std::uint32_t hz) {
     dt_ = Fix32::ratio(1, tick_hz_);
 }
 
+std::expected<void, core::Error> SimWorld::registration_open(std::string_view what) const {
+    if (tick_ > 0U) {
+        return std::unexpected(core::make_error("sim: " + std::string(what) +
+                                                " must be registered before the first tick (tick is " +
+                                                std::to_string(tick_) + ")"));
+    }
+    return {};
+}
+
 std::expected<void, core::Error> SimWorld::register_command(std::uint16_t kind, CommandHandler h) {
+    if (auto open = registration_open("command '" + h.name + "'"); !open) return open;
     if (kind == 0) return std::unexpected(core::make_error("sim: command kind 0 is reserved"));
     if (!h.apply) return std::unexpected(core::make_error("sim: command '" + h.name + "' has no apply function"));
     const auto it = std::lower_bound(kinds_.begin(), kinds_.end(), kind,
@@ -44,6 +56,7 @@ std::expected<void, core::Error> SimWorld::register_command(std::uint16_t kind, 
 }
 
 std::expected<void, core::Error> SimWorld::register_system(std::string name, SystemFn fn) {
+    if (auto open = registration_open("system '" + name + "'"); !open) return open;
     if (!fn) return std::unexpected(core::make_error("sim: system '" + name + "' has no function"));
     for (const NamedSystem& s : systems_) {
         if (s.name == name) return std::unexpected(core::make_error("sim: system '" + name + "' is already registered"));
@@ -53,10 +66,13 @@ std::expected<void, core::Error> SimWorld::register_system(std::string name, Sys
 }
 
 std::expected<void, core::Error> SimWorld::register_state(std::string name, StateBlock block) {
+    if (auto open = registration_open("state block '" + name + "'"); !open) return open;
     if (name.starts_with("sim.")) {
         return std::unexpected(core::make_error("sim: state block '" + name + "': the 'sim.' prefix is the engine's"));
     }
-    return add_block(std::move(name), std::move(block));
+    if (auto added = add_block(std::move(name), std::move(block)); !added) return added;
+    rehash(); // hash() and the history now cover the new block
+    return {};
 }
 
 std::expected<void, core::Error> SimWorld::add_block(std::string name, StateBlock block) {
