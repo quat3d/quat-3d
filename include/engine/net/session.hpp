@@ -100,6 +100,9 @@ public:
         return client_.has_value() && client_->connected() && hello_sent_;
     }
     [[nodiscard]] std::int32_t end_reason() const { return end_reason_; }
+    // Joined: replicated poses held for the host's entities (0 after a
+    // disconnect: a later host never inherits them, #249).
+    [[nodiscard]] std::size_t replicated_targets() const { return receiver_.target_count(); }
 
 private:
     void host_update(entt::registry& registry, physics::PhysicsWorld* world,
