@@ -265,19 +265,23 @@ def _self_test() -> int:
     expect("no modal step", GOOD.replace(f"        id: {STEP_ID}\n", "        id: other\n"),
            "no step with")
     def modal_job(job: str, cond: str) -> str:
-        return (f"  {job}:\n    if: ${{{{ github.event_name == 'merge_group' || ({cond}) }}}}\n"
+        return (f"  {job}:\n    if: ${{{{ !cancelled() && ({cond}) }}}}\n"
                 "    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n"
                 "    steps:\n      - name: Render\n        id: modal\n"
-                f"        if: ${{{{ github.event_name != 'pull_request' || {cond} }}}}\n"
+                f"        if: ${{{{ {cond} }}}}\n"
                 "        env:\n          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}\n"
                 "          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}\n"
                 "        run: python3 tools/modal/ci_screenshots.py\n")
     expect("a second Modal job, held to the same rules",
-           GOOD + modal_job("modal-screenshots", SAME_REPO), None)
-    expect("the second job without the same-repo condition",
-           GOOD + modal_job("modal-screenshots", "true"), "job `modal-screenshots` lacks")
+           GOOD + modal_job("modal-screenshots", TRUSTED_EVENTS), None)
+    expect("the second job also on pull requests",
+           GOOD + modal_job("modal-screenshots",
+                            TRUSTED_EVENTS + " || github.event_name == 'pull_request'"),
+           "job `modal-screenshots` must run only")
+    expect("the admission job, held to the same rules",
+           GOOD + modal_job("modal-admission", "true"), "job `modal-admission` must run only")
     expect("a third, unlisted job may not hold the secrets",
-           GOOD + modal_job("modal-other", SAME_REPO), "outside")
+           GOOD + modal_job("modal-other", TRUSTED_EVENTS), "outside")
 
     if failures:
         for f in failures:

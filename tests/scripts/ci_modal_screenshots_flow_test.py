@@ -9,7 +9,8 @@ modal-screenshots `result` step with the values Actions would give them.
 The rule under test (the owner's): with MODAL_SCREENSHOTS=replace the
 lavapipe shards do not run when the GPU rendered the screenshots, and they
 are the automatic fallback in every other case (budget caps, a Modal error,
-a failed upload, a fork's PR, a crashed job). Unset or `alongside`, CI renders
+a failed upload, a crashed job). Pull requests never start a Modal job (the
+owner's allocation: merge queue, master pushes, dispatch). Unset or `alongside`, CI renders
 on lavapipe as before. No network; needs PyYAML (skips without it).
 """
 
@@ -139,13 +140,16 @@ class ScreenshotFlow(unittest.TestCase):
     def setUpClass(cls):
         cls.jobs = yaml.safe_load(CI_YML.read_text())["jobs"]
 
-    def ctx(self, mode, needs, event="pull_request", fork=False, render=True, full=False):
+    def ctx(self, mode, needs, event="merge_group", fork=False, render=True, full=False):
         head = "someone/fork" if fork else REPO
         return {
             "vars": {"MODAL_SCREENSHOTS": mode or ""},
             "needs": needs,
             "github": {
-                "event_name": event, "repository": REPO, "ref": "refs/pull/1/merge",
+                "event_name": event, "repository": REPO,
+                "ref": {"pull_request": "refs/pull/1/merge", "push": "refs/heads/master",
+                        "merge_group": "refs/heads/gh-readonly-queue/master/pr-1-abc"
+                        }.get(event, "refs/heads/master"),
                 "event": {"pull_request": {"head": {"repo": {"full_name": head}}}},
             },
         }
@@ -160,6 +164,7 @@ class ScreenshotFlow(unittest.TestCase):
                                          "success": True, "failure": False}).value())
 
     def simulate(self, mode, modal_path=None, fork=False, render=True, full=False,
+                 event="merge_group",
                  shots_result="success", merge_result="success", granted=True,
                  headless_result="success"):
         """granted: modal-admission's output if it runs (None: it crashed, no
@@ -171,7 +176,7 @@ class ScreenshotFlow(unittest.TestCase):
                      "render": "true" if render else "false"}},
                  "linux-build": {"result": "success", "outputs": {}}}
         ran = set()
-        ctx = self.ctx(mode, needs, fork=fork)
+        ctx = self.ctx(mode, needs, event=event, fork=fork)
 
         def job(name, result, outputs=None):
             if self.runs(name, ctx):
@@ -249,8 +254,21 @@ class ScreenshotFlow(unittest.TestCase):
             _, code = self.simulate("replace", path, shots_result="failure")
             self.assertNotEqual(code, 0, path)
 
+    def test_pull_requests_never_start_a_modal_job(self):
+        # The owner's allocation (2026-12-02): the L4 only for the merge
+        # queue, master pushes and manual runs; every PR, ours or a fork's,
+        # renders on lavapipe whatever the switch says.
+        for mode in (None, "alongside", "replace"):
+            for fork in (False, True):
+                ran, code = self.simulate(mode, "modal", event="pull_request", fork=fork)
+                self.assertEqual(ran, {"linux-shots", "linux-screenshots"}, (mode, fork))
+                self.assertEqual(code, 0)
+        for event in ("push", "workflow_dispatch"):
+            ran, _ = self.simulate("replace", "modal", event=event)
+            self.assertIn("modal-screenshots", ran, event)
+
     def test_replace_on_a_forks_pr_renders_on_lavapipe(self):
-        ran, code = self.simulate("replace", "modal", fork=True)
+        ran, code = self.simulate("replace", "modal", event="pull_request", fork=True)
         self.assertEqual(ran, {"linux-shots", "linux-screenshots"})
         self.assertEqual(code, 0)
 

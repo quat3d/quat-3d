@@ -1650,7 +1650,10 @@ uploaded again. Measured on 2026-12-02: 44 scenes rendered in 169 s, with
 186 s of client wall time and about $0.05 billed. The CI timeout is 360 s,
 for a worst-case reservation of $0.162.
 
-The trust rules, the secrets layout and the fallbacks are `modal-gpu`'s.
+The trust rules, the secrets layout and the fallbacks are `modal-gpu`'s, and
+so are the events: **only the merge queue, master pushes and manual runs**
+render on the GPU. Pull requests always render on the lavapipe shards and
+start no Modal job, whatever `MODAL_SCREENSHOTS` says.
 **Admission first** (job `modal-admission`, right after `changes`): the
 guard's precheck, launching nothing, outputs `granted`. A refused run skips
 `modal-screenshots`, so the lavapipe shards start straight after

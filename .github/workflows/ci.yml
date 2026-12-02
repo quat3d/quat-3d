@@ -1350,7 +1350,9 @@ jobs:
   # It never fails CI: no credentials, the cost guard, another Modal run, an
   # error or a failed scene all fall back to the lavapipe shards.
   # Whether the Modal GPU may render this run's screenshots, decided right
-  # after `changes` and before any expensive work (review of #407, C2): the
+  # after `changes` and before any expensive work (review of #407, C2). Only
+  # on the merge queue, master pushes and manual runs (the owner's
+  # allocation, 2026-12-02): pull requests render on lavapipe. The
   # cost guard's precheck (tools/modal/admission.py), launching nothing. A
   # refused run skips modal-screenshots, so the lavapipe shards start straight
   # after linux-build. Only modal-screenshots' own check, made once its app
@@ -1363,9 +1365,7 @@ jobs:
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') &&
       (vars.MODAL_SCREENSHOTS == 'alongside' || vars.MODAL_SCREENSHOTS == 'replace') &&
       (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
-       (github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository)) }}
+       (github.event_name == 'push' && github.ref == 'refs/heads/master')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10   # pip install + the precheck's deadlines (60 s + 2 x 90 s)
     permissions:
@@ -1387,10 +1387,10 @@ jobs:
 
       - name: Admission precheck
         id: modal
-        # The job's condition again, next to the secrets: never a fork's PR.
+        # The job's events again, next to the secrets: never a pull request.
         if: >-
-          ${{ github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.full_name == github.repository }}
+          ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/master') }}
         continue-on-error: true
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
@@ -1415,14 +1415,11 @@ jobs:
       (vars.MODAL_SCREENSHOTS == 'alongside' || vars.MODAL_SCREENSHOTS == 'replace') &&
       needs.modal-admission.outputs.granted == 'true' &&
       (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
-       (github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository)) }}
+       (github.event_name == 'push' && github.ref == 'refs/heads/master')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40   # assets on a cache miss; the run's own client deadline is 9 min
-    concurrency:
-      group: modal-screenshots-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: true
+    # No job-level concurrency group (it would cancel a master push's run
+    # when the next push lands): the lease admission orders concurrent runs.
     permissions:
       contents: read
     outputs:
@@ -1514,10 +1511,10 @@ jobs:
 
       - name: Screenshots on Modal (or the lavapipe fallback)
         id: modal
-        # The job's condition again, next to the secrets: never a fork's PR.
+        # The job's events again, next to the secrets: never a pull request.
         if: >-
-          ${{ github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.full_name == github.repository }}
+          ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/master') }}
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
