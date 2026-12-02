@@ -233,6 +233,12 @@ public:
     [[nodiscard]] GrassRuntime* grass() { return grass_ ? &*grass_ : nullptr; }
     // GPU particles (R10.3); null before init().
     [[nodiscard]] ParticleRuntime* particles() { return particles_ ? &*particles_ : nullptr; }
+
+    // Appends the name of each source of asynchronous work whose result a
+    // coming frame will show (terrain tiles and texture sets, the vista and
+    // far field, particle flipbooks), or of a terrain transition still
+    // running. Empty when a capture can be taken (capture_settle.hpp).
+    void pending_async_work(std::vector<std::string_view>& out) const;
     // Rain / snow / lightning (R13.2); null before init().
     [[nodiscard]] PrecipitationRuntime* precipitation() {
         return precipitation_ ? &*precipitation_ : nullptr;

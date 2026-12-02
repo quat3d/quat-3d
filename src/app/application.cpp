@@ -11,8 +11,10 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -89,7 +91,8 @@ Application::Platform::~Platform() {
     if (sdl_initialized) SDL_Quit();
 }
 
-Application::Application(AppConfig config) : config_(std::move(config)) {}
+Application::Application(AppConfig config)
+    : config_(std::move(config)), capture_settle_(config_.settle_timeout_s) {}
 
 Application::~Application() {
     // ---- Teardown ----------------------------------------------------------
@@ -696,7 +699,23 @@ bool Application::run_frame() {
     // Measured frame time, or the fixed one of a reproducible run (#128); the
     // timer keeps ticking either way so switching modes never sees a gap.
     const float measured_dt = frame_timer_.tick(SDL_GetTicksNS());
-    const float dt = config_.fixed_dt.value_or(measured_dt);
+    // The captured frame of a bounded run waits for asynchronous work
+    // (capture_settle.hpp): while it holds, the frame renders with
+    // simulation, render time and the frame index frozen, so the capture
+    // shows the same world however long the wait; only terrain transitions
+    // (tile fades) advance.
+    const std::uint64_t max_frames = config_.max_frames;
+    const bool capture_frame =
+        max_frames != 0 && presented_ + 1 >= max_frames && config_.screenshot_path.has_value();
+    bool hold = false;
+    if (capture_frame && capture_settle_.enabled()) {
+        std::vector<std::string_view> pending;
+        world_.pending_async_work(pending);
+        const double now_s = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
+        hold = capture_settle_.step(pending, now_s) == CaptureSettle::Step::hold;
+    }
+    const float run_dt = config_.fixed_dt.value_or(measured_dt);
+    const float dt = hold ? 0.0F : run_dt;
     renderer_.advance_time(dt);
     const float sim_dt = remote_->advance_sim(dt); // A5: pause / step / time scale
 
@@ -715,7 +734,7 @@ bool Application::run_frame() {
     if (remote_->take_camera_cut()) renderer_.reset_temporal();
     const FrameScene frame_scene = renderer_.gather(scene_, view, draw_extent, presented_);
 
-    world_.update_terrain(scene_, cam.position, dt);
+    world_.update_terrain(scene_, cam.position, hold ? run_dt : dt); // fades go on
     camera_.pos.y += world_.take_demo_shift(); // the content moved onto the terrain (#7)
 #ifdef ENGINE_EDITOR
     editor_.handle_ground_click();
@@ -766,9 +785,12 @@ bool Application::run_frame() {
     remote_->record_capture(renderer_.command_buffer(), renderer_.frame_slot(),
                             renderer_.capture_source());
 
-    const std::uint64_t max_frames = config_.max_frames;
-    if (!renderer_.submit_and_present(max_frames != 0 && presented_ + 1 >= max_frames)) {
+    if (!renderer_.submit_and_present(max_frames != 0 && presented_ + 1 >= max_frames && !hold)) {
         return false;
+    }
+    if (hold) return true; // the captured frame is still ahead: nothing advances
+    if (capture_frame && capture_settle_.enabled()) {
+        report_capture_settle(*config_.screenshot_path, capture_settle_);
     }
 
     // Average frame time over the run, skipping the first frame (it carries

@@ -74,6 +74,15 @@ public:
     // a few frames.
     [[nodiscard]] bool poll();
 
+    // True while a set is loading, or loaded sets wait for the rebuild the
+    // next poll() does (capture runs settle on it: src/app/capture_settle.hpp).
+    [[nodiscard]] bool pending() const {
+        for (const auto& [name, entry] : sets_) {
+            if (entry.pending.valid()) return true;
+        }
+        return dirty_;
+    }
+
     // Rechecks, blocks until every requested set has loaded or failed, then
     // poll()s (tools and tests that need the final arrays at once).
     [[nodiscard]] bool wait();
