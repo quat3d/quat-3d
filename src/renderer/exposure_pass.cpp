@@ -12,6 +12,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
+#include "post_stage.hpp"
 
 namespace engine::renderer {
 
@@ -63,19 +64,17 @@ static_assert(sizeof(AverageParams) == 64);
 
 [[nodiscard]] float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
 
-[[nodiscard]] std::expected<rhi::ManagedPipeline, core::Error>
-make_pipeline(rhi::PipelineCache& cache, const std::string& spv,
-              const rhi::DescriptorSetLayout& layout, std::uint32_t push_size) {
-    auto shader = cache.load(spv);
-    if (!shader) return std::unexpected(shader.error());
-    const VkDescriptorSetLayout set_layout = layout.handle();
-    const VkPushConstantRange pc{kComputeStage, 0, push_size};
-    rhi::ComputePipeline::CreateInfo info{};
-    info.shader = *shader;
-    info.set_layouts = {&set_layout, 1};
-    info.push_constants = {&pc, 1};
-    return cache.create_compute_pipeline(info);
-}
+// The resources of each kernel, bound by name (slots from reflection).
+enum HistogramSlot : std::size_t { h_hdr, h_hist, h_count };
+constexpr std::array<rhi::BindingRequest, h_count> kHistogramResources{{
+    {"g_hdr", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_hist", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+}};
+enum AverageSlot : std::size_t { a_hist, a_exposure, a_count };
+constexpr std::array<rhi::BindingRequest, a_count> kAverageResources{{
+    {"g_hist", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_exposure", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+}};
 
 void buffer_barrier(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize size,
                     VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
@@ -181,30 +180,20 @@ ExposurePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.db_fns_ = rhi::DescriptorBufferFunctions::load(device.handle());
     if (!out.db_fns_.valid()) return fail("exposure: descriptor buffer functions unavailable");
 
-    using rhi::DescriptorBinding;
-    const std::array<DescriptorBinding, 2> hist_b{{
-        {0, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kComputeStage},
-    }};
-    const std::array<DescriptorBinding, 2> avg_b{{
-        {0, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kComputeStage},
-        {0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kComputeStage},
-    }};
-    auto hist_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, hist_b);
-    if (!hist_layout) return std::unexpected(hist_layout.error());
-    out.histogram_layout_ = std::move(*hist_layout);
-    auto avg_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, avg_b);
-    if (!avg_layout) return std::unexpected(avg_layout.error());
-    out.average_layout_ = std::move(*avg_layout);
-
-    auto hist = make_pipeline(cache, cooked_shader_dir + "/exposure_histogram.spv",
-                              out.histogram_layout_, sizeof(HistogramParams));
-    if (!hist) return std::unexpected(hist.error());
-    out.histogram_pipeline_ = std::move(*hist);
-    auto avg = make_pipeline(cache, cooked_shader_dir + "/exposure_average.spv",
-                             out.average_layout_, sizeof(AverageParams));
-    if (!avg) return std::unexpected(avg.error());
-    out.average_pipeline_ = std::move(*avg);
+    auto hist = post::make_compute_stage(device, out.db_fns_, cache, cooked_shader_dir,
+                                         "exposure_histogram", kHistogramResources,
+                                         sizeof(HistogramParams));
+    if (!hist) return fail("exposure: " + hist.error().message);
+    out.histogram_layout_ = std::move(hist->layout);
+    out.histogram_pipeline_ = std::move(hist->pipeline);
+    std::copy_n(hist->slots.begin(), h_count, out.histogram_slots_.begin());
+    auto avg = post::make_compute_stage(device, out.db_fns_, cache, cooked_shader_dir,
+                                        "exposure_average", kAverageResources,
+                                        sizeof(AverageParams));
+    if (!avg) return fail("exposure: " + avg.error().message);
+    out.average_layout_ = std::move(avg->layout);
+    out.average_pipeline_ = std::move(avg->pipeline);
+    std::copy_n(avg->slots.begin(), a_count, out.average_slots_.begin());
 
     auto histb = allocator.create_buffer(
         kHistBytes,
@@ -297,10 +286,13 @@ ExposurePass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr, VkE
                            VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
                                VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
             constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            histogram_descriptor_.write_sampled_image(0, ctx.resolve(hdr).view, ro);
-            histogram_descriptor_.write_storage_buffer(1, hist_addr, kHistBytes);
-            average_descriptor_.write_storage_buffer(0, hist_addr, kHistBytes);
-            average_descriptor_.write_storage_buffer(1, exp_addr, kStateBytes);
+            histogram_descriptor_.write_sampled_image(histogram_slots_[h_hdr],
+                                                      ctx.resolve(hdr).view, ro);
+            histogram_descriptor_.write_storage_buffer(histogram_slots_[h_hist], hist_addr,
+                                                       kHistBytes);
+            average_descriptor_.write_storage_buffer(average_slots_[a_hist], hist_addr, kHistBytes);
+            average_descriptor_.write_storage_buffer(average_slots_[a_exposure], exp_addr,
+                                                     kStateBytes);
 
             // Clear the histogram, then build it.
             vkCmdFillBuffer(cmd, hist_buf, 0, kHistBytes, 0);

@@ -11,8 +11,8 @@
 // engine::renderer::photometry::histogram_bin. (Opsenica 2019 histogram
 // metering; Lagarde & de Rousiers 2014 pre-exposure.)
 
-[[vk::binding(0)]] Texture2D                g_hdr;
-[[vk::binding(1)]] RWStructuredBuffer<uint> g_hist;
+Texture2D                g_hdr;
+RWStructuredBuffer<uint> g_hist;
 
 struct Params {
     float min_log_lum;
