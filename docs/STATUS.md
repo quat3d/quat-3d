@@ -28,7 +28,7 @@ The owner's release plan, re-ordered on 2026-11-29. Do not re-litigate it withou
 | v0.5.0 | editor | E1, E2, E3, E8 |
 | v0.6.0 | shipping a game: **an RTS skirmish** | G21 RTS building blocks + the G21.5 sample skirmish, G6.1 in-game UI, G20 window and display modes (incl. starting a scene fullscreen), G11, P7, P8.1 |
 
-**The engine's edge (owner, 2026-12-01): RTS building blocks (G21) plus a comprehensive MCP for debugging and editing (A14).** v0.6.0 ships an RTS skirmish as its sample game. A14 has one continuous worker once a slot frees up. Standing direction: **MCP and Claude Code should reach almost everything.** Anything a Lua script or the editor can do needs an MCP path too (the "MCP parity" rule below). The coverage audit is done (`docs/mcp-coverage.md`).
+**The engine's edge (owner, 2026-12-01): RTS building blocks (G21) plus a comprehensive MCP for debugging and editing (A14).** v0.6.0 ships an RTS skirmish as its sample game. A14 has one continuous worker (started 2026-12-02 00:35). Standing direction: **MCP and Claude Code should reach almost everything.** Anything a Lua script or the editor can do needs an MCP path too (the "MCP parity" rule below). The coverage audit is done (`docs/mcp-coverage.md`).
 
 Decisions already made:
 
@@ -99,6 +99,8 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 | #361 | Windows engine_tests_cpu hang (high) | Worker started 21:15. |
 | #364 | G21 RTS design doc (`docs/design/rts.md`, docs only) | Ready 22:09 for the **owner's review**. The 5 owner decisions are in §18: fixed point; GPU sim stages in v0.6.0 or after; new G21.0 sim core + G21.0b map bake; C++ rules vs Lua; skirmish scope/art. ROADMAP and mcp-coverage links get added in #306 once the owner approves. |
 | #363 | Scene asset paths not confined at load (medium, security) | Worker `session_015P3uaLxxQs11tqqQTTBeGq` started 22:34, branch `fix/scene-path-confinement-363`. |
+| #369 | Split ci-screenshots.sh rows into per-scene files (stops the central-list conflicts) | Worker `session_015P3uaMwPBhJbFEHQzaeERF` started 00:34, branch `feat/ci-screenshot-rows-369`. |
+| A14 | Continuous MCP worker: #326 scene.query → #333 → #334 → #327 → #335 → the rest of docs/mcp-coverage.md | Worker `session_015P3uaMvEyTUSfnk2dTwyeH` started 00:35; it sends a design note before #327 and anything larger. |
 | #306 | This file, LEARNINGS, ROADMAP G21 + A14, docs/mcp-coverage.md | Docs PR; queue when the queue is quiet. |
 
 ## Next steps (the owner's order; don't re-litigate it)
