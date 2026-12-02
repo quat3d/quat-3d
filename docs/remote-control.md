@@ -529,6 +529,40 @@ screenshot, clouds, glTF spawn, play/stop, save/load, nav bake, and the
 debugging services: log, clock, physics world, navmesh) return
 `unavailable` when the engine runs without it (e.g. in tests).
 
+## Animation (A14.1)
+
+`animation.pose` reads a skinned model's skeleton as the animation system
+last posed it (issue #333), so a model can check an animation without a
+screenshot.
+
+| Method | Params | Result |
+|---|---|---|
+| `animation.pose` | `{entity, joints?: [names] (at most 256), space?: "world" \| "local"}` | `{entity, space, skins:[{entity, name, joint_count, posed, joints:[{index, name, parent, position, rotation, quaternion, scale}]}], truncated?}` |
+
+- `entity` is a model root (the entity with the `animator`) or one skinned
+  mesh; every skinned mesh in its subtree is reported (at most 32).
+- Joints come in skeleton order. `parent` is the parent joint's index, or -1
+  for a root.
+- In `"local"` space a joint is relative to its parent joint, and a root
+  joint is relative to the model's frame: the skinned entity's
+  `Transform.world` times its import offset (`SkinnedMesh::root_transform`),
+  the frame the animation system poses it in. Armature nodes above the root
+  joint are therefore part of the root's local transform.
+- `rotation` is Euler degrees in the transform component's convention
+  (YXZ); `quaternion` is the same rotation as `[x, y, z, w]`.
+- `posed: false` (with no joints) means the animation system has not posed
+  that skin yet.
+- `joints` names are deduplicated. A name that no skin in the subtree has is
+  `invalid_params`; the message names each skin with a sample of its joints.
+  Names are checked against the skeletons before anything is collected, so
+  the joint budget never turns into a false unknown-name error. An entity
+  without a skinned mesh below it is `invalid_params` too.
+- At most 4096 joints come back per call. Past that, `truncated: true` is set
+  on the reply and on each skin that was cut short (query that skin alone).
+- Scripts read the same data with `e:joint(name, space?)`
+  ([scripting.md](scripting.md#skeleton)); the shared helper is
+  `engine/scene/skeleton_pose.hpp`.
+
 ## Debugging methods (ROADMAP A5)
 
 Methods that let a model diagnose a running game. Contract first: the
