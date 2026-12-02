@@ -132,18 +132,10 @@ TEST(FoliageWind, PartsWithLocalTransformsBendTogether) {
             const r::InstanceWindSample w = wind_x(14.0F, t);
             const glm::vec3 a = r::foliage_wind_position(part, placement * local, p, w);
             const glm::vec3 b = r::foliage_wind_position(whole, placement, model_point, w);
-            // The detail phases follow the object-space position, so only
-            // the main bend matches exactly: compare without detail.
-            r::FoliageWindSettings main = s;
-            main.branch = 0.0F;
-            main.flutter = 0.0F;
-            const glm::vec3 am = r::foliage_wind_position(
-                r::make_foliage_wind_part(main, box, local), placement * local, p, w);
-            const glm::vec3 bm = r::foliage_wind_position(
-                r::make_foliage_wind_part(main, box, glm::mat4(1.0F)), placement, model_point, w);
-            EXPECT_NEAR(glm::length(am - bm), 0.0F, 2e-4F);
-            // With detail they stay within the detail amplitudes.
-            EXPECT_LT(glm::length(a - b), 1.2F * 2.0F * (s.branch * 1.12F + s.flutter) * 1.4F);
+            // Main bend, branches and flutter alike: the phases live in the
+            // plant's frame, not the part's.
+            EXPECT_NEAR(glm::length(a - b), 0.0F, 5e-4F);
+            EXPECT_GT(glm::length(a - glm::vec3(placement * glm::vec4(model_point, 1.0F))), 0.05F);
         }
     }
 }

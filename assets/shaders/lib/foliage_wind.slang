@@ -10,8 +10,6 @@
 // moves its vertices with foliage_wind_position(), and the velocity target
 // evaluates it again with last frame's model, wind and time.
 
-import pcg;
-
 // Mirrors engine::renderer::FoliageWindDraw (64 bytes): one draw's wind shape
 // in its object space.
 public struct FoliageWindDraw {
@@ -57,8 +55,8 @@ public float foliage_wind_profile(float height) {
 }
 
 public float foliage_instance_phase(float3 root_world) {
-    const int3 cell = int3(floor(root_world * 4.0));
-    return unit_floats(pcg3d(uint3(cell))).x;
+    return dot(root_world.xz, float2(0.1031, 0.0713)) +
+           0.5 * sin(dot(root_world.xz, float2(0.371, -0.293)));
 }
 
 public float foliage_smooth_wave(float x) {
@@ -100,7 +98,7 @@ public float3 foliage_wind_position(FoliageWindDraw draw, float4x4 model, float3
     const float t = wind.w;
     const float phase = foliage_instance_phase(root);
 
-    const float3 rel = object_pos - draw.root.xyz;
+    const float3 rel = d / scale; // the plant's frame: equal for every part
     const float leaf_phase = phase + dot(rel, FW_LEAF_PHASE);
     const float branch_phase = phase + dot(rel, FW_BRANCH_PHASE) / draw.up.w;
     const float base = t * draw.flutter.y;

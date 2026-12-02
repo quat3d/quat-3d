@@ -26,8 +26,11 @@
 //                plant (a hash of its root) and by position, so neighbouring
 //                leaves and branches move out of step. Sousa reads the
 //                branch phase and stiffness from vertex colours; here they
-//                are continuous functions of the object-space position (no
-//                authoring pass, no tearing between neighbouring vertices).
+//                are continuous functions of the position in the plant's
+//                frame (the offset from its root in model units), so there is
+//                no authoring pass, no tearing between neighbouring vertices,
+//                and every part of a plant moves in step whatever its local
+//                transform.
 //
 // Amplitudes scale with the wind at the plant's root (the R13.1 field at the
 // reference height, scaled to two thirds of the plant's height with the log
@@ -147,9 +150,10 @@ struct InstanceWind {
 };
 static_assert(sizeof(InstanceWind) == 32, "must match lib/foliage_wind.slang InstanceWind");
 
-// The plant's phase in [0, 1) from its root's world position (25 cm cells,
-// so the last-bit differences between CPU and GPU transforms do not change
-// it away from a cell border).
+// The plant's phase (cycles) from its root's world position: continuous, so
+// the parts of one plant, which reach its root through different transform
+// chains, agree to the last bits (a hash of cells would split them where a
+// root sits on a cell border, as scene positions on whole metres do).
 [[nodiscard]] float foliage_instance_phase(glm::vec3 root_world);
 
 // Sousa's smoothed triangle wave in [-1, 1] (period 1).

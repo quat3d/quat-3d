@@ -8,7 +8,6 @@
 #include <cmath>
 #include <numbers>
 
-#include "engine/core/pcg.hpp"
 #include "engine/weather/wind_field.hpp"
 
 namespace engine::renderer {
@@ -19,8 +18,9 @@ constexpr float k_tau = 2.0F * std::numbers::pi_v<float>;
 // Sousa's wave rates (GPU Gems 3, ch. 16, listing 16-2): leaf edge (x, y)
 // and branch (z, w), relative to the draw's base rate.
 constexpr glm::vec4 k_wave_rates{1.975F, 0.793F, 0.375F, 0.193F};
-// Position weights of the phases (per object-space metre): leaves change
-// phase every few decimetres, branches over the crown (divided by its radius).
+// Position weights of the phases (per model-unit offset from the root):
+// leaves change phase every few decimetres, branches over the crown (divided
+// by its radius).
 constexpr glm::vec3 k_leaf_phase{1.31F, 1.73F, 1.17F};
 constexpr glm::vec3 k_branch_phase{0.71F, 0.37F, 0.53F};
 // The cross-wind sway runs at this ratio of the natural frequency, so the
@@ -29,6 +29,10 @@ constexpr float k_cross_rate = 1.37F;
 constexpr float k_cross_share = 0.5F;
 // Where the wind is read: this fraction of the plant's height (the crown).
 constexpr float k_profile_height = 0.66F;
+// The plant's phase over the ground: a slow ramp plus a ripple across it, so
+// neighbouring plants a few metres apart are out of step (no regular rows).
+constexpr glm::vec2 k_phase_a{0.1031F, 0.0713F};
+constexpr glm::vec2 k_phase_b{0.371F, -0.293F};
 
 float frac(float x) { return x - std::floor(x); }
 
@@ -80,8 +84,8 @@ FoliageWindDraw make_foliage_wind_draw(const FoliageWindSettings& s, glm::vec3 r
 }
 
 float foliage_instance_phase(glm::vec3 root_world) {
-    const glm::ivec3 cell = glm::ivec3(glm::floor(root_world * 4.0F));
-    return core::unit_float(core::pcg3d(glm::uvec3(cell)).x);
+    const glm::vec2 xz(root_world.x, root_world.z);
+    return glm::dot(xz, k_phase_a) + 0.5F * std::sin(glm::dot(xz, k_phase_b));
 }
 
 float foliage_smooth_wave(float x) {
@@ -124,7 +128,9 @@ glm::vec3 foliage_wind_position(const FoliageWindDraw& draw, const glm::mat4& mo
     const float phase = foliage_instance_phase(root);
 
     // Detail bending (Sousa): leaf edges and branches.
-    const glm::vec3 rel = object_pos - glm::vec3(draw.root);
+    // Phases in the plant's frame (the offset from its root in model units),
+    // the same for every part of the plant whatever its local transform.
+    const glm::vec3 rel = d / scale;
     const float leaf_phase = phase + glm::dot(rel, k_leaf_phase);
     const float branch_phase = phase + glm::dot(rel, k_branch_phase) / draw.up.w;
     const float base = t * draw.flutter.y;

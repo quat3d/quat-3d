@@ -215,13 +215,13 @@ TEST(GpuHashedAlpha, BendingLeafKeepsItsCoverage) {
     // A plant 1 m tall whose top is the quad, bending as a whole downwind
     // (no detail motion: the leaf translates rigidly at its height).
     r::FoliageWindSettings settings;
-    settings.bend = 0.4F;
+    settings.bend = 0.6F;
     items[1].wind = r::make_foliage_wind_draw(settings, glm::vec3(0.0F),
                                               glm::vec3(0.0F, 1.0F, 0.0F), 1.0F, 1.0F);
     items[1].bounds = r::foliage_wind_bounds(s.quad.bounds, items[1].wind);
     engine::weather::WindFieldParams wind;
     wind.direction = {1.0F, 0.0F};
-    wind.speed = 12.0F;
+    wind.speed = 30.0F; // a gale: the leaf moves ~0.4 m, ~4 pixels from up here
     const auto count = [&](bool bent) {
         p->mesh.set_foliage_wind(bent ? r::make_foliage_wind_input(wind, wind, 3.0, 3.0)
                                       : r::FoliageWindInput{});

@@ -262,8 +262,9 @@ TEST(GpuFoliageWind, GBufferAndVelocityMatchTheCpuBend) {
         items.push_back(item);
     }
 
-    // Side view along -Z, orthographic over x in [-3, 3], y in [-0.5, 5.5].
-    glm::mat4 proj = glm::ortho(-3.0F, 3.0F, -0.5F, 5.5F, 0.1F, 30.0F);
+    // Side view along -Z, orthographic over x in [-3, 3], y in [-0.5, 5.5]
+    // (view space is centred on the eye's height, 2.5 m).
+    glm::mat4 proj = glm::ortho(-3.0F, 3.0F, -3.0F, 3.0F, 0.1F, 30.0F);
     proj[1][1] *= -1.0F;
     const glm::mat4 vp =
         proj * glm::lookAt(glm::vec3(0.0F, 2.5F, 12.0F), glm::vec3(0.0F, 2.5F, 0.0F),
@@ -319,15 +320,49 @@ TEST(GpuFoliageWind, GBufferAndVelocityMatchTheCpuBend) {
         want /= 8.0F;
         still /= 8.0F;
         moved = std::max(moved, glm::length(want - still));
-        EXPECT_NEAR(centroid.x, want.x, 0.75F) << "cube " << i;
-        EXPECT_NEAR(centroid.y, want.y, 0.75F) << "cube " << i;
+        // The cube itself deforms a little (its corners flutter out of step).
+        EXPECT_NEAR(centroid.x, want.x, 1.0F) << "cube " << i;
+        EXPECT_NEAR(centroid.y, want.y, 1.0F) << "cube " << i;
 
-        // Velocity at the front face's centre: last frame's bend to this one's.
-        const glm::vec3 face(0.0F, 0.0F, k_half);
-        const glm::vec3 now = r::foliage_wind_position(records[i], models[i], face, cur);
-        const glm::vec3 before = r::foliage_wind_position(records[i], models[i], face, prev);
-        const glm::vec2 ref = r::surface_velocity(now, before, vp, vp);
-        const glm::vec2 px = glm::round(pixel_xy(vp, now, k_extent));
+        // Velocity at a pixel of the front face: last frame's bend to this
+        // one's. The leaf phases vary across the cube, so the reference is
+        // what the rasteriser does: the corners' velocities, interpolated
+        // barycentrically at the pixel centre in the triangle (of the face's
+        // two) that covers it (screen-linear under the orthographic view).
+        std::array<glm::vec2, 4> corner_px{};
+        std::array<glm::vec2, 4> corner_vel{};
+        const std::array<glm::vec2, 4> corners{
+            {{-1.0F, -1.0F}, {1.0F, -1.0F}, {1.0F, 1.0F}, {-1.0F, 1.0F}}};
+        glm::vec2 face_centre(0.0F);
+        for (std::size_t k = 0; k < corners.size(); ++k) {
+            // add_cube's +Z face: vertex k at (n + u c.x + v c.y) h with
+            // u = +Y, v = -X, so the triangles below are the mesh's own.
+            const glm::vec3 c(-corners[k].y * k_half, corners[k].x * k_half, k_half);
+            const glm::vec3 a = r::foliage_wind_position(records[i], models[i], c, cur);
+            const glm::vec3 b = r::foliage_wind_position(records[i], models[i], c, prev);
+            corner_px[k] = pixel_xy(vp, a, k_extent);
+            corner_vel[k] = r::surface_velocity(a, b, vp, vp);
+            face_centre += 0.25F * corner_px[k];
+        }
+        // A pixel off the shared diagonal, a quarter of the way to corner 1.
+        const glm::vec2 px = glm::round(face_centre + 0.25F * (corner_px[1] - face_centre));
+        glm::vec2 ref(0.0F);
+        bool inside = false;
+        for (const std::array<int, 3> tri : {std::array<int, 3>{0, 1, 2}, std::array<int, 3>{0, 2, 3}}) {
+            const glm::vec2 p0 = corner_px[tri[0]];
+            const glm::vec2 e1 = corner_px[tri[1]] - p0;
+            const glm::vec2 e2 = corner_px[tri[2]] - p0;
+            const glm::vec2 q = px - p0;
+            const float det = e1.x * e2.y - e1.y * e2.x;
+            const float u = (q.x * e2.y - q.y * e2.x) / det;
+            const float v = (e1.x * q.y - e1.y * q.x) / det;
+            if (u < -1e-4F || v < -1e-4F || u + v > 1.0F + 1e-4F) continue;
+            ref = corner_vel[tri[0]] * (1.0F - u - v) + corner_vel[tri[1]] * u +
+                  corner_vel[tri[2]] * v;
+            inside = true;
+            break;
+        }
+        ASSERT_TRUE(inside) << "cube " << i;
         const glm::vec2 got = quat::test::velocity::velocity_at(
             *velocity, static_cast<std::uint32_t>(px.x), static_cast<std::uint32_t>(px.y));
         EXPECT_NEAR(got.x, ref.x, std::abs(ref.x) * 0.1F + 2e-4F) << "cube " << i;
