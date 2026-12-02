@@ -5,6 +5,15 @@ Xvfb, `scripts/ci-screenshots.sh`) for pushes and same-repository pull
 requests, and committed here by `scripts/ci-publish-screenshots.sh`.
 Newest first. Images live under `runs/<pr-N or branch>/<commit>/`.
 
+## pr-378 @ `fad7bd12` — 2026-12-02 02:20 UTC
+
+[CI run](https://github.com/quat3d/quat-3d/actions/runs/46791378788) · ref `feat/a14-333-render-pick` · commit [`fad7bd12`](https://github.com/quat3d/quat-3d/commit/fad7bd1200355b9ff9eebf71d78be38cb0ff384f)
+
+Look targets: [every check with its measured value and band](runs/pr-378/fad7bd12/looks.md)
+
+| Scene | Result | Look | Image |
+|---|---|---|---|
+
 ## pr-371 @ `ae4c0bfb` — 2026-12-02 02:12 UTC
 
 [CI run](https://github.com/quat3d/quat-3d/actions/runs/46781752458) · ref `feat/ci-screenshot-rows-369` · commit [`ae4c0bfb`](https://github.com/quat3d/quat-3d/commit/ae4c0bfb96162b802a33090b5f82148f411412b7)
