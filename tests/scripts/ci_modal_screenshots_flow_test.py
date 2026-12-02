@@ -173,7 +173,7 @@ class ScreenshotFlow(unittest.TestCase):
         code)."""
         needs = {"changes": {"result": "success", "outputs": {
                      "code": "true", "full": "true" if full else "false",
-                     "render": "true" if render else "false"}},
+                     "render": "true" if render else "false", "packaging": "false"}},
                  "linux-build": {"result": "success", "outputs": {}}}
         ran = set()
         ctx = self.ctx(mode, needs, event=event, fork=fork)
@@ -191,7 +191,9 @@ class ScreenshotFlow(unittest.TestCase):
         job("linux-shots", shots_result)
         job("linux-headless", headless_result)
         job("linux-screenshots", merge_result)
-        for name in ("linux-tests", "linux-noeditor"):
+        # linux-packaging (master's #403) runs on the full tier or a packaging
+        # change; the changes job's `packaging` stays false here.
+        for name in ("linux-tests", "linux-noeditor", "linux-packaging"):
             needs[name] = {"result": "success" if full else "skipped", "outputs": {}}
         return ran, self.aggregate(ctx)
 

@@ -1,4 +1,5 @@
-// TerrainPass pipelines (R27.2): the GBuffer pipeline and the depth-only
+// TerrainPass pipelines (R27.2): the GBuffer pipeline (and its render.pick
+// twin) and the depth-only
 // shadow-caster pipeline, both drawing TerrainCdlod's patches (set 1), and
 // the sun-shadow caster recorded by ShadowPass inside each cascade (R12).
 
@@ -77,6 +78,36 @@ TerrainPass::create_pipelines(rhi::PipelineCache& cache, const std::string& cook
     auto pipeline = cache.create_graphics_pipeline(info);
     if (!pipeline) return std::unexpected(pipeline.error());
     pipeline_ = std::move(*pipeline);
+    // The pick pass's twin is created on the first pick (ensure_pick_pipeline).
+    cache_ = &cache;
+    terrain_shader_ = *shader;
+    return {};
+}
+
+std::expected<void, core::Error> TerrainPass::prepare_pick() {
+    if (pick_pipeline_.handle() != VK_NULL_HANDLE) return {};
+    if (cache_ == nullptr || terrain_shader_ == nullptr) {
+        return std::unexpected(core::Error{"terrain pass: not created"});
+    }
+    // The same state as the GBuffer pipeline (create_pipelines), into the
+    // pick targets with pick_main.
+    const VkPushConstantRange pc{kStages, 0, k_draw_push_bytes};
+    const std::array<VkDescriptorSetLayout, 2> set_layouts{layout_.handle(),
+                                                           cdlod_.draw_layout().handle()};
+    static constexpr std::array<VkFormat, 2> k_pick_formats{pick_id_format, pick_normal_format};
+    rhi::GraphicsPipeline::CreateInfo info{};
+    info.vertex = terrain_shader_;
+    info.fragment = terrain_shader_;
+    info.fragment_entry = "pick_main";
+    info.color_formats = k_pick_formats;
+    info.depth_format = pick_depth_format;
+    info.depth_compare_op = VK_COMPARE_OP_LESS_OR_EQUAL;
+    info.cull_mode = VK_CULL_MODE_NONE;
+    info.set_layouts = set_layouts;
+    info.push_constants = {&pc, 1};
+    auto pick = cache_->create_graphics_pipeline(info);
+    if (!pick) return std::unexpected(pick.error());
+    pick_pipeline_ = std::move(*pick);
     return {};
 }
 

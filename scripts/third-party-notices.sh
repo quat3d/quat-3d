@@ -25,9 +25,15 @@
 #
 #   scripts/third-party-notices.sh [--no-rust] [--runtimes <exe>] <build-dir> <out-file>
 #                                  [<title>=<licence-file> ...]
+#   scripts/third-party-notices.sh --check
 #
 # Fails when the build has no vcpkg licence files, so a wrong build directory
 # cannot ship an archive without them.
+#
+# --check needs no build: it verifies the licence texts the repository
+# supplies (ported code, fonts) and, after `cargo fetch --locked`, that every
+# Rust crate quat-mcp ships on a release target has one (scripts/rust-notices.py
+# check). Run by scripts/package-release.sh --check.
 set -euo pipefail
 # Licence texts are copied byte for byte, and some are not valid UTF-8 (Latin-1
 # copyright lines). macOS's BSD tr/sed reject those under a UTF-8 locale with
@@ -36,8 +42,57 @@ export LC_ALL=C
 
 usage() {
   echo "usage: $0 [--no-rust] [--runtimes <exe>] <build-dir> <out-file> [<title>=<licence-file> ...]" >&2
+  echo "       $0 --check" >&2
   exit 2
 }
+root="$(cd "$(dirname "$0")/.." && pwd)"
+
+# Code ported or vendored into the engine, as <title>=<licence file>.
+ported=(
+  "xegtao=$root/packaging/licenses/XeGTAO-LICENSE.txt"
+  "mikktspace=$root/src/geometry/vendor/mikktspace/LICENSE.txt"
+  "clipper2=$root/src/geometry/vendor/clipper2/LICENSE.txt"
+  "ufbx=$root/src/cook/vendor/ufbx/LICENSE"
+)
+
+# font_licences <font dir>: its licence files, one per line, sorted.
+font_licences() {
+  find "$1" -maxdepth 1 -type f \( -name 'LICENSE*' -o -name 'OFL*' \) | sort
+}
+
+# Python 3 under whichever name this OS has (Windows runners: python or py),
+# given paths it can open (POSIX-style shell paths are converted on Windows).
+find_python() {
+  local candidate
+  for candidate in python3 python py; do
+    if command -v "$candidate" > /dev/null &&
+       "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2> /dev/null; then
+      printf '%s' "$candidate"
+      return
+    fi
+  done
+  echo "no Python 3.9+ for the Rust notices (scripts/rust-notices.py)" >&2
+  exit 1
+}
+native() { if command -v cygpath > /dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+
+if [ "${1:-}" = --check ]; then
+  [ $# -eq 1 ] || usage
+  status=0
+  for entry in "${ported[@]}"; do
+    [ -s "${entry#*=}" ] || { echo "no licence text for ported code ${entry%%=*}: ${entry#*=}" >&2; status=1; }
+  done
+  for dir in "$root"/assets/fonts/*/; do
+    [ -n "$(font_licences "$dir")" ] || { echo "no licence file in assets/fonts/$(basename "$dir")" >&2; status=1; }
+  done
+  python=$(find_python)
+  cargo fetch --locked --quiet --manifest-path "$root/tools/quat-mcp/Cargo.toml" || status=1
+  "$python" -I "$(native "$root/scripts/rust-notices.py")" check \
+    "$(native "$root/tools/quat-mcp/Cargo.toml")" || status=1
+  [ "$status" = 0 ] && echo "third-party notices: every licence text the repository supplies is present" >&2
+  exit "$status"
+fi
+
 with_rust=1
 runtimes_of=""
 while [ $# -gt 0 ]; do
@@ -52,7 +107,6 @@ done
 build_dir=$1
 out=$2
 shift 2
-root="$(cd "$(dirname "$0")/.." && pwd)"
 
 # emit <title> <file>...: one section with each file's text in a fence.
 emit() {
@@ -104,18 +158,7 @@ cleanup() {
 trap cleanup EXIT
 
 if [ "$with_rust" = 1 ]; then
-  # Python 3 under whichever name this OS has (Windows runners: python or py),
-  # given paths it can open (POSIX-style shell paths are converted on Windows).
-  python=""
-  for candidate in python3 python py; do
-    if command -v "$candidate" > /dev/null &&
-       "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2> /dev/null; then
-      python=$candidate
-      break
-    fi
-  done
-  [ -n "$python" ] || { echo "no Python 3.9+ for the Rust notices (scripts/rust-notices.py)" >&2; exit 1; }
-  native() { if command -v cygpath > /dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+  python=$(find_python)
   "$python" -I "$(native "$root/scripts/rust-notices.py")" markdown \
     "$(native "$root/tools/quat-mcp/Cargo.toml")" "$(native "$rust_notices")"
 else
@@ -186,16 +229,15 @@ fi
   done
 
   printf '\n### Ported code\n'
-  emit "xegtao" "$root/packaging/licenses/XeGTAO-LICENSE.txt"
-  emit "mikktspace" "$root/src/geometry/vendor/mikktspace/LICENSE.txt"
-  emit "clipper2" "$root/src/geometry/vendor/clipper2/LICENSE.txt"
-  emit "ufbx" "$root/src/cook/vendor/ufbx/LICENSE"
+  for entry in "${ported[@]}"; do
+    emit "${entry%%=*}" "${entry#*=}"
+  done
 
   printf '\n### Fonts and icons\n'
   for dir in "$root"/assets/fonts/*/; do
     name=$(basename "$dir")
     files=()
-    while IFS= read -r f; do files+=("$f"); done < <(find "$dir" -maxdepth 1 -type f \( -name 'LICENSE*' -o -name 'OFL*' \) | sort)
+    while IFS= read -r f; do files+=("$f"); done < <(font_licences "$dir")
     [ ${#files[@]} -gt 0 ] || { echo "no licence file in assets/fonts/$name" >&2; exit 1; }
     emit "$name" "${files[@]}"
   done

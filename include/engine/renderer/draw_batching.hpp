@@ -32,6 +32,17 @@ struct MaterialAsset;
 
 namespace engine::renderer {
 
+// Who an instance belongs to, for the pick pass (pick.hpp, render.pick): an
+// application object id (the scene's entity) and an element of it (an
+// InstancedMesh placement; `none` for an object drawn whole), opaque to the
+// renderer.
+struct PickOwner {
+    static constexpr std::uint32_t none = 0xFFFFFFFFU;
+    std::uint32_t object = none;
+    std::uint32_t element = none;
+    bool operator==(const PickOwner&) const = default;
+};
+
 // One thing to draw. `material` may be null — the pass then uses its built-in
 // default (white, untextured) material. `skinned_vertices`, when set, overrides
 // the mesh's bind-pose vertex buffer with a skinned buffer produced by the
@@ -53,6 +64,7 @@ struct DrawItem {
     std::optional<glm::mat4>    prev_model{};
     VkDeviceAddress             prev_positions = 0;
     std::optional<asset::Aabb>  bounds{};
+    PickOwner                   pick{}; // what render.pick reports for it
 };
 
 // Per-instance GPU data, mirrors InstanceData in lib/instancing.slang (112
@@ -119,10 +131,15 @@ struct InstancedDraw {
 // lies inside `instances`; ranges of different draws do not overlap.
 // `motion` is parallel to `instances` (same size and order) or empty, which
 // the GBuffer treats as "no previous-frame data" (camera-only velocity).
+// `owners` is parallel to `instances` when `with_owners` (a render.pick is
+// pending this frame), else empty: the frames without a pick pay nothing for
+// it. Whoever appends instances keeps both in step.
 struct InstancedDrawList {
     std::vector<InstanceData>   instances;
     std::vector<InstanceMotion> motion;
     std::vector<InstancedDraw>  draws;
+    std::vector<PickOwner>      owners;
+    bool                        with_owners = false;
 };
 
 // Groups `items` by (mesh, material) into instanced draws. Deterministic:
@@ -131,13 +148,14 @@ struct InstancedDrawList {
 // `skinned_vertices` or `prev_positions`) are never merged — each reads its
 // own per-vertex buffers — and stay single-instance draws at their position
 // in that order.
-// Items without a mesh are dropped.
-[[nodiscard]] InstancedDrawList batch_draws(std::span<const DrawItem> items);
+// Items without a mesh are dropped. `with_owners` also records each
+// instance's PickOwner (only on frames that pick).
+[[nodiscard]] InstancedDrawList batch_draws(std::span<const DrawItem> items, bool with_owners = false);
 
 // One single-instance draw per item, in the items' order (items without a mesh
 // are dropped). For order-dependent draws such as back-to-front sorted
 // transparent geometry, which must not be regrouped.
-[[nodiscard]] InstancedDrawList unbatched_draws(std::span<const DrawItem> items);
+[[nodiscard]] InstancedDrawList unbatched_draws(std::span<const DrawItem> items, bool with_owners = false);
 
 // True when the instance's transform mirrors (det < 0): its triangles wind
 // the other way on screen (InstanceData::normal[0].w carries sign(det)).
