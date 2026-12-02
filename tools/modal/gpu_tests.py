@@ -236,7 +236,10 @@ def _image(bundle: pathlib.Path, assets_from: pathlib.Path | None = None):
 
 def _run_remote(args, bundle: pathlib.Path, func, *call_args,
                 assets_from: pathlib.Path | None = None) -> dict:
-    """Runs `func` (from suite_remote) once on a single-use GPU container."""
+    """Runs `func` (from suite_remote) once on a single-use GPU container
+    and returns its result, streamed back in chunks (suite_remote.stream)."""
+    import asyncio
+
     import modal
 
     # Nothing before app.run() creates a Modal app, so a failure here
@@ -251,20 +254,25 @@ def _run_remote(args, bundle: pathlib.Path, func, *call_args,
                           timeout=args.timeout, cpu=(cores, cores), memory=(mib, mib),
                           max_containers=1, retries=0, single_use_containers=True,
                           restrict_modal_access=True, block_network=True,
-                          serialized=True, name=func.__name__)(func)
+                          serialized=True, name=func.__name__)(suite_remote.stream)
     except Exception as e:  # noqa: BLE001  re-raised as NotLaunched
         raise NotLaunched(f"{type(e).__name__}: {e}") from e
+
+    async def run() -> dict:
+        async with app.run.aio():
+            items = [item async for item in fn.remote_gen.aio(func.__name__, *call_args)]
+        return suite_remote.decode_result(items)
+
     # The function timeout does not bound a container that fails to start
     # (Modal keeps restarting it), so the client enforces the deadline the
-    # cost estimate assumes, then cancels the call and stops the app.
+    # cost estimate assumes: on expiry wait_for cancels the call, and
+    # leaving app.run() stops the app and its container.
     deadline = args.timeout + guard.STARTUP_ALLOWANCE_S
-    with modal.enable_output(), app.run():
-        call = fn.spawn(*call_args)
+    with modal.enable_output():
         try:
-            return call.get(timeout=deadline)
-        except BaseException:
-            call.cancel(terminate_containers=True)
-            raise
+            return asyncio.run(asyncio.wait_for(run(), deadline))
+        except TimeoutError as e:
+            raise guard.GuardError(f"no result within the {deadline} s client deadline") from e
 
 
 def launch(args, bundle: pathlib.Path) -> dict:

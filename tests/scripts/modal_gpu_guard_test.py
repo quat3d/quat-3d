@@ -302,6 +302,30 @@ class ConcurrencyAndLag(unittest.TestCase):
             else:
                 sys.modules["modal"] = saved
 
+    def test_results_stream_back_in_chunks_under_modals_inline_limit(self):
+        spec = importlib.util.spec_from_file_location("suite_remote",
+                                                      SCRIPT.parent / "suite_remote.py")
+        remote = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(remote)
+        big = bytes(range(256)) * 20000  # ~5 MB, so several chunks
+        result = {"returncode": 0, "log_tail": "ok\n",
+                  "capture": {"ppm": b"P6 1 1 255\n\x00\x00\x00"}, "output_tar_gz": big}
+        items = list(remote.encode_result(result))
+        self.assertGreater(len(items), 3)
+        # Sync generator outputs are inlined up to 2 MiB; leave room for framing.
+        self.assertTrue(all(len(i) <= remote.STREAM_CHUNK for i in items[1:]))
+        self.assertLess(remote.STREAM_CHUNK, 2 * 1024 * 1024)
+        self.assertEqual(remote.decode_result(items), result)
+        for bad in (items[:-1],                                # short
+                    items + [b"x"],                            # long
+                    [{"stream": 99, "length": 1}, b"x"],       # unknown version
+                    [items[0]] + ["text"] * (len(items) - 1),  # wrong piece type
+                    []):
+            with self.assertRaises(ValueError):
+                remote.decode_result(bad)
+        with self.assertRaises(ValueError):
+            list(remote.stream("os.system", "true"))
+
     def test_unreadable_ledger_refuses(self):
         for bad in ({"worst_case_usd": "1"}, {"started_at": "x", "worst_case_usd": "1"},
                     {"started_at": "2026-12-03T11:00:00+00:00", "worst_case_usd": "?"}):
