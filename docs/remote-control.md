@@ -1863,7 +1863,9 @@ and suction on faces moving away (`suction_drag`, default 0.5), viscous skin
 friction from the ITTC 1957 line (`skin_friction` multiplies it), added mass
 (`added_mass` times the displaced mass, default 0.5; the physics solver
 carries it each tick, isotropically, so contacts, joints and loads on deck
-move hull and water together while the weight stays m g), and implicit
+move hull and water together while the weight stays m g; at the default a
+floating body also carries +50 % in surge and sway, more than a ship's ~5-10 %,
+and rolls ~22 % slower: per-axis added mass is #457), and implicit
 `linear_drag` / `angular_drag` (1/s at full submersion, scaled by the
 submerged fraction; default 1). Everything runs on the CPU reference in a
 fixed order, so runs are deterministic. `ocean.buoyancy` reports the result.

@@ -54,7 +54,15 @@ void PhysicsWorld::Impl::restore_added_mass(JPH::BodyID body) {
 }
 
 void PhysicsWorld::Impl::restore_added_mass() {
-    while (!added_masses.empty()) restore_added_mass(added_masses.back().body);
+    for (const detail::AddedMassRecord& rec : added_masses) {
+        const JPH::BodyLockWrite lock(system.GetBodyLockInterface(), rec.body);
+        JPH::MotionProperties* mp = lock.Succeeded() ? lock.GetBody().GetMotionPropertiesUnchecked() : nullptr;
+        if (mp == nullptr) continue;
+        mp->SetInverseMass(rec.inverse_mass);
+        mp->SetInverseInertia(rec.inverse_inertia, rec.inertia_rotation);
+        mp->SetGravityFactor(rec.gravity_factor);
+    }
+    added_masses.clear();
 }
 
 } // namespace engine::physics

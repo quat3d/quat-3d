@@ -85,7 +85,10 @@ struct Ocean {
 //    carried by the physics solver for each tick (PhysicsWorld::
 //    set_added_mass) so every force on the body, contacts and joints
 //    included, moves body and water together: (m + m_a) a = F. It is
-//    isotropic (heave's value in every direction);
+//    isotropic (heave's value in every direction; Jolt has no anisotropic
+//    mass): at the default 0.5 a floating body (rho V_sub ~ m) also carries
+//    +50 % in surge and sway, where a ship's surge is ~5-10 %, and its roll
+//    period grows by ~sqrt(1.5) = 22 %. Per-axis added mass is issue #457;
 //  - linear and angular drag (1/s at full submersion, in proportion to the
 //    submerged fraction), applied implicitly: the wave radiation damping
 //    the pressure terms leave out, and stable at any setting.
