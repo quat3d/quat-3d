@@ -47,6 +47,7 @@ Decisions already made:
 ## Merged since v0.3.0 (2026-11-30)
 
 - 2026-12-01 18:50: #340, the pinned, checksummed vcpkg-tool fetch (closes #308). It was the first merge after a 5-hour runner stall.
+- 2026-12-02 07:58: #366, scene and glTF asset paths confined to the project root (closes #363; TOCTOU follow-up #385). 06:5x: #364, G21 RTS design doc (owner's decisions recorded).
 - 2026-12-02 06:19: **#285, R15.1 dynamic GI tier 0** (DDGI-style probe cache over a voxel scene, off by default; the original GI goal). gi-room shows wall colour bleed. Follow-ups: #344 toroidal voxel scrolling and R15.2 in ROADMAP. **Owner:** RTX 3070 timings per #285's "For the owner" section (target ≈1.5 ms for all GI passes).
 - 2026-12-02 06:02: #377, cook stamps and the cooked-model cache key on the quat-cook binary hash (closes #376).
 - 2026-12-02 05:50: #375, A14.3 project authoring over remote and MCP: input map, game.json, data files, build folder (#335).

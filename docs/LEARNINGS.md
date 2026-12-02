@@ -1149,6 +1149,7 @@ the queue is empty, or land them first and only then start the others' CI.
 
 ## Factory and merge-queue lessons (2026-11-29 / 30)
 
+- **A queue entry that conflicts with an entry ahead of it stalls silently** (#378, 2026-12-02). It shows "added to merge queue", no removal event, and never gets a merge_group run, while later entries build. → Before enqueueing, merge-tree the PR against the queue's tip: `git ls-remote origin "refs/heads/gh-readonly-queue/*"`, the newest entry's head, not just master. Parallel A14 PRs collide in docs/remote-control.md and tools/quat-mcp/README.md every time (the S9 pattern again).
 - **Auto-merge survives a push** (2026-12-02, #373). Auto-merge set on a reviewed head stays enabled when the worker pushes a later fix, so the new head joined the queue on green CI before its reviewer had checked the delta. Rule: tell workers with auto-merge set not to push without asking. If a push is needed, the orchestrator disables auto-merge first (`gh api -X DELETE repos/quat3d/quat-3d/pulls/<N>/ccr/auto_merge`, if available) or re-enables it only after the re-review.
 
 - **Never `git restore --staged` a directory mid-merge** (#316). It unstaged files the merge added, and the next commit recorded them as deleted. Commit the merge resolution first, then edit on top; check `git diff <master> HEAD -- <dir>` is empty before pushing.
