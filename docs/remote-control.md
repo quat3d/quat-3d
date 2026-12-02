@@ -164,9 +164,18 @@ Details the contract leaves open, as implemented:
   - **Divergence:** should the live run still fail (it ran the same commands
     on the same state, so this means an engine bug), the snapshot restores
     the scene with its entity ids, and the reply adds `rolled_back: true`.
-    During play mode the runtime owns physics bodies, so no restore is
-    attempted there and the call fails with `failed`, saying which commands
-    stayed applied.
+    The restore is exact, session state included (a playing audio preview
+    keeps playing), and the scene change log goes back to its pre-batch
+    state, so `events.poll` and resource subscribers see nothing of a batch
+    that was not applied (and no `scene_loaded`). A committed batch reports
+    its edits as usual.
+  - **Cost:** an atomic batch copies the scene twice (the snapshot, then
+    the scratch copy it dry-runs on) and runs its commands twice, which is
+    O(scene) per batch. Prefer plain batches for bulk edits of very large
+    scenes when atomicity does not matter.
+  - **Play mode:** the runtime owns physics bodies there, so a divergence is
+    not restored: the call fails with `failed`, saying which commands stayed
+    applied.
   - **Undo:** once E1 lands, an atomic batch becomes one undo step.
 - **`scene.clear`** with `keep_lights` keeps entities carrying `dir_light` or
   `point_light`, detached to the root at their world placement.

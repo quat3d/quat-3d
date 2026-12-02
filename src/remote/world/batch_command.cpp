@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
+#include <optional>
 #include <charconv>
 #include <string>
 #include <string_view>
@@ -11,10 +13,15 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/scene/scene_snapshot.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
+
+// The scene.* module (scene_commands.cpp): the dry run of an atomic batch
+// registers only it.
+void register_scene_commands(RpcServer& server, const ContextPtr& ctx);
 
 namespace {
 
@@ -23,7 +30,10 @@ constexpr std::size_t k_max_commands = 4096;
 // What an atomic batch may run: the methods whose whole effect is on the
 // scene's entities and components, which a scene snapshot captures and
 // restores. Anything reaching further (assets, files, the environment,
-// terrain tiles, physics bodies) could not be undone by one.
+// terrain tiles, physics bodies) could not be undone by one. Add a method
+// only if it has no effect outside the registry, the scene module registers
+// it (the dry run registers only that module), and the rollback test
+// (world_atomic_batch_test.cpp) runs it.
 constexpr std::array<std::string_view, 7> k_atomic_methods = {
     "scene.create",  "scene.update",    "scene.remove_components", "scene.destroy",
     "scene.set_parent", "scene.duplicate", "scene.clear"};
@@ -149,15 +159,29 @@ struct BatchRun {
 // real scene; were that run to diverge anyway, the snapshot restores the
 // scene (outside play mode, where the runtime owns physics bodies).
 [[nodiscard]] RpcResult run_atomic(Context& ctx, const std::vector<Command>& commands) {
-    const scene::SceneSnapshot before = scene::capture_scene(*ctx.scene);
+    // Exact: the rollback must give back session state too (a playing audio
+    // preview), not Play / Stop's reset copy.
+    const scene::SceneSnapshot before =
+        scene::capture_scene(*ctx.scene, scene::SnapshotMode::exact);
     {
+        // Only the scene methods can run in an atomic batch: register just
+        // their module on the scratch copy.
         scene::Scene scratch;
         scene::restore_scene(scratch, before);
         RpcServer dry_server;
-        register_world_commands(dry_server, scratch, WorldServices{});
+        auto dry_ctx = std::make_shared<Context>();
+        dry_ctx->server = &dry_server;
+        dry_ctx->scene = &scratch;
+        register_scene_commands(dry_server, dry_ctx);
         const BatchRun dry = run_commands(dry_server, commands, true);
         if (dry.first_failure < commands.size()) return atomic_failure(dry, false);
     }
+    // Observers (events.poll, resource subscriptions) read the change log
+    // once the frame ends: keep its state, so a rolled-back batch leaves no
+    // trace there either.
+    scene::SceneChangeLog* log = scene::change_log(ctx.scene->registry());
+    const std::optional<scene::SceneChangeLog> log_before =
+        log != nullptr ? std::optional<scene::SceneChangeLog>(*log) : std::nullopt;
     BatchRun real = run_commands(*ctx.server, commands, true);
     if (real.first_failure == commands.size()) {
         return Json{{"atomic", true}, {"applied", true}, {"results", std::move(real.results)}};
@@ -172,6 +196,9 @@ struct BatchRun {
                             ")");
     }
     scene::restore_scene(*ctx.scene, before);
+    // The scene is as it was, ids included: observers are owed nothing (not
+    // even restore_scene's scene_loaded).
+    if (log != nullptr && log_before) *log = *log_before;
     return atomic_failure(real, true);
 }
 
