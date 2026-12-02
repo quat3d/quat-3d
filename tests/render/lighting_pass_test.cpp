@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <format>
+#include <string>
 #include <utility>
 
 #include <glm/glm.hpp>
@@ -176,7 +178,20 @@ TEST(GpuLighting, LitPixelMatchesThePbrReference) {
         quat::test::pbr_ref::direct(base_q, quant8(k_metal_metallic), quant8(k_metal_roughness),
                                     n, view, n, glm::vec3(1.0F), 1.0F);
     const glm::vec3 lit = centre_rgb(*hdr);
-    for (int k = 0; k < 3; ++k) EXPECT_NEAR(lit[k], expected[k], 0.02F) << "channel " << k;
+    // On failure, every channel's value, reference and ratio, and the excess
+    // per unit of reference x f0 (#393: the NVIDIA L4 put blue 3 % over).
+    // A constant ratio points at a lobe term (D, Vis, the light); a constant
+    // excess / (reference x f0) at an f0-weighted term such as the
+    // multiple-scattering compensation (1 + f0 (1 / Ess - 1)).
+    std::string channels;
+    for (int k = 0; k < 3; ++k) {
+        channels += std::format("\n  {}: lit {:.5f} ref {:.5f} ratio {:.4f} excess/(ref*f0) {:.4f}",
+                                "rgb"[k], lit[k], expected[k], lit[k] / expected[k],
+                                (lit[k] - expected[k]) / (expected[k] * base_q[k]));
+    }
+    for (int k = 0; k < 3; ++k) {
+        EXPECT_NEAR(lit[k], expected[k], 0.02F) << "channel " << k << channels;
+    }
 }
 
 // Issue #45: a mirror-smooth metal seen exactly at the sun's reflection has a
