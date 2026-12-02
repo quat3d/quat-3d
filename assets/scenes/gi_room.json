@@ -8,7 +8,8 @@
       "probe_spacing_m": 0.75,
       "probes_xz": 32,
       "probes_y": 16,
-      "cascades": 1
+      "cascades": 1,
+      "rays_per_probe": 256
     }
   },
   "entities": [
