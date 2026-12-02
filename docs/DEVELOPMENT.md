@@ -1511,6 +1511,19 @@ tarball you built yourself. `tests/scripts/modal_gpu_guard_test.py` (ctest
   the `x64-linux-libcxx` triplet (see `triplets/`), or linking fails. macOS
   uses `arm64-osx-14` only to pin the minimum OS (Apple clang defaults to
   libc++); Windows uses MSVC's STL throughout.
+- **No floating-point contraction (#101).** `engine_flags` compiles every
+  first-party target (libraries, tools, tests, and games through the SDK)
+  with `-ffp-contract=off` (`/fp:precise` on MSVC), so `a*b+c` never becomes
+  a fused multiply-add: clang fuses by default wherever the target has FMA
+  (arm64, x86-64 with `-mfma`), GCC even across statements, and the result
+  differs in the last bit. Nav and networked prediction, scatter, splines,
+  geometry hashes and the terrain / water / cloud CPU references promise
+  the same bits on Linux, Windows and macOS. Their determinism tests (and
+  `FpContraction.*`) must pass on all three OSes; a red one on one OS is a
+  real divergence, not flakiness. Configure refuses global flags that undo
+  it (`-ffast-math`, `-Ofast`, `-ffp-contract=fast|on`, `/fp:fast`,
+  `/fp:contract`). Code that wants an FMA writes `std::fma`. Loop and SLP
+  vectorisation still apply (checked with `-Rpass=slp-vectorizer`).
 - **MSVC builds at `/W4` with no warnings.** Third-party headers must come in
   through SYSTEM include directories (`/external:I`, warning level 0) — use
   `target_include_directories(<t> SYSTEM ...)` for any non-imported

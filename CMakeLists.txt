@@ -103,6 +103,38 @@ else()
         -fno-exceptions -fno-rtti)
 endif()
 
+# No floating-point contraction anywhere in first-party code (#101). Fusing
+# a*b+c into one FMA rounds once instead of twice, and whether a compiler
+# fuses depends on the compiler and the target: clang contracts within an
+# expression by default (-ffp-contract=on), which emits FMAs on arm64 (Apple
+# silicon) and on x86-64 with -mfma; GCC defaults to `fast` (across
+# statements); MSVC contracts only under /fp:contract or /fp:fast. Several
+# systems promise the same bits on every OS and compiler (fixed-step nav and
+# networked prediction, scatter, splines, terrain and water CPU references
+# mirrored on the GPU, the astronomy clock), so contraction is off
+# project-wide rather than per file, including inline engine headers compiled
+# into games (exported, like -fno-exceptions). Code that wants an FMA for
+# speed or accuracy writes std::fma explicitly. Contraction does not stop the
+# loop or SLP vectorisers; it only stops fusing the multiply into the add.
+if(MSVC)
+    # /fp:precise is MSVC's default and does not contract (VS 2022); stated
+    # so a global /fp:fast cannot slip in. /fp:contract is refused below.
+    target_compile_options(engine_flags INTERFACE /fp:precise)
+else()
+    target_compile_options(engine_flags INTERFACE -ffp-contract=off)
+endif()
+# A global flag that reintroduces contraction or value-changing float
+# optimisation would undo the above for every target (the options above come
+# after CMAKE_CXX_FLAGS, but -ffast-math / /fp:fast also reassociate).
+foreach(flags_var IN ITEMS CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_DEBUG CMAKE_CXX_FLAGS_RELEASE
+        CMAKE_CXX_FLAGS_RELWITHDEBINFO CMAKE_CXX_FLAGS_MINSIZEREL)
+    if(${flags_var} MATCHES "(^| )(/fp:fast|/fp:contract|-ffast-math|-Ofast|-ffp-contract=(fast|on)|-funsafe-math-optimizations)( |$)")
+        message(FATAL_ERROR "${flags_var} contains '${CMAKE_MATCH_2}', which changes "
+            "floating-point results between compilers and platforms; the engine builds "
+            "without contraction (#101, see the comment above engine_flags' /fp options)")
+    endif()
+endforeach()
+
 # Warnings as errors for first-party code (CI turns it on on every OS; see
 # docs/DEVELOPMENT.md, "CI"). Only engine_flags carries it, so vcpkg ports,
 # FetchContent dependencies and the third-party TUs below (-w) are unaffected.

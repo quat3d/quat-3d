@@ -81,14 +81,8 @@ target_compile_definitions(engine_tests PRIVATE
 add_dependencies(engine_tests shaders)
 
 # The geometry tests compare generated meshes with golden hashes that must
-# hold on every platform, so the inputs they compute follow engine_geometry's
-# floating-point rules too (no contraction; root CMakeLists.txt).
-file(GLOB ENGINE_GEOMETRY_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/geometry/*_test.cpp)
-if(MSVC)
-    set_source_files_properties(${ENGINE_GEOMETRY_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS /fp:precise)
-else()
-    set_source_files_properties(${ENGINE_GEOMETRY_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
-endif()
+# hold on every platform; like every test they compile without floating-point
+# contraction (engine_flags, root CMakeLists.txt, #101).
 
 add_test(NAME engine_tests_cpu COMMAND engine_tests "--gtest_filter=-Gpu*")
 add_test(NAME engine_tests_gpu COMMAND engine_tests "--gtest_filter=Gpu*" --require-gpu)

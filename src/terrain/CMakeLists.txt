@@ -26,13 +26,10 @@ add_library(engine_terrain STATIC
 target_link_libraries(engine_terrain PUBLIC engine_flags glm::glm)
 target_link_libraries(engine_terrain PRIVATE engine_core) # profiler zones + thread names (R4)
 target_include_directories(engine_terrain PUBLIC ${ENGINE_PUBLIC_INCLUDE})
-# No fused multiply-adds anywhere in engine_terrain (clang contracts by
-# default on arm64, GCC with -mfma; MSVC only under /fp:contract or /fp:fast):
-# terrain edits (G19.1) must round exactly like their GPU mirror
-# (terrain_edit.slang, NoContraction), the vista world solve (R27.1,
-# world_map.cpp) must give the same bits on every platform, and the CPU
-# tiles track their GPU mirrors. Target-wide, not per file: the inline noise
-# helpers (noise.hpp) are compiled into several files, and the linker keeps
-# any one copy of them.
-target_compile_options(engine_terrain PRIVATE
-    "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")
+# No fused multiply-adds anywhere in engine_terrain (engine_flags turns
+# contraction off project-wide, #101): terrain edits (G19.1) must round
+# exactly like their GPU mirror (terrain_edit.slang, NoContraction), the
+# vista world solve (R27.1, world_map.cpp) must give the same bits on every
+# platform, and the CPU tiles track their GPU mirrors. The inline noise
+# helpers (noise.hpp) are compiled into several files and the linker keeps
+# any one copy, which is why a per-file setting was never enough.

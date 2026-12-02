@@ -159,7 +159,7 @@ tile edges too.
     differs between C libraries.
   - It uses an integer hash for the routing jitter.
   - `world_map.cpp` builds without FMA contraction (`-ffp-contract=off`,
-    `/fp:precise`).
+    `/fp:precise`; project-wide, #101).
   - Every sweep reads only the previous state, so the thread count does not
     matter.
 
