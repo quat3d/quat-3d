@@ -248,7 +248,7 @@ def function_options(args) -> dict:
 
 
 def _run_remote(args, bundle: pathlib.Path, func, *call_args,
-                assets_from: pathlib.Path | None = None) -> dict:
+                assets_from: pathlib.Path | None = None, ledger_key: str = "") -> dict:
     """Runs `func` (from suite_remote) once on a single-use GPU container
     and returns its result, streamed back in chunks (suite_remote.stream)."""
     import asyncio
@@ -266,6 +266,8 @@ def _run_remote(args, bundle: pathlib.Path, func, *call_args,
 
     async def run() -> dict:
         async with app.run.aio():
+            if app.app_id:
+                mark_app(ledger_key, app.app_id)
             items = [item async for item in fn.remote_gen.aio(func.__name__, *call_args)]
         return suite_remote.decode_result(items)
 
@@ -281,18 +283,18 @@ def _run_remote(args, bundle: pathlib.Path, func, *call_args,
             raise guard.GuardError(f"no result within the {deadline} s client deadline") from e
 
 
-def launch(args, bundle: pathlib.Path) -> dict:
+def launch(args, bundle: pathlib.Path, ledger_key: str = "") -> dict:
     """The GPU test suite (and #405's optional headless capture)."""
     return _run_remote(args, bundle, suite_remote.run_suite, args.filter,
                        not args.no_validation, args.timeout, args.capture_frames,
-                       args.capture_env)
+                       args.capture_env, ledger_key=ledger_key)
 
 
-def launch_screenshots(args, bundle: pathlib.Path) -> dict:
+def launch_screenshots(args, bundle: pathlib.Path, ledger_key: str = "") -> dict:
     """CI's screenshot suite, headless, on the GPU (S11.5 phase B)."""
     assets = pathlib.Path(args.assets_from) if args.assets_from else None
     return _run_remote(args, bundle, suite_remote.run_screenshots, args.timeout, args.scenes,
-                       assets_from=assets)
+                       assets_from=assets, ledger_key=ledger_key)
 
 
 def unpack_screenshots(result: dict, out: pathlib.Path) -> list[list[str]]:
@@ -389,7 +391,7 @@ def preflight(args, workspace, *, record: bool) -> Preflight:
         guard.check_no_running_apps(apps)
         guard.check_report_plausible(len(rows), apps, now)
         reported, today = guard.split_today(rows, now)
-        pending = guard.ledger_pending(entries, now)
+        pending = guard.ledger_pending(entries, now, apps)
         lag = guard.lag_allowance(apps, now, dearest)
         spend = reported + pending + lag
         lines.append(f"this month's spend: reported ${reported:.4f} + recent launches here "
@@ -412,6 +414,16 @@ def preflight(args, workspace, *, record: bool) -> Preflight:
 
 class NotLaunched(Exception):
     """The launch failed before any Modal app existed: nothing was billed."""
+
+
+def mark_app(key: str, app_id: str) -> None:
+    """Records which Modal app ledger entry `key` launched, so that once the
+    app has stopped and the report has caught up, ledger_pending counts the
+    billed cost instead of the worst case."""
+    if not key:
+        return
+    with ledger() as (_entries, append):
+        append({"app_id": app_id, "for": key})
 
 
 def mark_not_launched(key: str, why: str) -> None:
@@ -465,10 +477,10 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         if args.screenshots:
-            status = report_screenshots(launch_screenshots(args, bundle),
+            status = report_screenshots(launch_screenshots(args, bundle, checked.ledger_key),
                                         pathlib.Path(args.screenshots))
         else:
-            result = launch(args, bundle)
+            result = launch(args, bundle, checked.ledger_key)
             status = report(result)
             status = report_capture(result.get("capture", {}), args.capture_out) or status
     except NotLaunched as e:

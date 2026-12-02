@@ -86,7 +86,8 @@ def main(argv: list[str]) -> int:
         print("\n".join(decision.checked.lines))
         started = time.monotonic()
         try:
-            result = gpu_tests.launch_screenshots(args, pathlib.Path(args.bundle))
+            result = gpu_tests.launch_screenshots(args, pathlib.Path(args.bundle),
+                                                  decision.checked.ledger_key)
         except gpu_tests.NotLaunched as e:
             gpu_tests.mark_not_launched(decision.checked.ledger_key, str(e))
             decision = policy.after_launch_error(e, os.environ)

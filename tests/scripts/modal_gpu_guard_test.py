@@ -347,6 +347,35 @@ class ConcurrencyAndLag(unittest.TestCase):
         finally:
             sys.path.remove(str(SCRIPT.parent))
 
+    def test_billed_launches_stop_counting_at_their_worst_case(self):
+        # NOW is 12:00. A launch whose app stopped over REPORT_LAG ago is in
+        # the report: its worst case stops counting. Anything less certain
+        # keeps it.
+        key = "2026-12-03T10:00:00+00:00"
+        entry = {"started_at": key, "worst_case_usd": "0.65"}
+        line = {"app_id": "ap-1", "for": key}
+
+        def listed(state, stopped):
+            return [{"app_id": "ap-1", "state": state,
+                     "created_at": "2026-12-03 10:00:05+00:00", "stopped_at": stopped}]
+        settled = listed("stopped", "2026-12-03 10:05:00+00:00")
+        self.assertEqual(guard.ledger_pending([entry, line], NOW, settled), Decimal(0))
+        for why, entries, apps in (
+                ("no app line", [entry], settled),
+                ("app not listed", [entry, line], []),
+                ("no app list", [entry, line], None),
+                ("still running", [entry, line], listed("ephemeral", None)),
+                ("no stop time", [entry, line], listed("stopped", None)),
+                ("stopped within the lag", [entry, line],
+                 listed("stopped", "2026-12-03 11:30:00+00:00")),
+                ("a second app not stopped", [entry, line, {"app_id": "ap-2", "for": key}],
+                 settled)):
+            self.assertEqual(guard.ledger_pending(entries, NOW, apps), Decimal("0.65"), why)
+        for stray in ({"app_id": "ap-1", "for": "2026-12-03T09:00:00+00:00"},
+                      {"app_id": 7, "for": key}):
+            with self.assertRaises(guard.GuardError, msg=stray):
+                guard.ledger_pending([entry, stray], NOW, settled)
+
     def test_unreadable_ledger_refuses(self):
         for bad in ({"worst_case_usd": "1"}, {"started_at": "x", "worst_case_usd": "1"},
                     {"started_at": "2026-12-03T11:00:00+00:00", "worst_case_usd": "?"}):

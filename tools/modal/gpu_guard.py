@@ -390,23 +390,54 @@ def check_report_plausible(report_rows: int, apps: Iterable[Mapping[str, object]
                              f"{start:%Y-%m-%d}; refusing rather than counting $0")
 
 
-def ledger_pending(entries: Iterable[Mapping[str, object]], now: dt.datetime) -> Decimal:
+def ledger_pending(entries: Iterable[Mapping[str, object]], now: dt.datetime,
+                   apps: Iterable[Mapping[str, object]] | None = None) -> Decimal:
     """Worst cases of this machine's launches within LEDGER_WINDOW. They are
     added on top of the report, which may not have them yet (better
-    over-counted than under). A launch that failed before any Modal app
-    existed has a later `{"not_launched": <its started_at>}` line (appended,
-    never edited in) and costs nothing; a marker naming no entry is
-    unreadable, since only the runner writes markers for its own entries."""
+    over-counted than under). The ledger is append-only; later lines settle
+    an entry (named by its `started_at`):
+
+    - `{"not_launched": key}`: the launch failed before any Modal app
+      existed and costs nothing;
+    - `{"app_id": id, "for": key}`: the launch's app. Once `apps` (`modal
+      app list`) shows that app stopped more than REPORT_LAG ago, the
+      report has its real cost and the worst case stops counting.
+
+    Anything less certain keeps the worst case: no app line, the app missing
+    from the list, not stopped or without a stop time. A line naming no
+    launch makes the guard refuse, since only the runner writes them, for
+    its own entries."""
     entries = list(entries)
-    launches = [e for e in entries if "not_launched" not in e]
+    launches = [e for e in entries if "not_launched" not in e and "app_id" not in e]
     started_keys = {str(e.get("started_at")) for e in launches}
     cancelled: set[str] = set()
+    app_of: dict[str, set[str]] = {}
     for e in entries:
         if "not_launched" in e:
             key = str(e["not_launched"])
             if key not in started_keys:
                 raise GuardError(f"ledger marker for no launch: {e!r}")
             cancelled.add(key)
+        elif "app_id" in e:
+            key = str(e.get("for"))
+            if key not in started_keys or not isinstance(e["app_id"], str):
+                raise GuardError(f"ledger app line for no launch: {e!r}")
+            app_of.setdefault(key, set()).add(e["app_id"])
+    by_id = {str(a.get("app_id")): a for a in (apps or [])}
+
+    def billed(key: str) -> bool:
+        ids = app_of.get(key)
+        if not ids:
+            return False
+        for app_id in ids:
+            app = by_id.get(app_id)
+            if app is None or app.get("state") != "stopped":
+                return False
+            stopped = _app_time(app, "stopped_at")
+            if stopped is None or now - stopped <= REPORT_LAG:
+                return False
+        return True
+
     total = Decimal(0)
     for e in launches:
         try:
@@ -416,7 +447,8 @@ def ledger_pending(entries: Iterable[Mapping[str, object]], now: dt.datetime) ->
         cost = _decimal(e.get("worst_case_usd"))
         if cost is None:
             raise GuardError(f"ledger entry without a usable cost: {e!r}")
-        if str(e["started_at"]) in cancelled:
+        key = str(e["started_at"])
+        if key in cancelled or billed(key):
             continue
         if now - started <= LEDGER_WINDOW:
             total += cost

@@ -1504,8 +1504,12 @@ anything, it adds up:
   a locked ledger in `~/.cache/quat-gpu-tests/ledger.jsonl`. The ledger is
   append-only. A launch that fails before any Modal app exists (a bad bundle
   or a client error before `app.run()`) appends a `not_launched` line naming
-  its entry, and that entry then costs nothing. A marker that names no entry
-  makes the guard refuse;
+  its entry, and that entry then costs nothing. A launch that does start an
+  app appends that app's id. Once `modal app list` shows the app stopped
+  more than an hour ago, the report holds its real cost, so its worst case
+  stops counting. Anything less certain (no app line, the app not listed,
+  not stopped, no stop time) keeps the worst case. A line that names no
+  entry makes the guard refuse;
 - for each app that stopped in the last hour, its lifetime at the dearest
   GPU's rate (any GPU another session might have used), and never less than
   $0.50. This covers runs from sessions on other machines.
