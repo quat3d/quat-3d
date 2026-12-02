@@ -6,6 +6,7 @@ add_library(engine_terrain STATIC
     budget.cpp
     cdlod.cpp
     cpu_tile_jobs.cpp
+    det_float.cpp
     edits.cpp
     edits_apply.cpp
     edit_sync.cpp
