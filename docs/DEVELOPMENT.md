@@ -1516,7 +1516,11 @@ code. `--run-id` and `--branch` also check the run's provenance.
 
 The job is informational, not part of the required `linux` check, while the
 known L4 failures (#388–#393) are open. Tests that fail on the L4 show as a
-warning with the list in the summary. `tests/scripts/modal_ci_policy_test.py`
+warning with the list in the summary. The job fails on an unlisted failure,
+and on any run that did not finish, known failures or not: a signal or abort
+(any exit code but 0 and 1), no closing `[==========] N tests … ran.` line,
+or N different from the count `--gtest_list_tests` gives for the same filter
+in the same container. `tests/scripts/modal_ci_policy_test.py`
 (ctest `modal_ci_policy`) covers the fallback cases and the pacing arithmetic.
 
 **Concurrent sessions.** The ledger only covers one machine, and cloud

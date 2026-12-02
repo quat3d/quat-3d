@@ -9,9 +9,10 @@ lavapipe results of the Linux jobs stand (tools/modal/ci_policy.py). Writes
 the path taken and why, plus the results, to $GITHUB_STEP_SUMMARY,
 `path=modal|lavapipe` to $GITHUB_OUTPUT, and one annotation. Budget and
 infrastructure never fail a run (every fallback exits 0). On the GPU the job
-fails (exit 1) only on a failure not listed in tests/gpu_known_failures.txt,
-or a crash or hang without a gtest failure; a listed test that passes is
-reported so its line can be removed.
+fails (exit 1) on a failure not listed in tests/gpu_known_failures.txt, and on
+a run that did not finish (a crash, abort or hang, or fewer tests run than the
+filter selects: ci_policy.judge), known failures or not; a listed test that
+passes is reported so its line can be removed.
 """
 
 from __future__ import annotations
@@ -91,7 +92,8 @@ def main(argv: list[str]) -> int:
                                                         f"{result['error']}")
         else:
             summary = guard.summarize_gtest(result["stdout"] + "\n" + result["stderr"])
-            verdict = policy.judge(summary, known, result["returncode"], result["timed_out"])
+            verdict = policy.judge(summary, known, result["returncode"], result["timed_out"],
+                                   guard.count_listed_tests(result.get("test_listing", "")))
             kwargs = {"returncode": result["returncode"], "timed_out": result["timed_out"],
                       "seconds": result["container_seconds"],
                       "estimate": decision.checked.estimate,

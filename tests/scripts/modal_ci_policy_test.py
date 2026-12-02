@@ -20,6 +20,20 @@ import ci_policy as policy  # noqa: E402
 import gpu_guard as guard  # noqa: E402
 
 UTC = dt.timezone.utc
+
+
+def done(passed=(), failed=(), skipped=()):
+    """A Summary of a run that reached gtest's closing line."""
+    passed, failed, skipped = list(passed), list(failed), list(skipped)
+    return guard.Summary(passed=passed, failed=failed, skipped=skipped,
+                         ran=len(passed) + len(failed) + len(skipped))
+
+
+def judge_done(summary, known, returncode, timed_out=False):
+    """judge() for a run whose listing selected exactly the tests that ran."""
+    return policy.judge(summary, known, returncode, timed_out, summary.ran)
+
+
 NOW = dt.datetime(2026, 12, 10, 15, 0, tzinfo=UTC)
 SECRETS = {"MODAL_TOKEN_ID": "ak-x", "MODAL_TOKEN_SECRET": "as-y"}
 
@@ -164,15 +178,58 @@ class KnownFailures(unittest.TestCase):
 
     def test_unknown_failure_fails_and_known_one_does_not(self):
         known = {"GpuGi.y": "#389"}
-        self.assertTrue(policy.judge(guard.Summary(failed=["GpuGi.y"]), known, 1, False).ok)
-        v = policy.judge(guard.Summary(failed=["GpuGi.y", "GpuNew.x"]), known, 1, False)
+        self.assertTrue(judge_done(done(failed=["GpuGi.y"]), known, 1).ok)
+        v = judge_done(done(failed=["GpuGi.y", "GpuNew.x"]), known, 1)
         self.assertFalse(v.ok)
         self.assertEqual((v.unknown, v.known), (["GpuNew.x"], ["GpuGi.y"]))
 
     def test_crash_or_hang_without_a_failed_test_fails(self):
-        self.assertFalse(policy.judge(guard.Summary(passed=["GpuA.b"]), {}, 139, False).ok)
-        self.assertFalse(policy.judge(guard.Summary(passed=["GpuA.b"]), {}, None, True).ok)
-        self.assertTrue(policy.judge(guard.Summary(passed=["GpuA.b"]), {}, 0, False).ok)
+        self.assertFalse(judge_done(done(passed=["GpuA.b"]), {}, 139).ok)
+        self.assertFalse(policy.judge(guard.Summary(passed=["GpuA.b"]), {}, None, True, 1).ok)
+        self.assertTrue(judge_done(done(passed=["GpuA.b"]), {}, 0).ok)
+
+    def test_crash_after_a_known_failure_fails(self):
+        # Review of #406 (B1): a listed failure, then a segfault or abort.
+        known = {"GpuGi.y": "#389"}
+        crashed = guard.Summary(passed=["GpuA.b"], failed=["GpuGi.y"])  # no footer
+        for code in (-11, 134, 139, -6):
+            v = policy.judge(crashed, known, code, False, 30)
+            self.assertFalse(v.ok, code)
+            self.assertIn("crash or abort", v.problem)
+
+    def test_a_run_without_its_closing_line_fails(self):
+        known = {"GpuGi.y": "#389"}
+        v = policy.judge(guard.Summary(failed=["GpuGi.y"]), known, 1, False, 30)
+        self.assertFalse(v.ok)
+        self.assertIn("no closing gtest summary", v.problem)
+
+    def test_fewer_tests_than_selected_fail(self):
+        known = {"GpuGi.y": "#389"}
+        s = done(passed=["GpuA.b"], failed=["GpuGi.y"])
+        v = policy.judge(s, known, 1, False, 30)
+        self.assertFalse(v.ok)
+        self.assertIn("ran 2 of the 30 selected tests", v.problem)
+        self.assertTrue(policy.judge(s, known, 1, False, 2).ok)
+
+    def test_an_unknown_selection_fails(self):
+        v = policy.judge(done(passed=["GpuA.b"]), {}, 0, False, None)
+        self.assertFalse(v.ok)
+        self.assertIn("could not be listed", v.problem)
+
+    def test_listing_and_footer_parse_as_gtest_prints_them(self):
+        listing = ("GpuA.\n  One\n  DISABLED_Two\n"
+                   "DISABLED_GpuB.\n  Three\n"
+                   "Param/GpuC.\n  Four/0  # GetParam() = 1\n  Four/1  # GetParam() = 2\n")
+        self.assertEqual(guard.count_listed_tests(listing), 3)
+        self.assertIsNone(guard.count_listed_tests("engine_tests: error while loading"))
+        self.assertIsNone(guard.count_listed_tests(""))
+        out = ("[ RUN      ] GpuA.One\n[       OK ] GpuA.One (3 ms)\n"
+               "[==========] 1 test from 1 test suite ran. (3 ms total)\n")
+        s = guard.summarize_gtest(out)
+        self.assertEqual((s.passed, s.ran), (["GpuA.One"], 1))
+        self.assertEqual(guard.summarize_gtest(
+            "[==========] 507 tests from 133 test suites ran. (323431 ms total)").ran, 507)
+        self.assertIsNone(guard.summarize_gtest("[ RUN      ] GpuA.One\nSegmentation fault").ran)
 
     def test_the_repository_list_parses_and_names_real_tests(self):
         known = policy.parse_known_failures(
@@ -198,8 +255,8 @@ class Reporting(unittest.TestCase):
 
     def test_modal_results_report_each_kind_of_result(self):
         known = {"GpuGi.y": "#389", "GpuOld.z": "#390"}
-        s = guard.Summary(passed=["GpuA.x", "GpuOld.z"], failed=["GpuGi.y", "GpuNew.w"], skipped=[])
-        v = policy.judge(s, known, 1, False)
+        s = done(passed=["GpuA.x", "GpuOld.z"], failed=["GpuGi.y", "GpuNew.w"])
+        v = judge_done(s, known, 1)
         d = policy.Decision(policy.MODAL, "cost guard passed")
         md = policy.summary_markdown(d, gpu="L4", summary=s, returncode=1, seconds=68.0,
                                      estimate=Decimal("0.288"), pacing_cap=Decimal("0.80"),
@@ -216,12 +273,12 @@ class Reporting(unittest.TestCase):
     def test_only_known_failures_pass_and_fixed_ones_warn(self):
         known = {"GpuGi.y": "#389", "GpuOld.z": "#390"}
         d = policy.Decision(policy.MODAL, "cost guard passed")
-        s = guard.Summary(passed=["GpuA.x"], failed=["GpuGi.y"], skipped=[])
-        v = policy.judge(s, known, 1, False)
+        s = done(passed=["GpuA.x"], failed=["GpuGi.y"])
+        v = judge_done(s, known, 1)
         self.assertTrue(v.ok)
         self.assertTrue(policy.annotation(d, gpu="L4", summary=s, verdict=v).startswith("::notice"))
-        s = guard.Summary(passed=["GpuA.x", "GpuOld.z"], failed=[], skipped=[])
-        v = policy.judge(s, known, 0, False)
+        s = done(passed=["GpuA.x", "GpuOld.z"])
+        v = judge_done(s, known, 0)
         self.assertTrue(v.ok)
         self.assertEqual(v.fixed, ["GpuOld.z"])
         self.assertTrue(policy.annotation(d, gpu="L4", summary=s, verdict=v).startswith("::warning"))

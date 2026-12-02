@@ -55,6 +55,17 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
         sh(["vulkaninfo", "--summary"], 60),
         sh(["ls", "-l", "/etc/vulkan/icd.d", "/usr/share/vulkan/icd.d"], 10),
     ])
+    # The tests the filter selects, from the same binary: the client checks
+    # that this many ran (a crash after a failed test would otherwise stop
+    # the run early and still look like gtest's ordinary failure exit).
+    # Its stdout only: stderr can carry loader noise between the lines.
+    try:
+        listing = _subprocess.run(
+            [str(tests), f"--gtest_filter={gtest_filter}", "--gtest_list_tests"], cwd=root,
+            env=env, capture_output=True, text=True, errors="replace", timeout=60,
+            check=False).stdout
+    except (OSError, _subprocess.TimeoutExpired):
+        listing = ""
     # Leave time to return the output before Modal's own timeout fires.
     remaining = max(30, timeout_s - int(_time.monotonic() - started) - 45)
     cmd = [str(tests), f"--gtest_filter={gtest_filter}", "--require-gpu"]
@@ -73,6 +84,7 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
         "bundle_writable": bundle_writable,
         "command": " ".join(cmd),
         "diagnostics": diagnostics,
+        "test_listing": listing,
         "stdout": out.decode(errors="replace"),
         "stderr": err.decode(errors="replace"),
         "returncode": code,

@@ -460,6 +460,8 @@ def slang_pin(action_yml: str) -> tuple[str, str]:
 
 
 _RESULT = re.compile(r"^\[\s+(OK|FAILED|SKIPPED)\s+\]\s+(\S+?\.\S+?)(?:\s+\(\d+ ms\))?$")
+# gtest's closing line; a process that crashed or aborted never prints it.
+_FOOTER = re.compile(r"^\[==========\] (\d+) tests? from \d+ test suites? ran\.")
 _VALIDATION = re.compile(r"Vulkan validation error")
 
 
@@ -469,6 +471,7 @@ class Summary:
     failed: list[str] = dataclasses.field(default_factory=list)
     skipped: list[str] = dataclasses.field(default_factory=list)
     validation_errors: int = 0
+    ran: int | None = None  # gtest's closing count; None when it never printed one
 
     def line(self) -> str:
         return (f"{len(self.passed)} passed, {len(self.failed)} failed, "
@@ -484,9 +487,37 @@ def summarize_gtest(output: str) -> Summary:
         line = raw.rstrip()
         if _VALIDATION.search(line):
             s.validation_errors += 1
+        f = _FOOTER.match(line)
+        if f:
+            s.ran = int(f.group(1))
         m = _RESULT.match(line)
         if m and m.group(2) not in seen:
             seen[m.group(2)] = m.group(1)
     for name, status in seen.items():
         {"OK": s.passed, "FAILED": s.failed, "SKIPPED": s.skipped}[status].append(name)
     return s
+
+
+def count_listed_tests(listing: str) -> int | None:
+    """The number of tests `--gtest_list_tests` printed that gtest will run
+    (DISABLED_ suites and tests are listed but never run), or None when the
+    listing is not gtest's (the command failed). The listing is suite lines
+    ("Suite.") followed by indented test lines; parameterised ones carry a
+    "  # GetParam() = ..." comment."""
+    count, suite_disabled, saw_suite = 0, False, False
+    for raw in listing.splitlines():
+        if not raw.strip():
+            continue
+        if not raw.startswith(" "):
+            name = raw.split("#", 1)[0].strip()
+            if not name.endswith("."):
+                return None
+            saw_suite = True
+            suite_disabled = name.startswith("DISABLED_") or "/DISABLED_" in name
+            continue
+        if not saw_suite:
+            return None
+        test = raw.split("#", 1)[0].strip()
+        if not suite_disabled and not test.startswith("DISABLED_"):
+            count += 1
+    return count if saw_suite else None
