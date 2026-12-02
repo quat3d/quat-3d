@@ -1,0 +1,12 @@
+{
+  "order": 200,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default",
+    "QUAT_EDITOR_SELECT": "metal_sphere"
+  },
+  "caption": "Editor with an entity selected (Inspector)",
+  "editor": true,
+  "shard": 1
+}

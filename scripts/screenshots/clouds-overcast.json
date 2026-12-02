@@ -1,0 +1,21 @@
+{
+  "order": 1700,
+  "frames": 40,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_SCENE": "assets/scenes/sky_clouds.json",
+    "QUAT_WEATHER": "overcast"
+  },
+  "caption": "Clouds v2: overcast stratocumulus deck",
+  "checks": [
+    {
+      "args": "--max-blue-sky-share 0.10",
+      "why": "#343: the overcast deck is closed (open blue sky in the top 40 % of the rows: master 32 %, 33e63410 23 %)."
+    }
+  ],
+  "notes": [
+    "Volumetric clouds v2 (R13.4) under the weather presets (QUAT_WEATHER), a",
+    "sky-facing camera over a small terrain tile; the sunset row uses the",
+    "world clock (Paris, June solstice, 21:35, sun 2.5 deg up in the north-west)."
+  ]
+}

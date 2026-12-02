@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for scripts/check_capture.py's night and dusk guards (#166), the
-mountain-forest snow-cap guard (#156), the horizon-band guard (#222) and its
-results-table check (a crashed or missing capture fails CI).
+mountain-forest snow-cap guard (#156), the horizon-band guard (#222), its
+results-table check (a crashed or missing capture fails CI, an ok row near
+its timeout warns) and ci-screenshots-merge.sh's row for a scene no shard
+reported (#355).
 
 The frames are synthetic, built to match the statistics of the CI renders
 the owner reported broken, so the guards are calibrated against the frames
@@ -28,13 +30,17 @@ carry the same thresholds; MigratedThresholds keeps them in sync.
 import json
 import os
 import random
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
                                 "scripts"))
 import check_capture  # noqa: E402
 import check_capture_order  # noqa: E402
+import screenshot_rows  # noqa: E402
 
 WIDTH, HEIGHT = 640, 360
 NIGHT_MIN_GROUND = 2.0      # tests/looks/night.json (was --min-ground-luma)
@@ -45,8 +51,23 @@ TWILIGHT_MIN_PEAK = 245.0  # ...--min-glow-peak
 TWILIGHT_MIN_HALO = 1.10   # ...--min-halo
 TWILIGHT_MAX_GLARE = 0.40  # ...--max-glare
 CINEMATIC_MIN_MEAN = 100.0  # tests/looks/cinematic.json (was --min-mean-luma)
+OVERCAST_MAX_BLUE = 0.10    # screenshots/clouds-overcast.json --max-blue-sky-share
+NIGHT_MIN_SKY_LOW = 4.0     # screenshots/night.json --min-sky-low-luma
+CUMULUS_MIN_FORM = 4.7      # screenshots/clouds-cumulus.json --min-cloud-form
+CLEAR_MIN_FORM = 4.0        # screenshots/clouds-clear.json --min-cloud-form
+SUNSET_MIN_FORM = 1.4       # screenshots/clouds-sunset.json --min-cloud-form
 
 LOOKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "looks")
+
+
+def row(scene):
+    """The CI screenshot row of `scene` (scripts/screenshots/<scene>.json)."""
+    return {r.name: r for r in screenshot_rows.load()}[scene]
+
+
+def row_checks(scene):
+    """The check_capture.py words CI passes for `scene`."""
+    return " ".join(row(scene).all_check_args())
 
 
 def look(scene):
@@ -108,6 +129,100 @@ def night(data):
 def twilight(data):
     return check_capture.check(WIDTH, HEIGHT, data, False, max_ground_luma=TWILIGHT_MAX_GROUND,
                                max_clipped=0.02)
+
+
+def sky_frame(sky_rgb, cloud_rgb, cloud_share, seed=3):
+    """RGB bytes: a sky of `sky_rgb` over the top 55 % of the rows with
+    `cloud_share` of its pixels (at random) `cloud_rgb`, a grey ground below."""
+    rng = random.Random(seed)
+    data = bytearray()
+    for y in range(HEIGHT):
+        for _ in range(WIDTH):
+            if y < HEIGHT * 0.55:
+                data += bytes(cloud_rgb if rng.random() < cloud_share else sky_rgb)
+            else:
+                data += bytes((90, 90, 90))
+    return bytes(data)
+
+
+class SkyGuards(unittest.TestCase):
+    # #343: clouds-overcast measured 32 % (master daa7bfbe) and 23 %
+    # (33e63410) open blue sky in the top 40 % of the rows; night's clouds
+    # rendered black at 33e63410 (2nd-percentile sky luma 1.0; master 9.9).
+    def overcast(self, data):
+        return check_capture.check(WIDTH, HEIGHT, data, False,
+                                   max_blue_sky_share=OVERCAST_MAX_BLUE)
+
+    def night_sky(self, data):
+        return check_capture.check(WIDTH, HEIGHT, data, False,
+                                   min_sky_low_luma=NIGHT_MIN_SKY_LOW)
+
+    def test_rejects_an_overcast_with_a_third_blue_sky(self):
+        self.assertIsNotNone(self.overcast(sky_frame((70, 110, 200), (180, 180, 185), 0.68)))
+
+    def test_accepts_a_closed_grey_deck(self):
+        self.assertIsNone(self.overcast(sky_frame((70, 110, 200), (160, 162, 170), 0.97)))
+
+    def test_rejects_black_clouds_in_the_night_sky(self):
+        self.assertIsNotNone(self.night_sky(sky_frame((60, 60, 64), (1, 1, 1), 0.2)))
+
+    def test_accepts_dim_clouds_in_the_night_sky(self):
+        self.assertIsNone(self.night_sky(sky_frame((60, 60, 64), (12, 12, 13), 0.2)))
+
+
+def cumulus_frame(shade_depth, scale=1, seed=4):
+    """RGB bytes (WIDTH*scale x HEIGHT*scale): a blue sky with round grey-white
+    clouds whose luma falls from 240 at the top to 240 - shade_depth at the
+    base (self-shadowed form), over a ground."""
+    rng = random.Random(seed)
+    w, h = WIDTH * scale, HEIGHT * scale
+    clouds = [(rng.uniform(0.1, 0.9) * w, rng.uniform(0.15, 0.45) * h,
+               rng.uniform(0.04, 0.06) * w) for _ in range(16)]
+    data = bytearray()
+    for y in range(h):
+        for x in range(w):
+            if y > 0.62 * h:
+                data += bytes((90, 110, 60))
+                continue
+            v = None
+            for cx, cy, r in clouds:
+                dx, dy = x - cx, y - cy
+                if dx * dx + dy * dy < r * r:
+                    v = int(240 - shade_depth * (dy + r) / (2 * r))
+                    break
+            data += bytes((v, v, v + 3)) if v is not None else bytes((70, 110, 200))
+    return w, h, bytes(data)
+
+
+class CloudFormGuard(unittest.TestCase):
+    # #316 review: master's clouds-cumulus 5.21, the flat bc316292 3.92.
+    def form(self, frame):
+        w, h, data = frame
+        return check_capture.check(w, h, data, False, min_cloud_form=CUMULUS_MIN_FORM)
+
+    def test_rejects_flat_clouds(self):
+        self.assertIsNotNone(self.form(cumulus_frame(30)))
+
+    def test_accepts_shaded_clouds(self):
+        self.assertIsNone(self.form(cumulus_frame(125)))
+
+    def test_is_measured_at_the_reference_width(self):
+        # A 1280-wide capture of the same scene measures as the 640-wide one.
+        w1, h1, d1 = cumulus_frame(125)
+        w2, h2, d2 = cumulus_frame(125, scale=2)
+        f1, _ = check_capture.cloud_form(w1, h1, d1)
+        f2, _ = check_capture.cloud_form(w2, h2, d2)
+        self.assertAlmostEqual(f1, f2, delta=0.15 * f1)
+
+    def test_ci_script_guards_the_cloud_scenes(self):
+        for scene, floor in (("clouds-cumulus", CUMULUS_MIN_FORM),
+                             ("clouds-clear", CLEAR_MIN_FORM),
+                             ("clouds-sunset", SUNSET_MIN_FORM)):
+            self.assertIn(f"--min-cloud-form {floor}", row_checks(scene))
+
+    def test_rejects_a_frame_without_clouds(self):
+        self.assertIsNotNone(self.form(cumulus_frame(110, seed=4)[:2] + (bytes(
+            (70, 110, 200)) * (WIDTH * HEIGHT),)))
 
 
 class NightGuard(unittest.TestCase):
@@ -278,7 +393,7 @@ class TimeOfDayOrder(unittest.TestCase):
         self.assertIsNone(check_capture_order.check_order({"noon": 141.5}))
 
 
-# The mountain-forest snow-cap guard (#156): ci-screenshots.sh's CAPTURE_CHECKS
+# The mountain-forest snow-cap guard (#156): scripts/screenshots/mountain-forest.json's check
 # entry. Measured on the CI renders: master ~3.5% (2.9% after #127's
 # exposure) snow-white pixels in the region, the #156 regression 0.7%.
 SNOW_REGION = [0.35, 0.33, 0.66, 0.52, 0.015]
@@ -328,13 +443,49 @@ class SnowCapGuard(unittest.TestCase):
             check_capture.parse_region("0.5,0.2,0.1,0.9,0.1")  # x0 > x1
 
 
-WATER_REGION = [0.0, 0.80, 0.36, 0.98, 0.25]  # ci-screenshots.sh's season-spring
+class RedExcess(unittest.TestCase):
+    REGION = [0.25, 0.5, 0.75, 1.0, 10.0]
+
+    def frame(self, floor):
+        # Neutral upper half, the tested floor region in the lower half.
+        data = bytearray()
+        for y in range(HEIGHT):
+            for _ in range(WIDTH):
+                data += bytes(floor if y >= HEIGHT // 2 else (120, 120, 120))
+        return bytes(data)
+
+    def test_accepts_a_red_tinted_floor(self):
+        self.assertIsNone(check_capture.check(WIDTH, HEIGHT, self.frame((150, 128, 120)), False,
+                                              red_excess_region=self.REGION))
+
+    def test_rejects_the_neutral_floor_of_285(self):
+        # PR #285's visual QA: the floor next to the red wall, rgb(122,119,128).
+        reason = check_capture.check(WIDTH, HEIGHT, self.frame((122, 119, 128)), False,
+                                     red_excess_region=self.REGION)
+        self.assertIsNotNone(reason)
+        self.assertIn("no colour bleed", reason)
+
+    def test_rejects_a_malformed_tint(self):
+        with self.assertRaises(Exception):
+            check_capture.parse_tint("0.1,0.2,0.3,0.4,300")
 
 
-def hollow(water_share, seed=7, holes=0.0):
+WATER_REGION = [0.0, 0.80, 0.36, 0.98, 0.25]  # screenshots/season-spring.json
+
+
+# Sky-reflecting water and the sky above it, under a blue sky and under an
+# overcast deck (#316: season-spring's puddle at fa0d3244 is warm grey).
+BLUE_WATER = ((196, 206, 222), (120, 140, 168))
+BLUE_SKY = (149, 179, 209)
+GREY_WATER = ((166, 165, 150), (142, 141, 130))
+GREY_SKY = (224, 224, 220)
+
+
+def hollow(water_share, seed=7, holes=0.0, water=BLUE_WATER, sky=BLUE_SKY,
+           ground=((52, 78, 30), (96, 110, 60))):
     """A frame whose WATER_REGION holds `water_share` sky-reflecting puddle
-    pixels among grass, under a sky; `holes` of the region's pixels are black
-    specks in open water."""
+    pixels (`water`) among `ground` (grass by default), under `sky`; `holes`
+    of the region's pixels are black specks in open water."""
     rng = random.Random(seed)
     x0, y0 = int(WATER_REGION[0] * WIDTH), int(WATER_REGION[1] * HEIGHT)
     x1, y1 = int(WATER_REGION[2] * WIDTH), int(WATER_REGION[3] * HEIGHT)
@@ -342,13 +493,13 @@ def hollow(water_share, seed=7, holes=0.0):
     for y in range(HEIGHT):
         for x in range(WIDTH):
             if x0 <= x < x1 and y0 <= y < y1 and rng.random() < water_share:
-                px = (196, 206, 222) if rng.random() < 0.7 else (120, 140, 168)  # sky in the water
+                px = water[0] if rng.random() < 0.7 else water[1]  # sky in the water
                 if rng.random() < holes / max(water_share, 1e-6):
                     px = (10, 8, 7)  # the specular punched out
             elif y < HEIGHT // 3:
-                px = (149, 179, 209)  # sky
+                px = sky
             else:
-                px = (52, 78, 30) if rng.random() < 0.6 else (96, 110, 60)  # grass
+                px = ground[0] if rng.random() < 0.6 else ground[1]
             data += bytes(px)
     return bytes(data)
 
@@ -382,17 +533,29 @@ class StandingWaterGuard(unittest.TestCase):
         self.assertIsNotNone(reason)
         self.assertIn("no puddle", reason)
 
+    def test_accepts_a_puddle_under_an_overcast_sky(self):
+        # #316's B1: the overcast deck's reflection is grey, not blue.
+        self.assertIsNone(self.water(hollow(0.6, water=GREY_WATER, sky=GREY_SKY)))
+
+    def test_rejects_dry_ground_under_an_overcast_sky(self):
+        # Grass and bare soil under the same grey sky: no puddle.
+        soil = ((52, 78, 30), (118, 98, 72))
+        reason = self.water(hollow(0.0, sky=GREY_SKY, ground=soil))
+        self.assertIsNotNone(reason)
+        self.assertIn("no puddle", reason)
+
+    def test_dull_grey_is_not_water(self):
+        # Neutral but dark (wet soil, shade): not a reflection.
+        data = bytes((92, 90, 86)) * (WIDTH * HEIGHT)
+        self.assertIsNotNone(self.water(data))
+
     def test_dark_blue_shade_is_not_water(self):
         # Blue-ish but dark (deep shade) does not count.
         data = bytes((20, 24, 40)) * (WIDTH * HEIGHT)
         self.assertIsNotNone(self.water(data))
 
     def test_ci_script_probes_season_spring(self):
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
-                              "scripts", "ci-screenshots.sh")
-        with open(script, encoding="utf-8") as f:
-            text = f.read()
-        self.assertIn('[season-spring]="--standing-water 0.0,0.80,0.36,0.98,0.25"', text)
+        self.assertIn("--standing-water 0.0,0.80,0.36,0.98,0.25", row_checks("season-spring"))
 
 
 class ResultsTable(unittest.TestCase):
@@ -422,6 +585,89 @@ class ResultsTable(unittest.TestCase):
     def test_rejects_an_empty_table_and_malformed_rows(self):
         self.assertEqual(check_capture.check_results([]), ["no capture results"])
         self.assertEqual(len(check_capture.check_results(["garbage\n"])), 2)
+
+    def test_reads_the_timeout_column(self):
+        lines = ["showcase\tok\t41\tShowcase\t300\n",
+                 "cinematic\tskipped (assets not fetched)\t0\tCinematic\t\n"]
+        self.assertEqual(check_capture.check_results(lines, ["showcase", "cinematic"]), [])
+        self.assertEqual(check_capture.slow_results(lines), [])
+
+    def test_warns_about_an_ok_row_near_its_timeout(self):
+        # #355: master 17056b44 rendered ocean-coast in 292 s of its 300 s;
+        # the next master run timed out and dropped the image.
+        lines = ["ocean-coast\tok\t292\tFFT ocean\t300\n",
+                 "horizon\tok\t239\tHorizon\t600\n",
+                 "physics\tok\t41\tPhysics\n"]
+        warnings = check_capture.slow_results(lines)
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith("ocean-coast: 292 s of its 300 s timeout (97%)"))
+        # A warning, not a failure.
+        self.assertEqual(check_capture.check_results(lines), [])
+
+    def test_slow_check_ignores_failed_and_malformed_rows(self):
+        lines = ["ocean-coast\ttimed out\t307\tFFT ocean\t300\n",
+                 "night\tok\tsoon\tNight\t300\n",
+                 "noon\tok\t250\tNoon\t0\n"]
+        self.assertEqual(check_capture.slow_results(lines), [])
+        self.assertEqual(check_capture.check_results(lines[:1]),
+                         ["ocean-coast: timed out"])
+
+
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash") or not shutil.which("awk"),
+                 "ci-screenshots-merge.sh needs bash and awk (CI runs it on Linux)")
+class MergeShards(unittest.TestCase):
+    """scripts/ci-screenshots-merge.sh gives a scene no shard reported a row of
+    its own, so it fails the capture checks and shows in the published entry
+    instead of silently going missing (#355)."""
+
+    SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts")
+
+    def test_unreported_scene_gets_a_failing_row(self):
+        merge = os.path.join(self.SCRIPTS, "ci-screenshots-merge.sh")
+        listed = subprocess.run(["bash", os.path.join(self.SCRIPTS, "ci-screenshots.sh"), "--list"],
+                                capture_output=True, text=True, check=True,
+                                env={k: v for k, v in os.environ.items()
+                                     if k not in ("SHARD", "SCENES")})
+        scenes = listed.stdout.split()
+        self.assertIn("ocean-coast", scenes)
+        with tempfile.TemporaryDirectory() as tmp:
+            shard = os.path.join(tmp, "shard")
+            out = os.path.join(tmp, "out")
+            os.makedirs(shard)
+            with open(os.path.join(shard, "results.tsv"), "w", encoding="utf-8") as f:
+                for name in scenes:
+                    if name != "ocean-coast":
+                        f.write(f"{name}\tok\t10\t{name}\t300\n")
+            subprocess.run(["bash", merge, out, shard], capture_output=True, check=True)
+            with open(os.path.join(out, "results.tsv"), encoding="utf-8") as f:
+                lines = f.readlines()
+            with open(os.path.join(out, "summary.md"), encoding="utf-8") as f:
+                summary = f.read()
+        names = [line.split("\t")[0] for line in lines]
+        # Every scene in table order, the unreported one included.
+        self.assertEqual(names[:len(scenes)], scenes)
+        failures = check_capture.check_results(lines, scenes)
+        self.assertEqual(failures, ["ocean-coast: no result (no shard reported it)"])
+        self.assertIn("`ocean-coast`: no result", summary)
+
+    def test_no_shard_results_leave_the_table_empty(self):
+        # Review of #357: placeholder rows for every scene would hide the
+        # Capture checks' "no results from any screenshot shard" error.
+        merge = os.path.join(self.SCRIPTS, "ci-screenshots-merge.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            shard = os.path.join(tmp, "shard")
+            out = os.path.join(tmp, "out")
+            os.makedirs(shard)
+            open(os.path.join(shard, "results.tsv"), "w", encoding="utf-8").close()
+            subprocess.run(["bash", merge, out, shard], capture_output=True, check=True)
+            self.assertEqual(os.path.getsize(os.path.join(out, "results.tsv")), 0)
+            missing = subprocess.run(["bash", merge, os.path.join(tmp, "out2"), os.path.join(tmp, "none")],
+                                     capture_output=True)
+            self.assertEqual(missing.returncode, 2)
+            self.assertEqual(os.path.getsize(os.path.join(tmp, "out2", "results.tsv")), 0)
+
+    def test_ci_script_gives_ocean_coast_600_s(self):
+        self.assertEqual(row("ocean-coast").timeout, 600)
 
 
 class MigratedThresholds(unittest.TestCase):

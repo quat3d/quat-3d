@@ -145,7 +145,38 @@ Details the contract leaves open, as implemented:
   only. The batch's shape is validated before anything runs. `results` always
   has one entry per command; with `stop_on_error` the commands after the
   first failure are reported as `{ok:false, error:{code:-32004, message:"not
-  run: ..."}}`. Batches cannot nest; edits are not rolled back.
+  run: ..."}}`. Batches cannot nest. A plain batch keeps the edits made
+  before a failure.
+- **Atomic `scene.batch`** (`atomic: true`, issue #334) is all or nothing.
+  - **Allowed methods:** only the methods a scene snapshot can undo:
+    `scene.create`, `scene.update`, `scene.remove_components`,
+    `scene.destroy`, `scene.set_parent`, `scene.duplicate` and `scene.clear`.
+    Any other method is `invalid_params` naming the command, and the batch
+    always stops at the first failure.
+  - **How it runs:** the engine captures the scene (the codec snapshot hooks
+    of S9.7.2, as Play/Stop does) and runs the batch on a scratch copy with
+    no application services. It applies the batch to the live scene only
+    when every command succeeded there.
+  - **On failure:** the reply is `{atomic: true, applied: false,
+    failed_command, error, results}`. Successful commands read `{ok: true,
+    applied: false}`, because their ids never existed.
+  - **On success:** the reply is `{atomic: true, applied: true, results}`.
+  - **Divergence:** should the live run still fail (it ran the same commands
+    on the same state, so this means an engine bug), the snapshot restores
+    the scene with its entity ids, and the reply adds `rolled_back: true`.
+    The restore is exact, session state included (a playing audio preview
+    keeps playing), and the scene change log goes back to its pre-batch
+    state, so `events.poll` and resource subscribers see nothing of a batch
+    that was not applied (and no `scene_loaded`). A committed batch reports
+    its edits as usual.
+  - **Cost:** an atomic batch copies the scene twice (the snapshot, then
+    the scratch copy it dry-runs on) and runs its commands twice, which is
+    O(scene) per batch. Prefer plain batches for bulk edits of very large
+    scenes when atomicity does not matter.
+  - **Play mode:** the runtime owns physics bodies there, so a divergence is
+    not restored: the call fails with `failed`, saying which commands stayed
+    applied.
+  - **Undo:** once E1 lands, an atomic batch becomes one undo step.
 - **`scene.clear`** with `keep_lights` keeps entities carrying `dir_light` or
   `point_light`, detached to the root at their world placement.
 - **`scene.duplicate`** (issue #275) copies an entity and, unless
@@ -246,7 +277,14 @@ Details the contract leaves open, as implemented:
 - **Paths** (`scene.save/load`, `asset.spawn_model`) must be relative to the
   project root; absolute paths, `..` escapes and symlinks leading out are
   refused. `scene.save` writes only `.json` and refuses to overwrite a file
-  that is not a scene file; save and load refuse while playing.
+  that is not a scene file; save and load refuse while playing. The buffer
+  and image files a glTF names (`uri`) must also stay in the project: a
+  spawned or scene-loaded model fails with `glTF buffers[i]` / `images[i]`
+  and the URI when one is absolute or leads out of the project (`..`, a
+  symlink) (#363); `../Textures/x.png` from a sibling folder in the project
+  is fine. quat-cook and the path-only SDK loaders confine to the game
+  project holding the file (its `game.json`), else its own folder;
+  quat-cook's `--asset-root` widens that.
 - **`asset.list_models`** lists `.gltf`/`.glb` under `assets/`.
   **`asset.list`** (issue #278) lists every kind of asset under the asset
   folders (`assets`, `sample-assets`, `scenes`; `under` picks one folder of
@@ -444,6 +482,7 @@ values. Unknown fields are errors (they name the known fields).
 |---|---|---|
 | `scene.components` | — | `[{name, summary, addable, writable, schema?}]` (`schema`: the JSON Schema of field-table components, e.g. game modules', G17.1) |
 | `scene.list` | `{name_contains?, component?, limit?=100, offset?=0}` | `{total, entities:[{id, name, parent, components:[names], world_position, world_bounds}]}` |
+| `scene.query` | `{all?, any?, none?, name?, name_contains?, where?, near?, box?, sort?, cursor? \| offset?, limit?=100, fields?, components?}` — see [Entity queries](#entity-queries-a142) | `{total, scanned, next_cursor, next_offset, entities:[{id, name, world_position, distance?, components?, values?}], warnings?}` |
 | `scene.get` | `{entity}` | `{id, name, parent, children:[ids], world_bounds, local_bounds, components:{...}}` |
 | `scene.create` | `{name?, parent?, components?:{...}}` | `{id, name}` |
 | `scene.update` | `{entity, name?, components?:{...}}` | `{id}` |
@@ -452,7 +491,7 @@ values. Unknown fields are errors (they name the known fields).
 | `scene.set_parent` | `{entity, parent, keep_world?=true}` | `{id}` |
 | `scene.duplicate` | `{entity, parent? (null = root), name?, position?: [x,y,z] (world), recursive?=true}` | `{id, name, ids}` — `ids` lists every copy, the root first, then breadth-first |
 | `scene.clear` | `{keep_lights?=true}` | `{destroyed: n}` |
-| `scene.batch` | `{commands:[{method, params}], stop_on_error?=true}` | `{results:[{ok:true, result} \| {ok:false, error:{code,message}}]}` — a string `"@N"` in an `entity`/`parent` field means the `id` returned by command N of this batch. Deferred methods cannot be batched. |
+| `scene.batch` | `{commands:[{method, params}], stop_on_error?=true, atomic?=false}` | `{results:[{ok:true, result} \| {ok:false, error:{code,message}}]}` — a string `"@N"` in an `entity`/`parent` field means the `id` returned by command N of this batch. Deferred methods cannot be batched. `atomic` adds `{atomic, applied, failed_command?, error?, rolled_back?}` (see above). |
 | `environment.get` | — | `{sun:{azimuth_deg, elevation_deg, intensity, color, source, driven_by_clock}, clouds:{enabled, coverage, density, bottom_km, thickness_km, size_km, detail, wind_speed, wind_dir_deg, shadows}, atmosphere:{aerial_perspective, rayleigh_density, rayleigh_scale_height_km, mie_density, mie_scale_height_km, mie_anisotropy, ozone_density, ground_albedo_r, ground_albedo_g, ground_albedo_b, world_origin_altitude_m}, fog:{enabled, density, height_falloff, base_height_m, albedo, anisotropy, max_distance_m}, sky, hdri:{path, loaded, width, height, sun_found, error?, intensity, rotation_deg, sun}}` |
 | `environment.set` | same shape, every field optional; `sky: "procedural" \| "hdri"`, `hdri.path` loads a file | `environment.get` result |
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
@@ -493,7 +532,7 @@ values. Unknown fields are errors (they name the known fields).
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
 | `sim.play` / `sim.stop` | — | `{playing}` |
-| `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}` |
+| `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}`; `scene.load` adds `warnings:[string]` when the file names assets outside the project (`mesh.gltf` / `model_node.gltf` that climb out with `..`, are absolute elsewhere or reach out through a symlink): each names the entity and the field, and that entity loads without the mesh / model node (#363). A referenced glTF that fails to load (e.g. its own buffer or image URI leads out of the project) is reported the same way for each entity using it |
 | `nav.bake` | — | `{polygons}` |
 
 Sun convention (same as the editor's Renderer panel): the light's travel
@@ -529,6 +568,98 @@ screenshot, clouds, glTF spawn, play/stop, save/load, nav bake, and the
 debugging services: log, clock, physics world, navmesh) return
 `unavailable` when the engine runs without it (e.g. in tests).
 
+## Entity queries (A14.2)
+
+`scene.query` finds entities by component set, field values and position
+(issue #326). The language lives in `engine/scene/scene_query.hpp` and is
+shared with Lua's `scene.query(spec)`, which returns the matching entities
+(and, when a predicate looks misspelt, the warnings as a second value).
+Every filter is optional; all given filters must hold.
+
+| Key | Meaning |
+|---|---|
+| `all` / `any` / `none` | Component names (as `scene.components` lists them): all present / at least one / none present (at most 32 each). |
+| `name` / `name_contains` | Exact name / case-sensitive substring. |
+| `where` | Array of predicates, all of which hold (below). |
+| `near` | `{point: [x,y,z], radius}`: world position inside the sphere. |
+| `box` | `{min, max}`: world position inside the axis-aligned box (bounds inclusive). |
+| `sort` | `"id"` (default), `"name"` or `"distance"` (needs `near`). Ties fall back to the id. |
+| `cursor`, `limit` | Keyset paging: `limit` 1..1000 (default 100). The reply's `next_cursor` (null on the last page) is the next page's `cursor`, with the same query. It continues strictly after the last entity returned, in (sort key, id) order, so entities added or removed between pages never make a page skip or repeat one. A changed entity can move across the cursor: one renamed or moved past it shows up later, or not again. The cursor is opaque, and it fails with a different `sort`. |
+| `offset` | Positional paging (`next_offset` in the reply). Not with `cursor`. An entity added or removed between pages shifts what later pages hold, so entities can be skipped or repeated. Prefer `cursor`. |
+| `fields` | Up to 32 values to return per entity: a component (`"health"`) or a path in one (`"transform.position.y"`); `values` maps each to its value, or null when absent. |
+| `components` | `true` adds each entity's component names. |
+
+A predicate is a small JSON tree (at most 64 nodes, nested at most 8 deep):
+
+- `{component, field?, op, value?}` compares one field of one component.
+  `field` is a dotted path into the component's JSON as `scene.get` shows it:
+  object keys, array indices, or `x` / `y` / `z` / `w` for indices 0..3. No
+  `field` means the whole component. `op` is `eq`, `ne`, `lt`, `le`, `gt`,
+  `ge` (numbers, or strings in byte order), `in` (`value` is an array of at most
+  256), `contains` (substring of a string field, an element of an array field,
+  or a key of an object field) or `exists` (no `value`; the field is present
+  and not null). An integer field (entity ids, counts) compares exactly with
+  any number; a float field compares with float precision (`0.1` equals the
+  stored `0.1f`). Arrays and objects compare deeply. A field whose type
+  cannot be compared with `value` (a string against a number, `lt` on an
+  array, `contains` on a number) is `invalid_params`. The message names the
+  predicate, the entity and both types. A null field just does not match. An entity without the component
+  or without the field fails the predicate, so `{not: …}` of it matches
+  entities that lack it.
+- `{and: [...]}`, `{or: [...]}`, `{not: {...}}` combine predicates.
+
+World positions are exact (local transforms composed up the parent chain),
+so edits made this frame are seen. Evaluation walks the smallest entt pool
+among `transform` and the components every match must carry (`all`, and
+leaves at the top level of `where`); `scanned` reports how many entities were
+examined. `warnings` names leaves whose `field` no examined entity with that
+component has (a likely misspelling). Every error names the parameter:
+`where[1].or[0].op: unknown operator 'gte' (known: eq, ne, …)`,
+`all[0]: unknown component 'lamp' (known: …)`.
+
+```json
+{"all": ["unit"],
+ "where": [{"component": "health", "field": "hp", "op": "lt", "value": 10},
+           {"or": [{"component": "team", "field": "side", "op": "eq", "value": "red"},
+                   {"not": {"component": "ai", "op": "exists"}}]}],
+ "near": {"point": [0, 0, 0], "radius": 50}, "sort": "distance", "limit": 20,
+ "fields": ["health.hp", "transform.position"]}
+```
+
+## Animation (A14.1)
+
+`animation.pose` reads a skinned model's skeleton as the animation system
+last posed it (issue #333), so a model can check an animation without a
+screenshot.
+
+| Method | Params | Result |
+|---|---|---|
+| `animation.pose` | `{entity, joints?: [names] (at most 256), space?: "world" \| "local"}` | `{entity, space, skins:[{entity, name, joint_count, posed, joints:[{index, name, parent, position, rotation, quaternion, scale}]}], truncated?}` |
+
+- `entity` is a model root (the entity with the `animator`) or one skinned
+  mesh; every skinned mesh in its subtree is reported (at most 32).
+- Joints come in skeleton order. `parent` is the parent joint's index, or -1
+  for a root.
+- In `"local"` space a joint is relative to its parent joint, and a root
+  joint is relative to the model's frame: the skinned entity's
+  `Transform.world` times its import offset (`SkinnedMesh::root_transform`),
+  the frame the animation system poses it in. Armature nodes above the root
+  joint are therefore part of the root's local transform.
+- `rotation` is Euler degrees in the transform component's convention
+  (YXZ); `quaternion` is the same rotation as `[x, y, z, w]`.
+- `posed: false` (with no joints) means the animation system has not posed
+  that skin yet.
+- `joints` names are deduplicated. A name that no skin in the subtree has is
+  `invalid_params`; the message names each skin with a sample of its joints.
+  Names are checked against the skeletons before anything is collected, so
+  the joint budget never turns into a false unknown-name error. An entity
+  without a skinned mesh below it is `invalid_params` too.
+- At most 4096 joints come back per call. Past that, `truncated: true` is set
+  on the reply and on each skin that was cut short (query that skin alone).
+- Scripts read the same data with `e:joint(name, space?)`
+  ([scripting.md](scripting.md#skeleton)); the shared helper is
+  `engine/scene/skeleton_pose.hpp`.
+
 ## Debugging methods (ROADMAP A5)
 
 Methods that let a model diagnose a running game. Contract first: the
@@ -537,7 +668,8 @@ engine (`src/remote/world/debug_*.cpp`, services wired by
 
 | Method | Params | Result |
 |---|---|---|
-| `debug.log` | `{since_seq?, level?, category?, contains?, limit?=100}` (limit 1..1000) | `{lines:[{seq, t, level, category, message}], cursor, more, missed, oldest_seq, capacity}` |
+| `debug.log` | `{since_seq?, level?, category?, contains?, entity?, limit?=100}` (limit 1..1000) | `{lines:[{seq, t, level, category, message, entity?}], cursor, more, missed, oldest_seq, capacity}` |
+| `debug.trace` | `{entity, since?:{log?, scene?, physics?}, sources?:["log"\|"scene"\|"physics"], max?=200}` (max 1..2000) | `{entity, name?, destroyed?, timeline:[{source, seq, t, kind, ...}], cursors:{log, scene, physics}, dropped:{...}, more}` |
 | `debug.stats` | — | `{frame, frame_time_ms:{last, avg, worst, samples}, fps, draws, memory:{resident_bytes}, resolution:{render:[w,h], output:[w,h], render_scale}, entities, physics:{bodies, active_bodies, characters}, nav:{agents, moving, failed, navmesh_polygons}, sim:<clock>, log:{last_seq, warnings, errors, last_error_seq}}` |
 | `debug.pause` / `debug.resume` | — | `<clock>` |
 | `debug.step` *(deferred)* | `{frames?=1, dt?=1/60}` (frames 1..10000, dt in [0.0001, 1/15] s) | `<clock>` once the steps have run |
@@ -617,6 +749,23 @@ sim_time_s}`. `engine.info` also reports `paused`.
   the snapped start; `partial` means the target is unreachable and the path
   ends at the closest reachable point. No baked navmesh is `unavailable`
   (call `nav.bake`); an end off the mesh is `failed`.
+- **Entity-tagged log lines** (A14.2, #330): a script's `print` / `log`
+  output and the error that stops it carry the instance's entity
+  (`LogLine::entity`), which `debug.log` reports as `entity` and filters
+  with `entity` (an id, also of a destroyed entity, or a live name).
+- **Trace** merges one entity's story into a timeline, in recording order:
+  - its tagged log lines (`source: "log"`, `{level, category, message}`);
+  - its scene events (`source: "scene"`: `component_changed`, `bt_status`,
+    `script_error`, `entity_created` / `entity_destroyed`);
+  - its physics events (`source: "physics"`: contacts and triggers, either
+    side).
+  Each entry also has `source`, its `seq` in that source, and `t`, seconds
+  on the log ring's clock: events are stamped with it when pushed
+  (`Event::log_time_s`), so the three merge in order. Each source has its
+  own cursor; pass `cursors` back as `since` to read only what is new.
+  `max` keeps the oldest entries, with each cursor stopping at its last
+  kept entry. `dropped` counts entries a ring overwrote before the read.
+  An id traces a destroyed entity too (`destroyed: true`).
 
 ### Snapshots and diffs (A14.2)
 
@@ -687,6 +836,7 @@ Settings groups (the renderer implements exactly these):
 | `ao` | GTAO: `enabled`, `radius` [0.05, 10] m, `strength` [0.5, 5], `falloff_range` [0, 1], `sample_distribution_power` [1, 4], `thin_occluder_compensation` [0, 0.7], `depth_mip_offset` [0, 8], `slices` integer [1, 9], `steps_per_slice` integer [1, 8], `denoise_passes` integer [0, 3], `denoise_blur_beta` [0.1, 10], `bent_normals`, `specular_occlusion`, `multi_bounce` |
 | `contact_shadows` | `enabled`, `length` [0.01, 4] m, `steps` integer [2, 64], `thickness` [0.01, 4] m, `intensity` [0, 1] |
 | `ibl` | `intensity` [0, 4] — scales image-based ambient light and reflections |
+| `gi` | diffuse global illumination (ROADMAP R15.1: a DDGI-style probe volume around the camera, traced through a voxel scene; specular stays with `ibl` / `ssr`): `enabled` (default off), `probe_spacing_m` [0.25, 8] m, `probes_xz` integer [4, 32] and `probes_y` integer [2, 16] (the volume is counts × spacing, centred on the camera; outside it the IBL / flat ambient lights), `cascades` integer [1, 3] (each further volume doubles the spacing and the extent: 24, 48 and 96 m across at the defaults; the finest covering a point lights it), `rays_per_probe` integer [32, 256] (cost grows with probes × rays × cascades), `hysteresis` [0.5, 0.995] (history kept per frame), `update_period` integer [1, 8] (default 4: each frame traces and blends 1/N of the probes, round robin, with hysteresis^N per update so the light follows changes as fast; probes scrolling in update at once), `intensity` [0, 4], `normal_bias` / `view_bias` [0, 1] probe spacings (DDGI's surface bias: more = less leaking through thin walls, less contact), `relocation` (move probes out of walls), `classification` (switch off probes inside geometry or with nothing near). Where it covers a point, its indirect light replaces the IBL / flat ambient's diffuse irradiance, and the environment's specular reflection is scaled by the cache's irradiance over the IBL's (environment-map normalisation, at most 1: rooms do not reflect the open sky; screen-space reflections are unaffected); GTAO still darkens contact detail below the probe spacing. Per-pass GPU times: `profile_capture` zones `gi_voxelize`, `gi_voxel_resolve`, `gi_probe_trace`, `gi_probe_relocate`, `gi_probe_blend_irradiance`, `gi_probe_blend_visibility` (the cache lookup itself is part of `lighting`) |
 | `clouds` | as `environment.*`: `enabled`, `coverage` [0, 1], `density` [0, 128] /km, `bottom_km` [0.2, 15], `thickness_km` [0.2, 10], `size_km` [1, 80], `detail` [0, 1], `wind_speed` [0, 100] m/s, `wind_dir_deg` [-180, 180], `shadows` (with weather: clouds shadow the sun on the ground). While the scene has a weather, its `cloud_cover` replaces `coverage` and its wind drives the drift |
 | `ocean` | how the scene's FFT ocean is drawn (R16.1; its sea state is the `ocean` component): `enabled`, `reflections` (screen-space reflections of the scene on the water; off = sky only), `view_distance_m` [500, 100000] (the farthest water drawn), `grid_m` [0.05, 4] (finest vertex spacing near the camera) |
 | `night_sky` | `stars` (the bright star catalogue over the world clock's sky; needs an enabled world clock and the atmosphere sky), `scintillation` [0, 4] (twinkle strength, growing toward the horizon; 0 = steady) |
@@ -1235,7 +1385,8 @@ hint to call `sim.play`. Entities are ids or unique names.
 
 | Method | Params | Result |
 |---|---|---|
-| `events.poll` | `{stream?="physics"\|"scene", since?=0, max?=200 (1..2000), kinds?:[<kind>, ...], entity?}`; physics kinds `contact_added\|contact_removed\|trigger_enter\|trigger_exit`, scene kinds (A11.2) `entity_created\|entity_destroyed\|component_changed\|scene_changed\|scene_loaded\|selection_changed\|script_changed\|shader_changed` | `{events:[{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?}], cursor, more, dropped, oldest_seq, last_seq, capacity, stream, run}` |
+| `events.poll` | `{stream?="physics"\|"scene", since?=0, max?=200 (1..2000), kinds?:[<kind>, ...], entity?}`; physics kinds `contact_added\|contact_removed\|trigger_enter\|trigger_exit`, scene kinds (A11.2) `entity_created\|entity_destroyed\|component_changed\|scene_changed\|scene_loaded\|selection_changed\|script_changed\|shader_changed` and gameplay kinds (A14.2) `script_error\|play_started\|play_stopped\|sim_paused\|sim_resumed\|bt_status` | `{events:[{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?, log_seq?, status?}], cursor, more, dropped, oldest_seq, last_seq, capacity, stream, run}` |
+| `physics.contacts` | `{entity}` | `{entity, contacts:[{kind:"contact"\|"trigger", entity, name?, point, normal, age_s, sleeping}], total, truncated?}` |
 | `physics.get` | `{entity}` | body: `{entity, name, kind:"body", motion_type, layer, sensor, sleeping, mass, linear_velocity, angular_velocity (deg/s), speed, position, friction, restitution, gravity_factor, linear_damping, angular_damping}`; character: `{kind:"character", position, velocity, on_ground, move, speed, layer}` |
 | `physics.set` | `{entity, linear_velocity?, angular_velocity? (deg/s), motion_type?, gravity_factor? [-10,10], friction? [0,10], restitution? [0,1], linear_damping? [0,100], angular_damping? [0,100], wake?}` | the body as `physics.get`, or `{entity, rebuilt:true, motion_type}` when the change rebuilds it |
 | `physics.apply` | `{entity, impulse \| force \| angular_impulse \| torque, at_point?, duration_s? (force/torque, 0.0001..10, default 1/60)}` | the body as `physics.get` plus `applied` (and `duration_s`) |
@@ -1308,8 +1459,28 @@ hint to call `sim.play`. Entities are ids or unique names.
   edit scene) replaces the frame's entity events. `selection_changed` has
   the editor selection as `entity_a` (null: none). `script_changed` and
   `shader_changed` follow `script.*` / `shader.*` writes and deletions.
+  **Gameplay events** (A14.2, #330) are never coalesced. At most 512 per
+  frame; the rest count as `dropped`.
+  - `script_error`: `entity_a`'s script stopped; `log_seq` is the
+    `debug.log` line with the error.
+  - `play_started` / `play_stopped` and `sim_paused` / `sim_resumed`:
+    noted when the state changes, whoever changed it (remote, editor,
+    script).
+  - `bt_status`: `entity_a`'s behaviour-tree root changed `status`
+    (`success`, `failure`, `running`). Changes only, not every tick.
   `time_s` of scene events is engine run time. quat-mcp turns these events
   into MCP resource updates.
+- **Contacts now.** `physics.contacts {entity}` lists the contacts going
+  on now that involve the entity's bodies, from the contact tracking behind
+  the contact events (`PhysicsWorld::contacts_of`). Each has:
+  - the other side (`entity` null for unowned static geometry such as
+    terrain);
+  - where it began (`point`, `normal` from this entity towards the other);
+  - its `age_s` in simulated seconds;
+  - `sleeping`, when a body fell asleep while touching (the contact holds).
+  It returns at most 256, oldest first, with `total` (all of them) and
+  `truncated` past that. It is play mode only
+  (`unavailable` otherwise).
 - **Bodies.** `physics.*` resolve the entity's `RigidBody`. An entity
   with only a `character` is pointed to `character.move` (`physics.get`
   reads characters). One without a body is told to add `collider` +
@@ -1363,7 +1534,7 @@ table.
 | Method | Params | Result |
 |---|---|---|
 | `project.info` | — | `{open, host_target, root?, game?, executable?, build?}` — `game` is `game.json` (defaults written out); `open:false` comes with a `reason` |
-| `project.build` | `{target?, output?="dist", config?="shipping", smoke_test?=false}` | `{job, state:"running", target, config, output}` |
+| `project.build` | `{target?, project?, output?="dist", config?="shipping", smoke_test?=false}` | `{job, state:"running", target, config, output, project}` |
 | `project.build_status` | `{log_lines?=40}` (0..1000) | `{job, state, progress, step, steps, step_name, package?, folder?, error?, elapsed_s, log:[lines]}` |
 
 - `target` is `linux-x64`, `windows-x64` or `macos-arm64`; anything but the
@@ -1378,9 +1549,79 @@ table.
 - `state` is `idle`, `running`, `succeeded`, `failed` or `cancelled`;
   `package` / `folder` are relative to the game project. A build while one
   runs fails (`failed`, naming the running job).
-- Without a game project open, `project.build` fails; a build without the
-  `quat-pack` / `quat-player` executables next to the engine (or
-  `QUAT_PACK` / `QUAT_PLAYER`) fails with the path it looked at.
+- Without a game project open, `project.build` needs `project`: a game
+  folder under the project root (e.g. `"games/coin-collector"`). It is
+  loaded and checked as the player loads it (`invalid_params` naming the
+  problem). While a game is open, `project` must be omitted or name that
+  game. A build without the `quat-pack` / `quat-player` executables next to
+  the engine (or `QUAT_PACK` / `QUAT_PLAYER`) fails with the path it looked
+  at.
+
+## Project authoring (A14.3)
+
+Issue #335: a game's own files, edited over remote. Every method validates
+the whole result before it writes. On an error, which names the field, the
+file stays as it was. Files are replaced atomically (written beside the
+target, then renamed over it).
+
+| Method | Params | Result |
+|---|---|---|
+| `input.define` | `{action?: {name, type, context?, bindings?, trigger?, modifiers?, press_point?}, context?: {name, active?, exclusive?, consume?}}` | `{action?: {name, replaced}, context?: {name, replaced}, file, actions, contexts}` |
+| `input.remove` | `{action?: name, context?: name}` | `{removed_action?, removed_context?, file, actions, contexts}` |
+| `project.set` | a JSON merge patch of `game.json`'s fields (`null` removes an optional one) | `{game, changed:[keys]}` |
+| `asset.read_text` | `{path}` (under `assets/data/`) | `{path, bytes, text}` |
+| `asset.write_text` | `{path, text}` (under `assets/data/`) | `{path, bytes, created}` |
+
+- **Where writes go (all four editing methods):**
+  - Into the open game's folder only. With no game open (`QUAT_GAME`
+    unset), `input.define`, `input.remove`, `project.set` and
+    `asset.write_text` fail with `failed` instead of writing into the
+    engine's own data root. `asset.read_text` still reads.
+  - Every write goes through `core::write_file_durably`: a fresh temporary
+    created with `O_EXCL` (a planted file or symlink at a temporary name
+    is never followed), fsync, rename, directory fsync. A crash leaves the
+    old file or the new one, never a mix.
+- **`input.define` / `input.remove`**
+  - **What they edit:** the project's `assets/input/actions.json`, in the
+    format [input.md](input.md) describes. An entry with an existing name
+    is replaced.
+  - **Validation:** the edited file is parsed as an action map, then merged
+    over the engine's default map as the application loads it.
+  - **On success:** the file is rewritten in canonical form, and the live
+    `Actions` switches to the merged map (`set_map`). Players' rebinds of
+    actions that still exist are kept; injections and the context stack
+    reset.
+  - **Errors:** a context still used by an action cannot be removed.
+    Removing an engine default (not in the file) is `invalid_params` saying
+    so.
+- **`project.set`**
+  - **Validation:** the patch is merged into the open project's canonical
+    `game.json`, parsed with `parse_game_project`, then checked with
+    `check_game_project`, the loader's on-disk checks: the engine range,
+    and the start scene, icon, mcp folder and content roots under the
+    game's root.
+  - **Canonical rewrite:** `game.json` is rewritten from the parsed
+    project (`game_project_json`), with two-space indents and keys in alphabetical
+    order. The file's own formatting, key order and any unknown keys
+    are not kept, which is why the quat-mcp tool asks first.
+  - **On success:** the file is written and the application adopts the
+    project (`services.game_project_updated`).
+    - At once: `project.info`, `project.build` (packaging reads `name`,
+      `id`, `version`, `icon`, `content`, `modules`, `engine`) and later
+      `project.set` calls.
+    - On the next start: `window` (title, size, mode), `start_scene`,
+      `debug_free_camera`, `modules` (native modules load at startup),
+      `mcp` and `icon` (the window icon). The running engine keeps what
+      it started with.
+  - **Errors:** `format` cannot be set.
+- **`asset.read_text` / `asset.write_text`**
+  - **Scope:** text data files under `assets/data/` only (`.json`, `.txt`,
+    `.csv`, `.md`; at most 1 MiB). The path is confined to the project root
+    first, symlinks included. The `assets/data/` check then runs on the
+    resolved path, so a data file or folder that is a symlink to elsewhere
+    in the project (`assets/scripts`, say) is refused.
+  - **Validation:** a `.json` file must parse.
+  - **Writing:** missing folders are created.
 
 ## World clock (ROADMAP R22.1)
 
@@ -1595,6 +1836,52 @@ samples the longest waves, by default leaving out the centimetre cascade).
 | `ocean.get` | `{}` | ocean fields + `in_scene`, `entity`, `sea_level`, `time_s` (the wave clock; repeats every 256 s), `effective_wind_speed`, `effective_wind_dir_deg`, `significant_height_m`, `peak_period_s` |
 | `ocean.set` | any ocean field, plus `sea_level` (world y) | `ocean.get` result; creates the ocean; all or nothing |
 | `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
+
+## Crash reports (ROADMAP A14.2)
+
+When the engine dies of a fatal signal (POSIX: `SIGSEGV`, `SIGBUS`, `SIGILL`,
+`SIGFPE`, `SIGABRT`, `SIGTRAP`) or an unhandled structured exception
+(Windows), its crash handler (`engine/core/crash_report.hpp`, issue #329)
+writes a plain-text report before the process ends. quat-mcp's
+`debug_last_crash` reads the report from disk, with no engine running.
+
+- **Where:** `<project>/logs/crashes/crash-<unix seconds>-<pid>.txt`.
+  `QUAT_CRASH_DIR` overrides the directory (quat-mcp honours the same
+  variable), and `QUAT_NO_CRASH_HANDLER=1` installs no handler, for
+  debuggers. Starting the engine keeps the newest 10 reports. The editor and
+  the player install the handler first thing in `Application::run`.
+- **Format:** line-oriented. Unknown header keys may be added later.
+
+  ```
+  quat-3d crash report
+  time: <unix seconds>
+  pid: <pid>
+  build: quat3d <version> <compiler> <release|debug>
+  signal: SIGSEGV (11)            (POSIX)  |  exception: EXCEPTION_ACCESS_VIOLATION (0xc0000005)  (Windows)
+  address: 0x...                  (the faulting address)
+  thread: <id>
+  --- stack ---
+  <one frame per line, innermost first; the handler's own frames come first>
+  --- log (last N lines) ---
+  [category][level] message      (at most 48 lines, each cut at 240 bytes)
+  --- end ---
+  ```
+
+  A report without `--- end ---` is one the handler could not finish.
+- **How:**
+  - On POSIX, `sigaction` handlers run on an alternate signal stack, so a
+    stack overflow on the main thread still reports. They write with
+    `open`/`write`, take the stack with `backtrace` / `backtrace_symbols_fd`
+    (function names where the binary exports them, else `module(+offset)`),
+    then restore the default action and re-raise, so the exit status and
+    core dumps are unchanged.
+  - On Windows, an unhandled-exception filter walks the faulting context
+    with dbghelp (`module!symbol+offset`). A `SIGABRT` handler covers
+    `abort()` and failed asserts. The CRT abort dialog and Windows Error
+    Reporting are turned off so an unattended engine dies at once.
+- **Log tail:** `log_ring()` feeds every line into a fixed, lock-free tail
+  that the handler copies without the ring's mutex. A line being rewritten
+  at the moment of the crash is skipped, never torn.
 
 ## Errors
 

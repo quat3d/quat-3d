@@ -501,6 +501,8 @@ bool FrameRenderer::record(const FrameInputs& in) {
     tuning.reflection_pre_exposure = previous_pre_exposure_;
     tuning.skyview_radius_km = atmosphere_ ? atmosphere_->skyview_radius_km() : 0.0F;
     tuning.standing_water = standing_water; // R14.1
+    // R15.1: indirect diffuse light from the probe volume (frame_gi.cpp).
+    tuning.gi = add_gi(graph, in, fs, cam.position, clustered, ibl_views, tuning);
     auto hdr = fr.lighting.add_to_graph(graph, *gbuffer, render_extent, fs.light,
                                         fs.jittered_inv_vp, cam.position, occlusion, clustered,
                                         /*enable_sky=*/true, ibl_views, atmos_skyview(),

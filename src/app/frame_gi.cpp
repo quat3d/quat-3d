@@ -1,0 +1,124 @@
+// FrameRenderer's diffuse global illumination (ROADMAP R15.1, tier 0): the
+// radiance cache (a probe volume around the camera) filled by the voxel
+// tracer, declared after the light culling and before the lighting pass,
+// which reads the cache's indirect diffuse light. The `gi` render settings
+// group drives it; off (the default), nothing is recorded.
+
+#include "app/frame_renderer.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <utility>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "engine/core/profile.hpp"
+#include "engine/renderer/terrain_pass.hpp"
+#include "engine/scene/instanced_mesh.hpp"
+#include "engine/rhi/device.hpp"
+
+namespace quat::app {
+
+namespace {
+
+// Terrain tiles the voxel scene and the far terrain march read at most, and
+// how far around the volume they are gathered (the march reaches 600 m).
+constexpr std::size_t k_gi_terrain_tiles = 16;
+constexpr float       k_gi_terrain_reach_m = 600.0F;
+
+} // namespace
+
+void FrameRenderer::create_gi(engine::rhi::PipelineCache& pipeline_cache,
+                              const std::string& shader_dir) {
+    auto probes = engine::renderer::ProbeVolume::create(*device_, *allocator_, pipeline_cache,
+                                                        shader_dir, k_frames_in_flight);
+    if (!probes) {
+        std::fprintf(stderr, "[warn] global illumination unavailable: %s\n",
+                     probes.error().message.c_str());
+        return;
+    }
+    auto tracer = engine::renderer::VoxelTracer::create(*device_, *allocator_, pipeline_cache,
+                                                        shader_dir, k_frames_in_flight);
+    if (!tracer) {
+        std::fprintf(stderr, "[warn] global illumination unavailable: %s\n",
+                     tracer.error().message.c_str());
+        return;
+    }
+    gi_probes_.emplace(std::move(*probes));
+    gi_tracer_ = std::move(*tracer);
+}
+
+engine::renderer::RadianceCacheView
+FrameRenderer::add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, const FrameScene& fs,
+                      const glm::vec3& camera, const engine::renderer::ClusteredLights& lights,
+                      const engine::renderer::IblViewSet& ibl,
+                      const engine::renderer::LightingTuning& tuning) {
+    const engine::renderer::GiSettings& settings = settings_.gi;
+    if (!gi_probes_ || !gi_tracer_ || !settings.enabled) {
+        // Keep the probes' history from going stale while off: the next
+        // enable restarts them.
+        if (gi_probes_) {
+            (void)gi_probes_->update(graph, frame_, settings, *gi_tracer_, {}, 0);
+        }
+        return {};
+    }
+    QUAT_ZONE_N("frame_gi");
+    const engine::renderer::ProbeCascade& cascade = gi_probes_->place(settings, camera);
+
+    // The voxel scene: the frame's opaque entity draws (unculled; the
+    // signature skips the re-voxelisation while nothing changed) and the
+    // terrain tiles around the volume.
+    // The coarsest level's voxel volume (the widest) bounds what is gathered.
+    const engine::renderer::VoxelVolume v = engine::renderer::voxel_volume_for(
+        cascade.levels[static_cast<std::size_t>(cascade.count - 1)]);
+    const glm::vec3 half = glm::vec3(v.dims) * (0.5F * v.voxel_size);
+    const glm::vec3 centre = v.min_corner() + half;
+    engine::renderer::InstancedDrawList draws = engine::renderer::batch_draws(fs.draws);
+    if (in.registry != nullptr) {
+        // InstancedMesh placements culled against that volume (the camera's
+        // list is frustum-culled: what is behind the camera still bounces).
+        const glm::vec3 lo = centre - half;
+        const glm::vec3 hi = centre + half;
+        const glm::mat4 box = glm::ortho(lo.x, hi.x, lo.y, hi.y, -hi.z, -lo.z);
+        (void)engine::scene::append_instanced_draws(*in.registry, box,
+                                                    engine::scene::InstancedPass::opaque, draws);
+    }
+    engine::renderer::VoxelSceneInputs scene;
+    scene.draws = &draws;
+    std::vector<engine::renderer::TerrainHeightTile> tiles;
+    if (in.terrain != nullptr) {
+        tiles = in.terrain->height_tiles(glm::vec2(centre.x, centre.z),
+                                         std::sqrt(half.x * half.x + half.z * half.z) +
+                                             k_gi_terrain_reach_m,
+                                         in.terrain_anchor, k_gi_terrain_tiles);
+        scene.terrain = tiles;
+    }
+    if (auto r = gi_tracer_->prepare(graph, frame_, cascade, scene); !r) {
+        std::fprintf(stderr, "[warn] gi voxel scene: %s\n", r.error().message.c_str());
+        return {};
+    }
+
+    // The light the lighting pass shades with, for the probes' ray hits.
+    engine::renderer::GiLighting light;
+    light.sun_to = glm::normalize(glm::vec3(fs.light.direction));
+    light.sun_radiance = glm::vec3(fs.light.color) * fs.light.color.w;
+    light.ambient = glm::vec3(fs.light.ambient);
+    light.ibl_intensity = tuning.ibl_intensity;
+    light.ibl = ibl;
+    const bool atmosphere = atmosphere_ && atmosphere_->skyview_view() != VK_NULL_HANDLE &&
+                            atmosphere_->transmittance_view() != VK_NULL_HANDLE;
+    light.sky_mode = tuning.environment != VK_NULL_HANDLE ? 3 : atmosphere ? 2 : 1;
+    light.transmittance = atmosphere ? atmosphere_->transmittance_view() : VK_NULL_HANDLE;
+    light.lights = lights;
+    auto view = gi_probes_->update(graph, frame_, settings, *gi_tracer_, light,
+                                   static_cast<std::uint32_t>(fs.frame_number), gi_reset_);
+    gi_reset_ = false;
+    if (!view) {
+        std::fprintf(stderr, "[warn] gi probe volume: %s\n", view.error().message.c_str());
+        return {};
+    }
+    return *view;
+}
+
+} // namespace quat::app

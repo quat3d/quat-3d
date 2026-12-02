@@ -8,6 +8,8 @@
 #include <cmath>
 #include <thread>
 
+#include "engine/core/crash_report.hpp"
+
 namespace engine::renderer::cloud_noise {
 
 namespace {
@@ -43,18 +45,19 @@ template <typename Fn> void parallel_slices(std::uint32_t count, Fn fn) {
     threads.reserve(workers);
     for (std::uint32_t w = 0; w < workers; ++w) {
         threads.emplace_back([w, workers, count, &fn] {
+            const core::CrashThreadScope crash_stack; // a fault here still reports
             for (std::uint32_t z = w; z < count; z += workers) fn(z);
         });
     }
     for (std::thread& t : threads) t.join();
 }
 
-[[nodiscard]] glm::u8vec4 quantise(glm::vec4 v) {
-    return {to_unorm8(v.x), to_unorm8(v.y), to_unorm8(v.z), to_unorm8(v.w)};
+[[nodiscard]] Texel quantise(glm::vec4 v) {
+    return {to_unorm16(v.x), to_unorm16(v.y), to_unorm16(v.z), to_unorm16(v.w)};
 }
 
-[[nodiscard]] glm::vec4 texel(const std::vector<glm::u8vec4>& t, std::size_t i) {
-    return glm::vec4(t[i]) * (1.0F / 255.0F);
+[[nodiscard]] glm::vec4 texel(const std::vector<Texel>& t, std::size_t i) {
+    return glm::vec4(t[i]) * (1.0F / k_texel_max);
 }
 
 // Rounds filter weights to `bits` fractional bits (0: exact), as a device
@@ -183,14 +186,14 @@ glm::vec4 weather_noise(glm::vec2 uv) {
             perlin_fbm(p, 3, 3, k_seed_weather + 3U), 1.0F};
 }
 
-std::uint8_t to_unorm8(float v) {
-    return static_cast<std::uint8_t>(std::lround(saturate(v) * 255.0F));
+std::uint16_t to_unorm16(float v) {
+    return static_cast<std::uint16_t>(std::lround(saturate(v) * k_texel_max));
 }
 
 Volumes bake_cpu(std::uint32_t base_only_slices) {
     Volumes out;
     const std::uint32_t b = k_base_size;
-    out.base.assign(static_cast<std::size_t>(b) * b * b, glm::u8vec4(0));
+    out.base.assign(static_cast<std::size_t>(b) * b * b, Texel(0));
     const std::uint32_t base_slices = base_only_slices > 0 ? std::min(base_only_slices, b) : b;
     parallel_slices(base_slices, [&](std::uint32_t z) {
         for (std::uint32_t y = 0; y < b; ++y) {
@@ -202,7 +205,7 @@ Volumes bake_cpu(std::uint32_t base_only_slices) {
     });
     if (base_only_slices > 0) return out;
     const std::uint32_t d = k_detail_size;
-    out.detail.assign(static_cast<std::size_t>(d) * d * d, glm::u8vec4(0));
+    out.detail.assign(static_cast<std::size_t>(d) * d * d, Texel(0));
     parallel_slices(d, [&](std::uint32_t z) {
         for (std::uint32_t y = 0; y < d; ++y) {
             for (std::uint32_t x = 0; x < d; ++x) {
@@ -213,13 +216,13 @@ Volumes bake_cpu(std::uint32_t base_only_slices) {
         }
     });
     out.detail_mips.clear();
-    const std::vector<glm::u8vec4>* level = &out.detail;
+    const std::vector<Texel>* level = &out.detail;
     for (std::uint32_t i = 1; i < k_detail_mips; ++i) {
         out.detail_mips.push_back(downsample_volume(*level, k_detail_size >> (i - 1)));
         level = &out.detail_mips.back();
     }
     const std::uint32_t c = k_curl_size;
-    out.curl.assign(static_cast<std::size_t>(c) * c, glm::u8vec4(0));
+    out.curl.assign(static_cast<std::size_t>(c) * c, Texel(0));
     parallel_slices(c, [&](std::uint32_t y) {
         for (std::uint32_t x = 0; x < c; ++x) {
             const glm::vec2 uv = (glm::vec2(x, y) + 0.5F) / static_cast<float>(c);
@@ -228,7 +231,7 @@ Volumes bake_cpu(std::uint32_t base_only_slices) {
         }
     });
     const std::uint32_t w = k_weather_size;
-    out.weather.assign(static_cast<std::size_t>(w) * w, glm::u8vec4(0));
+    out.weather.assign(static_cast<std::size_t>(w) * w, Texel(0));
     parallel_slices(w, [&](std::uint32_t y) {
         for (std::uint32_t x = 0; x < w; ++x) {
             const glm::vec2 uv = (glm::vec2(x, y) + 0.5F) / static_cast<float>(w);
@@ -238,7 +241,7 @@ Volumes bake_cpu(std::uint32_t base_only_slices) {
     return out;
 }
 
-glm::vec4 sample3d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, glm::vec3 uvw,
+glm::vec4 sample3d(const std::vector<Texel>& texels, std::uint32_t size, glm::vec3 uvw,
                    std::uint32_t sub_texel_bits, float bias) {
     const glm::vec3 t = uvw * static_cast<float>(size) - 0.5F;
     const glm::vec3 fl = glm::floor(t);
@@ -257,7 +260,7 @@ glm::vec4 sample3d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, g
     return bias == 0.0F ? v : glm::clamp(v + bias, 0.0F, 1.0F);
 }
 
-glm::vec4 sample2d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, glm::vec2 uv,
+glm::vec4 sample2d(const std::vector<Texel>& texels, std::uint32_t size, glm::vec2 uv,
                    std::uint32_t sub_texel_bits, float bias) {
     const glm::vec2 t = uv * static_cast<float>(size) - 0.5F;
     const glm::vec2 fl = glm::floor(t);
@@ -273,12 +276,12 @@ glm::vec4 sample2d(const std::vector<glm::u8vec4>& texels, std::uint32_t size, g
     return bias == 0.0F ? v : glm::clamp(v + bias, 0.0F, 1.0F);
 }
 
-std::vector<glm::u8vec4> downsample_volume(const std::vector<glm::u8vec4>& texels,
+std::vector<Texel> downsample_volume(const std::vector<Texel>& texels,
                                            std::uint32_t size) {
     const std::uint32_t n = std::max(size / 2U, 1U);
-    std::vector<glm::u8vec4> out(static_cast<std::size_t>(n) * n * n);
+    std::vector<Texel> out(static_cast<std::size_t>(n) * n * n);
     const auto at = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) {
-        return glm::vec4(texels[(static_cast<std::size_t>(z) * size + y) * size + x]) / 255.0F;
+        return glm::vec4(texels[(static_cast<std::size_t>(z) * size + y) * size + x]) / k_texel_max;
     };
     for (std::uint32_t z = 0; z < n; ++z) {
         for (std::uint32_t y = 0; y < n; ++y) {
@@ -298,7 +301,7 @@ glm::vec4 sample_detail(const Volumes& v, glm::vec3 uvw, float lod) {
     const float max_lod = static_cast<float>(v.detail_mips.size());
     const float l = std::clamp(std::isfinite(lod) ? lod : 0.0F, 0.0F, max_lod);
     const auto level = [&](std::uint32_t i) {
-        const std::vector<glm::u8vec4>& t = i == 0 ? v.detail : v.detail_mips[i - 1];
+        const std::vector<Texel>& t = i == 0 ? v.detail : v.detail_mips[i - 1];
         return sample3d(t, k_detail_size >> i, uvw, v.sub_texel_bits, v.filter_bias);
     };
     const auto lo = static_cast<std::uint32_t>(std::floor(l));

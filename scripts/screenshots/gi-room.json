@@ -1,0 +1,21 @@
+{
+  "order": 2750,
+  "frames": 40,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_SCENE": "assets/scenes/gi_room.json"
+  },
+  "caption": "Global illumination (R15.1): a low sun through the skylight lights the red wall, whose bounced light tints the floor and the room red; corners the sky cannot see darken (probe volume + voxel tracer)",
+  "checks": [
+    {
+      "args": "--red-excess 0.10,0.72,0.28,0.85,10",
+      "why": "PR #285: the floor next to the red wall takes its bounced colour (the visual QA measured a neutral rgb(122,119,128) there)."
+    }
+  ],
+  "notes": [
+    "Global illumination (R15.1): a skylit room, red and green side walls;",
+    "a low sun lands on the red wall only, so all the red on the floor and",
+    "ceiling is bounced light. gi-room-off renders the same scene with GI off",
+    "(written to OUT_DIR from gi_room.json) for the comparison."
+  ]
+}

@@ -17,6 +17,7 @@
 #include "engine/asset/alpha_coverage.hpp"
 #include "engine/asset/image_decode.hpp"
 #include "engine/asset/ktx2_texture.hpp"
+#include "engine/core/crash_report.hpp"
 #include "scene/gltf/internal.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/core/profile.hpp"
@@ -69,6 +70,7 @@ extract_textures(const fastgltf::Asset& asset, const rhi::TextureCaps& caps,
     threads.reserve(workers);
     for (std::size_t t = 0; t < workers; ++t) {
         threads.emplace_back([&work, t] {
+            const core::CrashThreadScope crash_stack; // a fault here still reports
             const std::string name = "asset decode " + std::to_string(t);
             QUAT_THREAD_NAME(name.c_str());
             work();

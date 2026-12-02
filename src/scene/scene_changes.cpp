@@ -66,8 +66,17 @@ void SceneChangeLog::file_changed(core::EventKind kind) {
     if (kind == core::EventKind::shader_changed) shaders_ = true;
 }
 
+void SceneChangeLog::note(core::EventKind kind, std::uint32_t entity, std::uint64_t value) {
+    if (notes_.size() >= notes_per_frame) {
+        ++dropped_notes_;
+        return;
+    }
+    notes_.push_back(Note{kind, entity, value});
+}
+
 bool SceneChangeLog::empty() const {
-    return entities_.empty() && !loaded_ && !selection_dirty_ && !scripts_ && !shaders_;
+    return entities_.empty() && !loaded_ && !selection_dirty_ && !scripts_ && !shaders_ && notes_.empty() &&
+           dropped_notes_ == 0;
 }
 
 std::uint64_t SceneChangeLog::component_bit(std::string_view name) {
@@ -124,9 +133,13 @@ std::size_t SceneChangeLog::flush(core::EventRing& ring, double time_s,
     if (selection_dirty_) push(core::EventKind::selection_changed, selection_, 0);
     if (scripts_) push(core::EventKind::script_changed, core::Event::no_entity, 0);
     if (shaders_) push(core::EventKind::shader_changed, core::Event::no_entity, 0);
+    for (const Note& n : notes_) push(n.kind, n.entity, n.value);
+    if (dropped_notes_ > 0) ring.drop(dropped_notes_);
 
     entities_.clear();
     order_.clear();
+    notes_.clear();
+    dropped_notes_ = 0;
     loaded_ = selection_dirty_ = scripts_ = shaders_ = false;
     return pushed;
 }

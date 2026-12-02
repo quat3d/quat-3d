@@ -55,6 +55,11 @@ struct ComponentCodec {
     // Whether the entity carries the component (as the codec sees it: an
     // empty material override counts as absent). Required.
     std::function<bool(const entt::registry&, entt::entity)> has{};
+    // Optional: the entt pool holding (at least) every entity has() accepts,
+    // or nullptr while the pool does not exist. Queries (scene_query.hpp)
+    // walk the smallest such pool instead of every entity. typed_codec<T>
+    // sets T's pool whenever it also supplies has().
+    std::function<const entt::sparse_set*(const entt::registry&)> storage{};
     // Its JSON. Called only when has() is true. Required.
     std::function<nlohmann::json(const entt::registry&, entt::entity, const EncodeOptions&)> encode{};
     // Add or merge-update from JSON (see apply_component). Required when writable.
@@ -72,6 +77,11 @@ struct ComponentCodec {
     // Copies every instance in `from` onto the same entity in `to`: Play
     // copies the scene into its snapshot, Stop copies the snapshot back.
     std::function<void(const entt::registry& from, entt::registry& to)> snapshot{};
+    // As `snapshot`, but exact: session state included (the snapshot's
+    // resets are not applied). An atomic remote batch's rollback restores
+    // the scene with it, so a playing audio preview keeps playing
+    // (SnapshotMode::exact). add_copy_hooks fills it; unset, `snapshot` serves.
+    std::function<void(const entt::registry& from, entt::registry& to)> copy{};
     // Copies `source`'s component, when it has one, onto `copy` in the same
     // registry (the editor's Duplicate).
     std::function<void(entt::registry&, entt::entity source, entt::entity copy)> duplicate{};
@@ -176,6 +186,18 @@ void add_copy_hooks(ComponentCodec& codec, CopyResets<T> resets) {
             }
         }
     };
+    codec.copy = [prev = std::move(codec.copy), put](const entt::registry& from,
+                                                      entt::registry& to) {
+        if (prev) prev(from, to);
+        const auto view = from.view<const T>();
+        for (const entt::entity e : view) {
+            if constexpr (std::is_empty_v<T>) {
+                put(to, e, nullptr, nullptr);
+            } else {
+                put(to, e, &view.template get<const T>(e), nullptr);
+            }
+        }
+    };
     codec.duplicate = [prev = std::move(codec.duplicate), put, reset = resets.duplicate](
                           entt::registry& r, entt::entity source, entt::entity copy) {
         if (prev) prev(r, source, copy);
@@ -192,6 +214,11 @@ template <typename T>
 ComponentCodec typed_codec(ComponentCodec codec, CopyResets<T> resets) {
     if (!codec.has) {
         codec.has = [](const entt::registry& r, entt::entity e) { return r.all_of<T>(e); };
+        if (!codec.storage) {
+            codec.storage = [](const entt::registry& r) -> const entt::sparse_set* {
+                return r.storage<T>();
+            };
+        }
     }
     if (!codec.remove) {
         codec.remove = [](entt::registry& r, entt::entity e) { return r.remove<T>(e) > 0; };

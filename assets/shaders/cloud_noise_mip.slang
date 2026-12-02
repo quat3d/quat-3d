@@ -15,7 +15,7 @@ struct MipPush {
 [[vk::push_constant]] MipPush pc;
 
 Texture3D                        g_src; // level n (a single-level view)
-[format("rgba8")] RWTexture3D<float4> g_dst; // level n + 1
+[format("rgba16")] RWTexture3D<float4> g_dst; // level n + 1
 
 [shader("compute")]
 [numthreads(4, 4, 4)]

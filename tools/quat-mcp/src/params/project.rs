@@ -31,6 +31,11 @@ pub struct ProjectBuildParams {
     /// Target OS; must be the engine's own (see `project_info.host_target`). Omit for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<PackageTarget>,
+    /// Game folder to package, relative to the project root (e.g.
+    /// "games/coin-collector"). Only when no game project is open; omit to
+    /// package the open one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     /// Output folder, relative to the game project (default "dist").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,

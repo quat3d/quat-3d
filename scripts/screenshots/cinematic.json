@@ -1,0 +1,15 @@
+{
+  "order": 600,
+  "frames": 16,
+  "timeout": 900,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_WINDOW_SIZE": "960x540",
+    "QUAT_SCENE": "assets/scenes/cinematic_forest.json"
+  },
+  "caption": "Cinematic forest clearing at golden hour (CC0 Poly Haven assets), hero camera",
+  "assets": "assets/showcase/cinematic/assets.json",
+  "shard": 2
+}

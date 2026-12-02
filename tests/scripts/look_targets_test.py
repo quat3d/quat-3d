@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import look_target_schema as schema  # noqa: E402
+import screenshot_rows  # noqa: E402
 
 try:
     import numpy as np
@@ -179,10 +180,8 @@ class CommittedTargets(unittest.TestCase):
     """Every tests/looks/*.json is valid and names a scene of the CI table."""
 
     def scenes(self):
-        text = (ROOT / "scripts" / "ci-screenshots.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
-        table = text.split("SCENE_TABLE=(", 1)[1].split("\n)", 1)[0]
-        return {line.strip()[1:].split("|", 1)[0] for line in table.splitlines()
-                if line.strip().startswith('"')}
+        # The CI rows, one file each (scripts/screenshots/<scene>.json, #369).
+        return {row.name for row in screenshot_rows.load()}
 
     def test_every_target_is_valid_and_current(self):
         scenes = self.scenes()
@@ -190,7 +189,7 @@ class CommittedTargets(unittest.TestCase):
         self.assertGreater(len(targets), 30)
         for path in targets:
             target, _ = schema.load(path)
-            self.assertIn(target.scene, scenes, f"{path.name}: no such scene in ci-screenshots.sh")
+            self.assertIn(target.scene, scenes, f"{path.name}: no such scene in scripts/screenshots/")
             self.assertIsNotNone(target.reference, path.name)
 
     def test_every_scene_had_a_target_when_seeded(self):
@@ -298,7 +297,8 @@ class SpeckleCalibration(unittest.TestCase):
     """#310: the speckle metric separates the near cloud of terrain-materials
     at master daa7bfbe (speckled) from 1be5dab8 (before clouds v2), cropped
     from the published PNGs to the target's cloud_specks rect, and the
-    committed band passes today's render but not a worse one."""
+    committed band (#310 fixed by #316) passes the clean render and fails
+    master's specks with room to spare."""
 
     DATA = ROOT / "tests" / "scripts" / "data"
 
@@ -312,12 +312,12 @@ class SpeckleCalibration(unittest.TestCase):
         self.assertLess(clean, 0.0005)
         self.assertGreater(speckled, 20 * max(clean, 1e-4))
 
-    def test_committed_band_holds_today_and_catches_worse(self):
+    def test_committed_band_passes_clean_clouds_and_catches_specks(self):
         doc = json.loads((ROOT / "tests/looks/terrain-materials.json").read_text(encoding="utf-8"))
         band = doc["regions"]["cloud_specks"]["speckle"]["max"]
-        speckled = self.speckle("daa7bfbe")
-        self.assertLessEqual(speckled, band)
-        self.assertLess(band, speckled * 1.25)      # a third more specks fails
+        speckled, clean = self.speckle("daa7bfbe"), self.speckle("1be5dab8")
+        self.assertLessEqual(clean, band)
+        self.assertLess(band, speckled / 5)         # a fifth of #310's specks fails
         self.assertEqual(doc["regions"]["cloud_specks"]["rect"], [0.52, 0, 1, 0.45])
 
 

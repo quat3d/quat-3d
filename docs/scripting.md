@@ -167,6 +167,19 @@ calls on a destroyed entity raise an error, except `valid()`.
 
 Children follow their parent immediately.
 
+### Skeleton
+
+| Call | Notes |
+|---|---|
+| `e:joint(name, space?)` | Pose of the skeleton joint `name` in the skinned meshes under `e` (a model root or one skinned mesh), as the animation system last posed it: `{position, rotation, scale}` (`vec3`, `quat`, `vec3`). `space` is `"world"` (default) or `"local"` (relative to the parent joint; a root joint relative to the model's frame). `nil` before the first animation tick; an error when no skin under `e` has that joint. The first skin with the name wins. |
+
+```lua
+local foot = hero:joint("LeftFoot")
+if foot and foot.position.y > 0.05 then print("foot is off the ground") end
+```
+
+Remote tools read the same data with `animation.pose` (docs/remote-control.md).
+
 ### Components
 
 Every component of the engine's codec can be read and written as a Lua
@@ -228,6 +241,7 @@ collider with `sensor = true`.
 | `scene.find(name)` | The first entity with that exact name, or `nil`. Cache it in `on_start`. |
 | `scene.find_all(name)` | Array of every entity with that name. |
 | `scene.with_component(name)` | Array of every entity carrying that component. |
+| `scene.query(spec)` | Array of the entities matching a query: component sets, field predicates, `near` / `box` and `sort`, the language of the remote `scene.query` ([remote-control.md](remote-control.md#entity-queries-a142)). Up to 10 000 per call (`limit`, default 10 000; `offset` pages). A bad spec raises an error naming the parameter. |
 | `scene.spawn(spec)` | Create an entity. `spec` keys: `name`, `parent` (Entity), and any component (`transform` is local to the parent). Fails without leaving anything behind when a component is wrong. |
 | `scene.spawn_model(path, spec?)` | Instantiate a `.gltf` / `.glb` (path relative to the project root, e.g. `"assets/meshes/crate.glb"`); several root nodes are grouped under one entity. `spec` as for `spawn`. Returns the root, which carries the `animator` of an animated model (`root:get("animator").clips` lists its clips; `root:set("animator", {clip = "Run"})` switches every part of the model). |
 | `scene.clone(e)` | Copy `e` and its children (a prefab-style duplicate), as a sibling. Physics bodies, sounds and scripts of the copy start fresh. |

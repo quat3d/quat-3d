@@ -107,6 +107,13 @@ struct ProjectPath {
 [[nodiscard]] std::expected<GameProject, core::Error>
 load_game_project(const std::filesystem::path& project_root);
 
+// load_game_project's checks beyond parsing, for a project decoded elsewhere
+// (the remote project.set validates an edit before writing it): the engine
+// range against this engine's version, and every project_paths() entry on
+// disk under `project_root`.
+[[nodiscard]] std::expected<void, core::Error>
+check_game_project(const GameProject& project, const std::filesystem::path& project_root);
+
 // The project as game.json (canonical field order; defaults written out).
 [[nodiscard]] nlohmann::json game_project_json(const GameProject& project);
 

@@ -318,12 +318,14 @@ mod tests {
         for p in QuatServer::policy_rows().filter(|p| p.confirm.is_some()) {
             assert_eq!(p.effect, Effect::Destructive, "{}", p.name);
         }
-        // Whole-scene and file deletions ask, and so do imports from the web
+        // Whole-scene and file deletions ask, and so do imports from the web,
+        // and rewriting game.json in canonical form
         // (the licence and size); per-entity edits do not.
         assert_eq!(
             confirm,
             BTreeSet::from([
                 "asset_import",
+                "project_set",
                 "scene_clear",
                 "scene_load",
                 "script_delete",

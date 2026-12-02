@@ -1,0 +1,18 @@
+{
+  "order": 2600,
+  "frames": 40,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_SCENE": "assets/scenes/terrain_materials.json"
+  },
+  "caption": "Terrain materials (R26.1): meadow valley floor, scree and rock flanks, snow above the snowline, dirt in wet gullies, side-lit to show the normal detail; GPU grass",
+  "notes": [
+    "Layered terrain material (R26): a meadow valley under scree, rock and",
+    "snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,",
+    "side-lit by a low sun; and a fir forest on forest-floor ground (hashed alpha",
+    "foliage, R26.3). The texture sets come from assets/terrain/layers.json",
+    "(untextured layers fall back to their tinted colour)."
+  ]
+}

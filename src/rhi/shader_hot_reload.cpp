@@ -18,6 +18,7 @@
 #include "engine/core/env.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/core/child_process.hpp"
+#include "engine/core/crash_report.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/rhi/shader_compiler.hpp"
 #include "engine/core/profile.hpp"
@@ -337,6 +338,7 @@ ShaderHotReload::create(PipelineCache& cache, Config config) {
     for (const fs::path& source : impl->graph.sources()) impl->status_for(source);
     if (impl->config.async) {
         impl->worker = std::thread([raw = impl.get()] {
+            const core::CrashThreadScope crash_stack; // a fault here still reports
             QUAT_THREAD_NAME("shader compiler");
             raw->worker_main();
         });
