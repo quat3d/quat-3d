@@ -323,6 +323,10 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     if (want_validation) {
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         layers.push_back(k_validation_layer);
+        // Provided by the validation layer itself.
+        if (info.synchronization_validation) {
+            extensions.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+        }
     }
     // Present fences (VK_EXT_swapchain_maintenance1, #234) need
     // VK_EXT_surface_maintenance1 and VK_KHR_get_surface_capabilities2 on the
@@ -363,6 +367,17 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     instance_info.ppEnabledLayerNames = layers.data();
     if (want_validation) {
         instance_info.pNext = &debug_info; // also covers create/destroy messages
+    }
+    // Synchronization validation, chained ahead of the messenger.
+    const VkValidationFeatureEnableEXT sync_feature =
+        VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
+    VkValidationFeaturesEXT validation_features{};
+    validation_features.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
+    validation_features.enabledValidationFeatureCount = 1;
+    validation_features.pEnabledValidationFeatures = &sync_feature;
+    if (want_validation && info.synchronization_validation) {
+        validation_features.pNext = instance_info.pNext;
+        instance_info.pNext = &validation_features;
     }
 #ifdef ENGINE_DESCRIPTOR_SETS_FALLBACK
     if (enumerate_portability) {

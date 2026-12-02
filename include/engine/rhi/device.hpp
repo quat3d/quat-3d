@@ -49,6 +49,11 @@ public:
         // Enable VK_LAYER_KHRONOS_validation + debug messenger. Caller usually
         // passes true in debug builds, false in release.
         bool enable_validation = false;
+        // With enable_validation: also run the layer's synchronization
+        // validation (VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT),
+        // which reports missing or wrong barriers as hazards even on drivers
+        // that execute serially (lavapipe). Slow; tests and debugging only.
+        bool synchronization_validation = false;
         const char* application_name = "quat-3d";
         // Optional. Called once the instance exists and before a physical
         // device is chosen: only devices with a queue family that can present

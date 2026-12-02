@@ -5,10 +5,11 @@
 //   engine_tests --gtest_filter='Gpu*'    GPU tests only
 //   engine_tests --require-gpu            fail GPU tests instead of skipping them
 //   engine_tests --validation             GPU tests under the Khronos validation layer
+//   engine_tests --sync-validation        ... plus its synchronization validation (hazards)
 //   engine_tests --test-timeout=<s>       per-test watchdog limit (default 300, 0: off)
 //   engine_tests --test-progress          name each test on stderr as it starts
 //
-// QUAT_REQUIRE_GPU=1 / QUAT_VALIDATION=1 / QUAT_TEST_TIMEOUT=<s> /
+// QUAT_REQUIRE_GPU=1 / QUAT_VALIDATION=1 / QUAT_SYNC_VALIDATION=1 / QUAT_TEST_TIMEOUT=<s> /
 // QUAT_TEST_PROGRESS=1 do the same as the flags (CI). The watchdog
 // (support/test_watchdog.hpp) ends a hung run with the test's name and every
 // thread's stack instead of leaving it to ctest's timeout.
@@ -28,13 +29,19 @@ int main(int argc, char** argv) {
     quat::test::GpuOptions& options = quat::test::gpu_options();
     options.require_gpu = std::getenv("QUAT_REQUIRE_GPU") != nullptr;
     options.validation = std::getenv("QUAT_VALIDATION") != nullptr;
+    options.sync_validation = std::getenv("QUAT_SYNC_VALIDATION") != nullptr;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--require-gpu") == 0) {
             options.require_gpu = true;
         } else if (std::strcmp(argv[i], "--validation") == 0) {
             options.validation = true;
+        } else if (std::strcmp(argv[i], "--sync-validation") == 0) {
+            options.sync_validation = true;
         }
     }
+
+    // Synchronization validation runs inside the validation layer.
+    options.validation = options.validation || options.sync_validation;
 
     quat::test::install_test_watchdog(quat::test::watchdog_config_from(argc, argv));
     const int result = RUN_ALL_TESTS();
