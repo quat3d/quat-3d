@@ -14,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -30,6 +31,7 @@
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/velocity.hpp"
 #include "engine/renderer/wind_field_pass.hpp"
+#include "engine/rhi/gpu_profiler.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/weather/wind_field.hpp"
@@ -492,4 +494,63 @@ TEST(GpuFoliageWind, SetLessDispatchAfterADescriptorBufferPass) {
     constexpr VkExtent2D extent{r::wind_field_resolution, r::wind_field_resolution};
     // Reading the texture back runs the whole graph (both dispatches).
     ASSERT_OK(quat::test::render_to_host(*g, graph, out->texture, extent, 8));
+}
+
+// The wind pass's GPU cost at 1k / 10k / 50k bending instances (timestamp
+// queries around the dispatch), logged for the PR and profiling runs, not
+// asserted: the numbers belong to the device the suite runs on.
+TEST(GpuFoliageWind, LogsTheDispatchCost) {
+    QUAT_REQUIRE_GPU(g);
+    auto profiler = rhi::GpuProfiler::create(g->device);
+    ASSERT_OK(profiler);
+    if (!profiler->supported()) GTEST_SKIP() << "no timestamps: " << profiler->status();
+    auto pass = r::FoliageWindPass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(pass);
+    w::WeatherState s;
+    s.wind_speed = 12.0F;
+    s.gustiness = 0.8F;
+    s.turbulence = 0.7F;
+    w::WindAdvection clock;
+    clock.advance(s, 100.0F);
+    const w::WindFieldParams p = w::wind_field_params(s, clock);
+    const r::FoliageWindInput input =
+        r::make_foliage_wind_input(p, p, clock.time_s, clock.time_s - 1.0 / 60.0);
+    r::FoliageWindSettings settings;
+    settings.bend = 0.05F;
+    std::uint64_t frame = 0;
+    for (const std::uint32_t n : {1000U, 10000U, 50000U}) {
+        r::InstancedDrawList list;
+        r::InstancedDraw draw;
+        draw.instance_count = n;
+        draw.wind =
+            r::make_foliage_wind_draw(settings, glm::vec3(0.0F), glm::vec3(0, 1, 0), 10.0F, 3.0F);
+        list.draws.push_back(draw);
+        for (std::uint32_t i = 0; i < n; ++i) {
+            list.instances.push_back(r::make_instance_data(glm::translate(
+                glm::mat4(1.0F), glm::vec3(static_cast<float>(i % 300), 0.0F,
+                                           static_cast<float>(i / 300)))));
+        }
+        r::InstanceBuffer instances;
+        auto ia = instances.upload(g->device, g->allocator, list.instances);
+        ASSERT_OK(ia);
+        float best = std::numeric_limits<float>::max();
+        for (int rep = 0; rep < 5; ++rep) {
+            rhi::TransientImagePool pool(g->device, g->allocator);
+            rhi::RenderGraph graph(pool);
+            auto binding = pass->add_to_graph(graph, "foliage_wind", list, *ia, 0, input);
+            ASSERT_OK(binding);
+            ASSERT_OK(graph.compile());
+            ASSERT_OK(quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
+                profiler->begin_frame(cmd, 0, frame);
+                graph.execute(cmd, &*profiler);
+                profiler->end_frame(cmd);
+            }));
+            const auto result = profiler->collect(0);
+            ASSERT_TRUE(result.has_value());
+            best = std::min(best, result->total_ms);
+            ++frame;
+        }
+        std::printf("[foliage wind] %u bending instances: %.4f ms GPU (best of 5)\n", n,
+                    static_cast<double>(best));
+    }
 }
