@@ -135,6 +135,26 @@ foreach(flags_var IN ITEMS CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_DEBUG CMAKE_CXX_FLAGS
     endif()
 endforeach()
 
+# Linux: libgcc_s ahead of libunwind in the process's symbol lookup (#194).
+# Ubuntu's libc++ pulls in LLVM's libunwind (libc++.so.1 needs
+# libunwind.so.1), which also exports __register_frame. Mesa's llvmpipe /
+# lavapipe JIT (LLVM's RuntimeDyld, built against libgcc) calls
+# __register_frame@GCC_3.0 with a whole .eh_frame section, as libgcc's
+# version expects; libunwind's unversioned definition satisfies that
+# reference when it is found first, reads the section's leading CIE as an
+# FDE and prints "libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a
+# CIE" for every JIT-compiled shader, leaving the JIT frames unregistered.
+# Naming libgcc_s as the first needed library makes every _Unwind_* and
+# __register_frame lookup resolve to libgcc_s (clang's default unwinder on
+# Linux, ABI-compatible with libc++abi); libunwind stays loaded but unused.
+# LINK_OPTIONS come before the objects and the driver's -lc++, so this is
+# the first DT_NEEDED entry. Exported: games linked against the SDK load the
+# same runtimes (tests/core/unwinder_test.cpp checks the resolution).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT MSVC)
+    target_link_options(engine_flags INTERFACE
+        "LINKER:--push-state,--no-as-needed,-lgcc_s,--pop-state")
+endif()
+
 # Warnings as errors for first-party code (CI turns it on on every OS; see
 # docs/DEVELOPMENT.md, "CI"). Only engine_flags carries it, so vcpkg ports,
 # FetchContent dependencies and the third-party TUs below (-w) are unaffected.
