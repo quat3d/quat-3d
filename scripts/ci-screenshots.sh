@@ -150,6 +150,10 @@ SCENE_TABLE=(
   # R9.5: curve scatter (path stones, a hedge row with a gap at the tagged
   # gate, topiary, flower bands with a mask cut-out at the well), a brushed
   # wildflower patch kept off the path, moss on the wall top (surface).
+  # G15.2: the follow rig's desired spot (9 m behind the player) is behind a
+  # dark wall; the sphere cast pulls the camera in front of it, over the
+  # player's shoulder. Without collision the frame would be the wall.
+  "follow-wall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/follow_wall.json|Third-person follow rig (G15.2): its desired spot is behind the wall, so collision pulls it in over the player's shoulder"
   "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)"
   # R27.1 vista terrain: a 3x3 window of 8 km tiles from one world solve
   # (stream power, CPU worker, ~4 s) and GPU erosion blocks and
@@ -164,6 +168,9 @@ declare -A CAPTURE_CHECKS=(
   # The peaks keep their snow caps (issue #156): master's procedural splat
   # shows ~3.5% snow-white pixels here, the regression 0.7%.
   [mountain-forest]="--near-white 0.35,0.33,0.66,0.52,0.015"
+  # The camera is in front of the dark wall (G15.2): the lit ground fills the
+  # bottom of the frame; behind the wall it would be near black.
+  [follow-wall]="--min-ground-luma 40"
   # Rain water stands in the foreground hollow and the grass gives way to it
   # (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it.
   [season-spring]="--standing-water 0.0,0.80,0.36,0.98,0.25"

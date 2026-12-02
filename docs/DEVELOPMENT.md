@@ -469,7 +469,7 @@ are step conditions inside the job.
 |---|---|---|
 | Linux | build; every test without a GPU label; the GPU smoke subset (`gpu-smoke`); the no-editor build; screenshots + capture checks **only if the PR can change a frame** | build; every test, including the whole GPU suite; the no-editor build; screenshots, capture checks, determinism render |
 | Windows | build; CPU tests; SDK | + GPU tests on lavapipe |
-| macOS | build; CPU tests; SDK; MSL check | + the informational MoltenVK GPU runs |
+| macOS | build; CPU tests; SDK; MSL check, **only if the PR touches something macOS-specific** | + the informational MoltenVK GPU runs (always) |
 | quat-mcp | **only if the PR changes something quat-mcp reads** | always |
 | Publish screenshots | when the Linux job rendered (same-repository PRs only) | pushes only |
 
@@ -545,6 +545,60 @@ there, and a timeout drops it from the queue every time.
 
 Minutes, from job start to completion; "est." is the warm p95 plus the cold configure measured on Linux (24 min). Re-measure with
 `gh api repos/quat3d/quat-3d/actions/runs/<id>/jobs` over recent green runs.
+
+**macOS on pull requests.** The plan allows 5 concurrent macOS jobs,
+and every PR and merge-queue run used to need one; GitHub cancels a job
+it cannot place ("not acquired by Runner"), which drops a PR from the
+merge queue. A PR now runs the macOS job only when `scripts/ci-changes.sh`
+answers `macos=true`: the RHI and app layer (`src/rhi/**`,
+`include/engine/rhi/**`, `src/app/**` and their tests), shaders and
+`cmake/**` (the MSL check, the SDK templates), any CMake file, preset,
+triplet, vcpkg manifest or port, the sources with platform branches
+(sockets, private files, session tokens, child processes, file durability,
+stderr capture, the SDL3 ImGui backend) and their tests, the HiDPI and
+display-change code (appearance, fonts, the ImGui atlas pass; #320),
+the player's entry point, macOS packaging, and CI's own definition and the
+scripts the macOS job runs. Otherwise the job skips, which reports success
+under the required name. `ci:full`, the merge queue, master pushes and
+manual runs always run macOS. **The trade-off:** macOS builds with Apple
+clang and Apple's libc++ (arm64-osx-14), and `uint64_t` is `unsigned long
+long` there but `unsigned long` on Linux, so code such as
+`std::min(size_t, uint64_t)` compiles on Linux and Windows and fails only on
+macOS. Such macOS-only compile breaks outside the list are caught by the
+merge queue, at the cost of one dropped queue entry; label the PR `ci:full`
+when in doubt.
+
+**Pinned downloads come from the cache (#348).** GitHub's release CDN
+and the runner's apt mirror failed about eight jobs in one day (HTTP 618
+even through `curl --retry 5`), so no run downloads a pinned tool while
+the cache is warm. Every entry is restored by every run (PR, merge queue,
+push, manual) and **saved only by pushes and manual runs on the default
+branch**: entries in master's scope are readable from every PR and queue
+run, while a PR's or queue ref's own entries serve nobody else. Restored
+files are checked against the same pinned digests as fresh downloads
+(`scripts/fetch-pinned.sh`); a mismatch is reported and downloaded again.
+A miss downloads with retries, as before. Each job's summary lists, per
+tool, "cache hit (verified)" or "downloaded (cache miss)", and the apt line
+counts reused and downloaded `.deb`s.
+
+| Cache key | Holds | Where |
+|---|---|---|
+| `slang-<version>-<OS>-<arch>-<sha256>` | the Slang release archive | `setup-build` |
+| `vcpkg-tool-<vcpkg commit>-<OS>-<arch>` | the vcpkg executable for the release the commit's `vcpkg-tool-metadata.txt` names | `setup-build` (`scripts/fetch-vcpkg-tool.sh`) |
+| `vcpkg-cmake-<vcpkg commit>-<OS>-<arch>` | the CMake archive vcpkg's tool requires (fetched up front with `vcpkg fetch cmake`, which checks it against vcpkg's own SHA-512; Linux and Windows, whose runner CMake is older) | `setup-build` |
+| `vulkan-downloads-<sdk sha256>-<lavapipe sha256>` | Windows: Vulkan SDK installer + lavapipe zip | `setup-build` |
+| `apt-<distro><version>-<dpkg arch>-<package-list hash>-<run id>` | Linux: the `.deb`s for that package list (restored by prefix, newest first; saved only when the set changed, after `apt-get autoclean` dropped superseded ones) | `setup-build` |
+| `sccache-<version>-<OS>-<arch>` | the runner tool-cache directory the sccache action looks in before downloading | `setup-sccache` |
+| `moltenvk-releases-<OS>-<arch>-<hash of fetch-moltenvk-release.sh>` | macOS full tier: the pinned MoltenVK release tarballs | `ci.yml` (`macos`) |
+
+apt still needs a mirror for `apt-get update`. When the runner's mirror
+fails, update and install run once more against `archive.ubuntu.com`
+(signatures are checked either way); a second failure fails the job.
+Downloads that are not pinned stay as they were: the vcpkg checkout
+(a retried `git clone`), Homebrew, rustup, the Poly Haven assets (cached
+separately) and the SPIRV-Cross sources (their builds are cached). A
+version bump changes the key, so the first master push after it downloads
+once and saves.
 
 - **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
   label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's

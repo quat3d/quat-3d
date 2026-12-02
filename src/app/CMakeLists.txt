@@ -38,6 +38,8 @@ set(GAME_WORLD_SOURCES
     nav_bake.cpp
     input_runtime.cpp
     fly_camera.cpp
+    follow_rigs.cpp
+    game_camera.cpp
     view_owner.cpp)
 set(GAME_WORLD_LIBRARIES
     engine_flags engine_core engine_input engine_rhi engine_asset engine_scene engine_renderer engine_physics

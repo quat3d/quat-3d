@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "actions": [
+    {"name": "camera.orbit_mouse", "type": "axis1d",
+     "bindings": [{"source": "mouse:delta_x", "with": "mouse:right"}]},
+    {"name": "camera.pitch_mouse", "type": "axis1d",
+     "bindings": [{"source": "mouse:delta_y", "with": "mouse:right"}]},
+    {"name": "camera.zoom", "type": "axis1d", "bindings": ["mouse:wheel"]},
+    {"name": "camera.shoulder", "type": "button", "trigger": "pressed",
+     "bindings": ["key:tab", "gamepad:right_stick"]}
+  ]
+}

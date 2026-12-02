@@ -14,6 +14,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "app/follow_rigs.hpp"
 #include "app/frame_renderer.hpp" // k_frames_in_flight
 #include "app/nav_bake.hpp"
 #include "engine/core/env.hpp"
@@ -342,9 +343,15 @@ void WorldRuntime::simulate(engine::scene::Scene& scene, std::uint64_t frame_num
     // rebuilt before pre_render so module systems read this frame's caches.
     engine::scene::SceneTickHooks hooks =
         run_modules ? modules_.hooks(scene, physics, frame_number) : engine::scene::SceneTickHooks{};
-    hooks.pre_render = [&scene, this, modules_pre_render = std::move(hooks.pre_render)](float dt) {
+    // Follow rigs (G15.2) then place their cameras: after physics, character
+    // movement, scripts and the transform pass, before anything renders, so
+    // the camera never lags the player by a frame. They run on the real
+    // frame time (`dt`), like G15.1's rigs: a paused game's camera settles.
+    hooks.pre_render = [&scene, this, dt, physics,
+                        modules_pre_render = std::move(hooks.pre_render)](float tick_dt) {
         engine::scene::update_spline_caches(scene.registry(), ground_height_at_);
-        if (modules_pre_render) modules_pre_render(dt);
+        update_follow_rigs(scene.registry(), physics, scripts_ ? &*scripts_ : nullptr, view_actions_, dt);
+        if (modules_pre_render) modules_pre_render(tick_dt);
     };
     scene.tick(sim_dt, foot_probe_, hooks);
 

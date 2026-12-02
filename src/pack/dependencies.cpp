@@ -89,6 +89,9 @@ public:
             }
             if (!ok) return std::unexpected(ok.error());
         }
+        // The input action map is loaded by convention (G5): nothing names it.
+        (void)try_add(std::string(project::k_input_action_map_file), FileKind::content,
+                      "the input action map (loaded by convention)");
         while (!queue_.empty()) {
             const auto [scan, path] = queue_.front();
             queue_.pop_front();

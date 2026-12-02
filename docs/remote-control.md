@@ -210,7 +210,7 @@ Details the contract leaves open, as implemented:
   `FrameInputs::camera_cut`, which invalidates the TAA history.
 - **A game that owns its camera** (issue #179, `src/app/view_owner.hpp`): in
   builds without the editor, while a game's own camera is the view (a game
-  project, or a camera with a script, camera rig or parent), `camera.set` and
+  project, or a camera with a script, camera rig, follow rig or parent), `camera.set` and
   `camera.frame` fail with `unavailable` and change nothing, and `camera.get`
   reports that camera (its pose, lens and authored clip planes). Run with
   `QUAT_FREE_CAMERA=1` (or `"debug_free_camera": true` in `game.json`) to fly
@@ -463,6 +463,10 @@ values. Unknown fields are errors (they name the known fields).
 | `camera.rig.get` | `{entity?}` (the active camera's rig, or the only one) | `{entity, camera_rig:{...targets, limits, bounds, current:{focus, yaw_deg, pitch_deg, distance, eye}}, camera_rig_input?}` — see [`camera-rig.md`](camera-rig.md) |
 | `camera.rig.set` | `{entity?, immediate?=false, ...camera_rig fields}` | `camera.rig.get` result; `immediate` snaps the damped pose and places the entity |
 | `camera.rig.frame` | `{entity?, target?, margin?=0.1, immediate?=false}` | `camera.rig.get` result: focus at the content's centre, distance (and pitch) fitted at the rig's yaw |
+| `camera.follow.get` | `{entity?}` (the active camera's follow rig, or the only one) | `{entity, follow_rig:{target, ...framing, targets, limits, half-lives, look-ahead, collision, target_entity, current:{pivot, yaw_deg, pitch_deg, distance, shoulder, eye, aim, collision_distance, blocked}}, follow_rig_input?}` — see [`follow-rig.md`](follow-rig.md) |
+| `camera.follow.set` | `{entity?, immediate?=false, input?:{follow_rig_input fields}, ...follow_rig fields}` (adds a rig to `entity` when it has none; `target` is a unique name or an id) | `camera.follow.get` result; `immediate` cuts to the pose (collision included) and places the camera |
+| `camera.active.get` | — | `{entity \| null, name, view, viewing, playing}`: the scene's active (game) camera; `view` is the editor's *Game camera* box (true without the editor); `viewing` is true when the view renders through the active camera now |
+| `camera.active.set` | `{entity?, view?}` (at least one) | `camera.active.get` result. `entity` makes that camera the active one (as Lua `camera.set_active`); `view: true` makes the editor's Play view, and so `render.screenshot`, look through it (`false` fails without the editor, whose view always follows the game) |
 | `spline.get` | `{entity}` | `{entity, spline:{kind, closed, follow_ground, ground_offset, network, id, points}, valid, length, segments, bounds:{min,max}}` (`error` instead when invalid) — see [`splines.md`](splines.md) |
 | `spline.set` | `{entity, kind?, points?, closed?, follow_ground?, ground_offset?, network?, id?}` (adds the spline when absent; `points` replaces all; validated whole) | `spline.get` result |
 | `spline.sample` | `{entity, spacing?=1, phase?=0, fit_to_ends?=false, frames?: "up_locked" \| "rotation_minimising", ground?}` (at most 4096 samples) | `{entity, length, samples:[{position, tangent, width, height, tags, distance, up?, right?}], missing_ground}`; `unavailable` when draping without terrain |

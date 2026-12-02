@@ -6,6 +6,11 @@
 #   <vcpkg-root>      a microsoft/vcpkg checkout at the manifest baseline
 #   <windows-sha512>  SHA-512 of vcpkg.exe for that checkout's tool release;
 #                     required on Windows (Git Bash), ignored elsewhere
+# Environment:
+#   VCPKG_TOOL_DOWNLOADS  optional directory that keeps the verified binary
+#                         as <dir>/<release-tag>/<asset> (CI caches it, #348):
+#                         a copy there that matches the SHA-512 is used
+#                         without downloading
 # Needs curl and sha512sum (or shasum).
 #
 # bootstrap-vcpkg downloads the tool once, without retrying: on Windows its
@@ -45,36 +50,18 @@ case "$(uname -s)/$(uname -m)" in
 esac
 [ -n "$sha" ] || { echo "fetch-vcpkg-tool: no SHA-512 for $asset in $metadata" >&2; exit 1; }
 
-sha512_of() {
-  if command -v sha512sum >/dev/null 2>&1; then sha512sum "$1"
-  else shasum -a 512 "$1"; fi | cut -d' ' -f1
-}
-
 url="https://github.com/microsoft/vcpkg-tool/releases/download/$tag/$asset"
-part="$root/$out.part"
-attempts=3
-for attempt in $(seq 1 "$attempts"); do
-  rm -f "$part"
-  echo "fetch-vcpkg-tool: attempt $attempt/$attempts: $url"
-  if curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$part" "$url"; then
-    actual=$(sha512_of "$part")
-    if [ "$actual" = "$sha" ]; then
-      break
-    fi
-    echo "fetch-vcpkg-tool: $asset SHA-512 mismatch: expected $sha, got $actual" >&2
-  else
-    echo "fetch-vcpkg-tool: download of $asset failed (curl exit $?)" >&2
-  fi
-  rm -f "$part"
-  if [ "$attempt" = "$attempts" ]; then
-    echo "fetch-vcpkg-tool: giving up on $url after $attempts attempts" >&2
-    exit 1
-  fi
-  sleep $((attempt * 15))
-done
-
-chmod +x "$part"
-mv -f "$part" "$root/$out"
+# Retried, verified and reused when already verified: scripts/fetch-pinned.sh.
+fetch="$(dirname "$0")/fetch-pinned.sh"
+if [ -n "${VCPKG_TOOL_DOWNLOADS:-}" ]; then
+  kept="$VCPKG_TOOL_DOWNLOADS/$tag/$asset"
+  "$fetch" vcpkg-tool "$url" sha512 "$sha" "$kept"
+  cp -f "$kept" "$root/$out.part"
+  mv -f "$root/$out.part" "$root/$out"
+else
+  "$fetch" vcpkg-tool "$url" sha512 "$sha" "$root/$out"
+fi
+chmod +x "$root/$out"
 # What `bootstrap-vcpkg -disableMetrics` leaves behind besides the binary.
 : > "$root/vcpkg.disable-metrics"
 "$root/$out" version --disable-metrics

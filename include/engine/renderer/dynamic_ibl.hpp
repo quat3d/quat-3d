@@ -21,6 +21,7 @@
 #include <array>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -68,9 +69,10 @@ public:
     create(const rhi::Device& device, rhi::GpuAllocator& allocator, rhi::PipelineCache& cache,
            const std::string& cooked_shader_dir, const IblCycleParams& initial);
 
-    DynamicIbl() = default;
-    DynamicIbl(DynamicIbl&&) noexcept = default;
-    DynamicIbl& operator=(DynamicIbl&&) noexcept = default;
+    DynamicIbl();
+    ~DynamicIbl();
+    DynamicIbl(DynamicIbl&&) noexcept;
+    DynamicIbl& operator=(DynamicIbl&&) noexcept;
     DynamicIbl(const DynamicIbl&) = delete;
     DynamicIbl& operator=(const DynamicIbl&) = delete;
 
@@ -127,12 +129,8 @@ private:
     rhi::GpuAllocator* allocator_ = nullptr;
 
     rhi::DescriptorBufferFunctions db_fns_{};
-    rhi::DescriptorSetLayout       env_layout_;
-    rhi::DescriptorSetLayout       conv_layout_;
-    rhi::ManagedPipeline           env_pipeline_;
-    rhi::ManagedPipeline           irradiance_pipeline_;
-    rhi::ManagedPipeline           prefilter_pipeline_;
-    rhi::ManagedPipeline           lut_pipeline_;
+    // The bake's kernels, their layouts reflected from the shaders (#212).
+    std::unique_ptr<detail::IblKernels> kernels_;
     rhi::Sampler                   sampler_;
 
     rhi::GpuImage  env_;       // shared scratch env cube (GENERAL for life)

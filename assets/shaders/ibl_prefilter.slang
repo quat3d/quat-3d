@@ -15,9 +15,9 @@ struct PrefilterParams {
 }
 [[vk::push_constant]] PrefilterParams pc;
 
-[[vk::binding(0)]] TextureCube              g_env;
-[[vk::binding(1)]] SamplerState             g_samp;
-[[vk::binding(2)]] [format("rgba16f")] RWTexture2DArray<float4> g_out;
+TextureCube              g_env;
+SamplerState             g_samp;
+[format("rgba16f")] RWTexture2DArray<float4> g_out;
 
 static const uint PREFILTER_SAMPLES = 128u;
 

@@ -11,6 +11,7 @@
 #include "app/view_owner.hpp"
 #include "engine/scene/camera_rig.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/follow_rig.hpp"
 #include "engine/scene/scene.hpp"
 
 namespace quat::test {
@@ -50,10 +51,12 @@ TEST_F(ViewOwnerTest, ScriptsRigsAndParentsControlTheCamera) {
     r.emplace<engine::scene::Script>(scripted).path = "follow_camera.lua";
     const entt::entity rigged = camera();
     r.emplace<engine::scene::CameraRig>(rigged);
+    const entt::entity follower = camera(); // G15.2
+    r.emplace<engine::scene::FollowRig>(follower);
     const entt::entity child = camera();
     const entt::entity cart = scene.create_entity("cart");
     r.emplace_or_replace<engine::scene::Parent>(child, cart);
-    for (const entt::entity e : {scripted, rigged, child}) {
+    for (const entt::entity e : {scripted, rigged, follower, child}) {
         EXPECT_TRUE(app::game_controls_camera(r, e));
         EXPECT_EQ(app::choose_view_owner(r, e, {}), ViewOwner::game);
     }

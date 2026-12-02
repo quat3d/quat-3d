@@ -92,6 +92,7 @@ macro_rules! tool_groups {
 tool_groups! {
     asset_tools,
     behavior_tools,
+    camera_tools,
     debug_tools,
     editor_tools,
     geometry_tools,
