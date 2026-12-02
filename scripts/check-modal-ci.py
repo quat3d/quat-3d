@@ -12,8 +12,9 @@ Fails when any workflow:
   `id: modal` in ci.yml's `modal-gpu` job, passes all secrets on
   (`secrets: inherit`, `toJSON(secrets)`, `secrets[...]`), or names a secret
   in that env under another variable name;
-- runs that job or step without the same-repository condition, or gives the
-  job more than read access to the repository contents.
+- lets that job or step run on anything but the merge queue, master pushes
+  and workflow_dispatch (never a pull request), or gives the job more than
+  read access to the repository contents.
 
 Text-based, by indentation (no YAML library needed in the changes job): it
 reads the workflow layout ci.yml uses (two-space jobs, `- ` steps at six).
@@ -28,7 +29,17 @@ import sys
 
 FORBIDDEN_TRIGGERS = ("pull_request_target", "workflow_run", "issue_comment",
                       "repository_dispatch")
-SAME_REPO = "github.event.pull_request.head.repo.full_name == github.repository"
+# The events a Modal job may run on (the owner's allocation, 2026-12-02): the
+# merge queue, pushes to master and manual runs. Never a pull request, so no
+# PR, fork or not, reaches the secrets. Both the job's and its `id: modal`
+# step's `if:` must contain this, and neither may mention pull_request.
+TRUSTED_EVENTS = ("github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' "
+                  "|| (github.event_name == 'push' && github.ref == 'refs/heads/master')")
+
+
+def _events_only(cond: str) -> bool:
+    flat = " ".join(cond.split())
+    return TRUSTED_EVENTS in flat and "pull_request" not in flat
 JOB = "modal-gpu"
 STEP_ID = "modal"
 ALLOWED_ENV = {
@@ -101,8 +112,9 @@ def _modal_job_checks(lines: list[str], errors: list[str], name: str) -> set[int
                 return " ".join(_strip_comment(x).strip() for x in job[k:stop])
         return ""
 
-    if SAME_REPO not in job_key("if"):
-        errors.append(f"{name}: job `{JOB}` lacks the same-repository condition in its `if:`")
+    if not _events_only(job_key("if")):
+        errors.append(f"{name}: job `{JOB}` must run only on the trusted events (merge queue, "
+                      "master pushes, workflow_dispatch; never pull_request) in its `if:`")
     permissions = job_key("permissions")
     if not re.fullmatch(r"permissions:\s*(\{\s*\}|contents:\s*read)", permissions.strip()):
         errors.append(f"{name}: job `{JOB}` must have `permissions: {{}}` or only "
@@ -125,9 +137,9 @@ def _modal_job_checks(lines: list[str], errors: list[str], name: str) -> set[int
             if re.match(r"^\s*(- )?if:", line):
                 stop_if = _block(step, k, len(line) - len(line.lstrip()) + (2 if "- " in line[:8] else 0))
                 cond = " ".join(_strip_comment(x).strip() for x in step[k:stop_if])
-        if SAME_REPO not in cond:
-            errors.append(f"{name}: step `{STEP_ID}` of `{JOB}` lacks the same-repository "
-                          f"condition in its `if:`")
+        if not _events_only(cond):
+            errors.append(f"{name}: step `{STEP_ID}` of `{JOB}` must repeat the trusted "
+                          "events (never pull_request) in its `if:`")
         for k, line in enumerate(step):
             if re.match(r"^        env:\s*$", line):
                 stop_env = _block(step, k, 8)
@@ -173,9 +185,8 @@ jobs:
   {JOB}:
     needs: [build]
     if: >-
-      ${{{{ github.event_name == 'merge_group' ||
-      (github.event_name == 'pull_request' &&
-       {SAME_REPO}) }}}}
+      ${{{{ !cancelled() &&
+      ({TRUSTED_EVENTS}) }}}}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -183,7 +194,7 @@ jobs:
       - uses: actions/checkout@x
       - name: GPU tests
         id: {STEP_ID}
-        if: ${{{{ github.event_name != 'pull_request' || {SAME_REPO} }}}}
+        if: ${{{{ {TRUSTED_EVENTS} }}}}
         env:
           MODAL_TOKEN_ID: ${{{{ secrets.MODAL_TOKEN_ID }}}}
           MODAL_TOKEN_SECRET: ${{{{ secrets.MODAL_TOKEN_SECRET }}}}
@@ -232,11 +243,18 @@ def _self_test() -> int:
                                            "    secrets: inherit\n", "wholesale")
     expect("toJSON(secrets)", GOOD.replace("run: make", "run: echo '${{ toJSON(secrets) }}'"),
            "wholesale")
-    expect("job without the same-repo condition",
-           GOOD.replace(f"       {SAME_REPO}) }}}}", "       true) }}"), "job `modal-gpu` lacks")
-    expect("step without the same-repo condition",
-           GOOD.replace(f"        if: ${{{{ github.event_name != 'pull_request' || {SAME_REPO} }}}}\n",
-                        ""), "step `modal`")
+    job_if = f"      ({TRUSTED_EVENTS}) }}}}"
+    expect("job without the event allowlist", GOOD.replace(job_if, "      true) }}"),
+           "job `modal-gpu` must run only")
+    expect("job that also runs on pull requests",
+           GOOD.replace(job_if, f"      ({TRUSTED_EVENTS} || github.event_name == 'pull_request') }}}}"),
+           "job `modal-gpu` must run only")
+    expect("step without the event allowlist",
+           GOOD.replace(f"        if: ${{{{ {TRUSTED_EVENTS} }}}}\n", ""), "step `modal`")
+    expect("step that also runs on pull requests",
+           GOOD.replace(f"        if: ${{{{ {TRUSTED_EVENTS} }}}}\n",
+                        f"        if: ${{{{ {TRUSTED_EVENTS} || github.event_name == 'pull_request' }}}}\n"),
+           "step `modal`")
     expect("write permissions", GOOD.replace("      contents: read\n", "      contents: write\n"),
            "permissions")
     expect("no modal step", GOOD.replace(f"        id: {STEP_ID}\n", "        id: other\n"),
