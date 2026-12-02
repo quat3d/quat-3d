@@ -23,6 +23,8 @@
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
 
+#include "engine/asset/mesh_types.hpp"
+
 namespace engine::asset {
 struct MeshAsset;
 struct MaterialAsset;
@@ -50,6 +52,10 @@ struct PickOwner {
 // (unset: same as `model`, camera-only velocity); `prev_positions`, for
 // skinned items, addresses last frame's skinned positions (one float4 per
 // vertex, written by the skinning pass) in the same space as the vertices.
+//
+// `bounds` overrides the mesh's bounds when `skinned_vertices` holds a
+// deformed shape with a known box (a morphed mesh, #302); deformed vertices
+// without one (skinned) are never culled.
 struct DrawItem {
     const asset::MeshAsset*     mesh     = nullptr;
     const asset::MaterialAsset* material = nullptr;
@@ -57,6 +63,7 @@ struct DrawItem {
     VkBuffer                    skinned_vertices = VK_NULL_HANDLE;
     std::optional<glm::mat4>    prev_model{};
     VkDeviceAddress             prev_positions = 0;
+    std::optional<asset::Aabb>  bounds{};
     PickOwner                   pick{}; // what render.pick reports for it
 };
 
@@ -117,6 +124,7 @@ struct InstancedDraw {
     // R9.4.2: LOD selection bias (InstancedMesh::lod_bias): the projected
     // size is scaled by 2^-bias, so positive values pick coarser levels.
     float                       lod_bias = 0.0F;
+    std::optional<asset::Aabb>  bounds{}; // see DrawItem (last: draws are often brace-initialized)
 };
 
 // Draws plus the flat instance array they index. Every draw's instance range

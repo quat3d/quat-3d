@@ -94,4 +94,38 @@ glm::quat AnimSampler::sample_quat(float t) const {
     return glm::normalize(glm::slerp(a, b, s.f));
 }
 
+void AnimSampler::sample_weights(float t, std::span<float> out) const {
+    const bool spline = interpolation == Interpolation::cubic_spline;
+    const std::size_t width = weight_count;
+    const std::size_t stride = spline ? 3 * width : width;
+    const std::size_t n = std::min(out.size(), width);
+    if (n == 0 || input.empty()) return;
+    const std::size_t keys = std::min(input.size(), output.size() / stride);
+    if (keys == 0) return;
+    Segment s = locate(input, t);
+    s.i0 = std::min(s.i0, keys - 1);
+    s.i1 = std::min(s.i1, keys - 1);
+    // Key `key`'s weight `i` in group `group` (0 in-tangent, 1 value,
+    // 2 out-tangent for a spline; 0 value otherwise).
+    const auto at = [&](std::size_t key, std::size_t group, std::size_t i) {
+        return output[key * stride + group * width + i].x;
+    };
+    const std::size_t value = spline ? 1 : 0;
+    const float f = s.f;
+    const float d = input[s.i1] - input[s.i0];
+    for (std::size_t i = 0; i < n; ++i) {
+        const float a = at(s.i0, value, i);
+        if (interpolation == Interpolation::step || s.i0 == s.i1) {
+            out[i] = a;
+        } else if (spline) { // Appendix C, as hermite() above
+            const float f2 = f * f;
+            const float f3 = f2 * f;
+            out[i] = (2.0F * f3 - 3.0F * f2 + 1.0F) * a + d * (f3 - 2.0F * f2 + f) * at(s.i0, 2, i) +
+                     (-2.0F * f3 + 3.0F * f2) * at(s.i1, value, i) + d * (f3 - f2) * at(s.i1, 0, i);
+        } else {
+            out[i] = a + (at(s.i1, value, i) - a) * f;
+        }
+    }
+}
+
 } // namespace engine::animation

@@ -38,6 +38,7 @@ constexpr std::uint32_t kDropped = std::numeric_limits<std::uint32_t>::max();
     d.material = item.material;
     d.skinned_vertices = item.skinned_vertices;
     d.prev_positions = item.prev_positions;
+    d.bounds = item.bounds;
     return d;
 }
 

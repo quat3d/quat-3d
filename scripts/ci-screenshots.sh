@@ -153,6 +153,10 @@ SCENE_TABLE=(
   # player's shoulder. Without collision the frame would be the wall.
   "follow-wall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/follow_wall.json|Third-person follow rig (G15.2): its desired spot is behind the wall, so collision pulls it in over the player's shoulder"
   "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)"
+  # Morph targets (#302): three birds (assets/meshes/morph/flapping_bird.gltf,
+  # scripts/gen-morph-bird.py) a quarter beat apart, so after 2 simulated
+  # seconds the wings show down, mid-stroke and up, bent by the morph pass.
+  "morph-birds|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/morph_birds.json|Morph targets (#302): three birds flapping, their wings bent by two morph targets on the GPU (down, mid-stroke, up)"
   # R27.1 vista terrain: a 3x3 window of 8 km tiles from one world solve
   # (stream power, CPU worker, ~4 s) and GPU erosion blocks and
   # compositions, time-sliced: the window completes by frame ~200 on

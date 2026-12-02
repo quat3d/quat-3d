@@ -424,6 +424,7 @@ std::size_t rewrite_scene_paths(json& scene, std::span<const PathRewrite> rewrit
         field("mesh", "gltf");
         field("mesh", "mesh_key");
         field("mesh", "material_key");
+        field("model_node", "gltf"); // a spawned model's nodes (#302)
         field("instanced_mesh", "gltf");
         field("audio_source", "clip");
     }
