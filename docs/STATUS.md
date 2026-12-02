@@ -93,7 +93,7 @@ Decisions already made:
 
 ## Open PRs (2026-12-02 03:35 UTC)
 
-Merge rule: CI green on every OS, no open blocking review, and every render row diffed against the **latest** master run (mean abs + max), with every unintended row over ~2 explained. cinematic and terrain-forest render in one of two states from run to run (#319, bistable; the pair 0.046/60 and 0.021/29 marks it). Table those two rows as #319 when the numbers match exactly.
+Merge rule: CI green on every OS, no open blocking review, and every render row diffed against the **latest** master run (mean abs + max), with every unintended row over ~2 explained. cinematic and terrain-forest render in one of two states from run to run (#319, bistable). Signature before #316: 0.046/60 and 0.021/29; **since #316's sky (master 8b7b2263): 0.045/51 and 0.027/68**, with vista-valley ≤ 0.05/14. Table those two rows as #319 when the numbers match exactly.
 
 | PR | What | State / next |
 |---|---|---|
