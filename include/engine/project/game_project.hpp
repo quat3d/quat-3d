@@ -103,9 +103,16 @@ struct ProjectPath {
 // Reads <project_root>/game.json, validates it, and checks every path in
 // project_paths() against the files on disk: the start scene and icon must be
 // files, the mcp folder and content roots must exist, and none may leave the
-// project root (symlinks included).
+// project root (symlinks included). game.json is read through
+// core::read_confined (#385): a symlink there that leaves the project is
+// refused.
 [[nodiscard]] std::expected<GameProject, core::Error>
 load_game_project(const std::filesystem::path& project_root);
+// The same for the game folder `relative_dir` (from a request) under
+// `root`: game.json is read by walking from `root`, so a folder on the way
+// swapped for a symlink after a check cannot redirect the read (#385).
+[[nodiscard]] std::expected<GameProject, core::Error>
+load_game_project(const std::filesystem::path& root, std::string_view relative_dir);
 
 // load_game_project's checks beyond parsing, for a project decoded elsewhere
 // (the remote project.set validates an edit before writing it): the engine
