@@ -1,0 +1,19 @@
+{
+  "order": 3200,
+  "frames": 60,
+  "timeout": 600,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_SCENE": "assets/scenes/terrain_horizon.json"
+  },
+  "caption": "Streamed terrain with the CDLOD far field to the geometric horizon on a curved planet, from 1.7 km up (R27.2)",
+  "shard": 2,
+  "notes": [
+    "R27.2: a streamed world from 1.7 km up — CDLOD near tiles blended into the",
+    "far field out to the geometric horizon on a curved planet. Tiles",
+    "synthesise on the GPU and the far levels on CPU workers, so it needs more",
+    "frames than a single tile."
+  ]
+}

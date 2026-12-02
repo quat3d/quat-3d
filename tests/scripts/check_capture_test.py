@@ -40,6 +40,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
                                 "scripts"))
 import check_capture  # noqa: E402
 import check_capture_order  # noqa: E402
+import screenshot_rows  # noqa: E402
 
 WIDTH, HEIGHT = 640, 360
 NIGHT_MIN_GROUND = 2.0      # tests/looks/night.json (was --min-ground-luma)
@@ -50,13 +51,23 @@ TWILIGHT_MIN_PEAK = 245.0  # ...--min-glow-peak
 TWILIGHT_MIN_HALO = 1.10   # ...--min-halo
 TWILIGHT_MAX_GLARE = 0.40  # ...--max-glare
 CINEMATIC_MIN_MEAN = 100.0  # tests/looks/cinematic.json (was --min-mean-luma)
-OVERCAST_MAX_BLUE = 0.10    # ci-screenshots.sh CAPTURE_CHECKS[clouds-overcast] --max-blue-sky-share
-NIGHT_MIN_SKY_LOW = 4.0     # ci-screenshots.sh CAPTURE_CHECKS[night] --min-sky-low-luma
-CUMULUS_MIN_FORM = 4.7      # ci-screenshots.sh CAPTURE_CHECKS[clouds-cumulus] --min-cloud-form
-CLEAR_MIN_FORM = 4.0        # ci-screenshots.sh CAPTURE_CHECKS[clouds-clear] --min-cloud-form
-SUNSET_MIN_FORM = 1.4       # ci-screenshots.sh CAPTURE_CHECKS[clouds-sunset] --min-cloud-form
+OVERCAST_MAX_BLUE = 0.10    # screenshots/clouds-overcast.json --max-blue-sky-share
+NIGHT_MIN_SKY_LOW = 4.0     # screenshots/night.json --min-sky-low-luma
+CUMULUS_MIN_FORM = 4.7      # screenshots/clouds-cumulus.json --min-cloud-form
+CLEAR_MIN_FORM = 4.0        # screenshots/clouds-clear.json --min-cloud-form
+SUNSET_MIN_FORM = 1.4       # screenshots/clouds-sunset.json --min-cloud-form
 
 LOOKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "looks")
+
+
+def row(scene):
+    """The CI screenshot row of `scene` (scripts/screenshots/<scene>.json)."""
+    return {r.name: r for r in screenshot_rows.load()}[scene]
+
+
+def row_checks(scene):
+    """The check_capture.py words CI passes for `scene`."""
+    return " ".join(row(scene).all_check_args())
 
 
 def look(scene):
@@ -204,14 +215,10 @@ class CloudFormGuard(unittest.TestCase):
         self.assertAlmostEqual(f1, f2, delta=0.15 * f1)
 
     def test_ci_script_guards_the_cloud_scenes(self):
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
-                              "scripts", "ci-screenshots.sh")
-        with open(script, encoding="utf-8") as f:
-            text = f.read()
         for scene, floor in (("clouds-cumulus", CUMULUS_MIN_FORM),
                              ("clouds-clear", CLEAR_MIN_FORM),
                              ("clouds-sunset", SUNSET_MIN_FORM)):
-            self.assertIn(f'[{scene}]="--min-cloud-form {floor}"', text)
+            self.assertIn(f"--min-cloud-form {floor}", row_checks(scene))
 
     def test_rejects_a_frame_without_clouds(self):
         self.assertIsNotNone(self.form(cumulus_frame(110, seed=4)[:2] + (bytes(
@@ -386,7 +393,7 @@ class TimeOfDayOrder(unittest.TestCase):
         self.assertIsNone(check_capture_order.check_order({"noon": 141.5}))
 
 
-# The mountain-forest snow-cap guard (#156): ci-screenshots.sh's CAPTURE_CHECKS
+# The mountain-forest snow-cap guard (#156): scripts/screenshots/mountain-forest.json's check
 # entry. Measured on the CI renders: master ~3.5% (2.9% after #127's
 # exposure) snow-white pixels in the region, the #156 regression 0.7%.
 SNOW_REGION = [0.35, 0.33, 0.66, 0.52, 0.015]
@@ -463,7 +470,7 @@ class RedExcess(unittest.TestCase):
             check_capture.parse_tint("0.1,0.2,0.3,0.4,300")
 
 
-WATER_REGION = [0.0, 0.80, 0.36, 0.98, 0.25]  # ci-screenshots.sh's season-spring
+WATER_REGION = [0.0, 0.80, 0.36, 0.98, 0.25]  # screenshots/season-spring.json
 
 
 # Sky-reflecting water and the sky above it, under a blue sky and under an
@@ -548,11 +555,7 @@ class StandingWaterGuard(unittest.TestCase):
         self.assertIsNotNone(self.water(data))
 
     def test_ci_script_probes_season_spring(self):
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
-                              "scripts", "ci-screenshots.sh")
-        with open(script, encoding="utf-8") as f:
-            text = f.read()
-        self.assertIn('[season-spring]="--standing-water 0.0,0.80,0.36,0.98,0.25"', text)
+        self.assertIn("--standing-water 0.0,0.80,0.36,0.98,0.25", row_checks("season-spring"))
 
 
 class ResultsTable(unittest.TestCase):
@@ -664,9 +667,7 @@ class MergeShards(unittest.TestCase):
             self.assertEqual(os.path.getsize(os.path.join(tmp, "out2", "results.tsv")), 0)
 
     def test_ci_script_gives_ocean_coast_600_s(self):
-        with open(os.path.join(self.SCRIPTS, "ci-screenshots.sh"), encoding="utf-8") as f:
-            text = f.read()
-        self.assertIn('"ocean-coast|40|SCENE_TIMEOUT=600 ', text)
+        self.assertEqual(row("ocean-coast").timeout, 600)
 
 
 class MigratedThresholds(unittest.TestCase):

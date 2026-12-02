@@ -60,15 +60,14 @@ namespace {
 }
 
 // `p` when, resolved (all links followed), it is a regular file inside the
-// resolved root, else nothing. The unresolved path is returned so URIs stay
+// resolved root, else nothing (the engine's one confinement rule,
+// core::resolve_project_path). The unresolved path is returned so URIs stay
 // relative to the output directory as the caller spelled it.
 [[nodiscard]] std::optional<fs::path> resolve_inside(const fs::path& resolved_root, const fs::path& p) {
+    if (resolved_root.empty()) return std::nullopt;
+    const auto confined = core::resolve_project_path(resolved_root, core::path_to_utf8(p));
     std::error_code ec;
-    const fs::path real = fs::canonical(p, ec);
-    if (ec || resolved_root.empty() || core::relative_inside(resolved_root, real).empty()) {
-        return std::nullopt;
-    }
-    if (!fs::is_regular_file(real, ec) || ec) return std::nullopt;
+    if (!confined || !fs::is_regular_file(confined->absolute, ec) || ec) return std::nullopt;
     return p;
 }
 

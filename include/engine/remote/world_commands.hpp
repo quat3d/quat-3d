@@ -248,7 +248,10 @@ struct WorldServices {
 
     std::function<std::expected<void, core::Error>(const std::filesystem::path& absolute)>
         save_scene;
-    std::function<std::expected<void, core::Error>(const std::filesystem::path& absolute)>
+    // Returns the load's warnings (scene::SceneLoadOptions::warnings: asset
+    // references refused and loaded around).
+    std::function<std::expected<std::vector<std::string>, core::Error>(
+        const std::filesystem::path& absolute)>
         load_scene;
 
     // Bake the navmesh from the current static world; returns its polygon count.

@@ -12,6 +12,7 @@
 #include <expected>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <vector>
 
 #include <entt/entity/fwd.hpp>
@@ -151,6 +152,20 @@ public:
     [[nodiscard]] static std::expected<std::vector<entt::entity>, core::Error>
     instantiate(const std::filesystem::path& path, rhi::GpuAllocator& allocator,
                 const rhi::TransferContext& transfer, asset::AssetManager& assets, Scene& scene);
+
+    // As above, reading `file` but keying the cached assets (and the entities'
+    // MeshSource / ModelNode provenance) by `key`: load_scene reads a scene's
+    // glTF from its confined absolute path while the keys stay the path the
+    // scene file wrote, so they match the file's mesh and material keys.
+    // The glTF's external buffer and image files must lie inside `uri_root`
+    // (the project root). Empty — and every path-only loader of this class —
+    // means the game project holding the glTF (the nearest folder at or above
+    // it with game.json), or the glTF's own folder outside a project.
+    [[nodiscard]] static std::expected<std::vector<entt::entity>, core::Error>
+    instantiate(const std::filesystem::path& file, const std::string& key,
+                const std::filesystem::path& uri_root, rhi::GpuAllocator& allocator,
+                const rhi::TransferContext& transfer, asset::AssetManager& assets,
+                Scene& scene);
 };
 
 struct ImageDecodeOptions {

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <system_error>
 
 #include <entt/entity/registry.hpp>
 #include <glm/glm.hpp>
@@ -13,11 +14,13 @@
 #include "engine/asset/asset_manager.hpp"
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/instanced_mesh.hpp"
 #include "engine/scene/primitives.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
+#include "support/temp_dir.hpp"
 
 namespace {
 
@@ -103,6 +106,38 @@ TEST(GpuInstancedMesh, ResolvesPrimitiveAndGltfSources) {
     EXPECT_EQ(r.get<s::InstancedMeshParts>(tree).parts.size(), 1U);
 
     std::filesystem::remove_all(dir);
+}
+
+// #363: a glTF source outside the project fails its entity (the codec
+// refuses `..` and absolute paths; a symlink inside the project that points
+// out of it is caught when resolving), and the rest still resolve.
+TEST(GpuInstancedMesh, SourcesOutsideTheProjectFailTheirEntity) {
+    QUAT_REQUIRE_GPU(ctx);
+    quat::test::TempDir project("instanced-confine");
+    quat::test::TempDir outside("instanced-confine-out");
+    std::ofstream(project.path() / "tree.gltf") << k_tree_gltf;
+    std::ofstream(outside.path() / "tree.gltf") << k_tree_gltf;
+
+    entt::registry r;
+    a::AssetManager assets;
+    const entt::entity inside = r.create();
+    r.emplace<s::InstancedMesh>(inside).gltf_path = "tree.gltf";
+    const entt::entity climbs = r.create();
+    r.emplace<s::InstancedMesh>(climbs).gltf_path =
+        "../" + engine::core::path_to_generic_utf8(outside.path().filename()) + "/tree.gltf";
+    std::error_code ec;
+    std::filesystem::create_directory_symlink(outside.path(), project.path() / "link", ec);
+    const entt::entity linked = r.create();
+    r.emplace<s::InstancedMesh>(linked).gltf_path = "link/tree.gltf";
+
+    auto result = s::resolve_instanced_meshes(r, ctx->allocator, ctx->transfer, assets,
+                                              project.path());
+    ASSERT_FALSE(result.has_value());
+    EXPECT_NE(result.error().message.find("escapes the project root"), std::string::npos)
+        << result.error().message;
+    EXPECT_EQ(r.get<s::InstancedMeshParts>(inside).parts.size(), 3U);
+    EXPECT_TRUE(r.get<s::InstancedMeshParts>(climbs).parts.empty());
+    if (!ec) EXPECT_TRUE(r.get<s::InstancedMeshParts>(linked).parts.empty());
 }
 
 } // namespace

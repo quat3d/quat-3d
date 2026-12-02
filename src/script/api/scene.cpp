@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
@@ -12,6 +13,8 @@
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_query.hpp"
+#include "engine/scene/component_registry.hpp"
 #include "script/lua_vm.hpp"
 #include "script/script_api.hpp"
 
@@ -148,6 +151,38 @@ void register_scene(LuaVm& vm, ApiContext& c) {
                   if (std::ranges::find(names, component) != names.end()) out[i++] = ScriptEntity{e};
               }
               return sol::object(out);
+          }));
+    // The remote scene.query language (engine/scene/scene_query.hpp); scripts
+    // get the matching entities in order, at most 10 000 per call.
+    // Returns the entities and, when a predicate looks misspelt, a second
+    // value: an array of warnings (nil otherwise).
+    t.set("query", bind(L, [ctx](sol::optional<sol::table> spec,
+                                 sol::this_state s) -> Result<std::tuple<sol::object, sol::object>> {
+              auto r = scene_registry(*ctx);
+              if (!r.value) return std::unexpected(r.value.error());
+              nlohmann::json json = nlohmann::json::object();
+              if (spec) {
+                  auto converted = lua_to_json(*spec, true);
+                  if (!converted.value) return fail("query: " + converted.value.error().message);
+                  json = std::move(*converted.value);
+              }
+              const scene::QueryLimits limits{.max_limit = 10'000, .default_limit = 10'000};
+              auto query = scene::parse_query(json, scene::component_registry(), limits);
+              if (!query) return fail("query: " + query.error().message);
+              query->positions = false; // scripts get entities, not positions
+              auto ran = scene::run_query(**r.value, *query);
+              if (!ran) return fail("query: " + ran.error().message);
+              sol::table out(s.lua_state(), sol::create);
+              int i = 1;
+              for (const scene::QueryHit& hit : ran->hits) out[i++] = ScriptEntity{hit.entity};
+              sol::object warnings = sol::make_object(s.lua_state(), sol::lua_nil);
+              if (!ran->warnings.empty()) {
+                  sol::table w(s.lua_state(), sol::create);
+                  int k = 1;
+                  for (const std::string& msg : ran->warnings) w[k++] = msg;
+                  warnings = w;
+              }
+              return std::tuple<sol::object, sol::object>(sol::object(out), warnings);
           }));
     t.set("spawn", bind(L, [ctx](sol::optional<sol::table> spec) -> Result<ScriptEntity> {
               auto r = scene_registry(*ctx);
