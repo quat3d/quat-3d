@@ -59,18 +59,20 @@ RELEASE_TARGETS = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch6
 
 
 def host_triple(manifest):
-    host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True,
+    host = subprocess.run(["rustc", "-vV"], capture_output=True, encoding="utf-8", check=True,
                           cwd=manifest.parent).stdout
     return re.search(r"^host: (\S+)$", host, re.MULTILINE).group(1)
 
 
 def cargo_metadata(manifest, platform=None):
-    """`cargo metadata` for every platform, or filtered to one target triple."""
+    """`cargo metadata` for every platform, or filtered to one target triple.
+    Its output is UTF-8: decoded as such, not with the locale's encoding
+    (cp1252 on Windows, which some crates' metadata does not survive)."""
     cmd = ["cargo", "metadata", "--format-version", "1", "--locked",
            "--manifest-path", str(manifest)]
     if platform:
         cmd += ["--filter-platform", platform]
-    out = subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=manifest.parent)
+    out = subprocess.run(cmd, capture_output=True, encoding="utf-8", check=True, cwd=manifest.parent)
     return json.loads(out.stdout)
 
 

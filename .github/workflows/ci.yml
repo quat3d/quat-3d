@@ -991,6 +991,17 @@ jobs:
       - name: Package inputs and licence texts
         run: bash scripts/package-release.sh --check
 
+      # Windows decodes subprocess output with its ANSI code page (cp1252)
+      # unless told otherwise, and crate metadata is UTF-8: the release's
+      # Windows package failed on it. A non-UTF-8 locale fails the same way
+      # here. (Not -I, which would ignore the PYTHON* variables.)
+      - name: Licence check under a non-UTF-8 locale
+        env:
+          LC_ALL: C
+          PYTHONCOERCECLOCALE: "0"
+          PYTHONUTF8: "0"
+        run: python3 scripts/rust-notices.py check tools/quat-mcp/Cargo.toml
+
       - name: Third-party notices summary
         run: python3 -I scripts/check-third-party-notices.py
 
