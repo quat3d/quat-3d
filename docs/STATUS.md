@@ -210,6 +210,7 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
 5. Recreate the scheduled tasks from [`FACTORY.md` "Scheduled tasks"](FACTORY.md#scheduled-tasks): the orchestrator check-in hourly; Scanner and Visual QA **every 4 hours**, at most 2 issues of medium+ severity per run, low ones into `[papercuts]` issues.
 6. Set up Modal as in "Modal (real GPU), for the new account" above before any GPU work. Keep worker concurrency at about 4 when usage is at the warning level.
 7. Old-account session IDs in this file and in PR bodies are history only; they can't be messaged from a new account.
+8. Render checks before queueing: `scripts/orchestrator/render_diff.py` and `compare_sheet.py` (see their README).
 
 
 ## Log (2026-12-02)
