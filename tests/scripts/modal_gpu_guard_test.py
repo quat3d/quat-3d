@@ -162,6 +162,22 @@ class ArtifactChoice(unittest.TestCase):
             guard.pick_artifact(self.LISTING, 12, None)  # not a test bundle
 
 
+class SlangPin(unittest.TestCase):
+    def test_reads_the_repository_pin(self):
+        yml = (SCRIPT.parents[2] / ".github" / "actions" / "setup-build" / "action.yml").read_text()
+        version, sha = guard.slang_pin(yml)
+        self.assertRegex(version, r"^\d+\.\d+")
+        self.assertEqual(len(sha), 64)
+
+    def test_rejects_a_missing_or_malformed_pin(self):
+        with self.assertRaises(guard.GuardError):
+            guard.slang_pin("inputs:\n")
+        bad = ("  slang-version:\n    default: 2025.12; rm -rf /\n"
+               "  slang-sha256-linux:\n    default: abc\n")
+        with self.assertRaises(guard.GuardError):
+            guard.slang_pin(bad)
+
+
 GTEST_OUTPUT = """\
 [==========] Running 3 tests from 2 test suites.
 [ RUN      ] GpuDevice.Creates

@@ -39,7 +39,7 @@ CACHE_DIR = pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / 
 # --no-install-recommends keeps Mesa's Vulkan drivers (lavapipe) out.
 RUNTIME_PACKAGES = (
     "libc++1-18 libc++abi1-18 libvulkan1 vulkan-validationlayers vulkan-tools "
-    "libglvnd0 libgl1 libglx0 libegl1 libgles2 libx11-6 libxext6 ca-certificates"
+    "libglvnd0 libgl1 libglx0 libegl1 libgles2 libx11-6 libxext6 ca-certificates curl"
 )
 
 
@@ -185,10 +185,20 @@ def launch(args, bundle: pathlib.Path) -> dict:
     import modal
 
     py = f"{sys.version_info.major}.{sys.version_info.minor}"
+    action = pathlib.Path(__file__).resolve().parents[2] / ".github/actions/setup-build/action.yml"
+    slang_version, slang_sha = guard.slang_pin(action.read_text())
+    slang_url = (f"https://github.com/shader-slang/slang/releases/download/v{slang_version}/"
+                 f"slang-{slang_version}-linux-x86_64.tar.gz")
     image = (
         modal.Image.from_registry("ubuntu:24.04", add_python=py)
         .run_commands("apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y "
                       f"--no-install-recommends {RUNTIME_PACKAGES} && rm -rf /var/lib/apt/lists/*")
+        # slangc for the shader hot-reload tests, the release CI pins.
+        .run_commands(f"curl -fsSLo /tmp/slang.tgz {slang_url}",
+                      f"echo '{slang_sha}  /tmp/slang.tgz' | sha256sum -c -",
+                      "mkdir -p /opt/slang && tar xzf /tmp/slang.tgz -C /opt/slang "
+                      "&& rm /tmp/slang.tgz")
+        .env({"PATH": "/opt/slang/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"})
         .add_local_file(bundle, REMOTE_BUNDLE)
     )
     app = modal.App(APP_NAME)

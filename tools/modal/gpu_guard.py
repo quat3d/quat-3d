@@ -196,6 +196,22 @@ def pick_artifact(artifacts: Iterable[Mapping[str, object]], run_id: int | None,
     return max(candidates, key=lambda a: (str(a.get("created_at", "")), attempt(a)))
 
 
+def slang_pin(action_yml: str) -> tuple[str, str]:
+    """(version, linux SHA-256) of the Slang release CI pins in
+    .github/actions/setup-build/action.yml, so the runtime image's slangc
+    (the shader hot-reload tests) is the one CI compiles with."""
+    def default(key: str) -> str:
+        m = re.search(rf"^  {key}:\n(?:    .*\n)*?    default: (\S+)$", action_yml, re.M)
+        if not m:
+            raise GuardError(f"setup-build/action.yml: no default for {key}")
+        return m.group(1)
+
+    version, sha = default("slang-version"), default("slang-sha256-linux")
+    if not re.fullmatch(r"\d+\.\d+(\.\d+)?", version) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise GuardError(f"setup-build/action.yml: unexpected Slang pin {version} {sha}")
+    return version, sha
+
+
 _RESULT = re.compile(r"^\[\s+(OK|FAILED|SKIPPED)\s+\]\s+(\S+?\.\S+?)(?:\s+\(\d+ ms\))?$")
 _VALIDATION = re.compile(r"Vulkan validation error")
 
