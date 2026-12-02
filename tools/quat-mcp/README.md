@@ -230,6 +230,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |
 | `nav_bake` | `nav.bake` | Bake the navmesh for NPC agents |
 | `debug_log` | `debug.log` | Engine log tail (levels, categories, Vulkan validation), incremental via a cursor |
+| `debug_last_crash` | — (reads `<project>/logs/crashes/`) | The last engine crash: signal or exception, faulting stack, build and last log lines; works while the engine is down |
 | `debug_stats` | `debug.stats` | Frame times, draws, entities, physics bodies, nav agents, memory, clock, log error counts |
 | `debug_pause` / `debug_resume` | `debug.pause` / `debug.resume` | Freeze / resume the simulation (rendering continues) |
 | `debug_step` | `debug.step` | Advance N simulation frames of a fixed dt, reply when done |

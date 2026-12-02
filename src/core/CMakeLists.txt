@@ -21,6 +21,9 @@ add_library(engine_core STATIC
     profile_capture.cpp
     frame_profiler.cpp
     durable_file.cpp
+    crash_report.cpp
+    crash_report_posix.cpp
+    crash_report_windows.cpp
     xxhash64.cpp
     version.cpp)
 # glm + nlohmann_json are PUBLIC: engine/core/json_fields.hpp (header-only,
@@ -28,6 +31,10 @@ add_library(engine_core STATIC
 target_link_libraries(engine_core PUBLIC engine_flags Threads::Threads
     glm::glm nlohmann_json::nlohmann_json)
 target_include_directories(engine_core PUBLIC ${ENGINE_PUBLIC_INCLUDE})
+if(WIN32)
+    # Crash reports walk the faulting stack with dbghelp (A14.2, #329).
+    target_link_libraries(engine_core PRIVATE dbghelp)
+endif()
 # QUAT_TRACY switches engine/core/profile.hpp's macros (and the GPU zones of
 # rhi::GpuProfiler) to Tracy as well; PUBLIC so every engine target that
 # instruments code sees the same configuration.

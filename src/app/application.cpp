@@ -18,6 +18,7 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include "app/asset_root.hpp"
+#include "app/crash_reports.hpp"
 #include "app/demo_scenes.hpp"
 #include "app/device_loss.hpp"
 #include "app/follow_rigs.hpp"
@@ -109,6 +110,7 @@ int Application::run() {
     // iteration is one profiler frame.
     QUAT_THREAD_NAME("main");
     engine::core::profiler().bind_current_thread();
+    install_crash_reports(); // A14.2: first, so anything after can crash with a report
     if (!init_platform() || !init_subsystems()) return 1;
     while (pump_events() && run_frame()) {
         pipeline_cache_.autosave(std::chrono::steady_clock::now());

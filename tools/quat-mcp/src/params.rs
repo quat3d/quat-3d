@@ -22,6 +22,7 @@ param_groups! {
     atmosphere,
     behavior,
     camera,
+    crash,
     debug,
     editor,
     geometry,
