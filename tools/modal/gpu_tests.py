@@ -308,7 +308,9 @@ def unpack_screenshots(result: dict, out: pathlib.Path) -> list[list[str]]:
     table = out / "screenshots" / "results.tsv"
     if not table.is_file():
         return []
-    return [line.split("\t") for line in table.read_text().splitlines()[1:] if line.strip()]
+    # No header: ci-screenshots.sh truncates the file and appends one row
+    # per scene.
+    return [line.split("\t") for line in table.read_text().splitlines() if line.strip()]
 
 
 def report_capture(capture: dict, out: str) -> int:

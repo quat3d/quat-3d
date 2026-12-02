@@ -402,6 +402,30 @@ class ConcurrencyAndLag(unittest.TestCase):
                                              per_hour_by_gpu={"L4": Decimal("9")}),
                          Decimal("0.4000"))
 
+    def test_unpacked_results_keep_every_row(self):
+        # results.tsv has no header (ci-screenshots.sh): the first scene
+        # must not be dropped (it was, until the #412 worker spotted it).
+        import io
+        import tarfile
+        import tempfile
+        sys.path.insert(0, str(SCRIPT.parent))
+        try:
+            import gpu_tests
+            rows = "showcase-editor\tok\t14\tShowcase\t300\nnight\tbad capture: x\t9\tNight\t300\n"
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+                data = rows.encode()
+                info = tarfile.TarInfo("screenshots/results.tsv")
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+            with tempfile.TemporaryDirectory() as tmp:
+                got = gpu_tests.unpack_screenshots({"output_tar_gz": buf.getvalue()},
+                                                   pathlib.Path(tmp))
+            self.assertEqual([r[0] for r in got], ["showcase-editor", "night"])
+            self.assertEqual(got[1][1], "bad capture: x")
+        finally:
+            sys.path.remove(str(SCRIPT.parent))
+
     def test_unreadable_ledger_refuses(self):
         for bad in ({"worst_case_usd": "1"}, {"started_at": "x", "worst_case_usd": "1"},
                     {"started_at": "2026-12-03T11:00:00+00:00", "worst_case_usd": "?"}):
