@@ -1,6 +1,8 @@
 // Platform-independent part of core/confined_file.hpp: path validation and the
 // test hook. The walks are in confined_file_posix.cpp / confined_file_win32.cpp.
 
+#include <span>
+#include <string>
 #include <utility>
 
 #include "confined_file_internal.hpp"
@@ -16,6 +18,42 @@ void*                   g_hook_user = nullptr;
 void detail::set_confine_step_hook(ConfineStepHook hook, void* user) {
     g_hook = hook;
     g_hook_user = user;
+}
+
+ConfinedFile::ConfinedFile(ConfinedFile&& other) noexcept
+    : handle_(std::exchange(other.handle_, k_closed)), size_(other.size_), pos_(other.pos_) {}
+
+ConfinedFile& ConfinedFile::operator=(ConfinedFile&& other) noexcept {
+    if (this != &other) {
+        close();
+        handle_ = std::exchange(other.handle_, k_closed);
+        size_ = other.size_;
+        pos_ = other.pos_;
+    }
+    return *this;
+}
+
+ConfinedFile::~ConfinedFile() { close(); }
+
+std::expected<std::vector<std::byte>, ConfinedError>
+read_confined(const std::filesystem::path& root, std::string_view relative, std::uint64_t max_bytes) {
+    auto file = open_confined(root, relative);
+    if (!file) return std::unexpected(file.error());
+    if (file->size() > max_bytes) {
+        return confined::fail(ConfinedError::Kind::too_large,
+                              std::to_string(file->size()) + " bytes, over the " +
+                                  std::to_string(max_bytes) + "-byte limit");
+    }
+    std::vector<std::byte> bytes(static_cast<std::size_t>(file->size()));
+    std::size_t            off = 0;
+    while (off < bytes.size()) {
+        auto n = file->read(std::span<std::byte>(bytes).subspan(off));
+        if (!n) return std::unexpected(n.error());
+        if (*n == 0) break; // shrank meanwhile
+        off += *n;
+    }
+    bytes.resize(off);
+    return bytes;
 }
 
 namespace confined {

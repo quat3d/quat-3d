@@ -45,6 +45,7 @@ public:
         if (valid()) (void)CloseHandle(h_);
     }
     [[nodiscard]] HANDLE get() const { return h_; }
+    [[nodiscard]] HANDLE release() { return std::exchange(h_, INVALID_HANDLE_VALUE); }
     [[nodiscard]] bool valid() const { return h_ != INVALID_HANDLE_VALUE; }
 
 private:
@@ -109,8 +110,8 @@ constexpr DWORD k_share_no_delete = FILE_SHARE_READ | FILE_SHARE_WRITE;
 
 } // namespace
 
-std::expected<std::vector<std::byte>, ConfinedError>
-read_confined(const fs::path& root, std::string_view relative, std::uint64_t max_bytes) {
+std::expected<ConfinedFile, ConfinedError> open_confined(const fs::path& root,
+                                                       std::string_view relative) {
     auto parts = confined::split_relative(relative);
     if (!parts) return std::unexpected(parts.error());
     fs::path file_path = root;
@@ -131,7 +132,7 @@ read_confined(const fs::path& root, std::string_view relative, std::uint64_t max
     }
     // What was opened, wherever links led, must be inside the root.
     if (!inside(*canon_root, final_path(file.get()), /*allow_equal=*/false)) {
-        return fail(Kind::escapes, "the path resolves outside the project root");
+        return fail(Kind::escapes, "the path escapes the project root (it resolves outside it)");
     }
     BY_HANDLE_FILE_INFORMATION info{};
     if (GetFileType(file.get()) != FILE_TYPE_DISK ||
@@ -143,24 +144,33 @@ read_confined(const fs::path& root, std::string_view relative, std::uint64_t max
     if (GetFileSizeEx(file.get(), &size) == 0 || size.QuadPart < 0) {
         return fail(Kind::io, "cannot read its size: " + win_error(GetLastError()));
     }
-    const auto bytes_on_disk = static_cast<std::uint64_t>(size.QuadPart);
-    if (bytes_on_disk > max_bytes) {
-        return fail(Kind::too_large, std::to_string(bytes_on_disk) + " bytes, over the " +
-                                         std::to_string(max_bytes) + "-byte limit");
+    ConfinedFile out;
+    out.handle_ = reinterpret_cast<std::intptr_t>(file.release());
+    out.size_ = static_cast<std::uint64_t>(size.QuadPart);
+    return out;
+}
+
+std::expected<std::size_t, ConfinedError> ConfinedFile::read(std::span<std::byte> out) {
+    if (!is_open()) return fail(Kind::io, "the file is closed");
+    if (out.empty()) return std::size_t{0};
+    OVERLAPPED at{};
+    at.Offset = static_cast<DWORD>(pos_ & 0xFFFFFFFFULL);
+    at.OffsetHigh = static_cast<DWORD>(pos_ >> 32U);
+    const auto chunk = static_cast<DWORD>(std::min<std::size_t>(out.size(), 1U << 30U));
+    DWORD      got = 0;
+    if (ReadFile(reinterpret_cast<HANDLE>(handle_), out.data(), chunk, &got, &at) == 0) {
+        const DWORD err = GetLastError();
+        if (err == ERROR_HANDLE_EOF) return std::size_t{0};
+        return fail(Kind::io, "cannot read: " + win_error(err));
     }
-    std::vector<std::byte> bytes(static_cast<std::size_t>(bytes_on_disk));
-    std::size_t            off = 0;
-    while (off < bytes.size()) {
-        const auto chunk = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - off, 1U << 20U));
-        DWORD      got = 0;
-        if (ReadFile(file.get(), bytes.data() + off, chunk, &got, nullptr) == 0) {
-            return fail(Kind::io, "cannot read: " + win_error(GetLastError()));
-        }
-        if (got == 0) break; // shrank meanwhile
-        off += got;
+    pos_ += got;
+    return static_cast<std::size_t>(got);
+}
+
+void ConfinedFile::close() {
+    if (handle_ != k_closed) {
+        (void)CloseHandle(reinterpret_cast<HANDLE>(std::exchange(handle_, k_closed)));
     }
-    bytes.resize(off);
-    return bytes;
 }
 
 std::expected<void, ConfinedError> write_confined(const fs::path& root, std::string_view relative,
@@ -196,10 +206,10 @@ std::expected<void, ConfinedError> write_confined(const fs::path& root, std::str
             return fail(Kind::not_found, "a file is in the way of a directory");
         }
         if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-            return fail(Kind::escapes, "a directory on the path is a link (not written through)");
+            return fail(Kind::escapes, "the path escapes the project root (a directory on it is a link, which writes do not follow)");
         }
         if (!inside(*canon_root, final_path(h.get()), /*allow_equal=*/false)) {
-            return fail(Kind::escapes, "the path resolves outside the project root");
+            return fail(Kind::escapes, "the path escapes the project root (it resolves outside it)");
         }
         pinned.push_back(std::move(h));
     }

@@ -161,4 +161,28 @@ std::expected<void, core::Error> load_external_sources(fastgltf::Asset& asset,
     return {};
 }
 
+std::expected<fastgltf::GltfDataBuffer, core::Error> read_gltf_file(const fs::path& file,
+                                                                    const fs::path& root) {
+    const std::string name = core::path_to_utf8(file);
+    if (root.empty()) {
+        auto data = fastgltf::GltfDataBuffer::FromPath(file);
+        if (data.error() != fastgltf::Error::None) {
+            return fail("fastgltf: could not read '" + name + "': " +
+                        std::string(fastgltf::getErrorMessage(data.error())));
+        }
+        return std::move(data.get());
+    }
+    auto confined = core::resolve_project_path(root, name);
+    if (!confined) return fail("glTF '" + name + "': " + confined.error().message);
+    auto bytes = core::read_confined(root, core::path_to_generic_utf8(confined->relative),
+                                     k_max_external_file_bytes);
+    if (!bytes) return fail("glTF '" + name + "': " + bytes.error().message);
+    auto data = fastgltf::GltfDataBuffer::FromBytes(bytes->data(), bytes->size());
+    if (data.error() != fastgltf::Error::None) {
+        return fail("fastgltf: could not read '" + name + "': " +
+                    std::string(fastgltf::getErrorMessage(data.error())));
+    }
+    return std::move(data.get());
+}
+
 } // namespace engine::scene::gltf_detail

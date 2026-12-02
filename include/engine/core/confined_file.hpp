@@ -54,6 +54,43 @@ struct ConfinedError {
     [[nodiscard]] Error error() const { return Error{message}; }
 };
 
+// A regular file opened read-only through the confined walk (#385): a
+// handle, so streaming readers (audio) never re-open it by name. Reads are
+// positional (pread / ReadFile at an offset), seek only moves the position.
+class ConfinedFile {
+public:
+    ConfinedFile() = default;
+    ConfinedFile(ConfinedFile&& other) noexcept;
+    ConfinedFile& operator=(ConfinedFile&& other) noexcept;
+    ConfinedFile(const ConfinedFile&) = delete;
+    ConfinedFile& operator=(const ConfinedFile&) = delete;
+    ~ConfinedFile();
+
+    [[nodiscard]] bool is_open() const { return handle_ != k_closed; }
+    // Size when it was opened.
+    [[nodiscard]] std::uint64_t size() const { return size_; }
+    [[nodiscard]] std::uint64_t tell() const { return pos_; }
+    // Moves the read position (past the end is allowed: reads return 0).
+    void seek(std::uint64_t offset) { pos_ = offset; }
+    // Reads up to out.size() bytes at the position and advances it; 0 at the
+    // end of the file.
+    [[nodiscard]] std::expected<std::size_t, ConfinedError> read(std::span<std::byte> out);
+
+private:
+    friend std::expected<ConfinedFile, ConfinedError>
+    open_confined(const std::filesystem::path& root, std::string_view relative);
+    static constexpr std::intptr_t k_closed = -1;
+    void close();
+
+    std::intptr_t handle_ = k_closed; // fd (POSIX) or HANDLE (Windows)
+    std::uint64_t size_ = 0;
+    std::uint64_t pos_ = 0;
+};
+
+// Opens the regular file `relative` under `root` for reading.
+[[nodiscard]] std::expected<ConfinedFile, ConfinedError>
+open_confined(const std::filesystem::path& root, std::string_view relative);
+
 // The whole regular file `relative` under `root`, if at most `max_bytes`.
 [[nodiscard]] std::expected<std::vector<std::byte>, ConfinedError>
 read_confined(const std::filesystem::path& root, std::string_view relative, std::uint64_t max_bytes);

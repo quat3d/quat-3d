@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -43,6 +44,7 @@ public:
     ~Fd() { reset(); }
 
     [[nodiscard]] int get() const { return fd_; }
+    [[nodiscard]] int release() { return std::exchange(fd_, -1); }
     [[nodiscard]] bool valid() const { return fd_ >= 0; }
     // close(2)'s result (writes report late errors there).
     [[nodiscard]] bool close() {
@@ -99,7 +101,7 @@ follow_link(const fs::path& root, const fs::path& target, Resolved& at, std::deq
             if (!ec) rel = relative_inside(canon_root, target);
         }
         if (rel.empty()) {
-            return fail(Kind::escapes, "a symbolic link on the path points outside the project root");
+            return fail(Kind::escapes, "the path escapes the project root (a symbolic link on it points outside)");
         }
         at.dirs.clear();
         rest = rel;
@@ -204,8 +206,8 @@ walk(const fs::path& root, std::string_view relative, bool create_dirs) {
 
 } // namespace
 
-std::expected<std::vector<std::byte>, ConfinedError>
-read_confined(const fs::path& root, std::string_view relative, std::uint64_t max_bytes) {
+std::expected<ConfinedFile, ConfinedError> open_confined(const fs::path& root,
+                                                       std::string_view relative) {
     for (int attempt = 0; attempt < confined::max_attempts; ++attempt) {
         auto at = walk(root, relative, /*create_dirs=*/false);
         if (!at) return std::unexpected(at.error());
@@ -221,24 +223,31 @@ read_confined(const fs::path& root, std::string_view relative, std::uint64_t max
         struct stat st{};
         if (::fstat(file.get(), &st) != 0) return fail(Kind::io, "cannot stat: " + errno_text(errno));
         if (!S_ISREG(st.st_mode)) return fail(Kind::not_regular, "not a regular file");
-        const auto size = static_cast<std::uint64_t>(st.st_size);
-        if (size > max_bytes) {
-            return fail(Kind::too_large, std::to_string(size) + " bytes, over the " +
-                                             std::to_string(max_bytes) + "-byte limit");
-        }
-        std::vector<std::byte> bytes(static_cast<std::size_t>(size));
-        std::size_t            off = 0;
-        while (off < bytes.size()) {
-            const ssize_t n = ::read(file.get(), bytes.data() + off, bytes.size() - off);
-            if (n < 0 && errno == EINTR) continue;
-            if (n < 0) return fail(Kind::io, "cannot read: " + errno_text(errno));
-            if (n == 0) break; // shrank meanwhile
-            off += static_cast<std::size_t>(n);
-        }
-        bytes.resize(off);
-        return bytes;
+        ConfinedFile out;
+        out.handle_ = file.release();
+        out.size_ = static_cast<std::uint64_t>(st.st_size);
+        return out;
     }
     return fail(Kind::io, "the path kept changing while it was opened");
+}
+
+std::expected<std::size_t, ConfinedError> ConfinedFile::read(std::span<std::byte> out) {
+    if (!is_open()) return fail(Kind::io, "the file is closed");
+    if (out.empty() || pos_ > static_cast<std::uint64_t>(std::numeric_limits<off_t>::max())) {
+        return std::size_t{0};
+    }
+    for (;;) {
+        const ssize_t n = ::pread(static_cast<int>(handle_), out.data(), out.size(),
+                                  static_cast<off_t>(pos_));
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return fail(Kind::io, "cannot read: " + errno_text(errno));
+        pos_ += static_cast<std::uint64_t>(n);
+        return static_cast<std::size_t>(n);
+    }
+}
+
+void ConfinedFile::close() {
+    if (handle_ != k_closed) (void)::close(static_cast<int>(std::exchange(handle_, k_closed)));
 }
 
 std::expected<void, ConfinedError> write_confined(const fs::path& root, std::string_view relative,
