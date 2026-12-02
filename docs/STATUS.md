@@ -89,7 +89,7 @@ Decisions already made:
   - #272 Linux job timeout of 180 min.
 - **Other:** #245 persisted pipeline cache, #250 S9.7.2 snapshot hooks, #239 editor input and app icon.
 
-## Open PRs (2026-12-02 01:20 UTC)
+## Open PRs (2026-12-02 03:35 UTC)
 
 Merge rule: CI green on every OS, no open blocking review, and every render row diffed against the **latest** master run (mean abs + max), with every unintended row over ~2 explained. cinematic and terrain-forest render in one of two states from run to run (#319, bistable; the pair 0.046/60 and 0.021/29 marks it). Table those two rows as #319 when the numbers match exactly.
 
@@ -179,7 +179,7 @@ Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement c
 
   Owner (2026-12-01) approved lighter macOS work on PRs: the macOS job runs on a PR only for macOS-relevant paths, and always in the merge queue and on master (added to PR #349 with the #348 tool cache; verify on the first renderer-only PR run after it lands). The queue-concurrency setting and a self-hosted M2 runner are still the owner's to do.
   Workers were told to push only when they need a CI result. #348 (cache pinned tools) cuts per-run downloads and the HTTP 618 failures.
-- **2026-12-01 19:52:** #292 (R14.1 wet ground) merged; #314, #322 and #285 were told to merge master. **Queued at 03:30:** none. #357 dropped 03:09 (check_capture.py conflict with #316; worker merging). Auto-merge on #373, #374. Auto-merge set (join on green CI): #357, #373, #374. #285 needs a master merge (conflict with #352 in mesh files). #323 merged 22:08 after 4 macOS-capacity drops. **Windows test hang #361 (high):** engine_tests_cpu hangs right after the ACL clip-compression tests, intermittently (#313 at 13:33, #285 at 20:42); worker `session_015P3uaMfPWoNkUcgpktf2ZQ`. Re-run Windows on a PR when it shows that signature. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Those obsolete queue builds finished on their own by 21:35 (the orchestrator may now cancel superseded runs; see Standing instructions). **Ready behind them:**
+- **2026-12-01 19:52:** #292 (R14.1 wet ground) merged; #314, #322 and #285 were told to merge master. **At 03:35:** auto-merge set on #357 (be4ec4e1, re-merged after #316), #372 (a73d2b5a), #373 (4eb1b36e), #374 (17b444e4); they join the queue on green CI. **#361 root cause found by #362's watchdog:** a basisu job-pool deadlock inside libktx's KTX2 encode (terrain-layer cook test); worker `session_015P3uaKAwwGKCs5kVBmnPbi` on `fix/ktx-basisu-deadlock-361`. Auto-merge set (join on green CI): #357, #373, #374. #285 needs a master merge (conflict with #352 in mesh files). #323 merged 22:08 after 4 macOS-capacity drops. **Windows test hang #361 (high):** engine_tests_cpu hangs right after the ACL clip-compression tests, intermittently (#313 at 13:33, #285 at 20:42); worker `session_015P3uaMfPWoNkUcgpktf2ZQ`. Re-run Windows on a PR when it shows that signature. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Those obsolete queue builds finished on their own by 21:35 (the orchestrator may now cancel superseded runs; see Standing instructions). **Ready behind them:**
   - #314 (merges master after #292; it conflicts in `scripts/ci-screenshots.sh`);
   - #313 and #322 (CI);
   - #315 (CI on c0daff56).
