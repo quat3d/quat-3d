@@ -8,8 +8,10 @@
 // ties to even (1 + 2^-11) and the sum is 0, while a fused multiply-add
 // keeps the 2^-24. Clang's default (-ffp-contract=on) fuses this expression
 // wherever the target has FMA: arm64 (the macOS runners) and x86-64 with
-// -mfma. On x86-64 without FMA both forms give 0, so this fails before #101
-// only on arm64, which is exactly the platform that diverged.
+// -mfma. It also folds a contracted expression whose operands are known at
+// compile time as a fused multiply-add on every target, x86-64 without FMA
+// included: an optimised build then gives 2^-24 where the same expression
+// evaluated at run time (or in a debug build) gives 0.
 
 #include <cmath>
 
@@ -29,6 +31,16 @@ TEST(FpContraction, FloatMultiplyAddRoundsTwice) {
     // FMA must ask for.
     EXPECT_EQ(std::fma(static_cast<float>(a), static_cast<float>(a), static_cast<float>(c)),
               0x1p-24F);
+}
+
+// Constant operands after inlining: clang -O2 with -ffp-contract=on folds
+// llvm.fmuladd as a fused operation even on x86-64 without FMA, so this
+// failed before #101 in Linux and Windows release builds too.
+TEST(FpContraction, ConstantFoldedMultiplyAddRoundsTwice) {
+    EXPECT_EQ(multiply_add(1.0F + 0x1p-12F, 1.0F + 0x1p-12F, -(1.0F + 0x1p-11F)), 0.0F)
+        << "a*b+c with constant operands was folded as an FMA";
+    EXPECT_EQ(multiply_add(1.0 + 0x1p-27, 1.0 + 0x1p-27, -(1.0 + 0x1p-26)), 0.0)
+        << "a*b+c with constant operands was folded as an FMA";
 }
 
 TEST(FpContraction, DoubleMultiplyAddRoundsTwice) {
