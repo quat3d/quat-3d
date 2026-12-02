@@ -476,6 +476,31 @@ JSON-RPC over loopback TCP to the engine.
     Rousiers 2014). No new MCP knob: the weather tools drive wetness and the
     puddle level follows. Placed meshes keep the noise field (a concavity
     bake from the rain-occlusion map is a follow-up).
+  - [ ] **R14.2 Foliage wind and shading.** Main + detail wind bending after
+    Sousa (GPU Gems 3 ch. 16): a cantilever main bend with length
+    preservation, drag ~ speed² and a natural-frequency sway (Zioma, GPU
+    Gems 3 ch. 6), then branch and leaf-edge flutter phased by continuous
+    object-space fields (no vertex colours). A compute pass
+    (`FoliageWindPass`) evaluates the R13.1 field at every bending
+    instance's root, this frame and last, so bark and leaves bend alike; the
+    GBuffer, shadow casters and pick apply `lib/foliage_wind.slang` (CPU twin
+    `foliage_wind.hpp`), the velocity target uses last frame's model, wind and
+    time, LOD crossfade halves share the draw's record, and culling bounds
+    are padded by the reach. A two-sided foliage shading-model ID in the
+    GBuffer (`lib/shading_model.slang`, material alpha 1 - id / 255) with
+    thin-translucency back lighting: McAuley's energy-conserving wrap and a
+    normalised Henyey–Greenstein forward lobe; grass shades with it. Hashed
+    alpha (R26.3) keeps its coverage under the bend (object-space domain).
+    Authored in glTF extras `quat_foliage` (the generated trees carry it),
+    tuned by material override fields, `instanced_mesh.wind_scale` and the
+    `foliage` render settings, all over remote / MCP. `foliage-backlit` /
+    `foliage-frontlit` CI rows.
+  - [ ] **R14.3 Octahedral impostors** (Brucks 2018) for the far field,
+    crossfading from the last mesh LOD and bending with the same wind.
+  - [ ] **R14.4 GPU density placement** from R10.2 terrain maps with
+    **biome recipes authored over MCP**.
+  - [ ] **R14.5 Thick-canopy transmission**: shadow-map thickness through
+    the canopy (Jimenez et al. 2010) instead of binary back-face visibility.
 - [ ] **R15 — Global illumination tiers.** One world-space radiance-cache
   interface with pluggable tracers: probe volume (tier 0), compute SDF tracer
   à la AMD Brixelizer GI (tier 1, runs on macOS), `VK_KHR_ray_query` tracer +
