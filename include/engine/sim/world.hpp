@@ -50,8 +50,8 @@ class SimWorld;
 
 struct SimConfig {
     std::uint64_t seed = 0;
-    std::uint32_t tick_hz = 20; // 1 .. 1000
-    std::uint32_t hash_history = 1000;
+    std::uint32_t tick_hz = 20;        // clamped to 1 .. SimWorld::k_max_tick_hz
+    std::uint32_t hash_history = 1000; // ticks kept; clamped to 1 .. SimWorld::k_max_hash_history
 };
 
 // A command kind: `validate` runs when the command is submitted, so the
@@ -84,12 +84,22 @@ struct CommandStamp {
 class SimWorld {
 public:
     static constexpr std::uint32_t k_max_tick_hz = 1000;
+    static constexpr std::uint32_t k_max_hash_history = 100000;
     static constexpr std::size_t k_max_pending = 65536;
+    // Unit positions stay within ±16 384 (2^30 raw), where vector products
+    // are exact (engine/sim/fixed.hpp); spawns refuse, integrate clamps and
+    // load refuses anything outside.
+    static constexpr std::int32_t k_max_coordinate_raw = (std::int32_t{1} << 30) - 1;
+    [[nodiscard]] static constexpr bool in_world(FixVec2 p) {
+        return p.x.raw() >= -k_max_coordinate_raw && p.x.raw() <= k_max_coordinate_raw &&
+               p.y.raw() >= -k_max_coordinate_raw && p.y.raw() <= k_max_coordinate_raw;
+    }
 
     // Registers the engine's command kinds, systems and state blocks.
     explicit SimWorld(const SimConfig& config);
 
-    // ---- registration (before the first tick; names are unique) ----
+    // ---- registration (before the first tick, refused after it; names are
+    // unique; register_state rehashes, so hash() covers the new block) ----
     [[nodiscard]] std::expected<void, core::Error> register_command(std::uint16_t kind, CommandHandler handler);
     [[nodiscard]] std::expected<void, core::Error> register_system(std::string name, SystemFn fn);
     // Game block names may not start with "sim." (the engine's prefix).
@@ -139,9 +149,11 @@ public:
     [[nodiscard]] std::vector<std::byte> save() const;
     void save_into(ByteWriter& w) const;
     // Replaces the state with `bytes` (from save()); the registered blocks
-    // must match exactly. Pending commands and sequence counters are
-    // cleared (they belonged to the old timeline). On error the world is
-    // left partly loaded and must be discarded.
+    // must match exactly and be consistent with each other (every unit id
+    // below next_id, def indices known, positions in the world, radii
+    // positive). Pending commands and sequence counters are cleared (they
+    // belonged to the old timeline). All or nothing: on error the world is
+    // as it was. Bytes from files and requests are untrusted.
     [[nodiscard]] std::expected<void, core::Error> load(std::span<const std::byte> bytes);
     // The pending commands and per-player sequence counters, for a save
     // game; load_pending restores them after load().
@@ -166,6 +178,9 @@ private:
 
     [[nodiscard]] const CommandHandler* handler(std::uint16_t kind) const;
     [[nodiscard]] std::expected<void, core::Error> add_block(std::string name, StateBlock block);
+    [[nodiscard]] std::expected<void, core::Error> registration_open(std::string_view what) const;
+    [[nodiscard]] std::expected<void, core::Error> load_blocks(std::span<const std::byte> bytes);
+    [[nodiscard]] std::expected<void, core::Error> check_consistent() const;
     void insert_pending(Command c);
     void register_engine();
     void save_core(ByteWriter& w) const;
