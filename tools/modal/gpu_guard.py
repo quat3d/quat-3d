@@ -2,10 +2,12 @@
 CI artifact choice and the gtest summary. Imports nothing from Modal, so
 tests/scripts/modal_gpu_guard_test.py runs it without network or the client.
 
-The guard protects a fixed amount of Modal credit, not a monthly allowance.
-Spend is counted from CREDIT_EPOCH, the day the remaining credit was
-CREDIT_AT_EPOCH_USD. Before a launch it adds up:
-- the billing report since then, which is pre-credit and lags a few minutes;
+The guard protects the owner's monthly Modal allowance (MONTHLY_ALLOWANCE_USD,
+resetting on the 1st). Spend is counted over the current billing month,
+started a day early (Modal does not document the cycle boundary's time zone,
+so the last day of the previous month counts twice rather than not at all).
+Before a launch it adds up:
+- the billing report for that window, which is pre-credit and lags a few minutes;
 - this machine's ledger of recent launches, at their worst case;
 - an allowance for apps that stopped within the report's lag;
 - this run's worst case, which assumes one preemption restart.
@@ -31,13 +33,15 @@ ALLOWED_GPUS = ("L4", "A10G", "L40S")
 DEFAULT_TIMEOUT_S = 600
 MIN_TIMEOUT_S = 60
 MAX_TIMEOUT_S = 3600
-# The owner's Modal credit as of December 2026 ($29.94 remained on
-# 2026-12-02; earlier spend came from earlier credit). The epoch is the
-# start of that month, which is the conservative side. Update all three
-# together, in a reviewed PR, when credit is added.
-CREDIT_EPOCH = dt.datetime(2026, 12, 1, tzinfo=UTC)
-CREDIT_AT_EPOCH_USD = Decimal("29.94")
-MAX_BUDGET_USD = Decimal("28")
+# The owner's Modal plan allowance per billing month. The hard cap leaves
+# room for one worst-case run that a session on another machine starts in
+# the moment between this run's checks and its launch (an L40S hour, about
+# $4.7 with a preemption restart). Raising it is a reviewed code change.
+MONTHLY_ALLOWANCE_USD = Decimal("30")
+MAX_BUDGET_USD = Decimal("25")
+# Modal's billing month is not documented as starting at 00:00 UTC on the
+# 1st, so the window starts this much earlier.
+MONTH_START_MARGIN = dt.timedelta(days=1)
 DEFAULT_BUDGET_USD = Decimal("25")
 DEFAULT_CPU_CORES = 4.0
 DEFAULT_MEMORY_GIB = 8
@@ -102,7 +106,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S,
                    help=f"function timeout in seconds ({MIN_TIMEOUT_S}-{MAX_TIMEOUT_S})")
     p.add_argument("--budget-usd", type=Decimal, default=DEFAULT_BUDGET_USD,
-                   help=f"cap on spend since {CREDIT_EPOCH:%Y-%m-%d} including this run "
+                   help="cap on this billing month's spend including this run "
                    f"(at most {MAX_BUDGET_USD})")
     p.add_argument("--filter", default=DEFAULT_FILTER, help="gtest filter (default Gpu*)")
     p.add_argument("--no-validation", action="store_true",
@@ -110,7 +114,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--dry-run", action="store_true",
                    help="check the budget and the bundle, launch nothing")
     p.add_argument("--spend", action="store_true",
-                   help=f"print the spend since {CREDIT_EPOCH:%Y-%m-%d} and exit")
+                   help="print this billing month's spend and exit")
     args = p.parse_args(list(argv))
     validate_args(args)
     return args
@@ -131,7 +135,7 @@ def validate_args(args: argparse.Namespace) -> None:
         raise GuardError(f"--budget-usd {args.budget_usd}: must be a positive amount")
     if args.budget_usd > MAX_BUDGET_USD:
         raise GuardError(f"--budget-usd {args.budget_usd}: above the hard cap ${MAX_BUDGET_USD} "
-                         f"(credit ${CREDIT_AT_EPOCH_USD} on {CREDIT_EPOCH:%Y-%m-%d}); "
+                         f"(allowance ${MONTHLY_ALLOWANCE_USD} a month); "
                          "raising it is a code change in tools/modal/gpu_guard.py")
     if not re.fullmatch(r"[A-Za-z0-9_*?.:/\-]+", args.filter):
         raise GuardError(f"--filter {args.filter!r}: unexpected characters")
@@ -194,15 +198,24 @@ def estimate_usd(rates: Rates, timeout_s: int, cpu_cores: float, memory_gib: flo
         Decimal("0.0001"))
 
 
-def report_windows(now: dt.datetime, epoch: dt.datetime = CREDIT_EPOCH
-                   ) -> list[tuple[dt.datetime, dt.datetime]]:
-    """Whole-day windows of at most REPORT_MAX_SPAN from the epoch to the end
-    of today (UTC). The report counts only whole intervals, so the last
-    window ends at tomorrow's midnight to include today."""
+def month_window_start(now: dt.datetime) -> dt.datetime:
+    """Start of the spend window: the 1st of the current UTC month, minus
+    MONTH_START_MARGIN. A run is charged to the month it starts in; one
+    that straddles midnight on the 1st is also seen by the next month's
+    checks, through the margin day, the ledger and the lag reserve."""
+    now = now.astimezone(UTC)
+    first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return first - MONTH_START_MARGIN
+
+
+def report_windows(now: dt.datetime) -> list[tuple[dt.datetime, dt.datetime]]:
+    """Whole-day windows of at most REPORT_MAX_SPAN covering the spend window
+    up to the end of today (UTC). The report counts only whole intervals, so
+    the last window ends at tomorrow's midnight to include today."""
     now = now.astimezone(UTC)
     end = now.replace(hour=0, minute=0, second=0, microsecond=0) + dt.timedelta(days=1)
     windows = []
-    start = epoch
+    start = month_window_start(now)
     while start < end:
         stop = min(start + REPORT_MAX_SPAN, end)
         windows.append((start, stop))
@@ -260,15 +273,16 @@ def lag_allowance(apps: Iterable[Mapping[str, object]], now: dt.datetime,
 def check_report_plausible(report_rows: int, apps: Iterable[Mapping[str, object]],
                            now: dt.datetime) -> None:
     """An empty report looks the same as a broken one. Refuse when it is
-    empty although an app ran since the epoch, long enough ago for the
+    empty although an app ran in the spend window, long enough ago for the
     report to have it."""
     if report_rows > 0:
         return
+    start = month_window_start(now)
     for app in apps:
         created = _app_time(app, "created_at")
-        if created is not None and created >= CREDIT_EPOCH and now - created > REPORT_LAG:
+        if created is not None and created >= start and now - created > REPORT_LAG:
             raise GuardError("the billing report is empty but apps ran since "
-                             f"{CREDIT_EPOCH:%Y-%m-%d}; refusing rather than counting $0")
+                             f"{start:%Y-%m-%d}; refusing rather than counting $0")
 
 
 def ledger_pending(entries: Iterable[Mapping[str, object]], now: dt.datetime) -> Decimal:
@@ -293,7 +307,7 @@ def check_budget(spend: Decimal, estimate: Decimal, budget: Decimal) -> str:
     """The line to print when the run may start; raises when it may not."""
     if spend + estimate > budget:
         raise GuardError(
-            f"refusing to start: spend since {CREDIT_EPOCH:%Y-%m-%d} ${spend:.4f} + this run's "
+            f"refusing to start: this month's spend ${spend:.4f} + this run's "
             f"worst case ${estimate:.4f} exceeds --budget-usd ${budget}")
     return (f"budget ok: spend ${spend:.4f} + worst case ${estimate:.4f} "
             f"<= ${budget} (headroom ${budget - spend - estimate:.4f})")

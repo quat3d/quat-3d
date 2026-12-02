@@ -67,11 +67,13 @@ class Args(unittest.TestCase):
             with self.assertRaises(guard.GuardError, msg=bad):
                 guard.parse_args(["--budget-usd", bad])
 
-    def test_budget_has_a_hard_cap_below_the_credit(self):
-        self.assertLess(guard.MAX_BUDGET_USD, guard.CREDIT_AT_EPOCH_USD)
-        self.assertLessEqual(guard.DEFAULT_BUDGET_USD, guard.MAX_BUDGET_USD)
-        self.assertEqual(guard.parse_args(["--budget-usd", "28"]).budget_usd, Decimal("28"))
-        for bad in ("28.01", "29", "500"):
+    def test_budget_has_a_hard_cap_below_the_allowance(self):
+        # Room for one worst-case run a session elsewhere starts concurrently.
+        self.assertEqual(guard.MAX_BUDGET_USD, Decimal("25"))
+        self.assertLess(guard.MAX_BUDGET_USD, guard.MONTHLY_ALLOWANCE_USD)
+        self.assertEqual(guard.DEFAULT_BUDGET_USD, guard.MAX_BUDGET_USD)
+        self.assertEqual(guard.parse_args(["--budget-usd", "25"]).budget_usd, Decimal("25"))
+        for bad in ("25.01", "28", "500"):
             with self.assertRaises(guard.GuardError, msg=bad):
                 guard.parse_args(["--budget-usd", bad])
 
@@ -149,20 +151,56 @@ class Cost(unittest.TestCase):
         with self.assertRaises(guard.GuardError):
             guard.total_cost([{"description": "no cost"}])
 
-    def test_spend_is_cumulative_across_months(self):
-        # The cap protects a fixed credit: spend in December still counts in
-        # January (a monthly window would reset to $0 on the 1st).
-        windows = guard.report_windows(dt.datetime(2027, 1, 1, 9, 0, tzinfo=UTC))
-        self.assertEqual(windows[0][0], guard.CREDIT_EPOCH)
-        self.assertEqual(windows[-1][1], dt.datetime(2027, 1, 2, tzinfo=UTC))  # today included
-        for (_, end), (start, _) in zip(windows, windows[1:]):
-            self.assertEqual(end, start)  # contiguous, no gap
-        for start, end in windows:
-            self.assertLessEqual(end - start, guard.REPORT_MAX_SPAN)
-        self.assertEqual(len(windows), 2)  # 32 days: two report requests
-        days = guard.report_windows(dt.datetime(2026, 12, 2, 7, 5, tzinfo=UTC))
-        self.assertEqual(days, [(guard.CREDIT_EPOCH, dt.datetime(2026, 12, 3, tzinfo=UTC))])
-        self.assertLessEqual(guard.CREDIT_EPOCH, dt.datetime(2026, 12, 2, tzinfo=UTC))
+    def assert_windows_cover(self, now, start, end):
+        windows = guard.report_windows(now)
+        self.assertEqual(windows[0][0], start)
+        self.assertEqual(windows[-1][1], end)  # today included
+        for (_, stop), (begin, _) in zip(windows, windows[1:]):
+            self.assertEqual(stop, begin)  # contiguous, no gap
+        for begin, stop in windows:
+            self.assertLessEqual(stop - begin, guard.REPORT_MAX_SPAN)
+        return windows
+
+    def test_window_is_the_month_started_a_day_early(self):
+        # Mid-month: from the last day of November to the end of today.
+        self.assert_windows_cover(dt.datetime(2026, 12, 2, 7, 5, tzinfo=UTC),
+                                  dt.datetime(2026, 11, 30, tzinfo=UTC),
+                                  dt.datetime(2026, 12, 3, tzinfo=UTC))
+
+    def test_last_minute_of_the_month(self):
+        # 23:59 on the 31st: the whole month plus the margin day; 33 days
+        # need two report requests.
+        w = self.assert_windows_cover(dt.datetime(2026, 12, 31, 23, 59, tzinfo=UTC),
+                                      dt.datetime(2026, 11, 30, tzinfo=UTC),
+                                      dt.datetime(2027, 1, 1, tzinfo=UTC))
+        self.assertEqual(len(w), 2)
+
+    def test_first_minute_of_the_month(self):
+        # 00:00 on the 1st: the new month, and the old month's last day
+        # through the margin, so a run that straddled midnight is still seen.
+        self.assert_windows_cover(dt.datetime(2027, 1, 1, 0, 0, tzinfo=UTC),
+                                  dt.datetime(2026, 12, 31, tzinfo=UTC),
+                                  dt.datetime(2027, 1, 2, tzinfo=UTC))
+
+    def test_december_to_january(self):
+        self.assertEqual(guard.month_window_start(dt.datetime(2027, 1, 15, tzinfo=UTC)),
+                         dt.datetime(2026, 12, 31, tzinfo=UTC))
+        self.assertEqual(guard.month_window_start(dt.datetime(2026, 12, 15, tzinfo=UTC)),
+                         dt.datetime(2026, 11, 30, tzinfo=UTC))
+        # Other offsets are normalised to UTC first.
+        tz = dt.timezone(dt.timedelta(hours=-8))
+        self.assertEqual(guard.month_window_start(dt.datetime(2026, 12, 31, 20, 0, tzinfo=tz)),
+                         dt.datetime(2026, 12, 31, tzinfo=UTC))
+
+    def test_ledger_and_reserve_keep_counting_across_the_1st(self):
+        # A worst-case run launched at 23:50 on the 31st is still charged at
+        # 00:10 on the 1st, before the report has it.
+        just_after = dt.datetime(2027, 1, 1, 0, 10, tzinfo=UTC)
+        entry = {"started_at": "2026-12-31T23:50:00+00:00", "worst_case_usd": "4.70"}
+        self.assertEqual(guard.ledger_pending([entry], just_after), Decimal("4.70"))
+        straddler = app("stopped", "2026-12-31 23:50:00+00:00", "2027-01-01 00:05:00+00:00")
+        self.assertGreater(guard.lag_allowance([straddler], just_after, Decimal("40")),
+                           guard.LAG_RESERVE_MIN_USD)
 
 
 def app(state, created, stopped=None, desc="quat-gpu-tests"):

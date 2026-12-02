@@ -4,15 +4,15 @@
 The bundle (engine_tests + cooked/ + the tracked tree, scripts/pack-gpu-tests.sh)
 comes from CI's linux-gpu-tests-<attempt> artifact of one of this repository's
 own branches, never a fork's, or from a local tarball. Before anything is
-launched, the cost guard in gpu_guard.py must pass: spend since the credit
-epoch plus this run's worst case stays under --budget-usd, and no other Modal
+launched, the cost guard in gpu_guard.py must pass: this billing month's
+spend plus this run's worst case stays under --budget-usd, and no other Modal
 app is running. The app is ephemeral: nothing is deployed, kept warm or
 scheduled, and no volume is created.
 
 Usage (docs/DEVELOPMENT.md, "Real GPU on Modal"):
     python3 tools/modal/gpu_tests.py --branch feat/x          # newest CI bundle
     python3 tools/modal/gpu_tests.py --run-id 123 --dry-run   # budget check only
-    python3 tools/modal/gpu_tests.py --spend                  # spend since the credit epoch
+    python3 tools/modal/gpu_tests.py --spend                  # this billing month's spend
 """
 
 from __future__ import annotations
@@ -177,9 +177,9 @@ def fetch_bundle(args) -> pathlib.Path:
     return tar
 
 
-def spend_since_epoch(workspace) -> tuple[Decimal, int]:
-    """Billing-report total since guard.CREDIT_EPOCH and its row count, in
-    windows the report accepts."""
+def month_spend(workspace) -> tuple[Decimal, int]:
+    """Billing-report total over the spend window (gpu_guard.report_windows)
+    and its row count."""
     total, rows = Decimal(0), 0
     for start, end in guard.report_windows(dt.datetime.now(dt.timezone.utc)):
         items = [dict(row.items()) for row in
@@ -310,10 +310,11 @@ def main(argv: list[str]) -> int:
         import modal
 
         workspace = modal.Workspace.from_context()
-        reported, rows = spend_since_epoch(workspace)
+        reported, rows = month_spend(workspace)
         if args.spend:
-            print(f"spend since {guard.CREDIT_EPOCH:%Y-%m-%d} (billing report, pre-credit, "
-                  f"lags): ${reported:.6f} of ${guard.CREDIT_AT_EPOCH_USD} credit")
+            start = guard.month_window_start(dt.datetime.now(dt.timezone.utc))
+            print(f"spend since {start:%Y-%m-%d} (billing report, pre-credit, lags): "
+                  f"${reported:.6f} of the ${guard.MONTHLY_ALLOWANCE_USD} monthly allowance")
             return 0
         bundle = fetch_bundle(args)
         try:
@@ -324,8 +325,11 @@ def main(argv: list[str]) -> int:
         rates = guard.rates_for(args.gpu, table)
         estimate = guard.estimate_usd(rates, args.timeout, guard.DEFAULT_CPU_CORES,
                                       guard.DEFAULT_MEMORY_GIB)
+        # Another session may have run any GPU (--allow-gpu): price the lag
+        # at the dearest one known.
+        gpus = {*guard.FALLBACK_GPU_HOUR_USD, args.gpu}
         dearest = max(guard.hourly_usd(guard.rates_for(g, table), guard.DEFAULT_CPU_CORES,
-                                       guard.DEFAULT_MEMORY_GIB) for g in guard.ALLOWED_GPUS)
+                                       guard.DEFAULT_MEMORY_GIB) for g in gpus)
         print(f"rates ({rates.source}): GPU {args.gpu} ${rates.gpu_hour}/h, "
               f"CPU ${rates.cpu_core_hour}/core-h, memory ${rates.mem_gib_hour}/GiB-h")
         with ledger() as (entries, append):
@@ -336,7 +340,7 @@ def main(argv: list[str]) -> int:
             pending = guard.ledger_pending(entries, now)
             lag = guard.lag_allowance(apps, now, dearest)
             spend = reported + pending + lag
-            print(f"spend since {guard.CREDIT_EPOCH:%Y-%m-%d}: reported ${reported:.4f} + "
+            print(f"this month's spend: reported ${reported:.4f} + "
                   f"recent launches here ${pending:.4f} + report-lag allowance ${lag:.4f}")
             print(guard.check_budget(spend, estimate, args.budget_usd))
             if args.dry_run:
