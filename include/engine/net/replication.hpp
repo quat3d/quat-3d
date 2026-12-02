@@ -129,9 +129,9 @@ private:
         bool      has_smoothed = false; // starts from the entity's own pose
     };
     std::unordered_map<std::uint32_t, Target> targets_;
-    // Net ids of the local NetReplicated entities, rebuilt on the first
-    // receive() after each apply() (entities may be created or destroyed
-    // between frames).
+    // Net ids of the local NetReplicated entities, rebuilt by each apply()
+    // (once per frame); receive() builds it only before the first apply()
+    // or after reset().
     std::unordered_set<std::uint32_t> known_;
     bool                              known_stale_ = true;
 };

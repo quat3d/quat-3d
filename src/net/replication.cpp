@@ -191,11 +191,12 @@ void ReplicationClient::receive(const entt::registry& registry,
 }
 
 void ReplicationClient::apply(entt::registry& registry, float dt) {
-    // Entities may have been created or destroyed since the last frame: the
-    // next receive() re-reads the ids, and targets of ids no local entity
-    // carries any more are dropped.
+    // Entities may have been created or destroyed since the last frame:
+    // re-read the ids once per frame (receive() uses this set until the next
+    // apply()), and drop targets of ids no local entity carries any more. An
+    // entity created between apply() and receive() misses that frame's
+    // snapshot entries; the next keyframe carries it.
     refresh_known(registry);
-    known_stale_ = true;
     std::erase_if(targets_, [this](const auto& entry) { return !known_.contains(entry.first); });
     if (targets_.empty()) return;
     // Exponential smoothing: frame-rate independent, ~95 % of the way to the
