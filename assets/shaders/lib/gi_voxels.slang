@@ -384,7 +384,9 @@ public VoxelHit voxel_march_from(VoxelSceneConstants v, Texture3D<float4> albedo
     for (int i = 0; i < max_steps; ++i) {
         bool solid = voxel_solid(v, albedo, cell);
         float t_out = min(t_next.x, min(t_next.y, t_next.z));
-        float4 stored = positions.Load(int4(voxel_texel(v, cell), 0));
+        // What a solid voxel holds: its plane's point or its surface box.
+        float4 stored = float4(0.0, 0.0, 0.0, 0.0);
+        if (solid) stored = positions.Load(int4(voxel_texel(v, cell), 0));
         bool plane = stored.a > VOXEL_HOLDS_PLANE_ABOVE;
         if (inside_solid) {
             // Left the geometry the ray started in: a back face, at the
@@ -428,8 +430,10 @@ public VoxelHit voxel_march_from(VoxelSceneConstants v, Texture3D<float4> albedo
                     h.voxel = cell;
                     h.face_normal = denom < 0.0 ? n : -n;
                     h.backface = crosses && denom > 0.25;
-                    // Behind the plane at entry: that far behind the surface.
-                    h.lift = crosses ? 0.0 : max(-s_in, 0.0) * v.voxel.x;
+                    // Behind the plane at entry, on the side its normal
+                    // points away from: that far behind the surface. (From
+                    // the other side the entry is already off it.)
+                    h.lift = (!crosses && denom < 0.0) ? max(-s_in, 0.0) * v.voxel.x : 0.0;
                     return h;
                 }
                 // The ray passes this voxel without crossing its surface.
