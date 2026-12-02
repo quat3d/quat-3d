@@ -86,4 +86,4 @@ orchestrator's docs PR.
 | A14.3 | Input-map definition, `game.json` editing, confined data-file writes, `project.build` for a chosen folder | #335 | S–M |
 | A14.3 | Animation state machines and the audio bus mix | #336 | L |
 | A14.3 | Quality presets | #287 | S |
-| A14.4 | RTS: `scene.instantiate_many`, orders, game-side selection, crowd and fog-of-war views, replay | #337 (with G21) | M–L |
+| A14.4 | RTS: `scene.instantiate_many`, orders, game-side selection, crowd and fog-of-war views, replay | #337 (with G21; design [`rts.md`](design/rts.md)) | M–L |

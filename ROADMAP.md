@@ -1114,7 +1114,24 @@ the engine.
   engine's edge". The sample RTS skirmish is v0.6.0's shipped game; proposal
   #325)*. Generic engine blocks with Lua and MCP parity (A14.4); game rules
   stay in the game. These build on G15.1's strategy camera, terrain, the
-  navmesh, G2 behaviour trees and instanced GPU rendering.
+  navmesh, G2 behaviour trees and instanced GPU rendering. Design:
+  [`docs/design/rts.md`](docs/design/rts.md) (staging in its §15). Owner's
+  decisions (2026-12-02, all §18 recommendations): a fixed-point simulation
+  at 20 Hz; combat, economy and production in C++, with Lua for AI and
+  missions acting through commands; CPU paths first, and GPU stages on by
+  default in v0.6.0 only if the CPU/GPU equality tests pass on all three OSes;
+  simulation-only replays in G21.0; 1 km² maps for v0.6.0, designed for
+  4 km²; two factions of about six unit types, with CC0 stand-in art in the
+  public repo and paid art only in packaged builds; skinned instancing for all
+  games, lifting `never_cull` in G21.4a with its own tests.
+  - [ ] **G21.0 Simulation core** (L). An `engine_sim` library: `Fix32` and
+    `Angle16` math, the fixed-tick scheduler with render interpolation,
+    `SimId` storage, the sim RNG, commands and their scheduler, `sim_state`
+    serialisation, a per-tick state hash, record and replay, a cross-OS
+    golden-hash test, `units.spawn`/`units.query`, and `sim.*` MCP and Lua.
+  - [ ] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
+    movement grid, sectors and portals, baked from terrain, colliders and the
+    navmesh, with a stale check and `rts.map.bake`.
   - [ ] **G21.1 Selection and orders.** Box selection from a screen rect to
     entities (GPU-assisted for large counts), control groups, a command queue
     (move, attack, build, patrol), and formations.
