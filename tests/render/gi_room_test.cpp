@@ -110,6 +110,27 @@ TEST(GpuGiRoom, DISABLED_DiagnosticPillarAgainstDenseReference) {
                         (used_inactive - std::floor(used_inactive)) * 10.0F, std::floor(cov_w) / 10.0F,
                         cov_w - std::floor(cov_w));
         }
+        {
+            // Skylight opening (x -1.5..1.5, z -2.4..0) at ceiling height, level 0.
+            const rhi::GpuImage* vimg = passes->tracer->albedo_volume();
+            const r::VoxelVolume& v = passes->tracer->volume(0);
+            auto vb = quat::test::read_image_bytes(*g, vimg->handle(), vimg->extent(), 4);
+            int open_cells = 0, solid_cells = 0;
+            const float vs = v.voxel_size;
+            for (float x = -1.5F + 0.5F * vs; x < 1.5F; x += vs) {
+                for (float z = -2.4F + 0.5F * vs; z < 0.0F; z += vs) {
+                    const glm::ivec3 p(glm::floor((glm::vec3(x, 4.15F, z) - v.min_corner()) / vs));
+                    const std::size_t i =
+                        (static_cast<std::size_t>(p.z) * static_cast<std::size_t>(v.dims.y) +
+                         static_cast<std::size_t>(p.y)) * static_cast<std::size_t>(v.dims.x) +
+                        static_cast<std::size_t>(p.x);
+                    ++open_cells;
+                    if (std::to_integer<int>((*vb)[i * 4 + 3]) > 127) ++solid_cells;
+                }
+            }
+            std::printf("[ OPENING ] spacing %.2f voxel %.3f m: %d of %d opening cells solid (%.0f %%)\n",
+                        spacing, vs, solid_cells, open_cells, 100.0 * solid_cells / std::max(open_cells, 1));
+        }
         if (false) {
             const rhi::GpuImage* img = passes->probes.probe_data_atlas();
             auto d = quat::test::read_rgba16f_volume(*g, img->handle(), img->extent());
