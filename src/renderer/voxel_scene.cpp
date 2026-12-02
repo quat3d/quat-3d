@@ -243,6 +243,10 @@ float VoxelTracer::hit_distance_error() const {
     return impl_ ? impl_->hit_error_spacings : 0.0F;
 }
 
+const rhi::GpuImage* VoxelTracer::albedo_volume() const {
+    return impl_ && impl_->albedo.valid() ? &impl_->albedo.image : nullptr;
+}
+
 const VoxelVolume& VoxelTracer::volume(int level) const {
     return impl_->level[static_cast<std::size_t>(std::clamp(level, 0, k_max_cascades - 1))].volume;
 }
@@ -563,8 +567,8 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
     // First use: the records start at zero (the resolve re-zeroes them after
     // every voxelisation). A transfer pass, so the graph orders the fill
     // before the atomics with an ALL_TRANSFER barrier: vkCmdFillBuffer is a
-    // transfer (copy-stage) command, and a barrier from CLEAR_BIT alone let
-    // NVIDIA run the fill after the voxeliser, wiping the scene (#389).
+    // transfer command (the validation layer counts it a copy-stage write),
+    // which a barrier from CLEAR_BIT alone may not wait for.
     if (!s.accum_zeroed) {
         graph.add_pass("gi_voxel_accum_reset", rhi::PassType::transfer)
             .writes(accum, rhi::ResourceUsage::transfer_dst)

@@ -7,8 +7,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <expected>
+#include <cstring>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -20,6 +23,7 @@
 #include "engine/rhi/gpu_allocator.hpp"
 #include "render/gi_fixtures.hpp"
 #include "support/expect_ok.hpp"
+#include "support/volume_readback.hpp"
 
 namespace {
 
@@ -299,6 +303,183 @@ TEST(GpuGiProbeVolume, TerrainBeyondTheVoxelsDimsTheLowerHemisphere) {
     ASSERT_GT(lum[0], 0.0F);
     EXPECT_LT(lum[1] / lum[0], 0.8F) << lum[1] << " vs " << lum[0];
     EXPECT_GT(lum[1] / lum[0], 0.5F) << lum[1] << " vs " << lum[0];
+}
+
+// The resolved voxel scene itself, without the probes: every voxel that a
+// face of the room's boxes passes through is solid (conservative
+// voxelisation), and the red wall's voxels are red. Counted per face axis,
+// so a failure names the orientation the voxeliser lost (#389: on an NVIDIA
+// L4 the rays saw through walls).
+TEST(GpuGiProbeVolume, VoxelsCoverEveryFaceOfTheRoom) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = room_camera();
+    auto scene = make_room(*g, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    ASSERT_OK(render(*g, *passes, *scene, room_sun(), test_gi(), 1));
+    const rhi::GpuImage* image = passes->tracer->albedo_volume();
+    ASSERT_NE(image, nullptr);
+    const r::VoxelVolume& v = passes->tracer->volume(0);
+    int levels = 1;
+    while (levels < r::k_max_cascades && passes->tracer->volume(levels).voxel_count() > 0) {
+        ++levels;
+    }
+    const VkExtent3D extent{static_cast<std::uint32_t>(v.dims.x),
+                            static_cast<std::uint32_t>(v.dims.y),
+                            static_cast<std::uint32_t>(v.dims.z * levels)};
+    auto bytes = quat::test::read_image_bytes(*g, image->handle(), extent, 4);
+    ASSERT_OK(bytes);
+    const auto texel = [&](const glm::ivec3& p) {
+        const std::size_t i =
+            (static_cast<std::size_t>(p.z) * static_cast<std::size_t>(v.dims.y) +
+             static_cast<std::size_t>(p.y)) * static_cast<std::size_t>(v.dims.x) +
+            static_cast<std::size_t>(p.x);
+        const auto* t = reinterpret_cast<const std::uint8_t*>(bytes->data() + i * 4);
+        return glm::ivec4(t[0], t[1], t[2], t[3]);
+    };
+    std::size_t solid_total = 0;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(v.voxel_count()); ++i) {
+        if (std::to_integer<int>((*bytes)[i * 4 + 3]) > 127) ++solid_total;
+    }
+    // Points on every face of every box, half a voxel apart.
+    const std::array<Box, 4> boxes{{{{-6.0F, -0.5F, -6.0F}, {6.0F, 0.0F, 6.0F}, 0},
+                                    {{-6.0F, 0.0F, -6.0F}, {-5.6F, 4.0F, 6.0F}, 1},
+                                    {{5.6F, 0.0F, -6.0F}, {6.0F, 4.0F, 6.0F}, 2},
+                                    {{-6.0F, 0.0F, -6.0F}, {6.0F, 4.0F, -5.6F}, 0}}};
+    const float step = 0.5F * v.voxel_size;
+    const glm::vec3 lo = v.min_corner();
+    std::array<int, 3> tested{};
+    std::array<int, 3> solid{};
+    int red_tested = 0;
+    int red = 0;
+    for (std::size_t b = 0; b < boxes.size(); ++b) {
+        const Box& box = boxes[b];
+        for (int axis = 0; axis < 3; ++axis) {
+            const int u = (axis + 1) % 3;
+            const int w = (axis + 2) % 3;
+            for (const float plane : {box.lo[axis], box.hi[axis]}) {
+                for (float a = box.lo[u] + 0.5F * step; a < box.hi[u]; a += step) {
+                    for (float c = box.lo[w] + 0.5F * step; c < box.hi[w]; c += step) {
+                        glm::vec3 pt;
+                        pt[axis] = plane;
+                        pt[u] = a;
+                        pt[w] = c;
+                        // Inside the voxel (not on its boundary) the face passes through.
+                        glm::vec3 cell = (pt - lo) / v.voxel_size;
+                        cell[axis] = std::floor(cell[axis] + (plane == box.lo[axis] ? 0.01F : -0.01F));
+                        const glm::ivec3 p(glm::floor(cell));
+                        if (glm::any(glm::lessThan(p, glm::ivec3(0))) ||
+                            glm::any(glm::greaterThanEqual(p, v.dims))) {
+                            continue;
+                        }
+                        const glm::ivec4 t = texel(p);
+                        ++tested[static_cast<std::size_t>(axis)];
+                        if (t.a > 127) ++solid[static_cast<std::size_t>(axis)];
+                        // The red wall's inner face, two voxels clear of the
+                        // white floor and back wall (shared voxels average).
+                        const bool clear_of_corners = pt.y > 2.0F * v.voxel_size &&
+                                                      pt.z > -5.6F + 2.0F * v.voxel_size;
+                        if (b == 1 && plane == box.hi[axis] && axis == 0 && clear_of_corners) {
+                            ++red_tested;
+                            if (t.a > 127 && t.r > 2 * t.g) ++red;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    const std::string summary =
+        std::format("solid voxels {} of {}; face voxels solid x {}/{} y {}/{} z {}/{}; "
+                    "red wall {}/{}",
+                    solid_total, v.voxel_count(), solid[0], tested[0], solid[1], tested[1],
+                    solid[2], tested[2], red, red_tested);
+    RecordProperty("summary", summary);
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        ASSERT_GT(tested[axis], 0) << summary;
+        EXPECT_EQ(solid[axis], tested[axis]) << "axis " << axis << ": " << summary;
+    }
+    ASSERT_GT(red_tested, 0) << summary;
+    EXPECT_EQ(red, red_tested) << summary;
+}
+
+// The cache under a uniform sky (radiance 1) around a lone wall of albedo
+// 0.5: every atlas texel stays finite, irradiance (E / pi) within the sky's
+// [0, 1] plus the wall's bounce, and the wall is lit. Summarised per atlas,
+// so a failure shows whether the cache or the lighting pass's read of it
+// went wrong. On an NVIDIA L4 the atlases were right but the wall was black:
+// the lighting pass found every probe around it in the wrong slot (a signed
+// `%` of a negative cascade base; lib/int_mod.slang, #389).
+TEST(GpuGiProbeVolume, UniformSkyAtlasesStayFiniteAndBounded) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = occ::look_at({-4.0F, 2.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
+    auto scene = make_scene(*g, {{{0.0F, 0.0F, -3.0F}, {0.4F, 3.0F, 3.0F}, 0}},
+                            {glm::vec3(0.5F)}, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    r::DirectionalLightParams light;
+    light.color = {1.0F, 1.0F, 1.0F, 0.0F};
+    light.ambient = {1.0F, 1.0F, 1.0F, 0.0F};
+    auto on = render(*g, *passes, *scene, light, test_gi(), 12);
+    ASSERT_OK(on);
+    const glm::vec3 wall = glm::vec3(at(on->last, cam, {0.0F, 1.0F, 0.0F}));
+    struct Stats {
+        std::size_t texels = 0, non_finite = 0;
+        glm::vec4   lo{1e30F}, hi{-1e30F}, sum{0.0F};
+    };
+    const auto stats_of = [&](const rhi::GpuImage* image, int channels) -> Stats {
+        Stats st;
+        if (image == nullptr) return st;
+        std::vector<glm::vec4> texels;
+        if (channels == 4) {
+            auto t = quat::test::read_rgba16f_volume(*g, image->handle(), image->extent());
+            if (t) texels = std::move(*t);
+        } else {
+            auto bytes = quat::test::read_image_bytes(*g, image->handle(), image->extent(), 4);
+            if (bytes) {
+                for (std::size_t i = 0; i + 4 <= bytes->size(); i += 4) {
+                    std::uint16_t h[2];
+                    std::memcpy(h, bytes->data() + i, 4);
+                    texels.emplace_back(glm::unpackHalf1x16(h[0]), glm::unpackHalf1x16(h[1]),
+                                        0.0F, 0.0F);
+                }
+            }
+        }
+        for (const glm::vec4& t : texels) {
+            ++st.texels;
+            if (!std::isfinite(t.x) || !std::isfinite(t.y) || !std::isfinite(t.z) ||
+                !std::isfinite(t.w)) {
+                ++st.non_finite;
+                continue;
+            }
+            st.lo = glm::min(st.lo, t);
+            st.hi = glm::max(st.hi, t);
+            st.sum += t;
+        }
+        return st;
+    };
+    const Stats irr = stats_of(passes->probes.irradiance_atlas(), 4);
+    const Stats vis = stats_of(passes->probes.visibility_atlas(), 2);
+    const Stats data = stats_of(passes->probes.probe_data_atlas(), 4);
+    const auto fmt = [](const char* name, const Stats& st) {
+        const glm::vec4 mean = st.sum / std::max<float>(1.0F, static_cast<float>(st.texels));
+        return std::format("{}: {} texels, {} non-finite, min ({:.4g} {:.4g} {:.4g} {:.4g}) "
+                           "max ({:.4g} {:.4g} {:.4g} {:.4g}) mean ({:.4g} {:.4g} {:.4g} {:.4g})",
+                           name, st.texels, st.non_finite, st.lo.x, st.lo.y, st.lo.z, st.lo.w,
+                           st.hi.x, st.hi.y, st.hi.z, st.hi.w, mean.x, mean.y, mean.z, mean.w);
+    };
+    const std::string summary = std::format("wall ({:.4g} {:.4g} {:.4g}); {}; {}; {}", wall.x,
+                                            wall.y, wall.z, fmt("irradiance", irr),
+                                            fmt("visibility", vis), fmt("probe data", data));
+    RecordProperty("summary", summary);
+    ASSERT_GT(irr.texels, 0U) << summary;
+    EXPECT_EQ(irr.non_finite, 0U) << summary;
+    EXPECT_EQ(vis.non_finite, 0U) << summary;
+    EXPECT_EQ(data.non_finite, 0U) << summary;
+    EXPECT_GE(irr.lo.x, 0.0F) << summary;
+    EXPECT_LE(irr.hi.x, 1.6F) << summary;
+    EXPECT_GT(wall.x, 0.0F) << summary;
 }
 
 } // namespace

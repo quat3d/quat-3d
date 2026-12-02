@@ -239,11 +239,16 @@ TEST(GpuGiEnvironment, ClosedRoomDimsTheSkysReflection) {
         {{-4.0F, 3.0F, -4.0F}, {4.0F, 3.4F, 4.0F}},
     };
     const occ::Camera inside = occ::look_at({0.0F, 2.0F, 2.5F}, {0.0F, 0.0F, -1.0F});
-    const occ::Camera outside = occ::look_at({0.0F, 2.0F, 14.0F}, {0.0F, 0.0F, 10.0F});
+    // Outside, far enough from the room that it hides almost none of the
+    // sky: at 6 m (z = 10) its walls blocked ~4.5 % of the floor's
+    // cosine-weighted sky, a real occlusion the cache sees and the IBL does
+    // not, which left lavapipe at 0.948 and the NVIDIA L4 at 0.938 (#389).
+    // At 26 m it is ~0.1 %.
+    const occ::Camera outside = occ::look_at({0.0F, 2.0F, 34.0F}, {0.0F, 0.0F, 30.0F});
     float ratio[2] = {0.0F, 0.0F}; // GI on / GI off: inside, outside
     for (int i = 0; i < 2; ++i) {
         const occ::Camera& cam = i == 0 ? inside : outside;
-        const glm::vec3 p = i == 0 ? glm::vec3(0.0F, 0.0F, -1.0F) : glm::vec3(0.0F, 0.0F, 10.0F);
+        const glm::vec3 p = i == 0 ? glm::vec3(0.0F, 0.0F, -1.0F) : glm::vec3(0.0F, 0.0F, 30.0F);
         auto scene = make_scene(*g, room, 0.0F, 0.35F, cam);
         ASSERT_OK(scene);
         auto on = render(*g, *env, *scene, test_gi(true), 16);

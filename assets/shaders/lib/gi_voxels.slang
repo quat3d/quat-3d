@@ -231,7 +231,14 @@ public VoxelHit voxel_march_from(VoxelSceneConstants v, Texture3D<float4> albedo
         float3 n = normals.Load(int4(voxel_texel(v, cell), 0)).xyz * 2.0 - 1.0;
         float coherence = length(n);
         float3 q = float3(cell) + positions.Load(int4(voxel_texel(v, cell), 0)).xyz;
-        inside_solid = coherence <= VOXEL_PLANE_COHERENCE || dot(o - q, n) < 0.0;
+        // The plane is stored to 1 / VOXEL_POSITION_SCALE of a voxel: a start
+        // within that of it is on the surface, and the sign of its distance
+        // is rounding noise (a probe on a lattice-aligned floor read as in
+        // front on an NVIDIA L4, inside on lavapipe; #389). On the surface
+        // counts as inside, so such a probe is switched off rather than
+        // seeing half the surface beneath it.
+        inside_solid = coherence <= VOXEL_PLANE_COHERENCE ||
+                       dot(o - q, n) < coherence / VOXEL_POSITION_SCALE;
     }
     int max_steps = v.dims.x + v.dims.y + v.dims.z;
     for (int i = 0; i < max_steps; ++i) {

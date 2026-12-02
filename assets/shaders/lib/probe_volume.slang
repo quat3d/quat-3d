@@ -21,6 +21,8 @@
 // direction, E / pi (the convention of the IBL irradiance cube and of the
 // flat ambient), so a Lambert surface reflects albedo * value.
 
+import int_mod; // euclid_mod (probe slots)
+
 // One cascade level (mirrors engine::renderer::GpuProbeLevel, 48 bytes).
 public struct ProbeLevel {
     public int4   base;      // xyz lattice coordinate of probe (0,0,0)
@@ -59,9 +61,10 @@ public static const float PROBE_UNTRACED = -1.0e30;
 
 static const float PV_PI = 3.14159265358979;
 
+// Probe slots wrap toroidally around the level's base, which may be
+// negative (lib/int_mod.slang: never `%` a negative int).
 int3 pv_euclid_mod(int3 a, int3 n) {
-    int3 r = a % n;
-    return r + select(r < 0, n, int3(0, 0, 0));
+    return euclid_mod(a, n);
 }
 
 // A probe: its cascade level and storage slot (its local coordinate in the
@@ -136,7 +139,7 @@ public bool probe_restarts(ProbeVolumeConstants c, int level, int3 local) {
 public bool probe_updates(ProbeVolumeConstants c, int level, int3 local, bool restart) {
     int period = max(c.atlas.z, 1);
     if (restart || period == 1) return true;
-    int3 a = ((c.levels[level].base.xyz + local) % period + period) % period;
+    int3 a = pv_euclid_mod(c.levels[level].base.xyz + local, int3(period, period, period));
     int phase = (a.x + 11 * a.y + 13 * a.z) % period;
     return phase == c.atlas.w;
 }
