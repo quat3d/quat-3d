@@ -928,6 +928,25 @@ JSON-RPC over loopback TCP to the engine.
     Muijden, *GPU-based procedural placement in Horizon Zero Dawn*;
     Cordonnier et al. 2017), feeding R9.2 scatter on the GPU; octahedral
     impostors (R14) so whole forests render to the horizon.
+- [ ] **R28 — Parallax occlusion mapping** *(owner request 2026-12-02:
+  "parallax makes normal mapping look better on surfaces like brick
+  walls")*. Height-field relief on materials. Design:
+  - Per-pixel ray march of a height map (Tatarchuk, GDC 2006, *Practical
+    parallax occlusion mapping*), refined with a final secant or
+    interpolation step. Steps scale with view angle and screen footprint,
+    and fade out with distance or mip level.
+  - **Pixel depth offset**: the depth, shadow and velocity passes write the
+    displaced depth, so relief meets other geometry and casts and receives
+    shadows at its apparent depth.
+  - Soft self-shadowing toward the main light.
+  - A material height channel: a glTF material `extras` key and the engine
+    material JSON, with height scale and reference plane. The cooker packs
+    it, and Lua, MCP and the editor can set it (MCP parity).
+  - A Slang interface variant, not `#ifdef`s.
+  - Terrain layers reuse their existing texture heights.
+  - Tests: a GPU test against a CPU reference march, and a CI screenshot
+    scene (brick and cobble at grazing angles). Timed on the Modal A10G
+    (S11) once headless profiling exists.
 
 ## P — Platforms & shipping
 
