@@ -352,6 +352,53 @@ TEST(GpuGiRoom, DISABLED_DumpIndirectAgainstReference) {
                 dir.c_str(), peak);
 }
 
+// Diagnostic: the camera's view of gi-room path traced on the CPU (direct
+// sun + all indirect light, the flat sky in the opening), as linear RGB
+// floats (QUAT_GI_DUMP_DIR/gi_room_path_traced.rgbf, 480 x 270, row-major):
+// the reference picture next to the engine's frame (#413).
+TEST(GiRoom, DISABLED_DumpPathTracedView) {
+    const TracedScene traced = gi_room_traced({colors().begin(), colors().end()});
+    const int w = 480;
+    const int h = 270;
+    const glm::vec3 eye(0.0F, 1.7F, 3.2F);
+    const glm::vec3 forward = glm::normalize(glm::vec3(0.0F, 1.3F, -4.0F) - eye);
+    const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0.0F, 1.0F, 0.0F)));
+    const glm::vec3 up = glm::cross(right, forward);
+    const float tan_y = std::tan(glm::radians(78.0F) * 0.5F);
+    const float tan_x = tan_y * static_cast<float>(w) / static_cast<float>(h);
+    std::vector<float> rgb(static_cast<std::size_t>(w * h) * 3, 0.0F);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const float u = ((static_cast<float>(x) + 0.5F) / static_cast<float>(w) * 2.0F - 1.0F) * tan_x;
+            const float v = (1.0F - (static_cast<float>(y) + 0.5F) / static_cast<float>(h) * 2.0F) * tan_y;
+            const glm::vec3 dir = glm::normalize(forward + right * u + up * v);
+            const auto hit = quat::test::gi::first_hit(traced, eye, dir);
+            glm::vec3 c = traced.sky;
+            if (hit.box >= 0) {
+                const glm::vec3 albedo = traced.boxes[static_cast<std::size_t>(hit.box)].albedo;
+                glm::vec3 e = quat::test::gi::reference_indirect(
+                    traced, hit.position, hit.normal, 768, static_cast<std::uint32_t>(y * w + x));
+                const float ndotl = glm::dot(hit.normal, traced.sun_to);
+                if (ndotl > 0.0F &&
+                    quat::test::gi::first_hit(traced, hit.position + hit.normal * 1e-3F, traced.sun_to).box < 0) {
+                    e += traced.sun_irradiance * (ndotl / 3.14159265F);
+                }
+                c = albedo * e;
+            }
+            const std::size_t i = static_cast<std::size_t>(y * w + x) * 3;
+            rgb[i] = c.r;
+            rgb[i + 1] = c.g;
+            rgb[i + 2] = c.b;
+        }
+    }
+    const char* dir_env = std::getenv("QUAT_GI_DUMP_DIR");
+    const std::string out = std::string(dir_env != nullptr ? dir_env : ".") + "/gi_room_path_traced.rgbf";
+    std::ofstream f(out, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(rgb.data()),
+            static_cast<std::streamsize>(rgb.size() * sizeof(float)));
+    std::printf("[ GI ] path-traced view: %s (%d x %d linear RGB float32)\n", out.c_str(), w, h);
+}
+
 // Diagnostic: every level-0 probe in the room with the default probes, its
 // position and its irradiance against the path tracer's there.
 TEST(GpuGiRoom, DISABLED_ProbesAgainstReference) {
