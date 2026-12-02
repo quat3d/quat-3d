@@ -16,6 +16,7 @@ file(GLOB_RECURSE ENGINE_TEST_SOURCES CONFIGURE_DEPENDS
 add_executable(engine_tests
     test_main.cpp
     support/alloc_probe.cpp
+    support/box_path_tracer.cpp # CPU ground truth of the GI tests (#413)
     support/fbx_writer.cpp # ASCII FBX fixtures (#338)
     support/gpu_context.cpp
     support/test_watchdog.cpp      # per-test watchdog (#361)
