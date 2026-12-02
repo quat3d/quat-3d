@@ -179,10 +179,12 @@ public:
 
     // A VK_IMAGE_TYPE_3D image (e.g. a colour-grading LUT), single-level
     // unless `mip_levels` > 1 (each level halves all three dimensions).
-    // Vulkan guarantees maxImageDimension3D >= 256.
+    // Vulkan guarantees maxImageDimension3D >= 256. `flags` / `view_formats`
+    // as for create_image (a mutable-format image lists its view formats).
     [[nodiscard]] std::expected<GpuImage, core::Error>
     create_image_3d(VkFormat format, VkExtent3D extent, VkImageUsageFlags usage,
-                    std::uint32_t mip_levels = 1);
+                    std::uint32_t mip_levels = 1, VkImageCreateFlags flags = 0,
+                    std::span<const VkFormat> view_formats = {});
 
 private:
     VmaAllocator allocator_ = nullptr;
