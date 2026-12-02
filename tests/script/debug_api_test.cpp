@@ -34,6 +34,11 @@ constexpr const char* k_probe = R"(
     function M.explode(self) error("boom") end
     M.print_alias = print
     function M.uses_string(self) return string.rep("ab", 2) end
+    function M.many(self, n)
+        local t = {}
+        for i = 1, n do t[i] = i end
+        return table.unpack(t, 1, n)
+    end
     return M
 )";
 
@@ -188,6 +193,59 @@ TEST_F(ScriptDebug, AKeptPrintIsHarmlessAfterTheEval) {
     ASSERT_TRUE(out.has_value()) << out.error().message;
     EXPECT_EQ(out->values, (Json::array({1})));
     EXPECT_TRUE(r.eval("return 1", std::nullopt, 100'000).has_value());
+}
+
+// Results are bounded on the C++ side too: a snippet can return a huge
+// number of values for almost no instructions (table.move and table.unpack
+// are C), and the main thread must not turn them all into JSON (#379
+// review).
+TEST_F(ScriptDebug, ResultsAreBoundedInCountAndBytes) {
+    ScriptRuntime& r = boot();
+    auto out = r.eval(R"(
+        local s = ('x'):rep(1000)
+        local t = { s }
+        for _ = 1, 19 do table.move(t, 1, #t, #t + 1) end
+        return table.unpack(t, 1, 500000)
+    )",
+                      std::nullopt, 1'000'000);
+    ASSERT_TRUE(out.has_value()) << out.error().message;
+    EXPECT_EQ(out->values.size(), 64U);
+    EXPECT_EQ(out->values[0].get<std::string>().size(), 1000U);
+    EXPECT_TRUE(out->output_truncated);
+    EXPECT_LT(out->values.dump().size(), std::size_t{1} << 20);
+
+    auto many = r.call(guard, "many", Json::array({5000}));
+    ASSERT_TRUE(many.has_value()) << many.error().message;
+    EXPECT_EQ((*many)["results"].size(), 64U);
+    EXPECT_EQ((*many)["results"][63], 64);
+    EXPECT_TRUE((*many)["truncated"].get<bool>());
+
+    // Inside tables the entry budget still applies, and short results are
+    // complete.
+    EXPECT_EQ(eval_ok("return 1, 2, 3"), (Json::array({1, 2, 3})));
+}
+
+// print() makes no Lua allocation (numbers are formatted in C++), so it can
+// never raise a memory error with a C++ string alive (lua_vm.cpp's rule for
+// C callbacks); its output matches Lua's tostring (#379 review).
+TEST_F(ScriptDebug, PrintMakesNoLuaAllocations) {
+    engine::script::ScriptLimits limits;
+    limits.call_memory_bytes = 32U << 10;
+    ScriptRuntime& r = boot(limits);
+    auto out = r.eval("for i = 1, 20000 do print(i + 0.5, i, 'x', 2^63, 1e100, -1/0) end return 1",
+                      std::nullopt, 5'000'000);
+    ASSERT_TRUE(out.has_value()) << out.error().message;
+    EXPECT_EQ(out->values, (Json::array({1})));
+    ASSERT_FALSE(out->output.empty());
+    EXPECT_EQ(out->output[0], "1.5\t1\tx\t9.2233720368548e+18\t1e+100\t-inf");
+    EXPECT_TRUE(out->output_truncated) << "20000 lines are capped";
+
+    // One huge string is refused whole, not copied first.
+    auto big = r.eval("local s = string.rep('y', 4000) for _ = 1, 5 do print(s) end", std::nullopt, 1'000'000);
+    ASSERT_TRUE(big.has_value()) << big.error().message;
+    EXPECT_EQ(big->output.size(), 4U) << "16 KiB of output";
+    EXPECT_TRUE(big->output_truncated);
+    EXPECT_EQ(eval_ok("print(3.0, 0.1, -0.0) return 1"), (Json::array({1})));
 }
 
 TEST_F(ScriptDebug, NeedsARunningSession) {

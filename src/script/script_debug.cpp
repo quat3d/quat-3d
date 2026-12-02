@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -32,6 +34,11 @@ constexpr std::size_t k_max_string = 1024;
 constexpr std::size_t k_max_print_lines = 200;
 constexpr std::size_t k_max_print_bytes = 16U << 10;
 constexpr std::size_t k_max_args = 16;
+// What one inspect / call / eval may hand back: top-level results, and the
+// bytes of every string and key in them (with the entry budget, this caps
+// the JSON the main thread builds, whatever the Lua side returned).
+constexpr std::size_t k_max_results = 64;
+constexpr std::size_t k_max_snapshot_bytes = std::size_t{1} << 20;
 
 [[nodiscard]] std::unexpected<core::Error> fail(std::string message) {
     return std::unexpected(core::Error{std::move(message)});
@@ -52,6 +59,30 @@ public:
     Snapshot(lua_State* L, std::size_t depth, std::size_t max_entries)
         : L_(L), depth_(depth), budget_(max_entries) {}
 
+    // Lua stack slots a snapshot of this depth may need above the top (a
+    // table level holds a key, a value and sol's usertype checks). After a
+    // LUA_MULTRET call there may be none free, so callers reserve them.
+    [[nodiscard]] static int stack_slots(std::size_t depth) { return static_cast<int>(depth) * 4 + 16; }
+
+    // The values at stack indices first..last, as a JSON array: at most
+    // k_max_results of them, each charged to the entry budget.
+    [[nodiscard]] Json results(int first, int last) {
+        Json out = Json::array();
+        if (first <= last && lua_checkstack(L_, stack_slots(depth_)) == 0) {
+            truncated_ = true;
+            return out;
+        }
+        for (int i = first; i <= last; ++i) {
+            if (out.size() >= k_max_results || budget_ == 0) {
+                truncated_ = true;
+                break;
+            }
+            --budget_;
+            out.push_back(value(i, 0));
+        }
+        return out;
+    }
+
     [[nodiscard]] Json value(int index, std::size_t level) {
         index = lua_absindex(L_, index);
         switch (lua_type(L_, index)) {
@@ -66,6 +97,7 @@ public:
         case LUA_TSTRING: {
             std::size_t len = 0;
             const char* s = lua_tolstring(L_, index, &len);
+            if (!charge(std::min(len, k_max_string))) return "<truncated>";
             if (len <= k_max_string) return std::string(s, len);
             truncated_ = true;
             return std::string(s, k_max_string) + "...";
@@ -82,6 +114,18 @@ public:
     [[nodiscard]] bool truncated() const { return truncated_; }
 
 private:
+    // Takes `size` bytes from the byte budget; false (and truncated) once
+    // it is spent.
+    [[nodiscard]] bool charge(std::size_t size) {
+        if (size > bytes_) {
+            bytes_ = 0;
+            truncated_ = true;
+            return false;
+        }
+        bytes_ -= size;
+        return true;
+    }
+
     [[nodiscard]] Json userdata(int index) {
         if (sol::stack::check<detail::ScriptEntity>(L_, index, sol::no_panic)) {
             const auto e = sol::stack::get<detail::ScriptEntity>(L_, index);
@@ -158,6 +202,10 @@ private:
                 case LUA_TBOOLEAN: key = lua_toboolean(L_, -2) != 0 ? "true" : "false"; break;
                 default: key = std::string("<") + luaL_typename(L_, -2) + ">"; break;
                 }
+                if (!charge(key.size())) {
+                    lua_pop(L_, 2);
+                    break;
+                }
                 out[key] = value(-1, level + 1);
                 lua_pop(L_, 1);
             }
@@ -169,39 +217,67 @@ private:
     lua_State*                      L_;
     std::size_t                     depth_;
     std::size_t                     budget_;
+    std::size_t                     bytes_ = k_max_snapshot_bytes;
     bool                            truncated_ = false;
     std::unordered_set<const void*> open_; // tables on the current path
 };
 
+// A number as Lua's tostring writes it (lobject.c, tostringbuff): integers
+// with LUA_INTEGER_FMT, floats with LUA_NUMBER_FMT plus ".0" when that
+// looks like an integer. Formatted here rather than by lua_tolstring, which
+// allocates in the Lua state (see capture_print).
+void append_number(lua_State* L, int index, std::string& out) {
+    char buf[64];
+    int n = 0;
+    if (lua_isinteger(L, index) != 0) {
+        n = std::snprintf(buf, sizeof buf, LUA_INTEGER_FMT, static_cast<LUAI_UACINT>(lua_tointeger(L, index)));
+    } else {
+        n = std::snprintf(buf, sizeof buf - 2, LUA_NUMBER_FMT,
+                          static_cast<LUAI_UACNUMBER>(lua_tonumber(L, index)));
+        if (n > 0 && buf[std::strspn(buf, "-0123456789")] == '\0') {
+            buf[n++] = '.';
+            buf[n++] = '0';
+        }
+    }
+    if (n > 0) out.append(buf, static_cast<std::size_t>(std::min<int>(n, static_cast<int>(sizeof buf) - 1)));
+}
+
 // print() for eval: the line into the session's capture (bounded), not the
 // log; nothing once the eval that made it has returned.
+//
+// It must never raise a Lua error: a longjmp out of here would skip the
+// std::string's destructor (lua_vm.cpp: C callbacks hold no C++ objects
+// with destructors where they raise). So it makes no Lua allocation:
+// strings are read in place, numbers formatted in C++, and no __tostring
+// runs (that would also run script code outside this function's budget).
 int capture_print(lua_State* L) {
     auto* capture = static_cast<detail::EvalOutput*>(lua_touserdata(L, lua_upvalueindex(1)));
     if (!capture->active) return 0;
+    const std::size_t room = capture->bytes < k_max_print_bytes ? k_max_print_bytes - capture->bytes : 0;
+    if (capture->lines.size() >= k_max_print_lines || room == 0) {
+        capture->truncated = true;
+        return 0;
+    }
     std::string line;
     const int n = lua_gettop(L);
     for (int i = 1; i <= n; ++i) {
         if (i > 1) line += '\t';
-        std::size_t len = 0;
-        // Only plain values: a __tostring metamethod would run script code
-        // outside the budget's accounting of this C function.
         switch (lua_type(L, i)) {
-        case LUA_TSTRING:
-        case LUA_TNUMBER: {
-            lua_pushvalue(L, i);
-            const char* s = lua_tolstring(L, -1, &len);
-            line.append(s, len);
-            lua_pop(L, 1);
+        case LUA_TSTRING: {
+            std::size_t len = 0;
+            const char* s = lua_tolstring(L, i, &len); // a string already: no conversion
+            line.append(s, std::min(len, room + 1)); // never copy more than can be kept
             break;
         }
+        case LUA_TNUMBER: append_number(L, i, line); break;
         case LUA_TBOOLEAN: line += lua_toboolean(L, i) != 0 ? "true" : "false"; break;
         case LUA_TNIL: line += "nil"; break;
         default: line += std::string("<") + luaL_typename(L, i) + ">"; break;
         }
-    }
-    if (capture->lines.size() >= k_max_print_lines || capture->bytes + line.size() > k_max_print_bytes) {
-        capture->truncated = true;
-        return 0;
+        if (line.size() > room) {
+            capture->truncated = true;
+            return 0;
+        }
     }
     capture->bytes += line.size();
     capture->lines.push_back(std::move(line));
@@ -229,6 +305,10 @@ std::expected<nlohmann::json, core::Error> ScriptRuntime::inspect(entt::entity e
         lua_remove(L, -2);
     }
     Snapshot snap(L, std::max<std::size_t>(options.depth, 1), options.max_entries);
+    if (lua_checkstack(L, Snapshot::stack_slots(std::max<std::size_t>(options.depth, 1))) == 0) {
+        lua_settop(L, base);
+        return fail("out of Lua stack space");
+    }
     Json value = snap.value(-1, 0);
     lua_settop(L, base);
     return Json{{"entity", entt::to_integral(entity)},
@@ -275,8 +355,7 @@ std::expected<nlohmann::json, core::Error> ScriptRuntime::call(entt::entity enti
         return fail(name + ": " + ok.error());
     }
     Snapshot snap(L, 3, 200);
-    Json results = Json::array();
-    for (int i = base + 1; i <= lua_gettop(L); ++i) results.push_back(snap.value(i, 0));
+    Json results = snap.results(base + 1, lua_gettop(L));
     lua_settop(L, base);
     impl_->flush_destroys();
     return Json{{"results", std::move(results)}, {"truncated", snap.truncated()}};
@@ -318,8 +397,7 @@ ScriptRuntime::eval(std::string_view code, std::optional<entt::entity> entity, s
     if (!ok) return fail(ok.error());
     Snapshot snap(L, 3, 200);
     EvalResult result;
-    result.values = Json::array();
-    for (int i = base + 1; i <= lua_gettop(L); ++i) result.values.push_back(snap.value(i, 0));
+    result.values = snap.results(base + 1, lua_gettop(L));
     lua_settop(L, base);
     impl_->flush_destroys();
     result.output = std::move(capture.lines);

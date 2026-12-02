@@ -1247,6 +1247,9 @@ fails with `failed` ("scripts run in play mode"); without a script runtime,
   `{entity: id}`. Functions show as `"<function>"`, cycles as `"<cycle>"`
   and tables past `depth` as `"<table>"`; `truncated` says something was
   cut. `args` convert the other way, so `[x, y, z]` arrays become `vec3`.
+- **Bounds:** strings are cut at 1 KiB, and one reply carries at most 1 MiB
+  of strings and keys. `results` and `values` hold at most 64 return values
+  and 200 entries in all (inspect: `max_entries`).
 - **`script.call` rules:** `fn` must be an identifier naming a Lua function
   in the script's `self` or module table, read raw. Anything else fails, and
   so does a function erroring or hitting a limit, which also disables the

@@ -13,4 +13,4 @@ The snippet runs in the scripts' sandbox and nowhere else:
 
 The user is asked to confirm each snippet.
 
-Returns `{values, output, truncated}`: the `return` values (converted as `script_inspect` converts them) and the lines it `print`ed (at most 200).
+Returns `{values, output, truncated}`: the `return` values (converted as `script_inspect` converts them) and the lines it `print`ed (at most 200 lines and 16 KiB). At most 64 return values and 200 table entries come back; `truncated` says something was cut.
