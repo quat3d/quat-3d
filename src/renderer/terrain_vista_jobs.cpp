@@ -77,8 +77,16 @@ void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkIma
     vkCmdPipelineBarrier2(cmd, &dep);
 }
 
-// Everything before it done, then the event (the host polls it).
+// Everything before it done and its writes visible to the host, then the
+// event (the host polls it, then reads the readback buffers). An event
+// orders execution only; the writes become available and visible to host
+// reads through a dependency on HOST / HOST_READ, which the barrier gives
+// and the event (first scope: all commands, so after the barrier) follows.
+// Without it an NVIDIA L4 handed the host stale zeros: flat vista terrain
+// (#408). Lavapipe's serial, cached-coherent execution hid it.
 void signal(VkCommandBuffer cmd, VkEvent event) {
+    barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
     VkMemoryBarrier2 all{};
     all.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
     all.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
