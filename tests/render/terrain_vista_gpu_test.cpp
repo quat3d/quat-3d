@@ -4,8 +4,9 @@
 // "Determinism"):
 //   * World: there is one solve per world, on the CPU (world_map_for); GPU
 //     and CPU tiles share the same map object, so the world is identical.
-//   * Tiles: the pre-erosion field within k_base_max_m (pow / sin / cos are
-//     not correctly rounded on GPUs); eroded tiles within k_eroded_mean_m on
+//   * Tiles: the pre-erosion field bit for bit (every operation that is not
+//     + - * comes from det_float, mirrored by det_float.slang, and the kernels
+//     load without contraction, #392); eroded tiles within k_eroded_mean_m on
 //     average and k_eroded_max_m everywhere (erode-vs-deposit branches can
 //     flip on last bits) — also across a seam between a GPU and a CPU tile.
 //   * Edges between GPU tiles, heights and fields, are bit-identical, and so
@@ -27,6 +28,7 @@
 
 #include "engine/renderer/terrain_gpu_tiles.hpp"
 #include "engine/renderer/terrain_vista_synth.hpp"
+#include "engine/rhi/pipeline_cache.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/terrain/edit_sync.hpp"
 #include "engine/terrain/edits.hpp"
@@ -43,9 +45,7 @@ namespace r = engine::renderer;
 namespace rhi = engine::rhi;
 namespace t = engine::terrain;
 
-// Metres, on 2600 m of relief (lavapipe measures 0.5 mm base and 1 mm
-// eroded maximum).
-constexpr float k_base_max_m = 0.01F;
+// Metres, on 2600 m of relief (lavapipe measures 1 mm eroded maximum).
 constexpr float k_eroded_mean_m = 1e-3F;
 constexpr float k_eroded_max_m = 0.05F;
 
@@ -161,7 +161,13 @@ TEST(GpuTerrainVista, TilesTrackTheCpuReferenceOnTheSameWorld) {
     ASSERT_TRUE(cpu_base.valid());
     const Stats sb = compare(gpu_base.heights, cpu_base.heights);
     std::printf("[vista] base GPU vs CPU: mean %.2e m, max %.2e m\n", sb.mean, sb.max);
-    EXPECT_LT(sb.max, k_base_max_m);
+    // Bit for bit (#392): an NVIDIA L4 was 2.2 cm off with the built-in
+    // sin / cos / pow and contraction, lavapipe 0.5 mm.
+    std::size_t differing = 0;
+    for (std::size_t i = 0; i < gpu_base.heights.size(); ++i) {
+        if (gpu_base.heights[i] != cpu_base.heights[i]) ++differing;
+    }
+    EXPECT_EQ(differing, 0U) << "of " << gpu_base.heights.size() << " texels";
 
     // Eroded.
     const t::TerrainParams eroded = params({0, 0}, 30);
@@ -183,6 +189,24 @@ TEST(GpuTerrainVista, TilesTrackTheCpuReferenceOnTheSameWorld) {
         }
     }
     EXPECT_LT(flow / (129.0 * 129.0), 0.05);
+}
+
+// #392: the block and compose kernels port vista_synth.cpp (built with
+// -ffp-contract=off) operation for operation, so they load without
+// contraction: the NVIDIA L4 fused their multiplies into adds and put the base
+// field 2.2 cm off the CPU. terrain_synth.spv stays as TerrainSynthPass loads
+// it. The cache refuses a second load with other options.
+TEST(GpuTerrainVista, CpuTwinKernelsLoadWithoutContraction) {
+    QUAT_REQUIRE_GPU(g);
+    r::TerrainVistaSynth synth = make(*g);
+    for (const char* spv : {"/terrain_vista_block.spv", "/terrain_vista_compose.spv"}) {
+        auto module = g->cache.load(g->shader_dir + spv, {.strict_float = true});
+        ASSERT_OK(module) << spv;
+        EXPECT_TRUE((*module)->strict_float) << spv;
+    }
+    auto synth_module = g->cache.load(g->shader_dir + "/terrain_synth.spv");
+    ASSERT_OK(synth_module);
+    EXPECT_FALSE((*synth_module)->strict_float);
 }
 
 TEST(GpuTerrainVista, NeighbouringGpuTilesShareBitIdenticalEdges) {

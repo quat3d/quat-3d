@@ -4,12 +4,16 @@
 // (vista_height and world_at), operation for operation, with the same
 // constants computed once on the CPU (VistaUniforms <- terrain::VistaShape)
 // so neither side divides where the other multiplies. pow / sin / cos / sqrt
-// are not correctly rounded on GPUs: the GPU agrees with the CPU reference
-// within the tolerance GpuTerrainVista tests state, not bit for bit.
+// and division are not correctly rounded on GPUs (an NVIDIA L4 put the base
+// field 2.2 cm off the CPU, #392), so every such operation here comes from
+// det_float.slang, which reproduces src/terrain/det_float.cpp bit for bit.
+// Loaded with ShaderLoadOptions::strict_float, the kernels give the CPU's
+// heights exactly (GpuTerrainVista tests).
 //
 // The module binds no resources: the world map and the permutation come in
 // through IWorldMap and IPermutation.
 
+import det_float;
 import terrain_noise;
 
 public interface IWorldMap {
@@ -104,7 +108,20 @@ public WorldSampleGpu world_at<W : IWorldMap>(W world, VistaShapeGpu k, float2 p
     return s;
 }
 
-float pow01(float x, float e) { return x > 0.0 ? pow(x, e) : 0.0; }
+// vista_synth.cpp fbm_det: terrain_noise's fbm with its division by the
+// amplitude total as det_rcp.
+float fbm_det<P : IPermutation>(P perm, float2 p, int octaves, float lacunarity, float gain) {
+    float value = 0.0;
+    float amplitude = 0.5;
+    float total = 0.0;
+    for (int i = 0; i < octaves; ++i) {
+        value += amplitude * gradient_noise(perm, p);
+        total += amplitude;
+        p *= lacunarity;
+        amplitude *= gain;
+    }
+    return value * det_rcp(total);
+}
 
 public struct VistaTexelGpu {
     public float  height;
@@ -120,15 +137,15 @@ public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W wor
     WorldSampleGpu w = world_at(world, k, local);
 
     float altitude = clamp(w.height * k.b.z, 0.0, 1.0);
-    float envelope = (0.08 + 0.92 * smoothstep_ref(0.02, 0.45, altitude)) *
+    float envelope = (0.08 + 0.92 * det_smoothstep(0.02, 0.45, altitude)) *
                      (0.55 + 0.45 * w.uplift) * (1.0 + 0.5 * w.ridge);
     float amp_m = k.b.w * envelope;
 
     float lacunarity = k.d.y;
     float gain = k.d.z;
     float2 p = float2(gf.x * k.a.x, gf.y * k.a.x);
-    float2 q = p + k.b.x * float2(fbm(perm, p + float2(5.2, 1.3), 4, lacunarity, gain),
-                                  fbm(perm, p + float2(9.7, 8.3), 4, lacunarity, gain));
+    float2 q = p + k.b.x * float2(fbm_det(perm, p + float2(5.2, 1.3), 4, lacunarity, gain),
+                                  fbm_det(perm, p + float2(9.7, 8.3), 4, lacunarity, gain));
 
     float2 slope = w.grad;
     float2 dgrad = float2(0.0, 0.0);
@@ -142,12 +159,12 @@ public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W wor
         float s = 1.0 - abs(n.value);
         float2 ds = n.value >= 0.0 ? -n.grad : n.grad;
         float e = o < 3 ? k.c.x : 2.0;
-        float ridge = pow01(s, e);
-        float dridge = e * pow01(s, e - 1.0);
+        float ridge = det_pow01(s, e);
+        float dridge = e * det_pow01(s, e - 1.0);
         float r = ridge * weight;
         float to_slope = weight * amplitude * amp_m * frequency * k.a.y;
         slope += n.grad * to_slope;
-        float damp = 1.0 / (1.0 + k.c.y * (slope.x * slope.x + slope.y * slope.y));
+        float damp = det_rcp(1.0 + k.c.y * (slope.x * slope.x + slope.y * slope.y));
         sum += amplitude * r * damp;
         dgrad += ds * (dridge * to_slope * damp);
         total += amplitude;
@@ -155,7 +172,7 @@ public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W wor
         frequency *= lacunarity;
         amplitude *= gain;
     }
-    float inv_total = 1.0 / total;
+    float inv_total = total > 0.0 ? det_rcp(total) : 0.0;
     float height = w.height + amp_m * (sum * inv_total - k_ridged_mean);
     float2 grad = w.grad + dgrad * inv_total;
 
@@ -163,7 +180,8 @@ public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W wor
         if (k.c.z <= 0.0) break;
         float len2 = grad.x * grad.x + grad.y * grad.y;
         if (len2 < 1e-8) break;
-        float2 dir = grad * (1.0 / sqrt(len2));
+        float inv_len = det_rsqrt(len2);
+        float2 dir = grad * inv_len;
         float2 across = float2(-dir.y, dir.x);
         float inv_l = component(k.igully, o);
         float wavelength = component(k.gully, o);
@@ -184,14 +202,17 @@ public VistaTexelGpu vista_height<P : IPermutation, W : IWorldMap>(P perm, W wor
                 float fall = max(0.0, 1.0 - d2);
                 float wgt = fall * fall;
                 float phase = (off.x * across.x + off.y * across.y) * k_two_pi;
-                v += wgt * cos(phase);
-                dv += (wgt * -sin(phase) * k_two_pi * inv_l) * across;
+                float sin_phase;
+                float cos_phase;
+                det_sincos(phase, sin_phase, cos_phase);
+                v += wgt * cos_phase;
+                dv += (wgt * -sin_phase * k_two_pi * inv_l) * across;
                 wsum += wgt;
             }
         }
         if (wsum <= 0.0) continue;
-        float inv_w = 1.0 / wsum;
-        float steep = smoothstep_ref(0.08, 0.6, sqrt(len2));
+        float inv_w = det_rcp(wsum);
+        float steep = det_smoothstep(0.08, 0.6, len2 * inv_len);
         float amp = k.c.z * 0.12 * wavelength * steep;
         height += amp * v * inv_w;
         grad += amp * inv_w * dv;
