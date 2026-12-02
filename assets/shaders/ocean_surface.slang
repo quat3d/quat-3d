@@ -52,23 +52,23 @@ struct OceanSurfaceFrame {
     float4   jitter;        // xy this frame's jitter (NDC)
 }
 
-[[vk::binding(0)]]  ConstantBuffer<OceanSurfaceFrame> g_frame;
-[[vk::binding(1)]]  StructuredBuffer<float4>         g_patches; // xy corner (eye-relative), z cell, w level
-[[vk::binding(2)]]  Texture2DArray                   g_displacement;
-[[vk::binding(3)]]  Texture2DArray                   g_derivatives;
-[[vk::binding(4)]]  Texture2DArray                   g_turbulence;
-[[vk::binding(5)]]  SamplerState                     g_ocean_sampler; // repeat, anisotropic
-[[vk::binding(6)]]  Texture2D                        g_scene_color;   // opaque HDR (pre-exposed)
-[[vk::binding(7)]]  Texture2D                        g_scene_depth;   // opaque depth
-[[vk::binding(8)]]  SamplerState                     g_screen_sampler; // clamp, linear
-[[vk::binding(9)]]  TextureCube                      g_irradiance;
-[[vk::binding(10)]] TextureCube                      g_prefiltered;
-[[vk::binding(11)]] SamplerState                     g_ibl_sampler;
-[[vk::binding(12)]] ConstantBuffer<MediaFrame>       g_media;
-[[vk::binding(13)]] Texture3D                        g_media_ap;
-[[vk::binding(14)]] Texture3D                        g_media_fog;
-[[vk::binding(15)]] Texture2D                        g_media_transmittance;
-[[vk::binding(16)]] TextureCube                      g_media_irradiance;
+ConstantBuffer<OceanSurfaceFrame> g_frame;
+StructuredBuffer<float4>         g_patches; // xy corner (eye-relative), z cell, w level
+Texture2DArray                   g_displacement;
+Texture2DArray                   g_derivatives;
+Texture2DArray                   g_turbulence;
+SamplerState                     g_ocean_sampler; // repeat, anisotropic
+Texture2D                        g_scene_color;   // opaque HDR (pre-exposed)
+Texture2D                        g_scene_depth;   // opaque depth
+SamplerState                     g_screen_sampler; // clamp, linear
+TextureCube                      g_irradiance;
+TextureCube                      g_prefiltered;
+SamplerState                     g_ibl_sampler;
+ConstantBuffer<MediaFrame>       g_media;
+Texture3D                        g_media_ap;
+Texture3D                        g_media_fog;
+Texture2D                        g_media_transmittance;
+TextureCube                      g_media_irradiance;
 
 static const uint PATCH_VERTS = 17u; // k_ocean_patch_quads + 1
 static const float WATER_IOR = 1.333;
