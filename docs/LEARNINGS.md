@@ -141,6 +141,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Build and CI
 
+- **Size job timeouts for a cold dependency build** (#357). Merge-queue runs restore only master's cache, so they build vcpkg ports cold after any bump; a timeout sized on warm runs strands the bump in the queue (a re-run only continues within the same run). Use ~2× p95 per job (DEVELOPMENT.md table) and re-measure when a job grows.
+- **A screenshot row that fails must be visible outside the red job** (#357, #355). It used to show as "—" on the ci-screenshots table and read as "no change". Rows carry their timeout, rows at ≥ 80 % of it warn, and `entry.md` lists every scene without an image on a "Not rendered" line.
+
 - **With `GTEST_BRIEF` and a piped stdout, the last stderr line is the only position a hung run reports** (#362). stdout is block-buffered (4 KB) and lost when ctest kills the process. CI sets `QUAT_TEST_PROGRESS=1`, and the per-test watchdog names a hang within 120 s (CPU) instead of 900 s.
 - **Before calling a hang new, search older failed jobs for the same last line** (#361 had three occurrences, not two). Repeating the suspect window blindly (300× on Windows) didn't reproduce it; keep the watchdog on so the next natural occurrence names its test and stacks.
 

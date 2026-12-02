@@ -47,6 +47,7 @@ Decisions already made:
 ## Merged since v0.3.0 (2026-11-30)
 
 - 2026-12-01 18:50: #340, the pinned, checksummed vcpkg-tool fetch (closes #308). It was the first merge after a 5-hour runner stall.
+- 2026-12-02 05:32: #357, CI per-job timeout-minutes (≈2× p95, cold-build headroom; closes #360) and the ocean-coast timeout + "Not rendered" reporting (closes #355).
 - 2026-12-02 ~05:00: #373 animation.pose (part of #333) and #374 atomic scene.batch with rollback (#334), the first A14 merges.
 - 2026-12-02 03:09: #316, clouds look pass: Eddington two-stream multiple scattering, closed overcast decks, mostly-cloudy seasons, grey night clouds, #310 speck fix (closes #157/#223/#246/#310/#341/#343). Look targets re-blessed (39 rows). Debt: sunset hue window pending the owner's #367 (ACES vs AgX); #368 IBL cloud fill; #351 cost (+40 % cloud pass).
 - 2026-12-02 ~02:15: #362, per-test watchdog + test names on stderr (refs #361; the hang's root cause stays open, #370 follow-up).
