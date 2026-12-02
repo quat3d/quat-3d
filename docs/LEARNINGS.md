@@ -511,6 +511,10 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 - **Lavapipe tolerates spec-limit violations** (oversized dispatches, saturating far float→int). → Run new GPU tests locally with `--validation`, as CI does.
 - **Hand-written local builds need header dependencies.** Without `-MMD`, objects that only included a grown constants header kept binding the old 160-byte range, which looked like a shader layout bug. → Build with ninja and `-MMD`, or rebuild every TU that includes an edited header, before debugging the GPU side. Whole-tree `check-compile.sh` now takes ~2 h on 4 cores; check the TUs that include changed headers instead.
 
+## Real-GPU access (2026-12-02)
+
+- **Serverless GPU containers are often compute-only.** Modal runs gVisor, whose nvproxy passes through only the compute and utility driver capabilities. The NVIDIA Vulkan ICD is mounted, yet `vkCreateInstance` fails and only llvmpipe enumerates. Users can't change this. → Before buying GPU time anywhere, run a ~20 s `vulkaninfo --summary` probe. For Vulkan graphics, use a full VM, a runc container with graphics capability, or a self-hosted runner. (From a cloud session, the Modal client also needs `modal[api-proxy-support]` to get through HTTPS_PROXY.)
+
 ## Releases, packaging and macOS
 
 - **Packaged-binary regressions are caught only by the release dry run.**
