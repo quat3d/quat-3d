@@ -94,7 +94,7 @@ void DecalRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
         const sc::Decal& d = registry.get<sc::Decal>(entities_[i]);
         r::DecalGpu g = candidates_[i].gpu;
         g.textures.x = textures_->slot(d.albedo, r::DecalTextureKind::albedo);
-        g.textures.y = textures_->slot(d.normal, r::DecalTextureKind::normal);
+        g.textures.y = textures_->slot(d.normal_map, r::DecalTextureKind::normal);
         g.textures.z = textures_->slot(d.orm, r::DecalTextureKind::orm);
         list_.push_back(g);
     }

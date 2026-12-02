@@ -41,7 +41,7 @@ struct Decal {
     // normal map is tangent space (glTF convention: +X right, +Y up); `orm`
     // is glTF-packed: G roughness, B metallic (R occlusion is not used).
     std::string albedo;
-    std::string normal;
+    std::string normal_map;
     std::string orm;
     glm::vec4   color{1.0F};         // linear tint on the albedo; a = opacity
     float       roughness = 1.0F;    // factor on orm.g (the value without a texture)

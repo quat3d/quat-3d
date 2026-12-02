@@ -186,7 +186,7 @@ Every component of the engine's codec can be read and written as a Lua
 table: `transform`, `primitive`, `dynamic_mesh`, `instanced_mesh`, `scatter`, `scatter_masks`,
 `scatter_brush`, `point_light`,
 `dir_light`, `camera`, `collider`, `rigidbody`, `character`, `nav_agent`,
-`behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `ocean`, `buoyancy`,
+`behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `ocean`, `buoyancy`, `decal`,
 `audio_source`, `audio_listener`, `animator` (edit only; on an animated
 model's root, it drives every skin and animated node of the model),
 `morph_weights` (a mesh's blend-shape weights, one per morph target), `mesh`
@@ -482,6 +482,29 @@ Bodies with a `buoyancy` component float on it.
 function on_update(self, dt)
     local p = self:position()
     self:set_position(vec3(p.x, ocean.height(p.x, p.z), p.z))
+end
+```
+
+## `decals`
+
+Deferred decals (R24.1): the same surface as the remote `decal.*` methods
+([`remote-control.md`](remote-control.md#decals-roadmap-r241)), which lists
+the placement and decal fields.
+
+| Call | Returns |
+|---|---|
+| `decals.place{...}` | A new decal entity: `position` (centre on the surface), `normal`, `size` (`{w, h}` m or one number), `depth`, `rotation_deg`, `name`, plus any decal field (`albedo`, `normal_map`, `orm`, `color`, `opacity`, `roughness`, `metallic`, `channels`, `angle_fade`, `sort_order`, ...). Bad fields raise an error and create nothing. |
+| `decals.edit(e, {...})` | Changes placement or decal fields of decal `e` (all or nothing); returns its report. |
+| `decals.get(e)` | `{name, position, normal, size, depth, rotation_deg, decal = {fields}, entity}`. |
+| `decals.query{at = {x, y, z}}` / `{near = ..., radius = m}` / `{}` | Reports of the matching decals in draw order. |
+| `decals.remove(e)` | Removes the decal component (the entity stays; destroy it with `e:destroy()`). |
+
+```lua
+-- Leave a scorch mark where a projectile landed (point and normal from a raycast).
+local function scorch(point, normal)
+    decals.place{position = point, normal = normal, size = 1.2, rotation_deg = math.random(0, 359),
+                 albedo = "assets/decals/scorch.png", channels = {"albedo", "roughness"},
+                 roughness = 0.9, fade_distance = 60}
 end
 ```
 
