@@ -30,6 +30,10 @@ namespace engine::project {
 inline constexpr int k_game_project_format = 2;
 inline constexpr std::size_t k_max_game_modules = 64;
 inline constexpr std::string_view k_game_project_file = "game.json";
+// The project's input action map (G5), relative to the project root. The
+// player loads it by convention, so no game.json field names it; the
+// packager ships it whenever it exists.
+inline constexpr std::string_view k_input_action_map_file = "assets/input/actions.json";
 inline constexpr std::size_t      k_max_game_project_bytes = 1U << 20;
 inline constexpr std::size_t      k_max_content_roots = 256;
 

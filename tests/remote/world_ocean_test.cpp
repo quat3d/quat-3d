@@ -1,5 +1,6 @@
 // ocean.get / ocean.set / ocean.height (ROADMAP R16.1).
 
+#include <cmath>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -74,6 +75,22 @@ TEST_F(OceanCommands, HeightSamplesTheReference) {
                              code::invalid_params),
                          "either"));
     EXPECT_TRUE(contains(err("ocean.height", Json{{"points", Json::array({Json::array({1.0})})}}, code::invalid_params), "[x, z]"));
+}
+
+// #356: batch points carry the same +-1e6 m bound as x and z; a finite
+// double beyond FLT_MAX used to become inf on the way to the sampler.
+TEST_F(OceanCommands, HeightBoundsEveryBatchPoint) {
+    (void)ok("ocean.set", {{"resolution", 64}, {"cascade_m", {200.0, 40.0, 8.0}}});
+    EXPECT_EQ(err("ocean.height", Json{{"points", {{1e30, 0.0}}}}, code::invalid_params),
+              "points[0]: x: expected a number in [-1000000, 1000000]");
+    EXPECT_EQ(err("ocean.height", Json{{"points", {{0.0, 0.0}, {1.0, 2.0}, {3.0, 4.0}, {5.0, -2.0e6}}}},
+                  code::invalid_params),
+              "points[3]: z: expected a number in [-1000000, 1000000]");
+    EXPECT_TRUE(contains(err("ocean.height", {{"x", 2.0e6}, {"z", 0.0}}, code::invalid_params), "x"));
+    // The bound itself is in range, and the heights there are finite.
+    const Json edge = ok("ocean.height", {{"points", {{1.0e6, -1.0e6}, {-1.0e6, 1.0e6}}}});
+    ASSERT_EQ(edge["heights"].size(), 2U);
+    for (const Json& h : edge["heights"]) EXPECT_TRUE(std::isfinite(h.get<float>())) << edge.dump();
 }
 
 } // namespace

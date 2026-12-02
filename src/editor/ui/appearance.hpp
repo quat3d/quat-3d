@@ -21,10 +21,16 @@ public:
     // Builds fonts from `<project_root>/assets/fonts` for the window's
     // current scale and applies `theme`. Needs a current ImGui context.
     void init(SDL_Window* window, const std::filesystem::path& project_root, ThemeId theme);
+    // The same for an explicit scale and no window (tests; update() then
+    // reads {1, 1} unless given a scale).
+    void init(DpiScale dpi, const std::filesystem::path& project_root, ThemeId theme);
 
     // Rebuilds fonts and style when the window's scale changed; returns true
-    // when the font atlas was rebuilt (the renderer must re-upload it).
+    // when the font atlas was rebuilt (the renderer must re-upload it). The
+    // rebuilt atlas is already built for the next NewFrame().
     [[nodiscard]] bool update();
+    // The same with the scale given instead of read from the window.
+    [[nodiscard]] bool update(DpiScale now);
 
     // Takes effect at the next update() (style changes mid-frame would be
     // undone by the style stack).

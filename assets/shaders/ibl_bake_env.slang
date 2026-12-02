@@ -33,17 +33,17 @@ struct BakeParams {
 }
 [[vk::push_constant]] BakeParams pc;
 
-[[vk::binding(0)]] [format("rgba16f")] RWTexture2DArray<float4> g_out; // 6-layer cube as a 2D array
-[[vk::binding(1)]] Texture2D    g_skyview;         // atmosphere LUTs (may be fallbacks)
-[[vk::binding(2)]] Texture2D    g_transmittance;
-[[vk::binding(3)]] SamplerState g_samp;
+[format("rgba16f")] RWTexture2DArray<float4> g_out; // 6-layer cube as a 2D array
+Texture2D    g_skyview;         // atmosphere LUTs (may be fallbacks)
+Texture2D    g_transmittance;
+SamplerState g_samp;
 // R13.4 cloud layer + baked noise (fallbacks when cloud_a.x is 0).
-[[vk::binding(4)]] ConstantBuffer<CloudLayer> g_layer;
-[[vk::binding(5)]] Texture3D    g_base;
-[[vk::binding(6)]] Texture3D    g_detail;
-[[vk::binding(7)]] Texture2D    g_curl;
-[[vk::binding(8)]] Texture2D    g_weather;
-[[vk::binding(9)]] SamplerState g_noise_sampler;
+ConstantBuffer<CloudLayer> g_layer;
+Texture3D    g_base;
+Texture3D    g_detail;
+Texture2D    g_curl;
+Texture2D    g_weather;
+SamplerState g_noise_sampler;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]

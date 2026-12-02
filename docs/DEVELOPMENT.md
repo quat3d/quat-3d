@@ -469,7 +469,7 @@ are step conditions inside the job.
 |---|---|---|
 | Linux | build; every test without a GPU label; the GPU smoke subset (`gpu-smoke`); the no-editor build; screenshots + capture checks **only if the PR can change a frame** | build; every test, including the whole GPU suite; the no-editor build; screenshots, capture checks, determinism render |
 | Windows | build; CPU tests; SDK | + GPU tests on lavapipe |
-| macOS | build; CPU tests; SDK; MSL check | + the informational MoltenVK GPU runs |
+| macOS | build; CPU tests; SDK; MSL check, **only if the PR touches something macOS-specific** | + the informational MoltenVK GPU runs (always) |
 | quat-mcp | **only if the PR changes something quat-mcp reads** | always |
 | Publish screenshots | when the Linux job rendered (same-repository PRs only) | pushes only |
 
@@ -488,7 +488,7 @@ success).
 | `linux-tests` | — | build, every test, terrain set calibration |
 | `linux-noeditor` | — | no-editor build (`scripts/ci-build-noeditor.sh`), GPU suite on classic descriptor sets |
 | `linux-shots` | one job, after `linux-build`, only if the PR can change a frame | three shards (`SHARD=K/3`, `scripts/ci-screenshots.sh`), as soon as `linux-build` is done; each re-renders the determinism scenes it holds |
-| `linux-screenshots` | merges the shards (`scripts/ci-screenshots-merge.sh`), uploads `linux-screenshots`, runs the capture checks | same |
+| `linux-screenshots` | merges the shards (`scripts/ci-screenshots-merge.sh`), checks the look targets (`scripts/ci-look-targets.sh`, ~15 s plus the package install), uploads `linux-screenshots`, runs the capture checks | same |
 | `linux` | the required check: sums up the jobs above | same |
 
 The shards run `linux-build`'s binaries rather than compiling the game
@@ -510,6 +510,60 @@ dependency change builds the ports in `linux-build`, `linux-tests` and
 runner minutes triple for that run. Every Linux job that builds, tests or
 renders has the Windows and macOS timeout (180 min): a job killed by its
 timeout reads "cancelled" and silently drops a PR from the merge queue.
+
+**macOS on pull requests.** The plan allows 5 concurrent macOS jobs,
+and every PR and merge-queue run used to need one; GitHub cancels a job
+it cannot place ("not acquired by Runner"), which drops a PR from the
+merge queue. A PR now runs the macOS job only when `scripts/ci-changes.sh`
+answers `macos=true`: the RHI and app layer (`src/rhi/**`,
+`include/engine/rhi/**`, `src/app/**` and their tests), shaders and
+`cmake/**` (the MSL check, the SDK templates), any CMake file, preset,
+triplet, vcpkg manifest or port, the sources with platform branches
+(sockets, private files, session tokens, child processes, file durability,
+stderr capture, the SDL3 ImGui backend) and their tests, the HiDPI and
+display-change code (appearance, fonts, the ImGui atlas pass; #320),
+the player's entry point, macOS packaging, and CI's own definition and the
+scripts the macOS job runs. Otherwise the job skips, which reports success
+under the required name. `ci:full`, the merge queue, master pushes and
+manual runs always run macOS. **The trade-off:** macOS builds with Apple
+clang and Apple's libc++ (arm64-osx-14), and `uint64_t` is `unsigned long
+long` there but `unsigned long` on Linux, so code such as
+`std::min(size_t, uint64_t)` compiles on Linux and Windows and fails only on
+macOS. Such macOS-only compile breaks outside the list are caught by the
+merge queue, at the cost of one dropped queue entry; label the PR `ci:full`
+when in doubt.
+
+**Pinned downloads come from the cache (#348).** GitHub's release CDN
+and the runner's apt mirror failed about eight jobs in one day (HTTP 618
+even through `curl --retry 5`), so no run downloads a pinned tool while
+the cache is warm. Every entry is restored by every run (PR, merge queue,
+push, manual) and **saved only by pushes and manual runs on the default
+branch**: entries in master's scope are readable from every PR and queue
+run, while a PR's or queue ref's own entries serve nobody else. Restored
+files are checked against the same pinned digests as fresh downloads
+(`scripts/fetch-pinned.sh`); a mismatch is reported and downloaded again.
+A miss downloads with retries, as before. Each job's summary lists, per
+tool, "cache hit (verified)" or "downloaded (cache miss)", and the apt line
+counts reused and downloaded `.deb`s.
+
+| Cache key | Holds | Where |
+|---|---|---|
+| `slang-<version>-<OS>-<arch>-<sha256>` | the Slang release archive | `setup-build` |
+| `vcpkg-tool-<vcpkg commit>-<OS>-<arch>` | the vcpkg executable for the release the commit's `vcpkg-tool-metadata.txt` names | `setup-build` (`scripts/fetch-vcpkg-tool.sh`) |
+| `vcpkg-cmake-<vcpkg commit>-<OS>-<arch>` | the CMake archive vcpkg's tool requires (fetched up front with `vcpkg fetch cmake`, which checks it against vcpkg's own SHA-512; Linux and Windows, whose runner CMake is older) | `setup-build` |
+| `vulkan-downloads-<sdk sha256>-<lavapipe sha256>` | Windows: Vulkan SDK installer + lavapipe zip | `setup-build` |
+| `apt-<distro><version>-<dpkg arch>-<package-list hash>-<run id>` | Linux: the `.deb`s for that package list (restored by prefix, newest first; saved only when the set changed, after `apt-get autoclean` dropped superseded ones) | `setup-build` |
+| `sccache-<version>-<OS>-<arch>` | the runner tool-cache directory the sccache action looks in before downloading | `setup-sccache` |
+| `moltenvk-releases-<OS>-<arch>-<hash of fetch-moltenvk-release.sh>` | macOS full tier: the pinned MoltenVK release tarballs | `ci.yml` (`macos`) |
+
+apt still needs a mirror for `apt-get update`. When the runner's mirror
+fails, update and install run once more against `archive.ubuntu.com`
+(signatures are checked either way); a second failure fails the job.
+Downloads that are not pinned stay as they were: the vcpkg checkout
+(a retried `git clone`), Homebrew, rustup, the Poly Haven assets (cached
+separately) and the SPIRV-Cross sources (their builds are cached). A
+version bump changes the key, so the first master push after it downloads
+once and saves.
 
 - **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
   label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
@@ -923,9 +977,10 @@ produced no image or failed its frame checks, any scene in
 `ci-screenshots.sh --list` without a row, and a missing results table. Only
 a scene skipped because its downloaded assets are missing passes. The frame
 checks (`scripts/check_capture.py`, per scene): no large exact-black
-rectangle (a NaN/Inf spreading through the HDR chain), the editor scenes
-must show the docked editor UI, and the night/dusk rows have ground-luma
-bounds.
+rectangle (a NaN/Inf spreading through the HDR chain) and the editor scenes
+must show the docked editor UI. Everything a scene must look like — its
+exposure, colours, regions and its distance from a blessed reference — is
+its look target (see "Look targets" below).
 
 Where the images land:
 
@@ -945,7 +1000,9 @@ Where the images land:
   branch grows too large, re-root it by hand — the only force-push allowed,
   on this machine-owned branch only: check out `ci-screenshots`, `git
   checkout --orphan tmp && git commit -m "Re-root ci-screenshots"`, then
-  `git push --force origin tmp:ci-screenshots`. To read them without the browser:
+  `git push --force origin tmp:ci-screenshots` (an orphan commit of the
+  current tip keeps `looks/`, the blessed look-target references; never
+  drop that folder). To read them without the browser:
   `git fetch origin ci-screenshots && git show origin/ci-screenshots:index.md`.
 
 Scenes built from downloaded CC0 assets (the `cinematic` row) need them
@@ -960,6 +1017,65 @@ manifests, the fetch script and the cooker sources). Fetching is
 Run locally: `scripts/ci-screenshots.sh build/release/game /tmp/shots`
 (`SCENES="showcase physics"` picks a subset; needs `xvfb` and
 `mesa-vulkan-drivers`).
+
+### Look targets
+
+Every CI scene has a **look target**, `tests/looks/<scene>.json` (ROADMAP
+S10, #321): what the capture must look like, not just that it rendered.
+`linux-screenshots` checks each merged capture against it with
+`scripts/ci-look-targets.sh` (one generic checker, `scripts/look_targets.py`;
+it runs on the PNGs already rendered, so it adds ~15 s plus the package
+install, not a render). A target holds:
+
+- **global bands**: mean / median / p5 / p95 luma, clipped and crushed
+  shares, RMS contrast, CIELAB chroma (saturation), noise, and the horizon
+  step (#222);
+- **regions** (rects in fractions of the frame) with bands, a mean colour
+  within a CIEDE2000 ΔE of a target, a hue range, speckle (#310), snow-white
+  share, an emitter's glow / halo / glare;
+- **relations** between two regions ("the far ridges are bluer than the near
+  slopes by at least 15 b*");
+- a **reference**: a published capture on `ci-screenshots`, pinned by its
+  SHA-256, and a FLIP budget (NVIDIA's reference implementation) against it.
+
+The format, every metric and why each hand-set band is what it is are in
+[`tests/looks/README.md`](../tests/looks/README.md). A failed look turns
+the scene's `results.tsv` row into `bad look: <check> <value> outside
+<band>`, which fails the capture checks; the step summary and each
+published run's `looks.md` list every check with its measured value and
+band, and `entry.md` gains a **Look** column.
+
+**Blessing a look change.** A PR that changes a look on purpose updates
+the scene's target in the same PR, from its own published run:
+
+```sh
+git fetch origin ci-screenshots
+python3 -m venv .venv-looks && .venv-looks/bin/pip install -r scripts/requirements-looks.txt
+.venv-looks/bin/python scripts/look_targets.py bless --run runs/pr-<N>/<short-sha> \
+    --scenes cinematic clouds-sunset        # omit --scenes for every scene
+git diff tests/looks                        # the reviewable change
+```
+
+`bless` sets every band's `value` and every region colour to the run's
+measurements and points the reference at the run; `min` / `max`
+invariants, tolerances, regions and relations stay as written, and a run
+that breaks an invariant is refused (change the invariant by hand, with a
+reason in its `note`). `--new` seeds a target for a new scene. The
+reviewer sees the new numbers in the diff and the new reference in the
+run. The publish job then copies each referenced image to
+`looks/<scene>-<sha16>.png` on `ci-screenshots`, which run retention never
+prunes. Check locally against the branch with
+`scripts/look_targets.py check --images <dir of PNGs> --refs-rev origin/ci-screenshots`,
+or run the CI step itself: `REFS_REV=origin/ci-screenshots scripts/ci-look-targets.sh <dir>`
+(the directory needs the run's `results.tsv`).
+
+The packages are pinned with hashes in `scripts/requirements-looks.txt`,
+generated from `scripts/requirements-looks.in` with
+`pip-compile --generate-hashes --allow-unsafe` (pip-tools); change the `.in`
+file and regenerate, never edit the `.txt` by hand.
+
+Never widen a band to make an unintended change pass: find what moved it
+(see LEARNINGS, "re-derive the bands from master's current renders").
 
 ## Generated assets
 

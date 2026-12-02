@@ -26,6 +26,7 @@
 #include "engine/renderer/cloud_noise_pass.hpp"
 #include "engine/renderer/cloud_reference.hpp"
 #include "engine/renderer/fog_pass.hpp"
+#include "engine/renderer/light_cull_pass.hpp"
 #include "engine/renderer/volumetric_cloud_pass.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "support/gpu_context.hpp"
@@ -54,6 +55,13 @@ struct VolumetricsScene {
     bool                                       fog = false;
     engine::renderer::FogMedia                 media{};
     std::vector<engine::renderer::FogVolumeGpu> volumes;
+    // Run R10.1's light cull (no lights) and hand its clustered grid to the
+    // fog, which then bins the volumes into it (#212); off: no grid, every
+    // froxel tests every volume.
+    bool       cluster_fog_volumes = false;
+    // FogInputs::volume_bin_capacity (0: the default).
+    std::uint32_t fog_bin_capacity = 0;
+    float         cluster_far_m = 5000.0F; // the clustered grid's far plane
     glm::vec4  background{0.0F, 0.0F, 0.0F, 1.0F}; // HDR clear colour
     // The frame's pre-exposure (R22.2.1): the volumes are stored scaled by
     // it (the clouds and the aerial perspective in LUT units times it) and
@@ -120,6 +128,10 @@ public:
                                                      h->fog_history_);
         if (!fog) return std::unexpected(fog.error());
         h->fog_ = std::move(*fog);
+        auto cull = engine::renderer::LightCullPass::create(g.device, g.allocator, g.cache,
+                                                            g.shader_dir);
+        if (!cull) return std::unexpected(cull.error());
+        h->light_cull_ = std::move(*cull);
         return h;
     }
 
@@ -276,6 +288,20 @@ public:
                 ai.height_fog_sky_only = scene.atmosphere;
             }
             fi.volumes = scene.volumes;
+            engine::renderer::ClusteredLights clusters{};
+            if (scene.cluster_fog_volumes) {
+                const float aspect = static_cast<float>(scene.extent.width) /
+                                     static_cast<float>(scene.extent.height);
+                glm::mat4 proj = glm::perspective(glm::radians(scene.fov_deg), aspect, 0.1F,
+                                                  scene.cluster_far_m);
+                proj[1][1] *= -1.0F;
+                const glm::mat4 view = glm::lookAt(scene.camera, scene.target, glm::vec3(0, 1, 0));
+                auto culled = light_cull_->add_to_graph(graph, view, proj, {});
+                if (!culled) return std::unexpected(culled.error());
+                clusters = *culled;
+                fi.lights = &clusters;
+                fi.volume_bin_capacity = scene.fog_bin_capacity;
+            }
             fi.inv_view_proj = glm::inverse(vp);
             fi.prev_view_proj = has_prev_ ? prev_vp_ : vp;
             fi.camera = scene.camera;
@@ -349,6 +375,7 @@ private:
     engine::renderer::AtmosphericsPass              composite_;
     std::shared_ptr<engine::renderer::FogHistory>   fog_history_;
     engine::renderer::FogPass                       fog_;
+    std::optional<engine::renderer::LightCullPass>  light_cull_;
     glm::mat4 prev_vp_{1.0F};
     float     prev_pre_exposure_ = 1.0F;
     glm::vec2 prev_anchor_{0.0F};

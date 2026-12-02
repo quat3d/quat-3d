@@ -112,5 +112,6 @@ camera, or the only rig in the scene.
 ## Not in G15.1
 
 - Collision against buildings by sphere cast (A10.1). It is rarely needed
-  above 40° pitch.
-- G15.2 (third-person follow rig) and G15.3 (cutscene camera tracks).
+  above 40° pitch. The third-person follow rig has it
+  ([`follow-rig.md`](follow-rig.md), G15.2).
+- G15.3 (cutscene camera tracks).

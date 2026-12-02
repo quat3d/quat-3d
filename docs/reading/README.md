@@ -99,6 +99,8 @@ If you read only a few things, read these. They underpin most of the engine.
 | ✅ | **RenderDoc documentation** — Karlsson. Frame capture and GPU debugging. [renderdoc.org/docs](https://renderdoc.org/docs/) | Debugging any pass (external tool; no in-engine capture hooks) |
 | ✅ | **Flame Graphs** — Gregg. Reading CPU profiles (and his *Systems Performance* book for the full method). [brendangregg.com](https://www.brendangregg.com/flamegraphs.html) | Reading CPU sampling profiles of the engine (e.g. Linux `perf`; not wired into the build) |
 | ✅ | **Validation layers guide** — Khronos Vulkan Guide. [docs.vulkan.org](https://docs.vulkan.org/guide/latest/validation_overview.html) | Debug builds enable the validation layer (`src/app/application.cpp`); `engine_tests --validation` or `QUAT_VALIDATION=1` runs the GPU tests under it |
+| 🔧 | **FLIP: A Difference Evaluator for Alternating Images** — Andersson, Nilsson, Akenine-Möller, Oskarsson, Åström & Fairchild, HPG 2020 (Proc. ACM Comput. Graph. Interact. Tech. 3(2)). [NVIDIA Research](https://research.nvidia.com/publication/2020-07_flip-difference-evaluator-alternating-images) · [reference code](https://github.com/NVlabs/flip) | S10 look targets: the perceptual budget of each CI capture against its blessed reference, with NVIDIA's `flip-evaluator` (`scripts/look_metrics.py`, `tests/looks/`) |
+| 🔧 | **The CIEDE2000 Color-Difference Formula: Implementation Notes, Supplementary Test Data, and Mathematical Observations** — Sharma, Wu & Dalal, Color Research & Application 30(1), 2005. [PDF](https://hajim.rochester.edu/ece/sites/gsharma/ciede2000/ciede2000noteCRNA.pdf) | S10 look targets: a region's mean colour within ΔE₀₀ of its target (scikit-image's implementation, checked against the paper's test pairs in `tests/scripts/look_targets_test.py`) |
 
 ## Materials & shading (PBR)
 
@@ -380,8 +382,8 @@ Design: [`docs/design/cozy-builder.md` §4.14](../design/cozy-builder.md#414-sea
 | | Reading | In quat-3d |
 |---|---|---|
 | ✅ | **Critically Damped Ease-In/Ease-Out Smoothing** — Lowe, Game Programming Gems 4 (2004). See also Holden's *Spring-It-On* under Animation. | `include/engine/core/spring.hpp`; G15.1 camera rig smoothing (`src/scene/camera_rig_system.cpp`) |
-| ✅ | **50 Game Camera Mistakes** — Nesky, GDC 2014. [GDC Vault](https://www.gdcvault.com/play/1020460/50-Camera) | G15.1 pitch eased with zoom (`src/scene/camera_rig.cpp`) |
-| ✅ | **Real-Time Cameras** — Haigh-Hutchinson, Morgan Kaufmann 2009. | G15.1 target-space orbit rig (`include/engine/scene/camera_rig.hpp`) |
+| ✅ | **50 Game Camera Mistakes** — Nesky, GDC 2014. [GDC Vault](https://www.gdcvault.com/play/1020460/50-Camera) | G15.1 pitch eased with zoom (`src/scene/camera_rig.cpp`); G15.2 follow-rig occlusion: pull in at once, ease out (`src/scene/follow_rig.cpp`) |
+| ✅ | **Real-Time Cameras** — Haigh-Hutchinson, Morgan Kaufmann 2009. | G15.1 target-space orbit rig (`include/engine/scene/camera_rig.hpp`); G15.2 third-person follow rig and its sphere-cast collision (ch. 7, `src/scene/follow_rig.cpp`) |
 | 🔧 | **Semantic Versioning 2.0.0** — Preston-Werner. [semver.org](https://semver.org/spec/v2.0.0.html) | P8 SDK versioning policy (`docs/sdk.md`, `cmake/Quat3dInstall.cmake`) |
 | 🔧 | **CMake: Importing and Exporting Guide** — Kitware (exported targets, package config and version files). [cmake.org](https://cmake.org/cmake/help/latest/guide/importing-exporting/index.html) | P8 `find_package(quat3d CONFIG)` (`cmake/Quat3dInstall.cmake`, `cmake/quat3dConfig.cmake.in`) |
 | 🗺 | **Game Programming Patterns: Command** — Nystrom, 2014. [online](https://gameprogrammingpatterns.com/command.html) · and **Design Patterns** — Gamma, Helm, Johnson, Vlissides, 1994 (Command, Memento). | E1 `core::CommandStack`; G16.6 undo/redo |

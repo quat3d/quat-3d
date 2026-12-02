@@ -53,3 +53,4 @@ __pycache__/
 /assets/terrain/sets/
 # Recovery saves written when the GPU is lost (issue #110, src/app/device_loss.hpp)
 /recovery/
+.venv-looks/

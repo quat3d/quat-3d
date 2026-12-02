@@ -41,10 +41,14 @@ class PipelineCache;
 
 namespace engine::renderer {
 
+namespace detail {
+class FogVolumeBins;
+} // namespace detail
+
 inline constexpr std::uint32_t fog_grid_x = 160; // FOG_X
 inline constexpr std::uint32_t fog_grid_y = 90;  // FOG_Y
 inline constexpr std::uint32_t fog_grid_z = 64;  // FOG_Z
-inline constexpr std::uint32_t fog_max_volumes = 64; // FOG_MAX_VOLUMES
+inline constexpr std::uint32_t fog_max_volumes = 256; // FOG_MAX_VOLUMES
 inline constexpr float         fog_depth_offset_m = 2.0F; // FOG_DEPTH_OFFSET_M
 // Weight of the current frame in the temporal filter (Hillaire 2015).
 inline constexpr float k_fog_temporal_blend = 0.08F;
@@ -53,15 +57,21 @@ inline constexpr float k_fog_temporal_blend = 0.08F;
 [[nodiscard]] float fog_slice_depth(float w, float far_m);
 [[nodiscard]] float fog_slice_w(float depth_m, float far_m);
 
-// One local fog volume (std430, 80 bytes; FogVolumeGpu in lib/fog.slang).
+// One local fog volume (std430, 96 bytes; FogVolumeGpu in lib/fog.slang).
 struct FogVolumeGpu {
     glm::vec4 row0{0.0F}; // world -> unit volume, rows
     glm::vec4 row1{0.0F};
     glm::vec4 row2{0.0F};
     glm::vec4 albedo_density{0.0F}; // rgb albedo, w extinction /m
     glm::vec4 params{0.0F};         // shape (0 box, 1 ellipsoid), edge fade, height falloff
+    glm::vec4 bounds{0.0F};         // world bounding sphere: centre (m), radius (m)
 };
-static_assert(sizeof(FogVolumeGpu) == 80, "must match FogVolumeGpu in lib/fog.slang");
+static_assert(sizeof(FogVolumeGpu) == 96, "must match FogVolumeGpu in lib/fog.slang");
+
+// The world bounding sphere of the unit volume ([-1, 1]³ box or unit sphere)
+// under `world`: its centre, and the sum of the axis lengths as the radius
+// (conservative for any rotation and scale of either shape).
+[[nodiscard]] glm::vec4 fog_volume_bounds(const glm::mat4& world);
 
 // `world` maps the unit volume ([-1, 1]³ box or unit sphere) to the world.
 [[nodiscard]] FogVolumeGpu make_fog_volume(const glm::mat4& world, bool ellipsoid,
@@ -78,7 +88,9 @@ struct FogVolumeCandidate {
 // The volumes FogPass is given this frame: those whose bounding sphere
 // (conservative for the box and the ellipsoid) is inside the view frustum
 // and within the froxel grid's range `max_distance_m`, nearest first, at
-// most fog_max_volumes. A volume around the camera is always kept.
+// most fog_max_volumes. A volume around the camera is always kept. The GPU
+// then bins them into R10.1's clustered grid (FogVolumeBins), so a froxel
+// tests only its cluster's volumes, whatever the number in view.
 [[nodiscard]] std::vector<FogVolumeGpu>
 select_fog_volumes(std::span<const FogVolumeCandidate> candidates, const glm::mat4& view_proj,
                    const glm::vec3& camera, float max_distance_m);
@@ -118,6 +130,9 @@ struct FogInputs {
     const CascadedShadows* shadows = nullptr;      // CSM (nullptr / invalid: unshadowed)
     const CloudShadowMap*  cloud_shadow = nullptr; // nullptr / invalid: no cloud shadows
     const ClusteredLights* lights = nullptr;       // nullptr / invalid: no local lights
+    // Entries of the volumes' cluster index list (0: the default). Tests
+    // lower it to force the overflow path (fog_volume_cull.slang).
+    std::uint32_t          volume_bin_capacity = 0;
     VkImageView            irradiance = VK_NULL_HANDLE; // IBL diffuse cube (ambient)
     // The atmosphere's transmittance LUT: the sun reaches the fog through
     // it, as it reaches lit surfaces (null: the LUT sky is off).
@@ -182,6 +197,7 @@ private:
     rhi::DescriptorBuffer          integrate_descriptor_;
     rhi::GpuBuffer                 constants_; // FogFrameGpu
     rhi::GpuBuffer                 volumes_;   // FogVolumeGpu x fog_max_volumes
+    std::unique_ptr<detail::FogVolumeBins> bins_; // the volumes' cluster lists (#212)
     std::unique_ptr<Fallbacks>     fallbacks_; // stand-ins for absent shadows / lights
     rhi::Sampler                   linear_sampler_;
     rhi::Sampler                   shadow_sampler_;
