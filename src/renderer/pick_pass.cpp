@@ -18,6 +18,29 @@ constexpr VkDeviceSize k_depth_bytes = sizeof(float);
     return static_cast<VkDeviceSize>(e.width) * e.height;
 }
 
+[[nodiscard]] constexpr VkDeviceSize align_up(VkDeviceSize v, VkDeviceSize to) { return (v + to - 1) / to * to; }
+
+// Where each plane starts in the readback. vkCmdCopyImageToBuffer needs a
+// bufferOffset that is a multiple of the format's texel size
+// (VUID-vkCmdCopyImageToBuffer-srcImage-07975; 4 for depth), so each plane
+// is aligned up to its own texel size after the one before it.
+struct ReadbackLayout {
+    VkDeviceSize id = 0;
+    VkDeviceSize normal = 0;
+    VkDeviceSize depth = 0;
+    VkDeviceSize bytes = 0;
+};
+
+[[nodiscard]] ReadbackLayout readback_layout(VkExtent2D extent) {
+    const VkDeviceSize n = texels(extent);
+    ReadbackLayout l;
+    l.id = 0;
+    l.normal = align_up(l.id + n * k_id_bytes, k_normal_bytes);
+    l.depth = align_up(l.normal + n * k_normal_bytes, k_depth_bytes);
+    l.bytes = l.depth + n * k_depth_bytes;
+    return l;
+}
+
 } // namespace
 
 PickTargets add_pick_targets(rhi::RenderGraph& graph, VkExtent2D extent) {
@@ -55,7 +78,7 @@ PickTargets add_pick_targets(rhi::RenderGraph& graph, VkExtent2D extent) {
 }
 
 VkDeviceSize pick_readback_bytes(VkExtent2D extent) {
-    return texels(extent) * (k_id_bytes + k_normal_bytes + k_depth_bytes);
+    return readback_layout(extent).bytes;
 }
 
 void add_pick_readback(rhi::RenderGraph& graph, const PickTargets& t, VkBuffer buffer) {
@@ -68,7 +91,7 @@ void add_pick_readback(rhi::RenderGraph& graph, const PickTargets& t, VkBuffer b
         .writes(dst, rhi::ResourceUsage::transfer_dst)
         .execute([t, buffer](rhi::PassContext& ctx) {
             const VkCommandBuffer cmd = ctx.cmd();
-            const VkDeviceSize n = texels(t.extent);
+            const ReadbackLayout layout = readback_layout(t.extent);
             const auto copy = [&](rhi::ResourceHandle image, VkImageAspectFlags aspect,
                                   VkDeviceSize offset) {
                 VkBufferImageCopy region{};
@@ -78,9 +101,9 @@ void add_pick_readback(rhi::RenderGraph& graph, const PickTargets& t, VkBuffer b
                 vkCmdCopyImageToBuffer(cmd, ctx.resolve(image).image,
                                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
             };
-            copy(t.id, VK_IMAGE_ASPECT_COLOR_BIT, 0);
-            copy(t.normal, VK_IMAGE_ASPECT_COLOR_BIT, n * k_id_bytes);
-            copy(t.depth, VK_IMAGE_ASPECT_DEPTH_BIT, n * (k_id_bytes + k_normal_bytes));
+            copy(t.id, VK_IMAGE_ASPECT_COLOR_BIT, layout.id);
+            copy(t.normal, VK_IMAGE_ASPECT_COLOR_BIT, layout.normal);
+            copy(t.depth, VK_IMAGE_ASPECT_DEPTH_BIT, layout.depth);
             // The host reads it after the frame's fence.
             VkBufferMemoryBarrier2 to_host{};
             to_host.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
@@ -105,12 +128,11 @@ PickTexel read_pick_texel(const void* mapped, VkExtent2D extent, std::uint32_t x
     PickTexel t;
     if (mapped == nullptr || x >= extent.width || y >= extent.height) return t;
     const auto* bytes = static_cast<const std::byte*>(mapped);
-    const VkDeviceSize n = texels(extent);
+    const ReadbackLayout layout = readback_layout(extent);
     const VkDeviceSize i = static_cast<VkDeviceSize>(y) * extent.width + x;
-    std::memcpy(&t.id, bytes + i * k_id_bytes, sizeof(t.id));
-    std::memcpy(&t.normal, bytes + n * k_id_bytes + i * k_normal_bytes, sizeof(t.normal));
-    std::memcpy(&t.depth, bytes + n * (k_id_bytes + k_normal_bytes) + i * k_depth_bytes,
-                sizeof(t.depth));
+    std::memcpy(&t.id, bytes + layout.id + i * k_id_bytes, sizeof(t.id));
+    std::memcpy(&t.normal, bytes + layout.normal + i * k_normal_bytes, sizeof(t.normal));
+    std::memcpy(&t.depth, bytes + layout.depth + i * k_depth_bytes, sizeof(t.depth));
     return t;
 }
 

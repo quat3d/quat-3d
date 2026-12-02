@@ -25,8 +25,9 @@ struct PickTargets {
 // pick_max_extent per side) and a pass clearing them to "nothing".
 [[nodiscard]] PickTargets add_pick_targets(rhi::RenderGraph& graph, VkExtent2D extent);
 
-// Bytes of the readback of a region of `extent`: three tightly packed planes,
-// ids (uint32), then normals (vec4), then depths (float).
+// Bytes of the readback of a region of `extent`: three planes, ids (uint32),
+// then normals (vec4), then depths (float), each starting at a multiple of
+// its texel size (a copy's buffer offset must be).
 [[nodiscard]] VkDeviceSize pick_readback_bytes(VkExtent2D extent);
 
 // Copies the targets into `buffer` (host-visible, at least
