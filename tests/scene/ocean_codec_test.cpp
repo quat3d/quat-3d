@@ -119,8 +119,19 @@ TEST(BuoyancyCodec, RoundTripsAndValidates) {
     EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"resolution_m", 0.001}}, true));
     EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"added_mass", 3.0}}, true));
     EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"linear_drag", -1.0}}, true));
-    // R16.1's cell sampling is gone: its fields are rejected, not ignored.
-    EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"samples", 4}}, true));
+    // R16.1 scenes still load: `drag` is the linear drag, `samples` is read
+    // (and range-checked) but no longer used; neither is written back.
+    const entt::entity old = r.create();
+    ASSERT_OK(s::apply_component(r, old, "buoyancy",
+                                 {{"half_extents", {2.0, 0.5, 6.0}}, {"samples", 6}, {"drag", 2.5},
+                                  {"volume_scale", 0.8}},
+                                 true));
+    EXPECT_FLOAT_EQ(r.get<s::Buoyancy>(old).linear_drag, 2.5F);
+    EXPECT_FLOAT_EQ(r.get<s::Buoyancy>(old).volume_scale, 0.8F);
+    const json old_back = s::encode_components(r, old)["buoyancy"];
+    EXPECT_FALSE(old_back.contains("samples"));
+    EXPECT_FALSE(old_back.contains("drag"));
+    EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"samples", 9}}, true));
 }
 
 } // namespace

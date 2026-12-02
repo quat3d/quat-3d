@@ -1865,6 +1865,8 @@ mass (`added_mass` times the displaced mass, default 0.5), and implicit
 `linear_drag` / `angular_drag` (1/s at full submersion, scaled by the
 submerged fraction; default 1). Everything runs on the CPU reference in a
 fixed order, so runs are deterministic. `ocean.buoyancy` reports the result.
+R16.1 scene files still load: their `drag` is read as `linear_drag` and
+`samples` (1..8) is accepted and ignored; neither is written back.
 
 | Method | Params | Result |
 |---|---|---|

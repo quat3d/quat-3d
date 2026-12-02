@@ -63,6 +63,12 @@ std::expected<void, core::Error> register_buoyancy(ComponentRegistry& registry) 
             f.number("suction_drag", b.suction_drag, 0.0F, 10.0F);
             f.number("skin_friction", b.skin_friction, 0.0F, 10.0F);
             f.number("added_mass", b.added_mass, 0.0F, 2.0F);
+            // R16.1 scenes: `drag` was the linear drag; `samples` (cells per
+            // axis of the old box-cell estimate) is read and ignored. Neither
+            // is written back.
+            f.number("drag", b.linear_drag, 0.0F, 50.0F);
+            int legacy_samples = 4;
+            f.integer("samples", legacy_samples, 1, 8);
             f.number("linear_drag", b.linear_drag, 0.0F, 50.0F);
             f.number("angular_drag", b.angular_drag, 0.0F, 50.0F);
         });

@@ -112,6 +112,67 @@ TEST(HullForces, CalmWaterGivesArchimedesForceThroughTheCentreOfBuoyancy) {
     }
 }
 
+// The righting moment of a heeled box on calm water against the wall-sided
+// formula (exact while neither the deck edge immerses nor the bottom
+// emerges): GZ = sin(phi) (GM + BM tan^2(phi) / 2), with KB = T / 2,
+// BM = B^2 / (12 T) and G at the box centre (KG = half the depth). The box
+// heels about the waterline's centre line, which keeps its displacement.
+TEST(HullForces, HeeledBoxRightingMomentMatchesTheWallSidedFormula) {
+    const glm::vec3 half(1.0F, 0.5F, 1.5F); // beam 2 m (x), depth 1 m, length 3 m (z)
+    const float draft = 0.3F;
+    const w::HullMesh box = w::hull_box(half, 0.1F);
+    const float beam = 2.0F * half.x;
+    const float volume = beam * 2.0F * half.z * draft;
+    const float kb = 0.5F * draft;
+    const float bm = beam * beam / (12.0F * draft);
+    const float gm = kb + bm - half.y;
+    ASSERT_GT(gm, 0.0F);
+    w::HullScratch scratch;
+    for (const float deg : {2.0F, 5.0F, 10.0F, 15.0F}) {
+        const float phi = glm::radians(deg);
+        ASSERT_LT(std::tan(phi), draft / half.x); // the bottom stays wet
+        const glm::quat q = glm::angleAxis(phi, glm::vec3(0.0F, 0.0F, 1.0F));
+        // The centre sits half.y - draft above the waterline point it turns about.
+        const glm::vec3 centre = q * glm::vec3(0.0F, half.y - draft, 0.0F);
+        const w::HullForces f = calm(box, at(centre, q), 0.0F, scratch);
+        ASSERT_TRUE(f.valid);
+        const float t = std::tan(phi);
+        const float gz = std::sin(phi) * (gm + 0.5F * bm * t * t);
+        const float want = k_rho * k_g * volume * gz;
+        EXPECT_NEAR(f.submerged_volume, volume, 1e-4F) << deg << " deg";
+        // Restoring: the moment turns the box back (about -z for a +z heel).
+        EXPECT_NEAR(f.hydrostatic_torque.z, -want, 0.002F * want + 1.0F) << deg << " deg";
+        EXPECT_NEAR(f.hydrostatic_torque.x, 0.0F, 0.5F);
+        EXPECT_NEAR(f.hydrostatic_torque.y, 0.0F, 0.5F);
+    }
+}
+
+// A rotated box partly in the water, twice with fresh buffers: the same
+// forces and moments to the bit (fixed triangle order, no contraction).
+TEST(HullForces, RotatedBoxGivesBitIdenticalResults) {
+    const w::HullMesh box = w::hull_box(glm::vec3(1.2F, 0.4F, 0.7F), 0.2F);
+    w::HullBody b = at(glm::vec3(0.3F, 0.1F, -1.7F),
+                       glm::angleAxis(0.83F, glm::normalize(glm::vec3(0.4F, 1.0F, -0.6F))));
+    b.mass = 600.0F;
+    b.inverse_inertia = glm::mat3(1.0F / 150.0F);
+    b.linear_velocity = glm::vec3(0.7F, -0.4F, 0.2F);
+    b.angular_velocity = glm::vec3(-0.3F, 0.5F, 0.9F);
+    const auto run = [&] {
+        w::HullScratch scratch;
+        return calm(box, b, 0.05F, scratch);
+    };
+    const w::HullForces a = run();
+    const w::HullForces c = run();
+    ASSERT_GT(a.submerged_fraction, 0.1F);
+    ASSERT_LT(a.submerged_fraction, 0.9F);
+    EXPECT_EQ(a.hydrostatic_force, c.hydrostatic_force);
+    EXPECT_EQ(a.hydrostatic_torque, c.hydrostatic_torque);
+    EXPECT_EQ(a.drag_force, c.drag_force);
+    EXPECT_EQ(a.drag_torque, c.drag_torque);
+    EXPECT_EQ(a.submerged_volume, c.submerged_volume);
+    EXPECT_EQ(a.centre_of_buoyancy, c.centre_of_buoyancy);
+}
+
 TEST(HullForces, SphereCapMatchesTheAnalyticVolume) {
     const float r = 0.8F;
     const w::HullMesh ball = w::hull_sphere(r, 0.1F);
