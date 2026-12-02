@@ -233,6 +233,9 @@ if(Python3_Interpreter_FOUND)
     # The PPM comparison of CI's determinism and headless checks (S11.3).
     add_test(NAME compare_ppm
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_ppm_test.py)
+    # GPU vs lavapipe screenshot sets, scene by scene (S11.5 phase B).
+    add_test(NAME compare_png_sets_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/compare_png_sets.py --self-test)
     # The CI screenshot rows (scripts/screenshots/*.json, #369): every row
     # file is valid and scripts/screenshot_rows.py selects as documented.
     # Discovers every tests/scripts/screenshot_rows*_test.py, so a test
