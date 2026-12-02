@@ -186,6 +186,25 @@ void install_economy(s::SimWorld& w, Economy& eco) {
 
 } // namespace
 
+// When a command arrives is not state: a command queued early and the same
+// command queued just before its tick give the same hashes.
+TEST(SimWorld, PendingCommandsAreNotHashed) {
+    s::SimWorld early({});
+    s::SimWorld late({});
+    ASSERT_TRUE(early.submit(spawn_command("x", 0, 0, {at(1, 1)}), 5));
+    for (int i = 0; i < 4; ++i) {
+        early.step();
+        late.step();
+        ASSERT_EQ(early.hash(), late.hash());
+    }
+    ASSERT_TRUE(late.submit(spawn_command("x", 0, 0, {at(1, 1)})));
+    EXPECT_EQ(early.hash(), late.hash());
+    early.step();
+    late.step();
+    EXPECT_EQ(early.units().size(), 1U);
+    EXPECT_EQ(early.hash(), late.hash());
+}
+
 TEST(SimWorld, HashCoversEveryBlockAndHistoryIsKept) {
     s::SimWorld w({.seed = 5, .hash_history = 8});
     Economy eco;
@@ -216,12 +235,16 @@ TEST(SimWorld, SaveLoadRoundTripsAndContinuesIdentically) {
     ASSERT_TRUE(a.submit(spawn_command("jeep", 1, 2, {at(-5, 7)}), 4)); // still pending at save
     for (int i = 0; i < 2; ++i) a.step();
     const std::vector<std::byte> saved = a.save();
+    const std::vector<std::byte> pending = a.save_pending();
 
     Economy eco_b;
     s::SimWorld b({.seed = 12345}); // a different seed: the saved RNG state wins
     install_economy(b, eco_b);
     const auto loaded = b.load(saved);
     ASSERT_TRUE(loaded.has_value()) << loaded.error().message;
+    EXPECT_TRUE(b.pending().empty());
+    const auto restored = b.load_pending(pending);
+    ASSERT_TRUE(restored.has_value()) << restored.error().message;
     EXPECT_EQ(b.save(), saved);
     EXPECT_EQ(b.hash(), a.hash());
     EXPECT_EQ(b.tick(), 3U);

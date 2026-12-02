@@ -79,11 +79,8 @@ std::expected<void, core::Error> SimWorld::load(std::span<const std::byte> bytes
             return std::unexpected(core::make_error("sim state: malformed block '" + blocks_[i].name + "'"));
         }
     }
-    for (const Command& c : pending_) {
-        if (c.tick <= tick_ || handler(c.kind) == nullptr) {
-            return std::unexpected(core::make_error("sim state: a pending command is stale or of an unknown kind"));
-        }
-    }
+    pending_.clear();
+    next_sequence_ = {};
     ring_start_ = tick_;
     rehash();
     return {};
@@ -111,7 +108,8 @@ bool SimWorld::load_core(ByteReader& r) {
     return true;
 }
 
-void SimWorld::save_commands(ByteWriter& w) const {
+std::vector<std::byte> SimWorld::save_pending() const {
+    ByteWriter w;
     std::uint32_t players = 0;
     for (const std::uint32_t s : next_sequence_) players += s != 0U ? 1U : 0U;
     w.u32(players);
@@ -122,29 +120,37 @@ void SimWorld::save_commands(ByteWriter& w) const {
     }
     w.u32(static_cast<std::uint32_t>(pending_.size()));
     for (const Command& c : pending_) encode(w, c);
+    return w.take();
 }
 
-bool SimWorld::load_commands(ByteReader& r) {
+std::expected<void, core::Error> SimWorld::load_pending(std::span<const std::byte> bytes) {
+    ByteReader r(bytes);
     const std::uint32_t players = r.u32();
-    if (!r.ok() || players > next_sequence_.size()) return false;
+    if (!r.ok() || players > next_sequence_.size()) return std::unexpected(core::make_error("pending: malformed counters"));
     std::array<std::uint32_t, 256> sequences{};
     for (std::uint32_t i = 0; i < players; ++i) {
         const std::uint8_t p = r.u8();
         sequences[p] = r.u32();
     }
     const std::uint32_t n = r.u32();
-    if (!r.ok() || n > k_max_pending) return false;
+    if (!r.ok() || n > k_max_pending) return std::unexpected(core::make_error("pending: malformed queue"));
     std::vector<Command> pending;
     pending.reserve(n);
     for (std::uint32_t i = 0; i < n; ++i) {
         auto c = decode_command(r);
-        if (!c) return false;
-        if (!pending.empty() && !command_before(pending.back(), *c)) return false;
+        if (!c) return std::unexpected(core::make_error("pending: " + c.error().message));
+        if (!pending.empty() && !command_before(pending.back(), *c)) {
+            return std::unexpected(core::make_error("pending: commands out of order"));
+        }
+        if (c->tick <= tick_ || handler(c->kind) == nullptr) {
+            return std::unexpected(core::make_error("pending: a command is stale or of an unknown kind"));
+        }
         pending.push_back(std::move(*c));
     }
+    if (!r.at_end()) return std::unexpected(core::make_error("pending: trailing bytes"));
     next_sequence_ = sequences;
     pending_ = std::move(pending);
-    return true;
+    return {};
 }
 
 } // namespace engine::sim

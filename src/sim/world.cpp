@@ -89,24 +89,29 @@ std::expected<CommandStamp, core::Error> SimWorld::submit(Command c, std::uint32
     return CommandStamp{c.tick, c.sequence};
 }
 
-std::expected<void, core::Error> SimWorld::submit_stamped(Command c) {
+std::expected<void, core::Error> SimWorld::submit_stamped(Command c, Validation validation) {
     const CommandHandler* h = handler(c.kind);
     if (h == nullptr) return std::unexpected(core::make_error("sim: unknown command kind " + std::to_string(c.kind)));
     if (c.tick <= tick_) {
         return std::unexpected(core::make_error("sim: command for tick " + std::to_string(c.tick) +
                                                 " arrived at tick " + std::to_string(tick_) + " (too late)"));
     }
-    if (c.sequence < next_sequence_[c.player]) {
+    // A live submitter's sequences only grow. A replayed log arrives in
+    // application order, where a player's sequences may step back between
+    // ticks (a changed input delay); there only an exact duplicate is wrong.
+    const auto at = std::lower_bound(pending_.begin(), pending_.end(), c, command_before);
+    const bool duplicate = at != pending_.end() && at->tick == c.tick && at->player == c.player && at->sequence == c.sequence;
+    if (duplicate || (validation == Validation::run && c.sequence < next_sequence_[c.player])) {
         return std::unexpected(core::make_error("sim: player " + std::to_string(c.player) + " already issued sequence " +
                                                 std::to_string(c.sequence)));
     }
     if (pending_.size() >= k_max_pending) return std::unexpected(core::make_error("sim: too many pending commands"));
-    if (h->validate) {
+    if (h->validate && validation == Validation::run) {
         if (auto ok = h->validate(*this, c); !ok) {
             return std::unexpected(core::make_error(h->name + ": " + ok.error().message));
         }
     }
-    next_sequence_[c.player] = c.sequence + 1U;
+    next_sequence_[c.player] = std::max(next_sequence_[c.player], c.sequence + 1U);
     insert_pending(std::move(c));
     return {};
 }

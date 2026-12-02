@@ -36,9 +36,11 @@ std::expected<void, core::Error> validate_spawn(const SimWorld& world, const Com
     return {};
 }
 
+// Total: a payload that would not validate (a forged replay) spawns
+// nothing, or skips the positions outside the world.
 void apply_spawn(SimWorld& world, const Command& c) {
     auto spawn = decode_spawn(c.data);
-    if (!spawn) return;
+    if (!spawn || spawn->def.empty() || spawn->radius <= Fix32::zero()) return;
     const auto def = world.defs().intern(spawn->def);
     if (!def) return;
     UnitSpawn u;
@@ -48,6 +50,7 @@ void apply_spawn(SimWorld& world, const Command& c) {
     u.facing = spawn->facing;
     u.radius = spawn->radius;
     for (const FixVec2& p : spawn->positions) {
+        if (!in_world(p)) continue;
         u.pos = p;
         world.units().add(world.allocate_id(), u);
     }
@@ -83,9 +86,6 @@ void SimWorld::register_engine() {
     (void)register_system("integrate", integrate);
     (void)add_block("sim.core", StateBlock{[](const SimWorld& w, ByteWriter& out) { w.save_core(out); },
                                            [](SimWorld& w, ByteReader& in) { return w.load_core(in); }});
-    (void)add_block("sim.commands",
-                    StateBlock{[](const SimWorld& w, ByteWriter& out) { w.save_commands(out); },
-                               [](SimWorld& w, ByteReader& in) { return w.load_commands(in); }});
     (void)add_block("sim.defs", StateBlock{[](const SimWorld& w, ByteWriter& out) { w.defs().save(out); },
                                            [](SimWorld& w, ByteReader& in) { return w.defs().load(in); }});
     (void)add_block("sim.units", StateBlock{[](const SimWorld& w, ByteWriter& out) { w.units().save(out); },

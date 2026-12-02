@@ -13,11 +13,16 @@
 // worlds fed the same commands produce the same bytes on every platform,
 // whatever the frame rate that drove them.
 //
-// State is a list of named blocks. The engine's are "sim.core", "sim.commands",
-// "sim.defs" and "sim.units"; games register theirs with register_state
-// (G17.1's Registrar::sim_state will forward to it). save() writes every
-// block in name order: the same bytes serve the per-tick hash, replay
-// snapshots, (G11) save games and (G21.6) desync dumps.
+// State is a list of named blocks. The engine's are "sim.core", "sim.defs"
+// and "sim.units"; games register theirs with register_state (G17.1's
+// Registrar::sim_state will forward to it). save() writes every block in
+// name order: the same bytes serve the per-tick hash, replay snapshots,
+// (G11) save games and (G21.6) desync dumps.
+//
+// Commands not yet applied are inputs, not state: when a command arrives
+// differs between lockstep peers and between a match and its replay, so the
+// pending queue and the per-player sequence counters are outside the hash
+// (save_pending / load_pending carry them for a save game).
 //
 // Not thread-safe; it lives on the main thread with the rest of the world.
 
@@ -51,9 +56,10 @@ struct SimConfig {
 
 // A command kind: `validate` runs when the command is submitted, so the
 // submitter gets a precise error; `apply` runs at the execution tick and
-// must cope with a world that changed since (a unit gone, a target dead) by
-// skipping what no longer applies. Neither may read anything but the world
-// and the command.
+// must be total: it copes with a world that changed since (a unit gone, a
+// target dead) and with any payload (a replay file or a peer may send what
+// was never validated here) by skipping what does not apply. Neither may
+// read anything but the world and the command.
 struct CommandHandler {
     std::string name;
     std::function<std::expected<void, core::Error>(const SimWorld&, const Command&)> validate;
@@ -95,7 +101,10 @@ public:
     [[nodiscard]] std::expected<CommandStamp, core::Error> submit(Command c, std::uint32_t delay = 1);
     // Queues a command that already carries its stamp (a replay, a lockstep
     // peer). Its tick must be after tick() and its (player, sequence) new.
-    [[nodiscard]] std::expected<void, core::Error> submit_stamped(Command c);
+    // Validation::skip is for commands that were validated when first
+    // submitted (a replay's log): apply() runs on them as they are.
+    enum class Validation : std::uint8_t { run, skip };
+    [[nodiscard]] std::expected<void, core::Error> submit_stamped(Command c, Validation validation = Validation::run);
     [[nodiscard]] std::span<const Command> pending() const { return pending_; }
     // Called with each command as it is applied, in application order (the
     // replay recorder listens here).
@@ -130,9 +139,14 @@ public:
     [[nodiscard]] std::vector<std::byte> save() const;
     void save_into(ByteWriter& w) const;
     // Replaces the state with `bytes` (from save()); the registered blocks
-    // must match exactly. On error the world is left partly loaded and must
-    // be discarded.
+    // must match exactly. Pending commands and sequence counters are
+    // cleared (they belonged to the old timeline). On error the world is
+    // left partly loaded and must be discarded.
     [[nodiscard]] std::expected<void, core::Error> load(std::span<const std::byte> bytes);
+    // The pending commands and per-player sequence counters, for a save
+    // game; load_pending restores them after load().
+    [[nodiscard]] std::vector<std::byte> save_pending() const;
+    [[nodiscard]] std::expected<void, core::Error> load_pending(std::span<const std::byte> bytes);
     // Hashes the current state now (step() does this itself).
     void rehash();
 
@@ -156,8 +170,6 @@ private:
     void register_engine();
     void save_core(ByteWriter& w) const;
     [[nodiscard]] bool load_core(ByteReader& r);
-    void save_commands(ByteWriter& w) const;
-    [[nodiscard]] bool load_commands(ByteReader& r);
     void set_tick_hz(std::uint32_t hz);
 
     std::uint32_t tick_ = 0;
