@@ -188,6 +188,11 @@ TEST(DecalApi, PlacesEditsAndQueries) {
     auto zero = s::place_decal(scene, {{"position", {0, 0, 0}}, {"normal", {0, 0, 0}}});
     ASSERT_FALSE(zero.has_value());
     EXPECT_NE(zero.error().message.find("normal"), std::string::npos);
+    // Null params mean "every decal" (the JsonFields reader must not read a
+    // temporary: this case once read a destroyed copy).
+    auto every = s::query_decals(r, json(nullptr), &total);
+    ASSERT_OK(every);
+    EXPECT_EQ(every->size(), 2U);
     auto both = s::query_decals(r, {{"at", {0, 0, 0}}, {"near", {0, 0, 0}}});
     EXPECT_FALSE(both.has_value());
     // A plain entity is no decal.
