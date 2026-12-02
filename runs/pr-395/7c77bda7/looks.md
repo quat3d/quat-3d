@@ -4,7 +4,7 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Scene | Look | Checks | FLIP mean | Failed |
 |---|---|---|---|---|
-| `showcase-editor` | pass | 11/11 | 0.0020 | - |
+| `showcase-editor` | pass | 11/11 | 0.0021 | - |
 | `editor-inspector` | pass | 11/11 | 0.0021 | - |
 | `showcase` | pass | 11/11 | 0.0000 | - |
 | `terrain` | pass | 11/11 | 0.0000 | - |
@@ -44,7 +44,7 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | `season-autumn` | pass | 22/22 | 0.0000 | - |
 | `season-winter` | pass | 20/20 | 0.0000 | - |
 | `follow-wall` | no target | 0/0 | - | - |
-| `scatter-curves` | pass | 11/11 | 0.0021 | - |
+| `scatter-curves` | pass | 11/11 | 0.0030 | - |
 | `morph-birds` | no target | 0/0 | - | - |
 | `vista` | pass | 23/23 | 0.0054 | - |
 | `vista-valley` | pass | 29/29 | 0.0044 | - |
@@ -53,8 +53,8 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0020 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0013 | <= 0.2500 | ok |
+| `reference.flip_mean` | 0.0021 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0014 | <= 0.2500 | ok |
 | `global.mean_luma` | 68.43 | [65.03, 71.77] | ok |
 | `global.median_luma` | 28.08 | [26.58, 29.58] | ok |
 | `global.p5_luma` | 20.00 | [16.00, 24.00] | ok |
@@ -72,7 +72,7 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | Check | Measured | Band | |
 |---|---|---|---|
 | `reference.flip_mean` | 0.0021 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0013 | <= 0.2500 | ok |
+| `reference.flip_p99` | 0.0014 | <= 0.2500 | ok |
 | `global.mean_luma` | 71.46 | [67.91, 74.95] | ok |
 | `global.median_luma` | 28.08 | [26.58, 29.58] | ok |
 | `global.p5_luma` | 20.00 | [16.00, 24.00] | ok |
@@ -887,12 +887,12 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 
 | Check | Measured | Band | |
 |---|---|---|---|
-| `reference.flip_mean` | 0.0021 | <= 0.0300 | ok |
-| `reference.flip_p99` | 0.0134 | <= 0.2500 | ok |
-| `global.mean_luma` | 136.24 | [129.66, 142.82] | ok |
+| `reference.flip_mean` | 0.0030 | <= 0.0300 | ok |
+| `reference.flip_p99` | 0.0184 | <= 0.2500 | ok |
+| `global.mean_luma` | 136.23 | [129.66, 142.82] | ok |
 | `global.median_luma` | 138.94 | [132.23, 145.65] | ok |
 | `global.p5_luma` | 93.75 | [89.29, 98.21] | ok |
-| `global.p95_luma` | 146.15 | [139.06, 153.16] | ok |
+| `global.p95_luma` | 146.11 | [139.06, 153.16] | ok |
 | `global.clipped` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.crushed` | 0.0000 | [-0.0100, 0.0100] | ok |
 | `global.contrast` | 0.0691 | [0.0591, 0.0791] | ok |
