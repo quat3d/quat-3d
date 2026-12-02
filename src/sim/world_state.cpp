@@ -1,0 +1,150 @@
+// Canonical serialisation of the simulation state (engine/sim/world.hpp).
+//
+// Layout (little-endian): u32 magic "QSIM", u16 version, u32 block count,
+// then each block in name order: string name, u32 byte length, bytes.
+
+#include <algorithm>
+#include <string>
+#include <utility>
+
+#include "engine/sim/bytes.hpp"
+#include "engine/sim/world.hpp"
+
+namespace engine::sim {
+
+namespace {
+constexpr std::uint32_t k_magic = 0x4D495351U; // "QSIM"
+constexpr std::uint16_t k_version = 1;
+constexpr std::size_t k_max_blocks = 1024;
+} // namespace
+
+std::vector<std::byte> SimWorld::save() const {
+    ByteWriter w;
+    save_into(w);
+    return w.take();
+}
+
+void SimWorld::save_into(ByteWriter& w) const {
+    w.u32(k_magic);
+    w.u16(k_version);
+    w.u32(static_cast<std::uint32_t>(blocks_.size()));
+    for (const NamedBlock& b : blocks_) {
+        w.str(b.name);
+        const std::size_t at = w.size();
+        w.u32(0U);
+        b.block.save(*this, w);
+        w.patch_u32(at, static_cast<std::uint32_t>(w.size() - at - 4U));
+    }
+}
+
+std::expected<void, core::Error> SimWorld::load(std::span<const std::byte> bytes) {
+    ByteReader r(bytes);
+    const std::uint32_t magic = r.u32();
+    const std::uint16_t version = r.u16();
+    const std::uint32_t count = r.u32();
+    if (!r.ok() || magic != k_magic) return std::unexpected(core::make_error("sim state: not a QSIM state"));
+    if (version != k_version) {
+        return std::unexpected(core::make_error("sim state: unsupported version " + std::to_string(version)));
+    }
+    if (count > k_max_blocks) return std::unexpected(core::make_error("sim state: too many blocks"));
+    std::vector<std::pair<std::string, std::span<const std::byte>>> found;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::string name = r.str(128);
+        const std::uint32_t len = r.u32();
+        const auto data = r.take(len);
+        if (!r.ok()) return std::unexpected(core::make_error("sim state: truncated block " + std::to_string(i)));
+        found.emplace_back(std::move(name), data);
+    }
+    if (!r.at_end()) return std::unexpected(core::make_error("sim state: trailing bytes"));
+    for (std::size_t i = 1; i < found.size(); ++i) {
+        if (!(found[i - 1].first < found[i].first)) {
+            return std::unexpected(core::make_error("sim state: blocks out of order at '" + found[i].first + "'"));
+        }
+    }
+    // Both lists are sorted: name the first block one side lacks.
+    for (const NamedBlock& b : blocks_) {
+        const bool present = std::any_of(found.begin(), found.end(), [&](const auto& f) { return f.first == b.name; });
+        if (!present) return std::unexpected(core::make_error("sim state: missing block '" + b.name + "'"));
+    }
+    if (found.size() != blocks_.size()) {
+        for (const auto& f : found) {
+            const bool known =
+                std::any_of(blocks_.begin(), blocks_.end(), [&](const NamedBlock& b) { return b.name == f.first; });
+            if (!known) return std::unexpected(core::make_error("sim state: unexpected block '" + f.first + "'"));
+        }
+    }
+    for (std::size_t i = 0; i < blocks_.size(); ++i) {
+        ByteReader block(found[i].second);
+        if (!blocks_[i].block.load(*this, block) || !block.ok() || !block.at_end()) {
+            return std::unexpected(core::make_error("sim state: malformed block '" + blocks_[i].name + "'"));
+        }
+    }
+    for (const Command& c : pending_) {
+        if (c.tick <= tick_ || handler(c.kind) == nullptr) {
+            return std::unexpected(core::make_error("sim state: a pending command is stale or of an unknown kind"));
+        }
+    }
+    ring_start_ = tick_;
+    rehash();
+    return {};
+}
+
+void SimWorld::save_core(ByteWriter& w) const {
+    w.u32(tick_);
+    w.u32(tick_hz_);
+    w.u64(rng_.state());
+    w.u64(rng_.increment());
+    w.u32(next_id_);
+}
+
+bool SimWorld::load_core(ByteReader& r) {
+    const std::uint32_t tick = r.u32();
+    const std::uint32_t hz = r.u32();
+    const std::uint64_t state = r.u64();
+    const std::uint64_t inc = r.u64();
+    const std::uint32_t next = r.u32();
+    if (!r.ok() || hz == 0U || hz > k_max_tick_hz || next == 0U) return false;
+    tick_ = tick;
+    set_tick_hz(hz);
+    rng_ = SimRng::from_state(state, inc);
+    next_id_ = next;
+    return true;
+}
+
+void SimWorld::save_commands(ByteWriter& w) const {
+    std::uint32_t players = 0;
+    for (const std::uint32_t s : next_sequence_) players += s != 0U ? 1U : 0U;
+    w.u32(players);
+    for (std::size_t p = 0; p < next_sequence_.size(); ++p) {
+        if (next_sequence_[p] == 0U) continue;
+        w.u8(static_cast<std::uint8_t>(p));
+        w.u32(next_sequence_[p]);
+    }
+    w.u32(static_cast<std::uint32_t>(pending_.size()));
+    for (const Command& c : pending_) encode(w, c);
+}
+
+bool SimWorld::load_commands(ByteReader& r) {
+    const std::uint32_t players = r.u32();
+    if (!r.ok() || players > next_sequence_.size()) return false;
+    std::array<std::uint32_t, 256> sequences{};
+    for (std::uint32_t i = 0; i < players; ++i) {
+        const std::uint8_t p = r.u8();
+        sequences[p] = r.u32();
+    }
+    const std::uint32_t n = r.u32();
+    if (!r.ok() || n > k_max_pending) return false;
+    std::vector<Command> pending;
+    pending.reserve(n);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        auto c = decode_command(r);
+        if (!c) return false;
+        if (!pending.empty() && !command_before(pending.back(), *c)) return false;
+        pending.push_back(std::move(*c));
+    }
+    next_sequence_ = sequences;
+    pending_ = std::move(pending);
+    return true;
+}
+
+} // namespace engine::sim
