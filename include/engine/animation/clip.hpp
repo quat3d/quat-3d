@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -18,8 +19,9 @@
 
 namespace engine::animation {
 
-// Which component of a joint's local transform a channel drives.
-enum class AnimPath : std::uint8_t { translation, rotation, scale };
+// Which component of a joint's local transform a channel drives, or the
+// morph-target weights of the node's mesh (glTF 2.0 3.11.4, "weights").
+enum class AnimPath : std::uint8_t { translation, rotation, scale, weights };
 
 // Keyframe interpolation (glTF 2.0 §3.11.7 and Appendix C).
 enum class Interpolation : std::uint8_t { linear, step, cubic_spline };
@@ -34,10 +36,19 @@ struct AnimSampler {
     std::vector<glm::vec4> in_tangents;  // cubic_spline only, one per key
     std::vector<glm::vec4> out_tangents; // cubic_spline only, one per key
     Interpolation          interpolation = Interpolation::linear;
+    // Morph-target weights samplers only (set when a weights channel binds
+    // the sampler): the weights per key. `output` then holds scalars in x,
+    // `weight_count` per key, or for a cubic spline three groups of them per
+    // key: in-tangents, values, out-tangents (glTF 2.0 Appendix C). The
+    // tangent arrays stay empty.
+    std::uint32_t          weight_count = 0;
 
     // Sample at time `t` (clamped to the keyframe range).
     [[nodiscard]] glm::vec3 sample_vec3(float t) const;
     [[nodiscard]] glm::quat sample_quat(float t) const;
+    // A weights sampler at time `t` into the first min(out.size(),
+    // weight_count) entries of `out` (the others are left alone).
+    void sample_weights(float t, std::span<float> out) const;
 };
 
 // Binds a sampler to the node/path it animates.

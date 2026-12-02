@@ -1,12 +1,52 @@
 //! Asset licences: the free-text names sources use, mapped to SPDX ids, and
-//! whether an import may proceed (#293). Only licences that allow use and
-//! redistribution in a shipped game are accepted; attribution licences add a
-//! line to the project's credits.
+//! whether an import may proceed (#293). Open licences must allow use and
+//! redistribution in a shipped game; attribution licences add a line to the
+//! project's credits. A commercial licence (#338: a store pack the owner
+//! bought) is only ever declared by the user, for a local file: the asset may
+//! ship inside a game in cooked form, but its source files are not
+//! redistributable, so they never enter a repository or a package.
 
 use serde::Serialize;
 
+use super::import::one_line;
+
+/// Longest commercial licence name kept.
+pub const MAX_LICENSE_NAME_CHARS: usize = 100;
+/// Longest proof of purchase kept (an order id or a receipt's file name).
+pub const MAX_PROOF_CHARS: usize = 200;
+
+/// A licence the owner declared for an asset they bought (#338).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Commercial {
+    /// The store's licence, as the owner names it ("Fab Standard License").
+    pub name: String,
+    /// An order id or receipt reference, recorded as given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
+}
+
+impl Commercial {
+    /// The declaration made safe to record: one line each, clamped.
+    ///
+    /// # Errors
+    /// An empty name.
+    pub fn new(name: &str, proof: Option<&str>) -> Result<Self, String> {
+        let name = one_line(name, MAX_LICENSE_NAME_CHARS);
+        if name.is_empty() {
+            return Err(
+                "a commercial licence needs its `name` (for example \"Fab Standard License\")"
+                    .to_owned(),
+            );
+        }
+        let proof = proof
+            .map(|p| one_line(p, MAX_PROOF_CHARS))
+            .filter(|p| !p.is_empty());
+        Ok(Self { name, proof })
+    }
+}
+
 /// A licence an import may land under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum License {
     /// Public domain dedication.
     Cc0,
@@ -16,6 +56,9 @@ pub enum License {
     CcBySa4,
     /// `OpenGameArt`'s attribution licence.
     OgaBy3,
+    /// A store licence the owner declared (#338): usable in their games, not
+    /// redistributable as files.
+    Commercial(Commercial),
 }
 
 /// Why a licence is refused.
@@ -34,7 +77,10 @@ impl std::fmt::Display for Refusal {
             Self::NotRedistributable(name) => write!(
                 f,
                 "the licence `{name}` does not allow shipping the asset in a game \
-                 (non-commercial, no-derivatives, personal or editorial use)"
+                 (non-commercial, no-derivatives, personal or editorial use). If the user bought \
+                 the asset under a store licence that allows use in games (the Fab Standard \
+                 License, a \"royalty free\" licence), they can declare it for the downloaded \
+                 file: `path` plus `license: {{\"kind\": \"commercial\", \"name\": \"...\"}}`"
             ),
             Self::Unknown(name) if name.is_empty() => {
                 write!(
@@ -69,10 +115,12 @@ const RESTRICTED: &[&str] = &[
 ];
 
 impl License {
-    /// The SPDX identifier (`OGA-BY-3.0` is SPDX's id for `OpenGameArt`'s).
+    /// The SPDX identifier (`OGA-BY-3.0` is SPDX's id for `OpenGameArt`'s;
+    /// a commercial licence is SPDX's `LicenseRef-` form).
     #[must_use]
-    pub const fn spdx(self) -> &'static str {
+    pub const fn spdx(&self) -> &'static str {
         match self {
+            Self::Commercial(_) => "LicenseRef-Commercial",
             Self::Cc0 => "CC0-1.0",
             Self::CcBy3 => "CC-BY-3.0",
             Self::CcBy4 => "CC-BY-4.0",
@@ -82,23 +130,41 @@ impl License {
         }
     }
 
-    /// The licence text's canonical URL.
+    /// The licence text's canonical URL (none for a store licence).
     #[must_use]
-    pub const fn url(self) -> &'static str {
-        match self {
+    pub const fn url(&self) -> Option<&'static str> {
+        Some(match self {
             Self::Cc0 => "https://creativecommons.org/publicdomain/zero/1.0/",
             Self::CcBy3 => "https://creativecommons.org/licenses/by/3.0/",
             Self::CcBy4 => "https://creativecommons.org/licenses/by/4.0/",
             Self::CcBySa3 => "https://creativecommons.org/licenses/by-sa/3.0/",
             Self::CcBySa4 => "https://creativecommons.org/licenses/by-sa/4.0/",
             Self::OgaBy3 => "https://static.opengameart.org/OGA-BY-3.0.txt",
-        }
+            Self::Commercial(_) => return None,
+        })
     }
 
-    /// Whether a shipped game must credit the author.
+    /// Whether a shipped game must credit the author (a store licence's
+    /// terms are the owner's to follow; no credits line is written).
     #[must_use]
-    pub const fn requires_attribution(self) -> bool {
-        !matches!(self, Self::Cc0)
+    pub const fn requires_attribution(&self) -> bool {
+        !matches!(self, Self::Cc0 | Self::Commercial(_))
+    }
+
+    /// Whether the files may be redistributed as they are (committed to a
+    /// repository, shipped uncooked in a package).
+    #[must_use]
+    pub const fn redistributable(&self) -> bool {
+        !matches!(self, Self::Commercial(_))
+    }
+
+    /// The declared store licence, if this is one.
+    #[must_use]
+    pub const fn commercial(&self) -> Option<&Commercial> {
+        match self {
+            Self::Commercial(c) => Some(c),
+            _ => None,
+        }
     }
 
     /// Parses a licence name as sources write it: SPDX ids (`CC-BY-4.0`),
@@ -244,6 +310,26 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn commercial_licences_are_declared_not_parsed() {
+        // A store licence named as text is refused, with the way to declare it.
+        let err = License::parse("Fab Standard License")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("\"kind\": \"commercial\""), "{err}");
+        let c = License::Commercial(
+            Commercial::new("  Fab Standard\nLicense ", Some("order 4711")).unwrap(),
+        );
+        assert_eq!(c.spdx(), "LicenseRef-Commercial");
+        assert_eq!(c.url(), None);
+        assert!(!c.requires_attribution());
+        assert!(!c.redistributable());
+        assert_eq!(c.commercial().unwrap().name, "Fab Standard License");
+        assert_eq!(c.commercial().unwrap().proof.as_deref(), Some("order 4711"));
+        assert!(Commercial::new(" ", None).is_err());
+        assert!(License::Cc0.redistributable());
     }
 
     #[test]

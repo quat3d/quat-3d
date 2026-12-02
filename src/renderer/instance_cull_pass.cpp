@@ -145,7 +145,8 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
         if (valid) {
             const auto sub_count = static_cast<std::uint32_t>(d.mesh->submeshes.size());
             const std::uint32_t levels = std::clamp(d.mesh->lod_count, 1U, max_instance_lods);
-            g.local_sphere = local_sphere(d.mesh->bounds);
+            const asset::Aabb& b = d.bounds ? *d.bounds : d.mesh->bounds;
+            g.local_sphere = local_sphere(b);
             g.first_instance = d.first_instance;
             g.instance_count = d.instance_count;
             // Ranges are listed per (level, submesh); each view has twice
@@ -155,10 +156,10 @@ std::expected<void, core::Error> InstanceCuller::upload_inputs(const InstancedDr
             g.shadow_distance = std::max(d.shadow_distance, 0.0F);
             g.lod_bias = std::isfinite(d.lod_bias) ? std::clamp(d.lod_bias, -8.0F, 8.0F) : 0.0F;
             g.lod_count = levels;
-            // Skinned vertices leave the bind-pose bounds; a mesh without
-            // bounds (an all-zero Aabb, never computed) cannot be culled.
-            const asset::Aabb& b = d.mesh->bounds;
-            if (d.skinned_vertices != VK_NULL_HANDLE || b.min == b.max) {
+            // Skinned vertices leave the bind-pose bounds (morphed ones come
+            // with their own); a mesh without bounds (an all-zero Aabb, never
+            // computed) cannot be culled.
+            if ((d.skinned_vertices != VK_NULL_HANDLE && !d.bounds) || b.min == b.max) {
                 g.flags |= cull_draw_never_cull;
             }
             for (std::uint32_t lod = 0; lod < levels; ++lod) {

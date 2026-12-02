@@ -159,6 +159,10 @@ SCENE_TABLE=(
   # player's shoulder. Without collision the frame would be the wall.
   "follow-wall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/follow_wall.json|Third-person follow rig (G15.2): its desired spot is behind the wall, so collision pulls it in over the player's shoulder"
   "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)"
+  # Morph targets (#302): three birds (assets/meshes/morph/flapping_bird.gltf,
+  # scripts/gen-morph-bird.py) a quarter beat apart, so after 2 simulated
+  # seconds the wings show down, mid-stroke and up, bent by the morph pass.
+  "morph-birds|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/morph_birds.json|Morph targets (#302): three birds flapping, their wings bent by two morph targets on the GPU (down, mid-stroke, up)"
   # R27.1 vista terrain: a 3x3 window of 8 km tiles from one world solve
   # (stream power, CPU worker, ~4 s) and GPU erosion blocks and
   # compositions, time-sliced: the window completes by frame ~200 on
@@ -167,7 +171,8 @@ SCENE_TABLE=(
   "vista-valley|260|SCENE_TIMEOUT=1200 QUAT_NO_UI=1 QUAT_DEMO=vista QUAT_CAMERA=vista-valley QUAT_WINDOW_SIZE=1280x720|Vista terrain (R27): from the valley floor toward the range"
 )
 # Extra scripts/check_capture.py checks per scene: a render that runs but is
-# wrong fails the job (Capture checks step).
+# wrong fails the job (Capture checks step). Legacy: new per-scene checks go
+# in the scene's look target (tests/looks/<scene>.json, ROADMAP S10).
 declare -A CAPTURE_CHECKS=(
   # The peaks keep their snow caps (issue #156): master's procedural splat
   # shows ~3.5% snow-white pixels here, the regression 0.7%.
@@ -357,38 +362,10 @@ for row in "${SCENE_TABLE[@]}"; do
     # drawn (not blank, uniform or a 3D view without ImGui).
     check_args=()
     [[ "$name" == *editor* ]] && check_args=(--editor)
-    # Exposure guards (issue #166): the night row's ground is lit by the
-    # night sky (not exact black), and the dusk row is not blown out by its
-    # lamps and emitters.
-    case "$name" in
-      night) check_args+=(--min-ground-luma 2) ;;
-      # Thresholds calibrated in tests/scripts/check_capture_test.py against
-      # the frames #166 reported (keep in sync).
-      # #211 / #214: at twilight the showcase's emissive cube (a ~1 500 cd/m²
-      # lightbox; the box is around it in the showcase camera) glows as on
-      # master (halo 1.18, 26 % glare) without flooding the frame (a 10 800
-      # cd/m² sign: 63 % glare).
-      twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02
-                             --glow-box 0.156,0.361,0.375,0.694 --min-glow-peak 245
-                             --min-halo 1.10 --max-glare 0.40) ;;
-      # #142 / #211: the back-lit cinematic hero shot stays readable (master
-      # 114.7; an EV-driven dusk curve crushed it to 90.3).
-      cinematic) check_args+=(--min-mean-luma 100) ;;
-      # #211: daylight rows keep master's brightness whatever their
-      # reflectance (dark forest and foliage under a high sun): mean luma
-      # within 5 % of master 1b5927d9 (measured on #150's ea28cb15 renders,
-      # the same render code; #169's precipitation moved season-autumn 136 ->
-      # 128 and season-winter 141 -> 137). 928f4a23 darkened them 15-25 %.
-      mountain-forest) check_args+=(--min-mean-luma 125.9 --max-mean-luma 139.1) ;;
-      season-spring) check_args+=(--min-mean-luma 131.8 --max-mean-luma 145.7) ;;
-      season-summer) check_args+=(--min-mean-luma 125.6 --max-mean-luma 138.8) ;;
-      season-autumn) check_args+=(--min-mean-luma 121.3 --max-mean-luma 134.1) ;;
-      season-winter) check_args+=(--min-mean-luma 130.3 --max-mean-luma 144.0) ;;
-      # Issue #222: no band over the distant horizon (fog or a ground term
-      # composited over it); the sky's own brightening toward the horizon is
-      # smooth. Calibrated in tests/scripts/check_capture_test.py.
-      vista-haze-*) check_args+=(--max-horizon-step 40) ;;
-    esac
+    # Per-scene look checks (exposure, glow, snow caps, horizon bands) are
+    # look targets now: tests/looks/<scene>.json, run over the merged shards
+    # by scripts/ci-look-targets.sh (ROADMAP S10). CAPTURE_CHECKS below is
+    # the legacy per-scene flag list, kept until its rows become targets.
     # shellcheck disable=SC2206 # the checks are option words
     [ -n "${CAPTURE_CHECKS[$name]:-}" ] && check_args+=(${CAPTURE_CHECKS[$name]})
     if ! python3 "$ROOT/scripts/check_capture.py" --print-mean "${check_args[@]}" "$ppm" \

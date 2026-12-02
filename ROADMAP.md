@@ -72,6 +72,22 @@ chain on separate workers; it does not reorder it.
   `src/scene/component_json.cpp` (1076 lines after the #93 train and R22.1, past the limit already;
   master alone was 1061): move per-component codecs into their own files
   as `world_clock_json.cpp` / `component_json_animation.cpp` do.
+- [x] **S10 — Look-target CI.** Every CI screenshot scene has a look target
+  (`tests/looks/<scene>.json`): global statistics with bands (luminance
+  mean / median / percentiles, clipped and crushed shares, contrast,
+  chroma, noise), named regions with colour (CIEDE2000), hue, luminance and
+  speckle expectations, relations between regions, and a perceptual budget
+  (FLIP) against a blessed reference image kept on the `ci-screenshots`
+  branch. One generic checker (`scripts/look_targets.py`) runs on the
+  rendered PNGs in CI, the per-scene capture flags migrate into targets,
+  and `--bless` rewrites a target from a run. Seeded for every scene from
+  two master runs; key scenes tightened by hand (#321).
+  - [ ] **S10.4 — The last capture flags.** Once #285 (`--red-excess`) and
+    #292 (`--standing-water`) land, turn their flags and mountain-forest's
+    snow-cap flag into target regions and relations, retire
+    `CAPTURE_CHECKS` in `ci-screenshots.sh`, and bless `gi-room` from a
+    good run with hand-set `chroma` / `p5_luma` invariants so a re-bless
+    cannot drift into the washed-out look.
 
 ## A — AI tooling: MCP server in Rust
 

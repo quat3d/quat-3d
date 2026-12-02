@@ -16,7 +16,8 @@ use super::asset_tools::import_error;
 use super::results::invalid_input;
 use crate::assets::importer::PreviewArgs;
 use crate::assets::sources::Request;
-use crate::params::AssetImportParams;
+use crate::assets::license::Commercial;
+use crate::params::{AssetImportParams, DeclaredLicenseKind, LicenseParam};
 
 fn json_result(value: &impl serde::Serialize) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(
@@ -90,13 +91,26 @@ impl QuatServer {
                     .to_owned(),
             );
         }
+        let (license, commercial) = match p.license {
+            None => (None, None),
+            Some(LicenseParam::Id(id)) => (Some(id), None),
+            Some(LicenseParam::Declared(d)) => match d.kind {
+                DeclaredLicenseKind::Commercial => {
+                    match Commercial::new(&d.name, d.proof.as_deref()) {
+                        Ok(c) => (None, Some(c)),
+                        Err(e) => return invalid_input(format!("asset_import: {e}")),
+                    }
+                }
+            },
+        };
         let args = PreviewArgs {
             request: Request {
                 url: p.url,
                 path: p.path.map(PathBuf::from),
                 source: p.source.map(Into::into),
                 id: p.id,
-                license: p.license,
+                license,
+                commercial,
                 variant: p.variant,
             },
             dest: p.dest,

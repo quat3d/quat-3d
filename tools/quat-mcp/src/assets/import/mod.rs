@@ -11,17 +11,20 @@
 
 pub mod provenance;
 mod resolved;
+pub mod restricted;
 mod swap;
 
 pub use resolved::{Item, LicenseOrigin, Origin, Refresh, Resolved, SourceKind};
 pub use swap::check_target;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Serialize;
 use thiserror::Error;
 
 use super::archive::{self, ArchiveError, Limits};
+use super::fbx::{self, FbxConverter, FbxFile, FbxPreview};
 use super::http::{Http, HttpError};
 use super::paths::{safe_pack_relative, safe_relative, slash_path, url_file_name};
 use super::validate;
@@ -41,6 +44,8 @@ pub struct ImportOptions {
     pub overwrite: bool,
     /// Directories local files may be read from (canonical paths).
     pub local_roots: Vec<PathBuf>,
+    /// Converts FBX files (#338); `None` refuses imports that need it.
+    pub fbx: Option<Arc<dyn FbxConverter>>,
 }
 
 /// Why an import failed.
@@ -75,6 +80,12 @@ pub enum ImportError {
         other_models_hint(.other_models)
     )]
     NoUsableFiles { other_models: Vec<String> },
+    #[error(
+        "the import has FBX models ({}) but no converter: {}",
+        files.join(", "),
+        fbx::NO_CONVERTER
+    )]
+    NoFbxConverter { files: Vec<String> },
     #[error("the import is {bytes} bytes, over the {limit}-byte limit")]
     TooLarge { bytes: u64, limit: u64 },
     #[error("`{0}` is not inside a directory local imports may read from")]
@@ -102,7 +113,8 @@ fn other_models_hint(other: &[String]) -> String {
     } else {
         format!(
             "; it only has models the engine cannot load ({}). Convert them to glTF (for example \
-             with Blender's glTF exporter) and import the result as a local file",
+             with Blender's glTF exporter) and import the result as a local file; FBX files \
+             are converted on import",
             other.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
         )
     }
@@ -211,7 +223,15 @@ pub struct Plan {
     pub page_url: Option<String>,
     pub authors: Vec<String>,
     pub license: &'static str,
-    pub license_url: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_url: Option<&'static str>,
+    /// A declared commercial licence's name and proof (#338).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_proof: Option<String>,
+    /// The files may be redistributed (committed, shipped as they are).
+    pub redistributable: bool,
     pub license_origin: LicenseOrigin,
     /// Every download is a local file (a declared licence was not read
     /// from it).
@@ -224,6 +244,9 @@ pub struct Plan {
     /// Announced total size, when every download states one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bytes: Option<u64>,
+    /// The FBX files of a local import and what they hold (#338).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fbx: Option<FbxPreview>,
     pub notes: Vec<String>,
 }
 
@@ -243,12 +266,16 @@ pub fn plan(r: &Resolved, dest: &Path) -> Plan {
         authors: r.authors.clone(),
         license: r.license.spdx(),
         license_url: r.license.url(),
+        license_name: r.license.commercial().map(|c| c.name.clone()),
+        license_proof: r.license.commercial().and_then(|c| c.proof.clone()),
+        redistributable: r.license.redistributable(),
         license_origin: r.license_origin,
         local: r.items.iter().all(|i| matches!(i.origin, Origin::File(_))),
         attribution: r.license.requires_attribution(),
         dest: slash_path(dest),
         downloads: r.items.iter().map(|i| i.origin.label()).collect(),
         bytes,
+        fbx: None,
         notes: r.notes.clone(),
     }
 }
@@ -266,7 +293,19 @@ pub struct ImportReport {
     pub files: usize,
     pub bytes: u64,
     pub license: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_name: Option<String>,
+    /// False for a declared commercial licence: the folder is git-ignored
+    /// and packages ship only its cooked form.
+    pub redistributable: bool,
     pub authors: Vec<String>,
+    /// FBX files converted to GLB (each one's GLB is in `models`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fbx_converted: Option<usize>,
+    /// The converted FBX files: meshes, skins, clips, materials and every
+    /// change or approximation (first 200).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fbx: Vec<FbxFile>,
     /// The line added to `assets/CREDITS.md` (attribution licences).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credits: Option<String>,
@@ -329,7 +368,22 @@ pub async fn run<H: Http>(
 
     let staged = staging.path().to_owned();
     let limits = opts.limits;
-    let landed = blocking(move || land(&staged, fetched, limits)).await?;
+    let (skipped, mut other_models) = blocking(move || land(&staged, fetched, limits)).await?;
+    let converted = fbx::convert_all(staging.path(), dest, opts.fbx.as_ref()).await?;
+    other_models.extend(converted.duplicates);
+    let staged = staging.path().to_owned();
+    let landed = blocking(move || {
+        let landed = provenance::check_and_hash(&staged, skipped, other_models)?;
+        if landed.records.is_empty()
+            || (landed.models.is_empty() && landed.textures == 0 && landed.audio == 0)
+        {
+            return Err(ImportError::NoUsableFiles {
+                other_models: landed.other_models,
+            });
+        }
+        Ok(landed)
+    })
+    .await?;
 
     provenance::write(staging.path(), r, dest, &landed.records).await?;
 
@@ -340,20 +394,18 @@ pub async fn run<H: Http>(
     let swap_target = target.clone();
     let swap =
         blocking(move || swap::swap_in(&kept, &swap_target, &|a, b| std::fs::rename(a, b))).await?;
-    // After the files are in place, so a failed import leaves no credit; a
-    // failed credit undoes the import (the earlier one comes back).
-    let credits = if r.license.requires_attribution() {
-        match provenance::credit(root, r, dest).await {
-            Ok(line) => line,
-            Err(e) => {
-                if let Err(undo) = blocking(move || swap.rollback()).await {
-                    tracing::error!("asset_import: rollback after a failed credit: {undo}");
-                }
-                return Err(e);
+    // After the files are in place, so a failed import leaves no credit or
+    // registry line; a failure of either undoes the import (the earlier one
+    // comes back).
+    let recorded = provenance::record_outside(root, r, dest, &landed.records).await;
+    let credits = match recorded {
+        Ok(line) => line,
+        Err(e) => {
+            if let Err(undo) = blocking(move || swap.rollback()).await {
+                tracing::error!("asset_import: rollback after a failed credit: {undo}");
             }
+            return Err(e);
         }
-    } else {
-        None
     };
     blocking(move || {
         swap.commit();
@@ -374,7 +426,11 @@ pub async fn run<H: Http>(
         files: landed.records.len(),
         bytes: landed.records.iter().map(|f| f.bytes).sum(),
         license: r.license.spdx(),
+        license_name: r.license.commercial().map(|c| c.name.clone()),
+        redistributable: r.license.redistributable(),
         authors: r.authors.clone(),
+        fbx_converted: (converted.count > 0).then_some(converted.count),
+        fbx: converted.files,
         credits,
         skipped: landed.skipped,
         other_models: landed.other_models,
@@ -463,13 +519,14 @@ fn is_zip(item: &Item, bytes: &[u8]) -> bool {
         }
 }
 
-/// Writes every item into `staging` (unpacking archives), then validates
-/// and hashes what landed. Blocking.
+/// Writes every item into `staging` (unpacking archives); returns the
+/// entries skipped and the models in formats the engine cannot load.
+/// Blocking.
 fn land(
     staging: &Path,
     fetched: Vec<(Item, Vec<u8>)>,
     limits: Limits,
-) -> Result<Landed, ImportError> {
+) -> Result<(Vec<String>, Vec<String>), ImportError> {
     let mut skipped = Vec::new();
     let mut other_models = Vec::new();
     for (item, bytes) in fetched {
@@ -505,8 +562,9 @@ fn land(
             return Err(ImportError::Invalid {
                 file: slash_path(&rel),
                 reason: format!(
-                    "`.{ext}` files are not imported (models: glTF/GLB; textures: PNG, JPEG, \
-                     KTX2, HDR, EXR; audio: Ogg, WAV; or a zip of them)"
+                    "`.{ext}` files are not imported (models: glTF/GLB, FBX; textures: PNG, \
+                     JPEG, KTX2, HDR, EXR, and TGA/BMP/PSD for FBX; audio: Ogg, WAV; or a zip \
+                     of them)"
                 ),
             });
         }
@@ -522,15 +580,7 @@ fn land(
         }
         std::fs::write(&path, &bytes).map_err(io_err(&path))?;
     }
-    let landed = provenance::check_and_hash(staging, skipped, other_models)?;
-    if landed.records.is_empty()
-        || (landed.models.is_empty() && landed.textures == 0 && landed.audio == 0)
-    {
-        return Err(ImportError::NoUsableFiles {
-            other_models: landed.other_models,
-        });
-    }
-    Ok(landed)
+    Ok((skipped, other_models))
 }
 
 #[cfg(test)]

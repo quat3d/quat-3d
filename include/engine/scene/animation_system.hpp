@@ -78,11 +78,24 @@ struct AnimationRuntime {
 
 // On an Animator entity that roots a spawned model: the pose state of the
 // model's animated non-joint nodes, and which entities they are.
+// A mesh node whose morph weights the clips animate: its `count` weights
+// ride in the pose after the nodes' transforms, from entry `first`, one per
+// entry in JointPose::translation.x, so clip transitions blend them like
+// any transform. `entities` are its primitives' MorphWeights holders.
+struct MorphWeightBinding {
+    int                       node = -1;
+    std::uint32_t             first = 0;
+    std::uint32_t             count = 0;
+    std::vector<entt::entity> entities;
+};
+
 struct ModelAnimationRuntime {
     AnimationRuntime                  pose;
     std::vector<int>                  nodes;    // glTF nodes, ascending
     std::vector<entt::entity>         entities; // parallel to `nodes`
-    std::vector<animation::JointPose> rest;     // parallel to `nodes`
+    std::vector<animation::JointPose> rest;     // parallel to `nodes`, then the weights
+    std::vector<MorphWeightBinding>   morphs;   // by node, ascending
+    std::vector<float>                weights;  // scratch for sampling one channel
     std::vector<asset::AssetId>       clip_ids; // the clip set `nodes` was gathered from
 };
 

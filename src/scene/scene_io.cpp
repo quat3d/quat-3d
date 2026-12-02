@@ -310,6 +310,7 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     std::unordered_map<std::string, SkinRef> skin_by_mesh_key;
     std::unordered_map<std::string, NodeRef> node_by_key;
     std::unordered_map<std::string, Animator> model_animator; // per glTF
+    std::unordered_map<std::string, MorphWeights> morph_by_node; // file defaults, keyed as skins
     for (const std::string& p : gltf_paths) {
         Scene scratch;
         if (auto roots = GltfLoader::instantiate(p, allocator, transfer, assets, scratch);
@@ -322,6 +323,9 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
             ref.skin.joint_matrices.clear(); // rewritten by the animation system
             skin_by_node.emplace(skin_key(ssrc.mesh_key, ssrc.gltf_node), ref);
             skin_by_mesh_key.emplace(ssrc.mesh_key, std::move(ref));
+        }
+        for (auto [se, ssrc, smw] : scratch.registry().view<MeshSource, MorphWeights>().each()) {
+            morph_by_node.emplace(skin_key(ssrc.mesh_key, ssrc.gltf_node), smw);
         }
         for (auto [se, smn] : scratch.registry().view<ModelNode>().each()) {
             NodeRef ref{smn, std::nullopt};
@@ -401,6 +405,12 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
                         r.emplace<Animator>(e, it->second);
                     }
                 }
+            }
+            // Morph weights the file does not store (written before #302, or
+            // by hand) start from the glTF's defaults.
+            if (const auto it = morph_by_node.find(skin_key(src.mesh_key, src.gltf_node));
+                it != morph_by_node.end() && !r.all_of<MorphWeights>(e)) {
+                r.emplace<MorphWeights>(e, it->second);
             }
             r.emplace<MeshSource>(e, std::move(src));
         }

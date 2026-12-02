@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 use super::*;
 use crate::assets::archive::tests::zip_of;
 use crate::assets::fake::FakeHttp;
-use crate::assets::license::License;
+use std::sync::Arc;
+
+use crate::assets::fbx::tests::{FakeConverter, fbx_bytes};
+use crate::assets::license::{Commercial, License};
 use crate::assets::validate::tests::png;
 
 /// A temporary project with `assets/`.
@@ -80,6 +83,7 @@ fn options() -> ImportOptions {
         limits: Limits::default(),
         overwrite: false,
         local_roots: Vec::new(),
+        fbx: None,
     }
 }
 
@@ -342,10 +346,10 @@ async fn an_undecodable_image_is_refused() {
 }
 
 #[tokio::test]
-async fn fbx_only_packs_are_refused_with_a_hint() {
+async fn obj_only_packs_are_refused_with_a_hint() {
     let http = FakeHttp::default().with(
         ZIP_URL,
-        zip_of(&[("Pack/tree.fbx", b"fbx"), ("Pack/a.txt", b"x")]),
+        zip_of(&[("Pack/tree.obj", b"obj"), ("Pack/a.txt", b"x")]),
     );
     let err = refused(
         &http,
@@ -356,8 +360,133 @@ async fn fbx_only_packs_are_refused_with_a_hint() {
     let ImportError::NoUsableFiles { other_models } = &err else {
         panic!("{err}");
     };
-    assert_eq!(other_models, &vec!["Pack/tree.fbx".to_owned()]);
+    assert_eq!(other_models, &vec!["Pack/tree.obj".to_owned()]);
     assert!(err.to_string().contains("glTF"), "{err}");
+}
+
+#[tokio::test]
+async fn fbx_packs_need_the_converter() {
+    let http = FakeHttp::default().with(
+        ZIP_URL,
+        zip_of(&[("Pack/tree.fbx", &fbx_bytes()), ("Pack/a.txt", b"x")]),
+    );
+    let err = refused(
+        &http,
+        &resolved(License::Cc0, vec![url_item(ZIP_URL)]),
+        &options(),
+    )
+    .await;
+    assert!(matches!(err, ImportError::NoFbxConverter { .. }), "{err}");
+}
+
+/// A bought FBX pack: characters with a TGA texture, declared commercial.
+fn commercial_fbx_pack() -> Vec<u8> {
+    zip_of(&[
+        ("ModernArmy/FBX/Soldier.fbx", &fbx_bytes()),
+        ("ModernArmy/FBX/Tank.fbx", &fbx_bytes()),
+        ("ModernArmy/Textures/soldier_d.png", &png(2, 2)),
+        ("ModernArmy/Readme.txt", b"Fab Standard License"),
+    ])
+}
+
+#[tokio::test]
+async fn a_commercial_fbx_pack_imports_converted_and_marked() {
+    let project = project();
+    let downloads = tempfile::tempdir().unwrap();
+    let zip = downloads.path().join("ModernArmy.zip");
+    std::fs::write(&zip, commercial_fbx_pack()).unwrap();
+    let commercial = Commercial::new("Fab Standard License", Some("FAB-2026-0042")).unwrap();
+    let r = Resolved {
+        source: SourceKind::Local,
+        id: "modern-army".to_owned(),
+        title: "ModernArmy.zip".to_owned(),
+        page_url: None,
+        authors: Vec::new(),
+        license: License::Commercial(commercial),
+        license_origin: LicenseOrigin::Declared,
+        items: vec![Item::file(&zip)],
+        notes: Vec::new(),
+    };
+    let fake = Arc::new(FakeConverter::default());
+    let opts = ImportOptions {
+        local_roots: vec![std::fs::canonicalize(downloads.path()).unwrap()],
+        fbx: Some(fake.clone()),
+        ..options()
+    };
+    let report = import(&FakeHttp::default(), project.path(), &r, &opts)
+        .await
+        .unwrap();
+    let dest = project.path().join("assets/imported/local/modern-army");
+    assert_eq!(report.fbx_converted, Some(2));
+    assert_eq!(report.models.len(), 2);
+    assert!(
+        report
+            .models
+            .iter()
+            .all(|m| Path::new(m).extension().is_some_and(|e| e == "glb")),
+        "{:?}",
+        report.models
+    );
+    assert!(dest.join("ModernArmy/FBX/Soldier.glb").is_file());
+    assert!(dest.join("ModernArmy/FBX/Soldier.fbx").is_file());
+    assert_eq!(report.fbx[0].clips, vec!["Walk (1.00 s)", "Run (0.80 s)"]);
+    assert!(!report.redistributable);
+    assert_eq!(report.license, "LicenseRef-Commercial");
+    assert_eq!(report.license_name.as_deref(), Some("Fab Standard License"));
+    // No credits; a .gitignore keeps the folder out of version control.
+    assert!(report.credits.is_none());
+    assert!(!project.path().join("assets/CREDITS.md").exists());
+    let ignore = std::fs::read_to_string(dest.join(".gitignore")).unwrap();
+    assert!(ignore.lines().any(|l| l == "*"), "{ignore}");
+    assert!(ignore.contains("Fab Standard License"), "{ignore}");
+    let prov: Value =
+        serde_json::from_str(&std::fs::read_to_string(dest.join("provenance.json")).unwrap())
+            .unwrap();
+    assert_eq!(prov["redistributable"], false);
+    assert_eq!(prov["license"], "LicenseRef-Commercial");
+    assert_eq!(prov["license_name"], "Fab Standard License");
+    assert_eq!(prov["license_proof"], "FAB-2026-0042");
+    assert_eq!(prov["attribution_required"], false);
+    assert!(prov.get("license_url").is_none());
+    // Every landed file is recorded, the converted GLBs included.
+    let files: Vec<&str> = prov["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert!(files.contains(&"ModernArmy/FBX/Tank.glb"), "{files:?}");
+    assert!(files.contains(&"ModernArmy/FBX/Tank.fbx"), "{files:?}");
+    let license = std::fs::read_to_string(dest.join("LICENSE.md")).unwrap();
+    assert!(license.contains("Not redistributable"), "{license}");
+    assert!(license.contains("FAB-2026-0042"), "{license}");
+}
+
+#[tokio::test]
+async fn a_failed_fbx_conversion_leaves_nothing() {
+    // `refused` checks that nothing is left in the project.
+    let http = FakeHttp::default().with(
+        ZIP_URL,
+        zip_of(&[
+            ("Pack/broken.fbx", &fbx_bytes()),
+            ("Pack/ok.fbx", &fbx_bytes()),
+        ]),
+    );
+    let opts = ImportOptions {
+        fbx: Some(Arc::new(FakeConverter {
+            fail: vec!["broken.fbx".to_owned()],
+            ..FakeConverter::default()
+        })),
+        ..options()
+    };
+    let err = refused(
+        &http,
+        &resolved(License::Cc0, vec![url_item(ZIP_URL)]),
+        &opts,
+    )
+    .await;
+    assert!(err.to_string().contains("broken.fbx"), "{err}");
+    assert!(err.to_string().contains("truncated"), "{err}");
 }
 
 #[tokio::test]

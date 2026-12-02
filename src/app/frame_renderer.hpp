@@ -74,6 +74,7 @@
 #include "engine/renderer/render_settings.hpp"
 #include "engine/renderer/shadow_pass.hpp"
 #include "engine/renderer/star_field_pass.hpp"
+#include "engine/renderer/morph_pass.hpp"
 #include "engine/renderer/skinning_pass.hpp"
 #include "engine/renderer/ssr_pass.hpp"
 #include "engine/renderer/tonemap_pass.hpp"
@@ -159,6 +160,26 @@ struct SkinnedEntityGpu {
     VkDeviceAddress        prev_positions_addr = 0;
     std::uint32_t          vertex_count = 0;
     std::uint32_t          joint_count = 0;
+    std::uint64_t          used_frame = 0; // last frame that drew it (prune_deform_buffers)
+};
+
+// Per-morphed-entity GPU buffers for one frame slot (#302): this and last
+// frame's weights (host visible, re-uploaded each frame), the morphed vertex
+// output (device local, written by the morph pass, read by the skinning pass
+// or drawn directly) and the positions morphed with last frame's weights
+// (velocity, R11).
+struct MorphEntityGpu {
+    engine::rhi::GpuBuffer weights;
+    engine::rhi::GpuBuffer prev_weights;
+    engine::rhi::GpuBuffer morphed_verts;
+    engine::rhi::GpuBuffer prev_positions;
+    VkDeviceAddress        weights_addr = 0;
+    VkDeviceAddress        prev_weights_addr = 0;
+    VkDeviceAddress        morphed_addr = 0;
+    VkDeviceAddress        prev_positions_addr = 0;
+    std::uint32_t          vertex_count = 0;
+    std::uint32_t          target_count = 0;
+    std::uint64_t          used_frame = 0;
 };
 
 // Per-frame-in-flight bundle for the live deferred chain. Each frame slot owns
@@ -171,6 +192,7 @@ struct DeferredFrame {
     engine::renderer::LightCullPass  light_cull;
     engine::renderer::LightingPass   lighting;
     engine::renderer::TonemapPass    tonemap;
+    engine::renderer::MorphPass      morph;
     engine::renderer::SkinningPass   skinning;
     engine::renderer::ShadowPass     shadow;
     engine::renderer::HiZPass        hiz;
@@ -201,8 +223,11 @@ struct DeferredFrame {
     VkExtent2D                       viewport_extent{0, 0};
 #endif
     engine::rhi::TransientImagePool  pool;
-    // Skinning resources, lazily created per skinned entity (keyed by entity).
+    // Morph and skinning resources, lazily created per deformed entity
+    // (keyed by entity), released once an entity stops being drawn.
+    std::unordered_map<entt::entity, MorphEntityGpu>   morph_gpu;
     std::unordered_map<entt::entity, SkinnedEntityGpu> skin_gpu;
+    std::vector<float>                                 morph_weights_scratch; // frame_deform.cpp
 };
 
 // The scene's render inputs for one frame, gathered after the simulation.
@@ -224,6 +249,7 @@ struct FrameScene {
     std::vector<engine::renderer::DrawItem>        draws;             // opaque
     std::vector<engine::renderer::DrawItem>        transparent_draws; // back-to-front
     std::vector<engine::renderer::DrawItem>        shadow_draws;
+    std::vector<engine::renderer::MorphDispatch>   morph_dispatches; // before `dispatches`
     std::vector<engine::renderer::SkinDispatch>    dispatches;
     // Sun shadows (R12): the camera + sun the cascades are fitted to, and the
     // light-space volume casters are culled against on the CPU.

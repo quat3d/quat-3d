@@ -13,6 +13,7 @@
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/pack/gltf_refs.hpp"
+#include "engine/pack/import_licence.hpp"
 #include "engine/pack/lua_refs.hpp"
 #include "engine/scene/scene_references.hpp"
 #include "engine/terrain/texture_set.hpp"
@@ -69,7 +70,7 @@ enum class Scan : std::uint8_t { scene, model, script };
 
 class Collector {
 public:
-    Collector(fs::path root) : root_(std::move(root)) {}
+    Collector(fs::path root) : root_(root), licences_(std::move(root)) {}
 
     std::expected<GameFiles, core::Error> run(const project::GameProject& project) {
         native_modules_ = project.modules;
@@ -103,6 +104,12 @@ public:
             }
             if (!ok) return std::unexpected(ok.error());
         }
+        for (const auto& [import, count] : withheld_) {
+            warnings_.push_back("'" + import + "' is licensed for use only, not redistribution: " +
+                                std::to_string(count) +
+                                " source file(s) of it (FBX, source textures, its records) are not "
+                                "shipped");
+        }
         GameFiles out;
         for (auto& [path, file] : files_) {
             std::sort(file.owners.begin(), file.owners.end());
@@ -116,13 +123,20 @@ public:
     }
 
 private:
-    // Registers a file (first reason wins) and queues it for scanning.
+    // Registers a file (first reason wins) and queues it for scanning. A
+    // source file of a non-redistributable import is withheld instead.
     void add(const std::string& path, FileKind kind, const std::string& reason) {
+        const std::optional<std::string> restricted = licences_.restricted_import(path);
+        if (restricted && !is_runtime_format(path)) {
+            ++withheld_[*restricted];
+            return;
+        }
         auto [it, inserted] = files_.try_emplace(path);
         if (inserted) {
             it->second.path = path;
             it->second.kind = kind;
             it->second.reason = reason;
+            it->second.redistributable = !restricted;
         } else if (it->second.kind == FileKind::content && kind != FileKind::content) {
             it->second.kind = kind; // a content-root file someone references
         }
@@ -352,6 +366,8 @@ private:
     }
 
     fs::path                                         root_;
+    ImportLicences                                   licences_;
+    std::map<std::string, std::size_t>               withheld_; // restricted import -> files left out
     std::map<std::string, PackFile>                  files_;
     std::set<std::string>                            scanned_;
     std::deque<std::pair<Scan, std::string>>         queue_;
@@ -408,6 +424,7 @@ std::size_t rewrite_scene_paths(json& scene, std::span<const PathRewrite> rewrit
         field("mesh", "gltf");
         field("mesh", "mesh_key");
         field("mesh", "material_key");
+        field("model_node", "gltf"); // a spawned model's nodes (#302)
         field("instanced_mesh", "gltf");
         field("audio_source", "clip");
     }

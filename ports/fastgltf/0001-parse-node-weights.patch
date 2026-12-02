@@ -1,0 +1,13 @@
+diff --git a/src/fastgltf.cpp b/src/fastgltf.cpp
+index c9b6a17..e426f8b 100644
+--- a/src/fastgltf.cpp
++++ b/src/fastgltf.cpp
+@@ -3630,7 +3630,7 @@ fg::Error fg::Parser::parseNodes(simdjson::dom::array& nodes, Asset& asset) {
+ 
+         auto weightsError = getJsonArray(nodeObject, "weights", &array);
+         if (weightsError != Error::MissingField) {
+-            if (weightsError != Error::None) {
++            if (weightsError == Error::None) {
+ 	            node.weights = FASTGLTF_CONSTRUCT_PMR_RESOURCE(decltype(node.weights), resourceAllocator.get(), 0);
+                 node.weights.reserve(array.size());
+                 for (auto weightValue : array) {

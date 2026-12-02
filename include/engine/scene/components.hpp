@@ -300,6 +300,20 @@ struct ModelNode {
     glm::vec3   rest_translation{0.0F};
     glm::quat   rest_rotation{1.0F, 0.0F, 0.0F, 0.0F};
     glm::vec3   rest_scale{1.0F};
+    // A mesh node's default morph weights (its own, else its mesh's; #302):
+    // the rest pose a clip without a weights channel for the node returns
+    // the primitives to.
+    std::vector<float> rest_weights;
+};
+
+// Morph-target weights of the entity's mesh (glTF 2.0 3.7.2.2): one per
+// target of MeshRenderer::mesh. A spawned glTF primitive whose mesh has
+// targets gets it, from its node's (else its mesh's) default weights; clips
+// with weights channels drive it through the model root's Animator (#302).
+// The morph compute pass blends the targets by these, before skinning.
+// Weights past the mesh's target count are ignored, missing ones are 0.
+struct MorphWeights {
+    std::vector<float> weights;
 };
 
 // Foot placement for a skinned, animated entity: legs reach the ground

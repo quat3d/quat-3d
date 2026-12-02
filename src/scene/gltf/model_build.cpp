@@ -120,6 +120,22 @@ build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::Asse
                 }
             };
 
+            // Morph weights (glTF 2.0 3.7.2.2): the node's, else its mesh's
+            // defaults, else zero; clips with weights channels drive them.
+            const auto attach_morph = [&](entt::entity ent) {
+                const fastgltf::Mesh& mesh = a.meshes[n.meshIndex.value()];
+                const std::size_t targets =
+                    mesh.primitives.empty() ? 0 : mesh.primitives[0].targets.size();
+                if (targets == 0) return;
+                const auto& defaults = !n.weights.empty() ? n.weights : mesh.weights;
+                MorphWeights& mw = reg.emplace<MorphWeights>(ent);
+                mw.weights.assign(targets, 0.0F);
+                for (std::size_t t = 0; t < targets && t < defaults.size(); ++t) {
+                    mw.weights[t] = static_cast<float>(defaults[t]);
+                }
+                reg.get<ModelNode>(e).rest_weights = mw.weights;
+            };
+
             if (n.meshIndex.has_value()) {
                 const std::vector<PrimRef>& prims = mesh_prims[n.meshIndex.value()];
                 if (prims.size() == 1) {
@@ -127,6 +143,7 @@ build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::Asse
                     reg.emplace<MeshSource>(e, prims[0].mesh_key, prims[0].material_key,
                                             key_prefix, static_cast<int>(node_index));
                     attach_skin(e);
+                    attach_morph(e);
                 } else {
                     for (std::size_t p = 0; p < prims.size(); ++p) {
                         const entt::entity pe = scene.create_entity(
@@ -137,6 +154,7 @@ build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::Asse
                         reg.emplace<MeshSource>(pe, prims[p].mesh_key, prims[p].material_key,
                                                 key_prefix, static_cast<int>(node_index));
                         attach_skin(pe);
+                        attach_morph(pe);
                     }
                 }
             }

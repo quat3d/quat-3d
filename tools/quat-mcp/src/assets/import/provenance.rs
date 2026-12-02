@@ -1,7 +1,11 @@
 //! What an import records (#293): every landed file validated and hashed,
 //! `provenance.json` (source, page, authors, SPDX licence, date, each file's
 //! SHA-256), `LICENSE.md` beside the files, and for attribution licences a
-//! line in the project's `assets/CREDITS.md`, which ships with the game.
+//! line in the project's `assets/CREDITS.md`, which ships with the game. A
+//! declared commercial licence (#338) is recorded with `redistributable:
+//! false` (which `quat-pack` and `scripts/check-commercial-assets.py` read),
+//! gets no credits line, and its folder a `.gitignore` that keeps it out of
+//! version control.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -94,7 +98,7 @@ pub(super) fn check_and_hash(
                 referenced.extend(gltf::check(rel, &bytes, &file_len).map_err(invalid)?);
                 landed.models.push(rel.clone());
             }
-            "png" | "jpg" | "jpeg" | "ktx2" | "hdr" | "exr" => {
+            "png" | "jpg" | "jpeg" | "ktx2" | "hdr" | "exr" | "tga" | "bmp" | "psd" => {
                 validate::check_media(&ext, &bytes).map_err(invalid)?;
                 landed.textures += 1;
             }
@@ -102,6 +106,8 @@ pub(super) fn check_and_hash(
                 validate::check_media(&ext, &bytes).map_err(invalid)?;
                 landed.audio += 1;
             }
+            // FBX sources (#338): converted beside themselves before this.
+            "fbx" => validate::check_media(&ext, &bytes).map_err(invalid)?,
             _ => {}
         }
         landed.records.push(FileRecord {
@@ -130,7 +136,15 @@ struct Provenance<'a> {
     source_url: Option<&'a str>,
     authors: &'a [String],
     license: &'static str,
-    license_url: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    license_url: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    license_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    license_proof: Option<&'a str>,
+    /// False for a declared commercial licence: never committed, shipped
+    /// only cooked.
+    redistributable: bool,
     license_origin: LicenseOrigin,
     attribution_required: bool,
     downloads: Vec<String>,
@@ -158,6 +172,9 @@ pub(super) async fn write(
         authors: &r.authors,
         license: r.license.spdx(),
         license_url: r.license.url(),
+        license_name: r.license.commercial().map(|c| c.name.as_str()),
+        license_proof: r.license.commercial().and_then(|c| c.proof.as_deref()),
+        redistributable: r.license.redistributable(),
         license_origin: r.license_origin,
         attribution_required: r.license.requires_attribution(),
         downloads: r
@@ -191,7 +208,20 @@ pub(super) async fn write(
     let path = staging.join("LICENSE.md");
     tokio::fs::write(&path, license)
         .await
-        .map_err(io_err(&path))
+        .map_err(io_err(&path))?;
+    if !p.redistributable {
+        let ignore = content::render_document("asset_import_gitignore", &p).map_err(|e| {
+            ImportError::Io {
+                path: ".gitignore".to_owned(),
+                source: std::io::Error::other(e.to_string()),
+            }
+        })?;
+        let path = staging.join(".gitignore");
+        tokio::fs::write(&path, ignore)
+            .await
+            .map_err(io_err(&path))?;
+    }
+    Ok(())
 }
 
 /// The credits line for `r` landed at `dest`.
@@ -215,7 +245,7 @@ pub fn credit_line(r: &Resolved, dest: &Path) -> String {
         "- \"{}\" by {authors}{page}, {} ({}), from {}; `{}`",
         clean(&r.title),
         r.license.spdx(),
-        r.license.url(),
+        r.license.url().unwrap_or_default(),
         r.source.name(),
         slash_path(dest)
     )
@@ -260,4 +290,23 @@ pub(super) async fn credit(
     text.push('\n');
     tokio::fs::write(&path, text).await.map_err(io_err(&path))?;
     Ok(Some(line))
+}
+
+/// What an import writes outside its own folder, after the swap: the
+/// registry line of a commercial import and the credits line of an
+/// attribution licence. Returns the credits line.
+pub(super) async fn record_outside(
+    root: &Path,
+    r: &Resolved,
+    dest: &Path,
+    records: &[FileRecord],
+) -> Result<Option<String>, ImportError> {
+    if !r.license.redistributable() {
+        super::restricted::register(root, dest, records).await?;
+    }
+    if r.license.requires_attribution() {
+        credit(root, r, dest).await
+    } else {
+        Ok(None)
+    }
 }

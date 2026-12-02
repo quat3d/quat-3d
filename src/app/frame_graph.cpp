@@ -7,10 +7,11 @@
 //   particles, reflection colour copy (all at
 //   the render extent), upscaler (render -> display extent), depth of field,
 //   motion blur (R20, frame_post.cpp), bloom, exposure, tonemap / grade,
-//   present copy, editor UI; GPU skinning is recorded before the graph
-//   executes.
+//   present copy, editor UI; GPU morphing and skinning are recorded before
+//   the graph executes (frame_deform.cpp).
 
 #include "app/frame_renderer.hpp"
+#include "app/frame_deform.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
 #include "app/precipitation_runtime.hpp"
@@ -78,60 +79,6 @@ bool ensure_viewport_target(DeferredFrame& frame, const engine::rhi::Device& dev
     return true;
 }
 #endif
-
-// Fetch (or create) this frame slot's skinning buffers for `entity`. Returns
-// nullptr if allocation fails (the caller then renders the bind pose).
-SkinnedEntityGpu* ensure_skin_gpu(DeferredFrame& frame, entt::entity entity,
-                                  const engine::asset::MeshAsset& mesh, VkDevice vk_device,
-                                  engine::rhi::GpuAllocator& allocator, std::uint32_t joint_count) {
-    auto it = frame.skin_gpu.find(entity);
-    if (it != frame.skin_gpu.end() && it->second.vertex_count == mesh.vertex_count &&
-        it->second.joint_count == joint_count) {
-        return &it->second;
-    }
-
-    const VkDeviceSize joints_size = static_cast<VkDeviceSize>(joint_count) * sizeof(glm::mat4);
-    const VkDeviceSize verts_size =
-        static_cast<VkDeviceSize>(mesh.vertex_count) * sizeof(engine::asset::Vertex);
-
-    const auto host_joints = [&] {
-        return allocator.create_buffer(
-            joints_size,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-            VMA_MEMORY_USAGE_AUTO,
-            VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                VMA_ALLOCATION_CREATE_MAPPED_BIT);
-    };
-    auto joints = host_joints();
-    auto prev_joints = host_joints();
-    if (!joints || !prev_joints) return nullptr;
-    auto verts = allocator.create_buffer(
-        verts_size,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-            VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        VMA_MEMORY_USAGE_AUTO, 0);
-    if (!verts) return nullptr;
-    // Velocity: positions skinned with last frame's palette (float4 each).
-    auto prev_positions = allocator.create_buffer(
-        static_cast<VkDeviceSize>(mesh.vertex_count) * sizeof(glm::vec4),
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        VMA_MEMORY_USAGE_AUTO, 0);
-    if (!prev_positions) return nullptr;
-
-    SkinnedEntityGpu g;
-    g.joints = std::move(*joints);
-    g.prev_joints = std::move(*prev_joints);
-    g.skinned_verts = std::move(*verts);
-    g.prev_positions = std::move(*prev_positions);
-    g.joints_addr = engine::rhi::buffer_device_address(vk_device, g.joints);
-    g.prev_joints_addr = engine::rhi::buffer_device_address(vk_device, g.prev_joints);
-    g.skinned_addr = engine::rhi::buffer_device_address(vk_device, g.skinned_verts);
-    g.prev_positions_addr = engine::rhi::buffer_device_address(vk_device, g.prev_positions);
-    g.vertex_count = mesh.vertex_count;
-    g.joint_count = joint_count;
-    frame.skin_gpu[entity] = std::move(g);
-    return &frame.skin_gpu[entity];
-}
 
 } // namespace
 
@@ -203,9 +150,11 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
             engine::renderer::photometry::point_light_units(pl.lumens)));
     }
 
-    // Build the draw list, collecting per-skinned-entity skinning work. A
-    // skinned entity uploads its joint matrices into this frame slot's buffer
-    // and gets a SkinDispatch; its draw points at the skinned output buffer.
+    // Build the draw list, collecting per-entity deformation work: a morphed
+    // or skinned entity uploads its weights / joint matrices into this frame
+    // slot's buffers and gets a MorphDispatch / SkinDispatch; its draw points
+    // at the deformed output buffer.
+    const DeformContext deform{vk_device, &allocator, &temporal_.motion(), frame_number};
     std::vector<engine::renderer::DrawItem>& draws = out.draws;
     std::vector<engine::renderer::DrawItem>& transparent_draws = out.transparent_draws;
     for (auto [e, t, mr] :
@@ -217,52 +166,9 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
         const auto key = static_cast<std::uint64_t>(entt::to_integral(e));
         item.prev_model = temporal_.motion().advance(key, t.world);
 
-        const auto* sm = scene.registry().try_get<engine::scene::SkinnedMesh>(e);
-        if (item.mesh != nullptr && item.mesh->skinned() && sm != nullptr &&
-            !sm->joint_matrices.empty()) {
-            SkinnedEntityGpu* g = ensure_skin_gpu(
-                fr, e, *item.mesh, vk_device, allocator,
-                static_cast<std::uint32_t>(sm->joint_matrices.size()));
-            if (g != nullptr) {
-                const VkDeviceSize joint_bytes = sm->joint_matrices.size() * sizeof(glm::mat4);
-                const std::span<const glm::mat4> prev_palette =
-                    temporal_.motion().advance_palette(key, sm->joint_matrices);
-                std::memcpy(g->joints.mapped(), sm->joint_matrices.data(), joint_bytes);
-                std::memcpy(g->prev_joints.mapped(), prev_palette.data(), joint_bytes);
-                // Sequential-write host memory may be non-coherent (S1.A15).
-                for (engine::rhi::GpuBuffer* b : {&g->joints, &g->prev_joints}) {
-                    if (auto flushed = b->flush(0, joint_bytes); !flushed) {
-                        std::fprintf(stderr, "[warn] joint matrix flush: %s\n",
-                                     flushed.error().message.c_str());
-                    }
-                }
-                engine::renderer::SkinDispatch d;
-                d.vertices_in =
-                    engine::rhi::buffer_device_address(vk_device, item.mesh->vertex_buffer);
-                d.vertices_in_size = static_cast<VkDeviceSize>(item.mesh->vertex_count) *
-                                     sizeof(engine::asset::Vertex);
-                d.skin = engine::rhi::buffer_device_address(vk_device, item.mesh->skin_buffer);
-                d.skin_size = static_cast<VkDeviceSize>(item.mesh->vertex_count) *
-                              sizeof(engine::asset::SkinVertex);
-                d.joints = g->joints_addr;
-                d.joints_size = static_cast<VkDeviceSize>(g->joint_count) * sizeof(glm::mat4);
-                d.vertices_out = g->skinned_addr;
-                d.vertices_out_size = static_cast<VkDeviceSize>(g->vertex_count) *
-                                      sizeof(engine::asset::Vertex);
-                d.vertex_count = item.mesh->vertex_count;
-                d.prev_joints = g->prev_joints_addr;
-                d.prev_positions_out = g->prev_positions_addr;
-                d.prev_positions_out_size =
-                    static_cast<VkDeviceSize>(g->vertex_count) * sizeof(glm::vec4);
-                out.dispatches.push_back(d);
-                item.skinned_vertices = g->skinned_verts.handle();
-                item.prev_positions = g->prev_positions_addr;
-                // Skinned vertices are already in skin space (glTF ignores the
-                // mesh node transform), so draw them with an identity model.
-                item.model = glm::mat4(1.0F);
-                item.prev_model = glm::mat4(1.0F);
-            }
-        }
+        // Morph targets, then skinning (#302): the item draws the deformed
+        // vertices the compute passes write before the graph runs.
+        deform_draw(fr, scene.registry(), e, key, deform, item, out);
         // Route alpha-blended + transmissive (glass) materials to the forward pass.
         const bool is_transparent =
             item.material != nullptr &&
@@ -270,6 +176,8 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
              (engine::asset::material_blend | engine::asset::material_transmission)) != 0;
         (is_transparent ? transparent_draws : draws).push_back(item);
     }
+
+    prune_deform_buffers(fr, frame_number);
 
     // R9.2: blended / transmissive InstancedMesh parts, one item per instance.
     engine::scene::append_instanced_transparent_items(scene.registry(), cam.view_proj,
@@ -766,8 +674,19 @@ bool FrameRenderer::record(const FrameInputs& in) {
                      compiled.error().message.c_str());
         return false;
     }
-    // Skin (compute) before the graph; record() adds the compute -> vertex
-    // fetch barrier so the GBuffer sees the skinned vertices.
+    // Morph, then skin (compute) before the graph; each record() adds the
+    // barrier that makes its output visible to the next reader (skinning,
+    // vertex fetch) so the GBuffer sees the deformed vertices.
+    if (!fs.morph_dispatches.empty()) {
+        QUAT_ZONE_C("morph", engine::core::ProfileCategory::pass);
+        static const engine::core::ProfileNameId morph_zone =
+            engine::core::intern_profile_name("morph", engine::core::ProfileCategory::pass);
+        const engine::rhi::GpuZoneScope gpu_zone(&gpu_profiler_, cmd, morph_zone, "morph");
+        if (auto rs = fr.morph.record(cmd, fs.morph_dispatches); !rs) {
+            std::fprintf(stderr, "[fatal] morph pass: %s\n", rs.error().message.c_str());
+            return false;
+        }
+    }
     if (!fs.dispatches.empty()) {
         QUAT_ZONE_C("skinning", engine::core::ProfileCategory::pass);
         static const engine::core::ProfileNameId skinning_zone =
