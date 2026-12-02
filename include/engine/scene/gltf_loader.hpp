@@ -52,6 +52,14 @@ struct MeshData {
     // Per-vertex skin influences, parallel to `vertices`, present only when the
     // glTF primitive(s) carry JOINTS_0/WEIGHTS_0. Empty for static meshes.
     std::vector<asset::SkinVertex> skin;
+    // Morph targets, as on asset::MeshAsset: `morph_target_count` targets'
+    // non-zero deltas grouped by vertex (morph_offsets holds vertices + 1
+    // entries; both empty without targets), and each target's POSITION
+    // delta box.
+    std::uint32_t                  morph_target_count = 0;
+    std::vector<std::uint32_t>     morph_offsets;
+    std::vector<asset::MorphDelta> morph_deltas;
+    std::vector<asset::Aabb>       morph_target_bounds;
 };
 
 // CPU-side decoded texture, before GPU upload: RGBA8 for PNG/JPEG sources (mips

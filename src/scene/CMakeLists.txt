@@ -5,6 +5,7 @@
 # ---------------------------------------------------------------------------
 add_library(engine_scene STATIC
     gltf/mesh.cpp
+    gltf/morph.cpp
     gltf/mesh_lod.cpp
     gltf/material.cpp
     gltf/skin_animation.cpp

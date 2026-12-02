@@ -227,6 +227,29 @@ TEST(MotionHistory, PalettesNeedMatchingSizes) {
     EXPECT_EQ(resized.size(), 3U) << "a joint-count change falls back to the current palette";
 }
 
+// #302: morph weights get last frame's values like palettes, in their own
+// key space.
+TEST(MotionHistory, MorphWeightsFollowTheirKey) {
+    r::MotionHistory h;
+    const std::array<float, 2> w0{0.0F, 1.0F};
+    const std::array<float, 2> w1{0.5F, 0.5F};
+    const std::array<glm::mat4, 2> palette{};
+    h.begin_frame();
+    EXPECT_EQ(h.advance_weights(1, w0)[1], 1.0F) << "new: the current weights";
+    (void)h.advance_palette(1, palette); // same key, other space
+    h.begin_frame();
+    auto previous = h.advance_weights(1, w1);
+    ASSERT_EQ(previous.size(), 2U);
+    EXPECT_EQ(previous[0], 0.0F);
+    EXPECT_EQ(previous[1], 1.0F);
+    h.begin_frame();
+    const std::array<float, 3> grown{1.0F, 1.0F, 1.0F};
+    EXPECT_EQ(h.advance_weights(1, grown).size(), 3U) << "a target-count change: the current ones";
+    h.reset();
+    h.begin_frame();
+    EXPECT_EQ(h.advance_weights(1, w1)[0], 0.5F) << "reset drops them";
+}
+
 TEST(DrawBatching, MotionRecordsFollowTheirInstances) {
     engine::asset::MeshAsset mesh_a;
     engine::asset::MeshAsset mesh_b;

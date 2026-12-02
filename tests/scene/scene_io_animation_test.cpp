@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include <entt/entity/registry.hpp>
 #include <glm/glm.hpp>
@@ -13,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/asset/asset_manager.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/gltf_loader.hpp"
 #include "engine/scene/scene.hpp"
@@ -20,6 +22,7 @@
 #include "gltf_test_model.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
+#include "support/scoped_cwd.hpp"
 #include "support/temp_dir.hpp"
 
 namespace {
@@ -140,6 +143,69 @@ TEST(GpuSceneIoAnimation, FilesSavedBeforeModelRootsStillAnimateTheirSkins) {
         expect_mat_near(sm.joint_matrices[j],
                         globals[static_cast<std::size_t>(node)] * b.inverse_binds[j], 2e-3F);
     }
+}
+
+// #302: the morph demo scene (assets/scenes/morph_birds.json, written by
+// hand) stores no morph_weights: the wings get MorphWeights and their rest
+// (ModelNode::rest_weights) from the glTF's defaults on load, and each
+// bird's saved Animator time sets its own flap phase. load_scene ends with a
+// zero-length tick (scene_io.cpp), so the wings are already posed at those
+// times on return: "Flap" has the wings up at 0 s, level at 0.2 s and down
+// at 0.4 s of its 0.8 s beat.
+TEST(GpuSceneIoAnimation, MorphSceneWingsFlapFromTheirSavedPhase) {
+    QUAT_REQUIRE_GPU(g);
+    // The scene names its glTF relative to the project root, as the game
+    // runs it.
+    const quat::test::ScopedCwd in_project(engine::core::path_from_utf8(QUAT_PROJECT_ROOT));
+    engine::asset::AssetManager assets;
+    s::Scene scene;
+    ASSERT_OK(s::load_scene(scene, "assets/scenes/morph_birds.json", g->allocator, g->transfer, assets,
+                            {.project_root = engine::core::path_from_utf8(QUAT_PROJECT_ROOT)}));
+    auto& r = scene.registry();
+    EXPECT_EQ(r.view<s::Animator>().size(), 3U);
+
+    // The wings of `bird` (the "Wings" entity under its root).
+    const auto wings_of = [&](const char* bird) {
+        const entt::entity root = by_name(scene, bird);
+        for (auto [e, n] : r.view<s::Name>().each()) {
+            if (n.value != "Wings") continue;
+            for (entt::entity p = e; p != entt::null;) {
+                if (p == root) return e;
+                const auto* parent = r.try_get<s::Parent>(p);
+                p = parent != nullptr ? parent->entity : entt::null;
+            }
+        }
+        return entt::entity{entt::null};
+    };
+    const auto expect_weights = [&](const char* bird, float up, float down) {
+        const entt::entity w = wings_of(bird);
+        ASSERT_TRUE(w != entt::null) << bird;
+        const std::vector<float>& got = r.get<s::MorphWeights>(w).weights;
+        ASSERT_EQ(got.size(), 2U) << bird;
+        EXPECT_NEAR(got[0], up, 1e-4F) << bird << ": Up";
+        EXPECT_NEAR(got[1], down, 1e-4F) << bird << ": Down";
+    };
+
+    for (const char* bird : {"Bird 1", "Bird 2", "Bird 3"}) {
+        const entt::entity w = wings_of(bird);
+        ASSERT_TRUE(w != entt::null) << bird;
+        ASSERT_TRUE(r.all_of<s::MorphWeights>(w)) << bird;
+        EXPECT_EQ(r.get<s::ModelNode>(w).rest_weights, (std::vector<float>{0.0F, 0.0F}))
+            << bird << ": rest at the glTF's default weights";
+        const auto& mr = r.get<s::MeshRenderer>(w);
+        ASSERT_TRUE(mr.mesh.valid() && mr.mesh.is_loaded());
+        EXPECT_TRUE(mr.mesh->morphed()) << "the targets reached the GPU mesh";
+    }
+    // Posed on load at the saved times 0, 0.2 and 0.4 s.
+    expect_weights("Bird 1", 1.0F, 0.0F);
+    expect_weights("Bird 2", 0.0F, 0.0F);
+    expect_weights("Bird 3", 0.0F, 1.0F);
+
+    // Two seconds later (2.5 beats): 0.4, 0.6 and 0.0 s into the beat.
+    s::animation_system(r, 2.0F);
+    expect_weights("Bird 1", 0.0F, 1.0F);
+    expect_weights("Bird 2", 0.0F, 0.0F);
+    expect_weights("Bird 3", 1.0F, 0.0F);
 }
 
 } // namespace
