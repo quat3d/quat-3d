@@ -2,7 +2,11 @@
 // docs/design/rts.md §4.6): engine_sim holds no float or double, includes no
 // <cmath> (libm's results differ in the last bit between platforms), and
 // iterates no unordered container (its order differs between standard
-// libraries). engine/sim/convert.hpp and src/sim/convert.cpp are the one
+// libraries). It also uses no std::hash (implementation-defined values), no
+// container ordered by pointer (addresses differ per run), and no std::sort
+// (unstable: equal keys land in an order each standard library chooses; use
+// std::stable_sort, or a comparator that is a total order on unique keys,
+// through stable_sort all the same). engine/sim/convert.hpp and src/sim/convert.cpp are the one
 // allowed bridge to floating point, for load time and presentation. Modelled
 // on vendored_math_rule_test.cpp; comments and string literals may name
 // anything.
@@ -10,6 +14,7 @@
 #include <array>
 #include <cctype>
 #include <filesystem>
+#include <regex>
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -26,6 +31,14 @@ namespace fs = std::filesystem;
 // Whole identifiers that may not appear in simulation code.
 constexpr std::array<std::string_view, 7> k_banned_identifiers = {
     "float", "double", "unordered_map", "unordered_set", "unordered_multimap", "unordered_multiset", "rand"};
+// Qualified names that may not appear (followed by a non-identifier).
+constexpr std::array<std::string_view, 4> k_banned_qualified = {"std::hash", "std::sort", "std::ranges::sort",
+                                                                "qsort"};
+// An ordered container keyed by a pointer: std::map<T*, ...>, std::set<T*>, ...
+const std::regex& pointer_keyed() {
+    static const std::regex re(R"((^|[^A-Za-z0-9_])(map|set|multimap|multiset|flat_map|flat_set)\s*<\s*[^,<>]*\*)");
+    return re;
+}
 // Headers that may not be included.
 constexpr std::array<std::string_view, 5> k_banned_headers = {"<cmath>", "<math.h>", "<random>", "<unordered_map>",
                                                               "<unordered_set>"};
@@ -92,6 +105,17 @@ std::vector<std::string> violations_in(std::string_view label, std::string_view 
                 out.push_back(std::string(label) + ":" + std::to_string(n) + ": " + std::string(name));
             }
         }
+        for (const std::string_view name : k_banned_qualified) {
+            for (std::size_t at = code.find(name); at != std::string::npos; at = code.find(name, at + 1)) {
+                if (at > 0 && (identifier_char(code[at - 1]) || code[at - 1] == ':')) continue;
+                const std::size_t after = at + name.size();
+                if (after < code.size() && identifier_char(code[after])) continue;
+                out.push_back(std::string(label) + ":" + std::to_string(n) + ": " + std::string(name));
+            }
+        }
+        if (std::regex_search(code, pointer_keyed())) {
+            out.push_back(std::string(label) + ":" + std::to_string(n) + ": container ordered by pointer");
+        }
         if (code.find("#include") != std::string::npos) {
             for (const std::string_view header : k_banned_headers) {
                 if (code.find(header) != std::string::npos) {
@@ -131,6 +155,14 @@ TEST(SimRules, ScannerFindsViolations) {
     EXPECT_EQ(violations_in("t", "log(\"no float here\");").size(), 0U);
     EXPECT_EQ(violations_in("t", "int floats = 0; int my_double = 1; rand_state++;").size(), 0U);
     EXPECT_EQ(violations_in("t", "#include \"engine/sim/fixed.hpp\"").size(), 0U);
+    EXPECT_EQ(violations_in("t", "std::size_t h = std::hash<int>{}(3);").size(), 1U);
+    EXPECT_EQ(violations_in("t", "std::sort(v.begin(), v.end());").size(), 1U);
+    EXPECT_EQ(violations_in("t", "std::ranges::sort(v);").size(), 1U);
+    EXPECT_EQ(violations_in("t", "std::stable_sort(v.begin(), v.end(), less);").size(), 0U);
+    EXPECT_EQ(violations_in("t", "std::map<const Unit*, int> by_unit;").size(), 1U);
+    EXPECT_EQ(violations_in("t", "std::set<Unit *> seen;").size(), 1U);
+    EXPECT_EQ(violations_in("t", "std::map<std::uint32_t, Unit*> by_id;").size(), 0U);
+    EXPECT_EQ(violations_in("t", "std::uint64_t hash() const; hash_ = 0;").size(), 0U);
 }
 
 TEST(SimRules, SimulationCodeHasNoFloatingPointOrUnorderedContainers) {
@@ -154,7 +186,7 @@ TEST(SimRules, SimulationCodeHasNoFloatingPointOrUnorderedContainers) {
     }
     std::string list;
     for (const std::string& s : found) list += "\n  " + s;
-    EXPECT_TRUE(found.empty()) << "simulation code must stay integer and ordered (docs/design/rts.md §4.6); "
-                                  "convert through engine/sim/convert.hpp:"
+    EXPECT_TRUE(found.empty()) << "simulation code must stay integer and ordered (docs/design/rts.md §4.6): "
+                                  "convert through engine/sim/convert.hpp, sort with std::stable_sort, key by SimId:"
                                << list;
 }
