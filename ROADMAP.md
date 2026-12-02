@@ -98,11 +98,19 @@ chain on separate workers; it does not reorder it.
   - [ ] **S11.2 — NVIDIA-only failures.** #389 GI occlusion (high), #388 night
     IBL, #390 instance LOD, #391 cloud-noise bake, #392 terrain height, #393
     PBR blue, #237 half-float ULPs.
-  - [ ] **S11.3 — Headless present mode** (#394). The app renders without a
+  - [ ] **S11.3 — Headless present mode** (#394; owner: top priority). The app renders without a
     window surface: an offscreen image ring behind a swapchain interface, on
     a surface-less device. NVIDIA on Modal has no `VK_EXT_headless_surface`.
     This unlocks real-GPU profiling (the #285 GI timings on A10G, after
     #389) and lets the CI screenshots drop Xvfb.
+  - [ ] **S11.5 — Fast PR feedback** *(owner, 2026-12-02: "don't want to
+    wait 60 mins for a PR"; top priority with S11.3)*. Three steps:
+    1. PR screenshots in three shards, with a tighter render classifier so
+       tool, docs and CI-only PRs skip them.
+    2. Once S11.3 lands, the screenshot suite and the GPU tests run on a
+       Modal GPU in the merge queue, behind the cost guard with a daily cap.
+       Merge-queue only, so fork code never reaches the Modal token.
+    3. Lavapipe screenshots drop to a small sanity subset on PRs.
   - [ ] **S11.4 — Synchronisation validation in CI.** Run the GPU tests with
     the validation layer's synchronization validation on lavapipe, so
     hazards fail before they reach real hardware.
