@@ -29,6 +29,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/ground_placement.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/sim_session.hpp"
 #include "engine/scene/spline.hpp"
 #include "engine/scene/view_clip.hpp"
 #include "engine/terrain/budget.hpp"
@@ -321,6 +322,15 @@ void WorldRuntime::simulate(engine::scene::Scene& scene, std::uint64_t frame_num
     const bool run_modules = play != nullptr && modules_.active();
     engine::physics::PhysicsWorld* const physics = simulated_physics();
     if (run_modules) modules_.run(Phase::input, scene, physics, frame_number, sim_dt);
+    // The deterministic simulation (G21.0): after input, before the physics
+    // slices. Its ticks follow the debug clock (paused with it, scaled by its
+    // time scale); the sim's own scheduler turns that time into whole ticks.
+    if (play != nullptr) {
+        if (auto* sim = engine::scene::find_sim_session(scene.registry())) {
+            QUAT_ZONE_C("sim_tick", engine::core::ProfileCategory::system);
+            sim->frame(scene.registry(), std::llround(static_cast<double>(sim_dt) * 1.0e6));
+        }
+    }
     engine::core::SimSlices slices =
         engine::core::slice_sim_dt(sim_dt, engine::physics::PhysicsWorld::max_update_dt);
     if (slices.count == 0) slices = {.count = 1, .dt = 0.0F};
@@ -711,6 +721,12 @@ std::expected<void, engine::core::Error> WorldRuntime::begin_play(engine::scene:
         }
     }
     nav_.auto_bake = true; // bake now if agents have no mesh
+    // A scene with a sim_world component runs the deterministic simulation.
+    if (engine::scene::start_sim_if_configured(scene.registry())) {
+        const auto* sim = engine::scene::find_sim_session(scene.registry());
+        std::fprintf(stderr, "[sim] simulation started (seed %llu, %u Hz)\n",
+                     static_cast<unsigned long long>(sim->settings().seed), sim->world().tick_hz());
+    }
     if (scripts_) {
         engine::script::ScriptServices services = script_services_;
         services.physics = &*play_physics_;
@@ -727,7 +743,12 @@ std::expected<void, engine::core::Error> WorldRuntime::begin_play(engine::scene:
 bool WorldRuntime::apply_play(PlayMode& mode, engine::scene::Scene& scene) {
     const bool was_active = mode.active();
     (void)mode.apply(scene, {.begin = [this](engine::scene::Scene& s) { return begin_play(s); },
-                             .end = [this] { end_play(); }});
+                             .end =
+                                 [this, &scene] {
+                                     // The simulation and its mirror entities end with play.
+                                     engine::scene::stop_sim_session(scene.registry());
+                                     end_play();
+                                 }});
     if (mode.active() == was_active) return false;
     reset_particles();
     return true;

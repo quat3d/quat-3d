@@ -38,6 +38,7 @@ param_groups! {
     profile,
     project,
     query,
+    rts,
     scatter,
     script,
     season,

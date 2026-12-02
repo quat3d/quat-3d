@@ -107,6 +107,7 @@ tool_groups! {
     profile_tools,
     project_tools,
     query_tools,
+    rts_tools,
     scatter_tools,
     scene_tools,
     script_tools,

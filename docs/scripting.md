@@ -465,6 +465,36 @@ The scene's weather (R13.1, R13.2): the same surface as the remote
 weather.set({ precipitation = 0.95, cloud_cover = 1, wind_speed = 16, lightning = 0.7 }, 60)
 ```
 
+## `sim`, `units`
+
+The deterministic simulation (G21.0), in scenes with a `sim_world`
+component during play: the same surface as the remote `sim.*` and `units.*`
+methods ([`remote-control.md`](remote-control.md#simulation-roadmap-g210)).
+Scripts read the simulation and change it only through commands
+(`units.spawn` submits one, applied at the next tick), so a script's floats,
+timing and randomness never reach the simulation's state. Positions are
+`{x, z}` pairs on the ground plane.
+
+| Call | Returns |
+|---|---|
+| `sim.status()` | `{running, tick, tick_hz, speed, paused, units, pending, hash, seed, recording, replay}`; `{running = false}` without a simulation. |
+| `sim.tick()` | The current tick. |
+| `sim.step([ticks])` | Runs the ticks now (1..1000); `{tick, hash}`. |
+| `sim.pause(paused)` / `sim.speed(factor)` | Pause or resume the ticks; set the game speed (1/16..16). |
+| `sim.hash([{tick = n} or {range = {a, b}}])` | `{hashes = {{tick, hash}, ...}, oldest_tick, tick}`. |
+| `sim.record{op = "start"}` / `sim.record{op = "stop", path = "..."}` | Record a replay; stop writes it under the project. |
+| `sim.replay{path = "...", until_tick?, verify?, mode?}` | Replay a file (`mode = "run"` reports `ok` and `first_mismatch_tick`). |
+| `units.spawn{def, team?, player?, positions or grid, facing_deg?, radius?}` | `{tick, sequence, count}`. |
+| `units.query([filters])` | `{tick, total, units = {{sim_id, id, def, team, player, pos, vel, facing_deg, radius}, ...}, next_after}`. |
+
+```lua
+-- An AI opponent's thinking step: count the enemy near the base.
+local q = units.query({ team = 0, region = { circle = { center = { 0, 0 }, radius = 50 } } })
+if q.total > 10 then
+    units.spawn({ def = "defender", team = 1, player = 1, positions = { { 5, 5 }, { 7, 5 } } })
+end
+```
+
 ## `ocean`
 
 The scene's FFT ocean (R16.1): the same surface as the remote `ocean.*`

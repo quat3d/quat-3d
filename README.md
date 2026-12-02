@@ -232,6 +232,15 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Input actions: JSON action maps over keyboard, mouse and gamepad (chords,
   composites, triggers such as tap / hold / drag, dead zones, contexts),
   rebinding saved per player — see [`docs/input.md`](docs/input.md)
+- Deterministic simulation core for RTS-style games (G21.0): a fixed-point
+  (Q16.16) world ticking at a fixed rate (20 Hz by default) with render
+  interpolation, units created and changed only through commands, a
+  per-tick state hash that matches on Linux, Windows and macOS, and
+  record / verified replay that reports the first diverging tick. Add a
+  `sim_world` component and Play; drive it with `units.spawn` /
+  `units.query` / `sim.*` from Lua, the remote API or MCP — see
+  [`docs/design/rts.md`](docs/design/rts.md) and
+  [`docs/remote-control.md`](docs/remote-control.md#simulation-roadmap-g210)
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)
