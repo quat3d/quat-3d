@@ -1,17 +1,20 @@
 // lib/int_mod.slang on the GPU (#389): euclid_mod matches the CPU's
-// Euclidean remainder for negative values, with the divisor read at run time
+// Euclidean remainder for negative values and the extremes of int (INT_MIN,
+// INT_MAX, +-n edges, n up to INT_MAX), with the divisor read at run time
 // (as the probe volume reads its counts from a constant buffer). The same
 // dispatch records the plain signed `a % n` (OpSRem). That result is reported,
 // not asserted: the NVIDIA L4 driver (620.70.06) returned 3 for -1 % 12 in the
 // lighting pass, so this test doubles as the standalone repro for a driver
 // report. Needs slangc (skips without it).
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -33,28 +36,41 @@ namespace {
 namespace fs = std::filesystem;
 namespace rhi = engine::rhi;
 
-constexpr int k_lo = -40;
-constexpr int k_count = 81; // a = -40 .. 40
+constexpr int k_sweep = 81; // a = -40 .. 40
+constexpr int k_count = 96; // the sweep, then the extremes for this n (padded)
 
-// g_io[0] = n; g_io[1 + i] = euclid_mod(a_i, n); g_io[1 + k_count + i] = a_i % n.
-// a_i comes from the dispatch id and n from the buffer, so neither is a
-// compile-time constant.
+// g_io[0] = n, g_io[1 + i] = a_i (written by the host, so neither is a
+// compile-time constant); the shader writes g_io[1 + k_count + i] =
+// euclid_mod(a_i, n) and g_io[1 + 2 k_count + i] = a_i % n.
 constexpr const char* k_source = R"(import int_mod;
 [[vk::binding(0)]] RWStructuredBuffer<int> g_io;
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void compute_main(uint3 tid : SV_DispatchThreadID) {
-    if (tid.x >= 81u) return;
+    if (tid.x >= 96u) return;
     int n = g_io[0];
-    int a = int(tid.x) - 40;
-    g_io[1 + tid.x] = euclid_mod(a, n);
-    g_io[1 + 81 + tid.x] = a % n;
+    int a = g_io[1 + tid.x];
+    g_io[1 + 96 + tid.x] = euclid_mod(a, n);
+    g_io[1 + 2 * 96 + tid.x] = a % n;
 }
 )";
 
+// The Euclidean remainder for n > 0 (no overflow: INT_MIN % n is defined).
 int cpu_euclid(int a, int n) {
     const int r = a % n; // C++: truncating, sign of a
     return r < 0 ? r + n : r;
+}
+
+// The sweep and the extremes of int and of n.
+std::array<std::int32_t, k_count> inputs_for(int n) {
+    constexpr int lo = std::numeric_limits<int>::min();
+    constexpr int hi = std::numeric_limits<int>::max();
+    std::array<std::int32_t, k_count> a{};
+    for (int i = 0; i < k_sweep; ++i) a[static_cast<std::size_t>(i)] = i - 40;
+    const std::array<int, 11> extremes{lo, lo + 1, hi, hi - 1, -n, -n - 1, -n + 1, n, n - 1,
+                                       -2 * (n % 1000) - 1, 0};
+    for (std::size_t i = 0; i < extremes.size(); ++i) a[k_sweep + i] = extremes[i];
+    return a;
 }
 
 void compute_to_host_barrier(VkCommandBuffer cmd) {
@@ -109,7 +125,7 @@ TEST(GpuIntMod, EuclidModMatchesTheCpuForNegativeValues) {
     auto pipeline = cache->create_compute_pipeline(info);
     ASSERT_OK(pipeline);
 
-    constexpr VkDeviceSize bytes = sizeof(std::int32_t) * (1 + 2 * k_count);
+    constexpr VkDeviceSize bytes = sizeof(std::int32_t) * (1 + 3 * k_count);
     auto buffer = g->allocator.create_buffer(
         bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
         VMA_MEMORY_USAGE_AUTO,
@@ -121,9 +137,11 @@ TEST(GpuIntMod, EuclidModMatchesTheCpuForNegativeValues) {
                                       bytes);
 
     std::ostringstream report;
-    for (const int n : {12, 7, 1}) {
-        std::array<std::int32_t, 1 + 2 * k_count> io{};
+    for (const int n : {12, 7, 1, 1 << 20, std::numeric_limits<int>::max()}) {
+        std::array<std::int32_t, 1 + 3 * k_count> io{};
         io[0] = n;
+        const std::array<std::int32_t, k_count> in = inputs_for(n);
+        std::copy(in.begin(), in.end(), io.begin() + 1);
         std::memcpy(buffer->mapped(), io.data(), sizeof(io));
         ASSERT_OK(buffer->flush());
         ASSERT_OK(quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
@@ -136,11 +154,11 @@ TEST(GpuIntMod, EuclidModMatchesTheCpuForNegativeValues) {
         std::memcpy(io.data(), buffer->mapped(), sizeof(io));
         int raw_wrong = 0;
         std::string first_wrong;
-        for (int i = 0; i < k_count; ++i) {
-            const int a = k_lo + i;
-            const auto ui = static_cast<std::size_t>(i);
-            EXPECT_EQ(io[1 + ui], cpu_euclid(a, n)) << "euclid_mod(" << a << ", " << n << ")";
-            const int raw = io[1 + k_count + ui];
+        for (std::size_t ui = 0; ui < k_count; ++ui) {
+            const int a = in[ui];
+            EXPECT_EQ(io[1 + k_count + ui], cpu_euclid(a, n))
+                << "euclid_mod(" << a << ", " << n << ")";
+            const int raw = io[1 + 2 * k_count + ui];
             if (raw != a % n) {
                 if (raw_wrong++ == 0) {
                     first_wrong = std::to_string(a) + " % " + std::to_string(n) + " = " +

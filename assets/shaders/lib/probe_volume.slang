@@ -61,11 +61,6 @@ public static const float PROBE_UNTRACED = -1.0e30;
 
 static const float PV_PI = 3.14159265358979;
 
-// Probe slots wrap toroidally around the level's base, which may be
-// negative (lib/int_mod.slang: never `%` a negative int).
-int3 pv_euclid_mod(int3 a, int3 n) {
-    return euclid_mod(a, n);
-}
 
 // A probe: its cascade level and storage slot (its local coordinate in the
 // level follows from the slot and the level's base).
@@ -76,11 +71,12 @@ public struct ProbeRef {
 
 // The probe local coordinate whose storage slot is `slot` this frame.
 public int3 probe_local_of_slot(ProbeVolumeConstants c, ProbeRef p) {
-    return pv_euclid_mod(p.slot - c.levels[p.level].base.xyz, c.counts.xyz);
+    return euclid_mod(p.slot - c.levels[p.level].base.xyz, c.counts.xyz);
 }
 
 public int3 probe_slot_of_local(ProbeVolumeConstants c, int level, int3 local) {
-    return pv_euclid_mod(c.levels[level].base.xyz + local, c.counts.xyz);
+    // base + local is negative below the world origin (lib/int_mod.slang).
+    return euclid_mod(c.levels[level].base.xyz + local, c.counts.xyz);
 }
 
 // Index of a probe over every level (probe_linear_index on the CPU).
@@ -139,7 +135,7 @@ public bool probe_restarts(ProbeVolumeConstants c, int level, int3 local) {
 public bool probe_updates(ProbeVolumeConstants c, int level, int3 local, bool restart) {
     int period = max(c.atlas.z, 1);
     if (restart || period == 1) return true;
-    int3 a = pv_euclid_mod(c.levels[level].base.xyz + local, int3(period, period, period));
+    int3 a = euclid_mod(c.levels[level].base.xyz + local, int3(period, period, period));
     int phase = (a.x + 11 * a.y + 13 * a.z) % period;
     return phase == c.atlas.w;
 }

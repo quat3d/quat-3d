@@ -482,4 +482,68 @@ TEST(GpuGiProbeVolume, UniformSkyAtlasesStayFiniteAndBounded) {
     EXPECT_GT(wall.x, 0.0F) << summary;
 }
 
+// A probe touching a surface is switched off (lib/gi_voxels.slang,
+// VOXEL_PLANE_EPSILON). The underside of a slab sits 2 / 255 of a voxel
+// above a row of probe lattice points (y = 1.5 m, level 0): inside the
+// probes' own voxel, in front of the stored plane by more than its storage
+// error (~1.5 / 255 here) but less than the epsilon. Without the on-surface
+// rule these probes read as in front of a surface millimetres away and stay
+// active, seeing the slab's back half; with it they are inside and off. On
+// lavapipe the exactly-on-surface case already rounded to inside, so this
+// offset is what makes the rule observable there (#389).
+TEST(GpuGiProbeVolume, AProbeTouchingASurfaceIsSwitchedOff) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = occ::look_at({0.0F, 0.5F, 4.0F}, {0.0F, 0.5F, 0.0F});
+    const r::GiSettings gi = test_gi();
+    const float voxel = gi.probe_spacing_m / 3.0F; // voxel_volume_for: spacing / 3
+    const float lattice_y = gi.probe_spacing_m;     // a probe row at y = 1.5 m
+    const float gap = 2.0F / 255.0F * voxel;
+    auto scene = make_scene(*g,
+                            {{{-9.0F, lattice_y + gap, -9.0F}, {9.0F, lattice_y + 0.5F, 9.0F}, 0}},
+                            {glm::vec3(0.5F)}, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    r::DirectionalLightParams light;
+    light.color = {1.0F, 1.0F, 1.0F, 0.0F};
+    light.ambient = {1.0F, 1.0F, 1.0F, 0.0F};
+    ASSERT_OK(render(*g, *passes, *scene, light, gi, 4));
+    ASSERT_NEAR(passes->tracer->volume(0).voxel_size, voxel, 1e-6F)
+        << "the test assumes level-0 voxels of a third of the probe spacing";
+    const rhi::GpuImage* image = passes->probes.probe_data_atlas();
+    ASSERT_NE(image, nullptr);
+    auto data = quat::test::read_rgba16f_volume(*g, image->handle(), image->extent());
+    ASSERT_OK(data);
+    const r::ProbeCascade& cascade = passes->probes.cascade();
+    const r::ProbeGrid& grid = cascade.finest();
+    const glm::ivec3 n = grid.counts;
+    int under = 0;
+    int active = 0;
+    std::string where;
+    for (int z = 0; z < n.z; ++z) {
+        for (int y = 0; y < n.y; ++y) {
+            for (int x = 0; x < n.x; ++x) {
+                const glm::ivec3 local(x, y, z);
+                const glm::vec3 w = glm::vec3(grid.base + local) * grid.spacing;
+                if (std::abs(w.y - lattice_y) > 1e-3F || std::abs(w.x) > 6.0F ||
+                    std::abs(w.z) > 6.0F) {
+                    continue;
+                }
+                // The probe's slot and atlas texel (probe_slot_of_local, probe_tile).
+                const glm::ivec3 slot = ((grid.base + local) % n + n) % n;
+                const std::size_t texel = static_cast<std::size_t>(slot.z) * image->extent().width +
+                                          static_cast<std::size_t>(slot.x + n.x * slot.y);
+                ++under;
+                if ((*data)[texel].w < 0.5F) {
+                    ++active;
+                    if (where.size() < 200) where += std::format(" ({:g},{:g},{:g})", w.x, w.y, w.z);
+                }
+            }
+        }
+    }
+    ASSERT_GT(under, 0);
+    EXPECT_EQ(active, 0) << active << " of " << under
+                         << " probes touching the slab stayed active:" << where;
+}
+
 } // namespace

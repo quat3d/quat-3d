@@ -8,11 +8,13 @@
 // OpSRem(-1, 12) as 3, the unsigned remainder of 0xffffffff, while lavapipe
 // returned -1 (#389). Never write `((a % n) + n) % n` on a signed `a`.
 
+// n > 0 (n <= 0 is undefined: callers pass counts, periods and widths).
 public int euclid_mod(int a, int n) {
     uint un = uint(n);
     return a >= 0 ? int(uint(a) % un) : int(un - 1u - (uint(-(a + 1)) % un));
 }
 
+// Per component; every n > 0.
 public int3 euclid_mod(int3 a, int3 n) {
     return int3(euclid_mod(a.x, n.x), euclid_mod(a.y, n.y), euclid_mod(a.z, n.z));
 }
