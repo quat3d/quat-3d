@@ -13,6 +13,9 @@ Usage (docs/DEVELOPMENT.md, "Real GPU on Modal"):
     python3 tools/modal/gpu_tests.py --branch feat/x          # newest CI bundle
     python3 tools/modal/gpu_tests.py --run-id 123 --dry-run   # budget check only
     python3 tools/modal/gpu_tests.py --spend                  # this billing month's spend
+    python3 tools/modal/gpu_tests.py --branch feat/x --filter 'GpuOffscreen*' \
+        --capture-frames 30 --capture-env QUAT_SCENE=assets/scenes/gi_room.json
+                       # then one headless scene capture (S11.3), saved as PPM
 """
 
 from __future__ import annotations
@@ -216,12 +219,33 @@ def launch(args, bundle: pathlib.Path) -> dict:
     # cost estimate assumes, then cancels the call and stops the app.
     deadline = args.timeout + guard.STARTUP_ALLOWANCE_S
     with modal.enable_output(), app.run():
-        call = fn.spawn(args.filter, not args.no_validation, args.timeout)
+        call = fn.spawn(args.filter, not args.no_validation, args.timeout,
+                        args.capture_frames, args.capture_env)
         try:
             return call.get(timeout=deadline)
         except BaseException:
             call.cancel(terminate_containers=True)
             raise
+
+
+def report_capture(capture: dict, out: str) -> int:
+    """Prints the headless capture's outcome and writes its PPM to `out`."""
+    if not capture:
+        return 0
+    print("=== headless capture (QUAT_HEADLESS=1) ===")
+    if "error" in capture:
+        print(f"capture error: {capture['error']}")
+        return 1
+    print(capture["log_tail"])
+    status = "timed out" if capture["timed_out"] else f"exit {capture['returncode']}"
+    print(f"capture: {capture['frames']} frames, {capture['command'] or '(defaults)'}: "
+          f"{status} in {capture['seconds']} s")
+    if not capture["ppm"]:
+        print("capture: no frame written")
+        return 1
+    pathlib.Path(out).write_bytes(capture["ppm"])
+    print(f"capture: {len(capture['ppm'])} bytes -> {out}")
+    return 0 if capture["returncode"] == 0 and not capture["timed_out"] else 1
 
 
 def report(result: dict) -> int:
@@ -322,7 +346,9 @@ def main(argv: list[str]) -> int:
     except guard.GuardError as e:
         print(f"gpu_tests: {e}", file=sys.stderr)
         return 2
-    status = report(launch(args, bundle))
+    result = launch(args, bundle)
+    status = report(result)
+    status = report_capture(result.get("capture", {}), args.capture_out) or status
     leftovers = apps_still_running()
     if leftovers:
         print(f"WARNING: Modal apps still running: {leftovers}", file=sys.stderr)

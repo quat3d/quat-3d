@@ -88,6 +88,19 @@ chain on separate workers; it does not reorder it.
     `checks` (`scripts/screenshots/<scene>.json`, #369), and bless `gi-room` from a
     good run with hand-set `chroma` / `p5_luma` invariants so a re-bless
     cannot drift into the washed-out look.
+- [ ] **S11 — Real GPUs for tests, captures and profiling.** CI renders on
+  lavapipe (screenshot jobs take 36–80 minutes); real NVIDIA GPUs on Modal
+  (`tools/modal/gpu_tests.py`, #387) run the GPU suite in about a minute.
+  - [ ] **S11.3 — Headless present mode (#394).** `QUAT_HEADLESS=1`: a
+    surface-less device and an offscreen "virtual swapchain" behind a
+    `PresentTarget` interface shared with the window `Swapchain` (same
+    formats, usage, frames in flight and synchronisation), so the game,
+    screenshots and remote control (`profile_capture`) run on GPUs with no
+    presentable surface and without Xvfb. Frames byte-identical to the
+    windowed path on lavapipe (CI's headless check); one headless frame and
+    one scene capture proven on a Modal L4. Follow-ups: switch the
+    screenshot jobs to headless; a runner mode that drives remote control
+    on Modal (`profile_capture` on the A10G).
 
 ## A — AI tooling: MCP server in Rust
 

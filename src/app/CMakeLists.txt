@@ -86,6 +86,7 @@ set(QUAT_APP_SOURCES
     game_boot.cpp
     game_startup.cpp
     input_sampler.cpp
+    present_mode.cpp
     module_methods.cpp
     remote_bridge.cpp
     run_game.cpp

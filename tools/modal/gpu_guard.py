@@ -49,6 +49,13 @@ DEFAULT_DAILY_BUDGET_USD = Decimal("0.80")
 DEFAULT_CPU_CORES = 4.0
 DEFAULT_MEMORY_GIB = 8
 DEFAULT_FILTER = "Gpu*"
+# --capture-frames: a headless scene capture after the tests (ROADMAP S11.3)
+# runs the bundle's game for at most this many frames.
+MAX_CAPTURE_FRAMES = 600
+# --capture-env names only engine settings (no LD_*, PATH, VK_* overrides).
+CAPTURE_ENV_NAME = re.compile(r"QUAT_[A-Z0-9_]+")
+# Set by the runner itself; a --capture-env may not replace them.
+CAPTURE_ENV_RESERVED = ("QUAT_HEADLESS", "QUAT_MAX_FRAMES", "QUAT_SCREENSHOT")
 # Container start and image pull are billed but not covered by the timeout.
 STARTUP_ALLOWANCE_S = 180
 # Modal restarts a preempted function on the same input whatever `retries`
@@ -117,6 +124,15 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--filter", default=DEFAULT_FILTER, help="gtest filter (default Gpu*)")
     p.add_argument("--no-validation", action="store_true",
                    help="run without the Khronos validation layer")
+    p.add_argument("--capture-frames", type=int, default=0,
+                   help="after the tests, run the bundle's game in headless present mode "
+                   "(QUAT_HEADLESS=1) for this many frames and fetch the last frame as PPM "
+                   f"(1-{MAX_CAPTURE_FRAMES}; default 0: no capture)")
+    p.add_argument("--capture-env", action="append", default=[], metavar="QUAT_X=VALUE",
+                   help="an engine setting for the capture (repeatable), e.g. "
+                   "QUAT_SCENE=assets/scenes/gi_room.json")
+    p.add_argument("--capture-out", default="modal-capture.ppm",
+                   help="where the captured frame is written (default modal-capture.ppm)")
     p.add_argument("--dry-run", action="store_true",
                    help="check the budget and the bundle, launch nothing")
     p.add_argument("--spend", action="store_true",
@@ -149,6 +165,27 @@ def validate_args(args: argparse.Namespace) -> None:
                          f"--budget-usd ({args.budget_usd})")
     if not re.fullmatch(r"[A-Za-z0-9_*?.:/\-]+", args.filter):
         raise GuardError(f"--filter {args.filter!r}: unexpected characters")
+    if not 0 <= args.capture_frames <= MAX_CAPTURE_FRAMES:
+        raise GuardError(f"--capture-frames {args.capture_frames}: must be 0-{MAX_CAPTURE_FRAMES}")
+    args.capture_env = parse_capture_env(args.capture_env)
+    if args.capture_env and not args.capture_frames:
+        raise GuardError("--capture-env needs --capture-frames")
+
+
+def parse_capture_env(items: Sequence[str]) -> dict[str, str]:
+    """--capture-env QUAT_X=VALUE words as a dict: engine settings only, none
+    of the ones the runner sets itself, printable values."""
+    env: dict[str, str] = {}
+    for item in items:
+        name, sep, value = item.partition("=")
+        if not sep or not CAPTURE_ENV_NAME.fullmatch(name):
+            raise GuardError(f"--capture-env {item!r}: expected QUAT_<NAME>=<value>")
+        if name in CAPTURE_ENV_RESERVED:
+            raise GuardError(f"--capture-env {name}: set by the runner itself")
+        if not value.isprintable():
+            raise GuardError(f"--capture-env {name}: the value has control characters")
+        env[name] = value
+    return env
 
 
 @dataclasses.dataclass(frozen=True)

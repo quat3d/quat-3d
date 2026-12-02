@@ -807,9 +807,25 @@ jobs:
         id: shots
         continue-on-error: true
         env:
-          KEEP_PPM: mountain-forest showcase
+          KEEP_PPM: mountain-forest showcase editor-inspector noon
           QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
         run: scripts/ci-screenshots.sh build/release/game screenshots
+
+      # Headless present mode (ROADMAP S11.3, QUAT_HEADLESS=1: no display
+      # server, no window surface, an offscreen ring of images) must render
+      # the frames the windowed path renders, byte for byte: an editor scene
+      # (the UI's UNORM-view blend path; its bottom 32 rows, the status bar
+      # with the measured frame time, differ between any two runs and are
+      # left out) and a 3D one are rendered again headless and compared
+      # with the Screenshots step's PPMs. Every tier:
+      # until the screenshot jobs switch to headless (a follow-up), this is
+      # what keeps the two paths equal.
+      - name: Headless check (no window, same frame)
+        id: headless
+        if: ${{ !cancelled() }}
+        env:
+          QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
+        run: scripts/ci-headless-check.sh build/release/game screenshots headless editor-inspector:32 noon
 
       # The same build renders the same frame (#128): bounded runs advance by a
       # fixed 1/60 s (QUAT_MAX_FRAMES), so a second render of these scenes
@@ -862,6 +878,17 @@ jobs:
             fi
           done
           exit "$status"
+
+      - name: Upload headless captures on failure
+        if: ${{ failure() && steps.headless.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-headless-${{ strategy.job-index }}
+          path: |
+            screenshots/editor-inspector.ppm
+            screenshots/noon.ppm
+            headless/
+          retention-days: 7
 
       - name: Upload determinism captures on failure
         if: ${{ failure() && steps.determinism.outcome == 'failure' }}
