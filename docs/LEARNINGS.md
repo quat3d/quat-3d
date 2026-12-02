@@ -538,6 +538,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## C++ in this codebase
 
+- **When a parser rejects a valid file, read its source before working around it** (#352). fastgltf 0.9.0 rejects any node with `weights` (an inverted check); the fix is a one-line overlay port (#353), not a loader workaround.
+- **Every per-entity GPU map in a frame slot needs pruning** (#352). `skin_gpu` had none, so every skinned entity ever drawn kept its buffers.
+
 - **Lexical path confinement is not confinement** (#342). Checking `relative_inside` on a normalised path plus "the last component is not a link" let a symlinked directory below the root escape. Confine untrusted paths on the resolved (`canonical`) forms of both root and candidate, as `core::confine_to_root` does.
 - **MSVC narrowing errors pass clang's `-Wall -Wextra`** (#342). C4267 (`size_t` → `uint32_t`) broke Windows after check-compile passed. Before pushing new C++, also check-compile with `EXTRA_FLAGS="-Wshorten-64-to-32 -Wconversion"`.
 - **Converters that write untrusted-derived output re-validate it with the runtime parser before moving it into place** (#342). A truncated ASCII FBX that ufbx parses leniently produced a GLB with an empty buffer; the converter's own re-parse refused it.
