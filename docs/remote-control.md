@@ -482,6 +482,7 @@ values. Unknown fields are errors (they name the known fields).
 |---|---|---|
 | `scene.components` | — | `[{name, summary, addable, writable, schema?}]` (`schema`: the JSON Schema of field-table components, e.g. game modules', G17.1) |
 | `scene.list` | `{name_contains?, component?, limit?=100, offset?=0}` | `{total, entities:[{id, name, parent, components:[names], world_position, world_bounds}]}` |
+| `scene.query` | `{all?, any?, none?, name?, name_contains?, where?, near?, box?, sort?, cursor? \| offset?, limit?=100, fields?, components?}` — see [Entity queries](#entity-queries-a142) | `{total, scanned, next_cursor, next_offset, entities:[{id, name, world_position, distance?, components?, values?}], warnings?}` |
 | `scene.get` | `{entity}` | `{id, name, parent, children:[ids], world_bounds, local_bounds, components:{...}}` |
 | `scene.create` | `{name?, parent?, components?:{...}}` | `{id, name}` |
 | `scene.update` | `{entity, name?, components?:{...}}` | `{id}` |
@@ -566,6 +567,64 @@ Methods that need something only the full application has (camera,
 screenshot, clouds, glTF spawn, play/stop, save/load, nav bake, and the
 debugging services: log, clock, physics world, navmesh) return
 `unavailable` when the engine runs without it (e.g. in tests).
+
+## Entity queries (A14.2)
+
+`scene.query` finds entities by component set, field values and position
+(issue #326). The language lives in `engine/scene/scene_query.hpp` and is
+shared with Lua's `scene.query(spec)`, which returns the matching entities
+(and, when a predicate looks misspelt, the warnings as a second value).
+Every filter is optional; all given filters must hold.
+
+| Key | Meaning |
+|---|---|
+| `all` / `any` / `none` | Component names (as `scene.components` lists them): all present / at least one / none present (at most 32 each). |
+| `name` / `name_contains` | Exact name / case-sensitive substring. |
+| `where` | Array of predicates, all of which hold (below). |
+| `near` | `{point: [x,y,z], radius}`: world position inside the sphere. |
+| `box` | `{min, max}`: world position inside the axis-aligned box (bounds inclusive). |
+| `sort` | `"id"` (default), `"name"` or `"distance"` (needs `near`). Ties fall back to the id. |
+| `cursor`, `limit` | Keyset paging: `limit` 1..1000 (default 100). The reply's `next_cursor` (null on the last page) is the next page's `cursor`, with the same query. It continues strictly after the last entity returned, in (sort key, id) order, so entities added or removed between pages never make a page skip or repeat one. A changed entity can move across the cursor: one renamed or moved past it shows up later, or not again. The cursor is opaque, and it fails with a different `sort`. |
+| `offset` | Positional paging (`next_offset` in the reply). Not with `cursor`. An entity added or removed between pages shifts what later pages hold, so entities can be skipped or repeated. Prefer `cursor`. |
+| `fields` | Up to 32 values to return per entity: a component (`"health"`) or a path in one (`"transform.position.y"`); `values` maps each to its value, or null when absent. |
+| `components` | `true` adds each entity's component names. |
+
+A predicate is a small JSON tree (at most 64 nodes, nested at most 8 deep):
+
+- `{component, field?, op, value?}` compares one field of one component.
+  `field` is a dotted path into the component's JSON as `scene.get` shows it:
+  object keys, array indices, or `x` / `y` / `z` / `w` for indices 0..3. No
+  `field` means the whole component. `op` is `eq`, `ne`, `lt`, `le`, `gt`,
+  `ge` (numbers, or strings in byte order), `in` (`value` is an array of at most
+  256), `contains` (substring of a string field, an element of an array field,
+  or a key of an object field) or `exists` (no `value`; the field is present
+  and not null). An integer field (entity ids, counts) compares exactly with
+  any number; a float field compares with float precision (`0.1` equals the
+  stored `0.1f`). Arrays and objects compare deeply. A field whose type
+  cannot be compared with `value` (a string against a number, `lt` on an
+  array, `contains` on a number) is `invalid_params`. The message names the
+  predicate, the entity and both types. A null field just does not match. An entity without the component
+  or without the field fails the predicate, so `{not: …}` of it matches
+  entities that lack it.
+- `{and: [...]}`, `{or: [...]}`, `{not: {...}}` combine predicates.
+
+World positions are exact (local transforms composed up the parent chain),
+so edits made this frame are seen. Evaluation walks the smallest entt pool
+among `transform` and the components every match must carry (`all`, and
+leaves at the top level of `where`); `scanned` reports how many entities were
+examined. `warnings` names leaves whose `field` no examined entity with that
+component has (a likely misspelling). Every error names the parameter:
+`where[1].or[0].op: unknown operator 'gte' (known: eq, ne, …)`,
+`all[0]: unknown component 'lamp' (known: …)`.
+
+```json
+{"all": ["unit"],
+ "where": [{"component": "health", "field": "hp", "op": "lt", "value": 10},
+           {"or": [{"component": "team", "field": "side", "op": "eq", "value": "red"},
+                   {"not": {"component": "ai", "op": "exists"}}]}],
+ "near": {"point": [0, 0, 0], "radius": 50}, "sort": "distance", "limit": 20,
+ "fields": ["health.hp", "transform.position"]}
+```
 
 ## Animation (A14.1)
 
