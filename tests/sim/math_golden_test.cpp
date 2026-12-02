@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <ios>
 #include <span>
 #include <vector>
 
@@ -124,8 +125,10 @@ TEST(SimMathGolden, SweepsHashToGoldenValues) {
     const std::uint64_t atan = sweep_atan2();
     const std::uint64_t arith = sweep_arithmetic();
     const std::uint64_t rng = sweep_rng();
-    EXPECT_EQ(trig, 0x4da807ca25923e77ULL);
-    EXPECT_EQ(atan, 0xc667638a32de7298ULL);
-    EXPECT_EQ(arith, 0x9881655030e5356dULL);
-    EXPECT_EQ(rng, 0xe6f60c03dfc502cbULL);
+    // Hex in the message, so a mismatch on another OS can be read (and,
+    // when intended, pasted) from the CI log.
+    EXPECT_EQ(trig, 0x4da807ca25923e77ULL) << "trig 0x" << std::hex << trig;
+    EXPECT_EQ(atan, 0xc667638a32de7298ULL) << "atan2 0x" << std::hex << atan;
+    EXPECT_EQ(arith, 0x9881655030e5356dULL) << "arithmetic 0x" << std::hex << arith;
+    EXPECT_EQ(rng, 0xe6f60c03dfc502cbULL) << "rng 0x" << std::hex << rng;
 }
