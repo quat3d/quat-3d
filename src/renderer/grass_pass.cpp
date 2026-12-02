@@ -251,7 +251,7 @@ std::expected<void, core::Error> GrassPass::create_pipelines(rhi::PipelineCache&
                                  std::span<const rhi::BindingRequest> requests,
                                  VkShaderStageFlags stages, rhi::DescriptorSetLayout& layout,
                                  std::span<std::uint32_t> slots,
-                                 std::uint32_t all_stage_slot) -> std::expected<void, core::Error> {
+                                 std::size_t all_stage_slot) -> std::expected<void, core::Error> {
         auto bindings = rhi::reflected_bindings(shader.reflection, requests, stages);
         if (!bindings) {
             return fail(std::string("grass pass (") + name + "): " + bindings.error().message);
@@ -263,7 +263,7 @@ std::expected<void, core::Error> GrassPass::create_pipelines(rhi::PipelineCache&
         layout = std::move(*created);
         return {};
     };
-    constexpr std::uint32_t kNone = ~0U;
+    constexpr std::size_t kNone = ~std::size_t{0};
     static_assert(std::tuple_size_v<decltype(s.generate_slots)> == gn_count);
     static_assert(std::tuple_size_v<decltype(s.ground_slots)> == gd_count);
     static_assert(std::tuple_size_v<decltype(s.draw_slots)> == dr_count);
