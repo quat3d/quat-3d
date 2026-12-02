@@ -97,8 +97,7 @@ groupshared float  gs_lod[GROUP];
 groupshared uint   gs_prefix[GROUP]; // inclusive prefix sum of column counts
 
 int dominant_axis(float3 n) {
-    float3 an = abs(n);
-    return an.x >= an.y ? (an.x >= an.z ? 0 : 2) : (an.y >= an.z ? 1 : 2);
+    return voxel_dominant_axis(n);
 }
 
 // Voxelises column `col` (u, w indices along the triangle's projection
@@ -175,7 +174,7 @@ void voxelize_column(VoxelSceneConstants v, PbrMaterialParams m, uint t, uint lo
         float3 surface = p0 + e0 * bv + e1 * bw;
         voxel_accumulate(g_accum, v, cell, col.rgb * diffuse,
                          two_sided ? float3(0.0, 0.0, 0.0) : n, m.emissive_factor.xyz,
-                         (surface - corner) * v.voxel.y);
+                         (surface - corner) * v.voxel.y, n);
     }
 }
 

@@ -39,6 +39,7 @@ Texture3D<float4>                    g_vox_albedo;
 Texture3D<float4>                    g_vox_normals;
 Texture3D<float4>                    g_vox_emission;
 Texture3D<float4>                    g_vox_positions; // mean surface point in each voxel
+Texture3D<float4>                    g_vox_planes;    // direction bins' planes (VoxelPlanes)
 // Last frame's cache (infinite bounce) and the probe states.
 Texture2D                            g_irradiance;
 Texture2D                            g_visibility;
@@ -61,6 +62,10 @@ static const float TRACE_PI = 3.14159265358979;
 // scene with more lights inside the voxel volume lights its bounce with the
 // first ones).
 static const uint TRACE_MAX_LIGHTS = 32;
+// How far (voxels) shadow marches start in front of the surface they leave:
+// clear of the plane's storage error (VOXEL_PLANE_EPSILON, which counts as
+// on the surface) with margin.
+static const float TRACE_SURFACE_OFFSET = 4.0 * VOXEL_PLANE_EPSILON;
 
 float3 sky_radiance(float3 dir) {
     if (g_trace.sun_radiance.w > 0.5) {
@@ -164,8 +169,8 @@ VoxelHit cascade_march(int first, float3 origin, float3 dir, float t_max, out in
     for (int l = min(first, levels - 1); l < levels; ++l) {
         VoxelSceneConstants v = g_voxels.levels[l];
         level = l;
-        h = voxel_march_from(v, g_vox_albedo, g_vox_normals, g_vox_positions, origin, dir, t_min,
-                             t_max);
+        h = voxel_march_from(v, g_vox_albedo, g_vox_normals, g_vox_positions, g_vox_planes,
+                             origin, dir, t_min, t_max);
         if (h.hit) break;
         t_min = max(t_min, voxel_exit_distance(v, origin, dir));
         if (t_min >= t_max) break;
@@ -228,16 +233,19 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         g_rays[out_texel] = float4(0.0, 0.0, 0.0, -PROBE_BACKFACE_SCALE * h.t);
         return;
     }
-    // Shade the hit with the voxel's surface (its stored normal where its
-    // surfaces agree and face the ray, else the face the ray entered).
+    // Shade the hit with the surface the ray met: its plane's normal (the
+    // voxel's, or its direction bin's where its surfaces face several ways),
+    // else the face the ray entered.
     float4 albedo = g_vox_albedo.Load(int4(voxel_texel(v, h.voxel), 0));
-    float3 stored = g_vox_normals.Load(int4(voxel_texel(v, h.voxel), 0)).xyz * 2.0 - 1.0;
-    float3 n = (length(stored) > 0.5 && dot(stored, dir) < 0.0) ? normalize(stored) : h.face_normal;
+    float3 n = h.face_normal;
     float3 emission = g_vox_emission.Load(int4(voxel_texel(v, h.voxel), 0)).rgb;
     float vs = v.voxel.x;
     float3 hit = origin + dir * h.t;
-    // Leave the hit voxel along the face normal before the shadow marches.
-    float3 surface = hit + h.face_normal * (0.5 * vs) + n * (0.5 * vs);
+    // The shadow marches start just in front of the surface. They used to
+    // start a voxel away from it (half along the entry face, half along
+    // the normal), which put gi-room's pillar top inside the skylight's
+    // sunbeam that passes 0.3 m above it (#413).
+    float3 surface = hit + n * ((h.lift + TRACE_SURFACE_OFFSET) * vs);
 
     float3 irradiance = float3(0.0, 0.0, 0.0); // E (not / pi) from the direct lights
     float3 ldir = normalize(g_trace.sun_dir.xyz);

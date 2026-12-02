@@ -25,8 +25,8 @@ constexpr float k_miss_lod = 1.0F;
 constexpr float k_far_march_m = 600.0F;
 
 enum TraceSlot : std::uint8_t {
-    t_volume, t_voxels, t_trace, t_albedo, t_normals, t_emission, t_positions, t_irradiance,
-    t_visibility,
+    t_volume, t_voxels, t_trace, t_albedo, t_normals, t_emission, t_positions, t_planes,
+    t_irradiance, t_visibility,
     t_data, t_linear, t_environment, t_sky_irradiance, t_ibl_sampler, t_transmittance,
     t_cluster_params, t_lights, t_rays, t_heights, t_count
 };
@@ -38,6 +38,7 @@ constexpr std::array<rhi::BindingRequest, t_count> k_trace{{
     {"g_vox_normals", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_vox_emission", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_vox_positions", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_vox_planes", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
@@ -102,6 +103,7 @@ std::expected<void, core::Error> VoxelTracer::trace(rhi::RenderGraph& graph,
     const rhi::ResourceHandle normals = s.h_normals;
     const rhi::ResourceHandle emission = s.h_emission;
     const rhi::ResourceHandle positions = s.h_positions;
+    const rhi::ResourceHandle planes = s.h_planes;
     Impl* impl = &s;
     Impl::FrameSlot* fs = &slot;
     const ProbeTraceFrame job = frame;
@@ -113,13 +115,14 @@ std::expected<void, core::Error> VoxelTracer::trace(rhi::RenderGraph& graph,
         .reads(normals, rhi::ResourceUsage::sampled_compute)
         .reads(emission, rhi::ResourceUsage::sampled_compute)
         .reads(positions, rhi::ResourceUsage::sampled_compute)
+        .reads(planes, rhi::ResourceUsage::sampled_compute)
         .reads(frame.irradiance, rhi::ResourceUsage::sampled_compute)
         .reads(frame.visibility, rhi::ResourceUsage::sampled_compute)
         .reads(frame.probe_data, rhi::ResourceUsage::sampled_compute)
         .writes(frame.rays, rhi::ResourceUsage::storage_write);
     read_clustered_lights(pass, light.lights, rhi::ResourceUsage::buffer_read_compute);
-    pass.execute([impl, fs, job, albedo, normals, emission, positions, maps, transmittance, cl,
-                  probes, columns, heights](rhi::PassContext& ctx) {
+    pass.execute([impl, fs, job, albedo, normals, emission, positions, planes, maps, transmittance,
+                  cl, probes, columns, heights](rhi::PassContext& ctx) {
         const auto& k = impl->trace.slots;
         rhi::DescriptorBuffer& d = fs->trace;
         d.write_uniform_buffer(k[t_volume], job.volume_constants, sizeof(GpuProbeVolume));
@@ -129,6 +132,7 @@ std::expected<void, core::Error> VoxelTracer::trace(rhi::RenderGraph& graph,
         d.write_sampled_image(k[t_normals], ctx.resolve(normals).view, k_ro);
         d.write_sampled_image(k[t_emission], ctx.resolve(emission).view, k_ro);
         d.write_sampled_image(k[t_positions], ctx.resolve(positions).view, k_ro);
+        d.write_sampled_image(k[t_planes], ctx.resolve(planes).view, k_ro);
         d.write_sampled_image(k[t_irradiance], ctx.resolve(job.irradiance).view, k_ro);
         d.write_sampled_image(k[t_visibility], ctx.resolve(job.visibility).view, k_ro);
         d.write_sampled_image(k[t_data], ctx.resolve(job.probe_data).view, k_ro);
