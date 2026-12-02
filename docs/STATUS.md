@@ -103,6 +103,7 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 |---|---|---|
 | #340 | #308 CI: pinned and checksummed vcpkg-tool download on every OS | Draft; CI running. Land first: the curl-618 flake failed 5+ jobs today. |
 | #357 | #355 ocean-coast timeout + missing-row reporting, #360 per-job timeout-minutes | Review clean at 165815b6 (second master merge). **Auto-merge set.** Nit for later: a "bad look" row also lists on the Not rendered line. |
+| R28 | Parallax occlusion mapping (owner request 08:25: brick walls etc.) | Worker `session_015P3uaJ7ghjP4yNfCKVSxjh` on `feat/r28-parallax-occlusion` (started 08:30): POM with pixel depth offset in the depth/shadow/velocity passes, self-shadowing, a material height channel, MCP parity, a CPU-reference GPU test and a brick/cobble screenshot scene. |
 | #364 | G21 RTS design doc (`docs/design/rts.md`, docs only) | **Owner approved all nine §18 recommendations on 2026-12-02.** ROADMAP now has G21.0 sim core and G21.0b map bake plus the decisions, and mcp-coverage A14.4 links the doc (in #306). The design worker marks §18 decided in one push, then it queues. |
 | #363 | Scene asset paths not confined at load (medium, security) | Worker `session_015P3uaLxxQs11tqqQTTBeGq` started 22:34, branch `fix/scene-path-confinement-363`. |
 | #369 | Split ci-screenshots.sh rows into per-scene files (stops the central-list conflicts) | Worker `session_015P3uaMwPBhJbFEHQzaeERF` started 00:34, branch `feat/ci-screenshot-rows-369`. |
