@@ -50,13 +50,17 @@ CloudNoisePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!fns.valid()) {
         return std::unexpected(core::Error{"cloud noise: descriptor buffer functions unavailable"});
     }
-    auto volume_kernel =
-        detail::build_compute_kernel(device, fns, cache, cooked_shader_dir, "cloud_noise_bake",
-                                     k_volume_bindings, sizeof(BakePush), "cloud noise");
+    // The bakes reproduce the CPU mirror (cloud_noise.cpp, built without
+    // contraction) texel for texel, so they load without contraction too: a
+    // driver fusing the interpolation's multiplies into adds (the NVIDIA L4
+    // does) moved 11.5 % of the base texels by one step (#391).
+    auto volume_kernel = detail::build_compute_kernel(
+        device, fns, cache, cooked_shader_dir, "cloud_noise_bake", k_volume_bindings,
+        sizeof(BakePush), "cloud noise", "compute_main", true);
     if (!volume_kernel) return std::unexpected(volume_kernel.error());
-    auto texture_kernel =
-        detail::build_compute_kernel(device, fns, cache, cooked_shader_dir, "cloud_noise_bake_2d",
-                                     k_texture_bindings, sizeof(BakePush), "cloud noise");
+    auto texture_kernel = detail::build_compute_kernel(
+        device, fns, cache, cooked_shader_dir, "cloud_noise_bake_2d", k_texture_bindings,
+        sizeof(BakePush), "cloud noise", "compute_main", true);
     if (!texture_kernel) return std::unexpected(texture_kernel.error());
     auto mip_kernel = detail::build_compute_kernel(device, fns, cache, cooked_shader_dir,
                                                    "cloud_noise_mip", k_mip_bindings,

@@ -17,6 +17,8 @@
 // (engine::renderer::cloud_noise, cloud_noise.cpp) produces the same lattice
 // bit for bit; only the float interpolation may differ by rounding.
 
+import int_mod;
+
 public uint3 pcg3d(uint3 v) {
     v = v * 1664525u + 1013904223u;
     v.x += v.y * v.z;
@@ -35,8 +37,12 @@ public float3 hash33(uint3 c, uint seed) {
     return float3(h >> 8u) * (1.0 / 16777216.0);
 }
 
+// Lattice corners just outside the period (i - 1 at a tile's first cell, as
+// every Worley neighbour search reaches) are negative: wrap them with the
+// Euclidean remainder. `((c % p) + p) % p` on a signed `c` is not portable:
+// the NVIDIA L4 driver evaluated OpSRem(-1, 12) as 3 (#389, #391).
 uint3 wrap3(int3 c, int period) {
-    return uint3(((c % period) + period) % period);
+    return uint3(euclid_mod(c, int3(period, period, period)));
 }
 
 // Quintic fade (Perlin, "Improving Noise", SIGGRAPH 2002).

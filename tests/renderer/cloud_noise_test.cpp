@@ -19,6 +19,7 @@
 #include "engine/renderer/cloud_noise.hpp"
 #include "engine/renderer/cloud_noise_pass.hpp"
 #include "engine/renderer/cloud_reference.hpp"
+#include "engine/rhi/pipeline_cache.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
 #include "support/gpu_submit.hpp"
@@ -162,6 +163,22 @@ TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
 }
 
 // The detail's mip chain (cloud_noise_mip.slang): every level is the 2x2x2
+// #391: the bakes are the CPU mirror's twins, so they are loaded without
+// floating-point contraction: a driver that fuses the interpolation's
+// multiplies into adds (the NVIDIA L4 does; lavapipe does not) moved 11.5 %
+// of the base texels by one step. The cache refuses a second load with other
+// options, so these loads succeed only if the pass loaded the bakes strict.
+TEST(GpuCloudNoise, BakesLoadWithoutContraction) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::CloudNoisePass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(pass);
+    for (const char* bake : {"/cloud_noise_bake.spv", "/cloud_noise_bake_2d.spv"}) {
+        auto module = g->cache.load(g->shader_dir + bake, {.strict_float = true});
+        ASSERT_OK(module) << bake;
+        EXPECT_TRUE((*module)->strict_float) << bake;
+    }
+}
+
 // box mean of the device's own level above, as cloud_noise::downsample_volume
 // computes it (the mean of eight UNORM16 values rounds to the same step, but
 // a mean exactly on a half step may round either way), and the chain ends in
