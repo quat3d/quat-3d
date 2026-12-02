@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.h>
 
+#include "engine/renderer/mesh_pass.hpp"
 #include "engine/rhi/compute_pipeline.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/device.hpp"
@@ -150,6 +151,7 @@ TEST(SpirvEntryPointResources, ReportsWhatEachEntryPointUses) {
 
     const EntryPointResources* main = entry_named(*entries, "main");
     ASSERT_NE(main, nullptr);
+    EXPECT_TRUE(main->exact);
     EXPECT_EQ(main->stage, VK_SHADER_STAGE_COMPUTE_BIT);
     ASSERT_EQ(main->resources.size(), 2U);
     const DescriptorBinding& buf = main->resources[0]; // sorted by (set, binding)
@@ -180,7 +182,10 @@ TEST(SpirvEntryPointResources, OlderModulesReportEveryDescriptorForEveryEntryPoi
     auto entries = rhi::spirv_entry_point_resources(test_module(0x00010300U));
     ASSERT_OK(entries);
     const std::set<std::string> all{"g_buf", "g_imgs", "g_smp", "g_tex", "g_cb"};
-    for (const EntryPointResources& e : *entries) EXPECT_EQ(names_of(e), all) << e.name;
+    for (const EntryPointResources& e : *entries) {
+        EXPECT_EQ(names_of(e), all) << e.name;
+        EXPECT_FALSE(e.exact) << e.name;
+    }
     const EntryPointResources* main = entry_named(*entries, "main");
     ASSERT_NE(main, nullptr);
     const auto cb = std::find_if(main->resources.begin(), main->resources.end(),
@@ -274,6 +279,22 @@ TEST(CheckSetLayouts, NamesASetThePipelineLayoutLacks) {
     EXPECT_NE(e.find("only 1 set layout"), std::string::npos) << e;
 }
 
+// A pre-1.4 module reports every declared descriptor for every entry point,
+// so a binding missing from the layout or hidden from the stage may simply be
+// unused by it: only what the layout holds is checked, for type and size.
+TEST(CheckSetLayouts, InexactEntryPointsCheckOnlyWhatTheLayoutHolds) {
+    EntryPointResources entry = compute_entry();
+    entry.exact = false;
+    entry.resources.push_back(
+        {1, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, "g_elsewhere"});
+    std::vector<DescriptorBinding> layout = matching_layout();
+    layout.erase(layout.begin() + 2);                 // g_pages: maybe unused
+    layout[0].stages = VK_SHADER_STAGE_FRAGMENT_BIT;  // g_params: maybe another stage's
+    EXPECT_EQ(check_error(layout, entry), "");
+    layout[0].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; // but never another type
+    EXPECT_NE(check_error(layout, entry).find("'g_params'"), std::string::npos);
+}
+
 TEST(CheckSetLayouts, AcceptsDynamicBuffersAndRuntimeArrays) {
     EntryPointResources entry = compute_entry();
     entry.resources[1].count = 0; // runtime-sized
@@ -305,7 +326,12 @@ TEST(SpirvEntryPointResources, EveryCookedShaderAgreesWithItsReflection) {
     for (const auto& file : fs::recursive_directory_iterator(QUAT_COOKED_SHADER_DIR)) {
         if (file.path().extension() != ".spv") continue;
         const std::string label = file.path().filename().generic_string();
-        auto entries = rhi::spirv_entry_point_resources(read_words(file.path()));
+        const std::vector<std::uint32_t> words = read_words(file.path());
+        // The layout check is exact per entry point only from SPIR-V 1.4
+        // (OpEntryPoint lists every global used); slangc must keep emitting it.
+        ASSERT_GE(words.size(), 2U) << label;
+        EXPECT_GE(words[1], 0x00010400U) << label << ": SPIR-V older than 1.4";
+        auto entries = rhi::spirv_entry_point_resources(words);
         ASSERT_TRUE(entries.has_value()) << label << ": " << entries.error().message;
         fs::path json_path = file.path();
         json_path.replace_extension(".json");
@@ -398,6 +424,81 @@ TEST(GpuPipelineLayoutCheck, MismatchedComputeLayoutFailsCreation) {
     r = create_with_push(hidden);
     ASSERT_FALSE(r.has_value());
     EXPECT_NE(r.error().message.find("compute stage"), std::string::npos) << r.error().message;
+}
+
+// The graphics path: grass.slang's vertex entry reads the blades and the
+// wind field, its fragment entry only the params. A layout giving each
+// binding the stages that use it creates; hiding a binding from the stage
+// that reads it fails with that stage named.
+TEST(GpuPipelineLayoutCheck, GraphicsStagesAreCheckedPerEntryPoint) {
+    QUAT_REQUIRE_GPU(g);
+    auto shader = g->cache.load(g->shader_dir + "/grass.spv");
+    ASSERT_OK(shader);
+    const rhi::DescriptorBufferFunctions fns =
+        rhi::DescriptorBufferFunctions::load(g->device.handle());
+    // The union of both entry points' resources, each visible to its users.
+    std::vector<DescriptorBinding> layout;
+    for (const char* entry : {"vertex_main", "fragment_main"}) {
+        for (const DescriptorBinding& r : layout_for(**shader, entry)) {
+            const auto it = std::find_if(layout.begin(), layout.end(), [&](const auto& b) {
+                return b.binding == r.binding;
+            });
+            if (it == layout.end()) {
+                layout.push_back(r);
+            } else {
+                it->stages |= r.stages;
+            }
+        }
+    }
+    const auto fragment_only = std::find_if(layout.begin(), layout.end(), [](const auto& b) {
+        return b.stages == VK_SHADER_STAGE_FRAGMENT_BIT;
+    });
+    EXPECT_EQ(fragment_only, layout.end()) << "grass.slang's fragment reads only shared params";
+    const auto vertex_only = std::find_if(layout.begin(), layout.end(), [](const auto& b) {
+        return b.stages == VK_SHADER_STAGE_VERTEX_BIT;
+    });
+    ASSERT_NE(vertex_only, layout.end()) << "grass.slang's vertex reads the blades alone";
+    const auto shared = std::find_if(layout.begin(), layout.end(), [](const auto& b) {
+        return b.stages == (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT);
+    });
+    ASSERT_NE(shared, layout.end()) << "grass.slang's params are read by both stages";
+
+    std::uint32_t push = 0;
+    for (const auto& pc : (*shader)->reflection.push_constant_ranges) {
+        push = std::max(push, pc.offset + pc.size);
+    }
+    const VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                    push};
+    const auto create = [&](const std::vector<DescriptorBinding>& bindings)
+        -> std::expected<rhi::GraphicsPipeline, engine::core::Error> {
+        auto set = rhi::DescriptorSetLayout::create(g->device, fns, bindings);
+        if (!set) return std::unexpected(set.error());
+        const VkDescriptorSetLayout handle = set->handle();
+        rhi::GraphicsPipeline::CreateInfo info{};
+        info.vertex = *shader;
+        info.fragment = *shader;
+        info.color_formats = engine::renderer::gbuffer_color_formats;
+        info.depth_format = engine::renderer::gbuffer_depth_format;
+        info.set_layouts = {&handle, 1};
+        if (push > 0) info.push_constants = {&range, 1};
+        return rhi::GraphicsPipeline::create(g->device, g->cache.handle(), info);
+    };
+    EXPECT_OK(create(layout));
+
+    std::vector<DescriptorBinding> hidden = layout;
+    hidden[static_cast<std::size_t>(vertex_only - layout.begin())].stages =
+        VK_SHADER_STAGE_FRAGMENT_BIT;
+    auto r = create(hidden);
+    ASSERT_FALSE(r.has_value());
+    EXPECT_NE(r.error().message.find("'" + vertex_only->name + "'"), std::string::npos)
+        << r.error().message;
+    EXPECT_NE(r.error().message.find("vertex stage"), std::string::npos) << r.error().message;
+
+    hidden = layout;
+    hidden[static_cast<std::size_t>(shared - layout.begin())].stages = VK_SHADER_STAGE_VERTEX_BIT;
+    r = create(hidden);
+    ASSERT_FALSE(r.has_value());
+    EXPECT_NE(r.error().message.find("fragment stage"), std::string::npos) << r.error().message;
 }
 
 TEST(GpuPipelineLayoutCheck, MissingEntryPointIsNamed) {

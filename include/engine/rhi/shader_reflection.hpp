@@ -103,12 +103,15 @@ struct EntryPointResources {
     std::string                    name;
     VkShaderStageFlagBits          stage = VK_SHADER_STAGE_VERTEX_BIT;
     std::vector<DescriptorBinding> resources;
+    // False for a module older than SPIR-V 1.4: `resources` is then every
+    // descriptor the module declares, which the entry point may not use.
+    bool                           exact = true;
 };
 
 // One EntryPointResources per OpEntryPoint. A module older than SPIR-V 1.4
 // lists only its Input/Output variables in OpEntryPoint, so every entry point
-// is reported as using every descriptor the module declares. The error names
-// the malformed instruction or the unsupported resource type.
+// is reported (inexactly) with every descriptor the module declares. The
+// error names the malformed instruction or the unsupported resource type.
 [[nodiscard]] std::expected<std::vector<EntryPointResources>, core::Error>
 spirv_entry_point_resources(std::span<const std::uint32_t> spirv);
 
@@ -116,7 +119,10 @@ spirv_entry_point_resources(std::span<const std::uint32_t> spirv);
 // used resource must be in `set_layouts[set]` (the bindings of the pipeline
 // layout's set `set`) at its binding, with the same descriptor type,
 // at least its array size, and visible to the entry point's stage. Bindings
-// the entry point does not use are allowed. The error names the shader
+// the entry point does not use are allowed. For an inexact entry point
+// (pre-1.4 SPIR-V) only the bindings a layout does hold are checked, for
+// type and size: a declared resource may be unused, or used by another
+// stage. The error names the shader
 // parameter, its set and binding, and the mismatch.
 [[nodiscard]] std::expected<void, core::Error>
 check_set_layouts(std::span<const std::span<const DescriptorBinding>> set_layouts,

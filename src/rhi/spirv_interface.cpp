@@ -325,6 +325,7 @@ spirv_entry_point_resources(std::span<const std::uint32_t> spirv) {
         EntryPointResources entry;
         entry.name = e.name;
         entry.stage = e.stage;
+        entry.exact = exact_interface;
         const std::vector<std::uint32_t>& ids = exact_interface ? e.interface : all;
         for (const std::uint32_t id : ids) {
             const auto var = m.variables.find(id);
@@ -370,7 +371,11 @@ check_set_layouts(std::span<const std::span<const DescriptorBinding>> set_layout
                                   ", binding " + std::to_string(used.binding) + ", used by " +
                                   std::string(stage_name(entry.stage)) + " entry point '" +
                                   entry.name + "')";
+        // An inexact entry point (pre-1.4 SPIR-V) may not use a declared
+        // resource, or use it from another stage: only bindings a layout
+        // holds are checked, for type and size.
         if (used.set >= set_layouts.size()) {
+            if (!entry.exact) continue;
             return fail(where + ": the pipeline layout has only " +
                         std::to_string(set_layouts.size()) + " set layout(s)");
         }
@@ -379,6 +384,7 @@ check_set_layouts(std::span<const std::span<const DescriptorBinding>> set_layout
             return b.binding == used.binding;
         });
         if (it == layout.end()) {
+            if (!entry.exact) continue;
             return fail(where + ": the set layout has no binding " + std::to_string(used.binding));
         }
         if (!types_match(it->type, used.type)) {
@@ -390,6 +396,7 @@ check_set_layouts(std::span<const std::span<const DescriptorBinding>> set_layout
             return fail(where + ": the shader declares " + std::to_string(used.count) +
                         " array elements, the set layout " + std::to_string(it->count));
         }
+        if (!entry.exact) continue;
         if (used.count == 0 && it->count == 0) {
             return fail(where + ": a runtime-sized array needs at least one descriptor");
         }
