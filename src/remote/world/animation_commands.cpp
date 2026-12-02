@@ -17,6 +17,7 @@
 #include "engine/animation/skeleton.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/skeleton_pose.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -26,8 +27,6 @@ namespace {
 constexpr std::size_t k_max_skins = 32;
 constexpr std::size_t k_max_joint_names = 256;
 constexpr std::size_t k_max_joints = 4096; // per reply, over every skin
-
-enum class Space : std::uint8_t { world, local };
 
 // Position, rotation (Euler degrees, YXZ like the transform component, and a
 // unit quaternion [x, y, z, w]) and scale of an affine matrix.
@@ -55,16 +54,7 @@ enum class Space : std::uint8_t { world, local };
     return n != nullptr ? n->value : std::string();
 }
 
-// The skinned meshes `root` shows: itself and its descendants.
-[[nodiscard]] std::vector<entt::entity> skins_under(const entt::registry& r, entt::entity root) {
-    std::vector<entt::entity> out;
-    for (const entt::entity e : subtree(r, root)) {
-        const auto* sm = r.try_get<scene::SkinnedMesh>(e);
-        if (sm != nullptr && sm->skeleton.valid() && sm->skeleton.is_loaded()) out.push_back(e);
-    }
-    return out;
-}
-
+// The requested names, duplicates dropped (a name repeated is still one joint).
 [[nodiscard]] std::expected<std::vector<std::string>, RpcError> read_joint_names(const Json* list) {
     std::vector<std::string> names;
     if (list == nullptr || list->is_null()) return names;
@@ -78,65 +68,58 @@ enum class Space : std::uint8_t { world, local };
             n.get_ref<const std::string&>().size() > 256) {
             return bad_params("joints[" + std::to_string(i) + "]: expected a joint name");
         }
-        names.push_back(n.get<std::string>());
+        if (std::ranges::find(names, n.get_ref<const std::string&>()) == names.end()) {
+            names.push_back(n.get<std::string>());
+        }
     }
     return names;
 }
 
-// "a, b, c, … (N joints)": a sample of a skeleton's names for error messages.
-[[nodiscard]] std::string joint_sample(const animation::SkeletonAsset& skeleton) {
+// "mesh_a: Hips, Spine, … (52 joints); mesh_b: …": a sample of each skin's
+// joints for error messages.
+[[nodiscard]] std::string joint_samples(const entt::registry& r,
+                                        const std::vector<entt::entity>& skins) {
     std::string out;
-    const std::size_t shown = std::min<std::size_t>(skeleton.joints.size(), 16);
-    for (std::size_t i = 0; i < shown; ++i) out += (i == 0 ? "" : ", ") + skeleton.joints[i].name;
-    if (shown < skeleton.joints.size()) out += ", …";
-    return out + " (" + std::to_string(skeleton.joints.size()) + " joints)";
+    for (const entt::entity s : skins) {
+        const animation::SkeletonAsset& skeleton = *r.get<scene::SkinnedMesh>(s).skeleton;
+        out += (out.empty() ? "" : "; ") + entity_name(r, s) + ": ";
+        const std::size_t shown = std::min<std::size_t>(skeleton.joints.size(), 12);
+        for (std::size_t i = 0; i < shown; ++i) out += (i == 0 ? "" : ", ") + skeleton.joints[i].name;
+        if (shown < skeleton.joints.size()) out += ", …";
+        out += " (" + std::to_string(skeleton.joints.size()) + " joints)";
+    }
+    return out;
 }
 
 [[nodiscard]] Json skin_json(const entt::registry& r, entt::entity e,
-                             const std::vector<std::string>& wanted, Space space,
-                             std::vector<bool>& found, std::size_t& budget) {
-    const scene::SkinnedMesh& sm = r.get<scene::SkinnedMesh>(e);
-    const animation::SkeletonAsset& skeleton = *sm.skeleton;
+                             const std::vector<std::string>& wanted, scene::PoseSpace space,
+                             std::size_t& budget) {
+    const animation::SkeletonAsset& skeleton = *r.get<scene::SkinnedMesh>(e).skeleton;
     Json out = {{"entity", entity_json(e)},
                 {"name", entity_name(r, e)},
                 {"joint_count", skeleton.joints.size()}};
-    // joint_matrices are skinning matrices (joint world * inverse bind); the
-    // animation system writes them every tick, so before the first one the
-    // model has no pose to report.
-    if (sm.joint_matrices.size() != skeleton.joints.size()) {
-        out["posed"] = false;
-        out["joints"] = Json::array();
-        return out;
-    }
-    std::vector<glm::mat4> world(skeleton.joints.size());
-    for (std::size_t i = 0; i < world.size(); ++i) {
-        world[i] = sm.joint_matrices[i] * glm::inverse(skeleton.joints[i].inverse_bind);
-    }
-    const glm::mat4 entity_world = world_matrix(r, e);
+    // joint_matrices are written by the animation system every tick: before
+    // the first one the skin has no pose to report.
+    const std::vector<glm::mat4> pose = scene::skeleton_pose(r, e, space);
+    out["posed"] = !pose.empty();
     Json joints = Json::array();
-    for (std::size_t i = 0; i < skeleton.joints.size() && budget > 0; ++i) {
+    bool cut = false;
+    for (std::size_t i = 0; i < pose.size(); ++i) {
         const animation::Joint& j = skeleton.joints[i];
-        if (!wanted.empty()) {
-            const auto it = std::ranges::find(wanted, j.name);
-            if (it == wanted.end()) continue;
-            found[static_cast<std::size_t>(it - wanted.begin())] = true;
+        if (!wanted.empty() && std::ranges::find(wanted, j.name) == wanted.end()) continue;
+        if (budget == 0) {
+            cut = true;
+            break;
         }
-        glm::mat4 m = world[i];
-        if (space == Space::local) {
-            const glm::mat4 parent = j.parent >= 0 && static_cast<std::size_t>(j.parent) < world.size()
-                                         ? world[static_cast<std::size_t>(j.parent)]
-                                         : entity_world;
-            m = glm::inverse(parent) * m;
-        }
-        Json row = trs_json(m);
+        Json row = trs_json(pose[i]);
         row["index"] = i;
         row["name"] = j.name;
         row["parent"] = j.parent;
         joints.push_back(std::move(row));
         --budget;
     }
-    out["posed"] = true;
     out["joints"] = std::move(joints);
+    if (cut) out["truncated"] = true; // re-query this skin (pass it as `entity`)
     return out;
 }
 
@@ -145,16 +128,16 @@ RpcResult animation_pose(Context& ctx, const Json& params) {
     core::JsonFields f(params, "");
     auto e = required_entity(f, r, "entity");
     const Json* joints_param = f.raw("joints");
-    Space space = Space::world;
-    static constexpr core::EnumName<Space> k_spaces[] = {{"world", Space::world},
-                                                         {"local", Space::local}};
+    scene::PoseSpace space = scene::PoseSpace::world;
+    static constexpr core::EnumName<scene::PoseSpace> k_spaces[] = {
+        {"world", scene::PoseSpace::world}, {"local", scene::PoseSpace::local}};
     f.enumeration("space", space, k_spaces);
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
     if (!e) return std::unexpected(e.error());
     auto wanted = read_joint_names(joints_param);
     if (!wanted) return std::unexpected(wanted.error());
 
-    const std::vector<entt::entity> skins = skins_under(r, *e);
+    const std::vector<entt::entity> skins = scene::skinned_meshes_under(r, *e);
     if (skins.empty()) {
         return bad_params("entity: '" + entity_name(r, *e) +
                           "' has no skinned mesh in its subtree (animation.pose reads skeletons of "
@@ -165,23 +148,29 @@ RpcResult animation_pose(Context& ctx, const Json& params) {
                           " skinned meshes; at most " + std::to_string(k_max_skins) +
                           " are reported per call (pass one of them as `entity`)");
     }
+    // Every requested name must be a joint of some skin: checked against the
+    // skeletons, so the joint budget below can never turn into a false error.
+    for (std::size_t i = 0; i < wanted->size(); ++i) {
+        const bool known = std::ranges::any_of(
+            skins, [&](entt::entity s) { return scene::find_joint(r, s, (*wanted)[i]).has_value(); });
+        if (!known) {
+            return bad_params("joints: no joint named '" + (*wanted)[i] + "' (" + joint_samples(r, skins) +
+                              ")");
+        }
+    }
 
-    std::vector<bool> found(wanted->size(), false);
     std::size_t budget = k_max_joints;
+    bool truncated = false;
     Json out_skins = Json::array();
     for (const entt::entity s : skins) {
-        out_skins.push_back(skin_json(r, s, *wanted, space, found, budget));
-    }
-    for (std::size_t i = 0; i < found.size(); ++i) {
-        if (found[i]) continue;
-        return bad_params("joints[" + std::to_string(i) + "]: no joint named '" + (*wanted)[i] +
-                          "' (joints: " +
-                          joint_sample(*r.get<scene::SkinnedMesh>(skins.front()).skeleton) + ")");
+        Json skin = skin_json(r, s, *wanted, space, budget);
+        truncated = truncated || skin.contains("truncated");
+        out_skins.push_back(std::move(skin));
     }
     Json out = {{"entity", entity_json(*e)},
-                {"space", space == Space::world ? "world" : "local"},
+                {"space", space == scene::PoseSpace::world ? "world" : "local"},
                 {"skins", std::move(out_skins)}};
-    if (budget == 0) out["truncated"] = true;
+    if (truncated) out["truncated"] = true;
     return out;
 }
 

@@ -20,6 +20,22 @@ namespace code = engine::remote::rpc_code;
 namespace s = engine::scene;
 namespace anim = engine::animation;
 
+// A chain of `n` joints <prefix>0 -> <prefix>1 -> ..., 0.1 apart along +y.
+[[nodiscard]] anim::SkeletonAsset chain_rig(const std::string& prefix, std::size_t n) {
+    anim::SkeletonAsset skel;
+    for (std::size_t i = 0; i < n; ++i) {
+        anim::Joint j;
+        j.name = prefix + std::to_string(i);
+        j.parent = static_cast<int>(i) - 1;
+        j.node = static_cast<int>(i);
+        j.translation = {0.0F, 0.1F, 0.0F};
+        skel.joints.push_back(j);
+    }
+    const std::vector<glm::mat4> bind = anim::compute_bind_world(skel);
+    for (std::size_t i = 0; i < n; ++i) skel.joints[i].inverse_bind = glm::inverse(bind[i]);
+    return skel;
+}
+
 // Hips -> left leg (up, knee, foot).
 [[nodiscard]] anim::SkeletonAsset leg_rig() {
     anim::SkeletonAsset skel;
@@ -58,6 +74,17 @@ protected:
             skin, assets.load<anim::SkeletonAsset>("leg_rig", [](const auto&) { return leg_rig(); }),
             std::vector<glm::mat4>{});
         reg().emplace<s::Animator>(skin); // no clip: the bind pose
+    }
+
+    // A second skinned mesh under the model, with a `prefix` chain of `n` joints.
+    entt::entity add_skin(const std::string& name, const std::string& prefix, std::size_t n) {
+        const entt::entity e = scene.create_entity(name);
+        EXPECT_TRUE(scene.set_parent(e, model));
+        reg().emplace<s::SkinnedMesh>(
+            e, assets.load<anim::SkeletonAsset>(name, [prefix, n](const auto&) { return chain_rig(prefix, n); }),
+            std::vector<glm::mat4>{});
+        reg().emplace<s::Animator>(e);
+        return e;
     }
 
     static void expect_vec3(const Json& v, glm::vec3 want) {
@@ -110,13 +137,68 @@ TEST_F(AnimationPose, PreciseErrors) {
     std::string m = err("animation.pose", {{"entity", "rock"}}, code::invalid_params);
     EXPECT_NE(m.find("no skinned mesh"), std::string::npos) << m;
     m = err("animation.pose", {{"entity", "hero"}, {"joints", {"LeftHand"}}}, code::invalid_params);
-    EXPECT_NE(m.find("joints[0]: no joint named 'LeftHand' (joints: Hips, LeftUpLeg"), std::string::npos) << m;
+    EXPECT_NE(m.find("joints: no joint named 'LeftHand' (hero_mesh: Hips, LeftUpLeg, LeftLeg, LeftFoot (4 "
+                     "joints))"),
+              std::string::npos)
+        << m;
     m = err("animation.pose", {{"entity", "hero"}, {"space", "bone"}}, code::invalid_params);
     EXPECT_NE(m.find("space"), std::string::npos) << m;
     m = err("animation.pose", {{"entity", "hero"}, {"joints", Json::array()}}, code::invalid_params);
     EXPECT_NE(m.find("joints: expected a non-empty array"), std::string::npos) << m;
     m = err("animation.pose", {{"entity", "nobody"}}, code::not_found);
     EXPECT_NE(m.find("entity"), std::string::npos) << m;
+}
+
+TEST_F(AnimationPose, RepeatedNamesAreOneJoint) {
+    s::animation_system(reg(), 1.0F / 60.0F);
+    const Json r = ok("animation.pose", {{"entity", "hero"}, {"joints", {"LeftLeg", "LeftLeg", "Hips"}}});
+    ASSERT_EQ(r["skins"][0]["joints"].size(), 2U) << r.dump();
+}
+
+// A name only one skin has is fine; one no skin has names every skin.
+TEST_F(AnimationPose, NamesAreCheckedAcrossEverySkin) {
+    add_skin("cape", "cape_", 3);
+    s::animation_system(reg(), 1.0F / 60.0F);
+    const Json r = ok("animation.pose", {{"entity", "hero"}, {"joints", {"cape_2", "Hips"}}});
+    ASSERT_EQ(r["skins"].size(), 2U);
+    ASSERT_EQ(r["skins"][0]["joints"].size(), 1U);
+    EXPECT_EQ(r["skins"][0]["joints"][0]["name"], "Hips");
+    ASSERT_EQ(r["skins"][1]["joints"].size(), 1U);
+    EXPECT_EQ(r["skins"][1]["joints"][0]["name"], "cape_2");
+    const std::string m = err("animation.pose", {{"entity", "hero"}, {"joints", {"tail"}}}, code::invalid_params);
+    EXPECT_NE(m.find("hero_mesh: Hips"), std::string::npos) << m;
+    EXPECT_NE(m.find("cape: cape_0, cape_1, cape_2 (3 joints)"), std::string::npos) << m;
+}
+
+// The reply holds at most 4096 joints: the skins past that are marked.
+TEST_F(AnimationPose, MarksTheSkinsTheJointBudgetCut) {
+    add_skin("big", "a", 4000);
+    add_skin("late", "b", 10);
+    s::animation_system(reg(), 1.0F / 60.0F);
+    const Json r = ok("animation.pose", {{"entity", "hero"}});
+    EXPECT_EQ(r["truncated"], true);
+    ASSERT_EQ(r["skins"].size(), 3U);
+    EXPECT_FALSE(r["skins"][0].contains("truncated"));
+    EXPECT_EQ(r["skins"][1]["joints"].size(), 4000U);
+    EXPECT_FALSE(r["skins"][1].contains("truncated"));
+    EXPECT_EQ(r["skins"][2]["joints"].size(), 92U);
+    EXPECT_EQ(r["skins"][2]["truncated"], true);
+    EXPECT_EQ(r["skins"][2]["joint_count"], 10);
+    // The cut skin is whole when asked for on its own.
+    const Json late = ok("animation.pose", {{"entity", "late"}});
+    EXPECT_FALSE(late.contains("truncated"));
+    EXPECT_EQ(late["skins"][0]["joints"].size(), 10U);
+}
+
+// Root joints in local space are relative to the model frame: the skin
+// entity's world times its load-time armature offset.
+TEST_F(AnimationPose, LocalRootsIncludeTheArmatureOffset) {
+    reg().get<s::SkinnedMesh>(skin).root_transform = glm::translate(glm::mat4(1.0F), glm::vec3(0.0F, 0.0F, 2.0F));
+    s::animation_system(reg(), 1.0F / 60.0F);
+    const Json world = ok("animation.pose", {{"entity", "hero"}, {"joints", {"Hips"}}});
+    expect_vec3(world["skins"][0]["joints"][0]["position"], {5.0F, 1.0F, 2.0F});
+    const Json local = ok("animation.pose", {{"entity", "hero"}, {"joints", {"Hips"}}, {"space", "local"}});
+    expect_vec3(local["skins"][0]["joints"][0]["position"], {0.0F, 1.0F, 0.0F});
 }
 
 } // namespace

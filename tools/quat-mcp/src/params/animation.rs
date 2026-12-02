@@ -11,7 +11,7 @@ use super::EntityRef;
 pub enum PoseSpace {
     /// World space (default).
     World,
-    /// Relative to the parent joint (root joints: to the skinned entity).
+    /// Relative to the parent joint (root joints: to the model's frame).
     Local,
 }
 
@@ -22,8 +22,9 @@ pub struct AnimationPoseParams {
     /// integer id (preferred) or exact unique name. Every skinned mesh in its
     /// subtree is reported.
     pub entity: EntityRef,
-    /// Only these joints, by name (up to 256). Omit for all.
+    /// Only these joints, by name (up to 256; repeats count once). Omit for all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 256))]
     pub joints: Option<Vec<String>>,
     /// "world" (default) or "local".
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,5 +50,13 @@ mod tests {
             serde_json::from_value::<AnimationPoseParams>(json!({"entity": 1, "space": "bone"}))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn schema_bounds_the_joint_list() {
+        let schema = serde_json::to_value(schemars::schema_for!(AnimationPoseParams)).unwrap();
+        let joints = &schema["properties"]["joints"];
+        assert_eq!(joints["minItems"], 1, "{joints}");
+        assert_eq!(joints["maxItems"], 256, "{joints}");
     }
 }
