@@ -65,6 +65,14 @@ std::expected<ProjectPath, Error> resolve_project_path(const fs::path& root,
     return out;
 }
 
+fs::path root_if_inside(const fs::path& root, const fs::path& file) {
+    if (root.empty()) return {};
+    std::error_code ec;
+    const fs::path abs = fs::absolute(file, ec);
+    if (ec) return {};
+    return resolve_project_path(root, path_to_utf8(abs)) ? root : fs::path();
+}
+
 fs::path relative_inside(const fs::path& root, const fs::path& path) {
     std::error_code ec;
     const fs::path abs_root = fs::absolute(root, ec).lexically_normal();

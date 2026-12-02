@@ -171,6 +171,40 @@ TEST(GpuSceneIoConfine, AssetPathsOutsideTheProjectAreRefusedPerEntity) {
     }
 }
 
+// A glTF inside the project whose own buffer URI escapes it fails to load:
+// only the entities using it lose their mesh, and the scene still loads.
+TEST(GpuSceneIoConfine, AGltfWhoseOwnFilesEscapeCostsOnlyItsEntities) {
+    QUAT_REQUIRE_GPU(g);
+    quat::test::TempDir project("scene-confine-inner");
+    fs::create_directories(project.path() / "assets" / "models");
+    std::ofstream(project.path() / "assets" / "models" / "bad.gltf")
+        << R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"../../../outside.bin"}],)"
+        << R"("meshes":[],"nodes":[{"name":"N"}],"scenes":[{"nodes":[0]}],"scene":0})";
+    const fs::path file = project.path() / "scene.json";
+    std::ofstream(file) << R"({"entities": [
+        {"name": "Bad", "mesh": {"gltf": "assets/models/bad.gltf", "mesh_key": "assets/models/bad.gltf#mesh0.prim0"},
+         "model_node": {"gltf": "assets/models/bad.gltf", "node": 0}},
+        {"name": "Keep", "transform": {"position": [1, 2, 3]}}]})";
+    engine::asset::AssetManager assets;
+    s::Scene scene;
+    std::vector<std::string> warnings;
+    ASSERT_OK(s::load_scene(scene, file, g->allocator, g->transfer, assets,
+                            {.project_root = project.path(), .warnings = &warnings}));
+    auto& r = scene.registry();
+    std::size_t names = 0;
+    for (auto [e, n] : r.view<s::Name>().each()) {
+        ++names;
+        EXPECT_FALSE(r.all_of<s::MeshSource>(e)) << n.value;
+        EXPECT_FALSE(r.all_of<s::ModelNode>(e)) << n.value;
+    }
+    EXPECT_EQ(names, 2U) << "both entities load";
+    ASSERT_EQ(warnings.size(), 2U);
+    for (const std::string& w : warnings) {
+        EXPECT_TRUE(contains(w, "entities[0] 'Bad'")) << w;
+        EXPECT_TRUE(contains(w, "glTF buffers[0] uri '../../../outside.bin'")) << w;
+    }
+}
+
 TEST(GpuSceneIoConfine, AProjectRootIsRequired) {
     QUAT_REQUIRE_GPU(g);
     quat::test::TempDir project("scene-confine-root");

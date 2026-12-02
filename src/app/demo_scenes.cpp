@@ -13,6 +13,7 @@
 #include "engine/renderer/photometry.hpp"
 #include "engine/asset/asset_manager.hpp"
 #include "engine/core/env.hpp"
+#include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
@@ -192,10 +193,14 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
             select_named_camera(scene);
         }
     } else if (const auto gltf_path = engine::core::env_path("QUAT_GLTF")) {
-        // Its external files may come from anywhere in the project (#363).
+        // A project file's external files may come from anywhere in the
+        // project; a model elsewhere on disk (an operator's choice, e.g. a
+        // sample-models checkout) keeps the default rule: its game project,
+        // else its own folder (#363).
         auto roots = engine::scene::GltfLoader::instantiate(
-            *gltf_path, engine::core::path_to_generic_utf8(*gltf_path), project_root, allocator,
-            setup_transfer, assets, scene);
+            *gltf_path, engine::core::path_to_generic_utf8(*gltf_path),
+            engine::core::root_if_inside(project_root, *gltf_path), allocator, setup_transfer,
+            assets, scene);
         if (!roots) {
             std::fprintf(stderr, "[fatal] glTF instantiate failed: %s\n",
                          roots.error().message.c_str());

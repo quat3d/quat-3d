@@ -38,6 +38,13 @@ struct ProjectPath {
 [[nodiscard]] std::expected<ProjectPath, Error>
 resolve_project_path(const std::filesystem::path& root, std::string_view written);
 
+// `root` when `file` (absolute, or relative to the working directory) lies
+// inside it, symlinks resolved; else an empty path. For a file an operator
+// named directly (QUAT_GLTF): confine what it references to the project when
+// it is a project file, and to the default rule for that file otherwise.
+[[nodiscard]] std::filesystem::path root_if_inside(const std::filesystem::path& root,
+                                                   const std::filesystem::path& file);
+
 // The path of `path` relative to `root` when it lies inside it (both made
 // absolute and normalised; lexical, no filesystem access), else empty.
 [[nodiscard]] std::filesystem::path relative_inside(const std::filesystem::path& root,

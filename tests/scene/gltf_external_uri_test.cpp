@@ -15,6 +15,7 @@
 #include <fastgltf/types.hpp>
 #include <gtest/gtest.h>
 
+#include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "scene/gltf/gltf_io.hpp"
 #include "support/expect_ok.hpp"
@@ -140,6 +141,24 @@ TEST_F(GltfExternalUri, TheEnclosingGameProjectIsTheDefaultRoot) {
     auto out = parse(gltf_with(outside_rel()));
     ASSERT_ERR(out);
     EXPECT_TRUE(contains(out.error().message, "game.json")) << out.error().message;
+}
+
+// QUAT_GLTF: a model the operator names outside the project (a sample-models
+// checkout) still loads its own sibling files: root_if_inside() gives no
+// project root, so the default rule (its own folder) applies.
+TEST_F(GltfExternalUri, AnOperatorModelOutsideTheProjectLoadsItsOwnFiles) {
+    write(outside.path() / "model.bin");
+    const fs::path gltf = outside.path() / "model.gltf";
+    std::ofstream(gltf) << gltf_with("model.bin");
+    const fs::path root = engine::core::root_if_inside(project.path(), gltf);
+    EXPECT_TRUE(root.empty());
+    auto data = fastgltf::GltfDataBuffer::FromPath(gltf);
+    ASSERT_EQ(data.error(), fastgltf::Error::None);
+    EXPECT_OK(gd::parse_gltf(data.get(), outside.path(), nullptr, root));
+    // Inside the project it is the project root (siblings anywhere in it).
+    EXPECT_EQ(engine::core::root_if_inside(project.path(),
+                                           project.path() / "models" / "crate" / "crate.gltf"),
+              project.path());
 }
 
 TEST_F(GltfExternalUri, SymlinksPointingOutAreRefused) {

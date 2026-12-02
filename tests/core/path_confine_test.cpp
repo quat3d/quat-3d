@@ -96,6 +96,16 @@ TEST(PathConfine, SymlinkEscapesAreRefused) {
     EXPECT_EQ(via_real->relative, fs::path("assets") / "real.glb");
 }
 
+TEST(PathConfine, RootIfInside) {
+    quat::test::TempProject root("quat_root_if");
+    quat::test::TempProject other("quat_root_if_other");
+    EXPECT_EQ(engine::core::root_if_inside(root.path(), root.path() / "models" / "a.gltf"),
+              root.path());
+    EXPECT_TRUE(engine::core::root_if_inside(root.path(), other.path() / "a.gltf").empty());
+    EXPECT_TRUE(engine::core::root_if_inside(root.path(), root.path() / ".." / "a.gltf").empty());
+    EXPECT_TRUE(engine::core::root_if_inside({}, root.path() / "a.gltf").empty());
+}
+
 TEST(PathConfine, RelativeInside) {
     const fs::path root = fs::absolute("project");
     EXPECT_EQ(relative_inside(root, root / "assets" / "a.glb"), fs::path("assets") / "a.glb");

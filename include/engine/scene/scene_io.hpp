@@ -68,8 +68,10 @@ struct SceneLoadOptions {
     // fails the load).
     SceneEnvironment* environment = nullptr;
     // Receives one message per reference the load refused but loaded around
-    // (also printed): an asset path outside the project leaves its entity
-    // without that mesh / model node, naming the entity and the field.
+    // (also printed): an asset path outside the project, or a glTF that fails
+    // to load (its own buffer / image URIs escaping, a broken file), leaves
+    // each entity using it without that mesh / model node, naming the entity
+    // and the field.
     std::vector<std::string>* warnings = nullptr;
 };
 
