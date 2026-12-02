@@ -50,6 +50,11 @@ TWILIGHT_MIN_PEAK = 245.0  # ...--min-glow-peak
 TWILIGHT_MIN_HALO = 1.10   # ...--min-halo
 TWILIGHT_MAX_GLARE = 0.40  # ...--max-glare
 CINEMATIC_MIN_MEAN = 100.0  # tests/looks/cinematic.json (was --min-mean-luma)
+OVERCAST_MAX_BLUE = 0.10    # ci-screenshots.sh CAPTURE_CHECKS[clouds-overcast] --max-blue-sky-share
+NIGHT_MIN_SKY_LOW = 4.0     # ci-screenshots.sh CAPTURE_CHECKS[night] --min-sky-low-luma
+CUMULUS_MIN_FORM = 4.7      # ci-screenshots.sh CAPTURE_CHECKS[clouds-cumulus] --min-cloud-form
+CLEAR_MIN_FORM = 4.0        # ci-screenshots.sh CAPTURE_CHECKS[clouds-clear] --min-cloud-form
+SUNSET_MIN_FORM = 1.4       # ci-screenshots.sh CAPTURE_CHECKS[clouds-sunset] --min-cloud-form
 
 LOOKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "looks")
 
@@ -113,6 +118,104 @@ def night(data):
 def twilight(data):
     return check_capture.check(WIDTH, HEIGHT, data, False, max_ground_luma=TWILIGHT_MAX_GROUND,
                                max_clipped=0.02)
+
+
+def sky_frame(sky_rgb, cloud_rgb, cloud_share, seed=3):
+    """RGB bytes: a sky of `sky_rgb` over the top 55 % of the rows with
+    `cloud_share` of its pixels (at random) `cloud_rgb`, a grey ground below."""
+    rng = random.Random(seed)
+    data = bytearray()
+    for y in range(HEIGHT):
+        for _ in range(WIDTH):
+            if y < HEIGHT * 0.55:
+                data += bytes(cloud_rgb if rng.random() < cloud_share else sky_rgb)
+            else:
+                data += bytes((90, 90, 90))
+    return bytes(data)
+
+
+class SkyGuards(unittest.TestCase):
+    # #343: clouds-overcast measured 32 % (master daa7bfbe) and 23 %
+    # (33e63410) open blue sky in the top 40 % of the rows; night's clouds
+    # rendered black at 33e63410 (2nd-percentile sky luma 1.0; master 9.9).
+    def overcast(self, data):
+        return check_capture.check(WIDTH, HEIGHT, data, False,
+                                   max_blue_sky_share=OVERCAST_MAX_BLUE)
+
+    def night_sky(self, data):
+        return check_capture.check(WIDTH, HEIGHT, data, False,
+                                   min_sky_low_luma=NIGHT_MIN_SKY_LOW)
+
+    def test_rejects_an_overcast_with_a_third_blue_sky(self):
+        self.assertIsNotNone(self.overcast(sky_frame((70, 110, 200), (180, 180, 185), 0.68)))
+
+    def test_accepts_a_closed_grey_deck(self):
+        self.assertIsNone(self.overcast(sky_frame((70, 110, 200), (160, 162, 170), 0.97)))
+
+    def test_rejects_black_clouds_in_the_night_sky(self):
+        self.assertIsNotNone(self.night_sky(sky_frame((60, 60, 64), (1, 1, 1), 0.2)))
+
+    def test_accepts_dim_clouds_in_the_night_sky(self):
+        self.assertIsNone(self.night_sky(sky_frame((60, 60, 64), (12, 12, 13), 0.2)))
+
+
+def cumulus_frame(shade_depth, scale=1, seed=4):
+    """RGB bytes (WIDTH*scale x HEIGHT*scale): a blue sky with round grey-white
+    clouds whose luma falls from 240 at the top to 240 - shade_depth at the
+    base (self-shadowed form), over a ground."""
+    rng = random.Random(seed)
+    w, h = WIDTH * scale, HEIGHT * scale
+    clouds = [(rng.uniform(0.1, 0.9) * w, rng.uniform(0.15, 0.45) * h,
+               rng.uniform(0.04, 0.06) * w) for _ in range(16)]
+    data = bytearray()
+    for y in range(h):
+        for x in range(w):
+            if y > 0.62 * h:
+                data += bytes((90, 110, 60))
+                continue
+            v = None
+            for cx, cy, r in clouds:
+                dx, dy = x - cx, y - cy
+                if dx * dx + dy * dy < r * r:
+                    v = int(240 - shade_depth * (dy + r) / (2 * r))
+                    break
+            data += bytes((v, v, v + 3)) if v is not None else bytes((70, 110, 200))
+    return w, h, bytes(data)
+
+
+class CloudFormGuard(unittest.TestCase):
+    # #316 review: master's clouds-cumulus 5.21, the flat bc316292 3.92.
+    def form(self, frame):
+        w, h, data = frame
+        return check_capture.check(w, h, data, False, min_cloud_form=CUMULUS_MIN_FORM)
+
+    def test_rejects_flat_clouds(self):
+        self.assertIsNotNone(self.form(cumulus_frame(30)))
+
+    def test_accepts_shaded_clouds(self):
+        self.assertIsNone(self.form(cumulus_frame(125)))
+
+    def test_is_measured_at_the_reference_width(self):
+        # A 1280-wide capture of the same scene measures as the 640-wide one.
+        w1, h1, d1 = cumulus_frame(125)
+        w2, h2, d2 = cumulus_frame(125, scale=2)
+        f1, _ = check_capture.cloud_form(w1, h1, d1)
+        f2, _ = check_capture.cloud_form(w2, h2, d2)
+        self.assertAlmostEqual(f1, f2, delta=0.15 * f1)
+
+    def test_ci_script_guards_the_cloud_scenes(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                              "scripts", "ci-screenshots.sh")
+        with open(script, encoding="utf-8") as f:
+            text = f.read()
+        for scene, floor in (("clouds-cumulus", CUMULUS_MIN_FORM),
+                             ("clouds-clear", CLEAR_MIN_FORM),
+                             ("clouds-sunset", SUNSET_MIN_FORM)):
+            self.assertIn(f'[{scene}]="--min-cloud-form {floor}"', text)
+
+    def test_rejects_a_frame_without_clouds(self):
+        self.assertIsNotNone(self.form(cumulus_frame(110, seed=4)[:2] + (bytes(
+            (70, 110, 200)) * (WIDTH * HEIGHT),)))
 
 
 class NightGuard(unittest.TestCase):
@@ -336,10 +439,19 @@ class SnowCapGuard(unittest.TestCase):
 WATER_REGION = [0.0, 0.80, 0.36, 0.98, 0.25]  # ci-screenshots.sh's season-spring
 
 
-def hollow(water_share, seed=7, holes=0.0):
+# Sky-reflecting water and the sky above it, under a blue sky and under an
+# overcast deck (#316: season-spring's puddle at fa0d3244 is warm grey).
+BLUE_WATER = ((196, 206, 222), (120, 140, 168))
+BLUE_SKY = (149, 179, 209)
+GREY_WATER = ((166, 165, 150), (142, 141, 130))
+GREY_SKY = (224, 224, 220)
+
+
+def hollow(water_share, seed=7, holes=0.0, water=BLUE_WATER, sky=BLUE_SKY,
+           ground=((52, 78, 30), (96, 110, 60))):
     """A frame whose WATER_REGION holds `water_share` sky-reflecting puddle
-    pixels among grass, under a sky; `holes` of the region's pixels are black
-    specks in open water."""
+    pixels (`water`) among `ground` (grass by default), under `sky`; `holes`
+    of the region's pixels are black specks in open water."""
     rng = random.Random(seed)
     x0, y0 = int(WATER_REGION[0] * WIDTH), int(WATER_REGION[1] * HEIGHT)
     x1, y1 = int(WATER_REGION[2] * WIDTH), int(WATER_REGION[3] * HEIGHT)
@@ -347,13 +459,13 @@ def hollow(water_share, seed=7, holes=0.0):
     for y in range(HEIGHT):
         for x in range(WIDTH):
             if x0 <= x < x1 and y0 <= y < y1 and rng.random() < water_share:
-                px = (196, 206, 222) if rng.random() < 0.7 else (120, 140, 168)  # sky in the water
+                px = water[0] if rng.random() < 0.7 else water[1]  # sky in the water
                 if rng.random() < holes / max(water_share, 1e-6):
                     px = (10, 8, 7)  # the specular punched out
             elif y < HEIGHT // 3:
-                px = (149, 179, 209)  # sky
+                px = sky
             else:
-                px = (52, 78, 30) if rng.random() < 0.6 else (96, 110, 60)  # grass
+                px = ground[0] if rng.random() < 0.6 else ground[1]
             data += bytes(px)
     return bytes(data)
 
@@ -386,6 +498,22 @@ class StandingWaterGuard(unittest.TestCase):
         reason = self.water(hollow(0.0))
         self.assertIsNotNone(reason)
         self.assertIn("no puddle", reason)
+
+    def test_accepts_a_puddle_under_an_overcast_sky(self):
+        # #316's B1: the overcast deck's reflection is grey, not blue.
+        self.assertIsNone(self.water(hollow(0.6, water=GREY_WATER, sky=GREY_SKY)))
+
+    def test_rejects_dry_ground_under_an_overcast_sky(self):
+        # Grass and bare soil under the same grey sky: no puddle.
+        soil = ((52, 78, 30), (118, 98, 72))
+        reason = self.water(hollow(0.0, sky=GREY_SKY, ground=soil))
+        self.assertIsNotNone(reason)
+        self.assertIn("no puddle", reason)
+
+    def test_dull_grey_is_not_water(self):
+        # Neutral but dark (wet soil, shade): not a reflection.
+        data = bytes((92, 90, 86)) * (WIDTH * HEIGHT)
+        self.assertIsNotNone(self.water(data))
 
     def test_dark_blue_shade_is_not_water(self):
         # Blue-ish but dark (deep shade) does not count.

@@ -24,6 +24,17 @@ struct MeshAsset {
     // Skinned meshes only: per-vertex joints/weights (SkinVertex), parallel to the
     // vertex buffer. The skinning compute pass reads vertex_buffer + skin_buffer.
     rhi::GpuBuffer skin_buffer;
+    // Morph targets (glTF 2.0 3.7.2.2): `morph_target_count` targets, their
+    // non-zero vertex deltas grouped by vertex. Vertex v's deltas are
+    // morph_deltas[morph_offsets[v] .. morph_offsets[v + 1]) (vertex_count + 1
+    // offsets). The morph compute pass reads both through device addresses.
+    rhi::GpuBuffer      morph_offsets;
+    rhi::GpuBuffer      morph_deltas;
+    std::uint32_t       morph_target_count = 0;
+    std::uint32_t       morph_delta_count = 0;
+    // Per target, the box of its POSITION deltas: a weighted sum of them
+    // bounds the morphed mesh (morphed_bounds).
+    std::vector<Aabb>   morph_target_bounds;
     std::uint32_t  vertex_count = 0;
     std::uint32_t  index_count  = 0;
     Aabb           bounds{};
@@ -45,6 +56,9 @@ struct MeshAsset {
     }
     [[nodiscard]] bool skinned() const noexcept {
         return skin_buffer.handle() != VK_NULL_HANDLE;
+    }
+    [[nodiscard]] bool morphed() const noexcept {
+        return morph_target_count > 0 && morph_deltas.handle() != VK_NULL_HANDLE;
     }
 
     // The index range of `submesh` at level `lod` (clamped to the coarsest

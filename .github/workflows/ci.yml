@@ -1049,9 +1049,12 @@ jobs:
         run: bash scripts/ci-sccache-stats.sh
 
       # -V + GTEST_BRIEF: per-binary summary (passed / skipped counts) in the log.
+      # QUAT_TEST_PROGRESS: each test's name on stderr as it starts, so a crash
+      # names its test; a hang is ended by the per-test watchdog (#361).
       - name: Tests (CPU)
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_PROGRESS: 1
         run: ctest --test-dir build/windows-release -R '^engine_tests_cpu$' -V --timeout 900
 
       # Under the SDK's validation layer (registered by setup-build),
@@ -1060,8 +1063,13 @@ jobs:
       # subset on Linux's lavapipe.
       - name: Tests (GPU on lavapipe, validation layer)
         if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
+        # QUAT_TEST_TIMEOUT: per-test watchdog limit (#361). On master
+        # (job 143028601995) this step's stderr was silent for at most 342 s,
+        # which bounds any single GPU test here; 700 s is over twice that.
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_PROGRESS: 1
+          QUAT_TEST_TIMEOUT: 700
           QUAT_VALIDATION: 1
         run: |
           vulkaninfoSDK --summary
@@ -1152,6 +1160,7 @@ jobs:
       - name: Tests (CPU)
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_PROGRESS: 1 # names each test on stderr (#361)
         run: ctest --test-dir build/macos-release -R '^engine_tests_cpu$' -V --timeout 900
 
       # Engine SDK (P8): install into a fresh prefix, then build and test
@@ -1244,6 +1253,7 @@ jobs:
         continue-on-error: true
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_TIMEOUT: 700 # as the Windows GPU step (#361)
           MVK_DEBUG_REQUESTED: ${{ inputs.mvk_debug }}
         run: |
           prefix="$(brew --prefix molten-vk)"
@@ -1306,6 +1316,7 @@ jobs:
         continue-on-error: true
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_TIMEOUT: 700 # as the Windows GPU step (#361)
           BREW_TAG: ${{ steps.mvk.outputs.brew }}
           LATEST_TAG: ${{ steps.mvk.outputs.latest }}
         run: |

@@ -127,6 +127,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float trans = ray.trans;
     float depth_sum = ray.depth_sum;
     float weight_sum = ray.weight_sum;
+    float air_sun = ray.air_sun;
     // Cirrus behind the cumulus layer (never in front of an opaque surface
     // nearer than the layer).
     if (limit > 1.0e8 && trans > 0.005) {
@@ -148,9 +149,10 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     if (weight_sum > 1e-4) {
         // Aerial perspective in front of the clouds (Hillaire 2020): their
         // light is attenuated by the air and the air's own in-scattering
-        // replaces the sky they hide.
+        // replaces the sky they hide. Under the layer that air is in its
+        // shadow (CloudRay::air_sun, #246).
         float4 ap = sample_aerial_perspective(g_ap, g_lut_sampler, uv, depth);
-        lum = lum * ap.a + ap.rgb * (1.0 - trans);
+        lum = lum * ap.a + ap.rgb * ((1.0 - trans) * air_sun);
     }
     g_cloud[coord] = float4(lum, trans);
     g_cloud_depth[coord] = float2(depth, min(limit, CLOUD_SKY_LIMIT_KM));

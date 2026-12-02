@@ -14,7 +14,8 @@
 //
 // Keys are opaque 64-bit ids chosen by the caller (the app uses the entt
 // entity id, which includes its version, so a recycled id never inherits a
-// stale transform). Transforms and palettes live in separate key spaces.
+// stale transform). Transforms, palettes and morph weights live in separate
+// key spaces.
 // CPU-only (one per view, shared by the frames in flight).
 
 #include <cstdint>
@@ -43,6 +44,11 @@ public:
     [[nodiscard]] std::span<const glm::mat4> advance_palette(std::uint64_t key,
                                                              std::span<const glm::mat4> current);
 
+    // Morph-target weights (#302), as advance_palette: `current` itself when
+    // the key has no previous weights of the same count.
+    [[nodiscard]] std::span<const float> advance_weights(std::uint64_t key,
+                                                         std::span<const float> current);
+
     [[nodiscard]] std::size_t tracked_transforms() const { return current_.size(); }
     [[nodiscard]] std::size_t tracked_palettes() const { return current_palettes_.size(); }
 
@@ -51,6 +57,8 @@ private:
     std::unordered_map<std::uint64_t, glm::mat4>              current_;
     std::unordered_map<std::uint64_t, std::vector<glm::mat4>> previous_palettes_;
     std::unordered_map<std::uint64_t, std::vector<glm::mat4>> current_palettes_;
+    std::unordered_map<std::uint64_t, std::vector<float>>     previous_weights_;
+    std::unordered_map<std::uint64_t, std::vector<float>>     current_weights_;
 };
 
 // The temporal state of one view, shared by the frames in flight: the object

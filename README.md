@@ -138,6 +138,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Node animation: one animator per model plays its clips on skins, rigid
   parts and animated nodes alike, so props parented under a bone follow it;
   LINEAR, STEP and CUBICSPLINE keys
+- Morph targets (blend shapes): faces, wing folds and other shape keys are
+  blended on the GPU before skinning, from clips' weights channels or set by
+  hand (`morph_weights` in the editor, Lua, the remote API and MCP)
 - Blending between clips, additive layers, and a state machine
 - Inertialized transitions (Gears of War style): switching clips evaluates
   only the new clip while the old pose's offset decays smoothly; crossfades

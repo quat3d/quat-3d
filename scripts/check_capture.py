@@ -94,6 +94,13 @@ HORIZON_COLUMNS = 48      # ...in this many columns across the frame
 GLOW_CORE_DROP = 25       # --glow-box: the emitter is the pixels this close to the peak
 REFERENCE_WIDTH = 640.0   # --glow-box ring radii are in pixels at this width
 GLARE_LEVEL = 200         # --max-glare: a glow-box pixel at least this bright is glare
+SKY_SHARE = 0.4           # --max-blue-sky-share / --min-sky-low-luma: the top share of the rows
+BLUE_SKY_MIN = 60         # ...a pixel whose blue exceeds its red by this is open blue sky
+SKY_LOW_PERCENTILE = 2.0  # --min-sky-low-luma: this percentile of the sky rows' luma
+CLOUD_ROWS = 0.6          # --min-cloud-form: the top share of the rows searched for clouds
+CLOUD_MIN_LUMA = 110      # ...a cloud pixel is at least this bright
+CLOUD_MAX_CHROMA = 40     # ...and this grey (max - min channel)
+CLOUD_WINDOW = 9          # ...interior: a cloud pixel whose whole window is cloud
 SLOW_SHARE = 0.8          # --results: an ok row using this share of its timeout warns
 
 
@@ -241,11 +248,20 @@ def glare_share(width, height, data, box):
 NEAR_WHITE_MIN = 185      # brightest channel (8-bit, display-referred)
 NEAR_WHITE_FLAT = 0.78    # darkest channel at least this share of the brightest
 NEAR_WHITE_MAX_BLUE = 25  # blue above red by at most this much (sky is bluer)
-# Still water reflecting the sky (--standing-water): blue >= green and the
-# brightest channel at least this. Measured on season-spring's hollow
-# (issue #255): 66% with the puddle (R14.1), 0% under the grass on master
-# 8b4a1510; season-summer's dry hollow 0%.
+# Still water reflecting the sky (--standing-water): a blue sky's reflection
+# (blue >= green, brightest channel >= WATER_MIN) or an overcast one (chroma
+# <= WATER_GREY_CHROMA, brightest channel >= WATER_GREY_MIN), never greener
+# than max(red, blue) + WATER_MAX_GREEN (grass). Measured on season-spring's
+# hollow: 66% with the puddle (R14.1), 0% under the grass on master 8b4a1510
+# (issue #255); under #316's overcast deck the blue rule alone saw 1.7%, the
+# grey one 76% (fa0d3244; master 820f743a's blue-sky puddle 79.5%);
+# season-summer's dry hollow 0%. Colour cannot tell grey water from snow
+# under an overcast sky (season-winter scores 64%), so the check only proves
+# the puddle against grass and soil.
 WATER_MIN = 90
+WATER_GREY_MIN = 110
+WATER_GREY_CHROMA = 20
+WATER_MAX_GREEN = 4
 # A hole in the water (--standing-water): a pixel whose brightest channel is
 # below WATER_HOLE_MAX while the four pixels WATER_HOLE_RING away average at
 # least WATER_HOLE_RING_MIN (bright water around a black speckle; grass
@@ -287,10 +303,97 @@ def near_white_share(width, height, data, region):
     return hits / total if total else 0.0
 
 
+def sky_rows(width, height):
+    """Byte offsets of the pixels of the top SKY_SHARE of the rows."""
+    return range(0, max(1, int(height * SKY_SHARE)) * width * 3, 3)
+
+
+def blue_sky_share(width, height, data):
+    """Share of the sky rows' pixels that are open blue sky (see
+    --max-blue-sky-share)."""
+    rows = sky_rows(width, height)
+    blue = sum(1 for i in rows if data[i + 2] - data[i] > BLUE_SKY_MIN)
+    return blue / len(rows)
+
+
+def sky_low_luma(width, height, data):
+    """The SKY_LOW_PERCENTILE-th percentile of the sky rows' luma (see
+    --min-sky-low-luma)."""
+    lumas = sorted(pixel_luma(data, i) for i in sky_rows(width, height))
+    return lumas[min(len(lumas) - 1, int(len(lumas) * SKY_LOW_PERCENTILE / 100.0))]
+
+
+def box_downsample(width, height, data, factor):
+    """The RGB frame averaged over factor x factor blocks."""
+    w, h = width // factor, height // factor
+    out = bytearray(w * h * 3)
+    n = factor * factor
+    for y in range(h):
+        for x in range(w):
+            for c in range(3):
+                total = 0
+                for dy in range(factor):
+                    row = ((y * factor + dy) * width + x * factor) * 3 + c
+                    for dx in range(factor):
+                        total += data[row + 3 * dx]
+                out[(y * w + x) * 3 + c] = (total + n // 2) // n
+    return w, h, bytes(out)
+
+
+def cloud_form(width, height, data):
+    """Mean luma standard deviation over the CLOUD_WINDOW^2 windows lying
+    wholly inside clouds in the top CLOUD_ROWS of the frame: the clouds'
+    self-shadowed form (see --min-cloud-form). Measured on the frame box-
+    downsampled to about REFERENCE_WIDTH (as ci-screenshots.sh publishes
+    1280-wide captures), so the window covers the same share of the view
+    whatever the capture size. Returns (form, windows)."""
+    factor = max(1, int(round(width / REFERENCE_WIDTH)))
+    if factor > 1:
+        width, height, data = box_downsample(width, height, data, factor)
+    rows = max(1, int(height * CLOUD_ROWS))
+    w1 = width + 1
+    # Integral images of the cloud mask, luma and luma^2.
+    mask = [0] * (w1 * (rows + 1))
+    sum1 = [0.0] * (w1 * (rows + 1))
+    sum2 = [0.0] * (w1 * (rows + 1))
+    for y in range(rows):
+        m_row = s_row = q_row = 0.0
+        for x in range(width):
+            i = 3 * (y * width + x)
+            r, g, b = data[i], data[i + 1], data[i + 2]
+            luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            cloud = luma >= CLOUD_MIN_LUMA and max(r, g, b) - min(r, g, b) <= CLOUD_MAX_CHROMA
+            m_row += 1 if cloud else 0
+            s_row += luma
+            q_row += luma * luma
+            k = (y + 1) * w1 + x + 1
+            mask[k] = mask[k - w1] + m_row
+            sum1[k] = sum1[k - w1] + s_row
+            sum2[k] = sum2[k - w1] + q_row
+
+    def box(table, x0, y0, x1, y1):
+        return (table[y1 * w1 + x1] - table[y0 * w1 + x1] - table[y1 * w1 + x0]
+                + table[y0 * w1 + x0])
+
+    n = CLOUD_WINDOW * CLOUD_WINDOW
+    total = 0.0
+    windows = 0
+    for y0 in range(0, rows - CLOUD_WINDOW + 1, 2):
+        for x0 in range(0, width - CLOUD_WINDOW + 1, 2):
+            x1, y1 = x0 + CLOUD_WINDOW, y0 + CLOUD_WINDOW
+            if box(mask, x0, y0, x1, y1) < n:
+                continue
+            mean = box(sum1, x0, y0, x1, y1) / n
+            var = max(box(sum2, x0, y0, x1, y1) / n - mean * mean, 0.0)
+            total += var ** 0.5
+            windows += 1
+    return (total / windows if windows else 0.0), windows
+
+
 def standing_water_share(width, height, data, region):
     """Share of the region's pixels that look like still water reflecting the
-    sky: blue at least green and not dark (grass and wet soil are greener or
-    darker)."""
+    sky, blue or overcast (see WATER_MIN): grass is greener, wet soil darker
+    or browner."""
     x0, y0, x1, y1 = (int(region[0] * width), int(region[1] * height),
                       int(region[2] * width), int(region[3] * height))
     hits = total = 0
@@ -299,7 +402,10 @@ def standing_water_share(width, height, data, region):
         for x in range(x0, x1):
             r, g, b = data[row + 3 * x], data[row + 3 * x + 1], data[row + 3 * x + 2]
             total += 1
-            if b >= g and max(r, g, b) >= WATER_MIN:
+            hi = max(r, g, b)
+            blue = b >= g and hi >= WATER_MIN
+            grey = hi - min(r, g, b) <= WATER_GREY_CHROMA and hi >= WATER_GREY_MIN
+            if (blue or grey) and g <= max(r, b) + WATER_MAX_GREEN:
                 hits += 1
     return hits / total if total else 0.0
 
@@ -333,7 +439,8 @@ def water_hole_share(width, height, data, region):
 def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
           max_ground_luma=None, glow_box=None, min_glow_peak=None, min_halo=None,
           min_mean_luma=None, max_mean_luma=None, max_glare=None, near_white=None,
-          max_horizon_step=None, standing_water=None):
+          max_horizon_step=None, max_blue_sky_share=None, min_sky_low_luma=None,
+          min_cloud_form=None, standing_water=None):
     area, box = largest_black_rectangle(width, height, data)
     if area > MAX_BLACK_SHARE * width * height:
         x0, y0, x1, y1 = box
@@ -380,6 +487,23 @@ def check(width, height, data, editor, min_ground_luma=None, max_clipped=None,
         if step > max_horizon_step:
             return (f"the sky just above the horizon brightens by {step:.1f} luma levels "
                     f"(> {max_horizon_step:g}): a band over the horizon")
+    if max_blue_sky_share is not None:
+        share = blue_sky_share(width, height, data)
+        if share > max_blue_sky_share:
+            return (f"{100.0 * share:.1f}% of the top {int(SKY_SHARE * 100)}% of the rows is "
+                    f"open blue sky (> {100.0 * max_blue_sky_share:g}%): the deck is not closed")
+    if min_sky_low_luma is not None:
+        luma = sky_low_luma(width, height, data)
+        if luma < min_sky_low_luma:
+            return (f"the darkest {SKY_LOW_PERCENTILE:g}% of the top {int(SKY_SHARE * 100)}% "
+                    f"of the rows reach luma {luma:.1f} (< {min_sky_low_luma:g}): "
+                    "black holes in the sky (unlit clouds?)")
+    if min_cloud_form is not None:
+        form, windows = cloud_form(width, height, data)
+        if windows == 0 or form < min_cloud_form:
+            return (f"the clouds' interior luma varies by {form:.2f} on average over "
+                    f"{CLOUD_WINDOW}x{CLOUD_WINDOW} windows ({windows} windows; < "
+                    f"{min_cloud_form:g}): flat clouds without self-shadowed form")
     if near_white is not None:
         share = near_white_share(width, height, data, near_white)
         if share < near_white[4]:
@@ -491,6 +615,15 @@ def main():
                         help="at most this fraction of the pixels may be clipped to white")
     parser.add_argument("--max-horizon-step", type=float, default=None,
                         help="the sky above the land's far edge may brighten by at most this")
+    parser.add_argument("--max-blue-sky-share", type=float, default=None,
+                        help="fail if more than this share of the top rows is open blue sky "
+                             "(blue - red > 60): an overcast row")
+    parser.add_argument("--min-sky-low-luma", type=float, default=None,
+                        help="fail if the 2nd-percentile luma of the top rows is below this: "
+                             "black (unlit) clouds in a night sky")
+    parser.add_argument("--min-cloud-form", type=float, default=None,
+                        help="fail if the clouds' mean interior 9x9 luma std (their "
+                             "self-shadowed form) is below this: flat clouds")
     parser.add_argument("--near-white", type=parse_region, metavar="X0,Y0,X1,Y1,SHARE",
                         help="region (fractions) that must hold at least SHARE near-white pixels")
     parser.add_argument("--standing-water", type=parse_region, metavar="X0,Y0,X1,Y1,SHARE",
@@ -518,7 +651,8 @@ def main():
     reason = check(width, height, data, args.editor, args.min_ground_luma, args.max_clipped,
                    args.max_ground_luma, glow_box, args.min_glow_peak, args.min_halo,
                    args.min_mean_luma, args.max_mean_luma, args.max_glare, args.near_white,
-                   args.max_horizon_step, args.standing_water)
+                   args.max_horizon_step, args.max_blue_sky_share, args.min_sky_low_luma,
+                   args.min_cloud_form, args.standing_water)
     if reason is not None:
         print(f"check_capture: {args.input}: {reason}", file=sys.stderr)
         return 1

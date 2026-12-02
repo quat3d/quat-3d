@@ -1,14 +1,17 @@
 // Node animation (#302): Animator clocks, and clip channels that target a
 // model's non-joint nodes, written into their entities' local transforms
-// before transform propagation. Skins pose their joints in
+// before transform propagation, and morph-target weights channels, written
+// into the MorphWeights of the node's primitives. Skins pose their joints in
 // animation_system.cpp.
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
 #include <entt/entity/registry.hpp>
+#include <glm/glm.hpp>
 
 #include "engine/animation/animator.hpp"
 #include "engine/scene/animation_system.hpp"
@@ -63,7 +66,28 @@ using playback::ClipHandle;
         const auto* mn = registry.try_get<ModelNode>(e);
         if (mn == nullptr || mn->node != rt.nodes[i] || !registry.all_of<Transform>(e)) return false;
     }
+    for (const MorphWeightBinding& m : rt.morphs) {
+        for (const entt::entity e : m.entities) {
+            if (!registry.valid(e) || !registry.all_of<MorphWeights>(e)) return false;
+        }
+    }
     return true;
+}
+
+// The primitives of `root`'s model instancing glTF node `node` that carry
+// morph weights.
+[[nodiscard]] std::vector<entt::entity> morph_holders(const entt::registry& registry,
+                                                      entt::entity root, const ModelNode& model,
+                                                      int node) {
+    std::vector<entt::entity> out;
+    playback::for_each_in_model(registry, root, [&](entt::entity e) {
+        const auto* src = registry.try_get<MeshSource>(e);
+        if (src != nullptr && src->gltf_node == node && src->gltf_path == model.gltf &&
+            registry.all_of<MorphWeights>(e)) {
+            out.push_back(e);
+        }
+    });
+    return out;
 }
 
 // Gathers the non-joint nodes of `root`'s model that any of `clips` animates.
@@ -92,12 +116,18 @@ void bind_nodes(const entt::registry& registry, entt::entity root, const ModelNo
     std::sort(joints.begin(), joints.end());
 
     std::vector<int> targets;
+    std::vector<int> weight_targets;
     for (const ClipHandle& clip : clips) {
         if (!playback::playable(clip)) continue;
-        for (const animation::AnimChannel& ch : clip->channels) targets.push_back(ch.target_node);
+        for (const animation::AnimChannel& ch : clip->channels) {
+            (ch.path == animation::AnimPath::weights ? weight_targets : targets)
+                .push_back(ch.target_node);
+        }
     }
-    std::sort(targets.begin(), targets.end());
-    targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
+    for (std::vector<int>* v : {&targets, &weight_targets}) {
+        std::sort(v->begin(), v->end());
+        v->erase(std::unique(v->begin(), v->end()), v->end());
+    }
 
     rt = ModelAnimationRuntime{};
     rt.clip_ids = ids_of(clips);
@@ -112,15 +142,61 @@ void bind_nodes(const entt::registry& registry, entt::entity root, const ModelNo
         rt.entities.push_back(it->second);
         rt.rest.push_back({mn.rest_translation, mn.rest_rotation, mn.rest_scale});
     }
+    // Morph weights after the transforms. Their rest is the node's default
+    // weights from the file (ModelNode::rest_weights), not what the
+    // primitives hold now: a rebind mid-clip would freeze them mid-motion.
+    // Primitives without one (code-built) rest at what they hold.
+    for (const int node : weight_targets) {
+        MorphWeightBinding m;
+        m.node = node;
+        m.entities = morph_holders(registry, root, model, node);
+        if (m.entities.empty()) continue;
+        const std::vector<float>& now = registry.get<MorphWeights>(m.entities.front()).weights;
+        const auto it = std::lower_bound(
+            node_entities.begin(), node_entities.end(), node,
+            [](const std::pair<int, entt::entity>& a, int n) { return a.first < n; });
+        const ModelNode* owner = it != node_entities.end() && it->first == node
+                                     ? &registry.get<ModelNode>(it->second)
+                                     : nullptr;
+        const std::vector<float>& rest =
+            owner != nullptr && owner->rest_weights.size() == now.size() ? owner->rest_weights : now;
+        m.first = static_cast<std::uint32_t>(rt.rest.size());
+        m.count = static_cast<std::uint32_t>(now.size());
+        for (const float w : rest) {
+            rt.rest.push_back(
+                {glm::vec3(w, 0.0F, 0.0F), glm::quat(1.0F, 0.0F, 0.0F, 0.0F), glm::vec3(1.0F)});
+        }
+        rt.morphs.push_back(std::move(m));
+    }
 }
 
-// The nodes' pose at `time`: rest values for whatever the clip leaves alone.
-[[nodiscard]] std::vector<JointPose> sample_nodes(const ModelAnimationRuntime& rt,
+[[nodiscard]] const MorphWeightBinding* morph_of(const ModelAnimationRuntime& rt, int node) {
+    const auto it = std::lower_bound(rt.morphs.begin(), rt.morphs.end(), node,
+                                     [](const MorphWeightBinding& m, int n) { return m.node < n; });
+    return it != rt.morphs.end() && it->node == node ? &*it : nullptr;
+}
+
+// The nodes' pose at `time` (transforms, then morph weights): rest values
+// for whatever the clip leaves alone.
+[[nodiscard]] std::vector<JointPose> sample_nodes(ModelAnimationRuntime& rt,
                                                   const ClipHandle& clip, float time) {
     std::vector<JointPose> pose = rt.rest;
     if (!playback::playable(clip)) return pose;
     const animation::AnimClipAsset& c = *clip;
     for (const animation::AnimChannel& ch : c.channels) {
+        if (ch.path == animation::AnimPath::weights) {
+            const MorphWeightBinding* m = morph_of(rt, ch.target_node);
+            if (m == nullptr || ch.sampler >= c.samplers.size()) continue;
+            rt.weights.assign(m->count, 0.0F);
+            for (std::uint32_t i = 0; i < m->count; ++i) {
+                rt.weights[i] = pose[m->first + i].translation.x;
+            }
+            c.samplers[ch.sampler].sample_weights(time, rt.weights);
+            for (std::uint32_t i = 0; i < m->count; ++i) {
+                pose[m->first + i].translation.x = rt.weights[i];
+            }
+            continue;
+        }
         const auto it = std::lower_bound(rt.nodes.begin(), rt.nodes.end(), ch.target_node);
         if (it == rt.nodes.end() || *it != ch.target_node || ch.sampler >= c.samplers.size()) {
             continue;
@@ -141,15 +217,22 @@ void node_animation_system(entt::registry& registry, float dt) {
         if (model == nullptr || !model->model_root) continue; // drives a single skin
         ModelAnimationRuntime& rt = registry.get_or_emplace<ModelAnimationRuntime>(e);
         if (!binding_current(registry, rt, anim)) bind_nodes(registry, e, *model, clip_set(anim), rt);
-        if (rt.nodes.empty()) continue;
+        if (rt.rest.empty()) continue;
 
         const auto sample = [&rt](const ClipHandle& clip, float time) {
             return sample_nodes(rt, clip, time);
         };
         const std::vector<JointPose> pose =
-            playback::animate(sample, rt.nodes.size(), anim, rt.pose, dt);
+            playback::animate(sample, rt.rest.size(), anim, rt.pose, dt);
         for (std::size_t i = 0; i < rt.entities.size(); ++i) {
             registry.get<Transform>(rt.entities[i]).local = animation::joint_matrix(pose[i]);
+        }
+        for (const MorphWeightBinding& m : rt.morphs) {
+            for (const entt::entity holder : m.entities) {
+                std::vector<float>& w = registry.get<MorphWeights>(holder).weights;
+                w.resize(m.count);
+                for (std::uint32_t i = 0; i < m.count; ++i) w[i] = pose[m.first + i].translation.x;
+            }
         }
     }
 }

@@ -120,17 +120,46 @@ TEST(WeatherFrame, WithWeatherTheCloudsFollowItAndStayAnchored) {
     r::CloudSettings settings;
     w::WeatherState state;
     state.cloud_cover = 0.9F;
-    state.precipitation = 0.5F;
+    // Light rain: its cover floor (#246) stays under the weather's cover, so
+    // the cover passes through (PrecipitationClosesTheSky covers the floor).
+    state.precipitation = 0.1F;
+    ASSERT_LT(w::precipitation_cover_floor(state.precipitation), state.cloud_cover);
     const glm::vec3 camera(4000.0F, 12.0F, -2500.0F);
     const r::CloudSettings c = s::frame_clouds(settings, 99.0F, &state, {7.0F, -3.0F}, camera);
     EXPECT_FLOAT_EQ(c.coverage, 0.9F);
     EXPECT_FLOAT_EQ(c.density, settings.density) << "rain thickens the clouds in the shader";
-    EXPECT_FLOAT_EQ(c.precipitation, 0.5F);
+    EXPECT_FLOAT_EQ(c.precipitation, 0.1F);
     EXPECT_EQ(c.time_s, 0.0F) << "drift comes from the integrated weather wind";
     // Field coordinate = world - drift: features move downwind (R13.4 fixed
     // the sign; they used to drift upwind).
     EXPECT_FLOAT_EQ(c.offset_km.x, 4.0F - 7.0F);
     EXPECT_FLOAT_EQ(c.offset_km.y, -2.5F + 3.0F);
+}
+
+} // namespace
+
+namespace {
+
+// #246: a frame's clouds take the larger of the weather's cover and the
+// cover its precipitation falls from, so rain never falls from a clear sky;
+// dry weather keeps its own cover.
+TEST(WeatherFrame, PrecipitationClosesTheSky) {
+    r::CloudSettings settings;
+    w::WeatherState rain;
+    rain.cloud_cover = 0.0F;
+    rain.precipitation = 0.7F;
+    const r::CloudSettings wet = s::frame_clouds(settings, 0.0F, &rain, {}, glm::vec3(0.0F));
+    EXPECT_FLOAT_EQ(wet.coverage, 1.0F);
+    EXPECT_FLOAT_EQ(wet.precipitation, 0.7F);
+    w::WeatherState dry;
+    dry.cloud_cover = 0.3F;
+    dry.precipitation = 0.0F;
+    EXPECT_FLOAT_EQ(s::frame_clouds(settings, 0.0F, &dry, {}, glm::vec3(0.0F)).coverage, 0.3F);
+    w::WeatherState showers = dry;
+    showers.cloud_cover = 0.9F;
+    showers.precipitation = 0.1F;
+    EXPECT_FLOAT_EQ(s::frame_clouds(settings, 0.0F, &showers, {}, glm::vec3(0.0F)).coverage, 0.9F)
+        << "a cover above the floor is kept";
 }
 
 } // namespace

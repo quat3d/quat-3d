@@ -9,7 +9,9 @@
 // Velocity (R11): when write_previous is set, the same vertex is also skinned
 // with last frame's palette (g_prev_joints) and its position written to
 // g_prev_positions (one float4 per vertex), which the GBuffer reads to compute
-// the vertex's motion.
+// the vertex's motion. A morphed mesh's input moves too: with prev_input set,
+// last frame's unskinned position comes from g_prev_vertices_in (one float4
+// per vertex, the morph pass's previous positions) instead.
 
 ByteAddressBuffer   g_vertices_in;
 ByteAddressBuffer   g_skin;
@@ -17,12 +19,13 @@ ByteAddressBuffer   g_joints;
 RWByteAddressBuffer g_vertices_out;
 ByteAddressBuffer   g_prev_joints;
 RWByteAddressBuffer g_prev_positions;
+ByteAddressBuffer   g_prev_vertices_in;
 
 struct PushConstants {
     uint vertex_count;
     uint joint_count;    // matrices in g_joints / g_prev_joints; always >= 1
     uint write_previous; // 1: also skin with g_prev_joints into g_prev_positions
-    uint pad;
+    uint prev_input;     // 1: last frame's input position is in g_prev_vertices_in
 }
 [[vk::push_constant]] PushConstants pc;
 
@@ -90,6 +93,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
 
     if (pc.write_previous != 0) {
         float4x4 pm = blend_columns(g_prev_joints, joints, weights);
-        g_prev_positions.Store<float4>(i * PREV_STRIDE, float4(skin_point(pm, pos), 1.0));
+        float3 ppos = pc.prev_input != 0 ? g_prev_vertices_in.Load<float3>(i * PREV_STRIDE) : pos;
+        g_prev_positions.Store<float4>(i * PREV_STRIDE, float4(skin_point(pm, ppos), 1.0));
     }
 }

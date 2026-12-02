@@ -5,6 +5,7 @@
 // the ground's reflected sunlight; the top-lit sky term is the same in both.
 
 #include <cstdint>
+#include <cstdio>
 
 #include <glm/glm.hpp>
 #include <gtest/gtest.h>
@@ -83,6 +84,32 @@ TEST(GpuVolumetricCloudsGround, SnowLightsTheBase) {
     // (albedo ~0.86 against 0) lights the bases noticeably (measured: about
     // an eighth brighter here); 5 % is well clear of the TAA's noise.
     EXPECT_GT(y_snow, 1.05F * y_black);
-    // White ground under a blue sky: the base is less blue relative to red.
-    EXPECT_LT(snow.lum.b / snow.lum.r, black.lum.b / black.lum.r);
+    // What the snow adds is the light it reflects: blue sky and sun, by a
+    // slightly blue albedo, so it is no redder than the base's own mostly
+    // sunlit light. (Before #246 the air in front of the bases was lit as
+    // clear sky, its blue swamped the base's colour and the black-ground
+    // case read bluer instead.)
+    const glm::vec3 added = snow.lum - black.lum;
+    ASSERT_GT(added.r, 0.0F);
+    EXPECT_GE(added.b / added.r, black.lum.b / black.lum.r);
 }
+
+namespace {
+
+TEST(GpuVolumetricCloudsGround, BasesAreLitThroughTheCloud) {
+    QUAT_REQUIRE_GPU(g);
+    // Fair-weather cumulus seen from below over ordinary ground: the bases
+    // are lit by the sun diffused through the cloud (#341), so they are grey,
+    // not dark. Measured luminance in sky-view LUT units (sun irradiance 1).
+    const Base base = render_base(*g, deck_base(r::k_cloud_ground_albedo));
+    ASSERT_GT(base.cloudy, 0.05F);
+    const float y = glm::dot(base.lum, glm::vec3(0.2126F, 0.7152F, 0.0722F));
+    std::printf("[clouds ground] cumulus base luminance %.5f\n", static_cast<double>(y));
+    // Measured: 0.084 with the two-stream diffusion; master 0.044 (octaves,
+    // read bright through its single noisy ambient probe); 0.020 with the
+    // octaves and a three-sample column. Not darker than master.
+    EXPECT_GT(y, 0.0435F) << "cumulus bases darker than master's";
+}
+
+} // namespace
+

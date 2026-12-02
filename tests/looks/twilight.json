@@ -1,21 +1,21 @@
 {
   "scene": "twilight",
   "reference": {
-    "run": "runs/master/daa7bfbe",
-    "sha256": "c235dc8f260f6738b59372065e1b34c51a5669eedf7e427ee718d9bcdb8c99a0",
+    "run": "runs/pr-316/046eeba8",
+    "sha256": "cdd31a555ddaa3166c7d3177d973b0441375343cc99d2d760216b6ddb54ac98e",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
-    "mean_luma": {"value": 67.85, "tol": 3.39},
-    "median_luma": {"value": 55.94, "tol": 2.8},
-    "p5_luma": {"value": 40.64, "tol": 4.0},
-    "p95_luma": {"value": 140.75, "tol": 7.04},
+    "mean_luma": {"value": 67.58, "tol": 3.39},
+    "median_luma": {"value": 54.44, "tol": 2.8},
+    "p5_luma": {"value": 41.44, "tol": 4.0},
+    "p95_luma": {"value": 143.38, "tol": 7.04},
     "clipped": {"value": 0.0064, "tol": 0.01, "max": 0.02, "note": "#166: dusk is not blown out"},
     "crushed": {"value": 0.0, "tol": 0.01},
-    "contrast": {"value": 0.1416, "tol": 0.0142},
-    "chroma": {"value": 29.72, "tol": 2.97},
-    "noise": {"value": 1.8344, "tol": 0.5}
+    "contrast": {"value": 0.1463, "tol": 0.0142},
+    "chroma": {"value": 29.08, "tol": 2.97},
+    "noise": {"value": 1.9147, "tol": 0.5}
   },
   "regions": {
     "ground": {
