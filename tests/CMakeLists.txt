@@ -230,6 +230,10 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME modal_ci_isolation_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-modal-ci.py --self-test)
+    # CI's Modal screenshot job: path=modal or the lavapipe fallback for each
+    # outcome (L4 ok, budget or pacing cap, Modal error, failed scene).
+    add_test(NAME modal_ci_screenshots
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_screenshots_test.py)
     # Which screenshot jobs run per MODAL_SCREENSHOTS setting and Modal
     # outcome: ci.yml's real conditions (S11.5 phase B).
     add_test(NAME ci_modal_screenshots_flow

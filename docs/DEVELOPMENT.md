@@ -1632,6 +1632,11 @@ GPU, a failed upload, a crashed job (no output) or a fork's PR (the job is
 skipped). `tests/scripts/ci_modal_screenshots_flow_test.py` (ctest
 `ci_modal_screenshots_flow`) evaluates the real `if:` conditions and the
 `linux` aggregate's check for each of these cases and setting.
+`tests/scripts/modal_ci_screenshots_test.py` (ctest `modal_ci_screenshots`)
+runs `ci_screenshots.py` with the real cost guard against a faked Modal
+workspace: the L4 run, the monthly budget and the daily pacing cap
+exhausted, a Modal error, a launch that never started, a timeout, a failed
+scene, and missing credentials or bundle.
 
 Switch to `replace` only after the owner has blessed look targets from a
 GPU run (`scripts/look_targets.py bless --run runs/<key>/<sha>`). Until then
