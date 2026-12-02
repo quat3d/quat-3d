@@ -1404,7 +1404,7 @@ jobs:
           done
           export VK_ICD_FILENAMES="$icd"
           tests="$(find build/macos-release -name engine_tests -type f -perm -u+x | head -n1)"
-          "$tests" --require-gpu --gtest_filter='GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld:GpuTerrainVista.GpuTileMeetsACpuNeighbourAtTheSeam:GpuTerrainVista.CpuTwinKernelsLoadWithoutContraction'
+          "$tests" --require-gpu --gtest_filter='GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld:GpuTerrainVista.GpuTileMeetsACpuNeighbourAtTheSeam:GpuTerrainVista.CpuTwinKernelsLoadWithoutContraction:GpuTerrainVistaGuard.*'
 
       # The GPU suites again on MoltenVK release builds other than
       # Homebrew's: every tag scripts/fetch-moltenvk-release.sh pins (by

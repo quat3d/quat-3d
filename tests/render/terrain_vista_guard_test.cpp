@@ -1,0 +1,112 @@
+// The vista exactness guard (#425): GpuTileSource compares one GPU base tile
+// with the CPU's before it hands out any GPU vista tile. On an exact device
+// the held tiles are released as GPU tiles; on a device whose probe differs
+// (simulated by changing one texel of the probe by 1 mm) every vista tile,
+// held and later, is the CPU reference's.
+
+#include <chrono>
+#include <cstdint>
+#include <future>
+#include <utility>
+
+#include <gtest/gtest.h>
+#include <vulkan/vulkan.h>
+
+#include "engine/renderer/terrain_gpu_tiles.hpp"
+#include "engine/rhi/render_graph.hpp"
+#include "engine/terrain/generator.hpp"
+#include "engine/terrain/world_map.hpp"
+#include "support/expect_ok.hpp"
+#include "support/gpu_context.hpp"
+#include "support/gpu_submit.hpp"
+#include "support/gpu_tile_source_access.hpp"
+
+namespace {
+
+namespace r = engine::renderer;
+namespace rhi = engine::rhi;
+namespace t = engine::terrain;
+using Access = r::GpuTileSourceTestAccess;
+
+[[nodiscard]] t::TerrainParams vista_params(glm::ivec2 tile) {
+    t::TerrainParams p;
+    p.synthesis = t::Synthesis::vista;
+    p.erosion_model = t::ErosionModel::grid;
+    p.resolution = 129;
+    p.tile_size_m = 4096.0F;
+    p.base_frequency = 3.0F;
+    p.world_tile = tile;
+    p.grid.iterations = 10;
+    p.grid.relax_cycles = 1;
+    p.grid.talus = 1.2F;
+    p.vista.world_resolution = 129;
+    p.vista.world_size_m = 32768.0F;
+    p.vista.stream_power_steps = 150;
+    return p;
+}
+
+// Runs frames, upkeep through `tick`, until `f` is ready (by time: the world
+// builds on a worker thread while the frames stay nearly empty).
+template <typename Tick>
+[[nodiscard]] t::Heightmap wait(quat::test::GpuContext& g, r::GpuTileSource& src,
+                                std::future<t::Heightmap>& f, Tick tick) {
+    using namespace std::chrono_literals;
+    const auto deadline = std::chrono::steady_clock::now() + 120s;
+    while (f.wait_for(0s) != std::future_status::ready &&
+           std::chrono::steady_clock::now() < deadline) {
+        tick();
+        rhi::RenderGraph graph;
+        src.add_to_graph(graph);
+        EXPECT_OK(graph.compile());
+        EXPECT_OK(quat::test::submit_and_wait(g.device,
+                                              [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
+    }
+    if (f.wait_for(0s) != std::future_status::ready) {
+        ADD_FAILURE() << "the GPU tile source did not deliver within 120 s";
+        src.abandon();
+    }
+    return f.get();
+}
+
+} // namespace
+
+TEST(GpuTerrainVistaGuard, ExactDeviceReleasesTheHeldGpuTiles) {
+    QUAT_REQUIRE_GPU(g);
+    t::clear_world_map_cache();
+    auto created = r::GpuTileSource::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(created);
+    r::GpuTileSource& src = **created;
+    const t::TerrainParams p = vista_params({0, 0});
+    ASSERT_TRUE(src.supports(p));
+    std::future<t::Heightmap> f = src.generate(p, {});
+    const t::Heightmap tile = wait(*g, src, f, [&] { src.tick(); });
+    ASSERT_TRUE(tile.valid());
+    EXPECT_TRUE(Access::vista_verified(src));
+    EXPECT_TRUE(src.gpu_vista_enabled());
+    EXPECT_NE(tile.gpu_tile, 0U) << "the held tile is delivered as the GPU's";
+    EXPECT_TRUE(src.take_image(tile.gpu_tile).has_value());
+}
+
+TEST(GpuTerrainVistaGuard, InexactDeviceGeneratesVistaOnTheCpu) {
+    QUAT_REQUIRE_GPU(g);
+    t::clear_world_map_cache();
+    auto created = r::GpuTileSource::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(created);
+    r::GpuTileSource& src = **created;
+    const t::TerrainParams p = vista_params({0, 0});
+    std::future<t::Heightmap> f = src.generate(p, {});
+    const t::Heightmap held = wait(*g, src, f, [&] { Access::tick_with_inexact_vista_probe(src); });
+    ASSERT_TRUE(held.valid());
+    EXPECT_FALSE(src.gpu_vista_enabled());
+    EXPECT_EQ(held.gpu_tile, 0U) << "a tile held during the check is regenerated on the CPU";
+    const t::Heightmap cpu = t::generate(p);
+    EXPECT_EQ(held.heights, cpu.heights);
+
+    // Later requests skip the GPU altogether.
+    const t::TerrainParams q = vista_params({1, 0});
+    std::future<t::Heightmap> later = src.generate(q, {});
+    const t::Heightmap next = wait(*g, src, later, [&] { src.tick(); });
+    ASSERT_TRUE(next.valid());
+    EXPECT_EQ(next.gpu_tile, 0U);
+    EXPECT_EQ(next.heights, t::generate(q).heights);
+}

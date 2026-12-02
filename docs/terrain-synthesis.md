@@ -187,6 +187,13 @@ tile edges too.
   these tests. They also declare `RoundingModeRTE` and `DenormPreserve` for
   32-bit floats where offered, pinning what Vulkan otherwise leaves to the
   implementation; the CPU side asserts `FLT_EVAL_METHOD == 0`.
+  A driver may still ignore them (MoltenVK with `MVK_CONFIG_FAST_MATH_ENABLED=1`,
+  or one without `shaderSignedZeroInfNanPreserveFloat32`), so `GpuTileSource`
+  checks at run time too: the first vista request also synthesises one
+  un-eroded base tile on the GPU and on a CPU worker, holding vista results
+  until the two compare bit for bit. If they differ, the held and in-flight
+  tiles are regenerated on the CPU and vista generates on the CPU for the
+  rest of the session, logged once (`GpuTerrainVistaGuard`).
   `GpuDetFloat.MatchesTheCpuBitForBit` compares `det_float.slang` with
   `det_float.cpp` on 65 536 inputs, with a one-ULP negative control. The same functions also make CPU
   vista tiles identical across platforms, where libm's sin, cos and pow are
