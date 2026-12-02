@@ -48,10 +48,17 @@ enum class EventKind : std::uint8_t {
     // Project files (A11.2), changed through the engine.
     script_changed,
     shader_changed,
+    // Gameplay state (A14.2, #330).
+    script_error,  // entity_a's script stopped; `components` = the debug.log line holding why
+    play_started,  // play mode began (Play)
+    play_stopped,  // play mode ended (Stop)
+    sim_paused,    // the simulation clock paused (debug.pause)
+    sim_resumed,   // ... and resumed
+    bt_status,     // entity_a's behaviour tree root changed status; `components` = BtStatus
 };
 
 // Number of EventKind values (keep in step with the enum).
-inline constexpr std::size_t k_event_kind_count = 12;
+inline constexpr std::size_t k_event_kind_count = 18;
 
 [[nodiscard]] std::string_view to_string(EventKind kind);
 
@@ -61,13 +68,17 @@ struct Event {
     std::uint64_t        seq = 0; // assigned by push(); 1-based, increasing, never reused
     EventKind            kind = EventKind::contact_added;
     double               time_s = 0.0; // simulated time of the producing world, seconds
+    // When it was recorded, on the log ring's clock (LogLine::time_s): what
+    // debug.trace merges log lines and events of both rings by. Set by push().
+    double               log_time_s = 0.0;
     std::uint32_t        entity_a = no_entity; // trigger events: the trigger volume
     std::uint32_t        entity_b = no_entity;
     std::array<float, 3> point{};  // world space (contact_added, trigger_enter)
     std::array<float, 3> normal{}; // from a towards b (contact_added)
     float                impulse = 0.0F; // estimated impact impulse, N*s (contact_added)
     // component_changed: bit i = scene::component_infos()[i] (bit 63 also
-    // stands for every component past 62); scene_changed: entities changed.
+    // stands for every component past 62); scene_changed: entities changed;
+    // script_error: the log line's seq; bt_status: the root's BtStatus.
     std::uint64_t        components = 0;
 };
 

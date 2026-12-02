@@ -33,6 +33,7 @@
 #include "engine/core/log.hpp"
 #include "engine/core/profile.hpp"
 #include "engine/core/sim_clock.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/nav/navmesh.hpp"
 #include "engine/physics/physics_world.hpp"
@@ -158,6 +159,28 @@ struct RemoteBridge::Impl {
 
     [[nodiscard]] bool is_playing() const {
         return t.play != nullptr && *t.play;
+    }
+
+    // Play / Stop and pause / resume as events.poll scene events (#330):
+    // compares this poll's state with the last one, whoever changed it
+    // (remote, the editor's toolbar, a script).
+    bool seen_state = false;
+    bool was_playing = false;
+    bool was_paused = false;
+    void note_sim_state() {
+        const bool playing = is_playing();
+        const bool paused = clock.state().paused;
+        if (seen_state && t.scene != nullptr) {
+            if (auto* log = engine::scene::change_log(t.scene->registry()); log != nullptr) {
+                using K = engine::core::EventKind;
+                constexpr std::uint32_t none = engine::core::Event::no_entity;
+                if (playing != was_playing) log->note(playing ? K::play_started : K::play_stopped, none, 0);
+                if (paused != was_paused) log->note(paused ? K::sim_paused : K::sim_resumed, none, 0);
+            }
+        }
+        seen_state = true;
+        was_playing = playing;
+        was_paused = paused;
     }
 
     // Also the gameplay scripts' spawn (G7), so shipping builds keep it.
@@ -701,6 +724,7 @@ RemoteBridge::~RemoteBridge() = default;
 
 void RemoteBridge::poll() {
     QUAT_ZONE_N("remote_poll");
+    impl_->note_sim_state(); // last frame's Play / Stop, pause / resume
     impl_->begin_dynamic_meshes(); // before requests can submit or remove meshes
 #if !defined(QUAT_SHIPPING)
     impl_->finish_steps(); // steps run last frame: reply before new requests

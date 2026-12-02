@@ -602,7 +602,8 @@ engine (`src/remote/world/debug_*.cpp`, services wired by
 
 | Method | Params | Result |
 |---|---|---|
-| `debug.log` | `{since_seq?, level?, category?, contains?, limit?=100}` (limit 1..1000) | `{lines:[{seq, t, level, category, message}], cursor, more, missed, oldest_seq, capacity}` |
+| `debug.log` | `{since_seq?, level?, category?, contains?, entity?, limit?=100}` (limit 1..1000) | `{lines:[{seq, t, level, category, message, entity?}], cursor, more, missed, oldest_seq, capacity}` |
+| `debug.trace` | `{entity, since?:{log?, scene?, physics?}, sources?:["log"\|"scene"\|"physics"], max?=200}` (max 1..2000) | `{entity, name?, destroyed?, timeline:[{source, seq, t, kind, ...}], cursors:{log, scene, physics}, dropped:{...}, more}` |
 | `debug.stats` | — | `{frame, frame_time_ms:{last, avg, worst, samples}, fps, draws, memory:{resident_bytes}, resolution:{render:[w,h], output:[w,h], render_scale}, entities, physics:{bodies, active_bodies, characters}, nav:{agents, moving, failed, navmesh_polygons}, sim:<clock>, log:{last_seq, warnings, errors, last_error_seq}}` |
 | `debug.pause` / `debug.resume` | — | `<clock>` |
 | `debug.step` *(deferred)* | `{frames?=1, dt?=1/60}` (frames 1..10000, dt in [0.0001, 1/15] s) | `<clock>` once the steps have run |
@@ -682,6 +683,23 @@ sim_time_s}`. `engine.info` also reports `paused`.
   the snapped start; `partial` means the target is unreachable and the path
   ends at the closest reachable point. No baked navmesh is `unavailable`
   (call `nav.bake`); an end off the mesh is `failed`.
+- **Entity-tagged log lines** (A14.2, #330): a script's `print` / `log`
+  output and the error that stops it carry the instance's entity
+  (`LogLine::entity`), which `debug.log` reports as `entity` and filters
+  with `entity` (an id, also of a destroyed entity, or a live name).
+- **Trace** merges one entity's story into a timeline, in recording order:
+  - its tagged log lines (`source: "log"`, `{level, category, message}`);
+  - its scene events (`source: "scene"`: `component_changed`, `bt_status`,
+    `script_error`, `entity_created` / `entity_destroyed`);
+  - its physics events (`source: "physics"`: contacts and triggers, either
+    side).
+  Each entry also has `source`, its `seq` in that source, and `t`, seconds
+  on the log ring's clock: events are stamped with it when pushed
+  (`Event::log_time_s`), so the three merge in order. Each source has its
+  own cursor; pass `cursors` back as `since` to read only what is new.
+  `max` keeps the oldest entries, with each cursor stopping at its last
+  kept entry. `dropped` counts entries a ring overwrote before the read.
+  An id traces a destroyed entity too (`destroyed: true`).
 
 ## Look tuning (ROADMAP A8)
 
@@ -1262,7 +1280,8 @@ hint to call `sim.play`. Entities are ids or unique names.
 
 | Method | Params | Result |
 |---|---|---|
-| `events.poll` | `{stream?="physics"\|"scene", since?=0, max?=200 (1..2000), kinds?:[<kind>, ...], entity?}`; physics kinds `contact_added\|contact_removed\|trigger_enter\|trigger_exit`, scene kinds (A11.2) `entity_created\|entity_destroyed\|component_changed\|scene_changed\|scene_loaded\|selection_changed\|script_changed\|shader_changed` | `{events:[{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?}], cursor, more, dropped, oldest_seq, last_seq, capacity, stream, run}` |
+| `events.poll` | `{stream?="physics"\|"scene", since?=0, max?=200 (1..2000), kinds?:[<kind>, ...], entity?}`; physics kinds `contact_added\|contact_removed\|trigger_enter\|trigger_exit`, scene kinds (A11.2) `entity_created\|entity_destroyed\|component_changed\|scene_changed\|scene_loaded\|selection_changed\|script_changed\|shader_changed` and gameplay kinds (A14.2) `script_error\|play_started\|play_stopped\|sim_paused\|sim_resumed\|bt_status` | `{events:[{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?, log_seq?, status?}], cursor, more, dropped, oldest_seq, last_seq, capacity, stream, run}` |
+| `physics.contacts` | `{entity}` | `{entity, contacts:[{kind:"contact"\|"trigger", entity, name?, point, normal, age_s, sleeping}], truncated?}` |
 | `physics.get` | `{entity}` | body: `{entity, name, kind:"body", motion_type, layer, sensor, sleeping, mass, linear_velocity, angular_velocity (deg/s), speed, position, friction, restitution, gravity_factor, linear_damping, angular_damping}`; character: `{kind:"character", position, velocity, on_ground, move, speed, layer}` |
 | `physics.set` | `{entity, linear_velocity?, angular_velocity? (deg/s), motion_type?, gravity_factor? [-10,10], friction? [0,10], restitution? [0,1], linear_damping? [0,100], angular_damping? [0,100], wake?}` | the body as `physics.get`, or `{entity, rebuilt:true, motion_type}` when the change rebuilds it |
 | `physics.apply` | `{entity, impulse \| force \| angular_impulse \| torque, at_point?, duration_s? (force/torque, 0.0001..10, default 1/60)}` | the body as `physics.get` plus `applied` (and `duration_s`) |
@@ -1335,8 +1354,27 @@ hint to call `sim.play`. Entities are ids or unique names.
   edit scene) replaces the frame's entity events. `selection_changed` has
   the editor selection as `entity_a` (null: none). `script_changed` and
   `shader_changed` follow `script.*` / `shader.*` writes and deletions.
+  **Gameplay events** (A14.2, #330) are never coalesced. At most 512 per
+  frame; the rest count as `dropped`.
+  - `script_error`: `entity_a`'s script stopped; `log_seq` is the
+    `debug.log` line with the error.
+  - `play_started` / `play_stopped` and `sim_paused` / `sim_resumed`:
+    noted when the state changes, whoever changed it (remote, editor,
+    script).
+  - `bt_status`: `entity_a`'s behaviour-tree root changed `status`
+    (`success`, `failure`, `running`). Changes only, not every tick.
   `time_s` of scene events is engine run time. quat-mcp turns these events
   into MCP resource updates.
+- **Contacts now.** `physics.contacts {entity}` lists the contacts going
+  on now that involve the entity's bodies, from the contact tracking behind
+  the contact events (`PhysicsWorld::contacts_of`). Each has:
+  - the other side (`entity` null for unowned static geometry such as
+    terrain);
+  - where it began (`point`, `normal` from this entity towards the other);
+  - its `age_s` in simulated seconds;
+  - `sleeping`, when a body fell asleep while touching (the contact holds).
+  It returns at most 256, with `truncated` past that. It is play mode only
+  (`unavailable` otherwise).
 - **Bodies.** `physics.*` resolve the entity's `RigidBody`. An entity
   with only a `character` is pointed to `character.move` (`physics.get`
   reads characters). One without a body is told to add `collider` +

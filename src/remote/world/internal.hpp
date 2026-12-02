@@ -21,6 +21,10 @@
 #include "engine/remote/rpc_server.hpp"
 #include "engine/remote/world_commands.hpp"
 
+namespace engine::core {
+struct Event;
+}
+
 namespace engine::scene {
 class Scene;
 }
@@ -170,6 +174,11 @@ project_path(const Context& ctx, core::JsonFields& fields, std::string_view key,
 // in the error.
 [[nodiscard]] std::expected<void, RpcError> write_project_file(const std::filesystem::path& file,
                                                                std::string_view text, std::string_view what);
+
+// ---- Events -------------------------------------------------------------------------
+
+// An event of either ring as events.poll reports it (physics_commands.cpp).
+[[nodiscard]] Json event_json(const entt::registry& registry, const core::Event& event);
 
 // ---- Terrain texture sets (terrain_texture_sets.cpp, #295) ---------------------
 

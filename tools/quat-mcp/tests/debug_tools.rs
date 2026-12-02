@@ -13,7 +13,7 @@ use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
 
-const DEBUG_TOOLS: [&str; 9] = [
+const DEBUG_TOOLS: [&str; 10] = [
     "debug_log",
     "debug_stats",
     "debug_pause",
@@ -23,6 +23,7 @@ const DEBUG_TOOLS: [&str; 9] = [
     "debug_watch",
     "debug_raycast",
     "debug_nav_path",
+    "debug_trace",
 ];
 
 fn clock(paused: bool, steps_run: u64) -> Value {
@@ -65,6 +66,12 @@ fn debug_handler(method: &str, params: &Value) -> Action {
         ),
         "debug.nav_path" => Action::Reply(json!({"points": [[0, 0, 0], [5, 0, 5]],
             "partial": true, "length": 7.07})),
+        "debug.trace" => Action::Reply(json!({"entity": 7, "name": "guard",
+            "timeline": [{"source": "log", "seq": 4, "t": 1.0, "kind": "log", "level": "info",
+                          "category": "script", "message": "guard.lua: patrolling"},
+                         {"source": "scene", "seq": 2, "t": 1.5, "kind": "bt_status",
+                          "status": "failure"}],
+            "cursors": {"log": 4, "scene": 2, "physics": 0}, "dropped": {}, "more": false})),
         _ => Action::Error(-32601, format!("unknown method '{method}'")),
     }
 }
@@ -279,5 +286,38 @@ async fn watch_raycast_and_nav_path() {
     )
     .await;
     assert!(text(&r).contains(r#""partial":true"#));
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn debug_trace_forwards_its_cursors_and_sources() {
+    let engine = MockEngine::start(None, debug_handler).await;
+    let client = connect(&engine.addr_string()).await;
+    let args = json!({"entity": "guard", "since": {"log": 4, "scene": 2},
+                      "sources": ["log", "scene"], "max": 50});
+    let r = call(&client, "debug_trace", args.clone()).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("bt_status"), "{}", text(&r));
+    assert_eq!(engine.last_params("debug.trace"), Some(args));
+
+    // debug_log forwards an entity filter.
+    let r = call(&client, "debug_log", json!({"entity": 7})).await;
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert_eq!(engine.last_params("debug.log"), Some(json!({"entity": 7})));
+
+    let before = engine.methods().len();
+    let mut req = CallToolRequestParams::new("debug_trace");
+    req = req.with_arguments(
+        json!({"entity": 7, "sources": ["audio"]})
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    let rejected = client
+        .call_tool(req)
+        .await
+        .map_or(true, |r| r.is_error == Some(true));
+    assert!(rejected, "an unknown source is refused");
+    assert_eq!(engine.methods().len(), before);
     client.cancel().await.unwrap();
 }

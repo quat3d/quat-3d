@@ -40,11 +40,14 @@ constexpr int k_max_step_frames = 10'000;
 constexpr std::size_t k_max_step_waits = 64;
 
 [[nodiscard]] Json log_line_json(const core::LogLine& l) {
-    return Json{{"seq", l.seq},
-                {"t", l.time_s},
-                {"level", std::string(core::to_string(l.level))},
-                {"category", l.category},
-                {"message", l.message}};
+    Json out{{"seq", l.seq},
+             {"t", l.time_s},
+             {"level", std::string(core::to_string(l.level))},
+             {"category", l.category},
+             {"message", l.message}};
+    // The entity a script's line is about (#330).
+    if (l.entity != core::LogLine::no_entity) out["entity"] = l.entity;
+    return out;
 }
 
 RpcResult debug_log(Context& ctx, const Json& params) {
@@ -58,7 +61,19 @@ RpcResult debug_log(Context& ctx, const Json& params) {
         .string("category", q.category, 64)
         .string("contains", q.contains, k_max_filter)
         .integer("limit", limit, 1, k_max_log_limit);
+    // Only one entity's lines (scripts tag theirs): an id, or a live entity's name.
+    const Json* entity = f.raw("entity");
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    if (entity != nullptr && !entity->is_null()) {
+        if (entity->is_number_integer() && entity->get<std::int64_t>() >= 0 &&
+            entity->get<std::int64_t>() < 0xFFFFFFFFLL) {
+            q.entity = static_cast<std::uint32_t>(entity->get<std::int64_t>());
+        } else {
+            auto e = resolve_entity(ctx.scene->registry(), *entity, "entity");
+            if (!e) return std::unexpected(e.error());
+            q.entity = static_cast<std::uint32_t>(entt::to_integral(*e));
+        }
+    }
     if (!level.empty()) {
         const auto parsed = core::parse_log_level(level);
         if (!parsed) {
@@ -239,8 +254,8 @@ void debug_step(const ContextPtr& ctx, const Json& params, Responder responder) 
 
 void register_debug_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_method("debug.log",
-                      "Recent engine log lines: {since_seq?, level?, category?, contains?, "
-                      "limit?=100} -> {lines:[{seq, t, level, category, message}], cursor, more, "
+                      "Recent engine log lines: {since_seq?, level?, category?, contains?, entity?, "
+                      "limit?=100} -> {lines:[{seq, t, level, category, message, entity?}], cursor, more, "
                       "missed}. Pass cursor back as since_seq to tail.",
                       [ctx](const Json& p) { return debug_log(*ctx, p); });
     server.add_method("debug.stats",

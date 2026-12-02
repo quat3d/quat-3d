@@ -219,3 +219,39 @@ TEST_F(ContactEvents, PublishingFeedsTheEventRingWithEntities) {
 }
 
 } // namespace
+
+namespace {
+
+// physics.contacts (#330): the contacts going on now, from either side, and
+// none once the bodies part; a sleeping contact still counts.
+TEST_F(ContactEvents, ContactsOfAnOwnerAreTheOnesGoingOnNow) {
+    const std::uint32_t floor = add_floor();
+    const std::uint32_t box = add_box(glm::vec3(0.0F, 0.6F, 0.0F), 7);
+    EXPECT_TRUE(world->contacts_of(7).empty()) << "not touching before a step";
+    step(30);
+    auto of_box = world->contacts_of(7);
+    ASSERT_EQ(of_box.size(), 1U);
+    EXPECT_EQ(of_box[0].body, box);
+    EXPECT_EQ(of_box[0].other_body, floor);
+    EXPECT_EQ(of_box[0].other_owner, k_floor_owner);
+    EXPECT_LT(of_box[0].normal.y, -0.9F) << "from the box towards the floor: down";
+    EXPECT_FALSE(of_box[0].trigger);
+    // The floor sees the same contact from its side, the normal reversed.
+    const auto of_floor = world->contacts_of(k_floor_owner);
+    ASSERT_EQ(of_floor.size(), 1U);
+    EXPECT_EQ(of_floor[0].other_owner, 7U);
+    EXPECT_FLOAT_EQ(of_floor[0].normal.y, -of_box[0].normal.y);
+
+    step(300); // asleep: Jolt drops the contact, the tracker keeps it
+    of_box = world->contacts_of(7);
+    ASSERT_EQ(of_box.size(), 1U);
+    EXPECT_TRUE(of_box[0].sleeping);
+
+    // Thrown up and away: the contact ends.
+    world->set_linear_velocity(box, glm::vec3(0.0F, 20.0F, 0.0F));
+    step(10);
+    EXPECT_TRUE(world->contacts_of(7).empty()) << "parted";
+    EXPECT_TRUE(world->contacts_of(PhysicsWorld::no_owner).empty());
+}
+
+} // namespace

@@ -4,6 +4,7 @@
 // (success/failure), and logs every tick and halt by id. A "flag" leaf
 // succeeds while its named test flag is set.
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
@@ -11,9 +12,11 @@
 #include <entt/entity/registry.hpp>
 #include <gtest/gtest.h>
 
+#include "engine/core/event_ring.hpp"
 #include "engine/core/json_fields.hpp"
 #include "engine/scene/behavior.hpp"
 #include "engine/scene/components.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "support/expect_ok.hpp"
 
 namespace {
@@ -248,6 +251,32 @@ TEST(Ai, LastResultRecordsEachNodesStatus) {
     EXPECT_EQ(h.bt.last_result,
               (std::vector<R>{R::success, R::idle, R::idle, R::idle, R::success}))
         << "kept after the finished tree reset its memory";
+}
+
+} // namespace
+
+namespace {
+
+// events.poll bt_status (#330): a root status change is noted to the change
+// log; ticks that keep the status are not.
+TEST(Ai, RootStatusChangesBecomeEvents) {
+    Harness h;
+    s::attach_change_log(h.registry);
+    ASSERT_TRUE(h.load(R"({"type":"leaf","name":"probe","id":"p","run":2})"));
+    engine::core::EventRing ring;
+    const auto statuses = [&] {
+        std::vector<std::uint64_t> out;
+        (void)s::change_log(h.registry)->flush(ring, 0.0);
+        for (const auto& e : ring.query(0, 64).events) {
+            if (e.kind == engine::core::EventKind::bt_status) out.push_back(e.components);
+        }
+        return out;
+    };
+    (void)h.tick(); // running
+    (void)h.tick(); // running
+    (void)h.tick(); // success
+    (void)h.tick(); // starts over: running
+    EXPECT_EQ(statuses(), (std::vector<std::uint64_t>{2, 0, 2})) << "running, success, running";
 }
 
 } // namespace
