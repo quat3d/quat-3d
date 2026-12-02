@@ -544,6 +544,8 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## C++ in this codebase
 
+- **check-compile.sh's `-Isrc` hides missing include paths** (A14 worker, #378). Engine targets have no `src/` include path, so `#include "renderer/mesh_pass_internal.hpp"` compiles under check-compile but fails in CI. Include module-private headers relative to their own directory (`#include "mesh_pass_internal.hpp"`), or verify with a full local build (vcpkg recipe under Build and CI).
+
 - **When a parser rejects a valid file, read its source before working around it** (#352). fastgltf 0.9.0 rejects any node with `weights` (an inverted check); the fix is a one-line overlay port (#353), not a loader workaround.
 - **Every per-entity GPU map in a frame slot needs pruning** (#352). `skin_gpu` had none, so every skinned entity ever drawn kept its buffers.
 
