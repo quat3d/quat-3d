@@ -81,8 +81,28 @@ class ChoosePath(unittest.TestCase):
         self.assertEqual(d.path, policy.LAVAPIPE)
         self.assertIn("bundle", d.reason)
 
+    def test_credentials_never_appear_in_a_reason(self):
+        env = {"MODAL_TOKEN_ID": "ak-SECRETID123\n", "MODAL_TOKEN_SECRET": " as-SECRETVALUE456 "}
+
+        def leaky():
+            raise ValueError("Invalid metadata value: 'ak-SECRETID123\n' and as-SECRETVALUE456")
+        d = policy.choose_path(env, True, leaky)
+        self.assertEqual(d.path, policy.LAVAPIPE)
+        for secret in ("ak-SECRETID123", "as-SECRETVALUE456"):
+            self.assertNotIn(secret, d.reason)
+            self.assertNotIn(secret, policy.summary_markdown(d, gpu="L4"))
+            self.assertNotIn(secret, policy.annotation(d, gpu="L4"))
+        self.assertIn("<MODAL_TOKEN_ID>", d.reason)
+        d = policy.after_launch_error(RuntimeError("as-SECRETVALUE456 rejected"), env)
+        self.assertNotIn("as-SECRETVALUE456", d.reason)
+
+    def test_credentials_are_stripped(self):
+        env = {"MODAL_TOKEN_ID": "ak-x\n", "MODAL_TOKEN_SECRET": "  as-y\r\n", "OTHER": " z "}
+        policy.normalise_secrets(env)
+        self.assertEqual(env, {"MODAL_TOKEN_ID": "ak-x", "MODAL_TOKEN_SECRET": "as-y", "OTHER": " z "})
+
     def test_failure_after_the_guard_falls_back(self):
-        d = policy.after_launch_error(TimeoutError("function timed out"))
+        d = policy.after_launch_error(TimeoutError("function timed out"), {})
         self.assertEqual(d.path, policy.LAVAPIPE)
         self.assertIn("TimeoutError", d.reason)
 

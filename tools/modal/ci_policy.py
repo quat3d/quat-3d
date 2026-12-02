@@ -36,6 +36,30 @@ class Decision:
         return self.path == LAVAPIPE
 
 
+SECRET_NAMES = ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
+
+
+def normalise_secrets(env: dict[str, str]) -> None:
+    """Strips whitespace around the Modal credentials in place: a secret
+    pasted with a trailing newline is an invalid gRPC metadata value
+    (2026-12-02, the first CI run)."""
+    for name in SECRET_NAMES:
+        if name in env:
+            env[name] = env[name].strip()
+
+
+def redact(text: str, env: Mapping[str, str]) -> str:
+    """`text` with every Modal credential value (raw and stripped) replaced:
+    reasons quote exception messages, which can echo a credential, and they
+    go into the job summary and annotations."""
+    for name in SECRET_NAMES:
+        value = env.get(name, "")
+        for v in {value, value.strip()}:
+            if len(v) >= 4:
+                text = text.replace(v, f"<{name}>")
+    return text
+
+
 def secrets_present(env: Mapping[str, str]) -> bool:
     return bool(env.get("MODAL_TOKEN_ID", "").strip()) and \
         bool(env.get("MODAL_TOKEN_SECRET", "").strip())
@@ -55,16 +79,16 @@ def choose_path(env: Mapping[str, str], bundle_present: bool,
     try:
         checked = preflight()
     except guard.GuardError as e:
-        return Decision(LAVAPIPE, f"cost guard: {e}")
+        return Decision(LAVAPIPE, redact(f"cost guard: {e}", env))
     except Exception as e:  # noqa: BLE001  fail closed: never spend on an unknown state
-        return Decision(LAVAPIPE, f"guard or billing error: {type(e).__name__}: {e}")
+        return Decision(LAVAPIPE, redact(f"guard or billing error: {type(e).__name__}: {e}", env))
     return Decision(MODAL, "cost guard passed", checked)
 
 
-def after_launch_error(error: BaseException) -> Decision:
+def after_launch_error(error: BaseException, env: Mapping[str, str]) -> Decision:
     """A Modal failure after the guard passed (image build, scheduling,
     timeout): the lavapipe results stand."""
-    return Decision(LAVAPIPE, f"Modal run failed: {type(error).__name__}: {error}")
+    return Decision(LAVAPIPE, redact(f"Modal run failed: {type(error).__name__}: {error}", env))
 
 
 def parse_known_failures(text: str) -> dict[str, str]:

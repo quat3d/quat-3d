@@ -40,6 +40,7 @@ def _append(env_name: str, text: str) -> None:
 
 
 def main(argv: list[str]) -> int:
+    policy.normalise_secrets(os.environ)
     # Read first: a malformed list is this repository's bug, not the GPU's.
     known = policy.parse_known_failures(KNOWN_FAILURES.read_text(encoding="utf-8"))
     args_in = list(argv)
@@ -70,12 +71,15 @@ def main(argv: list[str]) -> int:
         try:
             result = gpu_tests.launch(args, pathlib.Path(args.bundle))
         except Exception as e:  # noqa: BLE001  any Modal failure: the lavapipe results stand
-            decision = policy.after_launch_error(e)
+            decision = policy.after_launch_error(e, os.environ)
         else:
             gpu_tests.report(result)
             leftovers = gpu_tests.apps_still_running()
             if leftovers:
                 print(f"::warning title=Real-GPU tests::Modal apps still running: {leftovers}")
+    # Every reason is redacted again before it leaves the process.
+    decision = policy.Decision(decision.path, policy.redact(decision.reason, os.environ),
+                               decision.checked)
     print(f"path: {decision.path} ({decision.reason})")
 
     summary = None
