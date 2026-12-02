@@ -1,5 +1,7 @@
 #include "app/capture_settle.hpp"
 
+#include "engine/core/utf8_path.hpp"
+
 #include <cstdio>
 #include <cstdlib>
 #include <format>
@@ -66,11 +68,13 @@ write_settle_report(const std::filesystem::path& screenshot, const CaptureSettle
     path += ".settle.tsv";
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) {
-        return std::unexpected(engine::core::Error{"capture settle: cannot write " + path.string()});
+        return std::unexpected(engine::core::Error{"capture settle: cannot write " +
+                                                   engine::core::path_to_utf8(path)});
     }
     out << "waited_s\theld_frames\ttimed_out\tpending\n" << settle.report() << '\n';
     if (!out) {
-        return std::unexpected(engine::core::Error{"capture settle: write failed: " + path.string()});
+        return std::unexpected(engine::core::Error{"capture settle: write failed: " +
+                                                   engine::core::path_to_utf8(path)});
     }
     return {};
 }
