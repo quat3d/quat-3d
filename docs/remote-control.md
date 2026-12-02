@@ -453,8 +453,11 @@ shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 `fog_volume` (a local fog volume placed by the transform: `shape` box/ellipsoid,
 `density` 0..1 /m, `albedo`, `edge_fade` 0..1, `height_falloff` 0..20),
 `ocean` (the scene's FFT ocean, one per scene; see "Ocean" below),
-`buoyancy` (floats the entity's dynamic rigid body on the ocean: `half_extents`,
-`samples` 1..8, `drag` 0..50 /s, `volume_scale` 0..4),
+`buoyancy` (floats the entity's dynamic rigid body on the ocean; see "Ocean"
+below: `hull` collider/box, `half_extents` (the box hull), `resolution_m`
+0.02..50, `volume_scale` 0..4, `pressure_drag` / `suction_drag` /
+`skin_friction` 0..10, `added_mass` 0..2, `linear_drag` / `angular_drag`
+0..50 /s),
 `audio_source` (`clip`: a project-relative file — absolute paths, `..`
 escapes, symlinks leading out of the project and non-regular files are
 refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
@@ -1847,11 +1850,28 @@ decreasing patch sizes; each at most resolution / 12 times the next); look
 physics `density_kg_m3` (1..5000) and `physics_cascades` (1..3: buoyancy
 samples the longest waves, by default leaving out the centimetre cascade).
 
+**Buoyancy (R16.2).** A `buoyancy` body's hull is a closed triangle mesh:
+its collider (box, sphere or capsule, scaled as the body; spheres and
+capsules enclose exactly the collider's volume) or, with `hull: "box"`, the
+box `half_extents` around the centre of mass, subdivided to edges of about
+`resolution_m` (default 0.5 m). Before every physics tick each vertex samples
+the wave height, every triangle is clipped at the waterline and the forces
+are integrated per triangle (Kerner 2015): hydrostatic pressure (exact
+Archimedes on calm water; `volume_scale` multiplies it), pressure drag on
+faces moving into the water (`pressure_drag`, a drag coefficient, default 1)
+and suction on faces moving away (`suction_drag`, default 0.5), viscous skin
+friction from the ITTC 1957 line (`skin_friction` multiplies it), heave added
+mass (`added_mass` times the displaced mass, default 0.5), and implicit
+`linear_drag` / `angular_drag` (1/s at full submersion, scaled by the
+submerged fraction; default 1). Everything runs on the CPU reference in a
+fixed order, so runs are deterministic. `ocean.buoyancy` reports the result.
+
 | Method | Params | Result |
 |---|---|---|
 | `ocean.get` | `{}` | ocean fields + `in_scene`, `entity`, `sea_level`, `time_s` (the wave clock; repeats every 256 s), `effective_wind_speed`, `effective_wind_dir_deg`, `significant_height_m`, `peak_period_s` |
 | `ocean.set` | any ocean field, plus `sea_level` (world y) | `ocean.get` result; creates the ocean; all or nothing |
 | `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
+| `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force`, and the `force` / `torque` applied (N, N m, world; added mass included). Fails without a `buoyancy` component |
 
 ## Crash reports (ROADMAP A14.2)
 

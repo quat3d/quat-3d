@@ -276,6 +276,9 @@ public:
         float     gravity_factor = 1.0F;  // moving bodies
         float     linear_damping = 0.0F;  // moving bodies
         float     angular_damping = 0.0F; // moving bodies
+        // World-space inverse inertia tensor about the centre of mass,
+        // 1/(kg m^2); zero for static and kinematic bodies.
+        glm::mat3 inverse_inertia{0.0F};
     };
     [[nodiscard]] std::optional<BodyState> body_state(std::uint32_t body) const;
 

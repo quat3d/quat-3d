@@ -24,6 +24,7 @@
 #include <entt/entity/fwd.hpp>
 #include <glm/glm.hpp>
 
+#include "engine/water/hull_buoyancy.hpp"
 #include "engine/water/ocean_prefetch.hpp"
 #include "engine/water/ocean_reference.hpp"
 
@@ -64,19 +65,64 @@ struct Ocean {
     int   physics_cascades = 2;    // cascades buoyancy samples (shortest waves left out)
 };
 
-// Floats a rigid body on the ocean. The hull is the box `half_extents` around
-// the body's centre of mass, in body space (independent of the collider),
-// cut into `samples` x 2 x `samples` cells: each cell's submerged fraction
-// displaces water at its centre (Archimedes), and each cell's velocity
-// through still water is damped (linear drag: `drag` per second for a fully
-// submerged hull, in proportion to the submerged fraction). Forces are
-// evaluated before every fixed physics tick (1/120 s) on the CPU reference.
-// A level box floats exactly at draft = mass / (density * width * length).
+// Floats a rigid body on the ocean (ROADMAP R16.2). The hull is a closed
+// triangle mesh: the entity's collider (box, sphere or capsule, with the
+// entity's scale, as the physics body is built) or, with hull = box, the box
+// `half_extents` around the centre of mass. It is subdivided so its edges are
+// at most about `resolution_m` long: every vertex samples the wave height of
+// the deterministic CPU reference before each fixed physics tick (1/120 s).
+// The forces follow Kerner (2015), integrated per triangle with the hull
+// clipped at the waterline (engine/water/hull_buoyancy.hpp):
+//  - hydrostatic pressure, rho g depth (`volume_scale` multiplies it: below
+//    1 the hull sits deeper). A level box floats exactly at its Archimedes
+//    draft, mass / (density * width * length);
+//  - pressure drag on faces moving into the water (`pressure_drag`, a drag
+//    coefficient), suction on faces moving away (`suction_drag`), and
+//    viscous skin friction along the hull (ITTC 1957 line, x
+//    `skin_friction`);
+//  - heave added mass: the water a heaving hull drags along, `added_mass`
+//    times the displaced mass (0.5 is a deeply submerged sphere's exact
+//    value), so the hull's vertical motion is (m + m_a) a = F;
+//  - linear and angular drag (1/s at full submersion, in proportion to the
+//    submerged fraction), applied implicitly: the wave radiation damping
+//    the pressure terms leave out, and stable at any setting.
+// POD; the codec, the inspector, the scene JSON, Lua and remote components
+// read and write it. BuoyancyRuntime (not serialised) caches the hull mesh.
+enum class BuoyancyHull : std::uint8_t { collider, box };
 struct Buoyancy {
-    glm::vec3 half_extents{0.5F};
-    int       samples = 4;        // cells per horizontal axis (1..8)
-    float     drag = 1.0F;        // 1/s: velocity damping when fully submerged
-    float     volume_scale = 1.0F; // hull volume multiplier (< 1 hulls sit deeper)
+    BuoyancyHull hull = BuoyancyHull::collider;
+    glm::vec3    half_extents{0.5F}; // box hull, metres, body space
+    float        resolution_m = 0.5F; // hull edge length (wave sampling), 0.02..50
+    float        volume_scale = 1.0F; // hydrostatic pressure multiplier, 0..4
+    float        pressure_drag = 1.0F; // drag coefficient of advancing faces, 0..10
+    float        suction_drag = 0.5F;  // of receding faces, 0..10
+    float        skin_friction = 1.0F; // x ITTC 1957 friction, 0..10
+    float        added_mass = 0.5F;    // heave added mass / displaced mass, 0..2
+    float        linear_drag = 1.0F;   // 1/s when fully submerged, 0..50
+    float        angular_drag = 1.0F;  // 1/s when fully submerged, 0..50
+};
+
+// A Buoyancy body's hull and its forces at the last physics tick (runtime,
+// not serialised). The hull is rebuilt when its source changes.
+struct BuoyancyRuntime {
+    water::HullMesh hull;
+    // What `hull` was built from: the physics body (a rebuilt body re-reads
+    // the entity's scale, as its shape did) and the authored hull fields.
+    struct Key {
+        std::uint32_t body = 0xFFFFFFFFU;
+        BuoyancyHull  kind = BuoyancyHull::collider;
+        glm::vec3     half_extents{0.0F};
+        std::uint8_t  collider_shape = 0xFF;
+        glm::vec3     collider_half_extents{0.0F};
+        float         resolution_m = 0.0F;
+        bool operator==(const Key&) const = default;
+    };
+    Key             key;
+    bool            built = false;
+    water::HullForces forces; // the hull integral at the last tick (before added mass)
+    glm::vec3       applied_force{0.0F};  // what reached the body, N
+    glm::vec3       applied_torque{0.0F}; // N m
+    std::uint64_t   step = 0;             // PhysicsWorld::step_count() then
 };
 
 // The ocean's clock and CPU reference (runtime, not serialised). The
@@ -94,6 +140,7 @@ struct OceanRuntime {
     std::shared_ptr<water::OceanSnapshot>        snapshot; // queries (ocean_height_at)
     std::shared_ptr<const water::OceanReference> snapshot_reference; // what `snapshot` was prepared from
     std::shared_ptr<water::OceanPrefetcher>      prefetch; // buoyancy, one tick ahead
+    water::HullScratch hull_scratch; // reused by every hull each tick
 };
 
 // What the renderer and physics evaluate: the resolved sea state.

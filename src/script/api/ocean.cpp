@@ -1,6 +1,6 @@
-// The Lua `ocean` table (ROADMAP R16.1): the scene's FFT ocean, through the
-// same control surface as the remote ocean.* commands
-// (engine/scene/ocean_api.hpp) — see docs/scripting.md.
+// The Lua `ocean` table (ROADMAP R16.1, R16.2): the scene's FFT ocean and
+// its buoyancy, through the same control surface as the remote ocean.*
+// commands (engine/scene/ocean_api.hpp) — see docs/scripting.md.
 
 #include <nlohmann/json.hpp>
 
@@ -37,6 +37,15 @@ void register_ocean(LuaVm& vm, ApiContext& c) {
               auto out = scene::ocean_heights(*ctx->scene, nlohmann::json{{"x", x}, {"z", z}});
               if (!out) return fail("ocean.height: " + out.error().message);
               return (*out)["height"].get<double>();
+          }));
+    // ocean.buoyancy(entity): what the water did to its buoyancy body at the
+    // last physics tick (R16.2; the remote ocean.buoyancy reply).
+    t.set("buoyancy", bind(L, [ctx](const ScriptEntity& e, sol::this_state s) -> Result<sol::object> {
+              auto r = live_entity(*ctx, e);
+              if (!r.value) return std::unexpected(r.value.error());
+              auto out = scene::buoyancy_report(**r.value, e.id);
+              if (!out) return fail("ocean.buoyancy: " + out.error().message);
+              return json_to_lua(s.lua_state(), *out);
           }));
     vm.expose("ocean", t);
 }

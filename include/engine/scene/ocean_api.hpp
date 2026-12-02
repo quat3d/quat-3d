@@ -1,6 +1,6 @@
 #pragma once
 
-// The ocean's control surface (ROADMAP R16.1), shared by the remote ocean.*
+// The ocean's control surface (ROADMAP R16.1, R16.2), shared by the remote ocean.*
 // commands (src/remote/world/ocean_commands.cpp) and the Lua `ocean` table
 // (src/script/api/ocean.cpp), so both validate and report alike. The reply
 // shapes are docs/remote-control.md "Ocean".
@@ -34,5 +34,15 @@ class Scene;
 // reference (what buoyancy floats on) at the current wave time.
 [[nodiscard]] std::expected<nlohmann::json, core::Error> ocean_heights(Scene& scene,
                                                                        const nlohmann::json& params);
+
+// ocean.buoyancy: what the water did to `e`'s Buoyancy body at the last
+// physics tick (R16.2): `simulated` (false until a tick floated it), `step`,
+// `hull` {triangles, vertices, volume_m3, area_m2, length_m},
+// `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`,
+// `centre_of_buoyancy` (world), `hydrostatic_force`, `drag_force`, and the
+// `force` / `torque` applied to the body (added mass included). Fails when
+// `e` has no buoyancy component.
+[[nodiscard]] std::expected<nlohmann::json, core::Error> buoyancy_report(const entt::registry& registry,
+                                                                         entt::entity e);
 
 } // namespace engine::scene
