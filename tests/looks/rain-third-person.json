@@ -1,20 +1,20 @@
 {
   "scene": "rain-third-person",
   "reference": {
-    "run": "runs/pr-316/046eeba8",
-    "sha256": "413d742ad24b780d95d250ce45bd297069ce04be9adec916973ef36122299044",
+    "run": "runs/modal-l4/d56d28d4",
+    "sha256": "dcdca02550a994198696820d16a3cf0406053e4bcf7a75bd76843f4ec9713bfa",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
-    "mean_luma": {"value": 139.92, "tol": 7.16},
-    "median_luma": {"value": 120.4, "tol": 6.52},
-    "p5_luma": {"value": 61.5, "tol": 4.0},
+    "mean_luma": {"value": 139.89, "tol": 7.16},
+    "median_luma": {"value": 120.35, "tol": 6.52},
+    "p5_luma": {"value": 61.29, "tol": 4.0},
     "p95_luma": {"value": 233.07, "tol": 11.1},
     "clipped": {"value": 0.0, "tol": 0.01},
     "crushed": {"value": 0.0, "tol": 0.01},
     "contrast": {"value": 0.2558, "tol": 0.0215},
-    "chroma": {"value": 9.0291, "tol": 1.5},
-    "noise": {"value": 5.2639, "tol": 1.06}
+    "chroma": {"value": 9.0364, "tol": 1.5},
+    "noise": {"value": 5.2526, "tol": 1.06}
   }
 }

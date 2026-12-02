@@ -1,20 +1,20 @@
 {
   "scene": "editor-inspector",
   "reference": {
-    "run": "runs/pr-316/046eeba8",
-    "sha256": "d0ee522729758fae6fa3d3d45883d41521878392bbf7e2eda0811544e697bb2e",
+    "run": "runs/modal-l4/d56d28d4",
+    "sha256": "d132687b106eed873d8ac108bf184795496dcd59270e0d0c8543e9a4f0c4b942",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
-    "mean_luma": {"value": 71.43, "tol": 3.52},
+    "mean_luma": {"value": 71.44, "tol": 3.52},
     "median_luma": {"value": 28.08, "tol": 1.5},
     "p5_luma": {"value": 20.0, "tol": 4.0},
     "p95_luma": {"value": 144.14, "tol": 7.65},
     "clipped": {"value": 0.0022, "tol": 0.01},
     "crushed": {"value": 0.002, "tol": 0.01},
-    "contrast": {"value": 0.2201, "tol": 0.0216},
-    "chroma": {"value": 4.8646, "tol": 1.5},
-    "noise": {"value": 11.04, "tol": 2.75}
+    "contrast": {"value": 0.22, "tol": 0.0216},
+    "chroma": {"value": 4.7739, "tol": 1.5},
+    "noise": {"value": 11.07, "tol": 2.75}
   }
 }

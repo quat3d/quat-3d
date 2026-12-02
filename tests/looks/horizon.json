@@ -1,20 +1,20 @@
 {
   "scene": "horizon",
   "reference": {
-    "run": "runs/pr-316/046eeba8",
-    "sha256": "4228b9dc2e35e5429b2594aa228f8935146e1a2970b3d0406f81581580280589",
+    "run": "runs/modal-l4/d56d28d4",
+    "sha256": "ad5db07747b294fdb86b911c7ff555189d3be0cb852aac30c2380246d59173a3",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
   "global": {
-    "mean_luma": {"value": 137.51, "tol": 6.74},
-    "median_luma": {"value": 134.67, "tol": 6.98},
-    "p5_luma": {"value": 71.44, "tol": 4.0},
-    "p95_luma": {"value": 222.49, "tol": 9.76},
+    "mean_luma": {"value": 137.48, "tol": 6.74},
+    "median_luma": {"value": 134.54, "tol": 6.98},
+    "p5_luma": {"value": 71.36, "tol": 4.0},
+    "p95_luma": {"value": 222.36, "tol": 9.76},
     "clipped": {"value": 0.0, "tol": 0.01},
     "crushed": {"value": 0.0, "tol": 0.01},
-    "contrast": {"value": 0.1701, "tol": 0.0166},
-    "chroma": {"value": 15.26, "tol": 1.74},
-    "noise": {"value": 7.204, "tol": 2.07}
+    "contrast": {"value": 0.1695, "tol": 0.0166},
+    "chroma": {"value": 15.15, "tol": 1.74},
+    "noise": {"value": 6.5423, "tol": 2.07}
   }
 }

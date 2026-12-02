@@ -1,8 +1,8 @@
 {
   "scene": "showcase-editor",
   "reference": {
-    "run": "runs/pr-316/046eeba8",
-    "sha256": "81c8240a8e623c4162475a60ef7801f52ad73c9ac1a32c4bf226aa2e88be39a3",
+    "run": "runs/modal-l4/d56d28d4",
+    "sha256": "cb9170f8de7dea008796d81207f75431d45985ffb3eec303449d30fca0c87406",
     "flip_mean": {"max": 0.03},
     "flip_p99": {"max": 0.25}
   },
@@ -13,8 +13,8 @@
     "p95_luma": {"value": 143.99, "tol": 7.65},
     "clipped": {"value": 0.0, "tol": 0.01},
     "crushed": {"value": 0.0, "tol": 0.01},
-    "contrast": {"value": 0.2175, "tol": 0.0213},
-    "chroma": {"value": 4.1508, "tol": 1.5},
-    "noise": {"value": 9.0242, "tol": 2.24}
+    "contrast": {"value": 0.2174, "tol": 0.0213},
+    "chroma": {"value": 4.0652, "tol": 1.5},
+    "noise": {"value": 9.058, "tol": 2.24}
   }
 }
