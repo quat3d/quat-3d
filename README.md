@@ -19,7 +19,9 @@ drive directly to build and debug worlds from a prompt.
 ## Screenshots
 
 Real engine output, rendered headless on a software Vulkan driver (lavapipe) by
-the CI screenshot pipeline.
+the CI screenshot pipeline. Every CI scene is also checked against its look
+target (`tests/looks/`: exposure, colours, named regions and a FLIP budget
+against a blessed reference), so a drifting look fails CI.
 
 ![mountain forest](docs/screenshots/mountain-forest.png)
 
@@ -679,6 +681,12 @@ ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https
 link or a local file (such as a KayKit zip from itch.io). It checks the
 licence, validates the files, and records provenance and credits
 (`tools/quat-mcp/README.md`, "Importing assets").
+FBX packs are converted to GLB on import by `quat-cook --fbx` (units, axes,
+skins, clips and PBR materials; every approximation is reported), and a pack
+you bought can be imported under a declared commercial licence. Its files are
+then never committed; in a game package its models and their textures ship
+cooked, loose images and audio in their runtime format, and sources never
+([docs/asset-import.md](docs/asset-import.md)).
 Physics in a running game: read and set body velocities, push
 bodies with impulses and forces, change the scene's gravity, query every hit
 along a ray, overlaps and shape casts, follow a feed of contact and trigger

@@ -306,6 +306,28 @@ TEST_F(StageTerrainSets, ShipsBuiltInAndProjectSetsWithLicences) {
     EXPECT_EQ(out.read("data2/assets/terrain/sets/rock/albedo.ktx2"), "own");
 }
 
+// A bought texture pack (asset_import under a commercial licence, #338) used
+// as a project terrain set ships its cooked textures, never its records.
+TEST_F(StageTerrainSets, CommercialSetShipsWithoutItsRecords) {
+    cook_moss();
+    game.write("assets/ground/moss/LICENSE.md", "Fab Standard License; not redistributable");
+    game.write("assets/ground/moss/provenance.json",
+               R"({"license": "LicenseRef-Commercial", "license_proof": "order 4711",
+                   "redistributable": false})");
+    auto o = options("data");
+    o.engine_data_root = engine_root.path();
+    auto m = engine::pack::stage_game_data(o);
+    ASSERT_OK(m);
+    EXPECT_EQ(out.read("data/assets/ground/moss/packed.ktx2"), "moss packed.ktx2");
+    EXPECT_FALSE(out.exists("data/assets/ground/moss/LICENSE.md"));
+    EXPECT_FALSE(out.exists("data/assets/ground/moss/provenance.json"));
+    EXPECT_FALSE(out.exists("data/assets/ground/moss/moss_diff.png"));
+    for (const auto& f : m->files) {
+        EXPECT_EQ(f.path.find("assets/ground/moss/provenance.json"), std::string::npos) << f.path;
+        EXPECT_EQ(f.path.find("assets/ground/moss/LICENSE.md"), std::string::npos) << f.path;
+    }
+}
+
 TEST_F(StageTerrainSets, UnstageableSetsFailPrecisely) {
     auto o = options("data");
     o.engine_data_root = engine_root.path();

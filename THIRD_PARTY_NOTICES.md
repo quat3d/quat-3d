@@ -62,6 +62,7 @@ in the archives. They include `protobuf` (BSD-3-Clause), `abseil`
 |---|---|---|---|---|
 | `xegtao` | XeGTAO: `assets/shaders/gtao.slang` and `gtao_denoise.slang` are Slang ports of it | MIT | https://github.com/GameTechDev/XeGTAO | shader sources and compiled SPIR-V |
 | `mikktspace` | MikkTSpace, vendored in `src/geometry/vendor/mikktspace/` (altered: deterministic `cos` / `acos`, marked in the source) | Zlib | https://github.com/mmikk/MikkTSpace | linked |
+| `ufbx` | ufbx 0.23.1, vendored in `src/cook/vendor/ufbx/` (unaltered; compiled as C++), the FBX reader of `quat-cook --fbx` | MIT (or Unlicense, at the user's choice) | https://github.com/ufbx/ufbx | linked into `quat-cook` |
 | `clipper2` | Clipper2 2.0.1, vendored in `src/geometry/vendor/clipper2/` (altered: deterministic `acos` / `sin` / `cos` / `atan2` in `clipper.offset.cpp`, marked in the source) | BSL-1.0 | https://github.com/AngusJohnson/Clipper2 | linked |
 
 ## Fonts and icons (`assets/fonts/`)
@@ -110,6 +111,12 @@ unmodified, and their source is on crates.io.
 
 ## Not in the archives
 
+- **Look-target CI packages** (`scripts/requirements-looks.txt`, ROADMAP S10)
+  are installed into a CI-only virtual environment and never shipped:
+  flip-evaluator (NVIDIA FLIP, BSD-3-Clause; its wheel bundles tinyexr,
+  BSD-3-Clause, and stb_image, MIT), NumPy, SciPy and scikit-image
+  (BSD-3-Clause), Pillow (MIT-CMU), networkx, imageio, tifffile and
+  lazy-loader (BSD-2/3-Clause) and packaging (Apache-2.0 / BSD-2-Clause).
 - **Poly Haven models** that `asset_fetch` downloads are CC0. Each is saved
   with a `LICENSE.md` in the gitignored `assets/meshes/polyhaven/<id>/`.
 - **Terrain layer texture sources**: the full-resolution Poly Haven maps

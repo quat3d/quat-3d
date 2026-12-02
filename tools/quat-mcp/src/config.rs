@@ -1,12 +1,14 @@
 //! Command-line / environment configuration.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::{ArgAction, Parser};
 
 use crate::assets::POLYHAVEN_API;
+use crate::assets::fbx::{FbxConverter, QuatCook};
 use crate::client::{ENGINE_MAX_MESSAGE_BYTES, EngineConfig, token_file};
 use crate::server::{AssetConfig, Workflows};
 
@@ -72,6 +74,11 @@ pub struct Cli {
     #[arg(long, env = "QUAT_MCP_IMPORT_ROOTS")]
     pub import_roots: Option<String>,
 
+    /// The engine's `quat-cook`, which converts FBX files on `asset_import`
+    /// (default: on PATH, else next to quat-mcp).
+    #[arg(long, env = "QUAT_MCP_QUAT_COOK")]
+    pub quat_cook: Option<PathBuf>,
+
     /// Poly Pizza API key for `asset_import` / `asset_search`
     /// (<https://poly.pizza/settings/api>).
     #[arg(long, env = "QUAT_MCP_POLYPIZZA_KEY", hide_env_values = true)]
@@ -131,6 +138,11 @@ impl Cli {
         let secret = |s: &Option<String>| s.clone().filter(|v| !v.trim().is_empty());
         c.keys.poly_pizza = secret(&self.polypizza_key);
         c.keys.sketchfab = secret(&self.sketchfab_token);
+        let configured = self
+            .quat_cook
+            .as_deref()
+            .filter(|p| !p.as_os_str().is_empty());
+        c.fbx = QuatCook::find(configured).map(|q| Arc::new(q) as Arc<dyn FbxConverter>);
         c
     }
 

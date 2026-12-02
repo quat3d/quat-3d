@@ -99,12 +99,14 @@ If you read only a few things, read these. They underpin most of the engine.
 | ✅ | **RenderDoc documentation** — Karlsson. Frame capture and GPU debugging. [renderdoc.org/docs](https://renderdoc.org/docs/) | Debugging any pass (external tool; no in-engine capture hooks) |
 | ✅ | **Flame Graphs** — Gregg. Reading CPU profiles (and his *Systems Performance* book for the full method). [brendangregg.com](https://www.brendangregg.com/flamegraphs.html) | Reading CPU sampling profiles of the engine (e.g. Linux `perf`; not wired into the build) |
 | ✅ | **Validation layers guide** — Khronos Vulkan Guide. [docs.vulkan.org](https://docs.vulkan.org/guide/latest/validation_overview.html) | Debug builds enable the validation layer (`src/app/application.cpp`); `engine_tests --validation` or `QUAT_VALIDATION=1` runs the GPU tests under it |
+| 🔧 | **FLIP: A Difference Evaluator for Alternating Images** — Andersson, Nilsson, Akenine-Möller, Oskarsson, Åström & Fairchild, HPG 2020 (Proc. ACM Comput. Graph. Interact. Tech. 3(2)). [NVIDIA Research](https://research.nvidia.com/publication/2020-07_flip-difference-evaluator-alternating-images) · [reference code](https://github.com/NVlabs/flip) | S10 look targets: the perceptual budget of each CI capture against its blessed reference, with NVIDIA's `flip-evaluator` (`scripts/look_metrics.py`, `tests/looks/`) |
+| 🔧 | **The CIEDE2000 Color-Difference Formula: Implementation Notes, Supplementary Test Data, and Mathematical Observations** — Sharma, Wu & Dalal, Color Research & Application 30(1), 2005. [PDF](https://hajim.rochester.edu/ece/sites/gsharma/ciede2000/ciede2000noteCRNA.pdf) | S10 look targets: a region's mean colour within ΔE₀₀ of its target (scikit-image's implementation, checked against the paper's test pairs in `tests/scripts/look_targets_test.py`) |
 
 ## Materials & shading (PBR)
 
 | | Reading | In quat-3d |
 |---|---|---|
-| ✅ | **Microfacet Models for Refraction through Rough Surfaces** — Walter et al., EGSR 2007 (the GGX distribution). [PDF](https://www.cs.cornell.edu/~srm/publications/EGSR07-btdf.pdf) | `assets/shaders/lighting.slang`, `lib/pbr.slang` |
+| ✅ | **Microfacet Models for Refraction through Rough Surfaces** — Walter et al., EGSR 2007 (the GGX distribution). [PDF](https://www.cs.cornell.edu/~srm/publications/EGSR07-btdf.pdf) | `assets/shaders/lighting.slang`, `lib/pbr.slang`; its Blinn-Phong / Beckmann correspondence (α = √(2 / (n + 2))) converts FBX Phong shininess to roughness on import, `src/cook/fbx/fbx_materials.cpp` (#338) |
 | ✅ | **Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs** — Heitz, JCGT 2014 (height-correlated Smith). [JCGT](https://jcgt.org/published/0003/02/03/) | `lib/pbr.slang` |
 | ✅ | **Physically-Based Shading at Disney** — Burley, SIGGRAPH 2012. [PDF](https://media.disneyanimation.com/uploads/production/publication_asset/48/asset/s2012_pbs_disney_brdf_notes_v3.pdf) | Material parameterisation |
 | ✅ | **Real Shading in Unreal Engine 4** — Karis 2013 (see *Where to start*) | Split-sum IBL, `lib/pbr.slang` |

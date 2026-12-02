@@ -1,0 +1,20 @@
+{
+  "scene": "physics",
+  "reference": {
+    "run": "runs/master/daa7bfbe",
+    "sha256": "ab8804d18b5553d7120e50ea8823df99634b2fefb93a17769cf460955fa09dd5",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 134.45, "tol": 6.72},
+    "median_luma": {"value": 140.79, "tol": 7.04},
+    "p5_luma": {"value": 91.2, "tol": 4.56},
+    "p95_luma": {"value": 149.21, "tol": 7.46},
+    "clipped": {"value": 0.0, "tol": 0.01},
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.0722, "tol": 0.01},
+    "chroma": {"value": 10.76, "tol": 1.5},
+    "noise": {"value": 1.4575, "tol": 0.5}
+  }
+}

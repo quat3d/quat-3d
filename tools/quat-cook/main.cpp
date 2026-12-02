@@ -5,10 +5,12 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "engine/cook/fbx_import.hpp"
 #include "engine/cook/gltf_cooker.hpp"
 #include "engine/cook/terrain_layer.hpp"
 #include "engine/cook/terrain_set.hpp"
@@ -55,7 +57,16 @@ constexpr std::string_view k_usage =
     "usage: quat-cook --terrain-set <folder> --check\n"
     "  prints the set's state (cooked, stale, uncooked, missing); exits 0 when\n"
     "  cooked, 1 when it needs a cook, 2 when there is no such folder\n"
-    "usage: quat-cook --terrain-layer-version   prints the terrain layer cook version\n";
+    "usage: quat-cook --terrain-layer-version   prints the terrain layer cook version\n"
+    "usage: quat-cook --fbx <input.fbx> <output.glb> [--report <file.json>]\n"
+    "                 [--texture-root <dir>] [--max-memory <MiB>]\n"
+    "  converts an FBX file to a binary glTF (metres, +Y up); the report (meshes,\n"
+    "  skins, clips, materials, every approximation) is printed as JSON, or\n"
+    "  written to --report; textures are looked up under --texture-root\n"
+    "  (default: the FBX file's folder); --max-memory caps the parser's memory\n"
+    "  (default 2048 MiB)\n"
+    "usage: quat-cook --fbx-inspect <input.fbx> [--max-memory <MiB>]\n"
+    "  prints the report without converting\n";
 
 [[nodiscard]] bool parse_codec(std::string_view s, engine::cook::BasisCodec& out) {
     if (s == "etc1s") out = engine::cook::BasisCodec::etc1s;
@@ -168,12 +179,60 @@ constexpr std::string_view k_usage =
     return 0;
 }
 
+// quat-cook --fbx <in> <out> [--report <json>] [--texture-root <dir>] (#338),
+// quat-cook --fbx-inspect <in> [--max-memory <MiB>].
+[[nodiscard]] int fbx_cli(int argc, char** argv) {
+    const bool inspect = std::string_view(argv[1]) == "--fbx-inspect";
+    if (argc < (inspect ? 3 : 4)) return usage_error("missing input or output");
+    engine::cook::FbxConvertOptions o;
+    const char* report_path = nullptr;
+    for (int i = inspect ? 3 : 4; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (i + 1 >= argc) return usage_error("missing value: " + std::string(arg));
+        if (arg == "--report" && !inspect) {
+            report_path = argv[++i];
+        } else if (arg == "--texture-root") {
+            o.texture_root = argv[++i];
+        } else if (arg == "--max-memory") {
+            double mib = 0;
+            if (!parse_number(argv[++i], mib) || mib < 16 || mib > 65536) {
+                return usage_error("--max-memory takes MiB between 16 and 65536");
+            }
+            o.limits.max_parser_bytes = static_cast<std::uint64_t>(mib) << 20;
+        } else {
+            return usage_error("unknown option: " + std::string(arg));
+        }
+    }
+    auto report = inspect ? engine::cook::inspect_fbx(argv[2], o) : engine::cook::convert_fbx(argv[2], argv[3], o);
+    if (!report) {
+        std::fprintf(stderr, "%s\n", report.error().message.c_str());
+        return 1;
+    }
+    const std::string json = engine::cook::fbx_report_json(*report);
+    if (report_path == nullptr) {
+        std::printf("%s\n", json.c_str());
+        return 0;
+    }
+    std::ofstream out(std::filesystem::path(report_path), std::ios::binary);
+    out << json << '\n';
+    if (!out.good()) {
+        std::fprintf(stderr, "quat-cook: cannot write %s\n", report_path);
+        return 1;
+    }
+    std::printf("%s -> %s (%zu meshes, %zu skins, %zu clips, %zu notes)\n", argv[2], argv[3],
+                report->meshes.size(), report->skins.size(), report->clips.size(), report->notes.size());
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--terrain-layer-version") {
         std::printf("%d\n", engine::cook::terrain_layer_cook_version);
         return 0;
+    }
+    if (argc >= 2 && (std::string_view(argv[1]) == "--fbx" || std::string_view(argv[1]) == "--fbx-inspect")) {
+        return fbx_cli(argc, argv);
     }
     if (argc >= 2 && std::string_view(argv[1]) == "--terrain-layer") {
         return cook_terrain_layer_cli(argc, argv);

@@ -1,0 +1,6 @@
+# Files imported under a commercial licence that does not allow redistributing
+# them (asset_import, docs/asset-import.md). Commit this file: it holds only
+# SHA-256 hashes and sizes, never the files. scripts/check-commercial-assets.py
+# fails when any tracked file matches a line here, so the files cannot reach a
+# fresh clone or CI unnoticed even when their folder's provenance.json was left
+# out. One line per file: <sha256> <bytes> <path at import>.

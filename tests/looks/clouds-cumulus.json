@@ -1,0 +1,61 @@
+{
+  "scene": "clouds-cumulus",
+  "note": "A cumulus field: bright, less saturated clouds against a blue zenith.",
+  "reference": {
+    "run": "runs/master/daa7bfbe",
+    "sha256": "a93174aa49ab422f08ea039bc241e7ccfdbe0e5bdc2e2e0bb9d42c30e312addc",
+    "flip_mean": {"max": 0.015},
+    "flip_p99": {"max": 0.12}
+  },
+  "global": {
+    "mean_luma": {"value": 137.98, "tol": 4.14},
+    "median_luma": {"value": 141.47, "tol": 4.24},
+    "p5_luma": {"value": 85.4, "tol": 2.56},
+    "p95_luma": {"value": 189.88, "tol": 5.69},
+    "clipped": {"value": 0.0, "tol": 0.006},
+    "crushed": {"value": 0.0, "tol": 0.006},
+    "contrast": {"value": 0.1363, "tol": 0.00816},
+    "chroma": {"value": 28.0, "tol": 1.68},
+    "noise": {"value": 2.8329, "tol": 0.425}
+  },
+  "regions": {
+    "zenith": {
+      "rect": [0, 0, 1, 0.25],
+      "mean_luma": {"value": 103.4, "tol": 4.14},
+      "chroma": {"value": 34.32, "tol": 3.43},
+      "colour": {"lab": [45.13, 2.31, -34.16], "max_delta_e": 3.0},
+      "hue": {"min": 260, "max": 290}
+    },
+    "clouds": {
+      "rect": [0.42, 0.35, 0.78, 0.47],
+      "mean_luma": {"value": 147.88, "tol": 5.92},
+      "chroma": {"value": 20.77, "tol": 2.08},
+      "colour": {"lab": [61.75, -0.3, -20.73], "max_delta_e": 4.0}
+    },
+    "ground": {
+      "rect": [0, 0.8, 1, 1],
+      "mean_luma": {"value": 162.25, "tol": 6.49},
+      "chroma": {"value": 39.97, "tol": 4.0},
+      "colour": {"lab": [67.25, -10.13, 38.6], "max_delta_e": 3.0},
+      "hue": {"min": 95, "max": 115}
+    }
+  },
+  "relations": [
+    {
+      "a": "clouds",
+      "b": "zenith",
+      "metric": "mean_luma",
+      "op": ">=",
+      "by": 25,
+      "note": "clouds outshine the sky (44 on master)"
+    },
+    {
+      "a": "zenith",
+      "b": "clouds",
+      "metric": "chroma",
+      "op": ">=",
+      "by": 8,
+      "note": "clouds are whiter than the blue sky (13.5 on master)"
+    }
+  ]
+}
