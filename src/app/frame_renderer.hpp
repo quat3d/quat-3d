@@ -118,6 +118,7 @@ struct FrameDrawStats;
 } // namespace engine::scene
 namespace quat::app {
 
+class DecalRuntime;
 class GrassRuntime;
 class ParticleRuntime;
 class PrecipitationRuntime;
@@ -287,6 +288,8 @@ struct FrameInputs {
     // GPU grass around the camera (null: none); `sim_dt` drives its wind.
     GrassRuntime* grass = nullptr;
     float         sim_dt = 0.0F;
+    // Deferred decals (R24.1; null: none).
+    DecalRuntime* decals = nullptr;
     // GPU particles (null: none); simulated on `sim_dt` (frozen while paused).
     ParticleRuntime* particles = nullptr;
     // Rain / snow / lightning and the rain-occlusion map (R13.2; null: none).

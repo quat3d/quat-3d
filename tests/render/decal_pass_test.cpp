@@ -301,7 +301,8 @@ TEST(GpuDecals, StackInSortOrder) {
     for (const bool blue_on_top : {true, false}) {
         const std::array<r::DecalCandidate, 2> c{{{red, blue_on_top ? 0 : 5, 0},
                                                   {blue, 1, 1}}};
-        const std::vector<r::DecalGpu> list = r::select_decals(c, {0.0F, 50.0F, 0.0F});
+        std::vector<r::DecalGpu> list;
+        for (const std::uint32_t i : r::select_decals(c, {0.0F, 50.0F, 0.0F})) list.push_back(c[i].gpu);
         auto out = rnd->render(list);
         ASSERT_OK(out);
         const glm::ivec4 o = out->albedo.rgba8(overlap.x, overlap.y);

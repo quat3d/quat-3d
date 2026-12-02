@@ -154,14 +154,15 @@ struct DecalUvGradients {
 struct DecalCandidate {
     DecalGpu      gpu{};
     std::int32_t  sort_order = 0;
-    std::uint32_t sequence = 0; // scene order, the tie-break
+    std::uint32_t sequence = 0; // entity order, the tie-break
 };
 
-// The frame's decals in draw order: those past their fade distance are
-// dropped, at most `max_count` remain (the nearest to `camera` when there
-// are more), sorted by (sort_order, sequence), so later entries draw on top.
-[[nodiscard]] std::vector<DecalGpu> select_decals(std::span<const DecalCandidate> candidates,
-                                                  const glm::vec3& camera,
-                                                  std::size_t max_count = decal_max_count);
+// The frame's decals in draw order, as indices into `candidates`: those past
+// their fade distance are dropped, at most `max_count` remain (the nearest
+// to `camera` when there are more), sorted by (sort_order, sequence), so
+// later entries draw on top.
+[[nodiscard]] std::vector<std::uint32_t> select_decals(std::span<const DecalCandidate> candidates,
+                                                       const glm::vec3& camera,
+                                                       std::size_t max_count = decal_max_count);
 
 } // namespace engine::renderer

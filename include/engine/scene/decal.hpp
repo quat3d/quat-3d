@@ -57,7 +57,7 @@ struct Decal {
     // Fraction of the box's depth (0..1) over which the decal fades toward
     // its top and bottom faces, hiding where the box cuts through geometry.
     float edge_fade = 0.1F;
-    // Later in the order draws on top; equal orders keep the scene order.
+    // Later in the order draws on top; equal orders draw in entity order.
     std::int32_t sort_order = 0;
     // Distance from the camera (m) beyond which the decal is not drawn; it
     // fades out over the last `fade_length` m. 0 = always drawn.

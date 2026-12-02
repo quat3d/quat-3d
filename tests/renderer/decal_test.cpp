@@ -261,22 +261,15 @@ TEST(Decal, ScreenBoundsCoverTheProjectedBoxAndCullTheRest) {
 TEST(Decal, SelectionSortsByOrderThenSceneOrderAndKeepsTheNearest) {
     const auto at = [](float x, std::int32_t order, std::uint32_t seq, float fade = 0.0F) {
         r::DecalLook look;
-        look.color.r = static_cast<float>(seq) / 16.0F; // tag
         look.fade_distance = fade;
         look.fade_length = 0.0F;
         return r::DecalCandidate{decal(box({x, 0, 0}, {1, 1, 1}), look), order, seq};
     };
     const std::vector<r::DecalCandidate> c{at(1, 2, 0), at(2, -1, 1), at(3, 2, 2), at(4, 0, 3),
                                            at(50, 0, 4, 10.0F)};
-    const std::vector<r::DecalGpu> all = r::select_decals(c, {0, 0, 0});
-    ASSERT_EQ(all.size(), 4U); // the last is past its fade distance
-    const auto tag = [](const r::DecalGpu& g) { return static_cast<int>(std::lround(g.color.r * 16.0F)); };
-    EXPECT_EQ(tag(all[0]), 1);
-    EXPECT_EQ(tag(all[1]), 3);
-    EXPECT_EQ(tag(all[2]), 0);
-    EXPECT_EQ(tag(all[3]), 2);
-    const std::vector<r::DecalGpu> two = r::select_decals(c, {0, 0, 0}, 2);
-    ASSERT_EQ(two.size(), 2U);
-    EXPECT_EQ(tag(two[0]), 1); // the two nearest, still in draw order
-    EXPECT_EQ(tag(two[1]), 0);
+    const std::vector<std::uint32_t> all = r::select_decals(c, {0, 0, 0});
+    // The last is past its fade distance.
+    EXPECT_EQ(all, (std::vector<std::uint32_t>{1, 3, 0, 2}));
+    // The two nearest, still in draw order.
+    EXPECT_EQ(r::select_decals(c, {0, 0, 0}, 2), (std::vector<std::uint32_t>{1, 0}));
 }
