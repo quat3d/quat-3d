@@ -31,6 +31,14 @@ public uint3 pcg3d(uint3 v) {
     return v;
 }
 
+// The UNORM16 bits of `v`, rounded half up: the bakes store these through an
+// integer (rgba16ui) view of the RGBA16 UNORM textures instead of letting the
+// image store convert a float, whose rounding is the implementation's (it
+// need not be to nearest). cloud_noise::to_unorm16 computes the same bits.
+public uint4 unorm16_bits(float4 v) {
+    return uint4(floor(saturate(v) * 65535.0 + 0.5));
+}
+
 // Three uniform floats in [0, 1) for lattice point `c` (wrapped by the caller).
 public float3 hash33(uint3 c, uint seed) {
     uint3 h = pcg3d(c + uint3(seed, seed * 7u, seed * 13u));
@@ -43,6 +51,13 @@ public float3 hash33(uint3 c, uint seed) {
 // the NVIDIA L4 driver evaluated OpSRem(-1, 12) as 3 (#389, #391).
 uint3 wrap3(int3 c, int period) {
     return uint3(euclid_mod(c, int3(period, period, period)));
+}
+
+// a + (b - a) t, written out as the CPU mirror's lerp: the built-in lerp is
+// GLSL's FMix, an extended instruction that NoContraction does not reach and
+// whose rounding is the driver's (#391).
+float lerp_ref(float a, float b, float t) {
+    return a + (b - a) * t;
 }
 
 // Quintic fade (Perlin, "Improving Noise", SIGGRAPH 2002).
@@ -74,11 +89,11 @@ public float gradient_noise(float3 p, int period, uint seed) {
     float n101 = corner_dot(wrap3(i + int3(1, 0, 1), period), seed, f - float3(1, 0, 1));
     float n011 = corner_dot(wrap3(i + int3(0, 1, 1), period), seed, f - float3(0, 1, 1));
     float n111 = corner_dot(wrap3(i + int3(1, 1, 1), period), seed, f - float3(1, 1, 1));
-    float x00 = lerp(n000, n100, u.x);
-    float x10 = lerp(n010, n110, u.x);
-    float x01 = lerp(n001, n101, u.x);
-    float x11 = lerp(n011, n111, u.x);
-    return lerp(lerp(x00, x10, u.y), lerp(x01, x11, u.y), u.z);
+    float x00 = lerp_ref(n000, n100, u.x);
+    float x10 = lerp_ref(n010, n110, u.x);
+    float x01 = lerp_ref(n001, n101, u.x);
+    float x11 = lerp_ref(n011, n111, u.x);
+    return lerp_ref(lerp_ref(x00, x10, u.y), lerp_ref(x01, x11, u.y), u.z);
 }
 
 // Worley (cellular) noise, Worley 1996 "A Cellular Texture Basis Function":

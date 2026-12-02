@@ -187,7 +187,11 @@ glm::vec4 weather_noise(glm::vec2 uv) {
 }
 
 std::uint16_t to_unorm16(float v) {
-    return static_cast<std::uint16_t>(std::lround(saturate(v) * k_texel_max));
+    // floor(x + 0.5) in float, operation for operation as unorm16_bits
+    // (this file is built without contraction): the same bits for the same
+    // value. std::lround on the exact product could round the other way
+    // where x + 0.5 rounds up to an integer.
+    return static_cast<std::uint16_t>(std::floor(saturate(v) * k_texel_max + 0.5F));
 }
 
 Volumes bake_cpu(std::uint32_t base_only_slices) {

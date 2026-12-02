@@ -13,13 +13,15 @@ struct BakePush {
 }
 [[vk::push_constant]] BakePush pc;
 
-[format("rgba16")] RWTexture2D<float4> g_texture;
+// The RGBA16 UNORM texture through its integer view (lib/cloud_noise.slang
+// unorm16_bits).
+[format("rgba16ui")] RWTexture2D<uint4> g_texture;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void compute_main(uint3 tid : SV_DispatchThreadID) {
     if (tid.x >= pc.size || tid.y >= pc.size) return;
     float2 uv = (float2(tid.xy) + 0.5) / float(pc.size);
-    g_texture[tid.xy] =
-        pc.texture == 0u ? float4(cloud_curl_noise(uv), 0.0, 1.0) : cloud_weather_noise(uv);
+    g_texture[tid.xy] = unorm16_bits(
+        pc.texture == 0u ? float4(cloud_curl_noise(uv), 0.0, 1.0) : cloud_weather_noise(uv));
 }

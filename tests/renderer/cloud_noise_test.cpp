@@ -113,6 +113,29 @@ TEST(CloudNoise, SamplersFilterLikeTheGpu) {
     return n;
 }
 
+// How far (in UNORM16 steps) the device's base-noise value may sit from the
+// CPU's, derived from Vulkan's precision table ("Precision and Operation of
+// SPIR-V Instructions"), not from a measurement. The bake is loaded without
+// contraction, so + - * round correctly and repeat the CPU's operations; the
+// lattice hashes are integers. What remains inexact are the divisions
+// (2.5 ULP) and sqrt (inherited from 1 / inversesqrt: 2 + 2.5 ULP, so 5 ULP
+// is a safe bound). On the red channel (the longest path):
+//   - worley_fbm: three Worley octaves, each 1 - sqrt(best), weighted
+//     0.625 / 0.25 / 0.125: at most 5 ULP of a value < 1, so <= 5 * 2^-24;
+//   - perlin_fbm's sum / norm: 2.5 ULP, then * 0.5: <= 1.25 * 2^-24;
+//   - remap(perlin, worley - 1, 1, 0, 1) = (p - w + 1) / (2 - w), whose
+//     sensitivities to p and w are 1 / (2 - w) and (p - 1) / (2 - w)^2,
+//     both <= 1 for p, w in [0, 1]; its own division 2.5 ULP of a
+//     result < 2: <= 5 * 2^-24;
+//   - the correctly rounded operations after a differing input add at most
+//     half an ULP each, about a dozen on the path: <= 6 * 2^-24.
+// Total <= 17.25 * 2^-24; doubled for margin, 2^-19 = 0.125 steps of 65535.
+// The other channels (Worley fBm only) stay well inside it. Since both
+// sides round x * 65535 + 0.5 down identically (unorm16_bits, to_unorm16),
+// a texel can differ only where the CPU's unquantised value lies within this
+// distance of a half step.
+constexpr double k_bake_error_steps = 65535.0 / 524288.0; // 2^-19 in steps
+
 TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
     QUAT_REQUIRE_GPU(g);
     auto pass = r::CloudNoisePass::create(g->device, g->allocator, g->cache, g->shader_dir);
@@ -128,8 +151,9 @@ TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
     ASSERT_OK(curl);
     auto weather = quat::test::read_noise_texels(*g, pass->weather_image(), {cn::k_weather_size, cn::k_weather_size, 1});
     ASSERT_OK(weather);
-    // The lattices are integer-identical; float rounding (fused multiply-adds)
-    // may move a value across a quantisation step, never two.
+    // The lattices are integer-identical; float rounding (the device's
+    // division and sqrt, k_bake_error_steps) may move a value across a
+    // quantisation step, never two.
     if (mismatches(*base, cpu.base, 1) != 0U) {
         // What the device holds tells an unwritten texture (all zero) from
         // a misplaced or mislaid write.
@@ -155,7 +179,32 @@ TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
                       << mismatches(*rebaked, cpu.base, 1);
     }
     EXPECT_EQ(mismatches(*base, cpu.base, 1), 0U);
-    EXPECT_LT(mismatches(*base, cpu.base, 0), base->size() / 100);
+    // #391: on the NVIDIA L4 about 12 % of the base texels differ by a step
+    // (lavapipe: none), within what the precision table allows. Each
+    // differing channel must sit within k_bake_error_steps of a half step;
+    // one farther away is a real disagreement, not rounding.
+    std::size_t differing = 0;
+    std::size_t far = 0;
+    double worst = 0.0;
+    for (std::size_t i = 0; i < base->size(); ++i) {
+        if ((*base)[i] == cpu.base[i]) continue;
+        ++differing;
+        const glm::uvec3 t(i % b, (i / b) % b, i / (static_cast<std::size_t>(b) * b));
+        const glm::vec4 v = cn::base_noise((glm::vec3(t) + 0.5F) / static_cast<float>(b));
+        for (int c = 0; c < 4; ++c) {
+            if ((*base)[i][c] == cpu.base[i][c]) continue;
+            const double x = static_cast<double>(std::clamp(v[c], 0.0F, 1.0F)) * 65535.0;
+            const double from_half = std::abs(x - std::floor(x) - 0.5);
+            worst = std::max(worst, from_half);
+            if (from_half > k_bake_error_steps) ++far;
+        }
+    }
+    std::printf("[cloud noise] base: %zu of %zu texels differ by one step; the farthest from "
+                "a half step by %.4f steps (bound %.4f)\n",
+                differing, base->size(), worst, k_bake_error_steps);
+    EXPECT_EQ(far, 0U) << "channels that differ although the CPU value is farther than "
+                       << k_bake_error_steps << " steps from a half step (worst " << worst
+                       << ")";
     EXPECT_EQ(mismatches(*detail, cpu.detail, 1), 0U);
     EXPECT_EQ(mismatches(*weather, cpu.weather, 1), 0U);
     // The curl is a difference quotient (rounding is amplified 1 / 2h).
