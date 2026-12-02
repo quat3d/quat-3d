@@ -7,6 +7,8 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Agents and orchestration
 
+- **A new account's environment blocks the hosts the factory needs** (2026-12-02): Modal needs `api.modal.com` *and* the function input plane (`input-plane.us-east.modal.com`); `gpu_tests.py --branch` downloads CI bundles from GitHub's artifact storage (`productionresultssa<N>.blob.core.windows.net`); vcpkg needs `codeload.github.com`. Each surfaced as a separate failure. → On a new environment, allow all of them up front (STATUS lists them). A Modal client that dies mid-launch can leave its ephemeral app running, and `gpu_tests.py` then refuses to start: stop only that app id (`modal app stop -y <id>`), never every app (CI's may be live).
+- **An unquoted heredoc stripped a review's text** (#405 reviewer): `$`-expressions and backticks in the review body were expanded by the shell. → Post review JSON from a quoted heredoc (`<<'EOF'`) or a file.
 - **An orchestrator that waits for hourly check-ins lets red CI sit for an hour** (2026-12-02, new account: #395's Windows failure was found only when the owner asked why nothing moved). PR event subscriptions don't cover PRs another account opened, CI success or the merge queue. → From the first minute, run `scripts/orchestrator/watchdog.py` in the background (it polls every PR's checks, mergeability, the queue, master and new issues and exits on the first actionable change); handle the events, then re-arm it. A failed check gets a root cause and an owner (worker or a new small worker) within minutes.
 - **"[skip ci]" in a worker's commit is refused as undermining oversight.**
   Workers were told to mark WIP pushes `[skip ci]` to protect a queued run;
