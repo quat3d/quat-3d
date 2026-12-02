@@ -63,6 +63,17 @@ class ComparePpm(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("1 of 16 pixels differ", out)
 
+    def test_ignore_rect_skips_only_that_rectangle(self):
+        a, b = self.pair(changed_row=2)  # pixel (1, 2)
+        code, out = run(a, b, "--ignore-rect", "1,2,1,1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 rect(s) ignored", out)
+        code, out = run(a, b, "--ignore-rect", "2,2,2,1")  # beside it
+        self.assertEqual(code, 1, out)
+        for bad in ["1,2,1", "a,b,c,d", "-1,0,1,1"]:
+            code, _ = run(a, b, "--ignore-rect", bad)
+            self.assertEqual(code, 2, bad)
+
     def test_ignore_bottom_must_not_be_negative(self):
         a, b = self.pair(changed_row=0)
         code, _ = run(a, b, "--ignore-bottom", -1)

@@ -91,7 +91,7 @@ chain on separate workers; it does not reorder it.
 - [ ] **S11 — Real GPUs for tests, captures and profiling.** CI renders on
   lavapipe (screenshot jobs take 36–80 minutes); real NVIDIA GPUs on Modal
   (`tools/modal/gpu_tests.py`, #387) run the GPU suite in about a minute.
-  - [ ] **S11.3 — Headless present mode (#394).** `QUAT_HEADLESS=1`: a
+  - [x] **S11.3 — Headless present mode (#394).** `QUAT_HEADLESS=1`: a
     surface-less device and an offscreen "virtual swapchain" behind a
     `PresentTarget` interface shared with the window `Swapchain` (same
     formats, usage, frames in flight and synchronisation), so the game,

@@ -11,13 +11,15 @@ Also used by the headless check (scripts/ci-headless-check.sh, ROADMAP
 S11.3): a headless frame must equal the windowed one.
 
 Usage: compare_ppm.py A.ppm B.ppm [--max-diff N] [--max-pixels N] [--level N]
-                      [--ignore-bottom ROWS]
+                      [--ignore-bottom ROWS] [--ignore-rect X,Y,W,H ...]
   --max-diff      largest channel difference allowed (default 0: bit-identical)
   --max-pixels    pixels allowed to differ at all (default 0)
   --level         threshold of the "differ by more than" count (default 24)
   --ignore-bottom leave the bottom ROWS rows out of the comparison (the
                   editor's status bar, which prints the measured frame time
                   and so differs between any two runs)
+  --ignore-rect   leave this rectangle out (repeatable; e.g. the editor
+                  viewport's measured fps line)
 """
 
 import argparse
@@ -50,10 +52,21 @@ def main():
     parser.add_argument("--max-pixels", type=int, default=0)
     parser.add_argument("--level", type=int, default=24)
     parser.add_argument("--ignore-bottom", type=int, default=0)
+    parser.add_argument("--ignore-rect", action="append", default=[])
     args = parser.parse_args()
     if args.ignore_bottom < 0:
         print("compare_ppm: --ignore-bottom must be >= 0", file=sys.stderr)
         return 2
+    rects = []
+    for text in args.ignore_rect:
+        try:
+            x, y, w, h = (int(v) for v in text.split(","))
+        except ValueError:
+            x = y = w = h = -1
+        if min(x, y, w, h) < 0:
+            print(f"compare_ppm: --ignore-rect {text!r}: expected X,Y,W,H >= 0", file=sys.stderr)
+            return 2
+        rects.append((x, y, w, h))
     try:
         wa, ha, pa = read_ppm(args.a)
         wb, hb, pb = read_ppm(args.b)
@@ -64,8 +77,15 @@ def main():
         print(f"compare_ppm: size differs: {wa}x{ha} vs {wb}x{hb}")
         return 1
     kept = max(0, ha - args.ignore_bottom)
-    pa, pb = pa[: wa * kept * 3], pb[: wb * kept * 3]
+    pa, pb = bytearray(pa[: wa * kept * 3]), bytearray(pb[: wb * kept * 3])
+    for x, y, w, h in rects:  # blanked in both images
+        x1, y1 = min(wa, x + w), min(kept, y + h)
+        for row in range(min(y, kept), y1):
+            start, end = (row * wa + min(x, wa)) * 3, (row * wa + x1) * 3
+            pa[start:end] = pb[start:end] = bytes(end - start)
     note = f", bottom {ha - kept} rows ignored" if kept < ha else ""
+    if rects:
+        note += f", {len(rects)} rect(s) ignored"
     if pa == pb:
         print(f"compare_ppm: identical ({wa}x{ha}{note})")
         return 0
