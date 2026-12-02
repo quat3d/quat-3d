@@ -1362,6 +1362,17 @@ compared with theirs.
 Without `--bundle`, `--run-id` or `--branch`, the runner uses master's newest
 bundle. It prints `nvidia-smi`, `vulkaninfo --summary`, the gtest output and
 a summary, and exits non-zero when a test fails or the run times out.
+The whole `Gpu*` suite (477 tests) takes about 65 s on the L4, about 70 s
+of container time, and costs about $0.02. Lavapipe takes 230 s on 4 cores
+for the same suite.
+
+**Rendering a game frame there (not built yet).** NVIDIA's driver on Modal
+does not offer `VK_EXT_headless_surface`, so the
+`GpuDevicePresent.HeadlessSurface…` and swapchain-rebuild tests skip.
+Xvfb gives it no presentable surface either. The game, and with it
+`profile_capture`, will run there only once the app has a present path with
+no surface: a surface-less device, with the frame graph rendering into an
+offscreen target that the screenshot capture reads.
 
 **Cost guard.** Before launching anything, the runner reads this month's
 workspace spend (`workspace.billing.report`) and the current rates
