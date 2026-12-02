@@ -81,7 +81,8 @@ permissions:
 jobs:
   # What a pull request requires (scripts/ci-changes.sh): `code` (anything
   # the build reads), `render` (anything that can change a CI capture), `rust`
-  # (anything quat-mcp reads), and `full` (the full tier: every event but
+  # (anything quat-mcp reads), `packaging` (anything release packaging
+  # reads), and `full` (the full tier: every event but
   # pull_request, and PRs labelled ci:full). Fails open: if this job fails,
   # every output is empty, and the jobs treat empty as true.
   changes:
@@ -96,6 +97,7 @@ jobs:
       render: ${{ steps.classify.outputs.render }}
       rust: ${{ steps.classify.outputs.rust }}
       macos: ${{ steps.classify.outputs.macos }}
+      packaging: ${{ steps.classify.outputs.packaging }}
       full: ${{ steps.classify.outputs.full }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,7 +116,7 @@ jobs:
           scripts/ci-full-rerun.sh --self-test
           scripts/fetch-pinned.sh --self-test
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            printf 'code=true\nrender=true\nrust=true\nmacos=true\nfull=true\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrender=true\nrust=true\nmacos=true\npackaging=true\nfull=true\n' >> "$GITHUB_OUTPUT"
             echo "$GITHUB_EVENT_NAME run: full tier"
             exit 0
           fi
@@ -957,9 +959,47 @@ jobs:
   # fails unless it succeeded; a cancelled, failed or skipped expected job
   # fails it. always(): it also reports (as failed) when the run was
   # cancelled, instead of skipping, which would read as success.
+  # Release packaging without a build (scripts/package-release.sh --check):
+  # the files every OS's package reads from the repository, the licence
+  # texts (Rust crates included, for each release target), and the Poly Haven
+  # fetch script's tests (the Windows cooker path among them). Only
+  # release.yml packages for real, so an input it lost or a crate without a
+  # licence text used to surface at the next release (2 Dec 2026: all three
+  # release packages failed on inputs merged since the last release run).
+  # Every PR that touches packaging, and the full tier (merge queue).
+  linux-packaging:
+    name: Linux packaging check
+    needs: changes
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
+      (needs.changes.outputs.full != 'false' || needs.changes.outputs.packaging != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # cargo fetch and cargo metadata only: nothing is compiled.
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@fa51344246423bb1896f389ae2a83b9784ddb363 # 1.97.0
+        with:
+          toolchain: 1.97.0
+
+      - name: Package inputs and licence texts
+        run: bash scripts/package-release.sh --check
+
+      - name: Third-party notices summary
+        run: python3 -I scripts/check-third-party-notices.py
+
+      - name: Poly Haven fetch script
+        run: python3 -I tests/scripts/fetch_polyhaven_test.py
+
   linux:
     name: Linux (clang + libc++, lavapipe)
-    needs: [changes, linux-build, linux-tests, linux-noeditor, linux-shots, linux-screenshots]
+    needs: [changes, linux-build, linux-tests, linux-noeditor, linux-shots, linux-screenshots, linux-packaging]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -970,11 +1010,13 @@ jobs:
           CODE: ${{ needs.changes.outputs.code != 'false' }}
           FULL: ${{ needs.changes.outputs.full != 'false' }}
           RENDER: ${{ needs.changes.outputs.render != 'false' }}
+          PACKAGING: ${{ needs.changes.outputs.packaging != 'false' }}
           BUILD: ${{ needs.linux-build.result }}
           TESTS: ${{ needs.linux-tests.result }}
           NOEDITOR: ${{ needs.linux-noeditor.result }}
           SHOTS: ${{ needs.linux-shots.result }}
           MERGE: ${{ needs.linux-screenshots.result }}
+          PACKAGE: ${{ needs.linux-packaging.result }}
         run: |
           status=0
           # check <job> <result> <expected: true|false>
@@ -989,11 +1031,14 @@ jobs:
           if [ "$CODE" = true ] && { [ "$FULL" = true ] || [ "$RENDER" = true ]; }; then want_shots=true; fi
           want_full=false
           if [ "$CODE" = true ] && [ "$FULL" = true ]; then want_full=true; fi
+          want_packaging=false
+          if [ "$CODE" = true ] && { [ "$FULL" = true ] || [ "$PACKAGING" = true ]; }; then want_packaging=true; fi
           check linux-build "$BUILD" "$CODE"
           check linux-tests "$TESTS" "$want_full"
           check linux-noeditor "$NOEDITOR" "$want_full"
           check linux-shots "$SHOTS" "$want_shots"
           check linux-screenshots "$MERGE" "$want_shots"
+          check linux-packaging "$PACKAGE" "$want_packaging"
           exit "$status"
 
   # Commits the merged screenshots (linux-screenshots) to the ci-screenshots
@@ -1511,7 +1556,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash ../../scripts/ci-sccache-stats.sh
 
-      # Every crate in Cargo.lock declares an accepted licence; release
-      # archives ship quat-mcp with its crates' licence texts.
+      # Every crate in Cargo.lock declares an accepted licence, and every
+      # crate a release target ships has a licence text (its own file or
+      # packaging/licenses/spdx/): release archives ship quat-mcp with its
+      # crates' licence texts. The check reads the crates' sources, for
+      # every target: fetch them first.
       - name: Licences
-        run: python3 -I ../../scripts/rust-notices.py check Cargo.toml
+        run: |
+          cargo fetch --locked --quiet
+          python3 -I ../../scripts/rust-notices.py check Cargo.toml

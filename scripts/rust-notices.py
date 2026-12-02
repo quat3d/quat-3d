@@ -7,8 +7,12 @@
 check: every package in Cargo.lock (all platforms, all dependency kinds)
 must declare a licence (`license`, or `license-file`), and every declared
 SPDX expression must be satisfiable from ACCEPTED (an OR needs one accepted
-side, an AND needs both). Run by CI's Rust job; exits 1 with one line per
-problem.
+side, an AND needs both). Every crate markdown would ship for a release
+target (RELEASE_TARGETS) must also have its licence text: its own licence files, or else the
+reference text of each licence it names (below). That reads the crates'
+sources, so run `cargo fetch --locked` first. Run by CI's Rust job and its
+packaging check (scripts/package-release.sh --check); exits 1 with one line
+per problem.
 
 markdown: the notices section for a release archive. It covers the crates
 compiled into the quat-mcp binary for this host (normal dependencies, minus
@@ -16,10 +20,11 @@ proc-macros, which only run at build time), with a table of names, versions
 and licences. Then come each crate's own licence files (LICENSE*, COPYING*,
 NOTICE*, ...) from its source in the Cargo registry, after
 `cargo build --locked` has downloaded it. A crate that ships no licence file
-is covered by the reference text of its licence, packaging/licenses/spdx/<ID>.txt.
-Every crate ships its own today, so that folder does not exist yet; markdown
-fails and names the file to add when a crate needs it. Identical texts are
-written once. Used by scripts/third-party-notices.sh.
+is covered by the reference text of its licence, packaging/licenses/spdx/<ID>.txt,
+copied verbatim from https://spdx.org/licenses/<ID>.txt (selectors, MPL-2.0,
+ships none). markdown fails and names the file to add when a crate needs one
+that is missing; check reports it first. Identical texts are written once.
+Used by scripts/third-party-notices.sh.
 """
 
 import json
@@ -37,7 +42,9 @@ SPDX_TEXTS = ROOT / "packaging" / "licenses" / "spdx"
 # which is file-level copyleft: the binary may ship under MIT as long as the
 # MPL-covered source files stay available (they are, unmodified, on
 # crates.io) and their licence is in the notices. It comes in through
-# option-ext (dirs -> dirs-sys).
+# option-ext (dirs -> dirs-sys) and Servo's CSS crates (scraper -> selectors,
+# cssparser, dtoa-short); selectors ships no licence file, so the notices
+# carry packaging/licenses/spdx/MPL-2.0.txt for it.
 ACCEPTED = {
     "0BSD", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause",
     "BSD-3-Clause", "BSL-1.0", "CC0-1.0", "CDLA-Permissive-2.0", "ISC", "MIT",
@@ -46,14 +53,23 @@ ACCEPTED = {
 LICENCE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE|UNLICENSE)", re.IGNORECASE)
 
 
-def cargo_metadata(manifest, host_only):
+# The targets release.yml packages quat-mcp for: check covers what markdown
+# ships on each of them.
+RELEASE_TARGETS = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin")
+
+
+def host_triple(manifest):
+    host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True,
+                          cwd=manifest.parent).stdout
+    return re.search(r"^host: (\S+)$", host, re.MULTILINE).group(1)
+
+
+def cargo_metadata(manifest, platform=None):
+    """`cargo metadata` for every platform, or filtered to one target triple."""
     cmd = ["cargo", "metadata", "--format-version", "1", "--locked",
            "--manifest-path", str(manifest)]
-    if host_only:
-        host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True,
-                              cwd=manifest.parent).stdout
-        triple = re.search(r"^host: (\S+)$", host, re.MULTILINE).group(1)
-        cmd += ["--filter-platform", triple]
+    if platform:
+        cmd += ["--filter-platform", platform]
     out = subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=manifest.parent)
     return json.loads(out.stdout)
 
@@ -112,7 +128,7 @@ def satisfiable(expr):
 
 
 def check(manifest):
-    meta = cargo_metadata(manifest, host_only=False)
+    meta = cargo_metadata(manifest)
     root = meta["resolve"]["root"]
     problems = []
     for pkg in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
@@ -125,6 +141,8 @@ def check(manifest):
                                 "(scripts/rust-notices.py ACCEPTED)")
         elif not pkg.get("license_file"):
             problems.append(f"{name}: declares no licence")
+    for target in RELEASE_TARGETS:
+        problems += [f"{target}: {p}" for p in missing_texts(cargo_metadata(manifest, target))]
     for p in problems:
         print(f"::error file=tools/quat-mcp/Cargo.lock::{p}")
     if problems:
@@ -165,6 +183,26 @@ def licence_files(pkg):
     return files
 
 
+def missing_texts(meta):
+    """Crates in `meta` (one target's metadata) that would ship with no
+    licence text: no licence file of their own and no reference text for a
+    licence they name. markdown fails on them when packaging for that target."""
+    problems = []
+    for pkg in runtime_packages(meta):
+        name = f"{pkg['name']} {pkg['version']}"
+        if not Path(pkg["manifest_path"]).parent.is_dir():
+            problems.append(f"{name}: source not downloaded (run cargo fetch --locked first)")
+            continue
+        if licence_files(pkg):
+            continue
+        for ident in spdx_ids(pkg.get("license") or ""):
+            if not (SPDX_TEXTS / f"{ident}.txt").is_file():
+                problems.append(f"{name} ships no licence file and there is no reference text "
+                                f"{SPDX_TEXTS.relative_to(ROOT).as_posix()}/{ident}.txt: add it, "
+                                f"verbatim from https://spdx.org/licenses/{ident}.txt")
+    return problems
+
+
 def spdx_ids(expr):
     return sorted({t for t in tokens(expr) if t not in ("(", ")", "OR", "AND", "WITH")
                    and not t.endswith("-exception")})
@@ -178,7 +216,7 @@ def fenced(text):
 
 
 def markdown(manifest, out):
-    meta = cargo_metadata(manifest, host_only=True)
+    meta = cargo_metadata(manifest, host_triple(manifest))
     crates = runtime_packages(meta)
     lines = ["\n### quat-mcp (Rust crates)\n",
              "\nThe crates compiled into `quat-mcp` for this platform, from `Cargo.lock`.\n",
