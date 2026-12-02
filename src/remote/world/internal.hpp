@@ -21,6 +21,10 @@
 #include "engine/remote/rpc_server.hpp"
 #include "engine/remote/world_commands.hpp"
 
+namespace engine::core {
+struct Event;
+}
+
 namespace engine::scene {
 class Scene;
 }
@@ -61,6 +65,12 @@ using ContextPtr = std::shared_ptr<Context>;
 // `field` names the parameter in error messages.
 [[nodiscard]] std::expected<entt::entity, RpcError>
 resolve_entity(const entt::registry& registry, const Json& ref, std::string_view field);
+
+// An entity reference that may name a destroyed entity (log and event
+// filters): an integer id in [0, 0xFFFFFFFE] is taken as is, live or not;
+// anything else goes through resolve_entity (a unique live name).
+[[nodiscard]] std::expected<std::uint32_t, RpcError>
+entity_id_ref(const entt::registry& registry, const Json& ref, std::string_view field);
 
 // As resolve_entity, but JSON null means "no parent" (returns entt::null).
 [[nodiscard]] std::expected<entt::entity, RpcError>
@@ -170,6 +180,11 @@ project_path(const Context& ctx, core::JsonFields& fields, std::string_view key,
 // in the error.
 [[nodiscard]] std::expected<void, RpcError> write_project_file(const std::filesystem::path& file,
                                                                std::string_view text, std::string_view what);
+
+// ---- Events -------------------------------------------------------------------------
+
+// An event of either ring as events.poll reports it (physics_commands.cpp).
+[[nodiscard]] Json event_json(const entt::registry& registry, const core::Event& event);
 
 // ---- Terrain texture sets (terrain_texture_sets.cpp, #295) ---------------------
 
