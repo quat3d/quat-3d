@@ -21,6 +21,7 @@
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/core/confined_file.hpp"
 #include "internal.hpp"
 
 namespace engine::remote {
@@ -259,13 +260,27 @@ std::expected<std::filesystem::path, RpcError> open_game_root(const Context& ctx
     return game->root;
 }
 
-std::expected<void, RpcError> write_project_file(const std::filesystem::path& file, std::string_view text,
-                                                 std::string_view what) {
+std::expected<void, RpcError> write_project_file(const std::filesystem::path& root, std::string_view relative,
+                                                 std::string_view text, std::string_view what) {
     const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
-    if (auto ok = core::write_file_durably(file, std::span<const std::byte>(bytes, text.size())); !ok) {
+    if (auto ok = core::write_confined(root, relative, std::span<const std::byte>(bytes, text.size())); !ok) {
         return rpc_fail(rpc_code::failed, "could not write " + std::string(what) + ": " + ok.error().message);
     }
     return {};
+}
+
+std::expected<std::string, RpcError> read_project_file(const std::filesystem::path& root, std::string_view relative,
+                                                       std::uint64_t max_bytes, std::string_view what) {
+    auto bytes = core::read_confined(root, relative, max_bytes);
+    if (!bytes) {
+        using Kind = core::ConfinedError::Kind;
+        const Kind kind = bytes.error().kind;
+        const int code = kind == Kind::not_found || kind == Kind::not_regular ? rpc_code::not_found
+                         : kind == Kind::invalid || kind == Kind::escapes    ? rpc_code::invalid_params
+                                                                             : rpc_code::failed;
+        return rpc_fail(code, std::string(what) + ": " + bytes.error().message);
+    }
+    return std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
 }
 
 } // namespace world

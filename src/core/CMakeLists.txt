@@ -21,6 +21,9 @@ add_library(engine_core STATIC
     profile_capture.cpp
     frame_profiler.cpp
     durable_file.cpp
+    confined_file.cpp
+    confined_file_posix.cpp
+    confined_file_win32.cpp
     crash_report.cpp
     crash_report_posix.cpp
     crash_report_windows.cpp

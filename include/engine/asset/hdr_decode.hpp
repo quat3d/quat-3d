@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <string_view>
 #include <filesystem>
 #include <span>
 
@@ -48,5 +49,11 @@ decode_radiance_hdr(std::span<const std::byte> encoded, const TextureLimits& lim
 // Reads `path` (at most limits.max_file_bytes) and decodes it.
 [[nodiscard]] std::expected<HdrImage, core::Error>
 load_radiance_hdr(const std::filesystem::path& path, const TextureLimits& limits = {});
+
+// The same for an untrusted project-relative path, read through
+// core::read_confined (no check-then-open race, #385). Errors name `relative`.
+[[nodiscard]] std::expected<HdrImage, core::Error>
+load_radiance_hdr(const std::filesystem::path& root, std::string_view relative,
+                  const TextureLimits& limits = {});
 
 } // namespace engine::asset

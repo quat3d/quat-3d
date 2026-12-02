@@ -1,0 +1,187 @@
+// core::read_confined / write_confined (#385): the file opened is the one
+// confined. A directory swapped for a symlink between the steps of the walk
+// (the check-then-use race of confine_to_root + open) cannot redirect a read
+// or a write outside the root; links that stay inside keep working.
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "engine/core/confined_file.hpp"
+#include "engine/core/path_confine.hpp"
+#include "engine/core/utf8_path.hpp"
+#include "support/expect_ok.hpp"
+#include "support/temp_project.hpp"
+
+namespace {
+
+namespace fs = std::filesystem;
+using engine::core::ConfinedError;
+using engine::core::read_confined;
+using engine::core::write_confined;
+using Kind = ConfinedError::Kind;
+
+constexpr std::uint64_t k_limit = 1U << 20;
+
+void put(const fs::path& file, std::string_view text) {
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << text;
+}
+
+[[nodiscard]] std::string slurp(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+[[nodiscard]] std::string text(const std::vector<std::byte>& bytes) {
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+[[nodiscard]] std::span<const std::byte> bytes_of(std::string_view s) {
+    return {reinterpret_cast<const std::byte*>(s.data()), s.size()};
+}
+
+// Kind of a failed result (io when it unexpectedly succeeded).
+template <typename T>
+[[nodiscard]] Kind kind(const std::expected<T, ConfinedError>& r) {
+    return r ? Kind::io : r.error().kind;
+}
+
+TEST(ConfinedFile, ReadsAndWritesInsideTheRoot) {
+    quat::test::TempProject root("quat_confined_rw");
+    put(root.path() / "assets" / "a.txt", "hello");
+    auto read = read_confined(root.path(), "assets/./x/../a.txt", k_limit);
+    ASSERT_TRUE(read.has_value()) << read.error().message;
+    EXPECT_EQ(text(*read), "hello");
+
+    ASSERT_TRUE(write_confined(root.path(), "new/dir/b.txt", bytes_of("made")).has_value());
+    EXPECT_EQ(slurp(root.path() / "new" / "dir" / "b.txt"), "made");
+    ASSERT_TRUE(write_confined(root.path(), "new/dir/b.txt", bytes_of("again")).has_value());
+    EXPECT_EQ(slurp(root.path() / "new" / "dir" / "b.txt"), "again");
+}
+
+TEST(ConfinedFile, RefusesMalformedMissingAndOversizedPaths) {
+    quat::test::TempProject root("quat_confined_bad");
+    put(root.path() / "big.bin", std::string(100, 'x'));
+    fs::create_directories(root.path() / "dir");
+    EXPECT_EQ(kind(read_confined(root.path(), "", k_limit)), Kind::invalid);
+    EXPECT_EQ(kind(read_confined(root.path(), ".", k_limit)), Kind::invalid);
+    EXPECT_EQ(kind(read_confined(root.path(), "/etc/passwd", k_limit)), Kind::invalid);
+    EXPECT_EQ(kind(read_confined(root.path(), std::string_view("a\0b", 3), k_limit)), Kind::invalid);
+    EXPECT_EQ(kind(read_confined(root.path(), "../x", k_limit)), Kind::escapes);
+    EXPECT_EQ(kind(read_confined(root.path(), "a/../../x", k_limit)), Kind::escapes);
+    EXPECT_EQ(kind(read_confined(root.path(), "missing.txt", k_limit)), Kind::not_found);
+    EXPECT_EQ(kind(read_confined(root.path(), "nope/missing.txt", k_limit)), Kind::not_found);
+    EXPECT_EQ(kind(read_confined(root.path(), "dir", k_limit)), Kind::not_regular);
+    EXPECT_EQ(kind(read_confined(root.path(), "big.bin", 99)), Kind::too_large);
+    EXPECT_TRUE(read_confined(root.path(), "big.bin", 100).has_value());
+    EXPECT_EQ(kind(write_confined(root.path(), "../out.txt", bytes_of("x"))), Kind::escapes);
+    EXPECT_EQ(kind(write_confined(root.path(), "dir", bytes_of("x"))), Kind::not_regular);
+}
+
+// Links inside the project keep working; links out of it are refused.
+TEST(ConfinedFile, FollowsLinksOnlyInsideTheRoot) {
+    quat::test::TempProject root("quat_confined_links");
+    quat::test::TempProject outside("quat_confined_outside");
+    put(root.path() / "real" / "a.txt", "inside");
+    put(outside.path() / "a.txt", "secret");
+    std::error_code ec;
+    fs::create_directory_symlink("real", root.path() / "rel", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    fs::create_directory_symlink(outside.path(), root.path() / "out", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    fs::create_directory_symlink(root.path() / "real", root.path() / "abs", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    fs::create_directory_symlink(fs::path("..") / "..", root.path() / "real" / "up", ec);
+    ASSERT_FALSE(ec) << ec.message();
+
+    auto via_rel = read_confined(root.path(), "rel/a.txt", k_limit);
+    ASSERT_TRUE(via_rel.has_value()) << via_rel.error().message;
+    EXPECT_EQ(text(*via_rel), "inside");
+    auto via_abs = read_confined(root.path(), "abs/a.txt", k_limit);
+    ASSERT_TRUE(via_abs.has_value()) << via_abs.error().message;
+    EXPECT_EQ(text(*via_abs), "inside");
+
+    EXPECT_EQ(kind(read_confined(root.path(), "out/a.txt", k_limit)), Kind::escapes);
+    const std::string up_name = "real/up/" + engine::core::path_to_utf8(outside.path().filename()) + "/a.txt";
+    const auto up = read_confined(root.path(), up_name, k_limit);
+    EXPECT_FALSE(up.has_value()) << "read through a link above the root";
+    EXPECT_FALSE(write_confined(root.path(), "out/w.txt", bytes_of("x")).has_value());
+    EXPECT_FALSE(fs::exists(outside.path() / "w.txt"));
+}
+
+// The #385 race: `assets` is a real directory when the path is checked and a
+// symlink out of the project by the time it is opened.
+struct Swap {
+    fs::path dir;     // the directory to replace
+    fs::path target;  // where the symlink that replaces it points
+    bool     done = false;
+    bool     failed = false;
+};
+
+void swap_now(void* user, std::size_t step) {
+    auto& s = *static_cast<Swap*>(user);
+    if (s.done || step != 0) return;
+    s.done = true;
+    std::error_code ec;
+    fs::rename(s.dir, fs::path(s.dir) += "_old", ec);
+    if (!ec) fs::create_directory_symlink(s.target, s.dir, ec);
+    s.failed = static_cast<bool>(ec);
+}
+
+class ConfinedFileRace : public ::testing::Test {
+protected:
+    void SetUp() override {
+        put(root.path() / "assets" / "a.txt", "inside");
+        put(outside.path() / "a.txt", "secret");
+        std::error_code ec;
+        fs::create_directory_symlink(outside.path(), root.path() / "probe", ec);
+        if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+        fs::remove(root.path() / "probe");
+        swap.dir = root.path() / "assets";
+        swap.target = outside.path();
+    }
+    void TearDown() override { engine::core::detail::set_confine_step_hook(nullptr, nullptr); }
+
+    quat::test::TempProject root{"quat_confined_race"};
+    quat::test::TempProject outside{"quat_confined_race_out"};
+    Swap                    swap;
+};
+
+TEST_F(ConfinedFileRace, CheckThenOpenByPathEscapes) {
+    // What every confine_to_root caller did before #385: the check passes,
+    // then the path is opened after the swap and the read leaves the root.
+    auto checked = engine::core::confine_to_root(root.path(), "assets/a.txt");
+    ASSERT_TRUE(checked.has_value());
+    swap_now(&swap, 0);
+    ASSERT_FALSE(swap.failed);
+    EXPECT_EQ(slurp(*checked), "secret") << "the unconfined open no longer escapes?";
+}
+
+TEST_F(ConfinedFileRace, ReadIsNotRedirected) {
+    engine::core::detail::set_confine_step_hook(&swap_now, &swap);
+    auto read = read_confined(root.path(), "assets/a.txt", k_limit);
+    ASSERT_TRUE(swap.done && !swap.failed);
+    ASSERT_FALSE(read.has_value()) << "read '" << text(*read) << "' through the swapped link";
+    EXPECT_EQ(read.error().kind, Kind::escapes) << read.error().message;
+}
+
+TEST_F(ConfinedFileRace, WriteIsNotRedirected) {
+    engine::core::detail::set_confine_step_hook(&swap_now, &swap);
+    auto wrote = write_confined(root.path(), "assets/a.txt", bytes_of("pwned"));
+    ASSERT_TRUE(swap.done && !swap.failed);
+    EXPECT_FALSE(wrote.has_value()) << "wrote through the swapped link";
+    EXPECT_EQ(slurp(outside.path() / "a.txt"), "secret");
+}
+
+} // namespace

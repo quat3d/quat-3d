@@ -2,19 +2,20 @@
 // under assets/data/ (balance tables, dialogue, level lists) that scripts read
 // with require or the file API. Writes are confined to that folder, limited to
 // text formats and 1 MiB, JSON is checked to parse, and the file is replaced
-// durably (core::write_file_durably). Writes go to the open game only, and
+// durably through core::write_confined (#385: walked from the root, never
+// re-opened by a checked name). Writes go to the open game only, and
 // the assets/data/ check runs on the resolved path, so a symlink inside the
 // project cannot point a write elsewhere.
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 
 #include <nlohmann/json.hpp>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "internal.hpp"
@@ -67,17 +68,23 @@ RpcResult asset_read_text(Context& ctx, const Json& params) {
     auto p = data_path(ctx, f);
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
     if (!p) return std::unexpected(p.error());
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(p->absolute, ec)) {
-        return rpc_fail(rpc_code::not_found, "path: no data file '" + p->relative +
-                                                 "' (asset.list lists the project's files)");
+    // Opened by walking from the project root (#385): nothing re-opens the
+    // path data_path checked.
+    auto bytes = core::read_confined(ctx.services.project_root(), p->relative, k_max_text);
+    if (!bytes) {
+        using Kind = core::ConfinedError::Kind;
+        switch (bytes.error().kind) {
+        case Kind::not_found:
+        case Kind::not_regular:
+            return rpc_fail(rpc_code::not_found, "path: no data file '" + p->relative +
+                                                     "' (asset.list lists the project's files)");
+        case Kind::too_large:
+            return rpc_fail(rpc_code::failed, "path: '" + p->relative + "' is larger than 1 MiB");
+        default:
+            return rpc_fail(rpc_code::failed, "path: '" + p->relative + "': " + bytes.error().message);
+        }
     }
-    const std::uintmax_t size = std::filesystem::file_size(p->absolute, ec);
-    if (ec || size > k_max_text) {
-        return rpc_fail(rpc_code::failed, "path: '" + p->relative + "' is larger than 1 MiB");
-    }
-    std::ifstream in(p->absolute, std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
     return Json{{"path", p->relative}, {"bytes", text.size()}, {"text", std::move(text)}};
 }
 
@@ -101,7 +108,7 @@ RpcResult asset_write_text(Context& ctx, const Json& params) {
     if (!game) return std::unexpected(game.error());
     std::error_code ec;
     const bool existed = std::filesystem::exists(p->absolute, ec);
-    if (auto ok = write_project_file(p->absolute, text, "'" + p->relative + "'"); !ok) {
+    if (auto ok = write_project_file(*game, p->relative, text, "'" + p->relative + "'"); !ok) {
         return std::unexpected(ok.error());
     }
     return Json{{"path", p->relative}, {"bytes", text.size()}, {"created", !existed}};

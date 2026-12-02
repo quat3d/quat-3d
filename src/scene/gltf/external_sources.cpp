@@ -4,11 +4,11 @@
 // absolute path; parse_gltf() parses without them and this pass loads each
 // local file itself, after resolving and confining it.
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,6 +18,7 @@
 
 #include <fastgltf/types.hpp>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "scene/gltf/gltf_io.hpp"
@@ -76,25 +77,32 @@ read_external(const fastgltf::sources::URI& source, const fs::path& base_dir, co
         return fail(what + ": " + confined.error().message + "; the file must lie inside '" +
                     core::path_to_utf8(root.path) + "' (" + root.why + ")");
     }
-    const fs::file_status st = fs::status(confined->absolute, ec); // follows links (confined)
-    if (!fs::exists(st)) return fail(what + ": no such file");
-    if (!fs::is_regular_file(st)) return fail(what + ": not a regular file");
-    const std::uintmax_t size = fs::file_size(confined->absolute, ec);
-    if (ec) return fail(what + ": cannot read its size (" + ec.message() + ")");
-    if (size > k_max_external_file_bytes) {
-        return fail(what + ": " + std::to_string(size) + " bytes, over the " +
-                    std::to_string(k_max_external_file_bytes) + "-byte limit for one file");
+    // Read by walking from the root (#385): the file opened is the one
+    // confined, whatever is swapped on the path meanwhile.
+    const std::uint64_t room = k_max_external_total_bytes - total;
+    auto read = core::read_confined(root.path, core::path_to_generic_utf8(confined->relative),
+                                    std::min(k_max_external_file_bytes, room));
+    if (!read) {
+        using Kind = core::ConfinedError::Kind;
+        switch (read.error().kind) {
+        case Kind::not_found:
+            return fail(what + ": no such file");
+        case Kind::not_regular:
+            return fail(what + ": not a regular file");
+        case Kind::too_large:
+            if (room < k_max_external_file_bytes) {
+                return fail(what + ": the glTF's external files exceed " +
+                            std::to_string(k_max_external_total_bytes) + " bytes together");
+            }
+            return fail(what + ": " + read.error().message + " for one file");
+        default:
+            return fail(what + ": " + read.error().message + "; the file must lie inside '" +
+                        core::path_to_utf8(root.path) + "' (" + root.why + ")");
+        }
     }
-    if (size > k_max_external_total_bytes - total) {
-        return fail(what + ": the glTF's external files exceed " +
-                    std::to_string(k_max_external_total_bytes) + " bytes together");
-    }
-    total += size;
-    fastgltf::StaticVector<std::byte> bytes(static_cast<std::size_t>(size));
-    std::ifstream in(confined->absolute, std::ios::binary);
-    if (!in) return fail(what + ": cannot open");
-    in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
-    if (static_cast<std::uintmax_t>(in.gcount()) != size) return fail(what + ": short read");
+    total += read->size();
+    fastgltf::StaticVector<std::byte> bytes(read->size());
+    std::copy(read->begin(), read->end(), bytes.begin());
     return fastgltf::sources::Array{std::move(bytes), source.mimeType};
 }
 
