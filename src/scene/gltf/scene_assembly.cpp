@@ -162,20 +162,22 @@ std::expected<std::vector<entt::entity>, core::Error>
 GltfLoader::instantiate(const std::filesystem::path& path, rhi::GpuAllocator& allocator,
                         const rhi::TransferContext& transfer, asset::AssetManager& assets,
                         Scene& scene) {
-    return instantiate(path, core::path_to_generic_utf8(path), allocator, transfer, assets, scene);
+    return instantiate(path, core::path_to_generic_utf8(path), {}, allocator, transfer, assets,
+                       scene);
 }
 
 std::expected<std::vector<entt::entity>, core::Error>
 GltfLoader::instantiate(const std::filesystem::path& file, const std::string& key,
-                        rhi::GpuAllocator& allocator, const rhi::TransferContext& transfer,
-                        asset::AssetManager& assets, Scene& scene) {
+                        const std::filesystem::path& uri_root, rhi::GpuAllocator& allocator,
+                        const rhi::TransferContext& transfer, asset::AssetManager& assets,
+                        Scene& scene) {
     auto data = fastgltf::GltfDataBuffer::FromPath(file);
     if (data.error() != fastgltf::Error::None) {
         return fail("fastgltf: could not read '" + core::path_to_utf8(file) + "': " +
                     std::string(fastgltf::getErrorMessage(data.error())));
     }
     GltfExtras extras;
-    auto parsed = parse_gltf(data.get(), file.parent_path(), &extras);
+    auto parsed = parse_gltf(data.get(), file.parent_path(), &extras, uri_root);
     if (!parsed) return std::unexpected(parsed.error());
     return assemble_scene(*parsed, key, allocator, transfer, assets, scene, &extras,
                           read_mesh_lods(file_bytes(data.get()), *parsed));

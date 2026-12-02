@@ -370,8 +370,8 @@ load_scene(Scene& scene, const std::filesystem::path& path, rhi::GpuAllocator& a
     std::unordered_map<std::string, Animator> model_animator; // per glTF
     for (const auto& [p, file] : gltf_files) {
         Scene scratch;
-        if (auto roots = GltfLoader::instantiate(file, gltf_key(p), allocator, transfer, assets,
-                                                 scratch);
+        if (auto roots = GltfLoader::instantiate(file, gltf_key(p), options.project_root,
+                                                 allocator, transfer, assets, scratch);
             !roots) {
             return fail("load_scene: glTF '" + p + "' failed: " + roots.error().message);
         }

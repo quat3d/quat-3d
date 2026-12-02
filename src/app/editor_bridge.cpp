@@ -211,8 +211,10 @@ void EditorBridge::apply_instantiate_request() {
     if (pending_instantiate_.empty()) return;
     const std::string path = std::exchange(pending_instantiate_, {});
     (void)with_load_transfer(*t_.device, [&](const engine::rhi::TransferContext& load_transfer) {
-        if (auto roots = engine::scene::GltfLoader::instantiate(engine::core::path_from_utf8(path), *t_.allocator,
-                                                                load_transfer, *t_.assets, scene);
+        const std::filesystem::path file = engine::core::path_from_utf8(path);
+        if (auto roots = engine::scene::GltfLoader::instantiate(
+                file, engine::core::path_to_generic_utf8(file), project_root(), *t_.allocator,
+                load_transfer, *t_.assets, scene);
             roots) {
             // Place the new roots in front of the camera (instead of at
             // their authored origin, which may be out of view) and

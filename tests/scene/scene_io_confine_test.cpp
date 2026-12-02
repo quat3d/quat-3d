@@ -96,8 +96,8 @@ TEST(GpuSceneIoConfine, AssetPathsOutsideTheProjectAreRefusedPerEntity) {
     // references keyed by the project-relative path.
     engine::asset::AssetManager assets;
     s::Scene source;
-    ASSERT_OK(s::GltfLoader::instantiate(project.path() / k_model, k_model, g->allocator,
-                                         g->transfer, assets, source));
+    ASSERT_OK(s::GltfLoader::instantiate(project.path() / k_model, k_model, project.path(),
+                                         g->allocator, g->transfer, assets, source));
     const fs::path saved = project.path() / "saved.json";
     ASSERT_OK(s::save_scene(source, saved));
     json doc;

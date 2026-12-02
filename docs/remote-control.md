@@ -246,7 +246,12 @@ Details the contract leaves open, as implemented:
 - **Paths** (`scene.save/load`, `asset.spawn_model`) must be relative to the
   project root; absolute paths, `..` escapes and symlinks leading out are
   refused. `scene.save` writes only `.json` and refuses to overwrite a file
-  that is not a scene file; save and load refuse while playing.
+  that is not a scene file; save and load refuse while playing. The buffer
+  and image files a glTF names (`uri`) must also stay in the project: a
+  spawned or scene-loaded model fails with `glTF buffers[i]` / `images[i]`
+  and the URI when one is absolute or leads out of the project (`..`, a
+  symlink) (#363). Models loaded outside a project (`QUAT_GLTF`, quat-cook)
+  are confined to their own folder.
 - **`asset.list_models`** lists `.gltf`/`.glb` under `assets/`.
   **`asset.list`** (issue #278) lists every kind of asset under the asset
   folders (`assets`, `sample-assets`, `scenes`; `under` picks one folder of

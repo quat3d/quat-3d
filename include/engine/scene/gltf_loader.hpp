@@ -149,10 +149,14 @@ public:
     // MeshSource / ModelNode provenance) by `key`: load_scene reads a scene's
     // glTF from its confined absolute path while the keys stay the path the
     // scene file wrote, so they match the file's mesh and material keys.
+    // The glTF's external buffer and image files must lie inside `uri_root`
+    // (the project root; empty = the glTF's own folder, which is what the
+    // overload above uses).
     [[nodiscard]] static std::expected<std::vector<entt::entity>, core::Error>
     instantiate(const std::filesystem::path& file, const std::string& key,
-                rhi::GpuAllocator& allocator, const rhi::TransferContext& transfer,
-                asset::AssetManager& assets, Scene& scene);
+                const std::filesystem::path& uri_root, rhi::GpuAllocator& allocator,
+                const rhi::TransferContext& transfer, asset::AssetManager& assets,
+                Scene& scene);
 };
 
 struct ImageDecodeOptions {

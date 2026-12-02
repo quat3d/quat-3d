@@ -31,12 +31,14 @@ namespace {
 using ScratchScenes = std::map<std::string, std::expected<Scene, core::Error>>;
 
 [[nodiscard]] const std::expected<Scene, core::Error>&
-scratch_for(ScratchScenes& cache, const std::filesystem::path& path, rhi::GpuAllocator& allocator,
+scratch_for(ScratchScenes& cache, const std::filesystem::path& path,
+            const std::filesystem::path& root, rhi::GpuAllocator& allocator,
             const rhi::TransferContext& transfer, asset::AssetManager& assets) {
     const std::string key = core::path_to_utf8(path);
     if (auto it = cache.find(key); it != cache.end()) return it->second;
     Scene scratch;
-    auto roots = GltfLoader::instantiate(path, allocator, transfer, assets, scratch);
+    auto roots = GltfLoader::instantiate(path, core::path_to_generic_utf8(path), root, allocator,
+                                         transfer, assets, scratch);
     if (!roots) return cache.emplace(key, std::unexpected(roots.error())).first->second;
     transform_system(scratch.registry());
     return cache.emplace(key, std::move(scratch)).first->second;
@@ -132,7 +134,7 @@ resolve_instanced_meshes(entt::registry& registry, rhi::GpuAllocator& allocator,
             // symlink in the project that points out of it (#363).
             report("'" + mesh.gltf_path + "': " + file.error().message);
         } else {
-            const auto& scene = scratch_for(scratch, file->absolute, allocator, transfer, assets);
+            const auto& scene = scratch_for(scratch, file->absolute, root, allocator, transfer, assets);
             auto built = scene ? gltf_parts(*scene, mesh.gltf_node)
                                : std::expected<std::vector<InstancedMeshPart>, core::Error>(
                                      std::unexpected(scene.error()));

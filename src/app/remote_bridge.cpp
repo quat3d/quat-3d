@@ -163,8 +163,11 @@ struct RemoteBridge::Impl {
     std::expected<std::vector<entt::entity>, Error> spawn_model(const std::filesystem::path& path) {
         std::expected<std::vector<entt::entity>, Error> roots = fail("not loaded");
         auto ctx = with_upload([&](const engine::rhi::TransferContext& transfer) {
-            roots = engine::scene::GltfLoader::instantiate(path, *t.allocator, transfer, *t.assets,
-                                                           *t.scene);
+            // The model's external files may come from anywhere in the
+            // project, not beyond it (#363).
+            roots = engine::scene::GltfLoader::instantiate(
+                path, engine::core::path_to_generic_utf8(path), t.project_root, *t.allocator,
+                transfer, *t.assets, *t.scene);
         });
         if (!ctx) return std::unexpected(ctx.error());
         if (roots) {

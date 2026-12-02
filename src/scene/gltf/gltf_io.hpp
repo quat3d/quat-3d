@@ -5,6 +5,7 @@
 // no ECS, renderer or Vulkan dependencies (library engine_gltf_io).
 //
 //   validate.cpp        parse_gltf(), validate_asset()
+//   external_sources.cpp  load_external_sources(): confined external files
 //   meshopt_decode.cpp  EXT_meshopt_compression buffer views
 //   gltf_source.cpp     data source bytes, texture image selection
 
@@ -33,8 +34,10 @@ namespace engine::scene::gltf_detail {
 // No Options::GenerateMeshIndices: fastgltf runs it during parsing, before
 // validate_asset() can range-check the accessor indices it dereferences.
 // Non-indexed primitives get sequential indices in mesh.cpp instead.
-inline constexpr auto kLoadOptions = fastgltf::Options::LoadExternalBuffers |
-                                     fastgltf::Options::LoadExternalImages;
+// No Options::LoadExternalBuffers / LoadExternalImages either: fastgltf would
+// open `directory / uri` as written, `..` and absolute paths included;
+// parse_gltf() loads external files itself (load_external_sources).
+inline constexpr auto kLoadOptions = fastgltf::Options::None;
 
 // glTF extensions the loader understands: material extensions, KTX2/Basis
 // textures, and meshoptimizer-compressed / quantised geometry (quantised
@@ -89,13 +92,27 @@ struct GltfExtras {
 };
 inline constexpr std::size_t k_max_extras_bytes = std::size_t{1} << 16; // per object
 
-// Parse with kParserExtensions / kLoadOptions, decode EXT_meshopt_compression
-// views, then validate_asset(): the one entry every loader path goes through.
-// With `extras`, the materials' extras are collected too (an object's extras
-// larger than k_max_extras_bytes are dropped).
+// External buffer and image files (#363). Each local URI is resolved against
+// `base_dir` (the glTF's folder) and must lie inside `uri_root` — the project
+// root when the caller knows it, else `base_dir` itself (empty = base_dir) —
+// symlinks included (core::resolve_project_path). Absolute URIs are refused.
+// data: URIs are decoded by the parser (bounded by the glTF file itself);
+// other schemes (http/https) stay unloaded and fail where they are read.
+// Read sizes are capped per file and per glTF.
+inline constexpr std::uint64_t k_max_external_file_bytes = std::uint64_t{1} << 30;
+inline constexpr std::uint64_t k_max_external_total_bytes = std::uint64_t{1} << 31;
+[[nodiscard]] std::expected<void, core::Error>
+load_external_sources(fastgltf::Asset& asset, const std::filesystem::path& base_dir,
+                      const std::filesystem::path& uri_root);
+
+// Parse with kParserExtensions / kLoadOptions, load the external files
+// (load_external_sources, confined under `uri_root`), decode
+// EXT_meshopt_compression views, then validate_asset(): the one entry every
+// loader path goes through. With `extras`, the materials' extras are collected
+// too (an object's extras larger than k_max_extras_bytes are dropped).
 [[nodiscard]] std::expected<fastgltf::Asset, core::Error>
 parse_gltf(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir,
-           GltfExtras* extras = nullptr);
+           GltfExtras* extras = nullptr, const std::filesystem::path& uri_root = {});
 
 // meshopt_decode.cpp — replaces every compressed bufferView with a decoded
 // buffer (fallback buffers are left unreferenced). The decoded bytes of all
