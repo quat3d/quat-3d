@@ -30,6 +30,7 @@ import subprocess
 import sys
 import time
 import zipfile
+import zlib
 from decimal import Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -62,6 +63,12 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int,
     import subprocess as _subprocess
     import tarfile as _tarfile
     import time as _time
+    import zlib as _zlib
+
+    # The result travels inline: with restrict_modal_access the container
+    # cannot upload a blob, so a result over Modal's inline limit (about
+    # 2 MiB) is lost with an AuthError and the test report with it.
+    max_capture_bytes = 1_500_000
 
     started = _time.monotonic()
 
@@ -136,8 +143,16 @@ def run_suite(gtest_filter: str, validation: bool, timeout_s: int,
                 frames=capture_frames,
                 log_tail="\n".join(lines[-60:]),
                 seconds=round(_time.monotonic() - cap_started, 1),
-                ppm=ppm.read_bytes() if ppm.is_file() else b"",
+                ppm_zlib=b"",
             )
+            if ppm.is_file():
+                packed = _zlib.compress(ppm.read_bytes(), 9)
+                if len(packed) <= max_capture_bytes:
+                    capture["ppm_zlib"] = packed
+                else:
+                    capture["error"] = (f"the frame is {len(packed)} bytes compressed, over the "
+                                        f"{max_capture_bytes}-byte inline limit: capture at a "
+                                        "smaller QUAT_WINDOW_SIZE")
     return {
         "capture": capture,
         "sha": manifest.get("sha"),
@@ -326,18 +341,19 @@ def report_capture(capture: dict, out: str) -> int:
     if not capture:
         return 0
     print("=== headless capture (QUAT_HEADLESS=1) ===")
-    if "error" in capture:
-        print(f"capture error: {capture['error']}")
+    if "log_tail" not in capture:
+        print(f"capture error: {capture.get('error')}")
         return 1
     print(capture["log_tail"])
     status = "timed out" if capture["timed_out"] else f"exit {capture['returncode']}"
     print(f"capture: {capture['frames']} frames, {capture['command'] or '(defaults)'}: "
           f"{status} in {capture['seconds']} s")
-    if not capture["ppm"]:
-        print("capture: no frame written")
+    if not capture["ppm_zlib"]:
+        print(f"capture: no frame returned{': ' + capture['error'] if 'error' in capture else ''}")
         return 1
-    pathlib.Path(out).write_bytes(capture["ppm"])
-    print(f"capture: {len(capture['ppm'])} bytes -> {out}")
+    ppm = zlib.decompress(capture["ppm_zlib"])
+    pathlib.Path(out).write_bytes(ppm)
+    print(f"capture: {len(ppm)} bytes ({len(capture['ppm_zlib'])} compressed) -> {out}")
     return 0 if capture["returncode"] == 0 and not capture["timed_out"] else 1
 
 
