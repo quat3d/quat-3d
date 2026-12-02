@@ -29,6 +29,7 @@ namespace {
 
 constexpr std::size_t k_max_label = 64;
 constexpr std::size_t k_max_filter = 256;
+constexpr std::size_t k_max_components = 64;
 
 // A non-negative integer that fits an id (clients send signed or unsigned).
 [[nodiscard]] std::optional<std::uint32_t> as_id(const Json& v) {
@@ -71,6 +72,7 @@ using StatePtr = std::shared_ptr<State>;
 [[nodiscard]] std::string available(SnapshotStore& store) {
     std::string out;
     for (const Snapshot& s : store.all()) {
+        if (store.find(s.id) == nullptr) continue; // expired since this request's prune
         out += (out.empty() ? "" : ", ") + std::to_string(s.id);
         if (!s.label.empty()) out += " '" + s.label + "'";
     }
@@ -78,6 +80,7 @@ using StatePtr = std::shared_ptr<State>;
 }
 
 RpcResult snapshot(Context& ctx, State& st, const Json& params) {
+    st.store.prune();
     core::JsonFields f(params, "");
     Snapshot s;
     f.string("label", s.label, k_max_label);
@@ -95,6 +98,7 @@ RpcResult snapshot(Context& ctx, State& st, const Json& params) {
 }
 
 RpcResult snapshots(State& st, const Json& params) {
+    st.store.prune();
     core::JsonFields f(params, "");
     const Json* drop = f.raw("delete");
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
@@ -110,7 +114,9 @@ RpcResult snapshots(State& st, const Json& params) {
         }
     }
     Json list = Json::array();
-    for (const Snapshot& s : st.store.all()) list.push_back(snapshot_json(st.store, s));
+    for (const Snapshot& s : st.store.all()) {
+        if (st.store.find(s.id) != nullptr) list.push_back(snapshot_json(st.store, s));
+    }
     const SnapshotLimits& l = st.store.limits();
     return Json{{"snapshots", std::move(list)},
                 {"bytes", st.store.bytes()},
@@ -148,8 +154,12 @@ struct Side {
 [[nodiscard]] std::expected<std::vector<std::string>, RpcError> component_filter(const Json* names) {
     std::vector<std::string> out;
     if (names == nullptr || names->is_null()) return out;
-    if (!names->is_array() || names->empty() || names->size() > 64) {
+    if (!names->is_array() || names->empty()) {
         return bad_params("components: expected a non-empty array of component names");
+    }
+    if (names->size() > k_max_components) {
+        return bad_params("components: at most " + std::to_string(k_max_components) + " names (got " +
+                          std::to_string(names->size()) + ")");
     }
     for (const Json& n : *names) {
         if (!n.is_string() || scene::find_component_info(n.get_ref<const std::string&>()) == nullptr) {
@@ -187,6 +197,9 @@ entity_filter(const entt::registry& r, const Json* refs) {
 }
 
 RpcResult diff(Context& ctx, State& st, const Json& params) {
+    // The only prune of the request: `a` and `b` below point into the store,
+    // and a lookup that freed expired snapshots could free the other side.
+    st.store.prune();
     core::JsonFields f(params, "");
     const Json* a_ref = f.raw("a");
     const Json* b_ref = f.raw("b");
@@ -231,8 +244,9 @@ void register_scene_snapshot_commands(RpcServer& server, const ContextPtr& ctx) 
     server.add_method("scene.diff",
                       "What changed between two snapshots, or one and the live scene: {a, b?=\"now\", "
                       "entities?, components?, epsilon?=0, max_changes?=500} -> {a, b, added, removed, "
-                      "changed:[{entity, name, components:[{component, op, path, old?, new?}]}], counts, "
-                      "truncated}.",
+                      "changed:[{entity, name, components:[{component, op, path, old?, new?, length?}]}], "
+                      "counts, truncated}. Detail stops at max_changes or ~256 KiB; values over 4 KiB are "
+                      "elided.",
                       [ctx, st](const Json& p) { return diff(*ctx, *st, p); });
 }
 

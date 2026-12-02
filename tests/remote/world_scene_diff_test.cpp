@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <unordered_set>
+#include <utility>
 
 #include <gtest/gtest.h>
 
@@ -221,6 +223,8 @@ TEST(SceneSnapshotStore, BoundedAndExpiring) {
     EXPECT_NE(store.find(4), nullptr);
     t += std::chrono::seconds{1};
     EXPECT_EQ(store.find(4), nullptr) << "expired";
+    EXPECT_EQ(store.all().size(), 1U) << "a lookup never frees";
+    store.prune();
     EXPECT_EQ(store.bytes(), 0U);
     EXPECT_TRUE(store.all().empty());
 }
@@ -247,6 +251,119 @@ TEST(SceneDiffJson, WalksObjectsAndLongArraysButNotVectors) {
     EXPECT_EQ(c[4]["path"], "pos");
     EXPECT_EQ(c[4]["new"], (Json::array({1, 2, 4})));
     EXPECT_EQ(d["counts"]["field_changes"], 5);
+}
+
+
+// scene.diff resolves `a`, then `b`; if `a` expires between the two lookups,
+// the second must not free it while the first still points at it.
+TEST(SceneSnapshotStore, LookupsNeverFreeSnapshots) {
+    auto t = std::chrono::steady_clock::time_point{};
+    w::SnapshotLimits limits;
+    limits.ttl = std::chrono::seconds{60};
+    w::SnapshotStore store(limits, [&t] { return t; });
+    std::uint32_t id = 0;
+    w::Snapshot first;
+    first.label = "a";
+    w::EntityRecord kept;
+    kept.id = 7;
+    kept.name = "kept";
+    kept.components = "{}";
+    first.world.entities.push_back(kept);
+    first.world.bytes = 100;
+    ASSERT_TRUE(store.add(std::move(first), id).has_value());
+    t += std::chrono::seconds{30};
+    w::Snapshot second;
+    second.label = "b";
+    second.world.bytes = 100;
+    ASSERT_TRUE(store.add(std::move(second), id).has_value());
+
+    const w::Snapshot* a = store.find("a");
+    ASSERT_NE(a, nullptr);
+    t += std::chrono::seconds{31}; // `a` expires between the two lookups
+    const w::Snapshot* b = store.find("b");
+    ASSERT_NE(b, nullptr);
+    EXPECT_EQ(store.find("a"), nullptr) << "expired snapshots are not found";
+    EXPECT_FALSE(store.erase(1)) << "nor erased";
+    // `a` is still alive (ASan would flag a read of freed memory here).
+    EXPECT_EQ(a->label, "a");
+    ASSERT_EQ(a->world.entities.size(), 1U);
+    EXPECT_EQ(a->world.entities[0].name, "kept");
+    EXPECT_EQ(store.all().size(), 2U);
+
+    store.prune(); // the next request
+    EXPECT_EQ(store.all().size(), 1U);
+    EXPECT_EQ(store.bytes(), 100U);
+    EXPECT_EQ(store.find("b"), b);
+}
+
+// An entity whose one component holds a long list of points.
+w::EntityRecord spline_entity(std::uint32_t id, std::size_t points, double shift) {
+    Json list = Json::array();
+    for (std::size_t i = 0; i < points; ++i) {
+        list.push_back(Json::array({static_cast<double>(i) * 0.25 + shift, 1.5, -2.25}));
+    }
+    w::EntityRecord e;
+    e.id = id;
+    e.name = "road" + std::to_string(id);
+    e.components = Json{{"spline", {{"points", std::move(list)}}}}.dump();
+    return e;
+}
+
+// A list that gains an element reports its new length and the new element,
+// not both lists whole; the reply stays inside the byte budget (#380 review).
+TEST(SceneDiffJson, ResizedListsReportLengthAndNewIndices) {
+    w::WorldRecord a;
+    w::WorldRecord b;
+    for (std::uint32_t id = 1; id <= 40; ++id) {
+        a.entities.push_back(spline_entity(id, 4000, 0.0));
+        b.entities.push_back(spline_entity(id, 4001, 0.0));
+    }
+    const Json d = w::diff_worlds(a, b, {});
+    EXPECT_FALSE(d["truncated"].get<bool>());
+    EXPECT_EQ(d["counts"]["changed"], 40);
+    EXPECT_EQ(d["counts"]["field_changes"], 80);
+    ASSERT_EQ(d["changed"].size(), 40U);
+    const Json& c = d["changed"][0]["components"];
+    ASSERT_EQ(c.size(), 2U) << c.dump();
+    EXPECT_EQ(c[0]["op"], "resized");
+    EXPECT_EQ(c[0]["path"], "points");
+    EXPECT_EQ(c[0]["length"], (Json{{"old", 4000}, {"new", 4001}}));
+    EXPECT_EQ(c[1]["op"], "added");
+    EXPECT_EQ(c[1]["path"], "points[4000]");
+    EXPECT_EQ(c[1]["new"], (Json::array({1000.0, 1.5, -2.25})));
+    EXPECT_LT(d.dump().size(), std::size_t{64} << 10);
+}
+
+TEST(SceneDiffJson, HugeDiffsStayInsideTheByteBudget) {
+    w::WorldRecord a;
+    w::WorldRecord b;
+    for (std::uint32_t id = 1; id <= 40; ++id) {
+        a.entities.push_back(spline_entity(id, 4000, 0.0));
+        b.entities.push_back(spline_entity(id, 4000, 1.0)); // every point moved
+    }
+    // A component too big to report whole, added to a new entity.
+    b.entities.push_back(spline_entity(100, 16000, 0.0));
+    w::DiffOptions o;
+    o.max_changes = 5000;
+    const Json d = w::diff_worlds(a, b, o);
+    EXPECT_TRUE(d["truncated"].get<bool>());
+    EXPECT_EQ(d["counts"]["field_changes"], 40 * 4000) << "counts cover everything";
+    EXPECT_EQ(d["counts"]["added"], 1);
+    const std::size_t size = d.dump().size();
+    EXPECT_LE(size, o.max_bytes + (std::size_t{8} << 10)) << size;
+    EXPECT_GT(size, o.max_bytes / 4) << "the budget is used, not wasted";
+
+    // The same change, but only the new entity's component: elided.
+    o.entities = std::unordered_set<std::uint32_t>{100};
+    w::WorldRecord without = b;
+    without.entities.back().components = "{}";
+    const Json added = w::diff_worlds(without, b, o);
+    ASSERT_EQ(added["changed"].size(), 1U) << added.dump().substr(0, 400);
+    const Json& entry = added["changed"][0]["components"][0];
+    EXPECT_EQ(entry["op"], "added");
+    EXPECT_EQ(entry["component"], "spline");
+    EXPECT_EQ(entry["new"], (Json{{"elided", "object"}, {"length", 1}}));
+    EXPECT_LT(added.dump().size(), std::size_t{1} << 10);
 }
 
 } // namespace

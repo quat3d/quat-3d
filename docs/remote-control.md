@@ -778,7 +778,7 @@ quat-mcp exposes them as `scene_snapshot`, `scene_snapshots` and
 |---|---|---|
 | `scene.snapshot` | `{label?}` (≤ 64 chars, not `"now"`) | `{id, label, entities, bytes, frame?, sim_time_s?, expires_in_s, evicted:[ids]}` |
 | `scene.snapshots` | `{delete?: id \| "all"}` | `{snapshots:[{id, label, entities, bytes, frame?, sim_time_s?, expires_in_s}], bytes, limits:{count, bytes, ttl_s}}` |
-| `scene.diff` | `{a, b?="now", entities?:[ids or names] (≤ 256), components?:[names] (≤ 64), epsilon?=0, max_changes?=500}` (max_changes 1..5000) | `{a, b, added:[{entity, name}], removed:[{entity, name}], changed:[{entity, name, name_change?:{old,new}, parent_change?:{old,new}, components:[{component, op, path, old?, new?}]}], counts:{added, removed, changed, field_changes}, truncated}` |
+| `scene.diff` | `{a, b?="now", entities?:[ids or names] (≤ 256), components?:[names] (≤ 64), epsilon?=0, max_changes?=500}` (max_changes 1..5000) | `{a, b, added:[{entity, name}], removed:[{entity, name}], changed:[{entity, name, name_change?:{old,new}, parent_change?:{old,new}, components:[{component, op, path, old?, new?, length?}]}], counts:{added, removed, changed, field_changes}, truncated}` |
 
 - **What a snapshot holds:** every entity's id, name, parent and components,
   encoded as `scene.get` shows them. The components are stored as compact
@@ -794,17 +794,26 @@ quat-mcp exposes them as `scene_snapshot`, `scene_snapshots` and
 - **Identity:** entities are matched by their full id, version included. A
   destroyed entity whose slot was reused shows as removed plus added, never
   as changed.
-- **Field changes:** objects are walked key by key, and lists longer than
-  four elements index by index (`lights[2].color`). Short numeric lists
-  (vectors, colours, quaternions) and lists whose length changed are
-  compared as a whole. `op` is `changed`, `added` or `removed`; an empty
-  `path` means the whole component was added or removed. Numbers within
-  `epsilon` of each other are equal.
+- **Field changes:** objects are walked key by key, and other lists index
+  by index (`lights[2].color`). Short numeric lists (up to four numbers:
+  vectors, colours, quaternions) are compared as a whole. `op` is
+  `changed`, `added` or `removed`; an empty `path` means the whole
+  component was added or removed. Numbers within `epsilon` of each other
+  are equal.
+- **Lists that grew or shrank:** one `{op: "resized", path, length: {old,
+  new}}` entry, then per-index changes over the common prefix and one
+  `added` or `removed` entry per extra index (`points[4000]`), never both
+  lists whole.
+- **Large values:** an `old` or `new` value over ~4 KiB serialized is
+  elided as `{elided: "array" | "object" | "string", length}`; read it
+  whole with `scene.get`.
 - **Filters:** `entities` takes ids as given (including entities that exist
   on one side only) and resolves names against the live scene. With a
   `components` filter, name and parent changes are not reported.
 - **Truncation:** detail entries (added, removed and field changes) stop at
-  `max_changes`, which sets `truncated`. `counts` always covers everything.
+  `max_changes` or at ~256 KiB of reply, whichever comes first, and either
+  sets `truncated`; the detail is then a prefix of the full diff. `counts`
+  always covers everything.
 
 ## Look tuning (ROADMAP A8)
 

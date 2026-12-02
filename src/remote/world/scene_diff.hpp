@@ -47,11 +47,20 @@ struct DiffOptions {
     // Detail entries (entities added / removed, field changes) reported
     // before the reply is cut; the counts always cover everything.
     std::size_t max_changes = 500;
+    // Approximate serialized size of the detail entries before the reply is
+    // cut (below quat-mcp's large-result hint), so a few huge changes can't
+    // build a multi-megabyte reply on the main thread.
+    std::size_t max_bytes = std::size_t{256} << 10;
+    // An `old` / `new` value larger than this is elided:
+    // {elided: "array"|"object"|"string", length}; scene.get has it whole.
+    std::size_t max_value_bytes = std::size_t{4} << 10;
 };
 
 // {added:[{entity, name}], removed:[...], changed:[{entity, name, name_change?,
-// parent_change?, components:[{component, op, path, old, new}]}],
-// counts:{added, removed, changed}, truncated}.
+// parent_change?, components:[{component, op, path, old?, new?, length?}]}],
+// counts:{added, removed, changed, field_changes}, truncated}. A list whose
+// length changed reports {op: "resized", length: {old, new}}, then per-index
+// entries over the common prefix and one added / removed entry per extra index.
 [[nodiscard]] nlohmann::json diff_worlds(const WorldRecord& a, const WorldRecord& b,
                                          const DiffOptions& options);
 
@@ -84,20 +93,24 @@ public:
     // record alone exceeds max_bytes; else returns the ids evicted for room.
     [[nodiscard]] std::expected<std::vector<std::uint32_t>, std::string> add(Snapshot snapshot,
                                                                             std::uint32_t& id);
+    // Drops expired snapshots. Only this and add() free snapshots, so a
+    // request prunes once up front and the pointers its lookups return stay
+    // valid until it ends (two lookups in one diff must not free each other).
+    void prune();
     // By id, or by label (the newest snapshot carrying it). Null if unknown
-    // or expired.
-    [[nodiscard]] const Snapshot* find(std::uint32_t id);
-    [[nodiscard]] const Snapshot* find(const std::string& label);
+    // or expired; never frees anything.
+    [[nodiscard]] const Snapshot* find(std::uint32_t id) const;
+    [[nodiscard]] const Snapshot* find(const std::string& label) const;
     bool erase(std::uint32_t id);
     void clear();
-    // Live snapshots, oldest first.
-    [[nodiscard]] const std::deque<Snapshot>& all();
+    // Snapshots, oldest first (including any expired since the last prune).
+    [[nodiscard]] const std::deque<Snapshot>& all() const { return snapshots_; }
     [[nodiscard]] std::chrono::seconds expires_in(const Snapshot& s) const;
     [[nodiscard]] std::size_t bytes() const { return bytes_; }
     [[nodiscard]] const Limits& limits() const { return limits_; }
 
 private:
-    void prune();
+    [[nodiscard]] bool expired(const Snapshot& s) const;
     [[nodiscard]] std::chrono::steady_clock::time_point now() const;
 
     Limits               limits_;
