@@ -129,10 +129,10 @@ class Cost(unittest.TestCase):
     def test_estimate_is_worst_case(self):
         r = guard.rates_for("L4", RATES_JSON)
         # (0.80 + 4 * 0.05 + 8 * 0.01) $/h (the published floors are above the
-        # fetched CPU and memory rates) * (600 + 180) s, twice: one preemption
-        # restart.
+        # fetched CPU and memory rates) * (600 + 180) s, once: the client
+        # deadline bounds a preemption restart too (review of #406, B2).
         expected = (Decimal("0.80") + 4 * Decimal("0.05") + 8 * Decimal("0.01")) \
-            * Decimal(780) / Decimal(3600) * 2
+            * Decimal(780) / Decimal(3600)
         got = guard.estimate_usd(r, 600, 4.0, 8)
         self.assertAlmostEqual(float(got), float(expected), places=4)
         self.assertGreater(guard.estimate_usd(r, 1200, 4.0, 8), got)
@@ -193,15 +193,6 @@ class Cost(unittest.TestCase):
         self.assertEqual(guard.month_window_start(dt.datetime(2026, 12, 31, 20, 0, tzinfo=tz)),
                          dt.datetime(2026, 12, 31, tzinfo=UTC))
 
-    def test_ledger_and_reserve_keep_counting_across_the_1st(self):
-        # A worst-case run launched at 23:50 on the 31st is still charged at
-        # 00:10 on the 1st, before the report has it.
-        just_after = dt.datetime(2027, 1, 1, 0, 10, tzinfo=UTC)
-        entry = {"started_at": "2026-12-31T23:50:00+00:00", "worst_case_usd": "4.70"}
-        self.assertEqual(guard.ledger_pending([entry], just_after), Decimal("4.70"))
-        straddler = app("stopped", "2026-12-31 23:50:00+00:00", "2027-01-01 00:05:00+00:00")
-        self.assertGreater(guard.lag_allowance([straddler], just_after, Decimal("40")),
-                           guard.LAG_RESERVE_MIN_USD)
 
 
 def app(state, created, stopped=None, desc="quat-gpu-tests"):
@@ -209,28 +200,7 @@ def app(state, created, stopped=None, desc="quat-gpu-tests"):
             "created_at": created, "stopped_at": stopped}
 
 
-class ConcurrencyAndLag(unittest.TestCase):
-    def test_running_or_deployed_apps_refuse_a_launch(self):
-        guard.check_no_running_apps([app("stopped", "2026-12-03 11:00:00+00:00",
-                                         "2026-12-03 11:01:00+00:00")])
-        for state in ("ephemeral", "deployed", "initializing", None):
-            with self.assertRaises(guard.GuardError, msg=state):
-                guard.check_no_running_apps([app(state, "2026-12-03 11:00:00+00:00")])
-
-    def test_ledger_counts_recent_launches_at_their_worst_case(self):
-        entries = [
-            {"started_at": "2026-12-03T11:55:00+00:00", "worst_case_usd": "0.46"},
-            {"started_at": "2026-12-03T01:00:00+00:00", "worst_case_usd": "0.30"},
-            {"started_at": "2026-12-01T12:00:00+00:00", "worst_case_usd": "5.00"},  # > 24 h
-        ]
-        self.assertEqual(guard.ledger_pending(entries, NOW), Decimal("0.76"))
-        # Two sessions on the same spend: the second sees the first's entry.
-        spend = Decimal("24.50")
-        guard.check_budget(spend, Decimal("0.46"), Decimal("25"))
-        with self.assertRaises(guard.GuardError):
-            guard.check_budget(spend + guard.ledger_pending(entries[:1], NOW),
-                               Decimal("0.46"), Decimal("25"))
-
+class RunnerAndReport(unittest.TestCase):
     def test_results_stream_back_in_chunks_under_modals_inline_limit(self):
         spec = importlib.util.spec_from_file_location("suite_remote",
                                                       SCRIPT.parent / "suite_remote.py")
@@ -297,25 +267,6 @@ class ConcurrencyAndLag(unittest.TestCase):
             modal.App("options-test").function(name="t", **opts)(suite_remote.stream)
         finally:
             sys.path.remove(str(SCRIPT.parent))
-
-    def test_unreadable_ledger_refuses(self):
-        for bad in ({"worst_case_usd": "1"}, {"started_at": "x", "worst_case_usd": "1"},
-                    {"started_at": "2026-12-03T11:00:00+00:00", "worst_case_usd": "?"}):
-            with self.assertRaises(guard.GuardError, msg=bad):
-                guard.ledger_pending([bad], NOW)
-
-    def test_recently_stopped_apps_are_charged_for_the_report_lag(self):
-        apps = [
-            app("stopped", "2026-12-03 11:50:00+00:00", "2026-12-03 11:56:00+00:00"),  # 6 min
-            app("stopped", "2026-12-03 08:00:00+00:00", "2026-12-03 09:00:00+00:00"),  # old
-        ]
-        self.assertEqual(guard.lag_allowance(apps, NOW, Decimal("6.00")), Decimal("0.6000"))
-
-    def test_lag_reserve_has_a_floor(self):
-        # Another machine's run that no app listing or ledger here shows yet.
-        self.assertEqual(guard.lag_allowance([], NOW, Decimal("3.00")),
-                         guard.LAG_RESERVE_MIN_USD)
-        self.assertGreaterEqual(guard.LAG_RESERVE_MIN_USD, Decimal("0.50"))
 
     def test_empty_report_with_past_apps_refuses(self):
         guard.check_report_plausible(0, [], NOW)

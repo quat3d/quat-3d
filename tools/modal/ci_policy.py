@@ -5,8 +5,9 @@ tests/scripts/modal_ci_policy_test.py runs it without network.
 
 The rule (the owner's): budget or infrastructure never fails or blocks a pull
 request or a merge. Missing credentials, any refusal by the cost guard (the
-monthly cap, today's pacing cap, another Modal app running), a billing or
-Modal error, or a missing bundle all choose the lavapipe fallback, and the
+monthly cap, the pacing bucket, too many live runs or one it can't price,
+either admission check), a billing or Modal error or deadline, or a missing
+bundle all choose the lavapipe fallback, and the
 job says which path ran and why.
 """
 
@@ -157,7 +158,8 @@ def _md_escape(text: str) -> str:
 def summary_markdown(decision: Decision, *, gpu: str, summary: guard.Summary | None = None,
                      returncode: int | None = None, timed_out: bool = False,
                      seconds: float | None = None, estimate: object = None,
-                     pacing_cap: object = None, verdict: Verdict | None = None,
+                     pacing_cap: object = None, bucket_after: object = None,
+                     verdict: Verdict | None = None,
                      known: Mapping[str, str] | None = None) -> str:
     """The job summary: which path ran and why; on MODAL, the results."""
     lines = ["## Real-GPU tests", ""]
@@ -168,8 +170,9 @@ def summary_markdown(decision: Decision, *, gpu: str, summary: guard.Summary | N
         return "\n".join(lines) + "\n"
     lines.append(f"**Path: Modal {gpu}.** {_md_escape(decision.reason)}.")
     lines.append("")
-    rows = [("worst-case estimate", f"${estimate}" if estimate is not None else "?"),
-            ("today's pacing cap", f"${pacing_cap}" if pacing_cap is not None else "?")]
+    rows = [("worst-case reservation", f"${estimate}" if estimate is not None else "?"),
+            ("pacing", f"bucket ${bucket_after} left after the reservation, refilling "
+                       f"${pacing_cap}/day" if pacing_cap is not None else "?")]
     if seconds is not None:
         rows.append(("container time", f"{seconds:.1f} s"))
     if summary is not None:

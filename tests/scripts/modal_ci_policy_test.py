@@ -16,6 +16,7 @@ import unittest
 from decimal import Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "modal"))
+import admission  # noqa: E402
 import ci_policy as policy  # noqa: E402
 import gpu_guard as guard  # noqa: E402
 
@@ -38,14 +39,20 @@ NOW = dt.datetime(2026, 12, 10, 15, 0, tzinfo=UTC)
 SECRETS = {"MODAL_TOKEN_ID": "ak-x", "MODAL_TOKEN_SECRET": "as-y"}
 
 
-def preflight_with(month_spend, today_spend, estimate=Decimal("0.29"),
+def preflight_with(month_spend, today_spend, gpu="L4", timeout=300,
                    budget=Decimal("25"), daily_floor=Decimal("0.80")):
-    """A preflight that runs the real monthly and daily checks."""
+    """A preflight that runs the real admission (admission.decide) on a
+    billing report with these totals and an empty app list."""
+    yesterday = NOW.replace(hour=0) - dt.timedelta(days=1)
+    rows = [{"object_id": "ap-old", "cost": str(month_spend - today_spend),
+             "interval_start": yesterday},
+            {"object_id": "ap-today", "cost": str(today_spend),
+             "interval_start": NOW.replace(hour=0)}]
+
     def run():
-        guard.check_budget(month_spend, estimate, budget)
-        cap = guard.pacing_cap(budget, month_spend - today_spend, NOW, daily_floor)
-        guard.check_daily(today_spend, estimate, cap)
-        return {"estimate": estimate, "cap": cap}
+        pricing = admission.pricing_from_rates(None, [gpu])
+        return admission.decide(admission.Request(gpu, timeout), [], rows, NOW, pricing,
+                                admission.Limits(budget, daily_floor))
     return run
 
 
@@ -54,7 +61,8 @@ class ChoosePath(unittest.TestCase):
         d = policy.choose_path(SECRETS, True, preflight_with(Decimal("3"), Decimal("0.1")))
         self.assertEqual(d.path, policy.MODAL)
         self.assertFalse(d.fallback)
-        self.assertEqual(d.checked["estimate"], Decimal("0.29"))
+        # L4 at the published floors: $1.08/h for 300 + 180 s.
+        self.assertEqual(d.checked.reservation, Decimal("0.1440"))
 
     def test_monthly_cap_reached_falls_back(self):
         d = policy.choose_path(SECRETS, True, preflight_with(Decimal("24.80"), Decimal("0")))
@@ -63,10 +71,12 @@ class ChoosePath(unittest.TestCase):
         self.assertIn("--budget-usd", d.reason)
 
     def test_pacing_cap_reached_falls_back(self):
-        # Mid-month, on budget: today's cap is about $0.80 and $0.60 is spent.
-        d = policy.choose_path(SECRETS, True, preflight_with(Decimal("7.60"), Decimal("0.60")))
+        # Mid-month, on budget: the bucket holds at most $0.35 and refills
+        # about $0.80 a day; today's $1.20 (drawn at the day's start, the
+        # report's resolution) is not refilled by 15:00.
+        d = policy.choose_path(SECRETS, True, preflight_with(Decimal("8.20"), Decimal("1.20")))
         self.assertEqual(d.path, policy.LAVAPIPE)
-        self.assertIn("pacing cap", d.reason)
+        self.assertIn("pacing bucket", d.reason)
 
     def test_guard_or_billing_error_falls_back(self):
         def broken():
@@ -144,11 +154,6 @@ class Pacing(unittest.TestCase):
         self.assertEqual(cap, Decimal("0.80"))
         with self.assertRaises(guard.GuardError):
             guard.check_budget(Decimal("30"), Decimal("0.29"), Decimal("25"))
-
-    def test_daily_check(self):
-        guard.check_daily(Decimal("0.50"), Decimal("0.29"), Decimal("0.80"))
-        with self.assertRaises(guard.GuardError):
-            guard.check_daily(Decimal("0.52"), Decimal("0.29"), Decimal("0.80"))
 
     def test_split_today(self):
         rows = [{"cost": Decimal("1.5"), "interval_start": dt.datetime(2026, 12, 9, tzinfo=UTC)},

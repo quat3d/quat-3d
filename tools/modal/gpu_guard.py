@@ -1,18 +1,16 @@
-"""Pure logic for tools/modal/gpu_tests.py: arguments, the cost guard, the
-CI artifact choice and the gtest summary. Imports nothing from Modal, so
-tests/scripts/modal_gpu_guard_test.py runs it without network or the client.
+"""Pure logic for tools/modal/gpu_tests.py: arguments, rates and the worst
+case of a run, the billing window, the CI artifact choice and the gtest
+summary. Imports nothing from Modal, so tests/scripts/modal_gpu_guard_test.py
+runs it without network or the client. Who may start a run (the lease
+admission over Modal's app list, the token-bucket pacing and the monthly cap)
+is tools/modal/admission.py.
 
 The guard protects the owner's monthly Modal allowance (MONTHLY_ALLOWANCE_USD,
 resetting on the 1st). Spend is counted over the current billing month,
 started a day early (Modal does not document the cycle boundary's time zone,
 so the last day of the previous month counts twice rather than not at all).
-Before a launch it adds up:
-- the billing report for that window, which is pre-credit and lags a few minutes;
-- this machine's ledger of recent launches, at their worst case;
-- an allowance for apps that stopped within the report's lag;
-- this run's worst case, which assumes one preemption restart.
-The launch goes ahead only if the total stays under --budget-usd. That cap
-is at most MAX_BUDGET_USD: raising it is a reviewed code change, not a flag.
+The cap is --budget-usd, at most MAX_BUDGET_USD: raising it is a reviewed code
+change, not a flag.
 """
 
 from __future__ import annotations
@@ -51,16 +49,11 @@ DEFAULT_MEMORY_GIB = 8
 DEFAULT_FILTER = "Gpu*"
 # Container start and image pull are billed but not covered by the timeout.
 STARTUP_ALLOWANCE_S = 180
-# Modal restarts a preempted function on the same input whatever `retries`
-# says, and `nonpreemptible` is not offered for GPU functions
-# (modal.com/docs/guide/preemption). The worst case assumes one restart.
-PREEMPTION_RESTARTS = 1
-# Ledger entries this recent are added to the reported spend; apps stopped
-# this recently are assumed not yet in the report.
-LEDGER_WINDOW = dt.timedelta(hours=24)
+# Apps stopped this recently may be only partly in the billing report.
 REPORT_LAG = dt.timedelta(hours=1)
-# Every estimate reserves at least this much for runs the report doesn't
-# have yet, from sessions on other machines (their ledgers aren't visible).
+# The month's check always counts at least this much as not yet reported:
+# runs whose apps the app list no longer shows (it keeps recently stopped
+# apps only) while the report still lags.
 LAG_RESERVE_MIN_USD = Decimal("0.50")
 # Runs whose bundles may be executed: CI's workflow, on these events.
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
@@ -200,19 +193,20 @@ def hourly_usd(rates: Rates, cpu_cores: float, memory_gib: float) -> Decimal:
 
 def estimate_usd(rates: Rates, timeout_s: int, cpu_cores: float, memory_gib: float) -> Decimal:
     """Worst case: GPU, CPU and memory (which the function caps at the
-    requested amounts) billed for the whole timeout plus start-up, once per
-    attempt (one preemption restart)."""
+    requested amounts) billed for the whole timeout plus start-up. Modal
+    restarts a preempted function whatever `retries` says, but with
+    `max_containers=1` the restart replaces the container, and the client
+    deadline (timeout + start-up) cancels the call either way, so a restart
+    stays inside the same wall-clock bound (review of #406, B2)."""
     hours = Decimal(timeout_s + STARTUP_ALLOWANCE_S) / Decimal(3600)
-    attempts = 1 + PREEMPTION_RESTARTS
-    return (hourly_usd(rates, cpu_cores, memory_gib) * hours * attempts).quantize(
-        Decimal("0.0001"))
+    return (hourly_usd(rates, cpu_cores, memory_gib) * hours).quantize(Decimal("0.0001"))
 
 
 def month_window_start(now: dt.datetime) -> dt.datetime:
     """Start of the spend window: the 1st of the current UTC month, minus
     MONTH_START_MARGIN. A run is charged to the month it starts in; one
     that straddles midnight on the 1st is also seen by the next month's
-    checks, through the margin day, the ledger and the lag reserve."""
+    checks, through the margin day and the not-yet-reported reserve."""
     now = now.astimezone(UTC)
     first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     return first - MONTH_START_MARGIN
@@ -254,31 +248,8 @@ def _app_time(app: Mapping[str, object], key: str) -> dt.datetime | None:
     return t if t.tzinfo else t.replace(tzinfo=UTC)
 
 
-def check_no_running_apps(apps: Iterable[Mapping[str, object]]) -> None:
-    """Refuses while any app is not stopped: another session's run (whose
-    cost the guard can't see yet) or a deployment, which this workflow never
-    makes."""
-    busy = [f"{a.get('description')} ({a.get('app_id')}, {a.get('state')})"
-            for a in apps if a.get("state") != "stopped"]
-    if busy:
-        raise GuardError("refusing to start while Modal apps are running: " + ", ".join(busy))
 
 
-def lag_allowance(apps: Iterable[Mapping[str, object]], now: dt.datetime,
-                  per_hour: Decimal, floor: Decimal = LAG_RESERVE_MIN_USD) -> Decimal:
-    """Apps that stopped within REPORT_LAG may be missing from the report;
-    each counts for its lifetime at `per_hour` (the dearest allowed GPU).
-    Never less than `floor` (LAG_RESERVE_MIN_USD for the monthly check, which
-    must also cover other machines' unseen runs)."""
-    total = Decimal(0)
-    for app in apps:
-        stopped = _app_time(app, "stopped_at")
-        created = _app_time(app, "created_at")
-        if stopped is None or created is None or now - stopped > REPORT_LAG:
-            continue
-        seconds = max(0.0, (stopped - created).total_seconds())
-        total += per_hour * Decimal(str(seconds)) / Decimal(3600)
-    return max(total, floor).quantize(Decimal("0.0001"))
 
 
 def split_today(rows: Iterable[Mapping[str, object]], now: dt.datetime
@@ -317,15 +288,6 @@ def pacing_cap(monthly_budget: Decimal, spent_before_today: Decimal, now: dt.dat
     return max(floor, paced).quantize(Decimal("0.0001"))
 
 
-def check_daily(today_spend: Decimal, estimate: Decimal, cap: Decimal) -> str:
-    """The line to print when today's pacing cap allows the run; raises
-    otherwise."""
-    if today_spend + estimate > cap:
-        raise GuardError(
-            f"refusing to start: today's spend ${today_spend:.4f} + this run's worst case "
-            f"${estimate:.4f} exceeds today's pacing cap ${cap}")
-    return (f"daily ok: today ${today_spend:.4f} + worst case ${estimate:.4f} "
-            f"<= pacing cap ${cap}")
 
 
 def check_report_plausible(report_rows: int, apps: Iterable[Mapping[str, object]],
@@ -343,22 +305,6 @@ def check_report_plausible(report_rows: int, apps: Iterable[Mapping[str, object]
                              f"{start:%Y-%m-%d}; refusing rather than counting $0")
 
 
-def ledger_pending(entries: Iterable[Mapping[str, object]], now: dt.datetime) -> Decimal:
-    """Worst cases of this machine's launches within LEDGER_WINDOW. They are
-    added on top of the report, which may not have them yet (better
-    over-counted than under)."""
-    total = Decimal(0)
-    for e in entries:
-        try:
-            started = dt.datetime.fromisoformat(str(e["started_at"]))
-        except (KeyError, ValueError) as err:
-            raise GuardError(f"unreadable ledger entry {e!r}") from err
-        cost = _decimal(e.get("worst_case_usd"))
-        if cost is None:
-            raise GuardError(f"ledger entry without a usable cost: {e!r}")
-        if now - started <= LEDGER_WINDOW:
-            total += cost
-    return total
 
 
 def check_budget(spend: Decimal, estimate: Decimal, budget: Decimal) -> str:
