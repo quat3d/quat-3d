@@ -65,7 +65,10 @@ requests.
 The first call on every connection must be `session.hello` with the session
 token; any other first call, a missing token or a wrong one gets an
 `unauthorized` error (`-32001`) and the connection is closed. The comparison
-is constant-time.
+is constant-time. A connection that has not authenticated within 5 s of
+connecting gets the same error and is closed, and before `session.hello` a
+client may send at most 4 KiB (a longer first line is refused with
+`-32600`), so idle local processes cannot hold the four client slots.
 
 ### Session token
 
