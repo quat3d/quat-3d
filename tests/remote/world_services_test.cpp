@@ -133,6 +133,7 @@ protected:
     bool                   view_locked = false;
     std::vector<fs::path>  saved;
     std::vector<fs::path>  loaded;
+    std::vector<std::string> load_warnings; // what the next scene.load reports
     std::vector<fs::path>  spawned;
     int                    spawn_roots = 1;
     bool                   spawn_animated = false; // the first root gets an Animator (two clips)
@@ -188,9 +189,10 @@ protected:
             saved.push_back(p);
             return {};
         };
-        services.load_scene = [this](const fs::path& p) -> std::expected<void, engine::core::Error> {
+        services.load_scene =
+            [this](const fs::path& p) -> std::expected<std::vector<std::string>, engine::core::Error> {
             loaded.push_back(p);
-            return {};
+            return load_warnings;
         };
         services.nav_bake = []() -> std::expected<std::size_t, engine::core::Error> { return 42; };
         services.spawn_model = [this](const fs::path& p)
@@ -538,8 +540,17 @@ TEST_F(WorldWithServices, PathsAreConfinedToTheProjectRoot) {
     ok("scene.save", {{"path", "scenes/old.json"}});
 
     err("scene.load", {{"path", "scenes/missing.json"}}, code::not_found);
-    EXPECT_EQ(ok("scene.load", {{"path", "scenes/old.json"}})["path"], "scenes/old.json");
+    const Json clean = ok("scene.load", {{"path", "scenes/old.json"}});
+    EXPECT_EQ(clean["path"], "scenes/old.json");
+    EXPECT_FALSE(clean.contains("warnings")) << clean.dump();
     ASSERT_EQ(loaded.size(), 1U);
+    // #363: references the load refused (an asset outside the project) come
+    // back with the result, so the client can fix the file.
+    load_warnings = {"entities[0] 'Crate' mesh.gltf: '../x.gltf': the path escapes the project root"};
+    const Json warned = ok("scene.load", {{"path", "scenes/old.json"}});
+    ASSERT_TRUE(warned.contains("warnings")) << warned.dump();
+    EXPECT_EQ(warned["warnings"], Json(load_warnings));
+    load_warnings.clear();
     err("scene.load", {{"path", "../../etc/hosts"}}, code::invalid_params);
 
     // Symlinks may not lead out of the project either.

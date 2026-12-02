@@ -277,7 +277,14 @@ Details the contract leaves open, as implemented:
 - **Paths** (`scene.save/load`, `asset.spawn_model`) must be relative to the
   project root; absolute paths, `..` escapes and symlinks leading out are
   refused. `scene.save` writes only `.json` and refuses to overwrite a file
-  that is not a scene file; save and load refuse while playing.
+  that is not a scene file; save and load refuse while playing. The buffer
+  and image files a glTF names (`uri`) must also stay in the project: a
+  spawned or scene-loaded model fails with `glTF buffers[i]` / `images[i]`
+  and the URI when one is absolute or leads out of the project (`..`, a
+  symlink) (#363); `../Textures/x.png` from a sibling folder in the project
+  is fine. quat-cook and the path-only SDK loaders confine to the game
+  project holding the file (its `game.json`), else its own folder;
+  quat-cook's `--asset-root` widens that.
 - **`asset.list_models`** lists `.gltf`/`.glb` under `assets/`.
   **`asset.list`** (issue #278) lists every kind of asset under the asset
   folders (`assets`, `sample-assets`, `scenes`; `under` picks one folder of
@@ -524,7 +531,7 @@ values. Unknown fields are errors (they name the known fields).
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
 | `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
 | `sim.play` / `sim.stop` | — | `{playing}` |
-| `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}` |
+| `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}`; `scene.load` adds `warnings:[string]` when the file names assets outside the project (`mesh.gltf` / `model_node.gltf` that climb out with `..`, are absolute elsewhere or reach out through a symlink): each names the entity and the field, and that entity loads without the mesh / model node (#363). A referenced glTF that fails to load (e.g. its own buffer or image URI leads out of the project) is reported the same way for each entity using it |
 | `nav.bake` | — | `{polygons}` |
 
 Sun convention (same as the editor's Renderer panel): the light's travel

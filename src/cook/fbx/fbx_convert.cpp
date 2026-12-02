@@ -60,8 +60,9 @@ void use_extension(fastgltf::Asset& asset, std::string_view name) {
 }
 
 // Writes `asset` to `output` through a temporary file that must parse and
-// validate first.
-[[nodiscard]] std::expected<void, core::Error> export_validated(fastgltf::Asset& asset, const fs::path& out) {
+// validate first; its external files must lie in `uri_root`.
+[[nodiscard]] std::expected<void, core::Error> export_validated(fastgltf::Asset& asset, const fs::path& out,
+                                                                const fs::path& uri_root) {
     const fs::path output = fs::absolute(out);
     fs::path partial = output;
     partial += ".partial";
@@ -79,7 +80,10 @@ void use_extension(fastgltf::Asset& asset, std::string_view name) {
         remove_partial();
         return fail("cannot read back '" + core::path_to_utf8(partial) + "'");
     }
-    if (auto parsed = gltf::parse_gltf(data.get(), output.parent_path()); !parsed) {
+    // External textures were confined to the texture root when converting;
+    // the read-back holds the URIs to the same root.
+    if (auto parsed = gltf::parse_gltf(data.get(), output.parent_path(), nullptr, uri_root);
+        !parsed) {
         remove_partial();
         return fail("the converted glTF does not pass validation: " + parsed.error().message);
     }
@@ -340,7 +344,10 @@ std::expected<FbxReport, core::Error> convert_fbx(const fs::path& input, const f
     }
     if (asset.meshes.empty()) report.notes.push_back("the file has no meshes: animation only");
     glb.finish();
-    if (auto ok = export_validated(asset, output); !ok) return std::unexpected(ok.error());
+    if (auto ok = export_validated(asset, output, fs::absolute(options.texture_root.value_or(fbx_dir)));
+        !ok) {
+        return std::unexpected(ok.error());
+    }
     return report;
 }
 

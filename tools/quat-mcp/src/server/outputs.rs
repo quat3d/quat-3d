@@ -90,6 +90,10 @@ pub struct Destroyed {
 pub struct SceneFile {
     /// Project-relative path of the scene file.
     pub path: String,
+    /// `scene_load`: asset references refused (outside the project) and
+    /// loaded around, each naming the entity and the field.
+    #[serde(default)]
+    pub warnings: Option<Vec<String>>,
 }
 
 /// `world_ground_height`.
