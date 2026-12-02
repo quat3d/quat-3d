@@ -62,6 +62,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   heights; the `atmosphere` render settings), and volumetric fog: height fog
   and fog volumes lit by the sun, its shadows and local lights — see
   [`docs/volumetrics.md`](docs/volumetrics.md)
+- Deferred decals: paint, cracks, stains, grates and moss projected onto
+  any opaque surface inside a box and written into the GBuffer before
+  lighting (albedo, normal, roughness, metallic per channel, with angle and
+  distance fades and a sort order), culled and binned per screen tile on the
+  GPU; placed from scene files, the editor, Lua (`decals`) and MCP
+  (`decal_place` / `decal_edit` / `decal_remove` / `decal_query`)
 - Weather: wind, cloud cover, rain or snow, wet ground and snow cover, set
   in the editor's Renderer panel, saved with the scene, and scriptable over
   MCP. Wet surfaces darken and turn glossy, with puddles on flat ground (on
@@ -670,7 +676,7 @@ screenshots, spawn models — and debug it: read the engine log and Vulkan
 validation messages, frame statistics, pause / single-step / slow down the
 simulation, watch entities, cast physics rays and query navmesh paths — and
 tune the look: exposure, bloom, anti-aliasing, shadows, sky light, clouds and
-per-entity materials, with the same values the editor's Renderer panel and
+per-entity materials, place decals, with the same values the editor's Renderer panel and
 Material inspector show — set the weather (wind, clouds, falling rain,
 snow or sleet, lightning, wetness, snow cover, eased transitions) — author NPC behaviour trees: build, inspect and
 edit the same graph the editor's Behaviour panel shows, with per-node
