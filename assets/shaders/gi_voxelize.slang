@@ -173,9 +173,21 @@ void voxelize_column(VoxelSceneConstants v, PbrMaterialParams m, uint t, uint lo
         // The surface point standing for this voxel: the projection of its
         // centre onto the triangle (barycentrics clamped above).
         float3 surface = p0 + e0 * bv + e1 * bw;
+        float3 offset = (surface - corner) * v.voxel.y;
+        // The part of the triangle in this voxel bounds its surface box
+        // (the sample point alone when the conservative test let through a
+        // triangle that only touches the voxel).
+        float3 bmin;
+        float3 bmax;
+        float3 box_lo = offset;
+        float3 box_hi = offset;
+        if (triangle_bounds_in_box(p0, p1, p2, corner, corner + vs, bmin, bmax)) {
+            box_lo = (bmin - corner) * v.voxel.y;
+            box_hi = (bmax - corner) * v.voxel.y;
+        }
         voxel_accumulate(g_accum, v, cell, col.rgb * diffuse,
-                         two_sided ? float3(0.0, 0.0, 0.0) : n, m.emissive_factor.xyz,
-                         (surface - corner) * v.voxel.y);
+                         two_sided ? float3(0.0, 0.0, 0.0) : n, m.emissive_factor.xyz, offset,
+                         saturate(box_lo), saturate(box_hi));
     }
 }
 
