@@ -10,8 +10,14 @@
 // per-test watchdog names it. The window is a few instructions wide, so the
 // test is a probabilistic guard (on Linux the unpatched pool hung about once
 // per 80 000 such encodes; Windows hit it in ordinary cooks); the verbatim
-// pool, outside libktx, hangs within a few thousand cycles. The encoded bytes
-// must not depend on the thread count.
+// pool, outside libktx, hangs within a few thousand cycles.
+//
+// The encoded bytes must not depend on the thread count either. Basis split
+// UASTC RDO into min(4, pool threads) jobs and, above 262 144 unique training
+// vectors, its ETC1S codebooks into min(hardware threads, 8, pool threads)
+// jobs, so machines with different core counts cooked different files. The
+// overlay port's 0009 patch fixes both splits at 4 jobs (the bytes a 4-core
+// machine already produced).
 
 #include <atomic>
 #include <cmath>
@@ -98,10 +104,8 @@ TEST(Ktx2EncodeThreads, ShortMultithreadedEncodesAlwaysFinish) {
     EXPECT_EQ(failures.load(), 0) << first_error;
 }
 
-// The cooker keeps libktx's worker threads (cook time scales with cores), so
-// cooked files must be the same whatever the machine's core count. Basis
-// splits UASTC RDO across min(4, pool threads) chunks, so before the cooker
-// gave the pool at least four threads, 1-3 threads changed the UASTC bytes.
+// Small textures: UASTC RDO is split into jobs at any size, so 64x64 covers
+// it; ETC1S stays below the codebook split here.
 TEST(Ktx2EncodeThreads, OutputDoesNotDependOnTheThreadCount) {
     constexpr std::uint32_t k_size = 64;
     for (const cook::BasisCodec codec : {cook::BasisCodec::etc1s, cook::BasisCodec::uastc}) {
@@ -111,7 +115,7 @@ TEST(Ktx2EncodeThreads, OutputDoesNotDependOnTheThreadCount) {
             const auto one = cook::encode_ktx2(img, k_size, k_size, role,
                                                asset::TextureColorSpace::srgb, options(codec, 1));
             ASSERT_TRUE(one.has_value()) << one.error().message;
-            for (const std::uint32_t threads : {2U, 4U, 9U}) {
+            for (const std::uint32_t threads : {2U, 3U, 4U, 9U}) {
                 const auto many =
                     cook::encode_ktx2(img, k_size, k_size, role, asset::TextureColorSpace::srgb,
                                       options(codec, threads));
@@ -122,6 +126,34 @@ TEST(Ktx2EncodeThreads, OutputDoesNotDependOnTheThreadCount) {
             }
         }
     }
+}
+
+// Large ETC1S: noise at 2064x2064 (266 256 blocks, nearly all distinct) is just
+// above the 262 144-vector threshold where Basis splits codebook creation.
+// Unpatched, 2 and 8 threads gave different bytes on any machine with more
+// than two cores. Two encodes of this size take about 25 s on 4 cores; no
+// smaller image reaches the split.
+TEST(Ktx2EncodeThreads, LargeEtc1sCodebooksDoNotDependOnTheThreadCount) {
+    constexpr std::uint32_t k_size = 2064;
+    std::vector<std::byte> img(static_cast<std::size_t>(k_size) * k_size * 4);
+    std::uint32_t state = 12345;
+    for (std::size_t i = 0; i < img.size(); ++i) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        img[i] = (i % 4 == 3) ? std::byte{255} : static_cast<std::byte>(state >> 24);
+    }
+    const auto encode = [&](std::uint32_t threads) {
+        cook::TextureCookOptions o = options(cook::BasisCodec::etc1s, threads);
+        o.mipmaps = false;
+        return cook::encode_ktx2(img, k_size, k_size, asset::TextureRole::color,
+                                 asset::TextureColorSpace::srgb, o);
+    };
+    const auto two = encode(2);
+    ASSERT_TRUE(two.has_value()) << two.error().message;
+    const auto eight = encode(8);
+    ASSERT_TRUE(eight.has_value()) << eight.error().message;
+    EXPECT_TRUE(*two == *eight) << "2 and 8 encoder threads gave different ETC1S bytes";
 }
 
 } // namespace

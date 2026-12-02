@@ -49,7 +49,7 @@ struct TextureCookOptions {
     float         uastc_rdo        = 1.0F;
     std::uint32_t zstd_level       = 18;  // UASTC supercompression; 0 = off
     bool          mipmaps          = true;
-    std::uint32_t threads          = 0;   // encoder threads (at least 4); 0 = all cores
+    std::uint32_t threads          = 0;   // encoder threads; 0 = all cores
 };
 
 struct MeshCookOptions {
