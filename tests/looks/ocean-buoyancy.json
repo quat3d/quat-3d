@@ -1,0 +1,38 @@
+{
+  "scene": "ocean-buoyancy",
+  "note": "R16.2: a red barge (cabin, mast), two crates, a barrel and an orange buoy afloat on a 7 m/s wind sea. The barge region must stay the barge's red-orange above the blue sea: a sunk or missing barge reads as sea.",
+  "reference": {
+    "run": "runs/pr-452/26be8e1b",
+    "sha256": "5bcd1441105623e79513229774080d9f42d620a3614def7d9ce1f54e526ffbb6",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 140.77, "tol": 7.04},
+    "median_luma": {"value": 130.74, "tol": 6.54},
+    "p5_luma": {"value": 52.12, "tol": 4.0},
+    "p95_luma": {"value": 242.79, "tol": 12.1},
+    "clipped": {"value": 0.0005, "tol": 0.01},
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.2794, "tol": 0.0279},
+    "chroma": {"value": 20.87, "tol": 2.09},
+    "noise": {"value": 8.3561, "tol": 2.09}
+  },
+  "regions": {
+    "barge": {
+      "rect": [0.385, 0.37, 0.545, 0.45],
+      "mean_luma": {"value": 125.75, "tol": 10},
+      "chroma": {"value": 39.16, "tol": 6},
+      "colour": {"lab": [54.94, 27.65, 27.12], "max_delta_e": 8.0},
+      "hue": {"min": 20, "max": 70},
+      "note": "the barge's red hull, at its waterline"
+    },
+    "sea": {
+      "rect": [0.0, 0.62, 0.25, 0.95],
+      "mean_luma": {"value": 72.52, "tol": 10},
+      "chroma": {"value": 33.81, "tol": 6},
+      "hue": {"min": 245, "max": 300},
+      "note": "open water in the left foreground"
+    }
+  }
+}
