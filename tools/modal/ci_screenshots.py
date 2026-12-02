@@ -55,6 +55,7 @@ def summary(decision: policy.Decision, gpu: str, rows: list[list[str]] | None = 
 
 
 def main(argv: list[str]) -> int:
+    policy.normalise_secrets(os.environ)
     args_in = list(argv)
     if "--timeout" not in args_in:
         args_in += ["--timeout", CI_TIMEOUT_S]
@@ -86,8 +87,11 @@ def main(argv: list[str]) -> int:
         started = time.monotonic()
         try:
             result = gpu_tests.launch_screenshots(args, pathlib.Path(args.bundle))
+        except gpu_tests.NotLaunched as e:
+            gpu_tests.mark_not_launched(decision.checked.ledger_key, str(e))
+            decision = policy.after_launch_error(e, os.environ)
         except Exception as e:  # noqa: BLE001  any Modal failure: the shards render
-            decision = policy.after_launch_error(e)
+            decision = policy.after_launch_error(e, os.environ)
         else:
             if "error" in result:
                 decision = policy.Decision(policy.LAVAPIPE, f"the Modal run reported: "
@@ -111,7 +115,12 @@ def main(argv: list[str]) -> int:
                     decision = policy.Decision(
                         policy.LAVAPIPE, f"{len(bad)} scene(s) failed on the GPU: {names}")
                     print(f"::warning title=Screenshots on GPU::{decision.reason}")
-            gpu_tests.apps_still_running()
+            leftovers = gpu_tests.apps_still_running()
+            if leftovers:
+                print(f"::warning title=Screenshots on GPU::Modal apps still running: {leftovers}")
+    # Every reason is redacted again before it leaves the process.
+    decision = policy.Decision(decision.path, policy.redact(decision.reason, os.environ),
+                               decision.checked)
     print(f"path: {decision.path} ({decision.reason})")
     _append("GITHUB_STEP_SUMMARY", summary(decision, gpu, rows, timings))
     _append("GITHUB_OUTPUT", f"path={decision.path}\n")

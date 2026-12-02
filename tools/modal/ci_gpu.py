@@ -70,6 +70,9 @@ def main(argv: list[str]) -> int:
         print("\n".join(decision.checked.lines))
         try:
             result = gpu_tests.launch(args, pathlib.Path(args.bundle))
+        except gpu_tests.NotLaunched as e:
+            gpu_tests.mark_not_launched(decision.checked.ledger_key, str(e))
+            decision = policy.after_launch_error(e, os.environ)
         except Exception as e:  # noqa: BLE001  any Modal failure: the lavapipe results stand
             decision = policy.after_launch_error(e, os.environ)
         else:

@@ -393,9 +393,22 @@ def check_report_plausible(report_rows: int, apps: Iterable[Mapping[str, object]
 def ledger_pending(entries: Iterable[Mapping[str, object]], now: dt.datetime) -> Decimal:
     """Worst cases of this machine's launches within LEDGER_WINDOW. They are
     added on top of the report, which may not have them yet (better
-    over-counted than under)."""
-    total = Decimal(0)
+    over-counted than under). A launch that failed before any Modal app
+    existed has a later `{"not_launched": <its started_at>}` line (appended,
+    never edited in) and costs nothing; a marker naming no entry is
+    unreadable, since only the runner writes markers for its own entries."""
+    entries = list(entries)
+    launches = [e for e in entries if "not_launched" not in e]
+    started_keys = {str(e.get("started_at")) for e in launches}
+    cancelled: set[str] = set()
     for e in entries:
+        if "not_launched" in e:
+            key = str(e["not_launched"])
+            if key not in started_keys:
+                raise GuardError(f"ledger marker for no launch: {e!r}")
+            cancelled.add(key)
+    total = Decimal(0)
+    for e in launches:
         try:
             started = dt.datetime.fromisoformat(str(e["started_at"]))
         except (KeyError, ValueError) as err:
@@ -403,6 +416,8 @@ def ledger_pending(entries: Iterable[Mapping[str, object]], now: dt.datetime) ->
         cost = _decimal(e.get("worst_case_usd"))
         if cost is None:
             raise GuardError(f"ledger entry without a usable cost: {e!r}")
+        if str(e["started_at"]) in cancelled:
+            continue
         if now - started <= LEDGER_WINDOW:
             total += cost
     return total

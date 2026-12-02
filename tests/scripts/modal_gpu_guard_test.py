@@ -255,6 +255,53 @@ class ConcurrencyAndLag(unittest.TestCase):
             guard.check_budget(spend + guard.ledger_pending(entries[:1], NOW),
                                Decimal("0.46"), Decimal("25"))
 
+    def test_not_launched_marker_frees_its_entry_only(self):
+        failed = {"started_at": "2026-12-03T11:50:00+00:00", "worst_case_usd": "0.65"}
+        ran = {"started_at": "2026-12-03T11:55:00+00:00", "worst_case_usd": "0.46"}
+        marker = {"not_launched": failed["started_at"], "reason": "KeyError: manifest"}
+        self.assertEqual(guard.ledger_pending([failed, ran], NOW), Decimal("1.11"))
+        self.assertEqual(guard.ledger_pending([failed, ran, marker], NOW), Decimal("0.46"))
+        # A marker naming no launch is not trusted: the guard refuses.
+        stray = {"not_launched": "2026-12-03T09:00:00+00:00"}
+        with self.assertRaises(guard.GuardError):
+            guard.ledger_pending([ran, stray], NOW)
+
+    def test_runner_marks_a_launch_that_failed_before_any_app(self):
+        # gpu_tests with a fake `modal` whose App() fails: nothing reaches
+        # Modal, the error surfaces as NotLaunched and the marker frees the
+        # launch's ledger entry.
+        import tempfile
+        import types
+        runner = SCRIPT.parent
+        sys.path.insert(0, str(runner))
+        saved = sys.modules.get("modal")
+        fake = types.ModuleType("modal")
+
+        def broken_app(*_a, **_k):
+            raise RuntimeError("client broke")
+        fake.App = broken_app
+        sys.modules["modal"] = fake
+        try:
+            import gpu_tests
+            with tempfile.TemporaryDirectory() as tmp:
+                gpu_tests.CACHE_DIR = pathlib.Path(tmp)
+                key = NOW.isoformat()
+                with gpu_tests.ledger() as (_entries, append):
+                    append({"started_at": key, "worst_case_usd": "0.65"})
+                args = guard.parse_args(["--bundle", "b.tar"])
+                with self.assertRaises(gpu_tests.NotLaunched):
+                    gpu_tests._run_remote(args, pathlib.Path("b.tar"), print)
+                gpu_tests.mark_not_launched(key, "client broke")
+                with gpu_tests.ledger() as (entries, _append):
+                    self.assertEqual(guard.ledger_pending(entries, NOW), Decimal(0))
+                    self.assertEqual(len(entries), 2)  # appended, nothing rewritten
+        finally:
+            sys.path.remove(str(runner))
+            if saved is None:
+                sys.modules.pop("modal", None)
+            else:
+                sys.modules["modal"] = saved
+
     def test_unreadable_ledger_refuses(self):
         for bad in ({"worst_case_usd": "1"}, {"started_at": "x", "worst_case_usd": "1"},
                     {"started_at": "2026-12-03T11:00:00+00:00", "worst_case_usd": "?"}):

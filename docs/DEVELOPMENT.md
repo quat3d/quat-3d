@@ -1501,7 +1501,11 @@ anything, it adds up:
   requests of up to 31 days, ending at tomorrow's midnight so today counts),
   which is pre-credit and lags a few minutes;
 - every launch from this machine in the last 24 h, at its worst case, from
-  a locked ledger in `~/.cache/quat-gpu-tests/ledger.jsonl`;
+  a locked ledger in `~/.cache/quat-gpu-tests/ledger.jsonl`. The ledger is
+  append-only. A launch that fails before any Modal app exists (a bad bundle
+  or a client error before `app.run()`) appends a `not_launched` line naming
+  its entry, and that entry then costs nothing. A marker that names no entry
+  makes the guard refuse;
 - for each app that stopped in the last hour, its lifetime at the dearest
   GPU's rate (any GPU another session might have used), and never less than
   $0.50. This covers runs from sessions on other machines.

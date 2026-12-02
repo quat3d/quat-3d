@@ -239,16 +239,21 @@ def _run_remote(args, bundle: pathlib.Path, func, *call_args,
     """Runs `func` (from suite_remote) once on a single-use GPU container."""
     import modal
 
-    app = modal.App(APP_NAME)
-    cores = guard.DEFAULT_CPU_CORES
-    mib = guard.DEFAULT_MEMORY_GIB * 1024
-    # (request, limit) tuples: the container can't use (or be billed for)
-    # more than the estimate assumes.
-    fn = app.function(image=_image(bundle, assets_from), gpu=args.gpu, timeout=args.timeout,
-                      cpu=(cores, cores), memory=(mib, mib),
-                      max_containers=1, retries=0, single_use_containers=True,
-                      restrict_modal_access=True, block_network=True,
-                      serialized=True, name=func.__name__)(func)
+    # Nothing before app.run() creates a Modal app, so a failure here
+    # (a bad bundle, a missing asset, the client) cost nothing.
+    try:
+        app = modal.App(APP_NAME)
+        cores = guard.DEFAULT_CPU_CORES
+        mib = guard.DEFAULT_MEMORY_GIB * 1024
+        # (request, limit) tuples: the container can't use (or be billed
+        # for) more than the estimate assumes.
+        fn = app.function(image=_image(bundle, assets_from), gpu=args.gpu,
+                          timeout=args.timeout, cpu=(cores, cores), memory=(mib, mib),
+                          max_containers=1, retries=0, single_use_containers=True,
+                          restrict_modal_access=True, block_network=True,
+                          serialized=True, name=func.__name__)(func)
+    except Exception as e:  # noqa: BLE001  re-raised as NotLaunched
+        raise NotLaunched(f"{type(e).__name__}: {e}") from e
     # The function timeout does not bound a container that fails to start
     # (Modal keeps restarting it), so the client enforces the deadline the
     # cost estimate assumes, then cancels the call and stops the app.
@@ -340,6 +345,7 @@ class Preflight:
     today_spend: Decimal
     pacing_cap: Decimal
     lines: list[str]
+    ledger_key: str = ""   # this launch's ledger entry (`started_at`), when recorded
 
 
 def preflight(args, workspace, *, record: bool) -> Preflight:
@@ -382,10 +388,25 @@ def preflight(args, workspace, *, record: bool) -> Preflight:
         today_spend = today + pending + guard.lag_allowance(apps, now, dearest,
                                                             floor=Decimal(0))
         lines.append(guard.check_daily(today_spend, estimate, cap))
+        key = ""
         if record:
-            append({"started_at": now.isoformat(), "gpu": args.gpu, "timeout_s": args.timeout,
+            key = now.isoformat()
+            append({"started_at": key, "gpu": args.gpu, "timeout_s": args.timeout,
                     "worst_case_usd": str(estimate)})
-    return Preflight(estimate, reported, today_spend, cap, lines)
+    return Preflight(estimate, reported, today_spend, cap, lines, key)
+
+
+class NotLaunched(Exception):
+    """The launch failed before any Modal app existed: nothing was billed."""
+
+
+def mark_not_launched(key: str, why: str) -> None:
+    """Appends a marker for this machine's ledger entry `key` (never edits
+    an entry): ledger_pending then stops counting it."""
+    if not key:
+        return
+    with ledger() as (_entries, append):
+        append({"not_launched": key, "reason": why[:200]})
 
 
 def report_screenshots(result: dict, out: pathlib.Path) -> int:
@@ -428,13 +449,18 @@ def main(argv: list[str]) -> int:
     except guard.GuardError as e:
         print(f"gpu_tests: {e}", file=sys.stderr)
         return 2
-    if args.screenshots:
-        status = report_screenshots(launch_screenshots(args, bundle),
-                                    pathlib.Path(args.screenshots))
-    else:
-        result = launch(args, bundle)
-        status = report(result)
-        status = report_capture(result.get("capture", {}), args.capture_out) or status
+    try:
+        if args.screenshots:
+            status = report_screenshots(launch_screenshots(args, bundle),
+                                        pathlib.Path(args.screenshots))
+        else:
+            result = launch(args, bundle)
+            status = report(result)
+            status = report_capture(result.get("capture", {}), args.capture_out) or status
+    except NotLaunched as e:
+        mark_not_launched(checked.ledger_key, str(e))
+        print(f"gpu_tests: not launched (nothing billed): {e}", file=sys.stderr)
+        return 2
     leftovers = apps_still_running()
     if leftovers:
         print(f"WARNING: Modal apps still running: {leftovers}", file=sys.stderr)
