@@ -17,7 +17,8 @@ TEST_F(ScriptTest, DecalsFromLua) {
             local b = decals.place({ position = { 0.5, 0, 0 }, size = 2 })
             print("names", a:name(), b:name())
             local d = decals.edit(a, { position = { 0.2, 0, 0 }, opacity = 0.5 })
-            print("edit", string.format("%.1f %.1f", d.position[1], d.decal.opacity))
+            -- Three-number arrays reach Lua as vec3.
+            print("edit", string.format("%.1f %.1f", d.position.x, d.decal.opacity))
             local hits = decals.query({ at = { 0.4, 0, 0 } })
             print("query", #hits, hits[1].name, hits[2].name)
             print("get", decals.get(a).decal.sort_order)

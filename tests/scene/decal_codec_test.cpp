@@ -160,9 +160,10 @@ TEST(DecalApi, PlacesEditsAndQueries) {
     auto at = s::query_decals(r, {{"at", {0.4, 0.0, 0.0}}});
     ASSERT_OK(at);
     EXPECT_EQ(*at, (std::vector<entt::entity>{*b, *a}));
-    auto near = s::query_decals(r, {{"near", {3.0, 0.0, 0.0}}, {"radius", 1.6}});
+    // a spans x -1..1 (1.5 m from the point), b spans 0..1 (2.5 m).
+    auto near = s::query_decals(r, {{"near", {-2.5, 0.0, 0.0}}, {"radius", 1.6}});
     ASSERT_OK(near);
-    EXPECT_EQ(*near, (std::vector<entt::entity>{*a})); // b's box ends at x = 1
+    EXPECT_EQ(*near, (std::vector<entt::entity>{*a}));
     std::size_t total = 0;
     auto all = s::query_decals(r, {{"limit", 1}}, &total);
     ASSERT_OK(all);

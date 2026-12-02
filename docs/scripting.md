@@ -495,7 +495,7 @@ the placement and decal fields.
 |---|---|
 | `decals.place{...}` | A new decal entity: `position` (centre on the surface), `normal`, `size` (`{w, h}` m or one number), `depth`, `rotation_deg`, `name`, plus any decal field (`albedo`, `normal_map`, `orm`, `color`, `opacity`, `roughness`, `metallic`, `channels`, `angle_fade`, `sort_order`, ...). Bad fields raise an error and create nothing. |
 | `decals.edit(e, {...})` | Changes placement or decal fields of decal `e` (all or nothing); returns its report. |
-| `decals.get(e)` | `{name, position, normal, size, depth, rotation_deg, decal = {fields}, entity}`. |
+| `decals.get(e)` | `{name, position, normal, size, depth, rotation_deg, decal = {fields}, entity}`; `position` and `normal` are `vec3`. |
 | `decals.query{at = {x, y, z}}` / `{near = ..., radius = m}` / `{}` | Reports of the matching decals in draw order. |
 | `decals.remove(e)` | Removes the decal component (the entity stays; destroy it with `e:destroy()`). |
 
