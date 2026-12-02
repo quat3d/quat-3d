@@ -307,8 +307,10 @@ jobs:
       # CC0 Poly Haven assets of the showcase scenes (assets/showcase/*/assets.json),
       # downloaded and cooked with this build's quat-cook. Two caches: the
       # downloads (keyed on the manifests, which pin each asset's content, and
-      # the fetch script) and the cooked GLBs (also keyed on the cooker
-      # sources), so a cooker change re-cooks without re-downloading ~560 MB.
+      # the fetch script) and the cooked GLBs and terrain sets (keyed on the
+      # manifests, the fetch script and the SHA-256 of this build's quat-cook,
+      # which every cook stamp also records, #376), so a cooker change
+      # re-cooks without re-downloading ~560 MB.
       # Most runs only verify checksums. A Poly Haven outage or a slow cook
       # does not fail the job (continue-on-error, timeout): ci-screenshots.sh
       # then skips the scenes whose assets are missing. This job saves the
@@ -329,6 +331,20 @@ jobs:
             assets/hdri/polyhaven
           key: showcase-downloads-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}
 
+      # The cooked-model cache is keyed on the quat-cook binary itself (#376;
+      # scripts/fetch-polyhaven.py records the same hash in every cook stamp).
+      - name: Cooker fingerprint
+        id: cooker
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
+        run: |
+          set -o pipefail
+          h="$(sha256sum build/release/quat-cook | cut -d' ' -f1)"
+          if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=Cooker fingerprint::cannot hash build/release/quat-cook"
+            exit 1
+          fi
+          echo "sha256=$h" >> "$GITHUB_OUTPUT"
+
       - name: Restore showcase cooked models
         id: showcase-cooked
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
@@ -338,7 +354,7 @@ jobs:
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
             assets/terrain/sets
-          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'src/cook/**', 'include/engine/cook/**', 'tools/quat-cook/**') }}
+          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}-${{ steps.cooker.outputs.sha256 }}
 
       - name: Fetch showcase assets
         id: showcase-fetch
@@ -349,6 +365,22 @@ jobs:
           for manifest in assets/showcase/*/assets.json assets/terrain/layers.json; do
             python3 scripts/fetch-polyhaven.py "$manifest" --cook-with build/release/quat-cook
           done
+
+      # Cache hits and misses of the cooked models in the job summary: a miss
+      # means the quat-cook binary changed (a cooker change, or toolchain
+      # drift from an apt or runner-image update, #376) and cost a re-cook.
+      - name: Showcase cooked-model cache summary
+        if: ${{ !cancelled() && steps.cooker.outcome == 'success' }}
+        env:
+          KEY: ${{ steps.showcase-cooked.outputs.cache-primary-key }}
+          HIT: ${{ steps.showcase-cooked.outputs.cache-hit }}
+          FETCH: ${{ steps.showcase-fetch.outcome }}
+        run: |
+          {
+            echo "### Showcase cooked models"
+            echo
+            echo "Key \`$KEY\`: $([ "$HIT" = true ] && echo "cache hit" || echo "cache miss, re-cooked (fetch: $FETCH)")."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # The cooked terrain sets meet their albedo calibration (issue #156;
       # tests/scene/terrain_layer_sets_test.cpp skips without the sets, so it
@@ -372,6 +404,14 @@ jobs:
             assets/hdri/polyhaven
           key: ${{ steps.showcase-downloads.outputs.cache-primary-key }}
 
+      # Saved on pull-request and merge-queue runs too, unlike the pinned tool
+      # caches (#349), which every job fetches for itself: linux-tests and the
+      # screenshot shards restore, in the same run, what this job saves, so a
+      # cooker change cooks (and, on a downloads miss, fetches ~560 MB from
+      # Poly Haven) once per run instead of once per job (#377). The cost is
+      # bounded: a save happens only on a miss, i.e. when the quat-cook binary
+      # or the manifests change, and a PR-scoped entry is evicted after 7 days
+      # unused or first under the 10 GB cap (LRU).
       - name: Save showcase cooked models
         if: ${{ !cancelled() && steps.showcase-fetch.outcome == 'success' && steps.showcase-cooked.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -475,6 +515,20 @@ jobs:
             assets/hdri/polyhaven
           key: showcase-downloads-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}
 
+      # The cooked-model cache is keyed on the quat-cook binary itself (#376;
+      # scripts/fetch-polyhaven.py records the same hash in every cook stamp).
+      - name: Cooker fingerprint
+        id: cooker
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          h="$(sha256sum build/release/quat-cook | cut -d' ' -f1)"
+          if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=Cooker fingerprint::cannot hash build/release/quat-cook"
+            exit 1
+          fi
+          echo "sha256=$h" >> "$GITHUB_OUTPUT"
+
       - name: Restore showcase cooked models
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -483,7 +537,7 @@ jobs:
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
             assets/terrain/sets
-          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'src/cook/**', 'include/engine/cook/**', 'tools/quat-cook/**') }}
+          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}-${{ steps.cooker.outputs.sha256 }}
 
       - name: Fetch showcase assets
         id: showcase-fetch
@@ -665,6 +719,19 @@ jobs:
             assets/hdri/polyhaven
           key: showcase-downloads-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}
 
+      # The cooked-model cache is keyed on the quat-cook binary itself (#376;
+      # scripts/fetch-polyhaven.py records the same hash in every cook stamp).
+      - name: Cooker fingerprint
+        id: cooker
+        run: |
+          set -o pipefail
+          h="$(sha256sum build/release/quat-cook | cut -d' ' -f1)"
+          if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=Cooker fingerprint::cannot hash build/release/quat-cook"
+            exit 1
+          fi
+          echo "sha256=$h" >> "$GITHUB_OUTPUT"
+
       - name: Restore showcase cooked models
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -672,7 +739,7 @@ jobs:
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
             assets/terrain/sets
-          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'src/cook/**', 'include/engine/cook/**', 'tools/quat-cook/**') }}
+          key: showcase-cooked-${{ hashFiles('assets/showcase/**/assets.json', 'assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}-${{ steps.cooker.outputs.sha256 }}
 
       - name: Fetch showcase assets
         continue-on-error: true
