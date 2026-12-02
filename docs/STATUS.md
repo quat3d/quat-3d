@@ -86,21 +86,23 @@ Decisions already made:
   - #272 Linux job timeout of 180 min.
 - **Other:** #245 persisted pipeline cache, #250 S9.7.2 snapshot hooks, #239 editor input and app icon.
 
-## Open PRs (2026-12-01 23:12 UTC)
+## Open PRs (2026-12-02 01:20 UTC)
 
 Merge rule: CI green on every OS, no open blocking review, and every render row diffed against the **latest** master run (mean abs + max), with every unintended row over ~2 explained. cinematic and terrain-forest render in one of two states from run to run (#319, bistable; the pair 0.046/60 and 0.021/29 marks it). Table those two rows as #319 when the numbers match exactly.
 
 | PR | What | State / next |
 |---|---|---|
-| #285 | R15.1 GI tier 0 | Ready; gi-room accepted at e2098352 (washed-out frame fixed by environment normalisation). Master merged (0f6f1f6d). Review: 1 blocker (coverage applied twice in the fade band) and 7 fixes, with the worker. Owner's RTX 3070 timing does not block merge (GI is off by default). |
-| #316 | Clouds look pass (#157/#223/#246/#310, folds #341/#343) | Two-stream multiple scattering. d78153fd added the reflected stream: cumulus have shaded bases and form again, night clouds are dark grey, the rain deck is grey (sheet sent to the owner 19:35). 733de255 adds the Eddington closure and crisper edges; CI pending. Reviewer re-reviewing bc316292..733de255. Cost follow-up #351. |
+| #285 | R15.1 GI tier 0 | Dropped from the queue 00:09 (ci-screenshots.sh conflict with #314); master merged at a1ae23db. Re-queue when CI is green and the renders match. |
+| #316 | Clouds look pass (#157/#223/#246/#310, folds #341/#343) | Both reviews clean at d9270193, including the 39-row look-target re-bless (7 invariant changes, each cited) and the #310 speck guards at 0.002. Sunset hue window [20,100] is tracked debt pending the owner's #367 (ACES vs AgX); #368 verifies the IBL cloud fill. **Auto-merge set**; joins the queue when CI (incl. the look step) is green. |
 | #340 | #308 CI: pinned and checksummed vcpkg-tool download on every OS | Draft; CI running. Land first: the curl-618 flake failed 5+ jobs today. |
-| #357 | #355 ocean-coast timeout + missing-row reporting, #360 per-job timeout-minutes | **Priority** (the ocean-coast timeout dropped #349 from the queue at 22:20). Review: 1 blocker (macOS 50 min too tight for a cold vcpkg build in the queue) + 1 required, fixed in f1aa902d; re-review by `session_015P3uaMk736CxBpsGSXTiik`. |
+| #357 | #355 ocean-coast timeout + missing-row reporting, #360 per-job timeout-minutes | Review clean at 165815b6 (second master merge). **Auto-merge set.** Nit for later: a "bad look" row also lists on the Not rendered line. |
 | #361 | Windows engine_tests_cpu hang (high) | Worker started 21:15. |
 | #364 | G21 RTS design doc (`docs/design/rts.md`, docs only) | Ready 22:09 for the **owner's review**. The 5 owner decisions are in §18: fixed point; GPU sim stages in v0.6.0 or after; new G21.0 sim core + G21.0b map bake; C++ rules vs Lua; skirmish scope/art. ROADMAP and mcp-coverage links get added in #306 once the owner approves. |
 | #363 | Scene asset paths not confined at load (medium, security) | Worker `session_015P3uaLxxQs11tqqQTTBeGq` started 22:34, branch `fix/scene-path-confinement-363`. |
 | #369 | Split ci-screenshots.sh rows into per-scene files (stops the central-list conflicts) | Worker `session_015P3uaMwPBhJbFEHQzaeERF` started 00:34, branch `feat/ci-screenshot-rows-369`. |
 | A14 | Continuous MCP worker: #326 scene.query → #333 → #334 → #327 → #335 → the rest of docs/mcp-coverage.md | Worker `session_015P3uaMvEyTUSfnk2dTwyeH` started 00:35; it sends a design note before #327 and anything larger. |
+| #366 | #363 confine asset paths in loaded scenes + glTF buffer/image URIs | Worker on CI. One confinement implementation (core::resolve_project_path on confine_to_root). Root-less entry points (SDK loaders, quat-cook) use the nearest game.json project. Reviewer when ready. |
+| #372–#375 | A14: #326 scene.query, animation.pose (part of #333), #334 atomic scene.batch, #335 project authoring | Drafts, CI running. Next: render.pick (GPU ID-buffer pass, approved), then #327 Lua inspect/call/eval (approved with 3 sandbox conditions). Reviewer per PR when ready. |
 | #306 | This file, LEARNINGS, ROADMAP G21 + A14, docs/mcp-coverage.md | Docs PR; queue when the queue is quiet. |
 
 ## Next steps (the owner's order; don't re-litigate it)
@@ -175,7 +177,7 @@ Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement c
 
   Owner (2026-12-01) approved lighter macOS work on PRs: the macOS job runs on a PR only for macOS-relevant paths, and always in the merge queue and on master (added to PR #349 with the #348 tool cache; verify on the first renderer-only PR run after it lands). The queue-concurrency setting and a self-hosted M2 runner are still the owner's to do.
   Workers were told to push only when they need a CI result. #348 (cache pinned tools) cuts per-run downloads and the HTTP 618 failures.
-- **2026-12-01 19:52:** #292 (R14.1 wet ground) merged; #314, #322 and #285 were told to merge master. **Queued at 00:10:** #285 (23:11; renders = master apart from the new gi-room rows and known noise). #323 merged 22:08 after 4 macOS-capacity drops. **Windows test hang #361 (high):** engine_tests_cpu hangs right after the ACL clip-compression tests, intermittently (#313 at 13:33, #285 at 20:42); worker `session_015P3uaMfPWoNkUcgpktf2ZQ`. Re-run Windows on a PR when it shows that signature. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Those obsolete queue builds finished on their own by 21:35 (the orchestrator may now cancel superseded runs; see Standing instructions). **Ready behind them:**
+- **2026-12-01 19:52:** #292 (R14.1 wet ground) merged; #314, #322 and #285 were told to merge master. **Queued at 01:20:** #352, #362. #323 merged 22:08 after 4 macOS-capacity drops. **Windows test hang #361 (high):** engine_tests_cpu hangs right after the ACL clip-compression tests, intermittently (#313 at 13:33, #285 at 20:42); worker `session_015P3uaMfPWoNkUcgpktf2ZQ`. Re-run Windows on a PR when it shows that signature. #323 has been dropped 3× on macOS capacity, re-queued each time. At 19:30 the 18:50 queue builds were past macOS and Linux tests and waiting on Windows (~35 min) and the screenshot shards. Those obsolete queue builds finished on their own by 21:35 (the orchestrator may now cancel superseded runs; see Standing instructions). **Ready behind them:**
   - #314 (merges master after #292; it conflicts in `scripts/ci-screenshots.sh`);
   - #313 and #322 (CI);
   - #315 (CI on c0daff56).
