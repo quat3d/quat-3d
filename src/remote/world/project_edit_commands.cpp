@@ -1,16 +1,16 @@
 // project.set (issue #335): edit the open game's game.json over remote. The
 // change is merged into the current project, validated exactly as the
 // loader validates the file (parse_game_project, then the engine range and
-// every path on disk: check_game_project), written atomically, and handed to
+// every path on disk: check_game_project), written durably, and handed to
 // the application (services.game_project_updated).
 
-#include <fstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 
 #include <nlohmann/json.hpp>
 
+#include "engine/core/utf8_path.hpp"
 #include "engine/project/game_project.hpp"
 #include "internal.hpp"
 
@@ -19,24 +19,6 @@ namespace engine::remote::world {
 namespace {
 
 constexpr std::string_view k_game_file = "game.json";
-
-[[nodiscard]] std::expected<void, RpcError> write_atomically(const std::filesystem::path& file,
-                                                             const std::string& text) {
-    std::filesystem::path tmp = file;
-    tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        if (!out) return rpc_fail(rpc_code::failed, "could not write game.json");
-    }
-    std::error_code ec;
-    std::filesystem::rename(tmp, file, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
-        return rpc_fail(rpc_code::failed, "could not replace game.json");
-    }
-    return {};
-}
 
 // {name?, id?, version?, start_scene?, icon?, content?, window?, ...}: a JSON
 // merge patch on game.json (null removes an optional field, e.g. icon).
@@ -71,7 +53,8 @@ RpcResult project_set(Context& ctx, const Json& params) {
         return bad_params(ok.error().message);
     }
     const Json canonical = project::game_project_json(*edited);
-    if (auto ok = write_atomically(game->root / std::string(k_game_file), canonical.dump(2) + "\n");
+    if (auto ok = write_project_file(game->root / core::path_from_utf8(std::string(k_game_file)),
+                                     canonical.dump(2) + "\n", k_game_file);
         !ok) {
         return std::unexpected(ok.error());
     }

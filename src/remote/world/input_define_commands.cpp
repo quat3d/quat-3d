@@ -24,9 +24,11 @@ namespace {
 
 constexpr std::uintmax_t k_max_map_bytes = 1U << 20;
 
-[[nodiscard]] std::filesystem::path map_file(const Context& ctx) {
-    return ctx.services.project_root() /
-           core::path_from_utf8(std::string(project::k_input_action_map_file));
+// The open game's action map file (never the engine data root's).
+[[nodiscard]] std::expected<std::filesystem::path, RpcError> map_file(const Context& ctx) {
+    auto root = open_game_root(ctx);
+    if (!root) return std::unexpected(root.error());
+    return *root / core::path_from_utf8(std::string(project::k_input_action_map_file));
 }
 
 // The project's own entries (not merged with the defaults): the file's
@@ -107,23 +109,8 @@ bool erase_named(Json& list, const std::string& name) {
         }
     }
     const Json canonical = input::action_map_json(*project_map);
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
-    std::filesystem::path tmp = file;
-    tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << canonical.dump(2) << '\n';
-        if (!out) {
-            return rpc_fail(rpc_code::failed,
-                            "could not write " + std::string(project::k_input_action_map_file));
-        }
-    }
-    std::filesystem::rename(tmp, file, ec);
-    if (ec) {
-        return rpc_fail(rpc_code::failed, "could not replace " +
-                                              std::string(project::k_input_action_map_file) + ": " +
-                                              ec.message());
+    if (auto ok = write_project_file(file, canonical.dump(2) + "\n", project::k_input_action_map_file); !ok) {
+        return std::unexpected(ok.error());
     }
     const std::size_t actions = merged.actions.size();
     const std::size_t contexts = merged.contexts.size();
@@ -156,8 +143,9 @@ RpcResult input_define(Context& ctx, const Json& params) {
             return bad_params(std::string(key) + ": expected an object with a string `name`");
         }
     }
-    const std::filesystem::path file = map_file(ctx);
-    auto doc = read_project_map(file);
+    const auto file = map_file(ctx);
+    if (!file) return std::unexpected(file.error());
+    auto doc = read_project_map(*file);
     if (!doc) return std::unexpected(doc.error());
     Json out = Json::object();
     if (context != nullptr) {
@@ -168,7 +156,7 @@ RpcResult input_define(Context& ctx, const Json& params) {
         out["action"] = {{"name", entry_name(*action)},
                          {"replaced", upsert((*doc)["actions"], *action)}};
     }
-    auto done = commit(ctx, file, *doc);
+    auto done = commit(ctx, *file, *doc);
     if (!done) return std::unexpected(done.error());
     out.update(*done);
     return out;
@@ -186,8 +174,9 @@ RpcResult input_remove(Context& ctx, const Json& params) {
     if (action.empty() && context.empty()) {
         return bad_params("give `action` and/or `context` (a name in the project's actions.json)");
     }
-    const std::filesystem::path file = map_file(ctx);
-    auto doc = read_project_map(file);
+    const auto file = map_file(ctx);
+    if (!file) return std::unexpected(file.error());
+    auto doc = read_project_map(*file);
     if (!doc) return std::unexpected(doc.error());
     const input::ActionMap defaults = input::default_action_map();
     if (!action.empty() && !erase_named((*doc)["actions"], action)) {
@@ -204,7 +193,7 @@ RpcResult input_remove(Context& ctx, const Json& params) {
                                                                    : ""));
         }
     }
-    auto done = commit(ctx, file, *doc);
+    auto done = commit(ctx, *file, *doc);
     if (!done) return std::unexpected(done.error());
     Json out = *done;
     if (!action.empty()) out["removed_action"] = action;

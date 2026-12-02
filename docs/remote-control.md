@@ -1359,6 +1359,15 @@ target, then renamed over it).
 | `asset.read_text` | `{path}` (under `assets/data/`) | `{path, bytes, text}` |
 | `asset.write_text` | `{path, text}` (under `assets/data/`) | `{path, bytes, created}` |
 
+- **Where writes go (all four editing methods):**
+  - Into the open game's folder only. With no game open (`QUAT_GAME`
+    unset), `input.define`, `input.remove`, `project.set` and
+    `asset.write_text` fail with `failed` instead of writing into the
+    engine's own data root. `asset.read_text` still reads.
+  - Every write goes through `core::write_file_durably`: a fresh temporary
+    created with `O_EXCL` (a planted file or symlink at a temporary name
+    is never followed), fsync, rename, directory fsync. A crash leaves the
+    old file or the new one, never a mix.
 - **`input.define` / `input.remove`**
   - **What they edit:** the project's `assets/input/actions.json`, in the
     format [input.md](input.md) describes. An entry with an existing name
@@ -1378,15 +1387,26 @@ target, then renamed over it).
     `check_game_project`, the loader's on-disk checks: the engine range,
     and the start scene, icon, mcp folder and content roots under the
     game's root.
+  - **Canonical rewrite:** `game.json` is rewritten from the parsed
+    project (`game_project_json`), with two-space indents and keys in alphabetical
+    order. The file's own formatting, key order and any unknown keys
+    are not kept, which is why the quat-mcp tool asks first.
   - **On success:** the file is written and the application adopts the
-    project (`services.game_project_updated`), so `project.info` and
-    `project.build` see the edit at once. The window title changes on the
-    next start.
+    project (`services.game_project_updated`).
+    - At once: `project.info`, `project.build` (packaging reads `name`,
+      `id`, `version`, `icon`, `content`, `modules`, `engine`) and later
+      `project.set` calls.
+    - On the next start: `window` (title, size, mode), `start_scene`,
+      `debug_free_camera`, `modules` (native modules load at startup),
+      `mcp` and `icon` (the window icon). The running engine keeps what
+      it started with.
   - **Errors:** `format` cannot be set.
 - **`asset.read_text` / `asset.write_text`**
   - **Scope:** text data files under `assets/data/` only (`.json`, `.txt`,
     `.csv`, `.md`; at most 1 MiB). The path is confined to the project root
-    first, symlinks included.
+    first, symlinks included. The `assets/data/` check then runs on the
+    resolved path, so a data file or folder that is a symlink to elsewhere
+    in the project (`assets/scripts`, say) is refused.
   - **Validation:** a `.json` file must parse.
   - **Writing:** missing folders are created.
 

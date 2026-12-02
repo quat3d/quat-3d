@@ -64,7 +64,10 @@ use super::policy::{Policy, destroy, read, write};
 pub(super) const POLICIES: &[Policy] = &[
     write("input_define", "Define input action", Project, true),
     destroy("input_remove", "Remove input action", Project, true),
-    write("project_set", "Edit game.json", Project, true),
+    // Rewrites game.json in canonical form (formatting and key order of the
+    // owner's file are lost): asks first.
+    destroy("project_set", "Edit game.json", Project, true)
+        .confirm(include_str!("../../content/confirm/project_set.md")),
     read("asset_read_text", "Read data file", Project),
     destroy("asset_write_text", "Write data file", Project, true),
 ];

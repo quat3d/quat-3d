@@ -177,3 +177,61 @@ TEST_F(ProjectAuthoring, BuildTakesAGameFolderWhenNoneIsOpen) {
 }
 
 } // namespace
+
+namespace {
+
+// A symlink the writes must not follow; false where the platform refuses to
+// create one (Windows without the privilege).
+bool plant_symlink(const std::filesystem::path& target, const std::filesystem::path& link, bool directory) {
+    std::error_code ec;
+    std::filesystem::create_directories(link.parent_path(), ec);
+    if (directory) {
+        std::filesystem::create_directory_symlink(target, link, ec);
+    } else {
+        std::filesystem::create_symlink(target, link, ec);
+    }
+    return !ec;
+}
+
+TEST_F(ProjectAuthoring, SymlinksCannotRedirectWrites) {
+    root.write("assets/scripts/player.lua", "-- the real script");
+    root.write("assets/data/units.json", "{}");
+    const auto at = [&](const char* rel) { return root.path() / rel; };
+    // The old fixed temp name: a planted link there used to receive the write.
+    if (!plant_symlink(at("assets/scripts/player.lua"), at("assets/data/units.json.tmp"), false)) {
+        GTEST_SKIP() << "cannot create symlinks here";
+    }
+    ok("asset.write_text", {{"path", "assets/data/units.json"}, {"text", R"({"hp": 3})"}});
+    EXPECT_EQ(root.read("assets/scripts/player.lua"), "-- the real script");
+    EXPECT_EQ(root.read("assets/data/units.json"), R"({"hp": 3})");
+
+    // A data file, or a data folder, that is a link to elsewhere in the
+    // project: the assets/data/ check runs on the resolved path.
+    ASSERT_TRUE(plant_symlink(at("assets/scripts/player.lua"), at("assets/data/evil.json"), false));
+    std::string m = err("asset.write_text", {{"path", "assets/data/evil.json"}, {"text", "{}"}}, code::invalid_params);
+    EXPECT_TRUE(contains(m, "outside assets/data/")) << m;
+    ASSERT_TRUE(plant_symlink(at("assets/scripts"), at("assets/data/linked"), true));
+    m = err("asset.write_text", {{"path", "assets/data/linked/x.json"}, {"text", "{}"}}, code::invalid_params);
+    EXPECT_TRUE(contains(m, "outside assets/data/")) << m;
+    EXPECT_FALSE(std::filesystem::exists(at("assets/scripts/x.json")));
+    EXPECT_EQ(root.read("assets/scripts/player.lua"), "-- the real script");
+}
+
+TEST_F(ProjectAuthoring, NothingIsWrittenWithoutAnOpenGame) {
+    root.write("assets/data/units.json", R"({"hp": 1})");
+    game.reset();
+    for (const auto& [method, params] : std::vector<std::pair<std::string, Json>>{
+             {"asset.write_text", {{"path", "assets/data/units.json"}, {"text", "{}"}}},
+             {"input.define", {{"action", {{"name", "dash"}, {"type", "button"}, {"bindings", {"key:q"}}}}}},
+             {"input.remove", {{"action", "dash"}}},
+             {"project.set", {{"version", "2.0.0"}}}}) {
+        const std::string m = err(method, params, code::failed);
+        EXPECT_TRUE(contains(m, "no game project is open")) << method << ": " << m;
+    }
+    EXPECT_EQ(root.read("assets/data/units.json"), R"({"hp": 1})");
+    EXPECT_FALSE(std::filesystem::exists(root.path() / "assets/input/actions.json"));
+    // Reading still works.
+    EXPECT_EQ(ok("asset.read_text", {{"path", "assets/data/units.json"}})["text"], R"({"hp": 1})");
+}
+
+} // namespace

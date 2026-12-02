@@ -88,7 +88,13 @@ async fn authoring_tools_are_listed_and_forward_their_parameters() {
         json!({"path": "assets/data/units.json", "text": "{\"hp\": 10}"}),
     ];
     for ((tool, method), args) in TOOLS.iter().zip(cases) {
-        let r = call(&client, tool, args.clone()).await;
+        // project_set asks first; this client cannot be asked, so it confirms
+        // up front, and `confirm` is not forwarded to the engine.
+        let mut sent = args.clone();
+        if *tool == "project_set" {
+            sent["confirm"] = json!(true);
+        }
+        let r = call(&client, tool, sent).await;
         assert_eq!(r.is_error, Some(false), "{tool}: {}", text(&r));
         assert_eq!(engine.last_params(method), Some(args), "{tool}");
     }
@@ -108,6 +114,18 @@ async fn authoring_tools_are_listed_and_forward_their_parameters() {
 }
 
 #[tokio::test]
+async fn project_set_asks_before_rewriting_game_json() {
+    let engine = MockEngine::start(None, handler).await;
+    let client = connect(&engine.addr_string()).await;
+    let before = engine.methods().len();
+    let r = call(&client, "project_set", json!({"version": "2.0.0"})).await;
+    assert_eq!(r.is_error, Some(true), "{}", text(&r));
+    assert!(text(&r).contains("version: 2.0.0"), "{}", text(&r));
+    assert_eq!(engine.methods().len(), before, "nothing reached the engine");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn authoring_errors_reach_the_model() {
     let engine = MockEngine::start(None, handler).await;
     let client = connect(&engine.addr_string()).await;
@@ -121,7 +139,7 @@ async fn authoring_errors_reach_the_model() {
     assert!(text(&r).contains("outside assets/data/"), "{}", text(&r));
 
     let before = engine.methods().len();
-    let r = call(&client, "project_set", json!({})).await;
+    let r = call(&client, "project_set", json!({"confirm": true})).await;
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("give the game.json fields"));
     assert_eq!(engine.methods().len(), before);

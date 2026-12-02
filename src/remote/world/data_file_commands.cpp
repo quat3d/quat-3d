@@ -2,7 +2,9 @@
 // under assets/data/ (balance tables, dialogue, level lists) that scripts read
 // with require or the file API. Writes are confined to that folder, limited to
 // text formats and 1 MiB, JSON is checked to parse, and the file is replaced
-// atomically (written beside it, then renamed over it).
+// durably (core::write_file_durably). Writes go to the open game only, and
+// the assets/data/ check runs on the resolved path, so a symlink inside the
+// project cannot point a write elsewhere.
 
 #include <algorithm>
 #include <array>
@@ -30,13 +32,26 @@ struct DataPath {
     std::string           relative; // as reported back: "assets/data/..."
 };
 
+// Whether `file` resolves (symlinks followed, as far as it exists) to a path
+// under <resolved root>/assets/data, the folder itself not counting.
+[[nodiscard]] bool resolves_inside_data(const std::filesystem::path& root, const std::filesystem::path& file) {
+    std::error_code ec;
+    const std::filesystem::path canon_root = std::filesystem::weakly_canonical(root, ec);
+    if (ec) return false;
+    const std::filesystem::path canon = std::filesystem::weakly_canonical(file, ec);
+    if (ec) return false;
+    return !core::relative_inside(canon_root / core::path_from_utf8(std::string(k_data_root)), canon).empty();
+}
+
 // `path` (required) as a data file: under assets/data/, with a text extension.
 [[nodiscard]] std::expected<DataPath, RpcError> data_path(const Context& ctx, core::JsonFields& f) {
     std::string relative;
     auto abs = project_path(ctx, f, "path", relative);
     if (!abs) return std::unexpected(abs.error());
-    const std::filesystem::path data = ctx.services.project_root() / core::path_from_utf8(std::string(k_data_root));
-    if (core::relative_inside(data, *abs).empty() || relative == k_data_root) {
+    const std::filesystem::path root = ctx.services.project_root();
+    const std::filesystem::path data = root / core::path_from_utf8(std::string(k_data_root));
+    if (core::relative_inside(data, *abs).empty() || relative == k_data_root ||
+        !resolves_inside_data(root, *abs)) {
         return bad_params("path: '" + relative + "' is outside " + std::string(k_data_root) +
                           "/ (data files live there, e.g. \"assets/data/units.json\")");
     }
@@ -80,21 +95,14 @@ RpcResult asset_write_text(Context& ctx, const Json& params) {
             return bad_params("text: not valid JSON, and '" + p->relative + "' is a .json file");
         }
     }
+    // Writes land in the open game only; data_path confined the path to
+    // project_root(), which is the game's folder while one is open.
+    auto game = open_game_root(ctx);
+    if (!game) return std::unexpected(game.error());
     std::error_code ec;
     const bool existed = std::filesystem::exists(p->absolute, ec);
-    std::filesystem::create_directories(p->absolute.parent_path(), ec);
-    if (ec) return rpc_fail(rpc_code::failed, "could not create the folder for '" + p->relative + "'");
-    std::filesystem::path tmp = p->absolute;
-    tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        if (!out) return rpc_fail(rpc_code::failed, "could not write '" + p->relative + "'");
-    }
-    std::filesystem::rename(tmp, p->absolute, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
-        return rpc_fail(rpc_code::failed, "could not replace '" + p->relative + "'");
+    if (auto ok = write_project_file(p->absolute, text, "'" + p->relative + "'"); !ok) {
+        return std::unexpected(ok.error());
     }
     return Json{{"path", p->relative}, {"bytes", text.size()}, {"created", !existed}};
 }
