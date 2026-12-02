@@ -252,10 +252,6 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME commercial_assets_guard_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-commercial-assets.py --self-test)
-    # Which ci.yml edits can change a CI capture (the changes job's render
-    # answer; scripts/ci_yml_jobs.py).
-    add_test(NAME ci_yml_jobs_self_test
-        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/ci_yml_jobs.py --self-test)
 endif()
 
 # The quat-3d icon set (#236): every generated size exists and matches the SVG

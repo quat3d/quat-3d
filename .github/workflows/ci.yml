@@ -107,13 +107,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         # The labels are read from the API, not the event payload: a re-run
         # replays the original payload, so it would miss a label added since.
         run: |
           scripts/ci-changes.sh --self-test
-          python3 -I scripts/ci_yml_jobs.py --self-test
           scripts/ci-full-rerun.sh --self-test
           scripts/fetch-pinned.sh --self-test
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
@@ -124,28 +121,6 @@ jobs:
           # A rename counts at both its old and its new path.
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
             --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed-files.txt"
-          # An edit to ci.yml renders only if it touches a job that builds,
-          # renders or publishes captures (scripts/ci_yml_jobs.py, on the
-          # PR's patch: added lines against ci.yml at its head, removed lines
-          # against its base). Any failure leaves the variable unset, so
-          # ci.yml counts as render.
-          if grep -qxF .github/workflows/ci.yml "$RUNNER_TEMP/changed-files.txt"; then
-            if gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
-                 --jq '.[] | select(.filename == ".github/workflows/ci.yml") | .patch // ""' \
-                 > "$RUNNER_TEMP/ci-yml.patch" &&
-               gh api -H 'Accept: application/vnd.github.raw' \
-                 "repos/$GITHUB_REPOSITORY/contents/.github/workflows/ci.yml?ref=$HEAD_SHA" \
-                 > "$RUNNER_TEMP/ci-yml-head.yml" &&
-               gh api -H 'Accept: application/vnd.github.raw' \
-                 "repos/$GITHUB_REPOSITORY/contents/.github/workflows/ci.yml?ref=$BASE_SHA" \
-                 > "$RUNNER_TEMP/ci-yml-base.yml" &&
-               [ "$(python3 -I scripts/ci_yml_jobs.py --workflow "$RUNNER_TEMP/ci-yml-head.yml" \
-                      --base-workflow "$RUNNER_TEMP/ci-yml-base.yml" \
-                      --patch "$RUNNER_TEMP/ci-yml.patch")" = false ]; then
-              export CI_YML_SCREENSHOT_JOBS_UNCHANGED=1
-              echo "ci.yml: only jobs that cannot change a capture are edited"
-            fi
-          fi
           scripts/ci-changes.sh < "$RUNNER_TEMP/changed-files.txt" >> "$GITHUB_OUTPUT"
           labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name')
           if grep -qxF 'ci:full' <<<"$labels"; then

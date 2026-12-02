@@ -667,28 +667,19 @@ once and saves.
   samples, `examples/`, `tests/` including most of `tests/scripts/`, docs, CMake's
   `Check*.cmake` scripts and scripts no capture runs). Unknown paths count
   as render-affecting. They still publish their screenshots, so their
-  renders can be diffed before merging. An edit to `ci.yml` counts only
-  when it touches what the screenshots depend on. `scripts/ci_yml_jobs.py`
-  maps the PR's patch onto jobs and steps: added lines against the head,
-  removed lines against the base. A comment belongs to what follows it,
-  every `- ` item starts a step, and a job-level key ends the steps. The
-  edit counts unless every changed line is in
-  `linux-tests`, `linux-noeditor`, `windows`, `macos`, `rust`, or one of
-  `linux-build`'s test and report steps (`NO_CAPTURE_STEPS`). Anything else
-  counts: top-level keys, a new job, an unnamed or renamed step, any YAML
-  anchor or alias, or a missing patch. The look-target tests and their data
-  (`tests/scripts/look_targets_test.py`, `tests/scripts/data/`) still count:
-  their metric tests run with their dependencies only in
-  `linux-screenshots`. Render-affecting PRs
+  renders can be diffed before merging. Any edit to `ci.yml` counts. The
+  look-target tests and their data (`tests/scripts/look_targets_test.py`,
+  `tests/scripts/data/`) still count too: their metric tests run with
+  their dependencies only in `linux-screenshots`. Render-affecting PRs
   render the same three shards as the full tier: about 35 minutes after
   `linux-build`, instead of about 80 for the single shard they used to get.
 - **quat-mcp PRs** (`rust`): `tools/quat-mcp/**`, the remote protocol
   (`src/remote/**`, `include/engine/remote/**`), what quat-mcp reads from
   outside its crate (`docs/scripting.md`, `.claude-plugin/**`),
   `scripts/rust-notices.py` and CI's own files.
-- `scripts/ci-changes.sh --self-test`, `scripts/ci_yml_jobs.py --self-test`
-  and `scripts/ci-full-rerun.sh --self-test` run first in every `changes`
-  job (the first two also under ctest); extend their cases with the rules. Every output fails open: an empty file
+- `scripts/ci-changes.sh --self-test` and `scripts/ci-full-rerun.sh
+  --self-test` run first in every `changes` job (the first also under
+  ctest); extend their cases with the rules. Every output fails open: an empty file
   list, the API's 3000-file cap or a failed `changes` job runs everything.
 
 ### Compiler cache (sccache)

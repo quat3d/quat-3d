@@ -36,10 +36,8 @@
 # render: a code path renders unless it is on the short list below of things
 # the CI scenes cannot reach (scripts/ci-screenshots.sh runs `game` with no
 # remote endpoint, network session, audio or game project). Unknown paths
-# render, so a new directory is covered until someone lists it here. An edit
-# to ci.yml renders only when it touches a job that builds, renders, merges
-# or publishes captures: the changes job runs scripts/ci_yml_jobs.py on the
-# PR's patch and sets CI_YML_SCREENSHOT_JOBS_UNCHANGED=1 when it does not.
+# render, so a new directory is covered until someone lists it here. Any
+# edit to ci.yml renders.
 #
 # rust: tools/quat-mcp/**, the engine's remote protocol (src/remote/**,
 # include/engine/remote/**), the files quat-mcp's build and tests read from
@@ -82,11 +80,8 @@ is_render() {
     case "$1" in
         # The CI workflow, its shared actions and the capture scripts: a
         # change to them must show it still renders and publishes.
-        .github/workflows/ci.yml)
-            [ "${CI_YML_SCREENSHOT_JOBS_UNCHANGED:-}" = 1 ] && return 1
-            return 0 ;;
-        .github/actions/*) return 0 ;;
-        scripts/ci-changes.sh|scripts/ci_yml_jobs.py|scripts/ci-sccache-stats.sh) return 0 ;;
+        .github/workflows/ci.yml|.github/actions/*) return 0 ;;
+        scripts/ci-changes.sh|scripts/ci-sccache-stats.sh) return 0 ;;
         scripts/ci-screenshots.sh|scripts/ci-publish-screenshots.sh) return 0 ;;
         scripts/ci-screenshots-merge.sh|scripts/ci-look-targets.sh) return 0 ;;
         # Look targets (S10): the checker and the targets the captures meet,
@@ -125,7 +120,7 @@ is_rust() {
         tools/quat-mcp/*|src/remote/*|include/engine/remote/*) return 0 ;;
         docs/scripting.md|.claude-plugin/*|scripts/rust-notices.py) return 0 ;;
         .github/workflows/ci.yml|.github/actions/*|scripts/ci-changes.sh) return 0 ;;
-        scripts/ci_yml_jobs.py|scripts/ci-sccache-stats.sh) return 0 ;;
+        scripts/ci-sccache-stats.sh) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -153,7 +148,6 @@ is_macos() {
         scripts/make-icns.sh|scripts/package-release.sh|scripts/package-sdk.sh) return 0 ;;
         scripts/smoke-test-package.sh) return 0 ;;
         .github/workflows/ci.yml|.github/actions/*|scripts/ci-changes.sh) return 0 ;;
-        scripts/ci_yml_jobs.py) return 0 ;;
         scripts/ci-sccache-stats.sh|scripts/fetch-pinned.sh|scripts/fetch-vcpkg-tool.sh) return 0 ;;
         scripts/fetch-moltenvk-release.sh|scripts/build-mvk-spirv-cross.sh|scripts/msl-check.sh) return 0 ;;
         *) return 1 ;;
@@ -161,9 +155,6 @@ is_macos() {
 }
 
 if [ "${1:-}" = --self-test ]; then
-    # The cases set CI_YML_SCREENSHOT_JOBS_UNCHANGED themselves; none may
-    # leak in from the caller (the changes job exports it before running).
-    unset CI_YML_SCREENSHOT_JOBS_UNCHANGED
     fail=0
     check() { # <predicate> <expected 0|1> <path>
         local got=0
@@ -211,9 +202,6 @@ if [ "${1:-}" = --self-test ]; then
     check is_render 1 tools/modal/gpu_guard.py
     check is_render 1 scripts/pack-gpu-tests.sh
     check is_render 0 tools/asset-gen/main.cpp
-    check is_render 0 scripts/ci_yml_jobs.py
-    check is_rust 0 scripts/ci_yml_jobs.py
-    check is_macos 0 scripts/ci_yml_jobs.py
     check is_render 0 src/terrain/erosion.cpp
     check is_render 0 src/cook/texture_cook.cpp
     check is_render 0 src/editor/inspector.cpp
@@ -233,10 +221,6 @@ if [ "${1:-}" = --self-test ]; then
     check is_render 0 scripts/check_capture.py
     check is_render 0 scripts/editor-screenshots.sh
     check is_render 0 .github/workflows/ci.yml
-    CI_YML_SCREENSHOT_JOBS_UNCHANGED=1 check is_render 1 .github/workflows/ci.yml
-    CI_YML_SCREENSHOT_JOBS_UNCHANGED=1 check is_rust 0 .github/workflows/ci.yml
-    CI_YML_SCREENSHOT_JOBS_UNCHANGED=1 check is_macos 0 .github/workflows/ci.yml
-    CI_YML_SCREENSHOT_JOBS_UNCHANGED=0 check is_render 0 .github/workflows/ci.yml
     check is_render 0 .github/actions/setup-build/action.yml
     check is_render 0 newdir/thing.cpp
     check is_render 1 src/remote/rpc_server.cpp
@@ -329,8 +313,7 @@ if [ "${1:-}" = --self-test ]; then
     expect "code=true render=false rust=true macos=false " "scripting reference" docs/scripting.md
     expect "code=true render=false rust=true macos=false " "plugin skill only" tools/quat-mcp/plugin/skills/design-npc/SKILL.md
     expect "code=true render=false rust=false macos=true " "real-GPU runner (#387 without ci.yml; a CMakeLists is macOS)" tools/modal/gpu_tests.py tools/modal/gpu_guard.py tests/scripts/modal_gpu_guard_test.py scripts/pack-gpu-tests.sh tests/CMakeLists.txt docs/DEVELOPMENT.md
-    CI_YML_SCREENSHOT_JOBS_UNCHANGED=1 expect "code=true render=false rust=true macos=true " "ci.yml outside the screenshot jobs" .github/workflows/ci.yml
-    expect "code=true render=true rust=true macos=true " "ci.yml, screenshot jobs touched" .github/workflows/ci.yml
+    expect "code=true render=true rust=true macos=true " "any ci.yml edit" .github/workflows/ci.yml
     expect "code=true render=true rust=false macos=false " "a scene" assets/scenes/gi_room.json
     mapfile -t capped < <(seq 3000 | sed 's/$/.md/')
     expect "code=true render=true rust=true macos=true " "capped list" "${capped[@]}"
