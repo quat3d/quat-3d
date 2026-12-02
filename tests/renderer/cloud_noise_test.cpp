@@ -1,10 +1,13 @@
 // The clouds' baked noise (R13.4, lib/cloud_noise.slang + its CPU mirror):
 // every texture tiles, stays in range, keeps the measured ranges the shader
-// stretches to [0, 1], and the GPU bake (CloudNoisePass) matches the CPU
+// stretches to [0, 1], is stored precisely enough not to terrace the density
+// (#223), and the GPU bake (CloudNoisePass) matches the CPU
 // bake texel for texel, its detail mip chain included.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <expected>
 #include <vector>
@@ -15,6 +18,7 @@
 
 #include "engine/renderer/cloud_noise.hpp"
 #include "engine/renderer/cloud_noise_pass.hpp"
+#include "engine/renderer/cloud_reference.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
 #include "support/gpu_submit.hpp"
@@ -25,6 +29,7 @@ namespace {
 
 namespace r = engine::renderer;
 namespace cn = engine::renderer::cloud_noise;
+namespace cr = engine::renderer::cloud_reference;
 
 TEST(CloudNoise, Tiles) {
     for (int i = 0; i < 64; ++i) {
@@ -89,16 +94,16 @@ TEST(CloudNoise, SamplersFilterLikeTheGpu) {
     const cn::Volumes v = cn::bake_cpu(2);
     // At a texel centre the trilinear sample is the texel.
     const glm::vec3 centre = (glm::vec3(3, 5, 1) + 0.5F) / static_cast<float>(cn::k_base_size);
-    const glm::u8vec4 t = v.base[(1 * cn::k_base_size + 5) * cn::k_base_size + 3];
+    const cn::Texel t = v.base[(1 * cn::k_base_size + 5) * cn::k_base_size + 3];
     const glm::vec4 s = cn::sample3d(v.base, cn::k_base_size, centre);
-    EXPECT_NEAR(s.x, static_cast<float>(t.x) / 255.0F, 1e-6F);
+    EXPECT_NEAR(s.x, static_cast<float>(t.x) / cn::k_texel_max, 1e-6F);
     // REPEAT: one tile over is the same sample.
     EXPECT_NEAR(cn::sample3d(v.base, cn::k_base_size, centre + glm::vec3(1, 0, 0)).x, s.x, 1e-6F);
 }
 
-// Texels differing by more than `lsb` 8-bit steps (any channel).
-[[nodiscard]] std::size_t mismatches(const std::vector<glm::u8vec4>& a,
-                                     const std::vector<glm::u8vec4>& b, int lsb) {
+// Texels differing by more than `lsb` UNORM16 steps (any channel).
+[[nodiscard]] std::size_t mismatches(const std::vector<cn::Texel>& a,
+                                     const std::vector<cn::Texel>& b, int lsb) {
     std::size_t n = 0;
     for (std::size_t i = 0; i < a.size(); ++i) {
         const glm::ivec4 d = glm::abs(glm::ivec4(a[i]) - glm::ivec4(b[i]));
@@ -114,20 +119,20 @@ TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
     const cn::Volumes cpu = cn::bake_cpu();
     const std::uint32_t b = cn::k_base_size;
     const std::uint32_t d = cn::k_detail_size;
-    auto base = quat::test::read_rgba8(*g, pass->base_image(), {b, b, b});
+    auto base = quat::test::read_noise_texels(*g, pass->base_image(), {b, b, b});
     ASSERT_OK(base);
-    auto detail = quat::test::read_rgba8(*g, pass->detail_image(), {d, d, d});
+    auto detail = quat::test::read_noise_texels(*g, pass->detail_image(), {d, d, d});
     ASSERT_OK(detail);
-    auto curl = quat::test::read_rgba8(*g, pass->curl_image(), {cn::k_curl_size, cn::k_curl_size, 1});
+    auto curl = quat::test::read_noise_texels(*g, pass->curl_image(), {cn::k_curl_size, cn::k_curl_size, 1});
     ASSERT_OK(curl);
-    auto weather = quat::test::read_rgba8(*g, pass->weather_image(), {cn::k_weather_size, cn::k_weather_size, 1});
+    auto weather = quat::test::read_noise_texels(*g, pass->weather_image(), {cn::k_weather_size, cn::k_weather_size, 1});
     ASSERT_OK(weather);
     // The lattices are integer-identical; float rounding (fused multiply-adds)
     // may move a value across a quantisation step, never two.
     if (mismatches(*base, cpu.base, 1) != 0U) {
         // What the device holds tells an unwritten texture (all zero) from
         // a misplaced or mislaid write.
-        const auto zero = std::count(base->begin(), base->end(), glm::u8vec4(0));
+        const auto zero = std::count(base->begin(), base->end(), cn::Texel(0));
         ADD_FAILURE() << "base volume: " << zero << " of " << base->size()
                       << " texels zero; texel 0 gpu (" << int((*base)[0].x) << ", "
                       << int((*base)[0].y) << ", " << int((*base)[0].z) << ", "
@@ -138,11 +143,11 @@ TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
         // bake visible (a synchronisation problem), and does a fresh pass
         // bake correctly (a dropped submission)?
         (void)vkDeviceWaitIdle(g->device.handle());
-        auto again = quat::test::read_rgba8(*g, pass->base_image(), {b, b, b});
+        auto again = quat::test::read_noise_texels(*g, pass->base_image(), {b, b, b});
         ASSERT_OK(again);
         auto fresh = r::CloudNoisePass::create(g->device, g->allocator, g->cache, g->shader_dir);
         ASSERT_OK(fresh);
-        auto rebaked = quat::test::read_rgba8(*g, fresh->base_image(), {b, b, b});
+        auto rebaked = quat::test::read_noise_texels(*g, fresh->base_image(), {b, b, b});
         ASSERT_OK(rebaked);
         ADD_FAILURE() << "after vkDeviceWaitIdle the same image has "
                       << mismatches(*again, cpu.base, 1) << " mismatched texels; a fresh pass has "
@@ -158,7 +163,7 @@ TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
 
 // The detail's mip chain (cloud_noise_mip.slang): every level is the 2x2x2
 // box mean of the device's own level above, as cloud_noise::downsample_volume
-// computes it (the mean of eight UNORM8 values rounds to the same step, but
+// computes it (the mean of eight UNORM16 values rounds to the same step, but
 // a mean exactly on a half step may round either way), and the chain ends in
 // a single texel.
 TEST(GpuCloudNoise, DetailMipsAreBoxMeansOfTheLevelAbove) {
@@ -168,10 +173,10 @@ TEST(GpuCloudNoise, DetailMipsAreBoxMeansOfTheLevelAbove) {
     auto noise = quat::test::read_back_noise(*g, *pass);
     ASSERT_OK(noise);
     ASSERT_EQ(noise->detail_mips.size(), cn::k_detail_mips - 1U);
-    const std::vector<glm::u8vec4>* above = &noise->detail;
+    const std::vector<cn::Texel>* above = &noise->detail;
     for (std::uint32_t m = 1; m < cn::k_detail_mips; ++m) {
-        const std::vector<glm::u8vec4>& level = noise->detail_mips[m - 1];
-        const std::vector<glm::u8vec4> want =
+        const std::vector<cn::Texel>& level = noise->detail_mips[m - 1];
+        const std::vector<cn::Texel> want =
             cn::downsample_volume(*above, cn::k_detail_size >> (m - 1));
         ASSERT_EQ(level.size(), want.size()) << "level " << m;
         // Exact but where the eight texels' sum lies on a half step (sum % 8
@@ -207,3 +212,66 @@ TEST(GpuCloudNoise, DetailMipsAreBoxMeansOfTheLevelAbove) {
 }
 
 } // namespace
+
+namespace {
+
+// The baked textures quantised once more to `bits` per channel.
+[[nodiscard]] cn::Volumes requantised(const cn::Volumes& v, int bits) {
+    const float levels = static_cast<float>((1 << bits) - 1);
+    const auto q = [levels](std::vector<cn::Texel>& texels) {
+        for (cn::Texel& t : texels) {
+            const glm::vec4 x = glm::round(glm::vec4(t) / cn::k_texel_max * levels) / levels;
+            t = cn::Texel(glm::round(x * cn::k_texel_max));
+        }
+    };
+    cn::Volumes out = v;
+    q(out.base);
+    q(out.detail);
+    for (std::vector<cn::Texel>& level : out.detail_mips) q(level);
+    q(out.curl);
+    q(out.weather);
+    return out;
+}
+
+// The largest density change quantising the noise to `bits` makes, over a
+// lattice of points through a fair-weather layer.
+[[nodiscard]] float quantisation_error(const r::CloudLayerGpu& l, const cn::Volumes& v, int bits) {
+    const cn::Volumes coarse = requantised(v, bits);
+    float worst = 0.0F;
+    for (int i = 0; i < 24; ++i) {
+        for (int j = 0; j < 24; ++j) {
+            for (int k = 1; k < 10; ++k) {
+                const glm::vec3 p(-18.0F + 1.53F * static_cast<float>(i),
+                                  l.shell.x + l.shell.y * 0.1F * static_cast<float>(k),
+                                  -18.0F + 1.49F * static_cast<float>(j));
+                worst = std::max(worst, std::abs(cr::density(l, coarse, p, false) -
+                                                 cr::density(l, v, p, false)));
+            }
+        }
+    }
+    return worst;
+}
+
+} // namespace
+
+// #223: the density remaps a 0.23-wide band of the base shape to 0..1 and
+// renormalises by the coverage, a gain of ~10 at fair-weather coverage. With
+// UNORM8 noise one stored step moved the density by ~2 % of its range; the
+// quantised field's terraces, seen edge-on through kilometres of cloud,
+// printed vertical streaks on every low, grazing view (the `physics` row).
+// The noise is RGBA16 UNORM now. Quantisation error is linear in the step,
+// so the shipped format's error is the 10-bit error / 64.
+TEST(CloudNoise, StoredPrecisionKeepsTheDensitySmooth) {
+    const cn::Volumes v = cn::bake_cpu();
+    const r::CloudLayerGpu l = r::make_cloud_layer(r::CloudSettings{}, false, glm::vec3(0.0F),
+                                                   r::CloudLights{});
+    const float e8 = quantisation_error(l, v, 8);
+    const float e10 = quantisation_error(l, v, 10);
+    std::printf("[cloud noise] density error from quantising the noise: 8 bits %.4f, "
+                "10 bits %.4f, 16 bits ~%.6f\n",
+                static_cast<double>(e8), static_cast<double>(e10),
+                static_cast<double>(e10 / 64.0F));
+    EXPECT_GT(e8, 0.01F) << "8-bit noise is expected to terrace the density (the #223 cause)";
+    EXPECT_LT(e10, e8 * 0.5F) << "the error does not scale with the quantisation step";
+    EXPECT_LT(e10 / 64.0F, 0.001F) << "the stored noise terraces the density";
+}

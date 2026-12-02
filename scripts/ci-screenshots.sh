@@ -88,7 +88,7 @@ SCENE_TABLE=(
   # The camera at 2.3 km in an overcast stratocumulus deck (1.5 km base,
   # tops near 2.6 km): the march starts at the camera's altitude, so cloud
   # lies around and below it and the deck's thinning top just above (#223).
-  "clouds-inside-layer|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds_inside.json QUAT_WEATHER=overcast|Clouds v2: inside the top of an overcast stratocumulus deck (camera at 2.3 km)"
+  "clouds-inside-layer|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds_inside.json QUAT_WEATHER=overcast|Clouds v2: inside the top of an overcast stratocumulus deck (camera at 2.15 km)"
   # R13.3: radiation fog filling the valley of the mountain scene at sunrise.
   "foggy-valley|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WEATHER=valley_fog QUAT_TIME=2026-06-21T07:10:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|Volumetric fog: a foggy valley in the mountain scene at sunrise"
   # R27.4: aerial perspective and height fog over a 40 km range from 2.8 km
@@ -141,10 +141,10 @@ SCENE_TABLE=(
   # snow are drawn (R13.2) whenever the season's weather has them. The
   # captions name the date and sun height the season drove, the vegetation,
   # what falls, and the ground's wetness and snow.
-  "season-spring|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=spring QUAT_SEASON_SEED=29|Seasons: mid-spring (5 May; sun 43° up, south-east): fresh green grass and leaves, wet ground and puddles after rain"
-  "season-summer|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=summer QUAT_SEASON_SEED=29|Seasons: midsummer (7 August; sun 42° up, south-east): full green canopies, dry ground"
-  "season-autumn|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=autumn QUAT_SEASON_SEED=29|Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, a shower falling (R13.2) on wet ground and puddles"
-  "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, light snow falling (R13.2) on lying snow"
+  "season-spring|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=spring QUAT_SEASON_SEED=29|Seasons: mid-spring (5 May; sun 43° up, south-east) under an overcast sky: fresh green grass and leaves, wet ground and puddles after rain"
+  "season-summer|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=summer QUAT_SEASON_SEED=29|Seasons: midsummer (7 August; sun 42° up, south-east) under a clear sky: full green canopies, dry ground"
+  "season-autumn|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=autumn QUAT_SEASON_SEED=29|Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, a shower falling (R13.2) from a mostly cloudy sky (#246) on wet ground and puddles"
+  "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, light snow falling (R13.2) from a mostly cloudy sky (#246) on lying snow"
   # R9.5: curve scatter (path stones, a hedge row with a gap at the tagged
   # gate, topiary, flower bands with a mask cut-out at the well), a brushed
   # wildflower patch kept off the path, moss on the wall top (surface).
@@ -175,8 +175,27 @@ declare -A CAPTURE_CHECKS=(
   # bottom of the frame; behind the wall it would be near black.
   [follow-wall]="--min-ground-luma 40"
   # Rain water stands in the foreground hollow and the grass gives way to it
-  # (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it.
+  # (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it
+  # (76% reflecting #316's overcast deck).
   [season-spring]="--standing-water 0.0,0.80,0.36,0.98,0.25"
+  # #343: the night's clouds are lit by the night sky, not black holes
+  # (2nd-percentile luma of the top 40 % of the rows: master 9.9, 1.0 with
+  # black clouds). No look metric reads this percentile band yet.
+  [night]="--min-sky-low-luma 4"
+  # #343: the overcast deck is closed (open blue sky in the top 40 % of the
+  # rows: master 32 %, 33e63410 23 %).
+  [clouds-overcast]="--max-blue-sky-share 0.10"
+  # #316 review: the fair-weather cumulus keep their self-shadowed form
+  # (mean 9x9 interior luma std at 640 wide: master 17056b44 5.21; 3.92 at
+  # bc316292, whose diffusion lit the shaded sides like the lit ones).
+  [clouds-cumulus]="--min-cloud-form 4.7"
+  # ...and the clear sky's scattered cumulus and the sunset's (fa0d3244:
+  # 4.39 and 1.63; master 17056b44 5.77 and 2.44): floors against the clouds
+  # going flatter still. (bc316292's clear sky measured 4.81, above its floor:
+  # its few clouds hid that flattening, which the cumulus row catches.) The
+  # sunset's bases are lit by a horizon sun, so it has little form to keep.
+  [clouds-clear]="--min-cloud-form 4.0"
+  [clouds-sunset]="--min-cloud-form 1.4"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")

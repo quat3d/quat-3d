@@ -13,7 +13,7 @@ struct BakePush {
 }
 [[vk::push_constant]] BakePush pc;
 
-[format("rgba8")] RWTexture2D<float4> g_texture;
+[format("rgba16")] RWTexture2D<float4> g_texture;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]

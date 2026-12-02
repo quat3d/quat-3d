@@ -32,7 +32,9 @@ namespace engine::scene {
 //   Without weather (`weather` null): the settings exactly as before R13.1 —
 //     drift = wind_speed x `time_s` along wind_dir_deg, camera-relative
 //     (offset_km 0).
-//   With weather: its cloud cover and precipitation; drift is the
+//   With weather: its cloud cover (at least the cover its precipitation
+//     falls from: weather::precipitation_cover_floor, #246) and
+//     precipitation; drift is the
 //     integrated `drift_km` of its wind; anchored to the world (offset_km =
 //     camera XZ in km - drift: the field coordinate of world point X is
 //     X - drift, so features move downwind and stay put as the camera
