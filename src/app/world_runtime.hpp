@@ -60,6 +60,7 @@ class Scene;
 
 namespace quat::app {
 
+class CaptureSettle;
 struct RemoteBridgeTargets;
 
 // The navmesh and its bake requests. Bakes run in service_navmesh_request();
@@ -239,6 +240,9 @@ public:
     // far field, particle flipbooks), or of a terrain transition still
     // running. Empty when a capture can be taken (capture_settle.hpp).
     void pending_async_work(std::vector<std::string_view>& out) const;
+    // Before the captured frame of a bounded run: asks `settle` with this
+    // world's pending work at wall-clock `now_s`; true holds the frame.
+    [[nodiscard]] bool capture_holds(CaptureSettle& settle, double now_s) const;
     // Rain / snow / lightning (R13.2); null before init().
     [[nodiscard]] PrecipitationRuntime* precipitation() {
         return precipitation_ ? &*precipitation_ : nullptr;

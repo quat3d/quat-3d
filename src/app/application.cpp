@@ -678,19 +678,15 @@ bool Application::run_frame() {
     const float measured_dt = frame_timer_.tick(SDL_GetTicksNS());
     // The captured frame of a bounded run waits for asynchronous work
     // (capture_settle.hpp): while it holds, the frame renders with
-    // simulation, render time and the frame index frozen, so the capture
-    // shows the same world however long the wait; only terrain transitions
-    // (tile fades) advance.
+    // simulation and render time frozen, so the capture shows the same world
+    // however long the wait; only terrain transitions (tile fades) and the
+    // render-frame index (rendered_: TAA jitter, sampling seeds) advance.
     const std::uint64_t max_frames = config_.max_frames;
     const bool capture_frame =
         max_frames != 0 && presented_ + 1 >= max_frames && config_.screenshot_path.has_value();
-    bool hold = false;
-    if (capture_frame && capture_settle_.enabled()) {
-        std::vector<std::string_view> pending;
-        world_.pending_async_work(pending);
-        const double now_s = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
-        hold = capture_settle_.step(pending, now_s) == CaptureSettle::Step::hold;
-    }
+    const bool hold = capture_frame && capture_settle_.enabled() &&
+                      world_.capture_holds(capture_settle_,
+                                           static_cast<double>(SDL_GetTicksNS()) * 1e-9);
     const float run_dt = config_.fixed_dt.value_or(measured_dt);
     const float dt = hold ? 0.0F : run_dt;
     renderer_.advance_time(dt);
@@ -709,7 +705,7 @@ bool Application::run_frame() {
     // frame returning from it): the temporal history restarts instead of
     // blending across the jump (R11).
     if (remote_->take_camera_cut()) renderer_.reset_temporal();
-    const FrameScene frame_scene = renderer_.gather(scene_, view, draw_extent, presented_);
+    const FrameScene frame_scene = renderer_.gather(scene_, view, draw_extent, rendered_);
 
     world_.update_terrain(scene_, cam.position, hold ? run_dt : dt); // fades go on
     camera_.pos.y += world_.take_demo_shift(); // the content moved onto the terrain (#7)
@@ -765,7 +761,8 @@ bool Application::run_frame() {
     if (!renderer_.submit_and_present(max_frames != 0 && presented_ + 1 >= max_frames && !hold)) {
         return false;
     }
-    if (hold) return true; // the captured frame is still ahead: nothing advances
+    ++rendered_;
+    if (hold) return true; // the captured frame is still ahead: the world stays put
     if (capture_frame && capture_settle_.enabled()) {
         report_capture_settle(*config_.screenshot_path, capture_settle_);
     }

@@ -168,7 +168,12 @@ private:
     std::uint64_t                      scene_bounds_frame_ = 0;
     bool                               scene_bounds_valid_ = false;
 
+    // Frames of the run's budget (QUAT_MAX_FRAMES, simulation, capture).
     std::uint64_t presented_ = 0;
+    // Every rendered frame, held ones included: the renderer's frame index
+    // (TAA jitter, sampling seeds, temporal sequences). Equal to presented_
+    // unless a capture held (capture_settle.hpp).
+    std::uint64_t rendered_ = 0;
     // Holds the captured frame of a bounded run until asynchronous work has
     // landed (capture_settle.hpp).
     CaptureSettle capture_settle_{0.0};

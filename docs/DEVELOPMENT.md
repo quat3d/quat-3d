@@ -768,10 +768,14 @@ Gates and policies:
   sets, particle flipbooks), so a capture **settles** first
   (`src/app/capture_settle.hpp`, #408 / #409 / #215). When the next frame
   would be the captured one and that work is still pending, the app keeps
-  rendering it with simulation, render time and the frame index frozen; only
-  terrain tile fades advance. The captured frame therefore shows the same
-  world however long the wait. `QUAT_SETTLE_TIMEOUT_S` bounds the wait
-  (default 120 s, 0 disables). On a timeout the capture is taken anyway and
+  rendering it with simulation and render time frozen. Only terrain tile
+  fades and the render-frame index advance; the index drives TAA jitter and
+  the sampling seeds, so the temporal history keeps converging on the static
+  view. The captured frame therefore shows the same world however long the
+  wait. `QUAT_SETTLE_TIMEOUT_S` bounds the wait (default 120 s, 0 disables;
+  `ci-screenshots.sh` sets a third of the row's timeout, at most 120 s, so a
+  timed-out settle still reports before the row is killed). On a timeout the
+  capture is taken anyway and
   marked: the run logs `[capture] settle timed out ...; still pending: ...`
   and writes `<screenshot>.settle.tsv` (`waited_s`, `held_frames`,
   `timed_out`, `pending`; also written when it settled), which

@@ -3,8 +3,10 @@
 // to a wall-clock limit, and reports the wait next to the screenshot.
 
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -72,6 +74,23 @@ TEST(CaptureSettle, TimeoutFromEnvironment) {
     EXPECT_DOUBLE_EQ(settle_timeout_from_env("abc"), k_default_settle_timeout_s);
     EXPECT_DOUBLE_EQ(settle_timeout_from_env("-1"), k_default_settle_timeout_s);
     EXPECT_DOUBLE_EQ(settle_timeout_from_env("5000"), k_default_settle_timeout_s);
+}
+
+// #419 review: a job that has finished but whose result the main thread has
+// not applied yet still counts. The terrain tile is applied after the scene
+// is gathered, so the frame it finishes on would show the world without it.
+TEST(CaptureSettle, AFinishedJobIsPendingUntilItsResultIsConsumed) {
+    using quat::app::pending_until_consumed;
+    std::future<int> none;
+    EXPECT_FALSE(pending_until_consumed(none));
+    std::promise<int> promise;
+    std::future<int> job = promise.get_future();
+    EXPECT_TRUE(pending_until_consumed(job)); // running
+    promise.set_value(7);
+    ASSERT_EQ(job.wait_for(std::chrono::seconds(0)), std::future_status::ready);
+    EXPECT_TRUE(pending_until_consumed(job)) << "finished, not yet applied";
+    EXPECT_EQ(job.get(), 7);
+    EXPECT_FALSE(pending_until_consumed(job));
 }
 
 TEST(CaptureSettle, ReportIsWrittenNextToTheScreenshot) {

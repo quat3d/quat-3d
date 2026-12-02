@@ -164,6 +164,12 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
     continue
   fi
   row_timeout="${row_timeout:-$TIMEOUT}"
+  # The capture's settle limit stays well inside the row's timeout, so a
+  # settle that runs out still writes its report ("still pending: ...")
+  # before the kill: a third of the row, at most the game's 120 s default.
+  # An exported QUAT_SETTLE_TIMEOUT_S or the row's own env wins.
+  settle_s=$((row_timeout / 3 < 120 ? row_timeout / 3 : 120))
+  settle_s="${QUAT_SETTLE_TIMEOUT_S:-$settle_s}"
   ppm="$OUT/$name.ppm"
   png="$OUT/$name.png"
   log="$OUT/$name.log"
@@ -173,7 +179,8 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
   # shellcheck disable=SC2086 # scene_env is a list of VAR=value words
   xvfb-run -a -s "-screen 0 1920x1080x24" \
     env SDL_VIDEO_DRIVER=x11 QUAT_NO_AUDIO=1 QUAT_NO_VSYNC=1 QUAT_NON_FINITE_CHECK=1 \
-        QUAT_MAX_FRAMES="$frames" QUAT_FIXED_DT="$CAPTURE_DT" QUAT_SCREENSHOT="$ppm" $scene_env \
+        QUAT_MAX_FRAMES="$frames" QUAT_FIXED_DT="$CAPTURE_DT" QUAT_SCREENSHOT="$ppm" \
+        QUAT_SETTLE_TIMEOUT_S="$settle_s" $scene_env \
     timeout --kill-after=15 "$row_timeout" "$GAME" >"$log" 2>&1
   code=$?
   elapsed=$((SECONDS - start))

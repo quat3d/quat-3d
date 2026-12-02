@@ -8,9 +8,13 @@
 // placeholder); on lavapipe a frame takes seconds, so they always won.
 //
 // Before the captured frame, the application asks CaptureSettle whether to
-// capture or hold. While it holds, the frame renders with simulation, render
-// time and the frame index frozen (only terrain transitions advance), so the
-// captured frame shows the same world however long the wait was. A
+// capture or hold. While it holds, the frame renders with simulation and
+// render time frozen (only terrain transitions advance), so the captured
+// frame shows the same world however long the wait was. The render-frame
+// index still advances, so TAA jitter, dither / alpha-hash seeds and the
+// temporal GI and cloud sequences keep converging on the static view as in
+// an unheld run (a frozen index converged the history onto one jitter
+// sample, #419 review). A
 // wall-clock limit (QUAT_SETTLE_TIMEOUT_S, default 120 s; 0 disables
 // settling) captures anyway and marks the capture: the run writes
 // `<screenshot>.settle.tsv` with the wait, held frames, whether it timed out
@@ -19,6 +23,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <future>
 #include <optional>
 #include <span>
 #include <string>
@@ -65,6 +70,14 @@ private:
     bool                  timed_out_ = false;
     std::string           pending_;
 };
+
+// An asynchronous job is pending until the main thread has consumed its
+// result (get()), not only until it is ready: a finished tile is applied
+// later in the frame (after the scene is gathered), so the frame it arrives
+// on would still show the world without it.
+template <typename T> [[nodiscard]] bool pending_until_consumed(const std::future<T>& job) {
+    return job.valid();
+}
 
 // Logs the settle on stderr ("[capture] settled after ..." or "[capture]
 // settle timed out after ...; still pending: ...") and writes the report
