@@ -312,18 +312,24 @@ TEST(GpuInstanceCull, MatchesTheCpuReferenceInEveryView) {
             }
             // Each submesh's solid command: its index range, the
             // survivors, the bucket start (twice the draw's first
-            // instance); empty draws are zeroed and the draw count skips
-            // them. The fading half likewise, after the solid bucket.
+            // instance). An empty half has a draw count of 0; without draw
+            // counts (lavapipe) every command is drawn, so its commands are
+            // zeroed, while with them they are never read and are left as
+            // they were (#390). The fading half likewise, after the solid
+            // bucket.
+            const bool zeroed = !culler->uses_draw_count();
             for (std::uint32_t c = 0; c < submeshes; ++c) {
                 const std::size_t at = (v * commands + dr.first_command + c) * 5;
                 const asset::SubMesh& sm = culled.draws[d].mesh->submeshes[c];
-                EXPECT_EQ(cmd[at + 0], kept > 0 ? sm.index_count : 0U);
-                EXPECT_EQ(cmd[at + 1], kept);
-                EXPECT_EQ(cmd[at + 2], kept > 0 ? sm.index_offset : 0U);
-                EXPECT_EQ(cmd[at + 3], 0U);
-                EXPECT_EQ(cmd[at + 4], kept > 0 ? 2 * dr.first_instance : 0U);
+                if (kept > 0 || zeroed) {
+                    EXPECT_EQ(cmd[at + 0], kept > 0 ? sm.index_count : 0U);
+                    EXPECT_EQ(cmd[at + 1], kept);
+                    EXPECT_EQ(cmd[at + 2], kept > 0 ? sm.index_offset : 0U);
+                    EXPECT_EQ(cmd[at + 3], 0U);
+                    EXPECT_EQ(cmd[at + 4], kept > 0 ? 2 * dr.first_instance : 0U);
+                }
                 const std::size_t fading = (v * commands + dr.first_command + submeshes + c) * 5;
-                EXPECT_EQ(cmd[fading + 1], faded);
+                if (faded > 0 || zeroed) EXPECT_EQ(cmd[fading + 1], faded);
                 if (faded > 0) EXPECT_EQ(cmd[fading + 4], 2 * dr.first_instance + kept);
             }
             EXPECT_EQ(cnt[(v * 2 + d) * 2], kept > 0 ? submeshes : 0U);

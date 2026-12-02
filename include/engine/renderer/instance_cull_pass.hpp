@@ -119,6 +119,11 @@ public:
 
     // True when draws are GPU-culled (indirect); false on the direct fallback.
     [[nodiscard]] bool indirect() const { return indirect_; }
+    // True when the draws read the GPU-written draw count
+    // (vkCmdDrawIndexedIndirectCount): the commands past each half's count
+    // are never read, so finalize leaves them as they were. False draws every
+    // command of a half, and finalize zeroes the unused ones.
+    [[nodiscard]] bool uses_draw_count() const { return draw_count_; }
     [[nodiscard]] std::uint32_t view_count() const { return view_count_; }
 
     // This frame's outputs as graph resources (invalid when nothing is
