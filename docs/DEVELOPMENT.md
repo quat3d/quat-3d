@@ -1354,6 +1354,11 @@ python3 tools/modal/gpu_tests.py --branch feat/x             # run Gpu* on an L4
 python3 tools/modal/gpu_tests.py --run-id <id> --filter 'GpuGi*' --timeout 300
 ```
 
+**Which GPU.** Tests run on the default L4, the cheapest GPU that runs
+the suite. Profiling and timing runs (`profile_capture`, GI timings) use
+`--gpu A10G`. It is Ampere, like the owner's RTX 3070, so its numbers can be
+compared with theirs.
+
 Without `--bundle`, `--run-id` or `--branch`, the runner uses master's newest
 bundle. It prints `nvidia-smi`, `vulkaninfo --summary`, the gtest output and
 a summary, and exits non-zero when a test fails or the run times out.
@@ -1365,7 +1370,8 @@ L4 $0.80/h). It refuses to start if spend plus the worst case would exceed
 `--budget-usd` (default 25). The worst case is GPU, 4 CPU cores and 8 GiB
 billed for the whole `--timeout` (default 600 s, 60–3600) plus 180 s for
 start-up. The report is pre-credit and lags a few minutes. Any GPU other
-than L4 needs `--allow-gpu`. The app is ephemeral (`app.run()`), with one
+than L4, A10G or L40S needs `--allow-gpu`. The estimate is priced for the
+chosen GPU from the rates table. The app is ephemeral (`app.run()`), with one
 single-use container, no retries, no deploy, no warm containers, schedules
 or volumes. After the run, the runner checks that `modal app list` shows
 nothing still running. `tests/scripts/modal_gpu_guard_test.py` (ctest

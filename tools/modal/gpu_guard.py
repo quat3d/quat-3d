@@ -13,6 +13,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 
 DEFAULT_GPU = "L4"
+# GPUs that run without --allow-gpu: L4 for tests; A10G (Ampere, like the
+# owner's RTX 3070) for profiling and timing runs whose numbers must compare.
+ALLOWED_GPUS = ("L4", "A10G", "L40S")
 DEFAULT_TIMEOUT_S = 600
 MIN_TIMEOUT_S = 60
 MAX_TIMEOUT_S = 3600
@@ -53,9 +56,10 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     src.add_argument("--bundle", help="local gpu-tests.tar (scripts/pack-gpu-tests.sh)")
     src.add_argument("--run-id", type=int, help="CI run whose linux-gpu-tests artifact to use")
     src.add_argument("--branch", help="newest linux-gpu-tests artifact of this branch")
-    p.add_argument("--gpu", default=DEFAULT_GPU, help="Modal GPU type (default L4)")
+    p.add_argument("--gpu", default=DEFAULT_GPU,
+                   help="Modal GPU type: L4 (default, tests), A10G (profiling), L40S")
     p.add_argument("--allow-gpu", action="store_true",
-                   help="required for any GPU other than L4")
+                   help="required for any GPU other than L4, A10G or L40S")
     p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S,
                    help=f"function timeout in seconds ({MIN_TIMEOUT_S}-{MAX_TIMEOUT_S})")
     p.add_argument("--budget-usd", type=Decimal, default=DEFAULT_BUDGET_USD,
@@ -74,10 +78,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
 def validate_args(args: argparse.Namespace) -> None:
     gpu = args.gpu.upper()
-    if gpu.split(":")[0] != DEFAULT_GPU and not args.allow_gpu:
-        raise GuardError(f"--gpu {args.gpu}: only {DEFAULT_GPU} runs without --allow-gpu")
     if ":" in gpu:
         raise GuardError(f"--gpu {args.gpu}: one GPU per run (no ':<count>')")
+    if gpu not in ALLOWED_GPUS and not args.allow_gpu:
+        raise GuardError(f"--gpu {args.gpu}: only {', '.join(ALLOWED_GPUS)} run "
+                         "without --allow-gpu")
+    args.gpu = gpu
     if not MIN_TIMEOUT_S <= args.timeout <= MAX_TIMEOUT_S:
         raise GuardError(
             f"--timeout {args.timeout}: must be {MIN_TIMEOUT_S}-{MAX_TIMEOUT_S} seconds")

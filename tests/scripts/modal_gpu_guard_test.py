@@ -24,6 +24,7 @@ SPEC.loader.exec_module(guard)
 
 RATES_JSON = {
     "gpu_hour_cost_l4": "0.80000",
+    "gpu_hour_cost_a10g": "1.10000",
     "gpu_hour_cost_a100_80gb": "2.50000",
     "cpu_hour_cost": "0.04730",
     "mem_gib_hour_cost": "0.00800",
@@ -40,11 +41,13 @@ class Args(unittest.TestCase):
         self.assertFalse(a.no_validation)
 
     def test_other_gpu_needs_explicit_flag(self):
-        with self.assertRaises(guard.GuardError):
-            guard.parse_args(["--gpu", "H100"])
+        for gpu in ("H100", "A100-80GB", "T4"):
+            with self.assertRaises(guard.GuardError, msg=gpu):
+                guard.parse_args(["--gpu", gpu])
         self.assertEqual(guard.parse_args(["--gpu", "H100", "--allow-gpu"]).gpu, "H100")
-        # Case does not slip past the check.
-        self.assertEqual(guard.parse_args(["--gpu", "l4"]).gpu, "l4")
+        # The allowlist: L4 for tests, A10G for profiling, L40S; case-insensitive.
+        for gpu in ("L4", "A10G", "L40S", "a10g"):
+            self.assertEqual(guard.parse_args(["--gpu", gpu]).gpu, gpu.upper())
 
     def test_one_gpu_only(self):
         with self.assertRaises(guard.GuardError):
@@ -73,6 +76,11 @@ class Args(unittest.TestCase):
 
 
 class Cost(unittest.TestCase):
+    def test_rates_are_per_gpu(self):
+        l4 = guard.estimate_usd(guard.rates_for("L4", RATES_JSON), 600, 4.0, 8)
+        a10g = guard.estimate_usd(guard.rates_for("A10G", RATES_JSON), 600, 4.0, 8)
+        self.assertGreater(a10g, l4)
+
     def test_rates_from_report(self):
         r = guard.rates_for("L4", RATES_JSON)
         self.assertEqual(r.gpu_hour, Decimal("0.80000"))
