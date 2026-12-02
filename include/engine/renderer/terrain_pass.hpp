@@ -32,6 +32,7 @@
 // (R12): the patches selected for the shadow-caster volume at the camera's
 // LOD, drawn by terrain_shadow.slang inside every cascade.
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -235,7 +236,9 @@ private:
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       layout_;
+    std::array<std::uint32_t, 9>   tile_slots_{}; // reflected bindings (terrain_detail::TileSlot)
     rhi::ManagedPipeline           pipeline_;
+    std::uint32_t                  draw_set_ = 1; // the CDLOD block's set in terrain.slang
     rhi::Sampler                   sampler_;
     // 1x1 RGBA8 "no paint, full grass" for tiles without edits.
     rhi::GpuImage                  default_paint_;
@@ -313,6 +316,7 @@ private:
                                      const glm::vec3& anchor, const glm::mat4* shadow_cull);
 
     rhi::ManagedPipeline   shadow_pipeline_;     // terrain_shadow.slang, depth only
+    std::uint32_t          shadow_draw_set_ = 0; // the CDLOD block's set in terrain_shadow.slang
     rhi::ManagedPipeline   pick_pipeline_;       // terrain.slang pick_main, created on the first pick
     rhi::PipelineCache*      cache_ = nullptr;          // non-owning (ensure_pick_pipeline)
     const rhi::LoadedShader* terrain_shader_ = nullptr; // cache-owned

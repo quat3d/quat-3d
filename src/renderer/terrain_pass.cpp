@@ -43,21 +43,16 @@ TerrainPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.db_fns_ = rhi::DescriptorBufferFunctions::load(device.handle());
     if (!out.db_fns_.valid()) return fail("terrain pass: descriptor buffer functions unavailable");
 
-    using rhi::DescriptorBinding;
-    // terrain.slang's bindings: heightmap, clamp sampler, edit paint (G19),
-    // attributes, material constants, the three layer arrays, wrap sampler.
-    const std::array<DescriptorBinding, 9> bindings{{
-        {0, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
-        {0, 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kStages},
-        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
-        {0, 3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
-        {0, 4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kStages},
-        {0, 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
-        {0, 6, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
-        {0, 7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kStages},
-        {0, 8, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kStages},
-    }};
-    auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, bindings);
+    auto shader = cache.load(cooked_shader_dir + "/terrain.spv");
+    if (!shader) return std::unexpected(shader.error());
+    auto bindings =
+        rhi::reflected_bindings((*shader)->reflection, terrain_detail::kTileResources, kStages);
+    if (!bindings) return fail("terrain pass: " + bindings.error().message);
+    static_assert(std::tuple_size_v<decltype(out.tile_slots_)> == terrain_detail::t_count);
+    for (std::size_t i = 0; i < terrain_detail::t_count; ++i) {
+        out.tile_slots_[i] = (*bindings)[i].binding;
+    }
+    auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, *bindings);
     if (!layout) return std::unexpected(layout.error());
     out.layout_ = std::move(*layout);
 
@@ -545,7 +540,7 @@ void TerrainPass::add_to_graph(rhi::RenderGraph& graph, const renderer::GBufferT
 
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_.handle());
             for (const auto& [bucket, set] : buckets_) {
-                cdlod_.bind(cmd, pipeline_.layout(), *set);
+                cdlod_.bind(cmd, pipeline_.layout(), draw_set_, set);
                 TerrainDrawPush push = base;
                 push.draw = glm::uvec4(cdlod_view_camera, bucket, 0U, 0U);
                 vkCmdPushConstants(cmd, pipeline_.layout(), kStages, 0, sizeof(push), &push);
