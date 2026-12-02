@@ -477,6 +477,11 @@ std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     if (supported_core.samplerAnisotropy == VK_TRUE) {
         dev.max_sampler_anisotropy_ = candidate.properties.limits.maxSamplerAnisotropy;
     }
+    // Decals (R24.1) index an array of sampled images by a workgroup-uniform
+    // slot; offered by every desktop driver, lavapipe and MoltenVK.
+    core_features.shaderSampledImageArrayDynamicIndexing =
+        supported_core.shaderSampledImageArrayDynamicIndexing;
+    dev.dynamic_image_indexing_ = supported_core.shaderSampledImageArrayDynamicIndexing == VK_TRUE;
     core_features.independentBlend = supported_core.independentBlend;
     dev.independent_blend_ = supported_core.independentBlend == VK_TRUE;
     // GPU-driven draws (R6 / R9.4 instance culling): indirect commands with a
@@ -759,6 +764,7 @@ Device& Device::operator=(Device&& other) noexcept {
         independent_blend_       = other.independent_blend_;
         indirect_caps_           = other.indirect_caps_;
         non_uniform_image_indexing_ = other.non_uniform_image_indexing_;
+        dynamic_image_indexing_  = other.dynamic_image_indexing_;
         simulated_indirect_      = other.simulated_indirect_;
         simulate_indirect_       = other.simulate_indirect_;
         texture_caps_            = other.texture_caps_;

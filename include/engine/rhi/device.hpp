@@ -121,6 +121,10 @@ public:
     };
     // shaderSampledImageArrayNonUniformIndexing (enabled whenever offered).
     [[nodiscard]] bool non_uniform_image_indexing() const { return non_uniform_image_indexing_; }
+    // shaderSampledImageArrayDynamicIndexing (enabled whenever offered):
+    // arrays of sampled images indexed by a dynamically uniform value (R24.1
+    // decals index theirs by a workgroup-uniform slot).
+    [[nodiscard]] bool dynamic_image_indexing() const { return dynamic_image_indexing_; }
     [[nodiscard]] IndirectCaps indirect_caps() const {
         if (!simulate_indirect_) return indirect_caps_;
         return {indirect_caps_.first_instance && simulated_indirect_.first_instance,
@@ -229,6 +233,7 @@ private:
     bool                     independent_blend_ = false;
     IndirectCaps             indirect_caps_{};
     bool                     non_uniform_image_indexing_ = false;
+    bool                     dynamic_image_indexing_ = false;
     IndirectCaps             simulated_indirect_{};
     bool                     simulate_indirect_ = false;
     TextureCaps              texture_caps_{};

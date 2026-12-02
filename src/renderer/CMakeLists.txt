@@ -76,6 +76,8 @@ add_library(engine_renderer STATIC
     standing_water.cpp
     weather_gbuffer_pass.cpp
     decal.cpp
+    decal_pass.cpp
+    decal_textures.cpp
     terrain_pass.cpp
     terrain_pass_material.cpp
     terrain_textures.cpp
