@@ -47,8 +47,8 @@
       "b": "sky",
       "metric": "lab_b",
       "op": ">=",
-      "by": 15,
-      "note": "sun-lit tops are warm against the blue sky (25 b* on master)"
+      "by": 40,
+      "note": "Sun-lit tops are warm against the blue sky (59.3 b* on 046eeba8, 25 on master). The sky sits at b* -20.7, so neutral white tops would score 20.7: 40 rejects them by itself (#316 look-target review)."
     },
     {
       "a": "sky",

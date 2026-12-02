@@ -298,7 +298,8 @@ class SpeckleCalibration(unittest.TestCase):
     """#310: the speckle metric separates the near cloud of terrain-materials
     at master daa7bfbe (speckled) from 1be5dab8 (before clouds v2), cropped
     from the published PNGs to the target's cloud_specks rect, and the
-    committed band passes today's render but not a worse one."""
+    committed band (#310 fixed by #316) passes the clean render and fails
+    master's specks with room to spare."""
 
     DATA = ROOT / "tests" / "scripts" / "data"
 
@@ -312,12 +313,12 @@ class SpeckleCalibration(unittest.TestCase):
         self.assertLess(clean, 0.0005)
         self.assertGreater(speckled, 20 * max(clean, 1e-4))
 
-    def test_committed_band_holds_today_and_catches_worse(self):
+    def test_committed_band_passes_clean_clouds_and_catches_specks(self):
         doc = json.loads((ROOT / "tests/looks/terrain-materials.json").read_text(encoding="utf-8"))
         band = doc["regions"]["cloud_specks"]["speckle"]["max"]
-        speckled = self.speckle("daa7bfbe")
-        self.assertLessEqual(speckled, band)
-        self.assertLess(band, speckled * 1.25)      # a third more specks fails
+        speckled, clean = self.speckle("daa7bfbe"), self.speckle("1be5dab8")
+        self.assertLessEqual(clean, band)
+        self.assertLess(band, speckled / 5)         # a fifth of #310's specks fails
         self.assertEqual(doc["regions"]["cloud_specks"]["rect"], [0.52, 0, 1, 0.45])
 
 

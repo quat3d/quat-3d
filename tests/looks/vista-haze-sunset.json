@@ -48,11 +48,11 @@
       "colour": {"lab": [65.08, 6.4, 20.18], "max_delta_e": 4.0}
     },
     "cloud_specks": {
-      "rect": [0.69, 0, 1, 0.25],
-      "note": "#310's dark specks on the near cloud's shaded side, cloud pixels only",
+      "rect": [0.375, 0.2, 0.575, 0.3],
+      "note": "#310's dark specks, on the big sunlit cloud's lower body. Re-rected by #316: its clouds moved, and the old rect [0.69, 0, 1, 0.25] took in blue-sky-to-cloud edges (0.0086 there, all edges).",
       "speckle": {
-        "max": 0.0194,
-        "note": "#310 still open: master reads 0.0168, a render without the specks 0.0000 (1be5dab8); set max 0.002 when #310 is fixed"
+        "max": 0.002,
+        "note": "#310 fixed by #316: 046eeba8 reads 0.0000 here, master daa7bfbe 0.0015 (its clouds lay elsewhere; 0.0168 in the old rect); 0.5 % injected specks 3-8 levels deep read 0.0035, so this max catches them."
       },
       "flip_p99": {
         "max": 0.05,
