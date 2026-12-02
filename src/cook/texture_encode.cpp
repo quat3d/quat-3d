@@ -222,8 +222,15 @@ encode_image_ktx2(std::span<const std::byte> rgba, std::uint32_t width, std::uin
     ktxBasisParams params{};
     params.structSize = sizeof(params);
     params.uastc = codec == BasisCodec::uastc ? KTX_TRUE : KTX_FALSE;
-    params.threadCount =
-        options.threads != 0 ? options.threads : std::max(std::thread::hardware_concurrency(), 1U);
+    // Basis Universal's UASTC RDO splits each slice into min(4, pool threads)
+    // chunks (basisu_comp.cpp, uastc_rdo call), so a pool of fewer than four
+    // threads changes the encoded bytes; libktx's uastcRDONoMultithreading
+    // cannot turn the split off (it sets a different field). Never going
+    // below four keeps a cook identical on every machine and thread setting.
+    constexpr std::uint32_t k_min_pool_threads = 4;
+    const std::uint32_t requested =
+        options.threads != 0 ? options.threads : std::thread::hardware_concurrency();
+    params.threadCount = std::max(requested, k_min_pool_threads);
     params.compressionLevel = KTX_ETC1S_DEFAULT_COMPRESSION_LEVEL;
     params.qualityLevel = std::clamp(options.etc1s_quality, 1U, 255U);
     params.uastcFlags = std::min(options.uastc_level, 4U);
