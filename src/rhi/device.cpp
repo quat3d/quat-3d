@@ -17,6 +17,7 @@
 #include "engine/core/env.hpp"
 #include "engine/core/log.hpp"
 #include "engine/rhi/driver_info.hpp"
+#include "set_layout_registry.hpp"
 
 namespace engine::rhi {
 
@@ -305,6 +306,7 @@ constexpr std::uint32_t k_vendor_apple = 0x106B;
 
 std::expected<Device, core::Error> Device::create(const CreateInfo& info) {
     Device dev;
+    dev.set_layout_registry_ = std::make_shared<detail::SetLayoutRegistry>();
 
     const bool want_validation = info.enable_validation && validation_layer_available();
 
@@ -743,6 +745,7 @@ Device& Device::operator=(Device&& other) noexcept {
         instance_        = std::exchange(other.instance_, VK_NULL_HANDLE);
         debug_messenger_ = std::exchange(other.debug_messenger_, VK_NULL_HANDLE);
         debug_message_fn_ = std::move(other.debug_message_fn_);
+        set_layout_registry_ = std::move(other.set_layout_registry_);
         surface_         = std::exchange(other.surface_, VK_NULL_HANDLE);
         create_surface_  = std::exchange(other.create_surface_, CreateSurfaceFn{});
         physical_device_ = std::exchange(other.physical_device_, VK_NULL_HANDLE);

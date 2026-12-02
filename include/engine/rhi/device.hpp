@@ -16,6 +16,10 @@
 
 namespace engine::rhi {
 
+namespace detail {
+class SetLayoutRegistry;
+}
+
 // Which descriptor model the device was created with. ext_descriptor_buffer is
 // the engine's mandated model (CLAUDE.md). classic_sets exists only as the
 // ENGINE_DESCRIPTOR_SETS_FALLBACK compatibility path for drivers that do not
@@ -143,6 +147,14 @@ public:
         return descriptor_backend_ == DescriptorBackend::ext_descriptor_buffer;
     }
 
+    // The bindings of every live DescriptorSetLayout created on this device
+    // (rhi-internal; pipeline creation checks set layouts against the
+    // shaders with it, #435). Null only for a default-constructed or
+    // moved-from Device.
+    [[nodiscard]] const std::shared_ptr<detail::SetLayoutRegistry>& set_layout_registry() const {
+        return set_layout_registry_;
+    }
+
     // Checks that shader storage images with these declared formats (see
     // LoadedShader::storage_image_formats) can be used on this device: each
     // format must support VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT with optimal
@@ -247,6 +259,7 @@ private:
     // instance's pNext-chained messenger, used until vkDestroyInstance
     // returns) hold its address as user data, which must survive moves.
     std::unique_ptr<DebugMessageFn> debug_message_fn_;
+    std::shared_ptr<detail::SetLayoutRegistry> set_layout_registry_;
 };
 
 } // namespace engine::rhi

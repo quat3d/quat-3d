@@ -87,4 +87,37 @@ check_reflection_compatible(const ShaderReflection& baseline, const ShaderReflec
 // malformed module yields an empty list (vkCreateShaderModule rejects it).
 [[nodiscard]] std::vector<VkFormat> spirv_storage_image_formats(std::span<const std::uint32_t> spirv);
 
+// The descriptors one entry point of a SPIR-V module statically uses, read
+// from the module itself (spirv_interface.cpp): from SPIR-V 1.4 an
+// OpEntryPoint lists every global variable its call tree references, so this
+// is exact per entry point. Slang's JSON reflection is not (it lists every
+// global for every entry point, and nothing inside a ParameterBlock). Each
+// resource carries its set, binding, descriptor type, array size (0 for a
+// runtime-sized array), the entry point's stage and the variable's name.
+struct EntryPointResources {
+    std::string                    name;
+    VkShaderStageFlagBits          stage = VK_SHADER_STAGE_VERTEX_BIT;
+    std::vector<DescriptorBinding> resources;
+};
+
+// One EntryPointResources per OpEntryPoint. A module older than SPIR-V 1.4
+// lists only its Input/Output variables in OpEntryPoint, so every entry point
+// is reported as using every descriptor the module declares. The error names
+// the malformed instruction or the unsupported resource type.
+[[nodiscard]] std::expected<std::vector<EntryPointResources>, core::Error>
+spirv_entry_point_resources(std::span<const std::uint32_t> spirv);
+
+// Checks a pipeline layout against what an entry point uses (#435): each
+// used resource must be in `set_layouts[set]` (the bindings of the pipeline
+// layout's set `set`) at its binding, with the same descriptor type,
+// at least its array size, and visible to the entry point's stage. Bindings
+// the entry point does not use are allowed. The error names the shader
+// parameter, its set and binding, and the mismatch.
+[[nodiscard]] std::expected<void, core::Error>
+check_set_layouts(std::span<const std::span<const DescriptorBinding>> set_layouts,
+                  const EntryPointResources& entry);
+
+// A descriptor type for messages ("storage buffer", "sampled image", ...).
+[[nodiscard]] std::string_view descriptor_type_name(VkDescriptorType type);
+
 } // namespace engine::rhi

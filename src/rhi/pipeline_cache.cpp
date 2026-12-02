@@ -12,6 +12,7 @@
 #include "engine/core/log.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/rhi/device.hpp"
+#include "pipeline_layout_check.hpp"
 
 namespace engine::rhi {
 
@@ -118,6 +119,34 @@ struct PipelineSlot {
 
 } // namespace detail
 
+namespace {
+
+// Whether the pipeline in `slot` would still fit its set layouts with the
+// shader `key` replaced by `fresh` (#435): the same check pipeline creation
+// runs, made before the reload commits to the new module.
+[[nodiscard]] std::expected<void, core::Error>
+check_slot_layouts(const Device& device, const detail::PipelineSlot& slot, const std::string& key,
+                   const LoadedShader& fresh) {
+    if (slot.is_compute) {
+        return check_pipeline_layout(device, slot.set_layouts, fresh, slot.entry_a,
+                                     VK_SHADER_STAGE_COMPUTE_BIT);
+    }
+    if (slot.vertex_path == key) {
+        if (auto ok = check_pipeline_layout(device, slot.set_layouts, fresh, slot.entry_a,
+                                            VK_SHADER_STAGE_VERTEX_BIT);
+            !ok) {
+            return ok;
+        }
+    }
+    if (slot.fragment_path == key) {
+        return check_pipeline_layout(device, slot.set_layouts, fresh, slot.entry_b,
+                                     VK_SHADER_STAGE_FRAGMENT_BIT);
+    }
+    return {};
+}
+
+} // namespace
+
 // ---------------------------------------------------------------------------
 // ManagedPipeline
 // ---------------------------------------------------------------------------
@@ -151,6 +180,8 @@ PipelineCache::read_shader(const std::string& key, ShaderLoadOptions options) co
         if (!strict) return fail(strict.error().message + " (" + key + ")");
         *words = std::move(*strict);
     }
+    auto entry_resources = spirv_entry_point_resources(*words);
+    if (!entry_resources) return fail(entry_resources.error().message + " (" + key + ")");
     const std::string reflection_path = reflection_path_for(key);
     auto reflection_text = read_text(reflection_path);
     if (!reflection_text) return std::unexpected(reflection_text.error());
@@ -171,6 +202,7 @@ PipelineCache::read_shader(const std::string& key, ShaderLoadOptions options) co
     }
     out.reflection = std::move(*reflection);
     out.storage_image_formats = spirv_storage_image_formats(*words);
+    out.entry_resources = std::move(*entry_resources);
     out.path = key;
     out.strict_float = options.strict_float;
     return out;
@@ -372,6 +404,14 @@ PipelineCache::reload(const std::string& spv_path) {
                                     ok.error().message);
         }
     }
+    if (device_ptr_ != nullptr) {
+        for (std::size_t i = 0; i < live.size(); ++i) {
+            if (auto ok = check_slot_layouts(*device_ptr_, *live[i], key, *fresh); !ok) {
+                report.errors.push_back("pipeline " + std::to_string(i + 1) + ": " +
+                                        ok.error().message + " (restart to apply it)");
+            }
+        }
+    }
     // The A10 check (storage images need a declared, device-supported
     // format) belongs to the same all-or-nothing decision: a shader that
     // fails it must not replace the running one.
@@ -396,6 +436,7 @@ PipelineCache::reload(const std::string& spv_path) {
     entry->second.module = fresh->module;
     entry->second.reflection = std::move(fresh->reflection);
     entry->second.storage_image_formats = std::move(fresh->storage_image_formats);
+    entry->second.entry_resources = std::move(fresh->entry_resources);
 
     for (std::size_t i = 0; i < live.size(); ++i) {
         if (auto r = rebuild(*live[i]); !r) {

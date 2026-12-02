@@ -34,6 +34,10 @@ struct LoadedShader {
     // pipeline creation checks the device supports them (Device::
     // check_storage_image_formats).
     std::vector<VkFormat> storage_image_formats;
+    // The descriptors each entry point uses, from the SPIR-V
+    // (spirv_entry_point_resources); pipeline creation checks the set
+    // layouts against them (#435).
+    std::vector<EntryPointResources> entry_resources;
     std::string           path; // normalised .spv path (the cache key); empty if not cached
     bool                  strict_float = false; // loaded with ShaderLoadOptions::strict_float
 };
