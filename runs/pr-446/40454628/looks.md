@@ -939,7 +939,7 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | `reference.flip_p99` | 0.0158 | <= 0.1200 | ok |
 | `global.mean_luma` | 144.79 | [140.58, 149.00] | ok |
 | `global.median_luma` | 129.79 | [125.70, 133.88] | ok |
-| `global.p5_luma` | 88.32 | [85.77, 90.87] | ok |
+| `global.p5_luma` | 88.34 | [85.77, 90.87] | ok |
 | `global.p95_luma` | 228.63 | [222.57, 234.69] | ok |
 | `global.clipped` | 0.0000 | [-0.0060, 0.0060] | ok |
 | `global.crushed` | 0.0000 | [-0.0060, 0.0060] | ok |
@@ -948,21 +948,21 @@ Each capture against `tests/looks/<scene>.json` (`scripts/look_targets.py`; bles
 | `global.noise` | 3.15 | [2.56, 3.74] | ok |
 | `regions.sky.mean_luma` | 93.57 | [88.75, 98.37] | ok |
 | `regions.sky.chroma` | 32.63 | [29.39, 35.87] | ok |
-| `regions.sky.colour_delta_e` | 0.0043 | [0.0000, 3.00] | ok |
+| `regions.sky.colour_delta_e` | 0.0032 | [0.0000, 3.00] | ok |
 | `regions.sky.hue` | 275.41 | [255.00, 285.00] | ok |
 | `regions.far_range.mean_luma` | 100.01 | [95.92, 104.10] | ok |
 | `regions.far_range.chroma` | 11.02 | [8.93, 13.11] | ok |
-| `regions.far_range.colour_delta_e` | 0.0097 | [0.0000, 4.00] | ok |
+| `regions.far_range.colour_delta_e` | 0.0093 | [0.0000, 4.00] | ok |
 | `regions.far_range.hue` | 278.59 | [255.00, 290.00] | ok |
 | `regions.valley_floor.mean_luma` | 123.27 | [117.88, 128.66] | ok |
 | `regions.valley_floor.chroma` | 38.68 | [34.72, 42.64] | ok |
-| `regions.valley_floor.colour_delta_e` | 0.0019 | [0.0000, 3.00] | ok |
+| `regions.valley_floor.colour_delta_e` | 0.0035 | [0.0000, 3.00] | ok |
 | `regions.valley_floor.hue` | 97.81 | [85.00, 110.00] | ok |
 | `regions.near_cloud.mean_luma` | 201.34 | [195.60, 207.08] | ok |
 | `regions.near_cloud.chroma` | 3.81 | [2.21, 5.41] | ok |
-| `regions.near_cloud.colour_delta_e` | 0.0037 | [0.0000, 4.00] | ok |
+| `regions.near_cloud.colour_delta_e` | 0.0049 | [0.0000, 4.00] | ok |
 | `regions.cloud_specks.speckle` | 0.0000 | <= 0.0020 | ok |
-| `regions.cloud_specks.flip_p99` | 0.0154 | <= 0.0500 | ok |
+| `regions.cloud_specks.flip_p99` | 0.0153 | <= 0.0500 | ok |
 | `relations[0] (far_range - valley_floor lab_b)` | -48.14 | <= -30.00 | ok |
 
 </details>
