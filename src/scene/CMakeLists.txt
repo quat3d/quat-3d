@@ -31,6 +31,8 @@ add_library(engine_scene STATIC
     scene_io.cpp
     scene_io_refs.cpp
     scene_references.cpp
+    scene_query.cpp
+    scene_query_parse.cpp
     skeleton_pose.cpp
     component_json.cpp
     component_json_common.cpp

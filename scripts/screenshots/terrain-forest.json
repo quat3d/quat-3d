@@ -1,0 +1,22 @@
+{
+  "order": 2700,
+  "frames": 30,
+  "timeout": 900,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_WINDOW_SIZE": "960x540",
+    "QUAT_SCENE": "assets/scenes/terrain_forest.json"
+  },
+  "caption": "Fir forest on forest-floor terrain (R26.1 + hashed alpha foliage R26.3)",
+  "assets": "assets/showcase/cinematic/assets.json",
+  "shard": 2,
+  "notes": [
+    "Layered terrain material (R26): a meadow valley under scree, rock and",
+    "snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,",
+    "side-lit by a low sun; and a fir forest on forest-floor ground (hashed alpha",
+    "foliage, R26.3). The texture sets come from assets/terrain/layers.json",
+    "(untextured layers fall back to their tinted colour)."
+  ]
+}

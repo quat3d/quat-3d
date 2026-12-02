@@ -196,6 +196,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `engine_call` | any | Calls game-module methods (listed by `engine_methods`) and newer engine methods |
 | `scene_components` | `scene.components` | Component types and whether they can be added |
 | `scene_list` / `scene_get` | `scene.list` / `scene.get` | Find entities; read one in full |
+| `scene_query` | `scene.query` | Find entities by component set, field predicates (`and`/`or`/`not`) and position (`near`, `box`), sorted and paged |
 | `animation_pose` | `animation.pose` | A skinned model's current joint transforms (world or parent-relative) |
 | `scene_create` / `scene_update` | `scene.create` / `scene.update` | Create; rename / merge-update components |
 | `scene_remove_components` | `scene.remove_components` | Remove components |
@@ -231,6 +232,7 @@ Windows the command ends in `quat-mcp.exe`.
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |
 | `nav_bake` | `nav.bake` | Bake the navmesh for NPC agents |
 | `debug_log` | `debug.log` | Engine log tail (levels, categories, Vulkan validation), incremental via a cursor |
+| `debug_last_crash` | — (reads `<project>/logs/crashes/`) | The last engine crash: signal or exception, faulting stack, build and last log lines; works while the engine is down |
 | `debug_stats` | `debug.stats` | Frame times, draws, entities, physics bodies, nav agents, memory, clock, log error counts |
 | `debug_pause` / `debug_resume` | `debug.pause` / `debug.resume` | Freeze / resume the simulation (rendering continues) |
 | `debug_step` | `debug.step` | Advance N simulation frames of a fixed dt, reply when done |

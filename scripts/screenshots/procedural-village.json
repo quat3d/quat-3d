@@ -1,0 +1,10 @@
+{
+  "order": 3100,
+  "frames": 24,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_DEMO": "village"
+  },
+  "caption": "Runtime geometry (R23.2): swept garden wall, straight-skeleton gable / hip / spire roofs, extruded walls, seeded stones",
+  "shard": 1
+}

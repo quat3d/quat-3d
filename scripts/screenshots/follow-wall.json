@@ -1,0 +1,22 @@
+{
+  "order": 3800,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_SCENE": "assets/scenes/follow_wall.json"
+  },
+  "caption": "Third-person follow rig (G15.2): its desired spot is behind the wall, so collision pulls it in over the player's shoulder",
+  "checks": [
+    {
+      "args": "--min-ground-luma 40",
+      "why": "The camera is in front of the dark wall (G15.2): the lit ground fills the bottom of the frame; behind the wall it would be near black."
+    }
+  ],
+  "notes": [
+    "G15.2: the follow rig's desired spot (9 m behind the player) is behind a",
+    "dark wall; the sphere cast pulls the camera in front of it, over the",
+    "player's shoulder. Without collision the frame would be the wall."
+  ]
+}

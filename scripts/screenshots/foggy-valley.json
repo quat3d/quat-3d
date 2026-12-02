@@ -1,0 +1,16 @@
+{
+  "order": 2000,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_DEMO": "mountain",
+    "QUAT_WEATHER": "valley_fog",
+    "QUAT_TIME": "2026-06-21T07:10:00+02:00",
+    "QUAT_LATLON": "48.8566,2.3522",
+    "QUAT_TIME_SCALE": "0"
+  },
+  "caption": "Volumetric fog: a foggy valley in the mountain scene at sunrise",
+  "notes": [
+    "R13.3: radiation fog filling the valley of the mountain scene at sunrise."
+  ]
+}
