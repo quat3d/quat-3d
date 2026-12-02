@@ -513,7 +513,7 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Real-GPU access (2026-12-02)
 
-- **Serverless GPU containers are often compute-only.** Modal runs gVisor, whose nvproxy passes through only the compute and utility driver capabilities. The NVIDIA Vulkan ICD is mounted, yet `vkCreateInstance` fails and only llvmpipe enumerates. Users can't change this. → Before buying GPU time anywhere, run a ~20 s `vulkaninfo --summary` probe. For Vulkan graphics, use a full VM, a runc container with graphics capability, or a self-hosted runner. (From a cloud session, the Modal client also needs `modal[api-proxy-support]` to get through HTTPS_PROXY.)
+- **"Could not get vkCreateInstance via vk_icdGetInstanceProcAddr" for libGLX_nvidia means missing user-space libraries, not a blocked GPU.** The first Modal probe blamed gVisor and stopped. The owner pushed back, and a second probe with `libglvnd0 libgl1 libglx0 libegl1 libgles2` got NVIDIA Vulkan 1.4 on an L4. → Before calling a platform incapable, rule out the cheap explanation (missing libraries, `ldd ... | grep "not found"`) and check the vendor's own claims. From a cloud session, the Modal client also needs `modal[api-proxy-support]` for HTTPS_PROXY. Debian's libgl1 pulls in Mesa's llvmpipe as a second device: pick the device by vendorID.
 
 ## Releases, packaging and macOS
 
