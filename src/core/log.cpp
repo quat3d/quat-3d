@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 
+#include "engine/core/crash_report.hpp"
 #include "engine/core/stderr_capture.hpp"
 
 namespace engine::core {
@@ -74,6 +75,10 @@ LogRing::LogRing(std::size_t capacity)
 }
 
 std::uint64_t LogRing::push(LogLevel level, std::string_view category, std::string_view message) {
+    // The process log also feeds the crash tail a crash report ends with.
+    if (this == &log_ring()) {
+        crash_tail_note(category, level == LogLevel::info ? std::string_view() : to_string(level), message);
+    }
     LogLine line;
     line.level = level;
     line.category = std::string(clip_utf8(category, 64));

@@ -24,6 +24,7 @@ param_groups! {
     authoring,
     behavior,
     camera,
+    crash,
     debug,
     editor,
     geometry,
