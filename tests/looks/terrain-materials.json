@@ -1,0 +1,34 @@
+{
+  "scene": "terrain-materials",
+  "reference": {
+    "run": "runs/pr-316/046eeba8",
+    "sha256": "261f13670188ca0dd783fed1ec5dcbd384407008649ac89c09bfa96e0fe44da8",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 137.73, "tol": 6.82},
+    "median_luma": {"value": 142.86, "tol": 6.92},
+    "p5_luma": {"value": 48.15, "tol": 4.0},
+    "p95_luma": {"value": 216.42, "tol": 10.7},
+    "clipped": {"value": 0.0, "tol": 0.01},
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.1897, "tol": 0.0199},
+    "chroma": {"value": 17.79, "tol": 2.24},
+    "noise": {"value": 4.8994, "tol": 1.34}
+  },
+  "regions": {
+    "cloud_specks": {
+      "rect": [0.52, 0, 1, 0.45],
+      "note": "#310's dark specks on the near cloud's shaded side, cloud pixels only",
+      "speckle": {
+        "max": 0.002,
+        "note": "#310 fixed by #316: 046eeba8 reads 0.0000 here, master daa7bfbe 0.0152; 0.5 % injected specks 3-8 levels deep read 0.0046, so this max catches them."
+      },
+      "flip_p99": {
+        "max": 0.05,
+        "note": "a speck change shows here before the global FLIP (#310 vs despeckled: 0.059)"
+      }
+    }
+  }
+}

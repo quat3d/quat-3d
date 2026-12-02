@@ -19,7 +19,9 @@ drive directly to build and debug worlds from a prompt.
 ## Screenshots
 
 Real engine output, rendered headless on a software Vulkan driver (lavapipe) by
-the CI screenshot pipeline.
+the CI screenshot pipeline. Every CI scene is also checked against its look
+target (`tests/looks/`: exposure, colours, named regions and a FLIP budget
+against a blessed reference), so a drifting look fails CI.
 
 ![mountain forest](docs/screenshots/mountain-forest.png)
 
@@ -136,6 +138,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Node animation: one animator per model plays its clips on skins, rigid
   parts and animated nodes alike, so props parented under a bone follow it;
   LINEAR, STEP and CUBICSPLINE keys
+- Morph targets (blend shapes): faces, wing folds and other shape keys are
+  blended on the GPU before skinning, from clips' weights channels or set by
+  hand (`morph_weights` in the editor, Lua, the remote API and MCP)
 - Blending between clips, additive layers, and a state machine
 - Inertialized transitions (Gears of War style): switching clips evaluates
   only the new clip while the old pose's offset decays smoothly; crossfades
@@ -679,6 +684,12 @@ ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https
 link or a local file (such as a KayKit zip from itch.io). It checks the
 licence, validates the files, and records provenance and credits
 (`tools/quat-mcp/README.md`, "Importing assets").
+FBX packs are converted to GLB on import by `quat-cook --fbx` (units, axes,
+skins, clips and PBR materials; every approximation is reported), and a pack
+you bought can be imported under a declared commercial licence. Its files are
+then never committed; in a game package its models and their textures ship
+cooked, loose images and audio in their runtime format, and sources never
+([docs/asset-import.md](docs/asset-import.md)).
 Physics in a running game: read and set body velocities, push
 bodies with impulses and forces, change the scene's gravity, query every hit
 along a ray, overlaps and shape casts, follow a feed of contact and trigger

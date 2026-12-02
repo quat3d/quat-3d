@@ -104,8 +104,34 @@ ctest --test-dir build/release --output-on-failure
 ./build/release/engine_tests --gtest_filter='Nav.*:Ai.*'
 ./build/release/engine_tests --validation              # GPU tests under the validation layer
 ./build/release/engine_tests --require-gpu             # fail (not skip) GPU tests without a device
+./build/release/engine_tests --test-timeout=30         # per-test watchdog limit (default 300 s, 0: off)
+./build/release/engine_tests --test-progress           # name each test on stderr as it starts
 ctest --test-dir build/release -L '^gpu-smoke$'        # the GPU smoke subset pull-request CI runs
 ```
+
+**Per-test watchdog (`--test-timeout=<s>` / `QUAT_TEST_TIMEOUT`, default
+300 s).** Every test, and every set-up / tear-down step around it (global
+environments, suite fixtures, the GPU context shutdown), runs under a
+limit. A step past it ends the run: `[  HUNG    ] <Suite>.<Test> has run for
+N s`, then every thread with its stack, and exit code 124.
+- Windows: thread descriptions, and dbghelp stacks walked over a copy taken
+  while the thread was suspended, named from the PDB that `engine_tests`
+  links with `/DEBUG`.
+- Linux: name, state and kernel wait channel from `/proc`, then each
+  thread's `backtrace()`.
+- macOS: the test's stack.
+
+The dump writes to the stderr descriptor directly, so a test hung while
+holding a C runtime stream lock cannot block it. The default is about 5x the
+slowest CPU test measured on CI (`MountainScene.FileDecodesStrictly`, 63 s
+on macOS; the slowest on Windows takes 15 s). The Windows and macOS GPU steps
+set 700 s: on master the Windows lavapipe + validation step's stderr was
+silent for at most 342 s. The slowest Linux lavapipe GPU test takes 9.5 s.
+`--test-progress` / `QUAT_TEST_PROGRESS=1` prints `[ RUN      ]
+<Suite>.<Test>` to stderr as each test starts. CI sets it where
+`GTEST_BRIEF` hides GoogleTest's own lines: stdout is block-buffered in a
+pipe, so its last lines are lost when a run is killed. See
+`tests/support/test_watchdog.hpp` (#361).
 
 **GPU smoke subset (label `gpu-smoke`).** `engine_tests_gpu_smoke` runs a
 few `Gpu*` suites per area (device creation, memory, descriptor buffers, the
@@ -150,6 +176,7 @@ Test layout:
 | `tests/<module>/*_test.cpp` | Test cases (new tests go here) |
 | `tests/support/expect_ok.hpp` | `ASSERT_OK` / `EXPECT_OK` / `ASSERT_ERR` for `std::expected` results |
 | `tests/support/gpu_context.hpp` | Shared surface-less Vulkan device; start GPU tests with `QUAT_REQUIRE_GPU(ctx)` and name the suite `Gpu*` |
+| `tests/support/test_watchdog.hpp` | Per-test watchdog and progress listener (installed by `tests/test_main.cpp`); `thread_dump.hpp` lists threads and stacks |
 | `tests/support/render_readback.hpp` | GPU pass tests: `upload_mesh`, `render_to_host` (appends a read-back pass to a graph, runs it, returns the pixels), `read_rgba16f` (baked LUTs / probes) |
 | `tests/legacy/` | Wrappers around the old `run_*_self_test()` functions, removed as their bodies migrate into `tests/<module>/` |
 
@@ -255,6 +282,12 @@ control (`shader.*` methods, see [`remote-control.md`](remote-control.md#materia
   library modules cooked.
 
 ## Cooking assets
+
+FBX files are converted, not cooked: `quat-cook --fbx <in.fbx> <out.glb>
+[--report r.json] [--texture-root dir]` writes a validated GLB in metres,
++Y up, and `--fbx-inspect <in.fbx>` prints what the file holds. The output
+can then be cooked like any glTF. See [asset-import.md](asset-import.md)
+(#338).
 
 `quat-cook <input.gltf|glb> <output.gltf|glb> [options]` (target
 `quat-cook`) prepares a glTF for shipping. A `.glb` output is one binary
@@ -488,7 +521,7 @@ success).
 | `linux-tests` | — | build, every test, terrain set calibration |
 | `linux-noeditor` | — | no-editor build (`scripts/ci-build-noeditor.sh`), GPU suite on classic descriptor sets |
 | `linux-shots` | one job, after `linux-build`, only if the PR can change a frame | three shards (`SHARD=K/3`, `scripts/ci-screenshots.sh`), as soon as `linux-build` is done; each re-renders the determinism scenes it holds |
-| `linux-screenshots` | merges the shards (`scripts/ci-screenshots-merge.sh`), uploads `linux-screenshots`, runs the capture checks | same |
+| `linux-screenshots` | merges the shards (`scripts/ci-screenshots-merge.sh`), checks the look targets (`scripts/ci-look-targets.sh`, ~15 s plus the package install), uploads `linux-screenshots`, runs the capture checks | same |
 | `linux` | the required check: sums up the jobs above | same |
 
 The shards run `linux-build`'s binaries rather than compiling the game
@@ -507,9 +540,44 @@ artifacts are named per run attempt, and a shard that uploads nothing
 fails, so a re-run never merges an earlier attempt's frames. A vcpkg
 dependency change builds the ports in `linux-build`, `linux-tests` and
 `linux-noeditor` at once on the full tier: the wall clock is unchanged, the
-runner minutes triple for that run. Every Linux job that builds, tests or
-renders has the Windows and macOS timeout (180 min): a job killed by its
-timeout reads "cancelled" and silently drops a PR from the merge queue.
+runner minutes triple for that run.
+
+**Job timeouts (#360).** Each job's `timeout-minutes` is about twice its p95
+duration, measured over 160 green `push`, `merge_group` and `pull_request`
+runs (2026-12-01), with 10 min as the floor. Jobs that build the vcpkg ports
+must also fit a **cold** dependency build (a `vcpkg.json` or baseline
+change), measured from the `vcpkg archives: 0 restored, N now` log line:
+Windows 57 min (run 46433512933, configure 47), `linux-tests` 34 min (run
+46675930350, configure 24); no cold macOS run was found, estimated 45–55. A hung job then fails within
+an hour or two instead of holding a runner and a merge-queue group for
+GitHub's 3 h job limit (#323's no-editor build hung for 3 h). A timeout reads
+"cancelled" and drops the PR from the queue (#181, #272), so re-measure
+before tightening further, and raise a limit along with a job's p95 when the
+job grows. A cold dependency build must finish within the limit by itself:
+re-running a timed-out job continues from the partial binary cache its
+attempt saved (keys are per run attempt; the save steps run on
+cancellation), but only within the same run. A merge-queue run sees only
+master's cache, so a PR that changes the dependencies builds them cold
+there, and a timeout drops it from the queue every time.
+
+| Job | Median | p95 | Max | Cold vcpkg | `timeout-minutes` |
+|---|---|---|---|---|---|
+| `changes` | 0.1 | 0.3 | 0.4 | — | 10 |
+| `linux-build` (full tier: game only) | 5.1 | 14.4 | 18.7 | ~40 (est.) | 70 |
+| `linux-build` (PR: build + tests + no-editor) | 14.4 | 26.1 | 30.2 | ~50 (est.) | 70 |
+| `linux-tests` | 18.3 | 30.9 | 40.8 | 34 | 65 |
+| `linux-noeditor` | 9.8 | 26.5 | 28.9 | ~50 (est.) | 65 |
+| `linux-shots`, one of three shards | 18.1 | 36.3 | 39.4 | — | 75 |
+| `linux-shots`, single shard (PR) | 52.6 | 65.2 | 69.0 | — | 135 |
+| `linux-screenshots` | 0.2 | 0.3 | 0.7 | — | 15 |
+| `linux` | 0.1 | 0.1 | 0.1 | — | 10 |
+| `publish-screenshots` | 0.7 | 1.1 | 1.2 | — | 15 (push-race retries) |
+| `windows` | 29.4 | 55.7 | 66.7 | 57 | 115 |
+| `macos` | 14.4 | 24.8 | 29.1 | ~45–55 (est.) | 70 |
+| `rust` | 2.4 | 3.3 | 3.8 | — | 10 |
+
+Minutes, from job start to completion; "est." is the warm p95 plus the cold configure measured on Linux (24 min). Re-measure with
+`gh api repos/quat3d/quat-3d/actions/runs/<id>/jobs` over recent green runs.
 
 **macOS on pull requests.** The plan allows 5 concurrent macOS jobs,
 and every PR and merge-queue run used to need one; GitHub cancels a job
@@ -975,11 +1043,19 @@ still renders and publishes; the **`Capture checks` step of
 `tests/scripts/check_capture_test.py`): any scene that crashed, timed out,
 produced no image or failed its frame checks, any scene in
 `ci-screenshots.sh --list` without a row, and a missing results table. Only
-a scene skipped because its downloaded assets are missing passes. The frame
+a scene skipped because its downloaded assets are missing passes. A scene no
+shard reported gets a `no result` row in the merged table (unless no shard
+reported anything: the empty table fails as such), and the published
+`entry.md` names every scene without an image on a **Not rendered** line, so
+a dropped row never reads as "no change" (#355). A scene that rendered but
+used 80 % or more of its timeout passes with a `::warning` and a line in the
+job summary: raise that row's `SCENE_TIMEOUT` before it starts timing out.
+The frame
 checks (`scripts/check_capture.py`, per scene): no large exact-black
-rectangle (a NaN/Inf spreading through the HDR chain), the editor scenes
-must show the docked editor UI, and the night/dusk rows have ground-luma
-bounds.
+rectangle (a NaN/Inf spreading through the HDR chain) and the editor scenes
+must show the docked editor UI. Everything a scene must look like — its
+exposure, colours, regions and its distance from a blessed reference — is
+its look target (see "Look targets" below).
 
 Where the images land:
 
@@ -999,7 +1075,9 @@ Where the images land:
   branch grows too large, re-root it by hand — the only force-push allowed,
   on this machine-owned branch only: check out `ci-screenshots`, `git
   checkout --orphan tmp && git commit -m "Re-root ci-screenshots"`, then
-  `git push --force origin tmp:ci-screenshots`. To read them without the browser:
+  `git push --force origin tmp:ci-screenshots` (an orphan commit of the
+  current tip keeps `looks/`, the blessed look-target references; never
+  drop that folder). To read them without the browser:
   `git fetch origin ci-screenshots && git show origin/ci-screenshots:index.md`.
 
 Scenes built from downloaded CC0 assets (the `cinematic` row) need them
@@ -1014,6 +1092,65 @@ manifests, the fetch script and the cooker sources). Fetching is
 Run locally: `scripts/ci-screenshots.sh build/release/game /tmp/shots`
 (`SCENES="showcase physics"` picks a subset; needs `xvfb` and
 `mesa-vulkan-drivers`).
+
+### Look targets
+
+Every CI scene has a **look target**, `tests/looks/<scene>.json` (ROADMAP
+S10, #321): what the capture must look like, not just that it rendered.
+`linux-screenshots` checks each merged capture against it with
+`scripts/ci-look-targets.sh` (one generic checker, `scripts/look_targets.py`;
+it runs on the PNGs already rendered, so it adds ~15 s plus the package
+install, not a render). A target holds:
+
+- **global bands**: mean / median / p5 / p95 luma, clipped and crushed
+  shares, RMS contrast, CIELAB chroma (saturation), noise, and the horizon
+  step (#222);
+- **regions** (rects in fractions of the frame) with bands, a mean colour
+  within a CIEDE2000 ΔE of a target, a hue range, speckle (#310), snow-white
+  share, an emitter's glow / halo / glare;
+- **relations** between two regions ("the far ridges are bluer than the near
+  slopes by at least 15 b*");
+- a **reference**: a published capture on `ci-screenshots`, pinned by its
+  SHA-256, and a FLIP budget (NVIDIA's reference implementation) against it.
+
+The format, every metric and why each hand-set band is what it is are in
+[`tests/looks/README.md`](../tests/looks/README.md). A failed look turns
+the scene's `results.tsv` row into `bad look: <check> <value> outside
+<band>`, which fails the capture checks; the step summary and each
+published run's `looks.md` list every check with its measured value and
+band, and `entry.md` gains a **Look** column.
+
+**Blessing a look change.** A PR that changes a look on purpose updates
+the scene's target in the same PR, from its own published run:
+
+```sh
+git fetch origin ci-screenshots
+python3 -m venv .venv-looks && .venv-looks/bin/pip install -r scripts/requirements-looks.txt
+.venv-looks/bin/python scripts/look_targets.py bless --run runs/pr-<N>/<short-sha> \
+    --scenes cinematic clouds-sunset        # omit --scenes for every scene
+git diff tests/looks                        # the reviewable change
+```
+
+`bless` sets every band's `value` and every region colour to the run's
+measurements and points the reference at the run; `min` / `max`
+invariants, tolerances, regions and relations stay as written, and a run
+that breaks an invariant is refused (change the invariant by hand, with a
+reason in its `note`). `--new` seeds a target for a new scene. The
+reviewer sees the new numbers in the diff and the new reference in the
+run. The publish job then copies each referenced image to
+`looks/<scene>-<sha16>.png` on `ci-screenshots`, which run retention never
+prunes. Check locally against the branch with
+`scripts/look_targets.py check --images <dir of PNGs> --refs-rev origin/ci-screenshots`,
+or run the CI step itself: `REFS_REV=origin/ci-screenshots scripts/ci-look-targets.sh <dir>`
+(the directory needs the run's `results.tsv`).
+
+The packages are pinned with hashes in `scripts/requirements-looks.txt`,
+generated from `scripts/requirements-looks.in` with
+`pip-compile --generate-hashes --allow-unsafe` (pip-tools); change the `.in`
+file and regenerate, never edit the `.txt` by hand.
+
+Never widen a band to make an unintended change pass: find what moved it
+(see LEARNINGS, "re-derive the bands from master's current renders").
 
 ## Generated assets
 
@@ -1081,6 +1218,7 @@ git clone --depth 1 --branch v3.16.0 https://github.com/skypjack/entt.git
 git clone --depth 1 --branch v3.4.0  https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git vma
 git clone --depth 1 --branch v5.5.0  https://github.com/jrouwe/JoltPhysics.git jolt
 git clone --depth 1 --branch v0.9.0  https://github.com/spnda/fastgltf.git
+patch -d fastgltf -p1 < <repo>/ports/fastgltf/0001-parse-node-weights.patch  # the overlay port's fix
 git clone --depth 1 https://github.com/nothings/stb.git
 git clone --depth 1 --branch release-3.4.10 https://github.com/libsdl-org/SDL.git sdl
 git clone --depth 1 --branch 0.11.25 https://github.com/mackron/miniaudio.git

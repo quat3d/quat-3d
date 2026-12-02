@@ -9,6 +9,7 @@
 //   texture.cpp         image decode (PNG/JPEG via stb, KTX2) + texture upload
 //   material.cpp        PBR materials
 //   meshopt_decode.cpp  EXT_meshopt_compression buffer views
+//   morph.cpp           morph target deltas
 //   skin_animation.cpp  skeletons and animation clips
 //   scene_assembly.cpp  scene graph -> ECS entities
 //
@@ -101,6 +102,14 @@ parse_and_extract(fastgltf::GltfDataBuffer& data, const std::filesystem::path& b
 // nothing, and the skinning shader clamps their indices.
 [[nodiscard]] std::optional<std::uint32_t> max_weighted_joint(const fastgltf::Asset& asset,
                                                               const fastgltf::Primitive& prim);
+
+// morph.cpp — a triangle primitive's morph targets into `out` (whose
+// vertices are already extracted): the non-zero POSITION / NORMAL / TANGENT
+// deltas grouped by vertex, and each target's POSITION delta box. Fails on a
+// non-finite delta (validate_asset checked the accessors).
+[[nodiscard]] std::expected<void, core::Error> extract_morph_targets(const fastgltf::Asset& asset,
+                                                                     const fastgltf::Primitive& prim,
+                                                                     MeshData& out);
 
 // skin_animation.cpp
 [[nodiscard]] glm::mat4 node_local_matrix(const fastgltf::Node& node);

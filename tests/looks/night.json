@@ -1,0 +1,26 @@
+{
+  "scene": "night",
+  "reference": {
+    "run": "runs/pr-316/046eeba8",
+    "sha256": "3c76cb08ada082a64b3654760c4105d856b14742b704dce78d952111d573656e",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 25.64, "tol": 1.5},
+    "median_luma": {"value": 4.9278, "tol": 1.5},
+    "p5_luma": {"value": 0.9278, "tol": 4.0},
+    "p95_luma": {"value": 71.0, "tol": 4.0},
+    "clipped": {"value": 0.0, "tol": 0.01},
+    "crushed": {"value": 0.4562, "tol": 0.116},
+    "contrast": {"value": 0.1153, "tol": 0.0106},
+    "chroma": {"value": 0.5115, "tol": 1.5},
+    "noise": {"value": 1.6451, "tol": 0.5}
+  },
+  "regions": {
+    "ground": {
+      "rect": [0, 0.6, 1, 1],
+      "mean_luma": {"min": 2, "note": "#166: the night-sky ground is lit, not exact black (bottom 40 %)"}
+    }
+  }
+}

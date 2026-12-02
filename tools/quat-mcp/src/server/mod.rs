@@ -90,6 +90,7 @@ macro_rules! tool_groups {
 }
 
 tool_groups! {
+    animation_tools,
     asset_tools,
     behavior_tools,
     camera_tools,

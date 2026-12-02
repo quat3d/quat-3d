@@ -1,0 +1,55 @@
+{
+  "scene": "season-winter",
+  "note": "Mid-winter: lying snow, bare trees, light snowfall.",
+  "reference": {
+    "run": "runs/pr-316/046eeba8",
+    "sha256": "e4cb174a4bcdfbc481f50f44ac41039e50e05a43f034fd0dc40e2114d4caf721",
+    "flip_mean": {"max": 0.015},
+    "flip_p99": {"max": 0.12}
+  },
+  "global": {
+    "mean_luma": {
+      "value": 138.58,
+      "tol": 4.13,
+      "min": 130.3,
+      "max": 144.0,
+      "note": "#211 / #169: within 5 % of master"
+    },
+    "median_luma": {"value": 140.05, "tol": 3.96},
+    "p5_luma": {"value": 104.48, "tol": 2.84},
+    "p95_luma": {"value": 176.76, "tol": 5.85},
+    "clipped": {"value": 0.0, "tol": 0.006},
+    "crushed": {"value": 0.0, "tol": 0.006},
+    "contrast": {"value": 0.0961, "tol": 0.00732},
+    "chroma": {"value": 6.5179, "tol": 0.9},
+    "noise": {"value": 3.4628, "tol": 0.822}
+  },
+  "regions": {
+    "sky": {
+      "rect": [0, 0, 1, 0.12],
+      "mean_luma": {"value": 152.69, "tol": 4.75},
+      "chroma": {
+        "max": 15.0,
+        "note": "#246: light snow falls from a mostly cloudy sky, so the sky is grey, not blue (master 24.3; overcast deck 6.8). Above 15 the sky reads blue again."
+      },
+      "colour": {"lab": [63.08, 3.07, 5.97], "max_delta_e": 3.0}
+    },
+    "peaks": {
+      "rect": [0.35, 0.35, 0.6, 0.5],
+      "mean_luma": {"value": 159.79, "tol": 6.47},
+      "chroma": {"value": 7.3272, "tol": 1.5},
+      "colour": {"lab": [65.84, 2.78, 6.77], "max_delta_e": 4.0}
+    },
+    "ground": {
+      "rect": [0, 0.78, 1, 1],
+      "mean_luma": {
+        "value": 111.11,
+        "tol": 5.11,
+        "min": 100,
+        "note": "lying snow keeps the ground bright (127.7 on master; summer's grass 70)"
+      },
+      "colour": {"lab": [46.88, 2.64, 5.96], "max_delta_e": 3.0},
+      "chroma": {"max": 12, "note": "near-neutral snow (snowfall 2.8, winter ground 8.3 on master)"}
+    }
+  }
+}

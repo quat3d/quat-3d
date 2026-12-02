@@ -90,9 +90,13 @@ std::optional<asset::Aabb> local_draw_bounds(const entt::registry& r, entt::enti
         // Skinned meshes are placed through their joints (as the renderer
         // does): the bind-shape vertices reach the model's space through
         // joint_world * inverse_bind, estimated with the first joint's bind.
+        // Morph targets move the vertices before that (#302).
+        asset::Aabb shape = mr->mesh->bounds;
+        if (const auto* mw = r.try_get<MorphWeights>(e); mw != nullptr && mr->mesh->morphed()) {
+            shape = asset::morphed_bounds(shape, mr->mesh->morph_target_bounds, mw->weights);
+        }
         const auto* sm = r.try_get<SkinnedMesh>(e);
-        merge_bounds(box, sm != nullptr ? transform_bounds(mr->mesh->bounds, bind_shape(*sm))
-                                        : mr->mesh->bounds);
+        merge_bounds(box, sm != nullptr ? transform_bounds(shape, bind_shape(*sm)) : shape);
     } else if (const auto* p = r.try_get<Primitive>(e)) {
         merge_bounds(box, primitive_bounds(p->shape)); // not resolved yet
     }

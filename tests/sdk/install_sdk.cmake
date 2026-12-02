@@ -37,6 +37,7 @@ foreach(required
         share/quat3d/licenses/rtm-LICENSE
         share/quat3d/licenses/mikktspace-LICENSE
         share/quat3d/licenses/clipper2-LICENSE
+        share/quat3d/licenses/ufbx-LICENSE
         share/quat3d/licenses/slang-LICENSE
         # quat-3d's own licence, at the root and in quat-pack's engine root,
         # which copies it into every game package (#122).

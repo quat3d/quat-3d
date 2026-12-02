@@ -181,6 +181,29 @@ TEST_F(Dependencies, AbsolutePathsOutsideTheProjectFail) {
     EXPECT_TRUE(contains(files.error().message, "outside the game project")) << files.error().message;
 }
 
+// #302: a spawned model's nodes name their glTF in model_node. It is
+// confined to the project like mesh.gltf, and an absolute path inside the
+// project is rewritten relative to it.
+TEST_F(Dependencies, ModelNodePathsAreConfinedAndRewritten) {
+    dir.write("assets/scenes/main.json",
+              R"({"entities": [{"name": "Bird", "model_node": {"gltf": "../outside.gltf", "node": 0}}]})");
+    auto files = collect();
+    ASSERT_ERR(files);
+    EXPECT_TRUE(contains(files.error().message, "model_node.gltf")) << files.error().message;
+
+    const std::string abs = engine::core::path_to_generic_utf8(
+        fs::absolute(dir.path() / "assets" / "meshes" / "crate.gltf"));
+    nlohmann::json scene = nlohmann::json::parse(R"({"entities": [{"name": "Bird"}]})");
+    scene["entities"][0]["model_node"] = {{"gltf", abs}, {"node", 0}, {"model_root", true}};
+    dir.write("assets/scenes/main.json", scene.dump());
+    files = collect();
+    ASSERT_OK(files);
+    ASSERT_NE(find(*files, "assets/meshes/crate.gltf"), nullptr);
+    const auto& rw = files->scene_rewrites.at("assets/scenes/main.json");
+    EXPECT_EQ(engine::pack::rewrite_scene_paths(scene, rw), 1U);
+    EXPECT_EQ(scene["entities"][0]["model_node"]["gltf"], "assets/meshes/crate.gltf");
+}
+
 TEST_F(Dependencies, ContentRootsMayNotEscapeThroughSymlinks) {
     quat::test::TempProject other("quat_pack_other");
     other.write("secret.txt", "x");

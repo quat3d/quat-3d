@@ -14,15 +14,18 @@ use super::paths::safe_pack_relative;
 /// File types an import may land: models, textures, environment maps,
 /// audio, and licence / readme text from the pack.
 pub const ALLOWED_EXTENSIONS: &[&str] = &[
-    // Models (the engine loads glTF; FBX/OBJ are reported, not imported).
-    "gltf", "glb", "bin", // Textures and environment maps.
-    "png", "jpg", "jpeg", "ktx2", "hdr", "exr", // Audio.
+    // Models: glTF, and FBX, converted to GLB on import (#338); OBJ and the
+    // rest are reported, not imported.
+    "gltf", "glb", "bin", "fbx", // Textures and environment maps.
+    "png", "jpg", "jpeg", "ktx2", "hdr", "exr",
+    // Texture formats FBX packs reference; the conversion stores them as PNG.
+    "tga", "bmp", "psd", // Audio.
     "ogg", "wav", // The pack's own licence and readme.
     "txt", "md",
 ];
 
 /// Model formats the engine cannot load; their presence is reported.
-pub const OTHER_MODEL_EXTENSIONS: &[&str] = &["fbx", "obj", "dae", "blend", "3ds", "stl", "usdz"];
+pub const OTHER_MODEL_EXTENSIONS: &[&str] = &["obj", "dae", "blend", "3ds", "stl", "usdz"];
 
 /// Limits on one archive.
 #[derive(Debug, Clone, Copy)]
@@ -216,6 +219,7 @@ pub(super) mod tests {
             ("Pack/Models/glTF/tree.gltf", b"{}"),
             ("Pack/Models/glTF/tree.bin", b"bin"),
             ("Pack/Models/FBX/tree.fbx", b"fbx"),
+            ("Pack/Models/OBJ/tree.obj", b"obj"),
             ("Pack/Textures/bark.png", b"png"),
             ("Pack/License.txt", b"CC0"),
             ("Pack/preview.exe", b"MZ"),
@@ -224,13 +228,15 @@ pub(super) mod tests {
         ]);
         let (dir, r) = unpack(&data, Limits::default());
         let u = r.unwrap();
-        assert_eq!(u.files.len(), 4);
+        assert_eq!(u.files.len(), 5);
         assert!(dir.path().join("Pack/Models/glTF/tree.gltf").is_file());
+        // FBX lands (it is converted on import, #338); OBJ does not.
+        assert!(dir.path().join("Pack/Models/FBX/tree.fbx").is_file());
         assert!(!dir.path().join("Pack/preview.exe").exists());
         assert!(!dir.path().join("__MACOSX").exists());
-        assert_eq!(u.other_models, vec!["Pack/Models/FBX/tree.fbx"]);
+        assert_eq!(u.other_models, vec!["Pack/Models/OBJ/tree.obj"]);
         assert!(u.skipped.contains(&"Pack/preview.exe".to_owned()));
-        assert_eq!(u.bytes, 2 + 3 + 3 + 3);
+        assert_eq!(u.bytes, 2 + 3 + 3 + 3 + 3);
     }
 
     #[test]

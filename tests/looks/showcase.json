@@ -1,0 +1,20 @@
+{
+  "scene": "showcase",
+  "reference": {
+    "run": "runs/pr-316/046eeba8",
+    "sha256": "2d8ae51179db15d6875a12a89c240eba52dd218ef0f2fd98c87ffe722bfac787",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 140.85, "tol": 6.9},
+    "median_luma": {"value": 142.8, "tol": 6.85},
+    "p5_luma": {"value": 121.69, "tol": 5.6},
+    "p95_luma": {"value": 153.19, "tol": 7.66},
+    "clipped": {"value": 0.0, "tol": 0.01},
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.0615, "tol": 0.01},
+    "chroma": {"value": 6.1717, "tol": 1.5},
+    "noise": {"value": 2.3426, "tol": 0.508}
+  }
+}

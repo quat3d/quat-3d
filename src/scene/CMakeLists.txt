@@ -5,6 +5,7 @@
 # ---------------------------------------------------------------------------
 add_library(engine_scene STATIC
     gltf/mesh.cpp
+    gltf/morph.cpp
     gltf/mesh_lod.cpp
     gltf/material.cpp
     gltf/skin_animation.cpp
@@ -31,6 +32,7 @@ add_library(engine_scene STATIC
     scene_references.cpp
     scene_query.cpp
     scene_query_parse.cpp
+    skeleton_pose.cpp
     component_json.cpp
     component_json_common.cpp
     component_registry.cpp

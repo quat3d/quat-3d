@@ -1,0 +1,53 @@
+{
+  "scene": "vista",
+  "note": "Aerial vista over an eroded range: far ridges blue with aerial perspective, near slopes yellow-green.",
+  "reference": {
+    "run": "runs/pr-316/046eeba8",
+    "sha256": "64edddde67063fee40a3b2e1aa60a8c696bd45fb4fb637d5dd9f3a677f1d8e35",
+    "flip_mean": {"max": 0.015},
+    "flip_p99": {"max": 0.12}
+  },
+  "global": {
+    "mean_luma": {"value": 140.76, "tol": 4.15},
+    "median_luma": {"value": 128.46, "tol": 4.02},
+    "p5_luma": {"value": 80.38, "tol": 2.42},
+    "p95_luma": {"value": 224.7, "tol": 5.92},
+    "clipped": {"value": 0.0, "tol": 0.006},
+    "crushed": {"value": 0.0, "tol": 0.006},
+    "contrast": {"value": 0.1766, "tol": 0.00798},
+    "chroma": {"value": 14.29, "tol": 1.04},
+    "noise": {"value": 5.6715, "tol": 1.03}
+  },
+  "regions": {
+    "sky": {
+      "rect": [0, 0, 1, 0.08],
+      "mean_luma": {"value": 128.4, "tol": 5.3},
+      "chroma": {"value": 25.24, "tol": 2.81},
+      "colour": {"lab": [54.04, 2.05, -23.83], "max_delta_e": 3.0},
+      "hue": {"min": 255, "max": 285}
+    },
+    "far_range": {
+      "rect": [0, 0.42, 1, 0.5],
+      "mean_luma": {"value": 147.95, "tol": 6.38},
+      "chroma": {"value": 8.433, "tol": 1.5},
+      "colour": {"lab": [61.08, 0.75, -3.59], "max_delta_e": 4.0}
+    },
+    "near_slopes": {
+      "rect": [0, 0.85, 1, 1],
+      "mean_luma": {"value": 111.39, "tol": 4.86},
+      "chroma": {"value": 22.52, "tol": 1.83},
+      "colour": {"lab": [47.21, -4.94, 21.92], "max_delta_e": 3.0},
+      "hue": {"min": 90, "max": 120}
+    }
+  },
+  "relations": [
+    {
+      "a": "far_range",
+      "b": "near_slopes",
+      "metric": "lab_b",
+      "op": "<=",
+      "by": -15,
+      "note": "aerial perspective: far ridges bluer than near slopes (-25.6 b* on master)"
+    }
+  ]
+}

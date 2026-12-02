@@ -1,0 +1,20 @@
+{
+  "scene": "noon",
+  "reference": {
+    "run": "runs/pr-316/046eeba8",
+    "sha256": "a279c40e5e3ebcd653fddaa56fa4effae67d2819b080f548f95bb69f6d3292f9",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 137.6, "tol": 6.91},
+    "median_luma": {"value": 139.8, "tol": 6.9},
+    "p5_luma": {"value": 119.12, "tol": 5.65},
+    "p95_luma": {"value": 148.67, "tol": 7.56},
+    "clipped": {"value": 0.0, "tol": 0.01},
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.0607, "tol": 0.01},
+    "chroma": {"value": 5.9965, "tol": 1.5},
+    "noise": {"value": 2.2947, "tol": 0.5}
+  }
+}

@@ -27,6 +27,7 @@ use serde::de::DeserializeOwned;
 
 use super::http::{Http, HttpError, UrlPolicy};
 use super::import::{ImportError, Refresh, Resolved, SourceKind};
+use super::license::Commercial;
 
 /// Largest API (JSON) response accepted.
 pub const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
@@ -66,6 +67,9 @@ pub struct Request {
     pub id: Option<String>,
     /// A licence the user declares (URLs and local files).
     pub license: Option<String>,
+    /// A store licence the user declares for a local file they bought
+    /// (#338); exclusive with `license`.
+    pub commercial: Option<Commercial>,
     /// Source-specific choice: a resolution ("1k", "2k") for Poly Haven
     /// and ambientCG, "glb" / "gltf" for Sketchfab.
     pub variant: Option<String>,
@@ -142,6 +146,9 @@ async fn resolve_raw<H: Http>(ctx: &Ctx<'_, H>, req: &Request) -> Result<Resolve
     if let Some(path) = &req.path {
         return direct::local(path, req);
     }
+    if req.commercial.is_some() {
+        return Err(ImportError::License(COMMERCIAL_LOCAL.to_owned()));
+    }
     if let Some(text) = &req.url {
         let url = Url::parse(text.trim())
             .map_err(|_| ImportError::Source(format!("`{text}` is not a valid URL")))?;
@@ -182,6 +189,11 @@ async fn resolve_id<H: Http>(
         ))),
     }
 }
+
+/// Where a commercial licence may be declared.
+pub const COMMERCIAL_LOCAL: &str = "a commercial licence can only be declared for a local file: \
+     download the pack you bought from the store in your browser, then import it with `path` \
+     (store downloads need the user's login, which quat-mcp never has)";
 
 /// What to do for itch.io (`KayKit` and others).
 pub const KAYKIT_LOCAL: &str = "itch.io downloads (KayKit and others) go through itch's \

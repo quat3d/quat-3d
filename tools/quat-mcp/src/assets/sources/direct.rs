@@ -15,6 +15,7 @@ use super::Request;
 use crate::assets::import::{ImportError, Item, LicenseOrigin, Resolved, SourceKind, slug};
 use crate::assets::license::License;
 use crate::assets::paths::url_file_name;
+use crate::assets::sources::COMMERCIAL_LOCAL;
 
 /// The declared licence, parsed; refused when missing, unknown or
 /// non-redistributable.
@@ -42,6 +43,9 @@ fn stem_slug(name: &str) -> String {
 /// # Errors
 /// No or a refused declared licence.
 pub fn url(url: &Url, req: &Request) -> Result<Resolved, ImportError> {
+    if req.commercial.is_some() {
+        return Err(ImportError::License(COMMERCIAL_LOCAL.to_owned()));
+    }
     if url.scheme() != "https" {
         return Err(ImportError::Source(format!(
             "only https URLs can be imported, not `{url}`"
@@ -89,13 +93,26 @@ pub fn local(path: &Path, req: &Request) -> Result<Resolved, ImportError> {
         .to_owned();
     let known = req.source.and_then(|k| known_local(k).map(|v| (k, v)));
     // A declared licence wins over the creator's usual one.
-    let license = match (known, &req.license) {
-        (Some(_), None) => License::Cc0,
+    let license = match (&req.commercial, known, &req.license) {
+        (Some(_), _, Some(_)) => {
+            return Err(ImportError::License(
+                "declare either a licence id or a commercial licence, not both".to_owned(),
+            ));
+        }
+        (Some(c), _, None) => License::Commercial(c.clone()),
+        (None, Some(_), None) => License::Cc0,
         _ => declared(req, "a local file")?,
     };
     let source = known.map_or(SourceKind::Local, |(k, _)| k);
     let mut notes = Vec::new();
-    if known.is_some() && req.license.is_none() {
+    if let License::Commercial(c) = &license {
+        notes.push(format!(
+            "declared commercial licence \"{}\": not redistributable. The files stay out of \
+             version control (a .gitignore is written into the folder) and games ship only \
+             their cooked form",
+            c.name
+        ));
+    } else if known.is_some() && req.license.is_none() {
         notes.push(format!(
             "{} packs are usually CC0, so CC0 is declared for this file; the licence was not \
              read from the file",

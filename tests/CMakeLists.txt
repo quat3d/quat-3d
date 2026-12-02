@@ -16,7 +16,12 @@ file(GLOB_RECURSE ENGINE_TEST_SOURCES CONFIGURE_DEPENDS
 add_executable(engine_tests
     test_main.cpp
     support/alloc_probe.cpp
+    support/fbx_writer.cpp # ASCII FBX fixtures (#338)
     support/gpu_context.cpp
+    support/test_watchdog.cpp      # per-test watchdog (#361)
+    support/thread_dump_common.cpp # its thread dump (thread_dump.hpp)
+    support/thread_dump_posix.cpp  # one file per platform
+    support/thread_dump_windows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
@@ -37,6 +42,16 @@ target_link_libraries(engine_tests PRIVATE
 # references through it): engine_asset then links KTX::ktx instead of
 # KTX::ktx_read, see the root CMakeLists. The tests also call libktx directly.
 set_target_properties(engine_tests PROPERTIES QUAT_KTX_FULL ON)
+if(WIN32)
+    # The watchdog's thread dump walks stacks with dbghelp (#361). /DEBUG at
+    # link time only writes a PDB with the public symbols, so its stacks carry
+    # function names without compiling the Release objects with debug info;
+    # /OPT:REF,ICF keep the optimisations /DEBUG would otherwise turn off.
+    target_link_libraries(engine_tests PRIVATE dbghelp)
+    if(MSVC)
+        target_link_options(engine_tests PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+    endif()
+endif()
 target_include_directories(engine_tests SYSTEM PRIVATE
     $<TARGET_PROPERTY:KTX::ktx,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_definitions(engine_tests PRIVATE
@@ -190,6 +205,11 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME check_capture_guards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capture_test.py)
+    # Look targets (S10): the schema tests always run; the metric and bless
+    # tests need scripts/requirements-looks.txt and skip without it (CI's
+    # look-target step runs them with QUAT_LOOKS_REQUIRE_DEPS=1).
+    add_test(NAME look_targets
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/look_targets_test.py)
 else()
     message(WARNING "check_capture_guards: no Python 3 interpreter; not registered")
 endif()
@@ -202,6 +222,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME version_consistency
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-versions.py
                 --root ${PROJECT_SOURCE_DIR})
+    # The committed morph demo asset is the generator's output (#302).
+    add_test(NAME morph_bird_asset_current
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/gen-morph-bird.py --check)
     add_test(NAME version_consistency_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-versions.py --self-test)
     # Every engine asset the player loads (src/app, src/renderer) is in
@@ -211,6 +234,13 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME runtime_data_coverage_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-runtime-data.py --self-test)
+    # No commercially licensed import (#338, provenance.json "redistributable":
+    # false) and no FBX source is ever committed.
+    add_test(NAME commercial_assets_guard
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-commercial-assets.py
+                --root ${PROJECT_SOURCE_DIR})
+    add_test(NAME commercial_assets_guard_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-commercial-assets.py --self-test)
 endif()
 
 # The quat-3d icon set (#236): every generated size exists and matches the SVG

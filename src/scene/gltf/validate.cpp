@@ -291,6 +291,77 @@ namespace {
     return {};
 }
 
+// Morph targets (glTF 2.0 3.7.2.2): every primitive of a mesh has the same
+// number of targets (at most k_max_morph_targets), the mesh's and each
+// instancing node's default weights have one per target, and the deltas the
+// loader reads (POSITION, NORMAL, TANGENT; all VEC3) are float, or (with
+// KHR_mesh_quantization) byte / short, normalized for directions. Other
+// target attributes are range-checked by validate_asset and never read.
+// Runs after every accessor and node mesh index has been range-checked.
+[[nodiscard]] std::expected<void, core::Error> validate_morph_targets(const fastgltf::Asset& asset) {
+    using Component = fastgltf::ComponentType;
+    std::size_t elements = 0;
+    for (std::size_t mi = 0; mi < asset.meshes.size(); ++mi) {
+        const fastgltf::Mesh& mesh = asset.meshes[mi];
+        const std::string where = "glTF: mesh " + std::to_string(mi) + ": ";
+        const std::size_t targets = mesh.primitives.empty() ? 0 : mesh.primitives[0].targets.size();
+        if (targets > k_max_morph_targets) {
+            return fail(where + std::to_string(targets) + " morph targets exceed the limit of " +
+                        std::to_string(k_max_morph_targets));
+        }
+        for (std::size_t pi = 0; pi < mesh.primitives.size(); ++pi) {
+            const fastgltf::Primitive& prim = mesh.primitives[pi];
+            if (prim.targets.size() != targets) {
+                return fail(where + "primitive " + std::to_string(pi) + " has " +
+                            std::to_string(prim.targets.size()) + " morph targets, primitive 0 has " +
+                            std::to_string(targets));
+            }
+            for (std::size_t t = 0; t < prim.targets.size(); ++t) {
+                std::size_t count = 0;
+                for (const auto& attr : prim.targets[t]) {
+                    const std::string_view name(attr.name);
+                    if (name != "POSITION" && name != "NORMAL" && name != "TANGENT") continue;
+                    const fastgltf::Accessor& acc = asset.accessors[attr.accessorIndex];
+                    const bool small = acc.componentType == Component::Byte ||
+                                       acc.componentType == Component::Short;
+                    const bool component_ok = acc.componentType == Component::Float ||
+                                              (small && (name == "POSITION" || acc.normalized));
+                    if (acc.type != fastgltf::AccessorType::Vec3 || !component_ok) {
+                        return fail(where + "primitive " + std::to_string(pi) + " morph target " +
+                                    std::to_string(t) + " " + std::string(name) + " accessor " +
+                                    std::to_string(attr.accessorIndex) +
+                                    " is not VEC3 float (or quantized byte / short)");
+                    }
+                    count = acc.count;
+                }
+                elements += count;
+                if (elements > k_max_morph_elements) {
+                    return fail(where + "the file's morph targets exceed the limit of " +
+                                std::to_string(k_max_morph_elements) + " vertex deltas");
+                }
+            }
+        }
+        if (!mesh.weights.empty() && mesh.weights.size() != targets) {
+            return fail(where + std::to_string(mesh.weights.size()) + " default weights for " +
+                        std::to_string(targets) + " morph targets");
+        }
+    }
+    for (std::size_t ni = 0; ni < asset.nodes.size(); ++ni) {
+        const fastgltf::Node& node = asset.nodes[ni];
+        if (node.weights.empty()) continue;
+        const std::size_t targets =
+            node.meshIndex.has_value() && !asset.meshes[*node.meshIndex].primitives.empty()
+                ? asset.meshes[*node.meshIndex].primitives[0].targets.size()
+                : 0;
+        if (node.weights.size() != targets) {
+            return fail("glTF: node " + std::to_string(ni) + ": " +
+                        std::to_string(node.weights.size()) + " morph weights for " +
+                        std::to_string(targets) + " morph targets");
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 // Structural validation of a parsed asset, run before any extraction. glTF
@@ -324,6 +395,18 @@ namespace {
                     asset.accessors[attr.accessorIndex].count != vertex_count) {
                     return fail("glTF: mesh " + std::to_string(mi) + " attribute '" +
                                 std::string(std::string_view(attr.name)) + "' count differs from POSITION");
+                }
+            }
+            for (std::size_t t = 0; t < prim.targets.size(); ++t) {
+                for (const auto& attr : prim.targets[t]) {
+                    const std::string what = "glTF: mesh " + std::to_string(mi) + " morph target " +
+                                             std::to_string(t) + " attribute '" +
+                                             std::string(std::string_view(attr.name)) + "'";
+                    if (attr.accessorIndex >= n_acc) return fail(what + ": accessor out of range");
+                    if (pos != prim.attributes.cend() &&
+                        asset.accessors[attr.accessorIndex].count != vertex_count) {
+                        return fail(what + ": count differs from POSITION");
+                    }
                 }
             }
             if (prim.indicesAccessor.has_value() && prim.indicesAccessor.value() >= n_acc) {
@@ -417,7 +500,8 @@ namespace {
             if (ni >= n_nodes) return fail("glTF: scene node index out of range");
         }
     }
-    return validate_accessor_uses(asset);
+    if (auto ok = validate_accessor_uses(asset); !ok) return ok;
+    return validate_morph_targets(asset);
 }
 
 namespace {

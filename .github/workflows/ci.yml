@@ -161,15 +161,23 @@ jobs:
   # compete for the cache service's rate limit. linux-tests compiles the
   # game's code a second time on the full tier (in parallel; a build tree
   # artifact for the tests would be gigabytes of objects).
-  # Every job that builds, tests or renders has the Windows and macOS
-  # ceiling (180 min): a job killed by its timeout reads "cancelled" and
-  # silently drops a PR from the merge queue (#181, #272).
+  # Job timeouts (#360) are about twice each job's p95 duration over recent
+  # green runs (docs/DEVELOPMENT.md, "What runs when", has the numbers), so
+  # a hung job fails within the hour or two instead of holding a runner and
+  # a merge-queue group for GitHub's 3 h limit (#323's no-editor build). A
+  # timeout reads "cancelled" and drops the PR from the queue (#181, #272),
+  # so re-measure before tightening further, and raise a limit with the
+  # job's p95 when a job grows. Jobs that build the vcpkg ports also fit a
+  # cold dependency build (a vcpkg.json or baseline change): a merge-queue
+  # run restores only master's cache, so it builds them cold whatever the
+  # PR's own runs saved. Re-running a timed-out job continues from the
+  # partial cache its attempt saved, but only within the same run.
   linux-build:
     name: ${{ needs.changes.outputs.full != 'false' && 'Linux build (game for the screenshots)' || 'Linux build + tests' }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 70   # p95 14 min (full tier), 26 min (PR: build + tests + no-editor); cold vcpkg +24
     # Builds and runs code from the PR: read-only token, not persisted in the
     # checkout. Publishing screenshots happens in publish-screenshots below.
     permissions:
@@ -393,7 +401,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 65   # p95 31 min; cold vcpkg measured 34 min
     permissions:
       contents: read
     env:
@@ -515,7 +523,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 65   # p95 27 min; cold vcpkg +24
     permissions:
       contents: read
     steps:
@@ -610,7 +618,7 @@ jobs:
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: ${{ matrix.shard == '1/1' && 135 || 75 }}   # p95: one shard 65 min, each of three 36 min
     permissions:
       contents: read
     strategy:
@@ -775,7 +783,8 @@ jobs:
   # (scripts/check_capture.py, run per scene by ci-screenshots.sh: an
   # exact-black block from a NaN/Inf, an editor capture without the UI). So
   # does a scene with no row (a shard that stopped or never ran), or no rows
-  # at all. Runs whatever the shards' result, so their partial work is still
+  # at all; an ok scene that used 80 % of its timeout warns (#355). Both are
+  # listed in the job summary. Runs whatever the shards' result, so their partial work is still
   # merged and published.
   linux-screenshots:
     name: Linux screenshots (merge + capture checks)
@@ -789,7 +798,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            tests/looks
+            tests/scripts
 
       - name: Download the shards' screenshots
         continue-on-error: true
@@ -812,7 +824,19 @@ jobs:
           scripts/ci-screenshots-merge.sh screenshots "${dirs[@]}" || true
           if [ -f screenshots/summary.md ]; then cat screenshots/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
 
+      # ROADMAP S10: every capture against its look target
+      # (tests/looks/<scene>.json; scripts/ci-look-targets.sh). A failed look
+      # turns its results.tsv row into "bad look: ...", which the capture
+      # checks below fail; looks.md (every check with its measured value) goes
+      # to the step summary and, through the artifact, to the published run.
+      # References come from the ci-screenshots branch through the API.
+      - name: Look targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-look-targets.sh screenshots
+
       - name: Upload screenshots
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-screenshots
@@ -820,20 +844,44 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # Also when the look-target step failed (a package outage, a bad
+      # target): crashes, timeouts and missing rows still get reported.
       - name: Capture checks
+        if: ${{ !cancelled() }}
         run: |
           if [ ! -s screenshots/results.tsv ]; then
             echo "::error title=Capture checks::no results from any screenshot shard (they stopped before rendering)"
             exit 1
           fi
+          # A row that is ok but near its timeout warns (#355: ocean-coast
+          # took 292 s of 300 one master run before it timed out); a failed or
+          # missing row fails. Both are listed in the job summary.
+          status=0
           # shellcheck disable=SC2046 # one word per scene name
-          if ! python3 scripts/check_capture.py --results screenshots/results.tsv \
-                 --expect $(scripts/ci-screenshots.sh --list) 2> "$RUNNER_TEMP/capture-checks.txt"; then
-            sed 's/^check_capture: //' "$RUNNER_TEMP/capture-checks.txt" | while IFS= read -r line; do
-              echo "::error title=Capture failed::$line"
-            done
-            exit 1
-          fi
+          python3 scripts/check_capture.py --results screenshots/results.tsv \
+            --expect $(scripts/ci-screenshots.sh --list) \
+            > "$RUNNER_TEMP/capture-slow.txt" 2> "$RUNNER_TEMP/capture-checks.txt" || status=1
+          sed -n 's/^check_capture: slow: //p' "$RUNNER_TEMP/capture-slow.txt" > "$RUNNER_TEMP/slow.txt"
+          sed 's/^check_capture: //' "$RUNNER_TEMP/capture-checks.txt" > "$RUNNER_TEMP/failed.txt"
+          while IFS= read -r line; do echo "::warning title=Capture near its timeout::$line"; done < "$RUNNER_TEMP/slow.txt"
+          while IFS= read -r line; do echo "::error title=Capture failed::$line"; done < "$RUNNER_TEMP/failed.txt"
+          {
+            echo "### Capture checks"
+            echo
+            if [ "$status" -eq 0 ]; then echo "Every scene rendered and passed its checks."; fi
+            if [ -s "$RUNNER_TEMP/failed.txt" ]; then
+              echo "**Failed or missing (no image this run):**"
+              echo
+              sed 's/^/- /' "$RUNNER_TEMP/failed.txt"
+              echo
+            fi
+            if [ -s "$RUNNER_TEMP/slow.txt" ]; then
+              echo "**Near their timeout (warning):**"
+              echo
+              sed 's/^/- /' "$RUNNER_TEMP/slow.txt"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
   # The required check (branch protection and the merge queue name it): one
   # result for all the Linux jobs above. A skipped job reports success, so
@@ -942,7 +990,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-2022
-    timeout-minutes: 180
+    timeout-minutes: 115   # p95 56 min; cold vcpkg measured 57 min
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1001,9 +1049,12 @@ jobs:
         run: bash scripts/ci-sccache-stats.sh
 
       # -V + GTEST_BRIEF: per-binary summary (passed / skipped counts) in the log.
+      # QUAT_TEST_PROGRESS: each test's name on stderr as it starts, so a crash
+      # names its test; a hang is ended by the per-test watchdog (#361).
       - name: Tests (CPU)
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_PROGRESS: 1
         run: ctest --test-dir build/windows-release -R '^engine_tests_cpu$' -V --timeout 900
 
       # Under the SDK's validation layer (registered by setup-build),
@@ -1012,8 +1063,13 @@ jobs:
       # subset on Linux's lavapipe.
       - name: Tests (GPU on lavapipe, validation layer)
         if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
+        # QUAT_TEST_TIMEOUT: per-test watchdog limit (#361). On master
+        # (job 143028601995) this step's stderr was silent for at most 342 s,
+        # which bounds any single GPU test here; 700 s is over twice that.
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_PROGRESS: 1
+          QUAT_TEST_TIMEOUT: 700
           QUAT_VALIDATION: 1
         run: |
           vulkaninfoSDK --summary
@@ -1051,7 +1107,7 @@ jobs:
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.macos != 'false') }}
     runs-on: macos-15
-    timeout-minutes: 180
+    timeout-minutes: 70   # p95 25 min; cold vcpkg unmeasured, ~45-55 estimated
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1104,6 +1160,7 @@ jobs:
       - name: Tests (CPU)
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_PROGRESS: 1 # names each test on stderr (#361)
         run: ctest --test-dir build/macos-release -R '^engine_tests_cpu$' -V --timeout 900
 
       # Engine SDK (P8): install into a fresh prefix, then build and test
@@ -1196,6 +1253,7 @@ jobs:
         continue-on-error: true
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_TIMEOUT: 700 # as the Windows GPU step (#361)
           MVK_DEBUG_REQUESTED: ${{ inputs.mvk_debug }}
         run: |
           prefix="$(brew --prefix molten-vk)"
@@ -1258,6 +1316,7 @@ jobs:
         continue-on-error: true
         env:
           GTEST_BRIEF: 1
+          QUAT_TEST_TIMEOUT: 700 # as the Windows GPU step (#361)
           BREW_TAG: ${{ steps.mvk.outputs.brew }}
           LATEST_TAG: ${{ steps.mvk.outputs.latest }}
         run: |
@@ -1325,7 +1384,7 @@ jobs:
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.rust != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10   # p95 3.3 min
     # Runs crates' build scripts and proc-macros: read-only token, not
     # persisted in the checkout.
     permissions:

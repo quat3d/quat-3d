@@ -5,6 +5,9 @@
 #
 #   runs/<key>/<short-sha>/<scene>.png   key = pr-<number> or the branch name
 #   runs/<key>/<short-sha>/entry.md      this run's section of the index
+#   runs/<key>/<short-sha>/looks.md      its look-target report (when checked)
+#   looks/<scene>-<sha16>.png            blessed look-target references
+#                                        (tests/looks/*.json), never pruned
 #   runs/index.tsv                       <epoch> <tab> <run dir>, one per run
 #   index.md                             every run, newest first, images inline
 #
@@ -80,15 +83,37 @@ entry="$(mktemp)"
   echo
   echo "[CI run]($run_url) · ref \`$ref\` · commit [\`$short\`]($SERVER/$GITHUB_REPOSITORY/commit/$sha)"
   echo
-  echo "| Scene | Result | Image |"
-  echo "|---|---|---|"
-  while IFS=$'\t' read -r name status seconds description; do
+  # Rows without an image, named up front: a dropped row is easy to miss in
+  # the table and reads like "no change" (#355). time-of-day-order is a check
+  # over rendered rows, not a scene.
+  missing="$(awk -F'\t' '$1 != "time-of-day-order" && $2 != "ok" && $2 !~ /^skipped/ { printf "%s`%s` (%s)", sep, $1, $2; sep = ", " }' \
+    "$OUT/results.tsv")"
+  if [ -n "$missing" ]; then
+    echo "**Not rendered:** $missing"
+    echo
+  fi
+  # Look targets (scripts/ci-look-targets.sh): each scene's result, checks
+  # passed and FLIP against its reference; every measured value is in the
+  # run's looks.md.
+  if [ -f "$OUT/looks.md" ]; then
+    echo "Look targets: [every check with its measured value and band]($run_dir/looks.md)"
+    echo
+  fi
+  echo "| Scene | Result | Look | Image |"
+  echo "|---|---|---|---|"
+  while IFS=$'\t' read -r name status seconds description _timeout; do
     if [ "$status" = "ok" ] && [ -f "$OUT/$name.png" ]; then
       img="<a href=\"$run_dir/$name.png\"><img src=\"$run_dir/$name.png\" width=\"320\" alt=\"$name\"></a>"
     else
       img="—"
     fi
-    echo "| \`$name\` — $description | $status (${seconds} s) | $img |"
+    look="—"
+    if [ -f "$OUT/looks-summary.tsv" ]; then
+      look="$(awk -F'\t' -v n="$name" '$1 == n { printf "%s %s, FLIP %s", $2, $3, $4; exit }' \
+        "$OUT/looks-summary.tsv")"
+      look="${look:-—}"
+    fi
+    echo "| \`$name\` — $description | $status (${seconds} s) | $look | $img |"
   done <"$OUT/results.tsv"
   echo
 } >"$entry"
@@ -119,6 +144,14 @@ apply_run() {
   rm -f "$work/$run_dir"/*.png
   for p in "${pngs[@]}"; do cp "$p" "$work/$run_dir/"; done
   cp "$entry" "$work/$run_dir/entry.md"
+  for f in looks.md looks.tsv; do
+    if [ -f "$OUT/$f" ]; then cp "$OUT/$f" "$work/$run_dir/"; fi
+  done
+  # Blessed look-target references (tests/looks/*.json) the branch does not
+  # hold yet go to looks/, which retention never prunes (scripts/look_targets.py
+  # store). A failure here only leaves them for the next publish.
+  python3 "$ROOT/scripts/look_targets.py" store --tree "$work" --run-dir "$run_dir" \
+    --images "$OUT" || echo "::warning title=Look references::could not store the blessed references"
   local tsv="$work/runs/index.tsv"
   touch "$tsv"
   # One line per run directory: a re-run of the same commit replaces its line.

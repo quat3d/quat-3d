@@ -1,5 +1,6 @@
 #include "engine/scene/weather_frame.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include <entt/entity/registry.hpp>
@@ -45,7 +46,9 @@ renderer::CloudSettings frame_clouds(const renderer::CloudSettings& settings, fl
         return c;
     }
     const weather::WeatherState w = weather::sanitized(*weather);
-    c.coverage = w.cloud_cover;
+    // Precipitation falls from cloud: the cover is at least the floor its
+    // rate implies (#246; weather::precipitation_cover_floor).
+    c.coverage = std::max(w.cloud_cover, weather::precipitation_cover_floor(w.precipitation));
     c.precipitation = w.precipitation;
     c.time_s = 0.0F;
     // A feature of the field at f sits at world X = f + drift: the field
