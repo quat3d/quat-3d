@@ -217,6 +217,7 @@ void NetSession::host_event(entt::registry& registry, entt::entity character,
         return;
     case HostAccess::Verdict::authenticated:
         std::fprintf(stderr, "[net] client %u authenticated\n", ev.client);
+        server_->mark_authenticated(ev.client); // never evicted for a newcomer (#75)
         replication_.request_keyframe(); // it has no baseline yet
         sync_owner(registry, character);
         return;
