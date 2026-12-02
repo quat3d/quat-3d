@@ -1694,7 +1694,7 @@ simulation never reads the mirror. Hashes are `"0x…"` hex strings (64-bit).
 
 | Method | Params | Result |
 |---|---|---|
-| `sim.status` | — | `{running, tick, tick_hz, speed, paused, units, pending, hash, seed, recording: {ticks, commands}?, replay: {tick, end_tick, first_mismatch_tick}?}`; `{running: false}` without a simulation |
+| `sim.status` | — | `{running, tick, tick_hz, speed, paused, units, pending, hash, seed, recording: {ticks, commands}?, replay: {tick, end_tick, first_mismatch_tick}?, last_replay: {tick, end_tick, first_mismatch_tick, error}?}` (`replay` while one plays, `last_replay` after it ended); `{running: false}` without a simulation |
 | `sim.step` | `{ticks?}` (1..1000, default 1) | `{tick, hash}`: runs the ticks now |
 | `sim.speed` | `{factor}` (1/16..16) | `{speed}` |
 | `sim.pause` | `{paused}` | `{paused, tick}` |
@@ -1708,6 +1708,8 @@ Without a running simulation every method but `sim.status` answers
 `unavailable`, naming the `sim_world` component. A replay file holds the
 state where recording started, the commands applied after it and the hash
 after every tick; the world that plays it must register the same game rules.
+A replay that cannot start leaves the running simulation exactly as it was,
+and `units.spawn` is refused while a replay plays.
 
 ## Runtime geometry (ROADMAP R23.2)
 
