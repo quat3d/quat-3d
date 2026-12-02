@@ -16,6 +16,7 @@
 
 #include "engine/core/file_watcher.hpp"
 #include "engine/input/actions.hpp"
+#include "engine/scene/follow_rig.hpp"
 #include "engine/script/script_runtime.hpp"
 #include "lua_vm.hpp"
 #include "script_api.hpp"
@@ -50,6 +51,10 @@ struct Session {
     input::ActionSample                         update_sample;
     input::ActionSample                         fixed_sample;
     input::StepLatch                            fixed_latch;
+    // The follow rig hook's pose (G15.2): one C++ object and one Lua handle
+    // to it per session, refilled for every on_camera call.
+    scene::FollowPose                           camera_pose;
+    sol::object                                 camera_pose_ref;
 
     [[nodiscard]] Instance* find(entt::entity e);
 };

@@ -55,8 +55,15 @@ RpcResult terrain_set(Context& ctx, const Json& params) {
     const std::optional<TerrainRef> terrain = find_terrain(r);
     if (!terrain) return no_terrain("terrain.set");
     // Strict: an unknown or mistyped field fails the whole request, unchanged.
+    const scene::Terrain before = r.get<scene::Terrain>(terrain->entity);
     if (auto ok = scene::apply_component(r, terrain->entity, "terrain", *fields, true); !ok) {
         return bad_params(ok.error().message);
+    }
+    // Project texture sets (#295) must exist in the project; else undo.
+    if (auto ok = check_material_texture_sets(ctx, r.get<scene::Terrain>(terrain->entity).material);
+        !ok) {
+        r.replace<scene::Terrain>(terrain->entity, before);
+        return std::unexpected(ok.error());
     }
     const scene::Terrain& t = r.get<scene::Terrain>(terrain->entity);
     return Json{{"entity", entity_json(terrain->entity)},
@@ -75,7 +82,8 @@ void register_terrain_shape_commands(RpcServer& server, const ContextPtr& ctx) {
                       "Edit terrain fields: {fields:{synthesis, relief, ridge_sharpness, detail, "
                       "gullies, world_seed, erosion_steps, erosion_rate, ...}} -> {entity, "
                       "regenerating, terrain}. Validated like scene files; shape changes "
-                      "regenerate the terrain.",
+                      "regenerate the terrain. `material` layers may name project texture-set "
+                      "folders (terrain.texture_sets), which must exist.",
                       [ctx](const Json& p) { return terrain_set(*ctx, p); });
 }
 

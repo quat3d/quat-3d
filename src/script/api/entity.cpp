@@ -14,6 +14,7 @@
 #include "engine/scene/components.hpp"
 #include "engine/scene/navigation.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/skeleton_pose.hpp"
 #include "script/lua_vm.hpp"
 #include "script/script_api.hpp"
 
@@ -399,6 +400,40 @@ void bind_physics(sol::usertype<ScriptEntity>& t, lua_State* L, ApiContext& c) {
     t.set("stop_sound", bind(L, sound(scene::AudioCommand::stop)));
 }
 
+// e:joint(name, space?): a skeleton joint's pose, read from the skinned
+// meshes under `e` (the same data as the animation.pose remote method).
+void bind_skeleton(sol::usertype<ScriptEntity>& t, lua_State* L, ApiContext& c) {
+    ApiContext* ctx = &c;
+    t.set("joint", bind(L, [ctx](const ScriptEntity& e, const std::string& name, sol::optional<std::string> space,
+                                 sol::this_state s) -> Result<sol::object> {
+              auto r = live_entity(*ctx, e);
+              if (!r.value) return std::unexpected(r.value.error());
+              const std::string which = space.value_or("world");
+              if (which != "world" && which != "local") {
+                  return fail("joint: space must be 'world' or 'local', not '" + which + "'");
+              }
+              const scene::PoseSpace ps = which == "world" ? scene::PoseSpace::world : scene::PoseSpace::local;
+              const entt::registry& reg = **r.value;
+              const std::vector<entt::entity> skins = scene::skinned_meshes_under(reg, e.id);
+              if (skins.empty()) {
+                  return fail("entity " + describe_entity(reg, e.id) + " has no skinned mesh in its subtree");
+              }
+              for (const entt::entity skin : skins) {
+                  const auto index = scene::find_joint(reg, skin, name);
+                  if (!index) continue;
+                  const std::vector<glm::mat4> pose = scene::skeleton_pose(reg, skin, ps);
+                  if (pose.empty()) return sol::make_object(s.lua_state(), sol::lua_nil); // not posed yet
+                  const Trs trs = decompose(pose[*index]);
+                  sol::table out(s.lua_state(), sol::create);
+                  out["position"] = trs.position;
+                  out["rotation"] = trs.rotation;
+                  out["scale"] = trs.scale;
+                  return sol::object(out);
+              }
+              return fail("entity " + describe_entity(reg, e.id) + " has no joint named '" + name + "'");
+          }));
+}
+
 } // namespace
 
 void register_entity(LuaVm& vm, ApiContext& c) {
@@ -428,6 +463,7 @@ void register_entity(LuaVm& vm, ApiContext& c) {
     bind_components(t, L, c);
     bind_hierarchy(t, L, c);
     bind_physics(t, L, c);
+    bind_skeleton(t, L, c);
 }
 
 } // namespace engine::script::detail

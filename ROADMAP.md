@@ -72,6 +72,22 @@ chain on separate workers; it does not reorder it.
   `src/scene/component_json.cpp` (1076 lines after the #93 train and R22.1, past the limit already;
   master alone was 1061): move per-component codecs into their own files
   as `world_clock_json.cpp` / `component_json_animation.cpp` do.
+- [x] **S10 — Look-target CI.** Every CI screenshot scene has a look target
+  (`tests/looks/<scene>.json`): global statistics with bands (luminance
+  mean / median / percentiles, clipped and crushed shares, contrast,
+  chroma, noise), named regions with colour (CIEDE2000), hue, luminance and
+  speckle expectations, relations between regions, and a perceptual budget
+  (FLIP) against a blessed reference image kept on the `ci-screenshots`
+  branch. One generic checker (`scripts/look_targets.py`) runs on the
+  rendered PNGs in CI, the per-scene capture flags migrate into targets,
+  and `--bless` rewrites a target from a run. Seeded for every scene from
+  two master runs; key scenes tightened by hand (#321).
+  - [ ] **S10.4 — The last capture flags.** Once #285 (`--red-excess`) and
+    #292 (`--standing-water`) land, turn their flags and mountain-forest's
+    snow-cap flag into target regions and relations, retire
+    `CAPTURE_CHECKS` in `ci-screenshots.sh`, and bless `gi-room` from a
+    good run with hand-set `chroma` / `p5_luma` invariants so a re-bless
+    cannot drift into the washed-out look.
 
 ## A — AI tooling: MCP server in Rust
 
@@ -435,7 +451,7 @@ JSON-RPC over loopback TCP to the engine.
       R25.3's snow masks). (c) The occlusion map covers ±48 m: mid-layer
       particles beyond it are never under cover. Grow it, or cascade it.
       *(needs R13.2)*
-  - [ ] **R13.3 Volumetrics.** Froxel volumetric fog + local fog volumes
+  - [x] **R13.3 Volumetrics.** Froxel volumetric fog + local fog volumes
     (Wronski 2014; Hillaire 2015): exponential height fog and box /
     ellipsoid `FogVolume`s voxelised into a 160x90x64 froxel grid, lit by
     the sun through the CSM and the cloud shadow map, by R10.1's clustered
@@ -444,28 +460,67 @@ JSON-RPC over loopback TCP to the engine.
     energy-conservingly; the analytic height fog continues it beyond the
     grid's range; Hillaire 2020's aerial perspective volume on opaque
     pixels and clouds; the `fog_volume` codec, Inspector and remote/MCP
-    docs. Volumes are frustum- and range-culled on the CPU and the nearest
-    64 kept. Transparents and particles read the fog and aerial perspective
-    since #178 (R27.4). Remaining: binning the
-    volumes into the clustered grid (or per-tile lists) so a froxel tests
-    only its cluster's volumes.
+    docs. Volumes are frustum- and range-culled on the CPU (the nearest 256
+    kept) and binned on the GPU into R10.1's clustered grid
+    (`fog_volume_cull.slang`, #212), so a froxel tests only its cluster's
+    volumes. Transparents and particles read the fog and aerial perspective
+    since #178 (R27.4).
   - [x] **R13.4 Volumetric clouds v2** *(owner request: "clouds are nice but
     would like them to be better")*: Nubis-style (Schneider 2015 / 2017)
     weather-driven coverage and type, Perlin-Worley base + curl-distorted
     Worley detail baked by compute, a cirrus layer; Hillaire 2016's
-    energy-conserving lighting with Wrenninge's multiple-scattering octaves,
+    energy-conserving lighting with two-stream multiple scattering (R13.4.11;
+    Wrenninge's octaves before it, now only the shadow map's softening),
     sun and moon (R22.1 SkyState) through the transmittance LUT; quarter
     resolution with temporal reprojection; cloud shadows and aerial
     perspective from the same model; the IBL probe bakes the same clouds.
+    - [x] **R13.4.11 Clouds v2 look pass** (#157, #212, #223, #246, #310,
+      #341, #343): 16-bit noise (the #223 streaks); per-type height
+      gradients, erosion in shape units and Nubis's in-scatter probability
+      (Schneider 2015 / 2017); precipitation sets a cover floor, deepens and
+      darkens the deck, and the air under the layer is in its shadow (#246);
+      light-march samples at independent golden-ratio offsets (the #310
+      specks); two-stream multiple scattering, both streams inside the
+      cloud (Stephens, AT622 sec. 15), so thick decks are grey, night clouds
+      lit and cumulus white on top and grey below (#341, #343); capture
+      checks on the overcast deck and the night sky.
 - [ ] **R14 — Foliage.** Main + detail wind bending, two-sided foliage shading
   model ID in the GBuffer, hashed alpha (coverage-preserving mips: R12.11), GPU
   instance cull + LOD cross-fade (with R9.4), octahedral impostors, GPU
   density placement from R10.2 terrain maps with **biome recipes authored
   over MCP**. *(quick win → medium)*
+  - [x] **R14.1 Wet ground** (#255, #202): rain water stands where the
+    terrain gathers it (R26.1 concavity + flow on the nearest four tiles,
+    fading into the R13.1 noise field toward the edge of their reach) and
+    grass gives way to it, both judged by one shared module
+    (`lib/standing_water.slang`) on the same geometric normal. A GBuffer pass
+    (`WeatherGBufferPass`) writes the wet surface before GTAO and SSR, so
+    puddles mirror the scene around them (Lagarde 2013, "Water drop 2b /
+    3b"); still water takes its own specular occlusion (Lagarde & de
+    Rousiers 2014). No new MCP knob: the weather tools drive wetness and the
+    puddle level follows. Placed meshes keep the noise field (a concavity
+    bake from the rain-occlusion map is a follow-up).
 - [ ] **R15 — Global illumination tiers.** One world-space radiance-cache
   interface with pluggable tracers: probe volume (tier 0), compute SDF tracer
   à la AMD Brixelizer GI (tier 1, runs on macOS), `VK_KHR_ray_query` tracer +
   denoiser on RT GPUs (tier 2), ReSTIR / path tracing long-term. Needs R12.
+  - [x] **R15.1 Tier 0: probe volume + voxel tracer.** The tracer-agnostic
+    radiance-cache interface (`RadianceTracer`, Slang `IRadianceCache`), a
+    DDGI probe volume (camera-centred, scrolling, up to 3 cascades,
+    relocation and classification, amortised updates) and the tier-0 voxel
+    tracer (compute voxelisation of meshes, instances, skinned meshes and
+    terrain tiles; 3D-DDA through the voxel cascade; terrain march beyond).
+    GI replaces the IBL / flat diffuse irradiance and normalises the
+    environment's specular; `gi` render settings + MCP; `gi-room` CI scene.
+    Off by default.
+  - [ ] **R15.2 Tier-0 follow-ups.** Toroidal voxel-volume scrolling (only
+    the entering slab re-voxelises; #344). Terrain albedo from the material
+    layers (today a constant). GI for transparents, particles, fog and the
+    ocean (they read the IBL irradiance, and their environment specular is
+    not normalised). Cloud shadows on the sun at ray hits. A sky-visibility
+    estimate for ray hits beyond every cascade level's probes (their bounce
+    is the open sky today). Real-GPU timings (desktop, Apple silicon) and
+    any budget work they call for.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
@@ -1044,8 +1099,21 @@ is JSON/Lua so it is authorable over MCP.
     focus height and camera ground clearance, soft bounds, framing via
     `frame_box()`; optional `CameraRigInput` mapping G5 actions; remote
     `camera.rig.get / set / frame`, quat-mcp tools, Lua. *(needs G5.1)*
-  - [ ] **G15.2 Third-person follow rig**: collision by sphere cast
-    (A10.1), lock-on framing (G14).
+  - [x] **G15.2 Third-person follow rig** (#309, design:
+    [`docs/follow-rig.md`](docs/follow-rig.md)): a generic `FollowRig`
+    component following a target entity — target-local pivot offset,
+    camera-relative shoulder offset, look height; yaw / pitch / distance
+    targets with limits on G15.1's exact critically damped springs (separate
+    position, vertical, rotation, zoom and shoulder half-lives); look-ahead
+    along the target's velocity; cuts on teleports; collision by A10.1
+    sphere cast from the pivot (shoulder cast too), pulling in at once and
+    easing out, ignoring the target's own bodies; optional
+    `FollowRigInput` (G5 actions); a Lua `on_camera` hook between the solve
+    and collision; `camera.active` / `camera.set_active` in Lua and one
+    path for choosing the game camera (Inspector, Lua, `QUAT_GAME_CAMERA`,
+    remote `camera.active.*`); remote `camera.follow.get / set` and the
+    quat-mcp tools; Coin Collector on the rig. Lock-on framing stays with
+    G14 (it plugs into the same solve → hook → collision order).
   - [ ] **G15.3 Cutscene camera tracks** on G18 splines.
 
 **Generic building blocks for game projects** (first consumer: the Cozy

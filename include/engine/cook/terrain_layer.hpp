@@ -25,15 +25,15 @@
 
 #include "engine/cook/gltf_cooker.hpp"
 #include "engine/core/error.hpp"
+#include "engine/terrain/texture_set.hpp"
 
 namespace engine::cook {
 
-// Version of the cooked output: bumped with any change to what the cook
-// writes (algorithms, calibration maths, layouts), so a fetch stamp that
-// records it re-cooks stale sets (scripts/fetch-polyhaven.py reads it from
+// Version of the cooked output (defined with the set layout in
+// engine/terrain/texture_set.hpp): fetch stamps and project-set stamps record
+// it, so a bump re-cooks stale sets (scripts/fetch-polyhaven.py reads it from
 // `quat-cook --terrain-layer-version`).
-// 2: albedo calibration; colour resampled and calibrated in linear light.
-inline constexpr int terrain_layer_cook_version = 2;
+inline constexpr int terrain_layer_cook_version = terrain::terrain_layer_cook_version;
 
 struct TerrainLayerSources {
     std::filesystem::path albedo;    // required (sRGB)

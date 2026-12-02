@@ -32,12 +32,15 @@ std::span<const std::byte> index_bytes(const geometry::MeshData& m) {
 std::expected<void, core::Error> create_destination(Impl::Upload& u, rhi::GpuAllocator& allocator) {
     const geometry::MeshData& data = *u.data;
     const VkBufferUsageFlags copy = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    auto vb = allocator.create_buffer(vertex_bytes(data).size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | copy,
+    // Readable by device address too (the GI voxeliser, R15.1).
+    auto vb = allocator.create_buffer(vertex_bytes(data).size(),
+                                      VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | asset::mesh_compute_usage | copy,
                                       VMA_MEMORY_USAGE_AUTO);
     if (!vb) {
         return std::unexpected(vb.error());
     }
-    auto ib = allocator.create_buffer(index_bytes(data).size(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | copy,
+    auto ib = allocator.create_buffer(index_bytes(data).size(),
+                                      VK_BUFFER_USAGE_INDEX_BUFFER_BIT | asset::mesh_compute_usage | copy,
                                       VMA_MEMORY_USAGE_AUTO);
     if (!ib) {
         return std::unexpected(ib.error());
@@ -47,6 +50,9 @@ std::expected<void, core::Error> create_destination(Impl::Upload& u, rhi::GpuAll
     asset::MeshAsset& mesh = u.slot->value;
     mesh.vertex_buffer = std::move(*vb);
     mesh.index_buffer = std::move(*ib);
+    VmaAllocatorInfo info{};
+    vmaGetAllocatorInfo(allocator.handle(), &info);
+    asset::set_mesh_addresses(mesh, info.device);
     mesh.vertex_count = static_cast<std::uint32_t>(data.vertices.size());
     mesh.index_count = static_cast<std::uint32_t>(data.indices.size());
     mesh.bounds = u.bounds;

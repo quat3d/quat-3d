@@ -25,6 +25,10 @@ namespace engine::scene {
 class Scene;
 }
 
+namespace engine::terrain {
+struct TerrainMaterial;
+}
+
 namespace engine::remote::world {
 
 // State every handler shares. Captured by shared_ptr so the handlers own it.
@@ -153,6 +157,28 @@ struct SurfaceSample {
 [[nodiscard]] std::expected<std::filesystem::path, RpcError>
 project_path(const Context& ctx, core::JsonFields& fields, std::string_view key,
              std::string& relative);
+
+// ---- Writing project files (#335) ---------------------------------------------------
+
+// The open game's folder: the only place remote edits write project files
+// (never the engine's own data root). Fails, naming QUAT_GAME, when no game
+// is open.
+[[nodiscard]] std::expected<std::filesystem::path, RpcError> open_game_root(const Context& ctx);
+
+// Replaces `file` with `text` through core::write_file_durably (a fresh
+// O_EXCL temporary, fsync, rename, directory fsync). `what` names the file
+// in the error.
+[[nodiscard]] std::expected<void, RpcError> write_project_file(const std::filesystem::path& file,
+                                                               std::string_view text, std::string_view what);
+
+// ---- Terrain texture sets (terrain_texture_sets.cpp, #295) ---------------------
+
+// {name, builtin, state?, error?}: a set's cooked state in the project.
+[[nodiscard]] Json texture_set_json(const Context& ctx, const std::string& name);
+// Every project set the material names exists and is cooked or has valid
+// sources; the error names the layer, the set and what is missing.
+[[nodiscard]] std::expected<void, RpcError>
+check_material_texture_sets(const Context& ctx, const terrain::TerrainMaterial& material);
 
 // ---- Registration ------------------------------------------------------------
 

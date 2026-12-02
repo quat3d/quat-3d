@@ -1,0 +1,1 @@
+Read the game camera: the scene's active camera (`entity`, `name`; null when there is none) and how the view uses it. `view` is the editor's "Game camera" setting (always true without the editor). `viewing` is true when the view renders through the active camera right now, so `screenshot` shows what the player sees. In the editor that needs Play and `view`.

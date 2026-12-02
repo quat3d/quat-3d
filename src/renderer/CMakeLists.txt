@@ -20,6 +20,10 @@ add_library(engine_renderer STATIC
     mesh_pass.cpp
     material_pipelines.cpp
     lighting_pass.cpp
+    probe_grid.cpp
+    probe_volume.cpp
+    voxel_scene.cpp
+    voxel_tracer.cpp
     light_clusters.cpp
     light_cull_pass.cpp
     particles.cpp
@@ -37,10 +41,12 @@ add_library(engine_renderer STATIC
     dof_pass.cpp
     motion_blur_pass.cpp
     skinning_pass.cpp
+    morph_pass.cpp
     shadow_casters.cpp
     shadow_pass.cpp
     transparent_pass.cpp
     ibl_pass.cpp
+    ibl_kernels.cpp
     dynamic_ibl.cpp
     compute_kernel.cpp
     hdri_environment.cpp
@@ -64,6 +70,8 @@ add_library(engine_renderer STATIC
     terrain_attributes.cpp
     terrain_cdlod.cpp
     terrain_material_gpu.cpp
+    standing_water.cpp
+    weather_gbuffer_pass.cpp
     terrain_pass.cpp
     terrain_pass_material.cpp
     terrain_textures.cpp
@@ -76,6 +84,9 @@ add_library(engine_renderer STATIC
     terrain_shadow.cpp
     rain_occlusion_pass.cpp
     wind_field_pass.cpp
+    ocean_lod.cpp
+    ocean_sim_pass.cpp
+    ocean_surface_pass.cpp
     cloud_shadow_pass.cpp
     cloud_noise.cpp
     cloud_noise_pass.cpp
@@ -84,10 +95,11 @@ add_library(engine_renderer STATIC
     aerial_perspective_pass.cpp
     aerial_perspective_frame.cpp
     fog_pass.cpp
+    fog_volume_bins.cpp
     atmospherics_pass.cpp
     media_binding.cpp)
 target_link_libraries(engine_renderer PUBLIC
-    engine_flags engine_rhi engine_asset engine_terrain engine_weather engine_astro glm::glm)
+    engine_flags engine_rhi engine_asset engine_terrain engine_weather engine_water engine_astro glm::glm)
 target_include_directories(engine_renderer PUBLIC ${ENGINE_PUBLIC_INCLUDE})
 
 # The ImGui overlay pass is editor-only. It is a from-scratch renderer on the

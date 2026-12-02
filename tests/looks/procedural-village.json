@@ -1,0 +1,20 @@
+{
+  "scene": "procedural-village",
+  "reference": {
+    "run": "runs/pr-316/046eeba8",
+    "sha256": "4e31d4a79529c258f32ae919eaccd1b73ab68056a33ee647c0506ca6802664b8",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 139.96, "tol": 6.85},
+    "median_luma": {"value": 132.43, "tol": 6.58},
+    "p5_luma": {"value": 83.12, "tol": 4.0},
+    "p95_luma": {"value": 192.65, "tol": 8.74},
+    "clipped": {"value": 0.0, "tol": 0.01},
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.1095, "tol": 0.0118},
+    "chroma": {"value": 30.93, "tol": 3.14},
+    "noise": {"value": 2.8994, "tol": 0.715}
+  }
+}

@@ -72,6 +72,11 @@ struct ComponentCodec {
     // Copies every instance in `from` onto the same entity in `to`: Play
     // copies the scene into its snapshot, Stop copies the snapshot back.
     std::function<void(const entt::registry& from, entt::registry& to)> snapshot{};
+    // As `snapshot`, but exact: session state included (the snapshot's
+    // resets are not applied). An atomic remote batch's rollback restores
+    // the scene with it, so a playing audio preview keeps playing
+    // (SnapshotMode::exact). add_copy_hooks fills it; unset, `snapshot` serves.
+    std::function<void(const entt::registry& from, entt::registry& to)> copy{};
     // Copies `source`'s component, when it has one, onto `copy` in the same
     // registry (the editor's Duplicate).
     std::function<void(entt::registry&, entt::entity source, entt::entity copy)> duplicate{};
@@ -173,6 +178,18 @@ void add_copy_hooks(ComponentCodec& codec, CopyResets<T> resets) {
                 put(to, e, nullptr, reset);
             } else {
                 put(to, e, &view.template get<const T>(e), reset);
+            }
+        }
+    };
+    codec.copy = [prev = std::move(codec.copy), put](const entt::registry& from,
+                                                      entt::registry& to) {
+        if (prev) prev(from, to);
+        const auto view = from.view<const T>();
+        for (const entt::entity e : view) {
+            if constexpr (std::is_empty_v<T>) {
+                put(to, e, nullptr, nullptr);
+            } else {
+                put(to, e, &view.template get<const T>(e), nullptr);
             }
         }
     };

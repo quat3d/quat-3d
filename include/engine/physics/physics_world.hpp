@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -56,6 +57,12 @@ public:
     // need more simulated time per frame (the debug time scale) call update()
     // several times with slices of at most max_update_dt (core::slice_sim_dt).
     void update(float dt);
+    // update() that calls `before_step` before every fixed tick, with the
+    // tick's length: what it adds (add_force / add_torque for one
+    // fixed_timestep) acts on that tick. Buoyancy (R16.1) samples the water
+    // per tick through it.
+    using StepHook = std::function<void(PhysicsWorld& world, float step_dt)>;
+    void update(float dt, const StepHook& before_step);
 
     // Fixed simulation timestep.
     static constexpr float fixed_timestep = 1.0F / 120.0F;
@@ -396,6 +403,17 @@ public:
                                                    const glm::vec3& to, const glm::quat& rotation,
                                                    LayerMask layers = solid_layers,
                                                    std::size_t max_hits = 64) const;
+
+    // The nearest body a shape swept from `from` to `to` touches, skipping
+    // sensors and bodies whose owner is in `ignore_owners` (fraction 0:
+    // already overlapping at `from`). Unlike cast_shape it collects only the
+    // closest hit and allocates nothing: for per-frame queries such as the
+    // follow rig's camera collision (G15.2). nullopt when the path is clear.
+    [[nodiscard]] std::optional<QueryHit> cast_shape_first(const ShapeDesc& shape, const glm::vec3& from,
+                                                           const glm::vec3& to, const glm::quat& rotation,
+                                                           LayerMask layers = solid_layers,
+                                                           std::span<const std::uint32_t> ignore_owners = {})
+        const;
 
 private:
     PhysicsWorld() = default;

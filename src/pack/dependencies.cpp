@@ -13,8 +13,10 @@
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/pack/gltf_refs.hpp"
+#include "engine/pack/import_licence.hpp"
 #include "engine/pack/lua_refs.hpp"
 #include "engine/scene/scene_references.hpp"
+#include "engine/terrain/texture_set.hpp"
 
 namespace engine::pack {
 
@@ -68,7 +70,7 @@ enum class Scan : std::uint8_t { scene, model, script };
 
 class Collector {
 public:
-    Collector(fs::path root) : root_(std::move(root)) {}
+    Collector(fs::path root) : root_(root), licences_(std::move(root)) {}
 
     std::expected<GameFiles, core::Error> run(const project::GameProject& project) {
         native_modules_ = project.modules;
@@ -88,6 +90,9 @@ public:
             }
             if (!ok) return std::unexpected(ok.error());
         }
+        // The input action map is loaded by convention (G5): nothing names it.
+        (void)try_add(std::string(project::k_input_action_map_file), FileKind::content,
+                      "the input action map (loaded by convention)");
         while (!queue_.empty()) {
             const auto [scan, path] = queue_.front();
             queue_.pop_front();
@@ -99,25 +104,39 @@ public:
             }
             if (!ok) return std::unexpected(ok.error());
         }
+        for (const auto& [import, count] : withheld_) {
+            warnings_.push_back("'" + import + "' is licensed for use only, not redistribution: " +
+                                std::to_string(count) +
+                                " source file(s) of it (FBX, source textures, its records) are not "
+                                "shipped");
+        }
         GameFiles out;
         for (auto& [path, file] : files_) {
             std::sort(file.owners.begin(), file.owners.end());
             file.owners.erase(std::unique(file.owners.begin(), file.owners.end()), file.owners.end());
             out.files.push_back(std::move(file));
         }
+        for (auto& [name, reason] : terrain_sets_) out.terrain_sets.push_back({name, std::move(reason)});
         out.scene_rewrites = std::move(rewrites_);
         out.warnings = std::move(warnings_);
         return out;
     }
 
 private:
-    // Registers a file (first reason wins) and queues it for scanning.
+    // Registers a file (first reason wins) and queues it for scanning. A
+    // source file of a non-redistributable import is withheld instead.
     void add(const std::string& path, FileKind kind, const std::string& reason) {
+        const std::optional<std::string> restricted = licences_.restricted_import(path);
+        if (restricted && !is_runtime_format(path)) {
+            ++withheld_[*restricted];
+            return;
+        }
         auto [it, inserted] = files_.try_emplace(path);
         if (inserted) {
             it->second.path = path;
             it->second.kind = kind;
             it->second.reason = reason;
+            it->second.redistributable = !restricted;
         } else if (it->second.kind == FileKind::content && kind != FileKind::content) {
             it->second.kind = kind; // a content-root file someone references
         }
@@ -224,6 +243,10 @@ private:
         auto refs = scene::scene_file_references(root_ / core::path_from_utf8(scene));
         if (!refs) return std::unexpected(refs.error());
         for (const scene::SceneReference& ref : *refs) {
+            if (ref.kind == scene::SceneRefKind::terrain_set) {
+                if (auto ok = add_terrain_set(scene, ref); !ok) return ok;
+                continue;
+            }
             if (ref.kind == scene::SceneRefKind::script) {
                 if (auto ok = project::validate_project_path(ref.path); !ok) {
                     return fail("scene '" + scene + "' " + ref.where + ": " + ok.error().message);
@@ -240,6 +263,26 @@ private:
                 ref.kind == scene::SceneRefKind::model ? FileKind::model : FileKind::audio;
             add(*path, kind, "scene '" + scene + "' " + ref.where);
         }
+        return {};
+    }
+
+    // A terrain texture set (#187): built-in sets are found when staging; a
+    // project folder must be in the project now.
+    std::expected<void, core::Error> add_terrain_set(const std::string& scene,
+                                                     const scene::SceneReference& ref) {
+        const std::string who = "scene '" + scene + "' " + ref.where;
+        if (auto ok = terrain::validate_texture_set_name(ref.path); !ok) {
+            return fail(who + ": " + ok.error().message);
+        }
+        if (terrain::is_project_texture_set(ref.path)) {
+            auto abs = core::confine_to_root(root_, ref.path);
+            if (!abs) return fail(who + ": '" + ref.path + "': " + abs.error().message);
+            std::error_code ec;
+            if (!fs::is_directory(*abs, ec)) {
+                return fail(who + ": no texture-set folder '" + ref.path + "' in the project");
+            }
+        }
+        terrain_sets_.try_emplace(ref.path, who);
         return {};
     }
 
@@ -323,12 +366,15 @@ private:
     }
 
     fs::path                                         root_;
+    ImportLicences                                   licences_;
+    std::map<std::string, std::size_t>               withheld_; // restricted import -> files left out
     std::map<std::string, PackFile>                  files_;
     std::set<std::string>                            scanned_;
     std::deque<std::pair<Scan, std::string>>         queue_;
     std::map<std::string, std::vector<PathRewrite>>  rewrites_;
     std::vector<std::string>                         warnings_;
     std::vector<std::string>                         native_modules_; // game.json "modules"
+    std::map<std::string, std::string>               terrain_sets_;   // name -> first user
 };
 
 void rewrite_string(json& value, std::span<const PathRewrite> rewrites, std::size_t& changed) {
@@ -378,6 +424,7 @@ std::size_t rewrite_scene_paths(json& scene, std::span<const PathRewrite> rewrit
         field("mesh", "gltf");
         field("mesh", "mesh_key");
         field("mesh", "material_key");
+        field("model_node", "gltf"); // a spawned model's nodes (#302)
         field("instanced_mesh", "gltf");
         field("audio_source", "clip");
     }

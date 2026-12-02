@@ -43,13 +43,20 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   stratocumulus, cumulus) and precipitation come from the weather
   (`weather.cloud_cover`, `weather.precipitation`) and the `clouds` render
   settings. The weather noise varies them over the world. Coverage carves
-  the base shape, narrowed with height by a per-type vertical profile
-  (Nubis 2017): every cloud has a flat base, then narrows like a dome whose
-  top rises with the type (stratus: the bottom fifth of the shell; cumulus:
-  all of it), so only the strongest noise cores tower into rounded tops.
-  What survives is renormalised, so cores are optically thick (dark bases)
-  whatever the coverage. Curl-distorted detail erodes the edges (wisps at
-  the base, billows at the top), read at the mip level its sample's
+  the base shape, scaled with height by a per-type gradient (GPU Pro 7 /
+  Nubis 2017): every cloud has a flat base, then fades over the top of its
+  layer (stratus: the bottom fifth of the shell; stratocumulus: about half;
+  cumulus: nearly all of it), so only the strongest noise cores tower.
+  Precipitation deepens every type toward the full shell (nimbostratus,
+  cumulonimbus) and makes every cloud denser; the two-stream multiple
+  scattering lights even such a deck's base dark grey (#341). What survives is renormalised, so cores are optically
+  thick (dark bases) whatever the coverage. Curl-distorted detail (Worley
+  cells of 195-780 m at the default size) erodes the shape in its own units
+  before the renormalisation, so it carves billows into the surface (wisps
+  at the base, billows at the top); the carve is lifted to make up for the
+  erosion (`CLOUD_EROSION_LIFT`, calibrated so a coverage covers master's
+  fraction of the sky within ~10 %). The detail is read
+  at the mip level its sample's
   footprint covers (the cone of a cloud texel at that distance; a light
   march or shadow step's length), so distant erosion is the filtered noise
   rather than an aliased point sample that the temporal pass would average
@@ -58,12 +65,36 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   `cirrus_altitude_km`, lit by the single scattering a slab transmits
   (Chandrasekhar 1960: light above, viewer below).
 - **Light**: energy-conserving integration of each step, a dual-lobe
-  Henyey-Greenstein phase function, multiple scattering by Wrenninge's
-  octaves. The **ambient** comes from the sky above and the ground below,
+  Henyey-Greenstein phase function for the single scattering of each
+  light's direct beam, and multiple scattering by the two-stream
+  approximation (#341; the form of Stephens' eq. 15.20b, AT622 notes
+  sec. 15, with the Eddington gamma1 of Toon et al. 1989, Table 1): a
+  non-absorbing slab of optical depth tau passes T = 1 / (1 + gamma tau)
+  of the light, with the Eddington closure's gamma = 3 (1 - g) / 4
+  (Meador & Weaver 1980; Toon et al. 1989, Table 1; g = 0.85, water
+  droplets), whose thick-slab limit is the diffusion limit (Stephens'
+  hemispheric (1 - g) / 2 let 1.5x that through and left fair-weather
+  cumulus flat). Inside the cloud the two streams of that solution
+  (Example 15.3; the depth toward the light from the light march, the
+  depth beyond the sample from four cheap samples away from it) less the
+  direct beam light the cloud, each seen as F / pi by a viewer it travels
+  toward: the reflected stream makes the lit sides of thick clouds white,
+  and the shaded sides get the transmitted light. The coverage carve's
+  renormalised density reaches the core two thirds of the way across the
+  surviving band (`CLOUD_EDGE_GAIN` 1.5), so cumulus have thick cores and
+  crisp edges. The diffuse light is weighted by
+  Nubis 2017's
+  in-scatter probability's depth term (low at thin edges and in crevices;
+  its vertical term is left out, as the ambient's column transmittance
+  already darkens the bases). It replaced Wrenninge's octaves, whose
+  smallest depth scale (1/4) let nothing through past tau ~ 25: thick
+  decks rendered black, cumulus bases dark, and clouds lit by the night
+  sky alone black (#343). The **ambient** comes from the sky above and the ground below,
   each through the cloud between the sample and the layer's top or base
-  (one cheap density probe up and one down give the optical depths; the
-  diffusivity factor 1.66 and the same octaves give the diffuse
-  transmittance): tops see the sky, bases see the ground. The ground is
+  (three stratified cheap density samples up and three down give the
+  optical depths, and the two-stream transmittance the share of the
+  diffuse light that crosses them): tops see the sky, bases see the
+  ground. The ground is
   Lambertian, lit by the sun through the layer's shadow and by the sky
   through the column above it, spread by the coverage to the area mean a
   broken field gives; its albedo is vegetated land, mixed toward the
@@ -82,7 +113,11 @@ lit the **Frostbite** way (Hillaire, SIGGRAPH 2016):
   frame's result through the camera motion and the wind drift and blends,
   so a still view converges to a clean image. The composite upsamples it
   over the lit image (the sun's disc is dimmed by the real transmittance)
-  with the aerial perspective in front of the clouds. The upsample is
+  with the aerial perspective in front of the clouds. Seen from below the
+  layer, that air is in the layer's shadow: its light is scaled by the
+  sun's area-mean transmittance through the layer above it (#246), so a
+  closed deck reads grey rather than veiled in clear-sky blue (the IBL bake
+  does the same). The upsample is
   depth-aware (`lib/cloud_upsample.slang`, #157): each cloud texel stores
   the scene distance its march stopped at (the open sky, or the farthest
   surface of its 2x2 block) as its depth class, and a full-resolution pixel
@@ -256,7 +291,13 @@ the analytic transmittance, or the device's read-back LUTs.
   editor it is the `fog_volume` component: `shape` (`box` / `ellipsoid`),
   `density` (0..1 /m), `albedo` (rgb), `edge_fade` (0..1) and
   `height_falloff` (0..20). Each frame the volumes whose bounds are in view and
-  within `fog.max_distance_m` are kept, nearest first, up to 64.
+  within `fog.max_distance_m` are kept, nearest first, up to 256, and a
+  compute pass bins them into R10.1's clustered grid
+  (`fog_volume_cull.slang`): each froxel tests only the volumes whose
+  bounding sphere overlaps its cluster. A cluster whose list does not fit
+  the index list tests every volume that frame (an overflow marker, never a
+  truncated list), and beyond the clusters' far plane, or without a grid,
+  a froxel tests the nearest 64.
 - **Light**: the directional light through the cascaded shadow map and the
   cloud shadow map (light shafts), the clustered point and spot lights of
   R10.1 (each froxel reads its cluster's list), the sky's ambient (the IBL
@@ -315,7 +356,8 @@ froxel.
 - `tests/renderer/cloud_noise_test.cpp`, `cloud_reference_test.cpp` (CPU):
   noise tiling and ranges, GPU bake = CPU bake (the detail's mips: each
   level the box mean of the device's level above), exact step integration,
-  normalised phase functions, octave energy bounds, a lit slab against its
+  normalised phase functions, the two-stream term's energy bounds and its
+  closed form (the form of Stephens' eq. 15.20b with the Eddington gamma1), a lit slab against its
   closed form, the layer the frame builds.
 - `tests/renderer/cloud_ambient_test.cpp` (CPU): the detail's mip level
   follows the footprint, the chain ends in the mean, the ambient's diffuse

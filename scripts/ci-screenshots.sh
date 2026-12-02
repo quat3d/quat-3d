@@ -13,7 +13,9 @@
 #                    except editor scenes: their UI text must stay readable)
 #   <scene>.log      the scene's stdout + stderr
 #   results.tsv      scene, status (ok / crashed (exit N) / timed out / no image),
-#                    seconds, description — read by ci-publish-screenshots.sh
+#                    seconds, description, the row's timeout in seconds — read
+#                    by check_capture.py --results (which warns about ok rows
+#                    near their timeout, #355) and ci-publish-screenshots.sh
 #   summary.md       the results table, with the log tail of every failure
 # summary.md is also appended to $GITHUB_STEP_SUMMARY when set. Exits 1 when
 # any scene failed.
@@ -88,7 +90,7 @@ SCENE_TABLE=(
   # The camera at 2.3 km in an overcast stratocumulus deck (1.5 km base,
   # tops near 2.6 km): the march starts at the camera's altitude, so cloud
   # lies around and below it and the deck's thinning top just above (#223).
-  "clouds-inside-layer|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds_inside.json QUAT_WEATHER=overcast|Clouds v2: inside the top of an overcast stratocumulus deck (camera at 2.3 km)"
+  "clouds-inside-layer|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds_inside.json QUAT_WEATHER=overcast|Clouds v2: inside the top of an overcast stratocumulus deck (camera at 2.15 km)"
   # R13.3: radiation fog filling the valley of the mountain scene at sunrise.
   "foggy-valley|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WEATHER=valley_fog QUAT_TIME=2026-06-21T07:10:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|Volumetric fog: a foggy valley in the mountain scene at sunrise"
   # R27.4: aerial perspective and height fog over a 40 km range from 2.8 km
@@ -98,6 +100,17 @@ SCENE_TABLE=(
   # and the haze reads.
   "vista-haze-noon|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T13:30:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective: open ranges receding into blue haze at midday under a cumulus deck 1 km above the camera, valley mist"
   "vista-haze-sunset|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T21:05:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective at sunset: warm haze toward the sun, layered ridges, cumulus above"
+  # R16.1: the FFT ocean off Portugal (36.5 N, 10 W) on the June solstice:
+  # a 9 m/s wind sea under fair-weather cumuli, mid-afternoon with the sun
+  # 34 deg up to the west (glitter in the foreground), and at sunset with the
+  # sun 5 deg up ahead (glitter path to the horizon). A sea stack and a
+  # half-submerged boulder show refraction, depth colour and reflections.
+  "ocean-afternoon|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1): a wind sea in the afternoon, sun glitter, a sea stack and a boulder"
+  # The coastline: a 1.2 km eroded tile flooded to its median height (a bay
+  # under hills), seen from 80 m off a gently rising shore: the water's
+  # colour following its depth over the slope, surf where it thins out.
+  "ocean-coast|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean_coast.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) meeting terrain: grassy slopes, cliffs and a beach over depth colour and surf"
+  "ocean-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T19:30:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) at sunset: the glitter path to the low sun"
   # Layered terrain material (R26): a meadow valley under scree, rock and
   # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,
   # side-lit by a low sun; and a fir forest on forest-floor ground (hashed alpha
@@ -108,6 +121,12 @@ SCENE_TABLE=(
   # Precipitation (R13.2), third-person camera behind a capsule character.
   # storm-lightning forces a strike on its last frame (QUAT_STRIKE=<frame>:<seed>)
   # so the capture shows the bolt and its flash.
+  # Global illumination (R15.1): a skylit room, red and green side walls;
+  # a low sun lands on the red wall only, so all the red on the floor and
+  # ceiling is bounced light. gi-room-off renders the same scene with GI off
+  # (written to OUT_DIR from gi_room.json) for the comparison.
+  "gi-room|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/gi_room.json|Global illumination (R15.1): a low sun through the skylight lights the red wall, whose bounced light tints the floor and the room red; corners the sky cannot see darken (probe volume + voxel tracer)"
+  "gi-room-off|40|QUAT_NO_UI=1 QUAT_SCENE=@OUT@/gi_room_off.json|gi-room with GI off (the same scene, gi.enabled false): the flat ambient GI replaces, for a GI-off vs GI-on comparison"
   "rain-third-person|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/rain_porch.json|Rain (R13.2): streaks, splashes and rippling puddles on the path; the roofed porch stays dry (rain-occlusion map)"
   "snowfall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/snowfall.json|Snowfall (R13.2): tumbling flakes and snow puffs; no snow under the porch roof"
   "storm-lightning|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/storm.json QUAT_STRIKE=30:3|Storm (R13.2): downpour in a gale, haze and far rain sheets, a lightning bolt and its flash (seed 3, frame 30)"
@@ -130,14 +149,22 @@ SCENE_TABLE=(
   # snow are drawn (R13.2) whenever the season's weather has them. The
   # captions name the date and sun height the season drove, the vegetation,
   # what falls, and the ground's wetness and snow.
-  "season-spring|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=spring QUAT_SEASON_SEED=29|Seasons: mid-spring (5 May; sun 43° up, south-east): fresh green grass and leaves, wet ground and puddles after rain"
-  "season-summer|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=summer QUAT_SEASON_SEED=29|Seasons: midsummer (7 August; sun 42° up, south-east): full green canopies, dry ground"
-  "season-autumn|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=autumn QUAT_SEASON_SEED=29|Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, a shower falling (R13.2) on wet ground and puddles"
-  "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, light snow falling (R13.2) on lying snow"
+  "season-spring|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=spring QUAT_SEASON_SEED=29|Seasons: mid-spring (5 May; sun 43° up, south-east) under an overcast sky: fresh green grass and leaves, wet ground and puddles after rain"
+  "season-summer|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=summer QUAT_SEASON_SEED=29|Seasons: midsummer (7 August; sun 42° up, south-east) under a clear sky: full green canopies, dry ground"
+  "season-autumn|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=autumn QUAT_SEASON_SEED=29|Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, a shower falling (R13.2) from a mostly cloudy sky (#246) on wet ground and puddles"
+  "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, light snow falling (R13.2) from a mostly cloudy sky (#246) on lying snow"
   # R9.5: curve scatter (path stones, a hedge row with a gap at the tagged
   # gate, topiary, flower bands with a mask cut-out at the well), a brushed
   # wildflower patch kept off the path, moss on the wall top (surface).
+  # G15.2: the follow rig's desired spot (9 m behind the player) is behind a
+  # dark wall; the sphere cast pulls the camera in front of it, over the
+  # player's shoulder. Without collision the frame would be the wall.
+  "follow-wall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/follow_wall.json|Third-person follow rig (G15.2): its desired spot is behind the wall, so collision pulls it in over the player's shoulder"
   "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)"
+  # Morph targets (#302): three birds (assets/meshes/morph/flapping_bird.gltf,
+  # scripts/gen-morph-bird.py) a quarter beat apart, so after 2 simulated
+  # seconds the wings show down, mid-stroke and up, bent by the morph pass.
+  "morph-birds|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/morph_birds.json|Morph targets (#302): three birds flapping, their wings bent by two morph targets on the GPU (down, mid-stroke, up)"
   # R27.1 vista terrain: a 3x3 window of 8 km tiles from one world solve
   # (stream power, CPU worker, ~4 s) and GPU erosion blocks and
   # compositions, time-sliced: the window completes by frame ~200 on
@@ -146,11 +173,40 @@ SCENE_TABLE=(
   "vista-valley|260|SCENE_TIMEOUT=1200 QUAT_NO_UI=1 QUAT_DEMO=vista QUAT_CAMERA=vista-valley QUAT_WINDOW_SIZE=1280x720|Vista terrain (R27): from the valley floor toward the range"
 )
 # Extra scripts/check_capture.py checks per scene: a render that runs but is
-# wrong fails the job (Capture checks step).
+# wrong fails the job (Capture checks step). Legacy: new per-scene checks go
+# in the scene's look target (tests/looks/<scene>.json, ROADMAP S10).
 declare -A CAPTURE_CHECKS=(
   # The peaks keep their snow caps (issue #156): master's procedural splat
   # shows ~3.5% snow-white pixels here, the regression 0.7%.
   [mountain-forest]="--near-white 0.35,0.33,0.66,0.52,0.015"
+  # PR #285: the floor next to the red wall takes its bounced colour (the
+  # visual QA measured a neutral rgb(122,119,128) there).
+  [gi-room]="--red-excess 0.10,0.72,0.28,0.85,10"
+  # The camera is in front of the dark wall (G15.2): the lit ground fills the
+  # bottom of the frame; behind the wall it would be near black.
+  [follow-wall]="--min-ground-luma 40"
+  # Rain water stands in the foreground hollow and the grass gives way to it
+  # (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it
+  # (76% reflecting #316's overcast deck).
+  [season-spring]="--standing-water 0.0,0.80,0.36,0.98,0.25"
+  # #343: the night's clouds are lit by the night sky, not black holes
+  # (2nd-percentile luma of the top 40 % of the rows: master 9.9, 1.0 with
+  # black clouds). No look metric reads this percentile band yet.
+  [night]="--min-sky-low-luma 4"
+  # #343: the overcast deck is closed (open blue sky in the top 40 % of the
+  # rows: master 32 %, 33e63410 23 %).
+  [clouds-overcast]="--max-blue-sky-share 0.10"
+  # #316 review: the fair-weather cumulus keep their self-shadowed form
+  # (mean 9x9 interior luma std at 640 wide: master 17056b44 5.21; 3.92 at
+  # bc316292, whose diffusion lit the shaded sides like the lit ones).
+  [clouds-cumulus]="--min-cloud-form 4.7"
+  # ...and the clear sky's scattered cumulus and the sunset's (fa0d3244:
+  # 4.39 and 1.63; master 17056b44 5.77 and 2.44): floors against the clouds
+  # going flatter still. (bc316292's clear sky measured 4.81, above its floor:
+  # its few clouds hid that flattening, which the cumulus row catches.) The
+  # sunset's bases are lit by a horizon sun, so it has little form to keep.
+  [clouds-clear]="--min-cloud-form 4.0"
+  [clouds-sunset]="--min-cloud-form 1.4"
 )
 # HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
 HDRIS=("kloofendal_48d_partly_cloudy 2k")
@@ -272,13 +328,25 @@ summary="$OUT/summary.md"
 failures=""
 failed=0
 
+# gi-room-off's scene: gi_room.json with GI off (@OUT@ in a row's
+# environment names OUT_DIR).
+if selected gi-room-off; then
+  python3 - "$ROOT/assets/scenes/gi_room.json" "$OUT/gi_room_off.json" <<'PY' || die "gi_room_off.json"
+import json, sys
+scene = json.load(open(sys.argv[1]))
+scene["render_settings"]["gi"]["enabled"] = False
+json.dump(scene, open(sys.argv[2], "w"), indent=2)
+PY
+fi
+
 for row in "${SCENE_TABLE[@]}"; do
   IFS='|' read -r name frames scene_env description manifest <<<"$row"
   selected "$name" || continue
+  scene_env=${scene_env//@OUT@/$OUT}
   if [ -n "$manifest" ] &&
      ! python3 "$ROOT/scripts/fetch-polyhaven.py" --check "$ROOT/$manifest" >"$OUT/$name.log" 2>&1; then
     echo "::warning title=Screenshot $name skipped::assets of $manifest not fetched (scripts/fetch-polyhaven.py)"
-    printf '%s\t%s\t%s\t%s\n' "$name" "skipped (assets not fetched)" 0 "$description" >>"$results"
+    printf '%s\t%s\t%s\t%s\t\n' "$name" "skipped (assets not fetched)" 0 "$description" >>"$results"
     echo "| \`$name\` | skipped: assets not fetched | 0 s | \`$scene_env\` |" >>"$summary"
     continue
   fi
@@ -315,38 +383,10 @@ for row in "${SCENE_TABLE[@]}"; do
     # drawn (not blank, uniform or a 3D view without ImGui).
     check_args=()
     [[ "$name" == *editor* ]] && check_args=(--editor)
-    # Exposure guards (issue #166): the night row's ground is lit by the
-    # night sky (not exact black), and the dusk row is not blown out by its
-    # lamps and emitters.
-    case "$name" in
-      night) check_args+=(--min-ground-luma 2) ;;
-      # Thresholds calibrated in tests/scripts/check_capture_test.py against
-      # the frames #166 reported (keep in sync).
-      # #211 / #214: at twilight the showcase's emissive cube (a ~1 500 cd/m²
-      # lightbox; the box is around it in the showcase camera) glows as on
-      # master (halo 1.18, 26 % glare) without flooding the frame (a 10 800
-      # cd/m² sign: 63 % glare).
-      twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02
-                             --glow-box 0.156,0.361,0.375,0.694 --min-glow-peak 245
-                             --min-halo 1.10 --max-glare 0.40) ;;
-      # #142 / #211: the back-lit cinematic hero shot stays readable (master
-      # 114.7; an EV-driven dusk curve crushed it to 90.3).
-      cinematic) check_args+=(--min-mean-luma 100) ;;
-      # #211: daylight rows keep master's brightness whatever their
-      # reflectance (dark forest and foliage under a high sun): mean luma
-      # within 5 % of master 1b5927d9 (measured on #150's ea28cb15 renders,
-      # the same render code; #169's precipitation moved season-autumn 136 ->
-      # 128 and season-winter 141 -> 137). 928f4a23 darkened them 15-25 %.
-      mountain-forest) check_args+=(--min-mean-luma 125.9 --max-mean-luma 139.1) ;;
-      season-spring) check_args+=(--min-mean-luma 131.8 --max-mean-luma 145.7) ;;
-      season-summer) check_args+=(--min-mean-luma 125.6 --max-mean-luma 138.8) ;;
-      season-autumn) check_args+=(--min-mean-luma 121.3 --max-mean-luma 134.1) ;;
-      season-winter) check_args+=(--min-mean-luma 130.3 --max-mean-luma 144.0) ;;
-      # Issue #222: no band over the distant horizon (fog or a ground term
-      # composited over it); the sky's own brightening toward the horizon is
-      # smooth. Calibrated in tests/scripts/check_capture_test.py.
-      vista-haze-*) check_args+=(--max-horizon-step 40) ;;
-    esac
+    # Per-scene look checks (exposure, glow, snow caps, horizon bands) are
+    # look targets now: tests/looks/<scene>.json, run over the merged shards
+    # by scripts/ci-look-targets.sh (ROADMAP S10). CAPTURE_CHECKS below is
+    # the legacy per-scene flag list, kept until its rows become targets.
     # shellcheck disable=SC2206 # the checks are option words
     [ -n "${CAPTURE_CHECKS[$name]:-}" ] && check_args+=(${CAPTURE_CHECKS[$name]})
     if ! python3 "$ROOT/scripts/check_capture.py" --print-mean "${check_args[@]}" "$ppm" \
@@ -375,7 +415,7 @@ for row in "${SCENE_TABLE[@]}"; do
   if grep -q '^\[warn\] non-finite' "$log"; then
     echo "::warning title=Non-finite values in $name::$(grep -m1 '^\[warn\] non-finite' "$log")"
   fi
-  printf '%s\t%s\t%s\t%s\n' "$name" "$status" "$elapsed" "$description" >>"$results"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$status" "$elapsed" "$description" "$row_timeout" >>"$results"
   if [ "$status" != "ok" ]; then
     failed=1
     echo "::error title=Screenshot $name::$status after ${elapsed} s (log: $name.log)"

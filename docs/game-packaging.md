@@ -91,7 +91,8 @@ the player is a GUI-subsystem program: double-clicking it opens no console
 ```
 quat-pack <project dir | game.json> --player <quat-player> --out <dir>
           [--config shipping|development] [--build-id <id>] [--cook auto|off]
-          [--quat-cook <exe>] [--shaders <dir>] [--stage-only] [--smoke-test]
+          [--quat-cook <exe>] [--shaders <dir>] [--engine-root <dir>]
+          [--terrain-sets auto|off] [--stage-only] [--smoke-test]
 ```
 
 `quat-pack` (C++, `tools/quat-pack`) does the engine-aware half: it
@@ -183,10 +184,29 @@ globbing the project:
   icon (`assets/branding/png/quat-3d-256.png`) is in the list too, for games
   that name no `icon`.
 
-The engine's built-in **terrain texture sets** (`assets/terrain/sets/`,
-fetched by `scripts/fetch-polyhaven.py`) are not engine runtime data and are
-not staged: a packaged game whose terrain uses one must ship that set itself,
-under the same path, through a `content` root.
+**Terrain texture sets** (#187, #295) ship with the scenes that use them.
+`quat-pack` reads every terrain's material, including the preset a terrain
+without a `material` field gets, and stages each texture set it names as
+`terrain_set` files:
+
+- A **built-in set** (`grass`, `rock`, ...) ships as
+  `assets/terrain/sets/<set>/{albedo,normal,packed}.ktx2` and its
+  `LICENSE.md`. It comes from the game's own copy at that path if it has
+  one, else from the engine root: the source tree after
+  `python3 scripts/fetch-polyhaven.py assets/terrain/layers.json --cook-with
+  <quat-cook>`, or the SDK's `share/quat3d`, which carries them.
+- A **project set** (a folder such as `assets/imported/ambientcg/rock023`)
+  ships its cooked maps, plus its `LICENSE.md` and `provenance.json` when
+  present. The source images do not ship. When `quat-cook` is available and
+  the folder's cook is missing or stale, the set is cooked into the package.
+  Without `quat-cook`, the folder's own cooked files are copied.
+
+A set that cannot be staged fails the build and names the scene and entity
+that use it. Examples: a missing project folder, an uncooked set with no
+`quat-cook`, or a built-in set with no cooked copy or `LICENSE.md`.
+`--terrain-sets off` builds anyway, and those layers then draw their
+untextured fallback colour. Sets that only a Lua script names at runtime are
+not found: put them in a `content` root.
 
 Not shipped: shader sources, editor fonts, hidden files, anything outside the
 project. A reference that leaves the project, or a referenced file that does
@@ -198,6 +218,20 @@ When `quat-cook` (R17) is available, every glTF is cooked on the way in —
 KTX2/Basis textures, meshoptimizer-compressed, quantised meshes — and the
 manifest marks it cooked. Without it (or with `--cook off`) models are copied
 as authored.
+
+**Bought assets (#338).** An `asset_import` under a declared commercial
+licence has `"redistributable": false` in its `provenance.json`
+(`engine/pack/import_licence.hpp` reads it; a file it cannot parse counts as
+restricted). Such a folder contributes only runtime formats to a package,
+even through a `content` root. Its source files are withheld, with one
+warning per import: FBX, the pack's TGA / PSD textures, `provenance.json`,
+`LICENSE.md` and readmes. Its models ship only as `quat-cook`'s output, so
+staging without `quat-cook` fails and names the model. Textures and audio
+that the game uses directly (a PNG on a UI element, a WAV a script plays)
+ship byte for byte in that runtime format, inside the package, as store
+licences allow for assets incorporated in a game: those files are the pack's
+own files, so a package is still not a place to redistribute the pack from.
+See [asset-import.md](asset-import.md).
 
 `manifest.json` at the data root lists every shipped data file with its
 size, SHA-256 and kind, plus the game's id/name/version, the package config,

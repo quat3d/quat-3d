@@ -25,7 +25,7 @@ struct SkinningPushConstants {
     std::uint32_t vertex_count = 0;
     std::uint32_t joint_count = 0; // the shader clamps JOINTS_0 indices to this
     std::uint32_t write_previous = 0;
-    std::uint32_t pad = 0;
+    std::uint32_t prev_input = 0;
 };
 
 constexpr VkDeviceSize kJointMatrixSize = sizeof(glm::mat4);
@@ -39,6 +39,7 @@ enum Resource : std::uint8_t {
     r_vertices_out,
     r_prev_joints,
     r_prev_positions,
+    r_prev_vertices_in,
     r_count
 };
 constexpr std::array<rhi::BindingRequest, r_count> kResources{{
@@ -48,6 +49,7 @@ constexpr std::array<rhi::BindingRequest, r_count> kResources{{
     {"g_vertices_out", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_prev_joints", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_prev_positions", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_prev_vertices_in", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
 }};
 
 } // namespace
@@ -115,23 +117,32 @@ SkinningPass::record(VkCommandBuffer cmd, std::span<const SkinDispatch> dispatch
         db->write_storage_buffer(slots_[r_prev_positions],
                                  previous ? d.prev_positions_out : d.vertices_out,
                                  previous ? d.prev_positions_out_size : d.vertices_out_size);
+        const bool prev_input = previous && d.prev_vertices_in != 0;
+        if (prev_input && d.prev_vertices_in_size < VkDeviceSize{d.vertex_count} * 16) {
+            return fail("skinning pass: previous-input buffer smaller than the vertex count");
+        }
+        db->write_storage_buffer(slots_[r_prev_vertices_in],
+                                 prev_input ? d.prev_vertices_in : d.vertices_in,
+                                 prev_input ? d.prev_vertices_in_size : d.vertices_in_size);
         frame_descriptors_.push_back(std::move(*db));
 
         frame_descriptors_.back().bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.layout(), 0);
         const SkinningPushConstants push{d.vertex_count, static_cast<std::uint32_t>(joint_count),
-                                         previous ? 1U : 0U, 0U};
+                                         previous ? 1U : 0U, prev_input ? 1U : 0U};
         vkCmdPushConstants(cmd, pipeline_.layout(), kComputeStage, 0, sizeof(push), &push);
         vkCmdDispatch(cmd, (d.vertex_count + 63) / 64, 1, 1);
     }
 
-    // Make the skinned vertices visible to the GBuffer pass's vertex fetch, and
-    // the previous positions to its vertex shader (read by device address).
+    // Make the skinned vertices visible to the GBuffer pass's vertex fetch, the
+    // previous positions to its vertex shader (read by device address), and
+    // the skinned vertices to the GI voxeliser's compute reads (R15.1).
     VkMemoryBarrier2 barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
     barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-    barrier.dstStageMask =
-        VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT |
+                           VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     barrier.dstAccessMask =
         VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
     VkDependencyInfo dep{};

@@ -52,6 +52,7 @@ std::string_view to_string(SceneRefKind kind) {
     case SceneRefKind::model: return "model";
     case SceneRefKind::audio: return "audio";
     case SceneRefKind::script: return "script";
+    case SceneRefKind::terrain_set: return "terrain_set";
     }
     return "model";
 }
@@ -93,6 +94,18 @@ std::expected<std::vector<SceneReference>, core::Error> scene_references(const j
                     refs.push_back({SceneRefKind::script, std::move(*path), where + " script.path"});
                 }
             }
+            // A spawned model's node (#302): the loader instantiates its glTF.
+            if (key == "model_node") {
+                auto gltf = read_path_field(value, "gltf", where + ".model_node");
+                if (!gltf) return std::unexpected(gltf.error());
+                if (!gltf->empty()) {
+                    refs.push_back({SceneRefKind::model, std::move(*gltf), where + " model_node.gltf"});
+                }
+                continue;
+            }
+            // The loader decodes an animator only after the model's glTF
+            // re-attaches it (scene_io.cpp); there is none to edit here.
+            if (key == "animator") continue;
             if (find_component_info(key) == nullptr) continue; // the loader skips these too
             // Decode exactly like the loader (lenient) so a file it would
             // refuse fails here as well, with the same message.
@@ -105,6 +118,19 @@ std::expected<std::vector<SceneReference>, core::Error> scene_references(const j
         }
         if (const auto* a = scratch.try_get<AudioSource>(e); a != nullptr && !a->clip.empty()) {
             refs.push_back({SceneRefKind::audio, a->clip, where + " audio_source.clip"});
+        }
+        // Terrain layer texture sets (#187), the preset's included: a terrain
+        // without a `material` field still draws the default preset's sets.
+        if (const auto* t = scratch.try_get<Terrain>(e); t != nullptr) {
+            const auto& layers = t->material.layers;
+            for (std::size_t l = 0; l < layers.size(); ++l) {
+                const std::string& set = layers[l].texture_set;
+                bool seen = set.empty();
+                for (std::size_t k = 0; k < l && !seen; ++k) seen = layers[k].texture_set == set;
+                if (seen) continue;
+                refs.push_back({SceneRefKind::terrain_set, set,
+                                where + " terrain.material.layers[" + std::to_string(l) + "].texture"});
+            }
         }
     }
     return refs;

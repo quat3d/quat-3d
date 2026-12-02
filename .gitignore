@@ -16,6 +16,13 @@
 
 # Downloaded HDRI panoramas (Poly Haven CC0, scripts/fetch-hdri.sh; not committed)
 /hdri-cache/
+# FBX sources (#338): asset_import converts them to GLB, which is what gets
+# committed (open licences only). A pack bought under a commercial licence is
+# never committed at all: its folder carries its own .gitignore, and
+# scripts/check-commercial-assets.py (CTest commercial_assets_guard) fails on
+# any of its files, even one added with `git add -f`.
+*.fbx
+*.FBX
 # CC0 models quat-mcp's asset_fetch downloads from Poly Haven (fetched on demand)
 /assets/meshes/polyhaven/
 
@@ -53,3 +60,4 @@ __pycache__/
 /assets/terrain/sets/
 # Recovery saves written when the GPU is lost (issue #110, src/app/device_loss.hpp)
 /recovery/
+.venv-looks/

@@ -9,6 +9,7 @@
 //   texture.cpp         image decode (PNG/JPEG via stb, KTX2) + texture upload
 //   material.cpp        PBR materials
 //   meshopt_decode.cpp  EXT_meshopt_compression buffer views
+//   morph.cpp           morph target deltas
 //   skin_animation.cpp  skeletons and animation clips
 //   scene_assembly.cpp  scene graph -> ECS entities
 //
@@ -23,6 +24,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -32,17 +34,18 @@
 #include <fastgltf/types.hpp>
 #include <glm/glm.hpp>
 
+#include "engine/animation/animator.hpp"
 #include "engine/animation/clip.hpp"
 #include "engine/animation/skeleton.hpp"
+#include "engine/asset/asset_manager.hpp"
+#include "engine/asset/material_asset.hpp"
+#include "engine/asset/mesh_asset.hpp"
 #include "engine/core/error.hpp"
 
 #include "clip_compression.hpp"
 #include "engine/scene/gltf_loader.hpp"
 #include "scene/gltf/gltf_io.hpp"
 
-namespace engine::asset {
-class AssetManager;
-}
 
 namespace engine::scene {
 class Scene;
@@ -100,13 +103,25 @@ parse_and_extract(fastgltf::GltfDataBuffer& data, const std::filesystem::path& b
 [[nodiscard]] std::optional<std::uint32_t> max_weighted_joint(const fastgltf::Asset& asset,
                                                               const fastgltf::Primitive& prim);
 
+// morph.cpp — a triangle primitive's morph targets into `out` (whose
+// vertices are already extracted): the non-zero POSITION / NORMAL / TANGENT
+// deltas grouped by vertex, and each target's POSITION delta box. Fails on a
+// non-finite delta (validate_asset checked the accessors).
+[[nodiscard]] std::expected<void, core::Error> extract_morph_targets(const fastgltf::Asset& asset,
+                                                                     const fastgltf::Primitive& prim,
+                                                                     MeshData& out);
+
 // skin_animation.cpp
 [[nodiscard]] glm::mat4 node_local_matrix(const fastgltf::Node& node);
 [[nodiscard]] glm::mat4 to_glm_mat4(const fastgltf::math::fmat4x4& m);
+[[nodiscard]] animation::JointPose node_rest_pose(const fastgltf::Node& node);
 [[nodiscard]] std::vector<animation::SkeletonAsset> extract_skeletons(const fastgltf::Asset& asset);
 [[nodiscard]] std::expected<std::vector<animation::SkeletonAsset>, core::Error>
 parse_and_extract_skeletons(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir);
-[[nodiscard]] std::vector<animation::AnimClipAsset> extract_animations(const fastgltf::Asset& asset);
+// Channels it cannot play (morph-target weights, unknown paths, no target)
+// are left out, with one warning on stderr naming them (`label`: the file).
+[[nodiscard]] std::vector<animation::AnimClipAsset>
+extract_animations(const fastgltf::Asset& asset, std::string_view label = "glTF");
 [[nodiscard]] std::expected<std::vector<animation::AnimClipAsset>, core::Error>
 parse_and_extract_animations(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir);
 
@@ -134,6 +149,23 @@ parse_and_extract_materials(fastgltf::GltfDataBuffer& data, const std::filesyste
 // past the skin's joint count is an out-of-bounds read in the skinning pass.
 // Only known per node (a mesh is skinned by whichever node instances it).
 [[nodiscard]] std::expected<void, core::Error> validate_skin_bindings(const fastgltf::Asset& a);
+
+// One uploaded triangle primitive of a glTF mesh: a MeshAsset (single
+// submesh) and its material, with the cache keys MeshSource records.
+struct PrimRef {
+    asset::AssetHandle<asset::MeshAsset>     mesh;
+    asset::AssetHandle<asset::MaterialAsset> material;
+    std::string                              mesh_key;
+    std::string                              material_key;
+};
+using MeshPrims = std::vector<std::vector<PrimRef>>; // [glTF mesh][triangle primitive]
+
+// model_build.cpp — skeletons, clips (ACL-compressed on first load) and the
+// entity hierarchy, over primitives already uploaded (no GPU work; handles
+// may be empty). `key_prefix` namespaces the AssetManager cache keys.
+[[nodiscard]] std::expected<std::vector<entt::entity>, core::Error>
+build_model(const fastgltf::Asset& a, const std::string& key_prefix, asset::AssetManager& assets,
+            Scene& scene, const MeshPrims& mesh_prims);
 
 // scene_assembly.cpp — build ECS entities from a parsed asset. `key_prefix`
 // namespaces the AssetManager cache keys (two files' meshes don't collide).

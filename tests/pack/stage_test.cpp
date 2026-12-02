@@ -16,6 +16,7 @@
 #include "engine/pack/stage.hpp"
 #include "engine/project/build_job.hpp"
 #include "engine/project/game_project.hpp"
+#include "engine/terrain/texture_set.hpp"
 #include "support/expect_ok.hpp"
 #include "support/temp_project.hpp"
 
@@ -224,6 +225,158 @@ TEST_F(Stage, AnIncompleteEngineRootIsAnError) {
     ASSERT_ERR(m);
     EXPECT_TRUE(contains(m.error().message, "runtime data")) << m.error().message;
 }
+
+// #187: the terrain sets a scene uses ship with their licences — a built-in
+// set from the engine root (the game's own copy would win), a cooked project
+// set from the project — and a set that cannot be staged fails precisely.
+class StageTerrainSets : public Stage {
+protected:
+    quat::test::TempProject engine_root{"quat_stage_engine_sets"};
+
+    void SetUp() override {
+        Stage::SetUp();
+        game.write("assets/scenes/main.json", R"({"entities": [
+            {"name": "Ground", "terrain": {"material": {"layers": [
+                {"texture": "rock"}, {"texture": "assets/ground/moss"}]}}}]})");
+        for (const std::string& f : engine::pack::engine_runtime_data()) engine_root.write(f, "e");
+        for (const char* f : {"albedo.ktx2", "normal.ktx2", "packed.ktx2", "LICENSE.md"}) {
+            engine_root.write(std::string("assets/terrain/sets/rock/") + f, std::string("rock ") + f);
+        }
+        game.write("assets/ground/moss/moss_diff.png", "src");
+        game.write("assets/ground/moss/moss_nor_gl.png", "src");
+        game.write("assets/ground/moss/provenance.json", "{}");
+    }
+    // What quat-cook --terrain-set leaves: the three maps and the cook-stamp.
+    void cook_moss() {
+        for (const char* f : {"albedo.ktx2", "normal.ktx2", "packed.ktx2"}) {
+            game.write(std::string("assets/ground/moss/") + f, std::string("moss ") + f);
+        }
+        const fs::path moss = game.path() / "assets/ground/moss";
+        auto sources = engine::terrain::find_texture_set_sources(moss, "assets/ground/moss");
+        ASSERT_OK(sources);
+        ASSERT_OK(engine::terrain::write_texture_set_stamp(moss, *sources));
+        ASSERT_EQ(engine::terrain::texture_set_state(moss), engine::terrain::TextureSetState::cooked);
+    }
+};
+
+TEST_F(StageTerrainSets, ShipsBuiltInAndProjectSetsWithLicences) {
+    cook_moss();
+    game.write("assets/ground/moss/LICENSE.md", "CC0");
+    auto o = options("data");
+    o.engine_data_root = engine_root.path();
+    auto m = engine::pack::stage_game_data(o);
+    ASSERT_OK(m);
+    EXPECT_EQ(out.read("data/assets/terrain/sets/rock/albedo.ktx2"), "rock albedo.ktx2");
+    EXPECT_EQ(out.read("data/assets/terrain/sets/rock/LICENSE.md"), "rock LICENSE.md");
+    EXPECT_EQ(out.read("data/assets/ground/moss/packed.ktx2"), "moss packed.ktx2");
+    EXPECT_TRUE(out.exists("data/assets/ground/moss/LICENSE.md"));
+    EXPECT_TRUE(out.exists("data/assets/ground/moss/provenance.json"));
+    EXPECT_FALSE(out.exists("data/assets/ground/moss/moss_diff.png")) << "sources are not shipped";
+    const auto it = std::find_if(m->files.begin(), m->files.end(), [](const auto& f) {
+        return f.path == "assets/terrain/sets/rock/normal.ktx2";
+    });
+    ASSERT_NE(it, m->files.end());
+    EXPECT_EQ(it->kind, project::FileKind::terrain_set);
+
+    // A project set shipped cooked, without its source images (gitignored):
+    // staged as is, not re-cooked from nothing.
+    for (const char* f : {"moss_diff.png", "moss_nor_gl.png"}) {
+        fs::remove(game.path() / "assets/ground/moss" / f);
+    }
+    game.write("assets/ground/moss/terrain_set.json", R"({"size": 512})");
+    o.data_dir = out.path() / "data0";
+    ASSERT_OK(engine::pack::stage_game_data(o));
+    EXPECT_EQ(out.read("data0/assets/ground/moss/packed.ktx2"), "moss packed.ktx2");
+
+    // An incomplete copy of a built-in set in the game (here only its
+    // licence) does not count, as at runtime (has_cooked_texture_set).
+    game.write("assets/terrain/sets/rock/LICENSE.md", "own");
+    o.data_dir = out.path() / "data1";
+    ASSERT_OK(engine::pack::stage_game_data(o));
+    EXPECT_EQ(out.read("data1/assets/terrain/sets/rock/albedo.ktx2"), "rock albedo.ktx2");
+    EXPECT_FALSE(engine::terrain::has_cooked_texture_set(game.path() / "assets/terrain/sets/rock"));
+
+    // The game's own complete copy of a built-in set wins over the engine's.
+    for (const char* f : {"albedo.ktx2", "normal.ktx2", "packed.ktx2", "LICENSE.md"}) {
+        game.write(std::string("assets/terrain/sets/rock/") + f, "own");
+    }
+    EXPECT_TRUE(engine::terrain::has_cooked_texture_set(game.path() / "assets/terrain/sets/rock"));
+    o.data_dir = out.path() / "data2";
+    ASSERT_OK(engine::pack::stage_game_data(o));
+    EXPECT_EQ(out.read("data2/assets/terrain/sets/rock/albedo.ktx2"), "own");
+}
+
+// A bought texture pack (asset_import under a commercial licence, #338) used
+// as a project terrain set ships its cooked textures, never its records.
+TEST_F(StageTerrainSets, CommercialSetShipsWithoutItsRecords) {
+    cook_moss();
+    game.write("assets/ground/moss/LICENSE.md", "Fab Standard License; not redistributable");
+    game.write("assets/ground/moss/provenance.json",
+               R"({"license": "LicenseRef-Commercial", "license_proof": "order 4711",
+                   "redistributable": false})");
+    auto o = options("data");
+    o.engine_data_root = engine_root.path();
+    auto m = engine::pack::stage_game_data(o);
+    ASSERT_OK(m);
+    EXPECT_EQ(out.read("data/assets/ground/moss/packed.ktx2"), "moss packed.ktx2");
+    EXPECT_FALSE(out.exists("data/assets/ground/moss/LICENSE.md"));
+    EXPECT_FALSE(out.exists("data/assets/ground/moss/provenance.json"));
+    EXPECT_FALSE(out.exists("data/assets/ground/moss/moss_diff.png"));
+    for (const auto& f : m->files) {
+        EXPECT_EQ(f.path.find("assets/ground/moss/provenance.json"), std::string::npos) << f.path;
+        EXPECT_EQ(f.path.find("assets/ground/moss/LICENSE.md"), std::string::npos) << f.path;
+    }
+}
+
+TEST_F(StageTerrainSets, UnstageableSetsFailPrecisely) {
+    auto o = options("data");
+    o.engine_data_root = engine_root.path();
+    auto m = engine::pack::stage_game_data(o); // moss is not cooked, no quat-cook
+    ASSERT_ERR(m);
+    EXPECT_TRUE(contains(m.error().message, "terrain set 'assets/ground/moss'")) << m.error().message;
+    EXPECT_TRUE(contains(m.error().message, "quat-cook --terrain-set assets/ground/moss"))
+        << m.error().message;
+
+    cook_moss();
+    fs::remove(engine_root.path() / "assets/terrain/sets/rock/LICENSE.md");
+    o.data_dir = out.path() / "data2";
+    m = engine::pack::stage_game_data(o);
+    ASSERT_ERR(m);
+    EXPECT_TRUE(contains(m.error().message, "has no LICENSE.md")) << m.error().message;
+
+    fs::remove_all(engine_root.path() / "assets/terrain/sets/rock");
+    o.data_dir = out.path() / "data3";
+    m = engine::pack::stage_game_data(o);
+    ASSERT_ERR(m);
+    EXPECT_TRUE(contains(m.error().message, "terrain set 'rock'")) << m.error().message;
+    EXPECT_TRUE(contains(m.error().message, "fetch-polyhaven.py")) << m.error().message;
+
+    o.terrain_sets = false; // --terrain-sets off: untextured, but it builds
+    o.data_dir = out.path() / "data4";
+    ASSERT_OK(engine::pack::stage_game_data(o));
+    EXPECT_FALSE(out.exists("data4/assets/terrain/sets/rock/albedo.ktx2"));
+}
+
+#if !defined(_WIN32)
+// A stale or uncooked project set is cooked into the package by quat-cook.
+TEST_F(StageTerrainSets, CooksProjectSetsWithQuatCook) {
+    out.write("quat-cook", "#!/bin/sh\n"
+                           "[ \"$1\" = --terrain-set ] || exit 0\n"
+                           "for f in albedo normal packed; do printf cooked > \"$4/$f.ktx2\"; done\n");
+    fs::permissions(out.path() / "quat-cook", fs::perms::owner_all);
+    auto o = options("data");
+    o.engine_data_root = engine_root.path();
+    o.quat_cook = out.path() / "quat-cook";
+    auto m = engine::pack::stage_game_data(o);
+    ASSERT_OK(m);
+    EXPECT_EQ(out.read("data/assets/ground/moss/normal.ktx2"), "cooked");
+    const auto it = std::find_if(m->files.begin(), m->files.end(), [](const auto& f) {
+        return f.path == "assets/ground/moss/albedo.ktx2";
+    });
+    ASSERT_NE(it, m->files.end());
+    EXPECT_TRUE(it->cooked);
+}
+#endif
 
 TEST(PackCli, ParsesArguments) {
     using engine::pack::parse_pack_args;

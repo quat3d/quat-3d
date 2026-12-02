@@ -2,6 +2,7 @@
 
 #include "app/remote_bridge.hpp"
 
+#include "app/game_camera.hpp"
 #include "app/input_runtime.hpp"
 
 #include <array>
@@ -345,6 +346,16 @@ struct RemoteBridge::Impl {
         s.project_root = [this] { return t.project_root; };
         s.camera_get = [this] { return camera_get(); };
         s.camera_set = [this](const remote::CameraPose& p) { return camera_set(p); };
+        s.choose_game_camera = [this](std::optional<entt::entity> camera,
+                                      std::optional<bool> view) -> std::expected<void, Error> {
+            return choose_game_camera(&t.scene->registry(), t.game_camera_view,
+                                      {.camera = camera, .view = view});
+        };
+        s.game_camera_state = [this] {
+            return remote::GameCameraState{
+                .view = t.game_camera_view == nullptr || *t.game_camera_view,
+                .viewing = t.viewing_game_camera && t.viewing_game_camera()};
+        };
         s.render_settings = t.render_settings;
         s.dynamic_meshes = t.dynamic_meshes;
         s.wind_clock = t.wind_clock;
@@ -388,11 +399,20 @@ struct RemoteBridge::Impl {
             if (t.game == nullptr) return std::nullopt;
             return remote::GameProjectInfo{t.game->root, t.game->project};
         };
+        if (t.game != nullptr) {
+            // game.json was rewritten (project.set): later reads, builds and
+            // the next start use the edit; the open window keeps its title.
+            s.game_project_updated = [this](const engine::project::GameProject& project) {
+                t.game->project = project;
+            };
+        }
         if (t.build_job != nullptr) {
             s.project_build = [this](const remote::ProjectBuildParams& p)
                 -> std::expected<std::uint64_t, Error> {
-                if (t.game == nullptr) return fail("no game project is open");
-                return start_game_build(*t.build_job, t.game->root,
+                const std::filesystem::path root =
+                    !p.project.empty() ? p.project : (t.game != nullptr ? t.game->root : std::filesystem::path());
+                if (root.empty()) return fail("no game project is open");
+                return start_game_build(*t.build_job, root,
                                         {.target = p.target,
                                          .output = p.output,
                                          .config = p.config,
@@ -412,6 +432,13 @@ struct RemoteBridge::Impl {
         }
         s.device_input = t.device_input;
         s.view_aspect = t.view_aspect;
+#ifdef ENGINE_EDITOR
+        // editor.selection.get / editor.select (#279): editor builds only.
+        if (t.editor != nullptr) {
+            s.editor_selection = [this] { return t.editor->selected(); };
+            s.editor_select = [this](entt::entity e) { t.editor->set_selected(e); };
+        }
+#endif
         return s;
     }
 

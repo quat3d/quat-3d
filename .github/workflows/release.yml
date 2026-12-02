@@ -88,7 +88,7 @@ jobs:
 
       - name: Build
         if: steps.configure.outcome == 'success'
-        run: cmake --build --preset ${{ matrix.preset }} --target game quat-player quat-player-shipping quat-pack coin-collector coin-collector-shipping
+        run: cmake --build --preset ${{ matrix.preset }} --target game quat-player quat-player-shipping quat-pack quat-cook coin-collector coin-collector-shipping
 
       # quat-mcp ships next to the game in every archive. Same toolchain as
       # CI's quat-mcp job (tools/quat-mcp/rust-toolchain.toml).
@@ -105,6 +105,36 @@ jobs:
       - name: Build quat-mcp
         working-directory: tools/quat-mcp
         run: cargo build --release --locked
+
+      # The terrain layer texture sets (#187): the engine archive ships the
+      # cooked CC0 sets with their LICENSE.md (scripts/package-release.sh
+      # checks both), and quat-pack stages the ones a game uses from the
+      # engine root. Sources come from Poly Haven (pinned hashes), cached
+      # like CI's showcase downloads. A failed fetch fails the release.
+      - name: Restore terrain set sources
+        id: terrain-sources
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: assets/textures/polyhaven
+          key: terrain-sources-${{ hashFiles('assets/terrain/layers.json', 'scripts/fetch-polyhaven.py') }}
+
+      - name: Fetch and cook the terrain sets
+        shell: bash
+        timeout-minutes: 30
+        env:
+          BUILD_DIR: build/${{ matrix.preset }}
+        run: |
+          cooker="$BUILD_DIR/quat-cook"
+          [ -x "$cooker" ] || cooker="$BUILD_DIR/quat-cook.exe"
+          python3 -I scripts/fetch-polyhaven.py assets/terrain/layers.json --cook-with "$cooker"
+          python3 -I scripts/fetch-polyhaven.py assets/terrain/layers.json --check
+
+      - name: Save terrain set sources
+        if: github.ref_type != 'tag' && steps.terrain-sources.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: assets/textures/polyhaven
+          key: ${{ steps.terrain-sources.outputs.cache-primary-key }}
 
       # Tags must look like v1.2.3 or v1.2.3-rc.1: the version ends up in file
       # names, Info.plist and the release title.
@@ -164,13 +194,15 @@ jobs:
           ls -l dist-game
 
       # Unpacked under a directory with a space and a non-ASCII character:
-      # the game must resolve its data through UTF-8-safe paths.
+      # the game must resolve its data through UTF-8-safe paths. With the
+      # QUAT_TERRAIN tile, its default material must find the shipped
+      # terrain sets (#187).
       - name: Smoke test (launch the package headless)
         timeout-minutes: 15
         shell: bash
         env:
           ARCHIVE: ${{ steps.package.outputs.archive }}
-        run: bash scripts/smoke-test-package.sh "$ARCHIVE" "$RUNNER_TEMP/smoke dir ü 画"
+        run: bash scripts/smoke-test-package.sh "$ARCHIVE" "$RUNNER_TEMP/smoke dir ü 画" --terrain-sets 4
 
       # The game must boot its start scene from the package, found next to
       # the executable, under the same non-ASCII path.

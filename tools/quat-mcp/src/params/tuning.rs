@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{
-    AtmosphereParams, CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams,
-    LodParams, MotionBlurParams, PrecipitationParams, SkySource, TonemapParams,
+    AtmosphereParams, CloudParams, Color, DofParams, EntityRef, FilmParams, GiParams,
+    GradingParams, LodParams, MotionBlurParams, PrecipitationParams, SkySource, TonemapParams,
 };
 
 /// The `fog` group: froxel volumetric fog (ROADMAP R13.3).
@@ -55,10 +55,12 @@ pub enum SettingsGroup {
     Ibl,
     Environment,
     Ssr,
+    Gi,
     Clouds,
     Fog,
     Atmosphere,
     Precipitation,
+    Ocean,
     #[serde(rename = "night_sky")]
     NightSky,
     Dof,
@@ -110,6 +112,25 @@ pub struct ExposureParams {
     /// Expose from the active camera's aperture, shutter and ISO (EV100); overrides `auto`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physical: Option<bool>,
+}
+
+/// The `ocean` group: how the scene's FFT ocean is drawn (ROADMAP R16.1; its
+/// sea state is the `ocean` component, `ocean_set`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OceanRenderParams {
+    /// Draw the scene's ocean (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Screen-space reflections of the scene on the water (default true; off = sky only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reflections: Option<bool>,
+    /// The farthest water drawn, metres, 500..100000 (default 30000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_distance_m: Option<f64>,
+    /// Finest vertex spacing near the camera, metres, 0.05..4 (default 0.25).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_m: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -411,6 +432,9 @@ pub struct RenderSettingsSetParams {
     /// Screen-space reflections.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssr: Option<SsrParams>,
+    /// Global illumination: bounced diffuse light from a probe volume around the camera.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gi: Option<GiParams>,
     /// Volumetric clouds (same fields as `environment_set`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clouds: Option<CloudParams>,
@@ -423,6 +447,9 @@ pub struct RenderSettingsSetParams {
     /// Falling rain / snow, splashes, sheets and lightning (the weather decides what falls).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub precipitation: Option<PrecipitationParams>,
+    /// How the scene's ocean is drawn (its sea state is the `ocean` component).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocean: Option<OceanRenderParams>,
     /// Stars of the world clock's night sky.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub night_sky: Option<NightSkyParams>,
@@ -458,10 +485,12 @@ impl RenderSettingsSetParams {
             && self.ibl.is_none()
             && self.environment.is_none()
             && self.ssr.is_none()
+            && self.gi.is_none()
             && self.clouds.is_none()
             && self.fog.is_none()
             && self.atmosphere.is_none()
             && self.precipitation.is_none()
+            && self.ocean.is_none()
             && self.night_sky.is_none()
             && self.dof.is_none()
             && self.motion_blur.is_none()
@@ -619,6 +648,11 @@ mod tests {
         assert_eq!(serde_json::to_value(&p).unwrap(), request);
         let group: SettingsGroup = serde_json::from_value(json!("ssr")).unwrap();
         assert_eq!(group, SettingsGroup::Ssr);
+        let gi: RenderSettingsSetParams =
+            serde_json::from_value(json!({"gi": {"enabled": true, "intensity": 1.2}})).unwrap();
+        assert!(!gi.is_empty());
+        let group: SettingsGroup = serde_json::from_value(json!("gi")).unwrap();
+        assert_eq!(group, SettingsGroup::Gi);
         assert!(serde_json::from_value::<SsrParams>(json!({"quality": "ultra"})).is_err());
     }
 

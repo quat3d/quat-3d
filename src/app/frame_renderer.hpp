@@ -67,25 +67,32 @@
 #include "engine/renderer/motion_blur_pass.hpp"
 #include "engine/renderer/motion_history.hpp"
 #include "engine/renderer/non_finite_counters.hpp"
+#include "engine/renderer/ocean_sim_pass.hpp"
+#include "engine/renderer/ocean_surface_pass.hpp"
+#include "engine/renderer/probe_volume.hpp"
 #include "engine/renderer/shadow_ao_settings.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/renderer/shadow_pass.hpp"
 #include "engine/renderer/star_field_pass.hpp"
+#include "engine/renderer/morph_pass.hpp"
 #include "engine/renderer/skinning_pass.hpp"
 #include "engine/renderer/ssr_pass.hpp"
 #include "engine/renderer/tonemap_pass.hpp"
 #include "engine/renderer/transparent_pass.hpp"
 #include "engine/renderer/cloud_shadow_pass.hpp"
 #include "engine/renderer/wind_field_pass.hpp"
+#include "engine/renderer/weather_gbuffer_pass.hpp"
 #include "engine/renderer/upscaler.hpp"
 #include "engine/renderer/velocity.hpp"
 #include "engine/renderer/velocity_pass.hpp"
+#include "engine/renderer/voxel_tracer.hpp"
 #include "engine/core/frame_profiler.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/gpu_profiler.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/scene/material_override.hpp"
 #include "engine/scene/dynamic_mesh.hpp"
+#include "engine/scene/ocean.hpp"
 #include "engine/scene/season.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/weather/wind_field.hpp"
@@ -153,6 +160,26 @@ struct SkinnedEntityGpu {
     VkDeviceAddress        prev_positions_addr = 0;
     std::uint32_t          vertex_count = 0;
     std::uint32_t          joint_count = 0;
+    std::uint64_t          used_frame = 0; // last frame that drew it (prune_deform_buffers)
+};
+
+// Per-morphed-entity GPU buffers for one frame slot (#302): this and last
+// frame's weights (host visible, re-uploaded each frame), the morphed vertex
+// output (device local, written by the morph pass, read by the skinning pass
+// or drawn directly) and the positions morphed with last frame's weights
+// (velocity, R11).
+struct MorphEntityGpu {
+    engine::rhi::GpuBuffer weights;
+    engine::rhi::GpuBuffer prev_weights;
+    engine::rhi::GpuBuffer morphed_verts;
+    engine::rhi::GpuBuffer prev_positions;
+    VkDeviceAddress        weights_addr = 0;
+    VkDeviceAddress        prev_weights_addr = 0;
+    VkDeviceAddress        morphed_addr = 0;
+    VkDeviceAddress        prev_positions_addr = 0;
+    std::uint32_t          vertex_count = 0;
+    std::uint32_t          target_count = 0;
+    std::uint64_t          used_frame = 0;
 };
 
 // Per-frame-in-flight bundle for the live deferred chain. Each frame slot owns
@@ -165,6 +192,7 @@ struct DeferredFrame {
     engine::renderer::LightCullPass  light_cull;
     engine::renderer::LightingPass   lighting;
     engine::renderer::TonemapPass    tonemap;
+    engine::renderer::MorphPass      morph;
     engine::renderer::SkinningPass   skinning;
     engine::renderer::ShadowPass     shadow;
     engine::renderer::HiZPass        hiz;
@@ -174,6 +202,8 @@ struct DeferredFrame {
     engine::renderer::ExposurePass   exposure;
     engine::renderer::WindFieldPass  wind;          // R13.1 global wind field
     engine::renderer::CloudShadowPass cloud_shadow; // R13.1 cloud shadow map
+    engine::renderer::WeatherGBufferPass weather_gbuffer; // R14.1 wet ground in the GBuffer
+    engine::renderer::OceanSurfacePass ocean;       // R16.1 water surface (invalid: no ocean)
     // R20 cinematic post (optional: they need extended storage formats).
     engine::renderer::DofPass        dof;
     engine::renderer::MotionBlurPass motion_blur;
@@ -193,8 +223,11 @@ struct DeferredFrame {
     VkExtent2D                       viewport_extent{0, 0};
 #endif
     engine::rhi::TransientImagePool  pool;
-    // Skinning resources, lazily created per skinned entity (keyed by entity).
+    // Morph and skinning resources, lazily created per deformed entity
+    // (keyed by entity), released once an entity stops being drawn.
+    std::unordered_map<entt::entity, MorphEntityGpu>   morph_gpu;
     std::unordered_map<entt::entity, SkinnedEntityGpu> skin_gpu;
+    std::vector<float>                                 morph_weights_scratch; // frame_deform.cpp
 };
 
 // The scene's render inputs for one frame, gathered after the simulation.
@@ -216,6 +249,7 @@ struct FrameScene {
     std::vector<engine::renderer::DrawItem>        draws;             // opaque
     std::vector<engine::renderer::DrawItem>        transparent_draws; // back-to-front
     std::vector<engine::renderer::DrawItem>        shadow_draws;
+    std::vector<engine::renderer::MorphDispatch>   morph_dispatches; // before `dispatches`
     std::vector<engine::renderer::SkinDispatch>    dispatches;
     // Sun shadows (R12): the camera + sun the cascades are fitted to, and the
     // light-space volume casters are culled against on the CPU.
@@ -230,6 +264,9 @@ struct FrameScene {
     std::optional<engine::scene::FrameSeason> season;
     // R22.1: the world clock's sky (none without an enabled clock).
     std::optional<engine::astro::SkyState> sky;
+    // R16.1: the scene's enabled ocean (none without one, or with the
+    // render settings' ocean group off).
+    std::optional<engine::scene::OceanFrame> ocean;
 };
 
 // Everything record() draws besides the gathered scene.
@@ -305,6 +342,7 @@ public:
     void reset_temporal() {
         temporal_.reset();
         prev_wind_params_.reset(); // a cut: no field motion across it
+        gi_reset_ = true;          // R15.1: the probes restart where the camera lands
     }
 #ifdef ENGINE_EDITOR
     // Re-uploads the editor's font atlas into every frame slot's UI pass
@@ -322,6 +360,10 @@ public:
     // renders without them.
     void create_reflections(engine::rhi::PipelineCache& pipeline_cache,
                             const std::string& shader_dir);
+    // R15.1: the radiance cache (probe volume) and its tier-0 voxel tracer
+    // (frame_gi.cpp). Optional: failures are logged and the frame renders
+    // with the IBL / flat ambient only.
+    void create_gi(engine::rhi::PipelineCache& pipeline_cache, const std::string& shader_dir);
     // R22.2.1: loads the bright star catalogue (`catalogue`, cooked
     // assets/sky/bright_stars.qsc) and creates each slot's star pass. A
     // missing or invalid file only warns: the sky renders without stars.
@@ -463,6 +505,13 @@ private:
     void add_reflection_color(engine::rhi::RenderGraph& graph, engine::rhi::ResourceHandle hdr);
     [[nodiscard]] engine::renderer::LightingTuning
     lighting_tuning(engine::rhi::ResourceHandle reflections, VkImageView background) const;
+    // R15.1 (frame_gi.cpp): voxelises the scene when it changed, traces and
+    // updates the probe volume around the camera; the view the lighting pass
+    // samples (invalid when GI is off or unavailable).
+    [[nodiscard]] engine::renderer::RadianceCacheView
+    add_gi(engine::rhi::RenderGraph& graph, const FrameInputs& in, const FrameScene& fs,
+           const glm::vec3& camera, const engine::renderer::ClusteredLights& lights,
+           const engine::renderer::IblViewSet& ibl, const engine::renderer::LightingTuning& tuning);
     // ---- R13.3 / R13.4 volumetrics (frame_volumetrics.cpp) ------------------
     // Aerial perspective, volumetric clouds and froxel fog composited over
     // `hdr` (the lit image at the render extent). Failures are logged and
@@ -479,6 +528,18 @@ private:
     // The media add_volumetrics composited this frame (none without
     // volumetrics), for the passes drawn over the composite (R27.4).
     [[nodiscard]] engine::renderer::FrameMedia frame_media() const;
+    // ---- R16.1 ocean (frame_ocean.cpp) --------------------------------------
+    // The FFT simulation's compute passes (nothing without an ocean), and the
+    // water surface over the composited HDR, writing the GBuffer depth and
+    // velocity.
+    // Failures are logged and leave the frame without water.
+    [[nodiscard]] std::optional<engine::renderer::OceanSimOutput>
+    add_ocean_simulation(engine::rhi::RenderGraph& graph, const FrameScene& fs);
+    void add_ocean_surface(engine::rhi::RenderGraph& graph, DeferredFrame& fr, const FrameScene& fs,
+                           const engine::scene::CameraMatrices& cam,
+                           const engine::renderer::OceanSimOutput& sim,
+                           const engine::renderer::GBufferTargets& gbuffer, engine::rhi::ResourceHandle hdr,
+                           const engine::renderer::IblViewSet& ibl);
     // The editor's R12 settings (defaults in headless builds).
     // R22.2.1 night sky (frame_night_sky.cpp): the exposure this frame's
     // HDR is pre-exposed with, the sky-view LUT's extra lights, and the star
@@ -570,6 +631,16 @@ private:
     // by both slots; each owns its own cross-frame state).
     std::optional<engine::renderer::HdriEnvironment> hdri_;
     std::optional<engine::renderer::SsrPass>         ssr_;
+    // R15.1: the radiance cache and its tier-0 tracer, shared by both slots
+    // (each keeps per-slot constants and descriptors). Null when creation
+    // failed.
+    std::optional<engine::renderer::ProbeVolume>     gi_probes_;
+    std::unique_ptr<engine::renderer::VoxelTracer>   gi_tracer_;
+    bool                                             gi_reset_ = false; // camera cut
+    // R16.1: the FFT ocean's simulation (shared by both slots: its foam
+    // carries over between frames) and the wave time it last ran at.
+    std::optional<engine::renderer::OceanSimPass>    ocean_sim_;
+    std::optional<double>                            ocean_time_s_;
     HdriStatus                                       hdri_status_;
     bool hdri_was_active_ = false; // last frame lit by the HDRI (SSR history reset on change)
     // Debug NaN/Inf counters of the bloom / TAA guards (issue #45); empty

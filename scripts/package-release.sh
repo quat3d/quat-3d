@@ -10,7 +10,9 @@
 #     --exe <name>           executable in <build-dir> to ship (default: game)
 #     --package-exe <name>   its name inside the package (default: --exe)
 #     --data <dir>           data root to ship: assets/, cooked/shaders/, ...
-#                            (default: the engine's assets/ + cooked/shaders/)
+#                            (default: the engine's assets/ + cooked/shaders/,
+#                            with the cooked terrain sets and their LICENSE.md
+#                            but without the Poly Haven download caches)
 #     --name <name>          package base name (default: quat-3d)
 #     --app-name <name>      macOS bundle name, <name>.app (default: quat-3d)
 #     --display-name <name>  macOS display name (default: the app name)
@@ -194,7 +196,28 @@ copy_data() {
     mkdir -p "$1/cooked"
     cp -R "$root/assets" "$1/assets"
     cp -R "$root/cooked/shaders" "$1/cooked/shaders"
+    # Poly Haven download caches (gitignored): the sources the terrain sets
+    # and showcase models are cooked from, never shipped.
+    rm -rf "$1/assets/meshes/polyhaven" "$1/assets/textures/polyhaven" "$1/assets/hdri/polyhaven"
+    check_terrain_sets "$1"
   fi
+}
+
+# check_terrain_sets <data root>: every cooked terrain texture set ships
+# complete and with its LICENSE.md (#187; scripts/fetch-polyhaven.py writes
+# both). Lists the sets it ships.
+check_terrain_sets() {
+  local sets="$1/assets/terrain/sets" d f n=0
+  [ -d "$sets" ] || { echo "terrain sets: none (fetch them with scripts/fetch-polyhaven.py assets/terrain/layers.json)" >&2; return 0; }
+  for d in "$sets"/*/; do
+    [ -d "$d" ] || continue
+    for f in albedo.ktx2 normal.ktx2 packed.ktx2 LICENSE.md; do
+      [ -s "$d$f" ] || { echo "terrain set $(basename "$d") lacks $f" >&2; exit 1; }
+    done
+    rm -f "$d/cook-stamp"
+    n=$((n + 1))
+  done
+  echo "terrain sets: $n" >&2
 }
 
 # readme <os> <dest>: the run instructions, placeholders filled in.

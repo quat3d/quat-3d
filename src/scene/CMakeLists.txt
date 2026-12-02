@@ -5,11 +5,13 @@
 # ---------------------------------------------------------------------------
 add_library(engine_scene STATIC
     gltf/mesh.cpp
+    gltf/morph.cpp
     gltf/mesh_lod.cpp
     gltf/material.cpp
     gltf/skin_animation.cpp
     gltf/clip_compression.cpp
     gltf/scene_assembly.cpp
+    gltf/model_build.cpp
     gltf/self_tests.cpp
     gltf/texture.cpp
     components.cpp
@@ -17,6 +19,7 @@ add_library(engine_scene STATIC
     scene_changes.cpp
     environment_changes.cpp
     animation_system.cpp
+    node_animation.cpp
     physics_system.cpp
     joint_system.cpp
     nav_agent_system.cpp
@@ -27,6 +30,7 @@ add_library(engine_scene STATIC
     bt_graph_edit.cpp
     scene_io.cpp
     scene_references.cpp
+    skeleton_pose.cpp
     component_json.cpp
     component_json_common.cpp
     component_registry.cpp
@@ -61,7 +65,10 @@ add_library(engine_scene STATIC
     camera_framing.cpp
     camera_rig.cpp
     camera_rig_system.cpp
+    follow_rig.cpp
+    follow_rig_system.cpp
     component_json_camera_rig.cpp
+    component_json_follow_rig.cpp
     component_json_spline.cpp
     spline_system.cpp
     world_clock.cpp
@@ -69,6 +76,8 @@ add_library(engine_scene STATIC
     world_clock_api.cpp
     world_clock_view.cpp
     season.cpp
+    ocean.cpp
+    ocean_api.cpp
     season_json.cpp
     season_api.cpp
     season_view.cpp
@@ -88,7 +97,7 @@ add_library(engine_scene STATIC
 # handle and the glTF loader extracts skins.
 target_link_libraries(engine_scene PUBLIC
     engine_flags engine_input engine_asset engine_rhi engine_renderer engine_animation engine_physics
-    engine_terrain engine_nav engine_audio engine_weather engine_astro engine_spline engine_geometry EnTT::EnTT)
+    engine_terrain engine_nav engine_audio engine_weather engine_water engine_astro engine_spline engine_geometry EnTT::EnTT)
 # fastgltf and stb (image decode) are implementation details of the loader.
 # nlohmann_json is PUBLIC: component_json.hpp exposes JSON values (the codec
 # shared by scene files and the remote-control API).
@@ -104,6 +113,9 @@ if(NOT MSVC)
     set_source_files_properties(scatter.cpp scatter_place.cpp scatter_curve.cpp scatter_surface.cpp
         scatter_mask.cpp scatter_brush.cpp scatter_system.cpp
         PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+    # Ocean buoyancy (R16.1) samples the deterministic CPU reference
+    # (engine_water) and must round the same on every platform too.
+    set_source_files_properties(ocean.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 endif()
 # Codec components (ROADMAP S9): one file per component in codec/, each
 # defining engine::scene::codec::register_<file stem>(ComponentRegistry&). The

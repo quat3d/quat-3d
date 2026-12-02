@@ -4,6 +4,7 @@
 
 #include "engine/scene/camera_framing.hpp"
 #include "engine/scene/camera_rig.hpp"
+#include "engine/scene/follow_rig.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 
@@ -11,7 +12,9 @@ namespace quat::app {
 
 bool game_controls_camera(const entt::registry& registry, entt::entity camera) {
     if (!registry.valid(camera)) return false;
-    if (registry.any_of<engine::scene::Script, engine::scene::CameraRig>(camera)) return true;
+    if (registry.any_of<engine::scene::Script, engine::scene::CameraRig, engine::scene::FollowRig>(camera)) {
+        return true;
+    }
     const auto* parent = registry.try_get<engine::scene::Parent>(camera);
     return parent != nullptr && registry.valid(parent->entity);
 }

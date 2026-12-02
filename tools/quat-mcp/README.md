@@ -58,6 +58,45 @@ values), or `QUAT_REMOTE_TOKEN` to the same value for both to skip the file.
 See [Session token](../../docs/remote-control.md#session-token) in the
 protocol docs.
 
+## Importing assets
+
+`asset_import` brings a model, texture set, HDRI or sound into the project. Hand it a page or a link and it finds the download, checks the licence, unpacks and validates the files, and records where they came from. It works in two calls:
+
+1. `{"url": ..., "preview": true}` shows the licence, authors, size and destination, and returns a `plan` id. Nothing is written.
+2. `{"plan": ...}` imports the plan once the user confirms. The question names the licence and size.
+
+Files land in `assets/imported/<source>/<id>/` (or `dest` under `assets/`), next to `LICENSE.md` and `provenance.json` (source, authors, SPDX licence, date and each file's SHA-256).
+
+| Source | Give it | Licence | Needs |
+|---|---|---|---|
+| Poly Haven | `polyhaven.com/a/<id>`: models, textures, HDRIs | CC0 | nothing |
+| ambientCG | `ambientcg.com/view?id=<id>`: materials, HDRIs (`variant` "2k", "2K-PNG", ...) | CC0 | nothing |
+| Kenney | `kenney.nl/assets/<name>`: the pack zip | CC0 (the page must say so) | nothing |
+| Quaternius | `quaternius.com/packs/<pack>.html` when it links a zip on quaternius.com; otherwise the downloaded zip as `path` + `source: "quaternius"` | CC0 | nothing |
+| KayKit (itch.io) | the zip you downloaded from itch.io as `path` + `source: "kaykit"` (itch's download page needs the browser) | CC0, recorded as *declared* (not read from the file) | nothing |
+| Poly Pizza | `poly.pizza/m/<id>` | CC0 or CC-BY 3.0, per model | `QUAT_MCP_POLYPIZZA_KEY` ([poly.pizza/settings/api](https://poly.pizza/settings/api)) |
+| Sketchfab | `sketchfab.com/3d-models/<name>-<uid>`: GLB, or the glTF zip with `variant: "gltf"` | per model; only CC0, CC-BY, CC-BY-SA | `QUAT_MCP_SKETCHFAB_TOKEN` ([sketchfab.com/settings/password](https://sketchfab.com/settings/password)) |
+| OpenGameArt | `opengameart.org/content/<name>` | per submission; the most permissive accepted one | nothing |
+| Any https URL | a direct `.glb`/`.gltf`/`.fbx`/`.zip`/`.png`/`.jpg`/`.ktx2`/`.hdr`/`.exr`/`.ogg`/`.wav` link | `license` must be given | nothing |
+| Local file | `path` inside the project or Downloads (`QUAT_MCP_IMPORT_ROOTS`; checked at preview) | `license`, or `source` kaykit/kenney/quaternius for their usual CC0, recorded as *declared*, or a pack you bought: `{"kind": "commercial", "name", "proof"?}` | nothing |
+
+**Licences.**
+- Accepted: CC0-1.0, CC-BY-3.0/4.0, CC-BY-SA-3.0/4.0 and OGA-BY-3.0.
+- Refused: non-commercial, no-derivatives, personal-use, editorial and "standard" licences, and unknown ones.
+- Attribution licences add a credit line to `assets/CREDITS.md`. Ship that file with the game.
+- **Commercial** (#338): a store licence the user bought under (Fab Standard License, "royalty free"). The user declares it for a local file. It is not redistributable: the folder gets a `.gitignore`, no credits line is written, `provenance.json` says `redistributable: false`, its files' hashes go into the committed `assets/.restricted-hashes`, and in a package its models and their textures ship cooked, loose images and audio the game uses directly ship in their runtime format, and source files never ship ([docs/asset-import.md](../../docs/asset-import.md)).
+
+**Safety.** Everything a site or file sends is treated as untrusted:
+- URLs must be https on a public host name, and redirects are limited. A name that resolves only to loopback, private, link-local, CGNAT or unique-local addresses is refused when connecting.
+- Keys go only to their API, in a header, on requests that never follow redirects. Keys are never tool arguments.
+- Zips are refused for absolute paths, `..`, symlinks, more than 20 000 entries or 2 GiB unpacked. Only model, texture, audio and text files are kept.
+- glTF/GLB must be in bounds. Images must decode at 16384 px or less per side; KTX2, HDR and EXR headers are held to the same limit.
+- A failure leaves nothing in the project, and no credit line.
+- `overwrite: true` replaces only an earlier import (a folder with quat-mcp's `provenance.json`). The old folder is renamed aside and comes back if anything fails.
+- FBX files are converted to GLB on import by the engine's `quat-cook --fbx`. FBX copies of the pack's glTF models are skipped. The preview of a local file lists and inspects them ([docs/asset-import.md](../../docs/asset-import.md)). OBJ-only packs are reported with a hint to convert them to glTF.
+
+**Verified offline only.** The adapters were built from each site's public API documentation or page structure and are tested against fixtures. Except for Poly Haven's API, which `asset_fetch` already uses, they have not run against the live sites from the development container. The PR lists what to smoke-test.
+
 ## Configuration
 
 Every option is a flag or an environment variable:
@@ -74,6 +113,11 @@ Every option is a flag or an environment variable:
 | `--project-root` | `QUAT_MCP_PROJECT_ROOT` | current directory | The quat-3d checkout `asset_fetch` downloads into (`assets/meshes/polyhaven/`) |
 | `--polyhaven-api` | `QUAT_MCP_POLYHAVEN_API` | `https://api.polyhaven.com` | Poly Haven API base URL |
 | `--asset-max-mb` | `QUAT_MCP_ASSET_MAX_MB` | `512` | Largest model download `asset_fetch` accepts |
+| `--import-max-mb` | `QUAT_MCP_IMPORT_MAX_MB` | `1024` | Largest `asset_import` download (a pack zip before unpacking) |
+| `--import-roots` | `QUAT_MCP_IMPORT_ROOTS` | project root and Downloads | Folders `asset_import` may read local files from (separated like `PATH`) |
+| `--quat-cook` | `QUAT_MCP_QUAT_COOK` | `quat-cook` on `PATH`, else next to quat-mcp | The engine's cooker, which converts FBX files on `asset_import` |
+| `--polypizza-key` | `QUAT_MCP_POLYPIZZA_KEY` | none | Poly Pizza API key, for importing and searching Poly Pizza models |
+| `--sketchfab-token` | `QUAT_MCP_SKETCHFAB_TOKEN` | none | Sketchfab API token, for downloading Sketchfab models |
 | `--skills` | `QUAT_MCP_SKILLS` | `true` | Serve the workflow skills over the MCP skills extension |
 | `--prompts` | `QUAT_MCP_PROMPTS` | `true` | Serve the workflows as MCP prompts |
 | — | `QUAT_MCP_LOG` | `info` | Log filter (`debug`, `quat_mcp=trace`, …) |
@@ -149,9 +193,10 @@ Windows the command ends in `quat-mcp.exe`.
 |---|---|---|
 | `engine_info` | `engine.info` | Frame, entity count, play state |
 | `engine_methods` | `rpc.methods` | Methods the running engine implements |
-| `engine_call` | any | Raw escape hatch for newer engine methods |
+| `engine_call` | any | Calls game-module methods (listed by `engine_methods`) and newer engine methods |
 | `scene_components` | `scene.components` | Component types and whether they can be added |
 | `scene_list` / `scene_get` | `scene.list` / `scene.get` | Find entities; read one in full |
+| `animation_pose` | `animation.pose` | A skinned model's current joint transforms (world or parent-relative) |
 | `scene_create` / `scene_update` | `scene.create` / `scene.update` | Create; rename / merge-update components |
 | `scene_remove_components` | `scene.remove_components` | Remove components |
 | `scene_destroy` / `scene_clear` | `scene.destroy` / `scene.clear` | Delete one subtree / everything |
@@ -169,15 +214,19 @@ Windows the command ends in `quat-mcp.exe`.
 | `world_place_on_ground` | `world.place_on_ground` | Rest an entity's bounds on the terrain or colliders below it, optionally tilted to the slope |
 | `camera_get` / `camera_set` / `camera_frame` | `camera.*` | Read, place or auto-frame the viewport camera |
 | `camera_rig_get` / `camera_rig_set` / `camera_rig_frame` | `camera.rig.*` | Read, drive (optionally snapping) or frame an entity's orbit / strategy camera rig |
+| `camera_follow_get` / `camera_follow_set` | `camera.follow.*` | Read, attach or drive a third-person follow rig (target, framing, springs, collision; optionally cutting) |
+| `camera_active_get` / `camera_active_set` | `camera.active.*` | Read or choose the game camera, and look through it in the editor's Play view so `screenshot` shows what the player sees |
 | `spline_get` / `spline_set` / `spline_sample` / `spline_closest` / `spline_crossings` / `spline_offset` | `spline.*` | Read, edit and query an entity's spline (samples with frames, closest point, crossings, offsets) |
 | `spline_network` / `spline_fit` | `spline.network` / `spline.fit` | A curve network's junction graph; fit a drawn stroke into a spline |
 | `scatter_stroke` / `scatter_undo` / `scatter_info` | `scatter.*` | Paint and undo seeded scatter-brush strokes; read what a scatter or brush generated |
+| `editor_selection` / `editor_select` | `editor.selection.get` / `editor.select` | Read or set what the person has selected in the editor, optionally framing it in their viewport (editor builds only) |
 | `input_actions` / `input_inject` / `input_bind` / `input_context` | `input.*` | List input actions and contexts; make an action read a value for N frames (playtests); rebind (saved per user); push / pop contexts |
 | `input_inject_device` | `input.inject_device` | Hold keys, mouse / gamepad buttons, or move the mouse and sticks for N frames as raw device input (playtests of scripts that read the devices) |
 | `screenshot` | `render.screenshot` | The viewport (or an explicit camera, leaving the viewport alone) as an MCP **image** (PNG) plus a caption |
 | `asset_list` | `asset.list` | List the project's assets by kind (model, animation, texture, hdri, audio, scene, data, script, ...), folder or glob |
 | `asset_list_models` / `asset_spawn_model` | `asset.*` | Find and spawn glTF models (`asset_list_models` is the models-only form of `asset_list`) |
-| `asset_search` / `asset_fetch` | — (Poly Haven API) | Search CC0 models on Poly Haven; download one (glTF + includes, size-capped, checksummed, with `LICENSE.md` / `polyhaven.json`) into `assets/meshes/polyhaven/<id>/`, cooked with `quat-cook` when it is on PATH |
+| `asset_search` / `asset_fetch` | — (Poly Haven API) | Search CC0 models on Poly Haven (or, with `source`, ambientCG, Sketchfab or Poly Pizza); download a Poly Haven model (glTF + includes, size-capped, checksummed, with `LICENSE.md` / `polyhaven.json`) into `assets/meshes/polyhaven/<id>/`, cooked with `quat-cook` when it is on PATH |
+| `asset_import` | — (the sources' sites) | Import models, textures, HDRIs or audio from an asset page, a direct https link or a local file, licence-checked, validated and recorded (see "Importing assets") |
 | `sim_play` / `sim_stop` | `sim.*` | Enter / leave play mode |
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |
 | `nav_bake` | `nav.bake` | Bake the navmesh for NPC agents |
@@ -214,6 +263,9 @@ Windows the command ends in `quat-mcp.exe`.
 | `shader_delete` | `shader.delete` | Delete a material shader; entities using it fall back to the built-in |
 | `project_info` | `project.info` | The open game project (`game.json`), its executable name and the host target |
 | `project_build` / `project_build_status` | `project.build` / `project.build_status` | Package the game for the host OS in the background; poll progress, log tail and the archive path |
+| `project_set` | `project.set` | Edit `game.json` (a validated merge patch) |
+| `input_define` / `input_remove` | `input.define` / `input.remove` | Author the project's action map (`assets/input/actions.json`) |
+| `asset_read_text` / `asset_write_text` | `asset.read_text` / `asset.write_text` | Read / write data files under `assets/data/` |
 
 Tool descriptions spell out units and conventions (metres, Y up, Euler degrees
 in YXZ order, `"#rrggbb"` sRGB colours for primitives and linear `[r,g,b]` for

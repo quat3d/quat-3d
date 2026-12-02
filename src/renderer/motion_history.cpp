@@ -12,6 +12,8 @@ void MotionHistory::begin_frame() {
     current_.clear();
     std::swap(previous_palettes_, current_palettes_);
     current_palettes_.clear();
+    std::swap(previous_weights_, current_weights_);
+    current_weights_.clear();
 }
 
 void MotionHistory::reset() {
@@ -19,6 +21,8 @@ void MotionHistory::reset() {
     current_.clear();
     previous_palettes_.clear();
     current_palettes_.clear();
+    previous_weights_.clear();
+    current_weights_.clear();
 }
 
 glm::mat4 MotionHistory::advance(std::uint64_t key, const glm::mat4& current) {
@@ -53,6 +57,15 @@ std::span<const glm::mat4> MotionHistory::advance_palette(std::uint64_t key,
     slot.assign(current.begin(), current.end());
     const auto it = previous_palettes_.find(key);
     if (it == previous_palettes_.end() || it->second.size() != current.size()) return slot;
+    return it->second;
+}
+
+std::span<const float> MotionHistory::advance_weights(std::uint64_t key,
+                                                     std::span<const float> current) {
+    std::vector<float>& slot = current_weights_[key];
+    slot.assign(current.begin(), current.end());
+    const auto it = previous_weights_.find(key);
+    if (it == previous_weights_.end() || it->second.size() != current.size()) return slot;
     return it->second;
 }
 

@@ -123,10 +123,23 @@ read_file(const std::filesystem::path& path, std::uint64_t& total) {
 [[nodiscard]] std::expected<void, core::Error> write(const std::filesystem::path& path,
                                                      const std::vector<std::byte>& bytes,
                                                      std::uint64_t& total) {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out) return fail("cannot write " + core::path_to_utf8(path));
-    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    if (!out) return fail("cannot write " + core::path_to_utf8(path));
+    // Written beside and renamed over, so a link at `path` (an untrusted
+    // project folder) is replaced, never written through.
+    std::filesystem::path tmp = path;
+    tmp += ".tmp";
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return fail("cannot write " + core::path_to_utf8(tmp));
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!out) return fail("cannot write " + core::path_to_utf8(tmp));
+    }
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+        std::filesystem::remove(tmp, ec);
+        return fail("cannot write " + core::path_to_utf8(path));
+    }
     total += bytes.size();
     return {};
 }

@@ -19,7 +19,9 @@ drive directly to build and debug worlds from a prompt.
 ## Screenshots
 
 Real engine output, rendered headless on a software Vulkan driver (lavapipe) by
-the CI screenshot pipeline.
+the CI screenshot pipeline. Every CI scene is also checked against its look
+target (`tests/looks/`: exposure, colours, named regions and a FLIP budget
+against a blessed reference), so a drifting look fails CI.
 
 ![mountain forest](docs/screenshots/mountain-forest.png)
 
@@ -62,8 +64,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   [`docs/volumetrics.md`](docs/volumetrics.md)
 - Weather: wind, cloud cover, rain or snow, wet ground and snow cover, set
   in the editor's Renderer panel, saved with the scene, and scriptable over
-  MCP. Wet surfaces darken and turn glossy, with puddles on flat ground; snow
-  settles on upward-facing surfaces and lowers the terrain's snowline; the
+  MCP. Wet surfaces darken and turn glossy, with puddles on flat ground (on
+  terrain they collect in hollows and drainage lines, and grass gives way to
+  them) that mirror the bank, the trees and the hills around them through
+  the screen-space reflections; snow settles on upward-facing surfaces and lowers the terrain's snowline; the
   clouds cast moving shadows (a cloud shadow map computed on the GPU). With
   accumulation on, rain soaks the ground, snow settles in the cold and melts
   in the warm, and the ground slowly dries.
@@ -89,6 +93,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   sky below their horizon
 - Screen-space reflections traced through the depth pyramid, accumulated over
   frames, falling back to the environment where they miss
+- Global illumination (tier 0, runs on every GPU including Macs): a probe
+  volume that follows the camera, traced through a voxel copy of the scene in
+  compute, bounces sunlight and sky light — colour bleeding, darker interiors.
+  Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes
   (auto, native, quality, balanced, performance), set like every other render
@@ -128,7 +136,15 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Compressed meshes: glTF `EXT_meshopt_compression` and `KHR_mesh_quantization`
 
 **Animation**
-- Skeletal animation from glTF files, skinned on the GPU
+- Skeletal animation from glTF files, skinned on the GPU, for any joint
+  hierarchy (scaled or rotated armatures, several root joints, nodes between
+  joints) as the glTF spec defines it
+- Node animation: one animator per model plays its clips on skins, rigid
+  parts and animated nodes alike, so props parented under a bone follow it;
+  LINEAR, STEP and CUBICSPLINE keys
+- Morph targets (blend shapes): faces, wing folds and other shape keys are
+  blended on the GPU before skinning, from clips' weights channels or set by
+  hand (`morph_weights` in the editor, Lua, the remote API and MCP)
 - Blending between clips, additive layers, and a state machine
 - Inertialized transitions (Gears of War style): switching clips evaluates
   only the new clip while the old pose's offset decays smoothly; crossfades
@@ -145,7 +161,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   triplanar cliffs, hex-tiled stochastic texturing and distance colour;
   presets `temperate_meadow` (default), `alpine`, `desert`, `forest_floor`.
   Fetch the textures with `python3 scripts/fetch-polyhaven.py
-  assets/terrain/layers.json --cook-with build/release/quat-cook`.
+  assets/terrain/layers.json --cook-with build/release/quat-cook`. A layer
+  can also use the game's own textures: a folder of PBR maps under `assets/`,
+  cooked with `quat-cook --terrain-set <folder>` (docs/DEVELOPMENT.md).
 - Foliage: hashed alpha testing on coverage-preserving mips, resolved by TAA
   (no single-pixel leaf speckle), with matching shadow coverage.
 - Procedural terrain: seeded generation with erosion, level of detail, and
@@ -182,6 +200,12 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   lightning, flashes that light the scene and thunder; a rain-occlusion map
   keeps everything under roofs and trees dry; weather changes can ease in
   over time (`weather.set` with `transition_s`, Lua `weather.set`)
+- An open ocean: FFT waves from a JONSWAP sea state (wind from the weather,
+  fetch, depth, swell) simulated on the GPU in three cascades, with
+  whitecaps, sun glitter, sky and screen-space reflections, the colour of
+  the water column over what lies beneath, and light through thin crests;
+  boats and crates float on it (`buoyancy` component) through a deterministic
+  CPU model of the same waves (`ocean.set`, Lua `ocean`, MCP `ocean_set`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity
@@ -211,6 +235,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Orbit / strategy camera rig: springs, pitch eased with zoom, grab-the-world
   drag, zoom to the cursor, ground following, bounds — see
   [`docs/camera-rig.md`](docs/camera-rig.md)
+- Third-person follow rig: shoulder and over-the-head framing, springs,
+  look-ahead, sphere-cast wall collision, a Lua `on_camera` hook, and the
+  game camera chosen from Lua, the editor or MCP — see
+  [`docs/follow-rig.md`](docs/follow-rig.md)
 - Splines and curve networks: centripetal Catmull-Rom / Bézier / polyline
   curves with per-point width, height and tags, arc-length sampling,
   rotation-minimising frames, closest point, crossings, offsets, junction
@@ -448,7 +476,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_HDRI=<file>` | Light the scene with a Radiance `.hdr` panorama (project-relative). `scripts/fetch-hdri.sh <id>` downloads a CC0 one from Poly Haven into `hdri-cache/` |
 | `QUAT_GAME=<dir>` | Open a game project (a folder with a `game.json`, e.g. `games/coin-collector`): scene files, scripts and the asset browser use it — see [Make a game and ship it](#make-a-game-and-ship-it) |
 | `QUAT_PLAY=1` | Enter Play mode on the first frame (a non-editor build also plays a `QUAT_SCENE` game) |
-| `QUAT_GAME_CAMERA=1` | Editor builds: Play looks through the scene's active camera from the start ("Game camera"), e.g. for a scene's hero shot |
+| `QUAT_GAME_CAMERA=1` | Editor builds: Play looks through the scene's active camera from the start ("Game camera"), e.g. for a scene's hero shot or a follow camera. Over MCP, `camera_active_set {"view": true}` does the same at runtime |
 | `QUAT_FREE_CAMERA=1` | Builds without the editor (`quat-player`): fly the engine's free camera (right-drag, WASD / arrows) over a game that has its own camera, for debugging; the game's camera keeps running. Off by default — a game owns its camera, and a camera with a script, a camera rig or a parent is never moved by the free camera. Same as `"debug_free_camera": true` in `game.json`; shipping packages ignore both |
 | `QUAT_SCRIPT_HOT_RELOAD=0` / `=1` | Turn script hot reload off (editor) / on (non-editor builds) |
 | `QUAT_GLTF=<file>` | Load a glTF/GLB model instead of the showcase scene |
@@ -655,6 +683,17 @@ For world building it reports entity bounds, sets models down on terrain or
 colliders (`world_place_on_ground`), takes screenshots from any camera without
 moving yours, and searches and downloads CC0 models from Poly Haven
 (`asset_search` / `asset_fetch`, into the gitignored `assets/meshes/polyhaven/`).
+`asset_import` imports models, textures, HDRIs and audio from Poly Haven,
+ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https
+link or a local file (such as a KayKit zip from itch.io). It checks the
+licence, validates the files, and records provenance and credits
+(`tools/quat-mcp/README.md`, "Importing assets").
+FBX packs are converted to GLB on import by `quat-cook --fbx` (units, axes,
+skins, clips and PBR materials; every approximation is reported), and a pack
+you bought can be imported under a declared commercial licence. Its files are
+then never committed; in a game package its models and their textures ship
+cooked, loose images and audio in their runtime format, and sources never
+([docs/asset-import.md](docs/asset-import.md)).
 Physics in a running game: read and set body velocities, push
 bodies with impulses and forces, change the scene's gravity, query every hit
 along a ray, overlaps and shape casts, follow a feed of contact and trigger
@@ -873,6 +912,7 @@ The plan lives in [`ROADMAP.md`](ROADMAP.md), grouped into tracks:
 | [`docs/scripting.md`](docs/scripting.md) | Lua gameplay scripting: callbacks, the engine API, limits, hot reload |
 | [`docs/input.md`](docs/input.md) | Input actions: action-map format, triggers, modifiers, contexts, rebinding |
 | [`docs/camera-rig.md`](docs/camera-rig.md) | The orbit / strategy camera rig and its input |
+| [`docs/follow-rig.md`](docs/follow-rig.md) | The third-person follow rig, its collision, the Lua hook and the game camera |
 | [`docs/geometry.md`](docs/geometry.md) | Runtime procedural geometry: polygons, straight-skeleton roofs, sweeps, stones, determinism |
 | [`docs/splines.md`](docs/splines.md) | Splines, curve networks and stroke capture (library, component, editor, remote, Lua) |
 | [`docs/scatter.md`](docs/scatter.md) | Scatter: terrain areas, curves, surfaces, masks and brush layers (components, determinism, remote, MCP, Lua) |

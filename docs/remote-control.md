@@ -145,7 +145,38 @@ Details the contract leaves open, as implemented:
   only. The batch's shape is validated before anything runs. `results` always
   has one entry per command; with `stop_on_error` the commands after the
   first failure are reported as `{ok:false, error:{code:-32004, message:"not
-  run: ..."}}`. Batches cannot nest; edits are not rolled back.
+  run: ..."}}`. Batches cannot nest. A plain batch keeps the edits made
+  before a failure.
+- **Atomic `scene.batch`** (`atomic: true`, issue #334) is all or nothing.
+  - **Allowed methods:** only the methods a scene snapshot can undo:
+    `scene.create`, `scene.update`, `scene.remove_components`,
+    `scene.destroy`, `scene.set_parent`, `scene.duplicate` and `scene.clear`.
+    Any other method is `invalid_params` naming the command, and the batch
+    always stops at the first failure.
+  - **How it runs:** the engine captures the scene (the codec snapshot hooks
+    of S9.7.2, as Play/Stop does) and runs the batch on a scratch copy with
+    no application services. It applies the batch to the live scene only
+    when every command succeeded there.
+  - **On failure:** the reply is `{atomic: true, applied: false,
+    failed_command, error, results}`. Successful commands read `{ok: true,
+    applied: false}`, because their ids never existed.
+  - **On success:** the reply is `{atomic: true, applied: true, results}`.
+  - **Divergence:** should the live run still fail (it ran the same commands
+    on the same state, so this means an engine bug), the snapshot restores
+    the scene with its entity ids, and the reply adds `rolled_back: true`.
+    The restore is exact, session state included (a playing audio preview
+    keeps playing), and the scene change log goes back to its pre-batch
+    state, so `events.poll` and resource subscribers see nothing of a batch
+    that was not applied (and no `scene_loaded`). A committed batch reports
+    its edits as usual.
+  - **Cost:** an atomic batch copies the scene twice (the snapshot, then
+    the scratch copy it dry-runs on) and runs its commands twice, which is
+    O(scene) per batch. Prefer plain batches for bulk edits of very large
+    scenes when atomicity does not matter.
+  - **Play mode:** the runtime owns physics bodies there, so a divergence is
+    not restored: the call fails with `failed`, saying which commands stayed
+    applied.
+  - **Undo:** once E1 lands, an atomic batch becomes one undo step.
 - **`scene.clear`** with `keep_lights` keeps entities carrying `dir_light` or
   `point_light`, detached to the root at their world placement.
 - **`scene.duplicate`** (issue #275) copies an entity and, unless
@@ -210,7 +241,7 @@ Details the contract leaves open, as implemented:
   `FrameInputs::camera_cut`, which invalidates the TAA history.
 - **A game that owns its camera** (issue #179, `src/app/view_owner.hpp`): in
   builds without the editor, while a game's own camera is the view (a game
-  project, or a camera with a script, camera rig or parent), `camera.set` and
+  project, or a camera with a script, camera rig, follow rig or parent), `camera.set` and
   `camera.frame` fail with `unavailable` and change nothing, and `camera.get`
   reports that camera (its pose, lens and authored clip planes). Run with
   `QUAT_FREE_CAMERA=1` (or `"debug_free_camera": true` in `game.json`) to fly
@@ -285,8 +316,12 @@ Details the contract leaves open, as implemented:
   frame's `keyboard_blocked` (`pointer_blocked`) is cleared, so editor UI
   focus does not swallow it. Names are those of [`input.md`](input.md).
   **`asset.spawn_model`**: a model with several root nodes is grouped under a
-  new entity (named `name`, else the file stem) when `name`, `parent` or
-  `components` are given, so they apply to the model as a whole.
+  new entity (named `name`, else the file stem) when it is animated or when
+  `name`, `parent` or `components` are given, so they apply to the model as a
+  whole. An animated model has one `animator`, on its root: it plays the
+  clips on every skin and every animated node of the model (rigid parts,
+  bones that carry attachments), and the result names it (`animator`) and
+  its `clips`.
 - **`sim.play` / `sim.stop`** toggle play mode (the transition runs later
   that frame), in the editor and in the non-editor game alike (which starts
   playing for a `QUAT_SCENE` / `QUAT_PLAY` run); `unavailable` in the physics
@@ -410,20 +445,30 @@ shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 `gpu` picks the generator of the next tile), `net_replicated`,
 `fog_volume` (a local fog volume placed by the transform: `shape` box/ellipsoid,
 `density` 0..1 /m, `albedo`, `edge_fade` 0..1, `height_falloff` 0..20),
+`ocean` (the scene's FFT ocean, one per scene; see "Ocean" below),
+`buoyancy` (floats the entity's dynamic rigid body on the ocean: `half_extents`,
+`samples` 1..8, `drag` 0..50 /s, `volume_scale` 0..4),
 `audio_source` (`clip`: a project-relative file — absolute paths, `..`
 escapes, symlinks leading out of the project and non-regular files are
 refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
 `bus`: master/music/sfx/ui/ambience, `volume`,
 `pitch`, `loop`, `play_on_start`, `spatial`, `min_distance`, `max_distance`,
-`rolloff`, `doppler`, plus write-only `command`: play/stop/pause/resume),
+`rolloff`, `doppler`, plus write-only `command`: play/stop/pause/resume and
+read-only `state`: `{playing, paused, position_s}` — reported by `scene.get`,
+ignored when written, left out of scene files),
 `audio_listener` (`active`), `script` (`path` relative to `assets/scripts/`,
 `enabled`, `properties`: `{name: number | bool | string | [x,y,z]}`, merged
 per name, `null` removes one; see [scripting.md](scripting.md)), `animator`
-(edit only: `clip` switches by name among read-only `clips`, `blend`
-inertialize/crossfade, `blend_time`, `time`, `speed`, `looping`), `foot_ik`
-(`enabled`, `pelvis` / `left_foot` / `right_foot` joint names, empty = auto,
+(edit only, on an animated model's root: `clip` switches by name among
+read-only `clips`, `blend` inertialize/crossfade, `blend_time`, `time`,
+`speed`, `looping`), `foot_ik` (on a skinned entity or the model root:
+`enabled`, `pelvis` / `left_foot` / `right_foot` joint names, empty = auto,
 `ray_up`, `ray_down`, `max_adjust`, `max_foot_angle`, `smoothing`), `mesh`
-(read only). Updates merge: omitted fields keep their
+(read only), `model_node` (read only: `gltf`, `node`, `model_root`, the
+glTF node an entity was spawned from), `morph_weights` (`weights`: one per
+morph target of the entity's mesh, in [-100, 100]; on a spawned glTF
+primitive with targets, from the file's defaults; a clip with weights
+channels drives it, so set it on models that are not playing one). Updates merge: omitted fields keep their
 values. Unknown fields are errors (they name the known fields).
 
 | Method | Params | Result |
@@ -438,12 +483,13 @@ values. Unknown fields are errors (they name the known fields).
 | `scene.set_parent` | `{entity, parent, keep_world?=true}` | `{id}` |
 | `scene.duplicate` | `{entity, parent? (null = root), name?, position?: [x,y,z] (world), recursive?=true}` | `{id, name, ids}` — `ids` lists every copy, the root first, then breadth-first |
 | `scene.clear` | `{keep_lights?=true}` | `{destroyed: n}` |
-| `scene.batch` | `{commands:[{method, params}], stop_on_error?=true}` | `{results:[{ok:true, result} \| {ok:false, error:{code,message}}]}` — a string `"@N"` in an `entity`/`parent` field means the `id` returned by command N of this batch. Deferred methods cannot be batched. |
+| `scene.batch` | `{commands:[{method, params}], stop_on_error?=true, atomic?=false}` | `{results:[{ok:true, result} \| {ok:false, error:{code,message}}]}` — a string `"@N"` in an `entity`/`parent` field means the `id` returned by command N of this batch. Deferred methods cannot be batched. `atomic` adds `{atomic, applied, failed_command?, error?, rolled_back?}` (see above). |
 | `environment.get` | — | `{sun:{azimuth_deg, elevation_deg, intensity, color, source, driven_by_clock}, clouds:{enabled, coverage, density, bottom_km, thickness_km, size_km, detail, wind_speed, wind_dir_deg, shadows}, atmosphere:{aerial_perspective, rayleigh_density, rayleigh_scale_height_km, mie_density, mie_scale_height_km, mie_anisotropy, ozone_density, ground_albedo_r, ground_albedo_g, ground_albedo_b, world_origin_altitude_m}, fog:{enabled, density, height_falloff, base_height_m, albedo, anisotropy, max_distance_m}, sky, hdri:{path, loaded, width, height, sun_found, error?, intensity, rotation_deg, sun}}` |
 | `environment.set` | same shape, every field optional; `sky: "procedural" \| "hdri"`, `hdri.path` loads a file | `environment.get` result |
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
 | `terrain.status` | — | `{present, entity, streaming, generating, tiles_loaded, tiles_wanted, anchor, tile_size, bounds:{min,max} \| null}` (`{present:false}` without terrain) |
 | `terrain.get` / `terrain.set` | — / `{fields}` | see [Terrain shape](#terrain-shape-roadmap-r261) |
+| `terrain.texture_sets` | — | `{builtin:[names], project:[{name, builtin, state, error?}]}`; see [Terrain shape](#terrain-shape-roadmap-r261) |
 | `world.place_on_ground` | `{entity, at?:[x,z], align_to_normal?=false, max_tilt_deg?=30, offset?=0}` | `{id, position, world_bounds, moved_y, tilt_deg, surface:{kind, entity, y, normal} \| null}` |
 | `camera.get` | — | `{position, yaw_deg, pitch_deg, fov_deg, near, far, near_auto, far_auto, lens: {aperture_f, shutter_s, iso, sensor_height_mm, focal_length_mm, focus_distance_m}}` |
 | `camera.set` | `{position?, look_at?, yaw_deg?, pitch_deg?, fov_deg?, near?, far?, cut?, lens?}` (`lens` merges: omitted fields keep their values) | `camera.get` result |
@@ -451,6 +497,10 @@ values. Unknown fields are errors (they name the known fields).
 | `camera.rig.get` | `{entity?}` (the active camera's rig, or the only one) | `{entity, camera_rig:{...targets, limits, bounds, current:{focus, yaw_deg, pitch_deg, distance, eye}}, camera_rig_input?}` — see [`camera-rig.md`](camera-rig.md) |
 | `camera.rig.set` | `{entity?, immediate?=false, ...camera_rig fields}` | `camera.rig.get` result; `immediate` snaps the damped pose and places the entity |
 | `camera.rig.frame` | `{entity?, target?, margin?=0.1, immediate?=false}` | `camera.rig.get` result: focus at the content's centre, distance (and pitch) fitted at the rig's yaw |
+| `camera.follow.get` | `{entity?}` (the active camera's follow rig, or the only one) | `{entity, follow_rig:{target, ...framing, targets, limits, half-lives, look-ahead, collision, target_entity, current:{pivot, yaw_deg, pitch_deg, distance, shoulder, eye, aim, collision_distance, blocked}}, follow_rig_input?}` — see [`follow-rig.md`](follow-rig.md) |
+| `camera.follow.set` | `{entity?, immediate?=false, input?:{follow_rig_input fields}, ...follow_rig fields}` (adds a rig to `entity` when it has none; `target` is a unique name or an id) | `camera.follow.get` result; `immediate` cuts to the pose (collision included) and places the camera |
+| `camera.active.get` | — | `{entity \| null, name, view, viewing, playing}`: the scene's active (game) camera; `view` is the editor's *Game camera* box (true without the editor); `viewing` is true when the view renders through the active camera now |
+| `camera.active.set` | `{entity?, view?}` (at least one) | `camera.active.get` result. `entity` makes that camera the active one (as Lua `camera.set_active`); `view: true` makes the editor's Play view, and so `render.screenshot`, look through it (`false` fails without the editor, whose view always follows the game) |
 | `spline.get` | `{entity}` | `{entity, spline:{kind, closed, follow_ground, ground_offset, network, id, points}, valid, length, segments, bounds:{min,max}}` (`error` instead when invalid) — see [`splines.md`](splines.md) |
 | `spline.set` | `{entity, kind?, points?, closed?, follow_ground?, ground_offset?, network?, id?}` (adds the spline when absent; `points` replaces all; validated whole) | `spline.get` result |
 | `spline.sample` | `{entity, spacing?=1, phase?=0, fit_to_ends?=false, frames?: "up_locked" \| "rotation_minimising", ground?}` (at most 4096 samples) | `{entity, length, samples:[{position, tangent, width, height, tags, distance, up?, right?}], missing_ground}`; `unavailable` when draping without terrain |
@@ -467,10 +517,12 @@ values. Unknown fields are errors (they name the known fields).
 | `input.inject_device` | `{device: keyboard\|mouse\|gamepad, key? \| button? \| axis?, value?, frames?=1}` or `{clear:true, device?}` | `{device, key\|button\|axis, value, frames, active}` or `{cleared, active, device?}`; raw device input, see below |
 | `input.bind` | `{action, bindings:[...] \| null, save?=true}` | the action (as in `input.actions`) + `saved`; null restores the map's bindings; `save` writes the user's rebinding file |
 | `input.context` | `{push: name}` or `{pop: name}` | `{contexts, stack}` |
+| `editor.selection.get` | — | `{entity: id \| null, name?}`: what the person has selected in the editor (editor builds only; elsewhere `unavailable` "unavailable in this build") |
+| `editor.select` | `{entity: id \| name \| null, frame?=false}` | `{entity, name?, camera?}`: selects it (null deselects); `frame` moves the viewport camera as `camera.frame` does and returns it; a camera that cannot move fails the call and keeps the old selection (editor builds only) |
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}}` | `{mime:"image/png", width, height, data:<base64>}` |
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
-| `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids]}` |
+| `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
 | `sim.play` / `sim.stop` | — | `{playing}` |
 | `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}` |
 | `nav.bake` | — | `{polygons}` |
@@ -507,6 +559,40 @@ Methods that need something only the full application has (camera,
 screenshot, clouds, glTF spawn, play/stop, save/load, nav bake, and the
 debugging services: log, clock, physics world, navmesh) return
 `unavailable` when the engine runs without it (e.g. in tests).
+
+## Animation (A14.1)
+
+`animation.pose` reads a skinned model's skeleton as the animation system
+last posed it (issue #333), so a model can check an animation without a
+screenshot.
+
+| Method | Params | Result |
+|---|---|---|
+| `animation.pose` | `{entity, joints?: [names] (at most 256), space?: "world" \| "local"}` | `{entity, space, skins:[{entity, name, joint_count, posed, joints:[{index, name, parent, position, rotation, quaternion, scale}]}], truncated?}` |
+
+- `entity` is a model root (the entity with the `animator`) or one skinned
+  mesh; every skinned mesh in its subtree is reported (at most 32).
+- Joints come in skeleton order. `parent` is the parent joint's index, or -1
+  for a root.
+- In `"local"` space a joint is relative to its parent joint, and a root
+  joint is relative to the model's frame: the skinned entity's
+  `Transform.world` times its import offset (`SkinnedMesh::root_transform`),
+  the frame the animation system poses it in. Armature nodes above the root
+  joint are therefore part of the root's local transform.
+- `rotation` is Euler degrees in the transform component's convention
+  (YXZ); `quaternion` is the same rotation as `[x, y, z, w]`.
+- `posed: false` (with no joints) means the animation system has not posed
+  that skin yet.
+- `joints` names are deduplicated. A name that no skin in the subtree has is
+  `invalid_params`; the message names each skin with a sample of its joints.
+  Names are checked against the skeletons before anything is collected, so
+  the joint budget never turns into a false unknown-name error. An entity
+  without a skinned mesh below it is `invalid_params` too.
+- At most 4096 joints come back per call. Past that, `truncated: true` is set
+  on the reply and on each skin that was cut short (query that skin alone).
+- Scripts read the same data with `e:joint(name, space?)`
+  ([scripting.md](scripting.md#skeleton)); the shared helper is
+  `engine/scene/skeleton_pose.hpp`.
 
 ## Debugging methods (ROADMAP A5)
 
@@ -627,7 +713,9 @@ Settings groups (the renderer implements exactly these):
 | `ao` | GTAO: `enabled`, `radius` [0.05, 10] m, `strength` [0.5, 5], `falloff_range` [0, 1], `sample_distribution_power` [1, 4], `thin_occluder_compensation` [0, 0.7], `depth_mip_offset` [0, 8], `slices` integer [1, 9], `steps_per_slice` integer [1, 8], `denoise_passes` integer [0, 3], `denoise_blur_beta` [0.1, 10], `bent_normals`, `specular_occlusion`, `multi_bounce` |
 | `contact_shadows` | `enabled`, `length` [0.01, 4] m, `steps` integer [2, 64], `thickness` [0.01, 4] m, `intensity` [0, 1] |
 | `ibl` | `intensity` [0, 4] — scales image-based ambient light and reflections |
+| `gi` | diffuse global illumination (ROADMAP R15.1: a DDGI-style probe volume around the camera, traced through a voxel scene; specular stays with `ibl` / `ssr`): `enabled` (default off), `probe_spacing_m` [0.25, 8] m, `probes_xz` integer [4, 32] and `probes_y` integer [2, 16] (the volume is counts × spacing, centred on the camera; outside it the IBL / flat ambient lights), `cascades` integer [1, 3] (each further volume doubles the spacing and the extent: 24, 48 and 96 m across at the defaults; the finest covering a point lights it), `rays_per_probe` integer [32, 256] (cost grows with probes × rays × cascades), `hysteresis` [0.5, 0.995] (history kept per frame), `update_period` integer [1, 8] (default 4: each frame traces and blends 1/N of the probes, round robin, with hysteresis^N per update so the light follows changes as fast; probes scrolling in update at once), `intensity` [0, 4], `normal_bias` / `view_bias` [0, 1] probe spacings (DDGI's surface bias: more = less leaking through thin walls, less contact), `relocation` (move probes out of walls), `classification` (switch off probes inside geometry or with nothing near). Where it covers a point, its indirect light replaces the IBL / flat ambient's diffuse irradiance, and the environment's specular reflection is scaled by the cache's irradiance over the IBL's (environment-map normalisation, at most 1: rooms do not reflect the open sky; screen-space reflections are unaffected); GTAO still darkens contact detail below the probe spacing. Per-pass GPU times: `profile_capture` zones `gi_voxelize`, `gi_voxel_resolve`, `gi_probe_trace`, `gi_probe_relocate`, `gi_probe_blend_irradiance`, `gi_probe_blend_visibility` (the cache lookup itself is part of `lighting`) |
 | `clouds` | as `environment.*`: `enabled`, `coverage` [0, 1], `density` [0, 128] /km, `bottom_km` [0.2, 15], `thickness_km` [0.2, 10], `size_km` [1, 80], `detail` [0, 1], `wind_speed` [0, 100] m/s, `wind_dir_deg` [-180, 180], `shadows` (with weather: clouds shadow the sun on the ground). While the scene has a weather, its `cloud_cover` replaces `coverage` and its wind drives the drift |
+| `ocean` | how the scene's FFT ocean is drawn (R16.1; its sea state is the `ocean` component): `enabled`, `reflections` (screen-space reflections of the scene on the water; off = sky only), `view_distance_m` [500, 100000] (the farthest water drawn), `grid_m` [0.05, 4] (finest vertex spacing near the camera) |
 | `night_sky` | `stars` (the bright star catalogue over the world clock's sky; needs an enabled world clock and the atmosphere sky), `scintillation` [0, 4] (twinkle strength, growing toward the horizon; 0 = steady) |
 | `dof` | depth of field from the active camera's lens (`camera` component: `aperture_f`, `focal_length_mm`, `focus_distance_m`, `sensor_height_mm`): `enabled` (default off), `max_radius_px` [4, 64], `rings` integer [2, 6] |
 | `motion_blur` | `enabled` (default off), `max_radius_px` [8, 64] (also the tile size), `samples` integer [4, 32], `scale` [0, 2] × the camera's shutter fraction (`shutter_s` / frame time, at most 1) |
@@ -700,7 +788,7 @@ Fields:
 | `precipitation` | [0, 1] | 0 dry, 1 downpour or blizzard |
 | `precipitation_type` | `"rain"` \| `"snow"` | what falls; near freezing (about -2..+6 C) the other phase mixes in (sleet, Dai 2008) |
 | `lightning` | [0, 1] | thunderstorm activity: 1 = about 12 strikes a minute within 4 km |
-| `wetness` | [0, 1] | surface wetness; puddles on flat ground from about 0.55 |
+| `wetness` | [0, 1] | surface wetness; puddles on flat ground from about 0.55 (on terrain they collect in hollows and drainage lines first, and grass gives way to them) |
 | `snow` | [0, 1] | snow lying on upward-facing surfaces |
 | `temperature_c` | [-40, 45] C | snow settles at or below 1 C and melts above 0 C |
 | `accumulate` | bool | let rain, snowfall, melt and drying evolve `wetness` / `snow` over simulated time |
@@ -767,6 +855,18 @@ The synthesis itself is described in [`terrain-synthesis.md`](terrain-synthesis.
 |---|---|---|
 | `terrain.get` | — | `{present, entity, regenerating, terrain:{...}}`, or `{present:false}` |
 | `terrain.set` | `{fields:{...}}` (non-empty) | `{entity, regenerating, terrain:{...}}`; `not_found` without terrain, `invalid_params` naming the field |
+| `terrain.texture_sets` | — | `{builtin:[names], project:[{name, builtin, state: cooked\|stale\|uncooked, error?}]}` |
+
+A `material` layer's `texture` is a built-in set or a project texture-set
+folder under `assets/` (issue #295; `engine/terrain/texture_set.hpp` has
+the layout). `terrain.set` refuses a folder that is not in the project, or
+one whose maps are neither cooked nor valid sources. The error names the layer,
+the set and the missing map. An uncooked folder is accepted, and its layer draws
+untextured until `quat-cook --terrain-set <folder>` runs. The MCP
+`terrain_set` tool runs the cook itself before sending the call.
+`terrain.texture_sets` lists the built-in names and the project folders
+that hold a `terrain_set.json`, cooked maps, or images named like an albedo
+and a normal map (a fresh `asset_import`).
 
 Vista fields (`"synthesis": "vista"`):
 
@@ -1135,6 +1235,20 @@ when everything verified, next to `LICENSE.md` (CC0, authors, source) and
 cooked to `<id>.glb`. The folder is gitignored. The engine then loads the
 files through `asset.spawn_model` / `instanced_mesh` like any other model.
 
+`asset_import` (#293) is the general path. It imports from Poly Haven, ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, any https URL, or a local file. It works in two calls: a `preview` that resolves the asset and writes nothing, then an import of the returned `plan`, which the user confirms. The confirmation question names the licence and size.
+
+FBX packs (#338) are converted to GLB on import by the engine's `quat-cook --fbx`. A local file's preview lists its FBX files and inspects the first few (`fbx`: meshes, skins, clips, materials, conversion notes); the import report lists every conversion. A pack the user bought can be declared as `license: {"kind": "commercial", "name", "proof"?}`, for local files only. The question then says the files are not redistributable. The import gets `redistributable: false` in `provenance.json`, a `.gitignore`, its files' hashes in the committed `assets/.restricted-hashes`, and no credits line; in a package its models and their textures ship cooked, loose images and audio the game uses directly ship in their runtime format, and source files never ship. See [asset-import.md](asset-import.md).
+
+Code layout (`tools/quat-mcp/src/assets/`):
+- `sources/`: one adapter per site.
+- `import/`: the staged import, with provenance and credits.
+- `archive.rs`: zip unpacking with zip-slip, symlink, size, entry-count and extension checks.
+- `fbx.rs`: FBX conversion through `quat-cook --fbx` (behind the `FbxConverter` trait) and the preview inspection.
+- `validate/`: glTF bounds, image decoding, and HDR/EXR/KTX2/audio headers.
+- `license.rs`: SPDX licences, refusals, and declared commercial licences.
+
+`tools/quat-mcp/README.md` ("Importing assets") lists the sources and the keys they need. As with `asset_fetch`, the engine only ever loads files that are already in the project.
+
 ## Physics control (ROADMAP A10.1)
 
 Runtime control of the simulation. The engine side is
@@ -1276,7 +1390,7 @@ table.
 | Method | Params | Result |
 |---|---|---|
 | `project.info` | — | `{open, host_target, root?, game?, executable?, build?}` — `game` is `game.json` (defaults written out); `open:false` comes with a `reason` |
-| `project.build` | `{target?, output?="dist", config?="shipping", smoke_test?=false}` | `{job, state:"running", target, config, output}` |
+| `project.build` | `{target?, project?, output?="dist", config?="shipping", smoke_test?=false}` | `{job, state:"running", target, config, output, project}` |
 | `project.build_status` | `{log_lines?=40}` (0..1000) | `{job, state, progress, step, steps, step_name, package?, folder?, error?, elapsed_s, log:[lines]}` |
 
 - `target` is `linux-x64`, `windows-x64` or `macos-arm64`; anything but the
@@ -1291,9 +1405,79 @@ table.
 - `state` is `idle`, `running`, `succeeded`, `failed` or `cancelled`;
   `package` / `folder` are relative to the game project. A build while one
   runs fails (`failed`, naming the running job).
-- Without a game project open, `project.build` fails; a build without the
-  `quat-pack` / `quat-player` executables next to the engine (or
-  `QUAT_PACK` / `QUAT_PLAYER`) fails with the path it looked at.
+- Without a game project open, `project.build` needs `project`: a game
+  folder under the project root (e.g. `"games/coin-collector"`). It is
+  loaded and checked as the player loads it (`invalid_params` naming the
+  problem). While a game is open, `project` must be omitted or name that
+  game. A build without the `quat-pack` / `quat-player` executables next to
+  the engine (or `QUAT_PACK` / `QUAT_PLAYER`) fails with the path it looked
+  at.
+
+## Project authoring (A14.3)
+
+Issue #335: a game's own files, edited over remote. Every method validates
+the whole result before it writes. On an error, which names the field, the
+file stays as it was. Files are replaced atomically (written beside the
+target, then renamed over it).
+
+| Method | Params | Result |
+|---|---|---|
+| `input.define` | `{action?: {name, type, context?, bindings?, trigger?, modifiers?, press_point?}, context?: {name, active?, exclusive?, consume?}}` | `{action?: {name, replaced}, context?: {name, replaced}, file, actions, contexts}` |
+| `input.remove` | `{action?: name, context?: name}` | `{removed_action?, removed_context?, file, actions, contexts}` |
+| `project.set` | a JSON merge patch of `game.json`'s fields (`null` removes an optional one) | `{game, changed:[keys]}` |
+| `asset.read_text` | `{path}` (under `assets/data/`) | `{path, bytes, text}` |
+| `asset.write_text` | `{path, text}` (under `assets/data/`) | `{path, bytes, created}` |
+
+- **Where writes go (all four editing methods):**
+  - Into the open game's folder only. With no game open (`QUAT_GAME`
+    unset), `input.define`, `input.remove`, `project.set` and
+    `asset.write_text` fail with `failed` instead of writing into the
+    engine's own data root. `asset.read_text` still reads.
+  - Every write goes through `core::write_file_durably`: a fresh temporary
+    created with `O_EXCL` (a planted file or symlink at a temporary name
+    is never followed), fsync, rename, directory fsync. A crash leaves the
+    old file or the new one, never a mix.
+- **`input.define` / `input.remove`**
+  - **What they edit:** the project's `assets/input/actions.json`, in the
+    format [input.md](input.md) describes. An entry with an existing name
+    is replaced.
+  - **Validation:** the edited file is parsed as an action map, then merged
+    over the engine's default map as the application loads it.
+  - **On success:** the file is rewritten in canonical form, and the live
+    `Actions` switches to the merged map (`set_map`). Players' rebinds of
+    actions that still exist are kept; injections and the context stack
+    reset.
+  - **Errors:** a context still used by an action cannot be removed.
+    Removing an engine default (not in the file) is `invalid_params` saying
+    so.
+- **`project.set`**
+  - **Validation:** the patch is merged into the open project's canonical
+    `game.json`, parsed with `parse_game_project`, then checked with
+    `check_game_project`, the loader's on-disk checks: the engine range,
+    and the start scene, icon, mcp folder and content roots under the
+    game's root.
+  - **Canonical rewrite:** `game.json` is rewritten from the parsed
+    project (`game_project_json`), with two-space indents and keys in alphabetical
+    order. The file's own formatting, key order and any unknown keys
+    are not kept, which is why the quat-mcp tool asks first.
+  - **On success:** the file is written and the application adopts the
+    project (`services.game_project_updated`).
+    - At once: `project.info`, `project.build` (packaging reads `name`,
+      `id`, `version`, `icon`, `content`, `modules`, `engine`) and later
+      `project.set` calls.
+    - On the next start: `window` (title, size, mode), `start_scene`,
+      `debug_free_camera`, `modules` (native modules load at startup),
+      `mcp` and `icon` (the window icon). The running engine keeps what
+      it started with.
+  - **Errors:** `format` cannot be set.
+- **`asset.read_text` / `asset.write_text`**
+  - **Scope:** text data files under `assets/data/` only (`.json`, `.txt`,
+    `.csv`, `.md`; at most 1 MiB). The path is confined to the project root
+    first, symlinks included. The `assets/data/` check then runs on the
+    resolved path, so a data file or folder that is a symlink to elsewhere
+    in the project (`assets/scripts`, say) is refused.
+  - **Validation:** a `.json` file must parse.
+  - **Writing:** missing folders are created.
 
 ## World clock (ROADMAP R22.1)
 
@@ -1482,6 +1666,32 @@ time of day). Weather presets follow the season: `showers` and `storm` fall
 as snow when Dai's (2008) snow fraction at the current temperature is at
 least one half; `rain` raises the temperature to at least +2 °C and `snow`
 lowers it to at most −1 °C.
+
+## Ocean (ROADMAP R16.1)
+
+The scene's FFT ocean (one per scene, the `ocean` component): a JONSWAP sea
+(Horvath 2015) evolved and transformed on the GPU for rendering, and by a
+deterministic CPU reference that floats bodies carrying `buoyancy` (sampled
+before every 1/120 s physics tick). The ocean entity's world height is the
+sea level.
+
+Fields: `enabled`; sea state `wind_from_weather` (true: the scene weather's
+10 m wind, quantised to 0.25 m/s and 1°), `wind_speed` (0..40 m/s),
+`wind_dir_deg` (heading the wind blows toward, +X toward +Z), `fetch_km`
+(0.1..2000; capped where the sea is fully developed), `depth_m` (0.5..10000),
+`peak_enhancement` (1..7), `swell` (0..1), `amplitude` (0..4), `choppiness`
+(0..2), `seed`; grid `resolution` (64, 128, 256) and `cascade_m` (three
+decreasing patch sizes; each at most resolution / 12 times the next); look
+`absorption` / `scattering` ([r, g, b] per metre, 0..10), `subsurface`
+(0..4), `foam` (0..4), `foam_decay_s` (0.05..30), `roughness` (0..0.5);
+physics `density_kg_m3` (1..5000) and `physics_cascades` (1..3: buoyancy
+samples the longest waves, by default leaving out the centimetre cascade).
+
+| Method | Params | Result |
+|---|---|---|
+| `ocean.get` | `{}` | ocean fields + `in_scene`, `entity`, `sea_level`, `time_s` (the wave clock; repeats every 256 s), `effective_wind_speed`, `effective_wind_dir_deg`, `significant_height_m`, `peak_period_s` |
+| `ocean.set` | any ocean field, plus `sea_level` (world y) | `ocean.get` result; creates the ocean; all or nothing |
+| `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
 
 ## Errors
 

@@ -7,10 +7,11 @@
 //   particles, reflection colour copy (all at
 //   the render extent), upscaler (render -> display extent), depth of field,
 //   motion blur (R20, frame_post.cpp), bloom, exposure, tonemap / grade,
-//   present copy, editor UI; GPU skinning is recorded before the graph
-//   executes.
+//   present copy, editor UI; GPU morphing and skinning are recorded before
+//   the graph executes (frame_deform.cpp).
 
 #include "app/frame_renderer.hpp"
+#include "app/frame_deform.hpp"
 #include "app/grass_runtime.hpp"
 #include "app/particle_runtime.hpp"
 #include "app/precipitation_runtime.hpp"
@@ -44,6 +45,11 @@
 namespace quat::app {
 namespace {
 
+// R14.1: terrain tiles within this of the camera shape the puddles (beyond,
+// a puddle is a few pixels); their shape fades into the noise field toward
+// the edge of the nearest tiles' reach (puddle_terrain_reach).
+constexpr float k_puddle_tile_radius_m = 2000.0F;
+
 #ifdef ENGINE_EDITOR
 // (Re)creates the slot's offscreen viewport image at `extent`. Safe to replace
 // here: the slot's fence was waited before its frame is rebuilt. The image is
@@ -73,60 +79,6 @@ bool ensure_viewport_target(DeferredFrame& frame, const engine::rhi::Device& dev
     return true;
 }
 #endif
-
-// Fetch (or create) this frame slot's skinning buffers for `entity`. Returns
-// nullptr if allocation fails (the caller then renders the bind pose).
-SkinnedEntityGpu* ensure_skin_gpu(DeferredFrame& frame, entt::entity entity,
-                                  const engine::asset::MeshAsset& mesh, VkDevice vk_device,
-                                  engine::rhi::GpuAllocator& allocator, std::uint32_t joint_count) {
-    auto it = frame.skin_gpu.find(entity);
-    if (it != frame.skin_gpu.end() && it->second.vertex_count == mesh.vertex_count &&
-        it->second.joint_count == joint_count) {
-        return &it->second;
-    }
-
-    const VkDeviceSize joints_size = static_cast<VkDeviceSize>(joint_count) * sizeof(glm::mat4);
-    const VkDeviceSize verts_size =
-        static_cast<VkDeviceSize>(mesh.vertex_count) * sizeof(engine::asset::Vertex);
-
-    const auto host_joints = [&] {
-        return allocator.create_buffer(
-            joints_size,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-            VMA_MEMORY_USAGE_AUTO,
-            VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                VMA_ALLOCATION_CREATE_MAPPED_BIT);
-    };
-    auto joints = host_joints();
-    auto prev_joints = host_joints();
-    if (!joints || !prev_joints) return nullptr;
-    auto verts = allocator.create_buffer(
-        verts_size,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-            VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        VMA_MEMORY_USAGE_AUTO, 0);
-    if (!verts) return nullptr;
-    // Velocity: positions skinned with last frame's palette (float4 each).
-    auto prev_positions = allocator.create_buffer(
-        static_cast<VkDeviceSize>(mesh.vertex_count) * sizeof(glm::vec4),
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        VMA_MEMORY_USAGE_AUTO, 0);
-    if (!prev_positions) return nullptr;
-
-    SkinnedEntityGpu g;
-    g.joints = std::move(*joints);
-    g.prev_joints = std::move(*prev_joints);
-    g.skinned_verts = std::move(*verts);
-    g.prev_positions = std::move(*prev_positions);
-    g.joints_addr = engine::rhi::buffer_device_address(vk_device, g.joints);
-    g.prev_joints_addr = engine::rhi::buffer_device_address(vk_device, g.prev_joints);
-    g.skinned_addr = engine::rhi::buffer_device_address(vk_device, g.skinned_verts);
-    g.prev_positions_addr = engine::rhi::buffer_device_address(vk_device, g.prev_positions);
-    g.vertex_count = mesh.vertex_count;
-    g.joint_count = joint_count;
-    frame.skin_gpu[entity] = std::move(g);
-    return &frame.skin_gpu[entity];
-}
 
 } // namespace
 
@@ -198,9 +150,11 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
             engine::renderer::photometry::point_light_units(pl.lumens)));
     }
 
-    // Build the draw list, collecting per-skinned-entity skinning work. A
-    // skinned entity uploads its joint matrices into this frame slot's buffer
-    // and gets a SkinDispatch; its draw points at the skinned output buffer.
+    // Build the draw list, collecting per-entity deformation work: a morphed
+    // or skinned entity uploads its weights / joint matrices into this frame
+    // slot's buffers and gets a MorphDispatch / SkinDispatch; its draw points
+    // at the deformed output buffer.
+    const DeformContext deform{vk_device, &allocator, &temporal_.motion(), frame_number};
     std::vector<engine::renderer::DrawItem>& draws = out.draws;
     std::vector<engine::renderer::DrawItem>& transparent_draws = out.transparent_draws;
     for (auto [e, t, mr] :
@@ -212,52 +166,9 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
         const auto key = static_cast<std::uint64_t>(entt::to_integral(e));
         item.prev_model = temporal_.motion().advance(key, t.world);
 
-        const auto* sm = scene.registry().try_get<engine::scene::SkinnedMesh>(e);
-        if (item.mesh != nullptr && item.mesh->skinned() && sm != nullptr &&
-            !sm->joint_matrices.empty()) {
-            SkinnedEntityGpu* g = ensure_skin_gpu(
-                fr, e, *item.mesh, vk_device, allocator,
-                static_cast<std::uint32_t>(sm->joint_matrices.size()));
-            if (g != nullptr) {
-                const VkDeviceSize joint_bytes = sm->joint_matrices.size() * sizeof(glm::mat4);
-                const std::span<const glm::mat4> prev_palette =
-                    temporal_.motion().advance_palette(key, sm->joint_matrices);
-                std::memcpy(g->joints.mapped(), sm->joint_matrices.data(), joint_bytes);
-                std::memcpy(g->prev_joints.mapped(), prev_palette.data(), joint_bytes);
-                // Sequential-write host memory may be non-coherent (S1.A15).
-                for (engine::rhi::GpuBuffer* b : {&g->joints, &g->prev_joints}) {
-                    if (auto flushed = b->flush(0, joint_bytes); !flushed) {
-                        std::fprintf(stderr, "[warn] joint matrix flush: %s\n",
-                                     flushed.error().message.c_str());
-                    }
-                }
-                engine::renderer::SkinDispatch d;
-                d.vertices_in =
-                    engine::rhi::buffer_device_address(vk_device, item.mesh->vertex_buffer);
-                d.vertices_in_size = static_cast<VkDeviceSize>(item.mesh->vertex_count) *
-                                     sizeof(engine::asset::Vertex);
-                d.skin = engine::rhi::buffer_device_address(vk_device, item.mesh->skin_buffer);
-                d.skin_size = static_cast<VkDeviceSize>(item.mesh->vertex_count) *
-                              sizeof(engine::asset::SkinVertex);
-                d.joints = g->joints_addr;
-                d.joints_size = static_cast<VkDeviceSize>(g->joint_count) * sizeof(glm::mat4);
-                d.vertices_out = g->skinned_addr;
-                d.vertices_out_size = static_cast<VkDeviceSize>(g->vertex_count) *
-                                      sizeof(engine::asset::Vertex);
-                d.vertex_count = item.mesh->vertex_count;
-                d.prev_joints = g->prev_joints_addr;
-                d.prev_positions_out = g->prev_positions_addr;
-                d.prev_positions_out_size =
-                    static_cast<VkDeviceSize>(g->vertex_count) * sizeof(glm::vec4);
-                out.dispatches.push_back(d);
-                item.skinned_vertices = g->skinned_verts.handle();
-                item.prev_positions = g->prev_positions_addr;
-                // Skinned vertices are already in skin space (glTF ignores the
-                // mesh node transform), so draw them with an identity model.
-                item.model = glm::mat4(1.0F);
-                item.prev_model = glm::mat4(1.0F);
-            }
-        }
+        // Morph targets, then skinning (#302): the item draws the deformed
+        // vertices the compute passes write before the graph runs.
+        deform_draw(fr, scene.registry(), e, key, deform, item, out);
         // Route alpha-blended + transmissive (glass) materials to the forward pass.
         const bool is_transparent =
             item.material != nullptr &&
@@ -265,6 +176,8 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
              (engine::asset::material_blend | engine::asset::material_transmission)) != 0;
         (is_transparent ? transparent_draws : draws).push_back(item);
     }
+
+    prune_deform_buffers(fr, frame_number);
 
     // R9.2: blended / transmissive InstancedMesh parts, one item per instance.
     engine::scene::append_instanced_transparent_items(scene.registry(), cam.view_proj,
@@ -304,6 +217,8 @@ FrameScene FrameRenderer::gather(engine::scene::Scene& scene,
     has_weather_ = out.has_weather;
     // R25.2: the season seasonal materials and grass draw with.
     out.season = engine::scene::frame_season(scene.registry());
+    // R16.1: the scene's ocean (its sea state resolved against the weather).
+    if (settings_.ocean.enabled) out.ocean = engine::scene::frame_ocean(scene.registry());
     camera_pos_ = cam.position;
     return out;
 }
@@ -395,6 +310,10 @@ bool FrameRenderer::record(const FrameInputs& in) {
         prev_wind_params_.reset(); // weather (re)appearing starts without field motion
     }
 
+    // R16.1: the FFT ocean's simulation (the surface is drawn after the
+    // atmospherics composite, below).
+    const std::optional<engine::renderer::OceanSimOutput> ocean = add_ocean_simulation(graph, fs);
+
     // R9.1: draws sharing mesh + material collapse into instanced draws;
     // R9.2: InstancedMesh placements join them, one draw per (mesh,
     // material), culled per instance (shadow casters against the cascades'
@@ -436,10 +355,63 @@ bool FrameRenderer::record(const FrameInputs& in) {
                                  in.terrain_anchor, in.terrain_snowline, fov_y,
                                  current_csm().enabled ? &fs.shadow_cull_view_proj : nullptr);
     }
+    // R13.2: the rain-occlusion map (covered ground stays dry), puddle
+    // ripples and the lightning flash (precipitation_runtime.cpp). Before
+    // the grass, which keeps its blades where covered ground holds no water
+    // (R14.1), and GTAO, which reads the map to skip occluders buried in
+    // lying snow.
+    const engine::renderer::WeatherSurfaces surfaces = engine::renderer::WeatherSurfaces::from(
+        fs.weather,
+        in.terrain != nullptr ? in.terrain_snowline : engine::renderer::k_no_snowline_m);
+    engine::renderer::PrecipitationLighting precipitation{};
+    if (in.precipitation != nullptr) {
+        precipitation = in.precipitation->prepare(
+            graph, {.slot = frame_, .registry = in.registry, .cam = &cam,
+                    .jittered_proj = fs.jittered_vp * glm::inverse(cam.view),
+                    .extent = render_extent, .weather = fs.has_weather ? &fs.weather : nullptr,
+                    .settings = settings.precipitation, .cloud_bottom_km = clouds.bottom_km,
+                    .sun = fs.light, .wind = wind, .casters = fs.shadow_draws,
+                    .terrain = in.terrain, .terrain_anchor = in.terrain_anchor,
+                    .sim_dt = in.sim_dt, .dt = in.dt, .pre_exposure = pre_exposure_});
+    }
     if (in.grass != nullptr) {
+        // R14.1 (#255): blades give way where the lighting draws puddles.
+        const quat::app::GrassWater water{.puddle_level = surfaces.puddle_level(),
+                                          .rain_occlusion = precipitation.occlusion,
+                                          .rain_frame = precipitation.frame};
         in.grass->add_to_graph(graph, frame_, *in.registry, *gbuffer, render_extent,
                                fs.jittered_vp, cam, in.terrain, in.terrain_anchor, in.sim_dt,
-                               wind);
+                               wind, water);
+    }
+    // R14.1: wet ground into the GBuffer, after every opaque writer and
+    // before GTAO and the screen-space reflections, so they and the lighting
+    // see the puddles' still water. On the terrain tiles nearest the camera
+    // the water collects in hollows and drainage lines, judged on the same
+    // tiles and normals as the grass above.
+    engine::rhi::ResourceHandle standing_water{};
+    if (fr.weather_gbuffer.valid() && surfaces.wetness > 0.0F) {
+        std::vector<engine::renderer::TerrainHeightTile> puddle_tiles;
+        const glm::vec2 centre(cam.position.x, cam.position.z);
+        if (in.terrain != nullptr && surfaces.puddle_level() > 0.0F) {
+            // One more than is bound: the nearest tile left out bounds the reach.
+            puddle_tiles = in.terrain->height_tiles(centre, k_puddle_tile_radius_m,
+                                                    in.terrain_anchor,
+                                                    engine::renderer::k_weather_terrain_tiles + 1);
+        }
+        engine::renderer::WeatherGBufferInputs wet{
+            .weather = surfaces,
+            .precipitation = precipitation,
+            .terrain = puddle_tiles,
+            .terrain_reach = engine::renderer::puddle_terrain_reach(puddle_tiles, centre,
+                                                                    k_puddle_tile_radius_m),
+            .inv_view_proj = fs.jittered_inv_vp,
+            .camera_pos = cam.position,
+            .extent = render_extent};
+        if (auto w = fr.weather_gbuffer.add_to_graph(graph, *gbuffer, wet)) {
+            standing_water = *w;
+        } else {
+            std::fprintf(stderr, "[warn] weather gbuffer pass: %s\n", w.error().message.c_str());
+        }
     }
     // R11: camera-only velocity where no geometry was drawn (after every
     // opaque writer).
@@ -473,23 +445,6 @@ bool FrameRenderer::record(const FrameInputs& in) {
     if (!shadows) {
         std::fprintf(stderr, "[fatal] shadow pass: %s\n", shadows.error().message.c_str());
         return false;
-    }
-    // R13.2: the rain-occlusion map (covered ground stays dry), puddle
-    // ripples and the lightning flash (precipitation_runtime.cpp). Before
-    // GTAO, which reads the map to skip occluders buried in lying snow.
-    const engine::renderer::WeatherSurfaces surfaces = engine::renderer::WeatherSurfaces::from(
-        fs.weather,
-        in.terrain != nullptr ? in.terrain_snowline : engine::renderer::k_no_snowline_m);
-    engine::renderer::PrecipitationLighting precipitation{};
-    if (in.precipitation != nullptr) {
-        precipitation = in.precipitation->prepare(
-            graph, {.slot = frame_, .registry = in.registry, .cam = &cam,
-                    .jittered_proj = fs.jittered_vp * glm::inverse(cam.view),
-                    .extent = render_extent, .weather = fs.has_weather ? &fs.weather : nullptr,
-                    .settings = settings.precipitation, .cloud_bottom_km = clouds.bottom_km,
-                    .sun = fs.light, .wind = wind, .casters = fs.shadow_draws,
-                    .terrain = in.terrain, .terrain_anchor = in.terrain_anchor,
-                    .sim_dt = in.sim_dt, .dt = in.dt, .pre_exposure = pre_exposure_});
     }
     engine::renderer::LightingOcclusion occlusion;
     occlusion.shadows = *shadows;
@@ -545,6 +500,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
     tuning.pre_exposure = pre_exposure_;
     tuning.reflection_pre_exposure = previous_pre_exposure_;
     tuning.skyview_radius_km = atmosphere_ ? atmosphere_->skyview_radius_km() : 0.0F;
+    tuning.standing_water = standing_water; // R14.1
+    // R15.1: indirect diffuse light from the probe volume (frame_gi.cpp).
+    tuning.gi = add_gi(graph, in, fs, cam.position, clustered, ibl_views, tuning);
     auto hdr = fr.lighting.add_to_graph(graph, *gbuffer, render_extent, fs.light,
                                         fs.jittered_inv_vp, cam.position, occlusion, clustered,
                                         /*enable_sky=*/true, ibl_views, atmos_skyview(),
@@ -560,6 +518,9 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // lit image (frame_volumetrics.cpp), before the transparents.
     add_volumetrics(graph, fs, cam, *gbuffer, *hdr, occlusion.shadows, cloud_shadow, clustered,
                     ibl_views, in.registry);
+    // R16.1: the water over the composited opaque scene (it applies the
+    // same media in front), writing depth so what lies behind stays hidden.
+    if (ocean) add_ocean_surface(graph, fr, fs, cam, *ocean, *gbuffer, *hdr, ibl_views);
     // Forward-blend transparent geometry over the lit HDR, depth-tested
     // against the opaque GBuffer depth.
     if (!fs.transparent_draws.empty()) {
@@ -713,8 +674,19 @@ bool FrameRenderer::record(const FrameInputs& in) {
                      compiled.error().message.c_str());
         return false;
     }
-    // Skin (compute) before the graph; record() adds the compute -> vertex
-    // fetch barrier so the GBuffer sees the skinned vertices.
+    // Morph, then skin (compute) before the graph; each record() adds the
+    // barrier that makes its output visible to the next reader (skinning,
+    // vertex fetch) so the GBuffer sees the deformed vertices.
+    if (!fs.morph_dispatches.empty()) {
+        QUAT_ZONE_C("morph", engine::core::ProfileCategory::pass);
+        static const engine::core::ProfileNameId morph_zone =
+            engine::core::intern_profile_name("morph", engine::core::ProfileCategory::pass);
+        const engine::rhi::GpuZoneScope gpu_zone(&gpu_profiler_, cmd, morph_zone, "morph");
+        if (auto rs = fr.morph.record(cmd, fs.morph_dispatches); !rs) {
+            std::fprintf(stderr, "[fatal] morph pass: %s\n", rs.error().message.c_str());
+            return false;
+        }
+    }
     if (!fs.dispatches.empty()) {
         QUAT_ZONE_C("skinning", engine::core::ProfileCategory::pass);
         static const engine::core::ProfileNameId skinning_zone =

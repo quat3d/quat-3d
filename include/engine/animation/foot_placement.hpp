@@ -85,12 +85,12 @@ struct FootPlacementResult {
     std::array<bool, 2>  grounded{};
 };
 
-// Adjusts `pose` (local TRS, one per joint) in place. `root_transform` is the
-// skeleton's world root, as for pose_skinning_matrices.
+// Adjusts `pose` (local TRS, one per joint) in place. `root_transform` and
+// `offsets` place the skeleton in the world, as for pose_skinning_matrices.
 FootPlacementResult apply_foot_placement(const SkeletonAsset& skeleton, std::span<JointPose> pose,
                                          const glm::mat4& root_transform, const FootRig& rig,
                                          const FootPlacementSettings& settings,
                                          const GroundProbe& probe, FootPlacementState& state,
-                                         float dt);
+                                         float dt, std::span<const glm::mat4> offsets = {});
 
 } // namespace engine::animation

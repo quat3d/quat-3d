@@ -31,15 +31,25 @@ manifest entry has a `terrain_layer` ({"set": "grass", "size": 1024}, and
 optionally "albedo_luminance" / "max_saturation", the cook's albedo
 calibration): the terrain material's texture set
 assets/terrain/sets/<set>/{albedo,normal,packed}.ktx2 (`quat-cook
---terrain-layer`, from the Diffuse, nor_gl, arm and Displacement maps), and for each model whose manifest
+--terrain-layer`, from the Diffuse, nor_gl, arm and Displacement maps, with
+the texture's LICENSE.md, which quat-pack ships with the set), and for each model whose manifest
 entry has a `cook` list: one GLB per entry (KTX2 textures, meshopt meshes,
 `--simplify` levels of detail), <id>.glb unless the entry names its
 `output`; the scene files reference those. A cooked file is rebuilt only
-when its glTF or cook arguments change (an `<output>.cook-stamp` records
-them) or with --recook (after a cooker change; CI keys its cooked-model
-cache on the cooker sources instead). --check downloads nothing: it exits 0
-when every file the manifest produces is present (cooked models included),
-1 otherwise.
+when its inputs, its cook arguments or the cooker itself change, or with
+--recook: its stamp (`<output>.cook-stamp`, or a terrain set's `cook-stamp`)
+records them, the cooker as the SHA-256 of the quat-cook binary (#376). The
+binary is the one record of everything the cook depends on: the cooker's
+sources and every engine library it links (images, glTF, core, terrain), the
+vcpkg packages that encode and simplify (libktx, meshoptimizer, fastgltf),
+the compiler and its flags. Release builds of the same inputs have been
+byte-identical across CI runs (three linux-game artifacts compared, #376;
+nothing enforces it, and an unpinned toolchain update changes the hash and
+costs one re-cook), and code the cooker does not call is not linked in, so
+a change elsewhere in the engine does not re-cook. CI keys its cooked-model
+cache on the same hash. --check downloads nothing: it exits 0 when every
+file the manifest produces is present (cooked models included), 1
+otherwise.
 
 Standard library only (it runs on a bare CI runner). Exit status: 0 = done,
 1 = an asset failed (the message names it), 2 = bad usage or manifest.
@@ -47,6 +57,7 @@ Standard library only (it runs on a bare CI runner). Exit status: 0 = done,
 
 import argparse
 import base64
+import functools
 import hashlib
 import http.client
 import json
@@ -82,6 +93,8 @@ RESOLUTIONS = ("1k", "2k", "4k")
 TERRAIN_SETS_DIR = pathlib.Path("assets/terrain/sets")
 TERRAIN_LAYER_MAPS = ("Diffuse", "nor_gl", "arm", "Displacement")
 TERRAIN_LAYER_FILES = ("albedo.ktx2", "normal.ktx2", "packed.ktx2")
+# Shipped with each cooked set (quat-pack, #187): the source's licence record.
+TERRAIN_LAYER_LICENSE = "LICENSE.md"
 TEXTURE_MAPS = ("Diffuse", "nor_gl", "arm", "Rough", "AO", "Displacement")
 
 
@@ -441,6 +454,23 @@ def terrain_layer_spec(asset):
     return name, size, calibration
 
 
+@functools.lru_cache(maxsize=None)
+def cooker_fingerprint(cooker):
+    """SHA-256 of the quat-cook binary: every cook stamp records it, so an
+    output cooked by another build of the cooker is cooked again (#376)."""
+    h = hashlib.sha256()
+    with open(cooker, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def model_stamp(cooker, args, input_md5):
+    """What a cooked model's stamp must hold for the GLB to be current."""
+    return json.dumps({"cooker": cooker_fingerprint(cooker), "args": args,
+                       "input_md5": input_md5})
+
+
 def terrain_layer_cook_version(cooker):
     """The cooker's terrain layer output version (re-cook when it changes)."""
     r = subprocess.run([str(cooker), "--terrain-layer-version"], capture_output=True,
@@ -458,7 +488,8 @@ def cook_terrain_layer(asset, plan, folder, cooker, force):
     files = {m: folder / p for m, (p, _) in zip(asset["maps"], plan)}
     out = ROOT / TERRAIN_SETS_DIR / name
     stamp = out / "cook-stamp"
-    want = json.dumps({"cook_version": terrain_layer_cook_version(cooker), "size": size,
+    want = json.dumps({"cooker": cooker_fingerprint(cooker),
+                       "cook_version": terrain_layer_cook_version(cooker), "size": size,
                        "calibration": calibration,
                        "inputs": {m: md5_of(files[m]) for m in TERRAIN_LAYER_MAPS}})
     if (not force and stamp.is_file() and stamp.read_text() == want
@@ -476,6 +507,21 @@ def cook_terrain_layer(asset, plan, folder, cooker, force):
     return True
 
 
+def write_terrain_layer_license(asset, folder):
+    """The cooked set's LICENSE.md: the source texture's record plus how the
+    set was made. Rewritten on every run, so sets restored from a cache made
+    before the file existed get it too."""
+    name = terrain_layer_spec(asset)[0]
+    out = ROOT / TERRAIN_SETS_DIR / name
+    if not all((out / f).is_file() for f in TERRAIN_LAYER_FILES):
+        return
+    record = (folder / "LICENSE.md").read_text()
+    note = (f"\nThe terrain layer set `{name}` (albedo.ktx2, normal.ktx2, packed.ktx2) was "
+            f"cooked from this texture by `quat-cook --terrain-layer` "
+            f"(assets/terrain/layers.json).\n")
+    (out / TERRAIN_LAYER_LICENSE).write_text(record.rstrip("\n") + "\n" + note)
+
+
 def cook(asset, folder, cooker, gltf_rel, force):
     """Cooks every output that is missing or stale; returns how many ran."""
     ran = 0
@@ -484,7 +530,7 @@ def cook(asset, folder, cooker, gltf_rel, force):
     for name, args in cook_outputs(asset):
         out = folder / name
         stamp = folder / f"{name}.cook-stamp"
-        want = json.dumps({"args": args, "input_md5": src_md5})
+        want = model_stamp(cooker, args, src_md5)
         if not force and out.is_file() and stamp.is_file() and stamp.read_text() == want:
             continue
         log(f"{asset['id']}: cooking {name} ({' '.join(args) or 'defaults'})")
@@ -546,7 +592,8 @@ def expected_outputs(asset):
     if asset["type"] == "texture" and asset.get("ground"):
         outs.append(folder / asset["ground"]["file"])
     if (layer := terrain_layer_spec(asset)) is not None:
-        outs += [ROOT / TERRAIN_SETS_DIR / layer[0] / f for f in TERRAIN_LAYER_FILES]
+        outs += [ROOT / TERRAIN_SETS_DIR / layer[0] / f
+                 for f in (*TERRAIN_LAYER_FILES, TERRAIN_LAYER_LICENSE)]
     return outs
 
 
@@ -578,6 +625,7 @@ def fetch_asset(asset, cooker, recook):
             note += "; terrain layer not cooked (no --cook-with)"
         elif cook_terrain_layer(asset, plan, folder, cooker, recook):
             note += "; terrain layer cooked"
+        write_terrain_layer_license(asset, folder)
     if kind == "model" and asset.get("cook") is not None:
         if cooker is None:
             note += "; not cooked (no --cook-with)"
@@ -591,7 +639,7 @@ def main():
     ap.add_argument("manifest")
     ap.add_argument("--cook-with", metavar="QUAT_COOK", help="path to the quat-cook binary")
     ap.add_argument("--recook", action="store_true",
-                    help="cook every model again (after a cooker change)")
+                    help="cook every output again, even when its stamp is current")
     ap.add_argument("--check", action="store_true",
                     help="download nothing; exit 1 unless every output is present")
     args = ap.parse_args()

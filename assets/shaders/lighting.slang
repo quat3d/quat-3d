@@ -14,11 +14,18 @@
 // normals for the diffuse irradiance lookup, multi-bounce, and cone-based
 // specular occlusion (lib/occlusion.slang). Resource bindings come from
 // reflection (no explicit indices); per-frame values are in g_frame.
-// R13.1: each pixel's surface passes through the weather's layers
-// (lib/weather_surface.slang: wet surfaces + puddles, then snow) before it is
-// shaded, and the sun is also shadowed by the cloud layer above the point
-// (one bilinear fetch of the cloud shadow map, CloudShadowPass), composed with
-// the CSM and contact shadows. Without weather neither applies.
+// R13.1: each pixel's surface passes through the weather's snow layer
+// (lib/weather_surface.slang) before it is shaded, and the sun is also
+// shadowed by the cloud layer above the point (one bilinear fetch of the
+// cloud shadow map, CloudShadowPass), composed with the CSM and contact
+// shadows. Without weather neither applies.
+// R14.1: wet surfaces and standing water are already in the GBuffer
+// (weather_gbuffer.slang wrote them before GTAO and SSR), so this pass applies
+// only the snow layer; it reads the share of standing water (g_water) for
+// water's reflectance and for its specular occlusion: the water is a plane
+// above the ground, so GTAO's cone test (a step for a near-mirror lobe) and
+// the depth normal's horizon (which flips at grass-blade silhouettes) give
+// way to an occlusion that suits a mirror.
 // R21: energy-conserving specular (lib/brdf_energy.slang: Fdez-Aguera
 // multiple scattering for the environment, Kulla-Conty compensation for
 // punctual lights), horizon occlusion of normal-mapped reflections against
@@ -35,9 +42,11 @@ import sky;
 import pbr; // pbr_punctual_alpha
 import hdr; // hdr_store
 import weather_surface;
+import depth_normal; // world_from_depth_cols, depth_geometric_normal
 import cloud_shadow_common;
 import brdf_energy;
 import diffuse_transmission; // thin-surface translucency (emissive.a)
+import probe_volume; // R15: the radiance cache (indirect diffuse)
 
 static const float PI = 3.14159265358979;
 
@@ -49,7 +58,7 @@ static const float SKY_LUT_BRIGHTNESS = 8.0;
 // match prefilter_mip_count in ibl_pass.cpp.
 static const float PREFILTER_MAX_LOD = 4.0;
 
-// Per-frame values (std140, 448 bytes; LightingConstants in lighting_pass.cpp).
+// Per-frame values (std140, 480 bytes; LightingConstants in lighting_pass.cpp).
 // Matrices are glm columns (applied with mul_cols).
 struct LightingConstants {
     float4 inv_view_proj[4]; // clip -> world (jittered), reconstructs positions
@@ -63,7 +72,8 @@ struct LightingConstants {
     float4 csm_misc;         // x debug cascades, y noise offset (frame), zw depth -> view (A, B)
     float4 contact;          // x intensity (0 = off), y length m, z steps, w thickness m
     float4 ao;               // x GTAO on, y bent normals, z specular occlusion, w multi-bounce
-    float4 weather;          // x wetness, y puddle water level, z snow amount, w snowline m
+    float4 snow;             // x snow amount, y snowline m, zw unused
+    float4 water;            // x g_water bound (R14.1: the weather GBuffer pass ran), yzw unused
     float4 weather_b;        // x cloud shadow map bound, y sky-view LUT view radius (km; R27.4), zw unused
     float4 cloud_shadow_u;   // CloudShadowProjection of g_cloud_shadow
     float4 cloud_shadow_v;
@@ -80,6 +90,7 @@ struct LightingConstants {
                              // multiplied by it (R22.2.1, lib photometry);
                              // z 1 / the pre-exposure g_reflections was
                              // traced in
+    float4 gi;               // x radiance cache bound (R15), y its intensity
 }
 ConstantBuffer<LightingConstants> g_frame;
 
@@ -125,6 +136,14 @@ Texture2D                     g_reflections;
 TextureCube                   g_environment;
 // R13.2: rain-occlusion map depth (RainOcclusionPass; read when rain_misc.x > 0.5).
 Texture2D<float>              g_rain_occlusion;
+// R15: the radiance cache's probe volume (read when gi.x > 0.5; sampled
+// with g_ibl_sampler, bilinear inside the atlas tiles' borders).
+ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
+Texture2D                     g_gi_irradiance;
+Texture2D                     g_gi_visibility;
+Texture2D                     g_gi_probe_data;
+// R14.1: the share of standing water (WeatherGBufferPass; read when water.x > 0.5).
+Texture2D                     g_water;
 
 // Lightning: the lit cloud deck's light at full flash (HDR units, bluish).
 static const float3 FLASH_LIGHT = float3(2.2, 2.4, 3.0);
@@ -138,79 +157,96 @@ float3 fresnel_schlick_roughness(float ndotv, float3 f0, float roughness) {
 
 // Image-based ambient: diffuse irradiance + prefiltered specular reflection,
 // combined through the split-sum BRDF LUT (`dfg` at NdotV, roughness).
-// Replaces the flat constant ambient. `diffuse_n` is the irradiance lookup
-// direction (the GTAO bent normal when available); the occlusion terms apply
-// per lobe. R21: the multiple-scattering lobe and the energy left to diffuse
-// follow lib/brdf_energy.slang, and `reflection` (screen-space hits: rgb
-// radiance, a weight) replaces the occluded environment radiance.
+// Replaces the flat constant ambient. `irradiance` is the diffuse irradiance
+// (E / pi) around the lookup direction (the GTAO bent normal when available)
+// and `back_irradiance` the one behind the surface, E(-N); both arrive
+// scaled (IBL intensity, or the radiance cache's indirect light, R15).
+// `scale` (the IBL intensity) scales the environment's specular radiance.
+// The occlusion terms apply per lobe. R21: the multiple-scattering lobe and
+// the energy left to diffuse follow lib/brdf_energy.slang, and `reflection`
+// (screen-space hits: rgb radiance, a weight) replaces the occluded
+// environment radiance.
 // `transmission` (KHR_materials_diffuse_transmission) is the share of the
-// diffuse lobe that leaves through the back face: that share is lit by the
-// irradiance behind the surface, E(-N), the rest by E(diffuse_n) — the same
-// split as the punctual lights (surface_brdf + diffuse_transmission). The
-// specular lobes are one-sided.
-float3 ibl_ambient(float3 N, float3 diffuse_n, float3 V, float3 albedo, float metallic,
-                   float roughness, float dielectric_f0, float3 diffuse_occlusion,
-                   float specular_occlusion, float2 dfg, float4 reflection, float transmission) {
+// diffuse lobe that leaves through the back face: that share is lit by
+// `back_irradiance`, the rest by `irradiance` — the same split as the
+// punctual lights (surface_brdf + diffuse_transmission). The specular lobes
+// are one-sided.
+float3 ibl_ambient(float3 N, float3 V, float3 albedo, float metallic, float roughness,
+                   float dielectric_f0, float3 diffuse_occlusion, float specular_occlusion,
+                   float2 dfg, float4 reflection, float transmission, float3 irradiance,
+                   float3 back_irradiance, float scale) {
     float ndotv = max(dot(N, V), 1e-4);
     float3 f0 = lerp(float3(dielectric_f0), albedo, metallic);
     float3 F = fresnel_schlick_roughness(ndotv, f0, roughness);
     IblEnergy e = ibl_energy(f0, F, dfg, albedo * (1.0 - metallic), g_frame.realism.x > 0.5);
 
-    float3 irradiance = decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, diffuse_n, 0.0));
     float3 diffuse_irradiance = irradiance;
     if (transmission > 0.0) {
-        diffuse_irradiance =
-            lerp(irradiance, decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, -N, 0.0)),
-                 transmission);
+        diffuse_irradiance = lerp(irradiance, back_irradiance, transmission);
     }
     float3 R = reflect(-V, N);
     float3 prefiltered =
         decode_ibl(g_prefiltered.SampleLevel(g_ibl_sampler, R, roughness * PREFILTER_MAX_LOD));
     float3 radiance = lerp(prefiltered * specular_occlusion,
-                           reflection.rgb * g_frame.exposure.z, reflection.a);
+                           reflection.rgb * g_frame.exposure.z, reflection.a) * scale;
     return e.single * radiance +
            (e.multi * irradiance + e.diffuse * diffuse_irradiance) * diffuse_occlusion;
 }
 
-// Reconstruct world position from the pixel's screen UV + sampled depth. The
-// inverse of the same view_proj used to rasterise (which already carries the
-// Vulkan clip-space Y flip), so no manual flip here.
+// R15: the radiance cache at a point. `irradiance` is its indirect diffuse
+// light around `n` at `world_pos` (rgb E / pi, times the cache's intensity)
+// blended over `fallback` (the IBL irradiance or the flat ambient) by its
+// coverage. `specular` scales the environment's prefiltered radiance there:
+// that radiance is the whole, unoccluded sky, and inside a room it outshines
+// the cache's (much darker, correctly occluded) diffuse light, which
+// desaturates every surface once exposure adapts. Environment-map
+// normalisation (Lazarov 2013, "Getting More Physical in Call of Duty: Black
+// Ops II", SIGGRAPH PBS course) scales it by the ratio of the local diffuse
+// irradiance to the environment's own, here the cache's over the IBL's
+// (luminance; at most 1: bounce light brighter than the sky does not
+// brighten the sky's reflection). The ratio ignores the cache's intensity, an
+// artistic gain on the diffuse term alone.
+struct GiSample {
+    float3 irradiance;
+    float  specular;
+};
+
+GiSample gi_sample(float3 world_pos, float3 n, float3 view_dir, float3 fallback) {
+    GiSample s;
+    s.irradiance = fallback;
+    s.specular = 1.0;
+    if (g_frame.gi.x < 0.5) return s;
+    ProbeVolumeCache cache;
+    cache.c = g_gi_volume;
+    cache.irradiance_atlas = g_gi_irradiance;
+    cache.visibility_atlas = g_gi_visibility;
+    cache.probe_data = g_gi_probe_data;
+    cache.linear_clamp = g_ibl_sampler;
+    cache.history_only = false; // read after this frame's blend
+    float4 gi = cache.irradiance(world_pos, n, view_dir);
+    s.irradiance = lerp(fallback, gi.rgb * g_frame.gi.y, gi.a);
+    const float3 lum_w = float3(0.2126, 0.7152, 0.0722);
+    float sky = dot(fallback, lum_w);
+    float ratio = sky > 1e-6 ? saturate(dot(gi.rgb, lum_w) / sky) : 1.0;
+    s.specular = lerp(1.0, ratio, gi.a);
+    return s;
+}
+
+float3 gi_irradiance(float3 world_pos, float3 n, float3 view_dir, float3 fallback) {
+    return gi_sample(world_pos, n, view_dir, fallback).irradiance;
+}
+
+// World position of a pixel from its depth (lib/depth_normal.slang).
 float3 world_from_depth(int2 coord, uint width, uint height, float depth) {
-    float2 uv  = (float2(coord) + 0.5) / float2(width, height);
-    float2 ndc = uv * 2.0 - 1.0;
-    float4 clip = float4(ndc, depth, 1.0);
-    float4 world = mul_cols(g_frame.inv_view_proj, clip);
-    return world.xyz / world.w;
+    return world_from_depth_cols(g_frame.inv_view_proj, coord, uint2(width, height), depth);
 }
 
 // R21: the geometric (unperturbed) normal from the depth buffer, for horizon
-// occlusion. Each axis takes the neighbour whose depth is closer to this
-// pixel's (no smearing across silhouettes; the screen edge uses the inner
-// side), and the result faces the viewer. Falls back to `shading_n`.
+// occlusion (lib/depth_normal.slang). Falls back to `shading_n`.
 float3 geometric_normal(int2 coord, uint width, uint height, float depth, float3 p, float3 v,
                         float3 shading_n) {
-    int2 last = int2(int(width), int(height)) - 1;
-    int2 cl = int2(max(coord.x - 1, 0), coord.y);
-    int2 cr = int2(min(coord.x + 1, last.x), coord.y);
-    int2 cu = int2(coord.x, max(coord.y - 1, 0));
-    int2 cd = int2(coord.x, min(coord.y + 1, last.y));
-    float dl = g_depth.Load(int3(cl, 0)).r;
-    float dr = g_depth.Load(int3(cr, 0)).r;
-    float du = g_depth.Load(int3(cu, 0)).r;
-    float dd = g_depth.Load(int3(cd, 0)).r;
-    bool right = coord.x == 0 || (coord.x < last.x && abs(dr - depth) < abs(dl - depth));
-    bool down = coord.y == 0 || (coord.y < last.y && abs(dd - depth) < abs(du - depth));
-    float3 px = right ? world_from_depth(cr, width, height, dr) - p
-                      : p - world_from_depth(cl, width, height, dl);
-    float3 py = down ? world_from_depth(cd, width, height, dd) - p
-                     : p - world_from_depth(cu, width, height, du);
-    float3 ng = cross(px, py);
-    float len = length(ng);
-    if (!(len > 1e-12)) {
-        return shading_n;
-    }
-    ng /= len;
-    return dot(ng, v) < 0.0 ? -ng : ng;
+    return depth_geometric_normal(g_depth, g_frame.inv_view_proj, coord, uint2(width, height),
+                                  depth, p, v, shading_n);
 }
 
 // GGX / Trowbridge-Reitz normal distribution. `a` = roughness^2.
@@ -284,15 +320,16 @@ float3 layer_clearcoat_direct(float3 base, float3 N, float3 V, float3 L, float c
 }
 
 // Environment coat response: prefiltered reflection at the coat roughness,
-// split-sum with the coat f0, layered over the base IBL.
-float3 layer_clearcoat_ibl(float3 base, float3 N, float3 V, float cc, float ccr) {
+// split-sum with the coat f0 and scaled by `scale` (the IBL intensity),
+// layered over the base IBL.
+float3 layer_clearcoat_ibl(float3 base, float3 N, float3 V, float cc, float ccr, float scale) {
     if (cc <= 0.0) return base;
     float ndotv = max(dot(N, V), 1e-4);
     float3 R = reflect(-V, N);
     float3 prefiltered =
         decode_ibl(g_prefiltered.SampleLevel(g_ibl_sampler, R, ccr * PREFILTER_MAX_LOD));
     float2 brdf = g_brdf_lut.SampleLevel(g_ibl_sampler, float2(ndotv, ccr), 0.0).rg;
-    float3 coat = prefiltered * (0.04 * brdf.x + brdf.y);
+    float3 coat = prefiltered * (0.04 * brdf.x + brdf.y) * scale;
     return base * (1.0 - cc * coat_fresnel(ndotv)) + cc * coat;
 }
 
@@ -414,7 +451,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 world_pos = world_from_depth(coord, width, height, depth);
     float3 v = normalize(g_frame.camera_pos.xyz - world_pos);
 
-    // Weather layers over the GBuffer surface (R13.1): wet, then snow.
+    // Weather layers over the GBuffer surface (R13.1): the wet layer is
+    // already in the GBuffer (R14.1, weather_gbuffer.slang); snow lies over it.
     ShadingSurface surface;
     surface.albedo = albedo.rgb;
     surface.normal = oct_decode(enc);
@@ -424,22 +462,19 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     surface.transmission = saturate(emission.a);
     surface.hidden = 0.0;
     surface.hidden_lift = 0.0;
-    // R13.2: under cover in the rain-occlusion map the surface stays dry and
-    // bare (a porch, the ground under a tree).
+    surface.water = g_frame.water.x > 0.5 ? g_water.Load(int3(coord, 0)).r : 0.0;
+    // Still water's dielectric reflectance (the GBuffer has no f0 channel).
+    surface.dielectric_f0 = lerp(surface.dielectric_f0, WATER_F0, surface.water);
+    // R13.2: under cover in the rain-occlusion map the surface stays bare (a
+    // porch, the ground under a tree).
     float exposure = 1.0;
     if (g_frame.rain_misc.x > 0.5) {
         exposure = rain_exposure(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
                                  g_frame.rain_v, g_frame.rain_fall, world_pos, surface.normal);
     }
-    WetLayer wet;
-    wet.wetness = g_frame.weather.x * exposure;
-    wet.water = g_frame.weather.y * exposure;
-    wet.ripples = g_frame.rain_misc.y * exposure;
-    wet.time = g_frame.rain_misc.z;
-    apply_surface_layer(wet, surface, world_pos);
     SnowLayer snow;
-    snow.amount = g_frame.weather.z * exposure;
-    snow.snowline = g_frame.weather.w;
+    snow.amount = g_frame.snow.x * exposure;
+    snow.snowline = g_frame.snow.y;
     snow.bed_height = NO_SNOW_BED;
     if (g_frame.rain_misc.x > 0.5 && snow.amount > 0.0) {
         snow.bed_height = snow_bed_height(g_rain_occlusion, g_frame.rain_origin, g_frame.rain_u,
@@ -539,24 +574,55 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         specular_occ = visibility;
         if (g_frame.ao.z > 0.5) {
             float3 r = reflect(-v, n);
-            specular_occ = min(occlusion, gtao_specular_occlusion(bent, ao.a, r, roughness));
+            float cone = gtao_specular_occlusion(bent, ao.a, r, roughness);
+            // R14.1: on standing water the cone test degenerates: at roughness
+            // 0.03 the lobe is a ~4 degree cone and the result steps between
+            // 0 and 1 on ordinary GTAO noise at grazing reflections (black
+            // speckles). Water takes the visibility-based specular occlusion
+            // of Lagarde & de Rousiers instead; its on-screen occluders come
+            // from the screen-space reflections.
+            float water_so = specular_occlusion_from_visibility(ndotv, ao.a, roughness);
+            specular_occ = min(occlusion, lerp(cone, water_so, surface.water));
         }
     }
     if (g_frame.direction.w > 0.5) {
         if (g_frame.realism.y > 0.5) {
             float3 ng = geometric_normal(coord, width, height, depth, world_pos, v, n);
-            ng = normalize(lerp(ng, n, surface.hidden)); // R13.2: the snow surface's
+            // R13.2: the snow surface's; R14.1: the water plane's, not the
+            // ground's or a grass blade's silhouette under it.
+            ng = normalize(lerp(ng, n, max(surface.hidden, surface.water)));
             specular_occ *= horizon_occlusion(reflect(-v, n), ng);
         }
         float4 reflection = g_frame.realism.z > 0.5 ? g_reflections.Load(int3(coord, 0))
                                                     : float4(0.0, 0.0, 0.0, 0.0);
-        float3 ambient = ibl_ambient(n, diffuse_n, v, base_color, metallic, roughness, f0,
-                                     diffuse_occ, specular_occ, dfg, reflection, transmission);
-        color += layer_clearcoat_ibl(ambient, n, v, cc, ccr) * g_frame.ambient.w;
+        // Diffuse irradiance: the IBL cube's, or (R15) the radiance cache's
+        // indirect light where it covers this point. GTAO's occlusion still
+        // multiplies it (diffuse_occ): the probes resolve occlusion at their
+        // spacing, GTAO the contact-scale occlusion below it, so the two
+        // overlap only in the GTAO radius's outer part.
+        // The environment's specular is normalised by the cache where it
+        // covers this point (gi_sample); screen-space hits are not.
+        float scale = g_frame.ambient.w;
+        GiSample gi = gi_sample(
+            world_pos, diffuse_n, -v,
+            decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, diffuse_n, 0.0)) * scale);
+        float3 irradiance = gi.irradiance;
+        specular_occ *= gi.specular;
+        float3 back_irradiance = float3(0.0, 0.0, 0.0);
+        if (transmission > 0.0) {
+            back_irradiance = gi_irradiance(
+                world_pos, -n, -v, decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, -n, 0.0)) * scale);
+        }
+        float3 ambient = ibl_ambient(n, v, base_color, metallic, roughness, f0, diffuse_occ,
+                                     specular_occ, dfg, reflection, transmission, irradiance,
+                                     back_irradiance, scale);
+        color += layer_clearcoat_ibl(ambient, n, v, cc, ccr, scale * gi.specular);
     } else {
         // Uniform ambient: the transmitted share sees the same light from
-        // behind as the reflected share from the front, so no split.
-        color += g_frame.ambient.rgb * base_color * diffuse_occ;
+        // behind as the reflected share from the front, so no split (R15:
+        // the radiance cache's indirect light where it covers this point).
+        color += gi_irradiance(world_pos, diffuse_n, -v, g_frame.ambient.rgb) * base_color *
+                 diffuse_occ;
     }
     // R13.2: a lightning flash — the lit cloud deck above (an ambient boost,
     // weaker under cover) and its light from the flash's direction.

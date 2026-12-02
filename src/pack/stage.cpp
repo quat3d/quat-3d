@@ -17,7 +17,9 @@
 #include "engine/core/child_process.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/pack/gltf_refs.hpp"
+#include "engine/pack/import_licence.hpp"
 #include "engine/pack/digest.hpp"
+#include "engine/terrain/texture_set.hpp"
 
 namespace engine::pack {
 
@@ -57,6 +59,7 @@ public:
         for (const PackFile& f : o_.files.files) {
             if (auto ok = stage_file(f); !ok) return std::unexpected(ok.error());
         }
+        if (auto ok = stage_terrain_sets(); !ok) return std::unexpected(ok.error());
         if (auto ok = stage_shaders(); !ok) return std::unexpected(ok.error());
         if (auto ok = stage_engine_data(); !ok) return std::unexpected(ok.error());
         return write_manifest();
@@ -92,6 +95,22 @@ private:
         return {};
     }
 
+    // Runs quat-cook with `args`; the error quotes the tail of its output.
+    std::expected<void, core::Error> run_cook(const std::vector<std::string>& args,
+                                              const std::string& what) const {
+        core::ProcessOptions opts;
+        opts.timeout = k_cook_timeout;
+        auto r = core::run_process(*o_.quat_cook, std::span<const std::string>(args), opts);
+        if (!r || !r->succeeded()) {
+            std::string out_text = r ? r->output : r.error().message;
+            if (out_text.size() > k_cook_log_tail) {
+                out_text = out_text.substr(out_text.size() - k_cook_log_tail);
+            }
+            return fail("quat-cook failed on " + what + ":\n" + out_text);
+        }
+        return {};
+    }
+
     // Cooks every model when quat-cook is available. The cooked file replaces
     // the original at the same path; its own sidecar files (buffers, KTX2
     // images) come along, and the original's sidecars are no longer shipped
@@ -103,17 +122,10 @@ private:
             const fs::path out = dst(f.path);
             if (auto ok = make_parent(out); !ok) return ok;
             log("cook " + f.path);
-            const std::vector<std::string> args{core::path_to_utf8(src(f.path)),
-                                                core::path_to_utf8(out)};
-            core::ProcessOptions opts;
-            opts.timeout = k_cook_timeout;
-            auto r = core::run_process(*o_.quat_cook, std::span<const std::string>(args), opts);
-            if (!r || !r->succeeded()) {
-                std::string out_text = r ? r->output : r.error().message;
-                if (out_text.size() > k_cook_log_tail) {
-                    out_text = out_text.substr(out_text.size() - k_cook_log_tail);
-                }
-                return fail("quat-cook failed on '" + f.path + "':\n" + out_text);
+            if (auto ok = run_cook({core::path_to_utf8(src(f.path)), core::path_to_utf8(out)},
+                                   "'" + f.path + "'");
+                !ok) {
+                return ok;
             }
             entries_[f.path] = {FileKind::model, true};
             cooked_.insert(f.path);
@@ -136,6 +148,13 @@ private:
 
     std::expected<void, core::Error> stage_file(const PackFile& f) {
         if (f.kind == FileKind::model && cooked_.contains(f.path)) return {};
+        if (f.kind == FileKind::model && !f.redistributable) {
+            // #338: a bought asset's model ships only in quat-cook's form.
+            return fail("'" + f.path +
+                        "' comes from an import licensed for use only, not redistribution: "
+                        "packages carry only its cooked form, and no quat-cook ran (install the "
+                        "engine SDK's quat-cook, pass --quat-cook, and do not pass --cook off)");
+        }
         if (f.kind == FileKind::model_data && !f.owners.empty() &&
             std::all_of(f.owners.begin(), f.owners.end(),
                         [&](const std::string& m) { return cooked_.contains(m); })) {
@@ -159,6 +178,116 @@ private:
         std::ofstream out(dst(f.path), std::ios::binary);
         out << doc.dump(2, ' ', false, json::error_handler_t::replace) << '\n';
         if (!out.good()) return fail("cannot write '" + core::path_to_utf8(dst(f.path)) + "'");
+        return {};
+    }
+
+    // Stages one terrain set file (#187) unless the game ships its own copy.
+    std::expected<void, core::Error> stage_set_file(const fs::path& from, const std::string& rel,
+                                                    bool cooked) {
+        if (entries_.contains(rel) && !cooked) return {}; // the game's own file wins
+        entries_[rel] = {FileKind::terrain_set, cooked};
+        if (cooked) return {}; // written in place by quat-cook
+        return copy(from, dst(rel));
+    }
+
+    // A built-in set: the game's own copy when complete (the runtime's rule,
+    // has_cooked_texture_set), else the engine's, cooked by
+    // scripts/fetch-polyhaven.py with its LICENSE.md.
+    std::expected<void, core::Error> stage_builtin_set(const TerrainSetUse& use) {
+        const fs::path rel = terrain::texture_set_folder(use.name);
+        fs::path from = o_.project_root / rel;
+        if (!terrain::has_cooked_texture_set(from) && o_.engine_data_root) {
+            from = *o_.engine_data_root / rel;
+        }
+        const std::string relu = core::path_to_generic_utf8(rel);
+        if (!terrain::has_cooked_texture_set(from)) {
+            return fail("terrain set '" + use.name + "' (" + use.reason + ") is not cooked in the "
+                        "project or the engine root (" + relu + "/{albedo,normal,packed}.ktx2); "
+                        "fetch and cook the engine's sets with `python3 scripts/fetch-polyhaven.py "
+                        "assets/terrain/layers.json --cook-with <quat-cook>`, or pass "
+                        "--terrain-sets off to ship the terrain untextured");
+        }
+        std::error_code ec;
+        if (!fs::is_regular_file(from / "LICENSE.md", ec)) {
+            return fail("terrain set '" + use.name + "' at '" + core::path_to_utf8(from) +
+                        "' has no LICENSE.md (re-run scripts/fetch-polyhaven.py, which writes it)");
+        }
+        for (const std::string_view f : terrain::texture_set_cooked_files) {
+            if (auto ok = stage_set_file(from / std::string(f), relu + "/" + std::string(f), false); !ok) {
+                return ok;
+            }
+        }
+        return stage_set_file(from / "LICENSE.md", relu + "/LICENSE.md", false);
+    }
+
+    // A project set: cooked into the package when quat-cook is available and
+    // the folder's cook is missing or stale, else its cooked files copied;
+    // its LICENSE.md and provenance.json ship with it.
+    std::expected<void, core::Error> stage_project_set(const TerrainSetUse& use) {
+        const fs::path from = o_.project_root / core::path_from_utf8(use.name);
+        const terrain::TextureSetState state = terrain::texture_set_state(from);
+        const bool cook = o_.quat_cook && state != terrain::TextureSetState::cooked;
+        if (cook) {
+            const fs::path out = dst(use.name);
+            std::error_code ec;
+            fs::create_directories(out, ec);
+            log("cook terrain set " + use.name);
+            if (auto ok = run_cook({"--terrain-set", core::path_to_utf8(from), "--out",
+                                    core::path_to_utf8(out)},
+                                   "terrain set '" + use.name + "'");
+                !ok) {
+                return ok;
+            }
+        } else if (state != terrain::TextureSetState::cooked &&
+                   state != terrain::TextureSetState::stale) {
+            return fail("terrain set '" + use.name + "' (" + use.reason + ") is not cooked; run "
+                        "`quat-cook --terrain-set " + use.name + "` in the project, or package "
+                        "with quat-cook available");
+        } else if (state == terrain::TextureSetState::stale) {
+            log("warning: terrain set " + use.name + ": the cooked files are not from the current "
+                "sources (no quat-cook to re-cook them)");
+        }
+        for (const std::string_view f : terrain::texture_set_cooked_files) {
+            if (auto ok = stage_set_file(from / std::string(f), use.name + "/" + std::string(f), cook);
+                !ok) {
+                return ok;
+            }
+        }
+        std::error_code ec;
+        // A set inside an import licensed for use only (#338): its cooked
+        // textures ship, its records (provenance.json with the proof of
+        // purchase, LICENSE.md) never do.
+        if (const auto import = ImportLicences(o_.project_root).restricted_import(use.name + "/x")) {
+            log("warning: terrain set " + use.name + " is part of '" + *import + "', licensed for use "
+                "only, not redistribution: its records (LICENSE.md, provenance.json) are not shipped");
+            return {};
+        }
+        for (const char* f : {"LICENSE.md", "provenance.json"}) {
+            if (!fs::is_regular_file(from / f, ec)) continue;
+            if (auto ok = stage_set_file(from / f, use.name + "/" + f, false); !ok) return ok;
+        }
+        if (!fs::is_regular_file(from / "LICENSE.md", ec)) {
+            log("warning: terrain set " + use.name + " has no LICENSE.md; the package ships "
+                "its textures without a licence record");
+        }
+        return {};
+    }
+
+    // The terrain texture sets the game's scenes use (#187).
+    std::expected<void, core::Error> stage_terrain_sets() {
+        const auto& sets = o_.files.terrain_sets;
+        if (sets.empty()) return {};
+        if (!o_.terrain_sets) {
+            log("terrain sets: none staged (--terrain-sets off): " + std::to_string(sets.size()) +
+                " set(s) draw untextured");
+            return {};
+        }
+        for (const TerrainSetUse& use : sets) {
+            auto ok = terrain::is_builtin_texture_set(use.name) ? stage_builtin_set(use)
+                                                                 : stage_project_set(use);
+            if (!ok) return ok;
+        }
+        log("terrain sets: " + std::to_string(sets.size()));
         return {};
     }
 

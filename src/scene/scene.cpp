@@ -5,6 +5,7 @@
 #include "engine/weather/weather_state.hpp"
 #include "engine/scene/world_clock.hpp"
 #include "engine/scene/season.hpp"
+#include "engine/scene/ocean.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -96,17 +97,22 @@ bool Scene::set_parent(entt::entity child, entt::entity parent) {
 }
 
 void Scene::tick(float dt, const FootGroundProbe& ground, const SceneTickHooks& hooks) {
-    // Transforms first: the animation system folds each skinned entity's
-    // current Transform.world into its skinning matrices, so worlds must be
-    // up to date before sampling (animation writes no transforms itself).
+    // Animators first: their clocks advance and the nodes their clips move
+    // get new local transforms, which the transform system then propagates.
+    // Skins pose after it: foot placement probes from fresh world transforms,
+    // and skinning reads the joints' live ancestors (animation_system.hpp).
+    {
+        QUAT_ZONE_C("node_animation_system", core::ProfileCategory::system);
+        node_animation_system(registry_, dt);
+    }
     {
         QUAT_ZONE_C("transform_system", core::ProfileCategory::system);
         transform_system(registry_);
     }
     if (hooks.post_transform) hooks.post_transform(dt);
     {
-        QUAT_ZONE_C("animation_system", core::ProfileCategory::system);
-        animation_system(registry_, dt, ground);
+        QUAT_ZONE_C("skin_animation_system", core::ProfileCategory::system);
+        skin_animation_system(registry_, dt, ground);
     }
     {
         QUAT_ZONE_C("weather_system", core::ProfileCategory::system);
@@ -121,6 +127,10 @@ void Scene::tick(float dt, const FootGroundProbe& ground, const SceneTickHooks& 
     {
         QUAT_ZONE_C("season_system", core::ProfileCategory::system);
         season_system(registry_, dt); // year phase, climate-driven weather (R25.1)
+    }
+    {
+        QUAT_ZONE_C("ocean_system", core::ProfileCategory::system);
+        ocean_system(registry_, dt); // wave clock without physics (R16.1)
     }
     if (hooks.pre_render) hooks.pre_render(dt);
     QUAT_ZONE_C("render_collect_system", core::ProfileCategory::system);
@@ -148,6 +158,16 @@ void set_world_transform(entt::registry& registry, entt::entity e, const glm::ma
     }
     t->world = world;
     t->local = glm::inverse(parent_world) * world;
+}
+
+void propagate_transforms(entt::registry& registry, entt::entity root) {
+    if (!registry.valid(root) || !registry.all_of<Transform>(root)) return;
+    glm::mat4 parent_world(1.0F);
+    if (const auto* p = registry.try_get<Parent>(root);
+        p != nullptr && p->entity != entt::null && registry.valid(p->entity)) {
+        if (const auto* pt = registry.try_get<Transform>(p->entity)) parent_world = pt->world;
+    }
+    propagate(registry, root, parent_world);
 }
 
 void transform_system(entt::registry& registry) {
@@ -180,6 +200,17 @@ entt::entity find_active_camera(const entt::registry& registry) {
         }
     }
     return entt::null;
+}
+
+std::expected<void, core::Error> set_active_camera(entt::registry& registry, entt::entity camera) {
+    if (camera == entt::null || !registry.valid(camera)) {
+        return std::unexpected(core::Error{"not a live entity"});
+    }
+    if (!registry.all_of<Camera, Transform>(camera)) {
+        return std::unexpected(core::Error{"the entity has no camera component (add one: {\"camera\": {}})"});
+    }
+    for (auto [e, cam] : registry.view<Camera>().each()) cam.is_active = e == camera;
+    return {};
 }
 
 renderer::PhysicalCamera active_camera_lens(const entt::registry& registry,

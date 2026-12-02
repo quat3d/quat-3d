@@ -7,6 +7,7 @@
 
 #include <entt/entity/registry.hpp>
 
+#include "engine/animation/skeleton.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/instanced_mesh.hpp"
 #include "engine/scene/primitives.hpp"
@@ -67,15 +68,35 @@ namespace {
 
 } // namespace
 
+namespace {
+
+// Bind-shape space -> the entity's local space, in the bind pose.
+[[nodiscard]] glm::mat4 bind_shape(const SkinnedMesh& sm) {
+    if (!sm.skeleton.valid() || !sm.skeleton.is_loaded() || sm.skeleton->joints.empty()) {
+        return sm.root_transform;
+    }
+    const animation::SkeletonAsset& skeleton = *sm.skeleton;
+    return sm.root_transform * animation::compute_bind_world(skeleton).front() *
+           skeleton.joints.front().inverse_bind;
+}
+
+} // namespace
+
 std::optional<asset::Aabb> local_draw_bounds(const entt::registry& r, entt::entity e) {
     if (!r.valid(e)) return std::nullopt;
     asset::Aabb box = empty_bounds();
     if (const auto* mr = r.try_get<MeshRenderer>(e);
         mr != nullptr && mr->mesh.valid() && mr->mesh.is_loaded() && mr->mesh->valid()) {
-        // Skinned meshes are placed through their armature (as the renderer does).
+        // Skinned meshes are placed through their joints (as the renderer
+        // does): the bind-shape vertices reach the model's space through
+        // joint_world * inverse_bind, estimated with the first joint's bind.
+        // Morph targets move the vertices before that (#302).
+        asset::Aabb shape = mr->mesh->bounds;
+        if (const auto* mw = r.try_get<MorphWeights>(e); mw != nullptr && mr->mesh->morphed()) {
+            shape = asset::morphed_bounds(shape, mr->mesh->morph_target_bounds, mw->weights);
+        }
         const auto* sm = r.try_get<SkinnedMesh>(e);
-        merge_bounds(box, sm != nullptr ? transform_bounds(mr->mesh->bounds, sm->root_transform)
-                                        : mr->mesh->bounds);
+        merge_bounds(box, sm != nullptr ? transform_bounds(shape, bind_shape(*sm)) : shape);
     } else if (const auto* p = r.try_get<Primitive>(e)) {
         merge_bounds(box, primitive_bounds(p->shape)); // not resolved yet
     }

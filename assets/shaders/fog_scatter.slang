@@ -3,8 +3,9 @@
 //   1. the sample point, jittered inside the froxel by a per-frame offset
 //      (Hillaire 2015: the temporal filter turns the jitter into
 //      supersampling);
-//   2. media at the point: the exponential height fog plus every local fog
-//      volume (extinction /m, albedo);
+//   2. media at the point: the exponential height fog plus the local fog
+//      volumes of the point's R10.1 cluster (fog_volume_cull.slang bins
+//      them; extinction /m, albedo);
 //   3. light scattered toward the camera: the scene's directional light
 //      through the cascaded shadow map and the cloud shadow map, R10.1's
 //      clustered point / spot lights (the froxel's cluster list), and the
@@ -22,6 +23,8 @@ import cloud_shadow_common;
 
 ConstantBuffer<FogFrame>            g_fog;
 StructuredBuffer<FogVolumeGpu>      g_volumes;
+StructuredBuffer<uint2>             g_volume_grid;    // per cluster: offset, count
+StructuredBuffer<uint>              g_volume_indices; // fog_volume_cull.slang
 Texture2DArray                      g_shadow_map;
 SamplerComparisonState              g_shadow_cmp;
 StructuredBuffer<CascadeData>       g_cascades;
@@ -62,11 +65,40 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float sigma_t = height_fog_extinction(g_fog.height_fog, p.y);
     float3 scatter = sigma_t * g_fog.albedo.rgb;
     uint count = min(uint(g_fog.ambient.w), FOG_MAX_VOLUMES);
-    for (uint i = 0; i < count; ++i) {
-        FogVolumeGpu v = g_volumes[i];
-        float e = fog_volume_density(v, p);
-        sigma_t += e;
-        scatter += e * v.albedo_density.rgb;
+    // Binned (#212): only the volumes whose bounding sphere overlaps this
+    // point's cluster; for a cluster whose list overflowed, every volume (in
+    // the same order, so the result is the same). Beyond the clusters' far
+    // plane, or without a grid, the nearest FOG_UNBINNED_MAX_VOLUMES (the
+    // list is sorted nearest first): the per-froxel bound before binning.
+    bool binned = false;
+    if (g_fog.volume_bins.x > 0.5 && count > 0) {
+        float3 v = cluster_mul(g_cluster_params.view, float4(p, 1.0)).xyz;
+        binned = -v.z < g_cluster_params.depth.y;
+    }
+    if (binned) {
+        uint2 range = g_volume_grid[cluster_index_of_world(g_cluster_params, p)];
+        if (range.y == FOG_BINS_OVERFLOW) {
+            for (uint i = 0; i < count; ++i) {
+                FogVolumeGpu v = g_volumes[i];
+                float e = fog_volume_density(v, p);
+                sigma_t += e;
+                scatter += e * v.albedo_density.rgb;
+            }
+        } else {
+            for (uint k = 0; k < range.y; ++k) {
+                FogVolumeGpu v = g_volumes[g_volume_indices[range.x + k]];
+                float e = fog_volume_density(v, p);
+                sigma_t += e;
+                scatter += e * v.albedo_density.rgb;
+            }
+        }
+    } else {
+        for (uint i = 0; i < min(count, FOG_UNBINNED_MAX_VOLUMES); ++i) {
+            FogVolumeGpu v = g_volumes[i];
+            float e = fog_volume_density(v, p);
+            sigma_t += e;
+            scatter += e * v.albedo_density.rgb;
+        }
     }
 
     // Light toward the camera.

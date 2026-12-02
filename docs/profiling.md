@@ -98,6 +98,7 @@ quat-mcp exposes them as tools:
 | `profile_frame` | The rolling profile: frame times and the costliest passes / systems, sortable by CPU or GPU, filterable by kind. |
 | `profile_capture` | Records N frames (default 120), waits for the result (bounded, default 30 s) and returns the top zones by total and p95, the spikes over a budget with their worst zones, and per-frame times. Call again with `{"id": N}` to keep waiting. |
 | `profile_counters` | Draws, instances, triangles, GPU memory per heap and entity counts. |
+| `profile_reset` | Clears the statistics, counters and finished captures, so the next reading covers only what happens after it. |
 
 The `find-performance-problem` workflow (an Agent Skill in
 `tools/quat-mcp/content/skills/`, also served as a prompt of the same name)

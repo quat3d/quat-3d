@@ -33,17 +33,17 @@ struct BakeParams {
 }
 [[vk::push_constant]] BakeParams pc;
 
-[[vk::binding(0)]] [format("rgba16f")] RWTexture2DArray<float4> g_out; // 6-layer cube as a 2D array
-[[vk::binding(1)]] Texture2D    g_skyview;         // atmosphere LUTs (may be fallbacks)
-[[vk::binding(2)]] Texture2D    g_transmittance;
-[[vk::binding(3)]] SamplerState g_samp;
+[format("rgba16f")] RWTexture2DArray<float4> g_out; // 6-layer cube as a 2D array
+Texture2D    g_skyview;         // atmosphere LUTs (may be fallbacks)
+Texture2D    g_transmittance;
+SamplerState g_samp;
 // R13.4 cloud layer + baked noise (fallbacks when cloud_a.x is 0).
-[[vk::binding(4)]] ConstantBuffer<CloudLayer> g_layer;
-[[vk::binding(5)]] Texture3D    g_base;
-[[vk::binding(6)]] Texture3D    g_detail;
-[[vk::binding(7)]] Texture2D    g_curl;
-[[vk::binding(8)]] Texture2D    g_weather;
-[[vk::binding(9)]] SamplerState g_noise_sampler;
+ConstantBuffer<CloudLayer> g_layer;
+Texture3D    g_base;
+Texture3D    g_detail;
+Texture2D    g_curl;
+Texture2D    g_weather;
+SamplerState g_noise_sampler;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -92,7 +92,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             float trans = ray.trans * ci.a;
             // Aerial perspective toward the clouds, from the transmittance
             // LUT: the air between dims them and the sky's in-scattering
-            // replaces what they hide.
+            // replaces what they hide, in the layer's shadow from below it
+            // (CloudRay::air_sun, #246).
             if (ray.weight_sum > 1e-4) {
                 float d = ray.depth_sum / ray.weight_sum;
                 float r = ATMOS_VIEW_HEIGHT;
@@ -101,7 +102,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
                 float3 t_ap = sample_transmittance(g_transmittance, g_samp, r, dir.y) /
                               max(sample_transmittance(g_transmittance, g_samp, rd, mud), 1e-4);
                 float t = saturate(dot(t_ap, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)));
-                lum = lum * t + sky_rgb * (1.0 - t) * (1.0 - trans);
+                lum = lum * t + sky_rgb * ((1.0 - t) * (1.0 - trans) * ray.air_sun);
             }
             clouds = float4(lum, trans);
         }

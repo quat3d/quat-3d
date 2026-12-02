@@ -84,4 +84,39 @@ TEST(JsonFieldsScalars, NumbersReadsABoundedArray) {
     EXPECT_EQ(f.finish().error().message, "curve: expected keys");
 }
 
+TEST(JsonFieldsScalars, Vec2ListBoundsEachComponentAndNamesTheElement) {
+    std::vector<glm::vec2> out;
+    {
+        const Json v = {{"points", {{1.5, -2}, {0, 1000}}}};
+        JsonFields f(v, "");
+        f.vec2_list("points", out, 4, -1000.0F, 1000.0F, "x", "z");
+        ASSERT_TRUE(f.finish()) << f.finish().error().message;
+        EXPECT_EQ(out, (std::vector<glm::vec2>{{1.5F, -2.0F}, {0.0F, 1000.0F}}));
+    }
+    // #356: a finite double beyond FLT_MAX or the bound, a non-number, a bad
+    // pair, an oversized list: each named, the output untouched.
+    const struct {
+        Json        points;
+        std::string message;
+    } cases[] = {
+        {Json::array({Json::array({0, 0}), Json::array({1e30, 0})}),
+         "points[1]: x: expected a number in [-1000, 1000]"},
+        {Json::array({Json::array({0, 1001})}), "points[0]: z: expected a number in [-1000, 1000]"},
+        {Json::array({Json::array({0, "1"})}), "points[0]: z: expected a number in [-1000, 1000]"},
+        {Json::array({Json::array({0, 0}), Json::array({0})}), "points[1]: expected [x, z]"},
+        {Json::array({1, 2, 3, 4, 5}), "points: expected an array of at most 4 [x, z] pairs"},
+        {Json(3), "points: expected an array of at most 4 [x, z] pairs"},
+    };
+    for (const auto& c : cases) {
+        std::vector<glm::vec2> kept = {glm::vec2(7.0F)};
+        const Json             v = {{"points", c.points}};
+        JsonFields             f(v, "");
+        f.vec2_list("points", kept, 4, -1000.0F, 1000.0F, "x", "z");
+        const auto r = f.finish();
+        ASSERT_FALSE(r) << c.points.dump();
+        EXPECT_EQ(r.error().message, c.message);
+        EXPECT_EQ(kept, std::vector<glm::vec2>{glm::vec2(7.0F)});
+    }
+}
+
 } // namespace

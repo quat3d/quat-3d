@@ -65,6 +65,28 @@ namespace gltf_detail {
         node.transform);
 }
 
+// A node's local transform as TRS (a matrix is decomposed; glTF requires
+// animated nodes to use TRS, so only static nodes take this path).
+[[nodiscard]] animation::JointPose node_rest_pose(const fastgltf::Node& node) {
+    animation::JointPose out;
+    std::visit(fastgltf::visitor{
+                   [&](const fastgltf::TRS& trs) {
+                       out.translation = to_glm(trs.translation);
+                       // fastgltf quaternion is [x,y,z,w]; glm::quat is (w,x,y,z).
+                       out.rotation = glm::quat(trs.rotation[3], trs.rotation[0],
+                                                trs.rotation[1], trs.rotation[2]);
+                       out.scale = to_glm(trs.scale);
+                   },
+                   [&](const fastgltf::math::fmat4x4& m) {
+                       glm::vec3 skew;
+                       glm::vec4 perspective;
+                       glm::decompose(to_glm_mat4(m), out.scale, out.rotation, out.translation,
+                                      skew, perspective);
+                   }},
+               node.transform);
+    return out;
+}
+
 // Convert a fastgltf column-major 4x4 to glm (also column-major).
 [[nodiscard]] glm::mat4 to_glm_mat4(const fastgltf::math::fmat4x4& m) {
     glm::mat4 out(1.0F);
@@ -78,8 +100,8 @@ namespace gltf_detail {
 
 namespace {
 // Flatten one glTF skin into a SkeletonAsset: joint names, parent indices within
-// the joint set, bind-pose local TRS (from each joint node), and inverse bind
-// matrices.
+// the joint set (with the offsets of the nodes in between), bind-pose local TRS
+// (from each joint node), and inverse bind matrices.
 [[nodiscard]] animation::SkeletonAsset extract_skin(const fastgltf::Asset& asset,
                                                     const fastgltf::Skin& skin) {
     animation::SkeletonAsset out;
@@ -105,26 +127,29 @@ namespace {
         j.name.assign(node.name.begin(), node.name.end());
         j.node = static_cast<int>(node_index);
 
-        const int pn = parent_node[node_index];
-        const auto it =
-            pn >= 0 ? node_to_joint.find(static_cast<std::size_t>(pn)) : node_to_joint.end();
-        j.parent = it != node_to_joint.end() ? it->second : -1;
+        // The nearest joint above this one, through any non-joint nodes in
+        // between (their locals become the offset). Without one, the offset
+        // is the parent node's scene global: every root joint keeps its own
+        // ancestors (glTF 2.0 §3.7.3.3: joint matrices use the joints' global
+        // transforms; only the skinned mesh node's own transform is ignored).
+        j.parent = -1;
+        j.parent_offset = glm::mat4(1.0F);
+        int pn = parent_node[node_index];
+        for (std::size_t guard = 0; pn >= 0 && guard < asset.nodes.size(); ++guard) {
+            if (const auto it = node_to_joint.find(static_cast<std::size_t>(pn));
+                it != node_to_joint.end()) {
+                j.parent = it->second;
+                break;
+            }
+            j.parent_offset = node_local_matrix(asset.nodes[static_cast<std::size_t>(pn)]) *
+                              j.parent_offset;
+            pn = parent_node[static_cast<std::size_t>(pn)];
+        }
 
-        std::visit(fastgltf::visitor{
-                       [&](const fastgltf::TRS& trs) {
-                           j.translation = to_glm(trs.translation);
-                           // fastgltf quaternion is [x,y,z,w]; glm::quat is (w,x,y,z).
-                           j.rotation = glm::quat(trs.rotation[3], trs.rotation[0],
-                                                  trs.rotation[1], trs.rotation[2]);
-                           j.scale = to_glm(trs.scale);
-                       },
-                       [&](const fastgltf::math::fmat4x4& m) {
-                           glm::vec3 skew;
-                           glm::vec4 perspective;
-                           glm::decompose(to_glm_mat4(m), j.scale, j.rotation, j.translation, skew,
-                                          perspective);
-                       }},
-                   node.transform);
+        const animation::JointPose rest = node_rest_pose(node);
+        j.translation = rest.translation;
+        j.rotation = rest.rotation;
+        j.scale = rest.scale;
     }
 
     if (skin.inverseBindMatrices.has_value()) {
@@ -160,10 +185,37 @@ parse_and_extract_skeletons(fastgltf::GltfDataBuffer& data,
 }
 
 namespace {
-// Flatten one glTF animation into an AnimClipAsset. CUBICSPLINE samplers keep
-// only their value keyframes (dropping the in/out tangents) and become LINEAR.
+// Flatten one glTF animation into an AnimClipAsset. Channels the engine cannot
+// play are left out and described in `skipped` (one entry each).
+// Binds a weights channel's sampler (already in `clip`) to the target
+// node's morph targets: one value per target per key, three groups of them
+// per key for a cubic spline. Returns why the channel cannot play, or empty.
+[[nodiscard]] std::string bind_weights(const fastgltf::Asset& asset,
+                                       const fastgltf::AnimationChannel& ch,
+                                       animation::AnimClipAsset& clip) {
+    const fastgltf::Node& node = asset.nodes[*ch.nodeIndex];
+    const std::size_t targets = node.meshIndex.has_value() &&
+                                        !asset.meshes[*node.meshIndex].primitives.empty()
+                                    ? asset.meshes[*node.meshIndex].primitives[0].targets.size()
+                                    : 0;
+    if (targets == 0) return "the node's mesh has no morph targets";
+    if (ch.samplerIndex >= clip.samplers.size()) return "sampler out of range";
+    animation::AnimSampler& smp = clip.samplers[ch.samplerIndex];
+    if (smp.weight_count != 0 && smp.weight_count != targets) {
+        return "sampler shared with a mesh of " + std::to_string(smp.weight_count) + " targets";
+    }
+    const std::size_t groups = smp.interpolation == animation::Interpolation::cubic_spline ? 3 : 1;
+    const std::size_t want = smp.input.size() * targets * groups;
+    if (!smp.in_tangents.empty() || smp.output.size() != want) {
+        return std::to_string(smp.output.size()) + " values, expected " + std::to_string(want);
+    }
+    smp.weight_count = static_cast<std::uint32_t>(targets);
+    return {};
+}
+
 [[nodiscard]] animation::AnimClipAsset extract_animation(const fastgltf::Asset& asset,
-                                                         const fastgltf::Animation& anim) {
+                                                         const fastgltf::Animation& anim,
+                                                         std::vector<std::string>& skipped) {
     animation::AnimClipAsset clip;
     clip.name.assign(anim.name.begin(), anim.name.end());
 
@@ -176,7 +228,8 @@ namespace {
                                          [&](float v) { out.input.push_back(v); });
 
         const bool cubic = smp.interpolation == fastgltf::AnimationInterpolation::CubicSpline;
-        out.interpolation = smp.interpolation == fastgltf::AnimationInterpolation::Step
+        out.interpolation = cubic ? animation::Interpolation::cubic_spline
+                            : smp.interpolation == fastgltf::AnimationInterpolation::Step
                                 ? animation::Interpolation::step
                                 : animation::Interpolation::linear;
 
@@ -189,8 +242,6 @@ namespace {
             fastgltf::iterateAccessor<fastgltf::math::fvec4>(
                 asset, out_acc, [&](fastgltf::math::fvec4 v) { raw.push_back(to_glm(v)); });
         } else if (out_acc.type == fastgltf::AccessorType::Scalar) {
-            // Morph-target weights: kept so the sampler indices stay intact;
-            // no channel reads them.
             fastgltf::iterateAccessor<float>(
                 asset, out_acc, [&](float v) { raw.emplace_back(v, 0.0F, 0.0F, 0.0F); });
         } else {
@@ -199,15 +250,23 @@ namespace {
                 [&](fastgltf::math::fvec3 v) { raw.emplace_back(to_glm(v), 0.0F); });
         }
 
-        if (cubic) {
-            // [inTangent, value, outTangent] per key -> keep the values only.
-            std::vector<glm::vec4> values;
-            values.reserve(out.input.size());
-            for (std::size_t k = 0; k < out.input.size(); ++k) {
-                const std::size_t vi = k * 3 + 1;
-                if (vi < raw.size()) values.push_back(raw[vi]);
+        // Morph-target weights hold one value per target per key (times
+        // three for CUBICSPLINE): kept whole so the sampler indices stay
+        // intact; no channel reads them yet.
+        const bool weights = out_acc.type == fastgltf::AccessorType::Scalar;
+        if (weights) {
+            out.output = std::move(raw);
+        } else if (cubic) {
+            // [inTangent, value, outTangent] per key (glTF 2.0 Appendix C).
+            const std::size_t keys = std::min(out.input.size(), raw.size() / 3);
+            out.output.reserve(keys);
+            out.in_tangents.reserve(keys);
+            out.out_tangents.reserve(keys);
+            for (std::size_t k = 0; k < keys; ++k) {
+                out.in_tangents.push_back(raw[k * 3]);
+                out.output.push_back(raw[k * 3 + 1]);
+                out.out_tangents.push_back(raw[k * 3 + 2]);
             }
-            out.output = std::move(values);
         } else {
             out.output = std::move(raw);
         }
@@ -215,7 +274,7 @@ namespace {
         // A sampler's output must hold one value per input key. Malformed
         // files can disagree; keep only the keys that have a value (the
         // sampler also clamps, but the duration must not outrun the data).
-        if (out.output.size() != out.input.size()) {
+        if (!weights && out.output.size() != out.input.size()) {
             std::fprintf(stderr,
                          "[gltf] animation '%s': sampler has %zu keys but %zu values; "
                          "truncating\n",
@@ -223,6 +282,10 @@ namespace {
             const std::size_t n = std::min(out.input.size(), out.output.size());
             out.input.resize(n);
             out.output.resize(n);
+            if (cubic) {
+                out.in_tangents.resize(n);
+                out.out_tangents.resize(n);
+            }
         }
         if (!out.input.empty()) {
             clip.duration = std::max(clip.duration, out.input.back());
@@ -231,10 +294,17 @@ namespace {
     }
 
     clip.channels.reserve(anim.channels.size());
+    const std::string clip_label = clip.name.empty() ? std::string("(unnamed)") : clip.name;
     for (const fastgltf::AnimationChannel& ch : anim.channels) {
         animation::AnimChannel out;
         out.target_node = ch.nodeIndex.has_value() ? static_cast<int>(ch.nodeIndex.value()) : -1;
         out.sampler = ch.samplerIndex;
+        const std::string target =
+            "'" + clip_label + "' node " + (ch.nodeIndex.has_value() ? std::to_string(*ch.nodeIndex) : "-");
+        if (out.target_node < 0) {
+            skipped.push_back(target + " (no target node)");
+            continue;
+        }
         switch (ch.path) {
         case fastgltf::AnimationPath::Translation:
             out.path = animation::AnimPath::translation;
@@ -245,8 +315,17 @@ namespace {
         case fastgltf::AnimationPath::Scale:
             out.path = animation::AnimPath::scale;
             break;
+        case fastgltf::AnimationPath::Weights: {
+            if (auto why = bind_weights(asset, ch, clip); !why.empty()) {
+                skipped.push_back(target + " weights (" + why + ")");
+                continue;
+            }
+            out.path = animation::AnimPath::weights;
+            break;
+        }
         default:
-            continue; // morph-target weights unsupported
+            skipped.push_back(target + " (unsupported path)");
+            continue;
         }
         clip.channels.push_back(out);
     }
@@ -255,11 +334,21 @@ namespace {
 } // namespace
 
 [[nodiscard]] std::vector<animation::AnimClipAsset>
-extract_animations(const fastgltf::Asset& asset) {
+extract_animations(const fastgltf::Asset& asset, std::string_view label) {
     std::vector<animation::AnimClipAsset> out;
     out.reserve(asset.animations.size());
+    std::vector<std::string> skipped;
     for (const fastgltf::Animation& anim : asset.animations) {
-        out.push_back(extract_animation(asset, anim));
+        out.push_back(extract_animation(asset, anim, skipped));
+    }
+    if (!skipped.empty()) { // one line per file, naming what will not play
+        std::string list;
+        for (std::size_t i = 0; i < skipped.size() && i < 16; ++i) {
+            list += (i == 0 ? "" : ", ") + skipped[i];
+        }
+        if (skipped.size() > 16) list += ", ... (" + std::to_string(skipped.size() - 16) + " more)";
+        std::fprintf(stderr, "[gltf] %.*s: %zu animation channel(s) not played: %s\n",
+                     static_cast<int>(label.size()), label.data(), skipped.size(), list.c_str());
     }
     return out;
 }

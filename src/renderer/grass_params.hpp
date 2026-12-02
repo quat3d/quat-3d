@@ -14,7 +14,7 @@
 
 namespace engine::renderer::grass_detail {
 
-// Mirrors GrassParams in lib/grass_common.slang (std140, 768 bytes).
+// Mirrors GrassParams in lib/grass_common.slang (std140, 848 bytes).
 struct GrassParamsGpu {
     glm::mat4  view_proj{1.0F};
     glm::vec4  planes[6]{};
@@ -45,8 +45,13 @@ struct GrassParamsGpu {
     glm::vec4  far_color{0.0F};   // rgb the blades' mean colour
     glm::mat4  inv_view_proj{1.0F};
     glm::vec4  screen{0.0F};      // xy extent, zw 1 / extent
+    glm::vec4  water{0.0F};       // x puddle water level, y rain map bound (R14.1)
+    glm::vec4  rain_origin{0.0F}; // the rain-occlusion map's frame (lighting.slang's rain_*)
+    glm::vec4  rain_u{0.0F};
+    glm::vec4  rain_v{0.0F};
+    glm::vec4  rain_fall{0.0F};
 };
-static_assert(sizeof(GrassParamsGpu) == 768, "must match grass_common.slang GrassParams");
+static_assert(sizeof(GrassParamsGpu) == 848, "must match grass_common.slang GrassParams");
 
 inline constexpr std::uint32_t near_indices = grass_index_count(grass_near_segments);
 inline constexpr std::uint32_t far_indices = grass_index_count(grass_far_segments);

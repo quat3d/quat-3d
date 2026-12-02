@@ -180,6 +180,11 @@ struct RemoteBridgeTargets {
     const ModuleRuntime* modules = nullptr;
     // Width / height of the scene view (camera.rig.frame).
     std::function<float()> view_aspect;
+    // The game camera (G15.2, camera.active.*): the editor's "Game camera"
+    // box (null without the editor: the view always follows the game), and
+    // whether the view renders through the scene's active camera right now.
+    bool*                  game_camera_view = nullptr;
+    std::function<bool()> viewing_game_camera;
     // Gameplay scripts (G7): script.* statuses and reloads (may be null).
     engine::script::ScriptRuntime* scripts = nullptr;
     // The lighting environment's HDRI (R21): environment.* and scene files
@@ -202,7 +207,7 @@ struct RemoteBridgeTargets {
     // Game packaging (P4): the open game project (null: none) and the job
     // project.build runs quat-pack in. allow_endpoint false keeps the
     // endpoint closed whatever QUAT_REMOTE says (shipping game packages).
-    const OpenGame*             game = nullptr;
+    OpenGame*                   game = nullptr; // project.set updates its project
     engine::project::BuildJob* build_job = nullptr;
     bool                        allow_endpoint = true;
 };

@@ -8,6 +8,9 @@
 //   instanced_mesh.gltf        the model of an instanced mesh
 //   audio_source.clip          a sound clip
 //   script.path                a Lua script (G7; relative to assets/scripts/)
+//   terrain material layers    a terrain texture set (#187): a built-in name
+//                              or a project folder (terrain/texture_set.hpp),
+//                              once per terrain entity
 // Paths are reported as written (project-relative or absolute); resolving
 // and confining them is the caller's job.
 
@@ -24,7 +27,7 @@
 
 namespace engine::scene {
 
-enum class SceneRefKind : std::uint8_t { model, audio, script };
+enum class SceneRefKind : std::uint8_t { model, audio, script, terrain_set };
 
 [[nodiscard]] std::string_view to_string(SceneRefKind kind);
 

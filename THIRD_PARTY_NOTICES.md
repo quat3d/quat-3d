@@ -62,6 +62,7 @@ in the archives. They include `protobuf` (BSD-3-Clause), `abseil`
 |---|---|---|---|---|
 | `xegtao` | XeGTAO: `assets/shaders/gtao.slang` and `gtao_denoise.slang` are Slang ports of it | MIT | https://github.com/GameTechDev/XeGTAO | shader sources and compiled SPIR-V |
 | `mikktspace` | MikkTSpace, vendored in `src/geometry/vendor/mikktspace/` (altered: deterministic `cos` / `acos`, marked in the source) | Zlib | https://github.com/mmikk/MikkTSpace | linked |
+| `ufbx` | ufbx 0.23.1, vendored in `src/cook/vendor/ufbx/` (unaltered; compiled as C++), the FBX reader of `quat-cook --fbx` | MIT (or Unlicense, at the user's choice) | https://github.com/ufbx/ufbx | linked into `quat-cook` |
 | `clipper2` | Clipper2 2.0.1, vendored in `src/geometry/vendor/clipper2/` (altered: deterministic `acos` / `sin` / `cos` / `atan2` in `clipper.offset.cpp`, marked in the source) | BSL-1.0 | https://github.com/AngusJohnson/Clipper2 | linked |
 
 ## Fonts and icons (`assets/fonts/`)
@@ -71,6 +72,20 @@ in the archives. They include `protobuf` (BSD-3-Clause), `abseil`
 | `inter` | Inter | OFL-1.1 | https://github.com/rsms/inter | `assets/fonts/inter/` |
 | `jetbrains-mono` | JetBrains Mono | OFL-1.1 | https://github.com/JetBrains/JetBrainsMono | `assets/fonts/jetbrains-mono/` |
 | `lucide` | Lucide icons | ISC | https://lucide.dev | `assets/fonts/lucide/` |
+
+## Terrain texture sets (`assets/terrain/sets/`)
+
+The built-in terrain layer sets (`assets/terrain/layers.json`) are CC0
+textures from Poly Haven. `scripts/fetch-polyhaven.py` cooks them with
+`quat-cook --terrain-layer` into `assets/terrain/sets/<set>/`. Each set ships
+with a `LICENSE.md` that names its source asset and authors. The engine's
+archives and SDK carry every set, and a game package built by `quat-pack`
+carries the sets its scenes use. Textures a game imports itself (project
+texture sets, #295) ship with their own `LICENSE.md` and `provenance.json`.
+
+| ID | Component | Licence | Upstream | In the archives |
+|---|---|---|---|---|
+| `polyhaven-terrain-sets` | Poly Haven textures `leafy_grass`, `dirt`, `rocks_ground_02`, `rock_face_03`, `forrest_ground_01`, `sand_01`, `snow_02` | CC0-1.0 | https://polyhaven.com | `assets/terrain/sets/<set>/` (cooked KTX2 + `LICENSE.md`) |
 
 ## Platform runtimes shipped with the game
 
@@ -89,17 +104,21 @@ On Linux and Windows, the Vulkan loader and driver come from the system.
 the rest of quat-3d. The archive's copy of this file lists every Rust crate
 compiled into it, with its version and licence, followed by the crate's own
 licence files. The list is generated from `Cargo.lock` with `cargo metadata`
-(`scripts/rust-notices.py`). Most crates are MIT and/or Apache-2.0. One,
-`option-ext`, is MPL-2.0; it is used unmodified, and its source is on
-crates.io.
+(`scripts/rust-notices.py`). Most crates are MIT and/or Apache-2.0. A few
+are MPL-2.0: `option-ext`, and `cssparser`, `dtoa-short` and `selectors`,
+which `asset_import`'s HTML parser (`scraper`) uses. They are used
+unmodified, and their source is on crates.io.
 
 ## Not in the archives
 
+- **Look-target CI packages** (`scripts/requirements-looks.txt`, ROADMAP S10)
+  are installed into a CI-only virtual environment and never shipped:
+  flip-evaluator (NVIDIA FLIP, BSD-3-Clause; its wheel bundles tinyexr,
+  BSD-3-Clause, and stb_image, MIT), NumPy, SciPy and scikit-image
+  (BSD-3-Clause), Pillow (MIT-CMU), networkx, imageio, tifffile and
+  lazy-loader (BSD-2/3-Clause) and packaging (Apache-2.0 / BSD-2-Clause).
 - **Poly Haven models** that `asset_fetch` downloads are CC0. Each is saved
   with a `LICENSE.md` in the gitignored `assets/meshes/polyhaven/<id>/`.
-- **Terrain layer texture sets** (`assets/terrain/layers.json`) are CC0 Poly
-  Haven textures. `scripts/fetch-polyhaven.py` downloads them, with a
-  `LICENSE.md` each, into the gitignored `assets/textures/polyhaven/<id>/`,
-  and cooks them into the gitignored `assets/terrain/sets/<set>/`. Neither
-  directory is in the archives yet: packaged games use the untextured
-  fallback.
+- **Terrain layer texture sources**: the full-resolution Poly Haven maps
+  that the terrain texture sets above are cooked from. `scripts/fetch-polyhaven.py`
+  downloads them into the gitignored `assets/textures/polyhaven/<id>/`.

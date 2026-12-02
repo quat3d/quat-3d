@@ -382,6 +382,16 @@ Playback AudioEngine::state(SoundHandle sound) const {
                : Playback::stopped;
 }
 
+float AudioEngine::cursor_seconds(SoundHandle sound) const {
+    const Impl::Slot* s = impl_->find(sound);
+    if (s == nullptr) return 0.0F;
+    float seconds = 0.0F;
+    if (ma_sound_get_cursor_in_seconds(s->sound.get(), &seconds) != MA_SUCCESS || !std::isfinite(seconds)) {
+        return 0.0F;
+    }
+    return seconds;
+}
+
 void AudioEngine::set_volume(SoundHandle sound, float volume) {
     if (ma_sound* s = impl_->sound(sound)) ma_sound_set_volume(s, sanitize_gain(volume));
 }

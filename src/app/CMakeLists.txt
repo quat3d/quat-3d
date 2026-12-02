@@ -38,6 +38,8 @@ set(GAME_WORLD_SOURCES
     nav_bake.cpp
     input_runtime.cpp
     fly_camera.cpp
+    follow_rigs.cpp
+    game_camera.cpp
     view_owner.cpp)
 set(GAME_WORLD_LIBRARIES
     engine_flags engine_core engine_input engine_rhi engine_asset engine_scene engine_renderer engine_physics
@@ -66,12 +68,15 @@ set(QUAT_APP_SOURCES
     app_config.cpp
     build_service.cpp
     fly_camera_events.cpp
+    frame_deform.cpp
     frame_graph.cpp
     frame_temporal.cpp
     frame_post.cpp
     frame_night_sky.cpp
     frame_environment.cpp
+    frame_gi.cpp
     frame_volumetrics.cpp
+    frame_ocean.cpp
     volumetrics_runtime.cpp
     frame_renderer.cpp
     frame_screenshot.cpp

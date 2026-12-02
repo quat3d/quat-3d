@@ -379,13 +379,21 @@ std::expected<GameProject, core::Error> load_game_project(const fs::path& projec
 
     auto project = parse_game_project(doc);
     if (!project) return project;
-    if (!project->engine.empty()) {
+    if (auto ok = check_game_project(*project, project_root); !ok) {
+        return std::unexpected(ok.error());
+    }
+    return project;
+}
+
+std::expected<void, core::Error> check_game_project(const GameProject& project,
+                                                    const fs::path& project_root) {
+    if (!project.engine.empty()) {
         const quat3d::Version v = quat3d::version();
-        if (auto ok = check_engine_range(project->engine, v.major, v.minor, v.patch); !ok) {
+        if (auto ok = check_engine_range(project.engine, v.major, v.minor, v.patch); !ok) {
             return fail("game.json: " + ok.error().message);
         }
     }
-    for (const ProjectPath& p : project_paths(*project)) {
+    for (const ProjectPath& p : project_paths(project)) {
         if (auto ok = check_on_disk(project_root, p.field, p.path,
                                     must_be_file(p.role) ? PathKind::file
                                                          : PathKind::file_or_directory);
@@ -393,7 +401,7 @@ std::expected<GameProject, core::Error> load_game_project(const fs::path& projec
             return std::unexpected(ok.error());
         }
     }
-    return project;
+    return {};
 }
 
 std::vector<ProjectPath> project_paths(const GameProject& project) {
