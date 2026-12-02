@@ -143,7 +143,9 @@ def run_screenshots(timeout_s: int, scenes: str = "") -> dict:
     unpack_seconds = round(_time.monotonic() - started, 1)
     out = root / "screenshots"
     env = {k: v for k, v in _os.environ.items() if not k.startswith("MODAL_")}
-    env.update(HEADLESS="1")
+    # NVIDIA's ICD as Modal mounts it (ci-screenshots.sh otherwise looks for
+    # lavapipe's); HEADLESS=1: no window surface (S11.3).
+    env.update(HEADLESS="1", VK_ICD_FILENAMES="/etc/vulkan/icd.d/nvidia_icd.json")
     env.pop("SHARD", None)
     if scenes:
         env["SCENES"] = scenes

@@ -138,6 +138,9 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
                    "(scripts/ci-screenshots.sh, HEADLESS=1) and write it to DIR/screenshots")
     p.add_argument("--scenes", default="",
                    help="with --screenshots: only these scenes (space-separated)")
+    p.add_argument("--assets-from", metavar="CHECKOUT",
+                   help="with --screenshots: bake this checkout's showcase assets into a "
+                   "cached image layer (they are not in the bundle)")
     p.add_argument("--dry-run", action="store_true",
                    help="check the budget and the bundle, launch nothing")
     p.add_argument("--spend", action="store_true",

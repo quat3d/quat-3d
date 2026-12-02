@@ -183,7 +183,28 @@ def ledger():
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-def _image(bundle: pathlib.Path):
+# Showcase assets CI restores from its caches (and HDRIs scripts/fetch-hdri.sh
+# downloads): too big to upload per run, so --assets-from bakes them into an
+# image layer that Modal caches by content and rebuilds only when they change.
+SHOWCASE_ASSET_DIRS = ("assets/meshes/polyhaven", "assets/textures/polyhaven",
+                       "assets/hdri/polyhaven", "assets/terrain/sets", "hdri-cache")
+
+
+def bundle_root(bundle: pathlib.Path) -> str:
+    """The checkout path the bundle unpacks at (its manifest's `root`)."""
+    import tarfile
+
+    with tarfile.open(bundle, "r:") as tf:
+        member = tf.extractfile("gpu-tests-bundle.json")
+        if member is None:
+            raise guard.GuardError(f"{bundle}: no gpu-tests-bundle.json")
+        root = json.load(member).get("root", "")
+    if not root.startswith("/") or ".." in root.split("/"):
+        raise guard.GuardError(f"{bundle}: unexpected root {root!r}")
+    return root
+
+
+def _image(bundle: pathlib.Path, assets_from: pathlib.Path | None = None):
     import modal
 
     py = f"{sys.version_info.major}.{sys.version_info.minor}"
@@ -191,7 +212,7 @@ def _image(bundle: pathlib.Path):
     slang_version, slang_sha = guard.slang_pin(action.read_text())
     slang_url = (f"https://github.com/shader-slang/slang/releases/download/v{slang_version}/"
                  f"slang-{slang_version}-linux-x86_64.tar.gz")
-    return (
+    image = (
         modal.Image.from_registry("ubuntu:24.04", add_python=py)
         .run_commands("apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y "
                       f"--no-install-recommends {RUNTIME_PACKAGES} && rm -rf /var/lib/apt/lists/*")
@@ -201,12 +222,20 @@ def _image(bundle: pathlib.Path):
                       "mkdir -p /opt/slang && tar xzf /tmp/slang.tgz -C /opt/slang "
                       "&& rm /tmp/slang.tgz")
         .env({"PATH": "/opt/slang/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"})
-        .add_local_file(bundle, REMOTE_BUNDLE)
-        .add_local_python_source("suite_remote")
     )
+    if assets_from is not None:
+        root = bundle_root(bundle)
+        for rel in SHOWCASE_ASSET_DIRS:
+            local = assets_from / rel
+            if local.is_dir():
+                image = image.add_local_dir(local, f"{root}/{rel}", copy=True)
+    # Per run, mounted (not baked): the bundle and the remote module.
+    return (image.add_local_file(bundle, REMOTE_BUNDLE)
+            .add_local_python_source("suite_remote"))
 
 
-def _run_remote(args, bundle: pathlib.Path, func, *call_args) -> dict:
+def _run_remote(args, bundle: pathlib.Path, func, *call_args,
+                assets_from: pathlib.Path | None = None) -> dict:
     """Runs `func` (from suite_remote) once on a single-use GPU container."""
     import modal
 
@@ -215,7 +244,7 @@ def _run_remote(args, bundle: pathlib.Path, func, *call_args) -> dict:
     mib = guard.DEFAULT_MEMORY_GIB * 1024
     # (request, limit) tuples: the container can't use (or be billed for)
     # more than the estimate assumes.
-    fn = app.function(image=_image(bundle), gpu=args.gpu, timeout=args.timeout,
+    fn = app.function(image=_image(bundle, assets_from), gpu=args.gpu, timeout=args.timeout,
                       cpu=(cores, cores), memory=(mib, mib),
                       max_containers=1, retries=0, single_use_containers=True,
                       restrict_modal_access=True, block_network=True,
@@ -242,7 +271,9 @@ def launch(args, bundle: pathlib.Path) -> dict:
 
 def launch_screenshots(args, bundle: pathlib.Path) -> dict:
     """CI's screenshot suite, headless, on the GPU (S11.5 phase B)."""
-    return _run_remote(args, bundle, suite_remote.run_screenshots, args.timeout, args.scenes)
+    assets = pathlib.Path(args.assets_from) if args.assets_from else None
+    return _run_remote(args, bundle, suite_remote.run_screenshots, args.timeout, args.scenes,
+                       assets_from=assets)
 
 
 def unpack_screenshots(result: dict, out: pathlib.Path) -> list[list[str]]:
