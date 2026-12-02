@@ -7,6 +7,7 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## Agents and orchestration
 
+- **An orchestrator that waits for hourly check-ins lets red CI sit for an hour** (2026-12-02, new account: #395's Windows failure was found only when the owner asked why nothing moved). PR event subscriptions don't cover PRs another account opened, CI success or the merge queue. → From the first minute, run `scripts/orchestrator/watchdog.py` in the background (it polls every PR's checks, mergeability, the queue, master and new issues and exits on the first actionable change); handle the events, then re-arm it. A failed check gets a root cause and an owner (worker or a new small worker) within minutes.
 - **"[skip ci]" in a worker's commit is refused as undermining oversight.**
   Workers were told to mark WIP pushes `[skip ci]` to protect a queued run;
   the permission classifier refused the #150 push, and heads pushed that way
