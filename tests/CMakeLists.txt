@@ -179,6 +179,18 @@ add_test(NAME registration_generator
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/registration_generator
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/registration_generator_test.cmake)
 
+# Cook rules re-run when the tool they run changes (#213): a fixture project
+# built twice with the generator of this build, around a changed "compiler".
+set(tool_stamp_make_program)
+if(CMAKE_MAKE_PROGRAM)
+    set(tool_stamp_make_program -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM})
+endif()
+add_test(NAME tool_stamp
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/tool_stamp
+            "-DGENERATOR=${CMAKE_GENERATOR}" ${tool_stamp_make_program}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/tool_stamp_test.cmake)
+
 # The cook-time SPIR-V gate (#136) rejects VUID-StandaloneSpirv-None-10684 and
 # accepts the fixed module; runs the real quat_spirv_validate_command.
 if(ENGINE_VALIDATE_SHADERS)

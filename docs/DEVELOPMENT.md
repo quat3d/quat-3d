@@ -238,6 +238,14 @@ destroyed once the frames in flight are done.
   `layout()` when recording.
 - `QUAT_SLANGC=<path>` overrides which slangc is used.
 
+Offline cooking re-runs when the compiler changes, not only when a `.slang`
+file does (#213): every cook command (engine shaders, materials, and a game's
+materials through the SDK) depends on a fingerprint of slangc
+(`cmake/QuatToolStamp.cmake`: SHA-256 of `slangc` and of libslang next to
+it, plus `slangc -v`), and on spirv-val's when `ENGINE_VALIDATE_SHADERS` is
+on. The fingerprint is taken on every build (about 0.4 s) and only a change
+re-cooks, whatever the files' timestamps say.
+
 ## Material shaders
 
 Authored materials (ROADMAP A6) are Slang modules in
