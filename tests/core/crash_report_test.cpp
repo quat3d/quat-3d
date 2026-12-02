@@ -4,6 +4,8 @@
 // itself would change how every later test dies, so only the child does.
 
 #include <chrono>
+#include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -11,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -29,11 +32,48 @@ using namespace std::chrono_literals;
 namespace core = engine::core;
 namespace fs = std::filesystem;
 
-constexpr const char* k_crash_env = "QUAT_TEST_CRASH";         // "segv" or "abort"
+constexpr const char* k_crash_env = "QUAT_TEST_CRASH";         // "segv", "abort", "chain" or "overflow"
 constexpr const char* k_crash_dir_env = "QUAT_TEST_CRASH_DIR"; // where the child reports
 
 [[nodiscard]] bool contains(std::string_view text, std::string_view part) {
     return text.find(part) != std::string_view::npos;
+}
+
+// Whether `text` is well-formed UTF-8 (no cut characters).
+[[nodiscard]] bool valid_utf8(std::string_view text) {
+    for (std::size_t i = 0; i < text.size();) {
+        const auto b = static_cast<unsigned char>(text[i]);
+        std::size_t len = 0;
+        if (b < 0x80U) {
+            len = 1;
+        } else if ((b >> 5U) == 0x6U) {
+            len = 2;
+        } else if ((b >> 4U) == 0xEU) {
+            len = 3;
+        } else if ((b >> 3U) == 0x1EU) {
+            len = 4;
+        }
+        if (len == 0 || i + len > text.size()) return false;
+        for (std::size_t k = 1; k < len; ++k) {
+            if ((static_cast<unsigned char>(text[i + k]) & 0xC0U) != 0x80U) return false;
+        }
+        i += len;
+    }
+    return true;
+}
+
+// The handler a test installs before ours: chaining must still run it.
+extern "C" void previous_abort_handler(int) {
+    std::fputs("previous handler ran\n", stderr);
+    std::fflush(stderr);
+}
+
+// Recurses until the stack runs out (the frame cannot be optimised away).
+volatile bool g_recurse = true;
+int overflow(int depth) {
+    volatile char frame[4096];
+    frame[0] = static_cast<char>(depth);
+    return (g_recurse ? overflow(depth + 1) : 0) + frame[0];
 }
 
 // The crash the parent tests provoke. Skipped unless the parent asked.
@@ -45,9 +85,18 @@ TEST(CrashReportSelfTest, CrashesWhenAsked) {
     config.directory = *dir;
     config.build_id = "crash-test-build";
     config.keep = 3;
+    if (*how == "chain") (void)std::signal(SIGABRT, previous_abort_handler);
     ASSERT_TRUE(core::install_crash_handler(config).has_value());
     core::log_message(core::LogLevel::warn, "crashtest", "the last words before the crash");
-    if (*how == "abort") std::abort();
+    if (*how == "abort" || *how == "chain") std::abort();
+    if (*how == "overflow") {
+        // On a worker thread: its alternate stack comes from CrashThreadScope.
+        std::thread worker([] {
+            const core::CrashThreadScope scope;
+            (void)overflow(0);
+        });
+        worker.join(); // never returns
+    }
     volatile int* null = nullptr;
     *null = 42; // never returns
 }
@@ -138,6 +187,44 @@ TEST(CrashReport, AbortLeavesAReport) {
     EXPECT_TRUE(contains(r, "\nsignal: SIGABRT (")) << r;
     expect_report_shape(r);
     EXPECT_EQ(crash->files, 1U);
+}
+
+TEST(CrashReport, HandlersInstalledBeforeOursStillRun) {
+    const quat::test::TempDir dir("crash_chain");
+    const auto crash = crash_child("chain", dir.path());
+    ASSERT_TRUE(crash.has_value());
+    EXPECT_FALSE(crash->result.succeeded()) << crash->result.output;
+    ASSERT_FALSE(crash->report.empty()) << "no report; child output:\n" << crash->result.output;
+    expect_report_shape(crash->report);
+    EXPECT_TRUE(contains(crash->result.output, "previous handler ran")) << crash->result.output;
+    EXPECT_LT(crash->result.output.find("[crash][error] "), crash->result.output.find("previous handler ran"))
+        << "the report is written first" << crash->result.output;
+}
+
+#if !defined(_WIN32)
+TEST(CrashReport, AStackOverflowOnAWorkerThreadLeavesAReport) {
+    const quat::test::TempDir dir("crash_overflow");
+    const auto crash = crash_child("overflow", dir.path());
+    ASSERT_TRUE(crash.has_value());
+    EXPECT_TRUE(crash->result.signaled) << crash->result.output;
+    const std::string& r = crash->report;
+    ASSERT_FALSE(r.empty()) << "no report; child output:\n" << crash->result.output;
+    EXPECT_TRUE(contains(r, "\nsignal: SIGSEGV (") || contains(r, "\nsignal: SIGBUS (")) << r;
+    expect_report_shape(r);
+}
+#endif
+
+TEST(CrashReport, LongLinesAreCutOnACharacterBoundary) {
+    // "€" is three bytes: no line length is a multiple of it after the prefix.
+    for (std::size_t extra = 0; extra < 3; ++extra) {
+        std::string message(extra, 'a');
+        for (int i = 0; i < 200; ++i) message += "\xE2\x82\xAC";
+        core::crash_tail_note("utf8", "", message);
+        const std::string tail = core::detail::crash_tail_text(1);
+        EXPECT_TRUE(tail.starts_with("[utf8] ")) << tail;
+        EXPECT_TRUE(valid_utf8(tail)) << "extra = " << extra;
+        EXPECT_GT(tail.size(), 200U);
+    }
 }
 
 TEST(CrashReport, TheTailKeepsTheNewestLinesOnePerEntry) {

@@ -13,11 +13,14 @@ use serde_json::{Value, json};
 
 use super::QuatServer;
 use super::results::{invalid_input, json_result};
-use crate::crash::{list_reports, parse_report, report_dir};
+use crate::crash::{MAX_REPORT_BYTES, list_reports, parse_report, read_report, report_dir};
 use crate::params::DebugLastCrashParams;
 
 /// Reports listed at most.
 const MAX_LISTED: usize = 20;
+/// Bytes read of each listed report: its header (the list shows the time and
+/// the signal, not the stack).
+const LIST_READ_BYTES: u64 = 4096;
 
 #[tool_router(router = crash_tools, vis = "pub(super)")]
 impl QuatServer {
@@ -35,10 +38,14 @@ impl QuatServer {
         if p.list == Some(true) {
             let mut rows = Vec::new();
             for path in reports.iter().take(MAX_LISTED) {
-                let text = tokio::fs::read_to_string(path).await.unwrap_or_default();
-                let r = parse_report(&text);
-                rows.push(json!({"file": file_name(path), "time": r.time,
-                                 "signal": r.signal, "exception": r.exception, "complete": r.complete}));
+                match read_report(path, LIST_READ_BYTES).await {
+                    Ok(text) => {
+                        let r = parse_report(&text);
+                        rows.push(json!({"file": file_name(path), "time": r.time,
+                                         "signal": r.signal, "exception": r.exception}));
+                    }
+                    Err(e) => rows.push(json!({"file": file_name(path), "error": e.to_string()})),
+                }
             }
             return json_result(&json!({"directory": dir.display().to_string(),
                                        "total": reports.len(), "reports": rows}));
@@ -70,7 +77,7 @@ impl QuatServer {
                 }
             },
         };
-        let text = match tokio::fs::read_to_string(&chosen).await {
+        let text = match read_report(&chosen, MAX_REPORT_BYTES).await {
             Ok(t) => t,
             Err(e) => return invalid_input(format!("debug_last_crash: cannot read {}: {e}", chosen.display())),
         };

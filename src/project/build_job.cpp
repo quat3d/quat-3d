@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "engine/core/child_process.hpp"
+#include "engine/core/crash_report.hpp"
 #include "engine/core/utf8_path.hpp"
 
 namespace engine::project {
@@ -187,6 +188,7 @@ std::expected<std::uint64_t, core::Error> BuildJob::start(BuildRequest request) 
     std::shared_ptr<Shared> shared = shared_;
     core::ProcessCanceller* canceller = s.canceller.get();
     s.worker = std::thread([shared, canceller, request = std::move(request)] {
+        const core::CrashThreadScope crash_stack; // a fault here still reports
         const std::vector<std::string> args = build_arguments(request);
         BuildProgress parser;
         core::ProcessOptions options;

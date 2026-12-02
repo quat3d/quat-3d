@@ -8,6 +8,8 @@
 #include <cmath>
 #include <thread>
 
+#include "engine/core/crash_report.hpp"
+
 namespace engine::renderer::cloud_noise {
 
 namespace {
@@ -43,6 +45,7 @@ template <typename Fn> void parallel_slices(std::uint32_t count, Fn fn) {
     threads.reserve(workers);
     for (std::uint32_t w = 0; w < workers; ++w) {
         threads.emplace_back([w, workers, count, &fn] {
+            const core::CrashThreadScope crash_stack; // a fault here still reports
             for (std::uint32_t z = w; z < count; z += workers) fn(z);
         });
     }

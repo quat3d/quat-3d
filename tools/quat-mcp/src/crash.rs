@@ -7,6 +7,23 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+/// Largest report read whole (a report is a few KiB; anything bigger is cut).
+pub const MAX_REPORT_BYTES: u64 = 1 << 20;
+
+/// Reads a report as text whatever its bytes: invalid UTF-8 (an ANSI module
+/// name in a Windows stack, a cut log line) becomes U+FFFD instead of an
+/// error. At most `max` bytes are read.
+///
+/// # Errors
+/// When the file cannot be opened or read.
+pub async fn read_report(path: &Path, max: u64) -> std::io::Result<String> {
+    use tokio::io::AsyncReadExt as _;
+    let file = tokio::fs::File::open(path).await?;
+    let mut bytes = Vec::new();
+    file.take(max).read_to_end(&mut bytes).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// The report directory of a project: `$QUAT_CRASH_DIR` when set (the
 /// engine's own override), else `<project_root>/logs/crashes`.
 #[must_use]
@@ -155,6 +172,32 @@ mod tests {
         assert!(!r.complete);
         assert_eq!(r.stack.len(), 2);
         assert!(r.log.is_empty());
+    }
+
+    #[tokio::test]
+    async fn reads_reports_that_are_not_valid_utf8() {
+        let dir = std::env::temp_dir().join(format!("quat-mcp-crash-bytes-{}", std::process::id()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let path = dir.join("crash-1-1.txt");
+        // An ANSI (Windows-1252) module name: 0xE9 is "e-acute" there and no
+        // valid UTF-8 on its own.
+        let mut bytes = POSIX.as_bytes().to_vec();
+        let at = POSIX.find("./game(+0x1234)").unwrap();
+        bytes.splice(at..at, b"caf\xe9.dll!run+0x10 [0x1]\n".iter().copied());
+        tokio::fs::write(&path, &bytes).await.unwrap();
+        let text = read_report(&path, MAX_REPORT_BYTES).await.unwrap();
+        let r = parse_report(&text);
+        assert!(r.complete);
+        assert_eq!(r.stack.len(), 3);
+        assert!(
+            r.stack[0].starts_with("caf\u{fffd}.dll!run"),
+            "{}",
+            r.stack[0]
+        );
+        // Bounded: a cut read is still parsed (and is incomplete).
+        let head = read_report(&path, 40).await.unwrap();
+        assert!(!parse_report(&head).complete);
+        tokio::fs::remove_dir_all(&dir).await.unwrap();
     }
 
     #[tokio::test]

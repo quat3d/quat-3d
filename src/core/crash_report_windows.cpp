@@ -2,16 +2,21 @@
 //
 // An unhandled-exception filter writes the report for structured exceptions
 // (access violations, illegal instructions, stack overflow, ...), walking the
-// faulting thread's stack from the exception's context with dbghelp. abort()
-// (a failed assert, std::terminate) raises SIGABRT, which never reaches the
-// filter: a SIGABRT handler writes the same report from its own stack. The
-// CRT's abort message box and Windows Error Reporting dialog are turned off so
-// an unattended engine dies at once.
+// faulting thread's stack from the exception's context with dbghelp, after
+// refreshing its module list (drivers, the Vulkan loader and SDL load after
+// install). abort() (a failed assert, std::terminate) raises SIGABRT, which
+// never reaches the filter: a SIGABRT handler writes the same report from its
+// own stack, and so does the CRT's invalid-parameter handler. The CRT's abort
+// message box and Windows Error Reporting dialog are turned off so an
+// unattended engine dies at once. Each report is written to
+// "<name>.txt.partial", flushed, then moved to "<name>.txt". The filter,
+// SIGABRT and invalid-parameter handlers installed before ours are chained.
 
 #if defined(_WIN32)
 
 #include <atomic>
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -35,7 +40,14 @@ namespace {
 
 constexpr int k_max_frames = 64;
 
+// STATUS_INVALID_CRUNTIME_PARAMETER: the exit code the CRT's own handler ends with.
+constexpr UINT k_status_invalid_crt_parameter = 0xC0000417U;
+
 std::atomic_flag g_reporting = ATOMIC_FLAG_INIT;
+// The handlers installed before ours (chained to).
+LPTOP_LEVEL_EXCEPTION_FILTER g_previous_filter = nullptr;
+void (*g_previous_abort)(int) = nullptr;
+_invalid_parameter_handler g_previous_invalid = nullptr;
 
 void write_handle(void* sink, const char* data, std::size_t size) {
     const HANDLE file = *static_cast<HANDLE*>(sink);
@@ -116,6 +128,9 @@ void emit_stack_from(HANDLE file, CONTEXT context) {
     frame.AddrStack.Mode = AddrModeFlat;
     frame.AddrFrame.Mode = AddrModeFlat;
     const HANDLE process = GetCurrentProcess();
+    // Modules loaded since install (the GPU driver, the Vulkan loader, SDL)
+    // are unknown to dbghelp until refreshed (as the test watchdog does).
+    (void)SymRefreshModuleList(process);
     const HANDLE thread = GetCurrentThread();
     for (int i = 0; i < k_max_frames; ++i) {
         if (!StackWalk64(machine, process, thread, &frame, &context, nullptr, SymFunctionTableAccess64,
@@ -127,21 +142,25 @@ void emit_stack_from(HANDLE file, CONTEXT context) {
     }
 }
 
-// Opens the report file and writes its header; INVALID_HANDLE_VALUE on failure.
-[[nodiscard]] HANDLE open_report(wchar_t* path) {
+// Opens the report's temporary file ("<path>.partial", its final name into
+// `path`) and writes the header; INVALID_HANDLE_VALUE on failure.
+[[nodiscard]] HANDLE open_report(wchar_t* path, wchar_t* partial) {
     const auto seconds = static_cast<std::uint64_t>(std::time(nullptr));
     const auto pid = static_cast<std::uint64_t>(GetCurrentProcessId());
-    if (!report_path(seconds, pid, path)) return INVALID_HANDLE_VALUE;
-    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (!report_path(seconds, pid, path) || !report_path(seconds, pid, partial, ".txt.partial")) {
+        return INVALID_HANDLE_VALUE;
+    }
+    HANDLE file = CreateFileW(partial, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return file;
     emit_header(write_handle, &file, seconds, pid);
     return file;
 }
 
-void finish_report(HANDLE file, const wchar_t* path, const char* what) {
+void finish_report(HANDLE file, const wchar_t* partial, const wchar_t* path, const char* what) {
     emit_tail_and_end(write_handle, &file);
+    (void)FlushFileBuffers(file);
     CloseHandle(file);
+    if (!MoveFileExW(partial, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return;
     HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
     if (err == nullptr || err == INVALID_HANDLE_VALUE) return;
     char narrow[k_max_path * 3];
@@ -154,11 +173,16 @@ void finish_report(HANDLE file, const wchar_t* path, const char* what) {
     emit_text(write_handle, &err, "\n");
 }
 
+[[nodiscard]] LONG chain_filter(EXCEPTION_POINTERS* info) {
+    return g_previous_filter != nullptr ? g_previous_filter(info) : EXCEPTION_CONTINUE_SEARCH;
+}
+
 LONG WINAPI on_unhandled_exception(EXCEPTION_POINTERS* info) {
-    if (g_reporting.test_and_set(std::memory_order_acq_rel)) return EXCEPTION_CONTINUE_SEARCH;
+    if (g_reporting.test_and_set(std::memory_order_acq_rel)) return chain_filter(info);
     wchar_t path[k_max_path];
-    HANDLE file = open_report(path);
-    if (file == INVALID_HANDLE_VALUE) return EXCEPTION_CONTINUE_SEARCH;
+    wchar_t partial[k_max_path];
+    HANDLE file = open_report(path, partial);
+    if (file == INVALID_HANDLE_VALUE) return chain_filter(info);
     const DWORD code = info->ExceptionRecord->ExceptionCode;
     emit_text(write_handle, &file, "exception: ");
     emit_text(write_handle, &file, exception_name(code));
@@ -174,23 +198,44 @@ LONG WINAPI on_unhandled_exception(EXCEPTION_POINTERS* info) {
     emit_u64(write_handle, &file, GetCurrentThreadId());
     emit_text(write_handle, &file, "\n--- stack ---\n");
     emit_stack_from(file, *info->ContextRecord);
-    finish_report(file, path, exception_name(code));
-    return EXCEPTION_CONTINUE_SEARCH; // let the process die as it would have
+    finish_report(file, partial, path, exception_name(code));
+    return chain_filter(info); // then as the process would have
 }
 
-void on_abort(int /*sig*/) {
-    if (!g_reporting.test_and_set(std::memory_order_acq_rel)) {
-        wchar_t path[k_max_path];
-        HANDLE file = open_report(path);
-        if (file != INVALID_HANDLE_VALUE) {
-            emit_text(write_handle, &file, "signal: SIGABRT (22)\naddress: 0x0\nthread: ");
-            emit_u64(write_handle, &file, GetCurrentThreadId());
-            emit_text(write_handle, &file, "\n--- stack ---\n");
-            CONTEXT context{};
-            RtlCaptureContext(&context);
-            emit_stack_from(file, context);
-            finish_report(file, path, "SIGABRT");
-        }
+// A report for a fault without an exception record (abort, an invalid CRT
+// parameter): `header` is its signal / exception lines.
+void report_here(const char* header, const char* what) {
+    if (g_reporting.test_and_set(std::memory_order_acq_rel)) return;
+    wchar_t path[k_max_path];
+    wchar_t partial[k_max_path];
+    HANDLE file = open_report(path, partial);
+    if (file == INVALID_HANDLE_VALUE) return;
+    emit_text(write_handle, &file, header);
+    emit_text(write_handle, &file, "address: 0x0\nthread: ");
+    emit_u64(write_handle, &file, GetCurrentThreadId());
+    emit_text(write_handle, &file, "\n--- stack ---\n");
+    CONTEXT context{};
+    RtlCaptureContext(&context);
+    emit_stack_from(file, context);
+    finish_report(file, partial, path, what);
+}
+
+void __cdecl on_invalid_parameter(const wchar_t* expression, const wchar_t* function, const wchar_t* file,
+                                  unsigned int line, uintptr_t reserved) {
+    report_here("exception: INVALID_CRT_PARAMETER (0xc0000417)\n", "INVALID_CRT_PARAMETER");
+    if (g_previous_invalid != nullptr) {
+        g_previous_invalid(expression, function, file, line, reserved);
+        return;
+    }
+    // What the CRT's own handler ends with: the process is not continued.
+    TerminateProcess(GetCurrentProcess(), k_status_invalid_crt_parameter);
+}
+
+void on_abort(int sig) {
+    report_here("signal: SIGABRT (22)\n", "SIGABRT");
+    if (g_previous_abort != nullptr && g_previous_abort != SIG_DFL && g_previous_abort != SIG_IGN &&
+        g_previous_abort != SIG_ERR) {
+        g_previous_abort(sig);
     }
     // Exit with abort()'s status without re-entering the handler.
     TerminateProcess(GetCurrentProcess(), 3);
@@ -209,12 +254,31 @@ std::expected<void, Error> install_platform() {
     // No dialogs: an unattended engine must die, not wait for a click.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
-    SetUnhandledExceptionFilter(on_unhandled_exception);
-    if (std::signal(SIGABRT, on_abort) == SIG_ERR) {
+    // Chain to what was installed before (installing again keeps the
+    // handler found the first time).
+    if (LPTOP_LEVEL_EXCEPTION_FILTER previous = SetUnhandledExceptionFilter(on_unhandled_exception);
+        previous != on_unhandled_exception) {
+        g_previous_filter = previous;
+    }
+    if (_invalid_parameter_handler previous = _set_invalid_parameter_handler(on_invalid_parameter);
+        previous != on_invalid_parameter) {
+        g_previous_invalid = previous;
+    }
+    void (*previous_abort)(int) = std::signal(SIGABRT, on_abort);
+    if (previous_abort == SIG_ERR) {
         return std::unexpected(Error{"crash reports: cannot install the SIGABRT handler"});
     }
+    if (previous_abort != on_abort) g_previous_abort = previous_abort;
     return {};
 }
+
+void thread_enter_platform() {
+    // Room for the filter to run after a stack overflow on this thread.
+    ULONG guarantee = 64 * 1024;
+    (void)SetThreadStackGuarantee(&guarantee);
+}
+
+void thread_exit_platform() {}
 
 } // namespace engine::core::crash_detail
 

@@ -27,9 +27,11 @@ constexpr std::size_t k_max_path = 1024;
 [[nodiscard]] char* format_u64(std::uint64_t value, char* end);
 [[nodiscard]] char* format_hex(std::uint64_t value, char* end); // "0x..."
 
-// Builds "<directory>/crash-<seconds>-<pid>.txt" into `out` (k_max_path
-// characters); false when it does not fit.
-[[nodiscard]] bool report_path(std::uint64_t seconds, std::uint64_t pid, PathChar* out);
+// Builds "<directory>/crash-<seconds>-<pid><suffix>" into `out` (k_max_path
+// characters); false when it does not fit. The report is written to the
+// ".txt.partial" name and renamed to ".txt" when complete.
+[[nodiscard]] bool report_path(std::uint64_t seconds, std::uint64_t pid, PathChar* out,
+                               const char* suffix = ".txt");
 
 void emit_text(Emit emit, void* sink, const char* text);
 void emit_u64(Emit emit, void* sink, std::uint64_t value);
@@ -42,5 +44,14 @@ void emit_tail_and_end(Emit emit, void* sink);
 
 // Platform part of install_crash_handler (handlers, alternate stack).
 [[nodiscard]] std::expected<void, Error> install_platform();
+
+// Platform part of crash_thread_enter / crash_thread_exit (the calling
+// thread's alternate stack); the common part counts nesting.
+void thread_enter_platform();
+void thread_exit_platform();
+
+// How many bytes of `s` (at most `max`) end on a UTF-8 character boundary:
+// a cut inside a multi-byte character backs off to its start.
+[[nodiscard]] std::size_t utf8_prefix(const char* s, std::size_t size, std::size_t max);
 
 } // namespace engine::core::crash_detail

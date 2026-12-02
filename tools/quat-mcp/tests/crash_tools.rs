@@ -86,7 +86,7 @@ async fn reads_the_newest_report_without_an_engine() {
     let list = body(&call(&client, json!({"list": true})).await);
     assert_eq!(list["total"], 2);
     assert_eq!(list["reports"][1]["file"], "crash-1700000000-1.txt");
-    assert_eq!(list["reports"][1]["complete"], false);
+    assert!(list["reports"][1].get("error").is_none(), "{list}");
 
     let old = body(&call(&client, json!({"file": "crash-1700000000-1.txt"})).await);
     assert_eq!(old["time"], 1_700_000_000);

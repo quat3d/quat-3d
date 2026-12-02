@@ -47,10 +47,12 @@ std::array<TailSlot, k_tail_lines> g_tail;
 std::atomic<std::uint64_t>         g_tail_next{0};
 
 void append(char* buf, std::size_t& n, std::string_view s) {
-    const std::size_t take = std::min(s.size(), k_tail_bytes - n);
+    const std::size_t take = utf8_prefix(s.data(), s.size(), k_tail_bytes - n);
     std::memcpy(buf + n, s.data(), take);
     n += take;
 }
+
+thread_local int t_thread_depth = 0; // crash_thread_enter nesting
 
 // Copies tail line `seq` into `out` (k_tail_bytes); returns its size, or -1
 // when the slot no longer holds it.
@@ -66,6 +68,15 @@ long read_tail(std::uint64_t seq, char* out) {
 }
 
 } // namespace
+
+std::size_t utf8_prefix(const char* s, std::size_t size, std::size_t max) {
+    if (size <= max) return size;
+    std::size_t n = max;
+    // s[n] is the first byte left out: when it continues a character
+    // (10xxxxxx), that character started at or before n - 1; drop it whole.
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0U) == 0x80U) --n;
+    return n;
+}
 
 const PathChar* directory() { return g_directory.data(); }
 const char*     build_id() { return g_build_id.data(); }
@@ -90,7 +101,7 @@ char* format_hex(std::uint64_t value, char* end) {
     return p;
 }
 
-bool report_path(std::uint64_t seconds, std::uint64_t pid, PathChar* out) {
+bool report_path(std::uint64_t seconds, std::uint64_t pid, PathChar* out, const char* suffix) {
     std::size_t n = 0;
     const auto put = [&](const char* s) {
         for (; *s != '\0'; ++s) {
@@ -107,7 +118,7 @@ bool report_path(std::uint64_t seconds, std::uint64_t pid, PathChar* out) {
     char* const end = digits + sizeof(digits) - 1;
     *end = '\0';
     bool ok = put("/crash-") && put(format_u64(seconds, end)) && put("-");
-    ok = ok && put(format_u64(pid, end)) && put(".txt");
+    ok = ok && put(format_u64(pid, end)) && put(suffix);
     out[ok ? n : 0] = 0;
     return ok;
 }
@@ -228,7 +239,13 @@ void prune(const std::filesystem::path& dir, std::size_t keep) {
     std::vector<std::filesystem::path> reports;
     for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string name = path_to_utf8(it->path().filename());
-        if (name.starts_with("crash-") && name.ends_with(".txt")) reports.push_back(it->path());
+        if (!name.starts_with("crash-")) continue;
+        if (name.ends_with(".txt")) {
+            reports.push_back(it->path());
+        } else if (name.ends_with(".txt.partial")) {
+            std::filesystem::remove(it->path(), ec); // a handler that did not finish
+            ec.clear();
+        }
     }
     if (reports.size() < keep) return;
     // crash-<seconds>-<pid>.txt: name order is time order while seconds have
@@ -267,6 +284,16 @@ std::expected<void, Error> install_crash_handler(const CrashReportConfig& config
 }
 
 bool crash_handler_installed() { return crash_detail::g_installed.load(std::memory_order_acquire); }
+
+void crash_thread_enter() {
+    if (crash_detail::t_thread_depth++ == 0) crash_detail::thread_enter_platform();
+}
+
+void crash_thread_exit() {
+    if (crash_detail::t_thread_depth > 0 && --crash_detail::t_thread_depth == 0) {
+        crash_detail::thread_exit_platform();
+    }
+}
 
 std::filesystem::path crash_report_directory() {
     if (!crash_handler_installed()) return {};
