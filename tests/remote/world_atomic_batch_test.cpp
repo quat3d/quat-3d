@@ -156,7 +156,7 @@ TEST_F(AtomicBatch, RollsBackALiveRunThatDivergesLeavingNoTrace) {
     // A richer scene: a hierarchy, a physics body and an audio preview
     // playing (its session handle must survive the rollback).
     const Json group = ok("scene.create", {{"name", "group"}})["id"];
-    ok("scene.create", {{"name", "kid_a"}, {"parent", group}});
+    const Json kid_a = ok("scene.create", {{"name", "kid_a"}, {"parent", group}})["id"];
     ok("scene.create", {{"name", "kid_b"}, {"parent", group}});
     ok("scene.create", {{"name", "body"},
                         {"components", {{"collider", {{"shape", "box"}}}, {"rigidbody", {{"motion", "dynamic"}}}}}});
@@ -182,7 +182,8 @@ TEST_F(AtomicBatch, RollsBackALiveRunThatDivergesLeavingNoTrace) {
         {{"method", "scene.set_parent"}, {"params", {{"entity", "kid_b"}, {"parent", nullptr}}}},
         {{"method", "scene.duplicate"}, {"params", {{"entity", "group"}}}},
         {{"method", "scene.update"}, {"params", {{"entity", "body"}, {"components", {{"collider", {{"shape", "sphere"}}}}}}}},
-        {{"method", "scene.destroy"}, {"params", {{"entity", "kid_a"}}}},
+        // By id: the duplicate above made a second "kid_a".
+        {{"method", "scene.destroy"}, {"params", {{"entity", kid_a}}}},
         {{"method", "scene.update"}, {"params", {{"entity", "crate"}, {"components", {{"test_flaky", {{"value", 7}}}}}}}}});
     const Json r = ok("scene.batch", {{"commands", commands}, {"atomic", true}});
     EXPECT_EQ(r["applied"], false) << r.dump();
