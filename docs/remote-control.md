@@ -1759,6 +1759,52 @@ samples the longest waves, by default leaving out the centimetre cascade).
 | `ocean.set` | any ocean field, plus `sea_level` (world y) | `ocean.get` result; creates the ocean; all or nothing |
 | `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
 
+## Crash reports (ROADMAP A14.2)
+
+When the engine dies of a fatal signal (POSIX: `SIGSEGV`, `SIGBUS`, `SIGILL`,
+`SIGFPE`, `SIGABRT`, `SIGTRAP`) or an unhandled structured exception
+(Windows), its crash handler (`engine/core/crash_report.hpp`, issue #329)
+writes a plain-text report before the process ends. quat-mcp's
+`debug_last_crash` reads the report from disk, with no engine running.
+
+- **Where:** `<project>/logs/crashes/crash-<unix seconds>-<pid>.txt`.
+  `QUAT_CRASH_DIR` overrides the directory (quat-mcp honours the same
+  variable), and `QUAT_NO_CRASH_HANDLER=1` installs no handler, for
+  debuggers. Starting the engine keeps the newest 10 reports. The editor and
+  the player install the handler first thing in `Application::run`.
+- **Format:** line-oriented. Unknown header keys may be added later.
+
+  ```
+  quat-3d crash report
+  time: <unix seconds>
+  pid: <pid>
+  build: quat3d <version> <compiler> <release|debug>
+  signal: SIGSEGV (11)            (POSIX)  |  exception: EXCEPTION_ACCESS_VIOLATION (0xc0000005)  (Windows)
+  address: 0x...                  (the faulting address)
+  thread: <id>
+  --- stack ---
+  <one frame per line, innermost first; the handler's own frames come first>
+  --- log (last N lines) ---
+  [category][level] message      (at most 48 lines, each cut at 240 bytes)
+  --- end ---
+  ```
+
+  A report without `--- end ---` is one the handler could not finish.
+- **How:**
+  - On POSIX, `sigaction` handlers run on an alternate signal stack, so a
+    stack overflow on the main thread still reports. They write with
+    `open`/`write`, take the stack with `backtrace` / `backtrace_symbols_fd`
+    (function names where the binary exports them, else `module(+offset)`),
+    then restore the default action and re-raise, so the exit status and
+    core dumps are unchanged.
+  - On Windows, an unhandled-exception filter walks the faulting context
+    with dbghelp (`module!symbol+offset`). A `SIGABRT` handler covers
+    `abort()` and failed asserts. The CRT abort dialog and Windows Error
+    Reporting are turned off so an unattended engine dies at once.
+- **Log tail:** `log_ring()` feeds every line into a fixed, lock-free tail
+  that the handler copies without the ring's mutex. A line being rewritten
+  at the moment of the crash is skipped, never torn.
+
 ## Errors
 
 | Code | Meaning |

@@ -20,6 +20,7 @@ pub mod assets;
 pub mod client;
 pub mod config;
 pub mod content;
+pub mod crash;
 pub mod params;
 pub mod server;
 pub mod skills;
