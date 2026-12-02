@@ -618,6 +618,45 @@ sim_time_s}`. `engine.info` also reports `paused`.
   ends at the closest reachable point. No baked navmesh is `unavailable`
   (call `nav.bake`); an end off the mesh is `failed`.
 
+### Snapshots and diffs (A14.2)
+
+`scene.snapshot` records the world, and `scene.diff` reports what changed
+between two snapshots, or between one and the live scene (issue #328).
+quat-mcp exposes them as `scene_snapshot`, `scene_snapshots` and
+`scene_diff`.
+
+| Method | Params | Result |
+|---|---|---|
+| `scene.snapshot` | `{label?}` (≤ 64 chars, not `"now"`) | `{id, label, entities, bytes, frame?, sim_time_s?, expires_in_s, evicted:[ids]}` |
+| `scene.snapshots` | `{delete?: id \| "all"}` | `{snapshots:[{id, label, entities, bytes, frame?, sim_time_s?, expires_in_s}], bytes, limits:{count, bytes, ttl_s}}` |
+| `scene.diff` | `{a, b?="now", entities?:[ids or names] (≤ 256), components?:[names] (≤ 64), epsilon?=0, max_changes?=500}` (max_changes 1..5000) | `{a, b, added:[{entity, name}], removed:[{entity, name}], changed:[{entity, name, name_change?:{old,new}, parent_change?:{old,new}, components:[{component, op, path, old?, new?}]}], counts:{added, removed, changed, field_changes}, truncated}` |
+
+- **What a snapshot holds:** every entity's id, name, parent and components,
+  encoded as `scene.get` shows them. The components are stored as compact
+  JSON text, so a diff compares entities with a string compare and only
+  walks the ones that differ.
+- **Limits:** at most 16 snapshots and 256 MiB of records, each kept for 30
+  minutes. A new snapshot evicts the oldest when it needs room (`evicted`).
+  A scene whose record alone is over the byte budget is `failed`.
+  Snapshots belong to the endpoint and are shared by every client on it.
+- **Sides:** `a` and `b` are a snapshot id, a label (the newest snapshot
+  with it), or `"now"`. An unknown or expired snapshot is `invalid_params`,
+  and the message lists the live snapshots.
+- **Identity:** entities are matched by their full id, version included. A
+  destroyed entity whose slot was reused shows as removed plus added, never
+  as changed.
+- **Field changes:** objects are walked key by key, and lists longer than
+  four elements index by index (`lights[2].color`). Short numeric lists
+  (vectors, colours, quaternions) and lists whose length changed are
+  compared as a whole. `op` is `changed`, `added` or `removed`; an empty
+  `path` means the whole component was added or removed. Numbers within
+  `epsilon` of each other are equal.
+- **Filters:** `entities` takes ids as given (including entities that exist
+  on one side only) and resolves names against the live scene. With a
+  `components` filter, name and parent changes are not reported.
+- **Truncation:** detail entries (added, removed and field changes) stop at
+  `max_changes`, which sets `truncated`. `counts` always covers everything.
+
 ## Look tuning (ROADMAP A8)
 
 Every tunable renderer parameter, and the PBR factors an entity is drawn
