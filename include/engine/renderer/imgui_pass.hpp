@@ -31,6 +31,7 @@
 // tonemapped scene's encoded bytes reach the screen exactly as in the game
 // view.
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <string>
@@ -119,6 +120,7 @@ private:
     VkFormat                       pipeline_format_ = VK_FORMAT_UNDEFINED; // UNORM
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       layout_;
+    std::array<std::uint32_t, 2>   slots_{}; // reflected bindings (imgui_pass.cpp UiSlot)
     rhi::ManagedPipeline           pipeline_;
 
     rhi::GpuImage         font_image_;
