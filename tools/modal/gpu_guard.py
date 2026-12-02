@@ -43,6 +43,9 @@ MAX_BUDGET_USD = Decimal("25")
 # 1st, so the window starts this much earlier.
 MONTH_START_MARGIN = dt.timedelta(days=1)
 DEFAULT_BUDGET_USD = Decimal("25")
+# The floor of the daily pacing cap: about $25 over a 31-day month. The cap
+# grows when earlier days left budget unused (pacing_cap).
+DEFAULT_DAILY_BUDGET_USD = Decimal("0.80")
 DEFAULT_CPU_CORES = 4.0
 DEFAULT_MEMORY_GIB = 8
 DEFAULT_FILTER = "Gpu*"
@@ -108,6 +111,9 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--budget-usd", type=Decimal, default=DEFAULT_BUDGET_USD,
                    help="cap on this billing month's spend including this run "
                    f"(at most {MAX_BUDGET_USD})")
+    p.add_argument("--daily-budget-usd", type=Decimal, default=DEFAULT_DAILY_BUDGET_USD,
+                   help="floor of today's pacing cap: max(this, the month's remaining "
+                   "budget / days left)")
     p.add_argument("--filter", default=DEFAULT_FILTER, help="gtest filter (default Gpu*)")
     p.add_argument("--no-validation", action="store_true",
                    help="run without the Khronos validation layer")
@@ -137,6 +143,10 @@ def validate_args(args: argparse.Namespace) -> None:
         raise GuardError(f"--budget-usd {args.budget_usd}: above the hard cap ${MAX_BUDGET_USD} "
                          f"(allowance ${MONTHLY_ALLOWANCE_USD} a month); "
                          "raising it is a code change in tools/modal/gpu_guard.py")
+    daily = args.daily_budget_usd
+    if not daily.is_finite() or daily <= 0 or daily > args.budget_usd:
+        raise GuardError(f"--daily-budget-usd {daily}: must be positive and at most "
+                         f"--budget-usd ({args.budget_usd})")
     if not re.fullmatch(r"[A-Za-z0-9_*?.:/\-]+", args.filter):
         raise GuardError(f"--filter {args.filter!r}: unexpected characters")
 
@@ -255,10 +265,11 @@ def check_no_running_apps(apps: Iterable[Mapping[str, object]]) -> None:
 
 
 def lag_allowance(apps: Iterable[Mapping[str, object]], now: dt.datetime,
-                  per_hour: Decimal) -> Decimal:
+                  per_hour: Decimal, floor: Decimal = LAG_RESERVE_MIN_USD) -> Decimal:
     """Apps that stopped within REPORT_LAG may be missing from the report;
     each counts for its lifetime at `per_hour` (the dearest allowed GPU).
-    Never less than LAG_RESERVE_MIN_USD."""
+    Never less than `floor` (LAG_RESERVE_MIN_USD for the monthly check, which
+    must also cover other machines' unseen runs)."""
     total = Decimal(0)
     for app in apps:
         stopped = _app_time(app, "stopped_at")
@@ -267,7 +278,54 @@ def lag_allowance(apps: Iterable[Mapping[str, object]], now: dt.datetime,
             continue
         seconds = max(0.0, (stopped - created).total_seconds())
         total += per_hour * Decimal(str(seconds)) / Decimal(3600)
-    return max(total, LAG_RESERVE_MIN_USD).quantize(Decimal("0.0001"))
+    return max(total, floor).quantize(Decimal("0.0001"))
+
+
+def split_today(rows: Iterable[Mapping[str, object]], now: dt.datetime
+                ) -> tuple[Decimal, Decimal]:
+    """(the whole window's spend, today's spend) from daily report rows
+    (`cost`, `interval_start`); today is the current UTC day."""
+    today = now.astimezone(UTC).date()
+    total, todays = Decimal(0), Decimal(0)
+    for row in rows:
+        cost = _decimal(row.get("cost"))
+        if cost is None:
+            raise GuardError(f"billing report row without a usable cost: {row!r}")
+        start = row.get("interval_start")
+        if not isinstance(start, dt.datetime):
+            raise GuardError(f"billing report row without an interval start: {row!r}")
+        total += cost
+        if start.astimezone(UTC).date() == today:
+            todays += cost
+    return total, todays
+
+
+def days_left_in_month(now: dt.datetime) -> int:
+    """Days from today to the end of the UTC month, today included."""
+    now = now.astimezone(UTC)
+    first_next = (now.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+    return (first_next.date() - now.date()).days
+
+
+def pacing_cap(monthly_budget: Decimal, spent_before_today: Decimal, now: dt.datetime,
+               floor: Decimal) -> Decimal:
+    """Today's cap: max(floor, what the month has left / the days left), so
+    budget left unused early in the month is not lost at its end. The
+    monthly check still applies on top."""
+    remaining = max(Decimal(0), monthly_budget - spent_before_today)
+    paced = remaining / Decimal(days_left_in_month(now))
+    return max(floor, paced).quantize(Decimal("0.0001"))
+
+
+def check_daily(today_spend: Decimal, estimate: Decimal, cap: Decimal) -> str:
+    """The line to print when today's pacing cap allows the run; raises
+    otherwise."""
+    if today_spend + estimate > cap:
+        raise GuardError(
+            f"refusing to start: today's spend ${today_spend:.4f} + this run's worst case "
+            f"${estimate:.4f} exceeds today's pacing cap ${cap}")
+    return (f"daily ok: today ${today_spend:.4f} + worst case ${estimate:.4f} "
+            f"<= pacing cap ${cap}")
 
 
 def check_report_plausible(report_rows: int, apps: Iterable[Mapping[str, object]],

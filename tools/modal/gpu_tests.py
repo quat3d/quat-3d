@@ -18,6 +18,7 @@ Usage (docs/DEVELOPMENT.md, "Real GPU on Modal"):
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import datetime as dt
 import fcntl
 import json
@@ -31,10 +32,11 @@ from decimal import Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import gpu_guard as guard  # noqa: E402  (sibling module, no package)
+import suite_remote  # noqa: E402
 
 APP_NAME = "quat-gpu-tests"
 REPO = "quat3d/quat-3d"
-REMOTE_BUNDLE = "/bundle/gpu-tests.tar"
+REMOTE_BUNDLE = suite_remote.BUNDLE
 CACHE_DIR = pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache")) \
     / "quat-gpu-tests"
 # Runtime only: the libc++ the CI build links (Ubuntu 24.04's 18), the Vulkan
@@ -45,75 +47,6 @@ RUNTIME_PACKAGES = (
     "libc++1-18 libc++abi1-18 libvulkan1 vulkan-validationlayers vulkan-tools "
     "libglvnd0 libgl1 libglx0 libegl1 libgles2 libx11-6 libxext6 ca-certificates curl"
 )
-
-
-def run_suite(gtest_filter: str, validation: bool, timeout_s: int) -> dict:
-    """Runs inside the Modal container. Self-contained (serialized by value)."""
-    import json as _json
-    import os as _os
-    import pathlib as _pathlib
-    import subprocess as _subprocess
-    import tarfile as _tarfile
-    import time as _time
-
-    started = _time.monotonic()
-
-    def sh(cmd: list[str], limit: int) -> str:
-        try:
-            r = _subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                                timeout=limit, check=False)
-            return f"$ {' '.join(cmd)} (exit {r.returncode})\n{r.stdout}{r.stderr}"
-        except (OSError, _subprocess.TimeoutExpired) as e:
-            return f"$ {' '.join(cmd)}: {e}"
-
-    # The bundle is mounted (add_local_file without copy) and only ever
-    # opened for reading; the report records whether the mount is writable.
-    bundle_writable = _os.access("/bundle/gpu-tests.tar", _os.W_OK)
-    with _tarfile.open("/bundle/gpu-tests.tar", "r:") as tf:
-        member = tf.extractfile("gpu-tests-bundle.json")
-        if member is None:
-            return {"error": "bundle has no gpu-tests-bundle.json"}
-        manifest = _json.load(member)
-        root = _pathlib.Path(manifest["root"])
-        root.mkdir(parents=True, exist_ok=True)
-        tf.extractall(root, filter="data")
-    tests = root / manifest["tests"]
-    # No Modal credentials or ids for the code under test (defence in depth;
-    # the function also runs with restrict_modal_access and no network).
-    env = {k: v for k, v in _os.environ.items() if not k.startswith("MODAL_")}
-    env.update(QUAT_REQUIRE_GPU="1", QUAT_TEST_PROGRESS="1")
-    if validation:
-        env["QUAT_VALIDATION"] = "1"
-    diagnostics = "\n".join([
-        sh(["nvidia-smi"], 30),
-        sh(["vulkaninfo", "--summary"], 60),
-        sh(["ls", "-l", "/etc/vulkan/icd.d", "/usr/share/vulkan/icd.d"], 10),
-    ])
-    # Leave time to return the output before Modal's own timeout fires.
-    remaining = max(30, timeout_s - int(_time.monotonic() - started) - 45)
-    cmd = [str(tests), f"--gtest_filter={gtest_filter}", "--require-gpu"]
-    if validation:
-        cmd.append("--validation")
-    run_started = _time.monotonic()
-    timed_out = False
-    try:
-        r = _subprocess.run(cmd, cwd=root, env=env, capture_output=True, timeout=remaining,
-                            check=False)
-        out, err, code = r.stdout, r.stderr, r.returncode
-    except _subprocess.TimeoutExpired as e:
-        out, err, code, timed_out = e.stdout or b"", e.stderr or b"", None, True
-    return {
-        "sha": manifest.get("sha"),
-        "bundle_writable": bundle_writable,
-        "command": " ".join(cmd),
-        "diagnostics": diagnostics,
-        "stdout": out.decode(errors="replace"),
-        "stderr": err.decode(errors="replace"),
-        "returncode": code,
-        "timed_out": timed_out,
-        "test_seconds": round(_time.monotonic() - run_started, 1),
-        "container_seconds": round(_time.monotonic() - started, 1),
-    }
 
 
 def gh_json(path: str) -> dict:
@@ -177,16 +110,14 @@ def fetch_bundle(args) -> pathlib.Path:
     return tar
 
 
-def month_spend(workspace) -> tuple[Decimal, int]:
-    """Billing-report total over the spend window (gpu_guard.report_windows)
-    and its row count."""
-    total, rows = Decimal(0), 0
+def month_rows(workspace) -> list[dict]:
+    """Daily billing-report rows over the spend window
+    (gpu_guard.report_windows)."""
+    rows: list[dict] = []
     for start, end in guard.report_windows(dt.datetime.now(dt.timezone.utc)):
-        items = [dict(row.items()) for row in
-                 workspace.billing.report(start=start, end=end, resolution="d")]
-        total += guard.total_cost(items)
-        rows += len(items)
-    return total, rows
+        rows.extend(dict(row.items()) for row in
+                    workspace.billing.report(start=start, end=end, resolution="d"))
+    return rows
 
 
 def list_apps() -> list[dict]:
@@ -268,6 +199,7 @@ def launch(args, bundle: pathlib.Path) -> dict:
                       "&& rm /tmp/slang.tgz")
         .env({"PATH": "/opt/slang/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"})
         .add_local_file(bundle, REMOTE_BUNDLE)
+        .add_local_python_source("suite_remote")
     )
     app = modal.App(APP_NAME)
     cores = guard.DEFAULT_CPU_CORES
@@ -278,9 +210,18 @@ def launch(args, bundle: pathlib.Path) -> dict:
                       cpu=(cores, cores), memory=(mib, mib),
                       max_containers=1, retries=0, single_use_containers=True,
                       restrict_modal_access=True, block_network=True,
-                      serialized=True, name="run_suite")(run_suite)
+                      serialized=True, name="run_suite")(suite_remote.run_suite)
+    # The function timeout does not bound a container that fails to start
+    # (Modal keeps restarting it), so the client enforces the deadline the
+    # cost estimate assumes, then cancels the call and stops the app.
+    deadline = args.timeout + guard.STARTUP_ALLOWANCE_S
     with modal.enable_output(), app.run():
-        return fn.remote(args.filter, not args.no_validation, args.timeout)
+        call = fn.spawn(args.filter, not args.no_validation, args.timeout)
+        try:
+            return call.get(timeout=deadline)
+        except BaseException:
+            call.cancel(terminate_containers=True)
+            raise
 
 
 def report(result: dict) -> int:
@@ -304,49 +245,80 @@ def report(result: dict) -> int:
     return 0 if result["returncode"] == 0 and not result["timed_out"] else 1
 
 
+@dataclasses.dataclass
+class Preflight:
+    """What the guard saw before a launch it allowed."""
+    estimate: Decimal
+    month_spend: Decimal
+    today_spend: Decimal
+    pacing_cap: Decimal
+    lines: list[str]
+
+
+def preflight(args, workspace, *, record: bool) -> Preflight:
+    """Every check before a launch; raises guard.GuardError on a refusal.
+    With `record`, the launch's worst case goes into the ledger (still under
+    its lock, so two runs on this machine can't pass on the same spend)."""
+    lines: list[str] = []
+    rows = month_rows(workspace)
+    try:
+        table = dict(workspace.billing.rates().items())
+    except Exception as e:  # noqa: BLE001  any failure means: use the fallback rates
+        lines.append(f"billing rates unavailable ({e}); using fallback constants")
+        table = None
+    rates = guard.rates_for(args.gpu, table)
+    estimate = guard.estimate_usd(rates, args.timeout, guard.DEFAULT_CPU_CORES,
+                                  guard.DEFAULT_MEMORY_GIB)
+    # Another session may have run any GPU (--allow-gpu): price the lag
+    # at the dearest one known.
+    gpus = {*guard.FALLBACK_GPU_HOUR_USD, args.gpu}
+    dearest = max(guard.hourly_usd(guard.rates_for(g, table), guard.DEFAULT_CPU_CORES,
+                                   guard.DEFAULT_MEMORY_GIB) for g in gpus)
+    lines.append(f"rates ({rates.source}): GPU {args.gpu} ${rates.gpu_hour}/h, "
+                 f"CPU ${rates.cpu_core_hour}/core-h, memory ${rates.mem_gib_hour}/GiB-h")
+    with ledger() as (entries, append):
+        now = dt.datetime.now(dt.timezone.utc)
+        apps = list_apps()
+        guard.check_no_running_apps(apps)
+        guard.check_report_plausible(len(rows), apps, now)
+        reported, today = guard.split_today(rows, now)
+        pending = guard.ledger_pending(entries, now)
+        lag = guard.lag_allowance(apps, now, dearest)
+        spend = reported + pending + lag
+        lines.append(f"this month's spend: reported ${reported:.4f} + recent launches here "
+                     f"${pending:.4f} + report-lag allowance ${lag:.4f}")
+        lines.append(guard.check_budget(spend, estimate, args.budget_usd))
+        # Today: the report's own day, this machine's recent launches and the
+        # lifetime of apps the report doesn't have yet (no floor: the
+        # running-app refusal already allows one Modal run at a time).
+        cap = guard.pacing_cap(args.budget_usd, reported - today, now, args.daily_budget_usd)
+        today_spend = today + pending + guard.lag_allowance(apps, now, dearest,
+                                                            floor=Decimal(0))
+        lines.append(guard.check_daily(today_spend, estimate, cap))
+        if record:
+            append({"started_at": now.isoformat(), "gpu": args.gpu, "timeout_s": args.timeout,
+                    "worst_case_usd": str(estimate)})
+    return Preflight(estimate, reported, today_spend, cap, lines)
+
+
 def main(argv: list[str]) -> int:
     try:
         args = guard.parse_args(argv)
         import modal
 
         workspace = modal.Workspace.from_context()
-        reported, rows = month_spend(workspace)
         if args.spend:
-            start = guard.month_window_start(dt.datetime.now(dt.timezone.utc))
-            print(f"spend since {start:%Y-%m-%d} (billing report, pre-credit, lags): "
-                  f"${reported:.6f} of the ${guard.MONTHLY_ALLOWANCE_USD} monthly allowance")
+            now = dt.datetime.now(dt.timezone.utc)
+            reported, today = guard.split_today(month_rows(workspace), now)
+            print(f"spend since {guard.month_window_start(now):%Y-%m-%d} (billing report, "
+                  f"pre-credit, lags): ${reported:.6f} of the "
+                  f"${guard.MONTHLY_ALLOWANCE_USD} monthly allowance; today ${today:.6f}")
             return 0
         bundle = fetch_bundle(args)
-        try:
-            table = dict(workspace.billing.rates().items())
-        except Exception as e:  # noqa: BLE001  any failure means: use the fallback rates
-            print(f"billing rates unavailable ({e}); using fallback constants")
-            table = None
-        rates = guard.rates_for(args.gpu, table)
-        estimate = guard.estimate_usd(rates, args.timeout, guard.DEFAULT_CPU_CORES,
-                                      guard.DEFAULT_MEMORY_GIB)
-        # Another session may have run any GPU (--allow-gpu): price the lag
-        # at the dearest one known.
-        gpus = {*guard.FALLBACK_GPU_HOUR_USD, args.gpu}
-        dearest = max(guard.hourly_usd(guard.rates_for(g, table), guard.DEFAULT_CPU_CORES,
-                                       guard.DEFAULT_MEMORY_GIB) for g in gpus)
-        print(f"rates ({rates.source}): GPU {args.gpu} ${rates.gpu_hour}/h, "
-              f"CPU ${rates.cpu_core_hour}/core-h, memory ${rates.mem_gib_hour}/GiB-h")
-        with ledger() as (entries, append):
-            now = dt.datetime.now(dt.timezone.utc)
-            apps = list_apps()
-            guard.check_no_running_apps(apps)
-            guard.check_report_plausible(rows, apps, now)
-            pending = guard.ledger_pending(entries, now)
-            lag = guard.lag_allowance(apps, now, dearest)
-            spend = reported + pending + lag
-            print(f"this month's spend: reported ${reported:.4f} + "
-                  f"recent launches here ${pending:.4f} + report-lag allowance ${lag:.4f}")
-            print(guard.check_budget(spend, estimate, args.budget_usd))
-            if args.dry_run:
-                return 0
-            append({"started_at": now.isoformat(), "gpu": args.gpu, "timeout_s": args.timeout,
-                    "worst_case_usd": str(estimate)})
+        checked = preflight(args, workspace, record=not args.dry_run)
+        print("\n".join(checked.lines))
+        if args.dry_run:
+            return 0
     except guard.GuardError as e:
         print(f"gpu_tests: {e}", file=sys.stderr)
         return 2
@@ -357,7 +329,7 @@ def main(argv: list[str]) -> int:
         status = status or 1
     else:
         print("modal app list: nothing running")
-    print(f"reported spend before this run: ${reported:.6f} (the report lags; "
+    print(f"reported spend before this run: ${checked.month_spend:.6f} (the report lags; "
           "re-check with --spend in a few minutes)")
     return status
 

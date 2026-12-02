@@ -1458,6 +1458,40 @@ raising the cap is a reviewed code change. It also refuses when another
 Modal app is not `stopped`, when `modal app list` fails, and when the report
 is empty although apps have run in the window.
 
+**Daily pacing cap.** On top of the monthly cap, each run must fit under
+today's cap: max(`--daily-budget-usd`, default $0.80, the month's remaining
+budget ÷ the days left in it), so budget left unused early in the month can
+be spent later. Today's spend is the report's current UTC day, plus this
+machine's ledger and the lifetime of apps that stopped within the last hour.
+There is no $0.50 floor here, since the running-app refusal already allows
+only one Modal run at a time.
+
+**Client deadline.** The function timeout doesn't bound a container that
+fails to start, because Modal keeps restarting it. On 2026-12-02 a
+serialisation bug crash-looped for ten minutes. The runner therefore spawns
+the call and waits at most `--timeout` + 180 s, then cancels it, terminating
+its containers, and the app stops. The function itself lives in
+`tools/modal/suite_remote.py`, which the image ships with
+`add_local_python_source`.
+
+**In CI** (job `modal-gpu`, `tools/modal/ci_gpu.py`). After `linux-build`
+(pull-request tier) or `linux-tests` (full tier), the job runs the suite on
+an L4 from the bundle packed in the same run, with a 300 s timeout. It runs
+only on this repository's PRs (never forks), the merge queue and pushes to
+master, with the `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` Actions secrets. A
+`concurrency` group cancels a superseded PR push's run. Budget and
+infrastructure never fail it. These all choose the **lavapipe fallback**,
+where the GPU results of the Linux jobs stand, and say so in the job summary
+and a notice:
+- missing secrets, a missing bundle or a failed client install;
+- the monthly cap, the daily pacing cap, or another Modal app running;
+- a guard, billing or Modal error.
+
+The job is informational, not part of the required `linux` check, while the
+known L4 failures (#388–#393) are open. Tests that fail on the L4 show as a
+warning with the list in the summary. `tests/scripts/modal_ci_policy_test.py`
+(ctest `modal_ci_policy`) covers the fallback cases and the pacing arithmetic.
+
 **Concurrent sessions.** The ledger only covers one machine, and cloud
 sessions each have their own container. Between sessions, the protection is
 the running-app refusal plus the lag reserve. Two sessions can still both
