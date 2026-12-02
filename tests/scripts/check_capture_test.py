@@ -670,6 +670,63 @@ class MergeShards(unittest.TestCase):
         self.assertEqual(row("ocean-coast").timeout, 600)
 
 
+@unittest.skipIf(os.name == "nt" or not shutil.which("bash") or not shutil.which("awk"),
+                 "ci-publish-screenshots.sh needs bash and awk (CI runs it on Linux)")
+class EmptyAndPartialRuns(unittest.TestCase):
+    """#440: a cancelled build or set of shards published a run with no image
+    and no "Not rendered" line, which became the newest run diffs compare
+    against."""
+
+    SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts")
+
+    def status(self, out, expected):
+        r = subprocess.run([sys.executable, os.path.join(self.SCRIPTS, "screenshot_run_status.py"),
+                            out, *expected], capture_output=True, text=True, check=True)
+        return [line.split("\t") for line in r.stdout.splitlines()]
+
+    def test_status_counts_against_the_whole_table(self):
+        with tempfile.TemporaryDirectory() as out:
+            with open(os.path.join(out, "results.tsv"), "w", encoding="utf-8") as f:
+                f.write("a\tok\t1\tA\nb\tcrashed (exit 139)\t1\tB\n"
+                        "c\tok\t1\tC\nd\tskipped (assets not fetched)\t0\tD\n"
+                        "time-of-day-order\tok\t0\tOrder\n")
+            open(os.path.join(out, "a.png"), "wb").close()      # c's image is missing
+            got = self.status(out, ["a", "b", "c", "d", "e", "time-of-day-order"])
+        self.assertEqual(got, [["rendered", "1"], ["expected", "5"],
+                               ["missing", "b", "crashed (exit 139)"],
+                               ["missing", "c", "no image"],
+                               ["missing", "e", "no result (no row in this run)"]])
+
+    def test_an_empty_run_is_not_published(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "screenshots")
+            os.makedirs(out)
+            open(os.path.join(out, "results.tsv"), "w", encoding="utf-8").close()
+            summary = os.path.join(tmp, "summary.md")
+            env = dict(os.environ, GITHUB_REPOSITORY="o/r", GITHUB_SHA="0" * 40,
+                       GITHUB_RUN_ID="1", GITHUB_EVENT_NAME="push", GITHUB_REF_NAME="master",
+                       GITHUB_STEP_SUMMARY=summary, GIT_CEILING_DIRECTORIES=tmp)
+            # A copy of scripts/ outside any git repository: should the guard
+            # ever let the run through, the publish's git steps fail here
+            # instead of pushing anywhere.
+            scripts = os.path.join(tmp, "scripts")
+            shutil.copytree(self.SCRIPTS, scripts)
+            r = subprocess.run(["bash", os.path.join(scripts, "ci-publish-screenshots.sh"), out],
+                               capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("::warning title=Screenshots not published::no scene rendered", r.stdout)
+            with open(summary, encoding="utf-8") as f:
+                self.assertIn("**Not published:**", f.read())
+
+    def test_capture_checks_need_each_ok_rows_image(self):
+        with tempfile.TemporaryDirectory() as out:
+            open(os.path.join(out, "a.png"), "wb").close()
+            lines = ["a\tok\t1\tA\n", "b\tok\t1\tB\n", "time-of-day-order\tok\t0\tO\n"]
+            self.assertEqual(check_capture.check_results(lines, ["a", "b"], out),
+                             ["b: ok, but no b.png in the run"])
+            self.assertEqual(check_capture.check_results(lines, ["a", "b"]), [])
+
+
 class MigratedThresholds(unittest.TestCase):
     """The per-scene flags ci-screenshots.sh used to pass, calibrated above,
     live in the scenes' look targets now (S10): the same numbers."""

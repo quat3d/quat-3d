@@ -966,7 +966,7 @@ jobs:
           # missing row fails. Both are listed in the job summary.
           status=0
           # shellcheck disable=SC2046 # one word per scene name
-          python3 scripts/check_capture.py --results screenshots/results.tsv \
+          python3 scripts/check_capture.py --results screenshots/results.tsv --images screenshots \
             --expect $(scripts/ci-screenshots.sh --list) \
             > "$RUNNER_TEMP/capture-slow.txt" 2> "$RUNNER_TEMP/capture-checks.txt" || status=1
           sed -n 's/^check_capture: slow: //p' "$RUNNER_TEMP/capture-slow.txt" > "$RUNNER_TEMP/slow.txt"

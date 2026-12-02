@@ -1063,7 +1063,14 @@ a scene skipped because its downloaded assets are missing passes. A scene no
 shard reported gets a `no result` row in the merged table (unless no shard
 reported anything: the empty table fails as such), and the published
 `entry.md` names every scene without an image on a **Not rendered** line, so
-a dropped row never reads as "no change" (#355). A scene that rendered but
+a dropped row never reads as "no change" (#355). That line comes from the
+whole scene table, not from the rows that exist, and an `ok` row also needs
+its PNG for the capture checks to pass. A run with no image at all (a
+cancelled build, every shard stopped) is **not published**, so it never
+becomes the newest run that diffs compare against (#440). A partial one is
+published with an **Incomplete run** banner and an `incomplete.txt` beside
+its images; tools that pick the newest run to compare with skip such runs.
+A scene that rendered but
 used 80 % or more of its timeout passes with a `::warning` and a line in the
 job summary: raise that row's `SCENE_TIMEOUT` before it starts timing out.
 The frame
