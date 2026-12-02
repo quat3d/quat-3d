@@ -26,6 +26,7 @@ add_executable(engine_tests
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
+    ${PROJECT_SOURCE_DIR}/src/app/pick_requests.cpp # render.pick's queue and deadline (#333)
     ${ENGINE_TEST_SOURCES})
 # SDL3: the fly-look tests (#235) build SDL events and run the camera's event
 # handling, without SDL_Init (calls on a null window fail harmlessly).
@@ -214,6 +215,10 @@ if(Python3_Interpreter_FOUND)
     # by another cooker build is cooked again (#376).
     add_test(NAME fetch_polyhaven_stamps
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/fetch_polyhaven_test.py)
+    # The real-GPU runner's cost guard, argument rules and artifact choice
+    # (tools/modal/gpu_guard.py); no network, no Modal client.
+    add_test(NAME modal_gpu_guard
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_gpu_guard_test.py)
     # The CI screenshot rows (scripts/screenshots/*.json, #369): every row
     # file is valid and scripts/screenshot_rows.py selects as documented.
     # Discovers every tests/scripts/screenshot_rows*_test.py, so a test
@@ -291,6 +296,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             COMMAND ${QUAT_BASH_FOR_TESTS} ${PROJECT_SOURCE_DIR}/tests/pack/package_licences_test.sh
                     ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR} $<TARGET_FILE:quat-player-shipping>)
         set_tests_properties(package_licences PROPERTIES SKIP_RETURN_CODE 77)
+        # The changes job's classification (code, render, rust, macos) of a
+        # PR's files; bash 4 (mapfile), so Linux only. CI's changes job runs
+        # it too.
+        add_test(NAME ci_changes_self_test
+            COMMAND ${QUAT_BASH_FOR_TESTS} ${PROJECT_SOURCE_DIR}/scripts/ci-changes.sh --self-test)
     endif()
 endif()
 

@@ -24,6 +24,7 @@ import demote;
 import pbr;
 import velocity;
 import parallax;
+__exported import pick;
 
 // Mirrors engine::renderer::GBufferPushConstants (224 bytes). Everything is
 // per pass except has_prev_positions / prev_positions, which the pass pushes
@@ -101,6 +102,9 @@ public struct GBufferVsOut {
     // leaf salt).
     public float3 object_pos : TEXCOORD2;
     public nointerpolation float instance_hash : TEXCOORD3;
+    // The instance's index in the frame's instance array (the pick pass's
+    // id, lib/pick.slang; the GBuffer programs ignore it).
+    public nointerpolation uint instance_slot : TEXCOORD4;
 
     public bool mirrored() { return (instance_flags & 1u) != 0; }
     public float lod_fade() {
@@ -147,6 +151,7 @@ public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
                        (uint(round(saturate(abs(visible.fade)) * 65535.0)) << 16);
     o.object_pos = input.position;
     o.instance_hash = seasonal_instance_hash(inst.world_position(float3(0.0, 0.0, 0.0)).xyz);
+    o.instance_slot = instance;
     return o;
 }
 
@@ -318,6 +323,16 @@ public GBufferReliefOut gbuffer_relief_output(GBufferVsOut input, GBufferRelief 
     o.velocity = surface_velocity(cur, prev, pc.jitter_ndc);
     // SV_Position.z is the polygon's depth at this pixel.
     o.depth = max(cur.z / max(cur.w, 1e-6), input.clip.z);
+    return o;
+}
+
+// The pick targets (lib/pick.slang) of this fragment: the instance and the
+// world normal as the GBuffer shades it before normal mapping, reversed on
+// the back of a double-sided surface. `front_face` is SV_IsFrontFace.
+public PickOut gbuffer_pick(GBufferVsOut input, bool front_face) {
+    PickOut o;
+    o.id = input.instance_slot + 1u;
+    o.normal = float4(gbuffer_side_normal(input, front_face), input.cur_clip.w);
     return o;
 }
 

@@ -30,6 +30,12 @@ impl QuatServer {
         self.run("physics.get", Some(to_params(&params.0))).await
     }
 
+    #[doc = include_str!("../../content/tools/physics_contacts.md")]
+    #[tool]
+    async fn physics_contacts(&self, params: Parameters<EntityParams>) -> CallToolResult {
+        self.run("physics.contacts", Some(to_params(&params.0))).await
+    }
+
     #[doc = include_str!("../../content/tools/physics_set.md")]
     #[tool]
     async fn physics_set(&self, params: Parameters<PhysicsSetParams>) -> CallToolResult {
@@ -136,6 +142,7 @@ pub(super) const POLICIES: &[Policy] = &[
     read("events_poll", "Engine events", Physics).large()
         .output(outputs::contract::<outputs::EventsPage>()),
     read("physics_get", "Read body", Physics),
+    read("physics_contacts", "Current contacts", Physics),
     write("physics_set", "Set body state", Physics, true),
     write("physics_apply", "Apply impulse / force", Physics, false),
     read("physics_get_gravity", "Read gravity", Physics)

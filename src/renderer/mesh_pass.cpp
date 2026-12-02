@@ -1,5 +1,7 @@
 #include "engine/renderer/mesh_pass.hpp"
 
+#include "mesh_pass_internal.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -25,16 +27,10 @@ namespace engine::renderer {
 
 namespace {
 
-// Push-constant layout shared by every GBuffer program. The per-draw range
-// [k_draw_push_begin, k_draw_push_end) (last frame's skinned positions) is
-// re-pushed on its own when only it changes between draws. Namespace scope
-// rather than locals of the record lambda's enclosing function: MSVC reports
-// constexpr locals read only inside a [&] lambda as unreferenced (C4189).
-constexpr VkShaderStageFlags k_push_stages =
-    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-constexpr std::uint32_t k_draw_push_begin = offsetof(GBufferPushConstants, has_prev_positions);
-constexpr std::uint32_t k_draw_push_end = offsetof(GBufferPushConstants, camera);
-static_assert(k_draw_push_begin < k_draw_push_end);
+using mesh_pass_detail::k_draw_push_begin;
+using mesh_pass_detail::k_draw_push_end;
+using mesh_pass_detail::k_push_stages;
+
 
 [[nodiscard]] std::unexpected<core::Error> fail(std::string what) {
     return std::unexpected(core::Error{std::move(what)});
@@ -83,6 +79,16 @@ constexpr std::uint32_t kMaterialMaxLod = material_sampler_max_lod;
     return dithered ? "fragment_dithered" : "fragment_main";
 }
 
+// The pick pass's twin of each (render.pick, lib/pick.slang).
+[[nodiscard]] const char* pick_entry(GBufferAlphaMode alpha, bool dithered) {
+    switch (alpha) {
+    case GBufferAlphaMode::masked: return dithered ? "pick_masked_dithered" : "pick_masked";
+    case GBufferAlphaMode::seasonal: return dithered ? "pick_seasonal_dithered" : "pick_seasonal";
+    case GBufferAlphaMode::opaque: break;
+    }
+    return dithered ? "pick_dithered" : "pick_main";
+}
+
 constexpr std::array<GBufferAlphaMode, 3> kAlphaModes{
     GBufferAlphaMode::opaque, GBufferAlphaMode::masked, GBufferAlphaMode::seasonal};
 
@@ -93,7 +99,7 @@ constexpr std::array<GBufferAlphaMode, 3> kAlphaModes{
 create_gbuffer_pipeline(rhi::PipelineCache& cache, const rhi::LoadedShader& program,
                         VkDescriptorSetLayout set_layout,
                         GBufferAlphaMode alpha = GBufferAlphaMode::opaque,
-                        bool dithered = false, bool parallax = false) {
+                        bool dithered = false, bool parallax = false, bool pick = false) {
     // Vertex input mirrors asset::Vertex.
     const VkVertexInputBindingDescription vbind{0, sizeof(asset::Vertex),
                                                 VK_VERTEX_INPUT_RATE_VERTEX};
@@ -108,9 +114,13 @@ create_gbuffer_pipeline(rhi::PipelineCache& cache, const rhi::LoadedShader& prog
     rhi::GraphicsPipeline::CreateInfo info{};
     info.vertex = &program;
     info.fragment = &program;
-    info.fragment_entry = fragment_entry(alpha, dithered, parallax);
-    info.color_formats = gbuffer_color_formats; // every variant writes every GBuffer target
-    info.depth_format = gbuffer_depth_format;
+    static constexpr std::array<VkFormat, 2> k_pick_formats{pick_id_format, pick_normal_format};
+    info.fragment_entry = pick ? pick_entry(alpha, dithered) : fragment_entry(alpha, dithered, parallax);
+    // Every GBuffer variant writes every GBuffer target; the pick twins the
+    // pick targets (pick_pass.hpp).
+    info.color_formats = pick ? std::span<const VkFormat>(k_pick_formats)
+                              : std::span<const VkFormat>(gbuffer_color_formats);
+    info.depth_format = pick ? pick_depth_format : gbuffer_depth_format;
     info.depth_compare_op = VK_COMPARE_OP_LESS_OR_EQUAL; // standard [0,1] depth
     info.cull_mode = VK_CULL_MODE_NONE;                  // double-sided for now
     info.vertex_bindings = {&vbind, 1};
@@ -173,6 +183,24 @@ std::expected<void, core::Error> MeshPass::create_variants(rhi::PipelineCache& c
     return {};
 }
 
+std::expected<void, core::Error> MeshPass::prepare_pick() {
+    if (!pick_pipelines_.empty()) return {};
+    if (cache_ == nullptr || gbuffer_shader_ == nullptr) {
+        return std::unexpected(core::Error{"mesh pass: not created"});
+    }
+    std::map<GBufferVariant, rhi::ManagedPipeline> built;
+    for (const GBufferAlphaMode alpha : kAlphaModes) {
+        for (const bool dithered : {false, true}) {
+            auto pick = create_gbuffer_pipeline(*cache_, *gbuffer_shader_, material_layout_.handle(), alpha,
+                                                dithered, /*parallax=*/false, /*pick=*/true);
+            if (!pick) return std::unexpected(pick.error());
+            built.insert_or_assign(GBufferVariant{{}, alpha, dithered}, std::move(*pick));
+        }
+    }
+    pick_pipelines_ = std::move(built);
+    return {};
+}
+
 float MeshPass::material_time() const {
     if (fixed_time_) return *fixed_time_;
     const std::chrono::duration<double> t = std::chrono::steady_clock::now() - epoch_;
@@ -185,8 +213,6 @@ MeshPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                  const std::string& cooked_shader_dir,
                  std::shared_ptr<InstanceLodHistory> lod_history) {
     MeshPass out;
-    out.cache_ = &cache;
-    out.shader_dir_ = cooked_shader_dir;
     out.lod_history_ = std::move(lod_history);
     out.device_ = &device;
     // STORAGE where the format supports it: passes after the GBuffer rewrite
@@ -219,6 +245,8 @@ MeshPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (auto r = out.create_variants(cache, std::string{}, **shader); !r) {
         return std::unexpected(r.error());
     }
+    out.cache_ = &cache;
+    out.gbuffer_shader_ = *shader;
 
     // Authored material shaders: same layout, their own program (A6).
     const VkDescriptorSetLayout set_layout = out.material_layout_.handle();
@@ -226,6 +254,13 @@ MeshPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         cache, cooked_shader_dir, std::string(rhi::material_shaders::variants[0].name), *shader,
         [&cache, set_layout](const rhi::LoadedShader& program) {
             return create_gbuffer_pipeline(cache, program, set_layout);
+        });
+    // Their pick twins (pick_main), built on first use like the above.
+    out.pick_materials_ = MaterialPipelines(
+        cache, cooked_shader_dir, std::string(rhi::material_shaders::variants[0].name), *shader,
+        [&cache, set_layout](const rhi::LoadedShader& program) {
+            return create_gbuffer_pipeline(cache, program, set_layout, GBufferAlphaMode::opaque,
+                                           false, /*parallax=*/false, /*pick=*/true);
         });
     out.epoch_ = std::chrono::steady_clock::now();
 
@@ -261,14 +296,13 @@ MeshPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
 std::expected<const rhi::ManagedPipeline*, core::Error>
 MeshPass::builtin_pipeline(const GBufferVariant& variant) {
     if (const auto it = pipelines_.find(variant); it != pipelines_.end()) return &it->second;
-    if (!variant.parallax || variant.alpha == GBufferAlphaMode::seasonal || cache_ == nullptr) {
+    if (!variant.parallax || variant.alpha == GBufferAlphaMode::seasonal || cache_ == nullptr ||
+        gbuffer_shader_ == nullptr) {
         return fail("gbuffer pass: no built-in pipeline for the material's alpha mode");
     }
     // R28: the relief twins, built on the first draw that needs one.
-    auto shader = cache_->load(shader_dir_ + "/gbuffer.spv");
-    if (!shader) return std::unexpected(shader.error());
-    auto pipeline = create_gbuffer_pipeline(*cache_, **shader, material_layout_.handle(),
-                                            variant.alpha, variant.dithered, true);
+    auto pipeline = create_gbuffer_pipeline(*cache_, *gbuffer_shader_, material_layout_.handle(),
+                                            variant.alpha, variant.dithered, /*parallax=*/true);
     if (!pipeline) return std::unexpected(pipeline.error());
     return &pipelines_.insert_or_assign(variant, std::move(*pipeline)).first->second;
 }
@@ -431,6 +465,7 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
         fd.descriptor_index = slot->second;
         fd.draw = static_cast<std::uint32_t>(draw_index);
         const GBufferVariant variant = gbuffer_variant(mat);
+        fd.module = mat.shader;
         const rhi::ManagedPipeline* custom =
             variant.module.empty() ? nullptr : materials_.find(variant.module);
         if (custom != nullptr) {

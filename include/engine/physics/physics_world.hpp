@@ -239,6 +239,22 @@ public:
     [[nodiscard]] std::span<const ContactEvent> contact_events() const;
     // Contact callbacks the most recent update() could not record.
     [[nodiscard]] std::uint32_t dropped_contact_events() const;
+
+    // A contact going on now (physics.contacts, #330): a body pair that
+    // touches (or a body inside a sensor), as the contact events track it.
+    struct ActiveContact {
+        std::uint32_t body = invalid_body;  // the queried owner's body
+        std::uint32_t other_body = invalid_body;
+        std::uint32_t other_owner = no_owner;
+        glm::vec3     point{0.0F};  // where the contact began (world space)
+        glm::vec3     normal{0.0F}; // then, from `body` towards `other_body`
+        std::uint64_t since_step = 0; // step_count() when it began
+        bool          trigger = false; // a sensor overlap
+        bool          sleeping = false; // a body fell asleep while touching
+    };
+    // Every contact going on now that involves a body of `owner` (its owner
+    // id, as bodies were created with), in no particular order.
+    [[nodiscard]] std::vector<ActiveContact> contacts_of(std::uint32_t owner) const;
     // Fixed steps simulated since create(), and the simulated seconds they make.
     [[nodiscard]] std::uint64_t step_count() const;
     [[nodiscard]] double        simulated_time() const;

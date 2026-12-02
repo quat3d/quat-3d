@@ -110,6 +110,8 @@ public:
                       std::vector<PhysicsWorld::ContactEvent>& out);
 
     [[nodiscard]] std::size_t pair_count() const { return pairs_.size(); }
+    // Pairs going on now that involve a body of `owner` (PhysicsWorld::contacts_of).
+    [[nodiscard]] std::vector<PhysicsWorld::ActiveContact> contacts_of(std::uint32_t owner) const;
 
 private:
     struct Pair {
@@ -121,6 +123,9 @@ private:
         bool          trigger = false;
         bool          dormant = false; // touching, but a body fell asleep
         bool          added_now = false;
+        glm::vec3     point{0.0F};  // where the pair began
+        glm::vec3     normal{0.0F}; // then, from a towards b
+        std::uint64_t since = 0;    // step it began
         // Index into `out` of the begin event while the pair began in the
         // step being processed (no_event otherwise): later sub-shape adds of
         // that step update it directly instead of searching.

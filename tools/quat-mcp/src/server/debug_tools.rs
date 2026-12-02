@@ -16,7 +16,7 @@ use super::QuatServer;
 use super::results::{error_result, invalid_input, json_result, to_params};
 use crate::params::{
     DebugLogParams, DebugNavPathParams, DebugRaycastParams, DebugStepParams, DebugTimeScaleParams,
-    DebugWatchParams, LogReply,
+    DebugTraceParams, DebugWatchParams, LogReply,
 };
 
 /// Most entities one `debug_watch` call may name (engine limit).
@@ -49,9 +49,10 @@ fn format_log(reply: &LogReply) -> String {
         text.push_str("No matching log lines.\n");
     }
     for l in &reply.lines {
+        let entity = l.entity.map(|e| format!(" (entity {e})")).unwrap_or_default();
         let _ = writeln!(
             text,
-            "#{} t={:.3} {} [{}] {}",
+            "#{} t={:.3} {} [{}]{entity} {}",
             l.seq, l.t, l.level, l.category, l.message
         );
     }
@@ -66,6 +67,12 @@ fn format_log(reply: &LogReply) -> String {
 
 #[tool_router(router = debug_tools, vis = "pub(super)")]
 impl QuatServer {
+    #[doc = include_str!("../../content/tools/debug_trace.md")]
+    #[tool]
+    async fn debug_trace(&self, params: Parameters<DebugTraceParams>) -> CallToolResult {
+        self.run("debug.trace", Some(to_params(&params.0))).await
+    }
+
     #[doc = include_str!("../../content/tools/debug_log.md")]
     #[tool]
     async fn debug_log(&self, params: Parameters<DebugLogParams>) -> CallToolResult {
@@ -181,6 +188,7 @@ pub(super) const POLICIES: &[Policy] = &[
     read("debug_watch", "Watch entities", Debug).large(),
     read("debug_raycast", "Debug raycast", Debug),
     read("debug_nav_path", "Navmesh path", Debug),
+    read("debug_trace", "Entity timeline", Debug).large(),
 ];
 
 #[cfg(test)]
@@ -191,13 +199,24 @@ mod tests {
     #[test]
     fn log_lines_render_one_per_line_with_the_cursor() {
         let reply = LogReply {
-            lines: vec![LogLine {
-                seq: 7,
-                t: 1.5,
-                level: "warn".into(),
-                category: "nav".into(),
-                message: "agent stuck".into(),
-            }],
+            lines: vec![
+                LogLine {
+                    seq: 7,
+                    t: 1.5,
+                    level: "warn".into(),
+                    category: "nav".into(),
+                    message: "agent stuck".into(),
+                    entity: None,
+                },
+                LogLine {
+                    seq: 8,
+                    t: 1.6,
+                    level: "info".into(),
+                    category: "script".into(),
+                    message: "guard.lua: hi".into(),
+                    entity: Some(4),
+                },
+            ],
             cursor: 9,
             more: false,
             missed: 2,
@@ -205,6 +224,7 @@ mod tests {
         let text = format_log(&reply);
         assert!(text.starts_with("(2 older lines were overwritten"));
         assert!(text.contains("#7 t=1.500 warn [nav] agent stuck\n"));
+        assert!(text.contains("#8 t=1.600 info [script] (entity 4) guard.lua: hi\n"));
         assert!(text.ends_with(r#"{"cursor":9,"more":false,"missed":2}"#));
     }
 
