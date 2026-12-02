@@ -64,38 +64,134 @@ TEST(CloudReference, PhaseFunctionsAreNormalised) {
     }
 }
 
-TEST(CloudReference, OctavesConserveEnergy) {
+TEST(CloudReference, MultipleScatteringConservesEnergy) {
+    // Over the sphere of view directions the phase integrates to 1, and the
+    // diffuse term (each stream's radiance F / pi over the hemisphere it
+    // travels in) to 2 (F-diffuse + F+). The streams are written here from
+    // Stephens' Example 15.3 directly (slab depth tau + away; gamma the
+    // Eddington closure's gamma1 at w = 1, Toon et al. 1989 Table 1):
+    // F- = T (1 + gamma away), F+ = T gamma away,
+    // T = 1 / (1 + gamma (tau + away)).
     const r::CloudLayerGpu l = default_layer();
-    ASSERT_LE(l.octaves.x, l.octaves.y) << "a <= b (Wrenninge 2013)";
     const glm::vec3 e(1.0F);
     const float sigma_s = 2.0F;
-    float weight = 0.0F;
-    float a = 1.0F;
-    for (int i = 0; i < static_cast<int>(l.octaves.w); ++i, a *= l.octaves.x) weight += a;
-    float previous = 1e9F;
-    for (const float tau : {0.0F, 0.5F, 2.0F, 8.0F, 30.0F}) {
-        // Over the sphere of view directions each octave's phase integrates
-        // to 1: the scattered energy is sigma_s E sum a^i exp(-b^i tau).
-        double total = 0.0;
-        constexpr int n = 8000;
-        for (int i = 0; i < n; ++i) {
-            const double mu = -1.0 + (static_cast<double>(i) + 0.5) * 2.0 / n;
-            total += cr::light_scattering(l, e, sigma_s, tau, static_cast<float>(mu)).x *
-                     (2.0 / n) * 2.0 * std::numbers::pi;
+    const double g = static_cast<double>(r::k_cloud_asymmetry);
+    const double gamma = (7.0 - (4.0 + 3.0 * g)) / 4.0;
+    for (const float tau : {0.0F, 0.5F, 2.0F, 8.0F, 30.0F, 200.0F}) {
+        for (const float away : {0.0F, 1.0F, 20.0F, 300.0F}) {
+            double total = 0.0;
+            constexpr int n = 8000;
+            for (int i = 0; i < n; ++i) {
+                const double mu = -1.0 + (static_cast<double>(i) + 0.5) * 2.0 / n;
+                total += cr::light_scattering(l, e, sigma_s, tau, away, static_cast<float>(mu)).x *
+                         (2.0 / n) * 2.0 * std::numbers::pi;
+            }
+            const double t = 1.0 / (1.0 + gamma * (tau + away));
+            const double direct = std::exp(-static_cast<double>(tau));
+            const double down = std::max(t * (1.0 + gamma * away) - direct, 0.0);
+            const double up = t * gamma * away;
+            EXPECT_NEAR(total, sigma_s * (direct + 2.0 * (down + up)), 3e-3 * sigma_s)
+                << tau << " " << away;
+            // The streams never carry more than the light entering the lit
+            // face and its reflection (F- + F+ <= 2 E), so the scalar flux
+            // 2 (F- + F+) stays under 4 E.
+            EXPECT_LE(t * (1.0 + 2.0 * gamma * away), 2.0 + 1e-9) << tau << " " << away;
+            EXPECT_LE(total, sigma_s * 4.0 * 1.002) << tau << " " << away;
+            EXPECT_GE(total, sigma_s * direct * 0.998) << tau << " " << away;
         }
-        EXPECT_LE(total, sigma_s * weight * 1.002) << "never more than the octave weights";
-        EXPECT_GE(total, sigma_s * std::exp(-tau) * 0.998) << "never less than single scattering";
-        EXPECT_LT(total, previous) << "deeper inside, less light";
-        previous = static_cast<float>(total);
     }
+}
+
+// A homogeneous non-absorbing slab of optical depth tau* under an overhead
+// light, marched with light_scattering and integrate_step: the radiance
+// leaving its lit face (seen from above) and its shaded face (from below)
+// against the two-stream solution's reflectance and transmittance, R / pi
+// and T / pi (Stephens eq. 15.20; R / T = gamma tau*). Checked independently
+// of the implementation's formula: it failed with one stream scattered
+// isotropically (lit face ~2.5x too dim, #316's review).
+TEST(CloudReference, SlabFacesMatchTheTwoStreamSolution) {
+    r::CloudLayerGpu l = default_layer();
+    l.medium.y = 1.0F; // conservative scattering, as the two-stream solution
+    // Eddington closure (Toon et al. 1989, Table 1), w = 1.
+    const float gamma = (7.0F - (4.0F + 3.0F * r::k_cloud_asymmetry)) / 4.0F;
+    const glm::vec3 e(1.0F);
+    for (const float tau_star : {15.0F, 30.0F, 60.0F}) {
+        constexpr int steps = 4000;
+        const float dtau = tau_star / steps;
+        // Seen from above: the view ray travels down, against the light
+        // (cos theta = -1); depth from the lit face is the march's depth.
+        float trans = 1.0F;
+        glm::vec3 top(0.0F);
+        for (int i = 0; i < steps; ++i) {
+            const float depth = (static_cast<float>(i) + 0.5F) * dtau;
+            const glm::vec3 s =
+                cr::light_scattering(l, e, 1.0F, depth, tau_star - depth, -1.0F, 1.0F);
+            top += cr::integrate_step(s, 1.0F, dtau, trans);
+        }
+        // Seen from below: the view ray travels up, toward the light.
+        trans = 1.0F;
+        glm::vec3 bottom(0.0F);
+        for (int i = 0; i < steps; ++i) {
+            const float depth = tau_star - (static_cast<float>(i) + 0.5F) * dtau;
+            const glm::vec3 s =
+                cr::light_scattering(l, e, 1.0F, depth, tau_star - depth, 1.0F, 1.0F);
+            bottom += cr::integrate_step(s, 1.0F, dtau, trans);
+        }
+        const float t = 1.0F / (1.0F + gamma * tau_star);
+        const float r_slab = 1.0F - t;
+        const float pi = std::numbers::pi_v<float>;
+        EXPECT_NEAR(top.x, r_slab / pi, 0.25F * r_slab / pi) << "tau* " << tau_star;
+        EXPECT_NEAR(bottom.x, t / pi, 0.25F * t / pi) << "tau* " << tau_star;
+        EXPECT_NEAR(top.x / bottom.x, gamma * tau_star, 0.25F * gamma * tau_star)
+            << "tau* " << tau_star;
+    }
+}
+
+TEST(CloudReference, TwoStreamFluxesFollowStephens) {
+    // Example 15.3: inside a non-absorbing slab of depth tau* lit from above,
+    // F- = (1 + gamma (tau* - tau)) / (1 + gamma tau*) and
+    // F+ = gamma (tau* - tau) / (1 + gamma tau*), with the Eddington
+    // closure's gamma1 = gamma2 at w = 1 (Meador & Weaver 1980; Toon et al.
+    // 1989, Table 1: (7 - w (4 + 3g)) / 4). At the far face F- is the
+    // transmittance (eq. 15.20b's form), at the lit face F+ the reflectance
+    // (15.20a), and R + T = 1.
+    const float gamma = (7.0F - (4.0F + 3.0F * r::k_cloud_asymmetry)) / 4.0F;
+    for (const float total : {1.0F, 20.0F, 200.0F}) {
+        const float t = cr::two_stream_transmittance(total);
+        EXPECT_FLOAT_EQ(cr::two_stream_streams(total, 0.0F), t);
+        const float reflect = gamma * total / (1.0F + gamma * total);
+        EXPECT_NEAR(cr::two_stream_streams(0.0F, total), 1.0F + reflect, 1e-6F);
+        EXPECT_NEAR(reflect + t, 1.0F, 1e-6F);
+        // The lit side of a cloud is brighter than its shaded side.
+        EXPECT_GT(cr::two_stream_streams(0.1F * total, 0.9F * total),
+                  cr::two_stream_streams(0.9F * total, 0.1F * total));
+    }
+    // A thin cloud's streams are the light entering it.
+    EXPECT_NEAR(cr::two_stream_streams(0.0F, 0.0F), 1.0F, 1e-6F);
+}
+
+TEST(CloudReference, TwoStreamTransmittanceFollowsStephens) {
+    // The form of Stephens' eq. 15.20b (AT622 notes sec. 15): T = 1 / (1 + gamma tau)
+    // for a non-absorbing slab, R = 1 - T, here with the Eddington closure's
+    // gamma = 3 (1 - g) / 4 (Toon et al. 1989, Table 1, w = 1): the
+    // diffusion limit of thick slabs. Deep decks still pass light, falling
+    // as 1 / tau, not exponentially.
+    const float g = r::k_cloud_asymmetry;
+    EXPECT_FLOAT_EQ(cr::two_stream_transmittance(0.0F), 1.0F);
+    for (const float tau : {1.0F, 10.0F, 60.0F, 200.0F}) {
+        EXPECT_FLOAT_EQ(cr::two_stream_transmittance(tau),
+                        1.0F / (1.0F + 0.75F * (1.0F - g) * tau));
+    }
+    // A raining nimbostratus (tau ~ 200) still lets ~4 % through.
+    EXPECT_NEAR(cr::two_stream_transmittance(200.0F), 1.0F / 23.5F, 1e-6F);
+    EXPECT_FLOAT_EQ(cr::two_stream_transmittance(-1.0F), 1.0F);
 }
 
 // A homogeneous slab under an overhead light, seen from straight above:
 // single scattering reflected toward the light's direction has the closed
 // form E sigma_s p (1 - exp(-2 sigma H)) / (2 sigma).
 TEST(CloudReference, LitSlabMatchesItsClosedForm) {
-    r::CloudLayerGpu l = default_layer();
-    l.octaves.w = 1.0F; // single scattering
+    const r::CloudLayerGpu l = default_layer();
     const float sigma = 3.0F;
     const float sigma_s = sigma * l.medium.y;
     const float height = 1.2F;
@@ -107,7 +203,9 @@ TEST(CloudReference, LitSlabMatchesItsClosedForm) {
     glm::vec3 lum(0.0F);
     for (int i = 0; i < steps; ++i) {
         const float depth = (static_cast<float>(i) + 0.5F) * dt; // below the top
-        const glm::vec3 s = cr::light_scattering(l, e, sigma_s, sigma * depth, cos_theta);
+        // In-scatter probability 0: single scattering only.
+        const glm::vec3 s =
+            cr::light_scattering(l, e, sigma_s, sigma * depth, 0.0F, cos_theta, 0.0F);
         lum += cr::integrate_step(s, sigma, dt, trans);
     }
     const float p = cr::cloud_phase(l, cos_theta, 1.0F);
@@ -184,24 +282,79 @@ TEST(CloudLayer, FollowsSettingsWeatherAndLights) {
 }
 
 TEST(CloudLayer, HeightProfilesFollowTheType) {
-    // Stratus hug the base; cumulus reach the top of the shell. Every type
-    // has a flat base (full coverage from 5 % of the shell up) and narrows
-    // upward like a dome, monotonically, so tops are rounded.
-    EXPECT_GT(cr::height_profile(0.1F, 0.0F), 0.5F);
-    EXPECT_EQ(cr::height_profile(0.5F, 0.0F), 0.0F);
-    EXPECT_GT(cr::height_profile(0.5F, 1.0F), 0.85F);
-    EXPECT_GT(cr::height_profile(0.9F, 1.0F), 0.3F);
+    // GPU Pro 7's per-type gradients: stratus hug the base, stratocumulus
+    // reach about half the shell, cumulus nearly all of it. Every type has a
+    // flat base (fully covered within its base ramp) and a top that only
+    // fades with height, so only the strongest cores tower (#157: a profile
+    // widest at the base carved flat lenses).
+    EXPECT_GT(cr::height_profile(0.07F, 0.0F), 0.9F);
+    EXPECT_EQ(cr::height_profile(0.3F, 0.0F), 0.0F);
+    EXPECT_GT(cr::height_profile(0.3F, 0.5F), 0.8F);
+    EXPECT_EQ(cr::height_profile(0.6F, 0.5F), 0.0F);
+    EXPECT_FLOAT_EQ(cr::height_profile(0.4F, 1.0F), 1.0F);
+    EXPECT_GT(cr::height_profile(0.8F, 1.0F), 0.2F);
     EXPECT_EQ(cr::height_profile(0.0F, 1.0F), 0.0F);
     EXPECT_EQ(cr::height_profile(1.0F, 1.0F), 0.0F);
-    for (const float type : {0.0F, 0.5F, 1.0F}) {
-        EXPECT_GT(cr::height_profile(0.06F, type), 0.95F) << "flat base, type " << type;
-        float prev = 2.0F;
-        for (float h = 0.06F; h < 1.0F; h += 0.02F) {
+    for (const float type : {0.0F, 0.25F, 0.5F, 0.75F, 1.0F}) {
+        const glm::vec3 g = cr::type_gradient(type);
+        EXPECT_FLOAT_EQ(cr::height_profile(g.x, type), 1.0F) << "flat base, type " << type;
+        // Rising over the base ramp, then never rising again.
+        float prev = -1.0F;
+        for (float h = 0.0F; h <= g.x; h += 0.01F) {
+            const float p = cr::height_profile(h, type);
+            EXPECT_GE(p, prev - 1e-6F) << "h " << h << " type " << type;
+            prev = p;
+        }
+        prev = 2.0F;
+        for (float h = g.x; h < 1.0F; h += 0.02F) {
             const float p = cr::height_profile(h, type);
             EXPECT_LE(p, prev + 1e-6F) << "h " << h << " type " << type;
             prev = p;
         }
     }
+}
+
+TEST(CloudLayer, PrecipitationDeepensEveryType) {
+    // Heavy rain falls from nimbostratus (type ~0) and cumulonimbus (type ~1),
+    // which fill the shell; without rain the profiles are unchanged, and rain
+    // never thins a cloud.
+    for (const float type : {0.0F, 0.3F, 0.5F, 1.0F}) {
+        for (float h = 0.0F; h < 1.0F; h += 0.05F) {
+            EXPECT_EQ(cr::height_profile(h, type, 0.0F), cr::height_profile(h, type));
+            EXPECT_GE(cr::height_profile(h, type, 0.7F), cr::height_profile(h, type) - 1e-6F)
+                << "h " << h << " type " << type;
+        }
+        EXPECT_GT(cr::height_profile(0.8F, type, 1.0F), 0.9F) << "type " << type;
+    }
+}
+
+TEST(CloudReference, InScatterProbabilityWeightsOnlyTheMultipleScattering) {
+    // Nubis 2017's depth term: low at thin edges (low-frequency density -> 0),
+    // ~1 deep inside the cloud at any height (the base's darkening is the
+    // ambient column's, not a second height curve).
+    EXPECT_LT(cr::in_scatter_probability(0.5F, 0.0F), 0.06F);
+    EXPECT_GT(cr::in_scatter_probability(0.5F, 1.0F), 0.99F);
+    EXPECT_GT(cr::in_scatter_probability(0.02F, 1.0F), 0.99F);
+    EXPECT_LT(cr::in_scatter_probability(0.6F, 0.3F), cr::in_scatter_probability(0.6F, 0.6F));
+    // Higher up the same thin density scatters less (sharper, darker crevices).
+    EXPECT_LT(cr::in_scatter_probability(0.9F, 0.4F), cr::in_scatter_probability(0.3F, 0.4F));
+    for (float h = 0.0F; h <= 1.0F; h += 0.05F) {
+        for (float d = 0.0F; d <= 1.0F; d += 0.1F) {
+            const float p = cr::in_scatter_probability(h, d);
+            EXPECT_TRUE(std::isfinite(p) && p >= 0.0F && p <= 1.0F) << h << " " << d;
+        }
+    }
+    // Single scattering is untouched; with probability 0 the light is single
+    // scattering alone, with 1 the full two-stream diffuse term joins it.
+    const r::CloudLayerGpu l = r::make_cloud_layer(r::CloudSettings{}, false, glm::vec3(0.0F),
+                                                   r::CloudLights{});
+    const glm::vec3 e(1.0F);
+    const float tau = 2.0F;
+    const float single = l.medium.y * cr::cloud_phase(l, 0.3F, 1.0F) * std::exp(-tau);
+    EXPECT_NEAR(cr::light_scattering(l, e, l.medium.y, tau, 4.0F, 0.3F, 0.0F).x, single, 1e-6F);
+    EXPECT_EQ(cr::light_scattering(l, e, l.medium.y, tau, 4.0F, 0.3F, 1.0F).x,
+              cr::light_scattering(l, e, l.medium.y, tau, 4.0F, 0.3F).x);
+    EXPECT_GT(cr::light_scattering(l, e, l.medium.y, tau, 4.0F, 0.3F, 0.5F).x, single);
 }
 
 } // namespace

@@ -85,6 +85,17 @@ struct WeatherFieldDesc {
 // Numbers clamped into their table ranges; non-finite values take the default.
 [[nodiscard]] WeatherState sanitized(const WeatherState& state);
 
+// The least cloud cover precipitation can fall from (#246): 0 when dry,
+// broken cloud (0.6, 5 oktas) by light rates (0.15), overcast (1.0, 8 oktas)
+// by moderate-to-heavy rates (0.6 and up), continuous in between. After the
+// WMO International Cloud Atlas (2017): showers fall from cumulonimbus and
+// cumulus congestus with clear spells between them (a broken sky), steady
+// moderate or heavy rain and snow from nimbostratus, a layer that covers the
+// sky and blots out the sun. The frame's clouds take the larger of this and
+// the weather's cloud_cover (scene::frame_clouds), so rain never falls from
+// a clear sky. Non-finite input reads as dry.
+[[nodiscard]] float precipitation_cover_floor(float precipitation);
+
 // ---- Accumulation ------------------------------------------------------------
 
 // Time constants of step_weather (seconds), exposed for tests.

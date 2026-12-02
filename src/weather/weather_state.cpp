@@ -117,6 +117,18 @@ WeatherState sanitized(const WeatherState& state) {
     return s;
 }
 
+float precipitation_cover_floor(float precipitation) {
+    const float p = std::isfinite(precipitation) ? std::clamp(precipitation, 0.0F, 1.0F) : 0.0F;
+    const auto smooth = [](float e0, float e1, float x) {
+        const float t = std::clamp((x - e0) / (e1 - e0), 0.0F, 1.0F);
+        return t * t * (3.0F - 2.0F * t);
+    };
+    constexpr float k_broken = 0.6F;    // 5 oktas
+    constexpr float k_light = 0.15F;    // light showers
+    constexpr float k_moderate = 0.6F;  // steady moderate / heavy precipitation
+    return k_broken * smooth(0.0F, k_light, p) + (1.0F - k_broken) * smooth(k_light, k_moderate, p);
+}
+
 void step_weather(WeatherState& state, float dt) {
     if (!state.accumulate || !(dt > 0.0F)) return;
     WeatherState s = sanitized(state);

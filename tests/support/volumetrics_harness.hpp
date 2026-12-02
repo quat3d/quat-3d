@@ -39,6 +39,8 @@ struct VolumetricsScene {
     glm::vec3 target{0.0F, 2.6F, -10.0F}; // looking north, a little up
     float     fov_deg = 70.0F;
     glm::vec3 sun_to = glm::normalize(glm::vec3(0.4F, 0.5F, -0.6F));
+    // The sky-view LUT's lights besides the sun (the moon, the night-sky floor).
+    engine::renderer::SkyLights sky_lights{};
     engine::renderer::CloudSettings clouds{};
     // The ground under the clouds (the bounce light their bases see).
     glm::vec3  ground_albedo = engine::renderer::k_cloud_ground_albedo;
@@ -140,7 +142,9 @@ public:
     render(const VolumetricsScene& scene, std::uint64_t frame, float time_s) {
         namespace r = engine::renderer;
         GpuContext& g = *g_;
-        if (auto s = atmosphere_->ensure_skyview(scene.sun_to); !s) return std::unexpected(s.error());
+        if (auto s = atmosphere_->ensure_skyview(scene.sun_to, scene.sky_lights); !s) {
+            return std::unexpected(s.error());
+        }
         const glm::mat4 vp = scene_view_proj(scene);
         r::CloudSettings c = scene.clouds;
         c.time_s = time_s;
