@@ -325,13 +325,11 @@ upload_mesh(const MeshData& data, rhi::GpuAllocator& allocator,
     const bool morphed = data.morph_target_count > 0 && !data.morph_deltas.empty() &&
                          data.morph_offsets.size() == data.vertices.size() + 1;
 
-    // A skinned or morphed mesh's vertex buffer is also read by the skinning
-    // and morph compute passes as a storage buffer (via its device address).
-    VkBufferUsageFlags vertex_usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-    if (skinned || morphed) {
-        vertex_usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-    }
+    // Every vertex / index buffer is also readable by device address: the
+    // skinning and morph compute passes read a skinned or morphed mesh's
+    // vertices, the GI voxeliser (R15.1) every mesh's triangles.
+    const VkBufferUsageFlags vertex_usage =
+        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | asset::mesh_compute_usage;
 
     auto vertex_buffer = rhi::upload_device_buffer(
         allocator, transfer, data.vertices.data(),
@@ -340,11 +338,13 @@ upload_mesh(const MeshData& data, rhi::GpuAllocator& allocator,
 
     auto index_buffer = rhi::upload_device_buffer(
         allocator, transfer, data.indices.data(),
-        data.indices.size() * sizeof(std::uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+        data.indices.size() * sizeof(std::uint32_t),
+        VK_BUFFER_USAGE_INDEX_BUFFER_BIT | asset::mesh_compute_usage);
     if (!index_buffer) return std::unexpected(index_buffer.error());
 
     mesh.vertex_buffer = std::move(*vertex_buffer);
     mesh.index_buffer = std::move(*index_buffer);
+    asset::set_mesh_addresses(mesh, transfer.device);
 
     if (skinned) {
         auto skin_buffer = rhi::upload_device_buffer(

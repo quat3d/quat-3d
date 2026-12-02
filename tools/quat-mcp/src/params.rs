@@ -27,6 +27,7 @@ param_groups! {
     debug,
     editor,
     geometry,
+    gi,
     input,
     lod,
     ocean,
