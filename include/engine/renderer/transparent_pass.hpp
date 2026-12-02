@@ -18,6 +18,7 @@
 // Each object is a draw of the same instanced form as the GBuffer pass (R9.1);
 // sorted objects are kept as single-instance draws in their given order.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -151,6 +152,7 @@ private:
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       material_layout_;
+    std::array<std::uint32_t, 23>  slots_{}; // reflected bindings (transparent_pass.cpp Slot)
     rhi::ManagedPipeline           blend_pipeline_;        // alpha blend, no depth write
     rhi::ManagedPipeline           transmission_pipeline_; // depth write, dynamic cull
     rhi::Sampler                   sampler_;

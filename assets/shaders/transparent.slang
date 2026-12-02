@@ -41,30 +41,30 @@ struct PushConstants {
 }
 [[vk::push_constant]] PushConstants pc;
 
-[[vk::binding(0)]]  ConstantBuffer<PbrMaterialParams> g_params;
-[[vk::binding(1)]]  Texture2D    g_base_color;
-[[vk::binding(2)]]  Texture2D    g_normal;
-[[vk::binding(3)]]  Texture2D    g_metallic_roughness;
-[[vk::binding(4)]]  Texture2D    g_emissive;
-[[vk::binding(5)]]  Texture2D    g_occlusion;
-[[vk::binding(6)]]  SamplerState g_samp;
-[[vk::binding(7)]]  Texture2D    g_scene_color;   // copied opaque HDR, blurred mip chain
-[[vk::binding(8)]]  SamplerState g_scene_sampler;
-[[vk::binding(9)]]  TextureCube  g_irradiance;    // split-sum IBL (glass reflections)
-[[vk::binding(10)]] TextureCube  g_prefiltered;
-[[vk::binding(11)]] Texture2D    g_brdf_lut;
-[[vk::binding(12)]] SamplerState g_ibl_sampler;
-[[vk::binding(13)]] Texture2D    g_thickness;     // KHR_materials_volume (G channel)
+ConstantBuffer<PbrMaterialParams> g_params;
+Texture2D    g_base_color;
+Texture2D    g_normal;
+Texture2D    g_metallic_roughness;
+Texture2D    g_emissive;
+Texture2D    g_occlusion;
+SamplerState g_samp;
+Texture2D    g_scene_color;   // copied opaque HDR, blurred mip chain
+SamplerState g_scene_sampler;
+TextureCube  g_irradiance;    // split-sum IBL (glass reflections)
+TextureCube  g_prefiltered;
+Texture2D    g_brdf_lut;
+SamplerState g_ibl_sampler;
+Texture2D    g_thickness;     // KHR_materials_volume (G channel)
 // Clustered lights (light_cull.slang output; dims.w = 0 when there are none).
-[[vk::binding(14)]] ConstantBuffer<ClusterParams> g_cluster_params;
-[[vk::binding(15)]] StructuredBuffer<GpuLight>    g_lights;
-[[vk::binding(16)]] StructuredBuffer<uint2>       g_cluster_grid;    // offset, count
-[[vk::binding(17)]] StructuredBuffer<uint>        g_cluster_indices;
-[[vk::binding(18)]] ConstantBuffer<MediaFrame>    g_media;
-[[vk::binding(19)]] Texture3D                     g_media_ap;
-[[vk::binding(20)]] Texture3D                     g_media_fog;
-[[vk::binding(21)]] Texture2D                     g_media_transmittance;
-[[vk::binding(22)]] TextureCube                   g_media_irradiance; // the fog's ambient
+ConstantBuffer<ClusterParams> g_cluster_params;
+StructuredBuffer<GpuLight>    g_lights;
+StructuredBuffer<uint2>       g_cluster_grid;    // offset, count
+StructuredBuffer<uint>        g_cluster_indices;
+ConstantBuffer<MediaFrame>    g_media;
+Texture3D                     g_media_ap;
+Texture3D                     g_media_fog;
+Texture2D                     g_media_transmittance;
+TextureCube                   g_media_irradiance; // the fog's ambient
 
 // The media between the camera and this fragment (rgb in-scattering, a
 // transmittance). The in-scattering is stored pre-exposed (907fe58e) while

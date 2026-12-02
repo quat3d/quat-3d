@@ -44,7 +44,10 @@ declare_precipitation_draw(PrecipitationPass::State& s, PrecipitationSlot& slot,
     set.write_sampler(b[pd_sampler].binding, s.sampler.handle());
     const ClusteredLightBuffers lights =
         targets.lights.valid() ? targets.lights.buffers : s.empty_lights.buffers();
-    write_clustered_light_descriptors(set, b[pd_cluster_params].binding, lights);
+    write_clustered_light_descriptors(set,
+                                      {b[pd_cluster_params].binding, b[pd_lights].binding,
+                                       b[pd_cluster_grid].binding, b[pd_cluster_indices].binding},
+                                      lights);
 
     const float intensity = std::clamp(frame.intensity, 0.0F, 1.0F);
     const std::array<std::uint32_t, 2> active{w::active_particles(w::k_near_layer, intensity),

@@ -27,7 +27,8 @@ struct PrecipitationDrawPush {
 enum PrecipSimSlot : std::uint8_t { ps_frame, ps_particles, ps_wind, ps_occlusion, ps_sampler };
 // precipitation_draw.slang's resources, in request order.
 enum PrecipDrawSlot : std::uint8_t { pd_frame, pd_particles, pd_bolt, pd_occlusion, pd_depth,
-                                     pd_irradiance, pd_sampler, pd_cluster_params };
+                                     pd_irradiance, pd_sampler, pd_cluster_params, pd_lights,
+                                     pd_cluster_grid, pd_cluster_indices };
 
 struct PrecipitationSlot {
     rhi::GpuBuffer        frame; // host-visible PrecipitationFrameGpu
