@@ -99,46 +99,46 @@ Decisions already made:
   - #272 Linux job timeout of 180 min.
 - **Other:** #245 persisted pipeline cache, #250 S9.7.2 snapshot hooks, #239 editor input and app icon.
 
-## Open PRs (2026-12-02 03:35 UTC)
+## Handoff to a new account (owner, 2026-12-02 ~12:00 UTC)
 
-Merge rule: CI green on every OS, no open blocking review, and every render row diffed against the **latest** master run (mean abs + max), with every unintended row over ~2 explained. cinematic and terrain-forest render in one of two states from run to run (#319, bistable). Signature before #316: 0.046/60 and 0.021/29; **since #316's sky (master 8b7b2263): 0.045/51 and 0.027/68**, with vista-valley ≤ 0.05/14. Table those two rows as #319 when the numbers match exactly.
+**The factory is stopped.** At the owner's request every worker and reviewer session was told to commit and push its work, update its PR body's Handoff and stop. All scheduled tasks on the old account are disabled (the orchestrator check-in, Scanner, Visual QA and every worker reminder). Nothing below depends on old session IDs: **resume each PR from its branch and its PR body.**
 
-| PR | What | State / next |
-|---|---|---|
-| #340 | #308 CI: pinned and checksummed vcpkg-tool download on every OS | Draft; CI running. Land first: the curl-618 flake failed 5+ jobs today. |
-| #357 | #355 ocean-coast timeout + missing-row reporting, #360 per-job timeout-minutes | Review clean at 165815b6 (second master merge). **Auto-merge set.** Nit for later: a "bad look" row also lists on the Not rendered line. |
-| R28 | Parallax occlusion mapping (owner request 08:25: brick walls etc.) | Worker `session_015P3uaJ7ghjP4yNfCKVSxjh` on `feat/r28-parallax-occlusion` (started 08:30): POM with pixel depth offset in the depth/shadow/velocity passes, self-shadowing, a material height channel, MCP parity, a CPU-reference GPU test and a brick/cobble screenshot scene. |
-| #364 | G21 RTS design doc (`docs/design/rts.md`, docs only) | **Owner approved all nine §18 recommendations on 2026-12-02.** ROADMAP now has G21.0 sim core and G21.0b map bake plus the decisions, and mcp-coverage A14.4 links the doc (in #306). The design worker marks §18 decided in one push, then it queues. |
-| #363 | Scene asset paths not confined at load (medium, security) | Worker `session_015P3uaLxxQs11tqqQTTBeGq` started 22:34, branch `fix/scene-path-confinement-363`. |
-| #369 | Split ci-screenshots.sh rows into per-scene files (stops the central-list conflicts) | Worker `session_015P3uaMwPBhJbFEHQzaeERF` started 00:34, branch `feat/ci-screenshot-rows-369`. |
-| A14 | Continuous MCP worker: #326 scene.query → #333 → #334 → #327 → #335 → the rest of docs/mcp-coverage.md | Worker `session_015P3uaMvEyTUSfnk2dTwyeH` started 00:35; it sends a design note before #327 and anything larger. |
-| #366 | #363 confine asset paths in loaded scenes + glTF buffer/image URIs | Worker on CI. One confinement implementation (core::resolve_project_path on confine_to_root). Root-less entry points (SDK loaders, quat-cook) use the nearest game.json project. Reviewer when ready. |
-| #372–#375, #378–#380 | A14 (MCP): #326 scene.query, animation.pose (#333a), #334 atomic scene.batch, #335 project authoring, render.pick (#333b), #327 Lua inspect/call/eval, #328 snapshot/diff | #373 and #374 review-clean, auto-merge set. #372: 3 blocking (integer equality, type mismatch, paging). #375/#378 CI fixes. #379/#380 drafts. Worker capped at 3 PRs in flight (02:35). |
-| #306 | This file, LEARNINGS, ROADMAP G21 + A14, docs/mcp-coverage.md | Docs PR; queue when the queue is quiet. |
+Merge rule (unchanged): CI green on every OS, no open blocking review, and renders diffed against the latest master run. **New: PRs touching rhi, renderer, shaders or GPU tests carry `ci:full` and pass `--validation` locally before they are queued** (the GPU tier runs only in the merge queue otherwise; see LEARNINGS). Known render noise: editor fps text; #319's bistable pair (cinematic 0.045/51, terrain-forest 0.027/68); scatter-curves ≤ 8; vista-valley ≤ 14.
 
-## Next steps (the owner's order; don't re-litigate it)
+### Open PRs, in priority order
 
-1. #282 is queued; check that it lands, then #292 (fix its puddle look after review).
-2. Reviews for #285 (after `gi-room` is clean) and the new worker PRs as they leave draft. #291 and #294 merged.
-3. Bugs and packaging first: #187 + #295 (worker running), then the clouds bundle #157 / #223 / #212 / #246 (worker running), then #184, #186, #191 and #213.
-4. The animation bugs by severity: #301 (high), #302, #300 (worker running). Owner requests started on 2026-12-01: #309 (follow camera), #320 (Mac crash), #321 (look-target CI). Triaged and next when a slot frees: R24 decals and #192 (v0.4.0 scope, not started), #303 (.ogg has no decoder), #304 (`spawn_model` ignores `parent`), #305 (the `scene_update` teleport, the game-camera toggle and model invalidation are real; HUD text belongs with G6.1).
-5. **Deferred by the owner (2026-12-01):** #324, Apple GPU performance. "Necessary, but can wait a little." Start it after the current worker wave; it needs the owner's M2 profiling runs.
-6. **G21 RTS (owner, 2026-12-01):** v0.6.0's game, in ROADMAP. Its blocks start during v0.5.0 alongside G6.1. **A14 comprehensive MCP:** one continuous worker as soon as a slot frees up, working from the coverage audit. The design doc (`docs/design/rts.md`) is in progress; the owner reviews it.
-7. **Owner-held, waiting for the owner's go:** cozy-builder G16.2 (unblocked by v0.3.0) and #257 bone attachments. No new roadmap items for now (the owner's request).
+| PR | What | State at the stop | Next |
+|---|---|---|---|
+| #404 | CI: three screenshot shards on PRs | Reviewer OK @05149df7, in the merge queue | Check that it landed |
+| #397 | A14.2 per-entity trace/events/contacts (#330) | Reviewer OK @b7d809e1, in the merge queue | Check that it landed |
+| #378 | A14.1 render.pick (#333) | Dropped from the queue by a GpuPick validation error. Fix e2901eb4 reviewed clean; `ci:full` set | Confirm the GPU tier is green with validation and renders = noise, then queue |
+| #395 | GI fix for NVIDIA (#389: the driver's negative `OpSRem` → `euclid_mod`; on-surface epsilon) | Reviewer OK on the code @7c77bda7; master merged after #387 | Confirm CI and renders, then queue |
+| #403 | Release packaging (MPL-2.0 text, Windows .exe path, UTF-8 cargo metadata, packaging check in CI) | Draft. Release run 46869400077: Linux and macOS green (**the owner verified #323 on this Mac build**). Re-dispatch 46874821299 @e78f7508 proves Windows | Once green: ready → reviewer → queue |
+| #405 | S11.3 headless present mode (offscreen virtual swapchain) | Draft; lavapipe byte-identical to Xvfb; proven on the Modal L4 | Ready → reviewer → queue. Unblocks #407 |
+| #406 | S11.5 A: GPU test suite on a Modal L4 in CI, with lavapipe fallback | Draft; trust/secret guard (`check-modal-ci.py`), daily pacing and monthly caps, known-failure list | Ready → one reviewer for #406 and #407 |
+| #407 | S11.5 B: CI screenshots on a Modal L4 (headless; = #406 + #405) | Draft; the repo variable `MODAL_SCREENSHOTS` stays **unset**. The first L4 run (runs/modal-l4/d56d28d4) exposed the async-capture race and the NVIDIA bugs | After #412, #410 and #411: a fresh L4 run → comparison sheets → **owner approves** → bless (branch `feat/modal-screenshots-bless`, not to merge without the owner) → set `replace`. The owner wants the CPU screenshot stage gone after that |
+| #412 | Capture settle: hold the captured frame until async loads finish (#409, #408's frame side, part of #215) | Draft; lavapipe green | L4 verification, then review |
+| #410 | Vista jobs: host-visible results before signalling (#408) | Draft | L4 verification, then review |
+| #411 | Night IBL: barrier after env-bake step 0 (#388, high: night blown out on NVIDIA) | Draft; lavapipe green | L4 verification, then review |
+| #414 | GI dark leak in gi-room (#413, owner-reported; probes buried at y=0 now relocate) | Draft, WIP; the main darkening is still open (the visibility/weight suspects are in the PR) | Continue |
+| #400 | R28 parallax occlusion mapping (owner request) | Draft; see its Handoff | Finish CI/renders → before/after images for the owner → reviewer |
+| #379, #380 | A14.2 Lua debug (#327), scene snapshot/diff (#328) | Drafts (A14 worker) | Continue after #378 |
+| #306 | This file, LEARNINGS, ROADMAP (S11, R28, G21), FACTORY rules | Docs PR | Queue when the queue is quiet |
 
-## Live sessions (account of 2026-12-01)
+### Next steps (the owner's order)
 
-Workers: #285 `session_015P3uaHLmUfhMfsw3cLofvQ`, #292 `session_015P3uaJrzSGS5wWXF5LigWF`, #313 `session_015P3uaMgMoNcQQyPYKWsKQq`, #314 `session_015P3uaKxHDMdNzWeSec5Ghq`, #315 `session_015P3uaKscR83KtCdPbqgchj`, #316/#318/#341 `session_015P3uaKXYRvRa3iBTdgBUxD`, #322 `session_015P3uaJcuMj4hzMbF4xxpv4`, #323 `session_015P3uaHUxrGufU99XYu81Eh`, #340 `session_015P3uaHsfqULYdM87AUcK9S`, #342 `session_015P3uaLURRyADbC3bk8r5Bn`.
-Reviewers: #285 `session_015P3uaKMRy4o1DWV9qyFjbt`, #292 `session_015P3uaJ4GZws141xBnuktZN`, #314 `session_015P3uaMiMcUUht94H6d9WnK`, #318 `session_015P3uaKtx3RPBDtDQCHmEdm`, #322 `session_015P3uaHnT4hhGBx8TBmvooB`, #323 `session_015P3uaHryAwthviaYJM1A5J`.
-Scanner `session_015P3uaLz5PQp5SDxnbAiXyk` (minute 32), Visual QA `session_015P3uaKhwVpEW4DsUHpFafo` (minute 5), orchestrator `session_015P3uaHvjtKGZbT52tEQbCB` (minute 33, branch `claude/kind-heisenberg-ur6962`).
+1. **Fast PR feedback (owner's top priority):** land #404, then #405 → #406 → #407. Fix the NVIDIA rendering bugs (#412, #410, #411, then #390–#393). Show the owner GPU-vs-CPU sheets and get the re-bless. Switch `MODAL_SCREENSHOTS=replace` and drop the CPU screenshot stage, keeping lavapipe only as the fallback when the budget is exhausted or Modal fails.
+2. Land #395, #378, #397 and #403.
+3. GI quality #413/#414 (owner-reported), then the GI timings on an A10G (#285's "For the owner" captures, via headless profiling).
+4. R28 POM (#400), A14 (#379/#380, then docs/mcp-coverage.md), G21.0 sim core (RTS, decisions in docs/design/rts.md).
+5. Backlog burn-down in batches (see 10:25 below). The owner's decision on #367 (tonemapper) is still open.
 
-Scheduled tasks (recreated 2026-12-01, as in FACTORY.md): `quat-3d improvement cycle (this session)`, `quat-3d factory: hourly scan` and `quat-3d factory: hourly visual QA`.
+### Modal (real GPU), for the new account
 
-**Durability rule (owner, 2026-11-30):** usage can hit 100 % at any time, and the owner must be able to continue from a new account with only GitHub.
-- Workers commit and push compiling WIP at every step, and at least every ~30 min.
-- They keep their PR body's Handoff section current after every push.
-- While a PR's CI run must finish, WIP goes to `feat/<id>-wip` (no PR, so no CI).
-- The orchestrator deletes `-wip` branches after merge and keeps this file current in a docs PR.
+- The owner's Modal allowance is **$30/month** (plan credit, resets on the 1st); never exceed it. Spend so far in December: about $0.35.
+- Add `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` (a) as the cloud **environment** variables and (b) as GitHub **Actions secrets**, **without trailing newlines** (a pasted newline broke CI on 2026-12-02; the code strips them now).
+- Client: `pip install 'modal[api-proxy-support]'`. Runner: `tools/modal/gpu_tests.py` (on master since #387). The cost guard uses a monthly cap of $25 and a daily pacing cap. A session can only override the daily cap with the owner's approval typed **in that session** (a relayed approval is refused).
+- Local GPU tests in a cloud container: `apt-get install vulkan-validationlayers`, then `engine_tests --require-gpu --validation`.
 
 ## cozy-builder (`quat3d/cozy-builder`, tools still reach it as `tomerab1/cozy-builder`)
 
@@ -207,7 +207,12 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
 2. List the open PRs and issues, with the GitHub MCP tools or REST (`repos/quat3d/quat-3d/pulls?state=open`). Do the same for cozy-builder.
 3. Resume each PR from **its branch and its PR body**. Every body has "Verified", "Open" and usually "Handoff" sections. Renders are on the `ci-screenshots` branch under `runs/pr-<n>/<sha>/`.
 4. Run one worker session per PR you resume, and one Reviewer session per PR that needs a review.
-5. Recreate the scheduled tasks from [`FACTORY.md` "Scheduled tasks"](FACTORY.md#scheduled-tasks).
+5. Recreate the scheduled tasks from [`FACTORY.md` "Scheduled tasks"](FACTORY.md#scheduled-tasks): the orchestrator check-in hourly; Scanner and Visual QA **every 4 hours**, at most 2 issues of medium+ severity per run, low ones into `[papercuts]` issues.
+6. Set up Modal as in "Modal (real GPU), for the new account" above before any GPU work. Keep worker concurrency at about 4 when usage is at the warning level.
+7. Old-account session IDs in this file and in PR bodies are history only; they can't be messaged from a new account.
+
+
+## Log (2026-12-02)
 
 - 2026-12-02 09:35: **Release packaging has been broken on master since 2026-11-30, unnoticed** (the owner's Mac test build, run 46843004056, failed). Mac and Linux are missing packaging/licenses/spdx/MPL-2.0.txt; on Windows, fetch-polyhaven `--cook-with` lacks `.exe`. Worker `session_015P3uaLAXQxC5gXkcurjAEj` on `fix/release-packaging` also adds a packaging check to CI. Once its CI is green, the orchestrator dispatches release.yml on that branch for the owner's #323 Mac test.
 - 2026-12-02 09:36: **Owner: top priority is fast PR feedback ("don't want to wait 60 mins for a PR").** S11.3 headless present (#394): worker `session_015P3uaJ2jY85ZRGLkDS6sfv`, `feat/s11-headless-present`, Modal cap $0.50. S11.5 step 1 (three PR shards plus a tighter render classifier): the Modal runner worker `session_015P3uaLq1BeNzk2eygge4hL`, `feat/ci-faster-pr-screenshots`. Then step 2: screenshots and GPU tests on Modal in the merge queue.
