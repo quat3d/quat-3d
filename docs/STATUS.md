@@ -47,6 +47,10 @@ Decisions already made:
 ## Merged since v0.3.0 (2026-11-30)
 
 - 2026-12-01 18:50: #340, the pinned, checksummed vcpkg-tool fetch (closes #308). It was the first merge after a 5-hour runner stall.
+- 2026-12-02 09:18: #382, A14.2 crash and assert reports readable after the engine dies (closes #329; follow-ups #386).
+- 2026-12-02 09:01: #371, one file per CI screenshot row (closes #369; ends the ci-screenshots.sh conflicts).
+- 2026-12-02 08:35: #384, the basisu job-pool deadlock fix and thread-count-independent KTX2 cooks (closes **#361**, the Windows test hang).
+- 2026-12-02 08:31: #372, A14.2 scene.query (closes #326; follow-ups #381).
 - 2026-12-02 07:58: #366, scene and glTF asset paths confined to the project root (closes #363; TOCTOU follow-up #385). 06:5x: #364, G21 RTS design doc (owner's decisions recorded).
 - 2026-12-02 06:19: **#285, R15.1 dynamic GI tier 0** (DDGI-style probe cache over a voxel scene, off by default; the original GI goal). gi-room shows wall colour bleed. Follow-ups: #344 toroidal voxel scrolling and R15.2 in ROADMAP. **Owner:** RTX 3070 timings per #285's "For the owner" section (target ≈1.5 ms for all GI passes).
 - 2026-12-02 06:02: #377, cook stamps and the cooked-model cache key on the quat-cook binary hash (closes #376).
@@ -204,3 +208,5 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
 3. Resume each PR from **its branch and its PR body**. Every body has "Verified", "Open" and usually "Handoff" sections. Renders are on the `ci-screenshots` branch under `runs/pr-<n>/<sha>/`.
 4. Run one worker session per PR you resume, and one Reviewer session per PR that needs a review.
 5. Recreate the scheduled tasks from [`FACTORY.md` "Scheduled tasks"](FACTORY.md#scheduled-tasks).
+
+- 2026-12-02 09:35: **Release packaging has been broken on master since 2026-11-30, unnoticed** (the owner's Mac test build, run 46843004056, failed). Mac and Linux are missing packaging/licenses/spdx/MPL-2.0.txt; on Windows, fetch-polyhaven `--cook-with` lacks `.exe`. Worker `session_015P3uaLAXQxC5gXkcurjAEj` on `fix/release-packaging` also adds a packaging check to CI. Once its CI is green, the orchestrator dispatches release.yml on that branch for the owner's #323 Mac test.
