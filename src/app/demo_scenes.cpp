@@ -192,8 +192,10 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
             select_named_camera(scene);
         }
     } else if (const auto gltf_path = engine::core::env_path("QUAT_GLTF")) {
-        auto roots = engine::scene::GltfLoader::instantiate(*gltf_path, allocator, setup_transfer,
-                                                            assets, scene);
+        // Its external files may come from anywhere in the project (#363).
+        auto roots = engine::scene::GltfLoader::instantiate(
+            *gltf_path, engine::core::path_to_generic_utf8(*gltf_path), project_root, allocator,
+            setup_transfer, assets, scene);
         if (!roots) {
             std::fprintf(stderr, "[fatal] glTF instantiate failed: %s\n",
                          roots.error().message.c_str());

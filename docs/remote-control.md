@@ -250,8 +250,9 @@ Details the contract leaves open, as implemented:
   and image files a glTF names (`uri`) must also stay in the project: a
   spawned or scene-loaded model fails with `glTF buffers[i]` / `images[i]`
   and the URI when one is absolute or leads out of the project (`..`, a
-  symlink) (#363). Models loaded outside a project (`QUAT_GLTF`, quat-cook)
-  are confined to their own folder.
+  symlink) (#363); `../Textures/x.png` from a sibling folder in the project
+  is fine. quat-cook confines to `--asset-root` (default: the input's
+  folder).
 - **`asset.list_models`** lists `.gltf`/`.glb` under `assets/`.
   **`asset.list`** (issue #278) lists every kind of asset under the asset
   folders (`assets`, `sample-assets`, `scenes`; `under` picks one folder of

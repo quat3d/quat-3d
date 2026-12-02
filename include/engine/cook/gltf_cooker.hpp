@@ -96,6 +96,11 @@ struct CookOptions {
     TextureCookOptions  textures;
     MeshCookOptions     meshes;
     MaterialCookOptions materials;
+    // The folder the input's external buffer and image files must lie in
+    // (#363; gltf_detail::load_external_sources): typically the project root,
+    // so `../Textures/x.png` from a sibling folder cooks. Empty = the input
+    // glTF's own folder.
+    std::filesystem::path asset_root;
 };
 
 struct CookStats {
