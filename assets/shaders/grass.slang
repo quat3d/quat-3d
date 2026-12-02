@@ -218,10 +218,12 @@ float2 oct_encode(float3 n) {
 // microfacet roughness ~0.2-0.5), which is perceptual roughness ~0.6-0.7.
 static const float GRASS_ROUGHNESS = 0.7;
 // The foliage shading model's back lighting for blades (R14.2,
-// lib/diffuse_transmission.slang foliage_transmission): a moderate forward
-// lobe, and a little wrap since the shading normal leans up (GRASS_UP_BEND)
-// while the blade itself stands across a low sun.
-static const float GRASS_SCATTER_G = 0.4;
+// lib/diffuse_transmission.slang foliage_transmission): a mild forward lobe
+// (g = 0.3 keeps the side-on transmission of the blades' earlier tuned lobe
+// within 6 %: 0.47 vs 0.5 of the Lambertian exitance, peak 1.55 vs 2), and a
+// little wrap since the shading normal leans up (GRASS_UP_BEND) while the
+// blade itself stands across a low sun.
+static const float GRASS_SCATTER_G = 0.3;
 static const float GRASS_WRAP = 0.2;
 // The shading normal's pull toward up. Besides the soft ground-cover look it
 // is what lets snow settle on the blades: the lighting pass's snow layer
