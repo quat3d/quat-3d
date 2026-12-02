@@ -56,27 +56,37 @@ inline constexpr float k_shape_hi = 0.93F;
 [[nodiscard]] glm::vec2 curl_noise(glm::vec2 uv);
 [[nodiscard]] glm::vec4 weather_noise(glm::vec2 uv);
 
-// UNORM8 quantisation as the GPU stores a float write (round to nearest).
-[[nodiscard]] std::uint8_t to_unorm8(float v);
+// One baked texel: RGBA16 UNORM (cloud_noise_pass.hpp cloud_noise_format).
+// 8 bits were not enough (#223): the base shape is remapped from a 0.23-wide
+// band to 0..1 and the surviving density renormalised by the coverage
+// (lib/clouds.slang cloud_density), a gain of ~10 at fair-weather coverage,
+// so one UNORM8 step moved the density by ~0.04 and the quantised field's
+// terraces, seen edge-on through kilometres of cloud, printed vertical
+// streaks. One UNORM16 step moves it by ~1.5e-4.
+using Texel = glm::u16vec4;
+inline constexpr float k_texel_max = 65535.0F;
 
-// Baked textures, texel-for-texel what CloudNoisePass writes (RGBA8 UNORM;
+// UNORM16 quantisation as the GPU stores a float write (round to nearest).
+[[nodiscard]] std::uint16_t to_unorm16(float v);
+
+// Baked textures, texel-for-texel what CloudNoisePass writes (RGBA16 UNORM;
 // curl stored as RG in an RGBA texel, ba = 0, 1).
 struct Volumes {
-    std::vector<glm::u8vec4> base;    // k_base_size³, x fastest
-    std::vector<glm::u8vec4> detail;  // k_detail_size³
+    std::vector<Texel> base;    // k_base_size³, x fastest
+    std::vector<Texel> detail;  // k_detail_size³
     // Detail levels 1 .. k_detail_mips - 1 (level i is (k_detail_size >> i)³),
     // each the 2x2x2 box mean of the level above (downsample_volume).
-    std::vector<std::vector<glm::u8vec4>> detail_mips;
-    std::vector<glm::u8vec4> curl;    // k_curl_size²
-    std::vector<glm::u8vec4> weather; // k_weather_size²
+    std::vector<std::vector<Texel>> detail_mips;
+    std::vector<Texel> curl;    // k_curl_size²
+    std::vector<Texel> weather; // k_weather_size²
     // Fractional bits of the filter weights when sampled (0 = exact). Vulkan
     // lets linear filtering quantise them to the device's
     // subTexelPrecisionBits (at least 4; 8 on lavapipe); a GPU comparison
     // sets it so the reference filters as the device does.
     std::uint32_t sub_texel_bits = 0;
     // Added to every filtered sample (then clamped to [0, 1]); 0 normally.
-    // Precision tests evaluate the reference at +-1 UNORM8 step to bound
-    // what a device that filters UNORM8 at 8-bit precision may return.
+    // Precision tests evaluate the reference at +-1.5 UNORM8 steps to bound
+    // what a device that filters at 8-bit precision may return.
     float filter_bias = 0.0F;
 };
 
@@ -90,13 +100,13 @@ struct Volumes {
 // (texel centres at (i + 0.5) / size). Returns values in [0, 1]. With
 // `sub_texel_bits` > 0 the weights are rounded to that many fractional bits;
 // `bias` is added to the result (clamped to [0, 1]).
-[[nodiscard]] glm::vec4 sample3d(const std::vector<glm::u8vec4>& texels, std::uint32_t size,
+[[nodiscard]] glm::vec4 sample3d(const std::vector<Texel>& texels, std::uint32_t size,
                                  glm::vec3 uvw, std::uint32_t sub_texel_bits = 0,
                                  float bias = 0.0F);
 // The next mip level of a power-of-two volume of edge `size`: each texel is
-// the mean of the 2x2x2 texels it covers, quantised back to UNORM8 (what
+// the mean of the 2x2x2 texels it covers, quantised back to UNORM16 (what
 // cloud_noise_mip.slang writes).
-[[nodiscard]] std::vector<glm::u8vec4> downsample_volume(const std::vector<glm::u8vec4>& texels,
+[[nodiscard]] std::vector<Texel> downsample_volume(const std::vector<Texel>& texels,
                                                          std::uint32_t size);
 
 // The detail volume sampled at a fractional mip level `lod` (0 = full
@@ -104,7 +114,7 @@ struct Volumes {
 // levels, linear between them, as a sampler with a linear mip mode filters.
 [[nodiscard]] glm::vec4 sample_detail(const Volumes& v, glm::vec3 uvw, float lod);
 
-[[nodiscard]] glm::vec4 sample2d(const std::vector<glm::u8vec4>& texels, std::uint32_t size,
+[[nodiscard]] glm::vec4 sample2d(const std::vector<Texel>& texels, std::uint32_t size,
                                  glm::vec2 uv, std::uint32_t sub_texel_bits = 0,
                                  float bias = 0.0F);
 

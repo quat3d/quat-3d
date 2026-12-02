@@ -11,11 +11,11 @@
     "QUAT_SEASON": "spring",
     "QUAT_SEASON_SEED": "29"
   },
-  "caption": "Seasons: mid-spring (5 May; sun 43° up, south-east): fresh green grass and leaves, wet ground and puddles after rain",
+  "caption": "Seasons: mid-spring (5 May; sun 43° up, south-east) under an overcast sky: fresh green grass and leaves, wet ground and puddles after rain",
   "checks": [
     {
       "args": "--standing-water 0.0,0.80,0.36,0.98,0.25",
-      "why": "Rain water stands in the foreground hollow and the grass gives way to it (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it."
+      "why": "Rain water stands in the foreground hollow and the grass gives way to it (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it (76% reflecting #316's overcast deck)."
     }
   ],
   "notes": [

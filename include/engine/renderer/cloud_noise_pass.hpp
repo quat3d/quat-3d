@@ -5,7 +5,8 @@
 // Owns the four tileable textures of Schneider's Nubis layout
 // (lib/cloud_noise.slang): the 128³ base volume (Perlin-Worley + Worley
 // fBm), the 32³ detail volume (Worley fBm), the 128² curl-noise texture and
-// the 512² weather-noise texture, all RGBA8 UNORM, baked once by compute at
+// the 512² weather-noise texture, all RGBA16 UNORM (8 bits printed streaks:
+// cloud_noise.hpp Texel, #223), baked once by compute at
 // creation (blocking) and immutable afterwards (SHADER_READ_ONLY_OPTIMAL),
 // so one instance serves every frame in flight. Sampled with sampler()
 // (trilinear, REPEAT, linear mip mode).
@@ -37,7 +38,7 @@ class PipelineCache;
 
 namespace engine::renderer {
 
-inline constexpr VkFormat cloud_noise_format = VK_FORMAT_R8G8B8A8_UNORM;
+inline constexpr VkFormat cloud_noise_format = VK_FORMAT_R16G16B16A16_UNORM;
 
 class CloudNoisePass {
 public:

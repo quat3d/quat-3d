@@ -7,6 +7,12 @@
     "QUAT_WEATHER": "clear"
   },
   "caption": "Clouds v2: clear sky, fair-weather cumuli under cirrus",
+  "checks": [
+    {
+      "args": "--min-cloud-form 4.0",
+      "why": "#316 review: the clear sky's scattered cumulus keep their form (fa0d3244: 4.39; master 17056b44 5.77): a floor against the clouds going flatter still. bc316292's clear sky measured 4.81, above its floor: its few clouds hid that flattening, which the cumulus row catches."
+    }
+  ],
   "notes": [
     "Volumetric clouds v2 (R13.4) under the weather presets (QUAT_WEATHER), a",
     "sky-facing camera over a small terrain tile; the sunset row uses the",

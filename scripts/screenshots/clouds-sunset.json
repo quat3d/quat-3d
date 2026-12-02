@@ -10,6 +10,12 @@
     "QUAT_TIME_SCALE": "0"
   },
   "caption": "Clouds v2: cumulus at sunset (world clock)",
+  "checks": [
+    {
+      "args": "--min-cloud-form 1.4",
+      "why": "#316 review: the sunset's cumulus keep their form (fa0d3244: 1.63; master 17056b44 2.44). The bases are lit by a horizon sun, so there is little form to keep."
+    }
+  ],
   "notes": [
     "Volumetric clouds v2 (R13.4) under the weather presets (QUAT_WEATHER), a",
     "sky-facing camera over a small terrain tile; the sunset row uses the",

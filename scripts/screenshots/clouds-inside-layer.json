@@ -6,7 +6,7 @@
     "QUAT_SCENE": "assets/scenes/sky_clouds_inside.json",
     "QUAT_WEATHER": "overcast"
   },
-  "caption": "Clouds v2: inside the top of an overcast stratocumulus deck (camera at 2.3 km)",
+  "caption": "Clouds v2: inside the top of an overcast stratocumulus deck (camera at 2.15 km)",
   "notes": [
     "The camera at 2.3 km in an overcast stratocumulus deck (1.5 km base,",
     "tops near 2.6 km): the march starts at the camera's altitude, so cloud",
