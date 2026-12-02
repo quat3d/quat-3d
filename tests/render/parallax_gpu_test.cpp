@@ -35,6 +35,7 @@
 #include "engine/rhi/compute_pipeline.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "render/parallax_fixture.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
 #include "support/gpu_submit.hpp"
@@ -63,27 +64,20 @@ struct ProbePush {
     std::uint32_t   pad = 0;
 };
 
+// Runs `entry` of parallax_probe.slang over `count` items read from `in`;
+// returns `out_per_item` float4 per item.
 [[nodiscard]] std::expected<std::vector<glm::vec4>, Error>
-run_probe(quat::test::GpuContext& g, const std::vector<ProbeRay>& rays) {
+run_probe_entry(quat::test::GpuContext& g, const char* entry, const std::vector<glm::vec4>& in,
+                std::size_t count, std::size_t out_per_item) {
     auto shader = g.cache.load(g.shader_dir + "/parallax_probe.spv");
     if (!shader) return std::unexpected(shader.error());
     const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ProbePush)};
     rhi::ComputePipeline::CreateInfo info{};
     info.shader = *shader;
+    info.entry = entry;
     info.push_constants = {&range, 1};
     auto pipeline = g.cache.create_compute_pipeline(info);
     if (!pipeline) return std::unexpected(pipeline.error());
-
-    std::vector<glm::vec4> in;
-    for (const ProbeRay& ray : rays) {
-        in.emplace_back(ray.dpdx, ray.params.scale);
-        in.emplace_back(ray.dpdy, ray.params.reference);
-        in.emplace_back(ray.normal, ray.params.texels_per_uv);
-        in.emplace_back(ray.to_eye, ray.params.lod);
-        in.emplace_back(ray.to_light, ray.params.fade_with_lod ? 1.0F : 0.0F);
-        in.emplace_back(ray.duvdx.x, ray.duvdx.y, ray.duvdy.x, ray.duvdy.y);
-        in.emplace_back(ray.uv.x, ray.uv.y, 0.0F, 0.0F);
-    }
     const auto buffer = [&](VkDeviceSize bytes) {
         return g.allocator.create_buffer(
             bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
@@ -91,7 +85,7 @@ run_probe(quat::test::GpuContext& g, const std::vector<ProbeRay>& rays) {
             VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
     };
     const VkDeviceSize in_bytes = in.size() * sizeof(glm::vec4);
-    const VkDeviceSize out_bytes = rays.size() * 2 * sizeof(glm::vec4);
+    const VkDeviceSize out_bytes = count * out_per_item * sizeof(glm::vec4);
     auto in_buf = buffer(in_bytes);
     auto out_buf = buffer(out_bytes);
     if (!in_buf) return std::unexpected(in_buf.error());
@@ -101,7 +95,7 @@ run_probe(quat::test::GpuContext& g, const std::vector<ProbeRay>& rays) {
 
     const ProbePush push{rhi::buffer_device_address(g.device.handle(), *in_buf),
                          rhi::buffer_device_address(g.device.handle(), *out_buf),
-                         static_cast<std::uint32_t>(rays.size()), 0};
+                         static_cast<std::uint32_t>(count), 0};
     auto done = quat::test::submit_and_wait(g.device, [&](VkCommandBuffer cmd) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->handle());
         vkCmdPushConstants(cmd, pipeline->layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push),
@@ -121,9 +115,24 @@ run_probe(quat::test::GpuContext& g, const std::vector<ProbeRay>& rays) {
     });
     if (!done) return std::unexpected(done.error());
     if (auto inv = out_buf->invalidate_mapped(); !inv) return std::unexpected(inv.error());
-    std::vector<glm::vec4> out(rays.size() * 2);
+    std::vector<glm::vec4> out(count * out_per_item);
     std::memcpy(out.data(), out_buf->mapped(), out_bytes);
     return out;
+}
+
+[[nodiscard]] std::expected<std::vector<glm::vec4>, Error>
+run_probe(quat::test::GpuContext& g, const std::vector<ProbeRay>& rays) {
+    std::vector<glm::vec4> in;
+    for (const ProbeRay& ray : rays) {
+        in.emplace_back(ray.dpdx, ray.params.scale);
+        in.emplace_back(ray.dpdy, ray.params.reference);
+        in.emplace_back(ray.normal, ray.params.texels_per_uv);
+        in.emplace_back(ray.to_eye, ray.params.lod);
+        in.emplace_back(ray.to_light, ray.params.fade_with_lod ? 1.0F : 0.0F);
+        in.emplace_back(ray.duvdx.x, ray.duvdx.y, ray.duvdy.x, ray.duvdy.y);
+        in.emplace_back(ray.uv.x, ray.uv.y, 0.0F, 0.0F);
+    }
+    return run_probe_entry(g, "compute_main", in, rays.size(), 2);
 }
 
 // Rays over a brick wall (the plane z = 0, one uv unit = 1.6 m, pixel
@@ -206,43 +215,10 @@ TEST(GpuParallax, MarchMatchesTheCpuReference) {
 // ---- The GBuffer pass ------------------------------------------------------------
 
 constexpr VkExtent2D k_extent{96, 96};
-constexpr std::uint32_t k_tex = 64;
 constexpr float k_scale = 0.05F;  // uv units; the quad spans 1 uv over 2 m: 10 cm deep
-constexpr float k_quad_m = 2.0F;
-
-// Height along u: a smooth wave, four periods across the texture.
-float wave(float u) { return 0.5F + 0.5F * std::sin(2.0F * std::numbers::pi_v<float> * 4.0F * u); }
-
-asset::TextureData wave_texture() {
-    asset::TextureData t;
-    t.width = k_tex;
-    t.height = k_tex;
-    t.color_space = asset::TextureColorSpace::linear;
-    t.pixels = asset::PixelBuffer::allocate(std::size_t{k_tex} * k_tex * 4);
-    std::byte* p = t.pixels.data();
-    for (std::uint32_t y = 0; y < k_tex; ++y) {
-        for (std::uint32_t x = 0; x < k_tex; ++x) {
-            const float h = wave((static_cast<float>(x) + 0.5F) / static_cast<float>(k_tex));
-            const auto v = static_cast<std::uint8_t>(std::lround(h * 255.0F));
-            std::byte* px = p + (std::size_t{y} * k_tex + x) * 4;
-            px[0] = px[1] = px[2] = std::byte{v};
-            px[3] = std::byte{255};
-        }
-    }
-    return t;
-}
-
-// The CPU's filtered height at u: the texture's bilinear wave (repeat).
-float sampled_wave(float u) {
-    const float x = u * static_cast<float>(k_tex) - 0.5F;
-    const float x0 = std::floor(x);
-    const float w = x - x0;
-    const auto texel = [](float i) {
-        const float wrapped = i - static_cast<float>(k_tex) * std::floor(i / static_cast<float>(k_tex));
-        return std::round(wave((wrapped + 0.5F) / static_cast<float>(k_tex)) * 255.0F) / 255.0F;
-    };
-    return texel(x0) * (1.0F - w) + texel(x0 + 1.0F) * w;
-}
+using quat::test::parallax::k_quad_m;
+using quat::test::parallax::sampled_wave;
+using quat::test::parallax::wave_texture;
 
 struct Rig {
     asset::AssetManager assets;
@@ -255,16 +231,7 @@ struct Rig {
 // The quad z = 0, x, y in [-1, 1] m, uv = (x + 1) / 2, (1 - y) / 2, facing +z,
 // seen 35 degrees off its normal from 2.2 m.
 void make_rig(quat::test::GpuContext& g, Rig& rig) {
-    std::array<asset::Vertex, 4> v{};
-    const std::array<glm::vec2, 4> corners{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}};
-    for (std::size_t i = 0; i < 4; ++i) {
-        v[i].position = {corners[i] * (k_quad_m * 0.5F), 0.0F};
-        v[i].normal = {0.0F, 0.0F, 1.0F};
-        v[i].uv = {(corners[i].x + 1.0F) * 0.5F, (1.0F - corners[i].y) * 0.5F};
-        v[i].tangent = {1.0F, 0.0F, 0.0F, 1.0F};
-    }
-    const std::array<std::uint32_t, 6> idx{0, 1, 2, 0, 2, 3};
-    rig.quad = quat::test::upload_mesh(g, v, idx);
+    rig.quad = quat::test::parallax::upload_wave_quad(g);
     rig.height = rig.assets.load<asset::TextureAsset>("test/parallax_wave", [&](const auto&) {
         return asset::upload_texture_data(wave_texture(), g.allocator, g.transfer);
     });
@@ -462,10 +429,51 @@ TEST(GpuParallax, ReliefSettingOffDrawsFlat) {
     EXPECT_NE(on->depth, plain->depth);
 }
 
-// The self-shadow rides in the material target's alpha (0.5 + 0.5 x
-// shadow): some relief pixels are shadowed by the wave crests under a
-// grazing sun across the wave (14 degrees up), and every covered pixel keeps
-// alpha >= 0.5 (coverage). A high sun leaves the gentle wave unshadowed.
+// The self-shadow's alpha codec (lib/relief_shadow.slang): every shadow is
+// written a quarter code above one of the codes 128..255, so any float ->
+// UNORM rounding (nearest, truncation, either neighbour) stores a code >= 128
+// and coverage (a >= 0.5) holds; full shadow is code 128. Every stored code
+// decodes exactly: 128 -> 0, 255 -> 1, linear between.
+TEST(GpuParallax, SelfShadowCodecStaysOnWholeCodes) {
+    QUAT_REQUIRE_GPU(g);
+    std::vector<glm::vec4> in;
+    const int n_shadow = 1001;
+    for (int i = 0; i < n_shadow; ++i) {
+        in.emplace_back(static_cast<float>(i) / static_cast<float>(n_shadow - 1), 0.0F, 0.0F,
+                        0.0F);
+    }
+    for (int code = 128; code <= 255; ++code) {
+        in.emplace_back(0.0F, static_cast<float>(code) / 255.0F, 0.0F, 0.0F);
+    }
+    auto out = run_probe_entry(*g, "codec_main", in, in.size(), 1);
+    ASSERT_OK(out);
+    for (int i = 0; i < n_shadow; ++i) {
+        const float stored = (*out)[static_cast<std::size_t>(i)].x; // encode(s) x 255
+        const float s = in[static_cast<std::size_t>(i)].x;
+        // The value written lies in [code, code + 0.5): neither neighbour of
+        // it (code or code + 1, both >= 128) can break coverage.
+        const float code = std::floor(stored);
+        EXPECT_GE(code, 128.0F) << "shadow " << s;
+        EXPECT_LE(stored, 255.0F) << "shadow " << s;
+        if (code < 255.0F) {
+            EXPECT_NEAR(stored - code, 0.25F, 1e-3F) << "shadow " << s;
+        }
+        EXPECT_EQ(code, 128.0F + std::round(127.0F * s)) << "shadow " << s;
+    }
+    EXPECT_NEAR((*out)[0].x, 128.25F, 1e-3F); // full shadow: code 128
+    for (int code = 128; code <= 255; ++code) {
+        const float decoded = (*out)[static_cast<std::size_t>(n_shadow + code - 128)].y;
+        EXPECT_NEAR(decoded, static_cast<float>(code - 128) / 127.0F, 1e-6F) << "code " << code;
+    }
+    EXPECT_EQ((*out)[static_cast<std::size_t>(n_shadow)].y, 0.0F);        // code 128
+    EXPECT_EQ((*out)[static_cast<std::size_t>(n_shadow + 127)].y, 1.0F);  // code 255
+}
+
+// The self-shadow rides in the material target's alpha (lib/relief_shadow
+// .slang): some relief pixels are shadowed by the wave crests under a grazing
+// sun across the wave (14 degrees up), the deepest fully (code 128, which
+// decodes to 0), and every covered pixel keeps alpha >= 128 (coverage). A
+// high sun leaves the gentle wave unshadowed.
 TEST(GpuParallax, SelfShadowStaysInTheCoverageChannel) {
     QUAT_REQUIRE_GPU(g);
     Rig rig;
@@ -479,13 +487,16 @@ TEST(GpuParallax, SelfShadowStaysInTheCoverageChannel) {
         if (high_sun->depth[i] < 1.0F) ASSERT_GE(high_sun->material[i].a, 250);
     }
     int shadowed = 0;
+    int full = 0;
     for (std::size_t i = 0; i < relief->material.size(); ++i) {
         if (relief->depth[i] >= 1.0F) continue;
         const int a = relief->material[i].a;
         ASSERT_GE(a, 128);
         shadowed += a < 250 ? 1 : 0;
+        full += a == 128 ? 1 : 0;
     }
     EXPECT_GT(shadowed, 50);
+    EXPECT_GT(full, 0) << "no fully self-shadowed pixel: the code-128 case is untested";
 }
 
 } // namespace

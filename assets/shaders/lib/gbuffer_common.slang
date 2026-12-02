@@ -24,6 +24,7 @@ import demote;
 import pbr;
 import velocity;
 import parallax;
+import relief_shadow;
 __exported import pick;
 
 // Mirrors engine::renderer::GBufferPushConstants (224 bytes). Everything is
@@ -308,14 +309,15 @@ public struct GBufferReliefOut {
 // offset rides on both frames' clip positions; for a moving instance the
 // offset is taken as rigidly translated, exact for static and translating
 // surfaces), and the self-shadow in the material target's alpha. The alpha
-// stays the coverage mask (>= 0.5 on geometry): a = 0.5 + 0.5 x shadow, which
-// lighting.slang decodes; 1 (no relief shadow) everywhere else.
+// stays the coverage mask (>= 0.5 on geometry): the shadow sits on the 8-bit
+// codes 128..255 (lib/relief_shadow.slang), which lighting.slang decodes; 1
+// (no relief shadow) everywhere else.
 public GBufferReliefOut gbuffer_relief_output(GBufferVsOut input, GBufferRelief relief,
                                               GBufferOut g) {
     GBufferReliefOut o;
     o.albedo = g.albedo;
     o.normal = g.normal;
-    o.material = float4(g.material.rgb, 0.5 + 0.5 * saturate(relief.shadow));
+    o.material = float4(g.material.rgb, relief_shadow_encode(relief.shadow));
     o.clearcoat = g.clearcoat;
     o.emissive = g.emissive;
     const float4 cur = input.cur_clip + mul(pc.view_proj, float4(relief.offset, 0.0));

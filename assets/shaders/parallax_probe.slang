@@ -7,8 +7,12 @@
 //   [dpdx, scale] [dpdy, reference] [normal, texels_per_uv] [to_eye, lod]
 //   [to_light, fade_with_lod] [duvdx, duvdy] [uv, 0, 0]
 // and writes 2 float4: [hit uv, depth, travel] [steps, shadow, scale used, frame valid].
+// codec_main runs the self-shadow's alpha codec (lib/relief_shadow.slang):
+// each item is [shadow, alpha, 0, 0] and writes
+// [encode(shadow) x 255, decode(alpha), 0, 0].
 
 import parallax;
+import relief_shadow;
 
 // Mirrors engine::renderer::parallax_reference_bricks (parallax.cpp): bricks
 // of 4 x 8 per uv unit, offset every other row, with sloped mortar joints.
@@ -59,4 +63,14 @@ void compute_main(uint3 tid: SV_DispatchThreadID) {
     const float shadow = parallax_self_shadow(field, frame, hit, e.xyz, p);
     pc.hits[i * 2] = float4(hit.uv, hit.depth, hit.travel);
     pc.hits[i * 2 + 1] = float4(hit.steps, shadow, hit.scale, frame.valid ? 1.0 : 0.0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void codec_main(uint3 tid: SV_DispatchThreadID) {
+    const uint i = tid.x;
+    if (i >= pc.count) return;
+    const float4 in_item = pc.rays[i];
+    pc.hits[i] = float4(relief_shadow_encode(in_item.x) * 255.0, relief_shadow_decode(in_item.y),
+                        0.0, 0.0);
 }

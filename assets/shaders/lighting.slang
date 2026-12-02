@@ -7,9 +7,9 @@
 // colour. World position is reconstructed from depth via the inverse view-proj,
 // giving the per-pixel view vector specular needs. The material target's alpha is
 // the coverage mask (>= 0.5 where geometry was rasterised, 0 for background);
-// above 0.5 it carries the parallax relief's self-shadow toward the sun
-// (R28, lib/gbuffer_common.slang gbuffer_relief_output: a = 0.5 + 0.5 x
-// shadow, 1 for every surface without relief).
+// on geometry it carries the parallax relief's self-shadow toward the sun on
+// the 8-bit codes 128..255 (R28, lib/relief_shadow.slang; 255 for every
+// surface without relief).
 // Point/spot lights are clustered (R10.1): each pixel loops only over the light
 // list of the froxel it falls in, built by the light_cull compute pass.
 // R12: the sun is shadowed by the cascaded shadow map (lib/csm.slang) times a
@@ -50,6 +50,7 @@ import cloud_shadow_common;
 import brdf_energy;
 import diffuse_transmission; // thin-surface translucency (emissive.a)
 import probe_volume; // R15: the radiance cache (indirect diffuse)
+import relief_shadow; // R28: the relief self-shadow in the material alpha
 
 static const float PI = 3.14159265358979;
 
@@ -525,8 +526,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 shadow =
         sun_visibility(coord, uint2(width, height), shadow_pos, n_shadow, ldir, cascade);
     // R28: the relief's own soft self-shadow (parallax occlusion), finer than
-    // the cascades resolve. Exactly 1 without relief (a = 1).
-    shadow *= saturate(mat.a * 2.0 - 1.0);
+    // the cascades resolve. Exactly 1 without relief (a = 1, code 255).
+    shadow *= relief_shadow_decode(mat.a);
     if (g_frame.weather_b.x > 0.5 && max(shadow.r, max(shadow.g, shadow.b)) > 0.0) {
         // Cloud shadows: the sun through the cloud layer above this point
         // (grey: composes with the coloured transmissive-caster shadow).
