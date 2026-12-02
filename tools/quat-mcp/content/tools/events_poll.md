@@ -1,4 +1,4 @@
-Read the engine's event feed: what collided with what, and what changed in the scene. Each event is `{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?}`.
+Read the engine's event feed: what collided with what, and what changed in the scene. Each event is `{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?, log_seq?, status?}`.
 
 Physics events (the default `stream`, `"physics"`):
 
@@ -16,6 +16,10 @@ Scene events, read with `stream: "scene"` (a feed of their own, with its own `cu
 - `scene_loaded`: the whole scene was replaced (a scene file loaded, a new scene, or Stop restoring the edit scene).
 - `selection_changed`: the editor selection is now `entity_a` (null: nothing).
 - `script_changed` / `shader_changed`: a Lua script or material shader was written or deleted.
+- `script_error`: `entity_a`'s script stopped on an error. `log_seq` is the `debug_log` line that says why (read it with `debug_log {since_seq: log_seq - 1, limit: 1}`).
+- `play_started` / `play_stopped`: play mode began or ended (`sim_play` / `sim_stop`, or the editor's buttons).
+- `sim_paused` / `sim_resumed`: the simulation clock paused or resumed (`debug_pause` / `debug_resume`).
+- `bt_status`: `entity_a`'s behaviour tree root changed `status` (`running`, `success`, `failure`). Only changes are reported, not every tick.
 
 Kinds of the other stream are refused. Each reply names its `stream` and `run`, an id that changes when the engine restarts (start again from cursor 0 then). To be told about scene changes instead of polling, subscribe to the `quat://` resources.
 
