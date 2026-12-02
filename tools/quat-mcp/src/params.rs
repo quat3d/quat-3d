@@ -32,6 +32,7 @@ param_groups! {
     post,
     profile,
     project,
+    query,
     scatter,
     script,
     season,

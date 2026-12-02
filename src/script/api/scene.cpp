@@ -12,6 +12,8 @@
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_query.hpp"
+#include "engine/scene/component_registry.hpp"
 #include "script/lua_vm.hpp"
 #include "script/script_api.hpp"
 
@@ -147,6 +149,27 @@ void register_scene(LuaVm& vm, ApiContext& c) {
                   const auto names = scene::component_names(**r.value, e);
                   if (std::ranges::find(names, component) != names.end()) out[i++] = ScriptEntity{e};
               }
+              return sol::object(out);
+          }));
+    // The remote scene.query language (engine/scene/scene_query.hpp); scripts
+    // get the matching entities in order, at most 10 000 per call.
+    t.set("query", bind(L, [ctx](sol::optional<sol::table> spec,
+                                 sol::this_state s) -> Result<sol::object> {
+              auto r = scene_registry(*ctx);
+              if (!r.value) return std::unexpected(r.value.error());
+              nlohmann::json json = nlohmann::json::object();
+              if (spec) {
+                  auto converted = lua_to_json(*spec, true);
+                  if (!converted.value) return fail("query: " + converted.value.error().message);
+                  json = std::move(*converted.value);
+              }
+              const scene::QueryLimits limits{.max_limit = 10'000, .default_limit = 10'000};
+              auto query = scene::parse_query(json, scene::component_registry(), limits);
+              if (!query) return fail("query: " + query.error().message);
+              const scene::QueryResult result = scene::run_query(**r.value, *query);
+              sol::table out(s.lua_state(), sol::create);
+              int i = 1;
+              for (const scene::QueryHit& hit : result.hits) out[i++] = ScriptEntity{hit.entity};
               return sol::object(out);
           }));
     t.set("spawn", bind(L, [ctx](sol::optional<sol::table> spec) -> Result<ScriptEntity> {
