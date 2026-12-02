@@ -1,0 +1,11 @@
+{
+  "order": 100,
+  "frames": 30,
+  "env": {
+    "QUAT_WINDOW_SIZE": "1600x900",
+    "QUAT_EDITOR_LAYOUT": "default"
+  },
+  "caption": "Showcase scene with the editor UI (1600x900)",
+  "editor": true,
+  "shard": 1
+}

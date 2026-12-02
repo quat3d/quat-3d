@@ -124,7 +124,8 @@ clipped ≤ 2 %, the lamp box's glow peak ≥ 245, halo ≥ 1.10, glare ≤ 40 %
 (#211 / #214); `cinematic` mean ≥ 100; `mountain-forest` and the seasons'
 ±5 % mean bands (#211); the vista-haze rows' horizon step ≤ 40 (#222). The
 `mountain-forest` snow caps (#156) are also a target region; its
-`CAPTURE_CHECKS` flag stays until #285 / #292's flags move here too.
+`--near-white` flag (the `checks` of `scripts/screenshots/mountain-forest.json`)
+stays until #285 / #292's flags move here too.
 
 **Specks (#310)**: `terrain-materials`, `vista-valley` and
 `vista-haze-sunset` have a `cloud_specks` region: the near cloud's shaded

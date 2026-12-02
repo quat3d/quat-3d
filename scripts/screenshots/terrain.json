@@ -1,0 +1,10 @@
+{
+  "order": 400,
+  "frames": 90,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_TERRAIN": "1"
+  },
+  "caption": "Showcase + GPU-generated terrain tile",
+  "shard": 1
+}

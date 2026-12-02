@@ -1,0 +1,15 @@
+{
+  "order": 1400,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_DEMO": "mountain"
+  },
+  "caption": "Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass",
+  "checks": [
+    {
+      "args": "--near-white 0.35,0.33,0.66,0.52,0.015",
+      "why": "The peaks keep their snow caps (issue #156): master's procedural splat shows ~3.5% snow-white pixels here, the regression 0.7%."
+    }
+  ]
+}
