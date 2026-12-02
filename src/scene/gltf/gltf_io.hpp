@@ -94,8 +94,10 @@ inline constexpr std::size_t k_max_extras_bytes = std::size_t{1} << 16; // per o
 
 // External buffer and image files (#363). Each local URI is resolved against
 // `base_dir` (the glTF's folder) and must lie inside `uri_root` — the project
-// root when the caller knows it, else `base_dir` itself (empty = base_dir) —
-// symlinks included (core::resolve_project_path). Absolute URIs are refused.
+// root when the caller knows it; empty = the game project holding the glTF
+// (the nearest folder at or above it with game.json), else `base_dir` —
+// symlinks included (core::resolve_project_path). Absolute URIs are refused;
+// the error names the root and how it was chosen.
 // data: URIs are decoded by the parser (bounded by the glTF file itself);
 // other schemes (http/https) stay unloaded and fail where they are read.
 // Read sizes are capped per file and per glTF.

@@ -123,6 +123,21 @@ TEST_F(GltfExternalUri, TheProjectRootWidensTheRootButNotPastIt) {
     EXPECT_ERR(parse(gltf_with(outside_rel()), project.path()));
 }
 
+TEST_F(GltfExternalUri, TheEnclosingGameProjectIsTheDefaultRoot) {
+    // Outside a project the default is the glTF's own folder, and the error
+    // says so and how to widen it.
+    auto narrow = parse(gltf_with("../../shared/shared.bin"));
+    ASSERT_ERR(narrow);
+    EXPECT_TRUE(contains(narrow.error().message, "own folder")) << narrow.error().message;
+    EXPECT_TRUE(contains(narrow.error().message, "--asset-root")) << narrow.error().message;
+    // Inside a game project (game.json above the glTF), the project is.
+    std::ofstream(project.path() / "game.json") << "{}";
+    EXPECT_OK(parse(gltf_with("../../shared/shared.bin")));
+    auto out = parse(gltf_with(outside_rel()));
+    ASSERT_ERR(out);
+    EXPECT_TRUE(contains(out.error().message, "game.json")) << out.error().message;
+}
+
 TEST_F(GltfExternalUri, SymlinksPointingOutAreRefused) {
     std::error_code ec;
     fs::create_directory_symlink(outside.path(), project.path() / "models" / "crate" / "link", ec);

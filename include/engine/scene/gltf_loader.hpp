@@ -150,8 +150,9 @@ public:
     // glTF from its confined absolute path while the keys stay the path the
     // scene file wrote, so they match the file's mesh and material keys.
     // The glTF's external buffer and image files must lie inside `uri_root`
-    // (the project root; empty = the glTF's own folder, which is what the
-    // overload above uses).
+    // (the project root). Empty — and every path-only loader of this class —
+    // means the game project holding the glTF (the nearest folder at or above
+    // it with game.json), or the glTF's own folder outside a project.
     [[nodiscard]] static std::expected<std::vector<entt::entity>, core::Error>
     instantiate(const std::filesystem::path& file, const std::string& key,
                 const std::filesystem::path& uri_root, rhi::GpuAllocator& allocator,

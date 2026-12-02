@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -25,11 +26,38 @@ namespace {
 
 namespace fs = std::filesystem;
 
+// A confinement root and how it was chosen (for the error message).
+struct Root {
+    fs::path    path;
+    std::string why;
+};
+
+// The root when the caller gives none: the game project the glTF lives in
+// (the nearest folder at or above it holding game.json, project::
+// k_game_project_file), so a pack laid out as models/x.gltf ->
+// ../Textures/x.png loads as the runtime loads it; outside a project, the
+// glTF's own folder. No looser heuristic (an `assets` folder name, the
+// working directory): a glTF in ~/assets/ must not reach ~/.ssh.
+[[nodiscard]] Root default_root(const fs::path& dir) {
+    std::error_code ec;
+    const fs::path abs = fs::absolute(dir, ec).lexically_normal();
+    if (!ec) {
+        for (fs::path p = abs; !p.empty(); p = p.parent_path()) {
+            if (fs::is_regular_file(p / "game.json", ec)) {
+                return {p, "the game project holding the glTF (its game.json)"};
+            }
+            if (p == p.parent_path()) break;
+        }
+    }
+    return {dir, "the glTF's own folder, as no game.json is above it; pass the project root "
+                 "(quat-cook --asset-root) to allow files elsewhere in a project"};
+}
+
 // Reads one confined external file into an Array source, counting its size
 // against the asset's running total.
 [[nodiscard]] std::expected<fastgltf::sources::Array, core::Error>
-read_external(const fastgltf::sources::URI& source, const fs::path& base_dir,
-              const fs::path& uri_root, const std::string& where, std::uint64_t& total) {
+read_external(const fastgltf::sources::URI& source, const fs::path& base_dir, const Root& root,
+              const std::string& where, std::uint64_t& total) {
     const std::string written(source.uri.path()); // percent-decoded by fastgltf
     const std::string what = where + " uri '" + written + "'";
     if (written.empty()) return fail(what + ": empty path");
@@ -41,10 +69,10 @@ read_external(const fastgltf::sources::URI& source, const fs::path& base_dir,
     std::error_code ec;
     const fs::path full = fs::absolute(base_dir / p, ec).lexically_normal();
     if (ec) return fail(what + ": cannot resolve (" + ec.message() + ")");
-    auto confined = core::resolve_project_path(uri_root, core::path_to_utf8(full));
+    auto confined = core::resolve_project_path(root.path, core::path_to_utf8(full));
     if (!confined) {
-        return fail(what + ": the file must lie inside '" + core::path_to_utf8(uri_root) +
-                    "' (" + confined.error().message + ")");
+        return fail(what + ": " + confined.error().message + "; the file must lie inside '" +
+                    core::path_to_utf8(root.path) + "' (" + root.why + ")");
     }
     const fs::file_status st = fs::status(confined->absolute, ec); // follows links (confined)
     if (!fs::exists(st)) return fail(what + ": no such file");
@@ -70,13 +98,15 @@ read_external(const fastgltf::sources::URI& source, const fs::path& base_dir,
 
 // Replaces `data` when it names a local file; data: URIs were decoded by the
 // parser, and other schemes (http/https) stay unloaded, as before.
+// `root_for` gives the confinement root (looked up on first use).
+template <typename RootFor>
 [[nodiscard]] std::expected<void, core::Error>
-load_source(fastgltf::DataSource& data, const fs::path& base_dir, const fs::path& uri_root,
+load_source(fastgltf::DataSource& data, const fs::path& base_dir, const RootFor& root_for,
             const std::string& where, std::uint64_t& total) {
     const auto* uri = std::get_if<fastgltf::sources::URI>(&data);
     if (uri == nullptr || !uri->uri.isLocalPath()) return {};
     if (uri->fileByteOffset != 0) return fail(where + ": file byte offsets are not supported");
-    auto loaded = read_external(*uri, base_dir, uri_root, where, total);
+    auto loaded = read_external(*uri, base_dir, root_for(), where, total);
     if (!loaded) return std::unexpected(loaded.error());
     data = std::move(*loaded);
     return {};
@@ -89,17 +119,22 @@ std::expected<void, core::Error> load_external_sources(fastgltf::Asset& asset,
                                                        const std::filesystem::path& uri_root) {
     // An empty folder is the working directory (a glTF read from memory).
     const fs::path dir = base_dir.empty() ? fs::path(".") : base_dir;
-    const fs::path& root = uri_root.empty() ? dir : uri_root;
+    // Found lazily: a glTF with no external files never walks the tree.
+    std::optional<Root> root;
+    const auto root_for = [&]() -> const Root& {
+        if (!root) root = uri_root.empty() ? default_root(dir) : Root{uri_root, "the project root"};
+        return *root;
+    };
     std::uint64_t total = 0;
     for (std::size_t i = 0; i < asset.buffers.size(); ++i) {
-        if (auto ok = load_source(asset.buffers[i].data, dir, root,
+        if (auto ok = load_source(asset.buffers[i].data, dir, root_for,
                                   "glTF buffers[" + std::to_string(i) + "]", total);
             !ok) {
             return ok;
         }
     }
     for (std::size_t i = 0; i < asset.images.size(); ++i) {
-        if (auto ok = load_source(asset.images[i].data, dir, root,
+        if (auto ok = load_source(asset.images[i].data, dir, root_for,
                                   "glTF images[" + std::to_string(i) + "]", total);
             !ok) {
             return ok;

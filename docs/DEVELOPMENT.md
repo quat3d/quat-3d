@@ -339,7 +339,7 @@ Cooked files target the engine: see the normal-map note below.
 | `--uastc-level N` / `--uastc-rdo Q` / `--zstd N` | 2 / 1.0 / 18 | UASTC effort, RDO strength (0 = off), Zstd level (0 = off) |
 | `--no-mips`, `--no-textures` | | |
 | `--no-optimize`, `--no-quantize`, `--no-compress` | | skip the mesh passes |
-| `--asset-root <dir>` | the input's folder | the buffer and image files the input names must lie in `<dir>` (pass the project root for a model that uses `../Textures/x.png`); absolute URIs and links leading out are refused (#363) |
+| `--asset-root <dir>` | the game project holding the input (nearest `game.json` above it), else the input's folder | the buffer and image files the input names must lie in `<dir>`, so `models/x.gltf` → `../Textures/x.png` cooks inside a project; outside one, pass the pack's folder. Absolute URIs and links leading out are refused, and the error names the root (#363) |
 | `--position-bits N`, `--normal-bits 8\|16` | 16, 8 | quantisation precision |
 | `--threads N` | all cores | texture encoder threads |
 | `--simplify R` / `--simplify-error E` | 1 / 0.01 | keep about R (0..1] of each primitive's triangles |
