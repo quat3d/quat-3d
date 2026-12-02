@@ -16,6 +16,7 @@ file(GLOB_RECURSE ENGINE_TEST_SOURCES CONFIGURE_DEPENDS
 add_executable(engine_tests
     test_main.cpp
     support/alloc_probe.cpp
+    support/fbx_writer.cpp # ASCII FBX fixtures (#338)
     support/gpu_context.cpp
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
@@ -190,6 +191,11 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME check_capture_guards
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_capture_test.py)
+    # Look targets (S10): the schema tests always run; the metric and bless
+    # tests need scripts/requirements-looks.txt and skip without it (CI's
+    # look-target step runs them with QUAT_LOOKS_REQUIRE_DEPS=1).
+    add_test(NAME look_targets
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/look_targets_test.py)
     # The CI screenshot rows (scripts/screenshots/*.json, #369): every row
     # file is valid and scripts/screenshot_rows.py selects as documented.
     # Discovers every tests/scripts/screenshot_rows*_test.py, so a test
@@ -218,6 +224,13 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME runtime_data_coverage_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-runtime-data.py --self-test)
+    # No commercially licensed import (#338, provenance.json "redistributable":
+    # false) and no FBX source is ever committed.
+    add_test(NAME commercial_assets_guard
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-commercial-assets.py
+                --root ${PROJECT_SOURCE_DIR})
+    add_test(NAME commercial_assets_guard_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-commercial-assets.py --self-test)
 endif()
 
 # The quat-3d icon set (#236): every generated size exists and matches the SVG

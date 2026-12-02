@@ -16,6 +16,9 @@
 //   terrain sets          every texture set a scene's terrain material names
 //                         (#187): built-in names, and project folders, which
 //                         must exist (stage.hpp stages their cooked files)
+// Files of an import whose licence forbids redistribution (#338,
+// import_licence.hpp) are collected only in runtime formats and marked;
+// their source files are left out with one warning per import.
 // Every path is confined to the project root. A scene reference that leaves
 // the project or names a missing file is an error that says which scene and
 // entity wrote it; a script literal that names nothing is only a warning
@@ -47,6 +50,9 @@ struct PackFile {
     std::string       reason; // the first thing that needed it
     // model_data only: the models (project paths) referencing it.
     std::vector<std::string> owners;
+    // False inside a non-redistributable import: a model ships only cooked;
+    // a texture or sound the game uses directly ships as it is.
+    bool redistributable = true;
 };
 
 struct PathRewrite {

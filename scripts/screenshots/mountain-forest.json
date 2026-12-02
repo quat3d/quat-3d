@@ -8,10 +8,6 @@
   "caption": "Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass",
   "checks": [
     {
-      "args": "--min-mean-luma 125.9 --max-mean-luma 139.1",
-      "why": "#211: daylight rows keep master's brightness whatever their reflectance (dark forest and foliage under a high sun): mean luma within 5 % of master 1b5927d9 (measured on #150's ea28cb15 renders, the same render code; #169's precipitation moved season-autumn 136 -> 128 and season-winter 141 -> 137). 928f4a23 darkened them 15-25 %."
-    },
-    {
       "args": "--near-white 0.35,0.33,0.66,0.52,0.015",
       "why": "The peaks keep their snow caps (issue #156): master's procedural splat shows ~3.5% snow-white pixels here, the regression 0.7%."
     }

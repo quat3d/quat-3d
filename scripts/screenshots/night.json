@@ -9,12 +9,6 @@
     "QUAT_TIME_SCALE": "0"
   },
   "caption": "World clock: Paris, 2026-12-09 23:00, moonless night (new moon below the horizon) over the mountain scene: stars, night-sky ground",
-  "checks": [
-    {
-      "args": "--min-ground-luma 2",
-      "why": "Exposure guard (issue #166): the ground is lit by the night sky, not exact black. Calibrated in tests/scripts/check_capture_test.py (keep in sync)."
-    }
-  ],
   "notes": [
     "Night sky (R22.2.1): civil twilight with the first stars and a half moon,",
     "and a moonless night (new moon below the horizon). A moonlit row comes",

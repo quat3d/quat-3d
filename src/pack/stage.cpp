@@ -17,6 +17,7 @@
 #include "engine/core/child_process.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/pack/gltf_refs.hpp"
+#include "engine/pack/import_licence.hpp"
 #include "engine/pack/digest.hpp"
 #include "engine/terrain/texture_set.hpp"
 
@@ -147,6 +148,13 @@ private:
 
     std::expected<void, core::Error> stage_file(const PackFile& f) {
         if (f.kind == FileKind::model && cooked_.contains(f.path)) return {};
+        if (f.kind == FileKind::model && !f.redistributable) {
+            // #338: a bought asset's model ships only in quat-cook's form.
+            return fail("'" + f.path +
+                        "' comes from an import licensed for use only, not redistribution: "
+                        "packages carry only its cooked form, and no quat-cook ran (install the "
+                        "engine SDK's quat-cook, pass --quat-cook, and do not pass --cook off)");
+        }
         if (f.kind == FileKind::model_data && !f.owners.empty() &&
             std::all_of(f.owners.begin(), f.owners.end(),
                         [&](const std::string& m) { return cooked_.contains(m); })) {
@@ -246,6 +254,14 @@ private:
             }
         }
         std::error_code ec;
+        // A set inside an import licensed for use only (#338): its cooked
+        // textures ship, its records (provenance.json with the proof of
+        // purchase, LICENSE.md) never do.
+        if (const auto import = ImportLicences(o_.project_root).restricted_import(use.name + "/x")) {
+            log("warning: terrain set " + use.name + " is part of '" + *import + "', licensed for use "
+                "only, not redistribution: its records (LICENSE.md, provenance.json) are not shipped");
+            return {};
+        }
         for (const char* f : {"LICENSE.md", "provenance.json"}) {
             if (!fs::is_regular_file(from / f, ec)) continue;
             if (auto ok = stage_set_file(from / f, use.name + "/" + f, false); !ok) return ok;

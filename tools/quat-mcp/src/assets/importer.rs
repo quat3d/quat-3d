@@ -8,15 +8,16 @@ use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use super::archive::Limits;
+use super::fbx::{self, FbxConverter};
 use super::http::Http;
-use super::import::{self, ImportError, ImportOptions, ImportReport, Plan, Resolved};
+use super::import::{self, ImportError, ImportOptions, ImportReport, Origin, Plan, Resolved};
 use super::sources::{self, Ctx, Keys, Request};
 
 /// How long a previewed plan can be imported.
@@ -36,6 +37,8 @@ pub struct ImportConfig {
     /// Directories local files may come from.
     pub local_roots: Vec<PathBuf>,
     pub keys: Keys,
+    /// Converts FBX files (#338): `quat-cook`, when found.
+    pub fbx: Option<Arc<dyn FbxConverter>>,
 }
 
 /// A `preview` request.
@@ -129,7 +132,16 @@ impl<H: Http> Importer<H> {
         };
         let resolved = sources::resolve(&ctx, &request).await?;
         let dest = import::destination(args.dest.as_deref(), &resolved)?;
-        let details = import::plan(&resolved, &dest);
+        let mut details = import::plan(&resolved, &dest);
+        // A local file is read now to list its FBX models (#338); downloads
+        // are only examined at import.
+        for item in &resolved.items {
+            if let Origin::File(path) = &item.origin
+                && let Some(p) = fbx::preview(path, self.config.fbx.as_ref()).await?
+            {
+                details.fbx = Some(p);
+            }
+        }
         let target = self.config.project_root.join(&dest);
         // Refused before anyone is asked; `run` checks again.
         match import::check_target(&target, &dest, args.overwrite) {
@@ -189,6 +201,7 @@ impl<H: Http> Importer<H> {
             limits: self.config.limits,
             overwrite: kept.overwrite,
             local_roots: self.config.local_roots.clone(),
+            fbx: self.config.fbx.clone(),
         };
         import::run(
             &self.http,
@@ -273,6 +286,7 @@ mod tests {
                 limits: Limits::default(),
                 local_roots: local,
                 keys: Keys::default(),
+                fbx: None,
             },
         )
     }

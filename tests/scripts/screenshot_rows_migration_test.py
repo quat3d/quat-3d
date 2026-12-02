@@ -2,7 +2,7 @@
 """Migration proof for #369: the one-file-per-row screenshot table
 (scripts/screenshots/*.json, read by scripts/screenshot_rows.py) reproduces
 the central table scripts/ci-screenshots.sh held before, byte for byte
-(fixtures/screenshot_rows_legacy.py, frozen at master 2a527bd6): every row
+(fixtures/screenshot_rows_legacy.py, frozen at master eba17d10): every row
 string (name, frames, environment with SCENE_TIMEOUT, caption, asset
 manifest) in the same order, every scene's check_capture.py arguments, the
 shard each row renders in and the HDRIs fetched.
@@ -13,7 +13,6 @@ or changes a row deletes this file and fixtures/screenshot_rows_legacy.py
 would bring back the central list #369 removed.
 """
 
-import fnmatch
 import os
 import sys
 import unittest
@@ -28,10 +27,6 @@ import screenshot_rows_legacy as legacy  # noqa: E402
 def legacy_checks(name):
     """The check_capture.py words the old loop built for scene `name`."""
     args = ["--editor"] if "editor" in name else []
-    for pattern, words in legacy.CASE_CHECKS:
-        if fnmatch.fnmatchcase(name, pattern):
-            args += words.split()
-            break
     return args + legacy.CAPTURE_CHECKS.get(name, "").split()
 
 

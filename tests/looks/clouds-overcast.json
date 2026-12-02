@@ -1,0 +1,53 @@
+{
+  "scene": "clouds-overcast",
+  "note": "Stratocumulus deck with blue gaps.",
+  "reference": {
+    "run": "runs/master/daa7bfbe",
+    "sha256": "780fdbba9379acb2eb9ac2ddb6666e8b3036184a898484e0c8bea06ec4ed6695",
+    "flip_mean": {"max": 0.015},
+    "flip_p99": {"max": 0.12}
+  },
+  "global": {
+    "mean_luma": {"value": 139.08, "tol": 4.17},
+    "median_luma": {"value": 127.57, "tol": 3.83},
+    "p5_luma": {"value": 74.14, "tol": 2.4},
+    "p95_luma": {"value": 224.0, "tol": 6.72},
+    "clipped": {"value": 0.0, "tol": 0.006},
+    "crushed": {"value": 0.0, "tol": 0.006},
+    "contrast": {"value": 0.1903, "tol": 0.0114},
+    "chroma": {"value": 16.12, "tol": 0.966},
+    "noise": {"value": 2.6725, "tol": 0.401}
+  },
+  "regions": {
+    "clouds": {
+      "rect": [0.0, 0.22, 0.45, 0.38],
+      "mean_luma": {"value": 207.98, "tol": 8.32},
+      "chroma": {"value": 5.4538, "tol": 1.5},
+      "colour": {"lab": [83.44, -0.17, -5.24], "max_delta_e": 4.0}
+    },
+    "gap": {
+      "rect": [0.45, 0.0, 0.55, 0.1],
+      "mean_luma": {"value": 100.62, "tol": 4.02},
+      "chroma": {"value": 35.68, "tol": 3.57},
+      "colour": {"lab": [44.16, 3.21, -35.53], "max_delta_e": 3.0},
+      "hue": {"min": 260, "max": 290}
+    },
+    "ground": {
+      "rect": [0, 0.8, 1, 1],
+      "mean_luma": {"value": 86.6, "tol": 3.46},
+      "chroma": {"value": 18.83, "tol": 1.88},
+      "colour": {"lab": [36.96, -8.25, 16.78], "max_delta_e": 3.0},
+      "hue": {"min": 100, "max": 130}
+    }
+  },
+  "relations": [
+    {
+      "a": "clouds",
+      "b": "gap",
+      "metric": "lab_l",
+      "op": ">=",
+      "by": 25,
+      "note": "the deck is far lighter than the blue gaps (39 L* on master)"
+    }
+  ]
+}

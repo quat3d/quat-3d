@@ -10,12 +10,6 @@
     "QUAT_TIME_SCALE": "0"
   },
   "caption": "Aerial perspective: open ranges receding into blue haze at midday under a cumulus deck 1 km above the camera, valley mist",
-  "checks": [
-    {
-      "args": "--max-horizon-step 40",
-      "why": "Issue #222: no band over the distant horizon (fog or a ground term composited over it); the sky's own brightening toward the horizon is smooth. Calibrated in tests/scripts/check_capture_test.py."
-    }
-  ],
   "notes": [
     "R27.4: aerial perspective and height fog over a 40 km range from 2.8 km",
     "up (assets/scenes/vista_haze.json; R27.1's vista scene replaces it), at",

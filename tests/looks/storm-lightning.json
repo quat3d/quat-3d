@@ -1,0 +1,20 @@
+{
+  "scene": "storm-lightning",
+  "reference": {
+    "run": "runs/master/61f907a3",
+    "sha256": "ff99434df97c8e2477a6e7092f308fc3fe60e3e12df816ea03daab5c47a6f4e1",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 141.63, "tol": 7.11},
+    "median_luma": {"value": 133.74, "tol": 6.55},
+    "p5_luma": {"value": 68.24, "tol": 4.0},
+    "p95_luma": {"value": 216.51, "tol": 10.9},
+    "clipped": {"value": 0.0032, "tol": 0.01},
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.1896, "tol": 0.0187},
+    "chroma": {"value": 11.21, "tol": 1.5},
+    "noise": {"value": 3.7722, "tol": 0.975}
+  }
+}

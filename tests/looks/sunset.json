@@ -1,0 +1,20 @@
+{
+  "scene": "sunset",
+  "reference": {
+    "run": "runs/master/daa7bfbe",
+    "sha256": "41c71aab376b6e5094007482ef89e6a8294b0be6db016714230cc8f3178ab1d2",
+    "flip_mean": {"max": 0.03},
+    "flip_p99": {"max": 0.25}
+  },
+  "global": {
+    "mean_luma": {"value": 124.34, "tol": 6.22},
+    "median_luma": {"value": 110.28, "tol": 5.51},
+    "p5_luma": {"value": 94.97, "tol": 4.75},
+    "p95_luma": {"value": 231.16, "tol": 11.6},
+    "clipped": {"value": 0.0001, "tol": 0.01},
+    "crushed": {"value": 0.0, "tol": 0.01},
+    "contrast": {"value": 0.1596, "tol": 0.016},
+    "chroma": {"value": 17.09, "tol": 1.71},
+    "noise": {"value": 1.8365, "tol": 0.5}
+  }
+}

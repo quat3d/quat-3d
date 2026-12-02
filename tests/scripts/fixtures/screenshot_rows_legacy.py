@@ -1,7 +1,7 @@
 """The CI screenshot table as scripts/ci-screenshots.sh held it before the
-one-file-per-row layout (#369), frozen at master 2a527bd6: SCENE_TABLE,
-CAPTURE_CHECKS, the per-scene `case` checks, the editor rule, SHARD_SCENES
-and HDRIS, copied verbatim. screenshot_rows_migration_test.py proves the
+one-file-per-row layout (#369), frozen at master eba17d10 (after #322 moved
+the per-scene `case` checks into look targets): SCENE_TABLE, CAPTURE_CHECKS,
+the editor rule, SHARD_SCENES and HDRIS, copied verbatim. screenshot_rows_migration_test.py proves the
 row files reproduce it. Do not edit; delete it with that test (see there).
 """
 # flake8: noqa: E501  (the rows are copied verbatim)
@@ -55,21 +55,6 @@ CAPTURE_CHECKS = {
     "follow-wall": "--min-ground-luma 40",
     "season-spring": "--standing-water 0.0,0.80,0.36,0.98,0.25",
 }
-
-# The `case "$name" in` block, in its order (fnmatch patterns).
-CASE_CHECKS = [
-    ("night", "--min-ground-luma 2"),
-    ("twilight", "--max-ground-luma 120 --max-clipped 0.02"
-                 " --glow-box 0.156,0.361,0.375,0.694 --min-glow-peak 245"
-                 " --min-halo 1.10 --max-glare 0.40"),
-    ("cinematic", "--min-mean-luma 100"),
-    ("mountain-forest", "--min-mean-luma 125.9 --max-mean-luma 139.1"),
-    ("season-spring", "--min-mean-luma 131.8 --max-mean-luma 145.7"),
-    ("season-summer", "--min-mean-luma 125.6 --max-mean-luma 138.8"),
-    ("season-autumn", "--min-mean-luma 121.3 --max-mean-luma 134.1"),
-    ("season-winter", "--min-mean-luma 130.3 --max-mean-luma 144.0"),
-    ("vista-haze-*", "--max-horizon-step 40"),
-]
 
 HDRIS = ["kloofendal_48d_partly_cloudy 2k"]
 

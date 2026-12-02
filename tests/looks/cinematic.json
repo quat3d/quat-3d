@@ -1,0 +1,74 @@
+{
+  "scene": "cinematic",
+  "note": "Back-lit golden-hour hero shot (#142, #211): bright sun through the trunks, dark green foreground, warm light.",
+  "reference": {
+    "run": "runs/master/daa7bfbe",
+    "sha256": "eccd75d6e01a44b86df648edfb4725402dc795311f0c3b3a7695c265326fcdb0",
+    "flip_mean": {"max": 0.015},
+    "flip_p99": {"max": 0.12}
+  },
+  "global": {
+    "mean_luma": {
+      "value": 115.87,
+      "tol": 3.47,
+      "min": 100,
+      "note": "#142 / #211: an EV-driven dusk curve crushed it to 90 (master 115.9)"
+    },
+    "median_luma": {"value": 87.64, "tol": 2.63},
+    "p5_luma": {"value": 21.57, "tol": 2.4},
+    "p95_luma": {"value": 245.64, "tol": 7.38},
+    "clipped": {"value": 0.0225, "tol": 0.006},
+    "crushed": {"value": 0.0036, "tol": 0.006},
+    "contrast": {"value": 0.2976, "tol": 0.0179},
+    "chroma": {"value": 13.56, "tol": 0.9},
+    "noise": {"value": 13.28, "tol": 1.99}
+  },
+  "regions": {
+    "sun": {
+      "rect": [0.0, 0.3, 0.2, 0.55],
+      "note": "the low sun glowing through the trunks",
+      "mean_luma": {"value": 203.7, "tol": 8.15},
+      "chroma": {"value": 7.9022, "tol": 1.5},
+      "colour": {"lab": [81.65, -0.23, 7.86], "max_delta_e": 3.0}
+    },
+    "sky": {
+      "rect": [0.62, 0.1, 0.72, 0.22],
+      "mean_luma": {"value": 123.92, "tol": 4.96},
+      "chroma": {"value": 8.5286, "tol": 1.5},
+      "colour": {"lab": [50.65, -4.62, 0.24], "max_delta_e": 4.0}
+    },
+    "treeline": {
+      "rect": [0.25, 0.25, 0.6, 0.5],
+      "mean_luma": {"value": 188.75, "tol": 7.55},
+      "chroma": {"value": 5.6036, "tol": 1.5},
+      "colour": {"lab": [75.82, -2.24, 2.76], "max_delta_e": 4.0}
+    },
+    "foreground": {
+      "rect": [0.0, 0.7, 1.0, 1.0],
+      "note": "grass and ferns in shade",
+      "mean_luma": {"value": 50.2, "tol": 2.01},
+      "chroma": {"value": 18.69, "tol": 1.87},
+      "colour": {"lab": [20.91, -8.52, 15.63], "max_delta_e": 3.0},
+      "hue": {"min": 100, "max": 140}
+    }
+  },
+  "relations": [
+    {
+      "a": "sun",
+      "b": "foreground",
+      "metric": "mean_luma",
+      "op": ">=",
+      "by": 100,
+      "note": "back-lit: the sun region far above the shaded foreground (153 levels on master)"
+    },
+    {"a": "treeline", "b": "foreground", "metric": "mean_luma", "op": ">=", "by": 80},
+    {
+      "a": "sun",
+      "b": "sky",
+      "metric": "lab_b",
+      "op": ">=",
+      "by": 4,
+      "note": "golden hour: the sun glow is warmer than the open sky (7.7 on master)"
+    }
+  ]
+}

@@ -172,8 +172,11 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
     # scripts/check_capture.py: no exact-black block (a NaN/Inf spreading
     # through the HDR chain) and, for editor scenes, the editor UI really
     # drawn (not blank, uniform or a 3D view without ImGui).
-    # Then the row's own checks (exposure guards, snow caps, horizon bands,
-    # ...; each with its reason in scripts/screenshots/<scene>.json).
+    # Then the row's legacy per-scene flags ("checks" in
+    # scripts/screenshots/<scene>.json, each with its reason). Per-scene look
+    # checks (exposure, glow, horizon bands) are look targets:
+    # tests/looks/<scene>.json, run over the merged shards by
+    # scripts/ci-look-targets.sh (ROADMAP S10).
     # shellcheck disable=SC2206 # the checks are option words
     check_args=($row_checks)
     if ! python3 "$ROOT/scripts/check_capture.py" --print-mean "${check_args[@]}" "$ppm" \

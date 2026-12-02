@@ -34,7 +34,9 @@ name, which the published renders and look targets key on):
            not failed, when its assets were not fetched.
   editor   bool: an editor-UI capture (checked with --editor, never
            downscaled).
-  checks   list of {"args": "<check_capture.py options>", "why": "..."}.
+  checks   list of {"args": "<check_capture.py options>", "why": "..."}:
+           the legacy per-scene flags. New per-scene checks go in the
+           scene's look target, tests/looks/<scene>.json (ROADMAP S10).
   shard    int >= 1: CI shard K < N that renders the row (SHARD=K/N; N is the
            largest shard named plus one). Rows without one go to the last.
   hdris    list of "<id> <resolution>" for scripts/fetch-hdri.sh.
