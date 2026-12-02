@@ -14,7 +14,6 @@
 #include <array>
 #include <cctype>
 #include <filesystem>
-#include <regex>
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -34,18 +33,39 @@ constexpr std::array<std::string_view, 7> k_banned_identifiers = {
 // Qualified names that may not appear (followed by a non-identifier).
 constexpr std::array<std::string_view, 4> k_banned_qualified = {"std::hash", "std::sort", "std::ranges::sort",
                                                                 "qsort"};
-// An ordered container keyed by a pointer: std::map<T*, ...>, std::set<T*>, ...
-const std::regex& pointer_keyed() {
-    static const std::regex re(R"((^|[^A-Za-z0-9_])(map|set|multimap|multiset|flat_map|flat_set)\s*<\s*[^,<>]*\*)");
-    return re;
+// Ordered containers whose first template argument (the key) must not be a
+// pointer: std::map<T*, ...>, std::set<T*>, ...
+constexpr std::array<std::string_view, 6> k_ordered_containers = {"map",      "set",      "multimap",
+                                                                  "multiset", "flat_map", "flat_set"};
+
+bool identifier_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; }
+
+// True when `code` names an ordered container whose key type holds a '*'.
+bool pointer_keyed(std::string_view code) {
+    for (const std::string_view name : k_ordered_containers) {
+        for (std::size_t at = code.find(name); at != std::string_view::npos; at = code.find(name, at + 1)) {
+            if (at > 0 && identifier_char(code[at - 1])) continue;
+            std::size_t i = at + name.size();
+            while (i < code.size() && (code[i] == ' ' || code[i] == '\t')) ++i;
+            if (i >= code.size() || code[i] != '<') continue;
+            int depth = 0;
+            for (++i; i < code.size(); ++i) {
+                const char c = code[i];
+                if (c == '<') ++depth;
+                if (c == '>' && depth-- == 0) break;
+                if (c == ',' && depth == 0) break;
+                if (c == '*' && depth == 0) return true;
+            }
+        }
+    }
+    return false;
 }
+
 // Headers that may not be included.
 constexpr std::array<std::string_view, 5> k_banned_headers = {"<cmath>", "<math.h>", "<random>", "<unordered_map>",
                                                               "<unordered_set>"};
 // Files allowed to convert to and from floating point.
 constexpr std::array<std::string_view, 2> k_allowed = {"convert.hpp", "convert.cpp"};
-
-bool identifier_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; }
 
 // The code of a line without comments and the contents of string and
 // character literals; `in_block` carries a /* comment across lines.
@@ -113,7 +133,7 @@ std::vector<std::string> violations_in(std::string_view label, std::string_view 
                 out.push_back(std::string(label) + ":" + std::to_string(n) + ": " + std::string(name));
             }
         }
-        if (std::regex_search(code, pointer_keyed())) {
+        if (pointer_keyed(code)) {
             out.push_back(std::string(label) + ":" + std::to_string(n) + ": container ordered by pointer");
         }
         if (code.find("#include") != std::string::npos) {
