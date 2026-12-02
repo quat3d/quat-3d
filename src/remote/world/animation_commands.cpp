@@ -2,6 +2,7 @@
 // A14.1, issue #333): every joint's transform, as the animation system last
 // posed it, in world space or relative to its parent joint.
 
+#define GLM_ENABLE_EXPERIMENTAL // glm/gtx/euler_angles.hpp
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
