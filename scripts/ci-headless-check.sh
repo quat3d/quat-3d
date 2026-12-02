@@ -6,7 +6,11 @@
 # surface, an offscreen ring of images), and requires byte-identical frames
 # (scripts/compare_ppm.py with no tolerance).
 #
-#   scripts/ci-headless-check.sh GAME_BINARY WINDOWED_DIR OUT_DIR SCENE...
+#   scripts/ci-headless-check.sh GAME_BINARY WINDOWED_DIR OUT_DIR SCENE[:ROWS]...
+#
+# ROWS leaves the bottom ROWS rows out: an editor scene's status bar prints
+# the measured frame time, which differs between any two runs (windowed or
+# not); everything above it must still match exactly.
 #
 # Scenes outside this runner's SHARD are skipped (each shard checks the ones
 # it rendered). A scene whose windowed capture is missing is reported as a
@@ -26,7 +30,13 @@ shift 3
 all=$(env -u SHARD "$ROOT/scripts/ci-screenshots.sh" --list) || exit 2
 mine=$("$ROOT/scripts/ci-screenshots.sh" --list) || exit 2
 scenes=""
-for scene in "$@"; do
+declare -A ignore_rows=()
+for arg in "$@"; do
+  scene=${arg%%:*}
+  rows=0
+  [ "$scene" != "$arg" ] && rows=${arg#*:}
+  case "$rows" in ''|*[!0-9]*) echo "::error title=Headless check::$arg: ROWS must be a number"; exit 2 ;; esac
+  ignore_rows[$scene]=$rows
   if ! grep -qxF "$scene" <<<"$all"; then
     echo "::error title=Headless check::$scene is not a scene of scripts/ci-screenshots.sh"
     exit 1
@@ -54,7 +64,8 @@ for scene in $scenes; do
     status=1
     continue
   fi
-  if ! result=$(python3 "$ROOT/scripts/compare_ppm.py" "$WINDOWED/$scene.ppm" "$OUT/$scene.ppm"); then
+  if ! result=$(python3 "$ROOT/scripts/compare_ppm.py" "$WINDOWED/$scene.ppm" "$OUT/$scene.ppm" \
+                 --ignore-bottom "${ignore_rows[$scene]}"); then
     echo "::error title=Headless frame differs::$scene: $result"
     status=1
   else

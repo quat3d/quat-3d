@@ -350,6 +350,20 @@ TEST(GpuOffscreenPresent, RendersFramesAndReadsBackTheLast) {
     } else {
         EXPECT_TRUE(target->unorm_image_views().empty());
     }
+    // QUAT_NO_MUTABLE_SWAPCHAIN=1's counterpart: no UNORM views.
+    auto plain = OffscreenPresentTarget::create(g->device, g->allocator, {32, 32},
+                                                {.image_count = k_slots, .mutable_format = false});
+    ASSERT_OK(plain);
+    EXPECT_FALSE(plain->mutable_format());
+    EXPECT_TRUE(plain->unorm_image_views().empty());
+    // A format nothing can render to is refused, not silently replaced.
+    EXPECT_ERR(OffscreenPresentTarget::create(g->device, g->allocator, {32, 32},
+                                              {.format = VK_FORMAT_D32_SFLOAT}));
+    // A 0x0 request: no images yet, but a format (as a minimised window).
+    auto empty = OffscreenPresentTarget::create(g->device, g->allocator, {0, 0}, {});
+    ASSERT_OK(empty);
+    EXPECT_FALSE(empty->ready());
+    EXPECT_NE(empty->format(), VK_FORMAT_UNDEFINED);
 
     constexpr std::uint32_t k_frames = 7;
     {
@@ -504,8 +518,12 @@ TEST(GpuOffscreenPresent, ResolutionChangeRebuildsTheRing) {
 // The windowed path and the headless path render the same frames into
 // byte-identical images: a real Swapchain (on lavapipe's
 // VK_EXT_headless_surface, standing in for a window) and an
-// OffscreenPresentTarget on the same device, same frames, same readback.
-// They also agree on format, extent and whether the UI gets UNORM views.
+// OffscreenPresentTarget on the same device in the window's format, same
+// frames, same readback. They also agree on whether the UI gets UNORM views.
+// (Lavapipe's headless surface offers only R8G8B8A8_UNORM, unlike its X11
+// surfaces' B8G8R8A8_SRGB, so the format is the window's, not the default
+// choice; CI's headless check compares the default against a real Xvfb
+// window.)
 TEST(GpuOffscreenPresent, MatchesTheWindowSwapchainByteForByte) {
     QUAT_REQUIRE_GPU(g);
     if (!headless_surface_available()) {
@@ -531,11 +549,10 @@ TEST(GpuOffscreenPresent, MatchesTheWindowSwapchainByteForByte) {
     if (!same(window->extent(), k_extent)) {
         GTEST_SKIP() << "this driver's headless surface dictates its own extent";
     }
-    auto offscreen = OffscreenPresentTarget::create(*device, *allocator, k_extent,
-                                                    {.image_count = k_slots});
+    auto offscreen = OffscreenPresentTarget::create(
+        *device, *allocator, k_extent, {.image_count = k_slots, .format = window->format()});
     ASSERT_OK(offscreen);
-    EXPECT_EQ(offscreen->format(), window->format())
-        << "the headless target must render in the window's format for identical captures";
+    EXPECT_EQ(offscreen->format(), window->format());
     EXPECT_EQ(offscreen->unorm_image_views().empty(), window->unorm_image_views().empty())
         << "the editor UI must take the same blend path in both modes";
 

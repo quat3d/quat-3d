@@ -7,10 +7,17 @@ with the same build must give the same image. Reports how many pixels differ
 difference. Exits 0 when the images match within the tolerance, 1 when they
 do not, 2 on unreadable input. Standard library only.
 
+Also used by the headless check (scripts/ci-headless-check.sh, ROADMAP
+S11.3): a headless frame must equal the windowed one.
+
 Usage: compare_ppm.py A.ppm B.ppm [--max-diff N] [--max-pixels N] [--level N]
-  --max-diff   largest channel difference allowed (default 0: bit-identical)
-  --max-pixels pixels allowed to differ at all (default 0)
-  --level      threshold of the "differ by more than" count (default 24)
+                      [--ignore-bottom ROWS]
+  --max-diff      largest channel difference allowed (default 0: bit-identical)
+  --max-pixels    pixels allowed to differ at all (default 0)
+  --level         threshold of the "differ by more than" count (default 24)
+  --ignore-bottom leave the bottom ROWS rows out of the comparison (the
+                  editor's status bar, which prints the measured frame time
+                  and so differs between any two runs)
 """
 
 import argparse
@@ -42,7 +49,11 @@ def main():
     parser.add_argument("--max-diff", type=int, default=0)
     parser.add_argument("--max-pixels", type=int, default=0)
     parser.add_argument("--level", type=int, default=24)
+    parser.add_argument("--ignore-bottom", type=int, default=0)
     args = parser.parse_args()
+    if args.ignore_bottom < 0:
+        print("compare_ppm: --ignore-bottom must be >= 0", file=sys.stderr)
+        return 2
     try:
         wa, ha, pa = read_ppm(args.a)
         wb, hb, pb = read_ppm(args.b)
@@ -52,13 +63,16 @@ def main():
     if (wa, ha) != (wb, hb):
         print(f"compare_ppm: size differs: {wa}x{ha} vs {wb}x{hb}")
         return 1
+    kept = max(0, ha - args.ignore_bottom)
+    pa, pb = pa[: wa * kept * 3], pb[: wb * kept * 3]
+    note = f", bottom {ha - kept} rows ignored" if kept < ha else ""
     if pa == pb:
-        print(f"compare_ppm: identical ({wa}x{ha})")
+        print(f"compare_ppm: identical ({wa}x{ha}{note})")
         return 0
     differing, over, peak = compare(pa, pb, args.level)
     print(
-        f"compare_ppm: {differing} of {wa * ha} pixels differ, {over} by more than "
-        f"{args.level} levels, max difference {peak}"
+        f"compare_ppm: {differing} of {wa * kept} pixels differ, {over} by more than "
+        f"{args.level} levels, max difference {peak}{note}"
     )
     return 0 if peak <= args.max_diff and differing <= args.max_pixels else 1
 

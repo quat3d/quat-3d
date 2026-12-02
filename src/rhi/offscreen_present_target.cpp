@@ -69,7 +69,14 @@ OffscreenPresentTarget::create(const Device& device, GpuAllocator& allocator,
     target.device_ = &device;
     target.allocator_ = &allocator;
     target.options_ = options;
-    target.format_ = choose_offscreen_present_format(device.physical_device());
+    target.format_ = options.format != VK_FORMAT_UNDEFINED
+                         ? options.format
+                         : choose_offscreen_present_format(device.physical_device());
+    if (!renders_and_copies(device.physical_device(), target.format_)) {
+        return fail(std::format("offscreen present target: format {} cannot be rendered to, "
+                                "blended and copied",
+                                static_cast<int>(target.format_)));
+    }
     auto built = target.build(window_extent);
     if (!built) return std::unexpected(built.error());
     return target;

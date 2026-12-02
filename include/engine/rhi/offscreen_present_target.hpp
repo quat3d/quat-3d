@@ -55,6 +55,11 @@ public:
         // swapchain with VK_KHR_swapchain_mutable_format); false behaves as a
         // driver without it (QUAT_NO_MUTABLE_SWAPCHAIN=1).
         bool mutable_format = true;
+        // The colour format; VK_FORMAT_UNDEFINED chooses one
+        // (choose_offscreen_present_format). Set it to render in a known
+        // window's format (a comparison with that window's swapchain). It
+        // must support colour attachment, blending and transfers.
+        VkFormat format = VK_FORMAT_UNDEFINED;
     };
 
     // Builds the ring at `window_extent` (the window's or the requested

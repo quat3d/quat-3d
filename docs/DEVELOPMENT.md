@@ -1059,7 +1059,9 @@ fails.
 On lavapipe, headless frames are **byte-identical** to the windowed ones
 under Xvfb. CI checks this on every run: the `Headless check` step of the
 screenshot job (`scripts/ci-headless-check.sh`) renders `editor-inspector`
-and `noon` again with `HEADLESS=1` and compares the PPMs with no tolerance.
+and `noon` again with `HEADLESS=1` and compares the PPMs with no tolerance,
+except the editor's status bar (the bottom 32 rows), whose measured frame
+time differs between any two runs, windowed or not.
 `tests/rhi/offscreen_present_target_test.cpp` covers the target itself: N
 frames read back, a resolution change, and the same frames through a real
 `Swapchain` on `VK_EXT_headless_surface`, byte for byte.
