@@ -286,7 +286,7 @@ struct Frame {
 
 [[nodiscard]] std::expected<Frame, Error>
 render(quat::test::GpuContext& g, Rig& rig, float scale, bool with_height,
-       glm::vec3 to_sun = glm::vec3(0.3F, 0.5F, 0.8F)) {
+       glm::vec3 to_sun = glm::vec3(0.3F, 0.5F, 0.8F), bool relief_enabled = true) {
     asset::PbrMaterialParams params;
     params.base_color_factor = {0.6F, 0.5F, 0.4F, 1.0F};
     params.metallic_factor = 0.0F;
@@ -302,6 +302,7 @@ render(quat::test::GpuContext& g, Rig& rig, float scale, bool with_height,
     auto pass = r::MeshPass::create(g.device, g.allocator, g.cache, g.transfer, g.shader_dir);
     if (!pass) return std::unexpected(pass.error());
     pass->set_sun(to_sun);
+    pass->set_relief(relief_enabled);
 
     rhi::TransientImagePool pool(g.device, g.allocator);
     rhi::RenderGraph graph(pool);
@@ -437,6 +438,28 @@ TEST(GpuParallax, WithoutReliefTheQuadDrawsFlat) {
     for (const glm::ivec4& m : plain->material) {
         if (m.a != 0) ASSERT_EQ(m.a, 255);
     }
+}
+
+// The parallax.enabled render setting off: a relief material draws exactly
+// the flat quad (the plain pipeline: depth, velocity and alpha 1).
+TEST(GpuParallax, ReliefSettingOffDrawsFlat) {
+    QUAT_REQUIRE_GPU(g);
+    Rig rig;
+    make_rig(*g, rig);
+    ASSERT_OK(rig.quad);
+    auto plain = render(*g, rig, 0.0F, false);
+    ASSERT_OK(plain);
+    auto off = render(*g, rig, k_scale, true, glm::vec3(-1.0F, 0.0F, 0.25F), false);
+    ASSERT_OK(off);
+    EXPECT_EQ(off->depth, plain->depth);
+    EXPECT_EQ(off->velocity, plain->velocity);
+    for (const glm::ivec4& m : off->material) {
+        if (m.a != 0) ASSERT_EQ(m.a, 255);
+    }
+    // The same material with the setting on draws its relief.
+    auto on = render(*g, rig, k_scale, true, glm::vec3(-1.0F, 0.0F, 0.25F), true);
+    ASSERT_OK(on);
+    EXPECT_NE(on->depth, plain->depth);
 }
 
 // The self-shadow rides in the material target's alpha (0.5 + 0.5 x

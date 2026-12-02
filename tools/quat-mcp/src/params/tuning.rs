@@ -52,6 +52,7 @@ pub enum SettingsGroup {
     Ao,
     #[serde(rename = "contact_shadows")]
     ContactShadows,
+    Parallax,
     Ibl,
     Environment,
     Ssr,
@@ -336,6 +337,15 @@ pub struct ContactShadowParams {
     pub intensity: Option<f64>,
 }
 
+/// The `parallax` group: parallax occlusion relief (ROADMAP R28).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ParallaxParams {
+    /// Height-map relief on materials that have one (default true); false draws them flat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IblParams {
@@ -423,6 +433,9 @@ pub struct RenderSettingsSetParams {
     /// Screen-space contact shadows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_shadows: Option<ContactShadowParams>,
+    /// Parallax occlusion relief of materials with a height map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallax: Option<ParallaxParams>,
     /// Image-based (sky) ambient light and reflections.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ibl: Option<IblParams>,
@@ -482,6 +495,7 @@ impl RenderSettingsSetParams {
             && self.lod.is_none()
             && self.ao.is_none()
             && self.contact_shadows.is_none()
+            && self.parallax.is_none()
             && self.ibl.is_none()
             && self.environment.is_none()
             && self.ssr.is_none()
@@ -643,6 +657,16 @@ mod tests {
         assert_eq!(group, SettingsGroup::ContactShadows);
         assert!(!p.is_empty());
         assert!(RenderSettingsSetParams::default().is_empty());
+    }
+
+    #[test]
+    fn parallax_group_carries_enabled() {
+        let p: RenderSettingsSetParams =
+            serde_json::from_value(json!({"parallax": {"enabled": false}})).unwrap();
+        assert!(!p.is_empty());
+        assert_eq!(serde_json::to_value(&p).unwrap(), json!({"parallax": {"enabled": false}}));
+        let group: SettingsGroup = serde_json::from_value(json!("parallax")).unwrap();
+        assert_eq!(group, SettingsGroup::Parallax);
     }
 
     #[test]

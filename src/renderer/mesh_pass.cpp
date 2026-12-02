@@ -443,7 +443,7 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
         } else {
             // The built-in program (also for a material shader not compiled
             // yet, which then draws flat).
-            const bool parallax = variant.parallax && variant.module.empty();
+            const bool parallax = relief_ && variant.parallax && variant.module.empty();
             auto pipeline = builtin_pipeline(GBufferVariant{{}, variant.alpha, false, parallax});
             if (!pipeline) return std::unexpected(pipeline.error());
             fd.pipeline = *pipeline;

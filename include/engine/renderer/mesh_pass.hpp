@@ -236,6 +236,9 @@ public:
     // The sun relief self-shadows toward (parallax occlusion, R28): the unit
     // direction toward it, or nullopt (no sun: no relief self-shadow).
     void set_sun(std::optional<glm::vec3> to_sun) { sun_ = to_sun; }
+    // Whether relief materials draw their relief (render setting
+    // parallax.enabled, R28); off: they draw flat, on the plain pipelines.
+    void set_relief(bool enabled) { relief_ = enabled; }
     [[nodiscard]] float material_time() const;
 
     // This frame's camera cull (tests and tools read its outputs back).
@@ -290,6 +293,7 @@ private:
     std::optional<float>                  fixed_time_;
     std::optional<float>                  season_phase_;
     std::optional<glm::vec3>              sun_;
+    bool                                  relief_ = true;
     rhi::PipelineCache*                   cache_ = nullptr; // non-owning: relief variants
     std::string                           shader_dir_;
 

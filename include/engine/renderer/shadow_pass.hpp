@@ -229,6 +229,9 @@ public:
     // The scene's year phase for seasonal foliage casters (R25.2), the same
     // the GBuffer draws with; nullopt: no season (full foliage).
     void set_season_phase(std::optional<float> phase) { season_phase_ = phase; }
+    // Whether relief materials cast their relief (render setting
+    // parallax.enabled, R28, as MeshPass::set_relief); off: they cast flat.
+    void set_relief(bool enabled) { relief_ = enabled; }
 
     // Declares cascade fitting and the cascade rendering into `graph`.
     // `hiz` (may be null) supplies the depth bounds for GPU fitting. Returns
@@ -358,6 +361,7 @@ private:
     std::vector<FrameDraw>             frame_translucent_;
     glm::vec4                          frame_to_light_{0.0F};
     bool                               alpha_hash_ = false;
+    bool                               relief_ = true; // set_relief
     std::optional<float>               season_phase_;
 
     // Cascade fitting (csm_setup.slang).

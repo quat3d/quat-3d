@@ -49,7 +49,7 @@ constexpr VkAccessFlags2 kTranslucentPrevAccess = VK_ACCESS_2_COLOR_ATTACHMENT_W
 
 enum class CasterKind : std::uint8_t { opaque, masked, seasonal, relief, translucent };
 
-[[nodiscard]] CasterKind caster_kind(const asset::MaterialAsset* material) {
+[[nodiscard]] CasterKind caster_kind(const asset::MaterialAsset* material, bool relief) {
     if (material == nullptr || !material->valid()) return CasterKind::opaque;
     const std::uint32_t flags = material->params.flags;
     if ((flags & (asset::material_blend | asset::material_transmission)) != 0) {
@@ -61,7 +61,7 @@ enum class CasterKind : std::uint8_t { opaque, masked, seasonal, relief, translu
     // R28: the GBuffer's relief test (gbuffer_variant: the built-in program),
     // so relief shades and shadows the same surfaces. Its caster also runs
     // the alpha test of MASK materials.
-    if (material->shader.empty() && asset::material_has_relief(material->params)) {
+    if (relief && material->shader.empty() && asset::material_has_relief(material->params)) {
         return CasterKind::relief;
     }
     return (flags & asset::material_alpha_mask) != 0 ? CasterKind::masked : CasterKind::opaque;
@@ -241,7 +241,7 @@ std::expected<void, core::Error> ShadowPass::add_caster(const InstancedDraw& d,
     fd.submeshes = d.mesh->submeshes;
     fd.first_instance = d.first_instance;
     fd.instance_count = d.instance_count;
-    const CasterKind kind = caster_kind(d.material);
+    const CasterKind kind = caster_kind(d.material, relief_);
     if (kind == CasterKind::opaque) {
         frame_draws_.push_back(fd);
         return {};

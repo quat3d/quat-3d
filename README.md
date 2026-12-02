@@ -58,7 +58,9 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   the raised ones, shade themselves toward the sun, and meet other objects,
   shadows and motion blur at their apparent depth. Authored in the glTF
   material's `extras` (`quat_parallax`) and tuned per object
-  (`height_scale`, `height_reference`) in the scene file, the editor or MCP
+  (`height_scale`, `height_reference`) in the scene file, the editor or MCP;
+  the `parallax.enabled` render setting turns it off everywhere (low-end GPUs,
+  A/B comparisons)
 - Physically based sky with a moving sun and volumetric clouds (Horizon Zero
   Dawn-style: cumulus, stratocumulus, stratus and cirrus driven by the
   weather, lit by the sun and the moon, rendered at quarter resolution and
