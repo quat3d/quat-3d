@@ -172,16 +172,16 @@ TEST_F(AnimationPose, NamesAreCheckedAcrossEverySkin) {
 
 // The reply holds at most 4096 joints: the skins past that are marked.
 TEST_F(AnimationPose, MarksTheSkinsTheJointBudgetCut) {
-    add_skin("big", "a", 4000);
+    add_skin("big", "a", 4090);
     add_skin("late", "b", 10);
     s::animation_system(reg(), 1.0F / 60.0F);
     const Json r = ok("animation.pose", {{"entity", "hero"}});
     EXPECT_EQ(r["truncated"], true);
     ASSERT_EQ(r["skins"].size(), 3U);
     EXPECT_FALSE(r["skins"][0].contains("truncated"));
-    EXPECT_EQ(r["skins"][1]["joints"].size(), 4000U);
+    EXPECT_EQ(r["skins"][1]["joints"].size(), 4090U);
     EXPECT_FALSE(r["skins"][1].contains("truncated"));
-    EXPECT_EQ(r["skins"][2]["joints"].size(), 92U);
+    EXPECT_EQ(r["skins"][2]["joints"].size(), 2U); // 4 + 4090 + 2 = 4096
     EXPECT_EQ(r["skins"][2]["truncated"], true);
     EXPECT_EQ(r["skins"][2]["joint_count"], 10);
     // The cut skin is whole when asked for on its own.

@@ -49,7 +49,7 @@ TEST_F(ScriptTest, JointPoseFromLua) {
             print("unknown", ok, err)
             ok, err = pcall(m.joint, m, "Tip", "bone")
             print("space", ok, err)
-            ok, err = pcall(self.joint, self, "Tip")
+            ok, err = pcall(self.entity.joint, self.entity, "Tip")
             print("plain", ok, err)
         end
     )");
