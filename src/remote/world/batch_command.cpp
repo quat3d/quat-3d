@@ -1,11 +1,17 @@
-// scene.batch — many commands in one round trip, with "@N" back-references.
+// scene.batch — many commands in one round trip, with "@N" back-references,
+// optionally atomic (issue #334): all of them apply, or none does.
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "engine/scene/scene.hpp"
+#include "engine/scene/scene_snapshot.hpp"
 #include "internal.hpp"
 
 namespace engine::remote::world {
@@ -13,6 +19,20 @@ namespace engine::remote::world {
 namespace {
 
 constexpr std::size_t k_max_commands = 4096;
+
+// What an atomic batch may run: the methods whose whole effect is on the
+// scene's entities and components, which a scene snapshot captures and
+// restores. Anything reaching further (assets, files, the environment,
+// terrain tiles, physics bodies) could not be undone by one.
+constexpr std::array<std::string_view, 7> k_atomic_methods = {
+    "scene.create",  "scene.update",    "scene.remove_components", "scene.destroy",
+    "scene.set_parent", "scene.duplicate", "scene.clear"};
+
+[[nodiscard]] std::string atomic_method_list() {
+    std::string out;
+    for (std::string_view m : k_atomic_methods) out += (out.empty() ? "" : ", ") + std::string(m);
+    return out;
+}
 
 struct Command {
     std::string method;
@@ -69,12 +89,104 @@ struct Command {
     return {};
 }
 
+struct BatchRun {
+    Json        results = Json::array();
+    std::size_t first_failure = 0; // == commands.size() when every command succeeded
+};
+
+// Runs `commands` in order on `server`, resolving "@N" against the earlier
+// results of this run.
+[[nodiscard]] BatchRun run_commands(RpcServer& server, std::vector<Command> commands,
+                                    bool stop_on_error) {
+    BatchRun run;
+    std::vector<RpcResult> done;
+    done.reserve(commands.size());
+    run.first_failure = commands.size();
+    for (std::size_t i = 0; i < commands.size(); ++i) {
+        if (run.first_failure < i && stop_on_error) {
+            const RpcError skipped{rpc_code::failed,
+                                   "not run: command " + std::to_string(run.first_failure) +
+                                       " failed and stop_on_error is set",
+                                   nullptr};
+            run.results.push_back({{"ok", false}, {"error", error_json(skipped)}});
+            done.emplace_back(std::unexpected(skipped));
+            continue;
+        }
+        Command& cmd = commands[i];
+        RpcResult r = substitute(cmd.params, i, done).and_then([&]() {
+            return server.call(cmd.method, cmd.params);
+        });
+        if (r) {
+            run.results.push_back({{"ok", true}, {"result", *r}});
+        } else {
+            run.results.push_back({{"ok", false}, {"error", error_json(r.error())}});
+            if (run.first_failure == commands.size()) run.first_failure = i;
+        }
+        done.push_back(std::move(r));
+    }
+    return run;
+}
+
+[[nodiscard]] Json atomic_failure(const BatchRun& run, bool rolled_back) {
+    // The results of a run that was not kept: successes carry no result (their
+    // ids never existed in the scene), failures their error.
+    Json results = Json::array();
+    for (const Json& r : run.results) {
+        results.push_back(r["ok"] == true ? Json{{"ok", true}, {"applied", false}} : r);
+    }
+    Json out = {{"atomic", true},
+                {"applied", false},
+                {"failed_command", run.first_failure},
+                {"error", run.results[run.first_failure]["error"]},
+                {"results", std::move(results)}};
+    if (rolled_back) out["rolled_back"] = true;
+    return out;
+}
+
+// All or nothing: the batch first runs on a copy of the scene (a scratch
+// Scene restored from a snapshot, with no application services, so it touches
+// nothing else). Only when every command succeeds there does it run on the
+// real scene; were that run to diverge anyway, the snapshot restores the
+// scene (outside play mode, where the runtime owns physics bodies).
+[[nodiscard]] RpcResult run_atomic(Context& ctx, const std::vector<Command>& commands) {
+    const scene::SceneSnapshot before = scene::capture_scene(*ctx.scene);
+    {
+        scene::Scene scratch;
+        scene::restore_scene(scratch, before);
+        RpcServer dry_server;
+        register_world_commands(dry_server, scratch, WorldServices{});
+        const BatchRun dry = run_commands(dry_server, commands, true);
+        if (dry.first_failure < commands.size()) return atomic_failure(dry, false);
+    }
+    BatchRun real = run_commands(*ctx.server, commands, true);
+    if (real.first_failure == commands.size()) {
+        return Json{{"atomic", true}, {"applied", true}, {"results", std::move(real.results)}};
+    }
+    const bool playing = ctx.services.playing && ctx.services.playing();
+    if (playing) {
+        return rpc_fail(rpc_code::failed,
+                        "atomic batch: command " + std::to_string(real.first_failure) +
+                            " failed on the live scene after succeeding on its copy, and play mode "
+                            "prevents restoring the scene: commands before it stay applied (" +
+                            real.results[real.first_failure]["error"]["message"].get<std::string>() +
+                            ")");
+    }
+    scene::restore_scene(*ctx.scene, before);
+    return atomic_failure(real, true);
+}
+
 RpcResult scene_batch(Context& ctx, const Json& params) {
     core::JsonFields f(params, "");
     const Json* list = f.raw("commands");
     bool stop_on_error = true;
-    f.boolean("stop_on_error", stop_on_error);
+    bool atomic = false;
+    const bool stop_given = f.has("stop_on_error");
+    f.boolean("stop_on_error", stop_on_error).boolean("atomic", atomic);
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    if (atomic && stop_given && !stop_on_error) {
+        return bad_params("stop_on_error: an atomic batch always stops at the first failure "
+                          "(omit stop_on_error, or set atomic: false)");
+    }
     if (list == nullptr || !list->is_array()) {
         return bad_params("commands: expected an array of {method, params}");
     }
@@ -95,6 +207,11 @@ RpcResult scene_batch(Context& ctx, const Json& params) {
         if (auto ok = finish(c); !ok) return std::unexpected(ok.error());
         if (cmd.method.empty()) return bad_params(ctx_name + ".method: required");
         if (cmd.method == "scene.batch") return bad_params(ctx_name + ": batches cannot nest");
+        if (atomic && std::ranges::find(k_atomic_methods, cmd.method) == k_atomic_methods.end()) {
+            return bad_params(ctx_name + ".method: '" + cmd.method +
+                              "' cannot run in an atomic batch, which can only undo scene edits "
+                              "(allowed: " + atomic_method_list() + ")");
+        }
         if (p != nullptr && !p->is_null()) {
             if (!p->is_object()) return bad_params(ctx_name + ".params: expected an object");
             cmd.params = *p;
@@ -102,33 +219,8 @@ RpcResult scene_batch(Context& ctx, const Json& params) {
         commands.push_back(std::move(cmd));
     }
 
-    std::vector<RpcResult> done;
-    done.reserve(commands.size());
-    Json results = Json::array();
-    std::size_t first_failure = commands.size();
-    for (std::size_t i = 0; i < commands.size(); ++i) {
-        if (first_failure < i && stop_on_error) {
-            const RpcError skipped{rpc_code::failed,
-                                   "not run: command " + std::to_string(first_failure) +
-                                       " failed and stop_on_error is set",
-                                   nullptr};
-            results.push_back({{"ok", false}, {"error", error_json(skipped)}});
-            done.emplace_back(std::unexpected(skipped));
-            continue;
-        }
-        Command& cmd = commands[i];
-        RpcResult r = substitute(cmd.params, i, done).and_then([&]() {
-            return ctx.server->call(cmd.method, cmd.params);
-        });
-        if (r) {
-            results.push_back({{"ok", true}, {"result", *r}});
-        } else {
-            results.push_back({{"ok", false}, {"error", error_json(r.error())}});
-            if (first_failure == commands.size()) first_failure = i;
-        }
-        done.push_back(std::move(r));
-    }
-    return Json{{"results", std::move(results)}};
+    if (!atomic) return Json{{"results", run_commands(*ctx.server, commands, stop_on_error).results}};
+    return run_atomic(ctx, commands);
 }
 
 } // namespace
@@ -136,9 +228,11 @@ RpcResult scene_batch(Context& ctx, const Json& params) {
 void register_batch_command(RpcServer& server, const ContextPtr& ctx) {
     server.add_method(
         "scene.batch",
-        "Run several commands in order: {commands:[{method, params}], stop_on_error?=true} -> "
-        "{results:[{ok, result} | {ok:false, error}]}. \"@N\" in an entity/parent field is the id "
-        "returned by command N (0-based). Not atomic; deferred methods cannot be batched.",
+        "Run several commands in order: {commands:[{method, params}], stop_on_error?=true, "
+        "atomic?=false} -> {results:[{ok, result} | {ok:false, error}]}. \"@N\" in an "
+        "entity/parent field is the id returned by command N (0-based). atomic: scene.* edits "
+        "only, applied all or none ({atomic, applied, failed_command?, error?}). Deferred "
+        "methods cannot be batched.",
         [ctx](const Json& p) { return scene_batch(*ctx, p); });
 }
 

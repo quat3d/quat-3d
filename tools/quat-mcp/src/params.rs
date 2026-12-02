@@ -263,6 +263,11 @@ pub struct SceneBatchParams {
     /// command is attempted and each result reports its own success.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_on_error: Option<bool>,
+    /// All or nothing (default false): when any command fails, none is
+    /// applied. Only `scene.*` edits (create, update, `remove_components`,
+    /// destroy, `set_parent`, duplicate, clear) can run atomically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atomic: Option<bool>,
 }
 
 /// A colour: "#rrggbb" (sRGB hex) or a linear [r, g, b] array.
