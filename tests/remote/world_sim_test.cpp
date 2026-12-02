@@ -242,6 +242,7 @@ TEST_F(SimCommands, ARefusedReplayLeavesTheSessionUnchanged) {
     const Json pending = ok("units.spawn", {{"def", "jeep"}, {"positions", {{6, 6}}}});
     const Json before = ok("sim.status");
     const Json units_before = ok("units.query");
+    const Json hashes_before = ok("sim.hash", {{"range", {0, before["tick"]}}});
     ASSERT_EQ(before["pending"], 1);
 
     for (const char* file : {"malformed.qreplay", "mismatched.qreplay"}) {
@@ -253,6 +254,7 @@ TEST_F(SimCommands, ARefusedReplayLeavesTheSessionUnchanged) {
         EXPECT_EQ(after["pending"], 1) << file;
         EXPECT_TRUE(after["replay"].is_null()) << file;
         EXPECT_EQ(ok("units.query"), units_before) << file;
+        EXPECT_EQ(ok("sim.hash", {{"range", {0, before["tick"]}}}), hashes_before) << file << ": history kept";
     }
     // The pending spawn still applies at its tick, with the next fresh id.
     ok("sim.step");
