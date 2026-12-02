@@ -4,11 +4,19 @@
 
 Runs are paths on the ci-screenshots branch, e.g. runs/master/<sha> and runs/modal-l4/<sha>.
 Needs Pillow; reads images with `git show origin/ci-screenshots:<path>` (fetch that branch first).
+Refuses (exit 2) a run holding incomplete.txt (#440) unless --allow-incomplete is given.
 """
 import io, subprocess, sys
 from PIL import Image, ImageDraw, ImageFont
-repo, out = sys.argv[1], sys.argv[2]
-runs = sys.argv[3].split(","); labels = sys.argv[4].split(","); scenes = sys.argv[5].split(",")
+allow = "--allow-incomplete" in sys.argv
+argv = [x for x in sys.argv if x != "--allow-incomplete"]
+repo, out = argv[1], argv[2]
+runs = argv[3].split(","); labels = argv[4].split(","); scenes = argv[5].split(",")
+for r in runs:
+    chk = subprocess.run(["git","-C",repo,"show",f"origin/ci-screenshots:{r}/incomplete.txt"],capture_output=True,text=True)
+    if chk.returncode == 0:
+        print(f"compare_sheet: {r} is incomplete ({chk.stdout.strip()})", file=sys.stderr)
+        if not allow: sys.exit(2)
 W = 560
 def img(p):
     raw = subprocess.run(["git","-C",repo,"show",f"origin/ci-screenshots:{p}"],capture_output=True).stdout
