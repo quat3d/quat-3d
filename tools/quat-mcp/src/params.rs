@@ -34,6 +34,7 @@ param_groups! {
     project,
     scatter,
     script,
+    script_debug,
     season,
     shader,
     spline,

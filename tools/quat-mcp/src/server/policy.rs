@@ -319,14 +319,17 @@ mod tests {
             assert_eq!(p.effect, Effect::Destructive, "{}", p.name);
         }
         // Whole-scene and file deletions ask, and so do imports from the web
-        // (the licence and size); per-entity edits do not.
+        // (the licence and size) and running code in the game (script_call,
+        // script_eval, #327); per-entity edits do not.
         assert_eq!(
             confirm,
             BTreeSet::from([
                 "asset_import",
                 "scene_clear",
                 "scene_load",
+                "script_call",
                 "script_delete",
+                "script_eval",
                 "shader_delete"
             ])
         );

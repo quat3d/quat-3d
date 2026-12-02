@@ -104,6 +104,7 @@ tool_groups! {
     project_tools,
     scatter_tools,
     scene_tools,
+    script_debug_tools,
     script_tools,
     season_tools,
     shader_tools,
