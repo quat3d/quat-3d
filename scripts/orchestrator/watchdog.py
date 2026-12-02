@@ -65,7 +65,7 @@ BAD = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"
 DONE = {"success", "skipped", "neutral"}
 
 
-def diff(old: dict, new: dict) -> list[str]:
+def diff(old: dict, new: dict, quiet: frozenset[str] = frozenset()) -> list[str]:
     events: list[str] = []
     if old.get("master") != new["master"]:
         events.append(f"master moved {old.get('master')} -> {new['master']}")
@@ -77,7 +77,7 @@ def diff(old: dict, new: dict) -> list[str]:
         if o is None:
             events.append(f"#{n} opened: {pr['title']}")
             continue
-        if o["sha"] != pr["sha"]:
+        if o["sha"] != pr["sha"] and n not in quiet:
             events.append(f"#{n} new head {pr['sha']}")
         if o["draft"] and not pr["draft"]:
             events.append(f"#{n} marked ready for review")
@@ -105,6 +105,7 @@ def main() -> int:
     ap.add_argument("state")
     ap.add_argument("--interval", type=int, default=180)
     ap.add_argument("--max-minutes", type=int, default=110)
+    ap.add_argument("--quiet-pr", action="append", default=[], help="PR whose own pushes are not events (the orchestrator's docs PR)")
     args = ap.parse_args()
     state_path = Path(args.state)
     old = json.loads(state_path.read_text()) if state_path.exists() else {}
@@ -116,7 +117,7 @@ def main() -> int:
             print(f"watchdog: poll failed: {err}", file=sys.stderr)
             time.sleep(args.interval)
             continue
-        events = diff(old, new) if old else ["watchdog armed (first snapshot)"]
+        events = diff(old, new, frozenset(args.quiet_pr)) if old else ["watchdog armed (first snapshot)"]
         state_path.write_text(json.dumps(new))
         if events and old:
             print("WATCHDOG EVENTS:")
