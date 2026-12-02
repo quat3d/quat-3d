@@ -6,7 +6,7 @@ import io, subprocess, sys
 import numpy as np
 from PIL import Image
 allow = "--allow-incomplete" in sys.argv
-repo, a, b = [x for x in sys.argv[1:] if x != "--allow-incomplete"][:3]
+repo, a, b = [x.rstrip("/") for x in sys.argv[1:] if x != "--allow-incomplete"][:3]
 def ls(p):
     out = subprocess.run(["git", "-C", repo, "ls-tree", "--name-only", f"origin/ci-screenshots:{p}"], capture_output=True, text=True).stdout
     return {n for n in out.split() if n.endswith(".png")}
@@ -14,6 +14,9 @@ def img(p):
     raw = subprocess.run(["git", "-C", repo, "show", f"origin/ci-screenshots:{p}"], capture_output=True).stdout
     return np.asarray(Image.open(io.BytesIO(raw)).convert("RGB"), dtype=np.int16)
 def incomplete(p):
+    # Fail closed: a run path that doesn't resolve is an error, not "complete".
+    if subprocess.run(["git", "-C", repo, "cat-file", "-e", f"origin/ci-screenshots:{p}"], capture_output=True).returncode != 0:
+        sys.exit(f"render_diff: no such run on origin/ci-screenshots: {p}")
     r = subprocess.run(["git", "-C", repo, "show", f"origin/ci-screenshots:{p}/incomplete.txt"], capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 else None
 for run in (a, b):

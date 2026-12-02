@@ -11,8 +11,10 @@ from PIL import Image, ImageDraw, ImageFont
 allow = "--allow-incomplete" in sys.argv
 argv = [x for x in sys.argv if x != "--allow-incomplete"]
 repo, out = argv[1], argv[2]
-runs = argv[3].split(","); labels = argv[4].split(","); scenes = argv[5].split(",")
+runs = [r.rstrip("/") for r in argv[3].split(",")]; labels = argv[4].split(","); scenes = argv[5].split(",")
 for r in runs:
+    if subprocess.run(["git","-C",repo,"cat-file","-e",f"origin/ci-screenshots:{r}"],capture_output=True).returncode != 0:
+        sys.exit(f"compare_sheet: no such run on origin/ci-screenshots: {r}")
     chk = subprocess.run(["git","-C",repo,"show",f"origin/ci-screenshots:{r}/incomplete.txt"],capture_output=True,text=True)
     if chk.returncode == 0:
         print(f"compare_sheet: {r} is incomplete ({chk.stdout.strip()})", file=sys.stderr)
