@@ -555,6 +555,9 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## C++ in this codebase
 
+- **Ubuntu's glm (0.9.9.8) doesn't enforce `GLM_ENABLE_EXPERIMENTAL`; vcpkg's (1.0.3) does** (#373). check-compile passed `gtx/euler_angles.hpp` without the define and CI failed on every OS. Check against the vcpkg glm (`git clone --depth 1 --branch 1.0.3 https://github.com/g-truc/glm.git ~/deps/glm`, `EXTRA_FLAGS="-isystem ~/deps/glm"`), or use the full local vcpkg build.
+- **A dry run on a snapshot copy is a cheap, general rollback for scene-only edits** (#374). Running commands against a scratch `Scene` with empty services validates everything without side effects (no change-log events, no physics), so a live rollback is rarely needed; keep it for divergence.
+
 - **check-compile.sh's `-Isrc` hides missing include paths** (A14 worker, #378). Engine targets have no `src/` include path, so `#include "renderer/mesh_pass_internal.hpp"` compiles under check-compile but fails in CI. Include module-private headers relative to their own directory (`#include "mesh_pass_internal.hpp"`), or verify with a full local build (vcpkg recipe under Build and CI).
 
 - **When a parser rejects a valid file, read its source before working around it** (#352). fastgltf 0.9.0 rejects any node with `weights` (an inverted check); the fix is a one-line overlay port (#353), not a loader workaround.
