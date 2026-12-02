@@ -8,7 +8,7 @@
 //
 //     {all:[..], any:[..], none:[..], name?, name_contains?,
 //      where:[<predicate>..], near:{point, radius}, box:{min, max},
-//      sort:"id"|"name"|"distance", offset?, limit?}
+//      sort:"id"|"name"|"distance", cursor? | offset?, limit?}
 //
 // A predicate is a small typed JSON AST, never a string DSL:
 //
@@ -19,6 +19,16 @@
 // it): object keys, array indices, and x / y / z / w for indices 0..3
 // ("position.y"). Everything is validated by parse_query with a message
 // naming the exact parameter, so a model can correct its request.
+//
+// Comparisons: an integer field (entity ids, counts) compares exactly with
+// any number; a float field compares with float precision. A field whose type cannot be
+// compared with the operand (a string against a number) is an error naming
+// the predicate, the field and both types, not a silent mismatch. A null
+// field (an optional field that is unset) simply does not match.
+//
+// Paging: `cursor` (from the previous page's `next`) is keyset paging on the
+// sort key and the entity id, so entities added or removed between pages
+// never make a page skip or repeat one; `offset` is positional and can.
 //
 // Evaluation never scans the whole registry when the spec names a
 // component: it walks the smallest entt storage among the required
@@ -67,6 +77,15 @@ struct QueryPredicate {
 
 enum class QuerySort : std::uint8_t { id, name, distance };
 
+// A position in a sort order: the last entity of a page, by its sort key and
+// id. encode_query_cursor / parse_query turn it into the opaque `cursor`.
+struct QueryCursor {
+    QuerySort     sort = QuerySort::id;
+    std::uint64_t id = 0;
+    std::string   name;            // QuerySort::name
+    float         distance = 0.0F; // QuerySort::distance (exact bits)
+};
+
 struct Query {
     std::vector<const ComponentCodec*> all;
     std::vector<const ComponentCodec*> any;
@@ -80,8 +99,12 @@ struct Query {
     std::optional<glm::vec3> box_min;
     std::optional<glm::vec3> box_max;
     QuerySort   sort = QuerySort::id;
+    std::optional<QueryCursor> after; // keyset paging: hits strictly after it
     std::size_t offset = 0;
     std::size_t limit = 100;
+    // Compute world positions for the hits of the page (spatial filters
+    // compute them regardless). Callers that do not report them skip it.
+    bool positions = true;
 };
 
 // Bounds on a spec, so one request cannot make the engine do unbounded work.
@@ -98,9 +121,8 @@ struct QueryLimits {
 // Parses and validates `spec` against `registry`'s components. Unknown keys,
 // unknown components (the message lists the known ones), malformed
 // predicates and out-of-range numbers are errors naming the parameter.
-// `strict` rejects unknown keys at the top level (remote requests); callers
-// that read extra keys themselves (the remote handler's `fields`) pass the
-// keys to ignore in `extra_keys`.
+// Unknown keys are refused at every level; callers that read extra keys
+// themselves (the remote handler's `fields`) pass them in `extra_keys`.
 [[nodiscard]] std::expected<Query, core::Error>
 parse_query(const nlohmann::json& spec, const ComponentRegistry& registry,
             const QueryLimits& limits = {}, const std::vector<std::string>& extra_keys = {});
@@ -122,7 +144,9 @@ struct QueryHit {
 
 struct QueryResult {
     std::vector<QueryHit> hits;    // the requested page, in sort order
-    std::size_t           total = 0;   // matches before offset / limit
+    std::size_t           total = 0;   // every match (before cursor / offset / limit)
+    // Where the next page starts; null when this page holds the last match.
+    std::optional<QueryCursor> next;
     std::size_t           scanned = 0; // candidates examined
     // Field predicates that matched no field on any entity carrying their
     // component (a likely misspelt field), as "where[0]: ...".
@@ -131,7 +155,12 @@ struct QueryResult {
 
 // Runs `query` over the scene's entities (those with a Transform).
 // Deterministic: ties in name and distance order fall back to the entity id.
-[[nodiscard]] QueryResult run_query(const entt::registry& registry, const Query& query);
+// Fails when a predicate compares a field with an operand of another type.
+[[nodiscard]] std::expected<QueryResult, core::Error> run_query(const entt::registry& registry,
+                                                               const Query& query);
+
+// The opaque `cursor` string for `cursor` (parse_query reads it back).
+[[nodiscard]] std::string encode_query_cursor(const QueryCursor& cursor);
 
 // The entity's exact world position (local transforms composed up the
 // parent chain, so edits made this frame are seen).

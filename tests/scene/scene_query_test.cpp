@@ -39,7 +39,10 @@ protected:
     s::QueryResult run(const Json& spec) {
         auto q = s::parse_query(spec, s::component_registry());
         EXPECT_TRUE(q.has_value()) << spec.dump() << ": " << (q ? "" : q.error().message);
-        return q ? s::run_query(scene.registry(), *q) : s::QueryResult{};
+        if (!q) return s::QueryResult{};
+        auto r = s::run_query(scene.registry(), *q);
+        EXPECT_TRUE(r.has_value()) << spec.dump() << ": " << (r ? "" : r.error().message);
+        return r ? *r : s::QueryResult{};
     }
 
     std::string error(const Json& spec) {

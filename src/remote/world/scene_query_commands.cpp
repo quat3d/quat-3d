@@ -103,7 +103,9 @@ RpcResult scene_query(Context& ctx, const Json& params) {
     auto fields = parse_fields(fields_param);
     if (!fields) return std::unexpected(fields.error());
 
-    const scene::QueryResult result = scene::run_query(r, *query);
+    auto ran = scene::run_query(r, *query);
+    if (!ran) return bad_params(ran.error().message);
+    const scene::QueryResult& result = *ran;
     Json entities = Json::array();
     for (const scene::QueryHit& hit : result.hits) {
         const auto* name = r.try_get<scene::Name>(hit.entity);
@@ -119,10 +121,13 @@ RpcResult scene_query(Context& ctx, const Json& params) {
         if (!fields->empty()) entry["values"] = values_json(r, hit.entity, *fields);
         entities.push_back(std::move(entry));
     }
-    const std::size_t next = query->offset + result.hits.size();
+    // Keyset paging (`next_cursor`) never skips or repeats an entity when the
+    // scene changes between pages; `next_offset` is kept for offset paging.
+    const bool more = result.next.has_value();
     Json out = {{"total", result.total},
                 {"scanned", result.scanned},
-                {"next_offset", next < result.total ? Json(next) : Json(nullptr)},
+                {"next_cursor", more ? Json(scene::encode_query_cursor(*result.next)) : Json(nullptr)},
+                {"next_offset", more && !query->after ? Json(query->offset + result.hits.size()) : Json(nullptr)},
                 {"entities", std::move(entities)}};
     if (!result.warnings.empty()) out["warnings"] = result.warnings;
     return out;
@@ -134,8 +139,8 @@ void register_scene_query_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_method("scene.query",
                       "Query entities: {all?, any?, none?: [components], name?, name_contains?, "
                       "where?: [predicates], near?: {point, radius}, box?: {min, max}, "
-                      "sort?: id|name|distance, offset?, limit?=100 (<=1000), fields?, "
-                      "components?} -> {total, scanned, next_offset, entities:[{id, name, "
+                      "sort?: id|name|distance, cursor? | offset?, limit?=100 (<=1000), fields?, "
+                      "components?} -> {total, scanned, next_cursor, next_offset, entities:[{id, name, "
                       "world_position, distance?, components?, values?}], warnings?}.",
                       [ctx](const Json& p) { return scene_query(*ctx, p); });
 }

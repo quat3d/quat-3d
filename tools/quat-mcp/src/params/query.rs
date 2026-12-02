@@ -151,7 +151,14 @@ pub struct SceneQueryParams {
     /// Result order (default "id").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort: Option<QuerySort>,
-    /// Matches to skip: pass the previous reply's `next_offset`.
+    /// Where the page starts: the previous reply's `next_cursor`, unchanged
+    /// (with the same sort). Pages never skip or repeat an entity, even when
+    /// the scene changes between them. Not together with `offset`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 400))]
+    pub cursor: Option<String>,
+    /// Matches to skip (positional paging: an entity added or removed between
+    /// pages shifts the rest). Prefer `cursor`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<u32>,
     /// Page size, 1..1000 (default 100).

@@ -21,7 +21,7 @@ fn handler(method: &str, params: &Value) -> Action {
             "all[0]: unknown component 'lamp' (known: transform, primitive)".into(),
         ),
         "scene.query" => Action::Reply(json!({
-            "total": 1, "scanned": 4, "next_offset": null,
+            "total": 1, "scanned": 4, "next_cursor": null, "next_offset": null,
             "entities": [{"id": 7, "name": "unit7", "world_position": [1, 0, 0],
                           "distance": 1.0, "values": {"health.hp": 4}}]})),
         _ => Action::Error(-32601, format!("unknown method '{method}'")),
@@ -96,6 +96,7 @@ async fn scene_query_forwards_the_query() {
         "near": {"point": [0.0, 0.0, 0.0], "radius": 50.0},
         "box": {"min": [-5.0, -5.0, -5.0], "max": [5.0, 5.0, 5.0]},
         "sort": "distance",
+        "cursor": "d:7:3f800000",
         "limit": 10,
         "fields": ["health.hp"],
         "components": true

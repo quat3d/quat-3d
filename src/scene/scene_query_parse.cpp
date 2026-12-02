@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -78,16 +79,19 @@ component_list(const ComponentRegistry& registry, const Json* list, const std::s
     return out;
 }
 
-// A finite number or a string: what lt / le / gt / ge compare.
-[[nodiscard]] bool orderable(const Json& v) {
-    return (v.is_number() && std::isfinite(v.get<double>())) || v.is_string();
+// Whether `v` is a finite number (integers always are).
+[[nodiscard]] bool finite_number(const Json& v) {
+    return v.is_number() && (!v.is_number_float() || std::isfinite(v.get_ref<const Json::number_float_t&>()));
 }
+
+// A finite number or a string: what lt / le / gt / ge compare.
+[[nodiscard]] bool orderable(const Json& v) { return finite_number(v) || v.is_string(); }
 
 // Rejects operands that cannot be compared or would be expensive to.
 [[nodiscard]] std::expected<void, core::Error> check_operand(const Json& v, const std::string& where,
                                                              std::size_t depth) {
     if (depth > 8) return fail(where + ": the value is nested too deeply (at most 8 levels)");
-    if (v.is_number_float() && !std::isfinite(v.get<double>())) {
+    if (v.is_number() && !finite_number(v)) {
         return fail(where + ": expected a finite number");
     }
     if (v.is_string() && v.get_ref<const std::string&>().size() > k_max_string_operand) {
@@ -235,46 +239,27 @@ private:
     std::size_t              nodes_ = 0;
 };
 
-[[nodiscard]] std::expected<void, core::Error> read_vec3(const Json& v, const std::string& where,
-                                                         glm::vec3& out) {
-    if (!v.is_array() || v.size() != 3) return fail(where + ": expected [x, y, z]");
-    for (glm::length_t i = 0; i < 3; ++i) {
-        const Json& c = v[static_cast<std::size_t>(i)];
-        if (!c.is_number() || !std::isfinite(c.get<double>()) || std::abs(c.get<double>()) > 1.0e9) {
-            return fail(where + ": expected [x, y, z] of finite numbers (|v| <= 1e9)");
-        }
-        out[i] = c.get<float>();
-    }
-    return {};
-}
-
 [[nodiscard]] std::expected<void, core::Error> parse_spatial(const Json* near, const Json* box,
                                                              Query& q) {
     if (near != nullptr && !near->is_null()) {
         core::JsonFields f(*near, "near");
-        f.known({"point", "radius"});
-        const Json* point = f.raw("point");
-        float radius = -1.0F;
-        f.number("radius", radius, 0.0F, 1.0e9F);
-        if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
-        if (point == nullptr) return fail("near.point: required ([x, y, z], world space)");
-        if (radius < 0.0F) return fail("near.radius: required (metres, >= 0)");
+        if (!f.has("point")) f.fail("point", "required ([x, y, z], world space)");
+        if (!f.has("radius")) f.fail("radius", "required (metres, >= 0)");
         glm::vec3 p(0.0F);
-        if (auto ok = read_vec3(*point, "near.point", p); !ok) return ok;
+        float radius = 0.0F;
+        f.vec3("point", p).number("radius", radius, 0.0F, 1.0e9F);
+        if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
         q.near_point = p;
         q.near_radius = radius;
     }
     if (box != nullptr && !box->is_null()) {
         core::JsonFields f(*box, "box");
-        f.known({"min", "max"});
-        const Json* lo = f.raw("min");
-        const Json* hi = f.raw("max");
-        if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
-        if (lo == nullptr || hi == nullptr) return fail("box: requires min and max ([x, y, z])");
+        if (!f.has("min")) f.fail("min", "required ([x, y, z])");
+        if (!f.has("max")) f.fail("max", "required ([x, y, z])");
         glm::vec3 a(0.0F);
         glm::vec3 b(0.0F);
-        if (auto ok = read_vec3(*lo, "box.min", a); !ok) return ok;
-        if (auto ok = read_vec3(*hi, "box.max", b); !ok) return ok;
+        f.vec3("min", a).vec3("max", b);
+        if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
         if (glm::any(glm::greaterThan(a, b))) {
             return fail("box: min must be <= max on every axis");
         }
@@ -282,6 +267,34 @@ private:
         q.box_max = b;
     }
     return {};
+}
+
+// Reads a `cursor` string back (encode_query_cursor's format).
+[[nodiscard]] std::expected<QueryCursor, core::Error> parse_cursor(std::string_view text, QuerySort sort) {
+    const auto bad = [] {
+        return fail("cursor: not a cursor this query returned (pass a page's `next_cursor` unchanged, with the "
+                    "same sort)");
+    };
+    if (text.size() < 3 || text[1] != ':') return bad();
+    const char tag = text[0];
+    const QuerySort want = tag == 'i' ? QuerySort::id : tag == 'n' ? QuerySort::name : QuerySort::distance;
+    if ((tag != 'i' && tag != 'n' && tag != 'd') || want != sort) return bad();
+    std::string_view rest = text.substr(2);
+    QueryCursor c{.sort = sort, .id = 0, .name = {}, .distance = 0.0F};
+    const std::size_t colon = rest.find(':');
+    const std::string_view id = sort == QuerySort::id ? rest : rest.substr(0, colon);
+    if (sort != QuerySort::id && colon == std::string_view::npos) return bad();
+    const auto [end, ec] = std::from_chars(id.data(), id.data() + id.size(), c.id);
+    if (ec != std::errc() || end != id.data() + id.size()) return bad();
+    if (sort == QuerySort::name) c.name = std::string(rest.substr(colon + 1));
+    if (sort == QuerySort::distance) {
+        const std::string_view hex = rest.substr(colon + 1);
+        std::uint32_t bits = 0;
+        const auto [hend, hec] = std::from_chars(hex.data(), hex.data() + hex.size(), bits, 16);
+        if (hex.size() != 8 || hec != std::errc() || hend != hex.data() + hex.size()) return bad();
+        std::memcpy(&c.distance, &bits, sizeof(bits));
+    }
+    return c;
 }
 
 } // namespace
@@ -344,8 +357,8 @@ std::expected<Query, core::Error> parse_query(const nlohmann::json& spec,
                     "near?, box?, sort?, offset?, limit?})");
     }
     core::JsonFields f(spec, "");
-    f.known({"all", "any", "none", "name", "name_contains", "where", "near", "box", "sort", "offset",
-             "limit"});
+    f.known({"all", "any", "none", "name", "name_contains", "where", "near", "box", "sort", "cursor",
+             "offset", "limit"});
     for (const std::string& key : extra_keys) {
         f.known({std::string_view(key)});
         (void)f.raw(key);
@@ -356,7 +369,13 @@ std::expected<Query, core::Error> parse_query(const nlohmann::json& spec,
     const Json* where = f.raw("where");
     const Json* near = f.raw("near");
     const Json* box = f.raw("box");
-    const Json* name = f.raw("name");
+    if (f.has("name")) {
+        std::string exact;
+        f.string("name", exact, k_max_name);
+        q.name = std::move(exact);
+    }
+    std::string cursor;
+    f.string("cursor", cursor, k_max_name + 64);
     f.string("name_contains", q.name_contains, k_max_name);
     static constexpr std::array<core::EnumName<QuerySort>, 3> k_sorts = {
         {{"id", QuerySort::id}, {"name", QuerySort::name}, {"distance", QuerySort::distance}}};
@@ -364,6 +383,12 @@ std::expected<Query, core::Error> parse_query(const nlohmann::json& spec,
     f.integer("offset", q.offset, 0, 100'000'000);
     f.integer("limit", q.limit, 1, static_cast<std::int64_t>(limits.max_limit));
     if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
+    if (!cursor.empty()) {
+        if (q.offset != 0) return fail("cursor: page with `cursor` or with `offset`, not both");
+        auto after = parse_cursor(cursor, q.sort);
+        if (!after) return std::unexpected(after.error());
+        q.after = std::move(*after);
+    }
 
     auto a = component_list(registry, all, "all", limits.max_components);
     if (!a) return std::unexpected(a.error());
@@ -378,14 +403,6 @@ std::expected<Query, core::Error> parse_query(const nlohmann::json& spec,
         if (std::ranges::find(q.none, c) != q.none.end()) {
             return fail("none: '" + c->name + "' is also in `all`, so nothing can match");
         }
-    }
-
-    if (name != nullptr && !name->is_null()) {
-        if (!name->is_string() || name->get_ref<const std::string&>().size() > k_max_name) {
-            return fail("name: expected a string of at most " + std::to_string(k_max_name) +
-                        " bytes (the exact entity name)");
-        }
-        q.name = name->get<std::string>();
     }
 
     if (where != nullptr && !where->is_null()) {

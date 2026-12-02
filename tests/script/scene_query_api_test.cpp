@@ -21,6 +21,11 @@ TEST_F(ScriptTest, SceneQueryFindsEntitiesByComponentFieldAndPosition) {
             print("close", #close, close[1]:name(), close[2]:name())
             local lit = scene.query({ any = { "point_light", "primitive" }, none = { "primitive" }, limit = 2 })
             print("paged", #lit)
+            local found, warnings = scene.query({ where = { { component = "point_light", field = "radiu",
+                                                               op = "eq", value = 1 } } })
+            print("warn", #found, warnings[1])
+            local _, none = scene.query({ all = { "point_light" } })
+            print("nowarn", none)
             local ok, err = pcall(scene.query, { all = { "lamp" } })
             print("bad", ok, err)
         end
@@ -32,6 +37,8 @@ TEST_F(ScriptTest, SceneQueryFindsEntitiesByComponentFieldAndPosition) {
     EXPECT_TRUE(has_line(log, "bright\t2\tlamp3\tlamp4")) << ::testing::PrintToString(log);
     EXPECT_TRUE(has_line(log, "close\t2\tlamp1\tlamp2")) << ::testing::PrintToString(log);
     EXPECT_TRUE(has_line(log, "paged\t2")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "warn\t0\twhere[0]: no 'point_light' component")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "nowarn\tnil")) << ::testing::PrintToString(log);
     EXPECT_TRUE(has_line(log, "bad\tfalse")) << ::testing::PrintToString(log);
     EXPECT_TRUE(has_line(log, "all[0]: unknown component 'lamp'")) << ::testing::PrintToString(log);
 }
