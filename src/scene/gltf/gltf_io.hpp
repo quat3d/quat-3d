@@ -74,6 +74,11 @@ inline constexpr std::size_t k_max_vertices = std::size_t{1} << 24;
 // primitive counts its vertices). QUAT_mesh_lod levels are added to a mesh's
 // index buffer under the same limit (mesh_lod.cpp).
 inline constexpr std::size_t k_max_indices = std::size_t{1} << 26;
+// Morph targets per mesh, and target vertex deltas (each target's vertex
+// count, over all targets of all primitives of one file): at most 320 MiB of
+// deltas even when no delta is zero (the loader keeps only non-zero ones).
+inline constexpr std::size_t k_max_morph_targets = 256;
+inline constexpr std::size_t k_max_morph_elements = std::size_t{1} << 23;
 // Animation sampler keys and values (input plus output counts) over all
 // samplers of one file.
 inline constexpr std::size_t k_max_animation_elements = std::size_t{1} << 25;

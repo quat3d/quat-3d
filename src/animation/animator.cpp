@@ -89,6 +89,8 @@ void apply_channel(const AnimSampler& sampler, AnimPath path, float time, JointP
     case AnimPath::scale:
         pose.scale = sampler.sample_vec3(time);
         break;
+    case AnimPath::weights: // morph weights are not part of a transform
+        break;
     }
 }
 

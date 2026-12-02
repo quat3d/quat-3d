@@ -2,7 +2,7 @@
 """Migration proof for #369: the one-file-per-row screenshot table
 (scripts/screenshots/*.json, read by scripts/screenshot_rows.py) reproduces
 the central table scripts/ci-screenshots.sh held before, byte for byte
-(fixtures/screenshot_rows_legacy.py, frozen at master eba17d10): every row
+(fixtures/screenshot_rows_legacy.py, frozen at master 2c3ceec5): every row
 string (name, frames, environment with SCENE_TIMEOUT, caption, asset
 manifest) in the same order, every scene's check_capture.py arguments, the
 shard each row renders in and the HDRIs fetched.

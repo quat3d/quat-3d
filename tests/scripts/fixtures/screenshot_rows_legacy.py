@@ -1,5 +1,5 @@
 """The CI screenshot table as scripts/ci-screenshots.sh held it before the
-one-file-per-row layout (#369), frozen at master eba17d10 (after #322 moved
+one-file-per-row layout (#369), frozen at master 2c3ceec5 (after #322 moved
 the per-scene `case` checks into look targets): SCENE_TABLE, CAPTURE_CHECKS,
 the editor rule, SHARD_SCENES and HDRIS, copied verbatim. screenshot_rows_migration_test.py proves the
 row files reproduce it. Do not edit; delete it with that test (see there).
@@ -46,6 +46,7 @@ SCENE_TABLE = [
     "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, light snow falling (R13.2) on lying snow",
     "follow-wall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/follow_wall.json|Third-person follow rig (G15.2): its desired spot is behind the wall, so collision pulls it in over the player's shoulder",
     "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)",
+    "morph-birds|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/morph_birds.json|Morph targets (#302): three birds flapping, their wings bent by two morph targets on the GPU (down, mid-stroke, up)",
     "vista|260|SCENE_TIMEOUT=1200 QUAT_NO_UI=1 QUAT_DEMO=vista QUAT_CAMERA=vista QUAT_WINDOW_SIZE=1280x720|Vista terrain (R27): aerial, ~1500 m above a valley, looking at an eroded range",
     "vista-valley|260|SCENE_TIMEOUT=1200 QUAT_NO_UI=1 QUAT_DEMO=vista QUAT_CAMERA=vista-valley QUAT_WINDOW_SIZE=1280x720|Vista terrain (R27): from the valley floor toward the range",
 ]

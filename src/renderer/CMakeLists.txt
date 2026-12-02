@@ -37,6 +37,7 @@ add_library(engine_renderer STATIC
     dof_pass.cpp
     motion_blur_pass.cpp
     skinning_pass.cpp
+    morph_pass.cpp
     shadow_casters.cpp
     shadow_pass.cpp
     transparent_pass.cpp

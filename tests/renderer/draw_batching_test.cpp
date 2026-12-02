@@ -3,6 +3,8 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
+#include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -120,6 +122,41 @@ TEST(DrawBatching, SkinnedDrawsStaySingleAndKeepTheirBuffer) {
     EXPECT_EQ(list.draws[1].instance_count, 2U); // the two static draws merged
     EXPECT_EQ(list.draws[2].skinned_vertices, buf_b);
     EXPECT_EQ(list.draws[2].instance_count, 1U);
+}
+
+// #302: a morphed draw carries its deformed box to the cull pass.
+TEST(DrawBatching, MorphedDrawsKeepTheirBounds) {
+    engine::asset::MeshAsset blob;
+    const auto morphed = reinterpret_cast<VkBuffer>(std::uintptr_t{0x3000});
+    DrawItem item{&blob, nullptr, glm::mat4(1.0F), morphed};
+    item.bounds = engine::asset::Aabb{glm::vec3(-1.0F), glm::vec3(2.0F)};
+    const InstancedDrawList list = batch_draws(std::span(&item, 1));
+    ASSERT_EQ(list.draws.size(), 1U);
+    ASSERT_TRUE(list.draws[0].bounds.has_value());
+    EXPECT_EQ(list.draws[0].bounds->max, glm::vec3(2.0F));
+}
+
+// The morphed box is the base box grown by each target's delta box times its
+// weight, flipped for a negative weight (glTF allows any weight).
+TEST(MorphedBounds, GrowByWeightedTargetBoxes) {
+    const engine::asset::Aabb base{glm::vec3(0.0F), glm::vec3(1.0F)};
+    const std::array<engine::asset::Aabb, 2> targets{{
+        {glm::vec3(0.0F), glm::vec3(0.0F, 2.0F, 0.0F)}, // lifts the top up to 2
+        {glm::vec3(-1.0F, 0.0F, 0.0F), glm::vec3(0.0F)},
+    }};
+    const std::array<float, 2> half{0.5F, 0.0F};
+    engine::asset::Aabb b = engine::asset::morphed_bounds(base, targets, half);
+    EXPECT_EQ(b.min, glm::vec3(0.0F));
+    EXPECT_EQ(b.max, glm::vec3(1.0F, 2.0F, 1.0F));
+
+    const std::array<float, 2> negative{-1.0F, 2.0F};
+    b = engine::asset::morphed_bounds(base, targets, negative);
+    EXPECT_EQ(b.min, glm::vec3(-2.0F, -2.0F, 0.0F));
+    EXPECT_EQ(b.max, glm::vec3(1.0F));
+
+    const std::array<float, 1> fewer{std::numeric_limits<float>::quiet_NaN()};
+    b = engine::asset::morphed_bounds(base, targets, fewer);
+    EXPECT_EQ(b.max, base.max) << "non-finite and missing weights count as 0";
 }
 
 TEST(DrawBatching, IsDeterministic) {

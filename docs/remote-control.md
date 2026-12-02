@@ -434,7 +434,10 @@ read-only `clips`, `blend` inertialize/crossfade, `blend_time`, `time`,
 `enabled`, `pelvis` / `left_foot` / `right_foot` joint names, empty = auto,
 `ray_up`, `ray_down`, `max_adjust`, `max_foot_angle`, `smoothing`), `mesh`
 (read only), `model_node` (read only: `gltf`, `node`, `model_root`, the
-glTF node an entity was spawned from). Updates merge: omitted fields keep their
+glTF node an entity was spawned from), `morph_weights` (`weights`: one per
+morph target of the entity's mesh, in [-100, 100]; on a spawned glTF
+primitive with targets, from the file's defaults; a clip with weights
+channels drives it, so set it on models that are not playing one). Updates merge: omitted fields keep their
 values. Unknown fields are errors (they name the known fields).
 
 | Method | Params | Result |
