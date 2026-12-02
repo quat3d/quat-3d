@@ -101,7 +101,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            .github/workflows
       - name: Classify the changed files
         id: classify
         env:
@@ -111,6 +113,9 @@ jobs:
         # replays the original payload, so it would miss a label added since.
         run: |
           scripts/ci-changes.sh --self-test
+          # No workflow may let anyone without write access spend Modal credit.
+          python3 -I scripts/check-modal-ci.py --self-test
+          python3 -I scripts/check-modal-ci.py
           scripts/ci-full-rerun.sh --self-test
           scripts/fetch-pinned.sh --self-test
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
@@ -1095,9 +1100,12 @@ jobs:
   # engine_tests' GPU suite on a real NVIDIA GPU (Modal L4), next to the
   # lavapipe runs above (tools/modal/ci_gpu.py; docs/DEVELOPMENT.md, "Real
   # GPU on Modal"). It uses the bundle linux-build (pull-request tier) or
-  # linux-tests (full tier) packed in this run. Only where the secrets exist
-  # and the code is ours: this repository's PRs (never forks), the merge
-  # queue and pushes to master. Budget or infrastructure never fails it: no
+  # linux-tests (full tier) packed in this run. Only where the code is ours,
+  # i.e. started by someone with write access: this repository's PRs (never
+  # forks), the merge queue, pushes to master and manual runs. The Modal
+  # secrets reach one step only (id: modal), which repeats that condition;
+  # scripts/check-modal-ci.py (changes job, ctest) fails CI if a workflow
+  # widens any of this. Budget or infrastructure never fails it: no
   # credentials, the cost guard's monthly or daily pacing cap, another Modal
   # run in progress, or a Modal or billing error all fall back to the
   # lavapipe results, and the job summary says which path ran and why. It is
@@ -1108,7 +1116,7 @@ jobs:
     needs: [changes, linux-build, linux-tests]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
-      (github.event_name == 'merge_group' ||
+      (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository)) }}
@@ -1146,7 +1154,11 @@ jobs:
           "$RUNNER_TEMP/modal-venv/bin/pip" install --quiet modal==1.7.0
 
       - name: GPU tests on Modal (or the lavapipe fallback)
-        id: gpu
+        id: modal
+        # The job's condition again, next to the secrets: never a fork's PR.
+        if: >-
+          ${{ github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository }}
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}

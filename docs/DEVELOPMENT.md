@@ -1477,8 +1477,8 @@ its containers, and the app stops. The function itself lives in
 **In CI** (job `modal-gpu`, `tools/modal/ci_gpu.py`). After `linux-build`
 (pull-request tier) or `linux-tests` (full tier), the job runs the suite on
 an L4 from the bundle packed in the same run, with a 300 s timeout. It runs
-only on this repository's PRs (never forks), the merge queue and pushes to
-master, with the `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` Actions secrets. A
+only on this repository's PRs (never forks), the merge queue, pushes to
+master and manual dispatch, with the `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` Actions secrets. A
 `concurrency` group cancels a superseded PR push's run. Budget and
 infrastructure never fail it. These all choose the **lavapipe fallback**,
 where the GPU results of the Linux jobs stand, and say so in the job summary
@@ -1486,6 +1486,33 @@ and a notice:
 - missing secrets, a missing bundle or a failed client install;
 - the monthly cap, the daily pacing cap, or another Modal app running;
 - a guard, billing or Modal error.
+
+**Who can start a Modal run from CI.** Only accounts with write access:
+- pushing a branch of this repository and opening or updating its PR;
+- the merge queue;
+- a push to master;
+- a manual `workflow_dispatch`.
+
+A fork's PR, someone else's comment, a label or a `workflow_run` cannot.
+This is enforced in layers:
+- the job's `if:` (this repository's PRs, `merge_group`, master pushes and
+  dispatch only), repeated on the step;
+- the `MODAL_*` secrets exist only as `env` on the one step with
+  `id: modal`, never job- or workflow-level, and the job may only read the
+  repository;
+- GitHub withholds secrets from fork PRs anyway;
+- `scripts/check-modal-ci.py`, run in the changes job and as ctest
+  `modal_ci_isolation`, fails CI if any workflow gains
+  `pull_request_target`, `workflow_run`, `issue_comment` or
+  `repository_dispatch`, uses a `MODAL_*` secret anywhere else, passes
+  secrets on wholesale (`secrets: inherit`, `toJSON(secrets)`), or drops the
+  same-repository condition from the job or the step;
+- the runner's limits: one single-use container with `block_network`,
+  `restrict_modal_access`, no `MODAL_*` in the test environment, the cost
+  guard and the client deadline.
+
+The bundle comes from the same run, so it was built from this repository's
+code. `--run-id` and `--branch` also check the run's provenance.
 
 The job is informational, not part of the required `linux` check, while the
 known L4 failures (#388–#393) are open. Tests that fail on the L4 show as a

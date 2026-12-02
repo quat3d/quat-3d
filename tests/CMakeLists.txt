@@ -222,6 +222,13 @@ if(Python3_Interpreter_FOUND)
     # pacing cap (tools/modal/ci_policy.py, gpu_guard.py); no network.
     add_test(NAME modal_ci_policy
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_policy_test.py)
+    # No workflow lets anyone without write access spend Modal credit
+    # (scripts/check-modal-ci.py; the changes job runs it too).
+    add_test(NAME modal_ci_isolation
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-modal-ci.py
+                --root ${PROJECT_SOURCE_DIR})
+    add_test(NAME modal_ci_isolation_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-modal-ci.py --self-test)
     # The CI screenshot rows (scripts/screenshots/*.json, #369): every row
     # file is valid and scripts/screenshot_rows.py selects as documented.
     # Discovers every tests/scripts/screenshot_rows*_test.py, so a test
