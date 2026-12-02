@@ -274,8 +274,10 @@ TEST_F(SimCommands, CommandsAreRefusedWhileAReplayPlays) {
     ok("sim.replay", {{"path", "r.qreplay"}, {"mode", "play"}});
     const std::string msg = err("units.spawn", {{"def", "x"}, {"positions", {{1, 1}}}}, code::invalid_params);
     EXPECT_TRUE(contains(msg, "a replay is playing")) << msg;
-    ok("sim.step", {{"ticks", 10}}); // runs the replay to its end
+    ok("sim.step", {{"ticks", 10}}); // runs the replay to its end, and stops there
     const Json status = ok("sim.status");
+    EXPECT_EQ(status["tick"], 4);
+    EXPECT_EQ(status["paused"], true);
     EXPECT_TRUE(status["replay"].is_null());
     ASSERT_TRUE(status["last_replay"].is_object());
     EXPECT_EQ(status["last_replay"]["tick"], 4);
@@ -283,6 +285,41 @@ TEST_F(SimCommands, CommandsAreRefusedWhileAReplayPlays) {
     EXPECT_TRUE(status["last_replay"]["first_mismatch_tick"].is_null());
     EXPECT_TRUE(status["last_replay"]["error"].is_null());
     ok("units.spawn", {{"def", "x"}, {"positions", {{1, 1}}}}); // live again
+}
+
+// A refused sim.replay while another plays leaves that one playing.
+TEST_F(SimCommands, ARefusedReplayDoesNotDerailTheOnePlaying) {
+    play();
+    ok("units.spawn", {{"def", "inf"}, {"positions", {{0, 0}}}});
+    ok("sim.record", {{"op", "start"}});
+    ok("sim.step", {{"ticks", 8}});
+    ok("sim.record", {{"op", "stop"}, {"path", "good.qreplay"}});
+    // A different, longer recording, made unloadable: were it to replace the
+    // player in progress, the replay's end tick would change.
+    ok("sim.record", {{"op", "start"}});
+    ok("sim.step", {{"ticks", 12}});
+    ok("sim.record", {{"op", "stop"}, {"path", "long.qreplay"}});
+    auto parsed = engine::sim::parse_replay(read_file(dir.path() / "long.qreplay"));
+    ASSERT_TRUE(parsed.has_value());
+    parsed->snapshot.pop_back();
+    write_file(dir.path() / "bad.qreplay", engine::sim::write_replay(*parsed));
+
+    ok("sim.replay", {{"path", "good.qreplay"}, {"mode", "play"}});
+    ok("sim.step", {{"ticks", 3}});
+    const Json playing = ok("sim.status");
+    ASSERT_TRUE(playing["replay"].is_object());
+    EXPECT_EQ(playing["replay"]["tick"], 3);
+    err("sim.replay", {{"path", "bad.qreplay"}, {"mode", "play"}}, code::invalid_params);
+    const Json still = ok("sim.status");
+    EXPECT_EQ(still["tick"], 3);
+    EXPECT_EQ(still["hash"], playing["hash"]);
+    ASSERT_TRUE(still["replay"].is_object()) << "the replay in progress keeps playing";
+    EXPECT_EQ(still["replay"]["end_tick"], 8);
+    ok("sim.step", {{"ticks", 10}});
+    const Json done = ok("sim.status");
+    EXPECT_EQ(done["tick"], 8);
+    EXPECT_TRUE(done["last_replay"]["first_mismatch_tick"].is_null()) << "it reproduced the recording";
+    EXPECT_TRUE(done["last_replay"]["error"].is_null());
 }
 
 TEST_F(SimCommands, StoppingTheSessionRemovesItsMirror) {

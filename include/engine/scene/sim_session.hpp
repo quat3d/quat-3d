@@ -100,8 +100,9 @@ public:
     [[nodiscard]] std::optional<ReplayOutcome> last_replay() const;
 
 private:
-    // One tick, with the replay's commands when one is playing; false when a
-    // replay ended (or failed).
+    // One tick, with the replay's commands when one is playing; false when
+    // the batch must stop: a replay reached its end (after its last tick)
+    // or failed.
     bool tick_once();
     void remember_poses();
     void sync_mirror(entt::registry& registry);

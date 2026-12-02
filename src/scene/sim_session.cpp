@@ -55,8 +55,11 @@ bool SimSession::tick_once() {
         return false;
     }
     if (player_.finished(world_)) {
+        // The last recorded tick ran: stop this batch here too, so the
+        // replay's end state is what the caller sees.
         replaying_ = false;
         scheduler_.set_paused(true);
+        return false;
     }
     return true;
 }
@@ -161,14 +164,17 @@ void SimSession::clear_mirror(entt::registry& registry) {
 }
 
 std::expected<void, core::Error> SimSession::begin_replay(entt::registry& registry, sim::Replay replay) {
-    // The live state, to put back if the replay cannot start: load() is all
-    // or nothing, but a snapshot that loads can still disagree with its
-    // header, and loading drops the pending commands.
+    // Everything a refused replay must leave as it was: the world (load() is
+    // all or nothing, and a header that disagrees with its snapshot is
+    // refused before loading, so the world and its hash history are
+    // untouched; the restore below is a backstop that would restart the
+    // history at the current tick), the pending commands, and a replay
+    // already playing, which keeps its player: the new one starts in a local
+    // player and replaces it only on success.
     const std::vector<std::byte> live_state = world_.save();
     const std::vector<std::byte> live_pending = world_.save_pending();
-    if (auto ok = player_.begin(world_, std::move(replay)); !ok) {
-        // A refused load changed nothing (hash history included); a load
-        // that went through and was then refused is undone.
+    sim::ReplayPlayer next;
+    if (auto ok = next.begin(world_, std::move(replay)); !ok) {
         if (world_.save() != live_state) {
             [[maybe_unused]] const auto state = world_.load(live_state);
             [[maybe_unused]] const auto pending = world_.load_pending(live_pending);
@@ -176,6 +182,7 @@ std::expected<void, core::Error> SimSession::begin_replay(entt::registry& regist
         }
         return ok;
     }
+    player_ = std::move(next);
     replay_error_.reset();
     replaying_ = true;
     replayed_ = true;
