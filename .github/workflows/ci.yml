@@ -107,10 +107,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         # The labels are read from the API, not the event payload: a re-run
         # replays the original payload, so it would miss a label added since.
         run: |
           scripts/ci-changes.sh --self-test
+          python3 -I scripts/ci_yml_jobs.py --self-test
           scripts/ci-full-rerun.sh --self-test
           scripts/fetch-pinned.sh --self-test
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
@@ -121,6 +123,23 @@ jobs:
           # A rename counts at both its old and its new path.
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
             --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed-files.txt"
+          # An edit to ci.yml renders only if it touches a job that builds,
+          # renders or publishes captures (scripts/ci_yml_jobs.py, on the
+          # PR's patch against ci.yml at its head). Any failure leaves the
+          # variable unset, so ci.yml counts as render.
+          if grep -qxF .github/workflows/ci.yml "$RUNNER_TEMP/changed-files.txt"; then
+            if gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+                 --jq '.[] | select(.filename == ".github/workflows/ci.yml") | .patch // ""' \
+                 > "$RUNNER_TEMP/ci-yml.patch" &&
+               gh api -H 'Accept: application/vnd.github.raw' \
+                 "repos/$GITHUB_REPOSITORY/contents/.github/workflows/ci.yml?ref=$HEAD_SHA" \
+                 > "$RUNNER_TEMP/ci-yml-head.yml" &&
+               [ "$(python3 -I scripts/ci_yml_jobs.py --workflow "$RUNNER_TEMP/ci-yml-head.yml" \
+                      --patch "$RUNNER_TEMP/ci-yml.patch")" = false ]; then
+              export CI_YML_SCREENSHOT_JOBS_UNCHANGED=1
+              echo "ci.yml: only jobs that cannot change a capture are edited"
+            fi
+          fi
           scripts/ci-changes.sh < "$RUNNER_TEMP/changed-files.txt" >> "$GITHUB_OUTPUT"
           labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name')
           if grep -qxF 'ci:full' <<<"$labels"; then
@@ -150,9 +169,10 @@ jobs:
   # - linux-tests (full tier): the build and the tests.
   # - linux-noeditor (full tier): the no-editor build and the GPU suite on
   #   classic descriptor sets.
-  # - linux-shots: the screenshots, three shards on the full tier (one on a
-  #   render-affecting PR), each with the determinism render of its own
-  #   scenes; linux-screenshots merges them and runs the capture checks.
+  # - linux-shots: the screenshots in three shards (on every tier, so a
+  #   render-affecting PR waits ~35 min for them, not ~80), each with the
+  #   determinism render of its own scenes; linux-screenshots merges them
+  #   and runs the capture checks.
   # - linux: the required check `Linux (clang + libc++, lavapipe)`; it only
   #   checks that every job above that should have run passed.
   # The shards run linux-build's binaries instead of compiling them again:
@@ -659,8 +679,8 @@ jobs:
   # starts them once linux-build has built the game alone, while linux-tests
   # and linux-noeditor still run, and splits the scene table into three
   # shards (SHARD=K/3; a row file in scripts/screenshots/ names its shard,
-  # balanced on render times). A render-affecting PR renders it in one, after linux-build's
-  # tests, as before. Runs on a pull request only when it changes something
+  # balanced on render times). A render-affecting PR renders the same three
+  # shards, after linux-build's tests. Runs on a pull request only when it changes something
   # a capture can show (the changes job's `render`) or carries ci:full: the
   # orchestrator diffs those PRs' published renders before merging.
   linux-shots:
@@ -672,14 +692,14 @@ jobs:
       ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
       (needs.changes.outputs.full != 'false' || needs.changes.outputs.render != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.shard == '1/1' && 135 || 75 }}   # p95: one shard 65 min, each of three 36 min
+    timeout-minutes: 75   # p95 of each of three shards: 36 min
     permissions:
       contents: read
     strategy:
       # Every shard renders its scenes whatever another shard does.
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.full != 'false' && '["1/3", "2/3", "3/3"]' || '["1/1"]') }}
+        shard: ["1/3", "2/3", "3/3"]
     env:
       CI_FULL: ${{ needs.changes.outputs.full != 'false' }}
       SHARD: ${{ matrix.shard }}
@@ -881,8 +901,8 @@ jobs:
       # shows every shard's table (with failed scenes' log tails) here.
       # The shard directories are the ones holding a results.tsv:
       # download-artifact unpacks one matching artifact straight into
-      # `shards/` and several into `shards/<artifact>/` (a PR's single shard
-      # was merged as 77 one-file "shards", run 46433512933).
+      # `shards/` and several into `shards/<artifact>/` (a single shard, as
+      # PRs once rendered, was merged as 77 one-file "shards", run 46433512933).
       - name: Merge the shards
         run: |
           mkdir -p shards

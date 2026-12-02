@@ -252,6 +252,10 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME commercial_assets_guard_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-commercial-assets.py --self-test)
+    # Which ci.yml edits can change a CI capture (the changes job's render
+    # answer; scripts/ci_yml_jobs.py).
+    add_test(NAME ci_yml_jobs_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/ci_yml_jobs.py --self-test)
 endif()
 
 # The quat-3d icon set (#236): every generated size exists and matches the SVG
@@ -291,6 +295,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             COMMAND ${QUAT_BASH_FOR_TESTS} ${PROJECT_SOURCE_DIR}/tests/pack/package_licences_test.sh
                     ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR} $<TARGET_FILE:quat-player-shipping>)
         set_tests_properties(package_licences PROPERTIES SKIP_RETURN_CODE 77)
+        # The changes job's classification (code, render, rust, macos) of a
+        # PR's files; bash 4 (mapfile), so Linux only. CI's changes job runs
+        # it too.
+        add_test(NAME ci_changes_self_test
+            COMMAND ${QUAT_BASH_FOR_TESTS} ${PROJECT_SOURCE_DIR}/scripts/ci-changes.sh --self-test)
     endif()
 endif()
 

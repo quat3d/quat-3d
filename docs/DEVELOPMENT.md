@@ -530,7 +530,7 @@ success).
 | `linux-build` | everything above, in this order: build, tests, no-editor build; then hands `game`, `quat-cook` and `cooked/` to the screenshots (artifact `linux-game`) | builds `game` + `quat-cook` only, uploads `linux-game` and saves the showcase asset caches |
 | `linux-tests` | — | build, every test, terrain set calibration |
 | `linux-noeditor` | — | no-editor build (`scripts/ci-build-noeditor.sh`), GPU suite on classic descriptor sets |
-| `linux-shots` | one job, after `linux-build`, only if the PR can change a frame | three shards (`SHARD=K/3`, `scripts/ci-screenshots.sh`), as soon as `linux-build` is done; each re-renders the determinism scenes it holds |
+| `linux-shots` | the same three shards, after `linux-build`, only if the PR can change a frame | three shards (`SHARD=K/3`, `scripts/ci-screenshots.sh`), as soon as `linux-build` is done; each re-renders the determinism scenes it holds |
 | `linux-screenshots` | merges the shards (`scripts/ci-screenshots-merge.sh`), checks the look targets (`scripts/ci-look-targets.sh`, ~15 s plus the package install), uploads `linux-screenshots`, runs the capture checks | same |
 | `linux` | the required check: sums up the jobs above | same |
 
@@ -579,7 +579,6 @@ there, and a timeout drops it from the queue every time.
 | `linux-tests` | 18.3 | 30.9 | 40.8 | 34 | 65 |
 | `linux-noeditor` | 9.8 | 26.5 | 28.9 | ~50 (est.) | 65 |
 | `linux-shots`, one of three shards | 18.1 | 36.3 | 39.4 | — | 75 |
-| `linux-shots`, single shard (PR) | 52.6 | 65.2 | 69.0 | — | 135 |
 | `linux-screenshots` | 0.2 | 0.3 | 0.7 | — | 15 |
 | `linux` | 0.1 | 0.1 | 0.1 | — | 10 |
 | `publish-screenshots` | 0.7 | 1.1 | 1.2 | — | 15 (push-race retries) |
@@ -663,18 +662,27 @@ once and saves.
   determinism, or a GPU suite outside the smoke subset.
 - **Render-affecting PRs** (the `render` output of
   `scripts/ci-changes.sh`): everything except a short list of paths no CI
-  scene can reach (the remote endpoint and quat-mcp, networking, audio,
-  packaging and the player executables, samples, `examples/`, `tests/`,
-  docs, CMake's `Check*.cmake` scripts and scripts no capture runs). Unknown
-  paths count as render-affecting. They still publish their screenshots, so
-  their renders can be diffed before merging.
+  scene can reach (the remote endpoint and quat-mcp, the real-GPU runner
+  `tools/modal/`, networking, audio, packaging and the player executables,
+  samples, `examples/`, `tests/` including `tests/scripts/`, docs, CMake's
+  `Check*.cmake` scripts and scripts no capture runs). Unknown paths count
+  as render-affecting. They still publish their screenshots, so their
+  renders can be diffed before merging. An edit to `ci.yml` counts only
+  when it touches what the screenshots depend on. `scripts/ci_yml_jobs.py`
+  maps the PR's patch onto the head's jobs and steps; a comment belongs to
+  what follows it. The edit counts unless every changed line is in
+  `linux-tests`, `linux-noeditor`, `windows`, `macos`, `rust`, or one of
+  `linux-build`'s test and report steps (`NO_CAPTURE_STEPS`). Anything else
+  counts: top-level keys, a new job, a renamed step, or a missing patch. Render-affecting PRs
+  render the same three shards as the full tier: about 35 minutes after
+  `linux-build`, instead of about 80 for the single shard they used to get.
 - **quat-mcp PRs** (`rust`): `tools/quat-mcp/**`, the remote protocol
   (`src/remote/**`, `include/engine/remote/**`), what quat-mcp reads from
   outside its crate (`docs/scripting.md`, `.claude-plugin/**`),
   `scripts/rust-notices.py` and CI's own files.
-- `scripts/ci-changes.sh --self-test` and `scripts/ci-full-rerun.sh
-  --self-test` run first in every `changes` job; extend their cases with the
-  rules. Every output fails open: an empty file
+- `scripts/ci-changes.sh --self-test`, `scripts/ci_yml_jobs.py --self-test`
+  and `scripts/ci-full-rerun.sh --self-test` run first in every `changes`
+  job (the first two also under ctest); extend their cases with the rules. Every output fails open: an empty file
   list, the API's 3000-file cap or a failed `changes` job runs everything.
 
 ### Compiler cache (sccache)
