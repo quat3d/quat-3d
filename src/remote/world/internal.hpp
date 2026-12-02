@@ -66,6 +66,12 @@ using ContextPtr = std::shared_ptr<Context>;
 [[nodiscard]] std::expected<entt::entity, RpcError>
 resolve_entity(const entt::registry& registry, const Json& ref, std::string_view field);
 
+// An entity reference that may name a destroyed entity (log and event
+// filters): an integer id in [0, 0xFFFFFFFE] is taken as is, live or not;
+// anything else goes through resolve_entity (a unique live name).
+[[nodiscard]] std::expected<std::uint32_t, RpcError>
+entity_id_ref(const entt::registry& registry, const Json& ref, std::string_view field);
+
 // As resolve_entity, but JSON null means "no parent" (returns entt::null).
 [[nodiscard]] std::expected<entt::entity, RpcError>
 resolve_parent(const entt::registry& registry, const Json& ref, std::string_view field);

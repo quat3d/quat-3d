@@ -63,7 +63,9 @@ struct Since {
     }
     want.fill(false);
     for (const Json& s : *list) {
-        const auto it = std::ranges::find(k_sources, s.is_string() ? s.get_ref<const std::string&>() : "");
+        std::string name;
+        (void)core::JsonFields::read_string(s, name); // not a string: matches no source
+        const auto it = std::ranges::find(k_sources, name);
         if (it == k_sources.end()) {
             return bad_params("sources: unknown source " + s.dump(-1, ' ', false, Json::error_handler_t::replace) +
                               " (known: log, scene, physics)");
@@ -98,14 +100,9 @@ RpcResult debug_trace(Context& ctx, const Json& params) {
     f.integer("max", max, 1, k_max_entries);
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
     if (ref == nullptr || ref->is_null()) return bad_params("entity: required (an id or a unique name)");
-    std::uint32_t entity = core::Event::no_entity;
-    if (ref->is_number_integer() && ref->get<std::int64_t>() >= 0 && ref->get<std::int64_t>() <= 0xFFFFFFFELL) {
-        entity = static_cast<std::uint32_t>(ref->get<std::int64_t>());
-    } else {
-        auto e = resolve_entity(r, *ref, "entity");
-        if (!e) return std::unexpected(e.error());
-        entity = static_cast<std::uint32_t>(entt::to_integral(*e));
-    }
+    const auto entity_ref = entity_id_ref(r, *ref, "entity");
+    if (!entity_ref) return std::unexpected(entity_ref.error());
+    const std::uint32_t entity = *entity_ref;
     auto since = read_since(since_param);
     if (!since) return std::unexpected(since.error());
     auto want = read_sources(sources_param);

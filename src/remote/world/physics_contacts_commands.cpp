@@ -58,7 +58,7 @@ RpcResult physics_contacts(Context& ctx, const Json& params) {
         }
         out.push_back(std::move(row));
     }
-    Json reply = {{"entity", entity_json(*e)}, {"contacts", std::move(out)}};
+    Json reply = {{"entity", entity_json(*e)}, {"contacts", std::move(out)}, {"total", contacts.size()}};
     if (contacts.size() > k_max_contacts) reply["truncated"] = true;
     return reply;
 }
@@ -68,7 +68,7 @@ RpcResult physics_contacts(Context& ctx, const Json& params) {
 void register_physics_contacts_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_method("physics.contacts",
                       "What an entity touches now: {entity} -> {entity, contacts:[{kind: contact|trigger, "
-                      "entity, name?, point, normal, age_s, sleeping}], truncated?}. Play mode only.",
+                      "entity, name?, point, normal, age_s, sleeping}], total, truncated?}. Play mode only.",
                       [ctx](const Json& p) { return physics_contacts(*ctx, p); });
 }
 

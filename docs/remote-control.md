@@ -1347,7 +1347,7 @@ hint to call `sim.play`. Entities are ids or unique names.
 | Method | Params | Result |
 |---|---|---|
 | `events.poll` | `{stream?="physics"\|"scene", since?=0, max?=200 (1..2000), kinds?:[<kind>, ...], entity?}`; physics kinds `contact_added\|contact_removed\|trigger_enter\|trigger_exit`, scene kinds (A11.2) `entity_created\|entity_destroyed\|component_changed\|scene_changed\|scene_loaded\|selection_changed\|script_changed\|shader_changed` and gameplay kinds (A14.2) `script_error\|play_started\|play_stopped\|sim_paused\|sim_resumed\|bt_status` | `{events:[{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?, log_seq?, status?}], cursor, more, dropped, oldest_seq, last_seq, capacity, stream, run}` |
-| `physics.contacts` | `{entity}` | `{entity, contacts:[{kind:"contact"\|"trigger", entity, name?, point, normal, age_s, sleeping}], truncated?}` |
+| `physics.contacts` | `{entity}` | `{entity, contacts:[{kind:"contact"\|"trigger", entity, name?, point, normal, age_s, sleeping}], total, truncated?}` |
 | `physics.get` | `{entity}` | body: `{entity, name, kind:"body", motion_type, layer, sensor, sleeping, mass, linear_velocity, angular_velocity (deg/s), speed, position, friction, restitution, gravity_factor, linear_damping, angular_damping}`; character: `{kind:"character", position, velocity, on_ground, move, speed, layer}` |
 | `physics.set` | `{entity, linear_velocity?, angular_velocity? (deg/s), motion_type?, gravity_factor? [-10,10], friction? [0,10], restitution? [0,1], linear_damping? [0,100], angular_damping? [0,100], wake?}` | the body as `physics.get`, or `{entity, rebuilt:true, motion_type}` when the change rebuilds it |
 | `physics.apply` | `{entity, impulse \| force \| angular_impulse \| torque, at_point?, duration_s? (force/torque, 0.0001..10, default 1/60)}` | the body as `physics.get` plus `applied` (and `duration_s`) |
@@ -1439,7 +1439,8 @@ hint to call `sim.play`. Entities are ids or unique names.
   - where it began (`point`, `normal` from this entity towards the other);
   - its `age_s` in simulated seconds;
   - `sleeping`, when a body fell asleep while touching (the contact holds).
-  It returns at most 256, with `truncated` past that. It is play mode only
+  It returns at most 256, oldest first, with `total` (all of them) and
+  `truncated` past that. It is play mode only
   (`unavailable` otherwise).
 - **Bodies.** `physics.*` resolve the entity's `RigidBody`. An entity
   with only a `character` is pointed to `character.move` (`physics.get`

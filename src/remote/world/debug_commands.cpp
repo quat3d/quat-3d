@@ -65,14 +65,9 @@ RpcResult debug_log(Context& ctx, const Json& params) {
     const Json* entity = f.raw("entity");
     if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
     if (entity != nullptr && !entity->is_null()) {
-        if (entity->is_number_integer() && entity->get<std::int64_t>() >= 0 &&
-            entity->get<std::int64_t>() < 0xFFFFFFFFLL) {
-            q.entity = static_cast<std::uint32_t>(entity->get<std::int64_t>());
-        } else {
-            auto e = resolve_entity(ctx.scene->registry(), *entity, "entity");
-            if (!e) return std::unexpected(e.error());
-            q.entity = static_cast<std::uint32_t>(entt::to_integral(*e));
-        }
+        auto id = entity_id_ref(ctx.scene->registry(), *entity, "entity");
+        if (!id) return std::unexpected(id.error());
+        q.entity = *id;
     }
     if (!level.empty()) {
         const auto parsed = core::parse_log_level(level);
