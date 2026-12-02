@@ -36,11 +36,16 @@ enum class LogLevel : std::uint8_t { trace, debug, info, warn, error };
 [[nodiscard]] std::optional<LogLevel> parse_log_level(std::string_view name);
 
 struct LogLine {
+    static constexpr std::uint32_t no_entity = 0xFFFFFFFFU;
+
     std::uint64_t seq = 0;      // 1-based, increasing, never reused
     double        time_s = 0.0; // seconds since the ring was created
     LogLevel      level = LogLevel::info;
     std::string   category;
     std::string   message;
+    // The scene entity the line is about (a script's print or error: its
+    // entity's integer id), else no_entity.
+    std::uint32_t entity = no_entity;
 };
 
 struct LogQuery {
@@ -52,6 +57,7 @@ struct LogQuery {
     LogLevel                     min_level = LogLevel::trace;
     std::string                  category; // exact match; empty = any
     std::string                  contains; // case-sensitive substring of message; empty = any
+    std::optional<std::uint32_t> entity;   // only lines tagged with this entity
     std::size_t                  limit = 100;
 };
 
@@ -81,8 +87,10 @@ public:
     LogRing(const LogRing&) = delete;
     LogRing& operator=(const LogRing&) = delete;
 
-    // Thread-safe. Returns the new line's sequence number.
-    std::uint64_t push(LogLevel level, std::string_view category, std::string_view message);
+    // Thread-safe. Returns the new line's sequence number. `entity`: the
+    // scene entity the line is about (LogLine::entity).
+    std::uint64_t push(LogLevel level, std::string_view category, std::string_view message,
+                       std::uint32_t entity = LogLine::no_entity);
 
     // Thread-safe snapshot query (see LogQuery).
     [[nodiscard]] LogQueryResult query(const LogQuery& q) const;
@@ -95,6 +103,8 @@ public:
     [[nodiscard]] std::uint64_t first_seq() const; // oldest retained (0 when empty)
     [[nodiscard]] std::size_t   size() const;
     [[nodiscard]] std::size_t   capacity() const { return capacity_; }
+    // Seconds since the ring was created: the clock of LogLine::time_s.
+    [[nodiscard]] double now_s() const;
 
 private:
     const std::size_t                     capacity_;
@@ -123,8 +133,10 @@ struct ParsedLine {
 [[nodiscard]] ParsedLine parse_stderr_line(std::string_view line);
 
 // Pushes into log_ring() and echoes to the real stderr (bypassing an active
-// StderrCapture, so the line is not recorded twice).
-void log_message(LogLevel level, std::string_view category, std::string_view message);
+// StderrCapture, so the line is not recorded twice). Returns the line's
+// sequence number. `entity` tags the line (LogLine::entity).
+std::uint64_t log_message(LogLevel level, std::string_view category, std::string_view message,
+                          std::uint32_t entity = LogLine::no_entity);
 
 template <typename... Args>
 void log(LogLevel level, std::string_view category, std::format_string<Args...> fmt,

@@ -179,6 +179,39 @@ TEST(SceneChanges, ReparentsAndRenamesAreReported) {
     EXPECT_EQ(events[0].entity_a, id(a));
 }
 
+// Notes (script errors, play / pause, behaviour-tree status) are the
+// gameplay events' memory bound: at most notes_per_frame per frame, the rest
+// reported as dropped once, in noted order.
+TEST(SceneChanges, NotesAreCappedPerFrameAndTheRestCountAsDropped) {
+    constexpr std::size_t cap = SceneChangeLog::notes_per_frame;
+    SceneChangeLog log;
+    EventRing ring(2 * cap);
+    for (std::size_t i = 0; i < cap + 10; ++i) log.note(EventKind::bt_status, 7, i);
+    EXPECT_FALSE(log.empty()) << "dropped notes alone still need a flush";
+    EXPECT_EQ(log.flush(ring, 1.0, 256), cap);
+
+    const auto first = ring.query(0, 10 * cap);
+    ASSERT_EQ(first.events.size(), cap);
+    EXPECT_EQ(first.dropped, 10U) << "the ten notes past the cap";
+    for (std::size_t i = 0; i < cap; ++i) {
+        EXPECT_EQ(first.events[i].kind, EventKind::bt_status);
+        EXPECT_EQ(first.events[i].entity_a, 7U);
+        EXPECT_EQ(first.events[i].components, i) << "in noted order";
+    }
+
+    // The next frame starts a fresh budget, with no drops carried over.
+    log.note(EventKind::script_error, 9, 42);
+    EXPECT_EQ(log.flush(ring, 2.0, 256), 1U);
+    const auto second = ring.query(first.cursor, 10 * cap);
+    EXPECT_EQ(second.dropped, 0U);
+    ASSERT_EQ(second.events.size(), 1U);
+    EXPECT_EQ(second.events[0].kind, EventKind::script_error);
+    EXPECT_EQ(second.events[0].components, 42U);
+    EXPECT_TRUE(log.empty());
+    EXPECT_EQ(log.flush(ring, 3.0, 256), 0U);
+    EXPECT_EQ(ring.query(second.cursor, 10).dropped, 0U) << "an empty frame drops nothing";
+}
+
 TEST(SceneChanges, EventKindsHaveNames) {
     for (std::size_t i = 0; i < engine::core::k_event_kind_count; ++i) {
         EXPECT_NE(engine::core::to_string(static_cast<EventKind>(i)), "unknown") << i;

@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <random>
 
+#include "engine/core/log.hpp"
+
 namespace engine::core {
 
 std::string_view to_string(EventKind kind) {
@@ -29,6 +31,18 @@ std::string_view to_string(EventKind kind) {
         return "scene_loaded";
     case EventKind::selection_changed:
         return "selection_changed";
+    case EventKind::script_error:
+        return "script_error";
+    case EventKind::play_started:
+        return "play_started";
+    case EventKind::play_stopped:
+        return "play_stopped";
+    case EventKind::sim_paused:
+        return "sim_paused";
+    case EventKind::sim_resumed:
+        return "sim_resumed";
+    case EventKind::bt_status:
+        return "bt_status";
     case EventKind::script_changed:
         return "script_changed";
     case EventKind::shader_changed:
@@ -52,6 +66,7 @@ EventRing::EventRing(std::size_t capacity)
 
 std::uint64_t EventRing::push(Event event) {
     event.seq = next_seq_++;
+    event.log_time_s = log_ring().now_s();
     if (events_.size() == capacity_) events_.pop_front();
     events_.push_back(event);
     return event.seq;

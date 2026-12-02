@@ -530,7 +530,7 @@ success).
 | `linux-build` | everything above, in this order: build, tests, no-editor build; then hands `game`, `quat-cook` and `cooked/` to the screenshots (artifact `linux-game`) | builds `game` + `quat-cook` only, uploads `linux-game` and saves the showcase asset caches |
 | `linux-tests` | — | build, every test, terrain set calibration |
 | `linux-noeditor` | — | no-editor build (`scripts/ci-build-noeditor.sh`), GPU suite on classic descriptor sets |
-| `linux-shots` | one job, after `linux-build`, only if the PR can change a frame | three shards (`SHARD=K/3`, `scripts/ci-screenshots.sh`), as soon as `linux-build` is done; each re-renders the determinism scenes it holds |
+| `linux-shots` | the same three shards, after `linux-build`, only if the PR can change a frame | three shards (`SHARD=K/3`, `scripts/ci-screenshots.sh`), as soon as `linux-build` is done; each re-renders the determinism scenes it holds |
 | `linux-screenshots` | merges the shards (`scripts/ci-screenshots-merge.sh`), checks the look targets (`scripts/ci-look-targets.sh`, ~15 s plus the package install), uploads `linux-screenshots`, runs the capture checks | same |
 | `linux` | the required check: sums up the jobs above | same |
 
@@ -579,7 +579,6 @@ there, and a timeout drops it from the queue every time.
 | `linux-tests` | 18.3 | 30.9 | 40.8 | 34 | 65 |
 | `linux-noeditor` | 9.8 | 26.5 | 28.9 | ~50 (est.) | 65 |
 | `linux-shots`, one of three shards | 18.1 | 36.3 | 39.4 | — | 75 |
-| `linux-shots`, single shard (PR) | 52.6 | 65.2 | 69.0 | — | 135 |
 | `linux-screenshots` | 0.2 | 0.3 | 0.7 | — | 15 |
 | `linux` | 0.1 | 0.1 | 0.1 | — | 10 |
 | `publish-screenshots` | 0.7 | 1.1 | 1.2 | — | 15 (push-race retries) |
@@ -663,18 +662,24 @@ once and saves.
   determinism, or a GPU suite outside the smoke subset.
 - **Render-affecting PRs** (the `render` output of
   `scripts/ci-changes.sh`): everything except a short list of paths no CI
-  scene can reach (the remote endpoint and quat-mcp, networking, audio,
-  packaging and the player executables, samples, `examples/`, `tests/`,
-  docs, CMake's `Check*.cmake` scripts and scripts no capture runs). Unknown
-  paths count as render-affecting. They still publish their screenshots, so
-  their renders can be diffed before merging.
+  scene can reach (the remote endpoint and quat-mcp, the real-GPU runner
+  `tools/modal/`, networking, audio, packaging and the player executables,
+  samples, `examples/`, `tests/` including most of `tests/scripts/`, docs, CMake's
+  `Check*.cmake` scripts and scripts no capture runs). Unknown paths count
+  as render-affecting. They still publish their screenshots, so their
+  renders can be diffed before merging. Any edit to `ci.yml` counts. The
+  look-target tests and their data (`tests/scripts/look_targets_test.py`,
+  `tests/scripts/data/`) still count too: their metric tests run with
+  their dependencies only in `linux-screenshots`. Render-affecting PRs
+  render the same three shards as the full tier: about 35 minutes after
+  `linux-build`, instead of about 80 for the single shard they used to get.
 - **quat-mcp PRs** (`rust`): `tools/quat-mcp/**`, the remote protocol
   (`src/remote/**`, `include/engine/remote/**`), what quat-mcp reads from
   outside its crate (`docs/scripting.md`, `.claude-plugin/**`),
   `scripts/rust-notices.py` and CI's own files.
 - `scripts/ci-changes.sh --self-test` and `scripts/ci-full-rerun.sh
-  --self-test` run first in every `changes` job; extend their cases with the
-  rules. Every output fails open: an empty file
+  --self-test` run first in every `changes` job (the first also under
+  ctest); extend their cases with the rules. Every output fails open: an empty file
   list, the API's 3000-file cap or a failed `changes` job runs everything.
 
 ### Compiler cache (sccache)
@@ -1060,8 +1065,9 @@ On lavapipe, headless frames are **byte-identical** to the windowed ones
 under Xvfb. CI checks this on every run: the `Headless check` step of the
 screenshot job (`scripts/ci-headless-check.sh`) renders `editor-inspector`
 and `noon` again with `HEADLESS=1` and compares the PPMs with no tolerance,
-except the editor's status bar (the bottom 32 rows), whose measured frame
-time differs between any two runs, windowed or not.
+except where the editor prints the measured frame time (the status bar and
+the viewport overlay's fps line), which differs between any two runs,
+windowed or not.
 `tests/rhi/offscreen_present_target_test.cpp` covers the target itself: N
 frames read back, a resolution change, and the same frames through a real
 `Swapchain` on `VK_EXT_headless_surface`, byte for byte.
@@ -1484,9 +1490,16 @@ QUAT_X=value` (repeatable, `QUAT_*` settings only) picks the scene:
 
 ```sh
 python3 tools/modal/gpu_tests.py --branch feat/x --filter 'GpuOffscreenPresent.*' \
-  --timeout 300 --capture-frames 30 \
+  --timeout 200 --capture-frames 30 --capture-env QUAT_WINDOW_SIZE=960x540 \
   --capture-env QUAT_SCENE=assets/scenes/gi_room.json --capture-env QUAT_NO_UI=1
 ```
+
+The result comes back inline: with `restrict_modal_access` the container
+cannot upload a blob, and a result over Modal's inline limit (about 2 MiB)
+fails with `AuthError 401`, taking the test report with it. The frame
+travels zlib-compressed and must stay under 1.5 MB, so capture at a modest
+`QUAT_WINDOW_SIZE` (960x540 is about 0.4 MB compressed). On the L4 that run
+takes 18 s of container time (15 s of tests, 14 s for the 30-frame capture).
 
 Remote control (`profile_capture` over `QUAT_REMOTE`) works headless too; a
 runner mode that drives it on Modal is a follow-up.

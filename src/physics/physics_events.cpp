@@ -113,6 +113,9 @@ void ContactTracker::process(std::span<const RawContact> raw, std::uint64_t step
         p.owner_a = world.body_owner(p.a);
         p.owner_b = world.body_owner(p.b);
         p.trigger = c.trigger;
+        p.point = c.point;
+        p.normal = swap ? -c.normal : c.normal;
+        p.since = step;
         PhysicsWorld::ContactEvent ev;
         ev.kind = c.trigger ? Kind::trigger_enter : Kind::contact_added;
         ev.body_a = p.a;
@@ -184,6 +187,28 @@ void ContactTracker::body_removed(std::uint32_t body, std::uint64_t step,
             ++it;
         }
     }
+}
+
+std::vector<PhysicsWorld::ActiveContact> ContactTracker::contacts_of(std::uint32_t owner) const {
+    std::vector<PhysicsWorld::ActiveContact> out;
+    if (owner == PhysicsWorld::no_owner) return out;
+    for (const auto& [pair_key, p] : pairs_) {
+        (void)pair_key;
+        if (p.touching == 0 && !p.dormant) continue;
+        const bool is_a = p.owner_a == owner;
+        if (!is_a && p.owner_b != owner) continue;
+        PhysicsWorld::ActiveContact c;
+        c.body = is_a ? p.a : p.b;
+        c.other_body = is_a ? p.b : p.a;
+        c.other_owner = is_a ? p.owner_b : p.owner_a;
+        c.point = p.point;
+        c.normal = is_a ? p.normal : -p.normal;
+        c.since_step = p.since;
+        c.trigger = p.trigger;
+        c.sleeping = p.dormant;
+        out.push_back(c);
+    }
+    return out;
 }
 
 } // namespace engine::physics

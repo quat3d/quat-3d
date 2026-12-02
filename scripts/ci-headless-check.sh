@@ -6,11 +6,13 @@
 # surface, an offscreen ring of images), and requires byte-identical frames
 # (scripts/compare_ppm.py with no tolerance).
 #
-#   scripts/ci-headless-check.sh GAME_BINARY WINDOWED_DIR OUT_DIR SCENE[:ROWS]...
+#   scripts/ci-headless-check.sh GAME_BINARY WINDOWED_DIR OUT_DIR SCENE[:editor]...
 #
-# ROWS leaves the bottom ROWS rows out: an editor scene's status bar prints
-# the measured frame time, which differs between any two runs (windowed or
-# not); everything above it must still match exactly.
+# ":editor" masks what an editor scene draws from the measured frame time,
+# which differs between any two runs (windowed or not): the status bar (the
+# bottom 32 rows) and the viewport stats overlay's fps line, at the 1600x900
+# default layout of CI's editor rows. Everything else must match exactly.
+EDITOR_MASK=(--ignore-bottom 32 --ignore-rect 1060,66,140,30)
 #
 # Scenes outside this runner's SHARD are skipped (each shard checks the ones
 # it rendered). A scene whose windowed capture is missing is reported as a
@@ -30,13 +32,14 @@ shift 3
 all=$(env -u SHARD "$ROOT/scripts/ci-screenshots.sh" --list) || exit 2
 mine=$("$ROOT/scripts/ci-screenshots.sh" --list) || exit 2
 scenes=""
-declare -A ignore_rows=()
+declare -A masked=()
 for arg in "$@"; do
   scene=${arg%%:*}
-  rows=0
-  [ "$scene" != "$arg" ] && rows=${arg#*:}
-  case "$rows" in ''|*[!0-9]*) echo "::error title=Headless check::$arg: ROWS must be a number"; exit 2 ;; esac
-  ignore_rows[$scene]=$rows
+  case "$arg" in
+    "$scene") masked[$scene]=0 ;;
+    "$scene:editor") masked[$scene]=1 ;;
+    *) echo "::error title=Headless check::$arg: expected SCENE or SCENE:editor"; exit 2 ;;
+  esac
   if ! grep -qxF "$scene" <<<"$all"; then
     echo "::error title=Headless check::$scene is not a scene of scripts/ci-screenshots.sh"
     exit 1
@@ -64,8 +67,10 @@ for scene in $scenes; do
     status=1
     continue
   fi
+  mask=()
+  [ "${masked[$scene]}" = 1 ] && mask=("${EDITOR_MASK[@]}")
   if ! result=$(python3 "$ROOT/scripts/compare_ppm.py" "$WINDOWED/$scene.ppm" "$OUT/$scene.ppm" \
-                 --ignore-bottom "${ignore_rows[$scene]}"); then
+                 "${mask[@]}"); then
     echo "::error title=Headless frame differs::$scene: $result"
     status=1
   else
