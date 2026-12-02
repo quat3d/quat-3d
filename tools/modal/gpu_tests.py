@@ -234,6 +234,19 @@ def _image(bundle: pathlib.Path, assets_from: pathlib.Path | None = None):
             .add_local_python_source("suite_remote"))
 
 
+def function_options(args) -> dict:
+    """app.function's options for the single GPU run. Generator functions
+    (suite_remote.stream) never retry, and Modal refuses a `retries`
+    argument for them, so there is none."""
+    cores = guard.DEFAULT_CPU_CORES
+    mib = guard.DEFAULT_MEMORY_GIB * 1024
+    # (request, limit) tuples: the container can't use (or be billed for)
+    # more than the estimate assumes.
+    return {"gpu": args.gpu, "timeout": args.timeout, "cpu": (cores, cores),
+            "memory": (mib, mib), "max_containers": 1, "single_use_containers": True,
+            "restrict_modal_access": True, "block_network": True, "serialized": True}
+
+
 def _run_remote(args, bundle: pathlib.Path, func, *call_args,
                 assets_from: pathlib.Path | None = None) -> dict:
     """Runs `func` (from suite_remote) once on a single-use GPU container
@@ -246,15 +259,8 @@ def _run_remote(args, bundle: pathlib.Path, func, *call_args,
     # (a bad bundle, a missing asset, the client) cost nothing.
     try:
         app = modal.App(APP_NAME)
-        cores = guard.DEFAULT_CPU_CORES
-        mib = guard.DEFAULT_MEMORY_GIB * 1024
-        # (request, limit) tuples: the container can't use (or be billed
-        # for) more than the estimate assumes.
-        fn = app.function(image=_image(bundle, assets_from), gpu=args.gpu,
-                          timeout=args.timeout, cpu=(cores, cores), memory=(mib, mib),
-                          max_containers=1, retries=0, single_use_containers=True,
-                          restrict_modal_access=True, block_network=True,
-                          serialized=True, name=func.__name__)(suite_remote.stream)
+        fn = app.function(image=_image(bundle, assets_from), name=func.__name__,
+                          **function_options(args))(suite_remote.stream)
     except Exception as e:  # noqa: BLE001  re-raised as NotLaunched
         raise NotLaunched(f"{type(e).__name__}: {e}") from e
 

@@ -326,6 +326,27 @@ class ConcurrencyAndLag(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(remote.stream("os.system", "true"))
 
+    def test_function_options_suit_a_generator_and_stay_locked_down(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        try:
+            import gpu_tests
+            import suite_remote
+            opts = gpu_tests.function_options(guard.parse_args(["--bundle", "b.tar"]))
+            self.assertNotIn("retries", opts)  # Modal: "Generator Functions do not support retries"
+            for key in ("restrict_modal_access", "block_network", "single_use_containers"):
+                self.assertIs(opts[key], True, key)
+            self.assertEqual(opts["max_containers"], 1)
+            try:
+                import modal
+            except ImportError:
+                return  # CI's test job has no Modal client; the checks above still ran
+            if getattr(modal, "App", None) is None or not hasattr(modal, "__version__"):
+                return  # another test's fake
+            # Declaring the function is local: no app, nothing billed.
+            modal.App("options-test").function(name="t", **opts)(suite_remote.stream)
+        finally:
+            sys.path.remove(str(SCRIPT.parent))
+
     def test_unreadable_ledger_refuses(self):
         for bad in ({"worst_case_usd": "1"}, {"started_at": "x", "worst_case_usd": "1"},
                     {"started_at": "2026-12-03T11:00:00+00:00", "worst_case_usd": "?"}):
