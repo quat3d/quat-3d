@@ -11,6 +11,7 @@ add_library(engine_remote_world STATIC
     asset_sniff.cpp
     surface_query.cpp
     spline_common.cpp
+    terrain_texture_sets.cpp
     image_encode.cpp
     stb_image_write_impl.cpp)
 # Command modules (ROADMAP S9): one <domain>_commands.cpp per domain, each

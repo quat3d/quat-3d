@@ -2,6 +2,7 @@
 // (see engine/terrain/material.hpp; mirrored by lib/terrain_material.slang).
 
 #include "engine/terrain/material.hpp"
+#include "engine/terrain/texture_set.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -209,7 +210,7 @@ std::optional<TerrainMaterial> material_preset(std::string_view name) {
 TerrainMaterial default_terrain_material() { return temperate_meadow(); }
 
 bool is_texture_set(std::string_view name) {
-    return std::ranges::find(texture_set_names, name) != texture_set_names.end();
+    return !name.empty() && validate_texture_set_name(name).has_value();
 }
 
 bool add_material_layer(TerrainMaterial& material, std::string_view texture_set) {

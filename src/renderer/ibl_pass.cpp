@@ -11,6 +11,7 @@
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/rhi/queue_submit.hpp"
+#include "ibl_kernels.hpp"
 
 namespace engine::renderer {
 
@@ -20,7 +21,6 @@ namespace {
     return std::unexpected(core::Error{std::move(what)});
 }
 
-constexpr VkShaderStageFlags kComputeStage = VK_SHADER_STAGE_COMPUTE_BIT;
 constexpr VkFormat           kCubeFormat   = VK_FORMAT_R16G16B16A16_SFLOAT;
 
 // Resolutions of the precomputed maps (see ibl_pass.hpp for the mip count).
@@ -50,20 +50,6 @@ struct LutParams {
     std::uint32_t size = 0;
     std::uint32_t pad0 = 0, pad1 = 0, pad2 = 0;
 };
-
-[[nodiscard]] std::expected<rhi::ManagedPipeline, core::Error>
-make_pipeline(rhi::PipelineCache& cache, const std::string& spv,
-              const rhi::DescriptorSetLayout& layout, std::uint32_t push_size) {
-    auto shader = cache.load(spv);
-    if (!shader) return std::unexpected(shader.error());
-    const VkDescriptorSetLayout set_layout = layout.handle();
-    const VkPushConstantRange pc{kComputeStage, 0, push_size};
-    rhi::ComputePipeline::CreateInfo info{};
-    info.shader = *shader;
-    info.set_layouts = {&set_layout, 1};
-    info.push_constants = {&pc, 1};
-    return cache.create_compute_pipeline(info);
-}
 
 // Transition `image` (color aspect) between layouts with a full compute barrier.
 void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout old_layout,
@@ -131,6 +117,11 @@ template <typename Record>
 
 } // namespace
 
+IblBaker::IblBaker() = default;
+IblBaker::~IblBaker() = default;
+IblBaker::IblBaker(IblBaker&&) noexcept = default;
+IblBaker& IblBaker::operator=(IblBaker&&) noexcept = default;
+
 std::expected<IblBaker, core::Error>
 IblBaker::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                  rhi::PipelineCache& cache, const std::string& cooked_shader_dir) {
@@ -141,54 +132,11 @@ IblBaker::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.db_fns_ = rhi::DescriptorBufferFunctions::load(device.handle());
     if (!out.db_fns_.valid()) return fail("ibl: descriptor buffer functions unavailable");
 
-    using rhi::DescriptorBinding;
-    // Env bake: cube storage out + the atmosphere LUTs (fallback-bound when the
-    // procedural sky path is used).
-    const std::array<DescriptorBinding, 10> env_b{{
-        {0, 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kComputeStage},
-        {0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 3, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kComputeStage},
-        // R13.4 cloud layer + noise (bindings 4..9 of ibl_bake_env.slang).
-        {0, 4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kComputeStage},
-        {0, 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 6, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 8, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 9, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kComputeStage},
-    }};
-    const std::array<DescriptorBinding, 3> conv_b{{
-        {0, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kComputeStage},
-        {0, 2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kComputeStage},
-    }};
-
-    auto env_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, env_b);
-    if (!env_layout) return std::unexpected(env_layout.error());
-    out.env_layout_ = std::move(*env_layout);
-    auto conv_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, conv_b);
-    if (!conv_layout) return std::unexpected(conv_layout.error());
-    out.conv_layout_ = std::move(*conv_layout);
-    auto lut_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, env_b);
-    if (!lut_layout) return std::unexpected(lut_layout.error());
-    out.lut_layout_ = std::move(*lut_layout);
-
-    auto env_pipe = make_pipeline(cache, cooked_shader_dir + "/ibl_bake_env.spv",
-                                  out.env_layout_, sizeof(BakeParams));
-    if (!env_pipe) return std::unexpected(env_pipe.error());
-    out.env_pipeline_ = std::move(*env_pipe);
-    auto irr_pipe = make_pipeline(cache, cooked_shader_dir + "/ibl_irradiance.spv",
-                                  out.conv_layout_, sizeof(IrradianceParams));
-    if (!irr_pipe) return std::unexpected(irr_pipe.error());
-    out.irradiance_pipeline_ = std::move(*irr_pipe);
-    auto pre_pipe = make_pipeline(cache, cooked_shader_dir + "/ibl_prefilter.spv",
-                                  out.conv_layout_, sizeof(PrefilterParams));
-    if (!pre_pipe) return std::unexpected(pre_pipe.error());
-    out.prefilter_pipeline_ = std::move(*pre_pipe);
-    auto lut_pipe = make_pipeline(cache, cooked_shader_dir + "/ibl_brdf_lut.spv",
-                                  out.lut_layout_, sizeof(LutParams));
-    if (!lut_pipe) return std::unexpected(lut_pipe.error());
-    out.lut_pipeline_ = std::move(*lut_pipe);
+    auto kernels = detail::IblKernels::create(device, out.db_fns_, cache, cooked_shader_dir,
+                                              sizeof(BakeParams), sizeof(IrradianceParams),
+                                              sizeof(PrefilterParams), sizeof(LutParams));
+    if (!kernels) return std::unexpected(kernels.error());
+    out.kernels_ = std::make_unique<detail::IblKernels>(std::move(*kernels));
 
     auto sampler = rhi::create_sampler(device.handle(), rhi::SamplerAddress::clamp_to_edge,
                                        prefilter_mip_count);
@@ -323,42 +271,55 @@ std::expected<IblMaps, core::Error> IblBaker::bake(const glm::vec3& sun_dir,
     constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     constexpr VkImageLayout gen = VK_IMAGE_LAYOUT_GENERAL;
 
-    auto env_db = new_db(env_layout_);
+    const detail::IblKernels& k = *kernels_;
+    auto env_db = new_db(k.env.layout);
     if (!env_db) return std::unexpected(env_db.error());
-    (*env_db)->write_storage_image(0, env_store->handle(), gen);
-    (*env_db)->write_sampled_image(
-        1, has_atmosphere ? atmosphere_skyview : fallback_lut_view_.handle(), ro);
-    (*env_db)->write_sampled_image(
-        2, has_atmosphere ? atmosphere_transmittance : fallback_lut_view_.handle(), ro);
-    (*env_db)->write_sampler(3, env_sampler_.handle());
-    (*env_db)->write_uniform_buffer(4, rhi::buffer_device_address(dev, zero_layer_),
+    (*env_db)->write_storage_image(k.env_slot(detail::ibl_env_out), env_store->handle(), gen);
+    (*env_db)->write_sampled_image(k.env_slot(detail::ibl_env_skyview),
+                                   has_atmosphere ? atmosphere_skyview
+                                                  : fallback_lut_view_.handle(),
+                                   ro);
+    (*env_db)->write_sampled_image(k.env_slot(detail::ibl_env_transmittance),
+                                   has_atmosphere ? atmosphere_transmittance
+                                                  : fallback_lut_view_.handle(),
+                                   ro);
+    (*env_db)->write_sampler(k.env_slot(detail::ibl_env_sampler), env_sampler_.handle());
+    (*env_db)->write_uniform_buffer(k.env_slot(detail::ibl_env_layer),
+                                    rhi::buffer_device_address(dev, zero_layer_),
                                     sizeof(CloudLayerGpu));
-    (*env_db)->write_sampled_image(5, fallback_volume_view_.handle(), ro);
-    (*env_db)->write_sampled_image(6, fallback_volume_view_.handle(), ro);
-    (*env_db)->write_sampled_image(7, fallback_lut_view_.handle(), ro);
-    (*env_db)->write_sampled_image(8, fallback_lut_view_.handle(), ro);
-    (*env_db)->write_sampler(9, env_sampler_.handle());
+    (*env_db)->write_sampled_image(k.env_slot(detail::ibl_env_base),
+                                   fallback_volume_view_.handle(), ro);
+    (*env_db)->write_sampled_image(k.env_slot(detail::ibl_env_detail),
+                                   fallback_volume_view_.handle(), ro);
+    (*env_db)->write_sampled_image(k.env_slot(detail::ibl_env_curl), fallback_lut_view_.handle(),
+                                   ro);
+    (*env_db)->write_sampled_image(k.env_slot(detail::ibl_env_weather),
+                                   fallback_lut_view_.handle(), ro);
+    (*env_db)->write_sampler(k.env_slot(detail::ibl_env_noise_sampler), env_sampler_.handle());
 
-    auto irr_db = new_db(conv_layout_);
+    auto irr_db = new_db(k.irradiance.layout);
     if (!irr_db) return std::unexpected(irr_db.error());
-    (*irr_db)->write_sampled_image(0, env_cube->handle(), ro);
-    (*irr_db)->write_sampler(1, env_sampler_.handle());
-    (*irr_db)->write_storage_image(2, irr_store->handle(), gen);
+    (*irr_db)->write_sampled_image(k.irradiance_slot(detail::ibl_conv_env), env_cube->handle(),
+                                   ro);
+    (*irr_db)->write_sampler(k.irradiance_slot(detail::ibl_conv_sampler), env_sampler_.handle());
+    (*irr_db)->write_storage_image(k.irradiance_slot(detail::ibl_conv_out), irr_store->handle(),
+                                   gen);
 
     std::vector<rhi::DescriptorBuffer*> pre_dbs;
     pre_dbs.reserve(prefilter_mip_count);
     for (std::uint32_t mip = 0; mip < prefilter_mip_count; ++mip) {
-        auto db = new_db(conv_layout_);
+        auto db = new_db(k.prefilter.layout);
         if (!db) return std::unexpected(db.error());
-        (*db)->write_sampled_image(0, env_cube->handle(), ro);
-        (*db)->write_sampler(1, env_sampler_.handle());
-        (*db)->write_storage_image(2, prefilter_store[mip].handle(), gen);
+        (*db)->write_sampled_image(k.prefilter_slot(detail::ibl_conv_env), env_cube->handle(), ro);
+        (*db)->write_sampler(k.prefilter_slot(detail::ibl_conv_sampler), env_sampler_.handle());
+        (*db)->write_storage_image(k.prefilter_slot(detail::ibl_conv_out),
+                                   prefilter_store[mip].handle(), gen);
         pre_dbs.push_back(*db);
     }
 
-    auto lut_db = new_db(lut_layout_);
+    auto lut_db = new_db(k.lut.layout);
     if (!lut_db) return std::unexpected(lut_db.error());
-    (*lut_db)->write_storage_image(0, lut_store->handle(), gen);
+    (*lut_db)->write_storage_image(k.lut_slot(detail::ibl_lut_out), lut_store->handle(), gen);
 
     const VkImage env_img = env->handle();
     const VkImage irr_img = maps.irradiance.handle();
@@ -370,14 +331,6 @@ std::expected<IblMaps, core::Error> IblBaker::bake(const glm::vec3& sun_dir,
         constexpr auto cs = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
         constexpr auto w = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
         constexpr auto r = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
-        const auto dispatch = [&](const rhi::ManagedPipeline& pipe, rhi::DescriptorBuffer& db,
-                                  const void* push, std::uint32_t push_size, std::uint32_t gx,
-                                  std::uint32_t gy, std::uint32_t gz) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.handle());
-            db.bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.layout(), 0);
-            vkCmdPushConstants(cmd, pipe.layout(), kComputeStage, 0, push_size, push);
-            vkCmdDispatch(cmd, gx, gy, gz);
-        };
         const auto groups = [](std::uint32_t n) { return (n + 7) / 8; };
 
         // 1) bake env from sky
@@ -387,7 +340,7 @@ std::expected<IblMaps, core::Error> IblBaker::bake(const glm::vec3& sun_dir,
         bp.sun_dir = glm::vec4(sun, has_atmosphere ? 1.0F : 0.0F);
         // No clouds (cloud_a.x = 0 steps): see bake()'s note.
         bp.face_size = kEnvSize;
-        dispatch(env_pipeline_, **env_db, &bp, sizeof(bp), groups(kEnvSize), groups(kEnvSize), 6);
+        k.env.dispatch(cmd, **env_db, &bp, groups(kEnvSize), groups(kEnvSize), 6);
 
         // env: written -> sampled by the convolutions
         transition(cmd, env_img, gen, ro, cs, w, cs, r, 1, 6);
@@ -397,8 +350,8 @@ std::expected<IblMaps, core::Error> IblBaker::bake(const glm::vec3& sun_dir,
                    0, cs, w, 1, 6);
         IrradianceParams ip{};
         ip.face_size = kIrradianceSize;
-        dispatch(irradiance_pipeline_, **irr_db, &ip, sizeof(ip), groups(kIrradianceSize),
-                 groups(kIrradianceSize), 6);
+        k.irradiance.dispatch(cmd, **irr_db, &ip, groups(kIrradianceSize),
+                              groups(kIrradianceSize), 6);
 
         // 3) prefiltered specular, one dispatch per mip
         transition(cmd, pre_img, VK_IMAGE_LAYOUT_UNDEFINED, gen, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
@@ -407,8 +360,8 @@ std::expected<IblMaps, core::Error> IblBaker::bake(const glm::vec3& sun_dir,
             PrefilterParams pp{};
             pp.roughness = static_cast<float>(mip) / static_cast<float>(prefilter_mip_count - 1);
             pp.mip_size = kPrefilterSize >> mip;
-            dispatch(prefilter_pipeline_, *pre_dbs[mip], &pp, sizeof(pp), groups(pp.mip_size),
-                     groups(pp.mip_size), 6);
+            k.prefilter.dispatch(cmd, *pre_dbs[mip], &pp, groups(pp.mip_size),
+                                 groups(pp.mip_size), 6);
         }
 
         // 4) BRDF LUT
@@ -416,7 +369,7 @@ std::expected<IblMaps, core::Error> IblBaker::bake(const glm::vec3& sun_dir,
                    0, cs, w);
         LutParams lp{};
         lp.size = kBrdfSize;
-        dispatch(lut_pipeline_, **lut_db, &lp, sizeof(lp), groups(kBrdfSize), groups(kBrdfSize), 1);
+        k.lut.dispatch(cmd, **lut_db, &lp, groups(kBrdfSize), groups(kBrdfSize), 1);
 
         // 5) all outputs -> sampled for the lighting pass
         transition(cmd, irr_img, gen, ro, cs, w, cs, r, 1, 6);

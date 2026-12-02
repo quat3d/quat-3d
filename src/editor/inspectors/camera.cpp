@@ -3,6 +3,7 @@
 
 #include "inspect.hpp"
 #include "../tuning_panels.hpp"
+#include "engine/scene/scene.hpp"
 
 namespace engine::editor {
 
@@ -25,9 +26,7 @@ struct ComponentInspector<scene::Camera> {
         if (ui::prop_bool("Active", camera.is_active,
                           {.tooltip = "Play + Game camera views through the active camera"}) &&
             camera.is_active) {
-            for (auto [other, cam] : r.view<scene::Camera>().each()) {
-                if (other != e) cam.is_active = false;
-            }
+            (void)scene::set_active_camera(r, e); // the same path as Lua and remote
         }
         ui::prop_note("Put the camera on a child entity offset from the body; on the mesh itself "
                       "the view sits inside the geometry.");

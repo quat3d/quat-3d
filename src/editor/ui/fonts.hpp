@@ -9,8 +9,8 @@
 // The renderer's ImGuiPass uploads the atlas once (it does not implement
 // ImGuiBackendFlags_RendererHasTextures), so fonts are baked at fixed sizes:
 // always push them through push_font()/FontScope, which select the baked
-// size. A DPI change rebuilds the atlas (EditorLayer) and the renderer
-// re-uploads it.
+// size. A DPI change rebuilds the atlas (Appearance, which also builds it
+// before the next NewFrame — see #320) and the renderer re-uploads it.
 
 #include <array>
 #include <cstdint>
@@ -36,7 +36,8 @@ struct FontSet {
 };
 
 // Clears `atlas` and loads every role for `dpi` from `font_dir`. Does not
-// build the atlas texture (the renderer does, on upload).
+// build the atlas texture: the caller must, before the next NewFrame()
+// (Appearance does; the renderer only uploads it).
 [[nodiscard]] FontSet load_fonts(ImFontAtlas& atlas, const std::filesystem::path& font_dir,
                                  DpiScale dpi);
 

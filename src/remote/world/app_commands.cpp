@@ -13,6 +13,7 @@
 
 #include "engine/asset/asset_kind.hpp"
 #include "engine/core/utf8_path.hpp"
+#include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
 #include "internal.hpp"
@@ -134,11 +135,23 @@ RpcResult spawn_model(Context& ctx, const Json& params) {
         }
     }
     Json ids = Json::array();
+    Json out = Json::object();
     for (const entt::entity e : top) {
         refresh_world(r, e);
         ids.push_back(entity_json(e));
+        // An animated model's Animator sits on its root: report it and the
+        // clip names its `animator` component switches between.
+        if (r.all_of<scene::Animator>(e) && !out.contains("animator")) {
+            out["animator"] = entity_json(e);
+            const Json encoded = scene::encode_components(r, e);
+            if (const auto it = encoded.find("animator");
+                it != encoded.end() && it->contains("clips")) {
+                out["clips"] = (*it)["clips"];
+            }
+        }
     }
-    return Json{{"roots", std::move(ids)}};
+    out["roots"] = std::move(ids);
+    return out;
 }
 
 RpcResult set_playing(Context& ctx, const Json& params, bool play) {
@@ -214,9 +227,10 @@ void register_app_commands(RpcServer& server, const ContextPtr& ctx) {
                       "glTF/GLB models under assets/: {models:[project-relative paths]}.",
                       [ctx](const Json& p) { return list_models(*ctx, p); });
     server.add_method("asset.spawn_model",
-                      "Instantiate a model: {path, name?, parent?, components?} -> {roots:[ids]}. "
-                      "A multi-root model is grouped under one entity when name/parent/"
-                      "components are given.",
+                      "Instantiate a model: {path, name?, parent?, components?} -> {roots:[ids], "
+                      "animator?: id, clips?: [names]}. An animated model has one animator on "
+                      "its root. A multi-root model is grouped under one entity when animated "
+                      "or when name/parent/components are given.",
                       [ctx](const Json& p) { return spawn_model(*ctx, p); });
     server.add_method("sim.play", "Enter play mode (physics, AI): {playing}.",
                       [ctx](const Json& p) { return set_playing(*ctx, p, true); });

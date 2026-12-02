@@ -21,6 +21,7 @@ param_groups! {
     assets,
     atmosphere,
     behavior,
+    camera,
     debug,
     editor,
     geometry,

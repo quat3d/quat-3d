@@ -3,10 +3,12 @@
 
 mod common;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Action, MockEngine};
+use quat_mcp::server::AssetConfig;
 use quat_mcp::{EngineClient, EngineConfig, QuatServer};
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::service::RunningService;
@@ -22,6 +24,7 @@ fn terrain() -> Value {
 fn handler(method: &str, params: &Value) -> Action {
     match method {
         "terrain.get" => Action::Reply(terrain()),
+        "terrain.texture_sets" => Action::Reply(json!({"builtin": ["grass"], "project": []})),
         "terrain.set" => {
             let fields = &params["fields"];
             if fields.get("relief").and_then(Value::as_f64) > Some(6000.0) {
@@ -37,9 +40,20 @@ fn handler(method: &str, params: &Value) -> Action {
 }
 
 async fn connect(engine_addr: &str) -> RunningService<RoleClient, ()> {
+    connect_in(engine_addr, None).await
+}
+
+/// Connects with `root` as the project root (project texture sets).
+async fn connect_in(engine_addr: &str, root: Option<&Path>) -> RunningService<RoleClient, ()> {
     let mut cfg = EngineConfig::new(engine_addr);
     cfg.timeout = Duration::from_secs(5);
-    let server = QuatServer::new(Arc::new(EngineClient::new(cfg)), Duration::from_secs(10));
+    let mut server = QuatServer::new(Arc::new(EngineClient::new(cfg)), Duration::from_secs(10));
+    if let Some(root) = root {
+        server = server.with_assets(AssetConfig {
+            project_root: root.to_path_buf(),
+            ..AssetConfig::default()
+        });
+    }
     let (server_io, client_io) = tokio::io::duplex(1 << 20);
     tokio::spawn(async move {
         let running = server.serve(server_io).await.expect("server starts");
@@ -139,5 +153,58 @@ async fn terrain_shape_tools_forward_and_validate() {
     )
     .await;
     assert!(r.is_none_or(|r| r.is_error == Some(true)));
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn terrain_set_checks_project_texture_sets_before_the_engine() {
+    let engine = MockEngine::start(None, handler).await;
+    let project = tempfile::tempdir().unwrap();
+    let client = connect_in(&engine.addr_string(), Some(project.path())).await;
+
+    // A folder that is not in the project: a precise error, nothing sent.
+    let missing =
+        json!({"fields": {"material": {"layers": [{"texture": "assets/imported/rock"}]}}});
+    let r = call(&client, "terrain_set", missing).await.unwrap();
+    assert_eq!(r.is_error, Some(true));
+    assert!(
+        text(&r).contains("no folder 'assets/imported/rock'"),
+        "{}",
+        text(&r)
+    );
+    assert!(engine.last_params("terrain.set").is_none());
+
+    // Not a folder under assets/.
+    let bad = json!({"fields": {"material": {"layers": [{"texture": "../rock/x"}]}}});
+    let r = call(&client, "terrain_set", bad).await.unwrap();
+    assert_eq!(r.is_error, Some(true));
+    assert!(
+        text(&r).contains("not a project texture-set folder"),
+        "{}",
+        text(&r)
+    );
+
+    // An already cooked set goes straight to the engine (no quat-cook needed).
+    let dir = project.path().join("assets/imported/rock");
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["albedo.ktx2", "normal.ktx2", "packed.ktx2"] {
+        std::fs::write(dir.join(f), b"k").unwrap();
+    }
+    let ok = json!({"fields": {"material": {"preset": "alpine",
+                                            "layers": [{"texture": "assets/imported/rock"}]}}});
+    let r = call(&client, "terrain_set", ok).await.unwrap();
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(!text(&r).contains("cooked_texture_sets"));
+    let sent = engine.last_params("terrain.set").expect("forwarded");
+    assert_eq!(
+        sent["fields"]["material"]["layers"][0]["texture"],
+        json!("assets/imported/rock")
+    );
+
+    let r = call(&client, "terrain_texture_sets", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(r.is_error, Some(false), "{}", text(&r));
+    assert!(text(&r).contains("grass"));
     client.cancel().await.unwrap();
 }

@@ -10,6 +10,7 @@ add_library(engine_scene STATIC
     gltf/skin_animation.cpp
     gltf/clip_compression.cpp
     gltf/scene_assembly.cpp
+    gltf/model_build.cpp
     gltf/self_tests.cpp
     gltf/texture.cpp
     components.cpp
@@ -17,6 +18,7 @@ add_library(engine_scene STATIC
     scene_changes.cpp
     environment_changes.cpp
     animation_system.cpp
+    node_animation.cpp
     physics_system.cpp
     joint_system.cpp
     nav_agent_system.cpp
@@ -61,7 +63,10 @@ add_library(engine_scene STATIC
     camera_framing.cpp
     camera_rig.cpp
     camera_rig_system.cpp
+    follow_rig.cpp
+    follow_rig_system.cpp
     component_json_camera_rig.cpp
+    component_json_follow_rig.cpp
     component_json_spline.cpp
     spline_system.cpp
     world_clock.cpp

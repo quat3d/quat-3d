@@ -106,12 +106,17 @@ private:
 // Systems — stateless, exposed for explicit ordering and direct testing.
 // ---------------------------------------------------------------------------
 
-// animation_system (Animator playback, FootIK, skinning): animation_system.hpp.
+// node_animation_system / skin_animation_system (Animator playback, node
+// animation, FootIK, skinning): animation_system.hpp.
 
 // Propagate world-space transforms down the Parent/Children hierarchy:
 // world = parent.world * local, starting from roots (entities with no Parent, or
 // Parent == entt::null).
 void transform_system(entt::registry& registry);
+
+// transform_system for one subtree: recompute the world transforms of `root`
+// and everything below it from root's parent's current world.
+void propagate_transforms(entt::registry& registry, entt::entity root);
 
 // Place `e` at world pose `world` without leaving its parent's space: sets
 // Transform.world and rewrites Transform.local = inverse(parent.world) * world,
@@ -148,6 +153,14 @@ struct CameraMatrices {
 // editor's fly camera is editor state (not an entity), so "a scene camera
 // exists" is what decides whether play mode renders through the scene.
 [[nodiscard]] entt::entity find_active_camera(const entt::registry& registry);
+
+// Makes `camera` the scene's active camera (the game camera) and clears
+// is_active on every other camera. This is the one way the active camera is
+// chosen at runtime: the Inspector's Active box, Lua camera.set_active and
+// remote camera.active.set all call it. Fails, changing nothing, unless
+// `camera` is a live entity with a Camera and a Transform.
+[[nodiscard]] std::expected<void, core::Error> set_active_camera(entt::registry& registry,
+                                                                 entt::entity camera);
 
 // R20: the lens of the view when it renders through the scene: the active
 // camera's lens, or `fallback` (the fly camera's) when there is none. Remote

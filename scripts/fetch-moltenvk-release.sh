@@ -6,7 +6,8 @@
 # Usage: scripts/fetch-moltenvk-release.sh <tag> <work-dir>
 #        scripts/fetch-moltenvk-release.sh --list
 #   <tag>       a pinned tag (--list prints them), e.g. v1.4.1
-#   <work-dir>  the release is unpacked into <work-dir>/<tag>
+#   <work-dir>  the release is unpacked into <work-dir>/<tag>; the verified
+#               tarball is kept in <work-dir>/downloads/<tag>/
 # Prints the ICD manifest path on the last line of stdout. Needs curl, tar
 # and shasum (or sha256sum).
 #
@@ -40,23 +41,16 @@ if [ -z "$asset" ]; then
     exit 2
 fi
 
+# The verified tarball is kept in <work-dir>/downloads (CI caches it, #348)
+# and reused while it still matches; scripts/fetch-pinned.sh downloads it
+# otherwise, with retries.
+kept="$work/downloads/$tag/$asset"
+"$(dirname "$0")/fetch-pinned.sh" "moltenvk-$tag" \
+    "https://github.com/$repo/releases/download/$tag/$asset" sha256 "$sha" "$kept" >&2
 dir="$work/$tag"
 rm -rf "$dir"
 mkdir -p "$dir"
-
-curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$dir/$asset" \
-    "https://github.com/$repo/releases/download/$tag/$asset"
-if command -v sha256sum >/dev/null; then
-    got=$(sha256sum "$dir/$asset" | cut -d' ' -f1)
-else
-    got=$(shasum -a 256 "$dir/$asset" | cut -d' ' -f1)
-fi
-if [ "$got" != "$sha" ]; then
-    echo "fetch-moltenvk-release: $tag $asset SHA-256 mismatch: got $got, pinned $sha" >&2
-    rm -f "$dir/$asset"
-    exit 1
-fi
-tar -xf "$dir/$asset" -C "$dir"
+tar -xf "$kept" -C "$dir"
 
 dylib=$(find "$dir" -path '*macOS*' -name libMoltenVK.dylib -type f | head -n1)
 if [ -z "$dylib" ]; then

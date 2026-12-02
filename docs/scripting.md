@@ -60,6 +60,7 @@ the remote API / MCP, `scene.update {entity, components: {script: {path:
 | `on_trigger_enter(self, other)` | A sensor overlap began: either this entity's sensor collider was entered by `other`, or this entity entered `other`'s sensor. |
 | `on_trigger_exit(self, other)` | That overlap ended. |
 | `on_destroy(self)` | The instance ends: the entity was destroyed, its script removed, disabled or pointed at another file, or the file was hot-reloaded. |
+| `on_camera(self, dt, pose)` | A camera with a `follow_rig` (G15.2): every rendered frame, after the rig's springs and before its collision. Edit `pose` in place; see [Cameras](#cameras-camera). |
 
 Order within a frame: physics steps, trigger callbacks fire, new instances
 start (`on_start`), `on_fixed_update`, `on_update`, then the destroys
@@ -172,8 +173,10 @@ Every component of the engine's codec can be read and written as a Lua
 table: `transform`, `primitive`, `dynamic_mesh`, `instanced_mesh`, `scatter`, `scatter_masks`,
 `scatter_brush`, `point_light`,
 `dir_light`, `camera`, `collider`, `rigidbody`, `character`, `nav_agent`,
-`behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `ocean`, `buoyancy`, `audio_source`,
-`audio_listener`, `animator` (edit only) and `mesh` (read only). Field names
+`behavior`, `patrol`, `script`, `terrain`, `net_replicated`, `ocean`, `buoyancy`,
+`audio_source`, `audio_listener`, `animator` (edit only; on an animated
+model's root, it drives every skin and animated node of the model), `mesh`
+and `model_node` (read only). Field names
 and values are exactly those of the remote API / MCP component reference
 (`scene.components`, docs/remote-control.md).
 
@@ -225,7 +228,7 @@ collider with `sensor = true`.
 | `scene.find_all(name)` | Array of every entity with that name. |
 | `scene.with_component(name)` | Array of every entity carrying that component. |
 | `scene.spawn(spec)` | Create an entity. `spec` keys: `name`, `parent` (Entity), and any component (`transform` is local to the parent). Fails without leaving anything behind when a component is wrong. |
-| `scene.spawn_model(path, spec?)` | Instantiate a `.gltf` / `.glb` (path relative to the project root, e.g. `"assets/meshes/crate.glb"`); several root nodes are grouped under one entity. `spec` as for `spawn`. Returns the root. |
+| `scene.spawn_model(path, spec?)` | Instantiate a `.gltf` / `.glb` (path relative to the project root, e.g. `"assets/meshes/crate.glb"`); several root nodes are grouped under one entity. `spec` as for `spawn`. Returns the root, which carries the `animator` of an animated model (`root:get("animator").clips` lists its clips; `root:set("animator", {clip = "Run"})` switches every part of the model). |
 | `scene.clone(e)` | Copy `e` and its children (a prefab-style duplicate), as a sibling. Physics bodies, sounds and scripts of the copy start fresh. |
 | `scene.destroy(e)` | Same as `e:destroy()`. |
 | `scene.count()` | Number of entities. |
@@ -305,6 +308,68 @@ Key names: `a`–`z`, `0`–`9`, `f1`–`f12`, `space`, `enter` (`return`),
 `left_bracket`, `right_bracket`, `backslash`, `semicolon`, `apostrophe`,
 `grave`, `comma`, `period`, `slash`, `caps_lock`. Unknown names raise an
 error listing what exists.
+
+## Cameras: `camera`
+
+| Call | Does |
+|---|---|
+| `camera.active()` | The scene's active camera, the one the game renders through (an `Entity`), or `nil`. |
+| `camera.set_active(e)` | Makes `e`, which needs a `camera` component, the active camera, and every other camera inactive. The Inspector's *Active* box and remote `camera.active.set` do the same. |
+
+A third-person camera is a `follow_rig` component on a camera entity
+([`follow-rig.md`](follow-rig.md)). The engine follows the target with
+springs, look-ahead and wall collision. A script on that camera entity
+changes the rig in two ways:
+
+- **Targets** (smoothed by the springs): `self.entity:set("follow_rig",
+  {distance = 3, shoulder_offset = -0.5})` and `self.entity:get("follow_rig")`
+  reach every field. Do this on events, such as a button press, not every
+  frame.
+- **The frame's pose**: `on_camera(self, dt, pose)` runs each rendered frame
+  between the rig's springs and its collision. It edits `pose` in place and
+  returns nothing. `pose` has `pivot` (vec3, world), `yaw`, `pitch`
+  (degrees), `distance`, `shoulder` and `look_height` (metres). The edits
+  shape only this frame's camera and never feed back into the springs.
+  Collision runs afterwards, from the target outward (target → pivot →
+  shoulder → camera), so the camera stays on the target's side of every
+  wall whatever the hook asks for, the pivot included. The engine passes the same `pose` object every frame and
+  allocates nothing for the call; reading `pose.pivot` creates a vec3. Input
+  reads in `on_camera` see the frame's last `on_update` sample. `dt` is
+  real time, so the hook runs, with `dt` > 0, even while the game is paused.
+
+A third-person player camera with a shoulder swap and an aim zoom. The
+scene puts `camera`, `follow_rig` (target `"Player"`) and this script on
+one entity:
+
+```lua
+local Cam = {
+    properties = { shoulder = 0.5, aim_distance = 2.0, aim_shoulder = 0.8 },
+}
+
+function Cam:on_start()
+    self.side = 1
+    self.aim = 0 -- 0..1, eased so aiming glides in and out
+    camera.set_active(self.entity)
+end
+
+function Cam:on_update(dt)
+    if input.action_pressed("swap_shoulder") then -- a button in the project's action map
+        self.side = -self.side
+        -- A target: the rig's shoulder spring glides it across.
+        self.entity:set("follow_rig", { shoulder_offset = self.side * self.shoulder })
+    end
+end
+
+function Cam:on_camera(dt, pose)
+    -- Aim zoom: blend the solved pose toward a close over-the-shoulder view.
+    local want = input.action("aim") and 1 or 0
+    self.aim = self.aim + (want - self.aim) * (1 - math.exp(-12 * dt))
+    pose.distance = pose.distance + (self.aim_distance - pose.distance) * self.aim
+    pose.shoulder = pose.shoulder + (self.side * self.aim_shoulder - pose.shoulder) * self.aim
+end
+
+return Cam
+```
 
 ## `spline`
 
@@ -462,6 +527,14 @@ ring of spinning coins; the score and a win message go to the log.
 QUAT_SCENE=assets/scenes/coin_collector.json QUAT_PLAY=1 ./build/release/game
 ```
 
+The camera is the engine's follow rig (`follow_rig` on the Camera entity,
+[`follow-rig.md`](follow-rig.md)): right stick or right-drag to orbit, the
+wheel to zoom, Tab or a right stick click to swap shoulders.
+`follow_camera.lua` adds the game's behaviour on top: it swaps the shoulder,
+and in `on_camera` it leans the camera back as the player runs.
+
 In the editor, *File → Load* the scene, press *Play* and tick *Game camera*
-to look through the follow camera. Over MCP: `scene_load`, `sim_play`, then
-`debug_log` with `category: "script"`.
+to look through the follow camera. Over MCP: `scene_load`,
+`camera_active_set {"entity": "Camera", "view": true}`, `sim_play`, then
+`screenshot` to see what the player sees, and `debug_log` with
+`category: "script"`.

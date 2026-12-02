@@ -48,7 +48,7 @@ struct ViewPolicy {
 };
 
 // Something other than the free camera moves `camera`: a Script, a
-// CameraRig, or a Parent it is attached to.
+// CameraRig, a FollowRig, or a Parent it is attached to.
 [[nodiscard]] bool game_controls_camera(const entt::registry& registry, entt::entity camera);
 
 // Who owns the view, given the scene's active camera (`authored`, entt::null

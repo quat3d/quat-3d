@@ -4,7 +4,7 @@
 #   <changed paths, one per line> | scripts/ci-changes.sh
 #   scripts/ci-changes.sh --self-test
 #
-# Prints three lines for $GITHUB_OUTPUT on stdout, and one summary line per
+# Prints four lines for $GITHUB_OUTPUT on stdout, and one summary line per
 # answer on stderr:
 #   code=true|false    anything the build or tests read changed. On false the
 #                      Windows, macOS and quat-mcp jobs and every Linux job
@@ -17,6 +17,12 @@
 #                      tier always renders).
 #   rust=true|false    anything quat-mcp builds, tests or checks changed: the
 #                      quat-mcp job skips otherwise.
+#   macos=true|false   anything that can build or behave differently on macOS
+#                      changed: the macOS job runs on a PR only then (the full
+#                      tier, i.e. merge queue, master, manual runs and
+#                      `ci:full`, always runs it). The plan has 5 concurrent
+#                      macOS runners, and jobs GitHub cannot place are
+#                      cancelled, which drops PRs from the merge queue.
 #
 # code: the rules mirror the `push` paths filter in .github/workflows/ci.yml,
 # in the same order (a later rule wins): everything is code, except Markdown
@@ -36,6 +42,23 @@
 # include/engine/remote/**), the files quat-mcp's build and tests read from
 # outside its crate (docs/scripting.md, .claude-plugin/**), the licence check
 # it runs (scripts/rust-notices.py) and CI's own definition.
+#
+# macos: what Linux's clang + libc++ build does not already cover for Apple
+# clang and MoltenVK: the RHI and the app layer (window, surface, swapchain,
+# frame loop), the shaders and their compile rules (the macOS job checks
+# every shader through SPIRV-Cross at MoltenVK's pins), every CMake file,
+# preset, toolchain, triplet and vcpkg port, the sources with platform
+# branches (sockets, child processes, file durability, stderr capture, the
+# vendored SDL3 ImGui backend), macOS packaging, and CI's definition and
+# the scripts the macOS job runs, the tests of those platform sources, the
+# player's entry point and the HiDPI code. Everything else is a deliberate
+# trade-off, not a guarantee: macOS builds with Apple clang and Apple's libc++
+# against the arm64-osx-14 deployment target, and uint64_t is unsigned long
+# long there but unsigned long on Linux (size_t is unsigned long on both), so
+# e.g. std::min(size_t, uint64_t) compiles on Linux and Windows and fails only
+# on macOS. Such macOS-only compile breaks in other code are caught by the
+# merge queue (at the cost of one dropped queue entry); label a PR ci:full
+# when in doubt.
 #
 # Fails open: an empty list (no files reported) or GitHub's 3000-file cap on
 # the PR files API answers true everywhere, so an uncertain answer builds.
@@ -89,6 +112,35 @@ is_rust() {
         docs/scripting.md|.claude-plugin/*|scripts/rust-notices.py) return 0 ;;
         .github/workflows/ci.yml|.github/actions/*|scripts/ci-changes.sh) return 0 ;;
         scripts/ci-sccache-stats.sh) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+is_macos() {
+    case "$1" in
+        src/rhi/*|include/engine/rhi/*|tests/rhi/*) return 0 ;;
+        src/app/*|tests/app/*) return 0 ;;
+        assets/shaders/*|cmake/CompileShaders.cmake) return 0 ;;
+        CMakeLists.txt|*/CMakeLists.txt|*.cmake|cmake/*|CMakePresets.json) return 0 ;;
+        vcpkg.json|ports/*|triplets/*) return 0 ;;
+        src/core/child_process*|src/core/stderr_capture*|src/core/durable_file*) return 0 ;;
+        src/remote/socket*|src/remote/session_token*|src/remote/private_file*) return 0 ;;
+        src/project/build_job*|src/player/main.cpp) return 0 ;;
+        tests/core/child_process*|tests/core/stderr_capture*|tests/core/durable_file*) return 0 ;;
+        tests/project/build_job*|tests/remote/session_token*|tests/remote/socket*) return 0 ;;
+        # HiDPI and moving between displays: a pixel density of 2 is the
+        # normal case only on macOS (#320/#323: the font rebuild in
+        # appearance/fonts and the ImGui atlas texture).
+        src/editor/ui/appearance*|src/editor/ui/metrics*|src/editor/ui/fonts*) return 0 ;;
+        include/engine/core/pixel_scale*|src/renderer/imgui_pass*) return 0 ;;
+        tests/editor/ui_appearance*) return 0 ;;
+        src/editor/vendor/imgui_impl_sdl3*) return 0 ;;
+        packaging/macos/*|packaging/README-RUN-macos.txt) return 0 ;;
+        scripts/make-icns.sh|scripts/package-release.sh|scripts/package-sdk.sh) return 0 ;;
+        scripts/smoke-test-package.sh) return 0 ;;
+        .github/workflows/ci.yml|.github/actions/*|scripts/ci-changes.sh) return 0 ;;
+        scripts/ci-sccache-stats.sh|scripts/fetch-pinned.sh|scripts/fetch-vcpkg-tool.sh) return 0 ;;
+        scripts/fetch-moltenvk-release.sh|scripts/build-mvk-spirv-cross.sh|scripts/msl-check.sh) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -182,21 +234,68 @@ if [ "${1:-}" = --self-test ]; then
     check is_rust 1 src/app/remote_bridge.cpp
     check is_rust 1 docs/remote-control.md
 
-    expect "code=true render=true rust=true " "empty list" ""
-    expect "code=false render=false rust=false " "docs-only" README.md docs/STATUS.md
-    expect "code=true render=true rust=false " "mixed docs + renderer" README.md src/app/app.cpp
-    expect "code=true render=false rust=true " "remote + MCP" src/remote/world/scene_commands.cpp tools/quat-mcp/src/lib.rs docs/remote-control.md
-    expect "code=true render=false rust=false " "tests only" tests/core/log_test.cpp
-    expect "code=true render=false rust=false " "the ci:full label workflow" .github/workflows/ci-full-label.yml scripts/ci-full-rerun.sh
-    expect "code=true render=false rust=true " "scripting reference" docs/scripting.md
-    expect "code=true render=false rust=true " "plugin skill only" tools/quat-mcp/plugin/skills/design-npc/SKILL.md
+    check is_macos 0 src/rhi/device.cpp
+    check is_macos 0 include/engine/rhi/device.hpp
+    check is_macos 0 tests/rhi/msl_portability_test.cpp
+    check is_macos 0 src/app/frame_swapchain.cpp
+    check is_macos 0 assets/shaders/mesh.slang
+    check is_macos 0 cmake/CompileShaders.cmake
+    check is_macos 0 CMakeLists.txt
+    check is_macos 0 src/renderer/CMakeLists.txt
+    check is_macos 0 cmake/Quat3dInstall.cmake
+    check is_macos 0 cmake/quat3dConfig.cmake.in
+    check is_macos 0 CMakePresets.json
+    check is_macos 0 vcpkg.json
+    check is_macos 0 ports/tracy/portfile.cmake
+    check is_macos 0 triplets/arm64-osx-14.cmake
+    check is_macos 0 src/core/child_process.cpp
+    check is_macos 0 src/remote/socket.cpp
+    check is_macos 0 packaging/macos/Info.plist.in
+    check is_macos 0 .github/workflows/ci.yml
+    check is_macos 0 .github/actions/setup-build/action.yml
+    check is_macos 0 scripts/msl-check.sh
+    check is_macos 0 cmake/quat_game_main.cpp.in
+    check is_macos 0 cmake/version.hpp.in
+    check is_macos 0 src/remote/private_file_posix.cpp
+    check is_macos 0 src/player/main.cpp
+    check is_macos 0 tests/core/stderr_capture_test.cpp
+    check is_macos 0 tests/core/child_process_test.cpp
+    check is_macos 0 tests/project/build_job_test.cpp
+    check is_macos 0 tests/remote/session_token_test.cpp
+    check is_macos 0 src/editor/ui/appearance.cpp
+    check is_macos 0 include/engine/core/pixel_scale.hpp
+    check is_macos 0 src/editor/ui/fonts.cpp
+    check is_macos 0 src/renderer/imgui_pass.cpp
+    check is_macos 0 tests/editor/ui_appearance_dpi_test.cpp
+    check is_macos 1 tests/core/log_test.cpp
+    check is_macos 1 src/editor/inspector.cpp
+    check is_macos 1 src/renderer/mesh_pass.cpp
+    check is_macos 1 src/scene/scatter.cpp
+    check is_macos 1 src/remote/world/scene_commands.cpp
+    check is_macos 1 tools/quat-mcp/src/main.rs
+    check is_macos 1 tests/render/bloom_test.cpp
+    check is_macos 1 games/coin-collector/src/coin.cpp
+    check is_macos 1 .github/workflows/release.yml
+    check is_macos 1 scripts/ci-screenshots.sh
+
+    expect "code=true render=true rust=true macos=true " "empty list" ""
+    expect "code=false render=false rust=false macos=false " "docs-only" README.md docs/STATUS.md
+    expect "code=true render=true rust=false macos=true " "mixed docs + app layer" README.md src/app/app.cpp
+    expect "code=true render=false rust=true macos=false " "remote + MCP" src/remote/world/scene_commands.cpp tools/quat-mcp/src/lib.rs docs/remote-control.md
+    expect "code=true render=false rust=false macos=false " "tests only" tests/core/log_test.cpp
+    expect "code=true render=true rust=false macos=false " "renderer only" src/renderer/mesh_pass.cpp
+    expect "code=true render=true rust=false macos=true " "RHI" src/rhi/device.cpp
+    expect "code=true render=true rust=false macos=true " "a shader" assets/shaders/mesh.slang
+    expect "code=true render=false rust=false macos=false " "the ci:full label workflow" .github/workflows/ci-full-label.yml scripts/ci-full-rerun.sh
+    expect "code=true render=false rust=true macos=false " "scripting reference" docs/scripting.md
+    expect "code=true render=false rust=true macos=false " "plugin skill only" tools/quat-mcp/plugin/skills/design-npc/SKILL.md
     mapfile -t capped < <(seq 3000 | sed 's/$/.md/')
-    expect "code=true render=true rust=true " "capped list" "${capped[@]}"
+    expect "code=true render=true rust=true macos=true " "capped list" "${capped[@]}"
     [ "$fail" = 0 ] && echo "ci-changes self-test: ok" >&2
     exit "$fail"
 fi
 
-total=0 code=0 render=0 rust=0 first_code="" first_render="" first_rust=""
+total=0 code=0 render=0 rust=0 macos=0 first_code="" first_render="" first_rust="" first_macos=""
 while IFS= read -r path; do
     [ -n "$path" ] || continue
     total=$((total + 1))
@@ -211,11 +310,15 @@ while IFS= read -r path; do
         rust=$((rust + 1))
         [ -n "$first_rust" ] || first_rust=$path
     fi
+    if is_macos "$path"; then
+        macos=$((macos + 1))
+        [ -n "$first_macos" ] || first_macos=$path
+    fi
 done
 
 if [ "$total" -eq 0 ] || [ "$total" -ge 3000 ]; then
     echo "ci-changes: $total changed files reported (none, or the API's cap); running everything" >&2
-    printf 'code=true\nrender=true\nrust=true\n'
+    printf 'code=true\nrender=true\nrust=true\nmacos=true\n'
     exit 0
 fi
 
@@ -231,3 +334,4 @@ answer() { # <name> <count> <first> <what>
 answer code "$code" "$first_code" "are code"
 answer render "$render" "$first_render" "can change a CI capture"
 answer rust "$rust" "$first_rust" "affect quat-mcp"
+answer macos "$macos" "$first_macos" "can build or run differently on macOS"

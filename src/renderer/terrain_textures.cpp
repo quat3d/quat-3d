@@ -10,7 +10,9 @@
 #include <system_error>
 
 #include "engine/asset/ktx2_texture.hpp"
+#include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
+#include "engine/terrain/texture_set.hpp"
 
 namespace engine::renderer {
 
@@ -22,6 +24,9 @@ namespace {
 
 // Frames an array replaced by a rebuild stays alive (frames in flight + 1).
 constexpr int k_retire_frames = 3;
+
+// Cap on one cooked map (a 4096^2 RGBA8 chain with mips is ~90 MB).
+constexpr std::uintmax_t k_max_cooked_bytes = 128ULL << 20;
 
 // A 1x1 RGBA8 placeholder array (never sampled: every slice is -1).
 [[nodiscard]] std::expected<asset::TextureArray, core::Error>
@@ -71,11 +76,13 @@ TerrainTextures::create(rhi::GpuAllocator& allocator, const rhi::TransferContext
     return out;
 }
 
-void TerrainTextures::set_root(const std::filesystem::path& root) {
-    if (root == root_) return;
-    root_ = root;
+void TerrainTextures::set_roots(const std::filesystem::path& project_root,
+                                const std::filesystem::path& engine_root) {
+    if (project_root == project_root_ && engine_root == engine_root_) return;
+    project_root_ = project_root;
+    engine_root_ = engine_root;
     for (auto& [name, entry] : sets_) {
-        if (entry.pending.valid()) continue; // finishes against the old root
+        if (entry.pending.valid()) continue; // finishes against the old roots
         entry.loaded.reset();
         entry.failed = false;
         start(name, entry);
@@ -83,12 +90,90 @@ void TerrainTextures::set_root(const std::filesystem::path& root) {
     dirty_ = true;
 }
 
+std::expected<std::filesystem::path, core::Error>
+TerrainTextures::set_dir(const std::string& set) const {
+    if (auto ok = terrain::validate_texture_set_name(set); !ok) return fail(ok.error().message);
+    const std::filesystem::path rel = terrain::texture_set_folder(set);
+    std::error_code ec;
+    if (terrain::is_builtin_texture_set(set)) {
+        // The game's own copy wins; else the engine's (a game run from its
+        // project folder during development).
+        // Same rule as quat-pack: a copy counts only when it is complete.
+        const std::filesystem::path own = project_root_ / rel;
+        if (terrain::has_cooked_texture_set(own)) return own;
+        if (!engine_root_.empty() && std::filesystem::is_directory(engine_root_ / rel, ec)) {
+            return engine_root_ / rel;
+        }
+        return fail("set not cooked (" + core::path_to_generic_utf8(rel) +
+                    "; fetch it with scripts/fetch-polyhaven.py assets/terrain/layers.json)");
+    }
+    // Project sets: a validated relative path, confined to the project root.
+    auto dir = core::confine_to_root(project_root_.empty() ? std::filesystem::path(".") : project_root_,
+                                     set);
+    if (!dir) return fail("'" + set + "': " + dir.error().message);
+    switch (terrain::texture_set_state(*dir)) {
+        case terrain::TextureSetState::missing:
+            return fail("no folder '" + set + "' in the project");
+        case terrain::TextureSetState::uncooked:
+            return fail("'" + set + "' is not cooked (run quat-cook --terrain-set " + set + ")");
+        case terrain::TextureSetState::stale:
+            std::fprintf(stderr,
+                         "[terrain] texture set \"%s\": the cooked files are not from the current "
+                         "sources (re-run quat-cook --terrain-set %s)\n",
+                         set.c_str(), set.c_str());
+            break;
+        case terrain::TextureSetState::cooked: break;
+    }
+    return *dir;
+}
+
+std::string TerrainTextures::files_stamp(const std::string& set) const {
+    if (!terrain::validate_texture_set_name(set)) return {};
+    const std::filesystem::path rel = terrain::texture_set_folder(set);
+    std::string out;
+    const auto dir_stamp = [&](const std::filesystem::path& dir) {
+        for (const std::string_view f : terrain::texture_set_cooked_files) {
+            std::error_code ec;
+            const std::filesystem::path p = dir / std::string(f);
+            const std::uintmax_t bytes = std::filesystem::file_size(p, ec);
+            if (ec) {
+                out += "-;";
+                continue;
+            }
+            const auto time = std::filesystem::last_write_time(p, ec);
+            out += std::to_string(bytes) + ":" +
+                   std::to_string(ec ? 0 : static_cast<long long>(time.time_since_epoch().count())) + ";";
+        }
+    };
+    dir_stamp(project_root_ / rel);
+    if (terrain::is_builtin_texture_set(set) && !engine_root_.empty()) dir_stamp(engine_root_ / rel);
+    return out;
+}
+
+void TerrainTextures::recheck() {
+    for (auto& [name, entry] : sets_) {
+        if (entry.pending.valid()) continue;
+        if (files_stamp(name) == entry.stamp) continue;
+        std::fprintf(stderr, "[terrain] texture set \"%s\" changed on disk: reloading\n", name.c_str());
+        start(name, entry);
+    }
+}
+
 void TerrainTextures::start(const std::string& set, Entry& entry) {
-    const std::filesystem::path dir = root_ / "assets" / "terrain" / "sets" / set;
+    entry.stamp = files_stamp(set);
+    auto where = set_dir(set);
+    // Logged at once (the load finishes later): package smoke tests check
+    // that a terrain finds its sets (#187).
+    if (where) {
+        std::fprintf(stderr, "[terrain] texture set \"%s\" found: %s\n", set.c_str(),
+                     core::path_to_utf8(*where).c_str());
+    }
     asset::Ktx2DecodeOptions options;
     options.caps = transfer_.texture_caps;
-    entry.pending = std::async(std::launch::async, [dir, options]() mutable
+    entry.pending = std::async(std::launch::async, [where = std::move(where), options]() mutable
                                -> std::expected<SetTextures, core::Error> {
+        if (!where) return std::unexpected(where.error());
+        const std::filesystem::path& dir = *where;
         std::error_code ec;
         if (!std::filesystem::is_directory(dir, ec)) {
             return fail("set not cooked (" + core::path_to_utf8(dir) + ")");
@@ -97,12 +182,25 @@ void TerrainTextures::start(const std::string& set, Entry& entry) {
         const auto load = [&](const char* file, asset::TextureRole role,
                               asset::TextureColorSpace space, asset::TextureData& out)
             -> std::expected<void, core::Error> {
+            const std::filesystem::path path = dir / file;
+            const std::uintmax_t bytes = std::filesystem::file_size(path, ec);
+            if (ec) return fail(std::string(file) + ": missing");
+            if (bytes > k_max_cooked_bytes) {
+                return fail(std::string(file) + ": " + std::to_string(bytes) +
+                            " bytes, over the limit of " + std::to_string(k_max_cooked_bytes));
+            }
             asset::Ktx2DecodeOptions o = options;
             o.role = role;
             o.color_space = space;
-            auto data = asset::load_ktx2_file(dir / file, o);
+            auto data = asset::load_ktx2_file(path, o);
             if (!data) return fail(std::string(file) + ": " + data.error().message);
             if (data->levels.empty()) return fail(std::string(file) + ": no mip levels");
+            if (data->width != data->height || (data->width & (data->width - 1)) != 0 ||
+                data->width > terrain::max_texture_set_size) {
+                return fail(std::string(file) + ": " + std::to_string(data->width) + "x" +
+                            std::to_string(data->height) + " is not a square power of two of at most " +
+                            std::to_string(terrain::max_texture_set_size));
+            }
             out = std::move(*data);
             return {};
         };
@@ -134,6 +232,13 @@ void TerrainTextures::request(std::span<const std::string> sets) {
 }
 
 bool TerrainTextures::poll() {
+    // Re-cooked sets (quat-mcp's terrain_set, quat-cook, an editor import)
+    // and sets cooked after a failed load are picked up within a second.
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= next_check_) {
+        next_check_ = now + std::chrono::seconds(1);
+        recheck();
+    }
     for (auto it = retired_.begin(); it != retired_.end();) {
         if (--it->first <= 0) {
             it = retired_.erase(it);
@@ -151,8 +256,12 @@ bool TerrainTextures::poll() {
         auto result = entry.pending.get();
         if (result) {
             entry.loaded = std::move(*result);
+            entry.failed = false;
             std::fprintf(stderr, "[terrain] texture set \"%s\" loaded\n", name.c_str());
         } else {
+            // A reload that fails drops the old textures too: draw what is
+            // on disk (nothing), not what was.
+            entry.loaded.reset();
             entry.failed = true;
             std::fprintf(stderr, "[terrain] texture set \"%s\" unavailable (%s): untextured\n",
                          name.c_str(), result.error().message.c_str());
@@ -169,6 +278,7 @@ bool TerrainTextures::poll() {
 }
 
 bool TerrainTextures::wait() {
+    recheck();
     for (auto& [name, entry] : sets_) {
         if (entry.pending.valid()) entry.pending.wait();
     }

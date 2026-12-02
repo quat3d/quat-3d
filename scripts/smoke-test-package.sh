@@ -13,6 +13,9 @@
 #   scripts/smoke-test-package.sh <archive> <scratch-dir> [options]
 #     --exe <name>      executable inside the package (default: game)
 #     --expect <text>   a line the log must contain (repeatable)
+#     --terrain-sets <n>  add the QUAT_TERRAIN demo tile and require that its
+#                       material finds at least <n> cooked terrain texture
+#                       sets in the package and none is unavailable (#187)
 #
 # Linux: Xvfb + Mesa lavapipe. Windows: the lavapipe ICD registered by the
 # Vulkan SDK action, with the DLL imports checked and a scrubbed PATH. macOS:
@@ -22,7 +25,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <archive> <scratch-dir> [--exe <name>] [--expect <text>]..." >&2
+  echo "usage: $0 <archive> <scratch-dir> [--exe <name>] [--expect <text>]... [--terrain-sets <n>]" >&2
   exit 2
 }
 [ $# -ge 2 ] || usage
@@ -31,11 +34,15 @@ scratch=$2
 shift 2
 exe=game
 expects=()
+terrain_sets=0
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage
   case "$1" in
     --exe) exe=$2 ;;
     --expect) expects+=("$2") ;;
+    --terrain-sets)
+      [[ "$2" =~ ^[0-9]+$ ]] || { echo "--terrain-sets: expected a count" >&2; exit 2; }
+      terrain_sets=$2 ;;
     *) echo "unknown option: $1" >&2; usage ;;
   esac
   shift 2
@@ -100,6 +107,7 @@ log="$scratch/smoke.log"
 export QUAT_MAX_FRAMES=30
 export QUAT_SCREENSHOT="$shot"
 export QUAT_NO_AUDIO=1
+if [ "$terrain_sets" -gt 0 ]; then export QUAT_TERRAIN=1; fi
 
 # The package folder is the archive's name without its extension.
 base=$(basename "$archive")
@@ -296,6 +304,17 @@ fi
 
 grep -q 'data root (install directory)' "$log" \
   || { echo "did not resolve its data next to the executable" >&2; exit 1; }
+if [ "$terrain_sets" -gt 0 ]; then
+  # The sets resolve from the package's own data root, and every load works.
+  found=$(grep -c '^\[terrain\] texture set ".*" found: ' "$log" || true)
+  echo "terrain sets found: $found"
+  [ "$found" -ge "$terrain_sets" ] \
+    || { echo "the terrain found $found texture sets, expected at least $terrain_sets" >&2; exit 1; }
+  if grep '^\[terrain\] texture set ".*" unavailable' "$log" >&2; then
+    echo "a terrain texture set is unavailable in the package" >&2
+    exit 1
+  fi
+fi
 for text in "${expects[@]+"${expects[@]}"}"; do
   grep -qF -- "$text" "$log" || { echo "log lacks: $text" >&2; exit 1; }
 done

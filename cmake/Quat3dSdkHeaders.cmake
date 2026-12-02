@@ -52,6 +52,7 @@ set(QUAT3D_SDK_STABLE_HEADERS
     engine/remote/rpc_server.hpp
     engine/scene/camera_framing.hpp
     engine/scene/camera_rig.hpp
+    engine/scene/follow_rig.hpp
     engine/scene/component_json.hpp
     engine/scene/component_registry.hpp
     engine/scene/field_table.hpp

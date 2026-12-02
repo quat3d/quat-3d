@@ -210,7 +210,7 @@ Details the contract leaves open, as implemented:
   `FrameInputs::camera_cut`, which invalidates the TAA history.
 - **A game that owns its camera** (issue #179, `src/app/view_owner.hpp`): in
   builds without the editor, while a game's own camera is the view (a game
-  project, or a camera with a script, camera rig or parent), `camera.set` and
+  project, or a camera with a script, camera rig, follow rig or parent), `camera.set` and
   `camera.frame` fail with `unavailable` and change nothing, and `camera.get`
   reports that camera (its pose, lens and authored clip planes). Run with
   `QUAT_FREE_CAMERA=1` (or `"debug_free_camera": true` in `game.json`) to fly
@@ -285,8 +285,12 @@ Details the contract leaves open, as implemented:
   frame's `keyboard_blocked` (`pointer_blocked`) is cleared, so editor UI
   focus does not swallow it. Names are those of [`input.md`](input.md).
   **`asset.spawn_model`**: a model with several root nodes is grouped under a
-  new entity (named `name`, else the file stem) when `name`, `parent` or
-  `components` are given, so they apply to the model as a whole.
+  new entity (named `name`, else the file stem) when it is animated or when
+  `name`, `parent` or `components` are given, so they apply to the model as a
+  whole. An animated model has one `animator`, on its root: it plays the
+  clips on every skin and every animated node of the model (rigid parts,
+  bones that carry attachments), and the result names it (`animator`) and
+  its `clips`.
 - **`sim.play` / `sim.stop`** toggle play mode (the transition runs later
   that frame), in the editor and in the non-editor game alike (which starts
   playing for a `QUAT_SCENE` / `QUAT_PLAY` run); `unavailable` in the physics
@@ -424,11 +428,13 @@ ignored when written, left out of scene files),
 `audio_listener` (`active`), `script` (`path` relative to `assets/scripts/`,
 `enabled`, `properties`: `{name: number | bool | string | [x,y,z]}`, merged
 per name, `null` removes one; see [scripting.md](scripting.md)), `animator`
-(edit only: `clip` switches by name among read-only `clips`, `blend`
-inertialize/crossfade, `blend_time`, `time`, `speed`, `looping`), `foot_ik`
-(`enabled`, `pelvis` / `left_foot` / `right_foot` joint names, empty = auto,
+(edit only, on an animated model's root: `clip` switches by name among
+read-only `clips`, `blend` inertialize/crossfade, `blend_time`, `time`,
+`speed`, `looping`), `foot_ik` (on a skinned entity or the model root:
+`enabled`, `pelvis` / `left_foot` / `right_foot` joint names, empty = auto,
 `ray_up`, `ray_down`, `max_adjust`, `max_foot_angle`, `smoothing`), `mesh`
-(read only). Updates merge: omitted fields keep their
+(read only), `model_node` (read only: `gltf`, `node`, `model_root`, the
+glTF node an entity was spawned from). Updates merge: omitted fields keep their
 values. Unknown fields are errors (they name the known fields).
 
 | Method | Params | Result |
@@ -449,6 +455,7 @@ values. Unknown fields are errors (they name the known fields).
 | `world.ground_height` | `{points:[[x,z],...]}` (≤ 1024) | `{heights:[y \| null], generating}` — null where no tile is loaded; `not_found` without terrain |
 | `terrain.status` | — | `{present, entity, streaming, generating, tiles_loaded, tiles_wanted, anchor, tile_size, bounds:{min,max} \| null}` (`{present:false}` without terrain) |
 | `terrain.get` / `terrain.set` | — / `{fields}` | see [Terrain shape](#terrain-shape-roadmap-r261) |
+| `terrain.texture_sets` | — | `{builtin:[names], project:[{name, builtin, state, error?}]}`; see [Terrain shape](#terrain-shape-roadmap-r261) |
 | `world.place_on_ground` | `{entity, at?:[x,z], align_to_normal?=false, max_tilt_deg?=30, offset?=0}` | `{id, position, world_bounds, moved_y, tilt_deg, surface:{kind, entity, y, normal} \| null}` |
 | `camera.get` | — | `{position, yaw_deg, pitch_deg, fov_deg, near, far, near_auto, far_auto, lens: {aperture_f, shutter_s, iso, sensor_height_mm, focal_length_mm, focus_distance_m}}` |
 | `camera.set` | `{position?, look_at?, yaw_deg?, pitch_deg?, fov_deg?, near?, far?, cut?, lens?}` (`lens` merges: omitted fields keep their values) | `camera.get` result |
@@ -456,6 +463,10 @@ values. Unknown fields are errors (they name the known fields).
 | `camera.rig.get` | `{entity?}` (the active camera's rig, or the only one) | `{entity, camera_rig:{...targets, limits, bounds, current:{focus, yaw_deg, pitch_deg, distance, eye}}, camera_rig_input?}` — see [`camera-rig.md`](camera-rig.md) |
 | `camera.rig.set` | `{entity?, immediate?=false, ...camera_rig fields}` | `camera.rig.get` result; `immediate` snaps the damped pose and places the entity |
 | `camera.rig.frame` | `{entity?, target?, margin?=0.1, immediate?=false}` | `camera.rig.get` result: focus at the content's centre, distance (and pitch) fitted at the rig's yaw |
+| `camera.follow.get` | `{entity?}` (the active camera's follow rig, or the only one) | `{entity, follow_rig:{target, ...framing, targets, limits, half-lives, look-ahead, collision, target_entity, current:{pivot, yaw_deg, pitch_deg, distance, shoulder, eye, aim, collision_distance, blocked}}, follow_rig_input?}` — see [`follow-rig.md`](follow-rig.md) |
+| `camera.follow.set` | `{entity?, immediate?=false, input?:{follow_rig_input fields}, ...follow_rig fields}` (adds a rig to `entity` when it has none; `target` is a unique name or an id) | `camera.follow.get` result; `immediate` cuts to the pose (collision included) and places the camera |
+| `camera.active.get` | — | `{entity \| null, name, view, viewing, playing}`: the scene's active (game) camera; `view` is the editor's *Game camera* box (true without the editor); `viewing` is true when the view renders through the active camera now |
+| `camera.active.set` | `{entity?, view?}` (at least one) | `camera.active.get` result. `entity` makes that camera the active one (as Lua `camera.set_active`); `view: true` makes the editor's Play view, and so `render.screenshot`, look through it (`false` fails without the editor, whose view always follows the game) |
 | `spline.get` | `{entity}` | `{entity, spline:{kind, closed, follow_ground, ground_offset, network, id, points}, valid, length, segments, bounds:{min,max}}` (`error` instead when invalid) — see [`splines.md`](splines.md) |
 | `spline.set` | `{entity, kind?, points?, closed?, follow_ground?, ground_offset?, network?, id?}` (adds the spline when absent; `points` replaces all; validated whole) | `spline.get` result |
 | `spline.sample` | `{entity, spacing?=1, phase?=0, fit_to_ends?=false, frames?: "up_locked" \| "rotation_minimising", ground?}` (at most 4096 samples) | `{entity, length, samples:[{position, tangent, width, height, tags, distance, up?, right?}], missing_ground}`; `unavailable` when draping without terrain |
@@ -477,7 +488,7 @@ values. Unknown fields are errors (they name the known fields).
 | `render.screenshot` *(deferred)* | `{max_size?=1024, camera?:{position?, look_at? \| yaw_deg?/pitch_deg?, frame?, fov_deg?, near?, far?}}` | `{mime:"image/png", width, height, data:<base64>}` |
 | `asset.list` | `{kind?: model\|animation\|texture\|hdri\|audio\|scene\|data\|shader\|script\|lut\|font\|text\|other\|any, under?, glob?, limit?=1000}` | `{assets:[{path, kind, bytes, animations?}], searched:[folders], truncated?, unchecked?}` |
 | `asset.list_models` | — | `{models:[project-relative paths of .gltf/.glb]}` (the models-only form of `asset.list`) |
-| `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids]}` |
+| `asset.spawn_model` | `{path, name?, parent?, components?}` | `{roots:[ids], animator?: id, clips?: [names]}` |
 | `sim.play` / `sim.stop` | — | `{playing}` |
 | `scene.save` / `scene.load` | `{path}` (project-relative; `..` escapes refused) | `{path}` |
 | `nav.bake` | — | `{polygons}` |
@@ -776,6 +787,18 @@ The synthesis itself is described in [`terrain-synthesis.md`](terrain-synthesis.
 |---|---|---|
 | `terrain.get` | — | `{present, entity, regenerating, terrain:{...}}`, or `{present:false}` |
 | `terrain.set` | `{fields:{...}}` (non-empty) | `{entity, regenerating, terrain:{...}}`; `not_found` without terrain, `invalid_params` naming the field |
+| `terrain.texture_sets` | — | `{builtin:[names], project:[{name, builtin, state: cooked\|stale\|uncooked, error?}]}` |
+
+A `material` layer's `texture` is a built-in set or a project texture-set
+folder under `assets/` (issue #295; `engine/terrain/texture_set.hpp` has
+the layout). `terrain.set` refuses a folder that is not in the project, or
+one whose maps are neither cooked nor valid sources. The error names the layer,
+the set and the missing map. An uncooked folder is accepted, and its layer draws
+untextured until `quat-cook --terrain-set <folder>` runs. The MCP
+`terrain_set` tool runs the cook itself before sending the call.
+`terrain.texture_sets` lists the built-in names and the project folders
+that hold a `terrain_set.json`, cooked maps, or images named like an albedo
+and a normal map (a fresh `asset_import`).
 
 Vista fields (`"synthesis": "vista"`):
 

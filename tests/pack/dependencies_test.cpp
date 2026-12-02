@@ -239,12 +239,69 @@ TEST(DependenciesFormat2, EveryPathTheLoaderRequiresIsCollected) {
     }
 }
 
+// G15.2 / G5: the player loads assets/input/actions.json by convention, so
+// it ships although no game.json field or scene names it.
+TEST(DependenciesFormat2, TheInputActionMapShipsByConvention) {
+    quat::test::TempProject dir{"quat_pack_input"};
+    dir.write("game.json", R"({"format": 2, "name": "Input Game", "id": "dev.quat3d.input-game",
+        "version": "1.0.0", "start_scene": "assets/scenes/main.json"})");
+    dir.write("assets/scenes/main.json", R"({"entities": []})");
+    auto p = project::load_game_project(dir.path());
+    ASSERT_OK(p);
+    auto files = engine::pack::collect_game_files(dir.path(), *p);
+    ASSERT_OK(files);
+    EXPECT_EQ(find(*files, std::string(project::k_input_action_map_file)), nullptr) << "absent: nothing to ship";
+
+    dir.write(std::string(project::k_input_action_map_file), R"({"version": 1, "actions": []})");
+    files = engine::pack::collect_game_files(dir.path(), *p);
+    ASSERT_OK(files);
+    const auto* entry = find(*files, std::string(project::k_input_action_map_file));
+    ASSERT_NE(entry, nullptr);
+    EXPECT_TRUE(contains(entry->reason, "input action map")) << entry->reason;
+}
+
 TEST(PackKinds, ByExtension) {
     EXPECT_EQ(engine::pack::kind_for_path("a/b.GLB"), FileKind::model);
     EXPECT_EQ(engine::pack::kind_for_path("a/b.lua"), FileKind::script);
     EXPECT_EQ(engine::pack::kind_for_path("a/b.flac"), FileKind::audio);
     EXPECT_EQ(engine::pack::kind_for_path("a.dir/b"), FileKind::content);
     EXPECT_EQ(engine::pack::kind_for_path("a/b.png"), FileKind::content);
+}
+
+// #187: the terrain texture sets a scene's terrain material names are
+// found, the default preset's included; a project folder must exist.
+TEST_F(Dependencies, FindsTerrainTextureSets) {
+    dir.write("assets/extra/terrain.json", R"({"entities": [
+        {"name": "Ground", "terrain": {"material": {"preset": "alpine",
+            "layers": [{}, {"texture": "assets/ground/moss"}, {"texture": "assets/ground/moss"}]}}},
+        {"name": "Meadow", "terrain": {}}]})");
+    dir.write("assets/ground/moss/moss_diff.png", "png");
+    auto files = collect();
+    ASSERT_OK(files);
+    std::vector<std::string> names;
+    for (const auto& s : files->terrain_sets) names.push_back(s.name);
+    // alpine's base layer, the project folder (once), and every set of the
+    // default preset the second terrain draws.
+    EXPECT_NE(std::find(names.begin(), names.end(), "assets/ground/moss"), names.end());
+    for (const char* builtin : {"grass", "dirt", "rock", "snow"}) {
+        EXPECT_NE(std::find(names.begin(), names.end(), builtin), names.end()) << builtin;
+    }
+    EXPECT_TRUE(std::is_sorted(names.begin(), names.end()));
+    EXPECT_EQ(std::adjacent_find(names.begin(), names.end()), names.end()) << "duplicates";
+    const auto moss = std::find_if(files->terrain_sets.begin(), files->terrain_sets.end(),
+                                   [](const auto& s) { return s.name == "assets/ground/moss"; });
+    ASSERT_NE(moss, files->terrain_sets.end());
+    EXPECT_TRUE(contains(moss->reason, "assets/extra/terrain.json")) << moss->reason;
+    EXPECT_TRUE(contains(moss->reason, "terrain.material.layers[1].texture")) << moss->reason;
+
+    dir.write("assets/extra/terrain.json", R"({"entities": [
+        {"name": "Ground", "terrain": {"material": {"layers": [{"texture": "assets/ground/gone"}]}}}]})");
+    files = collect();
+    ASSERT_FALSE(files);
+    EXPECT_TRUE(contains(files.error().message, "'Ground' terrain.material.layers[0].texture"))
+        << files.error().message;
+    EXPECT_TRUE(contains(files.error().message, "no texture-set folder 'assets/ground/gone'"))
+        << files.error().message;
 }
 
 } // namespace
