@@ -107,7 +107,7 @@ r::GiSettings gi_room_gi(bool scene) {
         gi.probe_spacing_m = 0.75F;
         gi.probes_xz = 32;
         gi.probes_y = 16;
-        gi.cascades = 1; // the finest level holds the whole room (test time)
+        gi.cascades = 1; // the finest level holds the whole room
     }
     gi.hysteresis = 0.7F;
     gi.update_period = 1;
