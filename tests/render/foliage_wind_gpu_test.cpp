@@ -29,6 +29,7 @@
 #include "engine/renderer/instance_buffer.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/velocity.hpp"
+#include "engine/renderer/wind_field_pass.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/weather/weather_state.hpp"
 #include "engine/weather/wind_field.hpp"
@@ -452,4 +453,43 @@ TEST(GpuFoliageWind, ShadowCastersBendWithTheGBuffer) {
     EXPECT_NEAR(got_calm.y, want_calm.y, 0.1F);
     EXPECT_NEAR(got_bent.x, want_bent.x, 0.1F);
     EXPECT_NEAR(got_bent.y, want_bent.y, 0.1F);
+}
+
+// Regression (found by --validation): a set-less compute pipeline (buffer
+// device addresses only) dispatched after a pass that left a descriptor
+// buffer bound at the compute bind point must have been created with
+// VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT, or the dispatch is
+// VUID-vkCmdDispatch-None-08117. The wind field (descriptor buffer) and the
+// foliage wind (set-less) record into one command buffer here; under
+// --validation the layer's error fails the test.
+TEST(GpuFoliageWind, SetLessDispatchAfterADescriptorBufferPass) {
+    QUAT_REQUIRE_GPU(g);
+    auto field = r::WindFieldPass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(field);
+    auto pass = r::FoliageWindPass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(pass);
+    r::InstancedDrawList list;
+    r::FoliageWindSettings settings;
+    settings.bend = 0.05F;
+    r::InstancedDraw draw;
+    draw.instance_count = 1;
+    draw.wind = r::make_foliage_wind_draw(settings, glm::vec3(0.0F), glm::vec3(0, 1, 0), 5.0F, 1.0F);
+    list.draws.push_back(draw);
+    list.instances.push_back(r::make_instance_data(glm::mat4(1.0F)));
+    r::InstanceBuffer instances;
+    auto ia = instances.upload(g->device, g->allocator, list.instances);
+    ASSERT_OK(ia);
+
+    const w::WindFieldParams p = steady(8.0F);
+    rhi::TransientImagePool pool(g->device, g->allocator);
+    rhi::RenderGraph graph(pool);
+    auto out = field->add_to_graph(graph, p, glm::vec2(0.0F));
+    ASSERT_OK(out);
+    auto binding = pass->add_to_graph(graph, "foliage_wind", list, *ia, 0,
+                                      r::make_foliage_wind_input(p, p, 1.0, 1.0));
+    ASSERT_OK(binding);
+    ASSERT_TRUE(binding->active());
+    constexpr VkExtent2D extent{r::wind_field_resolution, r::wind_field_resolution};
+    // Reading the texture back runs the whole graph (both dispatches).
+    ASSERT_OK(quat::test::render_to_host(*g, graph, out->texture, extent, 8));
 }
