@@ -399,11 +399,20 @@ struct RemoteBridge::Impl {
             if (t.game == nullptr) return std::nullopt;
             return remote::GameProjectInfo{t.game->root, t.game->project};
         };
+        if (t.game != nullptr) {
+            // game.json was rewritten (project.set): later reads, builds and
+            // the next start use the edit; the open window keeps its title.
+            s.game_project_updated = [this](const engine::project::GameProject& project) {
+                t.game->project = project;
+            };
+        }
         if (t.build_job != nullptr) {
             s.project_build = [this](const remote::ProjectBuildParams& p)
                 -> std::expected<std::uint64_t, Error> {
-                if (t.game == nullptr) return fail("no game project is open");
-                return start_game_build(*t.build_job, t.game->root,
+                const std::filesystem::path root =
+                    !p.project.empty() ? p.project : (t.game != nullptr ? t.game->root : std::filesystem::path());
+                if (root.empty()) return fail("no game project is open");
+                return start_game_build(*t.build_job, root,
                                         {.target = p.target,
                                          .output = p.output,
                                          .config = p.config,

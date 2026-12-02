@@ -1321,7 +1321,7 @@ table.
 | Method | Params | Result |
 |---|---|---|
 | `project.info` | — | `{open, host_target, root?, game?, executable?, build?}` — `game` is `game.json` (defaults written out); `open:false` comes with a `reason` |
-| `project.build` | `{target?, output?="dist", config?="shipping", smoke_test?=false}` | `{job, state:"running", target, config, output}` |
+| `project.build` | `{target?, project?, output?="dist", config?="shipping", smoke_test?=false}` | `{job, state:"running", target, config, output, project}` |
 | `project.build_status` | `{log_lines?=40}` (0..1000) | `{job, state, progress, step, steps, step_name, package?, folder?, error?, elapsed_s, log:[lines]}` |
 
 - `target` is `linux-x64`, `windows-x64` or `macos-arm64`; anything but the
@@ -1336,9 +1336,59 @@ table.
 - `state` is `idle`, `running`, `succeeded`, `failed` or `cancelled`;
   `package` / `folder` are relative to the game project. A build while one
   runs fails (`failed`, naming the running job).
-- Without a game project open, `project.build` fails; a build without the
-  `quat-pack` / `quat-player` executables next to the engine (or
-  `QUAT_PACK` / `QUAT_PLAYER`) fails with the path it looked at.
+- Without a game project open, `project.build` needs `project`: a game
+  folder under the project root (e.g. `"games/coin-collector"`). It is
+  loaded and checked as the player loads it (`invalid_params` naming the
+  problem). While a game is open, `project` must be omitted or name that
+  game. A build without the `quat-pack` / `quat-player` executables next to
+  the engine (or `QUAT_PACK` / `QUAT_PLAYER`) fails with the path it looked
+  at.
+
+## Project authoring (A14.3)
+
+Issue #335: a game's own files, edited over remote. Every method validates
+the whole result before it writes. On an error, which names the field, the
+file stays as it was. Files are replaced atomically (written beside the
+target, then renamed over it).
+
+| Method | Params | Result |
+|---|---|---|
+| `input.define` | `{action?: {name, type, context?, bindings?, trigger?, modifiers?, press_point?}, context?: {name, active?, exclusive?, consume?}}` | `{action?: {name, replaced}, context?: {name, replaced}, file, actions, contexts}` |
+| `input.remove` | `{action?: name, context?: name}` | `{removed_action?, removed_context?, file, actions, contexts}` |
+| `project.set` | a JSON merge patch of `game.json`'s fields (`null` removes an optional one) | `{game, changed:[keys]}` |
+| `asset.read_text` | `{path}` (under `assets/data/`) | `{path, bytes, text}` |
+| `asset.write_text` | `{path, text}` (under `assets/data/`) | `{path, bytes, created}` |
+
+- **`input.define` / `input.remove`**
+  - **What they edit:** the project's `assets/input/actions.json`, in the
+    format [input.md](input.md) describes. An entry with an existing name
+    is replaced.
+  - **Validation:** the edited file is parsed as an action map, then merged
+    over the engine's default map as the application loads it.
+  - **On success:** the file is rewritten in canonical form, and the live
+    `Actions` switches to the merged map (`set_map`). Players' rebinds of
+    actions that still exist are kept; injections and the context stack
+    reset.
+  - **Errors:** a context still used by an action cannot be removed.
+    Removing an engine default (not in the file) is `invalid_params` saying
+    so.
+- **`project.set`**
+  - **Validation:** the patch is merged into the open project's canonical
+    `game.json`, parsed with `parse_game_project`, then checked with
+    `check_game_project`, the loader's on-disk checks: the engine range,
+    and the start scene, icon, mcp folder and content roots under the
+    game's root.
+  - **On success:** the file is written and the application adopts the
+    project (`services.game_project_updated`), so `project.info` and
+    `project.build` see the edit at once. The window title changes on the
+    next start.
+  - **Errors:** `format` cannot be set.
+- **`asset.read_text` / `asset.write_text`**
+  - **Scope:** text data files under `assets/data/` only (`.json`, `.txt`,
+    `.csv`, `.md`; at most 1 MiB). The path is confined to the project root
+    first, symlinks included.
+  - **Validation:** a `.json` file must parse.
+  - **Writing:** missing folders are created.
 
 ## World clock (ROADMAP R22.1)
 

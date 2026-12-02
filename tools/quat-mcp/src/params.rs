@@ -20,6 +20,7 @@ macro_rules! param_groups {
 param_groups! {
     assets,
     atmosphere,
+    authoring,
     behavior,
     camera,
     debug,
