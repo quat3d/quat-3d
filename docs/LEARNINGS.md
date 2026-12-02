@@ -538,6 +538,11 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
 
 ## C++ in this codebase
 
+- **Lexical path confinement is not confinement** (#342). Checking `relative_inside` on a normalised path plus "the last component is not a link" let a symlinked directory below the root escape. Confine untrusted paths on the resolved (`canonical`) forms of both root and candidate, as `core::confine_to_root` does.
+- **MSVC narrowing errors pass clang's `-Wall -Wextra`** (#342). C4267 (`size_t` → `uint32_t`) broke Windows after check-compile passed. Before pushing new C++, also check-compile with `EXTRA_FLAGS="-Wshorten-64-to-32 -Wconversion"`.
+- **Converters that write untrusted-derived output re-validate it with the runtime parser before moving it into place** (#342). A truncated ASCII FBX that ufbx parses leniently produced a GLB with an empty buffer; the converter's own re-parse refused it.
+- **When a third-party-format fixture disagrees with the library, check the spec before changing the converter** (#342). The FBX cluster `Transform` is inverse(link) × mesh, not the bind matrix; ufbx was right and the fixture wrong. Test skinned conversions through the runtime's product `Σ w · jointWorld · inverseBind · v`, not intermediate matrices (Z-up files put the axis change in the inverse binds).
+
 - **`std::function` allocates once a capture outgrows its inline buffer, and the buffer differs by library** (#314): 16 bytes in libstdc++, 24 in libc++. A per-frame closure capturing a reference plus a span allocates on GCC but not on Clang. Rule: a per-frame closure captures one pointer to a context struct on the stack. For physics queries in a loop, use a closest-hit collector with a body filter, not an all-hits query that returns a vector.
 - **Jolt asserts need NDEBUG to match the library** (#314). Linking engine physics sources against a Release Jolt without `-DNDEBUG` leaves `JPH::AssertFailed` unresolved. Compile with the library's exact `JPH_*` defines and NDEBUG (read them from `ninja -t commands`).
 - **A camera collision chain starts at the target, not the damped pivot** (#314 review). Spring lag, look-ahead and script hooks all move the pivot, so a cast starting there can begin inside or past a wall. A minimum distance never pushes the eye past a hit; report it instead (fade the target).
@@ -1100,6 +1105,9 @@ the queue is empty, or land them first and only then start the others' CI.
 
 
 ## Factory and merge-queue lessons (2026-11-29 / 30)
+
+- **A merge can open a new path around a cross-cutting rule** (#342 × #313). #313's terrain-set staging copied a folder's records directly, bypassing the collector where the licence rule lived; neither PR's diff showed it. After merging master into a PR that enforces a rule (licences, confinement), grep master's new code for every path that copies into the output and check each honours it.
+- **Two validators can disagree** (#342). The engine loads `../Textures/x.png` from a glTF, but quat-mcp's import check refused any `..`. Test imports against real pack layouts (models and textures in sibling folders), not only flat fixtures.
 
 - **Push first, then add `ci:full` (2026-12-01, #362).** Adding the label starts a full-tier run on the current head; a push a second later then wastes it. Push the commit, then label. The `changes` job reads the label at run time, so the run on the pushed head runs the full tier.
 - **The engine already has hue-preserving tonemappers (2026-12-01, #316/#367).** A "colour looks wrong" look target can be the default per-channel ACES fit skewing bright saturated colours (orange → yellow) rather than the lighting. Invert sRGB + ACES to scene-referred values and compare against a CPU reference before blaming the renderer; AgX and PBR Neutral exist (`TonemapOperator`).

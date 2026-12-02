@@ -47,6 +47,7 @@ Decisions already made:
 ## Merged since v0.3.0 (2026-11-30)
 
 - 2026-12-01 18:50: #340, the pinned, checksummed vcpkg-tool fetch (closes #308). It was the first merge after a 5-hour runner stall.
+- 2026-12-02 ~00:37: #342, FBX import (ufbx) and declared commercial licences in asset_import / quat-cook (closes #338). Packaging option A; KTX2 loose images are #354.
 - 2026-12-02 00:36: #322, S10 look-target CI: 40 scenes checked against blessed references with FLIP and Lab bands (closes #321). Follow-up S10.4: move CAPTURE_CHECKS flags into targets. #316 re-blesses 39 rows (cloud look).
 - 2026-12-02 ~00:09: #314, G15.2 follow camera with Lua hooks (closes #309; covers #305's first point via `camera.active.set`). #358, ocean.heights batch bounds + float wrap (closes #356; follow-up #365).
 - 2026-12-01 23:48: #349, CI caches pinned tool downloads (verified digests) and apt `.deb`s (#348); macOS runs on PRs only for macOS-relevant paths (owner-approved), always in the queue and on master. Verify the skip on the first renderer-only PR run.
@@ -94,7 +95,6 @@ Merge rule: CI green on every OS, no open blocking review, and every render row 
 | #285 | R15.1 GI tier 0 | Ready; gi-room accepted at e2098352 (washed-out frame fixed by environment normalisation). Master merged (0f6f1f6d). Review: 1 blocker (coverage applied twice in the fade band) and 7 fixes, with the worker. Owner's RTX 3070 timing does not block merge (GI is off by default). |
 | #316 | Clouds look pass (#157/#223/#246/#310, folds #341/#343) | Two-stream multiple scattering. d78153fd added the reflected stream: cumulus have shaded bases and form again, night clouds are dark grey, the rain deck is grey (sheet sent to the owner 19:35). 733de255 adds the Eddington closure and crisper edges; CI pending. Reviewer re-reviewing bc316292..733de255. Cost follow-up #351. |
 | #340 | #308 CI: pinned and checksummed vcpkg-tool download on every OS | Draft; CI running. Land first: the curl-618 flake failed 5+ jobs today. |
-| #342 | #338 FBX import (ufbx) + declared commercial licences | Re-review clean at c051be57 (packaging option A: models and their textures ship cooked, loose images and audio in runtime format, sources never; KTX2 for loose images is #354). Queue when CI on c051be57 is green. |
 | #357 | #355 ocean-coast timeout + missing-row reporting, #360 per-job timeout-minutes | **Priority** (the ocean-coast timeout dropped #349 from the queue at 22:20). Review: 1 blocker (macOS 50 min too tight for a cold vcpkg build in the queue) + 1 required, fixed in f1aa902d; re-review by `session_015P3uaMk736CxBpsGSXTiik`. |
 | #361 | Windows engine_tests_cpu hang (high) | Worker started 21:15. |
 | #364 | G21 RTS design doc (`docs/design/rts.md`, docs only) | Ready 22:09 for the **owner's review**. The 5 owner decisions are in §18: fixed point; GPU sim stages in v0.6.0 or after; new G21.0 sim core + G21.0b map bake; C++ rules vs Lua; skirmish scope/art. ROADMAP and mcp-coverage links get added in #306 once the owner approves. |
