@@ -1484,9 +1484,16 @@ QUAT_X=value` (repeatable, `QUAT_*` settings only) picks the scene:
 
 ```sh
 python3 tools/modal/gpu_tests.py --branch feat/x --filter 'GpuOffscreenPresent.*' \
-  --timeout 300 --capture-frames 30 \
+  --timeout 200 --capture-frames 30 --capture-env QUAT_WINDOW_SIZE=960x540 \
   --capture-env QUAT_SCENE=assets/scenes/gi_room.json --capture-env QUAT_NO_UI=1
 ```
+
+The result comes back inline: with `restrict_modal_access` the container
+cannot upload a blob, and a result over Modal's inline limit (about 2 MiB)
+fails with `AuthError 401`, taking the test report with it. The frame
+travels zlib-compressed and must stay under 1.5 MB, so capture at a modest
+`QUAT_WINDOW_SIZE` (960x540 is about 0.4 MB compressed). On the L4 that run
+takes 18 s of container time (15 s of tests, 14 s for the 30-frame capture).
 
 Remote control (`profile_capture` over `QUAT_REMOTE`) works headless too; a
 runner mode that drives it on Modal is a follow-up.
