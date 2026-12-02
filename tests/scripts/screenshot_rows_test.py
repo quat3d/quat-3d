@@ -9,6 +9,7 @@ with the helper.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,18 @@ class RepositoryRowsTest(unittest.TestCase):
         names = [r.name for r in rows]
         for scene in ("mountain-forest", "showcase"):
             self.assertIn(scene, names)
+
+    def test_shard_count_matches_the_ci_matrix(self):
+        # A row naming a new shard raises N for every SHARD=K/N run; CI's
+        # linux-shots matrix must render exactly those shards, or every PR's
+        # screenshot jobs fail.
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
+            matrix = next(line for line in fh if re.match(r"\s*shard: \$\{\{", line))
+        lists = re.findall(r"'(\[[^']*\])'", matrix)
+        full = max((json.loads(text) for text in lists), key=len)
+        n = screenshot_rows.shard_count(screenshot_rows.load())
+        self.assertEqual(full, [f"{k}/{n}" for k in range(1, n + 1)],
+                         "ci.yml's linux-shots matrix and the rows' 'shard' fields disagree")
 
     def test_script_lines_split_into_eight_fields(self):
         for row in screenshot_rows.load():
@@ -124,6 +137,12 @@ class FieldsTest(unittest.TestCase):
             ({"r": dict(MINIMAL, env={"QUAT_X": "a b"})}, "env QUAT_X"),
             ({"r": dict(MINIMAL, env={"QUAT_X": ""})}, "env QUAT_X"),
             ({"r": dict(MINIMAL, env={"QUAT_X": 1})}, "env QUAT_X"),
+            ({"r": dict(MINIMAL, env={"QUAT_X": "a*"})}, "glob"),
+            ({"r": dict(MINIMAL, env={"QUAT_X": "a?b"})}, "glob"),
+            ({"r": dict(MINIMAL, env={"QUAT_X": "[ab]"})}, "glob"),
+            ({"r": dict(MINIMAL, checks=[{"args": "--x *", "why": "w"}])}, "glob"),
+            ({"r": dict(MINIMAL, assets="assets/*/assets.json")}, "glob"),
+            ({"r": dict(MINIMAL, hdris=["sky* 2k"])}, "glob"),
             ({"r": dict(MINIMAL, env={"SCENE_TIMEOUT": "9"})}, "'timeout'"),
             ({"r": dict(MINIMAL, timeout=0)}, "'timeout'"),
             ({"r": dict(MINIMAL, assets="a b.json")}, "'assets'"),
@@ -181,6 +200,13 @@ class OrderAndSelectionTest(unittest.TestCase):
                 with self.assertRaises(RowError) as ctx:
                     screenshot_rows.select(rows, shard)
                 self.assertIn(fragment, str(ctx.exception))
+
+    def test_a_wrong_n_names_the_rows_that_set_it(self):
+        rows = load(dict(self.ROWS, f=dict(MINIMAL, order=400, shard=3)))
+        with self.assertRaises(RowError) as ctx:
+            screenshot_rows.select(rows, "1/3")
+        self.assertIn("N must be 1 or 4", str(ctx.exception))
+        self.assertIn("f.json", str(ctx.exception))
 
     def test_scenes_filter_keeps_table_order(self):
         rows = load(self.ROWS)

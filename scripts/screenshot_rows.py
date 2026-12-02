@@ -38,7 +38,9 @@ name, which the published renders and look targets key on):
            the legacy per-scene flags. New per-scene checks go in the
            scene's look target, tests/looks/<scene>.json (ROADMAP S10).
   shard    int >= 1: CI shard K < N that renders the row (SHARD=K/N; N is the
-           largest shard named plus one). Rows without one go to the last.
+           largest shard named plus one, and must equal ci.yml's shard
+           matrix, which screenshot_rows_test.py checks). Rows without one go
+           to the last.
   hdris    list of "<id> <resolution>" for scripts/fetch-hdri.sh.
   notes    list of strings: why the row exists and how it was tuned.
 
@@ -78,10 +80,17 @@ def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+# What ci-screenshots.sh word-splits unquoted must stay one literal word:
+# no whitespace, no '|' (the field separator) and no glob characters, which
+# bash would expand against the working directory.
+UNSAFE_RE = re.compile(r"[\s|*?\[]")
+
+
 def _word(value, what):
-    """A value bash splits into words: non-empty, no whitespace, no '|'."""
-    if not isinstance(value, str) or not value or re.search(r"[\s|]", value):
-        raise RowError(f"{what} must be a non-empty string without spaces or '|', got {value!r}")
+    """A value bash splits into words: non-empty, no whitespace, '|' or glob."""
+    if not isinstance(value, str) or not value or UNSAFE_RE.search(value):
+        raise RowError(f"{what} must be a non-empty string without spaces, '|' or "
+                       f"glob characters (* ? [), got {value!r}")
     return value
 
 
@@ -151,8 +160,10 @@ class Row:
         if not isinstance(self.hdris, list):
             raise RowError("'hdris' must be a list")
         for hdri in self.hdris:
-            if not isinstance(hdri, str) or len(hdri.split()) != 2 or "|" in hdri:
-                raise RowError(f"an HDRI must be \"<id> <resolution>\", got {hdri!r}")
+            if (not isinstance(hdri, str) or len(hdri.split()) != 2
+                    or any(UNSAFE_RE.search(w) for w in hdri.split())):
+                raise RowError(f"an HDRI must be \"<id> <resolution>\" without '|' or glob "
+                               f"characters, got {hdri!r}")
         notes = data.get("notes", [])
         if not isinstance(notes, list) or not all(isinstance(n, str) for n in notes):
             raise RowError("'notes' must be a list of strings")
@@ -216,8 +227,11 @@ def select(rows, shard="", scenes=""):
         k, n = int(m.group(1)), int(m.group(2))
         count = shard_count(rows)
         if n not in (1, count):
+            top = sorted(f"{r.name}.json" for r in rows if r.shard == count - 1)
+            named = (f"; set by \"shard\": {count - 1} in scripts/screenshots/"
+                     f"{', '.join(top)}") if top else ""
             raise RowError(f"SHARD={shard}: N must be 1 or {count} "
-                           f"(the largest 'shard' a row names, plus the last shard)")
+                           f"(the largest 'shard' a row names, plus the last shard{named})")
         if k > n:
             raise RowError(f"SHARD={shard}: K exceeds N")
     wanted = set(scenes.split())
