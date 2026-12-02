@@ -6,7 +6,10 @@
 // visibility, Schlick Fresnel) plus a flat ambient term, writing linear HDR
 // colour. World position is reconstructed from depth via the inverse view-proj,
 // giving the per-pixel view vector specular needs. The material target's alpha is
-// the coverage mask (1 where geometry was rasterised, 0 for background).
+// the coverage mask (>= 0.5 where geometry was rasterised, 0 for background);
+// above 0.5 it carries the parallax relief's self-shadow toward the sun
+// (R28, lib/gbuffer_common.slang gbuffer_relief_output: a = 0.5 + 0.5 x
+// shadow, 1 for every surface without relief).
 // Point/spot lights are clustered (R10.1): each pixel loops only over the light
 // list of the froxel it falls in, built by the light_cull compute pass.
 // R12: the sun is shadowed by the cascaded shadow map (lib/csm.slang) times a
@@ -521,6 +524,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         world_pos + float3(0.0, 1.0, 0.0) * (surface.hidden_lift * surface.hidden);
     float3 shadow =
         sun_visibility(coord, uint2(width, height), shadow_pos, n_shadow, ldir, cascade);
+    // R28: the relief's own soft self-shadow (parallax occlusion), finer than
+    // the cascades resolve. Exactly 1 without relief (a = 1).
+    shadow *= saturate(mat.a * 2.0 - 1.0);
     if (g_frame.weather_b.x > 0.5 && max(shadow.r, max(shadow.g, shadow.b)) > 0.0) {
         // Cloud shadows: the sun through the cloud layer above this point
         // (grey: composes with the coloured transmissive-caster shadow).

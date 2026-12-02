@@ -151,6 +151,9 @@ struct ImageUsage {
     bool                     fallback    = false;
     std::optional<float>     alpha_test_cutoff;
 };
-[[nodiscard]] std::vector<ImageUsage> image_usages(const fastgltf::Asset& asset);
+// `extras` (the materials' extras, when parsed) adds the parallax height maps
+// (engine/asset/material_parallax.hpp) as single-channel linear data.
+[[nodiscard]] std::vector<ImageUsage> image_usages(const fastgltf::Asset& asset,
+                                                   const GltfExtras* extras = nullptr);
 
 } // namespace engine::scene::gltf_detail

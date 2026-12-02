@@ -326,10 +326,35 @@ def write_provenance(asset, info, plan, folder):
 
 # ---- Generated ground plane -------------------------------------------------
 
+def parallax_spec(asset, spec):
+    """(scale, reference) of a ground's optional `parallax` block, or None.
+
+    {"depth_m": 0.03, "reference": 0} draws the Displacement map as parallax
+    occlusion relief (ROADMAP R28) `depth_m` metres deep; the material's
+    quat_parallax extras take the depth in texture units (depth_m / tile)."""
+    par = spec.get("parallax")
+    if par is None:
+        return None
+    if not isinstance(par, dict) or set(par) - {"depth_m", "reference"}:
+        raise FetchError(f"{asset['id']}: ground.parallax must be {{depth_m, reference}}")
+    depth, ref = par.get("depth_m"), par.get("reference", 0.0)
+    for name, v, lo, hi in (("depth_m", depth, 0.0, 0.5), ("reference", ref, 0.0, 1.0)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+            raise FetchError(f"{asset['id']}: ground.parallax.{name} must be a number in "
+                             f"[{lo}, {hi}]")
+    if "Displacement" not in asset["maps"]:
+        raise FetchError(f"{asset['id']}: ground.parallax needs the Displacement map")
+    scale = float(depth) / float(spec["tile"])
+    if scale > 0.25:
+        raise FetchError(f"{asset['id']}: ground.parallax.depth_m / tile exceeds 0.25")
+    return scale, float(ref)
+
+
 def ground_gltf(asset, plan, spec):
     """A flat, tiled ground plane (glTF 2.0, embedded buffer) using the
     texture maps of `asset`: `size` metres square, centred at the origin,
-    facing +Y, with the texture repeating every `tile` metres."""
+    facing +Y, with the texture repeating every `tile` metres. With a
+    `parallax` block the Displacement map is its relief (parallax_spec)."""
     size, tile = float(spec["size"]), float(spec["tile"])
     n = int(spec.get("segments", 16))
     if not (1.0 <= size <= 10000.0 and 0.05 <= tile <= size and 1 <= n <= 256):
@@ -368,7 +393,9 @@ def ground_gltf(asset, plan, spec):
     for m in ("Diffuse", "nor_gl", "arm"):
         if m not in names:
             raise FetchError(f"{asset['id']}: a ground plane needs the {m} map")
-    images = [{"uri": urllib.parse.quote(names[m])} for m in ("Diffuse", "nor_gl", "arm")]
+    relief = parallax_spec(asset, spec)
+    used = ("Diffuse", "nor_gl", "arm") + (("Displacement",) if relief else ())
+    images = [{"uri": urllib.parse.quote(names[m])} for m in used]
     material = {
         "name": asset["id"],
         "pbrMetallicRoughness": {
@@ -380,6 +407,9 @@ def ground_gltf(asset, plan, spec):
         "normalTexture": {"index": 1, "scale": float(spec.get("normal_scale", 1.0))},
         "occlusionTexture": {"index": 2},
     }
+    if relief:
+        material["extras"] = {"quat_parallax": {"height_texture": {"index": 3},
+                                                "scale": relief[0], "reference": relief[1]}}
     data = b"".join(blobs)
     return {
         "asset": {"version": "2.0", "generator": "quat-3d scripts/fetch-polyhaven.py"},
@@ -390,7 +420,7 @@ def ground_gltf(asset, plan, spec):
             "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2, "TANGENT": 3},
             "indices": 4, "material": 0}]}],
         "materials": [material],
-        "textures": [{"sampler": 0, "source": i} for i in range(3)],
+        "textures": [{"sampler": 0, "source": i} for i in range(len(used))],
         "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
         "images": images,
         "accessors": accessors,

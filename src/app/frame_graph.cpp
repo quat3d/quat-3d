@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -341,6 +342,10 @@ bool FrameRenderer::record(const FrameInputs& in) {
         fs.season ? std::optional<float>(fs.season->year_phase) : std::nullopt;
     fr.mesh.set_season_phase(season_phase);
     fr.shadow.set_season_phase(season_phase);
+    // R28: parallax relief self-shadows toward the sun the scene is lit by.
+    fr.mesh.set_sun(fs.light.color.w > 0.0F
+                        ? std::optional<glm::vec3>(glm::vec3(fs.light.direction))
+                        : std::nullopt);
     auto gbuffer = fr.mesh.add_to_graph(graph, render_extent, fs.jittered_vp, opaque_batches,
                                         fs.motion);
     if (!gbuffer) {

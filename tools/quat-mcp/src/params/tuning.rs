@@ -518,6 +518,9 @@ pub enum MaterialField {
     Thickness,
     Clearcoat,
     ClearcoatRoughness,
+    DiffuseTransmission,
+    HeightScale,
+    HeightReference,
 }
 
 /// Material factors; omitted fields keep their values.
@@ -569,6 +572,12 @@ pub struct MaterialValues {
     /// Light let through thin surfaces lit from behind (leaves, grass), 0..1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffuse_transmission: Option<f64>,
+    /// Parallax relief depth in texture (UV) units, 0..0.25; 0 = off. Needs a height map (`textures` lists "height"); 0.01 on a texture tiled every 2 m is 2 cm deep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_scale: Option<f64>,
+    /// Height-map value lying on the surface, 0..1: 0 = the map's top (everything recessed), 1 = its bottom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_reference: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -685,5 +694,22 @@ mod tests {
         );
         let empty: MaterialSetParams = serde_json::from_value(json!({"entity": 3})).unwrap();
         assert_eq!(empty.to_engine(), None);
+    }
+
+    #[test]
+    fn material_set_carries_parallax_fields() {
+        let p: MaterialSetParams = serde_json::from_value(json!({
+            "entity": "wall",
+            "material": {"height_scale": 0.02, "height_reference": 0.5},
+            "revert": ["diffuse_transmission", "height_scale"]
+        }))
+        .unwrap();
+        // A set and a revert of the same field: the revert (null) wins, as in the engine.
+        assert_eq!(
+            p.to_engine(),
+            Some(json!({"entity": "wall", "material": {
+                "height_scale": null, "height_reference": 0.5,
+                "diffuse_transmission": null}}))
+        );
     }
 }

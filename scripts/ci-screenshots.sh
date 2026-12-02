@@ -117,6 +117,12 @@ SCENE_TABLE=(
   # foliage, R26.3). The texture sets come from assets/terrain/layers.json
   # (untextured layers fall back to their tinted colour).
   "terrain-materials|40|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_materials.json|Terrain materials (R26.1): meadow valley floor, scree and rock flanks, snow above the snowline, dirt in wet gullies, side-lit to show the normal detail; GPU grass"
+  # Parallax occlusion mapping (R28): a brick wall over a cobblestone floor,
+  # both seen at grazing angles under a low evening sun from the left: the
+  # mortar joints and the gaps between the stones are recessed, occlude the
+  # stones behind them, self-shadow and take the post's shadow at their
+  # relief depth (CC0 Poly Haven textures, assets/showcase/parallax).
+  "parallax-courtyard|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/parallax_courtyard.json|Parallax occlusion (R28): a brick wall over a cobblestone floor at grazing angles under a low sun; recessed mortar and stone gaps, relief self-shadow, a post's shadow across the cobbles|assets/showcase/parallax/assets.json"
   "terrain-forest|30|SCENE_TIMEOUT=900 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_WINDOW_SIZE=960x540 QUAT_SCENE=assets/scenes/terrain_forest.json|Fir forest on forest-floor terrain (R26.1 + hashed alpha foliage R26.3)|assets/showcase/cinematic/assets.json"
   # Precipitation (R13.2), third-person camera behind a capsule character.
   # storm-lightning forces a strike on its last frame (QUAT_STRIKE=<frame>:<seed>)

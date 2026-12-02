@@ -116,6 +116,7 @@ assemble_scene(const fastgltf::Asset& a, const std::string& key_prefix,
         textures.emissive = tex_or_null(md.emissive_image);
         textures.occlusion = tex_or_null(md.occlusion_image);
         textures.thickness = tex_or_null(md.thickness_image);
+        textures.height = tex_or_null(md.height_image);
         const std::string k = key_prefix + "#mat" + std::to_string(i);
         mat_handles[i] = assets.load<asset::MaterialAsset>(
             k, [&](const std::filesystem::path&) {

@@ -23,8 +23,9 @@ import instancing;
 import demote;
 import pbr;
 import velocity;
+import parallax;
 
-// Mirrors engine::renderer::GBufferPushConstants (208 bytes). Everything is
+// Mirrors engine::renderer::GBufferPushConstants (224 bytes). Everything is
 // per pass except has_prev_positions / prev_positions, which the pass pushes
 // per draw.
 //
@@ -64,6 +65,9 @@ public struct GBufferPushConstants {
     // xyz = camera position, w = 1; for an orthographic view w = 0 and xyz is
     // the unit direction toward the camera.
     public float4          camera;
+    // xyz = unit direction toward the sun, w = 1 when relief self-shadows
+    // toward it (parallax occlusion, R28); w = 0: no sun.
+    public float4          sun;
 }
 [[vk::push_constant]] public GBufferPushConstants pc;
 
@@ -210,6 +214,111 @@ public SeasonInput gbuffer_season_input(GBufferVsOut input) {
 // Evaluates material M at this fragment.
 public SurfaceSample gbuffer_evaluate<M : IMaterial>(GBufferVsOut input) {
     return M::evaluate(gbuffer_material_input(input));
+}
+
+// ---- Relief (parallax occlusion mapping, R28) --------------------------------
+
+// What the relief variant changes at a fragment: the displaced uv the
+// material is read at, the displaced point (world offset from the polygon,
+// along the view ray), and the self-shadow toward the sun.
+public struct GBufferRelief {
+    public float2 uv;
+    public float3 offset;    // world-space, displaced point minus the polygon point
+    public float  shadow;    // 1 lit .. 0 (the sun only)
+    public float2 ddx_uv;    // the undisplaced pixel's uv derivatives
+    public float2 ddy_uv;
+}
+
+// The shading normal's side: glTF doubleSided back faces are lit with the
+// reversed normal (gbuffer_pack).
+public float3 gbuffer_side_normal(GBufferVsOut input, bool front_face) {
+    const bool outside = front_face != input.mirrored();
+    float3 n = normalize(input.world_n);
+    if (!outside && (g_material.params.flags & MATERIAL_DOUBLE_SIDED) != 0) n = -n;
+    return n;
+}
+
+// A relief mode (the parallax march; future: other height-field surfaces):
+// march() takes its fragment derivatives first, in uniform control flow;
+// evaluate() reads the material at the displaced uv.
+public interface IRelief {
+    static GBufferRelief march(GBufferVsOut input, bool front_face);
+    static SurfaceSample evaluate(GBufferVsOut input, GBufferRelief relief);
+}
+
+// The material's height map, marched along the view ray (lib/parallax.slang).
+public struct ParallaxOcclusion : IRelief {
+    public static GBufferRelief march(GBufferVsOut input, bool front_face) {
+        GBufferRelief r;
+        r.ddx_uv = ddx(input.uv);
+        r.ddy_uv = ddy(input.uv);
+        const float3 dpdx = ddx(input.world_pos);
+        const float3 dpdy = ddy(input.world_pos);
+        r.uv = input.uv;
+        r.offset = float3(0.0, 0.0, 0.0);
+        r.shadow = 1.0;
+        const PbrMaterialParams mp = g_material.params;
+        const float3 n = gbuffer_side_normal(input, front_face);
+        const ParallaxFrame frame = parallax_frame(dpdx, dpdy, r.ddx_uv, r.ddy_uv, n);
+        ParallaxParams p;
+        p.uv = input.uv;
+        p.scale = mp.parallax.x;
+        p.reference = mp.parallax.y;
+        p.fade_with_lod = true;
+        const float4 m = mp.uv_mat[MATERIAL_SLOT_NORMAL];
+        const float4 packed = mp.uv_offset[MATERIAL_SLOT_NORMAL >> 1];
+        const float2 offset = (MATERIAL_SLOT_NORMAL & 1u) == 0u ? packed.xy : packed.zw;
+        const TextureHeightField field =
+            texture_height_field(g_material.height_tex, g_material.samp, m, offset, r.ddx_uv,
+                                 r.ddy_uv, p.texels_per_uv, p.lod);
+        const float3 to_eye = pc.camera.w != 0.0 ? normalize(pc.camera.xyz - input.world_pos)
+                                                 : normalize(pc.camera.xyz);
+        const ParallaxHit hit = parallax_march(field, frame, to_eye, p);
+        r.uv = hit.uv;
+        r.offset = -to_eye * hit.travel;
+        if (pc.sun.w > 0.0) r.shadow = parallax_self_shadow(field, frame, hit, pc.sun.xyz, p);
+        return r;
+    }
+    public static SurfaceSample evaluate(GBufferVsOut input, GBufferRelief relief) {
+        GradientLookup lookup;
+        lookup.ddx_uv = relief.ddx_uv;
+        lookup.ddy_uv = relief.ddy_uv;
+        return g_material.evaluate_with(relief.uv, lookup);
+    }
+}
+
+// The GBuffer targets plus the displaced depth: conservative (never in
+// front of the polygon), so the pipeline keeps its early depth test.
+public struct GBufferReliefOut {
+    public float4 albedo    : SV_Target0;
+    public float2 normal    : SV_Target1;
+    public float4 material  : SV_Target2;
+    public float2 clearcoat : SV_Target3;
+    public float4 emissive  : SV_Target4;
+    public float2 velocity  : SV_Target5;
+    public float  depth     : SV_DepthGreaterEqual;
+}
+
+// The relief's GBuffer output: the displaced point's depth and velocity (its
+// offset rides on both frames' clip positions; for a moving instance the
+// offset is taken as rigidly translated, exact for static and translating
+// surfaces), and the self-shadow in the material target's alpha. The alpha
+// stays the coverage mask (>= 0.5 on geometry): a = 0.5 + 0.5 x shadow, which
+// lighting.slang decodes; 1 (no relief shadow) everywhere else.
+public GBufferReliefOut gbuffer_relief_output(GBufferVsOut input, GBufferRelief relief,
+                                              GBufferOut g) {
+    GBufferReliefOut o;
+    o.albedo = g.albedo;
+    o.normal = g.normal;
+    o.material = float4(g.material.rgb, 0.5 + 0.5 * saturate(relief.shadow));
+    o.clearcoat = g.clearcoat;
+    o.emissive = g.emissive;
+    const float4 cur = input.cur_clip + mul(pc.view_proj, float4(relief.offset, 0.0));
+    const float4 prev = input.prev_clip + mul(pc.prev_view_proj, float4(relief.offset, 0.0));
+    o.velocity = surface_velocity(cur, prev, pc.jitter_ndc);
+    // SV_Position.z is the polygon's depth at this pixel.
+    o.depth = max(cur.z / max(cur.w, 1e-6), input.clip.z);
+    return o;
 }
 
 // Packs surface attributes into the GBuffer targets. `front_face` is

@@ -286,6 +286,9 @@ private:
     // Material casters (shadow_casters.cpp).
     [[nodiscard]] std::expected<void, core::Error>
     create_material_casters(rhi::PipelineCache& cache, const std::string& cooked_shader_dir);
+    // The relief casters' pipelines (parallax occlusion, R28), created by
+    // the first frame that draws one.
+    [[nodiscard]] std::expected<void, core::Error> ensure_relief_casters();
     // Files `d` (already validated) under the opaque, masked or translucent
     // casters by its material.
     [[nodiscard]] std::expected<void, core::Error> add_caster(const InstancedDraw& d,
@@ -327,14 +330,20 @@ private:
 
     // Casters reading their material (shadow_material.slang): one
     // descriptor buffer per distinct material per frame, slots from
-    // reflection (g_params, g_base_color, g_samp).
+    // reflection (g_params, g_base_color, g_samp, g_height).
     rhi::DescriptorSetLayout           material_layout_;
-    std::array<std::uint32_t, 3>       material_slots_{};
+    std::array<std::uint32_t, 4>       material_slots_{};
     rhi::ManagedPipeline               masked_pipeline_;
     rhi::ManagedPipeline               masked_dithered_pipeline_; // caster-distance fade
     rhi::ManagedPipeline               seasonal_pipeline_; // seasonal foliage (R25.2)
     rhi::ManagedPipeline               seasonal_dithered_pipeline_; // seasonal, fading out
     rhi::ManagedPipeline               translucent_pipeline_;
+    // Relief casters (parallax occlusion, R28): the displaced depth along
+    // the light. Built on first use (ensure_relief_casters).
+    rhi::ManagedPipeline               relief_pipeline_;
+    rhi::ManagedPipeline               relief_dithered_pipeline_;
+    rhi::PipelineCache*                cache_ = nullptr; // non-owning
+    std::string                        shader_dir_;
     rhi::Sampler                       material_sampler_;
     // 1x1 white bound for a material without a base-colour texture (never
     // sampled then); cleared by the first frame's graph.
@@ -345,6 +354,7 @@ private:
     std::unordered_map<const asset::MaterialAsset*, std::uint32_t> frame_descriptor_of_;
     std::vector<FrameDraw>             frame_masked_;
     std::vector<FrameDraw>             frame_seasonal_;
+    std::vector<FrameDraw>             frame_relief_;
     std::vector<FrameDraw>             frame_translucent_;
     glm::vec4                          frame_to_light_{0.0F};
     bool                               alpha_hash_ = false;

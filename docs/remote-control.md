@@ -747,7 +747,11 @@ scene data: `environment.*`. Field types in the schema: `boolean`, `number`,
   [0, 1e6] or `"#rrggbb"`; replaced `emissive` in R22.2.1), `metallic`, `roughness`, `occlusion_strength`,
   `alpha_cutoff`, `transmission`, `clearcoat`, `clearcoat_roughness` [0, 1],
   `normal_scale` [0, 4], `ior` [1, 3], `attenuation_color` [0, 1] RGB,
-  `attenuation_distance` and `thickness` [0, 10000]. On a primitive,
+  `attenuation_distance` and `thickness` [0, 10000], `diffuse_transmission`
+  [0, 1], and parallax occlusion (R28) `height_scale` [0, 0.25] (relief depth
+  in texture units; 0 = off; drawn only when the material has a height map,
+  listed as `"height"` in `textures`) and `height_reference` [0, 1] (the
+  height-map value on the surface). On a primitive,
   `base_color`, `metallic`, `roughness` and `emissive_nits` write the `primitive`
   component itself (and drop a `material` override of that field); every
   other field — and every field of a glTF / code-created material — is stored
