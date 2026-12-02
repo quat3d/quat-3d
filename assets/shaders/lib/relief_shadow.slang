@@ -13,8 +13,10 @@
 // write 1.0 (code 255), which decodes to exactly 1.
 
 // The alpha to write for `shadow` (0 = fully shadowed .. 1 = lit).
+// floor(x + 0.5), not round(): SPIR-V Round leaves the rounding of ties to
+// the driver, and the code must be the same on every GPU.
 public float relief_shadow_encode(float shadow) {
-    const float code = 128.0 + round(127.0 * saturate(shadow));
+    const float code = 128.0 + floor(127.0 * saturate(shadow) + 0.5);
     return saturate((code + 0.25) / 255.0);
 }
 

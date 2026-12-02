@@ -458,7 +458,8 @@ TEST(GpuParallax, SelfShadowCodecStaysOnWholeCodes) {
         if (code < 255.0F) {
             EXPECT_NEAR(stored - code, 0.25F, 1e-3F) << "shadow " << s;
         }
-        EXPECT_EQ(code, 128.0F + std::round(127.0F * s)) << "shadow " << s;
+        // The shader's floor(x + 0.5): ties (s = 0.5 is 63.5) round up.
+        EXPECT_EQ(code, 128.0F + std::floor(127.0F * s + 0.5F)) << "shadow " << s;
     }
     EXPECT_NEAR((*out)[0].x, 128.25F, 1e-3F); // full shadow: code 128
     for (int code = 128; code <= 255; ++code) {
@@ -471,8 +472,8 @@ TEST(GpuParallax, SelfShadowCodecStaysOnWholeCodes) {
 
 // The self-shadow rides in the material target's alpha (lib/relief_shadow
 // .slang): some relief pixels are shadowed by the wave crests under a grazing
-// sun across the wave (14 degrees up), the deepest fully (code 128, which
-// decodes to 0), and every covered pixel keeps alpha >= 128 (coverage). A
+// sun across the wave (14 degrees up), the deepest fully (code 128 + 1/4,
+// stored as 128 or 129), and every covered pixel keeps alpha >= 128 (coverage). A
 // high sun leaves the gentle wave unshadowed.
 TEST(GpuParallax, SelfShadowStaysInTheCoverageChannel) {
     QUAT_REQUIRE_GPU(g);
@@ -493,7 +494,9 @@ TEST(GpuParallax, SelfShadowStaysInTheCoverageChannel) {
         const int a = relief->material[i].a;
         ASSERT_GE(a, 128);
         shadowed += a < 250 ? 1 : 0;
-        full += a == 128 ? 1 : 0;
+        // Full shadow writes code 128 + 0.25: 128, or 129 on a driver that
+        // rounds up.
+        full += a <= 129 ? 1 : 0;
     }
     EXPECT_GT(shadowed, 50);
     EXPECT_GT(full, 0) << "no fully self-shadowed pixel: the code-128 case is untested";
