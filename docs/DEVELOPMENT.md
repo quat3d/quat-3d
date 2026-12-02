@@ -646,8 +646,10 @@ once and saves.
 - **`ci:full`:** a PR labelled `ci:full` runs the full tier. Adding the
   label is enough: `.github/workflows/ci-full-label.yml` re-runs this PR's
   CI run for the PR's current head, read from the API
-  (`scripts/ci-full-rerun.sh`). If that run's `changes` job is still
-  deciding, the script waits for it. If it already chose the full tier
+  (`scripts/ci-full-rerun.sh`). If that run has no `changes` job yet, or
+  the job is still queued for a runner, nothing happens: it reads the label
+  when it starts. If the job is running, the script waits for it (at most
+  2 minutes; it takes seconds). If it already chose the full tier
   (its `CI tier` check-run annotation, read through the API), or
   a newer push has moved the head (that push's run reads the label), nothing
   happens. If the run is still building, it is cancelled first. The
