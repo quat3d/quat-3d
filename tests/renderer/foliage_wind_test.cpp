@@ -194,9 +194,10 @@ TEST(FoliageWind, WindTimeWrapsContinuously) {
     EXPECT_TRUE(in.enabled);
 }
 
-// Only bending draws get records; equal records are shared, and every
-// instance of a bending draw names its record.
-TEST(FoliageWind, LayoutIndexesBendingDraws) {
+// Only bending draws get records; equal records are shared, and the work
+// list holds exactly the bending draws' instances. A draw that would pass
+// the budget stays still, whole.
+TEST(FoliageWind, LayoutListsBendingInstancesWithinTheBudget) {
     r::InstancedDrawList list;
     list.instances.resize(7);
     const r::FoliageWindDraw a = tree();
@@ -213,8 +214,14 @@ TEST(FoliageWind, LayoutIndexesBendingDraws) {
     const r::FoliageWindLayout l = r::foliage_wind_layout(list);
     ASSERT_EQ(l.draws.size(), 2U);
     EXPECT_EQ(l.draw_index, (std::vector<std::uint32_t>{0, r::foliage_wind_none, 1, 0}));
-    EXPECT_EQ(l.instance_draw, (std::vector<std::uint32_t>{0, 0, r::foliage_wind_none,
-                                                            r::foliage_wind_none, 1, 0, 0}));
+    EXPECT_EQ(l.work, (std::vector<r::FoliageWindWork>{{0, 0}, {1, 0}, {4, 1}, {5, 0}, {6, 0}}));
+    EXPECT_EQ(l.skipped, 0U);
+
+    const r::FoliageWindLayout tight = r::foliage_wind_layout(list, 3);
+    EXPECT_EQ(tight.draw_index,
+              (std::vector<std::uint32_t>{0, r::foliage_wind_none, 1, r::foliage_wind_none}));
+    EXPECT_EQ(tight.work.size(), 3U);
+    EXPECT_EQ(tight.skipped, 2U);
 }
 
 // Draws that bend differently never batch together.

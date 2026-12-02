@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <utility>
 
@@ -57,7 +58,8 @@ void apply_foliage_wind(DrawItem& item, const FoliageWindTuning& tuning) {
     if (item.wind.moves()) item.bounds = foliage_wind_bounds(item.mesh->bounds, item.wind);
 }
 
-FoliageWindLayout foliage_wind_layout(const InstancedDrawList& list) {
+FoliageWindLayout foliage_wind_layout(const InstancedDrawList& list,
+                                      std::uint32_t max_instances) {
     FoliageWindLayout out;
     out.draw_index.assign(list.draws.size(), foliage_wind_none);
     for (std::size_t i = 0; i < list.draws.size(); ++i) {
@@ -66,17 +68,17 @@ FoliageWindLayout foliage_wind_layout(const InstancedDrawList& list) {
             std::size_t{d.first_instance} + d.instance_count > list.instances.size()) {
             continue;
         }
+        if (out.work.size() + d.instance_count > max_instances) {
+            out.skipped += d.instance_count;
+            continue;
+        }
         const auto it = std::find(out.draws.begin(), out.draws.end(), d.wind);
-        out.draw_index[i] = static_cast<std::uint32_t>(it - out.draws.begin());
+        const auto record = static_cast<std::uint32_t>(it - out.draws.begin());
         if (it == out.draws.end()) out.draws.push_back(d.wind);
-    }
-    if (out.draws.empty()) return out;
-    out.instance_draw.assign(list.instances.size(), foliage_wind_none);
-    for (std::size_t i = 0; i < list.draws.size(); ++i) {
-        if (out.draw_index[i] == foliage_wind_none) continue;
-        const InstancedDraw& d = list.draws[i];
-        std::fill_n(out.instance_draw.begin() + d.first_instance, d.instance_count,
-                    out.draw_index[i]);
+        out.draw_index[i] = record;
+        for (std::uint32_t k = 0; k < d.instance_count; ++k) {
+            out.work.push_back({d.first_instance + k, record});
+        }
     }
     return out;
 }
@@ -107,24 +109,32 @@ FoliageWindPass::add_to_graph(rhi::RenderGraph& graph, const char* name,
     if (!input.enabled || !valid() || instances == 0) return binding;
     FoliageWindLayout layout = foliage_wind_layout(list);
     binding.draw_index = std::move(layout.draw_index);
-    if (layout.draws.empty()) {
+    if (layout.skipped > 0 && !warned_budget_) {
+        std::fprintf(stderr,
+                     "[warn] %s: %u bending instances over the budget of %u stay still\n", name,
+                     layout.skipped, foliage_wind_max_instances);
+        warned_budget_ = true;
+    }
+    if (layout.work.empty()) {
         binding.draw_index.assign(list.draws.size(), foliage_wind_none);
         return binding;
     }
-    const auto count = static_cast<std::uint32_t>(list.instances.size());
+    const auto count = static_cast<std::uint32_t>(layout.work.size());
 
-    // Inputs: frame | draws | instance -> draw.
+    // Inputs: frame | draws | work items.
     const VkDeviceSize draws_bytes = layout.draws.size() * sizeof(FoliageWindDraw);
-    const VkDeviceSize index_offset = kDrawsOffset + draws_bytes;
-    std::vector<std::byte> bytes(index_offset + count * sizeof(std::uint32_t));
+    const VkDeviceSize work_offset = kDrawsOffset + draws_bytes;
+    const VkDeviceSize work_bytes = layout.work.size() * sizeof(FoliageWindWork);
+    std::vector<std::byte> bytes(work_offset + work_bytes);
     std::memcpy(bytes.data(), &input.frame, sizeof(FoliageWindFrame));
     std::memcpy(bytes.data() + kDrawsOffset, layout.draws.data(), draws_bytes);
-    std::memcpy(bytes.data() + index_offset, layout.instance_draw.data(),
-                count * sizeof(std::uint32_t));
+    std::memcpy(bytes.data() + work_offset, layout.work.data(), work_bytes);
     auto base = inputs_.upload_bytes(*device_, *allocator_, bytes.data(), bytes.size());
     if (!base) return std::unexpected(base.error());
 
-    const VkDeviceSize out_bytes = VkDeviceSize{count} * sizeof(InstanceWind);
+    // Indexed by instance (records of instances without work stay unwritten
+    // and unread).
+    const VkDeviceSize out_bytes = list.instances.size() * sizeof(InstanceWind);
     if (out_bytes > output_capacity_) {
         const VkDeviceSize capacity = std::max(kMinOutputBytes, std::bit_ceil(out_bytes));
         auto buffer = allocator_->create_buffer(
@@ -144,7 +154,7 @@ FoliageWindPass::add_to_graph(rhi::RenderGraph& graph, const char* name,
     push.motion = motion;
     push.has_motion = motion != 0 ? 1U : 0U;
     push.draws = *base + kDrawsOffset;
-    push.draw_index = *base + index_offset;
+    push.work = *base + work_offset;
     push.out = output_address_;
     push.count = count;
 

@@ -185,10 +185,7 @@ TEST(GpuFoliageWind, InstanceWindMatchesTheCpuField) {
     float worst = 0.0F;
     for (std::size_t i = 0; i < out.size(); ++i) {
         const std::size_t d = i / k_per_draw;
-        if (d == 1) {
-            EXPECT_EQ(out[i].current, glm::vec4(0.0F)) << i;
-            continue;
-        }
+        if (d == 1) continue; // still: never evaluated, never read
         const glm::vec3 root_obj = d == 0 ? glm::vec3(0.0F) : root_offset;
         const glm::vec3 root(list.instances[i].model * glm::vec4(root_obj, 1.0F));
         const glm::vec3 prev_root(list.motion[i].prev_model * glm::vec4(root_obj, 1.0F));

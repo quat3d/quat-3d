@@ -51,6 +51,11 @@ namespace engine::renderer {
 // FOLIAGE_WIND_NONE in lib/foliage_wind.slang).
 inline constexpr std::uint32_t foliage_wind_none = 0xFFFFFFFFU;
 
+// The most bending instances one pass evaluates per frame (its budget: two
+// field samples each). Draws past it, whole, stay still that frame, with a
+// warning; a pass's list is already culled to what it draws.
+inline constexpr std::uint32_t foliage_wind_max_instances = 65536;
+
 // One frame's wind for the compute pass, mirrors FoliageWindFrame in
 // foliage_wind_sample.slang (240 bytes).
 struct FoliageWindFrame {
@@ -79,7 +84,7 @@ struct FoliageWindPush {
     VkDeviceAddress frame = 0;
     VkDeviceAddress instances = 0;
     VkDeviceAddress motion = 0;
-    VkDeviceAddress draw_index = 0;
+    VkDeviceAddress work = 0;
     VkDeviceAddress draws = 0;
     VkDeviceAddress out = 0;
     std::uint32_t   count = 0;
@@ -100,15 +105,27 @@ struct FoliageWindBinding {
     }
 };
 
-// The CPU half of add_to_graph, for tests: each bending draw's record (in
-// draw order) and the instance -> record index array (foliage_wind_none for
-// instances of other draws); `draw_index` gets one entry per list draw.
+// One work item of the compute pass (mirrors WindWork in
+// foliage_wind_sample.slang): an instance and its draw's record.
+struct FoliageWindWork {
+    std::uint32_t instance = 0;
+    std::uint32_t draw = 0;
+    bool operator==(const FoliageWindWork&) const = default;
+};
+
+// The CPU half of add_to_graph, for tests: each bending draw's record (equal
+// records shared, in draw order), the compact work list (every instance of
+// a bending draw, at most `max_instances`: a draw that would pass it stays
+// still), and per list draw its record or foliage_wind_none.
 struct FoliageWindLayout {
     std::vector<FoliageWindDraw> draws;
-    std::vector<std::uint32_t>   instance_draw;
+    std::vector<FoliageWindWork> work;
     std::vector<std::uint32_t>   draw_index;
+    std::uint32_t                skipped = 0; // instances of draws over the budget
 };
-[[nodiscard]] FoliageWindLayout foliage_wind_layout(const InstancedDrawList& list);
+[[nodiscard]] FoliageWindLayout
+foliage_wind_layout(const InstancedDrawList& list,
+                    std::uint32_t max_instances = foliage_wind_max_instances);
 
 // A single drawn mesh (a MeshRenderer entity) whose material is foliage
 // bends in the wind about its own origin, with its material's settings and
@@ -149,6 +166,7 @@ private:
     rhi::GpuBuffer       output_;  // InstanceWind per instance (device-local)
     VkDeviceAddress      output_address_ = 0;
     VkDeviceSize         output_capacity_ = 0;
+    bool                 warned_budget_ = false;
 };
 
 } // namespace engine::renderer
