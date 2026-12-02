@@ -4,7 +4,7 @@ Status: **design, for the owner's review** (2026-12-01). Scope of record:
 ROADMAP **G21** (G21.1–G21.6) and its MCP half **A14.4** (#337); proposal
 #325. Nothing here is built yet. Where this doc and the ROADMAP disagree, the
 ROADMAP wins until the owner accepts a change, and the change is listed under
-[Open questions](#18-open-questions-for-the-owner).
+[§18](#18-decided-by-the-owner-on-2026-12-02).
 
 ## 1. Goal
 
@@ -1327,49 +1327,48 @@ golden-hash test guards them on every PR from then on.
 | Content volume for realistic factions | G21.5 slips | Engine blocks are testable with stand-in assets; asset selection starts early with #338; the scope of factions and unit counts is the owner's call (§18 Q5) |
 | G6.1 UI is late | No playable skirmish | Interim overlays for marquee, rings and a debug minimap; G21.5 UI PRs come last |
 
-## 18. Open questions for the owner
+## 18. Decided by the owner on 2026-12-02
 
-Each has a recommendation; nothing here changes ROADMAP scope until the
-owner decides.
+Decided by the owner on 2026-12-02: every recommendation below was accepted.
 
 1. **Do the GPU sim stages (G21.2c/G21.3c) ship in v0.6.0?** They make
    10 000 to 50 000 units possible, but the 2 000-unit skirmish does not
-   need them. **Recommendation:** build the CPU path first (G21.0–G21.3a),
+   need them. **Decision:** build the CPU path first (G21.0–G21.3a),
    start G21.2c as soon as G21.2b is green, and ship v0.6.0 with GPU stages
    on by default only if the equality tests pass on all three OSes; otherwise
    ship them off by default.
 2. **Deterministic game rules: C++ module, or Lua under a determinism
    sandbox?** Lua 5.4 doubles are deterministic with contraction off and a
    `det`-math library, but the risk of a leak is higher and the cost per unit
-   higher. **Recommendation:** combat, economy and production in the game's
+   higher. **Decision:** combat, economy and production in the game's
    C++ module; Lua for AI and missions, which act through commands (§10.3).
 3. **Fixed point instead of floats in the sim** (D2). It costs ergonomics in
    every sim formula, and it is what makes D3 (GPU stages usable in
-   lockstep) possible. **Recommendation:** fixed point.
+   lockstep) possible. **Decision:** fixed point.
 4. **Sim tick rate: 20 Hz?** Higher (30 Hz) gives snappier single-player
    response and costs 1.5× the sim work; lower (10–15 Hz) is cheaper and
-   looks fine with interpolation. **Recommendation:** 20 Hz.
+   looks fine with interpolation. **Decision:** 20 Hz.
 5. **Skirmish scope and art:**
    - two factions with about 8 unit types each, plus 6–8 buildings each;
    - paid modern-military packs per #338;
    - whether the public sample repository ships with CC0 stand-ins.
-   **Recommendation:** two factions, about 6 unit types each (4 infantry or
+   **Decision:** two factions, about 6 unit types each (4 infantry or
    vehicle types plus 2 support) for v0.6.0. CC0 stand-ins in the public
    repository; the paid art goes only into packaged builds.
 6. **Replays: spectator-perfect, or simulation-only?** Recording selection
    and camera makes a replay show what the player saw. It costs a little
-   more log. **Recommendation:** simulation-only in G21.0; camera and
+   more log. **Decision:** simulation-only in G21.0; camera and
    selection tracks later if wanted.
 7. **Scope change: G21.0 (sim core) and G21.0b (map bake) as explicit
    sub-items.** They are prerequisites for every other G21 item and for
-   lockstep's "no retrofit" rule (§9.5). **Recommendation:** add them to the
+   lockstep's "no retrofit" rule (§9.5). **Decision:** add them to the
    ROADMAP as G21.0 and G21.0b; the orchestrator does it when the owner
    agrees.
 8. **Skinned instancing for all games** (§8.4). G21.4a lifts `never_cull`
    for skinned meshes engine-wide, which changes a renderer contract.
-   **Recommendation:** yes, as part of G21.4a, with its own tests.
+   **Decision:** yes, as part of G21.4a, with its own tests.
 9. **Map size.** Is 1 km² the right skirmish size, and are 4 km² maps
-   needed later? It sets the grid and fog resolutions. **Recommendation:**
+   needed later? It sets the grid and fog resolutions. **Decision:**
    1 km² for v0.6.0, with the design sized for 4 km².
 
 ## 19. Tests (summary)
