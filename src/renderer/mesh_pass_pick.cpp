@@ -7,7 +7,7 @@
 #include <limits>
 
 #include "engine/renderer/mesh_pass.hpp"
-#include "renderer/mesh_pass_internal.hpp"
+#include "mesh_pass_internal.hpp"
 
 namespace engine::renderer {
 

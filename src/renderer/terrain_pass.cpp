@@ -1,5 +1,5 @@
 #include "engine/renderer/terrain_pass.hpp"
-#include "renderer/terrain_pass_internal.hpp"
+#include "terrain_pass_internal.hpp"
 
 #include <algorithm>
 #include <array>
