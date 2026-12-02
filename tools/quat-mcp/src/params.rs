@@ -18,6 +18,7 @@ macro_rules! param_groups {
 }
 
 param_groups! {
+    animation,
     assets,
     atmosphere,
     behavior,

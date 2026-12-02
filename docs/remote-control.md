@@ -526,6 +526,31 @@ screenshot, clouds, glTF spawn, play/stop, save/load, nav bake, and the
 debugging services: log, clock, physics world, navmesh) return
 `unavailable` when the engine runs without it (e.g. in tests).
 
+## Animation (A14.1)
+
+`animation.pose` reads a skinned model's skeleton as the animation system
+last posed it (issue #333), so a model can check an animation without a
+screenshot.
+
+| Method | Params | Result |
+|---|---|---|
+| `animation.pose` | `{entity, joints?: [names] (at most 256), space?: "world" \| "local"}` | `{entity, space, skins:[{entity, name, joint_count, posed, joints:[{index, name, parent, position, rotation, quaternion, scale}]}], truncated?}` |
+
+- `entity` is a model root (the entity with the `animator`) or one skinned
+  mesh; every skinned mesh in its subtree is reported (at most 32).
+- Joints come in skeleton order. `parent` is the parent joint's index, or -1
+  for a root.
+- In `"local"` space a joint is relative to its parent joint, and a root
+  joint is relative to the skinned entity.
+- `rotation` is Euler degrees in the transform component's convention
+  (YXZ); `quaternion` is the same rotation as `[x, y, z, w]`.
+- `posed: false` (with no joints) means the animation system has not posed
+  that skin yet.
+- An unknown joint name is `invalid_params`, and the message lists the
+  skeleton's joints. An entity without a skinned mesh below it is
+  `invalid_params` too.
+- At most 4096 joints come back per call; `truncated` marks the rest.
+
 ## Debugging methods (ROADMAP A5)
 
 Methods that let a model diagnose a running game. Contract first: the
