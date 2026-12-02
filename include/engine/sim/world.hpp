@@ -160,6 +160,9 @@ public:
     // belonged to the old timeline). All or nothing: on error the world is
     // as it was. Bytes from files and requests are untrusted.
     [[nodiscard]] std::expected<void, core::Error> load(std::span<const std::byte> bytes);
+    // The tick a saved state was taken at (its sim.core block), without
+    // loading it; nullopt when the bytes are not a readable state.
+    [[nodiscard]] static std::optional<std::uint32_t> tick_of(std::span<const std::byte> state);
     // The pending commands and per-player sequence counters, for a save
     // game; load_pending restores them after load().
     [[nodiscard]] std::vector<std::byte> save_pending() const;

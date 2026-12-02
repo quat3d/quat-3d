@@ -138,6 +138,47 @@ TEST(SimReplay, RefusesMalformedFiles) {
     EXPECT_EQ(refused.error().message, "replay: sim state: missing block 'skirmish'");
 }
 
+// A forged snapshot (a unit id at or above next_id: the next spawn would
+// reuse a SimId) is refused by the load, and the world is left unchanged.
+TEST(SimReplay, ForgedSnapshotIsRefusedAndChangesNothing) {
+    s::Replay rep = record(10, 20);
+    // State layout (world_state.cpp): u32 magic, u16 version, u32 count, then
+    // "sim.core" first: u32 name length, 8 bytes of name, u32 block length,
+    // then tick u32, tick_hz u32, rng state u64, rng inc u64, next_id u32.
+    constexpr std::size_t k_next_id = 4 + 2 + 4 + 4 + 8 + 4 + 4 + 4 + 8 + 8;
+    ASSERT_GT(rep.snapshot.size(), k_next_id + 4);
+    for (std::size_t k = 0; k < 4; ++k) rep.snapshot[k_next_id + k] = k == 0 ? std::byte{1} : std::byte{0};
+
+    sim_test::Skirmish fresh;
+    fresh.run_until(7);
+    const std::vector<std::byte> before = fresh.world.save();
+    const std::uint64_t hash_before = fresh.world.hash();
+    const auto check = s::play_replay(fresh.world, rep);
+    ASSERT_FALSE(check.has_value());
+    EXPECT_NE(check.error().message.find("is not below next_id 1"), std::string::npos) << check.error().message;
+    EXPECT_EQ(fresh.world.save(), before);
+    EXPECT_EQ(fresh.world.hash(), hash_before);
+    EXPECT_EQ(fresh.world.tick(), 7U);
+}
+
+TEST(SimReplay, HeaderThatDisagreesWithItsSnapshotIsRefusedBeforeLoading) {
+    s::Replay rep = record(10, 5);
+    EXPECT_EQ(s::SimWorld::tick_of(rep.snapshot), std::optional<std::uint32_t>(10U));
+    EXPECT_FALSE(s::SimWorld::tick_of(std::span<const std::byte>(rep.snapshot).first(9)).has_value());
+    sim_test::Skirmish other;
+    other.run_until(3);
+    rep.snapshot = other.world.save(); // tick 3, the header says 10
+    sim_test::Skirmish fresh;
+    fresh.run_until(6);
+    const std::vector<std::byte> before = fresh.world.save();
+    const auto oldest = fresh.world.oldest_hashed_tick();
+    const auto check = s::play_replay(fresh.world, rep);
+    ASSERT_FALSE(check.has_value());
+    EXPECT_EQ(check.error().message, "replay: the snapshot is at tick 3, the header says 10");
+    EXPECT_EQ(fresh.world.save(), before);
+    EXPECT_EQ(fresh.world.oldest_hashed_tick(), oldest) << "the hash history is kept";
+}
+
 TEST(SimReplay, ForgedCommandsCannotCrashPlayback) {
     s::Replay rep = record(0, 20);
     s::Command forged;
