@@ -180,6 +180,19 @@ def ledger():
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
+def function_options(args) -> dict:
+    """app.function's options for the single GPU run. Generator functions
+    (suite_remote.stream) never retry, and Modal refuses a `retries`
+    argument for them, so there is none."""
+    cores = guard.DEFAULT_CPU_CORES
+    mib = guard.DEFAULT_MEMORY_GIB * 1024
+    # (request, limit) tuples: the container can't use (or be billed for)
+    # more than the estimate assumes.
+    return {"gpu": args.gpu, "timeout": args.timeout, "cpu": (cores, cores),
+            "memory": (mib, mib), "max_containers": 1, "single_use_containers": True,
+            "restrict_modal_access": True, "block_network": True, "serialized": True}
+
+
 def launch(args, bundle: pathlib.Path) -> dict:
     import asyncio
 
@@ -204,15 +217,7 @@ def launch(args, bundle: pathlib.Path) -> dict:
         .add_local_python_source("suite_remote")
     )
     app = modal.App(APP_NAME)
-    cores = guard.DEFAULT_CPU_CORES
-    mib = guard.DEFAULT_MEMORY_GIB * 1024
-    # (request, limit) tuples: the container can't use (or be billed for)
-    # more than the estimate assumes.
-    fn = app.function(image=image, gpu=args.gpu, timeout=args.timeout,
-                      cpu=(cores, cores), memory=(mib, mib),
-                      max_containers=1, retries=0, single_use_containers=True,
-                      restrict_modal_access=True, block_network=True,
-                      serialized=True, name="run_suite")(suite_remote.stream)
+    fn = app.function(image=image, name="run_suite", **function_options(args))(suite_remote.stream)
     async def run() -> dict:
         async with app.run.aio():
             items = [item async for item in fn.remote_gen.aio(
