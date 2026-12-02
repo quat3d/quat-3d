@@ -397,9 +397,13 @@ jobs:
           key: ${{ steps.showcase-downloads.outputs.cache-primary-key }}
 
       # Saved on pull-request and merge-queue runs too, unlike the pinned tool
-      # caches (#349): linux-tests and the screenshot shards restore, in the
-      # same run, what this job saves, so a cooker change cooks once per run
-      # instead of once per job (#377).
+      # caches (#349), which every job fetches for itself: linux-tests and the
+      # screenshot shards restore, in the same run, what this job saves, so a
+      # cooker change cooks (and, on a downloads miss, fetches ~560 MB from
+      # Poly Haven) once per run instead of once per job (#377). The cost is
+      # bounded: a save happens only on a miss, i.e. when the quat-cook binary
+      # or the manifests change, and a PR-scoped entry is evicted after 7 days
+      # unused or first under the 10 GB cap (LRU).
       - name: Save showcase cooked models
         if: ${{ !cancelled() && steps.showcase-fetch.outcome == 'success' && steps.showcase-cooked.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
