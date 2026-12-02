@@ -1250,7 +1250,11 @@ jobs:
     permissions:
       contents: read
     outputs:
-      path: ${{ steps.modal.outputs.path }}
+      # `modal` only once the GPU screenshots are uploaded (step `result`):
+      # with MODAL_SCREENSHOTS=replace, anything else starts the lavapipe
+      # shards (linux-shots), so a Modal failure, a budget cap or a failed
+      # upload never leaves a run without screenshots.
+      path: ${{ steps.result.outputs.path }}
     steps:
       # The whole tree: the bundle packs every tracked file.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1356,6 +1360,7 @@ jobs:
       # replace: under the shard name, so linux-screenshots merges, checks
       # and publishes it as it would the lavapipe shards.
       - name: Upload the GPU screenshots (replacing the shards)
+        id: upload_replace
         if: ${{ steps.modal.outputs.path == 'modal' && vars.MODAL_SCREENSHOTS == 'replace' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1365,6 +1370,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload the GPU screenshots (for comparison)
+        id: upload_compare
         if: ${{ steps.modal.outputs.path == 'modal' && vars.MODAL_SCREENSHOTS != 'replace' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1372,6 +1378,20 @@ jobs:
           path: ${{ runner.temp }}/modal-shots/screenshots/
           retention-days: 7
           if-no-files-found: error
+
+      # The job's `path`: the Modal run's, unless its upload did not succeed.
+      - name: Result
+        id: result
+        if: ${{ !cancelled() }}
+        env:
+          RAN: ${{ steps.modal.outputs.path }}
+          UPLOADED: ${{ steps.upload_replace.outcome == 'success' || steps.upload_compare.outcome == 'success' }}
+        run: |
+          if [ "$RAN" = modal ] && [ "$UPLOADED" = true ]; then path=modal; else path=lavapipe; fi
+          if [ "$RAN" = modal ] && [ "$path" != modal ]; then
+            echo "::warning title=Screenshots on GPU::the GPU screenshots were not uploaded: lavapipe shards"
+          fi
+          echo "path=$path" >> "$GITHUB_OUTPUT"
 
   windows:
     name: Windows (MSVC, lavapipe)

@@ -230,6 +230,10 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME modal_ci_isolation_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-modal-ci.py --self-test)
+    # Which screenshot jobs run per MODAL_SCREENSHOTS setting and Modal
+    # outcome: ci.yml's real conditions (S11.5 phase B).
+    add_test(NAME ci_modal_screenshots_flow
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_modal_screenshots_flow_test.py)
     # The PPM comparison of CI's determinism and headless checks (S11.3).
     add_test(NAME compare_ppm
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_ppm_test.py)

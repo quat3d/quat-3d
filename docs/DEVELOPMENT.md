@@ -1622,6 +1622,17 @@ scene that fails on the GPU also falls back. The repository variable
 | `alongside` | both. The GPU PNGs are the `linux-screenshots-modal-<attempt>` artifact, for comparing before the GPU look targets are blessed. `linux-shots` waits for the job (a few minutes). |
 | `replace` | the GPU PNGs are uploaded under the shard name and merged, checked and published like the shards. The lavapipe shards run only when the job fell back. |
 
+With `replace`, the lavapipe shards (`linux-shots`) do not run at all when
+the GPU rendered the screenshots; they are the automatic fallback for
+everything else. The job's `path` output is `modal` only after a finished
+run with every scene `ok` *and* a successful upload of its PNGs (its last
+step, `result`). The shards render whenever it is anything else: a budget
+cap, missing credentials, a Modal error or hang, a scene that failed on the
+GPU, a failed upload, a crashed job (no output) or a fork's PR (the job is
+skipped). `tests/scripts/ci_modal_screenshots_flow_test.py` (ctest
+`ci_modal_screenshots_flow`) evaluates the real `if:` conditions and the
+`linux` aggregate's check for each of these cases and setting.
+
 Switch to `replace` only after the owner has blessed look targets from a
 GPU run (`scripts/look_targets.py bless --run runs/<key>/<sha>`). Until then
 the lavapipe targets fail the GPU captures.
