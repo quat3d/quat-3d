@@ -133,6 +133,11 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
                    "QUAT_SCENE=assets/scenes/gi_room.json")
     p.add_argument("--capture-out", default="modal-capture.ppm",
                    help="where the captured frame is written (default modal-capture.ppm)")
+    p.add_argument("--screenshots", metavar="DIR",
+                   help="instead of the tests, render CI's screenshot suite headless "
+                   "(scripts/ci-screenshots.sh, HEADLESS=1) and write it to DIR/screenshots")
+    p.add_argument("--scenes", default="",
+                   help="with --screenshots: only these scenes (space-separated)")
     p.add_argument("--dry-run", action="store_true",
                    help="check the budget and the bundle, launch nothing")
     p.add_argument("--spend", action="store_true",
@@ -163,6 +168,8 @@ def validate_args(args: argparse.Namespace) -> None:
     if not daily.is_finite() or daily <= 0 or daily > args.budget_usd:
         raise GuardError(f"--daily-budget-usd {daily}: must be positive and at most "
                          f"--budget-usd ({args.budget_usd})")
+    if args.scenes and not re.fullmatch(r"[A-Za-z0-9_ .-]+", args.scenes):
+        raise GuardError(f"--scenes {args.scenes!r}: unexpected characters")
     if not re.fullmatch(r"[A-Za-z0-9_*?.:/\-]+", args.filter):
         raise GuardError(f"--filter {args.filter!r}: unexpected characters")
     if not 0 <= args.capture_frames <= MAX_CAPTURE_FRAMES:

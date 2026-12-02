@@ -183,7 +183,7 @@ def ledger():
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-def launch(args, bundle: pathlib.Path) -> dict:
+def _image(bundle: pathlib.Path):
     import modal
 
     py = f"{sys.version_info.major}.{sys.version_info.minor}"
@@ -191,7 +191,7 @@ def launch(args, bundle: pathlib.Path) -> dict:
     slang_version, slang_sha = guard.slang_pin(action.read_text())
     slang_url = (f"https://github.com/shader-slang/slang/releases/download/v{slang_version}/"
                  f"slang-{slang_version}-linux-x86_64.tar.gz")
-    image = (
+    return (
         modal.Image.from_registry("ubuntu:24.04", add_python=py)
         .run_commands("apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y "
                       f"--no-install-recommends {RUNTIME_PACKAGES} && rm -rf /var/lib/apt/lists/*")
@@ -204,28 +204,60 @@ def launch(args, bundle: pathlib.Path) -> dict:
         .add_local_file(bundle, REMOTE_BUNDLE)
         .add_local_python_source("suite_remote")
     )
+
+
+def _run_remote(args, bundle: pathlib.Path, func, *call_args) -> dict:
+    """Runs `func` (from suite_remote) once on a single-use GPU container."""
+    import modal
+
     app = modal.App(APP_NAME)
     cores = guard.DEFAULT_CPU_CORES
     mib = guard.DEFAULT_MEMORY_GIB * 1024
     # (request, limit) tuples: the container can't use (or be billed for)
     # more than the estimate assumes.
-    fn = app.function(image=image, gpu=args.gpu, timeout=args.timeout,
+    fn = app.function(image=_image(bundle), gpu=args.gpu, timeout=args.timeout,
                       cpu=(cores, cores), memory=(mib, mib),
                       max_containers=1, retries=0, single_use_containers=True,
                       restrict_modal_access=True, block_network=True,
-                      serialized=True, name="run_suite")(suite_remote.run_suite)
+                      serialized=True, name=func.__name__)(func)
     # The function timeout does not bound a container that fails to start
     # (Modal keeps restarting it), so the client enforces the deadline the
     # cost estimate assumes, then cancels the call and stops the app.
     deadline = args.timeout + guard.STARTUP_ALLOWANCE_S
     with modal.enable_output(), app.run():
-        call = fn.spawn(args.filter, not args.no_validation, args.timeout,
-                        args.capture_frames, args.capture_env)
+        call = fn.spawn(*call_args)
         try:
             return call.get(timeout=deadline)
         except BaseException:
             call.cancel(terminate_containers=True)
             raise
+
+
+def launch(args, bundle: pathlib.Path) -> dict:
+    """The GPU test suite (and #405's optional headless capture)."""
+    return _run_remote(args, bundle, suite_remote.run_suite, args.filter,
+                       not args.no_validation, args.timeout, args.capture_frames,
+                       args.capture_env)
+
+
+def launch_screenshots(args, bundle: pathlib.Path) -> dict:
+    """CI's screenshot suite, headless, on the GPU (S11.5 phase B)."""
+    return _run_remote(args, bundle, suite_remote.run_screenshots, args.timeout, args.scenes)
+
+
+def unpack_screenshots(result: dict, out: pathlib.Path) -> list[list[str]]:
+    """Writes the returned screenshots/ directory under `out` and returns
+    results.tsv's rows."""
+    import io
+    import tarfile
+
+    out.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(result["output_tar_gz"]), mode="r:gz") as tf:
+        tf.extractall(out, filter="data")
+    table = out / "screenshots" / "results.tsv"
+    if not table.is_file():
+        return []
+    return [line.split("\t") for line in table.read_text().splitlines()[1:] if line.strip()]
 
 
 def report_capture(capture: dict, out: str) -> int:
@@ -325,6 +357,25 @@ def preflight(args, workspace, *, record: bool) -> Preflight:
     return Preflight(estimate, reported, today_spend, cap, lines)
 
 
+def report_screenshots(result: dict, out: pathlib.Path) -> int:
+    if "error" in result:
+        print(f"error: {result['error']}")
+        return 1
+    print(result["log_tail"])
+    rows = unpack_screenshots(result, out)
+    bad = [r for r in rows if len(r) > 1 and r[1] != "ok"]
+    status = "timed out" if result["timed_out"] else f"exit {result['returncode']}"
+    print("=== screenshots summary ===")
+    print(f"bundle sha: {result['sha']}")
+    print(f"ci-screenshots.sh: {status}; {len(rows)} scenes, {len(bad)} not ok; unpack "
+          f"{result['unpack_seconds']} s, render {result['render_seconds']} s, container "
+          f"{result['container_seconds']} s")
+    for r in bad:
+        print(f"  {r[0]}: {r[1]}")
+    print(f"output: {out / 'screenshots'}")
+    return 0 if result["returncode"] == 0 and not result["timed_out"] and not bad else 1
+
+
 def main(argv: list[str]) -> int:
     try:
         args = guard.parse_args(argv)
@@ -346,9 +397,13 @@ def main(argv: list[str]) -> int:
     except guard.GuardError as e:
         print(f"gpu_tests: {e}", file=sys.stderr)
         return 2
-    result = launch(args, bundle)
-    status = report(result)
-    status = report_capture(result.get("capture", {}), args.capture_out) or status
+    if args.screenshots:
+        status = report_screenshots(launch_screenshots(args, bundle),
+                                    pathlib.Path(args.screenshots))
+    else:
+        result = launch(args, bundle)
+        status = report(result)
+        status = report_capture(result.get("capture", {}), args.capture_out) or status
     leftovers = apps_still_running()
     if leftovers:
         print(f"WARNING: Modal apps still running: {leftovers}", file=sys.stderr)
