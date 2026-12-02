@@ -10,6 +10,7 @@
 // stay valid across a play/stop round trip.
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <vector>
 
@@ -30,7 +31,14 @@ class Scene;
 // SkinnedMesh.
 // Runtime-only tags (NetDriven) and caches the systems rebuild (SplineCache)
 // are not copied.
+// session: Play / Stop's copy, which leaves out what belongs to the session
+// that made it (each codec's snapshot resets: an audio source's playing
+// sound). exact: everything, for undoing an edit in place (an atomic remote
+// batch's rollback), where the session goes on.
+enum class SnapshotMode : std::uint8_t { session, exact };
+
 struct SceneSnapshot {
+    SnapshotMode mode = SnapshotMode::session;
     // Every live entity, in creation order.
     std::vector<entt::entity> entities;
     // Scene-level settings kept in the registry context (A10.1 gravity).
@@ -40,7 +48,8 @@ struct SceneSnapshot {
 };
 
 // Copies the whole scene (all engine components) into a snapshot.
-[[nodiscard]] SceneSnapshot capture_scene(const scene::Scene& scene);
+[[nodiscard]] SceneSnapshot capture_scene(const scene::Scene& scene,
+                                         SnapshotMode mode = SnapshotMode::session);
 
 // Clears the registry and rebuilds it from the snapshot with identical entity
 // identifiers. Anything created during play disappears; anything destroyed
