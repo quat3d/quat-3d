@@ -48,6 +48,7 @@
 
 #include "engine/core/error.hpp"
 #include "engine/renderer/mesh_pass.hpp"
+#include "engine/renderer/pick_pass.hpp"
 #include "engine/renderer/shadow_pass.hpp"
 #include "engine/renderer/terrain_attributes.hpp"
 #include "engine/renderer/terrain_gpu_tiles.hpp"
@@ -208,6 +209,20 @@ public:
                       const glm::vec3& anchor, float snowline_m, float fov_y = 1.0F,
                       const glm::mat4* shadow_cull_view_proj = nullptr);
 
+    // The pick pass (render.pick, pick_pass.hpp): draws the patches this
+    // frame's add_to_graph selected for the camera into `targets` (loading
+    // them; after the mesh pick), through `pick_vp` (pick_view_proj of the
+    // unjittered camera), as id pick_id_terrain. No-op when the terrain drew
+    // nothing this frame. The pick pipeline is created on the first call;
+    // fails when it cannot be.
+    // Creates the pick pipelines if they are not yet (add_pick_to_graph does
+    // too): call before declaring a pick's targets, so a failure leaves the
+    // graph untouched.
+    [[nodiscard]] std::expected<void, core::Error> prepare_pick();
+    [[nodiscard]] std::expected<void, core::Error> add_pick_to_graph(rhi::RenderGraph& graph,
+                                                                     const PickTargets& targets,
+                                                                     const glm::mat4& pick_vp);
+
     // This frame's sun-shadow casters (R12): the patches add_to_graph
     // selected for the caster volume, at the camera's LOD (identical surfaces,
     // no acne from a mismatch). Hand the result to ShadowPass::add_to_graph as
@@ -307,6 +322,17 @@ private:
                                      const glm::vec3& anchor, const glm::mat4* shadow_cull);
 
     rhi::ManagedPipeline   shadow_pipeline_;     // terrain_shadow.slang, depth only
+    rhi::ManagedPipeline   pick_pipeline_;       // terrain.slang pick_main, created on the first pick
+    rhi::PipelineCache*      cache_ = nullptr;          // non-owning (ensure_pick_pipeline)
+    const rhi::LoadedShader* terrain_shader_ = nullptr; // cache-owned
+    // What add_to_graph drew this frame, for add_pick_to_graph.
+    struct PickFrame {
+        bool      drawn = false;
+        glm::vec3 camera_pos{0.0F};
+        glm::vec4 camera{0.0F}; // TerrainDrawPush::camera
+        glm::vec4 shade{0.0F};  // TerrainDrawPush::shade
+    };
+    PickFrame              pick_frame_;
 
     // Layered material (R26.1, terrain_pass_material.cpp).
     std::optional<TerrainTextures> textures_;

@@ -50,6 +50,18 @@ public static const float VOXEL_POSITION_SCALE = 255.0;
 // (the mean normal's length); others (both sides of a thin wall, a box
 // edge) are hit where the ray enters them.
 public static const float VOXEL_PLANE_COHERENCE = 0.9;
+// How far (voxels) a point may lie in front of a voxel's stored plane and
+// still count as on it: the bound on the error of dot(p - q, n) from storage.
+// The plane point q is stored to 0.5 / VOXEL_POSITION_SCALE per axis, at most
+// 0.5 / 255 x |n|_1 <= 0.87 / 255 along n. The normal is RGBA8_UNORM with a
+// x 0.5 + 0.5 bias, so a 0 component sits on the 127.5 tie and either
+// neighbour is a valid conversion (+-1 / 255 per component, which is the
+// lavapipe / NVIDIA L4 difference of #389), at most 1 / 255 x |p - q|_1 <=
+// 3 / 255 for p anywhere in the voxel. Total ~3.9 / 255, rounded up to 4 / 255.
+// This is ~1.6 % of a voxel: it switches off only probes that touch a
+// surface and cannot hide a leak. (Storing normals in an SNORM view, where 0
+// is exact, would remove the tie term.)
+public static const float VOXEL_PLANE_EPSILON = 4.0 / 255.0;
 public static const float VOXEL_ALBEDO_SCALE = 255.0;
 public static const float VOXEL_NORMAL_SCALE = 127.0;
 public static const float VOXEL_EMISSION_SCALE = 64.0;
@@ -231,7 +243,12 @@ public VoxelHit voxel_march_from(VoxelSceneConstants v, Texture3D<float4> albedo
         float3 n = normals.Load(int4(voxel_texel(v, cell), 0)).xyz * 2.0 - 1.0;
         float coherence = length(n);
         float3 q = float3(cell) + positions.Load(int4(voxel_texel(v, cell), 0)).xyz;
-        inside_solid = coherence <= VOXEL_PLANE_COHERENCE || dot(o - q, n) < 0.0;
+        // A start within VOXEL_PLANE_EPSILON of the stored plane is on the
+        // surface, where the sign of its distance is rounding noise (#389).
+        // On the surface counts as inside, so such a probe is switched off
+        // rather than seeing half the surface beneath it.
+        inside_solid = coherence <= VOXEL_PLANE_COHERENCE ||
+                       dot(o - q, n) < coherence * VOXEL_PLANE_EPSILON;
     }
     int max_steps = v.dims.x + v.dims.y + v.dims.z;
     for (int i = 0; i < max_steps; ++i) {

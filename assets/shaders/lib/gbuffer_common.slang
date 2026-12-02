@@ -23,6 +23,7 @@ import instancing;
 import demote;
 import pbr;
 import velocity;
+__exported import pick;
 
 // Mirrors engine::renderer::GBufferPushConstants (208 bytes). Everything is
 // per pass except has_prev_positions / prev_positions, which the pass pushes
@@ -97,6 +98,9 @@ public struct GBufferVsOut {
     // leaf salt).
     public float3 object_pos : TEXCOORD2;
     public nointerpolation float instance_hash : TEXCOORD3;
+    // The instance's index in the frame's instance array (the pick pass's
+    // id, lib/pick.slang; the GBuffer programs ignore it).
+    public nointerpolation uint instance_slot : TEXCOORD4;
 
     public bool mirrored() { return (instance_flags & 1u) != 0; }
     public float lod_fade() {
@@ -143,6 +147,7 @@ public GBufferVsOut gbuffer_vertex(GBufferVsIn input) {
                        (uint(round(saturate(abs(visible.fade)) * 65535.0)) << 16);
     o.object_pos = input.position;
     o.instance_hash = seasonal_instance_hash(inst.world_position(float3(0.0, 0.0, 0.0)).xyz);
+    o.instance_slot = instance;
     return o;
 }
 
@@ -210,6 +215,19 @@ public SeasonInput gbuffer_season_input(GBufferVsOut input) {
 // Evaluates material M at this fragment.
 public SurfaceSample gbuffer_evaluate<M : IMaterial>(GBufferVsOut input) {
     return M::evaluate(gbuffer_material_input(input));
+}
+
+// The pick targets (lib/pick.slang) of this fragment: the instance and the
+// world normal as the GBuffer shades it before normal mapping, reversed on
+// the back of a double-sided surface. `front_face` is SV_IsFrontFace.
+public PickOut gbuffer_pick(GBufferVsOut input, bool front_face) {
+    bool outside = front_face != input.mirrored();
+    float3 n = normalize(input.world_n);
+    if (!outside && (g_material.params.flags & MATERIAL_DOUBLE_SIDED) != 0) n = -n;
+    PickOut o;
+    o.id = input.instance_slot + 1u;
+    o.normal = float4(n, input.cur_clip.w);
+    return o;
 }
 
 // Packs surface attributes into the GBuffer targets. `front_face` is

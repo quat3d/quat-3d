@@ -89,6 +89,8 @@ set(QUAT_APP_SOURCES
     game_startup.cpp
     input_sampler.cpp
     module_methods.cpp
+    pick_readback.cpp
+    pick_requests.cpp
     remote_bridge.cpp
     run_game.cpp
     screenshot_capture.cpp
@@ -130,6 +132,7 @@ quat_app_library(engine_player
 set(QUAT_SHIPPING_APP_SOURCES ${QUAT_APP_SOURCES})
 list(REMOVE_ITEM QUAT_SHIPPING_APP_SOURCES
     screenshot_capture.cpp # remote render.screenshot only
+    pick_requests.cpp      # remote render.pick only
     build_service.cpp      # project.build / the editor's export only
     module_methods.cpp)    # module methods on the remote endpoint
 set(QUAT_SHIPPING_APP_LIBRARIES ${QUAT_APP_LIBRARIES})

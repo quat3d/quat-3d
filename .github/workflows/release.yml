@@ -123,10 +123,10 @@ jobs:
         timeout-minutes: 30
         env:
           BUILD_DIR: build/${{ matrix.preset }}
+        # The script adds .exe on Windows (Git Bash's `test -x quat-cook` is
+        # true for quat-cook.exe, so a shell fallback never fires).
         run: |
-          cooker="$BUILD_DIR/quat-cook"
-          [ -x "$cooker" ] || cooker="$BUILD_DIR/quat-cook.exe"
-          python3 -I scripts/fetch-polyhaven.py assets/terrain/layers.json --cook-with "$cooker"
+          python3 -I scripts/fetch-polyhaven.py assets/terrain/layers.json --cook-with "$BUILD_DIR/quat-cook"
           python3 -I scripts/fetch-polyhaven.py assets/terrain/layers.json --check
 
       - name: Save terrain set sources
