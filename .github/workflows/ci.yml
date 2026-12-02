@@ -596,8 +596,8 @@ jobs:
   # rendered by linux-build's `game` (the linux-game artifact). The full tier
   # starts them once linux-build has built the game alone, while linux-tests
   # and linux-noeditor still run, and splits the scene table into three
-  # shards (SHARD=K/3; the lists are in ci-screenshots.sh, balanced on render
-  # times). A render-affecting PR renders it in one, after linux-build's
+  # shards (SHARD=K/3; a row file in scripts/screenshots/ names its shard,
+  # balanced on render times). A render-affecting PR renders it in one, after linux-build's
   # tests, as before. Runs on a pull request only when it changes something
   # a capture can show (the changes job's `render`) or carries ci:full: the
   # orchestrator diffs those PRs' published renders before merging.

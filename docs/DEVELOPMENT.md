@@ -497,9 +497,10 @@ compiling job recompiles what the PR changed, and more of them compete for
 the cache service's rate limit. A job only starts when the jobs it needs
 have finished, so on the full tier `linux-build` builds just the game and
 `linux-tests` compiles the engine a second time in parallel (a build-tree
-artifact for the tests would be gigabytes of objects). Shard lists live in
-`ci-screenshots.sh` (`SHARD_SCENES`), balanced on lavapipe render times;
-the last shard takes every scene no list names, and keeps the time-of-day
+artifact for the tests would be gigabytes of objects). Each row file
+(`scripts/screenshots/<scene>.json`) may name its shard (`"shard": K`),
+balanced on lavapipe render times; the last shard takes every row that
+names none, and keeps the time-of-day
 rows together, though the merge job also re-runs their order check over
 all shards' rows, so it does not depend on where they land. The determinism
 step fails if `mountain-forest` or `showcase` is no longer a scene. Shard
@@ -1013,7 +1014,53 @@ manifests, the fetch script and the cooker sources). Fetching is
 
 Run locally: `scripts/ci-screenshots.sh build/release/game /tmp/shots`
 (`SCENES="showcase physics"` picks a subset; needs `xvfb` and
-`mesa-vulkan-drivers`).
+`mesa-vulkan-drivers`). `scripts/ci-screenshots.sh --list` prints the scene
+names it would render (with `SHARD=K/3`, one shard's), without a game binary.
+
+#### Adding or changing a screenshot row
+
+Each row is one file, `scripts/screenshots/<scene>.json` (#369): adding a
+scene adds a file, and changing one edits only its own file, so feature PRs
+do not conflict over a shared table. The file name is the scene name, which
+the published renders and the look targets key on, so never rename a row by
+accident. `scripts/screenshot_rows.py` reads and validates the files and
+documents every field:
+
+```json
+{
+  "order": 2350,
+  "frames": 40,
+  "timeout": 600,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_SCENE": "assets/scenes/my_feature.json"
+  },
+  "caption": "My feature (R99.1): what the frame shows",
+  "checks": [
+    {"args": "--min-mean-luma 100", "why": "#123: the frame stays readable (master 114.7)"}
+  ],
+  "notes": ["Why the row exists and how its numbers were chosen."]
+}
+```
+
+- `order` places the row in the table (rows sort by `order`, then name).
+  Rows are numbered in hundreds; pick a free number between the rows it
+  belongs with.
+- `frames` (`QUAT_MAX_FRAMES`) and `caption` are required. `env` is the
+  scene's environment, one string per variable (no spaces in a value).
+  `timeout` raises the 300 s default for a slow scene.
+- `assets` names a `scripts/fetch-polyhaven.py` manifest (the row is
+  skipped when it was not fetched), `hdris` lists `"<id> <resolution>"`
+  panoramas for `scripts/fetch-hdri.sh`, and `editor: true` marks an
+  editor-UI capture (checked with `--editor`, never downscaled).
+- `checks` are extra `scripts/check_capture.py` options, each with the
+  reason it exists; calibrate them in `tests/scripts/check_capture_test.py`.
+- `shard` places a slow row on CI shard 1 or 2; rows without one render on
+  the last shard.
+
+Check a new row with `python3 scripts/screenshot_rows.py table` and
+`python3 -m unittest discover -s tests/scripts -p "screenshot_rows*_test.py"`
+(also run by CTest as `screenshot_rows`).
 
 ## Generated assets
 

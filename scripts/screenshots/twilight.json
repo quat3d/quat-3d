@@ -1,0 +1,24 @@
+{
+  "order": 1000,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_TIME": "2026-06-21T22:30:00+02:00",
+    "QUAT_LATLON": "48.8566,2.3522",
+    "QUAT_TIME_SCALE": "0"
+  },
+  "caption": "World clock: Paris, June solstice, 22:30 (civil twilight, sun 4.8° down; half moon 27° up)",
+  "checks": [
+    {
+      "args": "--max-ground-luma 120 --max-clipped 0.02 --glow-box 0.156,0.361,0.375,0.694 --min-glow-peak 245 --min-halo 1.10 --max-glare 0.40",
+      "why": "Exposure guard (issue #166): the dusk row is not blown out by its lamps and emitters. #211 / #214: the showcase's emissive cube (a ~1 500 cd/m2 lightbox; the box is around it in the showcase camera) glows as on master (halo 1.18, 26 % glare) without flooding the frame (a 10 800 cd/m2 sign: 63 % glare). Calibrated in tests/scripts/check_capture_test.py against the frames #166 reported (keep in sync)."
+    }
+  ],
+  "notes": [
+    "Night sky (R22.2.1): civil twilight with the first stars and a half moon,",
+    "and a moonless night (new moon below the horizon). A moonlit row comes",
+    "with the Moon as a light (R22.2.2). The night row is the mountain scene",
+    "file (sky light only), so the frame shows what the night sky alone lights;",
+    "the showcase's 800 lm fill lamps would set its exposure instead."
+  ]
+}

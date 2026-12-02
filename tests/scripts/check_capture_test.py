@@ -21,8 +21,8 @@ column profiles of vista-haze-sunset: f30f580c's flat near-white fog band
 (the sky ~176 rising to ~239 over the 8 rows above the land, step 55.5 on
 the CI frame) against the smooth physical brightening of the sky toward the
 horizon from 2.8 km (cc3cc7ed 16.6, the fixed render 26.4, the same sky
-without fog 25.5). ci-screenshots.sh passes the same thresholds; keep them
-in sync.
+without fog 25.5). The CI rows (scripts/screenshots/<scene>.json) pass the
+same thresholds; keep them in sync.
 """
 
 import os
@@ -34,16 +34,25 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
                                 "scripts"))
 import check_capture  # noqa: E402
 import check_capture_order  # noqa: E402
+import screenshot_rows  # noqa: E402
+
+
+def row_checks(scene):
+    """The check_capture.py words CI passes for `scene`
+    (scripts/screenshots/<scene>.json)."""
+    rows = {row.name: row for row in screenshot_rows.load()}
+    return " ".join(rows[scene].all_check_args())
+
 
 WIDTH, HEIGHT = 640, 360
-NIGHT_MIN_GROUND = 2.0      # ci-screenshots.sh night) --min-ground-luma
-TWILIGHT_MAX_GROUND = 120.0  # ci-screenshots.sh twilight) --max-ground-luma
-HORIZON_MAX_STEP = 40.0      # ci-screenshots.sh vista-haze-*) --max-horizon-step
-TWILIGHT_GLOW_BOX = (0.156, 0.361, 0.375, 0.694)  # ci-screenshots.sh twilight) --glow-box
+NIGHT_MIN_GROUND = 2.0      # screenshots/night.json --min-ground-luma
+TWILIGHT_MAX_GROUND = 120.0  # screenshots/twilight.json --max-ground-luma
+HORIZON_MAX_STEP = 40.0      # screenshots/vista-haze-*.json --max-horizon-step
+TWILIGHT_GLOW_BOX = (0.156, 0.361, 0.375, 0.694)  # screenshots/twilight.json --glow-box
 TWILIGHT_MIN_PEAK = 245.0  # ...--min-glow-peak
 TWILIGHT_MIN_HALO = 1.10   # ...--min-halo
 TWILIGHT_MAX_GLARE = 0.40  # ...--max-glare
-CINEMATIC_MIN_MEAN = 100.0  # ci-screenshots.sh cinematic) --min-mean-luma
+CINEMATIC_MIN_MEAN = 100.0  # screenshots/cinematic.json --min-mean-luma
 
 
 def frame(sky, ground, spread, seed=1):
@@ -204,7 +213,7 @@ class CinematicExposureGuard(unittest.TestCase):
 
 
 class DaylightBrightnessGuard(unittest.TestCase):
-    # ci-screenshots.sh: master 1b5927d9 mean luma +-5 % per daylight row
+    # scripts/screenshots/<row>.json: master 1b5927d9 mean luma +-5 % per daylight row
     # (measured on #150's ea28cb15 renders, the same render code); the last
     # column is #214's first head 928f4a23, which darkened them 15-25 %.
     BANDS = {"mountain-forest": (125.9, 139.1, 132.5, 99.1),
@@ -214,13 +223,8 @@ class DaylightBrightnessGuard(unittest.TestCase):
              "season-winter": (130.3, 144.0, 137.2, 117.1)}
 
     def test_ci_script_uses_these_bands(self):
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
-                              "scripts", "ci-screenshots.sh")
-        with open(script, encoding="utf-8") as f:
-            text = f.read()
         for row, (lo, hi, _, _) in self.BANDS.items():
-            self.assertIn(f"{row}) check_args+=(--min-mean-luma {lo} --max-mean-luma {hi})",
-                          text, msg=row)
+            self.assertIn(f"--min-mean-luma {lo} --max-mean-luma {hi}", row_checks(row), msg=row)
 
     def test_bands_hold_master_and_reject_928f4a23(self):
         for row, (lo, hi, master, bad) in self.BANDS.items():
@@ -274,7 +278,7 @@ class TimeOfDayOrder(unittest.TestCase):
         self.assertIsNone(check_capture_order.check_order({"noon": 141.5}))
 
 
-# The mountain-forest snow-cap guard (#156): ci-screenshots.sh's CAPTURE_CHECKS
+# The mountain-forest snow-cap guard (#156): scripts/screenshots/mountain-forest.json's check
 # entry. Measured on the CI renders: master ~3.5% (2.9% after #127's
 # exposure) snow-white pixels in the region, the #156 regression 0.7%.
 SNOW_REGION = [0.35, 0.33, 0.66, 0.52, 0.015]
@@ -324,7 +328,7 @@ class SnowCapGuard(unittest.TestCase):
             check_capture.parse_region("0.5,0.2,0.1,0.9,0.1")  # x0 > x1
 
 
-WATER_REGION = [0.0, 0.80, 0.36, 0.98, 0.25]  # ci-screenshots.sh's season-spring
+WATER_REGION = [0.0, 0.80, 0.36, 0.98, 0.25]  # screenshots/season-spring.json
 
 
 def hollow(water_share, seed=7, holes=0.0):
@@ -384,11 +388,7 @@ class StandingWaterGuard(unittest.TestCase):
         self.assertIsNotNone(self.water(data))
 
     def test_ci_script_probes_season_spring(self):
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
-                              "scripts", "ci-screenshots.sh")
-        with open(script, encoding="utf-8") as f:
-            text = f.read()
-        self.assertIn('[season-spring]="--standing-water 0.0,0.80,0.36,0.98,0.25"', text)
+        self.assertIn("--standing-water 0.0,0.80,0.36,0.98,0.25", row_checks("season-spring"))
 
 
 class ResultsTable(unittest.TestCase):

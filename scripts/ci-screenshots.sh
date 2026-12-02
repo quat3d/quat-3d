@@ -5,6 +5,10 @@
 #   scripts/ci-screenshots.sh [GAME_BINARY] [OUT_DIR]
 #   scripts/ci-screenshots.sh --list    # the scene names it would render
 #
+# The scenes are the rows in scripts/screenshots/<scene>.json, one file each
+# (fields: scripts/screenshot_rows.py; adding one: docs/DEVELOPMENT.md,
+# "Screenshots").
+#
 # GAME_BINARY defaults to build/release/game, OUT_DIR to screenshots/. Each
 # scene runs the game under Xvfb (xvfb-run) on Mesa's lavapipe with audio
 # muted, a frame budget (QUAT_MAX_FRAMES + QUAT_SCREENSHOT) and a timeout, so
@@ -20,16 +24,28 @@
 #
 # Environment: VK_ICD_FILENAMES (default: the first lavapipe manifest found),
 # SCENE_TIMEOUT (seconds per scene, default 300; a row may raise its own with
-# SCENE_TIMEOUT=<s> in its environment column), SCENES (space-separated
-# subset of the scene names below), KEEP_PPM (space-separated scene names
-# whose full-resolution <scene>.ppm is kept next to the PNG: CI's determinism
-# check compares them, scripts/compare_ppm.py), CAPTURE_DT (seconds each
-# frame advances, default 8/120 = 1/15 s; a row may set its own QUAT_FIXED_DT),
-# SHARD (K/N: render only shard K of N, see SHARD_SCENES below; CI's
-# full tier renders three shards on parallel runners, #270).
+# "timeout"), SCENES (space-separated subset of the scene names), KEEP_PPM
+# (space-separated scene names whose full-resolution <scene>.ppm is kept next
+# to the PNG: CI's determinism check compares them, scripts/compare_ppm.py),
+# CAPTURE_DT (seconds each frame advances, default 8/120 = 1/15 s; a row may
+# set its own QUAT_FIXED_DT), SHARD (K/N: render only shard K of N, see the
+# rows' "shard" below; CI's full tier renders three shards on parallel
+# runners, #270).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The selected rows (SHARD, SCENES) through scripts/screenshot_rows.py.
+rows_py() {
+  python3 "$ROOT/scripts/screenshot_rows.py" "$@" --shard "${SHARD:-}" --scenes "${SCENES:-}"
+}
+
+# --list: the selected scene names, one per line (CI's Capture checks expect
+# a results.tsv row for each).
+if [ "${1:-}" = --list ]; then
+  rows_py list
+  exit
+fi
+
 GAME="$(realpath -m -- "${1:-$ROOT/build/release/game}")"
 OUT="$(realpath -m -- "${2:-$ROOT/screenshots}")"
 TIMEOUT="${SCENE_TIMEOUT:-300}"
@@ -41,209 +57,30 @@ TIMEOUT="${SCENE_TIMEOUT:-300}"
 # Auto exposure settles every frame in bounded runs (QUAT_SETTLE_EXPOSURE).
 CAPTURE_DT="${CAPTURE_DT:-0.0666667}"
 
-# name | frames | environment (space-separated VAR=value) | description
-#      | asset manifest (optional)
-# Frame counts (each frame CAPTURE_DT = 1/15 s of simulated time): TAA history
-# settles within ~30 frames (auto exposure settles every frame); the GPU
-# terrain tile (513^2, 200 erosion steps, async readback) needs a few frames
-# to arrive, and the physics scene needs simulated seconds to fall.
-# mountain-forest: its tile (400 erosion steps + talus relaxation) lands by frame ~6, then ~11k
-# scattered instances + grass draw at ~2-3 s per frame on lavapipe (4 cores):
-# 60-100 s, inside the default timeout.
-# Editor rows run at 1600x900 from the default layout (QUAT_EDITOR_LAYOUT;
-# scripts/editor-screenshots.sh captures more editor states) and are never
-# downscaled.
-# A scene built from downloaded assets names its manifest: the row is
-# skipped (not failed) when scripts/fetch-polyhaven.py --check finds the
-# assets missing, e.g. because Poly Haven was unreachable.
-SCENE_TABLE=(
-  "showcase-editor|30|QUAT_WINDOW_SIZE=1600x900 QUAT_EDITOR_LAYOUT=default|Showcase scene with the editor UI (1600x900)"
-  "editor-inspector|30|QUAT_WINDOW_SIZE=1600x900 QUAT_EDITOR_LAYOUT=default QUAT_EDITOR_SELECT=metal_sphere|Editor with an entity selected (Inspector)"
-  "showcase|30|QUAT_NO_UI=1|Showcase scene, no UI"
-  "terrain|90|QUAT_NO_UI=1 QUAT_TERRAIN=1|Showcase + GPU-generated terrain tile"
-  "physics|90|QUAT_NO_UI=1 QUAT_PHYSICS=1|Physics demo (Jolt) after 6 simulated seconds (90 frames)"
-  "cinematic|16|SCENE_TIMEOUT=900 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_WINDOW_SIZE=960x540 QUAT_SCENE=assets/scenes/cinematic_forest.json|Cinematic forest clearing at golden hour (CC0 Poly Haven assets), hero camera|assets/showcase/cinematic/assets.json"
-  # World clock (R22.1): Paris on the 2026 June solstice, the clock frozen.
-  # Sunrise 05:47, solar noon 13:52, sunset 21:58 local (UTC+2).
-  "sunrise|30|QUAT_NO_UI=1 QUAT_TIME=2026-06-21T06:10:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, June solstice, 06:10 (sun 2.5° up, north-east)"
-  "noon|30|QUAT_NO_UI=1 QUAT_TIME=2026-06-21T13:52:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, June solstice, solar noon (sun 64.6° up, south)"
-  "sunset|30|QUAT_NO_UI=1 QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, June solstice, 21:35 (sun 2.5° up, north-west)"
-  # Night sky (R22.2.1): civil twilight with the first stars and a half moon,
-  # and a moonless night (new moon below the horizon). A moonlit row comes
-  # with the Moon as a light (R22.2.2). The night row is the mountain scene
-  # file (sky light only), so the frame shows what the night sky alone lights;
-  # the showcase's 800 lm fill lamps would set its exposure instead.
-  "twilight|30|QUAT_NO_UI=1 QUAT_TIME=2026-06-21T22:30:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, June solstice, 22:30 (civil twilight, sun 4.8° down; half moon 27° up)"
-  "night|30|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/mountain_forest.json QUAT_TIME=2026-12-09T23:00:00+01:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|World clock: Paris, 2026-12-09 23:00, moonless night (new moon below the horizon) over the mountain scene: stars, night-sky ground"
-  "editor-time-of-day|30|QUAT_WINDOW_SIZE=1600x900 QUAT_EDITOR_LAYOUT=default QUAT_EDITOR_SELECT=world_clock QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_TIME_SCALE=0|Editor: the world clock in the Inspector at sunset"
-  "showcase-hdri|40|QUAT_NO_UI=1 QUAT_HDRI=hdri-cache/kloofendal_48d_partly_cloudy_2k.hdr|Showcase lit by a CC0 Poly Haven HDRI (R21: HDRI IBL, its sun as the shadowed light, SSR)"
-  "mountain-forest|30|QUAT_NO_UI=1 QUAT_DEMO=mountain|Mountain + forest showcase: terrain, scattered trees and rocks, GPU grass"
-  # Volumetric clouds v2 (R13.4) under the weather presets (QUAT_WEATHER), a
-  # sky-facing camera over a small terrain tile; the sunset row uses the
-  # world clock (Paris, June solstice, 21:35, sun 2.5 deg up in the north-west).
-  "clouds-clear|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=clear|Clouds v2: clear sky, fair-weather cumuli under cirrus"
-  "clouds-cumulus|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=cumulus|Clouds v2: a cumulus field"
-  "clouds-overcast|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=overcast|Clouds v2: overcast stratocumulus deck"
-  "clouds-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds.json QUAT_WEATHER=cumulus QUAT_TIME=2026-06-21T21:35:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|Clouds v2: cumulus at sunset (world clock)"
-  # The camera at 2.3 km in an overcast stratocumulus deck (1.5 km base,
-  # tops near 2.6 km): the march starts at the camera's altitude, so cloud
-  # lies around and below it and the deck's thinning top just above (#223).
-  "clouds-inside-layer|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/sky_clouds_inside.json QUAT_WEATHER=overcast|Clouds v2: inside the top of an overcast stratocumulus deck (camera at 2.3 km)"
-  # R13.3: radiation fog filling the valley of the mountain scene at sunrise.
-  "foggy-valley|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WEATHER=valley_fog QUAT_TIME=2026-06-21T07:10:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0|Volumetric fog: a foggy valley in the mountain scene at sunrise"
-  # R27.4: aerial perspective and height fog over a 40 km range from 2.8 km
-  # up (assets/scenes/vista_haze.json; R27.1's vista scene replaces it), at
-  # midday and at sunset (the Bernese Alps' latitude, June solstice). The
-  # cumulus deck sits above the camera (3.8-5.8 km), so the ranges stay open
-  # and the haze reads.
-  "vista-haze-noon|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T13:30:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective: open ranges receding into blue haze at midday under a cumulus deck 1 km above the camera, valley mist"
-  "vista-haze-sunset|40|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/vista_haze.json QUAT_TIME=2026-06-21T21:05:00+02:00 QUAT_LATLON=46.55,7.98 QUAT_TIME_SCALE=0|Aerial perspective at sunset: warm haze toward the sun, layered ridges, cumulus above"
-  # R16.1: the FFT ocean off Portugal (36.5 N, 10 W) on the June solstice:
-  # a 9 m/s wind sea under fair-weather cumuli, mid-afternoon with the sun
-  # 34 deg up to the west (glitter in the foreground), and at sunset with the
-  # sun 5 deg up ahead (glitter path to the horizon). A sea stack and a
-  # half-submerged boulder show refraction, depth colour and reflections.
-  "ocean-afternoon|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1): a wind sea in the afternoon, sun glitter, a sea stack and a boulder"
-  # The coastline: a 1.2 km eroded tile flooded to its median height (a bay
-  # under hills), seen from 80 m off a gently rising shore: the water's
-  # colour following its depth over the slope, surf where it thins out.
-  "ocean-coast|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean_coast.json QUAT_TIME=2026-06-21T17:00:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) meeting terrain: grassy slopes, cliffs and a beach over depth colour and surf"
-  "ocean-sunset|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/ocean.json QUAT_TIME=2026-06-21T19:30:00+00:00 QUAT_LATLON=36.5,-10.0 QUAT_TIME_SCALE=0|FFT ocean (R16.1) at sunset: the glitter path to the low sun"
-  # Layered terrain material (R26): a meadow valley under scree, rock and
-  # snow (snowline 170 m on 100..260 m relief), dirt in the wet gullies,
-  # side-lit by a low sun; and a fir forest on forest-floor ground (hashed alpha
-  # foliage, R26.3). The texture sets come from assets/terrain/layers.json
-  # (untextured layers fall back to their tinted colour).
-  "terrain-materials|40|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_materials.json|Terrain materials (R26.1): meadow valley floor, scree and rock flanks, snow above the snowline, dirt in wet gullies, side-lit to show the normal detail; GPU grass"
-  "terrain-forest|30|SCENE_TIMEOUT=900 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_WINDOW_SIZE=960x540 QUAT_SCENE=assets/scenes/terrain_forest.json|Fir forest on forest-floor terrain (R26.1 + hashed alpha foliage R26.3)|assets/showcase/cinematic/assets.json"
-  # Precipitation (R13.2), third-person camera behind a capsule character.
-  # storm-lightning forces a strike on its last frame (QUAT_STRIKE=<frame>:<seed>)
-  # so the capture shows the bolt and its flash.
-  "rain-third-person|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/rain_porch.json|Rain (R13.2): streaks, splashes and rippling puddles on the path; the roofed porch stays dry (rain-occlusion map)"
-  "snowfall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/snowfall.json|Snowfall (R13.2): tumbling flakes and snow puffs; no snow under the porch roof"
-  "storm-lightning|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/storm.json QUAT_STRIKE=30:3|Storm (R13.2): downpour in a gale, haze and far rain sheets, a lightning bolt and its flash (seed 3, frame 30)"
-  "procedural-village|24|QUAT_NO_UI=1 QUAT_DEMO=village|Runtime geometry (R23.2): swept garden wall, straight-skeleton gable / hip / spire roofs, extruded walls, seeded stones"
-  # R27.2: a streamed world from 1.7 km up — CDLOD near tiles blended into the
-  # far field out to the geometric horizon on a curved planet. Tiles
-  # synthesise on the GPU and the far levels on CPU workers, so it needs more
-  # frames than a single tile.
-  "horizon|60|SCENE_TIMEOUT=600 QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/terrain_horizon.json|Streamed terrain with the CDLOD far field to the geometric horizon on a curved planet, from 1.7 km up (R27.2)"
-  # Terrain edits (G19.1): a plinth flattened into a hillside, a gravel apron,
-  # a garden patch and a dirt path with the grass mask cleared and smoothed.
-  "terrain-edits|40|QUAT_NO_UI=1 QUAT_SCENE=assets/scenes/terrain_edits.json|Terrain edits: flattened plinth, painted path and garden, grass mask over the slope fade"
-  # Seasons (R25.1): the same mountain forest at 11:00 in Paris in the middle
-  # of each season, held (QUAT_SEASON), with weather seed 29: the season
-  # writes the clock's date (sun height, day length) and drives the weather,
-  # and five simulated minutes of a 12-minute day are lived through first so
-  # the surfaces show it. R25.2 turns the deciduous trees and the grass with
-  # the season; snow masks on objects are R25.3.
-  # The sky draws WeatherState's cloud cover (R13.4), and falling rain and
-  # snow are drawn (R13.2) whenever the season's weather has them. The
-  # captions name the date and sun height the season drove, the vegetation,
-  # what falls, and the ground's wetness and snow.
-  "season-spring|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=spring QUAT_SEASON_SEED=29|Seasons: mid-spring (5 May; sun 43° up, south-east): fresh green grass and leaves, wet ground and puddles after rain"
-  "season-summer|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=summer QUAT_SEASON_SEED=29|Seasons: midsummer (7 August; sun 42° up, south-east): full green canopies, dry ground"
-  "season-autumn|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=autumn QUAT_SEASON_SEED=29|Seasons: mid-autumn (7 November; sun 16° up, south-east): russet oaks, golden birches, thinning canopies, grass drying to straw, a shower falling (R13.2) on wet ground and puddles"
-  "season-winter|30|QUAT_NO_UI=1 QUAT_DEMO=mountain QUAT_WINDOW_SIZE=960x540 QUAT_TIME=2026-06-21T11:00:00+02:00 QUAT_LATLON=48.8566,2.3522 QUAT_TIME_SCALE=0 QUAT_SEASON=winter QUAT_SEASON_SEED=29|Seasons: mid-winter (4 February; sun 13° up, south-east): bare deciduous trees, dormant straw grass, light snow falling (R13.2) on lying snow"
-  # R9.5: curve scatter (path stones, a hedge row with a gap at the tagged
-  # gate, topiary, flower bands with a mask cut-out at the well), a brushed
-  # wildflower patch kept off the path, moss on the wall top (surface).
-  # G15.2: the follow rig's desired spot (9 m behind the player) is behind a
-  # dark wall; the sphere cast pulls the camera in front of it, over the
-  # player's shoulder. Without collision the frame would be the wall.
-  "follow-wall|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/follow_wall.json|Third-person follow rig (G15.2): its desired spot is behind the wall, so collision pulls it in over the player's shoulder"
-  "scatter-curves|30|QUAT_NO_UI=1 QUAT_PLAY=1 QUAT_GAME_CAMERA=1 QUAT_SCENE=assets/scenes/scatter_curves.json|Scatter along a garden path: hedge row with a gate gap, flower bands with a mask cut-out, brushed wildflowers, moss on a wall (R9.5)"
-  # R27.1 vista terrain: a 3x3 window of 8 km tiles from one world solve
-  # (stream power, CPU worker, ~4 s) and GPU erosion blocks and
-  # compositions, time-sliced: the window completes by frame ~200 on
-  # lavapipe (~0.8 s a frame, 4 cores).
-  "vista|260|SCENE_TIMEOUT=1200 QUAT_NO_UI=1 QUAT_DEMO=vista QUAT_CAMERA=vista QUAT_WINDOW_SIZE=1280x720|Vista terrain (R27): aerial, ~1500 m above a valley, looking at an eroded range"
-  "vista-valley|260|SCENE_TIMEOUT=1200 QUAT_NO_UI=1 QUAT_DEMO=vista QUAT_CAMERA=vista-valley QUAT_WINDOW_SIZE=1280x720|Vista terrain (R27): from the valley floor toward the range"
-)
-# Extra scripts/check_capture.py checks per scene: a render that runs but is
-# wrong fails the job (Capture checks step).
-declare -A CAPTURE_CHECKS=(
-  # The peaks keep their snow caps (issue #156): master's procedural splat
-  # shows ~3.5% snow-white pixels here, the regression 0.7%.
-  [mountain-forest]="--near-white 0.35,0.33,0.66,0.52,0.015"
-  # The camera is in front of the dark wall (G15.2): the lit ground fills the
-  # bottom of the frame; behind the wall it would be near black.
-  [follow-wall]="--min-ground-luma 40"
-  # Rain water stands in the foreground hollow and the grass gives way to it
-  # (R14.1, issue #255): ~66% still-water pixels there, 0% when grass covers it.
-  [season-spring]="--standing-water 0.0,0.80,0.36,0.98,0.25"
-)
-# HDRI panoramas the scenes use, fetched into hdri-cache/ (gitignored).
-HDRIS=("kloofendal_48d_partly_cloudy 2k")
-
-# Shards for SHARD=K/N (#270): shard K < N renders SHARD_SCENES[K-1], the
-# last shard every scene no list names, so a new row lands there unless it
-# is placed. N is the number of lists plus one (CI's matrix must agree; the
-# script refuses any other N but 1). Balanced on lavapipe render times
-# (PR #281's ci:full run: 37 rows, ~60 min serial; runners vary ~1.5x). The
-# two vista rows, the slowest by far, go to different shards. The last shard
-# keeps the five time-of-day rows together, so its own order check sees them
-# all (ci-screenshots-merge.sh also re-checks the order over every shard's
-# rows), and renders the determinism scenes twice.
-SHARD_SCENES=(
-  "vista showcase-editor editor-inspector editor-time-of-day terrain physics procedural-village scatter-curves"
-  "vista-valley cinematic terrain-forest horizon"
-)
-
-shard_k=1
-shard_n=1
-if [ -n "${SHARD:-}" ]; then
-  if ! [[ "$SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]]; then
-    echo "ci-screenshots: SHARD must be K/N, got '$SHARD'" >&2; exit 2
-  fi
-  shard_k=${BASH_REMATCH[1]}
-  shard_n=${BASH_REMATCH[2]}
-  if [ "$shard_n" -ne 1 ] && [ "$shard_n" -ne $((${#SHARD_SCENES[@]} + 1)) ]; then
-    echo "ci-screenshots: SHARD=$SHARD: N must be 1 or $((${#SHARD_SCENES[@]} + 1)) (the SHARD_SCENES lists plus the rest)" >&2; exit 2
-  fi
-  if [ "$shard_k" -gt "$shard_n" ]; then
-    echo "ci-screenshots: SHARD=$SHARD: K exceeds N" >&2; exit 2
-  fi
-fi
-
-# A name no row has (a typo, or a removed scene) would silently move nothing.
-for list in "${SHARD_SCENES[@]}"; do
-  for want in $list; do
-    found=0
-    for row in "${SCENE_TABLE[@]}"; do
-      [ "${row%%|*}" = "$want" ] && { found=1; break; }
-    done
-    [ "$found" -eq 1 ] || { echo "ci-screenshots: SHARD_SCENES names '$want', which is not a scene" >&2; exit 2; }
-  done
-done
-
-# The shard (1-based) a scene belongs to when there are several.
-shard_of() {
-  local i
-  for i in "${!SHARD_SCENES[@]}"; do
-    case " ${SHARD_SCENES[$i]} " in *" $1 "*) echo $((i + 1)); return ;; esac
-  done
-  echo $((${#SHARD_SCENES[@]} + 1))
-}
-
-selected() {
-  if [ "$shard_n" -gt 1 ] && [ "$(shard_of "$1")" -ne "$shard_k" ]; then
-    return 1
-  fi
-  [ -z "${SCENES:-}" ] && return 0
-  case " $SCENES " in *" $1 "*) return 0 ;; esac
-  return 1
-}
-
-# --list: the selected scene names, one per line (CI's Capture checks expect
-# a results.tsv row for each).
-if [ "${1:-}" = --list ]; then
-  for row in "${SCENE_TABLE[@]}"; do
-    name=${row%%|*}
-    if selected "$name"; then echo "$name"; fi
-  done
-  exit 0
-fi
+# The rows: one JSON file per scene in scripts/screenshots/<scene>.json
+# (#369), read through scripts/screenshot_rows.py, which documents the
+# fields (frames, env, caption, timeout, assets manifest, editor, capture
+# checks, CI shard, HDRIs, notes) and validates them. Frame counts (each
+# frame CAPTURE_DT = 1/15 s of simulated time): TAA history settles within
+# ~30 frames (auto exposure settles every frame); the GPU terrain tile (513^2,
+# 200 erosion steps, async readback) needs a few frames to arrive, and the
+# physics scene needs simulated seconds to fall. Editor rows run at 1600x900
+# from the default layout (QUAT_EDITOR_LAYOUT; scripts/editor-screenshots.sh
+# captures more editor states) and are never downscaled. A scene built from
+# downloaded assets names its manifest: the row is skipped (not failed) when
+# scripts/fetch-polyhaven.py --check finds the assets missing, e.g. because
+# Poly Haven was unreachable.
+#
+# Shards for SHARD=K/N (#270): shard K < N renders the rows whose file says
+# "shard": K, the last shard every row that names none, so a new row lands
+# there unless it is placed. N is the largest shard a row names plus one (CI's
+# matrix must agree; the helper refuses any other N but 1). Balanced on
+# lavapipe render times (PR #281's ci:full run: 37 rows, ~60 min serial;
+# runners vary ~1.5x). The two vista rows, the slowest by far, go to
+# different shards. The last shard keeps the five time-of-day rows together,
+# so its own order check sees them all (ci-screenshots-merge.sh also
+# re-checks the order over every shard's rows), and renders the determinism
+# scenes twice.
 
 die() { echo "ci-screenshots: $*" >&2; exit 2; }
 
@@ -255,13 +92,16 @@ if [ -z "${VK_ICD_FILENAMES:-}" ]; then
   [ -n "$icd" ] || die "no lavapipe ICD in /usr/share/vulkan/icd.d (apt install mesa-vulkan-drivers)"
   export VK_ICD_FILENAMES="$icd"
 fi
+rows="$(rows_py rows)" || die "invalid screenshot rows (scripts/screenshots/)"
+hdris="$(rows_py hdris)" || die "invalid screenshot rows (scripts/screenshots/)"
 mkdir -p "$OUT" || die "cannot create $OUT"
 # A download failure is not fatal: the HDRI scene then renders the procedural
 # sky and its log says why.
-for hdri in "${HDRIS[@]}"; do
+while IFS= read -r -u 3 hdri; do
+  [ -n "$hdri" ] || continue
   # shellcheck disable=SC2086 # "<id> <resolution>"
   "$ROOT/scripts/fetch-hdri.sh" $hdri >/dev/null || echo "::warning::could not fetch HDRI $hdri"
-done
+done 3<<<"$hdris"
 
 # The last $2 lines of log $1 without the line libc++'s libunwind prints for
 # every function lavapipe's LLVM JIT registers (hundreds per run; they would
@@ -293,9 +133,10 @@ summary="$OUT/summary.md"
 failures=""
 failed=0
 
-for row in "${SCENE_TABLE[@]}"; do
-  IFS='|' read -r name frames scene_env description manifest <<<"$row"
-  selected "$name" || continue
+# scripts/screenshot_rows.py rows: name|frames|timeout|editor|checks|env|
+# assets|caption, the selected rows in table order.
+while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env manifest description; do
+  [ -n "$name" ] || continue
   if [ -n "$manifest" ] &&
      ! python3 "$ROOT/scripts/fetch-polyhaven.py" --check "$ROOT/$manifest" >"$OUT/$name.log" 2>&1; then
     echo "::warning title=Screenshot $name skipped::assets of $manifest not fetched (scripts/fetch-polyhaven.py)"
@@ -303,10 +144,7 @@ for row in "${SCENE_TABLE[@]}"; do
     echo "| \`$name\` | skipped: assets not fetched | 0 s | \`$scene_env\` |" >>"$summary"
     continue
   fi
-  row_timeout="$TIMEOUT"
-  for kv in $scene_env; do
-    case "$kv" in SCENE_TIMEOUT=*) row_timeout="${kv#SCENE_TIMEOUT=}" ;; esac
-  done
+  row_timeout="${row_timeout:-$TIMEOUT}"
   ppm="$OUT/$name.ppm"
   png="$OUT/$name.png"
   log="$OUT/$name.log"
@@ -334,42 +172,10 @@ for row in "${SCENE_TABLE[@]}"; do
     # scripts/check_capture.py: no exact-black block (a NaN/Inf spreading
     # through the HDR chain) and, for editor scenes, the editor UI really
     # drawn (not blank, uniform or a 3D view without ImGui).
-    check_args=()
-    [[ "$name" == *editor* ]] && check_args=(--editor)
-    # Exposure guards (issue #166): the night row's ground is lit by the
-    # night sky (not exact black), and the dusk row is not blown out by its
-    # lamps and emitters.
-    case "$name" in
-      night) check_args+=(--min-ground-luma 2) ;;
-      # Thresholds calibrated in tests/scripts/check_capture_test.py against
-      # the frames #166 reported (keep in sync).
-      # #211 / #214: at twilight the showcase's emissive cube (a ~1 500 cd/m²
-      # lightbox; the box is around it in the showcase camera) glows as on
-      # master (halo 1.18, 26 % glare) without flooding the frame (a 10 800
-      # cd/m² sign: 63 % glare).
-      twilight) check_args+=(--max-ground-luma 120 --max-clipped 0.02
-                             --glow-box 0.156,0.361,0.375,0.694 --min-glow-peak 245
-                             --min-halo 1.10 --max-glare 0.40) ;;
-      # #142 / #211: the back-lit cinematic hero shot stays readable (master
-      # 114.7; an EV-driven dusk curve crushed it to 90.3).
-      cinematic) check_args+=(--min-mean-luma 100) ;;
-      # #211: daylight rows keep master's brightness whatever their
-      # reflectance (dark forest and foliage under a high sun): mean luma
-      # within 5 % of master 1b5927d9 (measured on #150's ea28cb15 renders,
-      # the same render code; #169's precipitation moved season-autumn 136 ->
-      # 128 and season-winter 141 -> 137). 928f4a23 darkened them 15-25 %.
-      mountain-forest) check_args+=(--min-mean-luma 125.9 --max-mean-luma 139.1) ;;
-      season-spring) check_args+=(--min-mean-luma 131.8 --max-mean-luma 145.7) ;;
-      season-summer) check_args+=(--min-mean-luma 125.6 --max-mean-luma 138.8) ;;
-      season-autumn) check_args+=(--min-mean-luma 121.3 --max-mean-luma 134.1) ;;
-      season-winter) check_args+=(--min-mean-luma 130.3 --max-mean-luma 144.0) ;;
-      # Issue #222: no band over the distant horizon (fog or a ground term
-      # composited over it); the sky's own brightening toward the horizon is
-      # smooth. Calibrated in tests/scripts/check_capture_test.py.
-      vista-haze-*) check_args+=(--max-horizon-step 40) ;;
-    esac
+    # Then the row's own checks (exposure guards, snow caps, horizon bands,
+    # ...; each with its reason in scripts/screenshots/<scene>.json).
     # shellcheck disable=SC2206 # the checks are option words
-    [ -n "${CAPTURE_CHECKS[$name]:-}" ] && check_args+=(${CAPTURE_CHECKS[$name]})
+    check_args=($row_checks)
     if ! python3 "$ROOT/scripts/check_capture.py" --print-mean "${check_args[@]}" "$ppm" \
         >>"$log" 2>&1; then
       status="bad capture: $(grep '^check_capture:' "$log" | tail -n1 | sed 's/^[^:]*: [^:]*: //')"
@@ -384,7 +190,7 @@ for row in "${SCENE_TABLE[@]}"; do
     # TODO(E8, #52): once it lands, render the editor row with E8's startup
     # hooks (QUAT_WINDOW_SIZE=1600x900, QUAT_EDITOR_LAYOUT=default, or its
     # scripts/editor-screenshots.sh) instead of the default window.
-    [[ "$name" != *editor* ]] && [ "$width" -ge 1280 ] && factor=2
+    [ "$editor" = 0 ] && [ "$width" -ge 1280 ] && factor=2
     if ! python3 "$ROOT/scripts/ppm_to_png.py" "$ppm" "$png" --downscale "$factor" >>"$log" 2>&1; then
       status="no image (PPM conversion failed)"
     fi
@@ -407,7 +213,8 @@ for row in "${SCENE_TABLE[@]}"; do
     failures+=$'\n```\n</details>\n'
   fi
   echo "| \`$name\` | $status | ${elapsed} s | \`${scene_env:-(defaults)}\` |" >>"$summary"
-done
+# fd 3: the game and the checks inherit stdin and must not eat the rows.
+done 3<<<"$rows"
 
 # #211: the day must read as a day across rows (noon > sunrise, sunset >= twilight > night
 # in mean luma; scripts/check_capture_order.py, calibrated in

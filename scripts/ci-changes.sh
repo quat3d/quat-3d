@@ -83,6 +83,7 @@ is_render() {
         scripts/ci-changes.sh|scripts/ci-sccache-stats.sh) return 0 ;;
         scripts/ci-screenshots.sh|scripts/ci-publish-screenshots.sh) return 0 ;;
         scripts/ci-screenshots-merge.sh) return 0 ;;
+        scripts/screenshots/*|scripts/screenshot_rows.py) return 0 ;;
         scripts/check_capture.py|scripts/compare_ppm.py|scripts/ppm_to_png.py) return 0 ;;
         scripts/fetch-polyhaven.py|scripts/fetch-hdri.sh|scripts/editor-screenshots.sh) return 0 ;;
         # Not reachable from a capture: other workflows and repository
@@ -194,6 +195,8 @@ if [ "${1:-}" = --self-test ]; then
     check is_render 0 tools/quat-cook/main.cpp
     check is_render 0 scripts/ci-screenshots.sh
     check is_render 0 scripts/ci-screenshots-merge.sh
+    check is_render 0 scripts/screenshots/showcase.json
+    check is_render 0 scripts/screenshot_rows.py
     check is_render 1 scripts/ci-linux-tests.sh
     check is_render 0 scripts/check_capture.py
     check is_render 0 scripts/editor-screenshots.sh

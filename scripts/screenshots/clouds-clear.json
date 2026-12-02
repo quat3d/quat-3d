@@ -1,0 +1,15 @@
+{
+  "order": 1500,
+  "frames": 40,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_SCENE": "assets/scenes/sky_clouds.json",
+    "QUAT_WEATHER": "clear"
+  },
+  "caption": "Clouds v2: clear sky, fair-weather cumuli under cirrus",
+  "notes": [
+    "Volumetric clouds v2 (R13.4) under the weather presets (QUAT_WEATHER), a",
+    "sky-facing camera over a small terrain tile; the sunset row uses the",
+    "world clock (Paris, June solstice, 21:35, sun 2.5 deg up in the north-west)."
+  ]
+}

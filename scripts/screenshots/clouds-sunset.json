@@ -1,0 +1,18 @@
+{
+  "order": 1800,
+  "frames": 40,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_SCENE": "assets/scenes/sky_clouds.json",
+    "QUAT_WEATHER": "cumulus",
+    "QUAT_TIME": "2026-06-21T21:35:00+02:00",
+    "QUAT_LATLON": "48.8566,2.3522",
+    "QUAT_TIME_SCALE": "0"
+  },
+  "caption": "Clouds v2: cumulus at sunset (world clock)",
+  "notes": [
+    "Volumetric clouds v2 (R13.4) under the weather presets (QUAT_WEATHER), a",
+    "sky-facing camera over a small terrain tile; the sunset row uses the",
+    "world clock (Paris, June solstice, 21:35, sun 2.5 deg up in the north-west)."
+  ]
+}
