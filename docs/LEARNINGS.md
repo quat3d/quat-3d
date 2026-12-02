@@ -486,6 +486,17 @@ into CLAUDE.md or the brief template in [`CYCLE.md`](CYCLE.md).
   above printed only "vkCreateGraphicsPipelines failed"; the RHI's errors
   now include the result code.
 
+## Rendering and look development (2026-12-02, #316)
+
+- **When fixes trade failures, look for the shared model limit.** Black rain decks, dark cumulus bases and black night clouds were all the octave multiple scattering's missing diffusion through thick cloud; ambient-estimator tweaks traded one symptom for another. Fix it with the established model (two-stream, Stephens eq. 15.20b), not by tuning estimators.
+- **A two-stream "γ" is a closure choice, not a constant.** Hemispheric, quadrature and Eddington closures differ by up to 2× (Toon et al. 1989, Table 1). For thick clouds use the one with the correct diffusion limit (Eddington, 3(1−g)/4).
+- **A look metric is only as good as its tonemapping.** A harness luma-std proxy said a frame had more cloud form; CI's tonemapped frame said less, because the clouds sat on the tonemapper's shoulder. Score looks on HDR output through the game's exposure and tonemap, and calibrate the proxy against a CI row before trusting it.
+- **Judge a sky change on the real sky, not the harness's flat background.** Read cloud radiance with and without aerial perspective (and sky/ground terms one at a time) before calling a look done, then diff the CI rows.
+- **A per-texel artefact that survives temporal accumulation is a deterministic estimator, not noise.** Instrument the march at the bad texel against its neighbours before tuning jitter or frame counts.
+- **When a shader stretches a stored value, its stored precision must cover the stretch.** 8-bit noise under a ~10× shape/coverage gain terraced visibly; check one stored step × gain stays below visibility, with a requantisation test. Judge streak fixes on an autocontrasted A/B crop, not FFT metrics on the composite PNG.
+- **Talk formulas assume clamped inputs** (Nubis): the in-scatter exponent goes negative below h = 0.3 and `pow(0, −x) × 0` is NaN. A CPU-twin test over the full input grid catches it.
+- **A capture check calibrated on one sky breaks when the sky changes.** #292's puddle rule (blue ≥ green) encoded a blue sky. Calibrate reflection/sky-lit checks under every sky the scene's caption allows, and say in the comment what the check cannot tell apart.
+
 ## Releases, packaging and macOS
 
 - **Packaged-binary regressions are caught only by the release dry run.**
@@ -1116,6 +1127,9 @@ the queue is empty, or land them first and only then start the others' CI.
 
 
 ## Factory and merge-queue lessons (2026-11-29 / 30)
+
+- **Never `git restore --staged` a directory mid-merge** (#316). It unstaged files the merge added, and the next commit recorded them as deleted. Commit the merge resolution first, then edit on top; check `git diff <master> HEAD -- <dir>` is empty before pushing.
+- **A local test subset is not the suite** (#316). Before pushing, grep the tests for every function whose behaviour changed and run those too.
 
 - **A merge can open a new path around a cross-cutting rule** (#342 × #313). #313's terrain-set staging copied a folder's records directly, bypassing the collector where the licence rule lived; neither PR's diff showed it. After merging master into a PR that enforces a rule (licences, confinement), grep master's new code for every path that copies into the output and check each honours it.
 - **Two validators can disagree** (#342). The engine loads `../Textures/x.png` from a glTF, but quat-mcp's import check refused any `..`. Test imports against real pack layouts (models and textures in sibling folders), not only flat fixtures.
