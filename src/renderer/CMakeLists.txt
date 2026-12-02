@@ -5,6 +5,8 @@
 add_library(engine_renderer STATIC
     csm.cpp
     draw_batching.cpp
+    pick.cpp
+    pick_pass.cpp
     render_settings.cpp
     grass.cpp
     grass_pass.cpp
@@ -18,6 +20,7 @@ add_library(engine_renderer STATIC
     instance_cull_pass.cpp
     non_finite_counters.cpp
     mesh_pass.cpp
+    mesh_pass_pick.cpp
     material_pipelines.cpp
     lighting_pass.cpp
     probe_grid.cpp
@@ -82,6 +85,7 @@ add_library(engine_renderer STATIC
     terrain_vista_jobs.cpp
     terrain_vista_synth.cpp
     terrain_shadow.cpp
+    terrain_pick.cpp
     rain_occlusion_pass.cpp
     wind_field_pass.cpp
     ocean_lod.cpp
