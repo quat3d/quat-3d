@@ -11,3 +11,5 @@ Returns `{hit: false}` over the sky or empty space, or `{hit: true, kind, entity
 `entity` is null if the entity was destroyed meanwhile.
 
 Use it to check what the player would click, to find the entity behind a visual bug in a screenshot (look at the screenshot, then pick that spot), or to place something exactly on a surface the camera sees. Grass blades and the ocean are not pickable; the pick goes through them.
+
+The answer comes from the next rendered frame, so the engine must be drawing. If no frame answers within 5 seconds (the window is minimised or hidden, or the renderer is stalled), the call fails and says which; restore the window and pick again. `point` is exact to about a centimetre even far from the world origin.

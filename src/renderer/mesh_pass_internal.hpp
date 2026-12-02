@@ -23,4 +23,22 @@ inline constexpr std::uint32_t k_draw_push_begin =
 inline constexpr std::uint32_t k_draw_push_end = offsetof(GBufferPushConstants, camera);
 static_assert(k_draw_push_begin < k_draw_push_end);
 
+// The pick pipelines of one frame draw (MeshPass::add_pick_to_graph): the
+// authored material's own pick program when it is built (`authored`), else
+// the built-in program of the draw's alpha mode. A draw the frame shows is
+// never left without one while the built-in programs exist, so a pick never
+// passes through a visible surface. `fades`: the draw also has a crossfade
+// half.
+template <typename Pipeline>
+struct PickChoice {
+    const Pipeline* solid = nullptr;
+    const Pipeline* fade = nullptr;
+};
+template <typename Pipeline>
+[[nodiscard]] PickChoice<Pipeline> choose_pick(const Pipeline* authored, const Pipeline* builtin_solid,
+                                               const Pipeline* builtin_fade, bool fades) {
+    if (authored != nullptr) return {authored, fades ? authored : nullptr};
+    return {builtin_solid, fades ? builtin_fade : nullptr};
+}
+
 } // namespace engine::renderer::mesh_pass_detail

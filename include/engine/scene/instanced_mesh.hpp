@@ -131,7 +131,8 @@ struct FrameDrawLists {
                                                     const glm::mat4& camera_view_proj,
                                                     const glm::mat4& shadow_cull_view_proj,
                                                     renderer::MotionHistory* opaque_motion = nullptr,
-                                                    renderer::LodSlots* lod_slots = nullptr);
+                                                    renderer::LodSlots* lod_slots = nullptr,
+                                                    bool pick_owners = false);
 
 // Draws the frame submits for its scene geometry (debug.stats, the editor's
 // Stats panel): one per batched opaque and shadow draw — instanced batches

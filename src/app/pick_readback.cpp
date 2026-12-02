@@ -35,6 +35,10 @@ bool PickReadback::add_to_graph(engine::rhi::RenderGraph& graph,
         if (!buf) return false;
         buffer_ = std::move(*buf);
     }
+    // The pick pipelines are created on the first pick; one that cannot be
+    // fails this pick, before anything is added to the graph.
+    if (!mesh.prepare_pick()) return false;
+    if (terrain != nullptr && !terrain->prepare_pick()) return false;
     pick_vp_ = r::pick_view_proj(view_proj, render_extent.width, render_extent.height, region);
     eye_ = eye;
     // The ids index the frame's instance list: keep its owners until the
@@ -43,8 +47,9 @@ bool PickReadback::add_to_graph(engine::rhi::RenderGraph& graph,
                   ? opaque.owners
                   : std::vector<r::PickOwner>(opaque.instances.size());
     const r::PickTargets targets = r::add_pick_targets(graph, extent_);
-    mesh.add_pick_to_graph(graph, targets, pick_vp_);
-    if (terrain != nullptr) terrain->add_pick_to_graph(graph, targets, pick_vp_);
+    // Prepared above: these cannot fail now.
+    (void)mesh.add_pick_to_graph(graph, targets, pick_vp_);
+    if (terrain != nullptr) (void)terrain->add_pick_to_graph(graph, targets, pick_vp_);
     r::add_pick_readback(graph, targets, buffer_.handle());
     ticket_ = query.ticket;
     return true;

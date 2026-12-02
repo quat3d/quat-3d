@@ -164,13 +164,26 @@ std::expected<void, core::Error> MeshPass::create_variants(rhi::PipelineCache& c
             if (!pipeline) return std::unexpected(pipeline.error());
             pipelines_.insert_or_assign(GBufferVariant{module, alpha, dithered},
                                         std::move(*pipeline));
-            auto pick = create_gbuffer_pipeline(cache, shader, material_layout_.handle(), alpha,
-                                                dithered, /*pick=*/true);
-            if (!pick) return std::unexpected(pick.error());
-            pick_pipelines_.insert_or_assign(GBufferVariant{module, alpha, dithered},
-                                             std::move(*pick));
         }
     }
+    return {};
+}
+
+std::expected<void, core::Error> MeshPass::prepare_pick() {
+    if (!pick_pipelines_.empty()) return {};
+    if (cache_ == nullptr || gbuffer_shader_ == nullptr) {
+        return std::unexpected(core::Error{"mesh pass: not created"});
+    }
+    std::map<GBufferVariant, rhi::ManagedPipeline> built;
+    for (const GBufferAlphaMode alpha : kAlphaModes) {
+        for (const bool dithered : {false, true}) {
+            auto pick = create_gbuffer_pipeline(*cache_, *gbuffer_shader_, material_layout_.handle(), alpha,
+                                                dithered, /*pick=*/true);
+            if (!pick) return std::unexpected(pick.error());
+            built.insert_or_assign(GBufferVariant{{}, alpha, dithered}, std::move(*pick));
+        }
+    }
+    pick_pipelines_ = std::move(built);
     return {};
 }
 
@@ -218,6 +231,8 @@ MeshPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (auto r = out.create_variants(cache, std::string{}, **shader); !r) {
         return std::unexpected(r.error());
     }
+    out.cache_ = &cache;
+    out.gbuffer_shader_ = *shader;
 
     // Authored material shaders: same layout, their own program (A6).
     const VkDescriptorSetLayout set_layout = out.material_layout_.handle();

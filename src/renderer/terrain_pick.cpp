@@ -9,9 +9,11 @@
 
 namespace engine::renderer {
 
-void TerrainPass::add_pick_to_graph(rhi::RenderGraph& graph, const PickTargets& t,
-                                    const glm::mat4& pick_vp) {
-    if (!pick_frame_.drawn || pick_pipeline_.handle() == VK_NULL_HANDLE) return;
+std::expected<void, core::Error> TerrainPass::add_pick_to_graph(rhi::RenderGraph& graph,
+                                                                const PickTargets& t,
+                                                                const glm::mat4& pick_vp) {
+    if (!pick_frame_.drawn) return {};
+    if (auto ok = prepare_pick(); !ok) return ok;
     terrain_detail::TerrainDrawPush base{};
     base.view_proj = TerrainCdlod::relative(pick_vp, pick_frame_.camera_pos);
     base.prev_view_proj = base.view_proj; // the pick writes no velocity
@@ -68,6 +70,7 @@ void TerrainPass::add_pick_to_graph(rhi::RenderGraph& graph, const PickTargets& 
             }
             vkCmdEndRendering(cmd);
         });
+    return {};
 }
 
 } // namespace engine::renderer

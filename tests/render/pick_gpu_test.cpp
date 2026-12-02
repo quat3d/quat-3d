@@ -119,8 +119,14 @@ protected:
     // Renders the GBuffer and the pick of `region`, returning the readback.
     void pick(quat::test::GpuContext& g, const Scene& s, const renderer::PickRegion& region,
               std::vector<renderer::PickTexel>& texels, renderer::InstancedDrawList& list) {
-        const std::vector<renderer::DrawItem> items = draw_items(s);
-        list = renderer::batch_draws(items);
+        pick_items(g, draw_items(s), ortho_view_proj(), region, texels, list);
+    }
+
+    // The same for any draw items and camera.
+    void pick_items(quat::test::GpuContext& g, const std::vector<renderer::DrawItem>& items,
+                    const glm::mat4& view_proj, const renderer::PickRegion& region,
+                    std::vector<renderer::PickTexel>& texels, renderer::InstancedDrawList& list) {
+        list = renderer::batch_draws(items, /*with_owners=*/true);
         auto mesh_pass = renderer::MeshPass::create(g.device, g.allocator, g.cache, g.transfer,
                                                     g.shader_dir);
         ASSERT_OK(mesh_pass);
@@ -131,13 +137,12 @@ protected:
             VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
         ASSERT_OK(readback);
 
-        const glm::mat4 view_proj = ortho_view_proj();
         pick_vp = renderer::pick_view_proj(view_proj, kExtent.width, kExtent.height, region);
         rhi::TransientImagePool pool(g.device, g.allocator);
         rhi::RenderGraph graph(pool);
         ASSERT_OK(mesh_pass->add_to_graph(graph, kExtent, view_proj, list));
         const renderer::PickTargets targets = renderer::add_pick_targets(graph, extent);
-        mesh_pass->add_pick_to_graph(graph, targets, pick_vp);
+        ASSERT_OK(mesh_pass->add_pick_to_graph(graph, targets, pick_vp));
         renderer::add_pick_readback(graph, targets, readback->handle());
         ASSERT_OK(graph.compile());
         ASSERT_OK(submit(g.device, graph));
@@ -209,6 +214,54 @@ TEST_F(GpuPick, ReportsTheInstanceThePointAndTheNormal) {
     ASSERT_EQ(texels.size(), 1U);
     EXPECT_EQ(texels[0].id, renderer::pick_id_none);
     EXPECT_FALSE(renderer::decode_pick_texel(texels[0], 0, 0, 1, 1, pick_vp, kEye).has_value());
+}
+
+// Kilometres from the origin (the vista and RTS worlds): the point is exact to
+// a centimetre at 60 m, where unprojecting the float depth through a float
+// inverse was off by decimetres.
+TEST_F(GpuPick, StaysExactFarFromTheOrigin) {
+    QUAT_REQUIRE_GPU(g);
+    auto s = make_scene(*g);
+    ASSERT_OK(s);
+    const glm::vec3 eye(4000.0F, 250.0F, -3000.0F);
+    const glm::vec3 centre(4030.0F, 210.0F, -3045.0F); // ~ 60 m away
+    glm::mat4 proj = glm::perspective(glm::radians(60.0F), 1.0F, 0.1F, 20000.0F);
+    proj[1][1] *= -1.0F;
+    const glm::mat4 view_proj = proj * glm::lookAt(eye, centre, glm::vec3(0.0F, 1.0F, 0.0F));
+    // A large cube (scaled 4x) facing the camera; pick a point on it.
+    renderer::DrawItem item{&s->cube, &s->solid,
+                            glm::translate(glm::mat4(1.0F), centre) * glm::scale(glm::mat4(1.0F), glm::vec3(4.0F))};
+    item.pick.object = 42;
+    const std::vector<renderer::DrawItem> items{item};
+    const renderer::PickRegion region = renderer::pick_pixel(0.5F, 0.5F, kExtent.width, kExtent.height);
+    std::vector<renderer::PickTexel> texels;
+    renderer::InstancedDrawList list;
+    pick_items(*g, items, view_proj, region, texels, list);
+    ASSERT_EQ(texels.size(), 1U);
+    const auto hit = renderer::decode_pick_texel(texels[0], 0, 0, 1, 1, pick_vp, eye);
+    ASSERT_TRUE(hit.has_value());
+    EXPECT_EQ(list.owners[hit->id - 1].object, 42U);
+    // The exact surface point along the pixel's ray: intersect the ray from
+    // the eye through the pixel centre with the cube (axis-aligned, half
+    // size 2) analytically, in double.
+    const glm::dmat4 inv = glm::inverse(glm::dmat4(pick_vp));
+    const glm::dvec4 far_h = inv * glm::dvec4(0.0, 0.0, 1.0, 1.0);
+    const glm::dvec3 origin(eye);
+    const glm::dvec3 dir = glm::normalize(glm::dvec3(far_h) / far_h.w - origin);
+    const glm::dvec3 lo = glm::dvec3(centre) - 2.0;
+    const glm::dvec3 hi = glm::dvec3(centre) + 2.0;
+    double t_enter = 0.0;
+    double t_exit = 1e30;
+    for (int a = 0; a < 3; ++a) {
+        const double t1 = (lo[a] - origin[a]) / dir[a];
+        const double t2 = (hi[a] - origin[a]) / dir[a];
+        t_enter = std::max(t_enter, std::min(t1, t2));
+        t_exit = std::min(t_exit, std::max(t1, t2));
+    }
+    ASSERT_LT(t_enter, t_exit) << "the ray misses the cube";
+    const glm::dvec3 expected = origin + dir * t_enter;
+    EXPECT_LT(glm::length(glm::dvec3(hit->point) - expected), 0.01) << "1 cm at 60 m, 5 km out";
+    EXPECT_NEAR(hit->distance, t_enter, 0.01);
 }
 
 TEST_F(GpuPick, ARectangleReportsEveryVisibleInstance) {

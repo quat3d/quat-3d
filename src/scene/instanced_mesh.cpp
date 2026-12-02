@@ -155,7 +155,7 @@ std::size_t append_instanced_draws(const entt::registry& registry,
     std::vector<int>    part_bucket; // per part of the current entity; -1 = not drawn here
     const Planes planes = frustum_planes(cull_view_proj);
     const bool with_motion = out.motion.size() == out.instances.size();
-    const bool with_owners = out.owners.size() == out.instances.size();
+    const bool with_owners = out.with_owners && out.owners.size() == out.instances.size();
 
     for (auto [e, transform, mesh, parts] :
          registry.view<const Transform, const InstancedMesh, const InstancedMeshParts>().each()) {
@@ -281,8 +281,8 @@ FrameDrawLists build_frame_draw_lists(const entt::registry& registry,
                                       const glm::mat4& camera_view_proj,
                                       const glm::mat4& shadow_cull_view_proj,
                                       renderer::MotionHistory* opaque_motion,
-                                      renderer::LodSlots* lod_slots) {
-    FrameDrawLists lists{renderer::batch_draws(opaque_items), renderer::batch_draws(shadow_items)};
+                                      renderer::LodSlots* lod_slots, bool pick_owners) {
+    FrameDrawLists lists{renderer::batch_draws(opaque_items, pick_owners), renderer::batch_draws(shadow_items)};
     append_instanced_draws(registry, shadow_cull_view_proj, InstancedPass::shadow, lists.shadow,
                            nullptr, lod_slots);
     append_instanced_draws(registry, camera_view_proj, InstancedPass::opaque, lists.opaque,

@@ -8,13 +8,28 @@
 namespace quat::app {
 
 void PickRequests::request(const engine::remote::PickRequest& request,
-                           engine::remote::PickReply reply) {
+                           engine::remote::PickReply reply, Clock::time_point now) {
     if (pending_.size() >= k_max_pending) {
         reply(std::unexpected(engine::core::Error{
             "too many render.pick requests in flight; wait for their replies"}));
         return;
     }
-    pending_.push_back(Pending{next_ticket_++, request, std::move(reply), false});
+    pending_.push_back(Pending{next_ticket_++, request, std::move(reply), false, now});
+}
+
+void PickRequests::expire(Clock::time_point now, bool drawing) {
+    for (auto it = pending_.begin(); it != pending_.end();) {
+        if (now - it->queued < k_deadline) {
+            ++it;
+            continue;
+        }
+        engine::remote::PickReply reply = std::move(it->reply);
+        it = pending_.erase(it);
+        reply(std::unexpected(engine::core::Error{
+            drawing ? "render.pick timed out: no frame answered it within 5 s (the renderer is stalled)"
+                    : "render.pick timed out: the view draws no frames (the window is minimised or "
+                      "hidden); restore it and pick again"}));
+    }
 }
 
 std::optional<PickQuery> PickRequests::next_query() {

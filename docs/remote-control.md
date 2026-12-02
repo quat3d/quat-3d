@@ -546,8 +546,14 @@ How it works (`engine/renderer/pick.hpp`, `pick_pass.hpp`):
 - **Scope:** on a frame with a pending pick, the opaque geometry is redrawn
   into a pick target covering only the picked pixel. The projection is the
   camera's, unjittered and cropped to that pixel (`pick_view_proj`). Each
-  program's pick entry point writes an R32 id and the surface normal; the
-  depth gives the point.
+  program's pick entry point writes an R32 id, the surface normal and the
+  eye-space depth (the clip position's `w`).
+- **Precision:** the point is placed on the pixel's ray at that eye-space
+  depth, in double precision on the CPU. Unprojecting a D32 depth through a
+  float inverse is off by decimetres far from the origin (0.4 m at 50 m with
+  the camera at (4000, 250, -3000)); this stays within a centimetre there.
+  An orthographic view, whose `w` is constant, unprojects the depth, which
+  is linear and exact there.
 - **Coverage matches the frame:** the pass reuses the GBuffer's programs,
   instances, GPU cull, levels of detail, alpha tests (hashed alpha included)
   and LOD crossfade.
@@ -557,8 +563,11 @@ How it works (`engine/renderer/pick.hpp`, `pick_pass.hpp`):
 - **Ids:** an id is an instance of the frame's instanced draw list. The list
   carries an owner per instance (`InstancedDrawList::owners`: the entity,
   and the placement of an `instanced_mesh`). The terrain has a reserved id.
-- **Cost:** frames without a pending pick add nothing. A pick frame adds
-  one 1x1 draw of the visible instances, and nothing waits on the GPU.
+- **Cost:** frames without a pending pick add nothing: no pass, and no owner
+  list (`batch_draws(…, with_owners)` records owners only on pick frames).
+  The pick pipelines are created on the first pick, so players that never
+  pick never build them. A pick frame adds one 1x1 draw of the visible
+  instances, and nothing waits on the GPU.
 - **Not pickable:** grass blades and the ocean surface (the pick goes
   through them), and translucent (blended) materials.
 - **Screenshot frames:** a frame rendered from a screenshot's own camera
@@ -569,6 +578,11 @@ How it works (`engine/renderer/pick.hpp`, `pick_pass.hpp`):
   selection. Only the point form is exposed over remote for now.
 - **Errors:** without a renderer, `render.pick` returns `unavailable`. At
   most 16 picks can wait at once; beyond that the call fails with `failed`.
+  A pick no frame answers within 5 s fails with `failed`, saying why: the
+  view draws no frames (window minimised or hidden), or the renderer is
+  stalled. A pick pipeline that cannot be created fails that pick.
+- **Not yet:** the `camera` parameter (picking through another camera) is
+  refused for now; picks use the view.
 
 ## Debugging methods (ROADMAP A5)
 

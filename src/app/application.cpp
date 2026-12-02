@@ -627,6 +627,7 @@ bool Application::run_frame() {
         // frame after restore would advance everything by the whole gap.
         frame_timer_.skip(SDL_GetTicksNS());
         run_unrendered_step();
+        remote_->expire_picks(/*drawing=*/false); // no frame will answer them
         return true;
     };
     if (pixel_extent.width == 0 || pixel_extent.height == 0) return skip_unrendered();
@@ -646,6 +647,7 @@ bool Application::run_frame() {
     if (const std::optional<PickAnswer> pick = renderer_.take_pick(slot)) {
         remote_->answer_pick(*pick); // and its render.pick readback
     }
+    remote_->expire_picks(/*drawing=*/true);
     switch (renderer_.acquire_and_begin()) {
     case FrameRenderer::Acquire::retry:
 #ifdef ENGINE_EDITOR

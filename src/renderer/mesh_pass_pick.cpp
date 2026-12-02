@@ -29,34 +29,33 @@ using mesh_pass_detail::k_push_stages;
 
 } // namespace
 
-void MeshPass::add_pick_to_graph(rhi::RenderGraph& graph, const PickTargets& t,
-                                 const glm::mat4& pick_vp) {
+std::expected<void, core::Error> MeshPass::add_pick_to_graph(rhi::RenderGraph& graph,
+                                                             const PickTargets& t,
+                                                             const glm::mat4& pick_vp) {
+    if (auto ok = prepare_pick(); !ok) return ok;
     pick_materials_.begin_frame();
-    // The pick twin of each frame draw: the built-in program's variant, or the
-    // authored material's pick program (null until it is built: that draw is
-    // skipped this time, as the GBuffer falls back to the built-in program).
+    // The pick twin of each frame draw: an authored material's own pick
+    // program when it is built, else the built-in program of the draw's alpha
+    // mode (opaque or alpha-tested). Every visible draw is drawn: a pick never
+    // passes through a surface the frame shows.
     struct PickDraw {
         const FrameDraw*            draw = nullptr;
         const rhi::ManagedPipeline* pipeline = nullptr;
         const rhi::ManagedPipeline* fade_pipeline = nullptr;
     };
+    const auto builtin = [this](GBufferAlphaMode alpha, bool dithered) -> const rhi::ManagedPipeline* {
+        const auto it = pick_pipelines_.find(GBufferVariant{{}, alpha, dithered});
+        return it != pick_pipelines_.end() ? &it->second : nullptr;
+    };
     std::vector<PickDraw> draws;
     draws.reserve(frame_draws_.size());
     for (const FrameDraw& fd : frame_draws_) {
-        PickDraw pd{&fd, nullptr, nullptr};
-        if (!fd.module.empty() && fd.pipeline != nullptr &&
-            fd.pipeline == materials_.find(fd.module)) {
-            pd.pipeline = pick_materials_.find(fd.module);
-            pd.fade_pipeline = fd.fade_pipeline != nullptr ? pd.pipeline : nullptr;
-        } else {
-            const auto solid = pick_pipelines_.find(GBufferVariant{{}, fd.alpha, false});
-            const auto fade = pick_pipelines_.find(GBufferVariant{{}, fd.alpha, true});
-            if (solid != pick_pipelines_.end()) pd.pipeline = &solid->second;
-            if (fd.fade_pipeline != nullptr && fade != pick_pipelines_.end()) {
-                pd.fade_pipeline = &fade->second;
-            }
-        }
-        if (pd.pipeline != nullptr) draws.push_back(pd);
+        const bool authored =
+            !fd.module.empty() && fd.pipeline != nullptr && fd.pipeline == materials_.find(fd.module);
+        const auto choice = mesh_pass_detail::choose_pick(
+            authored ? pick_materials_.find(fd.module) : nullptr, builtin(fd.alpha, false),
+            builtin(fd.alpha, true), fd.fade_pipeline != nullptr);
+        if (choice.solid != nullptr) draws.push_back(PickDraw{&fd, choice.solid, choice.fade});
     }
 
     GBufferPushConstants push = frame_push_;
@@ -130,6 +129,7 @@ void MeshPass::add_pick_to_graph(rhi::RenderGraph& graph, const PickTargets& t,
             }
             vkCmdEndRendering(cmd);
         });
+    return {};
 }
 
 } // namespace engine::renderer

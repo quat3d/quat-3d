@@ -781,6 +781,7 @@ void RemoteBridge::record_capture(VkCommandBuffer /*cmd*/, std::uint32_t /*frame
 void RemoteBridge::on_frame_complete(std::uint32_t /*frame_slot*/) {}
 std::optional<PickQuery> RemoteBridge::pick_query() { return std::nullopt; }
 void RemoteBridge::answer_pick(const PickAnswer& /*answer*/) {}
+void RemoteBridge::expire_picks(bool /*drawing*/) {}
 bool RemoteBridge::listening() const { return false; }
 std::uint16_t RemoteBridge::port() const { return 0; }
 std::size_t RemoteBridge::client_count() const { return 0; }
@@ -797,6 +798,10 @@ void RemoteBridge::on_frame_complete(std::uint32_t frame_slot) {
 std::optional<PickQuery> RemoteBridge::pick_query() { return impl_->picks.next_query(); }
 
 void RemoteBridge::answer_pick(const PickAnswer& answer) { impl_->picks.answer(answer); }
+
+void RemoteBridge::expire_picks(bool drawing) {
+    impl_->picks.expire(PickRequests::Clock::now(), drawing);
+}
 
 bool RemoteBridge::listening() const { return impl_->server.has_value(); }
 

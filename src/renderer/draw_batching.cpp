@@ -64,8 +64,9 @@ InstanceData make_instance_data(const glm::mat4& model) {
     return out;
 }
 
-InstancedDrawList batch_draws(std::span<const DrawItem> items) {
+InstancedDrawList batch_draws(std::span<const DrawItem> items, bool with_owners) {
     InstancedDrawList out;
+    out.with_owners = with_owners;
     std::vector<std::uint32_t> draw_of(items.size(), kDropped);
     std::unordered_map<BatchKey, std::uint32_t, BatchKeyHash> batch_of;
     batch_of.reserve(items.size());
@@ -96,7 +97,7 @@ InstancedDrawList batch_draws(std::span<const DrawItem> items) {
     // Pass 3: scatter the instance records (items keep their relative order).
     out.instances.resize(total);
     out.motion.resize(total);
-    out.owners.resize(total);
+    if (with_owners) out.owners.resize(total);
     std::vector<std::uint32_t> cursor(out.draws.size());
     for (std::size_t d = 0; d < out.draws.size(); ++d) cursor[d] = out.draws[d].first_instance;
     for (std::size_t i = 0; i < items.size(); ++i) {
@@ -104,16 +105,17 @@ InstancedDrawList batch_draws(std::span<const DrawItem> items) {
         const std::uint32_t slot = cursor[draw_of[i]]++;
         out.instances[slot] = make_instance_data(items[i].model);
         out.motion[slot] = motion_for(items[i]);
-        out.owners[slot] = items[i].pick;
+        if (with_owners) out.owners[slot] = items[i].pick;
     }
     return out;
 }
 
-InstancedDrawList unbatched_draws(std::span<const DrawItem> items) {
+InstancedDrawList unbatched_draws(std::span<const DrawItem> items, bool with_owners) {
     InstancedDrawList out;
+    out.with_owners = with_owners;
     out.instances.reserve(items.size());
     out.motion.reserve(items.size());
-    out.owners.reserve(items.size());
+    if (with_owners) out.owners.reserve(items.size());
     out.draws.reserve(items.size());
     for (const DrawItem& item : items) {
         if (item.mesh == nullptr) continue;
@@ -123,7 +125,7 @@ InstancedDrawList unbatched_draws(std::span<const DrawItem> items) {
         out.draws.push_back(d);
         out.instances.push_back(make_instance_data(item.model));
         out.motion.push_back(motion_for(item));
-        out.owners.push_back(item.pick);
+        if (with_owners) out.owners.push_back(item.pick);
     }
     return out;
 }

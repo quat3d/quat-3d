@@ -232,6 +232,6 @@ PickOut pick_main(VsOut input) {
     if (n.y < 0.0) n = -n;
     PickOut o;
     o.id = k_pick_terrain;
-    o.normal = float4(n, 1.0);
+    o.normal = float4(n, input.cur_clip.w);
     return o;
 }

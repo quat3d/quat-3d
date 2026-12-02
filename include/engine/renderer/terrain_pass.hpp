@@ -204,9 +204,15 @@ public:
     // frame's add_to_graph selected for the camera into `targets` (loading
     // them; after the mesh pick), through `pick_vp` (pick_view_proj of the
     // unjittered camera), as id pick_id_terrain. No-op when the terrain drew
-    // nothing this frame.
-    void add_pick_to_graph(rhi::RenderGraph& graph, const PickTargets& targets,
-                           const glm::mat4& pick_vp);
+    // nothing this frame. The pick pipeline is created on the first call;
+    // fails when it cannot be.
+    // Creates the pick pipelines if they are not yet (add_pick_to_graph does
+    // too): call before declaring a pick's targets, so a failure leaves the
+    // graph untouched.
+    [[nodiscard]] std::expected<void, core::Error> prepare_pick();
+    [[nodiscard]] std::expected<void, core::Error> add_pick_to_graph(rhi::RenderGraph& graph,
+                                                                     const PickTargets& targets,
+                                                                     const glm::mat4& pick_vp);
 
     // This frame's sun-shadow casters (R12): the patches add_to_graph
     // selected for the caster volume, at the camera's LOD (identical surfaces,
@@ -307,7 +313,9 @@ private:
                                      const glm::vec3& anchor, const glm::mat4* shadow_cull);
 
     rhi::ManagedPipeline   shadow_pipeline_;     // terrain_shadow.slang, depth only
-    rhi::ManagedPipeline   pick_pipeline_;       // terrain.slang pick_main (pick targets)
+    rhi::ManagedPipeline   pick_pipeline_;       // terrain.slang pick_main, created on the first pick
+    rhi::PipelineCache*      cache_ = nullptr;          // non-owning (ensure_pick_pipeline)
+    const rhi::LoadedShader* terrain_shader_ = nullptr; // cache-owned
     // What add_to_graph drew this frame, for add_pick_to_graph.
     struct PickFrame {
         bool      drawn = false;

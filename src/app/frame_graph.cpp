@@ -324,7 +324,7 @@ bool FrameRenderer::record(const FrameInputs& in) {
     lod_slots_.begin_frame();
     const engine::scene::FrameDrawLists batches = engine::scene::build_frame_draw_lists(
         *in.registry, fs.draws, fs.shadow_draws, cam.view_proj, fs.shadow_cull_view_proj,
-        &temporal_.motion(), &lod_slots_);
+        &temporal_.motion(), &lod_slots_, /*pick_owners=*/static_cast<bool>(in.pick));
     const engine::renderer::InstancedDrawList& shadow_batches = batches.shadow;
     const engine::renderer::InstancedDrawList& opaque_batches = batches.opaque;
     const engine::renderer::RenderSettings& settings = settings_;

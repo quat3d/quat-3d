@@ -131,13 +131,15 @@ struct InstancedDraw {
 // lies inside `instances`; ranges of different draws do not overlap.
 // `motion` is parallel to `instances` (same size and order) or empty, which
 // the GBuffer treats as "no previous-frame data" (camera-only velocity).
-// `owners` is parallel to `instances` too, or empty (nothing to report to the
-// pick pass); whoever appends instances keeps both in step.
+// `owners` is parallel to `instances` when `with_owners` (a render.pick is
+// pending this frame), else empty: the frames without a pick pay nothing for
+// it. Whoever appends instances keeps both in step.
 struct InstancedDrawList {
     std::vector<InstanceData>   instances;
     std::vector<InstanceMotion> motion;
     std::vector<InstancedDraw>  draws;
     std::vector<PickOwner>      owners;
+    bool                        with_owners = false;
 };
 
 // Groups `items` by (mesh, material) into instanced draws. Deterministic:
@@ -146,13 +148,14 @@ struct InstancedDrawList {
 // `skinned_vertices` or `prev_positions`) are never merged — each reads its
 // own per-vertex buffers — and stay single-instance draws at their position
 // in that order.
-// Items without a mesh are dropped.
-[[nodiscard]] InstancedDrawList batch_draws(std::span<const DrawItem> items);
+// Items without a mesh are dropped. `with_owners` also records each
+// instance's PickOwner (only on frames that pick).
+[[nodiscard]] InstancedDrawList batch_draws(std::span<const DrawItem> items, bool with_owners = false);
 
 // One single-instance draw per item, in the items' order (items without a mesh
 // are dropped). For order-dependent draws such as back-to-front sorted
 // transparent geometry, which must not be regrouped.
-[[nodiscard]] InstancedDrawList unbatched_draws(std::span<const DrawItem> items);
+[[nodiscard]] InstancedDrawList unbatched_draws(std::span<const DrawItem> items, bool with_owners = false);
 
 // True when the instance's transform mirrors (det < 0): its triangles wind
 // the other way on screen (InstanceData::normal[0].w carries sign(det)).

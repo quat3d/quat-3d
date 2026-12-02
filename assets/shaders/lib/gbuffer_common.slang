@@ -226,7 +226,7 @@ public PickOut gbuffer_pick(GBufferVsOut input, bool front_face) {
     if (!outside && (g_material.params.flags & MATERIAL_DOUBLE_SIDED) != 0) n = -n;
     PickOut o;
     o.id = input.instance_slot + 1u;
-    o.normal = float4(n, 1.0);
+    o.normal = float4(n, input.cur_clip.w);
     return o;
 }
 

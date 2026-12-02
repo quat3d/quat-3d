@@ -46,17 +46,49 @@ std::optional<PickHit> decode_pick_texel(const PickTexel& texel, std::uint32_t t
     if (texel.id == pick_id_none || !(texel.depth < 1.0F) || width == 0 || height == 0) {
         return std::nullopt;
     }
-    const glm::vec2 ndc{-1.0F + 2.0F * (static_cast<float>(tx) + 0.5F) / static_cast<float>(width),
-                        -1.0F + 2.0F * (static_cast<float>(ty) + 0.5F) / static_cast<float>(height)};
-    const glm::vec4 world = glm::inverse(pick_vp) * glm::vec4(ndc, texel.depth, 1.0F);
-    if (!(std::abs(world.w) > 0.0F)) return std::nullopt;
+    // Everything below runs in double: far from the origin (a kilometres-wide
+    // world) float unprojection is off by decimetres.
+    const glm::dmat4 vp(pick_vp);
+    const glm::dmat4 inv = glm::inverse(vp);
+    const glm::dvec2 ndc{-1.0 + 2.0 * (static_cast<double>(tx) + 0.5) / static_cast<double>(width),
+                         -1.0 + 2.0 * (static_cast<double>(ty) + 0.5) / static_cast<double>(height)};
+    const auto unproject = [&](double z) -> std::optional<glm::dvec3> {
+        const glm::dvec4 h = inv * glm::dvec4(ndc, z, 1.0);
+        if (!(std::abs(h.w) > 0.0)) return std::nullopt;
+        return glm::dvec3(h) / h.w;
+    };
+    // The pixel's ray: its points on the near and far planes.
+    const auto near_pt = unproject(0.0);
+    const auto far_pt = unproject(1.0);
+    if (!near_pt || !far_pt) return std::nullopt;
+    // Clip w along the ray (the projection's last row).
+    const auto clip_w = [&](const glm::dvec3& p) {
+        return vp[0][3] * p.x + vp[1][3] * p.y + vp[2][3] * p.z + vp[3][3];
+    };
+    const double w_near = clip_w(*near_pt);
+    const double w_far = clip_w(*far_pt);
+    const double eye_depth = static_cast<double>(texel.normal.w);
+    glm::dvec3 point;
+    if (std::abs(w_far - w_near) > 1e-9 * std::max(1.0, std::abs(w_far)) && std::isfinite(eye_depth) &&
+        eye_depth > 0.0) {
+        // Perspective: clip w is the eye-space depth the pick pass wrote
+        // (lib/pick.slang); it is affine along the ray.
+        const double s = (eye_depth - w_near) / (w_far - w_near);
+        point = *near_pt + s * (*far_pt - *near_pt);
+    } else {
+        // Orthographic (w constant): the depth target is linear and exact.
+        const auto p = unproject(static_cast<double>(texel.depth));
+        if (!p) return std::nullopt;
+        point = *p;
+    }
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) return std::nullopt;
     PickHit hit;
     hit.id = texel.id;
-    hit.point = glm::vec3(world) / world.w;
+    hit.point = glm::vec3(point);
     const glm::vec3 n(texel.normal);
     const float len = glm::length(n);
     hit.normal = std::isfinite(len) && len > 1e-6F ? n / len : glm::vec3(0.0F, 1.0F, 0.0F);
-    hit.distance = glm::length(hit.point - eye);
+    hit.distance = static_cast<float>(glm::length(point - glm::dvec3(eye)));
     return hit;
 }
 

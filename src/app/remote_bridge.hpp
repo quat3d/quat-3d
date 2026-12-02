@@ -234,6 +234,10 @@ public:
     // completed frame's answer.
     [[nodiscard]] std::optional<PickQuery> pick_query();
     void answer_pick(const PickAnswer& answer);
+    // Replies to render.pick requests past their deadline (PickRequests::
+    // expire). Once per main-loop iteration; `drawing` false on iterations
+    // that draw nothing (minimised window).
+    void expire_picks(bool drawing);
 
     // Simulation dt for this frame given the real frame time `real_dt`.
     [[nodiscard]] float advance_sim(float real_dt);

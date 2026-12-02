@@ -10,7 +10,9 @@
 // exactly the scene points the view's pixels do. It reuses the GBuffer's
 // programs, culled instances, levels of detail and alpha tests, so coverage
 // matches the frame. Each texel holds an id (pick ids below), the surface's
-// world normal and its depth; the readback (PickTexel) is decoded here.
+// world normal, its eye-space depth (clip w) and its depth; the readback
+// (PickTexel) is decoded here. The point is placed on the pixel's ray at the
+// eye-space depth in double precision, so it stays exact far from the origin.
 //
 // The region is a pixel for a point pick, or a rectangle (G21.1's
 // occlusion-aware box selection: distinct_pick_ids). It runs only on frames
@@ -63,7 +65,7 @@ struct PickRegion {
 // planes; see PickReadback).
 struct PickTexel {
     std::uint32_t id = pick_id_none;
-    glm::vec4     normal{0.0F};
+    glm::vec4     normal{0.0F}; // xyz world normal, w eye-space depth (clip w)
     float         depth = 1.0F; // [0, 1], 1 = far plane (nothing)
 };
 
@@ -76,7 +78,9 @@ struct PickHit {
 };
 
 // Decodes texel (tx, ty) of a region of `width` x `height`, rendered through
-// `pick_vp` (pick_view_proj): nullopt when nothing covers it.
+// `pick_vp` (pick_view_proj): nullopt when nothing covers it. A perspective
+// view places the point at the texel's eye-space depth along the pixel's ray
+// (double precision); an orthographic one unprojects the depth.
 [[nodiscard]] std::optional<PickHit> decode_pick_texel(const PickTexel& texel, std::uint32_t tx,
                                                        std::uint32_t ty, std::uint32_t width,
                                                        std::uint32_t height,

@@ -232,9 +232,16 @@ public:
     // and alpha tests) into `targets`, loading what they hold, through
     // `pick_vp` (pick_view_proj of the unjittered camera). Ids are the
     // instances' indices in that call's list + 1. Call after add_to_graph,
-    // in the same graph.
-    void add_pick_to_graph(rhi::RenderGraph& graph, const PickTargets& targets,
-                           const glm::mat4& pick_vp);
+    // in the same graph. The pick pipelines are created on the first call
+    // (frames and players that never pick do not pay for them); fails when
+    // they cannot be.
+    // Creates the pick pipelines if they are not yet (add_pick_to_graph does
+    // too): call before declaring a pick's targets, so a failure leaves the
+    // graph untouched.
+    [[nodiscard]] std::expected<void, core::Error> prepare_pick();
+    [[nodiscard]] std::expected<void, core::Error> add_pick_to_graph(rhi::RenderGraph& graph,
+                                                                     const PickTargets& targets,
+                                                                     const glm::mat4& pick_vp);
 
     // This frame's camera cull (tests and tools read its outputs back).
     [[nodiscard]] const InstanceCuller& culler() const { return culler_; }
@@ -279,8 +286,11 @@ private:
     rhi::DescriptorSetLayout       material_layout_;
     std::map<GBufferVariant, rhi::ManagedPipeline> pipelines_;
     MaterialPipelines              materials_; // authored material shaders, by name
-    // The pick pass's twins of both (add_pick_to_graph).
+    // The pick pass's twins of both (add_pick_to_graph); the built-in ones
+    // are created on the first pick (ensure_pick_pipelines).
     std::map<GBufferVariant, rhi::ManagedPipeline> pick_pipelines_;
+    rhi::PipelineCache*       cache_ = nullptr;          // non-owning
+    const rhi::LoadedShader*  gbuffer_shader_ = nullptr; // the built-in program (cache-owned)
     MaterialPipelines              pick_materials_;
 
     std::chrono::steady_clock::time_point epoch_{};
