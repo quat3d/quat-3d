@@ -13,6 +13,12 @@ vcpkg_from_github(
         ktxread-libtool.diff
         # quat-3d: fail instead of transcoding with corrupt BasisLZ codebooks.
         0007-check-basislz-decode.patch
+        # quat-3d (#361): basisu job_pool shutdown lost wakeup (deadlock in
+        # ktxTexture2_CompressBasisEx); backport of basis_universal 2c67126.
+        0008-basisu-job-pool-kill-flag-under-mutex.patch
+        # quat-3d (#361): fixed job counts for the UASTC RDO and ETC1S codebook
+        # splits, so the encoded bytes do not depend on the thread count.
+        0009-basisu-thread-count-independent-output.patch
 )
 # quat-3d overlay: also install and export the read-only library (KTX::ktx_read:
 # KTX2 parsing + Basis transcoding, no Basis/ASTC encoders) so the game does

@@ -83,6 +83,15 @@ entry="$(mktemp)"
   echo
   echo "[CI run]($run_url) · ref \`$ref\` · commit [\`$short\`]($SERVER/$GITHUB_REPOSITORY/commit/$sha)"
   echo
+  # Rows without an image, named up front: a dropped row is easy to miss in
+  # the table and reads like "no change" (#355). time-of-day-order is a check
+  # over rendered rows, not a scene.
+  missing="$(awk -F'\t' '$1 != "time-of-day-order" && $2 != "ok" && $2 !~ /^skipped/ { printf "%s`%s` (%s)", sep, $1, $2; sep = ", " }' \
+    "$OUT/results.tsv")"
+  if [ -n "$missing" ]; then
+    echo "**Not rendered:** $missing"
+    echo
+  fi
   # Look targets (scripts/ci-look-targets.sh): each scene's result, checks
   # passed and FLIP against its reference; every measured value is in the
   # run's looks.md.
@@ -92,7 +101,7 @@ entry="$(mktemp)"
   fi
   echo "| Scene | Result | Look | Image |"
   echo "|---|---|---|---|"
-  while IFS=$'\t' read -r name status seconds description; do
+  while IFS=$'\t' read -r name status seconds description _timeout; do
     if [ "$status" = "ok" ] && [ -f "$OUT/$name.png" ]; then
       img="<a href=\"$run_dir/$name.png\"><img src=\"$run_dir/$name.png\" width=\"320\" alt=\"$name\"></a>"
     else

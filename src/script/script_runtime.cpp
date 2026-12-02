@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <format>
+#include <string>
 #include <unordered_set>
 #include <utility>
 
@@ -15,6 +18,7 @@
 #include "engine/core/profile.hpp"
 #include "engine/physics/physics_world.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/scene/scene_changes.hpp"
 #include "engine/script/script_source.hpp"
 #include "runtime_impl.hpp"
 
@@ -283,9 +287,14 @@ void ScriptRuntime::Impl::apply_overrides(detail::Instance& inst, const scene::S
 
 void ScriptRuntime::Impl::fail_instance(detail::Instance& inst, const std::string& message) {
     inst.failed = true;
-    const entt::registry& r = session->ctx.scene->registry();
+    entt::registry& r = session->ctx.scene->registry();
     const std::string who = detail::describe_entity(r, inst.entity);
-    core::log(core::LogLevel::error, "script", "{} (entity {}) stopped: {}", inst.path, who, message);
+    const auto id = static_cast<std::uint32_t>(entt::to_integral(inst.entity));
+    // Tagged with the entity (debug.log {entity}, debug.trace), and reported
+    // as a script_error event pointing at this line (events.poll, #330).
+    const std::uint64_t seq = core::log_message(
+        core::LogLevel::error, "script", std::format("{} (entity {}) stopped: {}", inst.path, who, message), id);
+    if (scene::SceneChangeLog* log = scene::change_log(r)) log->note(core::EventKind::script_error, id, seq);
     set_error(inst.path, message);
 }
 

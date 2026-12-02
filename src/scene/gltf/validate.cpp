@@ -525,7 +525,7 @@ void collect_material_extras(simdjson::dom::object* extras, std::size_t index,
 
 std::expected<fastgltf::Asset, core::Error>
 parse_gltf(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir,
-           GltfExtras* extras) {
+           GltfExtras* extras, const std::filesystem::path& uri_root) {
     fastgltf::Parser parser(kParserExtensions);
     if (extras != nullptr) {
         extras->materials.clear();
@@ -538,6 +538,9 @@ parse_gltf(fastgltf::GltfDataBuffer& data, const std::filesystem::path& base_dir
                     std::string(fastgltf::getErrorMessage(parsed.error())));
     }
     fastgltf::Asset asset = std::move(parsed.get());
+    if (auto loaded = load_external_sources(asset, base_dir, uri_root); !loaded) {
+        return std::unexpected(loaded.error());
+    }
     if (auto decoded = decode_meshopt_buffers(asset); !decoded) {
         return std::unexpected(decoded.error());
     }

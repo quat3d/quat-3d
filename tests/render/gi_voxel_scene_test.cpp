@@ -1,0 +1,304 @@
+// R15.1: the tier-0 tracer's voxel scene end to end: rays leaving the
+// finest voxel level continue in the coarser ones, a static scene voxelises
+// once (duplicated draw keys included), a moved draw re-voxelises only its
+// region, the voxeliser's dispatch and conversion bounds hold for huge
+// meshes and far triangles, and the terrain beyond the voxels darkens the
+// lower hemisphere. Shared fixtures: gi_fixtures.hpp.
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <expected>
+#include <string>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <gtest/gtest.h>
+#include <vulkan/vulkan.h>
+
+#include "engine/rhi/gpu_allocator.hpp"
+#include "render/gi_fixtures.hpp"
+#include "support/expect_ok.hpp"
+
+namespace {
+
+using namespace quat::test::gi;
+
+// A closed hall larger than the finest level's voxel volume (walls and
+// roof only the coarser levels hold): the finest probes' rays continue into
+// the coarser voxels where they leave their own, so they find the walls
+// instead of the sky behind them, and the hall stays dark. Three levels, so
+// the coarsest probes cover the walls (a hit beyond every level's probes
+// takes the sky as its bounce).
+TEST(GpuGiProbeVolume, RaysLeavingTheFineVoxelsSeeTheCoarserLevels) {
+    QUAT_REQUIRE_GPU(g);
+    r::GiSettings gi = test_gi();
+    gi.cascades = 3;
+    const occ::Camera cam = occ::look_at({0.0F, 3.0F, 6.0F}, {0.0F, 0.0F, 0.0F});
+    // The walls and roof lie outside the finest voxel volume, inside the
+    // second one, 2 m thick (two of its voxels).
+    const r::VoxelVolume fine = r::voxel_volume_for(r::probe_grid_around(gi, cam.position));
+    const glm::vec3 fine_hi = fine.min_corner() + glm::vec3(fine.dims) * fine.voxel_size;
+    const float w = std::max(fine_hi.x, fine_hi.z) - cam.position.x + 2.0F; // half width
+    const float h = fine_hi.y + 1.0F;                                         // roof height
+    auto scene = make_scene(*g,
+                            {{{-60.0F, -1.0F, -60.0F}, {60.0F, 0.0F, 60.0F}, 0},
+                             {{-w - 2.0F, 0.0F, -w - 2.0F}, {-w, h, w + 2.0F}, 0},
+                             {{w, 0.0F, -w - 2.0F}, {w + 2.0F, h, w + 2.0F}, 0},
+                             {{-w, 0.0F, -w - 2.0F}, {w, h, -w}, 0},
+                             {{-w, 0.0F, w}, {w, h, w + 2.0F}, 0},
+                             {{-w - 2.0F, h, -w - 2.0F}, {w + 2.0F, h + 2.0F, w + 2.0F}, 0}},
+                            {glm::vec3(0.7F)}, cam);
+    ASSERT_OK(scene);
+    const r::VoxelVolume coarse = r::voxel_volume_for(r::probe_grid_around(gi, cam.position, nullptr, 1));
+    const glm::vec3 coarse_hi = coarse.min_corner() + glm::vec3(coarse.dims) * coarse.voxel_size;
+    ASSERT_LT(w + 2.0F, std::min(coarse_hi.x, coarse_hi.z) - cam.position.x);
+    ASSERT_LT(h + 2.0F, coarse_hi.y);
+    r::DirectionalLightParams light;
+    light.direction = {0.3F, 1.0F, 0.2F, 0.0F};
+    light.color = {1.0F, 1.0F, 1.0F, 3.0F};
+    light.ambient = {0.2F, 0.2F, 0.2F, 0.0F};
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    auto on = render(*g, *passes, *scene, light, gi, 16);
+    ASSERT_OK(on);
+    r::GiSettings off = gi;
+    off.enabled = false;
+    auto flat = render(*g, *passes, *scene, light, off, 1);
+    ASSERT_OK(flat);
+    // GI replaces the flat ambient's share: compare the indirect light
+    // with it (the sun lights the floor directly in both frames).
+    const glm::vec3 p(0.0F, 0.0F, 0.0F);
+    const glm::vec3 ambient = glm::vec3(0.7F) * glm::vec3(light.ambient);
+    const glm::vec3 direct = at(flat->last, cam, p) - ambient;
+    const float ratio = luminance(at(on->last, cam, p) - direct) / luminance(ambient);
+    RecordProperty("indirect_over_sky", std::to_string(ratio));
+    EXPECT_LT(ratio, 0.1F); // the closed hall sees no sky
+}
+
+TEST(GpuGiProbeVolume, AMovedDrawRevoxelisesOnlyItsRegion) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = room_camera();
+    auto scene = make_room(*g, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    const r::DirectionalLightParams light = room_sun();
+    // A static scene voxelises once.
+    ASSERT_OK(render(*g, *passes, *scene, light, test_gi(), 4));
+    EXPECT_EQ(passes->tracer->voxelisations(), 1U);
+    EXPECT_TRUE(passes->tracer->last_region().empty());
+    // The red wall moves: only the voxels around its old and new footprint
+    // are rebuilt.
+    scene->models[1] = glm::translate(glm::mat4(1.0F), glm::vec3(0.5F, 0.0F, 0.0F));
+    auto moved = render(*g, *passes, *scene, light, test_gi(), 16);
+    ASSERT_OK(moved);
+    EXPECT_EQ(passes->tracer->voxelisations(), 2U);
+    // The frames after the move rebuild nothing.
+    EXPECT_TRUE(passes->tracer->last_region().empty());
+    // A fresh tracer voxelising the moved scene from scratch lights it the
+    // same way.
+    auto fresh_passes = make_passes(*g);
+    ASSERT_OK(fresh_passes);
+    auto fresh = render(*g, *fresh_passes, *scene, light, test_gi(), 16);
+    ASSERT_OK(fresh);
+    for (const glm::vec3 p : {glm::vec3(-4.4F, 0.0F, 0.0F), glm::vec3(0.0F, 0.0F, -2.0F),
+                              glm::vec3(4.9F, 0.0F, 0.0F)}) {
+        const float a = luminance(at(moved->last, cam, p));
+        const float b = luminance(at(fresh->last, cam, p));
+        EXPECT_NEAR(a / b, 1.0F, 0.03F) << "at " << p.x << "," << p.z;
+    }
+}
+
+// Several draws can share a (mesh, material) key (InstancedMesh buckets
+// split by LOD bias, an entity draw beside an InstancedMesh): a static
+// scene with such duplicates still voxelises once.
+TEST(GpuGiProbeVolume, DuplicateDrawKeysDoNotRevoxeliseAStaticScene) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = room_camera();
+    auto scene = make_room(*g, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    // Two placements of the red wall's mesh, split into two draws.
+    std::vector<r::DrawItem> items = scene->draws();
+    items.push_back({&scene->meshes[1], &scene->materials[1],
+                     glm::translate(glm::mat4(1.0F), glm::vec3(2.0F, 0.0F, 0.0F))});
+    r::InstancedDrawList list = r::batch_draws(items);
+    std::size_t split = list.draws.size();
+    for (std::size_t i = 0; i < list.draws.size(); ++i) {
+        if (list.draws[i].mesh == &scene->meshes[1] && list.draws[i].instance_count == 2) split = i;
+    }
+    ASSERT_LT(split, list.draws.size());
+    r::InstancedDraw second = list.draws[split];
+    list.draws[split].instance_count = 1;
+    second.first_instance += 1;
+    second.instance_count = 1;
+    second.lod_bias = 1.0F;
+    list.draws.push_back(second);
+    r::GiSettings gi = test_gi();
+    for (int f = 0; f < 4; ++f) {
+        rhi::TransientImagePool pool(g->device, g->allocator);
+        rhi::RenderGraph graph(pool);
+        const r::ProbeCascade& grid = passes->probes.place(gi, cam.position);
+        r::VoxelSceneInputs in;
+        in.draws = &list;
+        ASSERT_OK(passes->tracer->prepare(graph, 0, grid, in));
+        ASSERT_OK(graph.compile());
+        ASSERT_OK(quat::test::submit_and_wait(g->device,
+                                              [&](VkCommandBuffer cmd) { graph.execute(cmd); }));
+    }
+    EXPECT_EQ(passes->tracer->voxelisations(), 1U);
+    EXPECT_TRUE(passes->tracer->last_region().empty());
+}
+
+// Bounds of the voxeliser's dispatch, with geometry only the tracer sees
+// (the GBuffer draws the floor alone): a mesh past 65535 x 64 triangles is
+// dispatched in chunks, so its last triangles (an 8 x 8 m ceiling over A)
+// are voxelised; a 5 m strip at the same height over B whose ends lie
+// 1e10 m away (beyond int range in voxels) is clamped before the int
+// conversion, so it voxelises where it crosses the volume. Both shade the
+// floor under them from the sky. (Lavapipe runs an oversized dispatch and
+// saturates the conversion: under the validation layer, as CI runs it, the
+// unsplit dispatch fails with VUID-vkCmdDispatch-groupCountX-00386.)
+TEST(GpuGiProbeVolume, HugeMeshesAndFarTrianglesVoxelise) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = occ::look_at({0.0F, 3.0F, 3.0F}, {0.0F, 0.0F, -3.5F});
+    auto visible = make_scene(*g, {{{-60.0F, -1.0F, -60.0F}, {60.0F, 0.0F, 60.0F}, 0}},
+                              {glm::vec3(0.5F)}, cam);
+    ASSERT_OK(visible);
+    const auto quad = [](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d) {
+        std::array<asset::Vertex, 4> v{};
+        const std::array<glm::vec3, 4> p{a, b, c, d};
+        for (std::size_t i = 0; i < 4; ++i) {
+            v[i].position = p[i];
+            v[i].normal = {0.0F, -1.0F, 0.0F};
+        }
+        return v;
+    };
+    // The ceiling over A: 65536 x 64 degenerate triangles, then the quad.
+    constexpr std::size_t degenerate = std::size_t{65536} * 64;
+    std::vector<std::uint32_t> indices(degenerate * 3, 0U);
+    for (const std::uint32_t i : {0U, 1U, 2U, 0U, 2U, 3U}) indices.push_back(i);
+    auto ceiling = quat::test::upload_mesh(
+        *g, quad({-4, 3, -4}, {4, 3, -4}, {4, 3, 4}, {-4, 3, 4}), indices);
+    ASSERT_OK(ceiling);
+    // The strip over B (z -10..-5), its ends 1e10 m away along x.
+    const std::array<std::uint32_t, 6> strip_indices{0, 1, 2, 0, 2, 3};
+    auto strip = quat::test::upload_mesh(
+        *g, quad({-1e10F, 3, -10}, {1e10F, 3, -10}, {1e10F, 3, -5}, {-1e10F, 3, -5}),
+        strip_indices);
+    ASSERT_OK(strip);
+    std::vector<r::DrawItem> items = visible->draws();
+    items.push_back({&*ceiling, &visible->materials[0], glm::mat4(1.0F)});
+    items.push_back({&*strip, &visible->materials[0], glm::mat4(1.0F)});
+    const r::InstancedDrawList voxel_draws = r::batch_draws(items);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    r::DirectionalLightParams light;
+    light.color = {1.0F, 1.0F, 1.0F, 0.0F};
+    light.ambient = {1.0F, 1.0F, 1.0F, 0.0F};
+    auto on = render(*g, *passes, *visible, light, test_gi(), 12, {}, &voxel_draws);
+    ASSERT_OK(on);
+    r::GiSettings off = test_gi();
+    off.enabled = false;
+    auto flat = render(*g, *passes, *visible, light, off, 1);
+    ASSERT_OK(flat);
+    const auto ratio = [&](const glm::vec3& p) {
+        return luminance(at(on->last, cam, p)) / luminance(at(flat->last, cam, p));
+    };
+    const float under_ceiling = ratio({0.0F, 0.0F, 0.0F});
+    const float under_strip = ratio({0.0F, 0.0F, -7.0F});
+    RecordProperty("under_ceiling", std::to_string(under_ceiling));
+    RecordProperty("under_strip", std::to_string(under_strip));
+    // The ceiling hides the sky within 53 degrees of the zenith (64 % of the
+    // cosine-weighted sky), the strip most of the sky along z.
+    EXPECT_LT(under_ceiling, 0.6F);
+    EXPECT_LT(under_strip, 0.75F);
+}
+
+TEST(GpuGiProbeVolume, DirtyRegionCoversOnlyTheMovedDraw) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = room_camera();
+    auto scene = make_room(*g, cam);
+    ASSERT_OK(scene);
+    auto passes = make_passes(*g);
+    ASSERT_OK(passes);
+    const r::DirectionalLightParams light = room_sun();
+    ASSERT_OK(render(*g, *passes, *scene, light, test_gi(), 2));
+    scene->models[1] = glm::translate(glm::mat4(1.0F), glm::vec3(0.5F, 0.0F, 0.0F));
+    ASSERT_OK(render(*g, *passes, *scene, light, test_gi(), 1));
+    const r::VoxelRegion region = passes->tracer->last_region();
+    const r::VoxelVolume& v = passes->tracer->volume();
+    ASSERT_FALSE(region.empty());
+    // It holds the wall's old and new footprint (x -6 .. -5.1)...
+    const r::VoxelRegion wall = r::region_of_box(v, {-6.0F, 0.0F, -6.0F}, {-5.1F, 4.0F, 6.0F}, 0);
+    EXPECT_TRUE(glm::all(glm::lessThanEqual(region.lo, wall.lo)));
+    EXPECT_TRUE(glm::all(glm::greaterThanEqual(region.hi, wall.hi)));
+    // ...and is a small part of the volume.
+    const glm::ivec3 size = region.size();
+    EXPECT_LT(size.x * size.y * size.z, v.voxel_count() / 10);
+}
+
+// A flat terrain tile far wider than the voxel volume (heights 0).
+struct FlatTile {
+    rhi::GpuImage          image;
+    rhi::ImageView         view;
+    r::TerrainHeightTile   tile;
+};
+
+std::expected<FlatTile, Error> make_flat_tile(quat::test::GpuContext& g, float size) {
+    constexpr std::uint32_t res = 64;
+    const std::vector<float> heights(res * res, 0.0F);
+    FlatTile t;
+    auto image = rhi::upload_device_image(g.allocator, g.transfer, heights.data(),
+                                          heights.size() * sizeof(float), {res, res},
+                                          VK_FORMAT_R32_SFLOAT);
+    if (!image) return std::unexpected(image.error());
+    t.image = std::move(*image);
+    auto view = rhi::create_image_view(g.device.handle(), t.image.handle(), VK_FORMAT_R32_SFLOAT);
+    if (!view) return std::unexpected(view.error());
+    t.view = std::move(*view);
+    t.tile.view = t.view.handle();
+    t.tile.origin_xz = glm::vec2(-0.5F * size);
+    t.tile.size_m = size;
+    t.tile.resolution = res;
+    return t;
+}
+
+// A wall standing on the terrain under a uniform sky: its lower hemisphere
+// sees the ground (albedo x sky), not sky, out to the horizon — inside the
+// voxel volume through the voxelised tile, beyond it through the far march.
+// Without the tile the ground under the wall's view is open sky.
+TEST(GpuGiProbeVolume, TerrainBeyondTheVoxelsDimsTheLowerHemisphere) {
+    QUAT_REQUIRE_GPU(g);
+    const occ::Camera cam = occ::look_at({-4.0F, 2.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
+    auto scene = make_scene(*g, {{{0.0F, 0.0F, -3.0F}, {0.4F, 3.0F, 3.0F}, 0}},
+                            {glm::vec3(0.5F)}, cam);
+    ASSERT_OK(scene);
+    auto tile = make_flat_tile(*g, 800.0F);
+    ASSERT_OK(tile);
+    r::DirectionalLightParams light;
+    light.color = {1.0F, 1.0F, 1.0F, 0.0F};
+    light.ambient = {1.0F, 1.0F, 1.0F, 0.0F};
+    const glm::vec3 p(0.0F, 1.0F, 0.0F); // the wall's -x face
+    float lum[2] = {0.0F, 0.0F};
+    for (int i = 0; i < 2; ++i) {
+        auto passes = make_passes(*g);
+        ASSERT_OK(passes);
+        const std::span<const r::TerrainHeightTile> terrain =
+            i == 1 ? std::span<const r::TerrainHeightTile>(&tile->tile, 1)
+                   : std::span<const r::TerrainHeightTile>{};
+        auto on = render(*g, *passes, *scene, light, test_gi(), 12, terrain);
+        ASSERT_OK(on);
+        lum[i] = luminance(at(on->last, cam, p));
+    }
+    // Sky all round: E / pi = 1. Over ground of albedo 0.28 lit by the
+    // sky: about 0.5 + 0.5 x 0.28 = 0.64 of it.
+    ASSERT_GT(lum[0], 0.0F);
+    EXPECT_LT(lum[1] / lum[0], 0.8F) << lum[1] << " vs " << lum[0];
+    EXPECT_GT(lum[1] / lum[0], 0.5F) << lum[1] << " vs " << lum[0];
+}
+
+} // namespace

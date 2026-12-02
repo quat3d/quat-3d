@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{
-    AtmosphereParams, CloudParams, Color, DofParams, EntityRef, FilmParams, GradingParams,
-    LodParams, MotionBlurParams, PrecipitationParams, SkySource, TonemapParams,
+    AtmosphereParams, CloudParams, Color, DofParams, EntityRef, FilmParams, GiParams,
+    GradingParams, LodParams, MotionBlurParams, PrecipitationParams, SkySource, TonemapParams,
 };
 
 /// The `fog` group: froxel volumetric fog (ROADMAP R13.3).
@@ -55,6 +55,7 @@ pub enum SettingsGroup {
     Ibl,
     Environment,
     Ssr,
+    Gi,
     Clouds,
     Fog,
     Atmosphere,
@@ -431,6 +432,9 @@ pub struct RenderSettingsSetParams {
     /// Screen-space reflections.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssr: Option<SsrParams>,
+    /// Global illumination: bounced diffuse light from a probe volume around the camera.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gi: Option<GiParams>,
     /// Volumetric clouds (same fields as `environment_set`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clouds: Option<CloudParams>,
@@ -481,6 +485,7 @@ impl RenderSettingsSetParams {
             && self.ibl.is_none()
             && self.environment.is_none()
             && self.ssr.is_none()
+            && self.gi.is_none()
             && self.clouds.is_none()
             && self.fog.is_none()
             && self.atmosphere.is_none()
@@ -643,6 +648,11 @@ mod tests {
         assert_eq!(serde_json::to_value(&p).unwrap(), request);
         let group: SettingsGroup = serde_json::from_value(json!("ssr")).unwrap();
         assert_eq!(group, SettingsGroup::Ssr);
+        let gi: RenderSettingsSetParams =
+            serde_json::from_value(json!({"gi": {"enabled": true, "intensity": 1.2}})).unwrap();
+        assert!(!gi.is_empty());
+        let group: SettingsGroup = serde_json::from_value(json!("gi")).unwrap();
+        assert_eq!(group, SettingsGroup::Gi);
         assert!(serde_json::from_value::<SsrParams>(json!({"quality": "ultra"})).is_err());
     }
 

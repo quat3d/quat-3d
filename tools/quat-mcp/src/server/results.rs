@@ -94,6 +94,15 @@ pub(super) fn batch_summary(commands: usize, result: &Value) -> Option<String> {
         let _ = write!(s, ", {skipped} not run (stop_on_error)");
     }
     s.push('.');
+    if result.get("atomic") == Some(&Value::Bool(true))
+        && result.get("applied") == Some(&Value::Bool(false))
+    {
+        s.push_str(" Atomic batch: nothing was applied");
+        if result.get("rolled_back") == Some(&Value::Bool(true)) {
+            s.push_str(" (the scene was restored)");
+        }
+        s.push('.');
+    }
     for (i, r) in failed.iter().take(5) {
         let err = r.get("error");
         let code = err
@@ -142,5 +151,24 @@ mod tests {
         let s = batch_summary(3, &bad).unwrap();
         assert!(s.starts_with("1 of 3 commands failed, 1 not run"));
         assert!(s.contains("command 1: invalid_params (-32602): primitive.shape: unknown"));
+    }
+
+    #[test]
+    fn batch_summary_says_when_an_atomic_batch_applied_nothing() {
+        let failed = json!({"atomic": true, "applied": false, "rolled_back": true,
+            "failed_command": 1, "results": [
+            {"ok": true, "applied": false},
+            {"ok": false, "error": {"code": -32602, "message": "primitive.roughnes: unknown"}}
+        ]});
+        let s = batch_summary(2, &failed).unwrap();
+        assert!(
+            s.starts_with(
+                "1 of 2 commands failed. Atomic batch: nothing was applied (the scene was restored)."
+            ),
+            "{s}"
+        );
+        let applied = json!({"atomic": true, "applied": true,
+            "results": [{"ok": true, "result": {"id": 1}}]});
+        assert!(batch_summary(1, &applied).is_none());
     }
 }

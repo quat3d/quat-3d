@@ -18,6 +18,10 @@ add_executable(engine_tests
     support/alloc_probe.cpp
     support/fbx_writer.cpp # ASCII FBX fixtures (#338)
     support/gpu_context.cpp
+    support/test_watchdog.cpp      # per-test watchdog (#361)
+    support/thread_dump_common.cpp # its thread dump (thread_dump.hpp)
+    support/thread_dump_posix.cpp  # one file per platform
+    support/thread_dump_windows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/game_boot.cpp
     ${PROJECT_SOURCE_DIR}/src/app/fly_camera_events.cpp # mouse-look routing (#235), SDL events only
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
@@ -38,6 +42,16 @@ target_link_libraries(engine_tests PRIVATE
 # references through it): engine_asset then links KTX::ktx instead of
 # KTX::ktx_read, see the root CMakeLists. The tests also call libktx directly.
 set_target_properties(engine_tests PROPERTIES QUAT_KTX_FULL ON)
+if(WIN32)
+    # The watchdog's thread dump walks stacks with dbghelp (#361). /DEBUG at
+    # link time only writes a PDB with the public symbols, so its stacks carry
+    # function names without compiling the Release objects with debug info;
+    # /OPT:REF,ICF keep the optimisations /DEBUG would otherwise turn off.
+    target_link_libraries(engine_tests PRIVATE dbghelp)
+    if(MSVC)
+        target_link_options(engine_tests PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+    endif()
+endif()
 target_include_directories(engine_tests SYSTEM PRIVATE
     $<TARGET_PROPERTY:KTX::ktx,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_definitions(engine_tests PRIVATE
@@ -196,6 +210,21 @@ if(Python3_Interpreter_FOUND)
     # look-target step runs them with QUAT_LOOKS_REQUIRE_DEPS=1).
     add_test(NAME look_targets
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/look_targets_test.py)
+    # Cook stamps record the quat-cook binary, so a model or terrain set cooked
+    # by another cooker build is cooked again (#376).
+    add_test(NAME fetch_polyhaven_stamps
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/fetch_polyhaven_test.py)
+    # The real-GPU runner's cost guard, argument rules and artifact choice
+    # (tools/modal/gpu_guard.py); no network, no Modal client.
+    add_test(NAME modal_gpu_guard
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_gpu_guard_test.py)
+    # The CI screenshot rows (scripts/screenshots/*.json, #369): every row
+    # file is valid and scripts/screenshot_rows.py selects as documented.
+    # Discovers every tests/scripts/screenshot_rows*_test.py, so a test
+    # file can be added or deleted without touching this list.
+    add_test(NAME screenshot_rows
+        COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/scripts
+                -p "screenshot_rows*_test.py")
 else()
     message(WARNING "check_capture_guards: no Python 3 interpreter; not registered")
 endif()
@@ -266,6 +295,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             COMMAND ${QUAT_BASH_FOR_TESTS} ${PROJECT_SOURCE_DIR}/tests/pack/package_licences_test.sh
                     ${PROJECT_SOURCE_DIR} ${CMAKE_BINARY_DIR} $<TARGET_FILE:quat-player-shipping>)
         set_tests_properties(package_licences PROPERTIES SKIP_RETURN_CODE 77)
+        # The changes job's classification (code, render, rust, macos) of a
+        # PR's files; bash 4 (mapfile), so Linux only. CI's changes job runs
+        # it too.
+        add_test(NAME ci_changes_self_test
+            COMMAND ${QUAT_BASH_FOR_TESTS} ${PROJECT_SOURCE_DIR}/scripts/ci-changes.sh --self-test)
     endif()
 endif()
 

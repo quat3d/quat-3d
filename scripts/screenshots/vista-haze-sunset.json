@@ -1,0 +1,20 @@
+{
+  "order": 2200,
+  "frames": 40,
+  "timeout": 600,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_SCENE": "assets/scenes/vista_haze.json",
+    "QUAT_TIME": "2026-06-21T21:05:00+02:00",
+    "QUAT_LATLON": "46.55,7.98",
+    "QUAT_TIME_SCALE": "0"
+  },
+  "caption": "Aerial perspective at sunset: warm haze toward the sun, layered ridges, cumulus above",
+  "notes": [
+    "R27.4: aerial perspective and height fog over a 40 km range from 2.8 km",
+    "up (assets/scenes/vista_haze.json; R27.1's vista scene replaces it), at",
+    "midday and at sunset (the Bernese Alps' latitude, June solstice). The",
+    "cumulus deck sits above the camera (3.8-5.8 km), so the ranges stay open",
+    "and the haze reads."
+  ]
+}

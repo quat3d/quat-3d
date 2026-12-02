@@ -1,0 +1,19 @@
+diff --git a/external/basisu/encoder/basisu_enc.cpp b/external/basisu/encoder/basisu_enc.cpp
+index 662d36e..fe30a2b 100644
+--- a/external/basisu/encoder/basisu_enc.cpp
++++ b/external/basisu/encoder/basisu_enc.cpp
+@@ -1534,7 +1534,13 @@ namespace basisu
+ 		debug_printf("job_pool::~job_pool\n");
+ 		
+ 		// Notify all workers that they need to die right now.
+-		m_kill_flag = true;
++		// Set the flag under the mutex: a worker that has just evaluated the
++		// wait predicate (false) but not yet blocked would otherwise miss the
++		// notify below and never wake, deadlocking the join.
++		{
++			std::lock_guard<std::mutex> lk(m_mutex);
++			m_kill_flag = true;
++		}
+ 		
+ 		m_has_work.notify_all();
+ 

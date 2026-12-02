@@ -127,8 +127,10 @@ void ScriptRuntime::Impl::invoke(detail::Instance& inst, const char* name, Args&
     if (fn.get_type() == sol::type::lua_nil) fn = inst.module.raw_get<sol::object>(name);
     if (fn.get_type() != sol::type::function) return;
     session->ctx.current_path = inst.path;
+    session->ctx.current_entity = inst.entity;
     auto ok = session->vm->call(fn, inst.self, std::forward<Args>(args)...);
     session->ctx.current_path.clear();
+    session->ctx.current_entity = entt::null;
     if (!ok) fail_instance(inst, std::string(name) + ": " + ok.error());
 }
 

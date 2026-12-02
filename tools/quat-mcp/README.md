@@ -196,6 +196,8 @@ Windows the command ends in `quat-mcp.exe`.
 | `engine_call` | any | Calls game-module methods (listed by `engine_methods`) and newer engine methods |
 | `scene_components` | `scene.components` | Component types and whether they can be added |
 | `scene_list` / `scene_get` | `scene.list` / `scene.get` | Find entities; read one in full |
+| `scene_query` | `scene.query` | Find entities by component set, field predicates (`and`/`or`/`not`) and position (`near`, `box`), sorted and paged |
+| `animation_pose` | `animation.pose` | A skinned model's current joint transforms (world or parent-relative) |
 | `scene_create` / `scene_update` | `scene.create` / `scene.update` | Create; rename / merge-update components |
 | `scene_remove_components` | `scene.remove_components` | Remove components |
 | `scene_destroy` / `scene_clear` | `scene.destroy` / `scene.clear` | Delete one subtree / everything |
@@ -229,7 +231,9 @@ Windows the command ends in `quat-mcp.exe`.
 | `sim_play` / `sim_stop` | `sim.*` | Enter / leave play mode |
 | `scene_save` / `scene_load` | `scene.save` / `scene.load` | Project-relative JSON scene files |
 | `nav_bake` | `nav.bake` | Bake the navmesh for NPC agents |
-| `debug_log` | `debug.log` | Engine log tail (levels, categories, Vulkan validation), incremental via a cursor |
+| `debug_log` | `debug.log` | Engine log tail (levels, categories, Vulkan validation, per-entity script output), incremental via a cursor |
+| `debug_trace` | `debug.trace` | One entity's timeline: script output and errors, component changes, behaviour-tree status, contacts |
+| `debug_last_crash` | — (reads `<project>/logs/crashes/`) | The last engine crash: signal or exception, faulting stack, build and last log lines; works while the engine is down |
 | `debug_stats` | `debug.stats` | Frame times, draws, entities, physics bodies, nav agents, memory, clock, log error counts |
 | `debug_pause` / `debug_resume` | `debug.pause` / `debug.resume` | Freeze / resume the simulation (rendering continues) |
 | `debug_step` | `debug.step` | Advance N simulation frames of a fixed dt, reply when done |
@@ -249,7 +253,8 @@ Windows the command ends in `quat-mcp.exe`.
 | `physics_apply` | `physics.apply` | Impulse, force, angular impulse or torque on a dynamic body, optionally at a point |
 | `physics_get_gravity` / `physics_set_gravity` | `physics.get_gravity` / `physics.set_gravity` | The scene's one gravity setting (bodies + characters, saved with the scene) |
 | `physics_raycast_all` / `physics_overlap` / `physics_shape_cast` | `physics.raycast_all` / `.overlap` / `.shape_cast` | Every hit along a ray, bodies a sphere / box / capsule overlaps, a swept shape's hits — with layer masks |
-| `events_poll` | `events.poll` | Contact and trigger events (who hit whom, where, how hard), incremental via a cursor |
+| `events_poll` | `events.poll` | Contact and trigger events (who hit whom, where, how hard), scene changes, script errors, play / pause and behaviour-tree status, incremental via a cursor |
+| `physics_contacts` | `physics.contacts` | What an entity touches right now (bodies and trigger volumes) |
 | `character_move` | `character.move` | Walk a character controller at a velocity or to a point, jump |
 | `weather_get` / `weather_set` | `weather.get` / `weather.set` | The scene's weather: wind, cloud cover, rain / snow, wetness, snow cover, temperature; wind velocity at points |
 | `script_list` / `script_get` | `script.list` / `script.get` | Lua scripts with their status (errors with file:line); read one |
@@ -263,6 +268,9 @@ Windows the command ends in `quat-mcp.exe`.
 | `shader_delete` | `shader.delete` | Delete a material shader; entities using it fall back to the built-in |
 | `project_info` | `project.info` | The open game project (`game.json`), its executable name and the host target |
 | `project_build` / `project_build_status` | `project.build` / `project.build_status` | Package the game for the host OS in the background; poll progress, log tail and the archive path |
+| `project_set` | `project.set` | Edit `game.json` (a validated merge patch) |
+| `input_define` / `input_remove` | `input.define` / `input.remove` | Author the project's action map (`assets/input/actions.json`) |
+| `asset_read_text` / `asset_write_text` | `asset.read_text` / `asset.write_text` | Read / write data files under `assets/data/` |
 
 Tool descriptions spell out units and conventions (metres, Y up, Euler degrees
 in YXZ order, `"#rrggbb"` sRGB colours for primitives and linear `[r,g,b]` for

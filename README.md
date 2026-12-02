@@ -93,6 +93,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   sky below their horizon
 - Screen-space reflections traced through the depth pyramid, accumulated over
   frames, falling back to the environment where they miss
+- Global illumination (tier 0, runs on every GPU including Macs): a probe
+  volume that follows the camera, traced through a voxel copy of the scene in
+  compute, bounces sunlight and sky light — colour bleeding, darker interiors.
+  Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes
   (auto, native, quality, balanced, performance), set like every other render
@@ -500,6 +504,8 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NO_VSYNC=1` | Disable vsync |
 | `QUAT_NO_MUTABLE_SWAPCHAIN=1` | Act as a driver without `VK_KHR_swapchain_mutable_format`: the editor UI composites through a scratch image and a copy instead of a UNORM view of the swapchain (same pixels; for checking that fallback, which MoltenVK older than 1.4.3 always uses) |
 | `QUAT_NO_AUDIO=1` | Mute: run audio without opening a playback device |
+| `QUAT_CRASH_DIR=<dir>` | Write crash reports here instead of `<project>/logs/crashes/` (quat-mcp's `debug_last_crash` reads them) |
+| `QUAT_NO_CRASH_HANDLER=1` | Install no crash handler (leave crashes to a debugger) |
 | `QUAT_NON_FINITE_CHECK=1` | Count NaN/Inf values the bloom / TAA guards replace and log them per frame (always on in debug builds) |
 | `QUAT_MAX_FRAMES=<n>` + `QUAT_SCREENSHOT=<file.ppm>` | Render n frames, save the last one, exit (headless checks). Frames then advance by a fixed 1/60 s, so the capture is the same on every machine |
 | `QUAT_FIXED_DT=<seconds>` | Advance every frame by this fixed time instead of the measured one (`0`: measured, also in `QUAT_MAX_FRAMES` runs). CI's captures use 1/15 s |

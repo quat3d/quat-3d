@@ -1,0 +1,16 @@
+{
+  "order": 2800,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_GAME_CAMERA": "1",
+    "QUAT_SCENE": "assets/scenes/rain_porch.json"
+  },
+  "caption": "Rain (R13.2): streaks, splashes and rippling puddles on the path; the roofed porch stays dry (rain-occlusion map)",
+  "notes": [
+    "Precipitation (R13.2), third-person camera behind a capsule character.",
+    "storm-lightning forces a strike on its last frame (QUAT_STRIKE=<frame>:<seed>)",
+    "so the capture shows the bolt and its flash."
+  ]
+}

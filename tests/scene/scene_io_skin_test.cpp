@@ -109,7 +109,8 @@ TEST(GpuSceneIo, InstancedSkinnedMeshKeepsEachNodesSkin) {
 
     const auto file = dir / "scene.json";
     ASSERT_OK(s::save_scene(scene, file));
-    ASSERT_OK(s::load_scene(scene, file, g->allocator, g->transfer, assets));
+    ASSERT_OK(s::load_scene(scene, file, g->allocator, g->transfer, assets,
+                            {.project_root = file.parent_path()}));
 
     const auto after = skins_by_name(scene);
     ASSERT_EQ(after.size(), 2U);

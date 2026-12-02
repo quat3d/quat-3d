@@ -84,8 +84,8 @@ chain on separate workers; it does not reorder it.
   two master runs; key scenes tightened by hand (#321).
   - [ ] **S10.4 — The last capture flags.** Once #285 (`--red-excess`) and
     #292 (`--standing-water`) land, turn their flags and mountain-forest's
-    snow-cap flag into target regions and relations, retire
-    `CAPTURE_CHECKS` in `ci-screenshots.sh`, and bless `gi-room` from a
+    snow-cap flag into target regions and relations, retire the rows'
+    `checks` (`scripts/screenshots/<scene>.json`, #369), and bless `gi-room` from a
     good run with hand-set `chroma` / `p5_luma` invariants so a re-bless
     cannot drift into the washed-out look.
 
@@ -445,10 +445,21 @@ JSON-RPC over loopback TCP to the engine.
     would like them to be better")*: Nubis-style (Schneider 2015 / 2017)
     weather-driven coverage and type, Perlin-Worley base + curl-distorted
     Worley detail baked by compute, a cirrus layer; Hillaire 2016's
-    energy-conserving lighting with Wrenninge's multiple-scattering octaves,
+    energy-conserving lighting with two-stream multiple scattering (R13.4.11;
+    Wrenninge's octaves before it, now only the shadow map's softening),
     sun and moon (R22.1 SkyState) through the transmittance LUT; quarter
     resolution with temporal reprojection; cloud shadows and aerial
     perspective from the same model; the IBL probe bakes the same clouds.
+    - [x] **R13.4.11 Clouds v2 look pass** (#157, #212, #223, #246, #310,
+      #341, #343): 16-bit noise (the #223 streaks); per-type height
+      gradients, erosion in shape units and Nubis's in-scatter probability
+      (Schneider 2015 / 2017); precipitation sets a cover floor, deepens and
+      darkens the deck, and the air under the layer is in its shadow (#246);
+      light-march samples at independent golden-ratio offsets (the #310
+      specks); two-stream multiple scattering, both streams inside the
+      cloud (Stephens, AT622 sec. 15), so thick decks are grey, night clouds
+      lit and cumulus white on top and grey below (#341, #343); capture
+      checks on the overcast deck and the night sky.
 - [ ] **R14 — Foliage.** Main + detail wind bending, two-sided foliage shading
   model ID in the GBuffer, hashed alpha (coverage-preserving mips: R12.11), GPU
   instance cull + LOD cross-fade (with R9.4), octahedral impostors, GPU
@@ -469,6 +480,23 @@ JSON-RPC over loopback TCP to the engine.
   interface with pluggable tracers: probe volume (tier 0), compute SDF tracer
   à la AMD Brixelizer GI (tier 1, runs on macOS), `VK_KHR_ray_query` tracer +
   denoiser on RT GPUs (tier 2), ReSTIR / path tracing long-term. Needs R12.
+  - [x] **R15.1 Tier 0: probe volume + voxel tracer.** The tracer-agnostic
+    radiance-cache interface (`RadianceTracer`, Slang `IRadianceCache`), a
+    DDGI probe volume (camera-centred, scrolling, up to 3 cascades,
+    relocation and classification, amortised updates) and the tier-0 voxel
+    tracer (compute voxelisation of meshes, instances, skinned meshes and
+    terrain tiles; 3D-DDA through the voxel cascade; terrain march beyond).
+    GI replaces the IBL / flat diffuse irradiance and normalises the
+    environment's specular; `gi` render settings + MCP; `gi-room` CI scene.
+    Off by default.
+  - [ ] **R15.2 Tier-0 follow-ups.** Toroidal voxel-volume scrolling (only
+    the entering slab re-voxelises; #344). Terrain albedo from the material
+    layers (today a constant). GI for transparents, particles, fog and the
+    ocean (they read the IBL irradiance, and their environment specular is
+    not normalised). Cloud shadows on the sun at ray hits. A sky-visibility
+    estimate for ray hits beyond every cascade level's probes (their bounce
+    is the open sky today). Real-GPU timings (desktop, Apple silicon) and
+    any budget work they call for.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*

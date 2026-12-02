@@ -36,7 +36,8 @@
 # render: a code path renders unless it is on the short list below of things
 # the CI scenes cannot reach (scripts/ci-screenshots.sh runs `game` with no
 # remote endpoint, network session, audio or game project). Unknown paths
-# render, so a new directory is covered until someone lists it here.
+# render, so a new directory is covered until someone lists it here. Any
+# edit to ci.yml renders.
 #
 # rust: tools/quat-mcp/**, the engine's remote protocol (src/remote/**,
 # include/engine/remote/**), the files quat-mcp's build and tests read from
@@ -83,9 +84,12 @@ is_render() {
         scripts/ci-changes.sh|scripts/ci-sccache-stats.sh) return 0 ;;
         scripts/ci-screenshots.sh|scripts/ci-publish-screenshots.sh) return 0 ;;
         scripts/ci-screenshots-merge.sh|scripts/ci-look-targets.sh) return 0 ;;
-        # Look targets (S10): the checker and the targets the captures meet.
+        # Look targets (S10): the checker and the targets the captures meet,
+        # and its tests and their data, whose metric tests run with their
+        # dependencies only in linux-screenshots (scripts/ci-look-targets.sh).
         scripts/look_*.py|scripts/requirements-looks.*|tests/looks/*) return 0 ;;
         tests/scripts/look_targets_test.py|tests/scripts/data/*) return 0 ;;
+        scripts/screenshots/*|scripts/screenshot_rows.py) return 0 ;;
         scripts/check_capture.py|scripts/compare_ppm.py|scripts/ppm_to_png.py) return 0 ;;
         scripts/fetch-polyhaven.py|scripts/fetch-hdri.sh|scripts/editor-screenshots.sh) return 0 ;;
         # Not reachable from a capture: other workflows and repository
@@ -95,7 +99,9 @@ is_render() {
         # the docs that count as code (read by quat-mcp and an SDK check),
         # scripts no capture runs and CMake's test-time check scripts.
         .github/*|.claude-plugin/*) return 1 ;;
-        tools/quat-mcp/*|tools/quat-pack/*) return 1 ;;
+        # quat-mcp, the packager and the real-GPU test runner (Modal); the
+        # cooker and the asset generator still render (they make the assets).
+        tools/quat-mcp/*|tools/quat-pack/*|tools/modal/*) return 1 ;;
         src/remote/*|include/engine/remote/*) return 1 ;;
         src/net/*|include/engine/net/*) return 1 ;;
         src/audio/*|include/engine/audio/*) return 1 ;;
@@ -188,6 +194,14 @@ if [ "${1:-}" = --self-test ]; then
     check is_render 0 scripts/look_targets.py
     check is_render 0 scripts/ci-look-targets.sh
     check is_render 1 tests/scripts/check_capture_test.py
+    check is_render 0 tests/scripts/look_targets_test.py
+    check is_render 0 tests/scripts/data/night.ppm
+    check is_render 1 tests/scripts/screenshot_rows_test.py
+    check is_render 1 tests/scripts/modal_gpu_guard_test.py
+    check is_render 1 tools/modal/gpu_tests.py
+    check is_render 1 tools/modal/gpu_guard.py
+    check is_render 1 scripts/pack-gpu-tests.sh
+    check is_render 0 tools/asset-gen/main.cpp
     check is_render 0 src/terrain/erosion.cpp
     check is_render 0 src/cook/texture_cook.cpp
     check is_render 0 src/editor/inspector.cpp
@@ -201,6 +215,8 @@ if [ "${1:-}" = --self-test ]; then
     check is_render 0 tools/quat-cook/main.cpp
     check is_render 0 scripts/ci-screenshots.sh
     check is_render 0 scripts/ci-screenshots-merge.sh
+    check is_render 0 scripts/screenshots/showcase.json
+    check is_render 0 scripts/screenshot_rows.py
     check is_render 1 scripts/ci-linux-tests.sh
     check is_render 0 scripts/check_capture.py
     check is_render 0 scripts/editor-screenshots.sh
@@ -296,6 +312,9 @@ if [ "${1:-}" = --self-test ]; then
     expect "code=true render=false rust=false macos=false " "the ci:full label workflow" .github/workflows/ci-full-label.yml scripts/ci-full-rerun.sh
     expect "code=true render=false rust=true macos=false " "scripting reference" docs/scripting.md
     expect "code=true render=false rust=true macos=false " "plugin skill only" tools/quat-mcp/plugin/skills/design-npc/SKILL.md
+    expect "code=true render=false rust=false macos=true " "real-GPU runner (#387 without ci.yml; a CMakeLists is macOS)" tools/modal/gpu_tests.py tools/modal/gpu_guard.py tests/scripts/modal_gpu_guard_test.py scripts/pack-gpu-tests.sh tests/CMakeLists.txt docs/DEVELOPMENT.md
+    expect "code=true render=true rust=true macos=true " "any ci.yml edit" .github/workflows/ci.yml
+    expect "code=true render=true rust=false macos=false " "a scene" assets/scenes/gi_room.json
     mapfile -t capped < <(seq 3000 | sed 's/$/.md/')
     expect "code=true render=true rust=true macos=true " "capped list" "${capped[@]}"
     [ "$fail" = 0 ] && echo "ci-changes self-test: ok" >&2

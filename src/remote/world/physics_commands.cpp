@@ -108,9 +108,11 @@ constexpr std::array<core::EventKind, core::k_event_kind_count> k_event_kinds = 
     core::EventKind::entity_created,    core::EventKind::entity_destroyed,
     core::EventKind::component_changed, core::EventKind::scene_changed,
     core::EventKind::scene_loaded,      core::EventKind::selection_changed,
-    core::EventKind::script_changed,    core::EventKind::shader_changed};
-static_assert(static_cast<std::size_t>(core::EventKind::shader_changed) + 1 ==
-              core::k_event_kind_count);
+    core::EventKind::script_changed,    core::EventKind::shader_changed,
+    core::EventKind::script_error,      core::EventKind::play_started,
+    core::EventKind::play_stopped,      core::EventKind::sim_paused,
+    core::EventKind::sim_resumed,       core::EventKind::bt_status};
+static_assert(static_cast<std::size_t>(core::EventKind::bt_status) + 1 == core::k_event_kind_count);
 
 // Codec names of the components a component_changed event names.
 [[nodiscard]] Json component_names_json(std::uint64_t bits) {
@@ -128,7 +130,9 @@ static_assert(static_cast<std::size_t>(core::EventKind::shader_changed) + 1 ==
     return id;
 }
 
-[[nodiscard]] Json event_json(const entt::registry& r, const core::Event& e) {
+} // namespace
+
+Json event_json(const entt::registry& r, const core::Event& e) {
     Json out{{"seq", e.seq},
              {"kind", std::string(core::to_string(e.kind))},
              {"time_s", e.time_s},
@@ -152,8 +156,16 @@ static_assert(static_cast<std::size_t>(core::EventKind::shader_changed) + 1 ==
         out["components"] = component_names_json(e.components);
     }
     if (e.kind == core::EventKind::scene_changed) out["count"] = e.components;
+    // The debug.log line that says why the script stopped.
+    if (e.kind == core::EventKind::script_error) out["log_seq"] = e.components;
+    if (e.kind == core::EventKind::bt_status) {
+        static constexpr const char* k_status[] = {"success", "failure", "running"};
+        out["status"] = e.components < 3 ? k_status[e.components] : "unknown";
+    }
     return out;
 }
+
+namespace {
 
 [[nodiscard]] std::string run_hex(std::uint64_t id) {
     static constexpr char k_digits[] = "0123456789abcdef";
@@ -419,9 +431,10 @@ void register_physics_commands(RpcServer& server, const ContextPtr& ctx) {
                       "Engine events after a cursor: {stream?=physics|scene, since?=0, max?=200, "
                       "kinds?:[physics: contact_added|contact_removed|trigger_enter|trigger_exit; "
                       "scene: entity_created|entity_destroyed|component_changed|scene_changed|"
-                      "scene_loaded|selection_changed|script_changed|shader_changed], entity?} -> "
+                      "scene_loaded|selection_changed|script_changed|shader_changed|script_error|"
+                      "play_started|play_stopped|sim_paused|sim_resumed|bt_status], entity?} -> "
                       "{events:[{seq, kind, time_s, entity_a, entity_b, point?, normal?, impulse?, "
-                      "components?, count?}], cursor, more, dropped, oldest_seq, last_seq, "
+                      "components?, count?, log_seq?, status?}], cursor, more, dropped, oldest_seq, last_seq, "
                       "capacity, stream, run}.",
                       [ctx](const Json& p) { return events_poll(*ctx, p); });
 }

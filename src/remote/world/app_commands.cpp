@@ -205,10 +205,11 @@ RpcResult load_scene(Context& ctx, const Json& params) {
     }
     if (!ctx.services.load_scene) return unavailable("scene loading");
     if (auto ok = require_stopped(ctx); !ok) return std::unexpected(ok.error());
-    if (auto ok = ctx.services.load_scene(*path); !ok) {
-        return rpc_fail(rpc_code::failed, "load failed: " + ok.error().message);
-    }
-    return Json{{"path", relative}};
+    auto loaded = ctx.services.load_scene(*path);
+    if (!loaded) return rpc_fail(rpc_code::failed, "load failed: " + loaded.error().message);
+    Json out{{"path", relative}};
+    if (!loaded->empty()) out["warnings"] = *loaded;
+    return out;
 }
 
 RpcResult nav_bake(Context& ctx, const Json& params) {

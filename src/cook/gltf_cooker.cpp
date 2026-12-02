@@ -303,7 +303,8 @@ std::expected<CookStats, core::Error> cook_gltf(const fs::path& input, const fs:
     // The runtime's own parse: extensions, EXT_meshopt_compression decoding
     // and validate_asset() (buffer / accessor ranges, references, hierarchy).
     CookedExtras extras;
-    auto parsed = gltf::parse_gltf(data.get(), input.parent_path(), &extras.source);
+    auto parsed =
+        gltf::parse_gltf(data.get(), input.parent_path(), &extras.source, options.asset_root);
     if (!parsed) return fail(parsed.error().message);
     fastgltf::Asset asset = std::move(*parsed);
 

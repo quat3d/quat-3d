@@ -129,3 +129,23 @@ TEST(WeatherSystem, StepsTheSceneSingleton) {
 }
 
 } // namespace
+
+// #246: precipitation falls from cloud. Dry weather needs none; light rates
+// a broken sky; moderate to heavy rates an overcast one; continuous and
+// monotonic in between (no pop as a shower builds).
+TEST(WeatherState, PrecipitationSetsACloudCoverFloor) {
+    namespace ws = engine::weather;
+    EXPECT_EQ(ws::precipitation_cover_floor(0.0F), 0.0F);
+    EXPECT_NEAR(ws::precipitation_cover_floor(0.15F), 0.6F, 1e-6F);
+    EXPECT_NEAR(ws::precipitation_cover_floor(0.6F), 1.0F, 1e-6F);
+    EXPECT_NEAR(ws::precipitation_cover_floor(1.0F), 1.0F, 1e-6F);
+    EXPECT_EQ(ws::precipitation_cover_floor(std::numeric_limits<float>::quiet_NaN()), 0.0F);
+    EXPECT_EQ(ws::precipitation_cover_floor(-1.0F), 0.0F);
+    float prev = 0.0F;
+    for (int i = 1; i <= 1000; ++i) {
+        const float f = ws::precipitation_cover_floor(static_cast<float>(i) / 1000.0F);
+        EXPECT_GE(f, prev) << i;
+        EXPECT_LT(f - prev, 0.01F) << "a jump at " << i;
+        prev = f;
+    }
+}
