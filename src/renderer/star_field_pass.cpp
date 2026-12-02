@@ -46,6 +46,24 @@ struct StarFrameGpu {
 };
 static_assert(sizeof(StarFrameGpu) == 192, "must match star_field.slang StarFrame");
 
+// The resources star_field.slang declares, bound by name (their slots come
+// from the shader's reflection, CLAUDE.md); `Slot` indexes slots_.
+enum Slot : std::size_t {
+    s_frame, s_stars, s_visible, s_tile_counts, s_tile_lists, s_transmittance, s_sampler,
+    s_depth, s_hdr, s_count
+};
+constexpr std::array<rhi::BindingRequest, s_count> kResources{{
+    {"g_frame", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_stars", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_visible", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_tile_counts", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_tile_lists", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_transmittance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_samp", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_depth", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_hdr", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+}};
+
 // PSF width: a Gaussian of sigma 0.7 px is sampled above Nyquist (no
 // aliasing as the star drifts across pixels) and its 5x5 footprint keeps
 // 99.9 % of the energy before normalisation.
@@ -145,24 +163,16 @@ StarFieldPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     out.db_fns_ = rhi::DescriptorBufferFunctions::load(device.handle());
     if (!out.db_fns_.valid()) return fail("descriptor buffer functions unavailable");
 
-    using rhi::DescriptorBinding;
-    const std::array<DescriptorBinding, 9> bindings{{
-        {0, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kComputeStage},
-        {0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kComputeStage},
-        {0, 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kComputeStage},
-        {0, 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kComputeStage},
-        {0, 4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kComputeStage},
-        {0, 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 6, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kComputeStage},
-        {0, 7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kComputeStage},
-        {0, 8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, kComputeStage},
-    }};
-    auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, bindings);
+    auto shader = cache.load(cooked_shader_dir + "/star_field.spv");
+    if (!shader) return std::unexpected(shader.error());
+    auto bindings = rhi::reflected_bindings((*shader)->reflection, kResources, kComputeStage);
+    if (!bindings) return fail(bindings.error().message);
+    static_assert(std::tuple_size_v<decltype(out.slots_)> == s_count);
+    for (std::size_t i = 0; i < s_count; ++i) out.slots_[i] = (*bindings)[i].binding;
+    auto layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, *bindings);
     if (!layout) return std::unexpected(layout.error());
     out.layout_ = std::move(*layout);
 
-    auto shader = cache.load(cooked_shader_dir + "/star_field.spv");
-    if (!shader) return std::unexpected(shader.error());
     auto splat = make_pipeline(cache, *shader, "splat_main", out.layout_);
     if (!splat) return std::unexpected(splat.error());
     out.splat_pipeline_ = std::move(*splat);
@@ -267,15 +277,17 @@ StarFieldPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
             const VkCommandBuffer cmd = ctx.cmd();
             constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             rhi::DescriptorBuffer& d = descriptor_;
-            d.write_uniform_buffer(0, constants_addr, sizeof(StarFrameGpu));
-            d.write_storage_buffer(1, catalogue_->address(), catalogue_->size());
-            d.write_storage_buffer(2, visible_addr, visible_size);
-            d.write_storage_buffer(3, counts_addr, tiles * sizeof(std::uint32_t));
-            d.write_storage_buffer(4, lists_addr, tiles * k_tile_capacity * sizeof(std::uint32_t));
-            d.write_sampled_image(5, transmittance, ro);
-            d.write_sampler(6, sampler_.handle());
-            d.write_sampled_image(7, ctx.resolve(depth).view, ro);
-            d.write_storage_image(8, ctx.resolve(hdr).view, VK_IMAGE_LAYOUT_GENERAL);
+            d.write_uniform_buffer(slots_[s_frame], constants_addr, sizeof(StarFrameGpu));
+            d.write_storage_buffer(slots_[s_stars], catalogue_->address(), catalogue_->size());
+            d.write_storage_buffer(slots_[s_visible], visible_addr, visible_size);
+            d.write_storage_buffer(slots_[s_tile_counts], counts_addr,
+                                   tiles * sizeof(std::uint32_t));
+            d.write_storage_buffer(slots_[s_tile_lists], lists_addr,
+                                   tiles * k_tile_capacity * sizeof(std::uint32_t));
+            d.write_sampled_image(slots_[s_transmittance], transmittance, ro);
+            d.write_sampler(slots_[s_sampler], sampler_.handle());
+            d.write_sampled_image(slots_[s_depth], ctx.resolve(depth).view, ro);
+            d.write_storage_image(slots_[s_hdr], ctx.resolve(hdr).view, VK_IMAGE_LAYOUT_GENERAL);
 
             // The previous use of these buffers (this slot's last frame) is
             // fenced; order this frame's clear and writes after nothing else.
