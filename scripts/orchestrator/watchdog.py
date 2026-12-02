@@ -93,9 +93,11 @@ def diff(old: dict, new: dict, quiet: frozenset[str] = frozenset()) -> list[str]
     for n in old_prs:
         if n not in new["prs"]:
             events.append(f"#{n} closed or merged")
-    seen = set(old.get("issues", []))
+    # Only numbers above the newest one seen are new: the "50 newest open"
+    # window shifts when issues close, which is not an event.
+    newest_seen = max((int(i) for i in old.get("issues", [])), default=0)
     for i in new["issues"]:
-        if old and i not in seen:
+        if old and int(i) > newest_seen:
             events.append(f"issue #{i} opened")
     return events
 
