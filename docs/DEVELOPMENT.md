@@ -664,16 +664,22 @@ once and saves.
   `scripts/ci-changes.sh`): everything except a short list of paths no CI
   scene can reach (the remote endpoint and quat-mcp, the real-GPU runner
   `tools/modal/`, networking, audio, packaging and the player executables,
-  samples, `examples/`, `tests/` including `tests/scripts/`, docs, CMake's
+  samples, `examples/`, `tests/` including most of `tests/scripts/`, docs, CMake's
   `Check*.cmake` scripts and scripts no capture runs). Unknown paths count
   as render-affecting. They still publish their screenshots, so their
   renders can be diffed before merging. An edit to `ci.yml` counts only
   when it touches what the screenshots depend on. `scripts/ci_yml_jobs.py`
-  maps the PR's patch onto the head's jobs and steps; a comment belongs to
-  what follows it. The edit counts unless every changed line is in
+  maps the PR's patch onto jobs and steps: added lines against the head,
+  removed lines against the base. A comment belongs to what follows it,
+  every `- ` item starts a step, and a job-level key ends the steps. The
+  edit counts unless every changed line is in
   `linux-tests`, `linux-noeditor`, `windows`, `macos`, `rust`, or one of
   `linux-build`'s test and report steps (`NO_CAPTURE_STEPS`). Anything else
-  counts: top-level keys, a new job, a renamed step, or a missing patch. Render-affecting PRs
+  counts: top-level keys, a new job, an unnamed or renamed step, any YAML
+  anchor or alias, or a missing patch. The look-target tests and their data
+  (`tests/scripts/look_targets_test.py`, `tests/scripts/data/`) still count:
+  their metric tests run with their dependencies only in
+  `linux-screenshots`. Render-affecting PRs
   render the same three shards as the full tier: about 35 minutes after
   `linux-build`, instead of about 80 for the single shard they used to get.
 - **quat-mcp PRs** (`rust`): `tools/quat-mcp/**`, the remote protocol

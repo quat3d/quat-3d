@@ -89,9 +89,11 @@ is_render() {
         scripts/ci-changes.sh|scripts/ci_yml_jobs.py|scripts/ci-sccache-stats.sh) return 0 ;;
         scripts/ci-screenshots.sh|scripts/ci-publish-screenshots.sh) return 0 ;;
         scripts/ci-screenshots-merge.sh|scripts/ci-look-targets.sh) return 0 ;;
-        # Look targets (S10): the checker and the targets the captures meet.
-        # Its own tests (tests/scripts/) change no capture.
+        # Look targets (S10): the checker and the targets the captures meet,
+        # and its tests and their data, whose metric tests run with their
+        # dependencies only in linux-screenshots (scripts/ci-look-targets.sh).
         scripts/look_*.py|scripts/requirements-looks.*|tests/looks/*) return 0 ;;
+        tests/scripts/look_targets_test.py|tests/scripts/data/*) return 0 ;;
         scripts/screenshots/*|scripts/screenshot_rows.py) return 0 ;;
         scripts/check_capture.py|scripts/compare_ppm.py|scripts/ppm_to_png.py) return 0 ;;
         scripts/fetch-polyhaven.py|scripts/fetch-hdri.sh|scripts/editor-screenshots.sh) return 0 ;;
@@ -201,8 +203,8 @@ if [ "${1:-}" = --self-test ]; then
     check is_render 0 scripts/look_targets.py
     check is_render 0 scripts/ci-look-targets.sh
     check is_render 1 tests/scripts/check_capture_test.py
-    check is_render 1 tests/scripts/look_targets_test.py
-    check is_render 1 tests/scripts/data/night.ppm
+    check is_render 0 tests/scripts/look_targets_test.py
+    check is_render 0 tests/scripts/data/night.ppm
     check is_render 1 tests/scripts/screenshot_rows_test.py
     check is_render 1 tests/scripts/modal_gpu_guard_test.py
     check is_render 1 tools/modal/gpu_tests.py
