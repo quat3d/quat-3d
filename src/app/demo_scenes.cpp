@@ -13,6 +13,7 @@
 #include "engine/renderer/photometry.hpp"
 #include "engine/asset/asset_manager.hpp"
 #include "engine/core/env.hpp"
+#include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
@@ -122,9 +123,11 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
         // A game's start scene brings its own look: render settings and the
         // scene-level environment (its HDRI, R21).
         engine::scene::SceneEnvironment environment;
-        if (auto loaded = engine::scene::load_scene(scene, *start_scene, allocator,
-                                                    setup_transfer, assets, &render_settings,
-                                                    &environment);
+        if (auto loaded = engine::scene::load_scene(
+                scene, *start_scene, allocator, setup_transfer, assets,
+                {.project_root = project_root,
+                 .render_settings = &render_settings,
+                 .environment = &environment});
             !loaded) {
             std::fprintf(stderr, "[fatal] start scene: %s\n", loaded.error().message.c_str());
             return std::unexpected(engine::core::Error{"start scene load failed"});
@@ -156,7 +159,9 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
         // The file's render settings and environment (HDRI) apply as well.
         engine::scene::SceneEnvironment environment;
         if (auto loaded = engine::scene::load_scene(scene, path, allocator, setup_transfer, assets,
-                                                    &render_settings, &environment);
+                                                    {.project_root = project_root,
+                                                     .render_settings = &render_settings,
+                                                     .environment = &environment});
             !loaded) {
             std::fprintf(stderr, "[fatal] QUAT_SCENE load failed: %s\n",
                          loaded.error().message.c_str());
@@ -177,9 +182,9 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
         if (file == nullptr) {
             std::fprintf(stderr, "[fatal] QUAT_DEMO=%s: unknown demo (try 'mountain')\n", demo);
             scene_ok = false;
-        } else if (auto loaded = engine::scene::load_scene(scene, project_root / file->path,
-                                                           allocator, setup_transfer, assets,
-                                                           &render_settings);
+        } else if (auto loaded = engine::scene::load_scene(
+                       scene, project_root / file->path, allocator, setup_transfer, assets,
+                       {.project_root = project_root, .render_settings = &render_settings});
                    !loaded) {
             std::fprintf(stderr, "[fatal] QUAT_DEMO=%s: %s\n", demo, loaded.error().message.c_str());
             scene_ok = false;
@@ -188,8 +193,14 @@ build_demo_scene(engine::scene::Scene& scene, engine::asset::AssetManager& asset
             select_named_camera(scene);
         }
     } else if (const auto gltf_path = engine::core::env_path("QUAT_GLTF")) {
-        auto roots = engine::scene::GltfLoader::instantiate(*gltf_path, allocator, setup_transfer,
-                                                            assets, scene);
+        // A project file's external files may come from anywhere in the
+        // project; a model elsewhere on disk (an operator's choice, e.g. a
+        // sample-models checkout) keeps the default rule: its game project,
+        // else its own folder (#363).
+        auto roots = engine::scene::GltfLoader::instantiate(
+            *gltf_path, engine::core::path_to_generic_utf8(*gltf_path),
+            engine::core::root_if_inside(project_root, *gltf_path), allocator, setup_transfer,
+            assets, scene);
         if (!roots) {
             std::fprintf(stderr, "[fatal] glTF instantiate failed: %s\n",
                          roots.error().message.c_str());

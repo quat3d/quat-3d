@@ -366,8 +366,9 @@ Cooked files target the engine: see the normal-map note below.
 | `--uastc-level N` / `--uastc-rdo Q` / `--zstd N` | 2 / 1.0 / 18 | UASTC effort, RDO strength (0 = off), Zstd level (0 = off) |
 | `--no-mips`, `--no-textures` | | |
 | `--no-optimize`, `--no-quantize`, `--no-compress` | | skip the mesh passes |
+| `--asset-root <dir>` | the game project holding the input (nearest `game.json` above it), else the input's folder | the buffer and image files the input names must lie in `<dir>`, so `models/x.gltf` → `../Textures/x.png` cooks inside a project; outside one, pass the pack's folder. Absolute URIs and links leading out are refused, and the error names the root (#363) |
 | `--position-bits N`, `--normal-bits 8\|16` | 16, 8 | quantisation precision |
-| `--threads N` | all cores | texture encoder threads |
+| `--threads N` | all cores | texture encoder threads; the cooked bytes do not depend on N or on the core count (see the `ktx` overlay port below) |
 | `--simplify R` / `--simplify-error E` | 1 / 0.01 | keep about R (0..1] of each primitive's triangles |
 | `--lods N` | 1 | levels of detail stored per primitive, LOD 0 included (1..4) |
 | `--lod-ratio R1,R2,R3` / `--lod-error E1,E2,E3` | 0.5,0.25,0.125 / 0.005,0.01,0.02 | triangle share and error bound of levels 1.. |
@@ -452,6 +453,15 @@ file's images through `asset::DecodeBudget`) before anything is allocated:
   BasisLZ codebooks instead of transcoding with them (a crash found by the
   fuzz test), and exports `KTX::ktx_read`, which the game links (no Basis /
   ASTC encoders; the `game_has_no_texture_encoder` CTest checks with `nm`).
+  It also backports Basis Universal's thread-pool shutdown fix (a lost
+  wakeup that hung `ktxTexture2_CompressBasisEx` in its join, #361), and
+  fixes Basis's work splits (UASTC RDO jobs; ETC1S codebook jobs, used above
+  262 144 unique training vectors, about 2048x2048) at 4 jobs instead of
+  deriving them from the thread pool and core count. For one build of the
+  encoder, a texture therefore cooks to the same bytes with any `--threads`
+  value on any core count (`Ktx2EncodeThreads.*`; the bytes are those a
+  4-core machine produced before). Different CPU architectures (x86 SSE4.1
+  vs ARM) are not checked to match.
   `QUAT_KTX2_FUZZ_ROUNDS=<n>` lengthens the `Ktx2Decode.CorruptedFilesNeverCrash`
   fuzz test, e.g. in an ASan build (CI runs it without sanitizers).
 - `EXT_meshopt_compression` views are rejected when they claim more than
@@ -530,9 +540,10 @@ compiling job recompiles what the PR changed, and more of them compete for
 the cache service's rate limit. A job only starts when the jobs it needs
 have finished, so on the full tier `linux-build` builds just the game and
 `linux-tests` compiles the engine a second time in parallel (a build-tree
-artifact for the tests would be gigabytes of objects). Shard lists live in
-`ci-screenshots.sh` (`SHARD_SCENES`), balanced on lavapipe render times;
-the last shard takes every scene no list names, and keeps the time-of-day
+artifact for the tests would be gigabytes of objects). Each row file
+(`scripts/screenshots/<scene>.json`) may name its shard (`"shard": K`),
+balanced on lavapipe render times; the last shard takes every row that
+names none, and keeps the time-of-day
 rows together, though the merge job also re-runs their order check over
 all shards' rows, so it does not depend on where they land. The determinism
 step fails if `mountain-forest` or `showcase` is no longer a scene. Shard
@@ -1109,7 +1120,55 @@ regardless. Fetching is
 
 Run locally: `scripts/ci-screenshots.sh build/release/game /tmp/shots`
 (`SCENES="showcase physics"` picks a subset; needs `xvfb` and
-`mesa-vulkan-drivers`).
+`mesa-vulkan-drivers`). `scripts/ci-screenshots.sh --list` prints the scene
+names it would render (with `SHARD=K/3`, one shard's), without a game binary.
+
+#### Adding or changing a screenshot row
+
+Each row is one file, `scripts/screenshots/<scene>.json` (#369): adding a
+scene adds a file, and changing one edits only its own file, so feature PRs
+do not conflict over a shared table. The file name is the scene name, which
+the published renders and the look targets key on, so never rename a row by
+accident. `scripts/screenshot_rows.py` reads and validates the files and
+documents every field:
+
+```json
+{
+  "order": 2350,
+  "frames": 40,
+  "timeout": 600,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_SCENE": "assets/scenes/my_feature.json"
+  },
+  "caption": "My feature (R99.1): what the frame shows",
+  "notes": ["Why the row exists and how its numbers were chosen."]
+}
+```
+
+- `order` places the row in the table (rows sort by `order`, then name).
+  Rows are numbered in hundreds; pick a free number between the rows it
+  belongs with.
+- `frames` (`QUAT_MAX_FRAMES`) and `caption` are required. `env` is the
+  scene's environment, one string per variable (no spaces, `|` or glob
+  characters in a value; `@OUT@` stands for the run's output directory, for
+  a scene file `ci-screenshots.sh` writes there, like `gi-room-off`'s).
+  `timeout` raises the 300 s default for a slow scene.
+- `assets` names a `scripts/fetch-polyhaven.py` manifest (the row is
+  skipped when it was not fetched), `hdris` lists `"<id> <resolution>"`
+  panoramas for `scripts/fetch-hdri.sh`, and `editor: true` marks an
+  editor-UI capture (checked with `--editor`, never downscaled).
+- `checks` are the legacy per-scene `scripts/check_capture.py` flags, each
+  with the reason it exists (`{"args": "--min-ground-luma 40", "why": ...}`).
+  A new per-scene check goes in the scene's look target instead
+  (`tests/looks/<scene>.json`, "Look targets"); the look target is keyed on
+  the same scene name.
+- `shard` places a slow row on CI shard 1 or 2; rows without one render on
+  the last shard.
+
+Check a new row with `python3 scripts/screenshot_rows.py table` and
+`python3 -m unittest discover -s tests/scripts -p "screenshot_rows*_test.py"`
+(also run by CTest as `screenshot_rows`).
 
 ### Look targets
 

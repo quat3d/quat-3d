@@ -12,6 +12,7 @@
 
 #include "engine/cook/fbx_import.hpp"
 #include "engine/cook/gltf_cooker.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "engine/cook/terrain_layer.hpp"
 #include "engine/cook/terrain_set.hpp"
 #include "engine/terrain/texture_set.hpp"
@@ -29,6 +30,9 @@ constexpr std::string_view k_usage =
     "  --zstd N                     UASTC Zstd level, 0 = off (default 18)\n"
     "  --no-mips  --no-textures\n"
     "  --no-optimize  --no-quantize  --no-compress\n"
+    "  --asset-root <dir>           external files the input names must lie in <dir>\n"
+    "                               (default: the game project holding the input,\n"
+    "                               found by its game.json, else the input's folder)\n"
     "  --position-bits N            1..24 (default 16)\n"
     "  --normal-bits 8|16           (default 8)\n"
     "  --threads N                  encoder threads (default: all cores)\n"
@@ -256,6 +260,8 @@ int main(int argc, char** argv) {
             o.meshes.quantize = false;
         } else if (arg == "--no-compress") {
             o.meshes.compress = false;
+        } else if (arg == "--asset-root" && has_value) {
+            o.asset_root = engine::core::path_from_utf8(argv[++i]);
         } else if (!has_value) {
             return usage_error("unknown option or missing value: " + std::string(arg));
         } else if (arg == "--color-codec" || arg == "--normal-codec") {

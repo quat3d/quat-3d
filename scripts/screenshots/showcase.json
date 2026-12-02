@@ -1,0 +1,8 @@
+{
+  "order": 300,
+  "frames": 30,
+  "env": {
+    "QUAT_NO_UI": "1"
+  },
+  "caption": "Showcase scene, no UI"
+}

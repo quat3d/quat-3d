@@ -205,29 +205,31 @@ private:
     }
 
     // Resolves a path written in a scene (project-relative or absolute) to a
-    // project-relative one, recording a rewrite for absolute paths inside the
-    // project.
+    // project-relative one (core::resolve_project_path, as load_scene does),
+    // recording a rewrite for absolute paths inside the project.
     std::expected<std::string, core::Error> resolve_scene_path(const std::string& scene,
                                                                const std::string& written,
                                                                const std::string& where) {
-        const fs::path p = core::path_from_utf8(written);
         const std::string ctx = "scene '" + scene + "' " + where;
-        if (p.is_absolute() || p.has_root_name() || p.has_root_directory()) {
-            const fs::path rel = core::relative_inside(root_, p);
-            if (rel.empty()) {
+        auto resolved = core::resolve_project_path(root_, written);
+        if (!resolved) {
+            const fs::path p = core::path_from_utf8(written);
+            if (p.is_absolute() || p.has_root_name() || p.has_root_directory()) {
                 return fail(ctx + ": '" + written +
                             "' is outside the game project; copy the file into the project "
                             "and reference it by a project-relative path");
             }
-            const std::string to = core::path_to_generic_utf8(rel);
+            return fail(ctx + ": '" + written + "': " + resolved.error().message);
+        }
+        const std::string to = core::path_to_generic_utf8(resolved->relative);
+        if (resolved->was_absolute) {
             auto& list = rewrites_[scene];
             if (std::none_of(list.begin(), list.end(),
                              [&](const PathRewrite& r) { return r.from == written; })) {
                 list.push_back({written, to});
             }
-            return check_file(ctx, to);
         }
-        return check_file(ctx, core::path_to_generic_utf8(p.lexically_normal()));
+        return check_file(ctx, to);
     }
 
     std::expected<std::string, core::Error> check_file(const std::string& ctx,

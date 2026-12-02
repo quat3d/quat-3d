@@ -332,7 +332,9 @@ TEST(GpuMountainScene, LoadsAndResolvesItsModels) {
     engine::asset::AssetManager assets;
     s::Scene scene;
     engine::renderer::RenderSettings settings;
-    ASSERT_OK(s::load_scene(scene, k_scene_file, g->allocator, g->transfer, assets, &settings));
+    ASSERT_OK(s::load_scene(scene, k_scene_file, g->allocator, g->transfer, assets,
+                            {.project_root = std::filesystem::path(QUAT_PROJECT_ROOT),
+                             .render_settings = &settings}));
     entt::registry& r = scene.registry();
     EXPECT_EQ(r.view<s::Terrain>().size(), 1U);
     EXPECT_EQ(r.view<s::Grass>().size(), 1U);

@@ -1,0 +1,10 @@
+{
+  "order": 500,
+  "frames": 90,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PHYSICS": "1"
+  },
+  "caption": "Physics demo (Jolt) after 6 simulated seconds (90 frames)",
+  "shard": 1
+}

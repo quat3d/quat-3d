@@ -1,0 +1,64 @@
+diff --git a/external/basisu/encoder/basisu_comp.cpp b/external/basisu/encoder/basisu_comp.cpp
+index c3f0500..85a0184 100644
+--- a/external/basisu/encoder/basisu_comp.cpp
++++ b/external/basisu/encoder/basisu_comp.cpp
+@@ -267,6 +267,11 @@ namespace basisu
+ 		return cECSuccess;
+ 	}
+ 
++	// quat-3d: a fixed number of UASTC RDO jobs, not min(4, pool threads), so
++	// the encoded bytes do not depend on the thread count. The calling thread
++	// drains the job queue, so a smaller pool still runs every job.
++	static const uint32_t cUASTCRDOJobs = 4;
++
+ 	basis_compressor::error_code basis_compressor::encode_slices_to_uastc()
+ 	{
+ 		debug_printf("basis_compressor::encode_slices_to_uastc\n");
+@@ -357,7 +362,7 @@ namespace basisu
+ 								
+ 				bool status = uastc_rdo(tex.get_total_blocks(), (basist::uastc_block*)tex.get_ptr(),
+ 					(const color_rgba *)m_source_blocks[slice_desc.m_first_block_index].m_pixels, rdo_params, m_params.m_pack_uastc_flags, m_params.m_rdo_uastc_multithreading ? m_params.m_pJob_pool : nullptr,
+-					(m_params.m_rdo_uastc_multithreading && m_params.m_pJob_pool) ? basisu::minimum<uint32_t>(4, (uint32_t)m_params.m_pJob_pool->get_total_threads()) : 0);
++					(m_params.m_rdo_uastc_multithreading && m_params.m_pJob_pool) ? cUASTCRDOJobs : 0);
+ 				if (!status)
+ 				{
+ 					return cECFailedUASTCRDOPostProcess;
+diff --git a/external/basisu/encoder/basisu_frontend.cpp b/external/basisu/encoder/basisu_frontend.cpp
+index a5f268f..fdc53f0 100644
+--- a/external/basisu/encoder/basisu_frontend.cpp
++++ b/external/basisu/encoder/basisu_frontend.cpp
+@@ -32,7 +32,11 @@
+ 
+ namespace basisu
+ {
+-	const uint32_t cMaxCodebookCreationThreads = 8;
++	// quat-3d: the hierarchical codebook is split into a fixed number of jobs,
++	// not min(hardware threads, 8, pool threads), so the encoded bytes do not
++	// depend on the machine or the thread count. The calling thread drains the
++	// job queue, so a smaller pool still runs every job.
++	const uint32_t cCodebookCreationJobs = 4;
+ 
+ 	const uint32_t BASISU_MAX_ENDPOINT_REFINEMENT_STEPS = 3;
+ 	//const uint32_t BASISU_MAX_SELECTOR_REFINEMENT_STEPS = 3;
+@@ -900,9 +904,7 @@ namespace basisu
+ 
+ 		const uint32_t parent_codebook_size = (m_params.m_max_endpoint_clusters >= 256) ? BASISU_ENDPOINT_PARENT_CODEBOOK_SIZE : 0;
+ 		uint32_t max_threads = 0;
+-		max_threads = m_params.m_multithreaded ? minimum<int>(std::thread::hardware_concurrency(), cMaxCodebookCreationThreads) : 0;
+-		if (m_params.m_pJob_pool)
+-			max_threads = minimum<int>((int)m_params.m_pJob_pool->get_total_threads(), max_threads);
++		max_threads = (m_params.m_multithreaded && m_params.m_pJob_pool) ? cCodebookCreationJobs : 0;
+ 
+ 		debug_printf("max_threads: %u\n", max_threads);
+ 		bool status = generate_hierarchical_codebook_threaded(m_endpoint_clusterizer,
+@@ -2252,9 +2254,7 @@ namespace basisu
+ 		debug_printf("Using selector parent codebook size %u\n", parent_codebook_size);
+ 
+ 		uint32_t max_threads = 0;
+-		max_threads = m_params.m_multithreaded ? minimum<int>(std::thread::hardware_concurrency(), cMaxCodebookCreationThreads) : 0;
+-		if (m_params.m_pJob_pool)
+-			max_threads = minimum<int>((int)m_params.m_pJob_pool->get_total_threads(), max_threads);
++		max_threads = (m_params.m_multithreaded && m_params.m_pJob_pool) ? cCodebookCreationJobs : 0;
+ 
+ 		bool status = generate_hierarchical_codebook_threaded(selector_clusterizer,
+ 			m_params.m_max_selector_clusters, m_use_hierarchical_selector_codebooks ? parent_codebook_size : 0,
