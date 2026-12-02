@@ -1023,8 +1023,16 @@ everything the cook depends on, which a list of source paths could not: the
 engine libraries `engine_cook` links (images and alpha-coverage mips, glTF,
 core, terrain), the vcpkg packages that encode and simplify (libktx,
 meshoptimizer, fastgltf) and the compiler. Release builds of the same inputs
-are byte-identical, and code the cooker doesn't call isn't linked in, so
-unrelated engine changes keep the cache. `--recook` cooks everything again
+have been byte-identical across CI runs (three `linux-game` artifacts
+compared, #376), and code the cooker doesn't call isn't linked in, so
+unrelated engine changes keep the cache. Nothing enforces that: clang and
+libc++ come unpinned from apt, so a toolchain update (or a runner-image
+rollout reaching jobs of one run unevenly) changes the hash and costs one
+re-cook, never a stale render. `linux-build`'s job summary names the cooked
+key and whether it hit, so such drift is visible. The cooked and download
+caches are saved by pull-request and merge-queue runs too: the screenshot
+shards and `linux-tests` restore, within the same run, what `linux-build`
+saved, so a miss cooks once per run, not once per job. `--recook` cooks everything again
 regardless. Fetching is
 `continue-on-error` with a 25-minute timeout, and its downloads and cooked models are cached separately; a row whose manifest is not satisfied is reported as
 *skipped (assets not fetched)*, not as a failure. See

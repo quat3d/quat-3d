@@ -137,6 +137,12 @@ class CiKey(unittest.TestCase):
         self.assertEqual(ci.count("sha256sum build/release/quat-cook"), 3)
         self.assertNotIn("'src/cook/**'", ci)
 
+    def test_fingerprint_steps_fail_on_an_empty_hash(self):
+        # An empty hash must never become a cache key (review of #377).
+        ci = (SCRIPT.parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(ci.count('if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then'), 3)
+        self.assertEqual(ci.count("set -o pipefail\n          h=\"$(sha256sum build/release/quat-cook"), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

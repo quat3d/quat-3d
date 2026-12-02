@@ -328,7 +328,14 @@ jobs:
       - name: Cooker fingerprint
         id: cooker
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
-        run: echo "sha256=$(sha256sum build/release/quat-cook | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -o pipefail
+          h="$(sha256sum build/release/quat-cook | cut -d' ' -f1)"
+          if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=Cooker fingerprint::cannot hash build/release/quat-cook"
+            exit 1
+          fi
+          echo "sha256=$h" >> "$GITHUB_OUTPUT"
 
       - name: Restore showcase cooked models
         id: showcase-cooked
@@ -350,6 +357,22 @@ jobs:
           for manifest in assets/showcase/*/assets.json assets/terrain/layers.json; do
             python3 scripts/fetch-polyhaven.py "$manifest" --cook-with build/release/quat-cook
           done
+
+      # Cache hits and misses of the cooked models in the job summary: a miss
+      # means the quat-cook binary changed (a cooker change, or toolchain
+      # drift from an apt or runner-image update, #376) and cost a re-cook.
+      - name: Showcase cooked-model cache summary
+        if: ${{ !cancelled() && steps.cooker.outcome == 'success' }}
+        env:
+          KEY: ${{ steps.showcase-cooked.outputs.cache-primary-key }}
+          HIT: ${{ steps.showcase-cooked.outputs.cache-hit }}
+          FETCH: ${{ steps.showcase-fetch.outcome }}
+        run: |
+          {
+            echo "### Showcase cooked models"
+            echo
+            echo "Key \`$KEY\`: $([ "$HIT" = true ] && echo "cache hit" || echo "cache miss, re-cooked (fetch: $FETCH)")."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # The cooked terrain sets meet their albedo calibration (issue #156;
       # tests/scene/terrain_layer_sets_test.cpp skips without the sets, so it
@@ -373,6 +396,10 @@ jobs:
             assets/hdri/polyhaven
           key: ${{ steps.showcase-downloads.outputs.cache-primary-key }}
 
+      # Saved on pull-request and merge-queue runs too, unlike the pinned tool
+      # caches (#349): linux-tests and the screenshot shards restore, in the
+      # same run, what this job saves, so a cooker change cooks once per run
+      # instead of once per job (#377).
       - name: Save showcase cooked models
         if: ${{ !cancelled() && steps.showcase-fetch.outcome == 'success' && steps.showcase-cooked.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -481,7 +508,14 @@ jobs:
       - name: Cooker fingerprint
         id: cooker
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: echo "sha256=$(sha256sum build/release/quat-cook | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -o pipefail
+          h="$(sha256sum build/release/quat-cook | cut -d' ' -f1)"
+          if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=Cooker fingerprint::cannot hash build/release/quat-cook"
+            exit 1
+          fi
+          echo "sha256=$h" >> "$GITHUB_OUTPUT"
 
       - name: Restore showcase cooked models
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -677,7 +711,14 @@ jobs:
       # scripts/fetch-polyhaven.py records the same hash in every cook stamp).
       - name: Cooker fingerprint
         id: cooker
-        run: echo "sha256=$(sha256sum build/release/quat-cook | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -o pipefail
+          h="$(sha256sum build/release/quat-cook | cut -d' ' -f1)"
+          if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=Cooker fingerprint::cannot hash build/release/quat-cook"
+            exit 1
+          fi
+          echo "sha256=$h" >> "$GITHUB_OUTPUT"
 
       - name: Restore showcase cooked models
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

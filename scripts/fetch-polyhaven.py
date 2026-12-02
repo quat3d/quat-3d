@@ -42,9 +42,11 @@ records them, the cooker as the SHA-256 of the quat-cook binary (#376). The
 binary is the one record of everything the cook depends on: the cooker's
 sources and every engine library it links (images, glTF, core, terrain), the
 vcpkg packages that encode and simplify (libktx, meshoptimizer, fastgltf),
-the compiler and its flags. Release builds of the same inputs are
-byte-identical, and code the cooker does not call is not linked in, so a
-change elsewhere in the engine does not re-cook. CI keys its cooked-model
+the compiler and its flags. Release builds of the same inputs have been
+byte-identical across CI runs (three linux-game artifacts compared, #376;
+nothing enforces it, and an unpinned toolchain update changes the hash and
+costs one re-cook), and code the cooker does not call is not linked in, so
+a change elsewhere in the engine does not re-cook. CI keys its cooked-model
 cache on the same hash. --check downloads nothing: it exits 0 when every
 file the manifest produces is present (cooked models included), 1
 otherwise.
