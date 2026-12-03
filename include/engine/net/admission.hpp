@@ -43,9 +43,10 @@
 // round (an honest peer slower than the grace is the victim, the SYN-cache
 // tradeoff) but cannot reuse those addresses until the memory ends: sustaining
 // the attack takes about address_memory_factor times as many addresses as a
-// backoff alone (16 times the per-round count: 2 s backoff, 16 s memory). An
-// address whose peer authenticated is forgotten. Backoff 0 turns all of this
-// off.
+// backoff alone (8 rounds of fresh ones: 2 s backoff, 16 s memory). An address
+// whose peer authenticated is forgotten (a squatter holding a valid token can
+// reset its age, at the price of an authenticated slot that cannot be evicted
+// anyway). Backoff 0 turns all of this off.
 //
 // Loopback addresses (127.0.0.0/8) skip the per-address cap and the backoff
 // unless limit_loopback is set: every local player shares 127.0.0.1, and a

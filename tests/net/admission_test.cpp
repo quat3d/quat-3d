@@ -164,19 +164,26 @@ TEST(NetAdmission, ReturningAddressInheritsItsAge) {
 }
 
 // The origin only counts once a poll ran after admission: a connection from a
-// remembered address whose hello is still in flight is not evicted by the
-// poll that admitted it.
+// remembered address whose hello is still in flight is not evicted before the
+// host has polled since it arrived. The origin alone would allow it here (the
+// previous poll began 2.8 s after it), so only the since-admission clause
+// refuses.
 TEST(NetAdmission, InheritedAgeStillWaitsForAPollAfterAdmission) {
     ConnectionAdmission a(config(2));
     polls(a, {0.0});
     ASSERT_TRUE(a.request(1, k_attacker, 0.0).admit);
     polls(a, {0.1});
-    a.closed_by_peer(1, 0.1);
-    polls(a, {3.0});
+    a.closed_by_peer(1, 0.1); // backoff until 2.1; the origin is 0.0
+    polls(a, {2.8, 2.9});     // the previous poll (2.8) began before the reconnect
     ASSERT_TRUE(a.request(2, k_attacker, 3.0).admit);
     ASSERT_TRUE(a.request(3, k_player, 3.0).admit);
     EXPECT_EQ(a.request(4, addr(198, 51, 100, 21), 3.0).refusal, CloseReason::server_full)
         << "no whole poll has run since they were admitted";
+    // Once one has, the returning address is the oldest and goes first.
+    polls(a, {3.1, 3.2});
+    const auto later = a.request(5, addr(198, 51, 100, 21), 3.2);
+    ASSERT_TRUE(later.admit);
+    EXPECT_EQ(later.evict, std::optional<std::uint32_t>(2U));
 }
 
 // A peer that authenticates is proven: its address inherits nothing.
