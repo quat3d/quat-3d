@@ -22,11 +22,11 @@ void OceanPrefetcher::wait_idle(std::unique_lock<std::mutex>& lock) {
 }
 
 void OceanPrefetcher::request(std::shared_ptr<const OceanReference> ref, double time_s, int cascades,
-                              std::vector<Region> regions, float margin_m) {
+                              std::vector<Region> regions, float margin_m, bool velocity) {
     {
         std::unique_lock lock(mutex_);
         wait_idle(lock);
-        job_ = Job{std::move(ref), time_s, cascades, std::move(regions), margin_m};
+        job_ = Job{std::move(ref), time_s, cascades, std::move(regions), margin_m, velocity};
         busy_ = true;
         ready_ = false;
     }
@@ -34,10 +34,10 @@ void OceanPrefetcher::request(std::shared_ptr<const OceanReference> ref, double 
 }
 
 OceanSnapshot& OceanPrefetcher::acquire(const std::shared_ptr<const OceanReference>& ref, double time_s,
-                                        int cascades) {
+                                        int cascades, bool velocity) {
     std::unique_lock lock(mutex_);
     const bool prefetched = (busy_ || ready_) && job_.ref == ref && job_.time_s == time_s &&
-                            job_.cascades == cascades;
+                            job_.cascades == cascades && job_.velocity == velocity;
     if (prefetched) {
         wait_idle(lock);
         std::swap(front_, back_); // the worker is idle: back_ is free
@@ -47,11 +47,12 @@ OceanSnapshot& OceanPrefetcher::acquire(const std::shared_ptr<const OceanReferen
         ++stats_.hits;
         return front_;
     }
-    if (front_valid_ && front_ref_ == ref && front_.time_s() == time_s && front_.cascade_count() == cascades) {
+    if (front_valid_ && front_ref_ == ref && front_.time_s() == time_s && front_.cascade_count() == cascades &&
+        front_.has_velocity() == velocity) {
         return front_;
     }
     lock.unlock(); // the worker only ever touches back_
-    front_.prepare(*ref, time_s, cascades);
+    front_.prepare(*ref, time_s, cascades, velocity);
     front_ref_ = ref;
     front_valid_ = true;
     ++stats_.misses;
@@ -67,7 +68,7 @@ void OceanPrefetcher::run() {
             if (stop_) return;
             job = job_;
         }
-        back_.prepare(*job.ref, job.time_s, job.cascades);
+        back_.prepare(*job.ref, job.time_s, job.cascades, job.velocity);
         resolve_regions(back_, job.regions, job.margin_m);
         {
             const std::lock_guard lock(mutex_);

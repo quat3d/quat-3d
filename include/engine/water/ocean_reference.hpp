@@ -21,6 +21,12 @@
 // computes the same two transforms plus two more for the slope and Jacobian
 // terms it shades with.
 //
+// The surface particles' velocity (R16.3) is the analytic time derivative
+// of the same evolution, d/dt h(k, t) = -i w (h0 e^{-i w t} - conj(h0(-k))
+// e^{i w t}) and d/dt D = i k_hat d/dt h, packed and transformed exactly like
+// the displacement (two more inverse FFTs per cascade, on request): exact,
+// where differencing snapshots in time would lag by half a step.
+//
 // Texel (i, j) of a cascade lies at world (x, z) = (i, j) * L / N; the field
 // repeats every L metres. Sampling is bilinear with periodic wrap, exactly
 // as the GPU's repeat sampler (texel centres at uv = (i + 0.5) / N).
@@ -65,8 +71,9 @@ class OceanReference;
 // depend on which other rows were resolved.
 class CascadeField {
 public:
-    // Evolves cascade `c` of `ref` to `time_s` and runs the column transforms.
-    void prepare(const OceanReference& ref, int c, double time_s);
+    // Evolves cascade `c` of `ref` to `time_s` and runs the column transforms;
+    // with `velocity`, also those of the displacement's time derivative.
+    void prepare(const OceanReference& ref, int c, double time_s, bool velocity = false);
     // Resolves every row (the GPU comparison and tests).
     void resolve_all();
     // Resolves the rows bilinear samples with world z in [z_min, z_max] read
@@ -77,8 +84,16 @@ public:
     [[nodiscard]] float patch_m() const { return patch_m_; }
     [[nodiscard]] std::uint32_t rows_resolved() const { return rows_resolved_; }
 
+    [[nodiscard]] bool has_velocity() const { return velocity_; }
+    // Airy's depth decay of this cascade's orbital velocity, e^{-k depth}:
+    // the spectrum's velocity_k.
+    [[nodiscard]] float velocity_k() const { return velocity_k_; }
+
     [[nodiscard]] glm::vec3 texel(std::uint32_t i, std::uint32_t j); // resolves row j
     [[nodiscard]] glm::vec3 sample(glm::vec2 xz);                     // bilinear, periodic
+    // d(displacement)/dt, m/s (zero unless prepared with velocity).
+    [[nodiscard]] glm::vec3 velocity_texel(std::uint32_t i, std::uint32_t j);
+    [[nodiscard]] glm::vec3 sample_velocity(glm::vec2 xz);
 
 private:
     void resolve_row(std::uint32_t j);
@@ -95,6 +110,12 @@ private:
     std::vector<std::complex<float>> row_a_; // scratch of resolve_row
     std::vector<std::complex<float>> row_b_;
     std::vector<glm::vec3> displacement_; // N x N, row-major
+    // The time derivative (R16.3): d/dt (h + i Dx) and d/dt Dz, and per texel.
+    bool  velocity_ = false;
+    float velocity_k_ = 0.0F;
+    std::vector<std::complex<float>> columns_c_;
+    std::vector<std::complex<float>> columns_d_;
+    std::vector<glm::vec3> velocity_field_;
     std::vector<std::uint8_t> row_ready_;
 };
 
@@ -120,7 +141,8 @@ private:
 // (physics leaves out the shortest waves; see OceanBuoyancy).
 class OceanSnapshot {
 public:
-    void prepare(const OceanReference& ref, double time_s, int cascade_count);
+    void prepare(const OceanReference& ref, double time_s, int cascade_count, bool velocity = false);
+    [[nodiscard]] bool has_velocity() const;
 
     [[nodiscard]] double time_s() const { return time_s_; }
     [[nodiscard]] int cascade_count() const { return static_cast<int>(cascades_.size()); }
@@ -133,6 +155,14 @@ public:
     // which converges while the surface does not fold over itself
     // (|lambda dD/dx| < 1, the same condition as no foam).
     [[nodiscard]] float height(glm::vec2 xz, int iterations = 6);
+    // The undisplaced grid point the surface over world `xz` came from (the
+    // inversion height() performs); height(xz) == displacement(source(xz)).y.
+    [[nodiscard]] glm::vec2 source(glm::vec2 xz, int iterations = 6);
+    // The velocity of the water particle from `source` (R16.3), `depth`
+    // metres below the surface: each cascade's surface velocity times
+    // e^{-k_c depth} (Airy's decay with that cascade's velocity_k; no decay
+    // at or above the surface). Zero unless prepared with velocity.
+    [[nodiscard]] glm::vec3 velocity_at_source(glm::vec2 source, float depth = 0.0F);
 
 private:
     std::vector<CascadeField> cascades_;

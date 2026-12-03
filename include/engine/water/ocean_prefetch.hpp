@@ -47,15 +47,16 @@ public:
     };
 
     // Starts preparing `ref`'s first `cascades` cascades at `time_s` on the
-    // worker. A request still running is finished first.
+    // worker (with the orbital velocity when `velocity`, R16.3). A request
+    // still running is finished first.
     void request(std::shared_ptr<const OceanReference> ref, double time_s, int cascades,
-                 std::vector<Region> regions, float margin_m);
+                 std::vector<Region> regions, float margin_m, bool velocity = false);
 
     // The snapshot of `ref` at `time_s`: the prefetched one when it matches
     // (waiting for it if the worker is still busy), else prepared here. Valid
     // until the next acquire(); only the caller's thread touches it.
     [[nodiscard]] OceanSnapshot& acquire(const std::shared_ptr<const OceanReference>& ref, double time_s,
-                                         int cascades);
+                                         int cascades, bool velocity = false);
 
     struct Stats {
         std::uint64_t hits = 0;   // acquire() served by a prefetch
@@ -70,6 +71,7 @@ private:
         int cascades = 0;
         std::vector<Region> regions;
         float margin_m = 0.0F;
+        bool velocity = false;
     };
     void run();
     void wait_idle(std::unique_lock<std::mutex>& lock);

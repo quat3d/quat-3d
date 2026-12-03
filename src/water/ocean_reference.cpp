@@ -82,7 +82,7 @@ void OceanReference::evaluate(int c, double time_s, CascadeField& out) const {
     out.resolve_all();
 }
 
-void CascadeField::prepare(const OceanReference& ref, int c, double time_s) {
+void CascadeField::prepare(const OceanReference& ref, int c, double time_s, bool velocity) {
     const CascadeSpectrum& s = ref.spectra()[static_cast<std::size_t>(c)];
     spectrum_ = &s;
     resolution_ = s.resolution;
@@ -93,6 +93,10 @@ void CascadeField::prepare(const OceanReference& ref, int c, double time_s) {
     const std::size_t columns = s.active_columns.size();
     columns_a_.assign(columns * n, Complex(0.0F, 0.0F));
     columns_b_.assign(columns * n, Complex(0.0F, 0.0F));
+    velocity_ = velocity;
+    velocity_k_ = s.velocity_k;
+    columns_c_.assign(velocity ? columns * n : 0, Complex(0.0F, 0.0F));
+    columns_d_.assign(velocity ? columns * n : 0, Complex(0.0F, 0.0F));
     // Column i of the grid -> its slot among the active columns.
     std::vector<std::uint32_t> slot(n, 0);
     for (std::size_t k = 0; k < columns; ++k) slot[s.active_columns[k]] = static_cast<std::uint32_t>(k);
@@ -124,21 +128,39 @@ void CascadeField::prepare(const OceanReference& ref, int c, double time_s) {
         const float kx = static_cast<float>(sn) * dk;
         const float kz = static_cast<float>(sm) * dk;
         const float inv_k = 1.0F / std::sqrt(kx * kx + kz * kz);
-        // D = i k_hat h: i (hr + i hi) = -hi + i hr.
-        const float dxr = -kx * inv_k * hi;
-        const float dxi = kx * inv_k * hr;
-        const float dzr = -kz * inv_k * hi;
-        const float dzi = kz * inv_k * hr;
         const std::size_t at = static_cast<std::size_t>(slot[i]) * n + j;
-        columns_a_[at] = Complex(hr - dxi, hi + dxr); // h + i Dx
-        columns_b_[at] = Complex(dzr, dzi);           // Dz
+        // D = i k_hat h: i (hr + i hi) = -hi + i hr. Packed: h + i Dx and Dz.
+        const auto pack = [&](float re, float im, std::vector<Complex>& a, std::vector<Complex>& b) {
+            const float dxr = -kx * inv_k * im;
+            const float dxi = kx * inv_k * re;
+            const float dzr = -kz * inv_k * im;
+            const float dzi = kz * inv_k * re;
+            a[at] = Complex(re - dxi, im + dxr);
+            b[at] = Complex(dzr, dzi);
+        };
+        pack(hr, hi, columns_a_, columns_b_);
+        if (velocity) {
+            // d/dt h = -i w (A - B), with A = h0 e^{-i w t} and B = conj(h0(-k))
+            // e^{i w t} (hr + i hi = A + B); -i (x + i y) = y - i x.
+            const float ar = h0.x * cp - h0.y * sp;
+            const float ai = h0.x * sp + h0.y * cp;
+            const float br = hm.x * cp - hm.y * sp;
+            const float bi = -hm.x * sp - hm.y * cp;
+            const float w = two_pi * s.omega_steps[idx] / static_cast<float>(k_ocean_repeat_s);
+            pack(w * (ai - bi), -w * (ar - br), columns_c_, columns_d_);
+        }
     }
     if (twiddles_.size() != n / 2) twiddles_ = fft_twiddles(n);
     for (std::size_t k = 0; k < columns; ++k) {
         inverse_fft_1d(std::span(columns_a_).subspan(k * n, n), twiddles_);
         inverse_fft_1d(std::span(columns_b_).subspan(k * n, n), twiddles_);
+        if (velocity) {
+            inverse_fft_1d(std::span(columns_c_).subspan(k * n, n), twiddles_);
+            inverse_fft_1d(std::span(columns_d_).subspan(k * n, n), twiddles_);
+        }
     }
     displacement_.assign(static_cast<std::size_t>(n) * n, glm::vec3(0.0F));
+    velocity_field_.assign(velocity ? static_cast<std::size_t>(n) * n : 0, glm::vec3(0.0F));
     row_ready_.assign(n, 0);
     rows_resolved_ = 0;
 }
@@ -159,6 +181,20 @@ void CascadeField::resolve_row(std::uint32_t j) {
     glm::vec3* row = displacement_.data() + static_cast<std::size_t>(j) * n;
     for (std::uint32_t i = 0; i < n; ++i) {
         row[i] = glm::vec3(choppiness_ * a[i].imag(), a[i].real(), choppiness_ * b[i].real());
+    }
+    if (velocity_) {
+        a.assign(n, Complex(0.0F, 0.0F));
+        b.assign(n, Complex(0.0F, 0.0F));
+        for (std::size_t k = 0; k < cols.size(); ++k) {
+            a[cols[k]] = columns_c_[k * n + j];
+            b[cols[k]] = columns_d_[k * n + j];
+        }
+        inverse_fft_1d(a, twiddles_);
+        inverse_fft_1d(b, twiddles_);
+        glm::vec3* vrow = velocity_field_.data() + static_cast<std::size_t>(j) * n;
+        for (std::uint32_t i = 0; i < n; ++i) {
+            vrow[i] = glm::vec3(choppiness_ * a[i].imag(), a[i].real(), choppiness_ * b[i].real());
+        }
     }
     row_ready_[j] = 1;
     ++rows_resolved_;
@@ -195,6 +231,30 @@ glm::vec3 CascadeField::texel(std::uint32_t i, std::uint32_t j) {
     return displacement_[static_cast<std::size_t>(j) * resolution_ + i];
 }
 
+glm::vec3 CascadeField::velocity_texel(std::uint32_t i, std::uint32_t j) {
+    if (!velocity_) return glm::vec3(0.0F);
+    if (row_ready_[j] == 0) resolve_row(j);
+    return velocity_field_[static_cast<std::size_t>(j) * resolution_ + i];
+}
+
+glm::vec3 CascadeField::sample_velocity(glm::vec2 xz) {
+    if (!velocity_) return glm::vec3(0.0F);
+    const float scale = static_cast<float>(resolution_) / patch_m_;
+    const float u = texel_coord(xz.x, scale, resolution_);
+    const float v = texel_coord(xz.y, scale, resolution_);
+    const float fu = std::floor(u);
+    const float fv = std::floor(v);
+    const float tu = u - fu;
+    const float tv = v - fv;
+    const std::uint32_t i0 = wrap_texel(fu, resolution_);
+    const std::uint32_t j0 = wrap_texel(fv, resolution_);
+    const std::uint32_t i1 = (i0 + 1) % resolution_;
+    const std::uint32_t j1 = (j0 + 1) % resolution_;
+    const glm::vec3 top = velocity_texel(i0, j0) * (1.0F - tu) + velocity_texel(i1, j0) * tu;
+    const glm::vec3 bottom = velocity_texel(i0, j1) * (1.0F - tu) + velocity_texel(i1, j1) * tu;
+    return top * (1.0F - tv) + bottom * tv;
+}
+
 glm::vec3 CascadeField::sample(glm::vec2 xz) {
     const float scale = static_cast<float>(resolution_) / patch_m_;
     const float u = texel_coord(xz.x, scale, resolution_);
@@ -212,12 +272,16 @@ glm::vec3 CascadeField::sample(glm::vec2 xz) {
     return top * (1.0F - tv) + bottom * tv;
 }
 
-void OceanSnapshot::prepare(const OceanReference& ref, double time_s, int cascade_count) {
+void OceanSnapshot::prepare(const OceanReference& ref, double time_s, int cascade_count, bool velocity) {
     time_s_ = time_s;
     cascades_.resize(static_cast<std::size_t>(std::clamp(cascade_count, 0, k_ocean_cascades)));
     for (std::size_t c = 0; c < cascades_.size(); ++c) {
-        cascades_[c].prepare(ref, static_cast<int>(c), time_s);
+        cascades_[c].prepare(ref, static_cast<int>(c), time_s, velocity);
     }
+}
+
+bool OceanSnapshot::has_velocity() const {
+    return !cascades_.empty() && cascades_.front().has_velocity();
 }
 
 glm::vec3 OceanSnapshot::displacement(glm::vec2 xz) {
@@ -226,13 +290,28 @@ glm::vec3 OceanSnapshot::displacement(glm::vec2 xz) {
     return d;
 }
 
-float OceanSnapshot::height(glm::vec2 xz, int iterations) {
+glm::vec2 OceanSnapshot::source(glm::vec2 xz, int iterations) {
     glm::vec2 x0 = xz;
     for (int i = 0; i < iterations; ++i) {
         const glm::vec3 d = displacement(x0);
         x0 = xz - glm::vec2(d.x, d.z);
     }
-    return displacement(x0).y;
+    return x0;
+}
+
+float OceanSnapshot::height(glm::vec2 xz, int iterations) { return displacement(source(xz, iterations)).y; }
+
+glm::vec3 OceanSnapshot::velocity_at_source(glm::vec2 x0, float depth) {
+    glm::vec3 u(0.0F);
+    for (CascadeField& c : cascades_) {
+        const glm::vec3 v = c.sample_velocity(x0);
+        // Airy: the orbital velocity decays as e^{k z} below the surface.
+        const float decay = depth > 0.0F && c.velocity_k() > 0.0F
+                                ? static_cast<float>(geometry::det::exp(-static_cast<double>(c.velocity_k()) * depth))
+                                : 1.0F;
+        u += v * decay;
+    }
+    return u;
 }
 
 } // namespace engine::water
