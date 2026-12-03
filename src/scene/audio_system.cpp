@@ -8,6 +8,7 @@
 #include <entt/entity/registry.hpp>
 
 #include "engine/audio/audio_engine.hpp"
+#include "engine/scene/audio_mix.hpp"
 #include "engine/scene/components.hpp"
 
 namespace engine::scene {
@@ -74,6 +75,14 @@ void audio_system(entt::registry& registry, audio::AudioEngine& engine, float dt
         const auto e = static_cast<entt::entity>(os.owner);
         const auto* src = registry.valid(e) ? registry.try_get<AudioSource>(e) : nullptr;
         if (src == nullptr || src->sound != os.sound) engine.destroy(os.sound);
+    }
+
+    // The scene's bus mix (A14.3), whoever last changed it: scene JSON, Lua,
+    // remote control. Setting a gain is an atomic store in miniaudio.
+    const AudioMix mix = audio_mix(registry);
+    for (std::size_t i = 0; i < audio::bus_count; ++i) {
+        const auto bus = static_cast<audio::AudioBus>(i);
+        if (engine.bus_volume(bus) != mix.gain(bus)) engine.set_bus_volume(bus, mix.gain(bus));
     }
 
     update_listener(registry, engine, dt, params);

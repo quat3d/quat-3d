@@ -713,6 +713,38 @@ screenshot.
   (YXZ); `quaternion` is the same rotation as `[x, y, z, w]`.
 - `posed: false` (with no joints) means the animation system has not posed
   that skin yet.
+
+### Animation state machines and the audio mix (A14.3, #336)
+
+An `anim_state_machine` component (on a model root, beside its `animator`)
+is authored like any component, through `scene.update`; its format is in
+the components reference (quat-mcp `content/components.md`). In play mode
+it switches the animator's clips when its transitions' conditions over
+named parameters hold. These methods are the gameplay-time reads and
+writes, as Lua's `e:set_anim_param` does them. The audio mix is scene data
+(a versioned `"audio_mix"` block in scene files, reverted on Stop like the
+rest of the scene) that the audio system applies every frame.
+
+| Method | Params | Result |
+|---|---|---|
+| `animation.params` | `{entity}` | `{entity, current (null before play), state_time, parameters: {name: value}, states: [names], clip?}` |
+| `animation.set_params` | `{entity, parameters?: {name: number\|boolean}, state?}` (at least one) | as `animation.params` |
+| `audio.mix` | `{}` | `{buses: {master\|music\|sfx\|ui\|ambience: {volume, muted}}}` |
+| `audio.set_mix` | `{buses: {<bus>: {volume? (0..4, linear), muted?}}}` | `{buses}` |
+
+- `animation.set_params` validates everything first: an undeclared
+  parameter (the error lists the declared ones), a non-numeric value or an
+  unknown state changes nothing. Booleans are stored as 1 / 0. A `state`
+  is entered on the machine's next update.
+- `scene.update` refuses an inconsistent machine with `invalid_params`
+  naming the field: transitions to unknown states, conditions over
+  undeclared parameters, duplicate state names, and clips the animator
+  does not have. Scene files load leniently (clips may still be loading).
+- The machine fires the first transition (in order) whose conditions all
+  hold and whose `exit_time` (fraction of the clip played) has passed; an
+  any-state transition (`from: "*"`) never re-enters its own target. The
+  transition's `duration` and `blend` become the animator's clip-switch
+  blend.
 - `joints` names are deduplicated. A name that no skin in the subtree has is
   `invalid_params`; the message names each skin with a sample of its joints.
   Names are checked against the skeletons before anything is collected, so

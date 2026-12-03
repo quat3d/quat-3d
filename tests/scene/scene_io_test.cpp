@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/asset/asset_manager.hpp"
+#include "engine/scene/audio_mix.hpp"
 #include "engine/renderer/render_settings.hpp"
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
@@ -117,6 +118,47 @@ TEST(GpuSceneIo, RoundTripsComponentsVersion1DidNotSave) {
     EXPECT_EQ(r.get<s::NetReplicated>(le).net_id, 99U);
     EXPECT_EQ(r.get<s::Primitive>(le).shape, s::PrimitiveShape::capsule);
     EXPECT_EQ(r.get<s::Parent>(lc).entity, le);
+}
+
+// A14.3 (#336): the scene's audio mix is a versioned "audio_mix" block,
+// written only when it differs from the default, read back as it was; a
+// newer version or a malformed one fails the load.
+TEST(GpuSceneIo, AudioMixRoundTrips) {
+    QUAT_REQUIRE_GPU(g);
+    engine::asset::AssetManager assets;
+    s::Scene scene;
+    (void)scene.create_entity("thing");
+    const auto path = std::filesystem::temp_directory_path() / "quat_audio_mix_scene.json";
+    const auto text_of = [&] {
+        std::ifstream in(path);
+        return std::string((std::istreambuf_iterator<char>(in)), {});
+    };
+    s::audio_mix_mut(scene.registry()) = s::AudioMix{}; // set, but the default
+    ASSERT_OK(s::save_scene(scene, path));
+    EXPECT_EQ(text_of().find("audio_mix"), std::string::npos) << "a default mix writes no block";
+
+    s::AudioMix& mix = s::audio_mix_mut(scene.registry());
+    mix[engine::audio::AudioBus::music].volume = 0.25F;
+    mix[engine::audio::AudioBus::ui].muted = true;
+    ASSERT_OK(s::save_scene(scene, path));
+    EXPECT_NE(text_of().find("audio_mix"), std::string::npos);
+    s::Scene loaded;
+    ASSERT_OK(s::load_scene(loaded, path, g->allocator, g->transfer, assets,
+                            {.project_root = path.parent_path()}));
+    EXPECT_EQ(s::audio_mix(loaded.registry()), mix);
+    std::filesystem::remove(path);
+
+    const auto newer = write_temp("quat_audio_mix_new.json",
+                                  R"({"entities": [], "audio_mix": {"version": 99, "music": {"volume": 1}}})");
+    EXPECT_ERR(s::load_scene(loaded, newer, g->allocator, g->transfer, assets,
+                             {.project_root = newer.parent_path()}));
+    const auto bad = write_temp("quat_audio_mix_bad.json",
+                                R"({"entities": [], "audio_mix": {"version": "2"}})");
+    EXPECT_ERR(s::load_scene(loaded, bad, g->allocator, g->transfer, assets,
+                             {.project_root = bad.parent_path()}));
+    EXPECT_EQ(s::audio_mix(loaded.registry()), mix) << "a refused load keeps the live scene";
+    std::filesystem::remove(newer);
+    std::filesystem::remove(bad);
 }
 
 // R10.2 backward compatibility: a terrain saved before the erosion model
