@@ -5,9 +5,12 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <iterator>
 #include <random>
 #include <span>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -17,7 +20,9 @@
 
 #include "decal_gpu_scene.hpp"
 #include "engine/renderer/decal_clusters.hpp"
+#include "engine/renderer/decal_pass.hpp"
 #include "engine/renderer/light_cull_pass.hpp"
+#include "engine/rhi/shader_reflection.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_submit.hpp"
 
@@ -234,4 +239,39 @@ TEST(GpuDecalClusters, OverflowIsClampedToTheIndexCapacity) {
         stored += count;
     }
     EXPECT_EQ(stored, r::max_cluster_decal_indices);
+}
+
+// The forward-decal block's set and slots come from the shader's reflection
+// (#435): transparent_decals.slang's, read from its cooked JSON.
+TEST(ForwardDecalLayout, TakesTheBlocksSetAndSlotsFromReflection) {
+    const auto reflection_of = [](const std::string& shader) {
+        std::ifstream f(std::string(QUAT_COOKED_SHADER_DIR) + "/" + shader + ".json");
+        std::stringstream text;
+        text << f.rdbuf();
+        return rhi::parse_reflection_json(text.str());
+    };
+    auto decals = reflection_of("transparent_decals");
+    ASSERT_OK(decals);
+    auto layout = r::forward_decal_layout(*decals, VK_SHADER_STAGE_FRAGMENT_BIT, 1);
+    ASSERT_OK(layout);
+    EXPECT_EQ(layout->set, 1U) << "after the material set's globals";
+    ASSERT_EQ(layout->bindings.size(), std::size_t{r::fdecal_slot_count});
+    const char* names[] = {"g_fdecal.decals", "g_fdecal.bounds", "g_fdecal.grid",
+                           "g_fdecal.indices", "g_fdecal.sampler", "g_fdecal.textures"};
+    for (std::size_t i = 0; i < r::fdecal_slot_count; ++i) {
+        const rhi::DescriptorBinding* b = decals->find_binding(names[i]);
+        ASSERT_NE(b, nullptr) << names[i];
+        EXPECT_EQ(layout->slots[i], b->binding) << names[i];
+        EXPECT_EQ(layout->bindings[i].set, 1U) << names[i];
+        EXPECT_EQ(layout->bindings[i].stages, VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT});
+    }
+    EXPECT_EQ(layout->bindings[r::fdecal_textures].count, r::decal_max_textures);
+    // A pipeline layout that puts the block elsewhere, or a shader without
+    // it, is refused by name.
+    EXPECT_FALSE(r::forward_decal_layout(*decals, VK_SHADER_STAGE_FRAGMENT_BIT, 0).has_value());
+    auto plain = reflection_of("transparent");
+    ASSERT_OK(plain);
+    auto none = r::forward_decal_layout(*plain, VK_SHADER_STAGE_FRAGMENT_BIT, 1);
+    ASSERT_FALSE(none.has_value());
+    EXPECT_NE(none.error().message.find("g_fdecal"), std::string::npos) << none.error().message;
 }

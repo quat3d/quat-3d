@@ -29,6 +29,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
@@ -40,11 +41,11 @@
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "engine/rhi/shader_reflection.hpp" // DescriptorBinding
 
 namespace engine::rhi {
 class Device;
 class PipelineCache;
-struct ShaderReflection;
 } // namespace engine::rhi
 
 namespace engine::renderer {
@@ -90,21 +91,29 @@ struct ClusteredDecals {
     [[nodiscard]] bool valid() const { return count > 0 && grid_handle.valid(); }
 };
 
-// The forward-decal descriptor set a forward pass declares (set `set`):
-// decals, bounds, grid, indices (storage buffers), the sampler and the
-// decal_max_textures sampled images, at bindings 0..5 — the order
-// lib/forward_decal_set.slang declares.
-[[nodiscard]] std::array<rhi::DescriptorBinding, 6>
-forward_decal_bindings(std::uint32_t set, VkShaderStageFlags stages);
-// Checks a forward pass's shader declares those bindings as lib/
-// forward_decal_set.slang does (names, set, binding, type, count), so the
-// hand-written layout cannot drift from the shader.
-[[nodiscard]] std::expected<void, core::Error>
-check_forward_decal_reflection(const rhi::ShaderReflection& reflection, std::uint32_t set);
+// lib/forward_decal_set.slang's `g_fdecal` ParameterBlock as a forward
+// pass's shader reflects it (#435): the descriptor set Slang gave it and the
+// binding of each member, in ForwardDecalSlot order. No slot is hard-coded.
+enum ForwardDecalSlot : std::uint8_t {
+    fdecal_decals, fdecal_bounds, fdecal_grid, fdecal_indices, fdecal_sampler, fdecal_textures,
+    fdecal_slot_count
+};
+struct ForwardDecalLayout {
+    std::uint32_t                                  set = 0;
+    std::array<std::uint32_t, fdecal_slot_count>   slots{};
+    std::vector<rhi::DescriptorBinding>            bindings; // for the set's layout
+};
+// Fails when the shader declares no such block, a member's type differs, the
+// texture table does not hold decal_max_textures, or the block is not in
+// `expected_set` (the set the pass's pipeline layout puts it in).
+[[nodiscard]] std::expected<ForwardDecalLayout, core::Error>
+forward_decal_layout(const rhi::ShaderReflection& reflection, VkShaderStageFlags stages,
+                     std::uint32_t expected_set);
 // Writes them; `fallback` stands in for every buffer when `decals` is empty
 // (it is then never read) and `fallback_view` / `fallback_sampler` for the
 // textures and sampler.
 void write_forward_decal_descriptors(rhi::DescriptorBuffer& descriptor,
+                                     const std::array<std::uint32_t, fdecal_slot_count>& slots,
                                      const ClusteredDecals& decals,
                                      VkDeviceAddress fallback, VkDeviceSize fallback_size,
                                      VkImageView fallback_view, VkSampler fallback_sampler);

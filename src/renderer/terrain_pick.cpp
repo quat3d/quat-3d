@@ -61,7 +61,7 @@ std::expected<void, core::Error> TerrainPass::add_pick_to_graph(rhi::RenderGraph
 
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pick_pipeline_.handle());
             for (const auto& [bucket, set] : buckets_) {
-                cdlod_.bind(cmd, pick_pipeline_.layout(), *set);
+                cdlod_.bind(cmd, pick_pipeline_.layout(), draw_set_, set);
                 terrain_detail::TerrainDrawPush push = base;
                 push.draw = glm::uvec4(cdlod_view_camera, bucket, 0U, 0U);
                 vkCmdPushConstants(cmd, pick_pipeline_.layout(), terrain_detail::kStages, 0,

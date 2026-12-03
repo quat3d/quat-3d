@@ -1419,6 +1419,36 @@ fails with `failed` ("scripts run in play mode"); without a script runtime,
   budget. The snippet's `print` lines come back in `output` (at most 200
   lines and 16 KiB); compile errors and limits fail with `failed` and the
   message.
+- **Log tagging:** `log.*` and errors from `script.call` and `script.eval`
+  with an `entity` carry that entity, as callbacks do (`debug.log {entity}`).
+
+### Breakpoints and watches (#331)
+
+A breakpoint or watch stops the game: the simulation clock pauses at the end
+of the frame where it fired (a callback cannot be suspended mid-frame), so
+`debug.resume` continues and `debug.step` advances frame by frame. A stop
+notes a `script_stopped` scene event (`events.poll`); `script.debug` says
+where. Mechanics and guarantees are in
+[scripting.md](scripting.md#breakpoints-and-watches).
+
+| Method | Params | Result |
+|---|---|---|
+| `script.break` | `{file, line, condition?}` or `{remove: id\|"all"}` | `{breakpoint:{id, file, line, condition?, hits}, breakpoints}` or `{removed, breakpoints}` |
+| `script.watch` | `{expr, entity, break?="change"\|"true"\|"never"}` or `{remove: id\|"all"}` | `{watch:{id, expr, entity, break, value, evaluated}, watches}` or `{removed, watches}` |
+| `script.debug` | `{}` | `{running, breakpoints:[{..., error?}], watches:[{..., error?}], stopped, paused?}` |
+
+- **`script.break`:** `file` is a script path relative to `assets/scripts/`
+  (as `script.list` shows it), `.lua`, existing; `line` is within it;
+  `condition` (at most 1024 characters) must compile as a Lua expression.
+  Breakpoints work outside play mode and persist across Play / Stop.
+  Errors are `invalid_params`.
+- **`script.watch`:** needs play mode (`failed` otherwise); watches end
+  with the session.
+- **`stopped`:** `{id, reason:"breakpoint"|"watch", breakpoint|watch: id,
+  entity (null for a stop while a module first loads), file, line?, stack?,
+  watches}`. `stack` lists the frames innermost first, `{function, path?,
+  line?, locals?}`, at most 16 frames and 64 locals each (tables two
+  levels deep, 64 entries). A stop lasts until the next simulated frame.
 
 ## Profiling (ROADMAP R4)
 
@@ -1538,7 +1568,7 @@ hint to call `sim.play`. Entities are ids or unique names.
 
 | Method | Params | Result |
 |---|---|---|
-| `events.poll` | `{stream?="physics"\|"scene", since?=0, max?=200 (1..2000), kinds?:[<kind>, ...], entity?}`; physics kinds `contact_added\|contact_removed\|trigger_enter\|trigger_exit`, scene kinds (A11.2) `entity_created\|entity_destroyed\|component_changed\|scene_changed\|scene_loaded\|selection_changed\|script_changed\|shader_changed` and gameplay kinds (A14.2) `script_error\|play_started\|play_stopped\|sim_paused\|sim_resumed\|bt_status` | `{events:[{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?, log_seq?, status?}], cursor, more, dropped, oldest_seq, last_seq, capacity, stream, run}` |
+| `events.poll` | `{stream?="physics"\|"scene", since?=0, max?=200 (1..2000), kinds?:[<kind>, ...], entity?}`; physics kinds `contact_added\|contact_removed\|trigger_enter\|trigger_exit`, scene kinds (A11.2) `entity_created\|entity_destroyed\|component_changed\|scene_changed\|scene_loaded\|selection_changed\|script_changed\|shader_changed` and gameplay kinds (A14.2) `script_error\|play_started\|play_stopped\|sim_paused\|sim_resumed\|bt_status\|script_stopped` | `{events:[{seq, kind, time_s, entity_a, entity_b, name_a?, name_b?, point?, normal?, impulse?, components?, count?, log_seq?, status?, stop?}], cursor, more, dropped, oldest_seq, last_seq, capacity, stream, run}` |
 | `physics.contacts` | `{entity}` | `{entity, contacts:[{kind:"contact"\|"trigger", entity, name?, point, normal, age_s, sleeping}], total, truncated?}` |
 | `physics.get` | `{entity}` | body: `{entity, name, kind:"body", motion_type, layer, sensor, sleeping, mass, linear_velocity, angular_velocity (deg/s), speed, position, friction, restitution, gravity_factor, linear_damping, angular_damping}`; character: `{kind:"character", position, velocity, on_ground, move, speed, layer}` |
 | `physics.set` | `{entity, linear_velocity?, angular_velocity? (deg/s), motion_type?, gravity_factor? [-10,10], friction? [0,10], restitution? [0,1], linear_damping? [0,100], angular_damping? [0,100], wake?}` | the body as `physics.get`, or `{entity, rebuilt:true, motion_type}` when the change rebuilds it |
@@ -1621,6 +1651,8 @@ hint to call `sim.play`. Entities are ids or unique names.
     script).
   - `bt_status`: `entity_a`'s behaviour-tree root changed `status`
     (`success`, `failure`, `running`). Changes only, not every tick.
+  - `script_stopped`: a script breakpoint or watch stopped the game
+    (#331); `stop` is the stop's id, `entity_a` the script's entity.
   `time_s` of scene events is engine run time. quat-mcp turns these events
   into MCP resource updates.
 - **Contacts now.** `physics.contacts {entity}` lists the contacts going

@@ -43,6 +43,8 @@ std::string_view to_string(EventKind kind) {
         return "sim_resumed";
     case EventKind::bt_status:
         return "bt_status";
+    case EventKind::script_stopped:
+        return "script_stopped";
     case EventKind::script_changed:
         return "script_changed";
     case EventKind::shader_changed:

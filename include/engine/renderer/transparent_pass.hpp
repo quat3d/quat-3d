@@ -22,6 +22,7 @@
 // with shaderSampledImageArrayNonUniformIndexing (transparent_decals.slang,
 // whose set 1 holds the decals); others draw without decals.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -165,6 +166,7 @@ private:
 
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       material_layout_;
+    std::array<std::uint32_t, 27>  slots_{}; // reflected bindings (transparent_pass.cpp Slot)
     rhi::ManagedPipeline           blend_pipeline_;        // alpha blend, no depth write
     rhi::ManagedPipeline           transmission_pipeline_; // depth write, dynamic cull
     rhi::Sampler                   sampler_;
@@ -178,6 +180,7 @@ private:
     // R24.2: set 1 of the decal variant (null layout: the device lacks
     // non-uniform texture indexing and the pass draws without decals).
     rhi::DescriptorSetLayout       decal_layout_;
+    std::array<std::uint32_t, fdecal_slot_count> decal_slots_{}; // g_fdecal's reflected slots
     rhi::DescriptorBuffer          decal_descriptor_; // rewritten every add_to_graph
     // R27.4: the aerial perspective and fog in front of what this pass draws
     // (shared_ptr: the type is renderer-internal).

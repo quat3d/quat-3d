@@ -4,7 +4,6 @@
 #include <array>
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <utility>
 
 #include "compute_kernel.hpp"
@@ -43,61 +42,71 @@ constexpr VkDeviceSize  k_counter_bytes = sizeof(std::uint32_t);
 
 } // namespace
 
-std::array<rhi::DescriptorBinding, 6> forward_decal_bindings(std::uint32_t set,
-                                                             VkShaderStageFlags stages) {
-    return {{
-        {set, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages},
-        {set, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages},
-        {set, 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages},
-        {set, 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages},
-        {set, 4, VK_DESCRIPTOR_TYPE_SAMPLER, 1, stages},
-        {set, 5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, decal_max_textures, stages},
+std::expected<ForwardDecalLayout, core::Error>
+forward_decal_layout(const rhi::ShaderReflection& reflection, VkShaderStageFlags stages,
+                     std::uint32_t expected_set) {
+    // lib/forward_decal_set.slang's members, in ForwardDecalSlot order.
+    constexpr std::array<rhi::BindingRequest, fdecal_slot_count> k_requests{{
+        {"g_fdecal.decals", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+        {"g_fdecal.bounds", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+        {"g_fdecal.grid", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+        {"g_fdecal.indices", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+        {"g_fdecal.sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+        {"g_fdecal.textures", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     }};
-}
-
-std::expected<void, core::Error>
-check_forward_decal_reflection(const rhi::ShaderReflection& reflection, std::uint32_t set) {
-    // lib/forward_decal_set.slang's names, in forward_decal_bindings' order.
-    constexpr std::array<std::string_view, 6> k_names{
-        "g_fdecals", "g_fdecal_bounds", "g_fdecal_grid", "g_fdecal_indices", "g_fdecal_sampler",
-        "g_fdecal_textures"};
-    const auto expected = forward_decal_bindings(set, 0);
-    for (std::size_t i = 0; i < k_names.size(); ++i) {
-        const rhi::DescriptorBinding* b = reflection.find_binding(k_names[i]);
-        const rhi::DescriptorBinding& want = expected[i];
-        if (b == nullptr || b->set != want.set || b->binding != want.binding ||
-            b->type != want.type || b->count != want.count) {
-            return std::unexpected(core::Error{"forward decals: shader parameter " +
-                                               std::string(k_names[i]) +
-                                               " is missing or not where the layout puts it"});
-        }
+    const rhi::DescriptorBinding* first = reflection.find_binding(k_requests[0].name);
+    if (first == nullptr) {
+        return std::unexpected(
+            core::Error{"forward decals: the shader declares no g_fdecal block "
+                        "(import forward_decal_set)"});
     }
-    return {};
+    if (first->set != expected_set) {
+        return std::unexpected(core::Error{"forward decals: g_fdecal is in set " +
+                                           std::to_string(first->set) + ", the pass binds it as " +
+                                           std::to_string(expected_set)});
+    }
+    auto bindings = rhi::reflected_bindings(reflection, k_requests, stages, first->set);
+    if (!bindings) {
+        return std::unexpected(core::Error{"forward decals: " + bindings.error().message});
+    }
+    if ((*bindings)[fdecal_textures].count != decal_max_textures) {
+        return std::unexpected(core::Error{
+            "forward decals: g_fdecal.textures holds " +
+            std::to_string((*bindings)[fdecal_textures].count) + " textures, DecalTextures " +
+            std::to_string(decal_max_textures)});
+    }
+    ForwardDecalLayout out;
+    out.set = first->set;
+    for (std::size_t i = 0; i < fdecal_slot_count; ++i) out.slots[i] = (*bindings)[i].binding;
+    out.bindings = std::move(*bindings);
+    return out;
 }
 
 void write_forward_decal_descriptors(rhi::DescriptorBuffer& descriptor,
+                                     const std::array<std::uint32_t, fdecal_slot_count>& slots,
                                      const ClusteredDecals& decals, VkDeviceAddress fallback,
                                      VkDeviceSize fallback_size, VkImageView fallback_view,
                                      VkSampler fallback_sampler) {
     const bool live = decals.valid();
-    const auto buffer = [&](std::uint32_t binding, VkDeviceAddress address, VkDeviceSize size) {
+    const auto buffer = [&](ForwardDecalSlot slot, VkDeviceAddress address, VkDeviceSize size) {
         if (live) {
-            descriptor.write_storage_buffer(binding, address, size);
+            descriptor.write_storage_buffer(slots[slot], address, size);
         } else {
-            descriptor.write_storage_buffer(binding, fallback, fallback_size);
+            descriptor.write_storage_buffer(slots[slot], fallback, fallback_size);
         }
     };
-    buffer(0, decals.decals, decals.decals_size);
-    buffer(1, decals.bounds, decals.bounds_size);
-    buffer(2, decals.grid, decals.grid_size);
-    buffer(3, decals.indices, decals.indices_size);
-    descriptor.write_sampler(4, live && decals.sampler != VK_NULL_HANDLE ? decals.sampler
-                                                                          : fallback_sampler);
+    buffer(fdecal_decals, decals.decals, decals.decals_size);
+    buffer(fdecal_bounds, decals.bounds, decals.bounds_size);
+    buffer(fdecal_grid, decals.grid, decals.grid_size);
+    buffer(fdecal_indices, decals.indices, decals.indices_size);
+    descriptor.write_sampler(slots[fdecal_sampler],
+                             live && decals.sampler != VK_NULL_HANDLE ? decals.sampler
+                                                                      : fallback_sampler);
     constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     for (std::uint32_t i = 0; i < decal_max_textures; ++i) {
         const bool own = live && i < decals.textures.size() && decals.textures[i] != VK_NULL_HANDLE;
         const VkImageView v = own ? decals.textures[i] : fallback_view;
-        descriptor.write_sampled_image(5, v, ro, i);
+        descriptor.write_sampled_image(slots[fdecal_textures], v, ro, i);
     }
 }
 
