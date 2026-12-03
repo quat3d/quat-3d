@@ -63,6 +63,8 @@ public:
     [[nodiscard]] const std::optional<engine::scene::DebugOverlays>& frame_overlays() const {
         return frame_overlays_;
     }
+    // Requests not yet assigned to a recorded frame.
+    [[nodiscard]] std::size_t pending_count() const { return pending.size(); }
     // Replies for encodings that have finished (main thread, once per frame).
     void finish_encodings();
     // After the frame's graph is recorded: copies `src` for pending requests.
@@ -84,7 +86,7 @@ private:
         std::uint64_t                             id = 0;
         std::optional<engine::scene::DebugOverlays> overlays; // its own overlays (#277)
         // Needs a frame rendered for it alone (own camera or overlays).
-        [[nodiscard]] bool own_frame() const { return view.has_value() || overlays.has_value(); }
+        [[nodiscard]] bool own_frame() const { return view.has_value(); }
     };
     // One readback buffer per frame-in-flight slot; `waiting` are the
     // requests whose copy was recorded into that slot's last submission.

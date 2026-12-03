@@ -29,6 +29,7 @@ add_executable(engine_tests
     ${PROJECT_SOURCE_DIR}/src/app/debug_overlays.cpp # debug overlay toggles and collection (#277)
     ${PROJECT_SOURCE_DIR}/src/app/module_methods.cpp # G17.1 (app layer, remote-only)
     ${PROJECT_SOURCE_DIR}/src/app/pick_requests.cpp # render.pick's queue and deadline (#333)
+    ${PROJECT_SOURCE_DIR}/src/app/screenshot_capture.cpp # which frame a screenshot is taken from (#510)
     ${ENGINE_TEST_SOURCES})
 # SDL3: the fly-look tests (#235) build SDL events and run the camera's event
 # handling, without SDL_Init (calls on a null window fail harmlessly).
