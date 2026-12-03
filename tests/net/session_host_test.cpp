@@ -235,6 +235,33 @@ TEST(NetSessionHost, SilentPeersAreDroppedAtTheAuthDeadline) {
     EXPECT_EQ(host->session->access().peer_count(), 1U);
 }
 
+// #507: a host frame longer than the auth timeout (a Windows lavapipe host
+// compiling pipelines) must read the hello that arrived during it before the
+// deadline is judged; aging first dropped a client that answered in time.
+TEST(NetSessionHost, AHelloQueuedDuringALongHostFrameAuthenticates) {
+    net::HostConfig config;
+    config.access.auth_timeout = 5.0F;
+    auto host = Host::start(config);
+    ASSERT_TRUE(host.has_value());
+    auto peer = Peer::connect(config.server.port, "");
+    ASSERT_TRUE(peer.has_value());
+
+    // Host time stands still while the peer connects and sends its hello.
+    run(*host, {&*peer}, [&] { return peer->was_connected; }, 0.0F);
+    ASSERT_TRUE(peer->was_connected);
+    ASSERT_EQ(host->session->access().peer_count(), 1U);
+    ASSERT_TRUE(host->session->access().recipients().empty()) << "hello not read yet";
+    // Give the loopback time to deliver the hello into the host's queue,
+    // then one host frame that spans more than the whole auth timeout.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    host->frame(8.0F);
+
+    EXPECT_EQ(host->session->access().recipients().size(), 1U)
+        << "the queued hello authenticated the peer";
+    run(*host, {&*peer}, [&] { return peer->snapshots > 0; });
+    EXPECT_FALSE(peer->end_reason.has_value());
+}
+
 // A peer that authenticates mid-session has no delta baseline: its first
 // snapshot must be a reliable keyframe carrying static entities too.
 TEST(NetSessionHost, AJoinersFirstSnapshotIsAKeyframe) {

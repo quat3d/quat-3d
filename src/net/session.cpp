@@ -246,9 +246,12 @@ void NetSession::host_event(entt::registry& registry, entt::entity character,
 
 void NetSession::host_update(entt::registry& registry, physics::PhysicsWorld* world,
                              entt::entity character, float dt) {
-    // Deadlines and rate budgets advance before this frame's messages.
-    for (const ClientId late : access_.tick(dt)) drop_peer(late, CloseReason::auth_timeout);
+    // Rate budgets and auth ages advance before this frame's messages; the
+    // auth deadline is judged after them, so a hello queued during a long
+    // frame is read first.
+    access_.advance(dt);
     for (const NetEvent& ev : server_->poll()) host_event(registry, character, ev);
+    for (const ClientId late : access_.expire()) drop_peer(late, CloseReason::auth_timeout);
 
     if (owner_ == invalid_client) return;
     if (!controllable(registry, character)) {
