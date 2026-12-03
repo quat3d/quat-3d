@@ -1,8 +1,10 @@
 // #495 item 5: what a lit particle's ambient lookup costs on this device.
 // Prints the GPU time of the particle simulation and the draw for 16384
-// particles, lit and unlit, from the profiler's timestamps (lit minus unlit is
-// the lookup's cost: once per corner in the draw's vertex shader before #495,
-// once per particle in the simulation after). It asserts nothing about time.
+// particles from the profiler's timestamps: unlit, lit with no cache (the
+// lookup returns at once) and lit with a radiance cache covering them (every
+// lookup reads 8 probes). Lit-with-cache minus unlit is the lookup's cost:
+// once per corner in the draw's vertex shader before #495, once per particle
+// in the simulation after. It asserts nothing about time.
 // On lavapipe (CI's device, a software rasteriser) the numbers say nothing
 // about a real GPU; they are for comparing the two commits on the same
 // machine, and the test is the one to run on a real GPU.
@@ -10,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,8 +25,10 @@
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/particle_pass.hpp"
 #include "engine/renderer/particles.hpp"
+#include "engine/renderer/probe_volume.hpp"
 #include "engine/rhi/gpu_profiler.hpp"
 #include "engine/rhi/render_graph.hpp"
+#include "render/gi_synthetic_cache.hpp"
 #include "render/particle_harness.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
@@ -59,8 +64,11 @@ const Camera    k_cam = quat::test::look_at({0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, -1.
     return e;
 }
 
+enum class Config { unlit, lit_no_cache, lit_cache };
+
 TEST(GpuParticleTiming, LitAndUnlitOnThisDevice) {
     QUAT_REQUIRE_GPU(g);
+    namespace gi = quat::test::gi;
     constexpr std::uint32_t k_particles = 16384;
     constexpr int           k_warmup = 3;
     constexpr int           k_measured = 12;
@@ -68,15 +76,30 @@ TEST(GpuParticleTiming, LitAndUnlitOnThisDevice) {
     auto profiler = rhi::GpuProfiler::create(g->device, {.frames_in_flight = 1, .max_zones = 64, .tracy = false});
     ASSERT_OK(profiler);
     if (!profiler->supported()) GTEST_SKIP() << "no GPU timestamps on this device";
-    for (const r::ParticleLighting lighting : {r::ParticleLighting::unlit, r::ParticleLighting::lit}) {
+    // A radiance cache of constant light around the particles' box, for the
+    // lit-with-cache run: 22 x 10 x 22 m around (0, 0, -8).
+    const r::GiSettings cache_settings = gi::synthetic_gi();
+    const glm::vec3     cache_centre{0.0F, 0.0F, -8.0F};
+    for (const Config config : {Config::unlit, Config::lit_no_cache, Config::lit_cache}) {
         auto pass = r::ParticlePass::create(g->device, g->allocator, g->cache, g->transfer,
                                             g->shader_dir, 1, k_particles);
         ASSERT_OK(pass);
-        TestEmitter e = cloud(k_particles, lighting);
+        auto probes = r::ProbeVolume::create(g->device, g->allocator, g->cache, g->shader_dir, 1);
+        ASSERT_OK(probes);
+        gi::UploadTracer tracer(*g, gi::constant_light(glm::vec3(0.5F)));
+        TestEmitter e = cloud(k_particles, config == Config::unlit ? r::ParticleLighting::unlit
+                                                                   : r::ParticleLighting::lit);
         std::map<std::string, double> sum;
         for (int f = 0; f < k_warmup + k_measured; ++f) {
             rhi::TransientImagePool images(g->device, g->allocator);
             rhi::RenderGraph graph(images);
+            r::ParticleTargets targets;
+            if (config == Config::lit_cache) {
+                auto view = gi::add_synthetic_cache(graph, *probes, tracer, cache_settings,
+                                                    cache_centre, static_cast<std::uint32_t>(f));
+                ASSERT_OK(view);
+                targets.gi = *view;
+            }
             const rhi::ResourceHandle hdr = graph.create_transient_image(
                 "hdr", r::hdr_color_format, k_extent,
                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
@@ -97,7 +120,6 @@ TEST(GpuParticleTiming, LitAndUnlitOnThisDevice) {
                     vkCmdClearDepthStencilImage(ctx.cmd(), ctx.resolve(depth).image,
                                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &d, 1, &range);
                 });
-            r::ParticleTargets targets;
             targets.depth = depth;
             targets.hdr = hdr;
             const std::vector<r::ParticleEmitterInput> inputs{e.input(k_dt)};
@@ -116,10 +138,12 @@ TEST(GpuParticleTiming, LitAndUnlitOnThisDevice) {
                 sum[std::string(engine::core::profile_name(z.id))] += z.ms;
             }
         }
+        const char* label = config == Config::unlit ? "unlit        "
+                            : config == Config::lit_no_cache ? "lit, no cache"
+                                                             : "lit, GI cache";
         std::printf("[ particles ] %s, %u particles, %ux%u, mean of %d frames after %d warm-up "
                     "(lavapipe numbers are not representative of a real GPU):\n",
-                    lighting == r::ParticleLighting::lit ? "lit  " : "unlit", k_particles,
-                    k_extent.width, k_extent.height, k_measured, k_warmup);
+                    label, k_particles, k_extent.width, k_extent.height, k_measured, k_warmup);
         for (const char* zone : {"particle_simulate", "particles_additive"}) {
             std::printf("[ particles ]   %-20s %8.3f ms\n", zone,
                         sum[zone] / static_cast<double>(k_measured));
