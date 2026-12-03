@@ -1,0 +1,1 @@
+Call {% if fn is defined %}`{{ fn }}`{% else %}a function{% endif %} of the script on {% if entity is defined %}entity {{ entity }}{% else %}an entity{% endif %} in the running game{% if args is defined %} with {{ args }}{% endif %}? It runs with the script's own powers and can change the game's state.

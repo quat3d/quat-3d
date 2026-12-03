@@ -35,6 +35,8 @@ constexpr std::array k_groups = {
     RenderSettingGroup{"ao", "Ambient occlusion", "GTAO with bent normals"},
     RenderSettingGroup{"contact_shadows", "Contact shadows",
                        "Screen-space sun shadows for small detail"},
+    RenderSettingGroup{"parallax", "Parallax occlusion",
+                       "Height-map relief on materials that have one"},
     RenderSettingGroup{"ibl", "Environment light", "Image-based ambient light and reflections"},
     RenderSettingGroup{"environment", "Sky & HDRI",
                        "Procedural sky or an HDRI panorama for background, ambient and reflections"},
@@ -281,6 +283,10 @@ constexpr std::array k_core_fields = {
                       Contact::k_intensity.max, Contact{}.intensity, "",
                       "0 = no effect, 1 = full shadow on a hit",
                       &field_ref<&S::contact_shadows, &Contact::intensity>},
+    // ---- parallax (R28) ----
+    RenderSettingDesc{"parallax", "enabled", "enabled", T::boolean, 0.0F, 1.0F, 1.0F, "",
+                      "Relief from height maps; off draws every material flat",
+                      &field_ref<&S::parallax, &ParallaxSettings::enabled>},
     // ---- ibl ----
     RenderSettingDesc{"ibl", "intensity", "intensity", T::number, 0.0F, 4.0F, 1.0F, "",
                       "Scales image-based ambient light and reflections",

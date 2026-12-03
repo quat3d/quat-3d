@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +17,12 @@
 #include "det_float.hpp"
 #include "noise.hpp"
 #include "vista_eval.hpp"
+
+// Every float operation rounds to float, as the GPU's: no excess precision
+// (32-bit x87). The CPU tiles also assume flush-to-zero / denormals-are-zero
+// are off on the thread that generates them (the default; the engine never
+// sets them).
+static_assert(FLT_EVAL_METHOD == 0, "vista_synth needs float arithmetic evaluated in float");
 
 namespace engine::terrain {
 

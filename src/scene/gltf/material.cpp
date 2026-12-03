@@ -27,6 +27,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
 
+#include "engine/asset/material_parallax.hpp"
 #include "engine/asset/material_season.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/animation/clip.hpp"
@@ -175,6 +176,17 @@ void apply_uv_transform(asset::PbrMaterialParams& p, std::size_t slot,
             if (auto seasonal = asset::apply_season_extras(extras->materials[index], p); !seasonal) {
                 std::fprintf(stderr, "[gltf] material %zu ('%s'): %s; ignored\n", index,
                              std::string(mat.name).c_str(), seasonal.error().message.c_str());
+            }
+            // R28: parallax occlusion relief authored in the extras.
+            const auto parallax =
+                asset::read_parallax_extras(extras->materials[index], asset.textures.size());
+            if (!parallax) {
+                std::fprintf(stderr, "[gltf] material %zu ('%s'): %s; ignored\n", index,
+                             std::string(mat.name).c_str(), parallax.error().message.c_str());
+            } else if (parallax->has_value()) {
+                md.height_image = texture_image(asset.textures[(*parallax)->height_texture])
+                                      .value_or(no_texture);
+                asset::apply_parallax(**parallax, md.height_image != no_texture, p);
             }
         }
 

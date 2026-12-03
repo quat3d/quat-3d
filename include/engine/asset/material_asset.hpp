@@ -31,6 +31,9 @@ struct MaterialTextures {
     AssetHandle<TextureAsset> emissive;
     AssetHandle<TextureAsset> occlusion;
     AssetHandle<TextureAsset> thickness; // KHR_materials_volume (linear, G channel)
+    // Parallax occlusion height map (R28; linear, R channel, 1 = top). Sampled
+    // with the normal map's texture transform.
+    AssetHandle<TextureAsset> height;
 };
 
 // Move-only: owns the parameter uniform buffer. Texture handles are ref-counted
