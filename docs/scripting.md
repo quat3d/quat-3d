@@ -107,6 +107,57 @@ error yourself.
   `__tostring`.
 - Use `time` instead of `os.clock`, and the log instead of `io.write`.
 
+## Debugging scripts
+
+While the game plays, a model or a tool can read and drive running scripts
+over the remote endpoint (ROADMAP A10.3, issue #327; quat-mcp
+`script_inspect`, `script_call`, `script_eval`; [remote-control.md](remote-control.md#script-debugging-a142)):
+
+- **`script.inspect {entity, path?}`** returns a script's `self` as JSON.
+  The read is raw (no metamethod and no script code runs), bounded in depth
+  and size, and cycle-safe.
+- **`script.call {entity, fn, args?}`** calls `fn(self, args...)`. `fn` is
+  only a function the script itself defines on `self` or its module, looked
+  up raw by a plain name: never a dotted path, a global, or a library or
+  engine function. It runs under the callback limits, and an error disables
+  the instance as an error in `on_update` would.
+- **`script.eval {code, entity?}`** runs a snippet in the play session.
+  `self` is bound when an entity is given, and `print` is captured into the
+  reply.
+
+### Threat model
+
+Who can reach these calls:
+
+- **Network:** the endpoint listens on loopback only. A `QUAT_REMOTE_TOKEN`
+  gates it, and quat-mcp passes the token on.
+- **Build:** remote control is compiled out of the shipping player
+  (`quat-player-shipping`, what `quat-pack --config shipping` ships).
+- **Session:** the calls work only in play mode, on the game's own Lua
+  state. There is none outside play.
+- **Consent:** quat-mcp asks the user to confirm every `script_call` and
+  `script_eval`.
+
+What a snippet can do: exactly what a game script can do, and no more.
+
+- **The sandbox:** it compiles as text, never bytecode. It runs in a fresh
+  environment over the scripts' sandbox ([Limits and
+  sandbox](#limits-and-sandbox)): no `io`, `os`, `debug`, `package`,
+  `load`, `loadfile`, `dofile` or `collectgarbage`, and `require` reaches
+  only `assets/scripts/`.
+- **Shared tables stay unchanged:** the library and engine tables are
+  read-only proxies, so `string.rep = nil`, `rawset(string, …)` and their
+  like fail, and every game script keeps seeing the real library.
+  `getmetatable` returns nothing for engine values (`vec3`, entities) and
+  `false` for environments, so their metatables cannot be reached either.
+- **Globals do not leak:** globals the snippet defines live in its own
+  environment and are gone when it ends.
+- **The limits hold:** a snippet runs under at most the callback's
+  instruction budget (the `instructions` parameter can only lower it) and
+  the callback's memory budget. Hitting a limit is sticky until the call
+  returns, so `pcall`, `xpcall` and coroutines inside the snippet cannot
+  catch their way past it, and the session survives.
+
 ## Math: `vec3`, `quat`
 
 ```lua

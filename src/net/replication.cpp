@@ -144,8 +144,24 @@ void ReplicationServer::forget(const SnapshotPacket& packet) {
     }
 }
 
-void ReplicationClient::receive(const std::vector<std::uint8_t>& payload) {
+void ReplicationClient::refresh_known(const entt::registry& registry) {
+    known_.clear();
+    for (auto [e, rep] : registry.view<const scene::NetReplicated>().each()) {
+        if (rep.net_id != 0) known_.insert(rep.net_id);
+    }
+    known_stale_ = false;
+}
+
+void ReplicationClient::reset() {
+    targets_.clear();
+    known_.clear();
+    known_stale_ = true;
+}
+
+void ReplicationClient::receive(const entt::registry& registry,
+                                std::span<const std::uint8_t> payload) {
     if (payload.size() < snapshot_header_bytes || payload[0] != kSnapshotKind) return;
+    if (known_stale_) refresh_known(registry);
     std::uint16_t count = 0;
     std::memcpy(&count, payload.data() + 1, 2);
     if (payload.size() != snapshot_header_bytes + static_cast<std::size_t>(count) * kEntryBytes) {
@@ -161,7 +177,10 @@ void ReplicationClient::receive(const std::vector<std::uint8_t>& payload) {
         std::memcpy(&id, at, 4);
         std::memcpy(&position, at + 4, 12);
         std::memcpy(&rotation, at + 16, 16);
-        if (id == 0 || !all_finite(position) || !all_finite(rotation)) continue;
+        // Only ids a local entity carries get a target: the map is bounded by
+        // the scene, not by what the host sends (#249).
+        if (id == 0 || !known_.contains(id)) continue;
+        if (!all_finite(position) || !all_finite(rotation)) continue;
         const float len = glm::length(rotation);
         if (!(len > 1e-6F)) continue;
 
@@ -172,6 +191,13 @@ void ReplicationClient::receive(const std::vector<std::uint8_t>& payload) {
 }
 
 void ReplicationClient::apply(entt::registry& registry, float dt) {
+    // Entities may have been created or destroyed since the last frame:
+    // re-read the ids once per frame (receive() uses this set until the next
+    // apply()), and drop targets of ids no local entity carries any more. An
+    // entity created between apply() and receive() misses that frame's
+    // snapshot entries; the next keyframe carries it.
+    refresh_known(registry);
+    std::erase_if(targets_, [this](const auto& entry) { return !known_.contains(entry.first); });
     if (targets_.empty()) return;
     // Exponential smoothing: frame-rate independent, ~95 % of the way to the
     // snapshot after interpolation_window.

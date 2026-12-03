@@ -107,7 +107,9 @@ licence files. The list is generated from `Cargo.lock` with `cargo metadata`
 (`scripts/rust-notices.py`). Most crates are MIT and/or Apache-2.0. A few
 are MPL-2.0: `option-ext`, and `cssparser`, `dtoa-short` and `selectors`,
 which `asset_import`'s HTML parser (`scraper`) uses. They are used
-unmodified, and their source is on crates.io.
+unmodified, and their source is on crates.io. `selectors` ships no licence
+file of its own, so the archive carries the MPL-2.0 reference text from
+spdx.org (`packaging/licenses/spdx/MPL-2.0.txt`) for it.
 
 ## Not in the archives
 

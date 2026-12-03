@@ -3,6 +3,7 @@
 # implementation detail (PRIVATE); the public header is GNS-free (PIMPL).
 # ---------------------------------------------------------------------------
 add_library(engine_net STATIC
+    admission.cpp
     character_step.cpp
     net_ids.cpp
     transport.cpp

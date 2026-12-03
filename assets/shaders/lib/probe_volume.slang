@@ -21,6 +21,8 @@
 // direction, E / pi (the convention of the IBL irradiance cube and of the
 // flat ambient), so a Lambert surface reflects albedo * value.
 
+import int_mod; // euclid_mod (probe slots)
+
 // One cascade level (mirrors engine::renderer::GpuProbeLevel, 48 bytes).
 public struct ProbeLevel {
     public int4   base;      // xyz lattice coordinate of probe (0,0,0)
@@ -59,11 +61,6 @@ public static const float PROBE_UNTRACED = -1.0e30;
 
 static const float PV_PI = 3.14159265358979;
 
-int3 pv_euclid_mod(int3 a, int3 n) {
-    int3 r = a % n;
-    return r + select(r < 0, n, int3(0, 0, 0));
-}
-
 // A probe: its cascade level and storage slot (its local coordinate in the
 // level follows from the slot and the level's base).
 public struct ProbeRef {
@@ -73,11 +70,12 @@ public struct ProbeRef {
 
 // The probe local coordinate whose storage slot is `slot` this frame.
 public int3 probe_local_of_slot(ProbeVolumeConstants c, ProbeRef p) {
-    return pv_euclid_mod(p.slot - c.levels[p.level].base.xyz, c.counts.xyz);
+    return euclid_mod(p.slot - c.levels[p.level].base.xyz, c.counts.xyz);
 }
 
 public int3 probe_slot_of_local(ProbeVolumeConstants c, int level, int3 local) {
-    return pv_euclid_mod(c.levels[level].base.xyz + local, c.counts.xyz);
+    // base + local is negative below the world origin (lib/int_mod.slang).
+    return euclid_mod(c.levels[level].base.xyz + local, c.counts.xyz);
 }
 
 // Index of a probe over every level (probe_linear_index on the CPU).
@@ -136,7 +134,7 @@ public bool probe_restarts(ProbeVolumeConstants c, int level, int3 local) {
 public bool probe_updates(ProbeVolumeConstants c, int level, int3 local, bool restart) {
     int period = max(c.atlas.z, 1);
     if (restart || period == 1) return true;
-    int3 a = ((c.levels[level].base.xyz + local) % period + period) % period;
+    int3 a = euclid_mod(c.levels[level].base.xyz + local, int3(period, period, period));
     int phase = (a.x + 11 * a.y + 13 * a.z) % period;
     return phase == c.atlas.w;
 }

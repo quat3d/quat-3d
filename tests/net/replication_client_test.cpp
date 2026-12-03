@@ -68,7 +68,7 @@ TEST(NetReplicaClient, ChildWorldPoseIsConvertedThroughItsParent) {
     const glm::vec3 target(3.0F, 4.0F, 5.0F);
     const glm::quat rot = glm::angleAxis(glm::radians(30.0F), glm::vec3(1.0F, 0.0F, 0.0F));
     ReplicationClient rc;
-    rc.receive(snapshot(5U, target, rot));
+    rc.receive(r, snapshot(5U, target, rot));
     run_frames(rc, r, 120);
 
     // The world pose is the server's; the local reproduces it through the
@@ -94,8 +94,8 @@ TEST(NetReplicaClient, ReplicatedParentsResolveBeforeChildren) {
     r.emplace<s::NetReplicated>(parent, 2U);
 
     ReplicationClient rc;
-    rc.receive(snapshot(2U, glm::vec3(100.0F, 0.0F, 0.0F), glm::quat(1.0F, 0.0F, 0.0F, 0.0F)));
-    rc.receive(snapshot(1U, glm::vec3(101.0F, 2.0F, 0.0F), glm::quat(1.0F, 0.0F, 0.0F, 0.0F)));
+    rc.receive(r, snapshot(2U, glm::vec3(100.0F, 0.0F, 0.0F), glm::quat(1.0F, 0.0F, 0.0F, 0.0F)));
+    rc.receive(r, snapshot(1U, glm::vec3(101.0F, 2.0F, 0.0F), glm::quat(1.0F, 0.0F, 0.0F, 0.0F)));
     // A single frame: the child's local must be computed against the parent's
     // pose of THIS frame, not last frame's.
     rc.apply(r, k_dt);
@@ -111,7 +111,7 @@ TEST(NetReplicaClient, LocalWritesDoNotFightTheStream) {
     r.emplace<s::NetReplicated>(e, 9U);
     ReplicationClient rc;
     const glm::vec3 target(0.0F, 5.0F, 0.0F);
-    rc.receive(snapshot(9U, target, glm::quat(1.0F, 0.0F, 0.0F, 0.0F)));
+    rc.receive(r, snapshot(9U, target, glm::quat(1.0F, 0.0F, 0.0F, 0.0F)));
     for (int i = 0; i < 120; ++i) {
         // A local system (e.g. the demo spinner) keeps writing its own pose.
         t.local = glm::translate(glm::mat4(1.0F), glm::vec3(-50.0F, 0.0F, 0.0F));
@@ -129,7 +129,7 @@ TEST(NetReplicaClient, SmoothingIsFrameRateIndependent) {
         r.emplace<s::Transform>(e);
         r.emplace<s::NetReplicated>(e, 3U);
         ReplicationClient rc;
-        rc.receive(snapshot(3U, glm::vec3(10.0F, 0.0F, 0.0F), glm::quat(1.0F, 0.0F, 0.0F, 0.0F)));
+        rc.receive(r, snapshot(3U, glm::vec3(10.0F, 0.0F, 0.0F), glm::quat(1.0F, 0.0F, 0.0F, 0.0F)));
         for (int i = 0; i < frames; ++i) rc.apply(r, dt);
         return r.get<s::Transform>(e).world[3].x;
     };
@@ -150,15 +150,15 @@ TEST(NetReplicaClient, MalformedSnapshotsAreIgnored) {
     std::vector<std::uint8_t> bad = snapshot(4U, glm::vec3(1.0F), glm::quat(1.0F, 0.0F, 0.0F, 0.0F));
     const float nan = std::numeric_limits<float>::quiet_NaN();
     std::memcpy(bad.data() + engine::net::snapshot_header_bytes + 4, &nan, 4);
-    rc.receive(bad);
+    rc.receive(r, bad);
     std::vector<std::uint8_t> truncated =
         snapshot(4U, glm::vec3(1.0F), glm::quat(1.0F, 0.0F, 0.0F, 0.0F));
     truncated.pop_back();
-    rc.receive(truncated);
+    rc.receive(r, truncated);
     std::vector<std::uint8_t> zero_quat =
         snapshot(4U, glm::vec3(1.0F), glm::quat(1.0F, 0.0F, 0.0F, 0.0F));
     std::memset(zero_quat.data() + engine::net::snapshot_header_bytes + 16, 0, 16);
-    rc.receive(zero_quat);
+    rc.receive(r, zero_quat);
 
     run_frames(rc, r, 10);
     EXPECT_EQ(glm::vec3(t.world[3]), glm::vec3(0.0F)) << "nothing valid was received";
@@ -185,6 +185,79 @@ TEST(NetReplicaClient, ReplicatedDynamicBodiesBecomeKinematic) {
     EXPECT_EQ(r.get<s::RigidBody>(stat).motion, s::BodyMotion::static_body);
     EXPECT_EQ(r.get<s::RigidBody>(stat).body, 7U);
     EXPECT_EQ(r.get<s::RigidBody>(local).motion, s::BodyMotion::dynamic);
+}
+
+// ---- Bounded targets (#249) -------------------------------------------------
+
+// A raw snapshot packet carrying `count` entries with ids first, first+1, ...
+std::vector<std::uint8_t> raw_snapshot(std::uint32_t first, std::uint16_t count) {
+    std::vector<std::uint8_t> bytes(engine::net::snapshot_header_bytes +
+                                    std::size_t{count} * engine::net::snapshot_entry_bytes);
+    bytes[0] = 1; // snapshot kind
+    std::memcpy(bytes.data() + 1, &count, 2);
+    for (std::uint16_t i = 0; i < count; ++i) {
+        std::uint8_t* at = bytes.data() + engine::net::snapshot_header_bytes +
+                           std::size_t{i} * engine::net::snapshot_entry_bytes;
+        const std::uint32_t id = first + i;
+        const glm::vec3 pos(1.0F, 2.0F, 3.0F);
+        const glm::quat rot(1.0F, 0.0F, 0.0F, 0.0F);
+        std::memcpy(at, &id, 4);
+        std::memcpy(at + 4, &pos, 12);
+        std::memcpy(at + 16, &rot, 16);
+    }
+    return bytes;
+}
+
+// A hostile host streaming ids the client never had must not grow it: only
+// ids of local NetReplicated entities are kept.
+TEST(NetReplicaClient, UnknownNetIdsAreNotKept) {
+    entt::registry r;
+    const entt::entity e = r.create();
+    r.emplace<s::Transform>(e);
+    r.emplace<s::NetReplicated>(e, 7U);
+    ReplicationClient rc;
+    for (std::uint32_t batch = 0; batch < 64; ++batch) {
+        rc.receive(r, raw_snapshot(1000U + batch * 4000U, 4000));
+        rc.apply(r, k_dt);
+    }
+    EXPECT_EQ(rc.target_count(), 0U);
+    rc.receive(r, raw_snapshot(5U, 4)); // ids 5..8: only 7 is local
+    EXPECT_EQ(rc.target_count(), 1U);
+    run_frames(rc, r, 120);
+    expect_near(glm::vec3(r.get<s::Transform>(e).world[3]), glm::vec3(1.0F, 2.0F, 3.0F));
+}
+
+// A target whose entity was destroyed locally is dropped on the next apply.
+TEST(NetReplicaClient, TargetsOfDestroyedEntitiesArePruned) {
+    entt::registry r;
+    const entt::entity a = r.create();
+    const entt::entity b = r.create();
+    r.emplace<s::Transform>(a);
+    r.emplace<s::Transform>(b);
+    r.emplace<s::NetReplicated>(a, 1U);
+    r.emplace<s::NetReplicated>(b, 2U);
+    ReplicationClient rc;
+    rc.receive(r, raw_snapshot(1U, 2));
+    rc.apply(r, k_dt);
+    EXPECT_EQ(rc.target_count(), 2U);
+    r.destroy(b);
+    rc.apply(r, k_dt);
+    EXPECT_EQ(rc.target_count(), 1U);
+}
+
+// Disconnecting forgets every pose, so a later host starts from scratch.
+TEST(NetReplicaClient, ResetForgetsEveryTarget) {
+    entt::registry r;
+    const entt::entity e = r.create();
+    r.emplace<s::Transform>(e);
+    r.emplace<s::NetReplicated>(e, 3U);
+    ReplicationClient rc;
+    rc.receive(r, raw_snapshot(3U, 1));
+    ASSERT_EQ(rc.target_count(), 1U);
+    rc.reset();
+    EXPECT_EQ(rc.target_count(), 0U);
+    run_frames(rc, r, 30);
+    EXPECT_EQ(glm::vec3(r.get<s::Transform>(e).world[3]), glm::vec3(0.0F)) << "no stale pose";
 }
 
 } // namespace

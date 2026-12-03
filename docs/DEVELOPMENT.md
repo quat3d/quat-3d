@@ -72,7 +72,8 @@ the game finds `assets/` + `cooked/shaders/` next to its executable or in
 Targets: the engine libraries (`engine_core`, `engine_rhi`, `engine_renderer`,
 `engine_scene`, `engine_physics`, `engine_animation`, `engine_terrain`,
 `engine_nav`, `engine_net`, `engine_remote`, `engine_audio`, `engine_project`,
-`engine_editor`), the `game` executable (the editor when `ENGINE_EDITOR` is
+`engine_sim` (the deterministic fixed-point simulation core, G21; no float in
+its sources, see `tests/sim/sim_rules_test.cpp`), `engine_editor`), the `game` executable (the editor when `ENGINE_EDITOR` is
 on), `quat-player` (the runtime player games ship with — always without the
 editor) and `quat-player-shipping` (the same with remote control compiled out,
 `QUAT_SHIPPING`; what shipping packages contain), the game packager
@@ -103,6 +104,7 @@ ctest --test-dir build/release --output-on-failure
 ./build/release/engine_tests --gtest_filter='-Gpu*'    # device-free tests only
 ./build/release/engine_tests --gtest_filter='Nav.*:Ai.*'
 ./build/release/engine_tests --validation              # GPU tests under the validation layer
+./build/release/engine_tests --sync-validation         # ... plus synchronization validation (hazards)
 ./build/release/engine_tests --require-gpu             # fail (not skip) GPU tests without a device
 ./build/release/engine_tests --test-timeout=30         # per-test watchdog limit (default 300 s, 0: off)
 ./build/release/engine_tests --test-progress           # name each test on stderr as it starts
@@ -162,6 +164,19 @@ with `apt-get install vulkan-validationlayers` (Linux) or the Vulkan SDK
 `HKLM\SOFTWARE\Khronos\Vulkan\ExplicitLayers`, since the loader ignores
 `VK_LAYER_PATH` in an elevated process). A test that creates its
 own validated `Device` passes `quat::test::report_validation_message` too.
+
+**Synchronization validation (`--sync-validation` /
+`QUAT_SYNC_VALIDATION=1`).** Implies `--validation` and also enables the
+layer's synchronization validation (`Device::CreateInfo::synchronization_validation`,
+`VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`): a missing or
+wrong barrier is reported as a `SYNC-HAZARD-*` error even on lavapipe, which
+runs commands one after another and so never shows the race itself. It is
+slow; use it when a GPU test passes on lavapipe but fails on real hardware.
+Its blind spot: it sees the resources a command names (copies, fills,
+attachments, barriers), not what shaders reach through descriptor buffers or
+buffer device addresses, which is most of this engine's compute work. A
+clean run therefore does not prove a pass's barriers; check those by hand
+against the render graph's declarations too (#389).
 
 Without a GPU, point the Vulkan loader at Mesa's software driver:
 
@@ -496,8 +511,8 @@ demand (`workflow_dispatch`):
 | Job | Runner | Preset | Tests |
 |---|---|---|---|
 | `linux` (+ `linux-build`, `linux-tests`, `linux-noeditor`, `linux-shots`, `linux-screenshots`) | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree), whose build runs the GPU suite on classic descriptor sets; screenshots, capture checks, determinism render. Parallel jobs on the full tier; `linux` sums them up (below) |
-| `windows` | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer |
-| `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate |
+| `windows` (+ `windows-build`, `windows-gpu`) | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer; one build, the GPU suite in three GoogleTest shards on the full tier; `windows` sums them up |
+| `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate, except the strict-float vista tests, which gate (#425): GPU vista tiles are exact, or the runtime guard sends vista to the CPU (MoltenVK today, #448) |
 | `rust` | ubuntu-24.04 | — | `tools/quat-mcp` fmt, clippy, tests |
 
 ### What runs when
@@ -505,13 +520,23 @@ demand (`workflow_dispatch`):
 Not every run does all of that. The `changes` job decides, and the four
 required jobs (`Linux (clang + libc++, lavapipe)`, `Windows (MSVC,
 lavapipe)`, `macOS (Apple clang, MoltenVK)`, `quat-mcp (Rust fmt, clippy,
-tests)`) always keep their names. On Windows, macOS and quat-mcp the tiers
-are step conditions inside the job.
+tests)`) always keep their names. On macOS and quat-mcp the tiers are step
+conditions inside the job. On Windows, `windows-build` builds once and runs
+the CPU tests and the SDK check; on the full tier it uploads engine_tests
+(with its DLLs, `cooked/` and the ctest files) and three `windows-gpu` jobs
+each run a third of the GPU suite from it (`GTEST_TOTAL_SHARDS` /
+`GTEST_SHARD_INDEX`, 1500 s per shard, the duration logged as a notice).
+The shards install the Vulkan runtime and slangc only (`setup-build` with
+`toolchain: false`, `slang: true`). Unsharded, the GPU step took 894-1776 s
+and reached its 1800 s limit as runner speed varied (#405's merge-queue
+run); building in every shard instead made two of three miss vcpkg's cache.
+`tests/scripts/ci_windows_shards_test.py` checks this structure, and that
+the required names stay plain job names.
 
 | | Pull request | Merge queue, push to master, manual run, PR labelled `ci:full` |
 |---|---|---|
 | Linux | build; every test without a GPU label; the GPU smoke subset (`gpu-smoke`); the no-editor build; screenshots + capture checks **only if the PR can change a frame** | build; every test, including the whole GPU suite; the no-editor build; screenshots, capture checks, determinism render |
-| Windows | build; CPU tests; SDK | + GPU tests on lavapipe |
+| Windows | build; CPU tests; SDK | + GPU tests on lavapipe, in three shard jobs fed by the build |
 | macOS | build; CPU tests; SDK; MSL check, **only if the PR touches something macOS-specific** | + the informational MoltenVK GPU runs (always) |
 | quat-mcp | **only if the PR changes something quat-mcp reads** | always |
 | Publish screenshots | when the Linux job rendered (same-repository PRs only) | pushes only |
@@ -582,7 +607,10 @@ there, and a timeout drops it from the queue every time.
 | `linux-screenshots` | 0.2 | 0.3 | 0.7 | — | 15 |
 | `linux` | 0.1 | 0.1 | 0.1 | — | 10 |
 | `publish-screenshots` | 0.7 | 1.1 | 1.2 | — | 15 (push-race retries) |
-| `windows` | 29.4 | 55.7 | 66.7 | 57 | 115 |
+| `windows` (before sharding: one job) | 29.4 | 55.7 | 66.7 | 57 | 115 |
+| `windows-build` | — | — | — | 57 | 100 |
+| `windows-gpu`, one of three (full tier) | — | — | — | — | 45 |
+| `windows` (aggregate) | — | — | — | — | 10 |
 | `macos` | 14.4 | 24.8 | 29.1 | ~45–55 (est.) | 70 |
 | `rust` | 2.4 | 3.3 | 3.8 | — | 10 |
 
@@ -740,6 +768,28 @@ dependency change) pays for the full dependency build (cold: ~17 min macOS,
 a run fails. The Windows and macOS test steps print GoogleTest's brief summary
 (`GTEST_BRIEF=1`), so skipped GPU tests are visible in the log.
 
+GitHub's cache service rate-limits restores under load. `actions/cache/restore`
+reports a refused restore (`(429) Too Many Requests`) only as a warning and
+a miss, and a vcpkg "miss" cold-builds every dependency (about 47 min on
+Windows). The caches whose miss is that expensive, vcpkg's binary cache
+(`setup-build`) and the showcase's cooked models, restore through
+`.github/actions/cache-restore-retry`. It retries a miss 20 s and then
+60 s later, and warns with the cache's name in the run's annotations when
+all three attempts missed (#465). A genuine miss, from a new key, costs
+those 80 s. Caches whose miss only re-downloads a verified file (apt,
+Vulkan SDK, Slang, vcpkg's tools, showcase downloads) restore once: waiting
+would cost as much as the download. `tests/scripts/ci_cache_restore_retry_test.py`
+checks the wrapper and where it must be used.
+
+apt can hang as well as fail: a mirror that keeps a connection open
+without progress held `apt-get update` until a 75-min job timeout twice
+(#470). Every apt-get in CI therefore has a 30 s per-connection timeout
+(`Acquire::http(s)::Timeout`), retries, and a `timeout` around the whole run
+(5 min for update, 20 min for install), so a hang becomes a failure and
+setup-build falls back to archive.ubuntu.com. `tests/scripts/ci_apt_timeouts_test.py`
+checks every apt-get under `.github/`. It also runs the install step against
+a stub mirror that hangs.
+
 Gates and policies:
 
 - **Warnings are errors** on every OS: CI configures with
@@ -763,9 +813,26 @@ Gates and policies:
   scripts use 1/15 s, the span their frame counts were tuned for), and its
   auto exposure settles every frame (`QUAT_SETTLE_EXPOSURE`). The
   simulation, wind, weather, water, clouds, the material clock and TAA
-  history follow that frame clock. Not yet: async asset loads and particle
-  flipbook decoding finish when their worker thread does, so a scene that
-  depends on them can differ between runs (#215). The `Determinism check`
+  history follow that frame clock. Asynchronous work finishes in wall-clock
+  time instead (terrain tiles, the vista, the far field, terrain texture
+  sets, particle flipbooks), so a capture **settles** first
+  (`src/app/capture_settle.hpp`, #408 / #409 / #215). When the next frame
+  would be the captured one and that work is still pending, the app keeps
+  rendering it with simulation and render time frozen. Only terrain tile
+  fades and the render-frame index advance; the index drives TAA jitter and
+  the sampling seeds, so the temporal history keeps converging on the static
+  view. The captured frame therefore shows the same world however long the
+  wait. `QUAT_SETTLE_TIMEOUT_S` bounds the wait (default 120 s, 0 disables;
+  `ci-screenshots.sh` sets a third of the row's timeout, at most 120 s, so a
+  timed-out settle still reports before the row is killed). On a timeout the
+  capture is taken anyway and
+  marked: the run logs `[capture] settle timed out ...; still pending: ...`
+  and writes `<screenshot>.settle.tsv` (`waited_s`, `held_frames`,
+  `timed_out`, `pending`; also written when it settled), which
+  `scripts/ci-screenshots.sh` reads. Before settling, the frame count raced
+  the async work, and lavapipe's seconds-long frames hid it: an NVIDIA L4
+  rendered the vista scene in 2 s and captured its placeholder. The
+  `Determinism check`
   step renders `mountain-forest` and `showcase` a second time, in the
   screenshot shard that rendered them, with the same binary, and requires
   the PPM to be bit-identical to the Screenshots step's

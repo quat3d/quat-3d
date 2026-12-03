@@ -32,7 +32,7 @@ using detail::groups_of;
 
 constexpr VkImageLayout k_ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr VkImageLayout k_general = VK_IMAGE_LAYOUT_GENERAL;
-constexpr std::uint32_t k_accum_stride_bytes = 13 * 4; // VOXEL_ACCUM_STRIDE uints
+constexpr std::uint32_t k_accum_stride_bytes = 15 * 4; // VOXEL_ACCUM_STRIDE uints
 constexpr std::uint32_t k_terrain_slots = gi_terrain_tiles;
 constexpr std::uint32_t k_no_texture = 0xffffffffU;
 
@@ -241,6 +241,14 @@ VoxelRegion VoxelTracer::last_region(int level) const {
 }
 float VoxelTracer::hit_distance_error() const {
     return impl_ ? impl_->hit_error_spacings : 0.0F;
+}
+
+const rhi::GpuImage* VoxelTracer::albedo_volume() const {
+    return impl_ && impl_->albedo.valid() ? &impl_->albedo.image : nullptr;
+}
+
+const rhi::GpuImage* VoxelTracer::position_volume() const {
+    return impl_ && impl_->positions.valid() ? &impl_->positions.image : nullptr;
 }
 
 const VoxelVolume& VoxelTracer::volume(int level) const {
@@ -560,29 +568,29 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
     const rhi::ResourceHandle h_normals = s.h_normals;
     const rhi::ResourceHandle h_emission = s.h_emission;
     const rhi::ResourceHandle h_positions = s.h_positions;
+    // First use: the records start at zero (the resolve re-zeroes them after
+    // every voxelisation). A transfer pass, so the graph orders the fill
+    // before the atomics with an ALL_TRANSFER barrier: vkCmdFillBuffer is a
+    // transfer command (the validation layer counts it a copy-stage write),
+    // which a barrier from CLEAR_BIT alone may not wait for.
+    if (!s.accum_zeroed) {
+        graph.add_pass("gi_voxel_accum_reset", rhi::PassType::transfer)
+            .writes(accum, rhi::ResourceUsage::transfer_dst)
+            .execute([accum](rhi::PassContext& ctx) {
+                vkCmdFillBuffer(ctx.cmd(), ctx.resolve(accum).buffer, 0, VK_WHOLE_SIZE, 0);
+            });
+    }
     // The levels voxelise one after another through the shared accumulation
     // buffer: voxelise level l, resolve it (which re-zeroes the records),
     // then the next level.
-    bool zero = !s.accum_zeroed;
     for (int l = 0; l < s.levels; ++l) {
         const VoxelRegion clip = clips[static_cast<std::size_t>(l)];
         if (clip.empty()) continue;
         const auto level = static_cast<std::uint32_t>(l);
         graph.add_pass("gi_voxelize", rhi::PassType::compute)
             .writes(accum, rhi::ResourceUsage::buffer_write_compute)
-            .execute([impl, fs, accum, zero, level, meshes, textures, tiles,
-                      tile_views](rhi::PassContext& ctx) {
+            .execute([impl, fs, level, meshes, textures, tiles, tile_views](rhi::PassContext& ctx) {
                 const VkCommandBuffer cmd = ctx.cmd();
-                if (zero) {
-                    // First use: the records start at zero (the resolve
-                    // re-zeroes them after every voxelisation).
-                    vkCmdFillBuffer(cmd, ctx.resolve(accum).buffer, 0, VK_WHOLE_SIZE, 0);
-                    detail::memory_barrier(cmd, VK_PIPELINE_STAGE_2_CLEAR_BIT,
-                                           VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                           VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
-                                               VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-                }
                 if (!meshes.empty()) {
                     rhi::DescriptorBuffer& d = fs->voxelize;
                     const auto& k = impl->voxelize.slots;
@@ -630,7 +638,6 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
                     }
                 }
             });
-        zero = false;
         // Only the rebuilt region resolves (the shader offsets by clip_lo).
         const glm::uvec3 extent(clip.size());
         const glm::uvec3 groups(groups_of(extent.x, 4), groups_of(extent.y, 4),
