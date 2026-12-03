@@ -22,8 +22,10 @@
 // terms it shades with.
 //
 // The surface particles' velocity (R16.3) is the analytic time derivative
-// of the same evolution, d/dt h(k, t) = -i w (h0 e^{-i w t} - conj(h0(-k))
-// e^{i w t}) and d/dt D = i k_hat d/dt h, packed and transformed exactly like
+// of the same evolution (Tessendorf's eq. 26 and 29 differentiated in time;
+// linear Airy waves, whose particles move with w times the displacement's
+// amplitude), d/dt h(k, t) = -i w (h0 e^{-i w t} - conj(h0(-k)) e^{i w t})
+// and d/dt D = i k_hat d/dt h, packed and transformed exactly like
 // the displacement (two more inverse FFTs per cascade, on request): exact,
 // where differencing snapshots in time would lag by half a step.
 //
