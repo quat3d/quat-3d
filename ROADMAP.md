@@ -797,9 +797,15 @@ JSON-RPC over loopback TCP to the engine.
     JPEG / KTX2 textures by path, hot-reloaded. Scene JSON, Inspector, Lua
     `decals`, remote `decal.*` and quat-mcp `decal_*` (place, edit,
     remove, query). The `decals-courtyard` screenshot row.
-  - [ ] **R24.2 Clustered decals for the forward pass.** Transparent and
-    forward-shaded surfaces take decals binned into R10.1's clusters.
-    *(needs R24.1, R10.1)*
+  - [x] **R24.2 Clustered decals for the forward pass.** Transparent and
+    forward-shaded surfaces take decals binned into R10.1's clusters: a GPU
+    cull bins every visible decal box into the light froxels (an exact
+    box-vs-AABB separating-axis test, draw order kept), and the transparent
+    pass paints its fragment's cluster list onto blended and glass surfaces
+    before lighting (an opaque "over" layer: a sticker on glass stops it
+    transmitting; texture footprints from the surface's derivatives).
+    Devices without non-uniform texture-array indexing draw transparents
+    without decals. *(needs R24.1, R10.1)*
   - [ ] **R24.3 Decal receivers and emissive decals.** A receiver mask
     (GBuffer bit or stencil) so characters and dynamic objects passing
     through a decal box are not painted; an emissive channel. *(needs R24.1)*

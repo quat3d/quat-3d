@@ -32,6 +32,8 @@ constexpr VkShaderStageFlags kMaterialStages = VK_SHADER_STAGE_FRAGMENT_BIT;
 // one the volumetrics lit the fog with, so it is a binding of its own: the
 // glass's IBL at 9 is this call's `ibl`, whatever the media hold.
 constexpr std::uint32_t kClusterBinding = 14;
+// R24.2: the clustered decals are descriptor set 1 (lib/forward_decal_set.slang).
+constexpr std::uint32_t kDecalSet = 1;
 constexpr detail::MediaSlots kMediaSlots{18, 19, 20, 21, 22};
 
 [[nodiscard]] std::array<rhi::DescriptorBinding, 23> material_bindings() {
@@ -113,8 +115,24 @@ TransparentPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!layout) return std::unexpected(layout.error());
     out.material_layout_ = std::move(*layout);
 
-    auto shader = cache.load(cooked_shader_dir + "/transparent.spv");
+    // R24.2: the decal variant indexes the decal textures per fragment
+    // (NonUniformResourceIndex); without that feature the pass draws without
+    // decals rather than not at all.
+    const bool decals = device.non_uniform_image_indexing();
+    if (decals) {
+        const auto decal_bindings = forward_decal_bindings(kDecalSet, kMaterialStages);
+        auto decal_layout = rhi::DescriptorSetLayout::create(device, out.db_fns_, decal_bindings);
+        if (!decal_layout) return std::unexpected(decal_layout.error());
+        out.decal_layout_ = std::move(*decal_layout);
+    }
+    auto shader = cache.load(cooked_shader_dir +
+                             (decals ? "/transparent_decals.spv" : "/transparent.spv"));
     if (!shader) return std::unexpected(shader.error());
+    if (decals) {
+        if (auto ok = check_forward_decal_reflection((*shader)->reflection, kDecalSet); !ok) {
+            return std::unexpected(ok.error());
+        }
+    }
 
     const VkVertexInputBindingDescription vbind{0, sizeof(asset::Vertex),
                                                 VK_VERTEX_INPUT_RATE_VERTEX};
@@ -127,7 +145,8 @@ TransparentPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     const std::array<VkFormat, 1> color_formats{hdr_color_format};
     const VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                  sizeof(TransparentPushConstants)};
-    const VkDescriptorSetLayout set_layout = out.material_layout_.handle();
+    const std::array<VkDescriptorSetLayout, 2> set_layouts{out.material_layout_.handle(),
+                                                           out.decal_layout_.handle()};
 
     rhi::GraphicsPipeline::CreateInfo info{};
     info.vertex = *shader;
@@ -137,7 +156,7 @@ TransparentPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     info.depth_compare_op = VK_COMPARE_OP_LESS_OR_EQUAL;
     info.vertex_bindings = {&vbind, 1};
     info.vertex_attributes = vattrs;
-    info.set_layouts = {&set_layout, 1};
+    info.set_layouts = {set_layouts.data(), decals ? 2U : 1U};
     info.push_constants = {&pc, 1};
 
     // Blend pipeline: glTF BLEND. Read-only depth, two-sided, SRC_ALPHA blend.
@@ -251,9 +270,10 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
                               const glm::mat4& view_proj, const DirectionalLightParams& light,
                               const glm::vec3& camera_pos, std::span<const DrawItem> draws,
                               IblViewSet ibl, const ClusteredLights& lights,
-                              float ibl_intensity, const FrameMedia& media) {
+                              float ibl_intensity, const FrameMedia& media,
+                              const ClusteredDecals& decals) {
     return add_to_graph(graph, hdr, depth, extent, view_proj, light, camera_pos,
-                        unbatched_draws(draws), ibl, lights, ibl_intensity, media);
+                        unbatched_draws(draws), ibl, lights, ibl_intensity, media, decals);
 }
 
 std::expected<void, core::Error>
@@ -262,7 +282,8 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
                               const glm::mat4& view_proj, const DirectionalLightParams& light,
                               const glm::vec3& camera_pos, const InstancedDrawList& list,
                               IblViewSet ibl, const ClusteredLights& lights,
-                              float ibl_intensity, const FrameMedia& media) {
+                              float ibl_intensity, const FrameMedia& media,
+                              const ClusteredDecals& decals) {
     frame_descriptors_.clear();
     frame_draws_.clear();
 
@@ -361,9 +382,23 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
         }
     }
 
+    // R24.2: the clustered decals (set 1), or stand-ins that are never read.
+    // They share the lights' froxels, so they need the lights' clusters.
+    const bool with_decals = applies_decals() && decals.valid() && lights.valid();
+    if (applies_decals() && !frame_draws_.empty()) {
+        auto db = rhi::DescriptorBuffer::create(*device_, *allocator_, db_fns_, decal_layout_);
+        if (!db) return std::unexpected(db.error());
+        decal_descriptor_ = std::move(*db);
+        const ClusteredLightBuffers& stand_in = empty_lights_.buffers();
+        write_forward_decal_descriptors(decal_descriptor_, with_decals ? decals : ClusteredDecals{},
+                                        stand_in.grid, stand_in.grid_size,
+                                        fallback_texture_.view.handle(), sampler_.handle());
+    }
+
     TransparentPushConstants push{};
     push.view_proj = view_proj;
     push.instances = *instances;
+    push.decal_count = with_decals ? decals.count : 0U;
     push.camera_pos = glm::vec4(camera_pos, std::max(ibl_intensity, 0.0F)); // w: IBL scale
     // light_direction.w: the HDR pre-exposure (R22.2.1). The media's screen
     // uv comes from MediaFrame.viewport (R27.4), not from the push constants.
@@ -453,6 +488,7 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
     }
     // Cluster lists written by the cull compute pass, read per fragment.
     read_clustered_lights(pass, lights, rhi::ResourceUsage::buffer_read_fragment);
+    if (with_decals) read_clustered_decals(pass, decals);
     if (with_media) detail::MediaBinding::declare(pass, media_frame, rhi::ResourceUsage::sampled);
     pass.execute([this, hdr, depth, extent, push, with_media, media_frame](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
@@ -498,8 +534,11 @@ TransparentPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
         vkCmdSetScissor(cmd, 0, 1, &scissor);
 
         const auto record = [&](const rhi::ManagedPipeline& pipeline, const FrameDraw& fd) {
-            frame_descriptors_[fd.descriptor_index].bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                                         pipeline.layout(), 0);
+            const std::array<const rhi::DescriptorBuffer*, 2> sets{
+                &frame_descriptors_[fd.descriptor_index], &decal_descriptor_};
+            rhi::DescriptorBuffer::bind_sets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                             pipeline.layout(), 0,
+                                             std::span(sets.data(), applies_decals() ? 2U : 1U));
             vkCmdPushConstants(cmd, pipeline.layout(),
                                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                sizeof(push), &push);

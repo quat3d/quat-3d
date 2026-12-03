@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "compute_kernel.hpp"
+#include "decal_frame.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 
@@ -19,14 +20,6 @@ namespace {
     return std::unexpected(core::Error{"decal pass: " + std::move(what)});
 }
 
-// Mirrors DecalFrame in lib/decal.slang (std140).
-struct DecalFrameConstants {
-    glm::mat4 view_proj{1.0F};
-    glm::mat4 inv_view_proj{1.0F};
-    glm::vec4 camera{0.0F};
-    glm::vec4 extent{0.0F}; // xy render extent, z decal count, w mask words
-};
-static_assert(sizeof(DecalFrameConstants) == 160, "must match lib/decal.slang DecalFrame");
 
 enum CullSlot : std::uint8_t { c_frame, c_decals, c_bounds, c_count };
 constexpr std::array<rhi::BindingRequest, c_count> k_cull_bindings{{
@@ -121,7 +114,7 @@ DecalPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!view) return std::unexpected(view.error());
     out.white_view_ = std::move(*view);
 
-    auto constants = host_buffer(allocator, sizeof(DecalFrameConstants),
+    auto constants = host_buffer(allocator, sizeof(detail::DecalFrameConstants),
                                  VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     if (!constants) return std::unexpected(constants.error());
     out.constants_ = std::move(*constants);
@@ -134,6 +127,9 @@ DecalPass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         VMA_MEMORY_USAGE_AUTO);
     if (!bounds) return std::unexpected(bounds.error());
     out.bounds_ = std::move(*bounds);
+    if (auto clusters = out.create_clusters(cache, cooked_shader_dir); !clusters) {
+        return std::unexpected(clusters.error());
+    }
     return out;
 }
 
@@ -142,6 +138,8 @@ std::expected<bool, core::Error> DecalPass::add_to_graph(rhi::RenderGraph& graph
                                                          const DecalPassInputs& in) {
     const auto count = static_cast<std::uint32_t>(
         std::min<std::size_t>(in.decals.size(), decal_max_count));
+    frame_graph_ = nullptr;
+    frame_count_ = 0;
     if (count == 0 || in.extent.width == 0 || in.extent.height == 0) return false;
 
     auto cull_set = detail::make_descriptor(*device_, *allocator_, *fns_, *cull_);
@@ -151,7 +149,7 @@ std::expected<bool, core::Error> DecalPass::add_to_graph(rhi::RenderGraph& graph
     if (!apply_set) return std::unexpected(apply_set.error());
     apply_set_ = std::move(*apply_set);
 
-    DecalFrameConstants c{};
+    detail::DecalFrameConstants c{};
     c.view_proj = in.view_proj;
     c.inv_view_proj = in.inv_view_proj;
     c.camera = glm::vec4(in.camera, 0.0F);
@@ -167,13 +165,15 @@ std::expected<bool, core::Error> DecalPass::add_to_graph(rhi::RenderGraph& graph
     const VkDeviceAddress decals_address = rhi::buffer_device_address(vk, decals_);
     const VkDeviceAddress bounds_address = rhi::buffer_device_address(vk, bounds_);
     const auto& cs = cull_->slots;
-    cull_set_.write_uniform_buffer(cs[c_frame], constants_address, sizeof(DecalFrameConstants));
+    cull_set_.write_uniform_buffer(cs[c_frame], constants_address,
+                                   sizeof(detail::DecalFrameConstants));
     cull_set_.write_storage_buffer(cs[c_decals], decals_address, k_decals_bytes);
     cull_set_.write_storage_buffer(cs[c_bounds], bounds_address, k_bounds_bytes);
 
     constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     const auto& as = apply_->slots;
-    apply_set_.write_uniform_buffer(as[a_frame], constants_address, sizeof(DecalFrameConstants));
+    apply_set_.write_uniform_buffer(as[a_frame], constants_address,
+                                    sizeof(detail::DecalFrameConstants));
     apply_set_.write_storage_buffer(as[a_decals], decals_address, k_decals_bytes);
     apply_set_.write_storage_buffer(as[a_bounds], bounds_address, k_bounds_bytes);
     apply_set_.write_sampler(as[a_sampler], sampler_.handle());
@@ -181,6 +181,7 @@ std::expected<bool, core::Error> DecalPass::add_to_graph(rhi::RenderGraph& graph
         const VkImageView v = i < in.textures.size() && in.textures[i] != VK_NULL_HANDLE
                                   ? in.textures[i]
                                   : white_view_.handle();
+        views_[i] = v; // the forward passes bind the same table (R24.2)
         apply_set_.write_sampled_image(as[a_textures], v, ro, i);
     }
 
@@ -223,6 +224,9 @@ std::expected<bool, core::Error> DecalPass::add_to_graph(rhi::RenderGraph& graph
                              detail::groups_of(extent.height, decal_tile_size), 1);
         });
     gbuffer.normal = normal; // the frame reads the decals' normal from here on
+    frame_graph_ = &graph;
+    frame_bounds_ = bounds;
+    frame_count_ = count;
     return true;
 }
 

@@ -16,6 +16,10 @@
 // shaderSampledImageArrayDynamicIndexing and storage access to the GBuffer
 // formats; create() fails without them and the frame draws no decals.
 //
+// R24.2: add_cluster_cull then bins the same decals into R10.1's light
+// clusters (decal_cluster_cull.slang) for the forward passes, which apply
+// them to transparent and glass surfaces (lib/forward_decal.slang).
+//
 // Owned per frame slot (DeferredFrame), so its buffers and descriptor sets
 // are rewritten only after the slot's fence.
 
@@ -31,6 +35,7 @@
 
 #include "engine/core/error.hpp"
 #include "engine/renderer/decal.hpp"
+#include "engine/renderer/light_cull_pass.hpp" // ClusteredLights
 #include "engine/renderer/mesh_pass.hpp" // GBufferTargets
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -39,6 +44,7 @@
 namespace engine::rhi {
 class Device;
 class PipelineCache;
+struct ShaderReflection;
 } // namespace engine::rhi
 
 namespace engine::renderer {
@@ -59,6 +65,51 @@ struct DecalPassInputs {
     glm::vec3  camera{0.0F};
     VkExtent2D extent{};
 };
+
+// One frame's decals binned into the light clusters (DecalPass::add_cluster_cull),
+// as a forward pass binds them. Default = none: the pass binds a stand-in and
+// applies no decal.
+struct ClusteredDecals {
+    VkDeviceAddress decals = 0;  // DecalGpu[], draw order
+    VkDeviceAddress bounds = 0;  // DecalBoundsGpu[] (z: the distance fade)
+    VkDeviceAddress grid = 0;    // uint2 (offset, count) per cluster
+    VkDeviceAddress indices = 0; // uint decal indices
+    VkDeviceSize    decals_size = 0;
+    VkDeviceSize    bounds_size = 0;
+    VkDeviceSize    grid_size = 0;
+    VkDeviceSize    indices_size = 0;
+    VkSampler       sampler = VK_NULL_HANDLE;
+    // decal_max_textures views (a white stand-in in unused slots), owned by
+    // the DecalPass until its next add_to_graph.
+    std::span<const VkImageView> textures{};
+    rhi::ResourceHandle bounds_handle{}; // GPU-written (the decals are host-written)
+    rhi::ResourceHandle grid_handle{};
+    rhi::ResourceHandle indices_handle{};
+    std::uint32_t       count = 0; // decals in the list (0: none)
+
+    [[nodiscard]] bool valid() const { return count > 0 && grid_handle.valid(); }
+};
+
+// The forward-decal descriptor set a forward pass declares (set `set`):
+// decals, bounds, grid, indices (storage buffers), the sampler and the
+// decal_max_textures sampled images, at bindings 0..5 — the order
+// lib/forward_decal_set.slang declares.
+[[nodiscard]] std::array<rhi::DescriptorBinding, 6>
+forward_decal_bindings(std::uint32_t set, VkShaderStageFlags stages);
+// Checks a forward pass's shader declares those bindings as lib/
+// forward_decal_set.slang does (names, set, binding, type, count), so the
+// hand-written layout cannot drift from the shader.
+[[nodiscard]] std::expected<void, core::Error>
+check_forward_decal_reflection(const rhi::ShaderReflection& reflection, std::uint32_t set);
+// Writes them; `fallback` stands in for every buffer when `decals` is empty
+// (it is then never read) and `fallback_view` / `fallback_sampler` for the
+// textures and sampler.
+void write_forward_decal_descriptors(rhi::DescriptorBuffer& descriptor,
+                                     const ClusteredDecals& decals,
+                                     VkDeviceAddress fallback, VkDeviceSize fallback_size,
+                                     VkImageView fallback_view, VkSampler fallback_sampler);
+// Declares a forward pass's reads of `decals` (no-op when invalid).
+void read_clustered_decals(rhi::RenderGraph::PassBuilder& pass, const ClusteredDecals& decals);
 
 class DecalPass {
 public:
@@ -84,7 +135,19 @@ public:
     [[nodiscard]] std::expected<bool, core::Error>
     add_to_graph(rhi::RenderGraph& graph, GBufferTargets& gbuffer, const DecalPassInputs& in);
 
+    // R24.2: bins the decals of this graph's add_to_graph into `lights`'
+    // clusters (the same froxels: call after LightCullPass::add_to_graph) and
+    // returns them for the forward passes. None (default) when add_to_graph
+    // declared nothing in this graph or there are no clusters. The buffers
+    // live until the next add_to_graph.
+    [[nodiscard]] std::expected<ClusteredDecals, core::Error>
+    add_cluster_cull(rhi::RenderGraph& graph, const ClusteredLights& lights);
+
 private:
+    // The cluster-cull kernel and its buffers (create()).
+    [[nodiscard]] std::expected<void, core::Error> create_clusters(rhi::PipelineCache& cache,
+                                                                   const std::string& dir);
+
     const rhi::Device* device_ = nullptr;    // non-owning
     rhi::GpuAllocator* allocator_ = nullptr; // non-owning
     // The descriptor buffers reference this table: it is loaded into the
@@ -100,6 +163,18 @@ private:
     rhi::GpuBuffer        bounds_;    // DecalBoundsGpu x decal_max_count (device local)
     rhi::DescriptorBuffer cull_set_;
     rhi::DescriptorBuffer apply_set_;
+
+    // R24.2 clustered decals (decal_cluster_pass.cpp).
+    std::unique_ptr<detail::ComputeKernel> cluster_;
+    rhi::GpuBuffer        grid_;    // uint2 x cluster_count (device local)
+    rhi::GpuBuffer        indices_; // uint x max_cluster_decal_indices (device local)
+    rhi::GpuBuffer        counter_; // uint: indices requested
+    rhi::DescriptorBuffer cluster_set_;
+    std::array<VkImageView, decal_max_textures> views_{}; // this frame's texture table
+    // What this frame's add_to_graph declared (count 0: nothing).
+    rhi::RenderGraph*     frame_graph_ = nullptr;
+    rhi::ResourceHandle   frame_bounds_{};
+    std::uint32_t         frame_count_ = 0;
 };
 
 } // namespace engine::renderer

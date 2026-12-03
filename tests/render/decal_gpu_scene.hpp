@@ -167,8 +167,7 @@ public:
     std::expected<HostImage, Error> render_target(Target target, Declare&& declare) {
         rhi::TransientImagePool pool(g_->device, g_->allocator);
         rhi::RenderGraph graph(pool);
-        const std::array<r::DrawItem, 1> items{{{&mesh_, &material_, glm::mat4(1.0F)}}};
-        auto gbuffer = mesh_pass_.add_to_graph(graph, k_extent, top_down(), items);
+        auto gbuffer = floor_gbuffer(graph, top_down());
         if (!gbuffer) return std::unexpected(gbuffer.error());
         if (auto declared = declare(graph, *gbuffer); !declared) {
             return std::unexpected(declared.error());
@@ -178,6 +177,14 @@ public:
                                                                         : gbuffer->normal;
         return quat::test::render_to_host(*g_, graph, handle, k_extent, 4);
     }
+
+    // Declares the floor's GBuffer, drawn with `view_proj`, in `graph`.
+    std::expected<r::GBufferTargets, Error> floor_gbuffer(rhi::RenderGraph& graph,
+                                                          const glm::mat4& view_proj) {
+        const std::array<r::DrawItem, 1> items{{{&mesh_, &material_, glm::mat4(1.0F)}}};
+        return mesh_pass_.add_to_graph(graph, k_extent, view_proj, items);
+    }
+    [[nodiscard]] r::DecalPass& decal_pass() { return decal_pass_; }
 
 private:
     explicit Renderer(quat::test::GpuContext& g) : g_(&g) {}

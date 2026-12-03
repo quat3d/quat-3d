@@ -551,10 +551,14 @@ bool FrameRenderer::record(const FrameInputs& in) {
     // against the opaque GBuffer depth.
     if (!fs.transparent_draws.empty()) {
         fr.transparent.set_pre_exposure(pre_exposure_);
+        // R24.2: the frame's decals binned into the same clusters paint them.
+        const engine::renderer::ClusteredDecals decals =
+            in.decals != nullptr ? in.decals->add_cluster_cull(graph, frame_, clustered)
+                                 : engine::renderer::ClusteredDecals{};
         if (auto r = fr.transparent.add_to_graph(graph, *hdr, gbuffer->depth, render_extent,
                                                  fs.jittered_vp, fs.light, cam.position,
                                                  fs.transparent_draws, ibl_views, clustered,
-                                                 settings.ibl.intensity, frame_media());
+                                                 settings.ibl.intensity, frame_media(), decals);
             !r) {
             std::fprintf(stderr, "[fatal] transparent pass: %s\n", r.error().message.c_str());
             return false;

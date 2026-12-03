@@ -1,8 +1,9 @@
 // The app's DecalRuntime (R24.1) on the decal GPU tests' floor
 // (decal_gpu_scene.hpp): a decal whose texture is missing, linked out of the
 // project or still loading is not drawn at all (it would paint its whole box
-// with the flat tint), and a capture waits for a texture still loading
-// (capture settle, #419).
+// with the flat tint), a capture waits for a texture still loading
+// (capture settle, #419), and the decals it draws are binned into the light
+// clusters for the transparent pass (R24.2).
 
 #include <algorithm>
 #include <cstdint>
@@ -24,6 +25,7 @@
 #include "app/decal_runtime.hpp"
 #include "app/world_runtime.hpp"
 #include "engine/remote/image_encode.hpp"
+#include "engine/renderer/light_cull_pass.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/decal.hpp"
 #include "engine/scene/scene.hpp"
@@ -163,6 +165,41 @@ TEST(GpuDecals, ATextureStillLoadingDrawsNothingThenTheDecal) {
     EXPECT_NEAR(out->material.rgba8(c.x, c.y).g, 51, 1); // roughness 0.2
     const glm::uvec2 out_of_box = pixel_at(5.0F, 5.0F);
     EXPECT_TRUE(same_pixel(base->albedo, out->albedo, out_of_box.x, out_of_box.y));
+}
+
+// R24.2: the decals a frame draws reach the transparent pass through the
+// light clusters, with their texture table; a frame that draws none (the
+// texture still loading) hands it none.
+TEST(GpuDecals, TheDecalsAFrameDrawsAreClusteredForTheTransparentPass) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    auto lights = r::LightCullPass::create(g->device, g->allocator, g->cache, g->shader_dir);
+    ASSERT_OK(lights);
+    const RuntimeScene scene("tex/red.png");
+    quat::app::DecalRuntime runtime = scene.runtime(*g);
+    glm::mat4 proj = glm::perspective(glm::radians(60.0F), 1.0F, 0.1F, 100.0F);
+    proj[1][1] *= -1.0F;
+    const glm::mat4 view = glm::lookAt(glm::vec3(0.0F, 8.0F, 4.0F), glm::vec3(0.0F),
+                                       glm::vec3(0.0F, 1.0F, 0.0F));
+    r::ClusteredDecals got{};
+    const auto declare = [&](rhi::RenderGraph& graph,
+                             r::GBufferTargets& gbuffer) -> std::expected<void, Error> {
+        if (auto d = declare_with(runtime, scene.registry)(graph, gbuffer); !d) return d;
+        auto cl = lights->add_to_graph(graph, view, proj, {});
+        if (!cl) return std::unexpected(cl.error());
+        got = runtime.add_cluster_cull(graph, 0, *cl);
+        return {};
+    };
+    ASSERT_OK(rnd->render_target(Renderer::Target::albedo, declare));
+    EXPECT_FALSE(got.valid()) << "nothing drawn while the texture loads";
+    runtime.wait_for_textures();
+    ASSERT_OK(rnd->render_target(Renderer::Target::albedo, declare));
+    ASSERT_EQ(runtime.drawn(), 1U);
+    ASSERT_TRUE(got.valid());
+    EXPECT_EQ(got.count, 1U);
+    ASSERT_EQ(got.textures.size(), r::decal_max_textures);
+    EXPECT_NE(got.textures[0], VK_NULL_HANDLE) << "the decal's albedo slot";
 }
 
 // Capture settle (#419): WorldRuntime names a decal texture that is still

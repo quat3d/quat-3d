@@ -1984,6 +1984,12 @@ while one is loading it is skipped. When one fails (a wrong path, a broken
 image, or a path through a link out of the project: reads are confined to
 it, #385) it stays hidden, and the log says once which file failed and why.
 A decal whose textures would pass the 64 is skipped too, with one warning.
+Transparent and glass surfaces, which never write the GBuffer, take the same
+decals in the forward pass (R24.2): the decals are binned into the light
+clusters and painted on before lighting, the albedo as an opaque layer (a
+sticker on glass stops it transmitting there). A blended surface takes a
+decal on whichever face looks at the projector; single-sided glass only on
+its front.
 
 Placement (the `decal.*` methods, world space): `position` (the box centre on
 the surface, required by `decal.place`), `normal` (the surface's normal:
