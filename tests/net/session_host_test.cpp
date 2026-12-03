@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include "engine/net/host_access.hpp"
+#include "engine/net/net_ids.hpp"
 #include "engine/net/prediction.hpp"
 #include "engine/net/replication.hpp"
 #include "engine/net/session.hpp"
@@ -381,6 +382,57 @@ TEST(NetSessionHost, JoinedSessionWithTheWrongTokenIsRefused) {
     EXPECT_FALSE(joiner->session->in_session());
     EXPECT_EQ(host->session->owner(), net::invalid_client);
     EXPECT_EQ(host->session->access().peer_count(), 0U);
+}
+
+// Review of #429: the session marks authenticated peers on the transport, so
+// a full host evicts only unauthenticated connections. With one slot taken by
+// an authenticated player, a newcomer is refused (server_full) and the
+// player stays (#75).
+TEST(NetSessionHost, AuthenticatedPlayersAreNeverEvictedForANewcomer) {
+    net::HostConfig config;
+    config.access.auth_timeout = 60.0F;
+    config.server.max_clients = 1;
+    config.server.eviction_grace = 0.0F;
+    auto host = Host::start(config);
+    ASSERT_TRUE(host.has_value());
+    auto player = Peer::connect(config.server.port, std::string());
+    ASSERT_TRUE(player.has_value());
+    run(*host, {&*player}, [&] { return host->session->owner() != net::invalid_client; });
+    ASSERT_NE(host->session->owner(), net::invalid_client) << "the player never authenticated";
+
+    auto newcomer = Peer::connect(config.server.port, std::nullopt);
+    ASSERT_TRUE(newcomer.has_value());
+    run(*host, {&*player, &*newcomer}, [&] { return newcomer->end_reason.has_value(); });
+    EXPECT_EQ(newcomer->end_reason, reason(net::CloseReason::server_full));
+    EXPECT_FALSE(player->end_reason.has_value()) << "the authenticated player was pushed out";
+    EXPECT_TRUE(host->session->access().authenticated(host->session->owner()));
+}
+
+// Review of #429: a joined session forgets every replicated pose when its
+// host goes away, so a later host never inherits them (#249).
+TEST(NetSessionHost, JoinedSessionForgetsReplicatedPosesOnDisconnect) {
+    net::HostConfig config;
+    config.access.auth_timeout = 60.0F;
+    auto host = Host::start(config);
+    ASSERT_TRUE(host.has_value());
+    auto joiner = Joiner::start(config.server.port, std::string());
+    ASSERT_TRUE(joiner.has_value());
+    // The same replicated prop as the host's, so its net id matches.
+    const entt::entity crate = joiner->registry.create();
+    joiner->registry.emplace<s::Name>(crate, "crate");
+    joiner->registry.emplace<s::Transform>(crate);
+    (void)net::assign_net_ids(joiner->registry);
+
+    run_joined(*host, *joiner, [&] { return joiner->session->replicated_targets() > 0; });
+    ASSERT_GT(joiner->session->replicated_targets(), 0U) << "no snapshot reached the joiner";
+
+    host->session.reset(); // the host goes away
+    for (int i = 0; i < 2000 && joiner->session->end_reason() == 0; ++i) {
+        joiner->frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_NE(joiner->session->end_reason(), 0) << "the joiner never saw the disconnect";
+    EXPECT_EQ(joiner->session->replicated_targets(), 0U);
 }
 
 } // namespace

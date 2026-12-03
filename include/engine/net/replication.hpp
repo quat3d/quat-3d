@@ -23,6 +23,7 @@
 #include <expected>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <entt/entity/fwd.hpp>
@@ -97,8 +98,17 @@ public:
     static constexpr float interpolation_window = 0.1F;
 
     // Feed every transport message payload here; non-snapshot kinds and
-    // malformed / non-finite entries are ignored.
-    void receive(const std::vector<std::uint8_t>& payload);
+    // malformed / non-finite entries are ignored, and so are entries for net
+    // ids no local NetReplicated entity carries (snapshots are untrusted: a
+    // host could otherwise grow this client without bound, #249).
+    void receive(const entt::registry& registry, std::span<const std::uint8_t> payload);
+
+    // Forget every target (the connection to the host ended): a later host
+    // never inherits stale poses.
+    void reset();
+
+    // Targets held: at most one per local NetReplicated entity.
+    [[nodiscard]] std::size_t target_count() const { return targets_.size(); }
 
     // Smooth replicated entities toward their latest snapshot and write the
     // pose: Transform.world, and Transform.local through the entity's parent
@@ -109,6 +119,8 @@ public:
     void apply(entt::registry& registry, float dt);
 
 private:
+    void refresh_known(const entt::registry& registry);
+
     struct Target {
         glm::vec3 position{0.0F};
         glm::quat rotation{1.0F, 0.0F, 0.0F, 0.0F};
@@ -117,6 +129,11 @@ private:
         bool      has_smoothed = false; // starts from the entity's own pose
     };
     std::unordered_map<std::uint32_t, Target> targets_;
+    // Net ids of the local NetReplicated entities, rebuilt by each apply()
+    // (once per frame); receive() builds it only before the first apply()
+    // or after reset().
+    std::unordered_set<std::uint32_t> known_;
+    bool                              known_stale_ = true;
 };
 
 // Client: replicated rigid bodies follow snapshots instead of simulating

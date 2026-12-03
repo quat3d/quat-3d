@@ -78,7 +78,7 @@ TEST(NetSnapshot, LargeSnapshotsAreChunkedBelowTheMtu) {
         client.get<s::Transform>(e).world = glm::mat4(1.0F);
     }
     ReplicationClient receiver;
-    for (const SnapshotPacket& p : packets) receiver.receive(p.bytes);
+    for (const SnapshotPacket& p : packets) receiver.receive(client, p.bytes);
     for (int i = 0; i < 100; ++i) receiver.apply(client, 1.0F / 60.0F);
     EXPECT_NEAR(client.get<s::Transform>(mirrors.back()).world[3].x,
                 static_cast<float>(n - 1), 1e-2F);
