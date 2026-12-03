@@ -5,6 +5,7 @@
 #include "engine/physics/physics_world.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <string>
 #include <thread>
@@ -44,6 +45,8 @@ std::expected<PhysicsWorld, core::Error> PhysicsWorld::create() {
     PhysicsWorld world;
     world.impl_ = std::make_unique<Impl>();
     Impl& m = *world.impl_;
+    static std::atomic<std::uint64_t> next_instance{1};
+    m.instance_id = next_instance.fetch_add(1, std::memory_order_relaxed);
 
     m.temp_allocator = std::make_unique<JPH::TempAllocatorImpl>(16 * 1024 * 1024);
     const unsigned hw = std::thread::hardware_concurrency();
@@ -93,6 +96,7 @@ void PhysicsWorld::update(float dt, const StepHook& before_step) {
         if (before_step) before_step(*this, fixed_timestep);
         m.apply_forces(); // Jolt clears them after every step
         m.system.Update(fixed_timestep, 1, m.temp_allocator.get(), m.job_system.get());
+        m.restore_added_mass(); // set_added_mass() lasts one step
         m.accumulator -= fixed_timestep;
         ++steps;
         ++m.steps;

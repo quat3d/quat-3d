@@ -457,8 +457,11 @@ shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 `density` 0..1 /m, `albedo`, `edge_fade` 0..1, `height_falloff` 0..20),
 `decal` (a deferred box-projected decal placed by the transform; see "Decals" below),
 `ocean` (the scene's FFT ocean, one per scene; see "Ocean" below),
-`buoyancy` (floats the entity's dynamic rigid body on the ocean: `half_extents`,
-`samples` 1..8, `drag` 0..50 /s, `volume_scale` 0..4),
+`buoyancy` (floats the entity's dynamic rigid body on the ocean; see "Ocean"
+below: `hull` collider/box, `half_extents` (the box hull), `resolution_m`
+0.02..50, `volume_scale` 0..4, `pressure_drag` / `suction_drag` /
+`skin_friction` 0..10, `added_mass` 0..2, `linear_drag` / `angular_drag`
+0..50 /s),
 `audio_source` (`clip`: a project-relative file — absolute paths, `..`
 escapes, symlinks leading out of the project and non-regular files are
 refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
@@ -1335,6 +1338,37 @@ session runs scripts.
 - `script.delete` does not detach the file from entities; running instances
   keep their loaded code until the session ends.
 
+## Script debugging (A14.2)
+
+Issue #327. Running gameplay scripts, inspected and driven in play mode.
+The sandbox and the threat model are in
+[scripting.md](scripting.md#debugging-scripts). Outside play mode each method
+fails with `failed` ("scripts run in play mode"); without a script runtime,
+`unavailable`.
+
+| Method | Params | Result |
+|---|---|---|
+| `script.inspect` | `{entity, path? ("a.b" or ["a", "b"]), depth?=3 (1..8), max_entries?=200 (1..2000)}` | `{entity, script, failed, value, truncated}` |
+| `script.call` | `{entity, fn, args?: [values] (at most 16)}` | `{results, truncated}` |
+| `script.eval` | `{code (at most 16 KiB), entity?, instructions?=1000000}` | `{values, output: [lines], truncated}` |
+
+- **Conversions:** `value`, `results` and `values` are JSON. `vec3` values
+  become `[x, y, z]`, quaternions `{quat: [x, y, z, w]}` and entities
+  `{entity: id}`. Functions show as `"<function>"`, cycles as `"<cycle>"`
+  and tables past `depth` as `"<table>"`; `truncated` says something was
+  cut. `args` convert the other way, so `[x, y, z]` arrays become `vec3`.
+- **Bounds:** strings are cut at 1 KiB, and one reply carries at most 1 MiB
+  of strings and keys. `results` and `values` hold at most 64 return values
+  and 200 entries in all (inspect: `max_entries`).
+- **`script.call` rules:** `fn` must be an identifier naming a Lua function
+  in the script's `self` or module table, read raw. Anything else fails, and
+  so does a function erroring or hitting a limit, which also disables the
+  instance.
+- **`script.eval` limits:** `instructions` is capped at the callback
+  budget. The snippet's `print` lines come back in `output` (at most 200
+  lines and 16 KiB); compile errors and limits fail with `failed` and the
+  message.
+
 ## Profiling (ROADMAP R4)
 
 The built-in frame profiler (`engine/core/frame_profiler.hpp`, see
@@ -1899,11 +1933,36 @@ decreasing patch sizes; each at most resolution / 12 times the next); look
 physics `density_kg_m3` (1..5000) and `physics_cascades` (1..3: buoyancy
 samples the longest waves, by default leaving out the centimetre cascade).
 
+**Buoyancy (R16.2).** A `buoyancy` body's hull is a closed triangle mesh:
+its collider (box, sphere or capsule, scaled as the body; spheres and
+capsules enclose exactly the collider's volume) or, with `hull: "box"`, the
+box `half_extents` around the centre of mass, subdivided to edges of about
+`resolution_m` (default 0.5 m). Before every physics tick each vertex samples
+the wave height, every triangle is clipped at the waterline and the forces
+are integrated per triangle (Kerner 2015): hydrostatic pressure (exact
+Archimedes on calm water; `volume_scale` multiplies it), pressure drag on
+faces moving into the water (`pressure_drag`, a drag coefficient, default 1)
+and suction on faces moving away (`suction_drag`, default 0.5), viscous skin
+friction from the ITTC 1957 line (`skin_friction` multiplies it), added mass
+(`added_mass` times the displaced mass, default 0.5; the physics solver
+carries it each tick, isotropically, so contacts, joints and loads on deck
+move hull and water together while the weight stays m g; at the default a
+floating body also carries +50 % in surge and sway, more than a ship's ~5-10 %,
+and rolls ~22 % slower: per-axis added mass is #457), and implicit
+`linear_drag` / `angular_drag` (1/s at full submersion, scaled by the
+submerged fraction; default 1). Everything runs on the CPU reference in a
+fixed order, so runs are deterministic. `ocean.buoyancy` reports the result.
+R16.1 scene files still load: without a `hull`, their `samples` / `drag`
+keys mark them as R16.1, so they float their `half_extents` box
+(`hull: "box"`) as before; `drag` is read as `linear_drag` and `samples`
+(1..8) is accepted and ignored; neither is written back.
+
 | Method | Params | Result |
 |---|---|---|
 | `ocean.get` | `{}` | ocean fields + `in_scene`, `entity`, `sea_level`, `time_s` (the wave clock; repeats every 256 s), `effective_wind_speed`, `effective_wind_dir_deg`, `significant_height_m`, `peak_period_s` |
 | `ocean.set` | any ocean field, plus `sea_level` (world y) | `ocean.get` result; creates the ocean; all or nothing |
 | `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
+| `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force`, `added_mass_kg`, and the `force` / `torque` the water applied (N, N m, world). Fails without a `buoyancy` component |
 
 ## Decals (ROADMAP R24.1)
 
