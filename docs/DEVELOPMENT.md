@@ -773,12 +773,12 @@ a miss, and a vcpkg "miss" cold-builds every dependency (about 46 min on
 Linux, 47 min on Windows). The caches whose miss is that expensive, vcpkg's
 binary cache (`setup-build`) and the showcase's cooked models, restore
 through `.github/actions/cache-restore-retry` (#465). The limit is per
-wall-clock minute (a refusal says "will reset in N seconds", and in every
-refusal logged so far, now + N is the next minute boundary), and this
-repository's concurrent jobs can
-spend a minute's budget within seconds. So the wrapper retries a miss 1-10 s
-after the next minute boundary, jittered, up to `max-attempts` times (default
-5), and annotates the run with the cache's name when every attempt missed.
+wall-clock minute: a refusal says "will reset in N seconds", and in every
+refusal logged so far, now + N is the next minute boundary. This
+repository's concurrent jobs can spend a minute's budget within seconds, so
+the wrapper retries a miss 1-10 s after the next minute boundary, jittered,
+up to `max-attempts` times (default 5), and annotates the run with the
+cache's name when every attempt missed.
 A fixed back-off does not work: on run 47043213268, retries 20 s and 60 s
 apart all landed at :54 of an exhausted window, and Linux built every
 dependency from source (#473). A genuine miss, from a new key, costs about a
