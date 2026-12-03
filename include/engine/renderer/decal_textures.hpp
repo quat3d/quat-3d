@@ -121,8 +121,14 @@ private:
     using Key = std::pair<std::string, DecalTextureKind>;
 
     void start(const Key& key, Entry& entry);
-    [[nodiscard]] std::expected<std::filesystem::path, core::Error>
-    resolve(std::string_view path) const;
+    // Where a texture is: the root holding it (the project, else the engine
+    // data root) and the file there, for its change stamp. The worker reads it
+    // through core::read_confined from `root` (#385).
+    struct Location {
+        std::filesystem::path root;
+        std::filesystem::path file;
+    };
+    [[nodiscard]] std::expected<Location, core::Error> resolve(std::string_view path) const;
     [[nodiscard]] std::string stamp_of(std::string_view path) const;
 
     rhi::GpuAllocator*    allocator_ = nullptr; // non-owning

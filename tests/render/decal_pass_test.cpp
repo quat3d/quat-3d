@@ -13,9 +13,11 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <filesystem>
 #include <fstream>
 #include <optional>
 #include <span>
+#include <system_error>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -524,6 +526,30 @@ TEST(GpuDecals, AMissingTextureDrawsNothing) {
         EXPECT_EQ(f->material.bytes, base->material.bytes);
         EXPECT_EQ(f->normal.bytes, base->normal.bytes);
     }
+}
+
+// Texture reads are confined to the project (#385): a folder linked out of
+// it is refused, so the decal is not drawn.
+TEST(GpuDecals, ATextureLinkedOutOfTheProjectDrawsNothing) {
+    QUAT_REQUIRE_GPU(g);
+    auto rnd = Renderer::create(*g);
+    ASSERT_OK(rnd);
+    auto base = rnd->render({});
+    ASSERT_OK(base);
+    const RuntimeScene scene("linked/red.png");
+    const quat::test::TempDir outside{"decal-outside"};
+    std::error_code ec;
+    std::filesystem::copy_file(scene.project.path() / "tex" / "red.png", outside.path() / "red.png", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    std::filesystem::create_directory_symlink(outside.path(), scene.project.path() / "linked", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    quat::app::DecalRuntime runtime = scene.runtime(*g);
+    (void)rnd->render_with(declare_with(runtime, scene.registry));
+    runtime.wait_for_textures();
+    auto out = rnd->render_with(declare_with(runtime, scene.registry));
+    ASSERT_OK(out);
+    EXPECT_EQ(runtime.drawn(), 0U);
+    EXPECT_EQ(out->albedo.bytes, base->albedo.bytes);
 }
 
 TEST(GpuDecals, ATextureStillLoadingDrawsNothingThenTheDecal) {

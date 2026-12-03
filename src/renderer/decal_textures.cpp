@@ -5,12 +5,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdio>
-#include <fstream>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "engine/asset/image_decode.hpp"
 #include "engine/asset/ktx2_texture.hpp"
+#include "engine/core/confined_file.hpp"
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 
@@ -36,27 +37,20 @@ constexpr int k_retire_polls = 4;
     return "albedo";
 }
 
+// Confined and read in one walk from the root that holds it (#385): a
+// symlink in the project may point out of it, or be swapped for one between
+// resolve() and this read on the worker thread.
 [[nodiscard]] std::expected<std::vector<std::byte>, core::Error>
-read_file(const std::filesystem::path& path) {
-    std::error_code ec;
-    const std::uintmax_t size = std::filesystem::file_size(path, ec);
-    if (ec) return fail("cannot read the file");
-    if (size > k_max_file_bytes) {
-        return fail(std::to_string(size) + " bytes, over the limit of " +
-                    std::to_string(k_max_file_bytes));
-    }
-    std::vector<std::byte> bytes(static_cast<std::size_t>(size));
-    std::ifstream in(path, std::ios::binary);
-    if (!in || !in.read(reinterpret_cast<char*>(bytes.data()),
-                        static_cast<std::streamsize>(bytes.size()))) {
-        return fail("cannot read the file");
-    }
-    return bytes;
+read_file(const std::filesystem::path& root, std::string_view path) {
+    auto bytes = core::read_confined(root, path, k_max_file_bytes);
+    if (!bytes) return std::unexpected(bytes.error().error());
+    return std::move(*bytes);
 }
 
 [[nodiscard]] std::expected<asset::TextureData, core::Error>
-decode(const std::filesystem::path& path, DecalTextureKind kind, rhi::TextureCaps caps) {
-    auto bytes = read_file(path);
+decode(const std::filesystem::path& root, std::string_view path, DecalTextureKind kind,
+       rhi::TextureCaps caps) {
+    auto bytes = read_file(root, path);
     if (!bytes) return std::unexpected(bytes.error());
     const asset::TextureColorSpace space = kind == DecalTextureKind::albedo
                                                ? asset::TextureColorSpace::srgb
@@ -143,18 +137,18 @@ DecalTextures::slots(std::string_view albedo, std::string_view normal, std::stri
     return out;
 }
 
-std::expected<std::filesystem::path, core::Error>
+std::expected<DecalTextures::Location, core::Error>
 DecalTextures::resolve(std::string_view path) const {
     const std::filesystem::path project =
         project_root_.empty() ? std::filesystem::path(".") : project_root_;
     auto own = core::confine_to_root(project, path);
     if (!own) return std::unexpected(own.error());
     std::error_code ec;
-    if (std::filesystem::is_regular_file(*own, ec)) return *own;
+    if (std::filesystem::is_regular_file(*own, ec)) return Location{project, *own};
     if (!engine_root_.empty()) {
         if (auto builtin = core::confine_to_root(engine_root_, path);
             builtin && std::filesystem::is_regular_file(*builtin, ec)) {
-            return *builtin;
+            return Location{engine_root_, *builtin};
         }
     }
     return fail("no such file in the project");
@@ -164,10 +158,10 @@ std::string DecalTextures::stamp_of(std::string_view path) const {
     auto where = resolve(path);
     if (!where) return "-";
     std::error_code ec;
-    const std::uintmax_t bytes = std::filesystem::file_size(*where, ec);
+    const std::uintmax_t bytes = std::filesystem::file_size(where->file, ec);
     if (ec) return "-";
-    const auto time = std::filesystem::last_write_time(*where, ec);
-    return core::path_to_utf8(*where) + ":" + std::to_string(bytes) + ":" +
+    const auto time = std::filesystem::last_write_time(where->file, ec);
+    return core::path_to_utf8(where->file) + ":" + std::to_string(bytes) + ":" +
            std::to_string(ec ? 0 : static_cast<long long>(time.time_since_epoch().count()));
 }
 
@@ -176,10 +170,11 @@ void DecalTextures::start(const Key& key, Entry& entry) {
     auto where = resolve(key.first);
     const DecalTextureKind kind = key.second;
     const rhi::TextureCaps caps = transfer_.texture_caps;
-    entry.pending = std::async(std::launch::async, [where = std::move(where), kind, caps]()
+    entry.pending = std::async(std::launch::async,
+                               [where = std::move(where), path = key.first, kind, caps]()
                                    -> std::expected<asset::TextureData, core::Error> {
         if (!where) return std::unexpected(where.error());
-        return decode(*where, kind, caps);
+        return decode(where->root, path, kind, caps);
     });
 }
 
