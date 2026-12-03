@@ -15,10 +15,11 @@
 // ShaderLoadOptions::strict_float). On MoltenVK, strict float asks Metal
 // for its safe math mode, but bit-exactness there is unverified (#448): the
 // vista's runtime guard falls back to the CPU on a device that differs. The
-// results are not correctly rounded, only identical. Measured against double-precision libm (#425 review, 20 M
-// inputs): sin / cos within 7.7e-8 absolute on [-20, 20] (up to 14 ULP near
-// their zeros), pow01 within 7.3e-8 absolute (up to 55 ULP on tiny results),
-// rcp within 1.5 ULP, rsqrt within 2.2 ULP.
+// results are not correctly rounded, only identical. Measured against
+// double-precision libm (#425 review, 20 M inputs): sin / cos within 7.7e-8
+// absolute on [-20, 20] (up to 14 ULP near their zeros), pow01 within 7.3e-8
+// absolute (up to 55 ULP on tiny results), rcp within 1.5 ULP, rsqrt within
+// 2.2 ULP.
 //
 // Sources (docs/reading/README.md):
 // - sin / cos: Cody & Waite's range reduction by pi/2 with the constant split

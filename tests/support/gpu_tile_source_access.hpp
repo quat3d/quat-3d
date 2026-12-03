@@ -57,6 +57,40 @@ struct GpuTileSourceTestAccess {
     [[nodiscard]] static bool vista_probing(const GpuTileSource& src) {
         return src.vista_check_ == GpuTileSource::VistaCheck::probing;
     }
+    [[nodiscard]] static std::uint64_t vista_probe_id(const GpuTileSource& src) {
+        return src.vista_probe_id_;
+    }
+    [[nodiscard]] static std::size_t vista_shapes_verified(const GpuTileSource& src) {
+        return src.vista_verified_.size();
+    }
+    // tick() for two-shape tests (#474 review). Every probe but `first_probe`
+    // is made inexact (one texel 1 mm off). With `stash`, results other than
+    // probes are kept back while `first_probe` runs and reach the source only
+    // after it concludes, as a slow GPU queue would deliver them.
+    static void tick_two_shapes(GpuTileSource& src, std::uint64_t first_probe, bool stash,
+                                std::vector<TerrainVistaSynth::Result>& stashed) {
+        const auto first_running = [&] {
+            return src.vista_check_ == GpuTileSource::VistaCheck::probing &&
+                   src.vista_probe_id_ == first_probe;
+        };
+        for (TerrainVistaSynth::Result& r : src.vista_.collect()) {
+            const bool probe = src.vista_check_ == GpuTileSource::VistaCheck::probing &&
+                               r.id == src.vista_probe_id_;
+            if (probe && r.id != first_probe && !r.heights.heights.empty()) {
+                r.heights.heights[r.heights.heights.size() / 2] += 0.001F;
+            }
+            if (stash && !probe && first_running()) {
+                stashed.push_back(std::move(r));
+                continue;
+            }
+            src.deliver(std::move(r));
+        }
+        src.tick();
+        if (!first_running()) {
+            for (TerrainVistaSynth::Result& r : stashed) src.deliver(std::move(r));
+            stashed.clear();
+        }
+    }
     static void fail_pending(GpuTileSource& src) {
         std::vector<std::uint64_t> ids;
         for (const auto& [id, pending] : src.pending_) ids.push_back(id);

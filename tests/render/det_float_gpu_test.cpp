@@ -16,7 +16,6 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/rhi/descriptor_buffer.hpp"
-#include "engine/rhi/driver_info.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
 #include "renderer/compute_kernel.hpp"
 #include "support/expect_ok.hpp"
@@ -139,9 +138,10 @@ TEST(GpuDetFloat, MatchesTheCpuBitForBit) {
 
     const std::vector<float> cpu = cpu_outputs(in);
     const std::size_t differ = differing_words(gpu, cpu);
-    // Printed on every device: on MoltenVK, where vista tiles are not exact
-    // (#448), this tells whether det_float itself differs or the rest of
-    // vista_height does.
+    // Printed on every device. Required on MoltenVK too: Metal gives the CPU's
+    // bits here (0 of 524288 on CI's macOS device, #474), so a regression
+    // fails instead of hiding in a skip; #448's vista difference is elsewhere
+    // (the gully filter path).
     std::printf("[det float] %zu of %zu outputs differ from det_float.cpp\n", differ, gpu.size());
 
     // Negative control: the comparison sees a one-ULP change of the inputs,
@@ -151,11 +151,5 @@ TEST(GpuDetFloat, MatchesTheCpuBitForBit) {
     const std::size_t control = differing_words(gpu, cpu_outputs(nudged));
     EXPECT_GT(control, gpu.size() / 2) << "a one-ULP input change went unnoticed";
 
-    // Metal is unverified (#448): measured there, required everywhere else.
-    if (differ != 0 && engine::rhi::query_driver_info(g->device.physical_device()).driver_id ==
-                           VK_DRIVER_ID_MOLTENVK) {
-        GTEST_SKIP() << differ << " of " << gpu.size()
-                     << " outputs differ from det_float.cpp on MoltenVK (#448)";
-    }
     EXPECT_EQ(differ, 0U) << "of " << gpu.size() << " outputs differ from det_float.cpp";
 }

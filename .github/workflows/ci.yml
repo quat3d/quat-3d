@@ -1447,9 +1447,9 @@ jobs:
       # reference: the GPU's where the device is exact, otherwise the CPU's
       # through the runtime guard (GpuTerrainVistaGuard). This device's base
       # is still 170 m off (#448), so the tests that drive TerrainVistaSynth
-      # past the guard measure and skip here (MoltenVK only), as does
-      # GpuDetFloat, whose printed count tells whether det_float itself or the
-      # rest of vista_height differs on Metal.
+      # past the guard measure and skip here (MoltenVK only). GpuDetFloat is
+      # required here too: det_float gives the CPU's bits on Metal (#474), so
+      # #448's difference lies in the gully filter path.
       # --require-gpu: a missing device fails instead of skipping.
       - name: Tests (GPU on MoltenVK, strict-float kernels, gate)
         if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
