@@ -818,8 +818,10 @@ tools, showcase downloads) restore once: waiting would cost as much as the
 download.
 
 A restore can also stall instead of failing. Every `actions/cache/restore`
-step in CI, the wrapper's attempts included, has `timeout-minutes: 2` and
-`continue-on-error: true`, so a stalled or failing cache service reads as a
+step in CI has `continue-on-error: true` and a 2-min bound: `timeout-minutes`
+in workflows, `SEGMENT_DOWNLOAD_TIMEOUT_MINS` in composite actions (their
+steps reject `timeout-minutes`; the showcase's wrapper calls in ci.yml also
+have a 10-min step limit), so a stalled or failing cache service reads as a
 miss and cannot fail a job whose tests passed. The worst-case arithmetic is
 in the wrapper's description. (Run 47122244052 was cancelled at the job
 timeout in the showcase restore's wait after a 48-min build while sccache's

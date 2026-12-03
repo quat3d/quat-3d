@@ -389,6 +389,9 @@ jobs:
         # Retried on a miss (#465): a rate-limited restore would re-cook
         # every model.
         uses: ./.github/actions/cache-restore-retry
+        # 3 attempts, 3 x 2 + 2 x 71 s = 8.4 min worst case (wrapper description).
+        timeout-minutes: 10
+        continue-on-error: true
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
@@ -601,6 +604,9 @@ jobs:
         # Retried on a miss (#465): a rate-limited restore would re-cook
         # every model.
         uses: ./.github/actions/cache-restore-retry
+        # 3 attempts, 3 x 2 + 2 x 71 s = 8.4 min worst case (wrapper description).
+        timeout-minutes: 10
+        continue-on-error: true
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again
@@ -818,6 +824,9 @@ jobs:
         # Retried on a miss (#465): a rate-limited restore would re-cook
         # every model.
         uses: ./.github/actions/cache-restore-retry
+        # 3 attempts, 3 x 2 + 2 x 71 s = 8.4 min worst case (wrapper description).
+        timeout-minutes: 10
+        continue-on-error: true
         with:
           label: showcase cooked models
           miss-cost: every showcase model and terrain set is cooked again

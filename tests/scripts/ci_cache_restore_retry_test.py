@@ -271,14 +271,30 @@ class Bounded(unittest.TestCase):
         found = list(self.restores())
         self.assertGreaterEqual(len(found), 16, "restore steps not found: the check would pass vacuously")
         for where, step in found:
-            limit = step.get("timeout-minutes")
-            self.assertIsInstance(limit, int, f"{where}: no timeout-minutes")
-            self.assertTrue(0 < limit <= self.MAX_STEP_MINUTES, f"{where}: timeout-minutes {limit}")
             self.assertIs(step.get("continue-on-error"), True, f"{where}: a failed restore must read as a miss")
+            if where.split("/")[0] in ("ci.yml", "release.yml"):
+                limit = step.get("timeout-minutes")
+                self.assertIsInstance(limit, int, f"{where}: no timeout-minutes")
+                self.assertTrue(0 < limit <= self.MAX_STEP_MINUTES, f"{where}: timeout-minutes {limit}")
+            else:
+                # Composite steps reject timeout-minutes ("Unexpected value",
+                # run 47145529357): the cache action's own download bound.
+                self.assertNotIn("timeout-minutes", step, where)
+                bound = int(step.get("env", {}).get("SEGMENT_DOWNLOAD_TIMEOUT_MINS", 0))
+                self.assertTrue(0 < bound <= self.MAX_STEP_MINUTES, f"{where}: download bound {bound}")
+
+    def test_the_showcase_wrapper_calls_are_bounded_by_their_worst_case(self):
+        calls = [s for _, steps in all_steps(load(CI)) for s in steps if s.get("uses") == LOCAL]
+        self.assertEqual(len(calls), 3)
+        for step in calls:
+            self.assertIs(step.get("continue-on-error"), True)
+            worst = 3 * self.MAX_STEP_MINUTES + 2 * self.WAIT_SECONDS / 60
+            self.assertGreater(step["timeout-minutes"], worst)
+            self.assertLessEqual(step["timeout-minutes"], 15)
 
     def test_the_wrappers_worst_case_fits_the_arithmetic_in_its_description(self):
         action = load(WRAPPER)
-        attempt = next(s for s in action["runs"]["steps"] if s.get("id") == "attempt-1")["timeout-minutes"]
+        attempt = int(next(s for s in action["runs"]["steps"] if s.get("id") == "attempt-1")["env"]["SEGMENT_DOWNLOAD_TIMEOUT_MINS"])
         worst = {n: n * attempt + (n - 1) * self.WAIT_SECONDS / 60 for n in range(2, ATTEMPTS + 1)}
         # The description states 14.7 / 8.4 / 5.2 min for 5 / 3 / 2 attempts.
         self.assertAlmostEqual(worst[5], 14.7, delta=0.1)

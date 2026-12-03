@@ -240,9 +240,11 @@ runs:
       id: vulkan-downloads
       if: runner.os == 'Windows'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      # Bounded; a stall or failure reads as a miss (#494).
-      timeout-minutes: 2
+      # A stall or failure reads as a miss (#494). Composite steps take no
+      # timeout-minutes, so the download is bounded through the cache action's env.
       continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       with:
         path: ${{ runner.temp }}/vulkan-downloads
         key: vulkan-downloads-${{ inputs.vulkan-sdk-sha256 }}-${{ inputs.lavapipe-sha256 }}
@@ -350,9 +352,11 @@ runs:
       id: slang-cache
       if: inputs.toolchain != 'false' || inputs.slang == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      # Bounded; a stall or failure reads as a miss (#494).
-      timeout-minutes: 2
+      # A stall or failure reads as a miss (#494). Composite steps take no
+      # timeout-minutes, so the download is bounded through the cache action's env.
       continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       with:
         path: ${{ runner.temp }}/pinned-tools/slang
         key: slang-${{ inputs.slang-version }}-${{ runner.os }}-${{ runner.arch }}-${{ runner.os == 'Linux' && inputs.slang-sha256-linux || runner.os == 'macOS' && inputs.slang-sha256-macos || inputs.slang-sha256-windows }}
@@ -455,9 +459,11 @@ runs:
       id: vcpkg-tool-cache
       if: inputs.toolchain != 'false'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      # Bounded; a stall or failure reads as a miss (#494).
-      timeout-minutes: 2
+      # A stall or failure reads as a miss (#494). Composite steps take no
+      # timeout-minutes, so the download is bounded through the cache action's env.
       continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       with:
         path: ${{ runner.temp }}/pinned-tools/vcpkg-tool
         key: vcpkg-tool-${{ inputs.vcpkg-commit }}-${{ runner.os }}-${{ runner.arch }}
@@ -496,9 +502,11 @@ runs:
       id: vcpkg-cmake-cache
       if: inputs.toolchain != 'false'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      # Bounded; a stall or failure reads as a miss (#494).
-      timeout-minutes: 2
+      # A stall or failure reads as a miss (#494). Composite steps take no
+      # timeout-minutes, so the download is bounded through the cache action's env.
       continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
       with:
         path: |
           ~/vcpkg/downloads/cmake-*.tar.gz
