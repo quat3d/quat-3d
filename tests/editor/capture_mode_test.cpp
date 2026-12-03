@@ -37,8 +37,8 @@ TEST(EditorCaptureMode, TimingTextIsAFixedPlaceholderInCaptureMode) {
 }
 
 TEST(EditorCaptureMode, AssetRootIsPinnedOnlyInCaptureMode) {
-    const fs::path project = "/project";
-    const fs::path fixture = "/project/tests/fixtures/editor-capture";
+    const std::string project = "/project";
+    const std::string fixture = "/project/tests/fixtures/editor-capture";
     EXPECT_EQ(sh::displayed_asset_root({.enabled = false, .asset_root = fixture}, project), project);
     EXPECT_EQ(sh::displayed_asset_root({.enabled = true, .asset_root = fixture}, project), fixture);
     // No fixture given: the project, never an empty path.

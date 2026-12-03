@@ -14,13 +14,13 @@
 // Everything else the editor draws is deterministic for a given scene, so a
 // capture still shows the real UI; only these inputs are substituted.
 
-#include <filesystem>
+#include <string>
 
 namespace engine::editor::shell {
 
 struct CaptureMode {
     bool                  enabled = false;
-    std::filesystem::path asset_root; // the fixture project the Assets panel lists
+    std::string           asset_root; // UTF-8: the fixture project the Assets panel lists
 };
 
 inline constexpr float k_capture_fps = 60.0F;
@@ -36,8 +36,8 @@ inline constexpr float k_capture_frame_ms = 1000.0F / 60.0F;
 }
 // The folder the Assets panel lists: the fixture in capture mode (when it is
 // set), else the project itself.
-[[nodiscard]] inline const std::filesystem::path&
-displayed_asset_root(const CaptureMode& mode, const std::filesystem::path& project_root) {
+[[nodiscard]] inline const std::string&
+displayed_asset_root(const CaptureMode& mode, const std::string& project_root) {
     return mode.enabled && !mode.asset_root.empty() ? mode.asset_root : project_root;
 }
 

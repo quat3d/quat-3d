@@ -174,7 +174,7 @@ void EditorLayer::use_saved_layout(bool use) {
 }
 
 void EditorLayer::set_capture_mode(const std::string& asset_root) {
-    if (shell_ != nullptr) shell_->set_capture_mode({true, core::path_from_utf8(asset_root)});
+    if (shell_ != nullptr) shell_->set_capture_mode({true, asset_root});
 }
 
 void EditorLayer::begin_frame() {
