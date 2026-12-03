@@ -1,10 +1,13 @@
 // The interaction foam map's CPU reference (ROADMAP R16.3): recentring by
 // whole texels keeps foam where it is in the world and clears the exposed
 // strip, the decay reaches the same value at any frame rate, stamps have
-// the documented profile, and junk or excess stamps are dropped.
+// the documented profile, junk or excess stamps are dropped, and the tile
+// bins the GPU stamps from lose nothing.
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
+#include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -154,4 +157,57 @@ TEST(WakeFoam, WindowFollowsTheCameraByWholeTexels) {
     const glm::ivec2 far = w::wake_foam_origin(glm::vec2(1.0e12F, -1.0e12F));
     EXPECT_GT(far.x, 0);
     EXPECT_LT(far.y, 0);
+}
+
+TEST(WakeFoam, TileBinsGiveTheSameStampsAsTestingEveryHull) {
+    // Hulls of every size, overlapping, across tile borders, half off the
+    // window and wholly off it; stamping a texel from its tile's list (what
+    // the GPU does) must give exactly wake_stamp_at's value everywhere.
+    w::WakeStamps s;
+    const auto add = [&](std::initializer_list<w::WakeSegment> segs) {
+        w::add_wake_body(s, std::span(segs.begin(), segs.size()));
+    };
+    add({{glm::vec2(-2.0F, -1.0F), glm::vec2(1.0F, 0.5F), 0.8F, 0.9F},
+         {glm::vec2(1.0F, 0.5F), glm::vec2(1.5F, 2.0F), 0.6F, 0.7F}});
+    add({{glm::vec2(0.0F), glm::vec2(2.0F, -1.5F), 1.0F, 0.6F}});
+    add({{glm::vec2(6.6F, 3.0F), glm::vec2(9.0F, 4.0F), 1.2F, 1.0F}});  // across the window's +x edge
+    add({{glm::vec2(30.0F), glm::vec2(31.0F), 0.5F, 1.0F}});            // off the window
+    add({{glm::vec2(-3.99F, 2.01F), glm::vec2(-3.99F, 2.01F), 0.13F, 0.8F}}); // about a texel, on a tile edge
+    const glm::ivec2 origin(-24, -30);
+    constexpr std::uint32_t tile = 8;
+    w::WakeTiles bins;
+    w::bin_wake_bodies(s, origin, k_n, tile, bins);
+    ASSERT_EQ(bins.per_side, k_n / tile);
+    ASSERT_EQ(bins.ranges.size(), static_cast<std::size_t>(bins.per_side) * bins.per_side);
+    int mismatches = 0;
+    float peak = 0.0F;
+    for (int j = 0; j < static_cast<int>(k_n); ++j) {
+        for (int i = 0; i < static_cast<int>(k_n); ++i) {
+            const glm::vec2 p = centre(origin, i, j);
+            const glm::uvec2 r = bins.ranges[static_cast<std::size_t>(static_cast<std::uint32_t>(j) / tile) * bins.per_side +
+                                             static_cast<std::uint32_t>(i) / tile];
+            w::WakeStamps only;
+            only.segments = s.segments;
+            for (std::uint32_t e = r.x; e < r.x + r.y; ++e) only.bodies.push_back(s.bodies[bins.bodies[e]]);
+            const float want = w::wake_stamp_at(s, p);
+            peak = std::max(peak, want);
+            if (w::wake_stamp_at(only, p) != want) ++mismatches;
+        }
+    }
+    EXPECT_GT(peak, 0.9F);
+    EXPECT_EQ(mismatches, 0);
+    // The off-window hull is in no tile; the small one in at most four.
+    int off = 0;
+    int small = 0;
+    for (const std::uint32_t b : bins.bodies) {
+        off += b == 3 ? 1 : 0;
+        small += b == 4 ? 1 : 0;
+    }
+    EXPECT_EQ(off, 0);
+    EXPECT_GE(small, 1);
+    EXPECT_LE(small, 4);
+    // No stamps: every tile empty.
+    w::bin_wake_bodies(w::WakeStamps{}, origin, k_n, tile, bins);
+    for (const glm::uvec2& r : bins.ranges) EXPECT_EQ(r.y, 0U);
+    EXPECT_TRUE(bins.bodies.empty());
 }

@@ -76,6 +76,7 @@ struct OceanLook {
     float     subsurface = 1.0F;
     float     foam = 1.0F;
     float     roughness = 0.03F;
+    float     wake_foam = 1.0F; // gain on the interaction foam map (R16.3), 0..4
 };
 
 struct OceanWakeOutput;

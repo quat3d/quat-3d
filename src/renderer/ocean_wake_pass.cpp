@@ -16,9 +16,11 @@ namespace engine::renderer {
 
 namespace {
 
-constexpr std::array<rhi::BindingRequest, 4> k_wake_resources{{
+constexpr std::array<rhi::BindingRequest, 6> k_wake_resources{{
     {"g_segments", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_bodies", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_tiles", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_tile_bodies", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
     {"g_previous", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
     {"g_foam", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
 }};
@@ -57,6 +59,8 @@ struct OceanWakePass::Slot {
     rhi::DescriptorBuffer set;
     rhi::GpuBuffer        segments;
     rhi::GpuBuffer        bodies;
+    rhi::GpuBuffer        tiles;       // uvec2 per tile
+    rhi::GpuBuffer        tile_bodies; // every hull in every tile, at most
 };
 
 OceanWakePass::OceanWakePass() = default;
@@ -90,6 +94,8 @@ OceanWakePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator, r
         if (!view) return std::unexpected(view.error());
         m.view = std::move(*view);
     }
+    const std::uint32_t per_side = (resolution + water::k_wake_tile - 1) / water::k_wake_tile;
+    const VkDeviceSize tile_count = VkDeviceSize{per_side} * per_side;
     for (auto& slot : out.slots_) {
         slot = std::make_unique<Slot>();
         auto set = detail::make_descriptor(device, allocator, *out.db_fns_, *out.kernel_);
@@ -101,6 +107,12 @@ OceanWakePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator, r
         auto bodies = make_upload(allocator, k_body_bytes);
         if (!bodies) return std::unexpected(bodies.error());
         slot->bodies = std::move(*bodies);
+        auto tiles = make_upload(allocator, tile_count * sizeof(glm::uvec2));
+        if (!tiles) return std::unexpected(tiles.error());
+        slot->tiles = std::move(*tiles);
+        auto tile_bodies = make_upload(allocator, tile_count * water::k_wake_max_bodies * sizeof(std::uint32_t));
+        if (!tile_bodies) return std::unexpected(tile_bodies.error());
+        slot->tile_bodies = std::move(*tile_bodies);
     }
     return out;
 }
@@ -122,22 +134,31 @@ OceanWakePass::add_to_graph(rhi::RenderGraph& graph, const OceanWakeInputs& in) 
 
     // This frame's stamps into the slot's upload buffers (the slot's last
     // graph finished k_ocean_descriptor_slots frames ago).
+    const glm::ivec2 origin = water::wake_foam_origin(in.camera_xz, n);
     const std::size_t segments = stamping ? in.stamps->segments.size() : 0;
     const std::size_t bodies = stamping ? in.stamps->bodies.size() : 0;
     if (segments > 0) {
+        water::bin_wake_bodies(*in.stamps, origin, n, water::k_wake_tile, tiles_);
         std::memcpy(slot.segments.mapped(), in.stamps->segments.data(),
                     segments * sizeof(water::WakeSegmentGpu));
         std::memcpy(slot.bodies.mapped(), in.stamps->bodies.data(), bodies * sizeof(water::WakeBodyGpu));
+        std::memcpy(slot.tiles.mapped(), tiles_.ranges.data(), tiles_.ranges.size() * sizeof(glm::uvec2));
+        if (!tiles_.bodies.empty()) {
+            std::memcpy(slot.tile_bodies.mapped(), tiles_.bodies.data(),
+                        tiles_.bodies.size() * sizeof(std::uint32_t));
+        }
         if (auto f = slot.segments.flush(); !f) return std::unexpected(f.error());
         if (auto f = slot.bodies.flush(); !f) return std::unexpected(f.error());
+        if (auto f = slot.tiles.flush(); !f) return std::unexpected(f.error());
+        if (auto f = slot.tile_bodies.flush(); !f) return std::unexpected(f.error());
     }
 
-    const glm::ivec2 origin = water::wake_foam_origin(in.camera_xz, n);
     OceanWakeGpu push;
     // Without a map, last frame's window is out of reach: the map starts clear.
     const glm::ivec2 shift = has_map_ ? origin - origin_ : glm::ivec2(static_cast<int>(n));
     push.window = glm::ivec4(origin, glm::clamp(shift, glm::ivec2(-static_cast<int>(n)), glm::ivec2(static_cast<int>(n))));
-    push.info = glm::uvec4(n, static_cast<std::uint32_t>(bodies), 0U, 0U);
+    push.info = glm::uvec4(n, (n + water::k_wake_tile - 1) / water::k_wake_tile, water::k_wake_tile,
+                           segments > 0 ? 1U : 0U);
     push.params = glm::vec4(water::k_wake_foam_texel_m, decay, 0.0F, 0.0F);
 
     const std::uint32_t previous = current_;
@@ -161,8 +182,12 @@ OceanWakePass::add_to_graph(rhi::RenderGraph& graph, const OceanWakeInputs& in) 
                              slot.segments.size());
     set.write_storage_buffer(kernel_->slots[1], rhi::buffer_device_address(device_->handle(), slot.bodies),
                              slot.bodies.size());
-    set.write_storage_image(kernel_->slots[2], prev_map.view.handle(), VK_IMAGE_LAYOUT_GENERAL);
-    set.write_storage_image(kernel_->slots[3], next_map.view.handle(), VK_IMAGE_LAYOUT_GENERAL);
+    set.write_storage_buffer(kernel_->slots[2], rhi::buffer_device_address(device_->handle(), slot.tiles),
+                             slot.tiles.size());
+    set.write_storage_buffer(kernel_->slots[3], rhi::buffer_device_address(device_->handle(), slot.tile_bodies),
+                             slot.tile_bodies.size());
+    set.write_storage_image(kernel_->slots[4], prev_map.view.handle(), VK_IMAGE_LAYOUT_GENERAL);
+    set.write_storage_image(kernel_->slots[5], next_map.view.handle(), VK_IMAGE_LAYOUT_GENERAL);
     (void)graph.add_pass("ocean_wake", rhi::PassType::compute)
         .reads(prev_handle, rhi::ResourceUsage::storage_read)
         .writes(next_handle, rhi::ResourceUsage::storage_write)
@@ -180,6 +205,11 @@ OceanWakePass::add_to_graph(rhi::RenderGraph& graph, const OceanWakeInputs& in) 
     out.origin = origin;
     out.resolution = n;
     return std::optional<OceanWakeOutput>{out};
+}
+
+void OceanWakePass::reset() {
+    has_map_ = false;
+    bound_ = 0.0F;
 }
 
 VkImage OceanWakePass::current_image() const {

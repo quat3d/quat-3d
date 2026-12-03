@@ -271,7 +271,8 @@ std::expected<void, core::Error> OceanSurfacePass::add_to_graph(rhi::RenderGraph
         // shader works eye-relative).
         const glm::dvec2 corner = glm::dvec2(in.wake->origin) * static_cast<double>(water::k_wake_foam_texel_m);
         const double size = static_cast<double>(in.wake->resolution) * water::k_wake_foam_texel_m;
-        f.wake = glm::vec4(glm::vec2(corner - glm::dvec2(in.eye.x, in.eye.z)), static_cast<float>(1.0 / size), 0.0F);
+        f.wake = glm::vec4(glm::vec2(corner - glm::dvec2(in.eye.x, in.eye.z)), static_cast<float>(1.0 / size),
+                           std::clamp(in.look.wake_foam, 0.0F, 4.0F));
     }
     std::memcpy(frame_.mapped(), &f, sizeof(f));
     if (auto fl = frame_.flush(0, sizeof(f)); !fl) return fl;

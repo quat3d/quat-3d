@@ -652,6 +652,7 @@ private:
     std::optional<double>                            ocean_time_s_;
     float                                            ocean_dt_ = 0.0F; // wave time since last frame
     std::optional<engine::renderer::OceanWakePass>   ocean_wake_;  // hull foam (R16.3)
+    bool ocean_wake_failed_ = false; // its creation failed (warned once; not retried)
     HdriStatus                                       hdri_status_;
     bool hdri_was_active_ = false; // last frame lit by the HDRI (SSR history reset on change)
     // Debug NaN/Inf counters of the bloom / TAA guards (issue #45); empty

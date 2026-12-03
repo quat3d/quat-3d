@@ -164,6 +164,15 @@ TEST(WaveHydro, MovingHullsStampFoamForTheFrame) {
     const auto slow = s::frame_ocean(sea.registry);
     ASSERT_FALSE(slow->wake.empty());
     EXPECT_NEAR(slow->wake.segments.front().k.z, 0.75F / 1.75F, 0.05F);
+    // wake_foam above 1 is a gain the surface applies after the map: the
+    // stamps keep their churn (scaling them would saturate this drift at 1).
+    for (auto [e, o] : sea.registry.view<s::Ocean>().each()) o.wake_foam = 3.0F;
+    const auto gained = s::frame_ocean(sea.registry);
+    for (auto [e, o] : sea.registry.view<s::Ocean>().each()) o.wake_foam = 1.0F;
+    ASSERT_EQ(gained->wake.segments.size(), slow->wake.segments.size());
+    for (std::size_t i = 0; i < slow->wake.segments.size(); ++i) {
+        EXPECT_EQ(gained->wake.segments[i].k.z, slow->wake.segments[i].k.z);
+    }
     sea.world->set_linear_velocity(sea.registry.get<s::RigidBody>(boat).body, glm::vec3(3.0F, 0.0F, 0.0F));
     sea.frames(1);
     // wake_foam 0: no stamps.

@@ -1,12 +1,16 @@
 // The interaction foam map on the GPU (ROADMAP R16.3): frame by frame, with
-// the window moving and hulls stamping and decaying, the GPU map matches the
-// CPU reference (engine::water::wake_foam_update); with nothing left to keep
-// the pass stops dispatching, and the next stamp starts from a cleared map.
+// the window moving and hulls stamping and decaying (several hulls at once,
+// overlapping, across tile borders and off the window), the GPU map matches
+// the CPU reference (engine::water::wake_foam_update); with nothing left to
+// keep the pass stops dispatching, the next stamp starts from a cleared
+// map, and reset() drops the map at once.
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -34,6 +38,22 @@ w::WakeStamps hull(glm::vec2 a, glm::vec2 b, float half_width, float intensity) 
                                    {b, b + glm::vec2(0.3F, 1.1F), half_width, intensity * 0.8F},
                                    {a, a, half_width * 1.5F, intensity * 0.5F}};
     w::add_wake_body(s, segs);
+    return s;
+}
+
+// Several hulls: overlapping bounds, segment ranges not starting at 0, one
+// across the window's edge and one off it (k_n = 64 texels: 16 m).
+w::WakeStamps fleet() {
+    w::WakeStamps s;
+    const auto add = [&](std::initializer_list<w::WakeSegment> segs) {
+        w::add_wake_body(s, std::span(segs.begin(), segs.size()));
+    };
+    add({{glm::vec2(-2.0F, -1.0F), glm::vec2(1.0F, 0.5F), 0.8F, 0.9F},
+         {glm::vec2(1.0F, 0.5F), glm::vec2(1.5F, 2.0F), 0.6F, 0.7F}});
+    add({{glm::vec2(0.0F), glm::vec2(2.0F, -1.5F), 1.0F, 0.6F}});
+    add({{glm::vec2(-5.0F, -6.0F), glm::vec2(-4.0F, -2.0F), 0.9F, 0.95F}});
+    add({{glm::vec2(7.0F, 3.0F), glm::vec2(9.5F, 4.0F), 1.2F, 1.0F}});
+    add({{glm::vec2(40.0F), glm::vec2(41.0F), 0.5F, 1.0F}});
     return s;
 }
 
@@ -77,6 +97,8 @@ TEST(GpuOceanWake, MatchesTheCpuReferenceFrameByFrame) {
         {glm::vec2(1.9F, -2.3F), w::wake_foam_decay(1.0F / 60.0F, 2.5F), hull(glm::vec2(2.6F, -0.6F), glm::vec2(5.0F, 1.0F), 0.75F, 0.9F)},
         {glm::vec2(1.9F, -1.4F), w::wake_foam_decay(1.0F / 30.0F, 2.5F), std::nullopt},
         {glm::vec2(-0.7F, -1.4F), w::wake_foam_decay(0.25F, 2.5F), hull(glm::vec2(-3.0F, 2.0F), glm::vec2(-1.0F, 2.5F), 0.5F, 0.6F)},
+        {glm::vec2(0.4F, -1.0F), w::wake_foam_decay(1.0F / 60.0F, 2.5F), fleet()},
+        {glm::vec2(1.3F, -0.2F), w::wake_foam_decay(1.0F / 60.0F, 2.5F), fleet()},
     };
     std::vector<float> cpu(static_cast<std::size_t>(k_n) * k_n, 0.0F);
     std::vector<float> next(cpu.size(), 0.0F);
@@ -126,6 +148,27 @@ TEST(GpuOceanWake, StopsWhenEmptyAndRestartsCleared) {
         run_frame(*g, *pass, {glm::vec2(0.0F), 1.0F, hull(glm::vec2(-5.0F), glm::vec2(-4.0F), 0.5F, 1.0F)}, origin);
     ASSERT_TRUE(restarted.has_value());
     const w::WakeStamps fresh = hull(glm::vec2(-5.0F), glm::vec2(-4.0F), 0.5F, 1.0F);
+    std::vector<float> want(static_cast<std::size_t>(k_n) * k_n, 0.0F);
+    w::wake_foam_update({}, origin, want, origin, k_n, 1.0F, fresh);
+    float worst = 0.0F;
+    for (std::size_t k = 0; k < want.size(); ++k) worst = std::max(worst, std::abs((*restarted)[k] - want[k]));
+    EXPECT_LT(worst, 1e-5F);
+}
+
+TEST(GpuOceanWake, ResetDropsTheMapAtOnce) {
+    QUAT_REQUIRE_GPU(g);
+    auto pass = r::OceanWakePass::create(g->device, g->allocator, g->cache, g->shader_dir, k_n);
+    ASSERT_OK(pass);
+    glm::ivec2 origin(0);
+    ASSERT_TRUE(run_frame(*g, *pass, {glm::vec2(0.0F), 1.0F, fleet()}, origin).has_value());
+    // The ocean went away (or its clock jumped back): no map, even though
+    // the foam had not decayed (decay 1 would keep it forever).
+    pass->reset();
+    EXPECT_FALSE(run_frame(*g, *pass, {glm::vec2(0.0F), 1.0F, std::nullopt}, origin).has_value());
+    // The next stamp starts from a cleared map.
+    const w::WakeStamps fresh = hull(glm::vec2(-5.0F), glm::vec2(-4.0F), 0.5F, 1.0F);
+    const auto restarted = run_frame(*g, *pass, {glm::vec2(0.0F), 1.0F, fresh}, origin);
+    ASSERT_TRUE(restarted.has_value());
     std::vector<float> want(static_cast<std::size_t>(k_n) * k_n, 0.0F);
     w::wake_foam_update({}, origin, want, origin, k_n, 1.0F, fresh);
     float worst = 0.0F;

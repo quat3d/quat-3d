@@ -17,6 +17,7 @@ FrameRenderer::add_ocean_simulation(engine::rhi::RenderGraph& graph, const Frame
     if (!fs.ocean) {
         ocean_time_s_.reset();
         ocean_dt_ = 0.0F;
+        if (ocean_wake_) ocean_wake_->reset(); // a later ocean starts without this one's foam
         return std::nullopt;
     }
     if (!ocean_sim_) {
@@ -35,6 +36,8 @@ FrameRenderer::add_ocean_simulation(engine::rhi::RenderGraph& graph, const Frame
         double d = o.time_s - *ocean_time_s_;
         if (d < -0.5 * engine::water::k_ocean_repeat_s) d += engine::water::k_ocean_repeat_s;
         dt = d > 0.0 ? static_cast<float>(std::min(d, 1.0)) : 0.0F;
+        // The clock went back (a scene load, time_s set): drop the hull foam.
+        if (d < 0.0 && ocean_wake_) ocean_wake_->reset();
     }
     ocean_time_s_ = o.time_s;
     ocean_dt_ = dt;
@@ -62,11 +65,12 @@ void FrameRenderer::add_ocean_surface(engine::rhi::RenderGraph& graph, DeferredF
     // The white water floating hulls leave (R16.3): the interaction foam
     // map, decaying on the same wave clock as the cascade foam.
     std::optional<engine::renderer::OceanWakeOutput> wake;
-    if (!ocean_wake_ && !o.wake.empty()) {
+    if (!ocean_wake_ && !ocean_wake_failed_ && !o.wake.empty()) {
         auto pass = engine::renderer::OceanWakePass::create(*device_, *allocator_, *pipeline_cache_, shader_dir_);
         if (pass) {
             ocean_wake_.emplace(std::move(*pass));
         } else {
+            ocean_wake_failed_ = true; // not every frame: a pipeline build each time, and a warning
             std::fprintf(stderr, "[warn] ocean wake foam unavailable: %s\n", pass.error().message.c_str());
         }
     }
@@ -100,6 +104,7 @@ void FrameRenderer::add_ocean_surface(engine::rhi::RenderGraph& graph, DeferredF
     in.look.subsurface = o.look.subsurface;
     in.look.foam = o.look.foam;
     in.look.roughness = o.look.roughness;
+    in.look.wake_foam = o.look.wake_foam;
     in.lod.cell0_m = settings_.ocean.grid_m;
     in.lod.view_distance_m = settings_.ocean.view_distance_m;
     in.reflections = settings_.ocean.reflections;

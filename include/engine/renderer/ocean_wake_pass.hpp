@@ -9,10 +9,13 @@
 //
 // The pass knows when its map is empty: after the last stamp it multiplies
 // the decay factors, and once they bound every texel under 1/1024 it stops
-// dispatching (active() turns false; the surface skips the map). The next
-// stamp restarts it from a cleared map (last frame's window is treated as
-// out of reach). Descriptor sets and upload buffers rotate through
-// k_ocean_descriptor_slots like OceanSimPass's.
+// dispatching (add_to_graph returns nullopt; the surface skips the map).
+// The next stamp restarts it from a cleared map (last frame's window is
+// treated as out of reach); reset() drops the map at once (the ocean went
+// away, or its clock jumped). Each frame the CPU bins the hulls into tiles
+// of water::k_wake_tile texels (water::bin_wake_bodies), so a texel tests
+// only the few hulls near it. Descriptor sets and upload buffers rotate
+// through k_ocean_descriptor_slots like OceanSimPass's.
 
 #include <array>
 #include <cstdint>
@@ -43,7 +46,7 @@ inline constexpr VkFormat ocean_wake_format = VK_FORMAT_R32_SFLOAT;
 // Mirrors assets/shaders/ocean_wake.slang OceanWake (push constants).
 struct OceanWakeGpu {
     glm::ivec4 window{0}; // xy origin texel, zw origin - previous origin
-    glm::uvec4 info{0U};  // x N, y hull count
+    glm::uvec4 info{0U};  // x N, y tiles per side, z tile texels, w 1 when stamping
     glm::vec4  params{0.0F}; // x texel m, y decay
 };
 static_assert(sizeof(OceanWakeGpu) == 48, "must match ocean_wake.slang");
@@ -84,6 +87,10 @@ public:
     [[nodiscard]] std::expected<std::optional<OceanWakeOutput>, core::Error>
     add_to_graph(rhi::RenderGraph& graph, const OceanWakeInputs& inputs);
 
+    // Drops the map: the next update starts from a cleared one, and without
+    // stamps there is none (nullopt).
+    void reset();
+
     // The image the last update wrote (tests read it back).
     [[nodiscard]] VkImage current_image() const;
 
@@ -99,6 +106,7 @@ private:
     std::unique_ptr<Resources> resources_;
     std::array<std::unique_ptr<Slot>, k_ocean_descriptor_slots> slots_;
     std::uint32_t slot_index_ = 0;
+    water::WakeTiles tiles_;  // this frame's bins (reused)
     // The map's state between frames.
     glm::ivec2 origin_{0};
     bool       has_map_ = false; // `current` holds a map (else start cleared)

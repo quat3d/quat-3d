@@ -3,7 +3,9 @@
 // engine::water::wake_foam_update (src/water/wake_foam.cpp) expression for
 // expression: the CPU packs every reciprocal (no division here), texel
 // centres come from integer lattice indices, and the window moves by whole
-// texels, reading 0 where last frame's window did not reach.
+// texels, reading 0 where last frame's window did not reach. A texel tests
+// only the hulls binned to its tile (engine::water::bin_wake_bodies: a
+// superset of those whose bounds hold it), which gives the same max.
 
 // engine::water::WakeSegmentGpu: a.xy, (b - a).xy; 1/|b - a|^2, 1/w^2, intensity.
 struct WakeSegment {
@@ -18,20 +20,22 @@ struct WakeBody {
 // engine::renderer::OceanWakeGpu (push constants, 48 bytes).
 struct OceanWake {
     int4   window; // xy this window's lower-left texel, zw shift to last frame's (origin - previous)
-    uint4  info;   // x N, y hull count
+    uint4  info;   // x N, y tiles per side, z tile size in texels, w 1 when stamping
     float4 params; // x texel size m, y decay e^{-dt / tau}
 };
 
 [[vk::push_constant]] ConstantBuffer<OceanWake> g_push;
 StructuredBuffer<WakeSegment> g_segments;
 StructuredBuffer<WakeBody>    g_bodies;
+StructuredBuffer<uint2>       g_tiles;       // per tile: first entry, count (engine::water::WakeTiles)
+StructuredBuffer<uint>        g_tile_bodies; // body indices, per tile
 [format("r32f")] RWTexture2D<float> g_previous;
 [format("r32f")] RWTexture2D<float> g_foam;
 
-float stamp_at(float2 p, uint bodies) {
+float stamp_at(float2 p, uint2 tile) {
     float best = 0.0;
-    for (uint b = 0u; b < bodies; ++b) {
-        WakeBody body = g_bodies[b];
+    for (uint e = tile.x; e < tile.x + tile.y; ++e) {
+        WakeBody body = g_bodies[g_tile_bodies[e]];
         if (p.x < body.bounds.x || p.y < body.bounds.y || p.x > body.bounds.z || p.y > body.bounds.w) continue;
         for (uint s = body.range.x; s < body.range.x + body.range.y; ++s) {
             WakeSegment g = g_segments[s];
@@ -57,5 +61,10 @@ void compute_main(uint3 id : SV_DispatchThreadID) {
     if (src.x >= 0 && src.y >= 0 && src.x < int(n) && src.y < int(n)) prev = g_previous[uint2(src)];
     int2 texel = g_push.window.xy + int2(id.xy);
     float2 p = (float2(texel) + 0.5) * g_push.params.x;
-    g_foam[id.xy] = max(prev * g_push.params.y, stamp_at(p, g_push.info.y));
+    float stamp = 0.0;
+    if (g_push.info.w != 0u) {
+        uint2 t = id.xy / g_push.info.z;
+        stamp = stamp_at(p, g_tiles[t.y * g_push.info.y + t.x]);
+    }
+    g_foam[id.xy] = max(prev * g_push.params.y, stamp);
 }

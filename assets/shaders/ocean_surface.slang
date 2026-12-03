@@ -50,7 +50,7 @@ struct OceanSurfaceFrame {
     float4   screen;        // xy 1 / extent, zw extent
     float4   flags;         // x screen-space reflections, y IBL valid, z interaction foam, w unused
     float4   jitter;        // xy this frame's jitter (NDC)
-    float4   wake;          // xy interaction foam map corner (eye-relative m), z 1 / its size m
+    float4   wake;          // xy interaction foam map corner (eye-relative m), z 1 / its size m, w gain
 }
 
 [[vk::binding(0)]]  ConstantBuffer<OceanSurfaceFrame> g_frame;
@@ -296,7 +296,7 @@ FsOut fragment_main(VsOut input) {
         float2 wake_uv = (input.p_rel.xz - f.wake.xy) * f.wake.z;
         if (all(wake_uv >= 0.0) && all(wake_uv <= 1.0)) {
             float wake = g_wake_foam.SampleLevel(g_screen_sampler, wake_uv, 0.0);
-            coverage = max(coverage, saturate(wake * (0.55 + 0.9 * breakup)));
+            coverage = max(coverage, saturate(wake * f.wake.w * (0.55 + 0.9 * breakup)));
         }
     }
     float3 foam_light = (sun * ndotl + (f.flags.y > 0.5

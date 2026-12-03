@@ -56,6 +56,62 @@ glm::ivec2 wake_foam_origin(glm::vec2 camera_xz, std::uint32_t resolution) {
     return glm::ivec2(static_cast<int>(c.x), static_cast<int>(c.y)) - glm::ivec2(half);
 }
 
+void bin_wake_bodies(const WakeStamps& stamps, glm::ivec2 origin, std::uint32_t n, std::uint32_t tile,
+                     WakeTiles& out) {
+    tile = std::max(tile, 1U);
+    out.per_side = (n + tile - 1) / tile;
+    const std::size_t tiles = static_cast<std::size_t>(out.per_side) * out.per_side;
+    out.ranges.assign(tiles, glm::uvec2(0U));
+    out.bodies.clear();
+    if (n == 0) return;
+    // Each hull's texel rectangle in the window: the texels whose centres
+    // (origin + i + 0.5) * texel_m fall in its bounds, one texel wider each
+    // way (float rounding never drops a texel the shader would stamp).
+    const auto texels = [&](float lo, float hi, int o, int& first, int& last) {
+        const double s = k_wake_foam_texel_m;
+        const double a = std::ceil(static_cast<double>(lo) / s - 0.5) - o - 1.0;
+        const double b = std::floor(static_cast<double>(hi) / s - 0.5) - o + 1.0;
+        if (!(a <= b) || b < 0.0 || a > static_cast<double>(n) - 1.0) return false;
+        first = static_cast<int>(std::max(a, 0.0));
+        last = static_cast<int>(std::min(b, static_cast<double>(n) - 1.0));
+        return true;
+    };
+    struct Rect {
+        std::uint32_t body;
+        int           tx0, tx1, tz0, tz1;
+    };
+    std::vector<Rect> rects;
+    rects.reserve(stamps.bodies.size());
+    const auto t = static_cast<int>(tile);
+    for (std::uint32_t b = 0; b < stamps.bodies.size(); ++b) {
+        const glm::vec4& bb = stamps.bodies[b].bounds;
+        int i0 = 0, i1 = 0, j0 = 0, j1 = 0;
+        if (!texels(bb.x, bb.z, origin.x, i0, i1) || !texels(bb.y, bb.w, origin.y, j0, j1)) continue;
+        rects.push_back(Rect{b, i0 / t, i1 / t, j0 / t, j1 / t});
+    }
+    // Counts, then offsets, then the lists (bodies ascending per tile).
+    for (const Rect& r : rects) {
+        for (int tz = r.tz0; tz <= r.tz1; ++tz) {
+            for (int tx = r.tx0; tx <= r.tx1; ++tx) ++out.ranges[static_cast<std::size_t>(tz) * out.per_side + static_cast<std::size_t>(tx)].y;
+        }
+    }
+    std::uint32_t next = 0;
+    for (glm::uvec2& r : out.ranges) {
+        r.x = next;
+        next += r.y;
+        r.y = 0;
+    }
+    out.bodies.resize(next);
+    for (const Rect& r : rects) {
+        for (int tz = r.tz0; tz <= r.tz1; ++tz) {
+            for (int tx = r.tx0; tx <= r.tx1; ++tx) {
+                glm::uvec2& range = out.ranges[static_cast<std::size_t>(tz) * out.per_side + static_cast<std::size_t>(tx)];
+                out.bodies[range.x + range.y++] = r.body;
+            }
+        }
+    }
+}
+
 float wake_stamp_at(const WakeStamps& stamps, glm::vec2 p) {
     float best = 0.0F;
     for (const WakeBodyGpu& body : stamps.bodies) {

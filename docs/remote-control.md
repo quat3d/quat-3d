@@ -1970,8 +1970,9 @@ water (from 0.25 m/s, full at 2 m/s) or slam into it: each physics tick
 stamps their waterline into a world-space foam map around the camera
 (1024² texels of 0.25 m, recentred by whole texels), where it fades with
 the whitecaps' `foam_decay_s` at any frame rate. The map is a GPU compute
-pass checked against a CPU reference; `wake_foam` (0..4, default 1) scales
-it and 0 turns it off. A paused scene stops stamping, and the pass stops
+pass checked against a CPU reference; `wake_foam` (0..4, default 1) is a
+gain on the foam's coverage (above 1 every wake reads whiter and wider,
+full churn included) and 0 turns it off. A paused scene stops stamping, and the pass stops
 once the foam has faded.
 R16.1 scene files still load: without a `hull`, their `samples` / `drag`
 keys mark them as R16.1, so they float their `half_extents` box

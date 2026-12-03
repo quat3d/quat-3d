@@ -174,7 +174,8 @@ struct OceanFrame {
     double time_s = 0.0;
     Ocean  look;
     // This frame's hull foam stamps (R16.3): the waterlines of the Buoyancy
-    // bodies physics floated in the last tick, times `wake_foam`.
+    // bodies physics floated in the last tick (Ocean::wake_foam scales the
+    // foam they make on the surface).
     water::WakeStamps wake;
 };
 

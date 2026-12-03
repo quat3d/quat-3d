@@ -27,7 +27,9 @@
 // expressions from WakeStamps: every reciprocal is computed here, so the
 // shader never divides, and texel centres come from integer lattice indices
 // (exact int -> float, one multiply). wake_foam_update is the CPU reference
-// the GPU test compares with.
+// the GPU test compares with. The GPU tests a texel only against the hulls
+// binned to its tile (bin_wake_bodies): a superset of those whose bounds
+// hold the texel, so the max is the same as testing every hull.
 
 #include <cstdint>
 #include <span>
@@ -41,6 +43,7 @@ inline constexpr std::uint32_t k_wake_foam_resolution = 1024;
 inline constexpr float         k_wake_foam_texel_m = 0.25F; // 256 m across
 inline constexpr std::uint32_t k_wake_max_segments = 4096;  // per frame, all hulls
 inline constexpr std::uint32_t k_wake_max_bodies = 256;
+inline constexpr std::uint32_t k_wake_tile = 32;            // texels per tile side (bin_wake_bodies)
 
 // One hull waterline segment, world xz.
 struct WakeSegment {
@@ -50,7 +53,7 @@ struct WakeSegment {
     float     intensity = 0.0F;  // 0..1
 };
 
-// GPU layouts (std430; lib/ocean_wake_common.slang mirrors them).
+// GPU layouts (std430; assets/shaders/ocean_wake.slang declares the same).
 struct WakeSegmentGpu {
     glm::vec4 ad{0.0F}; // a.x, a.y, (b - a).x, (b - a).y
     glm::vec4 k{0.0F};  // 1 / |b - a|^2 (0 for a point), 1 / w^2, intensity, unused
@@ -70,6 +73,15 @@ struct WakeStamps {
     [[nodiscard]] bool empty() const { return segments.empty(); }
 };
 
+// The hulls each tile of a window may stamp: tile (tx, tz) of
+// `per_side`^2 lists bodies[ranges[tz * per_side + tx].x ..][.y], indices
+// into WakeStamps::bodies, in ascending order.
+struct WakeTiles {
+    std::uint32_t              per_side = 0;
+    std::vector<glm::uvec2>    ranges;
+    std::vector<std::uint32_t> bodies;
+};
+
 // Adds one hull's segments (at most k_wake_max_segments in all and
 // k_wake_max_bodies hulls; the rest are dropped). Segments with a
 // non-finite coordinate, a non-positive width or no intensity are skipped.
@@ -79,6 +91,13 @@ void add_wake_body(WakeStamps& stamps, std::span<const WakeSegment> segments);
 // texel, half of a `resolution`-texel map to either side.
 [[nodiscard]] glm::ivec2 wake_foam_origin(glm::vec2 camera_xz,
                                           std::uint32_t resolution = k_wake_foam_resolution);
+
+// Bins the hulls of `stamps` into tiles of `tile` texels over the window at
+// `origin` (n texels per side): a tile lists every hull whose bounds hold
+// one of its texel centres (and, conservatively, hulls within a texel of
+// that). Hulls off the window are in no tile.
+void bin_wake_bodies(const WakeStamps& stamps, glm::ivec2 origin, std::uint32_t n, std::uint32_t tile,
+                     WakeTiles& out);
 
 // The strongest stamp at world point `p` (0 when none covers it).
 [[nodiscard]] float wake_stamp_at(const WakeStamps& stamps, glm::vec2 p);
