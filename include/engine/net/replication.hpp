@@ -23,7 +23,6 @@
 #include <expected>
 #include <span>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include <entt/entity/fwd.hpp>
@@ -120,6 +119,7 @@ public:
 
 private:
     void refresh_known(const entt::registry& registry);
+    [[nodiscard]] bool is_known(std::uint32_t id) const;
 
     struct Target {
         glm::vec3 position{0.0F};
@@ -132,7 +132,9 @@ private:
     // Net ids of the local NetReplicated entities, rebuilt by each apply()
     // (once per frame); receive() builds it only before the first apply()
     // or after reset().
-    std::unordered_set<std::uint32_t> known_;
+    // Sorted net ids of local NetReplicated entities. A vector reused across
+    // frames: rebuilding it allocates nothing once it has grown (#445).
+    std::vector<std::uint32_t>        known_;
     bool                              known_stale_ = true;
 };
 

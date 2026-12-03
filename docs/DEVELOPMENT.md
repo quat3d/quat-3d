@@ -571,9 +571,25 @@ balanced on lavapipe render times; the last shard takes every row that
 names none, and keeps the time-of-day
 rows together, though the merge job also re-runs their order check over
 all shards' rows, so it does not depend on where they land. The determinism
-step fails if `mountain-forest` or `showcase` is no longer a scene. Shard
-artifacts are named per run attempt, and a shard that uploads nothing
-fails, so a re-run never merges an earlier attempt's frames. A vcpkg
+step fails if `mountain-forest` or `showcase` is no longer a scene.
+
+**Re-runs and artifacts.** "Re-run failed jobs" re-runs only the failed jobs
+and their dependents, so a job re-run in attempt 2 must find the artifacts
+of jobs it didn't re-run. A consumer never downloads by
+`${{ github.run_attempt }}`; it uses what its producer says it uploaded:
+- the shards download the name `linux-build` outputs (`game`, e.g.
+  `linux-game-1`). Without one (no game uploaded) the shard fails, and an
+  empty name, which would fetch every artifact, is never requested;
+- shard results are `linux-screenshots-shard-<index>-<attempt>`. The merge
+  downloads them all and reads each shard's newest attempt
+  (`scripts/ci_shard_attempts.py`), so the shards that passed in attempt 1
+  stay merged.
+
+Before this, every partial re-run of a screenshot failure looked for
+`linux-game-2` and failed (#425, #419), and its merge dropped the shards
+that had passed. `tests/scripts/ci_rerun_artifacts_test.py` (ctest
+`ci_rerun_artifacts`) pins these rules in `ci.yml`. A shard that uploads
+nothing still fails. A vcpkg
 dependency change builds the ports in `linux-build`, `linux-tests` and
 `linux-noeditor` at once on the full tier: the wall clock is unchanged, the
 runner minutes triple for that run.
@@ -770,23 +786,37 @@ a run fails. The Windows and macOS test steps print GoogleTest's brief summary
 
 GitHub's cache service rate-limits restores under load. `actions/cache/restore`
 reports a refused restore (`(429) Too Many Requests`) only as a warning and
-a miss, and a vcpkg "miss" cold-builds every dependency (about 47 min on
-Windows). The caches whose miss is that expensive, vcpkg's binary cache
-(`setup-build`) and the showcase's cooked models, restore through
-`.github/actions/cache-restore-retry`. It retries a miss 20 s and then
-60 s later, and warns with the cache's name in the run's annotations when
-all three attempts missed (#465). A genuine miss, from a new key, costs
-those 80 s. Caches whose miss only re-downloads a verified file (apt,
-Vulkan SDK, Slang, vcpkg's tools, showcase downloads) restore once: waiting
-would cost as much as the download. `tests/scripts/ci_cache_restore_retry_test.py`
+a miss, and a vcpkg "miss" cold-builds every dependency (about 46 min on
+Linux, 47 min on Windows). The caches whose miss is that expensive, vcpkg's
+binary cache (`setup-build`) and the showcase's cooked models, restore
+through `.github/actions/cache-restore-retry` (#465). The limit is per
+wall-clock minute: a refusal says "will reset in N seconds", and in every
+refusal logged so far, now + N is the next minute boundary. This
+repository's concurrent jobs can spend a minute's budget within seconds, so
+the wrapper retries a miss 1-10 s after the next minute boundary, jittered,
+up to `max-attempts` times (default 5), and annotates the run with the
+cache's name when every attempt missed.
+A fixed back-off does not work: on run 47043213268, retries 20 s and 60 s
+apart all landed at :54 of an exhausted window, and Linux built every
+dependency from source (#473). A genuine miss, from a new key, costs about a
+minute per retry. vcpkg's prefix `restore-keys` make that rare. The cooked
+models have no fallback key and are keyed on the quat-cook binary, so a
+cooker change is a genuine miss: that cache tries 3 times and reports a final
+miss as a notice, not a warning (`max-attempts: 3`, `miss-level: notice`).
+Caches whose miss only re-downloads a verified file (apt, Vulkan SDK, Slang,
+vcpkg's tools, showcase downloads) restore once: waiting would cost as much
+as the download. `tests/scripts/ci_cache_restore_retry_test.py`
 checks the wrapper and where it must be used.
 
 apt can hang as well as fail: a mirror that keeps a connection open
 without progress held `apt-get update` until a 75-min job timeout twice
 (#470). Every apt-get in CI therefore has a 30 s per-connection timeout
-(`Acquire::http(s)::Timeout`), retries, and a `timeout` around the whole run
-(5 min for update, 20 min for install), so a hang becomes a failure and
-setup-build falls back to archive.ubuntu.com. `tests/scripts/ci_apt_timeouts_test.py`
+(`Acquire::http(s)::Timeout`), retries, and a `timeout --kill-after=30`
+around the whole run (5 min for update, 10 min for install), so a hang
+becomes a failure and setup-build falls back to archive.ubuntu.com. The
+`dpkg --configure -a` repair before the fallback is bounded the same way
+(5 min). With both mirrors stalling, the step fails after about 38 min,
+inside every job's timeout (#473). `tests/scripts/ci_apt_timeouts_test.py`
 checks every apt-get under `.github/`. It also runs the install step against
 a stub mirror that hangs.
 
@@ -1178,7 +1208,17 @@ a scene skipped because its downloaded assets are missing passes. A scene no
 shard reported gets a `no result` row in the merged table (unless no shard
 reported anything: the empty table fails as such), and the published
 `entry.md` names every scene without an image on a **Not rendered** line, so
-a dropped row never reads as "no change" (#355). A scene that rendered but
+a dropped row never reads as "no change" (#355). That line comes from the
+whole scene table, not from the rows that exist, and an `ok` row also needs
+its PNG for the capture checks to pass. A run with no image at all (a
+cancelled build, every shard stopped) is **not published**, so it never
+becomes the newest run that diffs compare against (#440). A partial one is
+published with an **Incomplete run** banner and an `incomplete.txt` beside
+its images. The roles that compare runs (docs/FACTORY.md: Visual QA, the
+Reviewer) take the newest run *without* it as their baseline. A run whose
+scenes all ran and failed (a PR that breaks start-up) is a result, not a
+stopped one: it is published, with every scene on its Not rendered line.
+A scene that rendered but
 used 80 % or more of its timeout passes with a `::warning` and a line in the
 job summary: raise that row's `SCENE_TIMEOUT` before it starts timing out.
 The frame
@@ -1531,7 +1571,13 @@ python3 tools/modal/gpu_tests.py --spend                     # this billing mont
 python3 tools/modal/gpu_tests.py --branch feat/x --dry-run   # pick the bundle, check the budget
 python3 tools/modal/gpu_tests.py --branch feat/x             # run Gpu* on an L4
 python3 tools/modal/gpu_tests.py --run-id <id> --filter 'GpuGi*' --timeout 300
+python3 tools/modal/gpu_tests.py --run-id <id> --gpu A10G --no-validation \
+    --also-run-disabled --filter 'GpuGiTiming.*'                 # GI timings (disabled in CI)
 ```
+
+Timing tests are `DISABLED_` so lavapipe CI skips them, and gtest skips a
+disabled test even when the filter names it: `--also-run-disabled` passes
+`--gtest_also_run_disabled_tests`. Time without the validation layer.
 
 **Which GPU.** Tests run on the default L4, the cheapest GPU that runs
 the suite. Profiling and timing runs (`profile_capture`, GI timings) use

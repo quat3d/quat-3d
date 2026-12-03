@@ -127,6 +127,8 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
                    "QUAT_SCENE=assets/scenes/gi_room.json")
     p.add_argument("--capture-out", default="modal-capture.ppm",
                    help="where the captured frame is written (default modal-capture.ppm)")
+    p.add_argument("--also-run-disabled", action="store_true",
+                   help="also run DISABLED_ tests the filter names (GPU timings)")
     p.add_argument("--dry-run", action="store_true",
                    help="check the budget and the bundle, launch nothing")
     p.add_argument("--spend", action="store_true",
@@ -176,6 +178,17 @@ def parse_capture_env(items: Sequence[str]) -> dict[str, str]:
             raise GuardError(f"--capture-env {name}: the value has control characters")
         env[name] = value
     return env
+
+
+def gtest_args(args: argparse.Namespace) -> list[str]:
+    """engine_tests' arguments after the binary, as the container runs it."""
+    out = [f"--gtest_filter={args.filter}", "--require-gpu"]
+    if not args.no_validation:
+        out.append("--validation")
+    # gtest skips DISABLED_ tests even when the filter names them.
+    if args.also_run_disabled:
+        out.append("--gtest_also_run_disabled_tests")
+    return out
 
 
 @dataclasses.dataclass(frozen=True)

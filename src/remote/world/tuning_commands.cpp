@@ -125,7 +125,8 @@ RpcResult settings_schema(Context& /*ctx*/, const Json& params) {
                               {asset::material_has_metallic_roughness, "metallic_roughness"},
                               {asset::material_has_emissive, "emissive"},
                               {asset::material_has_occlusion, "occlusion"},
-                              {asset::material_has_thickness, "thickness"}};
+                              {asset::material_has_thickness, "thickness"},
+                              {asset::material_has_height, "height"}};
     Json out = Json::array();
     for (const Slot& s : slots) {
         if ((flags & s.bit) != 0) out.push_back(s.name);
