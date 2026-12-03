@@ -103,7 +103,7 @@ struct ComponentInspector<scene::AnimStateMachineComponent> {
 
 void register_anim_state_machine_inspector(InspectorRegistry& registry) {
     registry.add({.name = "anim_state_machine",
-                  .order = 1050,
+                  .order = 1075,
                   .after = {"animator"},
                   .icon = icon::workflow,
                   .draw = [](panels::InspectorState& state, entt::registry& r, entt::entity e) {
