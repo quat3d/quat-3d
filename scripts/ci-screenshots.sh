@@ -151,6 +151,27 @@ json.dump(scene, open(sys.argv[2], "w"), indent=2)
 PY
 fi
 
+# The parallax rows' variants of parallax_courtyard.json (R28): relief off
+# (render_settings.parallax.enabled false) and a grazing close-up of the wall
+# foot and the cobbles, each on and off, for the owner's before / after.
+if grep -qE '^parallax-(courtyard-off|closeup|closeup-off)$' <<<"$listed"; then
+  python3 - "$ROOT/assets/scenes/parallax_courtyard.json" "$OUT" <<'PY' || die "parallax variants"
+import copy, json, os, sys
+base = json.load(open(sys.argv[1]))
+def variant(name, relief, camera=None):
+    scene = copy.deepcopy(base)
+    scene["render_settings"]["parallax"] = {"enabled": relief}
+    if camera is not None:
+        cam = next(e for e in scene["entities"] if e.get("name") == "Camera")
+        cam["transform"]["position"], cam["transform"]["look_at"] = camera
+    json.dump(scene, open(os.path.join(sys.argv[2], name), "w"), indent=2)
+closeup = ([0.3, 0.45, -2.1], [-2.5, 0.15, -2.95])
+variant("parallax_courtyard_off.json", False)
+variant("parallax_closeup.json", True, closeup)
+variant("parallax_closeup_off.json", False, closeup)
+PY
+fi
+
 # scripts/screenshot_rows.py rows: name|frames|timeout|editor|checks|env|
 # assets|caption, the selected rows in table order.
 while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env manifest description; do

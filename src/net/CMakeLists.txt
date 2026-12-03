@@ -21,5 +21,5 @@ if(TARGET GameNetworkingSockets::static)
 else()
     target_link_libraries(engine_net PRIVATE GameNetworkingSockets::shared)
 endif()
-target_link_libraries(engine_net PRIVATE engine_scene)
+target_link_libraries(engine_net PRIVATE engine_scene engine_core) # core: parse_env_flag
 target_include_directories(engine_net PUBLIC ${ENGINE_PUBLIC_INCLUDE})

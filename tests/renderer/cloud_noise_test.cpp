@@ -5,6 +5,7 @@
 // bake texel for texel, its detail mip chain included.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -91,6 +92,22 @@ TEST(CloudNoise, StretchConstantsMatchTheMeasuredRanges) {
     EXPECT_GT(weather[weather.size() * 19 / 20], 0.7F);
 }
 
+// downsample_volume is the mean of the eight texels to the nearest step,
+// ties up, in integers (cloud_noise_mip.slang).
+TEST(CloudNoise, DownsampleRoundsTheMeanToTheNearestStepTiesUp) {
+    const auto mean_of = [](std::array<std::uint16_t, 8> v) {
+        std::vector<cn::Texel> t(8);
+        for (std::size_t i = 0; i < 8; ++i) t[i] = cn::Texel(v[i], 0, 65535, v[i]);
+        return cn::downsample_volume(t, 2).at(0);
+    };
+    EXPECT_EQ(mean_of({1, 0, 0, 0, 0, 0, 0, 2}).x, 0) << "3 / 8 rounds down";
+    EXPECT_EQ(mean_of({1, 0, 0, 0, 0, 0, 0, 3}).x, 1) << "4 / 8, a tie, rounds up";
+    EXPECT_EQ(mean_of({6, 6, 0, 0, 0, 0, 0, 0}).x, 2) << "12 / 8, a tie, rounds up";
+    EXPECT_EQ(mean_of({65535, 65535, 65535, 65535, 65535, 65535, 65535, 65534}).w, 65535);
+    const cn::Texel t = mean_of({7, 7, 7, 7, 7, 7, 7, 7});
+    EXPECT_EQ(t, cn::Texel(7, 0, 65535, 7));
+}
+
 TEST(CloudNoise, SamplersFilterLikeTheGpu) {
     const cn::Volumes v = cn::bake_cpu(2);
     // At a texel centre the trilinear sample is the texel.
@@ -113,28 +130,83 @@ TEST(CloudNoise, SamplersFilterLikeTheGpu) {
     return n;
 }
 
-// How far (in UNORM16 steps) the device's base-noise value may sit from the
-// CPU's, derived from Vulkan's precision table ("Precision and Operation of
-// SPIR-V Instructions"), not from a measurement. The bake is loaded without
-// contraction, so + - * round correctly and repeat the CPU's operations; the
-// lattice hashes are integers. What remains inexact are the divisions
-// (2.5 ULP) and sqrt (inherited from 1 / inversesqrt: 2 + 2.5 ULP, so 5 ULP
-// is a safe bound). On the red channel (the longest path):
-//   - worley_fbm: three Worley octaves, each 1 - sqrt(best), weighted
-//     0.625 / 0.25 / 0.125: at most 5 ULP of a value < 1, so <= 5 * 2^-24;
-//   - perlin_fbm's sum / norm: 2.5 ULP, then * 0.5: <= 1.25 * 2^-24;
-//   - remap(perlin, worley - 1, 1, 0, 1) = (p - w + 1) / (2 - w), whose
-//     sensitivities to p and w are 1 / (2 - w) and (p - 1) / (2 - w)^2,
-//     both <= 1 for p, w in [0, 1]; its own division 2.5 ULP of a
-//     result < 2: <= 5 * 2^-24;
-//   - the correctly rounded operations after a differing input add at most
-//     half an ULP each, about a dozen on the path: <= 6 * 2^-24.
-// Total <= 17.25 * 2^-24; doubled for margin, 2^-19 = 0.125 steps of 65535.
-// The other channels (Worley fBm only) stay well inside it. Since both
-// sides round x * 65535 + 0.5 down identically (unorm16_bits, to_unorm16),
-// a texel can differ only where the CPU's unquantised value lies within this
-// distance of a half step.
+// How far (in UNORM16 steps) a device's value of a baked channel may sit from
+// the CPU's, derived from Vulkan's precision table ("Precision and Operation
+// of SPIR-V Instructions"), not from a measurement.
+//
+// The bakes load with strict float (NoContraction on every operation) and the
+// CPU twin is compiled without FP contraction, so + - * are correctly rounded
+// on both sides and give equal bits on equal inputs. The inputs are equal: the
+// lattice hashes are integers, the texel centre (i + 0.5) * (1 / size) is
+// exact for a power-of-two size, and so is uvw times a power-of-two frequency
+// (#450). What the table leaves inexact on a bake's path:
+//   - sqrt in worley_noise, inherited from 1 / inversesqrt (2 + 2.5 ULP); 5 ULP
+//     of a value <= 1 is a safe bound: <= 5 * 2^-24;
+//   - perlin_fbm's sum / norm: 2.5 ULP of a value in [-1, 1], then * 0.5:
+//     <= 1.25 * 2^-24;
+//   - remap's division by hi - lo: 2.5 ULP of its result.
+// Nothing else: worley_noise sums dot_ref in glm's order (no OpDot), lerp_ref
+// replaces FMix, and floor / min / saturate are exact.
+//
+// Base red channel, the longest path: saturate(remap(p, 0, 1, w, 1)), computed
+// as w + (p - 0) * (1 - w) / (1 - 0) = w + p (1 - w). Its sensitivities to p
+// and w are 1 - w and 1 - p, both <= 1 on [0, 1]. So it carries at most
+// worley_fbm's error (5 * 2^-24: the octave weights sum to 1), perlin_fbm's
+// (1.25 * 2^-24) and the division's (2.5 ULP of a result < 1: 2.5 * 2^-24).
+// Every correctly rounded operation after inputs that differ can add one ULP
+// (each side rounds by half), and about a dozen are on the path (the octave
+// weights and sums, perlin's * 0.5 + 0.5, remap's four): <= 12 * 2^-24.
+// Total <= 20.75 * 2^-24 = 0.081 steps of 65535. Quantising, x * 65535 + 0.5
+// rounds twice more, by at most 2^-9 steps each. The bound, 2^-19 = 0.125
+// steps, leaves a margin of about 1.5. The other base channels and the detail
+// volume are Worley fBm only (<= 10 * 2^-24), inside it too.
+//
+// Both sides then round x * 65535 + 0.5 down (unorm16_bits, to_unorm16), so a
+// device's value must be floor(x + 0.5 - b) or floor(x + 0.5 + b), with x the
+// CPU's unquantised value in steps and b the bound: different from the CPU
+// only near a half step, and only towards it.
 constexpr double k_bake_error_steps = 65535.0 / 524288.0; // 2^-19 in steps
+// The weather's coverage stretches the base's Perlin-Worley by 1 / (0.92 -
+// 0.55) = 2.7 in remap, and remap's division acts on a result up to 1.2:
+// about 2.7 * 20.75 + 5 + 6 = 67 * 2^-24, under 2^-17 = 0.5 steps. With that
+// bound a device's value is one of the two steps around x.
+constexpr double k_weather_error_steps = 65535.0 / 131072.0; // 2^-17 in steps
+
+// The texel centre the bakes evaluate (cloud_noise_bake.slang).
+[[nodiscard]] float centre(std::uint32_t i, std::uint32_t size) {
+    return (static_cast<float>(i) + 0.5F) * (1.0F / static_cast<float>(size));
+}
+
+// Checks every channel where the device's texel differs from the CPU's
+// against the bound above: the device's value must be floor(x + 0.5 - bound)
+// or floor(x + 0.5 + bound), with x the CPU's unquantised value (`value` at
+// texel i) in steps. Prints and returns how many channels are outside it.
+template <typename Value>
+[[nodiscard]] std::size_t outside_the_bound(const char* name, const std::vector<cn::Texel>& gpu,
+                                            const std::vector<cn::Texel>& cpu, double bound,
+                                            Value value) {
+    std::size_t differing = 0;
+    std::size_t outside = 0;
+    double worst = 0.0;
+    for (std::size_t i = 0; i < gpu.size(); ++i) {
+        if (gpu[i] == cpu[i]) continue;
+        ++differing;
+        const glm::vec4 v = value(i);
+        for (int c = 0; c < 4; ++c) {
+            if (gpu[i][c] == cpu[i][c]) continue;
+            const double x = static_cast<double>(std::clamp(v[c], 0.0F, 1.0F)) * 65535.0;
+            worst = std::max(worst, std::abs(x - std::floor(x) - 0.5));
+            const double lo = std::floor(x + 0.5 - bound);
+            const double hi = std::floor(x + 0.5 + bound);
+            const auto g = static_cast<double>(gpu[i][c]);
+            if (g != lo && g != hi) ++outside;
+        }
+    }
+    std::printf("[cloud noise] %s: %zu of %zu texels differ by a step; the farthest from a "
+                "half step by %.4f steps (bound %.4f); %zu channels outside it\n",
+                name, differing, gpu.size(), worst, bound, outside);
+    return outside;
+}
 
 TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
     QUAT_REQUIRE_GPU(g);
@@ -143,17 +215,17 @@ TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
     const cn::Volumes cpu = cn::bake_cpu();
     const std::uint32_t b = cn::k_base_size;
     const std::uint32_t d = cn::k_detail_size;
+    const std::uint32_t w = cn::k_weather_size;
     auto base = quat::test::read_noise_texels(*g, pass->base_image(), {b, b, b});
     ASSERT_OK(base);
     auto detail = quat::test::read_noise_texels(*g, pass->detail_image(), {d, d, d});
     ASSERT_OK(detail);
     auto curl = quat::test::read_noise_texels(*g, pass->curl_image(), {cn::k_curl_size, cn::k_curl_size, 1});
     ASSERT_OK(curl);
-    auto weather = quat::test::read_noise_texels(*g, pass->weather_image(), {cn::k_weather_size, cn::k_weather_size, 1});
+    auto weather = quat::test::read_noise_texels(*g, pass->weather_image(), {w, w, 1});
     ASSERT_OK(weather);
-    // The lattices are integer-identical; float rounding (the device's
-    // division and sqrt, k_bake_error_steps) may move a value across a
-    // quantisation step, never two.
+    // The lattices are integer-identical; the device's division and sqrt may
+    // move a value across a quantisation step, never two.
     if (mismatches(*base, cpu.base, 1) != 0U) {
         // What the device holds tells an unwritten texture (all zero) from
         // a misplaced or mislaid write.
@@ -178,45 +250,41 @@ TEST(GpuCloudNoise, BakeMatchesTheCpuBake) {
                       << mismatches(*again, cpu.base, 1) << " mismatched texels; a fresh pass has "
                       << mismatches(*rebaked, cpu.base, 1);
     }
-    EXPECT_EQ(mismatches(*base, cpu.base, 1), 0U);
-    // #391: on the NVIDIA L4 about 12 % of the base texels differ by a step
-    // (lavapipe: none), within what the precision table allows. Each
-    // differing channel must sit within k_bake_error_steps of a half step;
-    // one farther away is a real disagreement, not rounding.
-    std::size_t differing = 0;
-    std::size_t far = 0;
-    double worst = 0.0;
-    for (std::size_t i = 0; i < base->size(); ++i) {
-        if ((*base)[i] == cpu.base[i]) continue;
-        ++differing;
-        const glm::uvec3 t(i % b, (i / b) % b, i / (static_cast<std::size_t>(b) * b));
-        const glm::vec4 v = cn::base_noise((glm::vec3(t) + 0.5F) / static_cast<float>(b));
-        for (int c = 0; c < 4; ++c) {
-            if ((*base)[i][c] == cpu.base[i][c]) continue;
-            const double x = static_cast<double>(std::clamp(v[c], 0.0F, 1.0F)) * 65535.0;
-            const double from_half = std::abs(x - std::floor(x) - 0.5);
-            worst = std::max(worst, from_half);
-            if (from_half > k_bake_error_steps) ++far;
-        }
-    }
-    std::printf("[cloud noise] base: %zu of %zu texels differ by one step; the farthest from "
-                "a half step by %.4f steps (bound %.4f)\n",
-                differing, base->size(), worst, k_bake_error_steps);
-    EXPECT_EQ(far, 0U) << "channels that differ although the CPU value is farther than "
-                       << k_bake_error_steps << " steps from a half step (worst " << worst
-                       << ")";
-    EXPECT_EQ(mismatches(*detail, cpu.detail, 1), 0U);
-    EXPECT_EQ(mismatches(*weather, cpu.weather, 1), 0U);
+    // Every channel that differs is within the bound of a half step and on
+    // the side of it the bound allows (k_bake_error_steps); one farther away,
+    // or rounded away from the half step, is a real disagreement.
+    const auto volume_value = [](std::uint32_t size, auto noise) {
+        return [size, noise](std::size_t i) {
+            const auto x = static_cast<std::uint32_t>(i % size);
+            const auto y = static_cast<std::uint32_t>((i / size) % size);
+            const auto z = static_cast<std::uint32_t>(i / (static_cast<std::size_t>(size) * size));
+            return noise(glm::vec3(centre(x, size), centre(y, size), centre(z, size)));
+        };
+    };
+    EXPECT_EQ(outside_the_bound("base", *base, cpu.base, k_bake_error_steps,
+                                volume_value(b, cn::base_noise)),
+              0U);
+    EXPECT_EQ(outside_the_bound("detail", *detail, cpu.detail, k_bake_error_steps,
+                                volume_value(d, cn::detail_noise)),
+              0U);
+    EXPECT_EQ(outside_the_bound("weather", *weather, cpu.weather, k_weather_error_steps,
+                                [](std::size_t i) {
+                                    constexpr std::uint32_t n = cn::k_weather_size;
+                                    return cn::weather_noise(
+                                        glm::vec2(centre(static_cast<std::uint32_t>(i % n), n),
+                                                  centre(static_cast<std::uint32_t>(i / n), n)));
+                                }),
+              0U);
     // The curl is a difference quotient (rounding is amplified 1 / 2h).
     EXPECT_LT(mismatches(*curl, cpu.curl, 2), curl->size() / 200);
 }
 
-// The detail's mip chain (cloud_noise_mip.slang): every level is the 2x2x2
-// #391: the bakes are the CPU mirror's twins, so they are loaded without
-// floating-point contraction: a driver that fuses the interpolation's
-// multiplies into adds (the NVIDIA L4 does; lavapipe does not) moved 11.5 %
-// of the base texels by one step. The cache refuses a second load with other
-// options, so these loads succeed only if the pass loaded the bakes strict.
+// The bakes reproduce the CPU twin (cloud_noise.cpp, compiled without FP
+// contraction) only if + - * are correctly rounded on the device too, which
+// the derivation above assumes: Vulkan otherwise lets a driver fuse a
+// multiply into an add. So they load with strict float (NoContraction). The
+// cache refuses a second load with other options, so these loads succeed
+// only if the pass loaded the bakes strict.
 TEST(GpuCloudNoise, BakesLoadWithoutContraction) {
     QUAT_REQUIRE_GPU(g);
     auto pass = r::CloudNoisePass::create(g->device, g->allocator, g->cache, g->shader_dir);
@@ -228,10 +296,10 @@ TEST(GpuCloudNoise, BakesLoadWithoutContraction) {
     }
 }
 
-// box mean of the device's own level above, as cloud_noise::downsample_volume
-// computes it (the mean of eight UNORM16 values rounds to the same step, but
-// a mean exactly on a half step may round either way), and the chain ends in
-// a single texel.
+// The detail's mip chain (cloud_noise_mip.slang): every level is the 2x2x2
+// box mean of the device's own level above, (sum + 4) >> 3 in integers
+// through the UINT views, exactly as cloud_noise::downsample_volume computes
+// it (#450), and the chain ends in a single texel.
 TEST(GpuCloudNoise, DetailMipsAreBoxMeansOfTheLevelAbove) {
     QUAT_REQUIRE_GPU(g);
     auto pass = r::CloudNoisePass::create(g->device, g->allocator, g->cache, g->shader_dir);
@@ -245,30 +313,7 @@ TEST(GpuCloudNoise, DetailMipsAreBoxMeansOfTheLevelAbove) {
         const std::vector<cn::Texel> want =
             cn::downsample_volume(*above, cn::k_detail_size >> (m - 1));
         ASSERT_EQ(level.size(), want.size()) << "level " << m;
-        // Exact but where the eight texels' sum lies on a half step (sum % 8
-        // == 4: the device may round that tie either way).
-        const std::uint32_t e = cn::k_detail_size >> m;
-        const std::uint32_t src = e * 2;
-        std::size_t off_tie = 0;
-        for (std::uint32_t z = 0; z < e; ++z) {
-            for (std::uint32_t y = 0; y < e; ++y) {
-                for (std::uint32_t x = 0; x < e; ++x) {
-                    glm::ivec4 sum(0);
-                    for (std::uint32_t i = 0; i < 8; ++i) {
-                        const std::uint32_t sx = 2 * x + (i & 1U);
-                        const std::uint32_t sy = 2 * y + ((i >> 1U) & 1U);
-                        const std::uint32_t sz = 2 * z + ((i >> 2U) & 1U);
-                        sum += glm::ivec4((*above)[(static_cast<std::size_t>(sz) * src + sy) * src + sx]);
-                    }
-                    const std::size_t k = (static_cast<std::size_t>(z) * e + y) * e + x;
-                    for (int c = 0; c < 4; ++c) {
-                        if (sum[c] % 8 != 4 && level[k][c] != want[k][c]) ++off_tie;
-                    }
-                }
-            }
-        }
-        EXPECT_EQ(off_tie, 0U) << "level " << m;
-        EXPECT_EQ(mismatches(level, want, 1), 0U)
+        EXPECT_EQ(mismatches(level, want, 0), 0U)
             << "level " << m << ": texel 0 gpu (" << int(level[0].x) << ", " << int(level[0].y)
             << ", " << int(level[0].z) << ", " << int(level[0].w) << ") want (" << int(want[0].x)
             << ", " << int(want[0].y) << ", " << int(want[0].z) << ", " << int(want[0].w) << ")";

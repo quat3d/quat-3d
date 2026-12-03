@@ -187,6 +187,11 @@ public:
                     std::span<const VkFormat> view_formats = {});
 
 private:
+    // create_image / create_image_3d: `info` with `view_formats` chained as
+    // its VkImageFormatListCreateInfo when not empty.
+    [[nodiscard]] std::expected<GpuImage, core::Error>
+    create_image_from(VkImageCreateInfo info, std::span<const VkFormat> view_formats);
+
     VmaAllocator allocator_ = nullptr;
 };
 

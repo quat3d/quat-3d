@@ -60,6 +60,12 @@ float lerp_ref(float a, float b, float t) {
     return a + (b - a) * t;
 }
 
+// dot(d, d) summed in glm::dot's order, (x² + y²) + z², as the CPU mirror:
+// Vulkan leaves OpDot's summation order to the implementation (#450).
+float dot_ref(float3 d) {
+    return (d.x * d.x + d.y * d.y) + d.z * d.z;
+}
+
 // Quintic fade (Perlin, "Improving Noise", SIGGRAPH 2002).
 float3 fade3(float3 t) {
     return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
@@ -111,7 +117,7 @@ public float worley_noise(float3 p, int period, uint seed) {
                 int3 o = int3(x, y, z);
                 float3 feature = float3(o) + hash33(wrap3(i + o, period), seed);
                 float3 d = feature - f;
-                best = min(best, dot(d, d));
+                best = min(best, dot_ref(d));
             }
         }
     }
