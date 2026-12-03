@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -137,7 +138,11 @@ TEST(GpuDetFloat, MatchesTheCpuBitForBit) {
 
     const std::vector<float> cpu = cpu_outputs(in);
     const std::size_t differ = differing_words(gpu, cpu);
-    EXPECT_EQ(differ, 0U) << "of " << gpu.size() << " outputs differ from det_float.cpp";
+    // Printed on every device. Required on MoltenVK too: Metal gives the CPU's
+    // bits here (0 of 524288 on CI's macOS device, #474), so a regression
+    // fails instead of hiding in a skip; #448's vista difference is elsewhere
+    // (the gully filter path).
+    std::printf("[det float] %zu of %zu outputs differ from det_float.cpp\n", differ, gpu.size());
 
     // Negative control: the comparison sees a one-ULP change of the inputs,
     // so the zero above is not a comparison that cannot fail.
@@ -145,4 +150,6 @@ TEST(GpuDetFloat, MatchesTheCpuBitForBit) {
     for (float& v : nudged) v = std::nextafter(v, 2.0F * v + 1.0F);
     const std::size_t control = differing_words(gpu, cpu_outputs(nudged));
     EXPECT_GT(control, gpu.size() / 2) << "a one-ULP input change went unnoticed";
+
+    EXPECT_EQ(differ, 0U) << "of " << gpu.size() << " outputs differ from det_float.cpp";
 }
