@@ -10,6 +10,7 @@
 
 #include "engine/renderer/light_cull_pass.hpp"
 #include "engine/renderer/particle_pass.hpp"
+#include "gi_binding.hpp"
 #include "media_binding.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -40,6 +41,7 @@ struct ParticleSlot {
     rhi::DescriptorBuffer              composite_set;
     std::vector<rhi::DescriptorBuffer> draw_sets; // one per drawn emitter (its texture)
     std::shared_ptr<detail::MediaBinding> media;  // R27.4: created on the first draw
+    std::shared_ptr<detail::GiBinding>    gi;     // R15.2: likewise
 };
 
 // Heap-held so descriptor buffers' pointers to the layouts stay valid when

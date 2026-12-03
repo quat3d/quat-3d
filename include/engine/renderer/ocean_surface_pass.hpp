@@ -29,6 +29,7 @@
 #include "engine/renderer/media_frame.hpp"
 #include "engine/renderer/ocean_lod.hpp"
 #include "engine/renderer/ocean_sim_pass.hpp"
+#include "engine/renderer/radiance_cache.hpp"
 #include "engine/renderer/velocity.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -43,6 +44,7 @@ struct TransferContext;
 
 namespace engine::renderer::detail {
 class MediaBinding;
+class GiBinding;
 }
 
 namespace engine::renderer {
@@ -97,6 +99,9 @@ struct OceanSurfaceInputs {
     OceanLodConfig lod{};
     bool       reflections = true;         // screen-space reflections of the opaque scene
     FrameMedia media{};
+    // R15.2: the radiance cache's indirect light on the water column and
+    // foam, and its normalisation of the sky's reflection (invalid: none).
+    RadianceCacheView gi{};
 };
 
 // The eye-relative view-projection (eye at the origin) of a world one,
@@ -150,6 +155,7 @@ private:
     rhi::Sampler             screen_sampler_;
     IblMaps                  fallback_ibl_;
     std::shared_ptr<detail::MediaBinding> media_;
+    std::shared_ptr<detail::GiBinding>    gi_;
     rhi::GpuImage            scene_color_;
     rhi::ImageView           scene_color_view_;
     rhi::GpuImage            scene_depth_;

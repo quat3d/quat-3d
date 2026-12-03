@@ -45,6 +45,14 @@ declare_precipitation_draw(PrecipitationPass::State& s, PrecipitationSlot& slot,
     const ClusteredLightBuffers lights =
         targets.lights.valid() ? targets.lights.buffers : s.empty_lights.buffers();
     write_clustered_light_descriptors(set, b[pd_cluster_params].binding, lights);
+    if (!s.gi) {
+        auto gi = detail::GiBinding::create(*s.device, *s.allocator);
+        if (!gi) return std::unexpected(gi.error());
+        s.gi = std::move(*gi);
+    }
+    const detail::GiSlots gi_slots{b[pd_gi_volume].binding, b[pd_gi_irradiance].binding,
+                                   b[pd_gi_visibility].binding, b[pd_gi_probe_data].binding,
+                                   detail::k_gi_unbound};
 
     const float intensity = std::clamp(frame.intensity, 0.0F, 1.0F);
     const std::array<std::uint32_t, 2> active{w::active_particles(w::k_near_layer, intensity),
@@ -67,11 +75,14 @@ declare_precipitation_draw(PrecipitationPass::State& s, PrecipitationSlot& slot,
         .writes(targets.hdr, U::color_attachment)
         .writes(reactive, U::color_attachment);
     read_clustered_lights(pass, targets.lights, U::buffer_read_vertex);
-    pass.execute([&s, &set, depth = targets.depth, hdr = targets.hdr, reactive, occlusion,
+    detail::GiBinding::declare(pass, targets.gi, gi_slots, U::sampled_graphics);
+    pass.execute([&s, &set, gi = targets.gi, gi_slots, depth = targets.depth,
+                  hdr = targets.hdr, reactive, occlusion,
                   extent = frame.extent, active, base, splashes, far_layer, bolt, bolt_segments,
                   flash = frame.bolt_flash](rhi::PassContext& ctx) {
         constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         const VkImageView depth_view = ctx.resolve(depth).view;
+        s.gi->write(set, gi_slots, gi, ctx);
         set.write_sampled_image(s.draw_slots[pd_occlusion].binding, ctx.resolve(occlusion).view, ro);
         set.write_sampled_image(s.draw_slots[pd_depth].binding, depth_view,
                                 VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL);

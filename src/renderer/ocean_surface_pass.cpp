@@ -15,6 +15,7 @@
 #include "engine/rhi/graphics_pipeline.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/terrain/cdlod.hpp"
+#include "gi_binding.hpp"
 #include "media_binding.hpp"
 
 namespace engine::renderer {
@@ -23,6 +24,10 @@ namespace {
 
 constexpr VkShaderStageFlags k_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 constexpr detail::MediaSlots k_media_slots{12, 13, 14, 15, 16};
+// The radiance cache (R15.2): constants, irradiance, visibility, probe data.
+constexpr detail::GiSlots k_gi_slots{17, 18, 19, 20, detail::k_gi_unbound};
+// The interaction foam map (R16.3), after the radiance cache.
+constexpr std::uint32_t k_wake_slot = 21;
 constexpr std::uint32_t k_max_patches = 16384;
 constexpr float k_prefilter_max_lod = 4.0F; // ibl_pass.hpp: prefiltered mip count - 1
 
@@ -30,7 +35,7 @@ constexpr float k_prefilter_max_lod = 4.0F; // ibl_pass.hpp: prefiltered mip cou
     return std::unexpected(core::Error{"ocean surface: " + std::move(what)});
 }
 
-[[nodiscard]] std::array<rhi::DescriptorBinding, 18> bindings() {
+[[nodiscard]] std::array<rhi::DescriptorBinding, 22> bindings() {
     return {{
         {0, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, k_stages},
         {0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, k_stages},
@@ -49,7 +54,11 @@ constexpr float k_prefilter_max_lod = 4.0F; // ibl_pass.hpp: prefiltered mip cou
         {0, 14, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
         {0, 15, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
         {0, 16, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-        {0, 17, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages}, // interaction foam (R16.3)
+        {0, 17, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, k_stages},
+        {0, 18, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
+        {0, 19, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
+        {0, 20, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
+        {0, k_wake_slot, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages}, // interaction foam (R16.3)
     }};
 }
 
@@ -113,6 +122,9 @@ OceanSurfacePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator
     auto media = detail::MediaBinding::create(device, allocator);
     if (!media) return std::unexpected(media.error());
     out.media_ = std::move(*media);
+    auto gi = detail::GiBinding::create(device, allocator);
+    if (!gi) return std::unexpected(gi.error());
+    out.gi_ = std::move(*gi);
 
     const auto b = bindings();
     auto layout = rhi::DescriptorSetLayout::create(device, *out.db_fns_, b);
@@ -319,7 +331,7 @@ std::expected<void, core::Error> OceanSurfacePass::add_to_graph(rhi::RenderGraph
     set_.write_sampled_image(9, ibl.irradiance, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     set_.write_sampled_image(10, ibl.prefiltered, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     set_.write_sampler(11, ibl.sampler);
-    set_.write_sampled_image(17, wake ? in.wake->view : wake_empty_view_.handle(),
+    set_.write_sampled_image(k_wake_slot, wake ? in.wake->view : wake_empty_view_.handle(),
                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     media_->write_static(set_, k_media_slots, media_frame);
 
@@ -334,9 +346,12 @@ std::expected<void, core::Error> OceanSurfacePass::add_to_graph(rhi::RenderGraph
         .reads(sim.turbulence, rhi::ResourceUsage::sampled);
     if (wake) pass.reads(in.wake->foam, rhi::ResourceUsage::sampled);
     detail::MediaBinding::declare(pass, media_frame, rhi::ResourceUsage::sampled);
-    pass.execute([this, hdr, velocity, depth, extent, media_frame, count = patch_count_](rhi::PassContext& ctx) {
+    detail::GiBinding::declare(pass, in.gi, k_gi_slots, rhi::ResourceUsage::sampled);
+    pass.execute([this, hdr, velocity, depth, extent, media_frame, gi = in.gi,
+                  count = patch_count_](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
         detail::MediaBinding::write_volumes(set_, k_media_slots, media_frame, ctx);
+        gi_->write(set_, k_gi_slots, gi, ctx);
         std::array<VkRenderingAttachmentInfo, 2> color{};
         for (std::size_t i = 0; i < color.size(); ++i) {
             color[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
