@@ -7,6 +7,10 @@
 // convention, bilinear, clamped) marks the voxels it passes through, plus
 // one below so steep slopes stay watertight; the normal comes from the
 // height gradient. Terrain albedo is the volume's terrain_albedo.
+//
+// R15.2: one dispatch per (tile, level, clip box) over the box's columns;
+// each builds only the voxels its box owns (voxel_clip_owner), from
+// absolute voxel coordinates (as gi_voxelize.slang).
 
 import gi_voxels;
 
@@ -21,8 +25,8 @@ struct TerrainVoxelizePush {
     uint2  count;     // columns along x, z
     uint   tile;      // index into g_heights
     uint   level; // the voxel cascade level this dispatch fills
-    uint   pad1;
-    uint   pad2;
+    uint   clip;  // the clip box this dispatch builds (VoxelSceneConstants.clip_lo/hi)
+    uint   pad;
 }
 [[vk::push_constant]] TerrainVoxelizePush pc;
 
@@ -42,9 +46,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     if (tid.x >= pc.count.x || tid.y >= pc.count.y) return;
     VoxelSceneConstants v = g_voxels.levels[pc.level];
     float vs = v.voxel.x;
-    float3 lo = voxel_min_corner(v);
     int2 col = pc.first + int2(tid.xy);
-    float2 c0 = lo.xz + float2(col) * vs;
+    float2 c0 = float2(v.base.xz + col) * vs;
     float2 centre = c0 + 0.5 * vs;
     // Only the part of the column the tile covers.
     if (any(centre < pc.origin_xz) || any(centre >= pc.origin_xz + pc.size_m)) return;
@@ -58,16 +61,25 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float dx = (h10 + h11 - h00 - h01) * 0.5 / vs;
     float dz = (h01 + h11 - h00 - h10) * 0.5 / vs;
     float3 n = normalize(float3(-dx, 1.0, -dz));
-    int y0 = max(int(floor((hmin - lo.y) * v.voxel.y)) - 1, v.clip_lo.y);
-    int y1 = min(int(floor((hmax - lo.y) * v.voxel.y)), v.clip_hi.y);
+    // Clamped in float (one voxel beyond the box) before the int conversion.
+    int4 clo = v.clip_lo[pc.clip];
+    int4 chi = v.clip_hi[pc.clip];
+    float fbase = float(v.base.y);
+    int y0 = max(int(clamp(floor(hmin * v.voxel.y) - fbase - 1.0, float(clo.y) - 1.0,
+                           float(chi.y) + 1.0)),
+                 clo.y);
+    int y1 = min(int(clamp(floor(hmax * v.voxel.y) - fbase, float(clo.y) - 1.0, float(chi.y) + 1.0)),
+                 chi.y);
     for (int y = y0; y <= y1; ++y) {
+        int3 cell = int3(col.x, y, col.y);
+        if (voxel_clip_owner(v, cell) != int(pc.clip)) continue; // an earlier box builds it
         // The surface point: the height at the column's centre.
-        float3 corner = lo + float3(col.x, y, col.y) * vs;
+        float3 corner = voxel_corner(v, cell);
         float3 surface = float3(centre.x, hc, centre.y);
         // The surface box: the column's heights within this voxel.
         float box_lo = saturate((hmin - corner.y) * v.voxel.y);
         float box_hi = saturate((hmax - corner.y) * v.voxel.y);
-        voxel_accumulate(g_accum, v, int3(col.x, y, col.y), v.terrain_albedo.rgb, n,
+        voxel_accumulate(g_accum, v, cell, v.terrain_albedo.rgb, n,
                          float3(0.0, 0.0, 0.0), (surface - corner) * v.voxel.y,
                          float3(0.0, box_lo, 0.0), float3(1.0, max(box_lo, box_hi), 1.0));
     }

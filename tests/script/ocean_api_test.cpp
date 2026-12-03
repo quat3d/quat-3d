@@ -17,6 +17,8 @@ TEST_F(ScriptTest, OceanFromLua) {
                                   sea_level = 1.5, resolution = 64, cascade_m = { 200, 40, 8 } })
             print("set", o.in_scene, o.effective_wind_speed, o.sea_level)
             print("height", string.format("%.2f", ocean.height(12, -3)))
+            local u = ocean.velocity(12, -3)
+            print("velocity", u.x, u.y, u.z)
             local ok, err = pcall(ocean.set, { resolution = 100 })
             print("bad", ok, err)
         end
@@ -28,6 +30,7 @@ TEST_F(ScriptTest, OceanFromLua) {
     EXPECT_TRUE(has_line(log, "before\tfalse")) << ::testing::PrintToString(log);
     EXPECT_TRUE(has_line(log, "set\ttrue\t8.0\t1.5"));
     EXPECT_TRUE(has_line(log, "height\t1.50"));
+    EXPECT_TRUE(has_line(log, "velocity\t0.0\t0.0\t0.0")) << ::testing::PrintToString(log); // calm water
     EXPECT_TRUE(has_line(log, "bad\tfalse\tocean.set: "));
     EXPECT_TRUE(has_line(log, "resolution"));
     const entt::entity e = find_ocean(scene.registry());

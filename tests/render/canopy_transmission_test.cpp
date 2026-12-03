@@ -107,27 +107,18 @@ TEST(FoliageCanopy, TransmittanceIsBeerLambert) {
 }
 
 TEST(FoliageCanopy, GBufferEncodingRoundTrips) {
-    // Vulkan may store a float's either neighbouring 8-bit code: check both.
-    const auto stored = [](float alpha, int up) {
-        return (std::floor(alpha * 255.0F) + static_cast<float>(up)) / 255.0F;
-    };
-    EXPECT_FALSE(r::foliage_albedo_is_foliage(1.0F)); // every other surface
-    for (const float sigma : {0.0F, 0.25F, 0.5F, 1.0F, 4.0F, r::k_max_canopy_extinction, 100.0F}) {
-        const float alpha = r::foliage_albedo_alpha(sigma);
-        const float want = std::min(sigma, r::k_max_canopy_extinction);
-        // One code: d(sigma)/d(code) = 2 sqrt(sigma * max) / 125; the
-        // encoding rounds by half a code and the store adds up to one.
-        const float step =
-            2.0F * std::sqrt(std::max(want, 0.01F) * r::k_max_canopy_extinction) / 125.0F;
-        for (const int up : {0, 1}) {
-            const float a = stored(alpha, up);
-            EXPECT_TRUE(r::foliage_albedo_is_foliage(a)) << sigma << " +" << up;
-            EXPECT_GE(a, 128.0F / 255.0F) << "the alpha stays >= 0.5 on geometry";
-            EXPECT_NEAR(r::foliage_canopy_unpack(a), want, step * 1.6F) << sigma << " +" << up;
+    EXPECT_FLOAT_EQ(r::foliage_canopy_pack(0.0F), 0.0F); // thin leaves
+    EXPECT_FLOAT_EQ(r::foliage_canopy_pack(r::k_max_canopy_extinction), 1.0F);
+    EXPECT_FLOAT_EQ(r::foliage_canopy_pack(100.0F), 1.0F);
+    for (const float sigma : {0.25F, 0.5F, 1.0F, 4.0F}) {
+        // Through 8 bits, either neighbouring code: one code is
+        // d(sigma) = 2 sqrt(sigma * max) / 255.
+        const float code = r::foliage_canopy_pack(sigma) * 255.0F;
+        const float step = 2.0F * std::sqrt(sigma * r::k_max_canopy_extinction) / 255.0F;
+        for (const float stored : {std::floor(code), std::floor(code) + 1.0F}) {
+            EXPECT_NEAR(r::foliage_canopy_unpack(stored / 255.0F), sigma, step * 1.01F) << sigma;
         }
     }
-    EXPECT_FLOAT_EQ(r::foliage_canopy_unpack(stored(r::foliage_albedo_alpha(0.0F), 0)), 0.0F);
-    EXPECT_FLOAT_EQ(r::foliage_canopy_unpack(stored(r::foliage_albedo_alpha(0.0F), 1)), 0.0F);
 }
 
 TEST(GpuFoliageCanopy, SunCrossesTheCrownByBeerLambert) {

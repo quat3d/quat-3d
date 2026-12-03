@@ -542,9 +542,9 @@ JSON-RPC over loopback TCP to the engine.
     `foliage_wind.hpp`), the velocity target uses last frame's model, wind and
     time, LOD crossfade halves share the draw's record, and culling bounds
     are padded by the reach. A two-sided foliage shading-model ID in the
-    GBuffer (`lib/shading_model.slang`: the albedo alpha, 255 standard,
-    128..253 foliage with its canopy extinction; the material alpha stays
-    coverage plus the R28 relief shadow) with
+    GBuffer (`lib/shading_model.slang`: the clearcoat target widened to
+    RGBA8 as the shading-model target, a = model, foliage's lobe and canopy
+    extinction in rgb; the albedo and material alphas stay R28's) with
     thin-translucency back lighting: McAuley's energy-conserving wrap and a
     normalised Henyey–Greenstein forward lobe; grass shades with it. Hashed
     alpha (R26.3) keeps its coverage under the bend (object-space domain).
@@ -586,6 +586,18 @@ JSON-RPC over loopback TCP to the engine.
     estimate for ray hits beyond every cascade level's probes (their bounce
     is the open sky today). Real-GPU timings (desktop, Apple silicon) and
     any budget work they call for.
+    - [ ] **R15.2.1 GI for the forward passes.** Transparents, the ocean and
+      precipitation read the cache's irradiance and normalise their
+      environment specular through one shared lookup (`lib/gi_lookup.slang`);
+      froxel fog and lit particles read each probe's mean radiance (L0,
+      `blend_ambient`), interpolated between the lattice probes and weighted
+      by DDGI's Chebyshev visibility from the point (so probes beyond a wall
+      do not light the medium).
+    - [ ] **R15.2.2 Toroidal voxel scrolling** (#344), terrain tiles
+      re-voxelised by footprint, instances culled to the rebuilt region.
+    - [ ] **R15.2.3 Lighting at ray hits:** terrain albedo from the material
+      layers, cloud shadows on the sun, sky visibility beyond the probes.
+    - [ ] **R15.2.4 Real-GPU timings** and the budget work they call for.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
@@ -601,8 +613,11 @@ JSON-RPC over loopback TCP to the engine.
     `ocean.buoyancy` (remote, Lua, MCP), an inspector readout and an
     `ocean-buoyancy` screenshot row.
   - [ ] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'
-    orbital velocity (the CPU reference differenced in time), Kerner's
-    slamming force, and hull wakes and foam fed into the ocean simulation.
+    orbital velocity (the analytic time derivative of the CPU reference's
+    spectrum, Airy-decayed with depth), Kerner's slamming force, and hull
+    wakes and foam fed into the ocean rendering. Split in two: R16.3a (the
+    CPU hydrodynamics, #482) and R16.3b (the GPU interaction foam map,
+    #483), which completes the item.
   - [ ] **R16.4 Local water simulation.** A heightfield / shallow-water sim
     around the camera with two-way coupling to floating bodies.
   - [ ] **R16.5 Rivers and lakes** from R10.2's erosion flow.
@@ -1306,6 +1321,15 @@ the engine.
     `SimId` storage, the sim RNG, commands and their scheduler, `sim_state`
     serialisation, a per-tick state hash, record and replay, a cross-OS
     golden-hash test, `units.spawn`/`units.query`, and `sim.*` MCP and Lua.
+    - [x] **G21.0.1** `Fix32` / `Angle16` fixed-point math, the sim RNG, the
+      sim-rules lint and cross-OS math golden hashes (#456).
+    - [x] **G21.0.2** `SimId` storage, commands and their scheduler, the
+      fixed-tick scheduler, `sim_state` serialisation and the per-tick hash
+      (#461).
+    - [x] **G21.0.3** Record and verified replay, and the cross-OS golden
+      skirmish hash test (#462).
+    - [ ] **G21.0.4** The `sim_world` component and the session in Play,
+      `units.spawn` / `units.query`, `sim.*` remote / MCP / Lua (#463).
   - [ ] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
     movement grid, sectors and portals, baked from terrain, colliders and the
     navmesh, with a stale check and `rts.map.bake`.

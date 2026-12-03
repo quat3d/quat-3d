@@ -162,9 +162,9 @@ GBufferVariant gbuffer_variant(const asset::MaterialAsset& material) {
     } else {
         v.alpha = (flags & asset::material_alpha_mask) != 0 ? GBufferAlphaMode::masked
                                                             : GBufferAlphaMode::opaque;
-        // Relief on the built-in program (authored programs and seasonal
-        // foliage draw flat).
-        v.parallax = material.shader.empty() && asset::material_has_relief(material.params);
+        // Relief on the built-in program once its height map has loaded
+        // (authored programs and seasonal foliage draw flat).
+        v.parallax = asset::material_draws_relief(material);
     }
     return v;
 }
@@ -309,6 +309,19 @@ MeshPass::builtin_pipeline(const GBufferVariant& variant) {
                                             variant.alpha, variant.dithered, /*parallax=*/true);
     if (!pipeline) return std::unexpected(pipeline.error());
     return &pipelines_.insert_or_assign(variant, std::move(*pipeline)).first->second;
+}
+
+std::expected<void, core::Error> MeshPass::prewarm_relief() {
+    if (relief_ready_) return {};
+    for (const GBufferAlphaMode alpha : {GBufferAlphaMode::opaque, GBufferAlphaMode::masked}) {
+        for (const bool dithered : {false, true}) {
+            if (auto p = builtin_pipeline(GBufferVariant{{}, alpha, dithered, true}); !p) {
+                return std::unexpected(p.error());
+            }
+        }
+    }
+    relief_ready_ = true;
+    return {};
 }
 
 VkImageView MeshPass::texture_view_or_fallback(
@@ -465,6 +478,11 @@ MeshPass::add_to_graph(rhi::RenderGraph& graph, VkExtent2D extent, const glm::ma
             db->write_sampler(6, sampler_.handle());
             db->write_sampled_image(7, texture_view_or_fallback(mat.textures.height), ro);
             frame_descriptors_.push_back(std::move(*db));
+            // Relief pipelines on the material's first frame, before its
+            // height map has streamed in (#459).
+            if (relief_ && asset::material_asks_for_relief(mat)) {
+                if (auto r = prewarm_relief(); !r) return std::unexpected(r.error());
+            }
         }
 
         FrameDraw fd;

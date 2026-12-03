@@ -28,6 +28,7 @@
 #include "engine/core/error.hpp"
 #include "engine/renderer/cloud_shadow_pass.hpp"
 #include "engine/renderer/light_cull_pass.hpp"
+#include "engine/renderer/radiance_cache.hpp"
 #include "engine/renderer/shadow_pass.hpp"
 #include "engine/rhi/descriptor_buffer.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
@@ -43,6 +44,7 @@ namespace engine::renderer {
 
 namespace detail {
 class FogVolumeBins;
+class GiBinding;
 } // namespace detail
 
 inline constexpr std::uint32_t fog_grid_x = 160; // FOG_X
@@ -137,6 +139,9 @@ struct FogInputs {
     // The atmosphere's transmittance LUT: the sun reaches the fog through
     // it, as it reaches lit surfaces (null: the LUT sky is off).
     VkImageView            transmittance = VK_NULL_HANDLE;
+    // R15.2: the radiance cache's mean radiance replaces the sky's ambient
+    // where it covers a froxel (lib/gi_lookup.slang gi_media; invalid: none).
+    RadianceCacheView      gi{};
 };
 
 class FogHistory {
@@ -198,6 +203,7 @@ private:
     rhi::GpuBuffer                 constants_; // FogFrameGpu
     rhi::GpuBuffer                 volumes_;   // FogVolumeGpu x fog_max_volumes
     std::unique_ptr<detail::FogVolumeBins> bins_; // the volumes' cluster lists (#212)
+    std::shared_ptr<detail::GiBinding>     gi_;   // the radiance cache (R15.2)
     std::unique_ptr<Fallbacks>     fallbacks_; // stand-ins for absent shadows / lights
     rhi::Sampler                   linear_sampler_;
     rhi::Sampler                   shadow_sampler_;

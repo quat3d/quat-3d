@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <string>
+#include <system_error>
 
 namespace engine::asset {
 
@@ -105,11 +106,28 @@ constexpr std::uint64_t kPrime5 = 2870177450012600261ULL;
 
 } // namespace
 
+std::string canonical_asset_key(std::string_view relative_path) {
+    // Normalise so "a/b.gltf", "./a/b.gltf", and "a\\b.gltf" map to one key.
+    return core::path_to_generic_utf8(std::filesystem::path(relative_path).lexically_normal());
+}
+
 AssetId asset_id_from_path(std::string_view relative_path) {
-    // Normalise so "a/b.gltf", "./a/b.gltf", and "a\\b.gltf" map to one id.
-    std::filesystem::path path = std::filesystem::path(relative_path).lexically_normal();
-    std::string canonical = core::path_to_generic_utf8(path);
+    const std::string canonical = canonical_asset_key(relative_path);
     return AssetId{xxhash64(canonical.data(), canonical.size())};
+}
+
+std::size_t AssetManager::refresh_source(std::string_view key, const std::filesystem::path& file) {
+    std::error_code ec;
+    SourceStamp now;
+    now.size = std::filesystem::file_size(file, ec);
+    if (ec) return 0; // the load reports a missing file itself
+    now.time = std::filesystem::last_write_time(file, ec);
+    if (ec) return 0;
+    const auto [it, inserted] = sources_.try_emplace(canonical_asset_key(key), now);
+    if (inserted) return 0;
+    const bool changed = it->second.size != now.size || it->second.time != now.time;
+    it->second = now;
+    return changed ? invalidate(key) : 0;
 }
 
 } // namespace engine::asset

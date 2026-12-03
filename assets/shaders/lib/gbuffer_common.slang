@@ -123,10 +123,10 @@ public struct GBufferVsOut {
 }
 
 public struct GBufferOut {
-    public float4 albedo    : SV_Target0;   // rgb albedo, a = shading model (lib/shading_model.slang)
+    public float4 albedo    : SV_Target0;   // rgb albedo, a relief depth code (relief_shadow.slang)
     public float2 normal    : SV_Target1;   // oct-encoded world normal
     public float4 material  : SV_Target2;   // r metallic, g roughness, b occlusion
-    public float2 clearcoat : SV_Target3;   // r coat strength, g coat perceptual roughness
+    public float4 clearcoat : SV_Target3;   // the shading model and its data (lib/shading_model.slang)
     public float4 emissive  : SV_Target4;   // rgb emitted radiance (linear HDR), a diffuse transmission
     public float2 velocity  : SV_Target5;   // uv motion (lib/velocity.slang)
 }
@@ -249,6 +249,7 @@ public struct GBufferRelief {
     public float2 uv;
     public float3 offset;    // world-space, displaced point minus the polygon point
     public float  shadow;    // 1 lit .. 0 (the sun only)
+    public float  depth_m;   // the relief's full depth in metres (0: none)
     public float2 ddx_uv;    // the undisplaced pixel's uv derivatives
     public float2 ddy_uv;
 }
@@ -281,6 +282,7 @@ public struct ParallaxOcclusion : IRelief {
         r.uv = input.uv;
         r.offset = float3(0.0, 0.0, 0.0);
         r.shadow = 1.0;
+        r.depth_m = 0.0;
         const PbrMaterialParams mp = g_material.params;
         const float3 n = gbuffer_side_normal(input, front_face);
         const ParallaxFrame frame = parallax_frame(dpdx, dpdy, r.ddx_uv, r.ddy_uv, n);
@@ -301,6 +303,8 @@ public struct ParallaxOcclusion : IRelief {
         r.uv = hit.uv;
         r.offset = -to_eye * hit.travel;
         if (pc.sun.w > 0.0) r.shadow = parallax_self_shadow(field, frame, hit, pc.sun.xyz, p);
+        // hit.scale is 0 where the relief has faded out with the mip level.
+        if (frame.valid) r.depth_m = hit.scale * frame.world_per_uv;
         return r;
     }
     public static SurfaceSample evaluate(GBufferVsOut input, GBufferRelief relief) {
@@ -317,7 +321,7 @@ public struct GBufferReliefOut {
     public float4 albedo    : SV_Target0;
     public float2 normal    : SV_Target1;
     public float4 material  : SV_Target2;
-    public float2 clearcoat : SV_Target3;
+    public float4 clearcoat : SV_Target3;
     public float4 emissive  : SV_Target4;
     public float2 velocity  : SV_Target5;
     public float  depth     : SV_DepthGreaterEqual;
@@ -329,11 +333,14 @@ public struct GBufferReliefOut {
 // surfaces), and the self-shadow in the material target's alpha. The alpha
 // stays the coverage mask (>= 0.5 on geometry): the shadow sits on the 8-bit
 // codes 128..255 (lib/relief_shadow.slang), which lighting.slang decodes; 1
-// (no relief shadow) everywhere else.
+// (no relief shadow) everywhere else. The albedo's alpha carries the
+// relief's depth (relief_depth_encode), which lighting weighs against the
+// cascade's resolution to fade the self-shadow where the cascade draws the
+// relief itself.
 public GBufferReliefOut gbuffer_relief_output(GBufferVsOut input, GBufferRelief relief,
                                               GBufferOut g) {
     GBufferReliefOut o;
-    o.albedo = g.albedo;
+    o.albedo = float4(g.albedo.rgb, relief_depth_encode(relief.depth_m));
     o.normal = g.normal;
     o.material = float4(g.material.rgb, relief_shadow_encode(relief.shadow));
     o.clearcoat = g.clearcoat;
@@ -379,17 +386,18 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
     float coat_roughness = pbr_specular_aa(world_n, saturate(s.clearcoat_roughness));
 
     GBufferOut o;
-    // Albedo alpha: the shading model (lib/shading_model.slang), 1 = standard.
+    // Alpha: the relief depth code (lib/relief_shadow.slang), 1.0 = no
+    // relief; gbuffer_relief_output writes the relief's.
     o.albedo    = float4(saturate(s.albedo), 1.0);
     o.normal    = oct_encode(world_n);
     o.material  = float4(saturate(s.metallic), roughness, saturate(s.occlusion), 1.0);
-    o.clearcoat = float2(saturate(s.clearcoat), coat_roughness);
+    o.clearcoat = shading_standard(s.clearcoat, coat_roughness);
     // R14.2: foliage materials shade with the two-sided foliage model, its
-    // canopy extinction in the albedo alpha and its back-lighting lobe in
-    // place of the coat (lib/shading_model.slang).
+    // back-lighting lobe and canopy extinction in place of the coat
+    // (lib/shading_model.slang).
     if ((g_material.params.flags & MATERIAL_FOLIAGE) != 0) {
-        o.albedo.a = foliage_albedo_alpha(g_material.params.foliage_canopy.x);
-        o.clearcoat = foliage_lobe_pack(g_material.params.foliage.x, g_material.params.foliage.y);
+        o.clearcoat = shading_foliage(g_material.params.foliage.x, g_material.params.foliage.y,
+                                      g_material.params.foliage_canopy.x);
     }
     o.emissive  = float4(max(s.emissive, float3(0.0)), saturate(s.transmission));
     o.velocity  = surface_velocity(input.cur_clip, input.prev_clip, pc.jitter_ndc);

@@ -491,16 +491,23 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(extent.width) * extent.height * 4;
     auto readback = readback_buffer(g->allocator, bytes);
     ASSERT_OK(readback);
+    // The shading-model target (RGBA8, lib/shading_model.slang) too.
+    auto model_readback = readback_buffer(g->allocator, bytes);
+    ASSERT_OK(model_readback);
     const VkBuffer dst = readback->handle();
+    const VkBuffer model_dst = model_readback->handle();
     const r::GBufferTargets t = *gbuffer;
     (void)graph.add_pass("readback", rhi::PassType::transfer)
         .reads(t.albedo, rhi::ResourceUsage::transfer_src)
+        .reads(t.clearcoat, rhi::ResourceUsage::transfer_src)
         .execute([=](rhi::PassContext& ctx) {
             VkBufferImageCopy region{};
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             region.imageExtent = {extent.width, extent.height, 1};
             vkCmdCopyImageToBuffer(ctx.cmd(), ctx.resolve(t.albedo).image,
                                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, 1, &region);
+            vkCmdCopyImageToBuffer(ctx.cmd(), ctx.resolve(t.clearcoat).image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, model_dst, 1, &region);
         });
     ASSERT_OK(graph.compile());
     ASSERT_OK(quat::test::submit_and_wait(g->device, [&](VkCommandBuffer cmd) {
@@ -516,9 +523,9 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
     std::size_t sky_covered = 0;
     std::uint64_t r_sum = 0;
     std::uint64_t g_sum = 0;
-    // Blades shade as thin foliage: albedo alpha code 253 or 254 (the code a
-    // quarter above 253, as the store rounds), never the standard 255
-    // (lib/shading_model.slang).
+    // Blades shade as thin foliage (lib/shading_model.slang): the model
+    // target's a >= 0.5 and no canopy extinction (b = 0).
+    const auto* model = static_cast<const std::uint8_t*>(model_readback->mapped());
     std::size_t thin_foliage = 0;
     for (std::uint32_t y = 0; y < extent.height; ++y) {
         for (std::uint32_t x = 0; x < extent.width; ++x) {
@@ -528,7 +535,9 @@ TEST(GpuGrass, DrawWritesBladesIntoTheGBuffer) {
                 ++ground;
                 if (covered) {
                     ++ground_covered;
-                    thin_foliage += p[3] == 253 || p[3] == 254 ? 1U : 0U;
+                    const std::uint8_t* m =
+                        model + (static_cast<std::size_t>(y) * extent.width + x) * 4;
+                    thin_foliage += m[3] >= 128 && m[2] <= 1 ? 1U : 0U;
                     r_sum += p[0];
                     g_sum += p[1];
                 }

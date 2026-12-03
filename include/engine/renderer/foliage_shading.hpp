@@ -38,14 +38,10 @@ inline constexpr float k_max_canopy_extinction = 10.0F;
 // `sigma` (1/m); negative or non-finite inputs read as 0.
 [[nodiscard]] float foliage_canopy_transmittance(float thickness_m, float sigma);
 
-// The GBuffer albedo alpha that marks a foliage pixel and carries its canopy
-// extinction `sigma` (lib/shading_model.slang foliage_albedo_alpha): codes
-// 253 (thin leaves) down to 128 (the largest sigma), written a quarter code
-// above; every other surface writes 1 (code 255).
-[[nodiscard]] float foliage_albedo_alpha(float sigma);
-// Whether an albedo alpha marks foliage, and the sigma it carries
-// (shading_model_decode / foliage_canopy_unpack).
-[[nodiscard]] bool  foliage_albedo_is_foliage(float alpha);
-[[nodiscard]] float foliage_canopy_unpack(float alpha);
+// The canopy extinction's channel in the GBuffer shading-model target
+// (lib/shading_model.slang shading_foliage / foliage_lobe_unpack): sqrt(sigma
+// / k_max_canopy_extinction) as 8-bit UNORM, and back.
+[[nodiscard]] float foliage_canopy_pack(float sigma);
+[[nodiscard]] float foliage_canopy_unpack(float channel);
 
 } // namespace engine::renderer

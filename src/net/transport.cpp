@@ -249,6 +249,10 @@ std::expected<NetServer, core::Error> NetServer::listen(std::uint16_t port) {
 std::expected<NetServer, core::Error> NetServer::listen(const ServerConfig& config) {
     // Validate before touching GNS.
     if (auto ok = validate(config); !ok) return std::unexpected(ok.error());
+    if (config.port == 0) {
+        // GNS would report it as "port in use"; say what is wrong.
+        return fail("net: port 0 is not supported (GameNetworkingSockets needs a port of 1-65535)");
+    }
     const std::optional<std::uint32_t> ip = parse_ipv4(config.bind);
     if (!ip) return fail("net: bad bind address '" + config.bind + "'");
     if (auto r = gns_acquire(); !r) return std::unexpected(r.error());
@@ -350,6 +354,14 @@ void NetServer::mark_authenticated(ClientId client) {
 }
 
 std::size_t NetServer::connection_count() const { return valid() ? impl_->clients.size() : 0; }
+
+std::uint16_t NetServer::port() const {
+    if (!valid()) return 0;
+    SteamNetworkingIPAddr addr;
+    addr.Clear();
+    if (!impl_->sockets->GetListenSocketAddress(impl_->listen_socket, &addr)) return 0;
+    return addr.m_port;
+}
 
 // ---------------------------------------------------------------------------
 // Client

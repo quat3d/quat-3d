@@ -247,6 +247,16 @@ public:
     // Whether relief materials cast their relief (render setting
     // parallax.enabled, R28, as MeshPass::set_relief); off: they cast flat.
     void set_relief(bool enabled) { relief_ = enabled; }
+    // Builds the relief caster pipelines (plain and LOD-crossfade). Casters
+    // call it on the first material asking for relief
+    // (asset::material_asks_for_relief), before its height map arrives, as
+    // MeshPass::prewarm_relief does. Idempotent.
+    [[nodiscard]] std::expected<void, core::Error> prewarm_relief() {
+        return ensure_relief_casters();
+    }
+    [[nodiscard]] bool relief_casters_ready() const {
+        return relief_pipeline_.handle() != VK_NULL_HANDLE;
+    }
 
     // Declares cascade fitting and the cascade rendering into `graph`.
     // `hiz` (may be null) supplies the depth bounds for GPU fitting. Returns
@@ -365,7 +375,7 @@ private:
     rhi::ManagedPipeline               seasonal_dithered_pipeline_; // seasonal, fading out
     rhi::ManagedPipeline               translucent_pipeline_;
     // Relief casters (parallax occlusion, R28): the displaced depth along
-    // the light. Built on first use (ensure_relief_casters).
+    // the light. Built by prewarm_relief (ensure_relief_casters).
     rhi::ManagedPipeline               relief_pipeline_;
     rhi::ManagedPipeline               relief_dithered_pipeline_;
     rhi::PipelineCache*                cache_ = nullptr; // non-owning

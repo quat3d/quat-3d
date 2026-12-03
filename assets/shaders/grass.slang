@@ -234,7 +234,7 @@ struct GBufferOut {
     float4 albedo    : SV_Target0;
     float2 normal    : SV_Target1;
     float4 material  : SV_Target2; // r metallic, g roughness, b occlusion, a coverage
-    float2 clearcoat : SV_Target3;
+    float4 clearcoat : SV_Target3; // lib/shading_model.slang
     float4 emissive  : SV_Target4; // rgb 0 (no emission), a diffuse transmission
     float2 velocity  : SV_Target5;
 }
@@ -267,12 +267,12 @@ GBufferOut fragment_main(VsOut input) {
     const float occlusion = lerp(0.3, 1.0, sqrt(t));
 
     GBufferOut o;
-    // Foliage shading; blades are thin leaves: no canopy extinction
-    // (lib/shading_model.slang).
-    o.albedo = float4(saturate(albedo), foliage_albedo_alpha(0.0));
+    // Alpha: no parallax relief (lib/relief_shadow.slang).
+    o.albedo = float4(saturate(albedo), 1.0);
     o.normal = oct_encode(n);
     o.material = float4(0.0, GRASS_ROUGHNESS, occlusion, 1.0);
-    o.clearcoat = foliage_lobe_pack(GRASS_SCATTER_G, GRASS_WRAP);
+    // Foliage shading; blades are thin leaves: no canopy extinction.
+    o.clearcoat = shading_foliage(GRASS_SCATTER_G, GRASS_WRAP, 0.0);
     // Diffuse transmission (lighting.slang, lib/diffuse_transmission.slang):
     // blades thin toward the tip, which lets more light through.
     o.emissive = float4(0.0, 0.0, 0.0, g_params.cover_color.w * lerp(0.75, 1.0, t));

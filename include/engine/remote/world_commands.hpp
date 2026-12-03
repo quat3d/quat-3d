@@ -49,6 +49,7 @@
 #include "engine/remote/rpc_server.hpp"
 #include "engine/renderer/hdri_sun.hpp"
 #include "engine/renderer/physical_camera.hpp"
+#include "engine/scene/debug_lines.hpp"
 #include "engine/weather/wind_field.hpp"
 
 namespace engine::core {
@@ -201,10 +202,12 @@ using PickReply = std::function<void(std::expected<PickResult, core::Error>)>;
 
 // A render.screenshot request. With `camera`, the application renders one
 // frame from that view (instead of the viewport camera, which it leaves
-// untouched) and captures that frame.
+// untouched) and captures that frame. With `overlays`, that frame draws those
+// debug overlays instead of the current toggles (#277).
 struct ScreenshotRequest {
-    std::uint32_t             max_size = 1024; // longer side of the reply, pixels
-    std::optional<CameraPose> camera;
+    std::uint32_t                       max_size = 1024; // longer side of the reply, pixels
+    std::optional<CameraPose>           camera;
+    std::optional<scene::DebugOverlays> overlays;
 };
 
 // One GPU memory heap for profile.counters (bytes; see rhi::GpuHeapStats).
@@ -237,6 +240,11 @@ struct WorldServices {
     std::function<std::expected<void, core::Error>(std::optional<entt::entity> camera, std::optional<bool> view)>
         choose_game_camera;
     std::function<GameCameraState()> game_camera_state;
+    // Mouse capture (#305): whether the window holds the mouse now (the
+    // editor's right-drag fly look hides and captures it), and handing it
+    // back to the UI (input.mouse). Unset without a window.
+    std::function<bool()> mouse_captured;
+    std::function<void()> release_mouse;
     // Fails (camera.set / camera.frame answer `unavailable` with the message)
     // when the view cannot be moved: a packaged game owns its camera.
     std::function<std::expected<void, core::Error>(const CameraPose& pose)> camera_set;
@@ -261,6 +269,10 @@ struct WorldServices {
     std::function<std::expected<std::vector<entt::entity>, core::Error>(
         const std::filesystem::path& absolute)>
         spawn_model;
+    // Forget the cached assets of a glTF/GLB (absolute, confined), so the
+    // next spawn or scene load reads the file again (asset.reload, #305).
+    // Returns how many cached assets were dropped.
+    std::function<std::size_t(const std::filesystem::path& absolute)> reload_model;
 
     // Capture the next rendered frame (from request.camera when given),
     // downscaled so its longer side is at most request.max_size, and reply
@@ -323,6 +335,9 @@ struct WorldServices {
 
     // The current navmesh, or null / invalid when none is baked.
     std::function<const nav::NavMesh*()> navmesh;
+    // The debug overlay toggles the renderer draws (#277; debug.overlays).
+    // Empty or null: the method answers `unavailable`.
+    std::function<scene::DebugOverlays*()> debug_overlays;
 
     // ---- Weather (ROADMAP R13.1) -------------------------------------------------
 

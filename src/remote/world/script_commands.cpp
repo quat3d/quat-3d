@@ -147,11 +147,11 @@ RpcResult script_get(Context& ctx, const Json& params) {
     std::string path;
     auto file = script_path(ctx, f, path);
     if (!file) return std::unexpected(file.error());
-    auto root = scripts_root(ctx);
-    if (!root) return std::unexpected(root.error());
+    auto base = scripts_base(ctx);
+    if (!base) return std::unexpected(base.error());
     std::error_code ec;
     if (!fs::is_regular_file(*file, ec)) return rpc_fail(rpc_code::not_found, "no script assets/scripts/" + path);
-    auto source = script::read_script(*root, path); // confined read (#385)
+    auto source = script::read_script(*base, path); // confined to assets/scripts (#385, #434)
     if (!source) return rpc_fail(rpc_code::failed, source.error().message);
     Json out = {{"path", path}, {"source", std::move(*source)}, {"entities", users(ctx, path)}};
     out["status"] = status_json(find_status(ctx, path));

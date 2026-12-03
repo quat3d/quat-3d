@@ -72,8 +72,8 @@ struct Foliage {
 struct Rendered {
     HostImage hdr;
     HostImage material;  // RGBA8: a = coverage (and relief self-shadow)
-    HostImage clearcoat; // RG8: the foliage lobe
-    HostImage albedo;    // RGBA8: a = shading model + canopy extinction
+    HostImage clearcoat; // RGBA8 shading-model target: the foliage lobe, a = model
+    HostImage albedo;    // RGBA8: a = relief depth code (255: no relief)
 };
 
 // The lit triangle under a white sun toward `to_light` (no ambient), drawn
@@ -131,7 +131,7 @@ std::expected<Rendered, Error> render(quat::test::GpuContext& g, const Foliage& 
             continue;
         }
         if (target == 2) {
-            auto img = quat::test::render_to_host(g, graph, t->clearcoat, k_extent, 2);
+            auto img = quat::test::render_to_host(g, graph, t->clearcoat, k_extent, 4);
             if (!img) return std::unexpected(img.error());
             out.clearcoat = std::move(*img);
             continue;
@@ -186,9 +186,9 @@ TEST(FoliageShading, ForwardLobeConservesTheTransmittedEnergy) {
     }
 }
 
-// The GBuffer marks foliage with its shading model (albedo alpha, a thin
-// leaf's code) and lobe; standard materials keep albedo alpha 1, and the
-// material alpha stays the coverage mask either way.
+// The GBuffer's shading-model target marks foliage (a >= 0.5) and holds its
+// lobe and canopy extinction; standard materials keep a = 0 and their coat.
+// The albedo and material alphas stay the relief's (255: no relief).
 TEST(GpuFoliageShading, GBufferCarriesTheModelAndLobe) {
     QUAT_REQUIRE_GPU(g);
     const Foliage f{0.5F, 0.6F, 0.3F};
@@ -197,8 +197,12 @@ TEST(GpuFoliageShading, GBufferCarriesTheModelAndLobe) {
     auto plain = render(*g, f, {0.0F, 0.0F, -1.0F}, false);
     ASSERT_OK(plain);
     const glm::uvec2 c = leaf->material.centre();
-    const int leaf_code = leaf->albedo.rgba8(c.x, c.y).a;
-    EXPECT_TRUE(leaf_code == 253 || leaf_code == 254) << leaf_code; // a thin leaf
+    const std::uint8_t* lobe_px = leaf->clearcoat.at(c.x, c.y);
+    const std::uint8_t* plain_px = plain->clearcoat.at(c.x, c.y);
+    EXPECT_GE(lobe_px[3], 128) << "foliage";
+    EXPECT_LT(plain_px[3], 128) << "standard";
+    EXPECT_LE(lobe_px[2], 1) << "a thin leaf: no canopy extinction";
+    EXPECT_EQ(leaf->albedo.rgba8(c.x, c.y).a, 255); // no relief
     EXPECT_EQ(plain->albedo.rgba8(c.x, c.y).a, 255);
     EXPECT_EQ(leaf->material.rgba8(c.x, c.y).a, 255); // coverage, no relief shadow
     EXPECT_EQ(plain->material.rgba8(c.x, c.y).a, 255);

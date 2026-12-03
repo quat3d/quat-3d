@@ -1,7 +1,7 @@
 #pragma once
 
-// Hull buoyancy on a wavy surface (ROADMAP R16.2): the hydrostatic and
-// hydrodynamic forces on a rigid hull, integrated over its triangles.
+// Hull buoyancy on a wavy surface (ROADMAP R16.2, R16.3): the hydrostatic
+// and hydrodynamic forces on a rigid hull, integrated over its triangles.
 //
 // The method is Kerner's (J. Kerner, "Water interaction model for boats in
 // video games", Gamasutra 2015, parts 1 and 2):
@@ -34,9 +34,24 @@
 //       tangential flow (Kerner's v_f = |v| u_t), with
 //       C_F from the ITTC 1957 model-ship correlation line,
 //       C_F = 0.075 / (log10 Rn - 2)^2, Rn = V L / nu.
+//     Every velocity is relative to the water moving there (R16.3): the
+//     caller gives each vertex the waves' orbital velocity.
+//  5. Slamming (R16.3; Kerner part 2): "the force required to completely
+//     stop the motion of the vehicle in one frame", relaxed by the
+//     intensity of the collision. Per original triangle moving into the
+//     water (cos theta > 0 between its normal and its submerged part's
+//     relative velocity v): the intensity is the rate of change of the
+//     water it sweeps per second, Gamma = |A_sub v - (A_sub v)_prev| /
+//     (A dt), and F = -clamp(Gamma / slam_accel_max, 0, 1)^2 cos(theta)
+//     m v (2 A_sub / S) / dt, the stopping force of the triangle's share of
+//     the hull (2 A_sub / S, as E. Nordeus's "Make a realistic boat in
+//     Unity" implementation of the model shares it) with a quadratic transition. It needs last tick's A_sub v
+//     per triangle (HullSlamState).
 //     An explicit quadratic drag can overshoot on a light body in one tick,
-//     so the summed drag is scaled down, if needed, to never more than stop
-//     the body's linear or angular motion within the tick.
+//     so the summed drag (slamming included) is scaled down, if needed, to
+//     never more than stop the body's motion through the water (its velocity
+//     relative to the mean water velocity of its wetted vertices) or its
+//     spin within the tick.
 //
 // Everything here is plain float arithmetic in a fixed order, compiled
 // without contraction (engine_water), with det_math for the one logarithm:
@@ -99,13 +114,27 @@ struct HullCoefficients {
     float pressure_drag = 1.0F;  // C of faces moving into the water
     float suction_drag = 0.5F;   // C of faces moving away from it
     float skin_friction = 1.0F;  // multiplier on the ITTC 1957 friction
+    float slamming = 1.0F;       // multiplier on the slamming force (R16.3)
+    float slam_accel_max = 100.0F; // m/s^2: intensity of a full stop
+};
+
+// One triangle's water entry at the last tick (R16.3): A_sub v, the water
+// its submerged part swept per second (zero for a dry triangle). A state
+// that has not seen a tick yet (a hull just built, e.g. spawned afloat in
+// moving water) only records its first tick: the slam compares against
+// what the face swept before, not against nothing.
+struct HullSlamState {
+    glm::vec3 swept{0.0F};
+    bool      primed = false; // swept holds a previous tick
 };
 
 struct HullForces {
     glm::vec3 hydrostatic_force{0.0F};
     glm::vec3 hydrostatic_torque{0.0F}; // about the centre of mass
-    glm::vec3 drag_force{0.0F};
+    glm::vec3 drag_force{0.0F};  // slamming included
     glm::vec3 drag_torque{0.0F};
+    glm::vec3 slamming_force{0.0F}; // the slamming part of drag_force (R16.3)
+    glm::vec3 water_velocity{0.0F}; // mean over the wetted vertices (R16.3)
     float     submerged_volume = 0.0F;  // m^3, below the waterline
     float     submerged_fraction = 0.0F; // of the hull's volume, 0..1
     float     wetted_area = 0.0F;        // m^2
@@ -117,18 +146,27 @@ struct HullForces {
 struct HullScratch {
     std::vector<glm::vec3> offsets;   // rotated vertices (world minus position)
     std::vector<float>     depth;     // per vertex, positive below the surface
+    std::vector<glm::vec3> water_velocity; // per vertex, m/s (R16.3; zeros: still water)
     std::vector<glm::vec3> waterline; // cut segments, two points each
 };
 
 // World offsets of the vertices (rotation applied): vertex i sits at
 // body.position + scratch.offsets[i]. The caller then fills scratch.depth
-// with the surface height above each vertex minus its height.
+// with the surface height above each vertex minus its height, and (for
+// wave-relative drag) scratch.water_velocity, which this resets to zero.
 void hull_offsets(const HullMesh& mesh, const glm::quat& rotation, HullScratch& scratch);
 
 // The forces on `mesh` for the depths in `scratch`, for a tick of `dt`.
+// With `slam` (one state per triangle, carried from tick to tick) it adds
+// the slamming force and updates the states, also while
+// coefficients.slamming is 0 (so turning it on compares against the last
+// tick); without, no slamming.
 [[nodiscard]] HullForces hull_forces(const HullMesh& mesh, const HullBody& body,
                                      const HullWater& water, const HullCoefficients& coefficients,
                                      float dt, HullScratch& scratch);
+[[nodiscard]] HullForces hull_forces(const HullMesh& mesh, const HullBody& body,
+                                     const HullWater& water, const HullCoefficients& coefficients,
+                                     float dt, HullScratch& scratch, std::span<HullSlamState> slam);
 
 // The ITTC 1957 friction coefficient for Reynolds number `rn` (clamped to
 // at least 1e4, below which the line does not apply).

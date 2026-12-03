@@ -159,7 +159,7 @@ tile edges too.
     differs between C libraries.
   - It uses an integer hash for the routing jitter.
   - `world_map.cpp` builds without FMA contraction (`-ffp-contract=off`,
-    `/fp:precise`).
+    `/fp:precise`; project-wide, #101).
   - Every sweep reads only the previous state, so the thread count does not
     matter.
 
@@ -196,14 +196,24 @@ tile edges too.
   rest of the session, logged once (`GpuTerrainVistaGuard`). The verdict
   holds for the shape it probed: a request with another shape (any input
   of `vista_shape` or of its world, e.g. gullies switched on) is probed
-  again before its tiles are used. CI's macOS
-  runner (MoltenVK 1.4.2 on a paravirtual Metal device) is such a device
-  today: its base tile is up to 170 m off, which no rounding difference
-  explains (#448), so vista runs on the CPU there. The macOS gate asserts the
-  contract (exact GPU tiles, or CPU tiles through the guard); the tests that
-  drive `TerrainVistaSynth` past the guard measure and skip on MoltenVK only.
+  again before its tiles are used. CI's macOS runner (MoltenVK 1.4.2 on a
+  paravirtual Metal device) was such a device until #448: its base tile was
+  up to 170 m off. It is exact now, and the macOS gate requires it: the guard
+  releases GPU tiles there, and the tests that drive `TerrainVistaSynth` past
+  the guard match the CPU bit for bit.
   `GpuDetFloat.MatchesTheCpuBitForBit` compares `det_float.slang` with
-  `det_float.cpp` on 65 536 inputs, with a one-ULP negative control. The same functions also make CPU
+  `det_float.cpp` on 65 536 inputs, with a one-ULP negative control.
+  `GpuVistaProbe` does the same for the refinement's two stages, the ridged
+  detail (`vista_detail`, height and gradient) and the gully filter
+  (`vista_gullies`), each on synthetic inputs: the tile tests see only the
+  height, which without gullies never depends on the detail's gradient
+  (#448). On MoltenVK the detail was exact and the gully filter was not:
+  Metal dropped the z lane of a gully point's float2 arithmetic (off by
+  about its cell index times the wavelength) in some kernels and not in
+  others, with the same MSL expression. The filter is now written in
+  scalar lanes on both sides, the same operations per lane, so the bits did
+  not change; `GpuVistaProbe` also keeps the former float2 form, alone in
+  its kernel, as the reproduction. The same functions also make CPU
   vista tiles identical across platforms, where libm's sin, cos and pow are
   not. `GpuTerrainVista` asserts, on 2600 m of relief:
 

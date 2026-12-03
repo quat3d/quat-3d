@@ -3,8 +3,10 @@
 // the centre of buoyancy on calm water at any pose, drag opposes motion and
 // never reverses it, and degenerate inputs give no forces (never NaN).
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <vector>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -243,6 +245,96 @@ TEST(HullForces, DragOpposesMotionAndNeverReversesIt) {
     EXPECT_GE(glm::dot(b.linear_velocity + dv, b.linear_velocity), -1e-3F);
     const glm::vec3 dw = b.inverse_inertia * light.drag_torque * (1.0F / 120.0F);
     EXPECT_GE(glm::dot(b.angular_velocity + dw, b.angular_velocity), -1e-2F);
+}
+
+// R16.3: drag is through the water moving there, not still water.
+TEST(HullForces, DragActsOnTheVelocityRelativeToTheWater) {
+    const w::HullMesh box = w::hull_box(glm::vec3(1.0F, 0.5F, 1.0F), 0.25F);
+    w::HullScratch scratch;
+    w::HullBody b = at(glm::vec3(0.0F, 0.2F, 0.0F));
+    b.mass = 1000.0F;
+    b.inverse_inertia = glm::mat3(1.0F / 300.0F);
+    const glm::vec3 current(2.0F, 0.0F, -1.0F);
+    const auto in_current = [&](const w::HullBody& body) {
+        w::hull_offsets(box, body.rotation, scratch);
+        for (std::size_t i = 0; i < box.vertices.size(); ++i) {
+            scratch.depth[i] = -(body.position.y + scratch.offsets[i].y);
+            scratch.water_velocity[i] = current;
+        }
+        return w::hull_forces(box, body, w::HullWater{}, {}, 1.0F / 120.0F, scratch);
+    };
+    // A still hull in moving water is pushed along with it.
+    const w::HullForces still = in_current(b);
+    EXPECT_GT(still.drag_force.x, 0.0F);
+    EXPECT_LT(still.drag_force.z, 0.0F);
+    EXPECT_EQ(still.water_velocity, current);
+    // A hull moving with the water feels no drag at all.
+    b.linear_velocity = current;
+    const w::HullForces drifting = in_current(b);
+    EXPECT_EQ(drifting.drag_force, glm::vec3(0.0F));
+    // The same relative motion gives the same drag, whoever moves.
+    b.linear_velocity = current + glm::vec3(0.0F, -1.0F, 0.0F);
+    const w::HullForces sinking = in_current(b);
+    w::HullBody calm_body = at(b.position);
+    calm_body.mass = b.mass;
+    calm_body.inverse_inertia = b.inverse_inertia;
+    calm_body.linear_velocity = glm::vec3(0.0F, -1.0F, 0.0F);
+    const w::HullForces still_water = calm(box, calm_body, 0.0F, scratch);
+    EXPECT_NEAR(sinking.drag_force.y, still_water.drag_force.y, 1e-3F * std::abs(still_water.drag_force.y));
+}
+
+// R16.3: Kerner's slamming stops the hull's share of momentum when it hits
+// the water hard, relaxed by the entry's intensity.
+TEST(HullForces, SlammingStopsAHardWaterEntryOnly) {
+    const w::HullMesh box = w::hull_box(glm::vec3(1.0F, 0.5F, 1.0F), 0.5F); // S = 16 m^2
+    // Every face dry at the last tick (states fresh from a build only record
+    // their first tick; see SlamStateIsSeededAndFollowsEveryTick).
+    const w::HullSlamState dry{glm::vec3(0.0F), true};
+    std::vector<w::HullSlamState> slam(box.indices.size() / 3, dry);
+    w::HullScratch scratch;
+    w::HullBody b = at(glm::vec3(0.0F, 0.45F, 0.0F)); // bottom 5 cm under
+    b.mass = 1000.0F;
+    b.inverse_inertia = glm::mat3(1.0F / 300.0F);
+    b.linear_velocity = glm::vec3(0.0F, -3.0F, 0.0F);
+    const float dt = 1.0F / 120.0F;
+    const auto entry = [&] {
+        w::hull_offsets(box, b.rotation, scratch);
+        for (std::size_t i = 0; i < box.vertices.size(); ++i) {
+            scratch.depth[i] = -(b.position.y + scratch.offsets[i].y);
+        }
+        return w::hull_forces(box, b, w::HullWater{}, {}, dt, scratch, slam);
+    };
+    // First contact: the 4 m^2 bottom sweeps 12 m^3/s out of nothing, an
+    // intensity of 3 m/s / dt = 360 m/s^2 > 100: the full stopping force of
+    // its share 2 A / S = 0.5 of the hull, m v 0.5 / dt = 180 kN, upward.
+    const w::HullForces first = entry();
+    EXPECT_NEAR(first.slamming_force.y, 1000.0F * 3.0F * 0.5F / dt, 0.005F * 180000.0F);
+    EXPECT_NEAR(first.slamming_force.x, 0.0F, 1.0F);
+    EXPECT_NEAR(first.slamming_force.z, 0.0F, 1.0F);
+    // The same entry a tick later: no change in the swept water, no slam.
+    const w::HullForces steady = entry();
+    EXPECT_LT(glm::length(steady.slamming_force), 1.0F);
+    // Rising out of the water: no slam.
+    std::fill(slam.begin(), slam.end(), dry);
+    b.linear_velocity = glm::vec3(0.0F, 3.0F, 0.0F);
+    EXPECT_EQ(entry().slamming_force, glm::vec3(0.0F));
+    // A gentle entry is barely felt: intensity 0.3 / dt = 36 m/s^2 of 100,
+    // so (0.36)^2 of the stop.
+    std::fill(slam.begin(), slam.end(), dry);
+    b.linear_velocity = glm::vec3(0.0F, -0.3F, 0.0F);
+    const float gentle_stop = 1000.0F * 0.3F * 0.5F / dt;
+    EXPECT_NEAR(entry().slamming_force.y, 0.36F * 0.36F * gentle_stop, 0.01F * gentle_stop);
+    // Without slam states there is no slamming.
+    b.linear_velocity = glm::vec3(0.0F, -3.0F, 0.0F);
+    w::hull_offsets(box, b.rotation, scratch);
+    for (std::size_t i = 0; i < box.vertices.size(); ++i) scratch.depth[i] = -(b.position.y + scratch.offsets[i].y);
+    EXPECT_EQ(w::hull_forces(box, b, w::HullWater{}, {}, dt, scratch).slamming_force, glm::vec3(0.0F));
+    // A light hull: the slam (with the drag) at most stops it in one tick.
+    std::fill(slam.begin(), slam.end(), dry);
+    b.mass = 5.0F;
+    const w::HullForces light = entry();
+    const glm::vec3 v_after = b.linear_velocity + light.drag_force * (dt / b.mass);
+    EXPECT_GE(glm::dot(v_after, b.linear_velocity), -1e-3F);
 }
 
 TEST(HullForces, IttcFrictionLine) {

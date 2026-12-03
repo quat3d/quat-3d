@@ -51,6 +51,7 @@ import brdf_energy;
 import diffuse_transmission; // thin-surface translucency (emissive.a)
 import shading_model;        // the GBuffer's shading-model ID (R14.2)
 import probe_volume; // R15: the radiance cache (indirect diffuse)
+import gi_lookup;     // R15.2: its shared lookup (gi_surface)
 import relief_shadow; // R28: the relief self-shadow in the material alpha
 
 static const float PI = 3.14159265358979;
@@ -198,29 +199,19 @@ float3 ibl_ambient(float3 N, float3 V, float3 albedo, float metallic, float roug
            (e.multi * irradiance + e.diffuse * diffuse_irradiance) * diffuse_occlusion;
 }
 
-// R15: the radiance cache at a point. `irradiance` is its indirect diffuse
-// light around `n` at `world_pos` (rgb E / pi, times the cache's intensity)
-// blended over `fallback` (the IBL irradiance or the flat ambient) by its
-// coverage. `specular` scales the environment's prefiltered radiance there:
-// that radiance is the whole, unoccluded sky, and inside a room it outshines
-// the cache's (much darker, correctly occluded) diffuse light, which
-// desaturates every surface once exposure adapts. Environment-map
-// normalisation (Lazarov 2013, "Getting More Physical in Call of Duty: Black
-// Ops II", SIGGRAPH PBS course) scales it by the ratio of the local diffuse
-// irradiance to the environment's own, here the cache's over the IBL's
-// (luminance; at most 1: bounce light brighter than the sky does not
-// brighten the sky's reflection). The ratio ignores the cache's intensity, an
-// artistic gain on the diffuse term alone.
-struct GiSample {
-    float3 irradiance;
-    float  specular;
-};
-
+// R15: the radiance cache at a point (lib/gi_lookup.slang, shared with the
+// forward passes). `irradiance` is its indirect diffuse light around `n` at
+// `world_pos` (rgb E / pi, times the cache's intensity) blended over
+// `fallback` (the IBL irradiance or the flat ambient) by its coverage;
+// `specular` scales the environment's prefiltered radiance there (Lazarov
+// 2013's environment-map normalisation; see gi_surface).
 GiSample gi_sample(float3 world_pos, float3 n, float3 view_dir, float3 fallback) {
-    GiSample s;
-    s.irradiance = fallback;
-    s.specular = 1.0;
-    if (g_frame.gi.x < 0.5) return s;
+    if (g_frame.gi.x < 0.5) {
+        GiSample s;
+        s.irradiance = fallback;
+        s.specular = 1.0;
+        return s;
+    }
     ProbeVolumeCache cache;
     cache.c = g_gi_volume;
     cache.irradiance_atlas = g_gi_irradiance;
@@ -228,13 +219,7 @@ GiSample gi_sample(float3 world_pos, float3 n, float3 view_dir, float3 fallback)
     cache.probe_data = g_gi_probe_data;
     cache.linear_clamp = g_ibl_sampler;
     cache.history_only = false; // read after this frame's blend
-    float4 gi = cache.irradiance(world_pos, n, view_dir);
-    s.irradiance = lerp(fallback, gi.rgb * g_frame.gi.y, gi.a);
-    const float3 lum_w = float3(0.2126, 0.7152, 0.0722);
-    float sky = dot(fallback, lum_w);
-    float ratio = sky > 1e-6 ? saturate(dot(gi.rgb, lum_w) / sky) : 1.0;
-    s.specular = lerp(1.0, ratio, gi.a);
-    return s;
+    return gi_surface(cache, world_pos, n, view_dir, fallback);
 }
 
 float3 gi_irradiance(float3 world_pos, float3 n, float3 view_dir, float3 fallback) {
@@ -484,15 +469,15 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // GBuffer emissive: rgb emitted radiance, a = diffuse transmission
     // (KHR_materials_diffuse_transmission; 0 for opaque surfaces).
     const float4 emission = g_emissive.Load(int3(coord, 0));
-    float2 coat     = g_clearcoat.Load(int3(coord, 0)).rg;
-    float  cc       = coat.r;
-    float  ccr      = max(coat.g, 0.03); // floor keeps the smooth-coat GGX finite
-    // R14.2: foliage keeps its back-lighting lobe in the clearcoat target
-    // (it has no coat).
-    const bool foliage = shading_model_decode(albedo.a) == SHADING_MODEL_FOLIAGE;
-    FoliageLobe lobe = foliage_lobe_unpack(coat);
+    // The shading-model target (lib/shading_model.slang): rg the clearcoat,
+    // or (R14.2) foliage's back-lighting lobe and canopy extinction.
+    const float4 model = g_clearcoat.Load(int3(coord, 0));
+    float  cc       = model.r;
+    float  ccr      = max(model.g, 0.03); // floor keeps the smooth-coat GGX finite
+    const bool foliage = shading_model_decode(model) == SHADING_MODEL_FOLIAGE;
+    FoliageLobe lobe = foliage_lobe_unpack(model);
     // Crown shells: the canopy's extinction (0 = thin leaves).
-    const float canopy = foliage ? foliage_canopy_unpack(albedo.a) : 0.0;
+    const float canopy = foliage ? lobe.sigma : 0.0;
     if (foliage) {
         cc = 0.0;
         ccr = 0.03;
@@ -573,7 +558,16 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         sun_visibility(coord, uint2(width, height), shadow_pos, n_shadow, ldir, cascade);
     // R28: the relief's own soft self-shadow (parallax occlusion), finer than
     // the cascades resolve. Exactly 1 without relief (a = 1, code 255).
-    shadow *= relief_shadow_decode(mat.a);
+    // Where the cascade does resolve the relief (its casters draw it), the
+    // cascade already holds the same occluders: the soft term fades out there
+    // (#459, relief_shadow_weight), and is kept whole, bit for bit, where it
+    // does not.
+    const float relief_weight =
+        cascade < CSM_MAX_CASCADES
+            ? relief_shadow_weight(relief_depth_decode(albedo.a), dot(n, ldir),
+                                   g_cascades[0].texel_world[cascade], g_frame.csm_filter.x)
+            : 1.0;
+    shadow *= relief_self_shadow(relief_shadow_decode(mat.a), relief_weight);
     if (g_frame.weather_b.x > 0.5 && max(shadow.r, max(shadow.g, shadow.b)) > 0.0) {
         // Cloud shadows: the sun through the cloud layer above this point
         // (grey: composes with the coloured transmissive-caster shadow).

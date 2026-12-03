@@ -106,6 +106,13 @@ struct Buoyancy {
     float        added_mass = 0.5F;    // added mass / displaced mass, 0..2
     float        linear_drag = 1.0F;   // 1/s when fully submerged, 0..50
     float        angular_drag = 1.0F;  // 1/s when fully submerged, 0..50
+    // R16.3: drag through the waves' moving water (their orbital velocity
+    // from the CPU reference) instead of still water, and Kerner's slamming
+    // on water entry (`slamming` multiplies it; `slam_accel_max`, m/s^2, is
+    // the entry intensity that stops the hull's share of momentum outright).
+    bool         wave_relative = true;
+    float        slamming = 1.0F;        // 0..4
+    float        slam_accel_max = 100.0F; // 1..10000
 };
 
 // A Buoyancy body's hull and its forces at the last physics tick (runtime,
@@ -126,6 +133,9 @@ struct BuoyancyRuntime {
     };
     Key             key;
     bool            built = false;
+    // Each triangle's water entry at the last tick (slamming, R16.3); reset
+    // with the hull.
+    std::vector<water::HullSlamState> slam;
     water::HullForces forces; // the hull integral at the last tick
     glm::vec3       applied_force{0.0F};  // what reached the body, N
     glm::vec3       applied_torque{0.0F}; // N m
@@ -176,6 +186,12 @@ struct OceanFrame {
 // The same for many points at once (one evaluation of the reference).
 [[nodiscard]] std::optional<std::vector<float>> ocean_heights_at(entt::registry& registry,
                                                                  std::span<const glm::vec2> xz);
+
+// The water's orbital velocity (m/s) at the surface over world `xz`, at the
+// current ocean time, from the CPU reference with every cascade (R16.3):
+// what wave-relative buoyancy drags through. nullopt without an ocean.
+[[nodiscard]] std::optional<std::vector<glm::vec3>> ocean_velocities_at(entt::registry& registry,
+                                                                        std::span<const glm::vec2> xz);
 
 // Scene tick: keeps OceanRuntime in step with the Ocean (rebuilds the CPU
 // spectra when the sea state changes) and advances the clock by `dt` unless

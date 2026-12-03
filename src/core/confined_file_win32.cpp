@@ -219,7 +219,23 @@ struct Pinned {
         const NTSTATUS status =
             open_at(out.dir(), (*parts)[i].wstring(), k_dir_access, k_share_no_delete,
                     create ? FILE_OPEN_IF : FILE_OPEN, FILE_DIRECTORY_FILE, h);
-        if (status == k_not_a_directory) return fail(Kind::not_found, "a file is in the way of a directory");
+        if (status == k_not_a_directory) {
+            // A file symlink (fs::create_symlink, mklink without /d) to a
+            // directory is not a directory to NtCreateFile when its reparse
+            // point is opened: report it as the link it is, so a missing
+            // base is never mistaken for a missing file below it (#434).
+            Handle probe(INVALID_HANDLE_VALUE);
+            BY_HANDLE_FILE_INFORMATION probed{};
+            if (nt_ok(open_at(out.dir(), (*parts)[i].wstring(), FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, 0,
+                              probe)) &&
+                GetFileInformationByHandle(probe.get(), &probed) != 0 &&
+                (probed.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+                return fail(Kind::escapes, "the path escapes the project root (a directory on it is a "
+                                           "link, which writes do not follow)");
+            }
+            return fail(Kind::not_found, "a file is in the way of a directory");
+        }
         if (status == k_name_not_found || status == k_path_not_found) {
             return fail(Kind::not_found, "no such file or directory");
         }
@@ -332,18 +348,38 @@ std::expected<ConfinedFile, ConfinedError> open_confined(const ConfinedRoot& at,
     }
 
     confined::step(0);
+    // Reads open by path and check the final path afterwards, so the open
+    // itself may follow a link to a named pipe (\\.\pipe\x) or a share.
+    // Identification-level security quality of service keeps a pipe server
+    // from impersonating this process (#479). Walking reads by handle, as
+    // writes do, is the full fix; #479 tracks it.
+    constexpr DWORD k_no_impersonation = SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION;
     Handle file(CreateFileW(file_path.c_str(), GENERIC_READ,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | k_no_impersonation, nullptr));
     if (!file.valid()) {
         const DWORD err = GetLastError();
         if (kind_of(err) == Kind::not_found) return fail(Kind::not_found, "no such file");
-        // A directory cannot be opened without FILE_FLAG_BACKUP_SEMANTICS:
-        // report it as what it is.
-        if (const DWORD attrs = GetFileAttributesW(file_path.c_str());
-            err == ERROR_ACCESS_DENIED && attrs != INVALID_FILE_ATTRIBUTES &&
-            (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-            return fail(Kind::not_regular, "not a regular file");
+        // A directory cannot be opened without FILE_FLAG_BACKUP_SEMANTICS.
+        // Open the path a second time with it (by path, like the read above)
+        // and decide from that handle (#434): its final path is checked
+        // against the boundary, so a directory outside the root reads as an
+        // escape, never as "not a regular file". It only classifies; nothing
+        // is read through it.
+        if (err == ERROR_ACCESS_DENIED) {
+            const Handle probe(CreateFileW(file_path.c_str(), FILE_READ_ATTRIBUTES,
+                                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                           nullptr, OPEN_EXISTING,
+                                           FILE_FLAG_BACKUP_SEMANTICS | k_no_impersonation, nullptr));
+            BY_HANDLE_FILE_INFORMATION probed{};
+            if (probe.valid() && GetFileInformationByHandle(probe.get(), &probed) != 0 &&
+                (probed.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+                if (!inside(*canon_root, final_path(probe.get()), /*allow_equal=*/true)) {
+                    return fail(Kind::escapes,
+                                "the path escapes the project root (it resolves outside it)");
+                }
+                return fail(Kind::not_regular, "not a regular file");
+            }
         }
         return fail(Kind::io, "cannot open: " + win_error(err));
     }
@@ -439,6 +475,11 @@ std::expected<void, ConfinedError> write_confined(const ConfinedRoot& at, std::s
     if (const NTSTATUS renamed = rename_at(tmp.get(), pinned->dir(), pinned->leaf); !nt_ok(renamed)) {
         return give_up("cannot replace the file: " + nt_error(renamed));
     }
+    // The rename itself, as MOVEFILE_WRITE_THROUGH did for the by-path write
+    // (#434): flushing the renamed file's handle commits its new directory
+    // entry. Best effort, like the POSIX directory fsync: the data is
+    // complete either way.
+    (void)FlushFileBuffers(tmp.get());
     return {};
 }
 

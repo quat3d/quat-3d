@@ -72,6 +72,13 @@ struct ComponentInspector<scene::Buoyancy> {
         (void)ui::prop_float("Angular drag", b.angular_drag,
                              {.speed = 0.01F, .min = 0.0F, .max = 50.0F, .format = "%.2f /s"},
                              {.reset = d.angular_drag, .tooltip = "Spin damping when fully submerged"});
+        (void)ui::prop_bool("Wave-relative", b.wave_relative,
+                            {.reset = d.wave_relative, .tooltip = "Drag through the waves' moving water, not still water"});
+        (void)ui::prop_float("Slamming", b.slamming, {.speed = 0.01F, .min = 0.0F, .max = 4.0F},
+                             {.reset = d.slamming, .tooltip = "Water-entry force on faces hitting the water"});
+        (void)ui::prop_float("Slam intensity", b.slam_accel_max,
+                             {.speed = 1.0F, .min = 1.0F, .max = 10000.0F, .format = "%.0f m/s2"},
+                             {.reset = d.slam_accel_max, .tooltip = "Entry intensity that stops the hull outright"});
         draw_now(r, e);
     }
 };
