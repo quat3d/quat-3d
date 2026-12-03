@@ -38,6 +38,7 @@ public:
 private:
     engine::scene::DebugOverlays             overlays_;
     std::vector<engine::renderer::DebugLine> lines_;
+    bool                                     warned_truncated_ = false;
 };
 
 } // namespace quat::app

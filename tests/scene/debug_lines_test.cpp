@@ -219,4 +219,17 @@ TEST(DebugLines, RoutesAreLoopedPolylinesWithMarkers) {
     EXPECT_EQ(legs, 3);
 }
 
+// Overlays never appear unless asked for (#277): the defaults draw nothing,
+// so CI screenshot rows and games without the editor are unchanged.
+TEST(DebugLines, DefaultOverlaysDrawNothing) {
+    EXPECT_FALSE(s::DebugOverlays{}.any());
+    entt::registry r;
+    collider(r, s::ColliderShape::box, glm::vec3(1.0F), glm::vec3(0.0F));
+    r.emplace<s::PatrolRoute>(r.create()).points = {glm::vec3(0.0F), glm::vec3(1.0F)};
+    const std::vector<std::pair<glm::vec3, glm::vec3>> edges{{glm::vec3(0.0F), glm::vec3(1.0F)}};
+    s::DebugLineInput in;
+    in.nav_edges = edges;
+    EXPECT_TRUE(s::collect_debug_lines(r, s::DebugOverlays{}, in).segments.empty());
+}
+
 } // namespace
