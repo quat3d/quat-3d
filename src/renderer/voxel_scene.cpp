@@ -184,7 +184,7 @@ VoxelTracer::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (auto r = build(s.voxelize, "gi_voxelize", k_voxelize, sizeof(VoxelizePush)); !r) {
         return std::unexpected(r.error());
     }
-    if (auto r = build(s.terrain, "gi_voxelize_terrain", k_terrain, sizeof(TerrainVoxelizePush));
+    if (auto r = build(s.terrain, "gi_voxelize_terrain", k_terrain, sizeof(detail::TerrainVoxelizePush));
         !r) {
         return std::unexpected(r.error());
     }
