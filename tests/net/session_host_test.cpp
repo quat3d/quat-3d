@@ -155,7 +155,10 @@ TEST(NetSessionHost, SnapshotsOnlyReachAuthenticatedPeers) {
     // Both connected and several snapshots out, then a few more frames, so
     // the silent peer has had every chance to get one.
     run(*host, {&*player, &*silent},
-        [&] { return player->snapshots >= 5 && silent->was_connected; });
+        [&] {
+            return player->snapshots >= 5 && silent->was_connected &&
+                   host->session->access().peer_count() == 2U;
+        });
     int frames = 0;
     run(*host, {&*player, &*silent}, [&] { return ++frames > 10; });
 
@@ -251,12 +254,18 @@ TEST(NetSessionHost, AHelloQueuedDuringALongHostFrameAuthenticates) {
     ASSERT_TRUE(peer.has_value());
 
     // Host time stands still while the peer connects and sends its hello.
-    run(*host, {&*peer}, [&] { return peer->was_connected; }, 0.0F);
+    // Wait for both ends: the client seeing its connection does not mean the
+    // host has processed its own connect event yet. The hello is sent from the
+    // peer's poll, after the last host frame, so the host has not read it.
+    run(*host, {&*peer},
+        [&] { return peer->was_connected && host->session->access().peer_count() == 1U; },
+        0.0F);
     ASSERT_TRUE(peer->was_connected);
     ASSERT_EQ(host->session->access().peer_count(), 1U);
     ASSERT_TRUE(host->session->access().recipients().empty()) << "hello not read yet";
-    // Give the loopback time to deliver the hello into the host's queue,
-    // then one host frame that spans more than the whole auth timeout.
+    // Give the loopback time to deliver the hello into the host's queue (the
+    // transport has no way to peek at it without a frame, which would read it
+    // and defeat the test; a fixed sleep is the only option), then one host frame that spans more than the whole auth timeout.
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     host->frame(8.0F);
 
