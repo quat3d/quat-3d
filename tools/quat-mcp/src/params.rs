@@ -32,6 +32,7 @@ param_groups! {
     input,
     lod,
     ocean,
+    overlay,
     physics,
     pick,
     post,
@@ -471,6 +472,11 @@ pub struct ScreenshotParams {
     /// the user's view. Omitted fields keep the viewport camera's values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<ShotCamera>,
+    /// Debug overlays drawn into this screenshot instead of the current
+    /// `debug_overlays` toggles; [] for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 4))]
+    pub overlays: Option<Vec<Overlay>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
