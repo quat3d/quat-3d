@@ -53,7 +53,8 @@ void FrameRenderer::add_ocean_surface(engine::rhi::RenderGraph& graph, DeferredF
                                       const engine::scene::CameraMatrices& cam,
                                       const engine::renderer::OceanSimOutput& sim,
                                       const engine::renderer::GBufferTargets& gbuffer,
-                                      engine::rhi::ResourceHandle hdr, const engine::renderer::IblViewSet& ibl) {
+                                      engine::rhi::ResourceHandle hdr, const engine::renderer::IblViewSet& ibl,
+                                      const engine::renderer::RadianceCacheView& gi) {
     if (!fs.ocean || !fr.ocean.valid()) return;
     const engine::scene::OceanFrame& o = *fs.ocean;
     engine::renderer::OceanSurfaceInputs in;
@@ -78,6 +79,7 @@ void FrameRenderer::add_ocean_surface(engine::rhi::RenderGraph& graph, DeferredF
     in.lod.view_distance_m = settings_.ocean.view_distance_m;
     in.reflections = settings_.ocean.reflections;
     in.media = frame_media();
+    in.gi = gi;
     if (auto r = fr.ocean.add_to_graph(graph, hdr, gbuffer.velocity, gbuffer.depth, fs.render_extent, in); !r) {
         std::fprintf(stderr, "[warn] ocean surface: %s\n", r.error().message.c_str());
     }

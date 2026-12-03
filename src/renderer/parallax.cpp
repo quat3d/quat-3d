@@ -106,7 +106,8 @@ float parallax_self_shadow(const HeightField& field, const ParallaxFrame& f, con
         glm::length(shift) * hit.depth * p.texels_per_uv / std::exp2(std::max(p.lod, 0.0F));
     const float m = std::clamp(std::ceil(texels), parallax_min_shadow_steps, parallax_max_shadow_steps);
     float occlusion = 0.0F;
-    for (float k = 1.0F; k <= m; k += 1.0F) {
+    // k = m reaches the top plane, where the weight (1 - t) is 0: skip it.
+    for (float k = 1.0F; k < m; k += 1.0F) {
         const float t = k / m;
         const float d = hit.depth * (1.0F - t);
         const float s = 1.0F - field(hit.uv - (hit.depth - d) * shift);

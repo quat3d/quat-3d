@@ -11,9 +11,24 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+
+/// A loopback address where nothing listens, held for as long as the
+/// returned socket lives: bound, never listening, so a connection to it is
+/// refused. Binding a listener to port 0 and dropping it does not hold the
+/// port: a concurrent test's `MockEngine::start` (or any other bind to port
+/// 0) can be handed it, and the "unreachable" engine answers (#517's run).
+/// The socket does not set `SO_REUSEADDR`, so no other bind can share it.
+pub fn closed_port() -> (TcpSocket, SocketAddr) {
+    let socket = TcpSocket::new_v4().expect("loopback socket");
+    socket
+        .bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .expect("bind a loopback port");
+    let addr = socket.local_addr().expect("bound address");
+    (socket, addr)
+}
 
 /// What the mock does with one request.
 pub enum Action {

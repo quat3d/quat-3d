@@ -104,6 +104,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
 - Global illumination (tier 0, runs on every GPU including Macs): a probe
   volume that follows the camera, traced through a voxel copy of the scene in
   compute, bounces sunlight and sky light — colour bleeding, darker interiors.
+  Glass, water, rain, fog and lit particles take the same indirect light, so
+  fog in a closed room is lit by the room and not by the sky outside.
   Off by default; turn it on with the `gi` render settings group
 - Temporal anti-aliasing and upscaling (TAAU) with per-object motion vectors for
   moving, skinned, instanced and wind-animated geometry; render scale modes

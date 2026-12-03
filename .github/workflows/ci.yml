@@ -1659,11 +1659,11 @@ jobs:
       # A gate inside the informational suite: the vista exactness contract
       # (#425). Every vista tile a GpuTileSource delivers equals the CPU
       # reference: the GPU's where the device is exact, otherwise the CPU's
-      # through the runtime guard (GpuTerrainVistaGuard). This device's base
-      # is still 170 m off (#448), so the tests that drive TerrainVistaSynth
-      # past the guard measure and skip here (MoltenVK only). GpuDetFloat is
-      # required here too: det_float gives the CPU's bits on Metal (#474), so
-      # #448's difference lies in the gully filter path.
+      # through the runtime guard (GpuTerrainVistaGuard). Metal is exact
+      # since the gully filter runs in scalar lanes (#448), so every test here
+      # requires the GPU tiles, the GpuVistaProbe stage probes and det_float
+      # (#474) to match the CPU bit for bit. Only the probe that reproduces
+      # Metal's float2 fault (FormerVectorGullyPoint) reports and skips.
       # --require-gpu: a missing device fails instead of skipping.
       - name: Tests (GPU on MoltenVK, strict-float kernels, gate)
         if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
@@ -1677,7 +1677,7 @@ jobs:
           done
           export VK_ICD_FILENAMES="$icd"
           tests="$(find build/macos-release -name engine_tests -type f -perm -u+x | head -n1)"
-          "$tests" --require-gpu --gtest_filter='GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld:GpuTerrainVista.GpuTileMeetsACpuNeighbourAtTheSeam:GpuTerrainVista.CpuTwinKernelsLoadWithoutContraction:GpuTerrainVistaGuard.*:GpuDetFloat.*'
+          "$tests" --require-gpu --gtest_filter='GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld:GpuTerrainVista.GpuTileMeetsACpuNeighbourAtTheSeam:GpuTerrainVista.CpuTwinKernelsLoadWithoutContraction:GpuTerrainVistaGuard.*:GpuDetFloat.*:GpuVistaProbe.*'
 
       # The GPU suites again on MoltenVK release builds other than
       # Homebrew's: every tag scripts/fetch-moltenvk-release.sh pins (by

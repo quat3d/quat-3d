@@ -134,16 +134,17 @@ runs:
         # download unsandboxed as root. The runner owns it for the restore.
         sudo install -d -o "$(id -u)" /var/cache/apt/quat-archives
 
+    # Retried once on a miss (#473): a rate-limited restore reads as a miss,
+    # and a cold install from a slow mirror took 472 s (run 47053770655),
+    # against a 600 s limit, where a retry waits at most 70 s. A notice, not a
+    # warning: the install still works, only slower.
     - name: Restore apt downloads (Linux)
       id: apt-cache
       if: runner.os == 'Linux'
-      # Retried once, in the next rate-limit window (#494, #481): a refused
-      # restore led to a 472 s download, 20 % under the 600 s install limit
-      # (run 47053770655). A new package list is a genuine miss, a notice.
       uses: ./.github/actions/cache-restore-retry
       with:
         label: apt downloads
-        miss-cost: the .deb files are downloaded from the mirror
+        miss-cost: every package is downloaded from the Ubuntu mirror (up to about 8 min)
         miss-level: notice
         max-attempts: 2
         path: /var/cache/apt/quat-archives

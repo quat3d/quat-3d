@@ -57,6 +57,7 @@ struct VolumetricsFrame {
     glm::vec3                   ambient{0.0F};       // flat ambient
     VkImageView                 irradiance = VK_NULL_HANDLE;
     float                       ibl_intensity = 0.0F;
+    engine::renderer::RadianceCacheView gi{}; // R15.2: the froxel fog's ambient
     const engine::renderer::CascadedShadows* shadows = nullptr;
     const engine::renderer::CloudShadowMap*  cloud_shadow = nullptr;
     const engine::renderer::ClusteredLights* lights = nullptr;

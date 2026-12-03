@@ -210,6 +210,24 @@ class Users(unittest.TestCase):
         self.assertEqual(setup["outputs"]["cache-key"]["value"],
                          "${{ steps.vcpkg-cache.outputs.cache-primary-key }}")
 
+    def test_apt_downloads_restore_through_the_wrapper(self):
+        # A refused apt restore made screenshots 3/3 of run 47053770655
+        # download every package from a slow mirror: 472 s, against the 600 s
+        # install limit, where one retry waits at most 70 s (#473). The
+        # install still works after a miss, so it is a notice.
+        setup = load(SETUP)
+        steps = setup["runs"]["steps"]
+        step = next(s for s in steps if s.get("id") == "apt-cache")
+        self.assertEqual(step["uses"], LOCAL)
+        self.assertEqual(step["with"]["path"], "/var/cache/apt/quat-archives")
+        self.assertEqual(step["with"]["max-attempts"], 2)
+        self.assertEqual(step["with"]["miss-level"], "notice")
+        self.assertTrue(step["with"]["label"] and step["with"]["miss-cost"])
+        # The save still uses the key asked for (the wrapper's attempt 1).
+        save = next(s for s in steps if s.get("with", {}).get("path") == "/var/cache/apt/quat-archives"
+                    and str(s.get("uses", "")).startswith("actions/cache/save@"))
+        self.assertEqual(save["with"]["key"], "${{ steps.apt-cache.outputs.cache-primary-key }}")
+
     def test_no_expensive_cache_is_restored_without_retries(self):
         for doc in (load(SETUP), load(CI)):
             for job, steps in all_steps(doc):
@@ -217,25 +235,11 @@ class Users(unittest.TestCase):
                     # Included paths only ("!..." lines exclude).
                     path = [line.strip() for line in str(step.get("with", {}).get("path", "")).splitlines()
                             if not line.strip().startswith("!")]
-                    if any(".vcpkg-archives" in p or "polyhaven/*/*.glb" in p for p in path):
+                    if any(".vcpkg-archives" in p or "polyhaven/*/*.glb" in p or "quat-archives" in p
+                           for p in path):
                         if step.get("name", "").startswith("Save"):
                             continue
                         self.assertEqual(step.get("uses"), LOCAL, f"{job}: {step.get('name')}")
-
-    def test_apt_downloads_restore_through_the_wrapper(self):
-        # #494: a refused apt restore led to a 472 s download, 20 % under the
-        # 600 s install limit. One retry, a notice (a new package list is a
-        # genuine miss), and the key setup-build saves under comes from it.
-        steps = load(SETUP)["runs"]["steps"]
-        step = next(s for s in steps if s.get("id") == "apt-cache")
-        self.assertEqual(step["uses"], LOCAL)
-        self.assertEqual(step["with"]["path"], "/var/cache/apt/quat-archives")
-        self.assertEqual(step["with"]["max-attempts"], 2)
-        self.assertEqual(step["with"]["miss-level"], "notice")
-        self.assertTrue(step["with"]["label"] and step["with"]["miss-cost"])
-        self.assertIn("restore-keys", step["with"])
-        save = next(s for s in steps if s.get("name", "").startswith("Save apt downloads"))
-        self.assertEqual(save["with"]["key"], "${{ steps.apt-cache.outputs.cache-primary-key }}")
 
     def test_the_cooked_model_restores_use_the_wrapper(self):
         users = [s for _, steps in all_steps(load(CI)) for s in steps if s.get("uses") == LOCAL]

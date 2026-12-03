@@ -520,7 +520,7 @@ demand (`workflow_dispatch`):
 |---|---|---|---|
 | `linux` (+ `linux-build`, `linux-tests`, `linux-noeditor`, `linux-shots`, `linux-screenshots`) | ubuntu-24.04 | `release` | CPU + GPU on Mesa lavapipe under the validation layer; `game` once more with `ENGINE_EDITOR=OFF` (sharing the dependency tree), whose build runs the GPU suite on classic descriptor sets; screenshots, capture checks, determinism render. Parallel jobs on the full tier; `linux` sums them up (below) |
 | `windows` (+ `windows-build`, `windows-gpu`) | windows-2022 | `windows-release` | CPU + GPU on Mesa lavapipe (a pinned `jakoch/rasterizers` build) under the SDK's validation layer; one build, the GPU suite in three GoogleTest shards on the full tier; `windows` sums them up |
-| `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate, except the strict-float vista tests, which gate (#425): GPU vista tiles are exact, or the runtime guard sends vista to the CPU (MoltenVK today, #448) |
+| `macos` | macos-15 (Apple Silicon) | `macos-release` | CPU; MSL check of every cooked shader with SPIRV-Cross at each supported MoltenVK / Vulkan SDK revision + `xcrun metal` (blocking); GPU on MoltenVK (Homebrew's, the latest release and 1.4.1) over the runner's paravirtual Metal device — informational (`continue-on-error`) until P1 makes it a gate, except the strict-float vista tests, which gate (#425): GPU vista tiles are exact (MoltenVK included since #448), or the runtime guard sends vista to the CPU |
 | `rust` | ubuntu-24.04 | — | `tools/quat-mcp` fmt, clippy, tests |
 
 ### What runs when
@@ -811,11 +811,11 @@ minute per retry. vcpkg's prefix `restore-keys` make that rare. The cooked
 models have no fallback key and are keyed on the quat-cook binary, so a
 cooker change is a genuine miss: that cache tries 3 times and reports a final
 miss as a notice, not a warning (`max-attempts: 3`, `miss-level: notice`).
-The apt downloads try twice (`max-attempts: 2`, notice): a refused restore
-once led to a 472 s download, 20 % under the install limit (#494). Caches
-whose miss only re-downloads a verified file (Vulkan SDK, Slang, vcpkg's
-tools, showcase downloads) restore once: waiting would cost as much as the
-download.
+apt's downloads retry once (`max-attempts: 2`, a notice on a miss): a
+refused restore once cost a screenshot shard 472 s of downloading from a slow
+mirror, against at most 70 s of waiting. Caches whose miss only re-downloads a
+verified file (Vulkan SDK, Slang, vcpkg's tools, showcase downloads) restore
+once: waiting would cost as much as the download.
 
 A restore can also stall instead of failing. Every `actions/cache/restore`
 step in CI has `continue-on-error: true` and a 2-min bound: `timeout-minutes`

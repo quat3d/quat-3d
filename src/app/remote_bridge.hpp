@@ -189,6 +189,9 @@ struct RemoteBridgeTargets {
     // whether the view renders through the scene's active camera right now.
     bool*                  game_camera_view = nullptr;
     std::function<bool()> viewing_game_camera;
+    // Mouse capture (input.mouse, #305): the fly look's, and its release.
+    std::function<bool()> mouse_captured;
+    std::function<void()> release_mouse;
     // Gameplay scripts (G7): script.* statuses and reloads (may be null).
     engine::script::ScriptRuntime* scripts = nullptr;
     // The lighting environment's HDRI (R21): environment.* and scene files
