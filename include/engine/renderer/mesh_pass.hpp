@@ -107,7 +107,10 @@ struct GBufferTargets {
     rhi::ResourceHandle albedo;
     rhi::ResourceHandle normal;
     rhi::ResourceHandle material;
-    rhi::ResourceHandle clearcoat; // r = coat strength, g = coat roughness
+    // The shading-model target (RGBA8, lib/shading_model.slang): a = model;
+    // standard rg = coat strength and roughness; foliage rg = scatter and
+    // wrap, b = sqrt(canopy extinction / 10).
+    rhi::ResourceHandle clearcoat;
     rhi::ResourceHandle emissive;  // rgb = emitted radiance (added by lighting)
     rhi::ResourceHandle velocity;  // velocity_format, velocity.hpp convention
     rhi::ResourceHandle depth;
