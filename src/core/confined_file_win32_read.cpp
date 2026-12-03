@@ -13,14 +13,14 @@
 
 #if defined(_WIN32)
 
-#include <winioctl.h>
-
 #include <cstddef>
 #include <cstring>
 #include <deque>
 #include <string>
 
 #include "confined_file_win32.hpp"
+
+#include <winioctl.h> // after windows.h (in the header above)
 #include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 
