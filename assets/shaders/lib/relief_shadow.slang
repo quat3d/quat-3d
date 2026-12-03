@@ -21,7 +21,11 @@ public float relief_shadow_encode(float shadow) {
 }
 
 // The shadow a stored alpha carries: exact on the stored codes (128 -> 0,
-// 255 -> 1). Only meaningful on covered pixels (alpha >= 0.5).
+// 255 -> 1). The code is snapped to its integer first: `alpha * 255 - 128`
+// can land an ULP off on some drivers (NVIDIA: contraction or the division's
+// reciprocal), which made code 128 decode to 6e-8 instead of 0. Only
+// meaningful on covered pixels (alpha >= 0.5).
 public float relief_shadow_decode(float alpha) {
-    return saturate((alpha * 255.0 - 128.0) / 127.0);
+    const float code = floor(alpha * 255.0 + 0.5);
+    return saturate((code - 128.0) / 127.0);
 }
