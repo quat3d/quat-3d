@@ -152,8 +152,7 @@ void EditorBridge::apply_scene_file_requests() {
             (void)engine::renderer::reset_render_settings(*t_.render_settings);
         }
         if (t_.set_hdri) (void)t_.set_hdri(""); // a new scene has no HDRI (R21)
-        t_.world->invalidate_navmesh("new scene");
-        t_.world->clear_demo_entities();
+        t_.world->on_scene_replaced("new scene");
         editor_.set_selected(entt::null);
         if (t_.reset_temporal) t_.reset_temporal(); // a new world: a camera cut (R11)
         editor_.notify(NoticeKind::info, "New scene");
@@ -185,10 +184,9 @@ void EditorBridge::apply_scene_file_requests() {
                 std::fprintf(stderr, "[editor] loaded scene: %s\n", path.c_str());
                 editor_.notify(NoticeKind::success, "Loaded " + path);
                 if (t_.set_hdri) (void)t_.set_hdri(environment.hdri); // failures are logged
-                t_.world->invalidate_navmesh("scene loaded");
-                // Rebind the loop's cached entities to the loaded scene.
+                // The old scene's navmesh and the loop's cached entities go.
                 // (The view camera is editor state — nothing to rebind.)
-                t_.world->clear_demo_entities();
+                t_.world->on_scene_replaced("scene loaded");
                 editor_.set_selected(entt::null);
                 if (t_.reset_temporal) t_.reset_temporal();
                 // The dynamic IBL probe picks up the loaded scene's sun

@@ -156,8 +156,9 @@ struct RemoteBridgeTargets {
     std::optional<engine::physics::PhysicsWorld>* demo_physics = nullptr;
     std::optional<engine::physics::PhysicsWorld>* play_physics = nullptr;
 
-    // Loop-cached entity dropped when a scene file replaces the scene.
-    entt::entity* spin_entity = nullptr;
+    // A loaded scene file replaced the scene: drops what belonged to the old
+    // one (WorldRuntime::on_scene_replaced, #503).
+    std::function<void(const char* why)> scene_replaced;
 
     // The renderer's settings (render.settings.*, environment.* clouds,
     // scene files).

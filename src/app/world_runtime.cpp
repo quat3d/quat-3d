@@ -232,7 +232,7 @@ void WorldRuntime::fill_remote_targets(RemoteBridgeTargets& targets) {
     targets.terrain_anchor = &terrain_anchor_;
     targets.navmesh = &nav_.mesh;
     targets.modules = &modules_;
-    targets.spin_entity = &demo_.spin_entity;
+    targets.scene_replaced = [this](const char* why) { on_scene_replaced(why); };
     targets.demo_physics = &demo_.physics_world;
     targets.scripts = scripts();
 #ifdef ENGINE_EDITOR
