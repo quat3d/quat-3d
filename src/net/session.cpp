@@ -98,6 +98,9 @@ std::expected<NetSession, core::Error> NetSession::host(entt::registry& registry
                      config.access.owner_token.empty() ? "take the player character"
                                                        : "watch the session");
     }
+    if (const auto note = loopback_exemption_warning(config.server)) {
+        std::fprintf(stderr, "%s\n", note->c_str());
+    }
     return session;
 }
 
