@@ -18,11 +18,15 @@
 //   2. Per-address cap: at most max_per_address connections from one IPv4
 //      address, in any state (address_limit).
 //   3. Eviction instead of refusal: when every slot is taken, the oldest
-//      unauthenticated connection that has had at least eviction_grace
-//      seconds and eviction_min_polls host polls to authenticate is closed
-//      (evicted) to make room. The poll count keeps a host hitch (level load,
-//      breakpoint) from evicting peers whose hello is queued but not yet
-//      read: a hitch adds seconds but no polls (#445). Authenticated
+//      unauthenticated connection whose grace has run out is closed
+//      (evicted) to make room. Grace is measured in host-observed time
+//      (#445): a connection is eligible only once the *previous* host poll
+//      began at least eviction_grace seconds after it was admitted, so at
+//      least one full poll (callbacks, then every queued message read and
+//      handled) ran after its grace expired. A host hitch (level load,
+//      breakpoint) at any point therefore cannot evict a peer whose hello is
+//      queued behind it: the first poll after the hitch drains the hello
+//      before anyone it admitted becomes eligible. Authenticated
 //      peers are never evicted; with no candidate the newcomer gets
 //      server_full. This is the SYN-cache idea (RFC 4987 §3.5: evict the
 //      oldest half-open entry rather than refuse new ones): an honest peer
@@ -39,6 +43,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -49,11 +54,6 @@
 namespace engine::net {
 
 using ConnectionKey = std::uint32_t;
-
-// Host polls (tick()) an unauthenticated connection must have been through
-// before it can be evicted: the poll that admitted it, plus one full poll
-// whose messages the session read after it.
-inline constexpr std::uint64_t eviction_min_polls = 2;
 
 // Distinct source addresses whose backoff is remembered at once; past it the
 // entry closest to expiring is forgotten first (the map stays bounded).
@@ -83,8 +83,11 @@ public:
         std::optional<ConnectionKey> evict;
     };
 
-    // One host poll began (NetServer::poll, before callbacks run).
-    void tick() { ++polls_; }
+    // One host poll began at `now` (NetServer::poll, before callbacks run).
+    void tick(double now) {
+        previous_poll_ = last_poll_;
+        last_poll_ = now;
+    }
 
     // A new connection from IPv4 `address` (host order) at time `now`. When
     // admitted it is tracked from here on.
@@ -106,7 +109,6 @@ private:
     struct Connection {
         std::uint32_t address = 0;
         double        since = 0.0;
-        std::uint64_t since_poll = 0;
         bool          authenticated = false;
     };
 
@@ -117,7 +119,9 @@ private:
     ServerConfig                                  config_;
     std::unordered_map<ConnectionKey, Connection> connections_;
     std::unordered_map<std::uint32_t, double>     backoff_until_;
-    std::uint64_t                                 polls_ = 0;
+    // Start times of the last two polls; before any, nothing is eligible.
+    double                                        last_poll_ = -std::numeric_limits<double>::infinity();
+    double                                        previous_poll_ = -std::numeric_limits<double>::infinity();
 };
 
 } // namespace engine::net

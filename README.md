@@ -551,9 +551,10 @@ What the host enforces:
   interface. A host bound beyond loopback without a token logs a warning.
 - **Connection cap:** at most `QUAT_NET_MAX_CLIENTS` connections (default 8),
   counting ones still handshaking. When it is full, a newcomer takes the slot
-  of the oldest client that has not sent its hello for 2 s (and over at least
-  two host frames, so a host stall never costs a client whose hello is
-  waiting to be read); with no such client it is refused as "server full".
+  of the oldest client that has not sent its hello for 2 s of host time:
+  the 2 s count only up to the last full host frame, so a host stall never
+  costs a client whose hello is waiting to be read. With no such client the
+  newcomer is refused as "server full".
   Authenticated clients are never pushed out.
 - **Per-address limits** (non-loopback addresses only, unless
   `QUAT_NET_LIMIT_LOOPBACK=1`): at most `QUAT_NET_MAX_PER_ADDRESS`

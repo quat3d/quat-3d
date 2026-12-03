@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <string>
@@ -35,9 +36,9 @@ constexpr std::uint32_t k_player = addr(198, 51, 100, 20);
     return c;
 }
 
-// `n` host polls (ConnectionAdmission::tick).
-void polls(ConnectionAdmission& a, int n) {
-    for (int i = 0; i < n; ++i) a.tick();
+// Host polls starting at each of `times` (ConnectionAdmission::tick).
+void polls(ConnectionAdmission& a, std::initializer_list<double> times) {
+    for (const double t : times) a.tick(t);
 }
 
 // The scenario of #75: one address can't take more than its share of slots.
@@ -58,7 +59,7 @@ TEST(NetAdmission, OneAddressCannotFillThePool) {
 // peer and never one still inside its grace.
 TEST(NetAdmission, FullPoolEvictsTheOldestUnauthenticated) {
     ConnectionAdmission a(config(3));
-    polls(a, 1);
+    polls(a, {0.0});
     ASSERT_TRUE(a.request(1, addr(10, 0, 0, 1), 0.0).admit);
     ASSERT_TRUE(a.request(2, addr(10, 0, 0, 2), 0.2).admit);
     ASSERT_TRUE(a.request(3, addr(10, 0, 0, 3), 0.4).admit);
@@ -68,7 +69,7 @@ TEST(NetAdmission, FullPoolEvictsTheOldestUnauthenticated) {
     EXPECT_FALSE(early.admit) << "nobody is past the grace period yet";
     EXPECT_EQ(early.refusal, CloseReason::server_full);
 
-    polls(a, 2);
+    polls(a, {1.3, 1.5}); // the poll at 1.3 ran after 2's grace (0.2 + 1)
     const auto later = a.request(5, k_player, 1.5);
     ASSERT_TRUE(later.admit);
     ASSERT_TRUE(later.evict.has_value());
@@ -78,7 +79,7 @@ TEST(NetAdmission, FullPoolEvictsTheOldestUnauthenticated) {
 
     a.authenticated(3);
     a.authenticated(5);
-    polls(a, 2);
+    polls(a, {9.0, 10.0});
     const auto full = a.request(6, addr(10, 0, 0, 9), 10.0);
     EXPECT_FALSE(full.admit) << "authenticated peers are never evicted";
     EXPECT_EQ(full.refusal, CloseReason::server_full);
@@ -126,18 +127,18 @@ TEST(NetAdmission, ReconnectChurnCannotOutlastANewcomer) {
     const std::uint32_t a1 = addr(203, 0, 113, 1);
     const std::uint32_t a2 = addr(203, 0, 113, 2);
     ConnectionAdmission a(config(4));
-    polls(a, 1);
+    polls(a, {0.0});
     ASSERT_TRUE(a.request(1, a1, 0.0).admit);
     ASSERT_TRUE(a.request(2, a1, 0.0).admit);
     ASSERT_TRUE(a.request(3, a2, 0.0).admit);
     ASSERT_TRUE(a.request(4, a2, 0.0).admit);
-    polls(a, 3);
+    polls(a, {0.5, 1.0, 1.5});
 
     // Recycling a connection to look young: the reopen is refused.
     a.closed_by_peer(1, 1.5);
     EXPECT_EQ(a.request(5, a1, 1.5).refusal, CloseReason::retry_later);
     ASSERT_TRUE(a.request(6, k_player, 1.6).admit) << "the freed slot goes to the player";
-    polls(a, 3);
+    polls(a, {2.0, 2.5});
 
     // Full again; the remaining squatters are older than their grace and
     // the attacker cannot replace them, so the next newcomer gets a slot.
@@ -147,23 +148,38 @@ TEST(NetAdmission, ReconnectChurnCannotOutlastANewcomer) {
     EXPECT_NE(*next.evict, 6U) << "the honest player is younger than every squatter";
 }
 
-// #445: a host hitch adds seconds but no polls. A peer whose hello is queued
-// behind the hitch is not evicted by a newcomer arriving in the same poll.
+// #445: grace is host-observed. A peer becomes evictable only once a whole
+// poll (callbacks, then every queued message read) ran after its grace
+// expired, so a host hitch never evicts a peer whose hello waits behind it,
+// whether the hitch follows the admitting poll or comes polls later (a WAN
+// hello arrives at least one round trip after the connection).
 TEST(NetAdmission, HostHitchDoesNotEvictPeersAwaitingTheirHello) {
+    for (const bool later_hitch : {false, true}) {
+        SCOPED_TRACE(later_hitch ? "hitch after a normal poll" : "hitch after the admitting poll");
+        ConnectionAdmission a(config(1));
+        polls(a, {0.0});
+        ASSERT_TRUE(a.request(1, k_player, 0.0).admit);
+        if (later_hitch) polls(a, {0.016, 0.033}); // the hello is still in flight
+        // The host stalls for 10 s; the next poll admits a newcomer first.
+        polls(a, {10.0});
+        const auto during = a.request(2, k_attacker, 10.0);
+        EXPECT_FALSE(during.admit) << "the queued hello has not been read yet";
+        EXPECT_EQ(during.refusal, CloseReason::server_full);
+        // That poll read every queued message: a peer still unauthenticated
+        // at the next one had its chance.
+        polls(a, {10.016});
+        const auto after = a.request(3, k_attacker, 10.016);
+        ASSERT_TRUE(after.admit);
+        EXPECT_EQ(after.evict, std::optional<std::uint32_t>(1U));
+    }
+}
+
+// Without polls, grace never runs out (a host that is not polling reads no
+// hellos either).
+TEST(NetAdmission, NothingIsEvictedBeforeTheHostPolls) {
     ConnectionAdmission a(config(1));
-    polls(a, 1);
     ASSERT_TRUE(a.request(1, k_player, 0.0).admit);
-    // The host stalls for 10 s; the next poll admits a newcomer first.
-    polls(a, 1);
-    const auto during = a.request(2, k_attacker, 10.0);
-    EXPECT_FALSE(during.admit) << "the queued hello has not been read yet";
-    EXPECT_EQ(during.refusal, CloseReason::server_full);
-    // A full poll later the session has read every queued message: a peer
-    // still unauthenticated now is fair game.
-    polls(a, 1);
-    const auto after = a.request(3, k_attacker, 10.1);
-    ASSERT_TRUE(after.admit);
-    EXPECT_EQ(after.evict, std::optional<std::uint32_t>(1U));
+    EXPECT_EQ(a.request(2, k_attacker, 100.0).refusal, CloseReason::server_full);
 }
 
 TEST(NetAdmission, OnlyIpv4PeersHaveAnAdmissionKey) {

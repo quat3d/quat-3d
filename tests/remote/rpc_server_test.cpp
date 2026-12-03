@@ -410,6 +410,10 @@ TEST(RemoteRpcConfig, ConfigsThatLockEveryoneOutAreRefused) {
         {"max_unauthenticated_bytes",
          [](RpcServerConfig& c) { c.max_unauthenticated_bytes = 64; }},
         {"max_message_bytes", [](RpcServerConfig& c) { c.max_message_bytes = 64; }},
+        // Untrusted tokens: not UTF-8 (a Latin-1 'é' from a shell profile)
+        // or carrying control characters. Must be refused, not abort.
+        {"token", [](RpcServerConfig& c) { c.token = "caf\xE9"; }},
+        {"token", [](RpcServerConfig& c) { c.token = "line\nbreak"; }},
         // A long token needs a larger allowance than the default.
         {"max_unauthenticated_bytes", [](RpcServerConfig& c) { c.token.assign(8192, 't'); }},
     };

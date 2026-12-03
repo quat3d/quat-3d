@@ -279,7 +279,7 @@ std::expected<NetServer, core::Error> NetServer::listen(const ServerConfig& conf
 
 std::vector<NetEvent> NetServer::poll() {
     if (!valid()) return {};
-    impl_->admission.tick();
+    impl_->admission.tick(impl_->now());
     impl_->sockets->RunCallbacks();
 
     std::vector<NetEvent> events = std::move(impl_->pending);

@@ -70,8 +70,11 @@ ConnectionAdmission::Decision ConnectionAdmission::request(ConnectionKey key,
         auto victim = connections_.end();
         for (auto it = connections_.begin(); it != connections_.end(); ++it) {
             const Connection& c = it->second;
-            if (c.authenticated || now - c.since < static_cast<double>(config_.eviction_grace) ||
-                polls_ - c.since_poll < eviction_min_polls) {
+            // previous_poll_ - since >= grace: a whole poll ran after the
+            // grace expired (admission.hpp). `now` alone would count time
+            // the host spent stalled with the peer's hello unread.
+            if (c.authenticated ||
+                previous_poll_ - c.since < static_cast<double>(config_.eviction_grace)) {
                 continue;
             }
             if (victim == connections_.end() || c.since < victim->second.since ||
@@ -87,7 +90,7 @@ ConnectionAdmission::Decision ConnectionAdmission::request(ConnectionKey key,
         connections_.erase(victim);
     }
 
-    connections_.emplace(key, Connection{address, now, polls_, false});
+    connections_.emplace(key, Connection{address, now, false});
     d.admit = true;
     return d;
 }
