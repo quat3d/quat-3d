@@ -95,7 +95,7 @@ AppConfig app_config_from_environment() {
                          env);
         }
     }
-    if (const char* env = std::getenv("QUAT_TONEMAP"); env != nullptr) {
+    if (const char* env = std::getenv("QUAT_TONEMAP"); env != nullptr && *env != '\0') {
         config.tonemap_override = parse_tonemap_override(env);
         if (!config.tonemap_override) {
             std::fprintf(stderr,

@@ -59,6 +59,11 @@ on:
         description: 'macOS: run the GPU tests with MoltenVK debug logging + shader dump (artifact macos-mvk-debug)'
         type: boolean
         default: false
+      tonemap:
+        description: 'Linux screenshots: force this tonemap operator (QUAT_TONEMAP) and upload the PNGs as artifact tonemap-<op>-part-N (#367)'
+        type: choice
+        options: ['', aces, agx, neutral]
+        default: ''
 
 # Pull requests: a new push cancels the PR's running build, whose result no
 # longer matters. Nothing else is ever cancelled: pushes to master and manual
@@ -845,6 +850,8 @@ jobs:
         env:
           KEEP_PPM: mountain-forest showcase
           QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
+          # Manual comparison runs only (#367); empty otherwise.
+          QUAT_TONEMAP: ${{ github.event_name == 'workflow_dispatch' && inputs.tonemap || '' }}
         run: scripts/ci-screenshots.sh build/release/game screenshots
 
       # The same build renders the same frame (#128): bounded runs advance by a
@@ -859,7 +866,7 @@ jobs:
       # render.
       - name: Determinism check (second render must be identical)
         id: determinism
-        if: ${{ !cancelled() && env.CI_FULL == 'true' }}
+        if: ${{ !cancelled() && env.CI_FULL == 'true' && inputs.tonemap == '' }}
         env:
           QUAT_PIPELINE_CACHE_DIR: ${{ runner.temp }}/pipeline-cache
         run: |
@@ -915,6 +922,17 @@ jobs:
       # attempt: the merge reads each shard's newest attempt
       # (scripts/ci_shard_attempts.py), so a partial re-run's merge sees the
       # re-run shards and keeps the ones that passed before.
+      # A tonemap comparison run (#367, workflow_dispatch input `tonemap`):
+      # this shard's PNGs under their own name. Never published.
+      - name: Upload the tonemap comparison PNGs
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.tonemap != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tonemap-${{ inputs.tonemap }}-part-${{ strategy.job-index }}
+          path: screenshots/*.png
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Upload this shard's screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
