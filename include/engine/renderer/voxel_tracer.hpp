@@ -40,15 +40,20 @@
 namespace engine::rhi {
 class Device;
 class GpuAllocator;
+class GpuImage;
 class PipelineCache;
 } // namespace engine::rhi
 
 namespace engine::renderer {
 
 inline constexpr VkFormat gi_voxel_albedo_format = VK_FORMAT_R8G8B8A8_UNORM;     // rgb albedo, a solid
-inline constexpr VkFormat gi_voxel_normal_format = VK_FORMAT_R8G8B8A8_UNORM;     // normal, coherence
+// rgb the mean normal x 127 + 128 (0 is exactly 128), a its coherence.
+inline constexpr VkFormat gi_voxel_normal_format = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat gi_voxel_emission_format = VK_FORMAT_R16G16B16A16_SFLOAT; // emission
-inline constexpr VkFormat gi_voxel_position_format = VK_FORMAT_R8G8B8A8_UNORM; // surface point in the voxel
+// xyz the mean surface point in the voxel (a = 1: surfaces that agree, a
+// plane) or the voxel's surface box in 1/16 slices, first | last << 4 per
+// axis (a = 128/255: surfaces facing several ways); lib/gi_voxels.slang.
+inline constexpr VkFormat gi_voxel_position_format = VK_FORMAT_R8G8B8A8_UNORM;
 
 // Base-colour textures one voxelisation binds (gi_voxelize.slang); draws
 // past them voxelise with their base colour factor alone.
@@ -93,6 +98,13 @@ public:
     [[nodiscard]] std::uint64_t voxelisations() const;
     [[nodiscard]] VoxelRegion last_region(int level = 0) const;
     [[nodiscard]] const VoxelVolume& volume(int level = 0) const;
+    // The resolved albedo volume (gi_voxel_albedo_format, the levels stacked
+    // along z), idle in SHADER_READ_ONLY_OPTIMAL between frames; for tests
+    // and debug views. Null before the first prepare().
+    [[nodiscard]] const rhi::GpuImage* albedo_volume() const;
+    // The resolved surface-position volume (gi_voxel_position_format), like
+    // albedo_volume().
+    [[nodiscard]] const rhi::GpuImage* position_volume() const;
 
     struct Impl;
 

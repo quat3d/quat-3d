@@ -175,11 +175,14 @@ project_path(const Context& ctx, core::JsonFields& fields, std::string_view key,
 // is open.
 [[nodiscard]] std::expected<std::filesystem::path, RpcError> open_game_root(const Context& ctx);
 
-// Replaces `file` with `text` through core::write_file_durably (a fresh
-// O_EXCL temporary, fsync, rename, directory fsync). `what` names the file
-// in the error.
-[[nodiscard]] std::expected<void, RpcError> write_project_file(const std::filesystem::path& file,
+// Replaces `relative` under `root` with `text` through core::write_confined:
+// the path is walked from the root, never re-opened by name after a check
+// (#385), and replaced durably (a fresh O_EXCL temporary, fsync, rename,
+// directory fsync). `what` names the file in the error.
+[[nodiscard]] std::expected<void, RpcError> write_project_file(const std::filesystem::path& root,
+                                                               std::string_view relative,
                                                                std::string_view text, std::string_view what);
+
 
 // ---- Events -------------------------------------------------------------------------
 

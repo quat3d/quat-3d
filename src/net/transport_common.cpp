@@ -1,7 +1,8 @@
-// Transport helpers that need no GameNetworkingSockets: address parsing and
-// close-reason names (declared in transport.hpp).
+// Transport helpers that need no GameNetworkingSockets: address parsing,
+// server-config validation and close-reason names (declared in transport.hpp).
 
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -51,8 +52,37 @@ std::string close_reason_name(std::int32_t end_reason) {
         return "kicked";
     case CloseReason::shutdown:
         return "shut down";
+    case CloseReason::address_limit:
+        return "too many connections from this address";
+    case CloseReason::retry_later:
+        return "authentication failed recently; retry later";
+    case CloseReason::evicted:
+        return "not authenticated in time to keep a slot on a full server";
     }
     return "transport end code " + std::to_string(end_reason);
+}
+
+std::expected<void, core::Error> validate(const ServerConfig& config) {
+    if (!parse_ipv4(config.bind)) {
+        return std::unexpected(core::make_error(
+            "net: bad bind address '" + config.bind +
+            "' (expected an IPv4 address such as 127.0.0.1 or 0.0.0.0)"));
+    }
+    if (config.max_clients == 0) {
+        return std::unexpected(core::make_error("net: max_clients must be at least 1"));
+    }
+    if (config.max_per_address == 0) {
+        return std::unexpected(core::make_error("net: max_per_address must be at least 1"));
+    }
+    if (!std::isfinite(config.eviction_grace) || config.eviction_grace < 0.0F) {
+        return std::unexpected(
+            core::make_error("net: eviction_grace must be a finite number of seconds >= 0"));
+    }
+    if (!std::isfinite(config.failure_backoff) || config.failure_backoff < 0.0F) {
+        return std::unexpected(
+            core::make_error("net: failure_backoff must be a finite number of seconds >= 0"));
+    }
+    return {};
 }
 
 } // namespace engine::net

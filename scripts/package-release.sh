@@ -23,6 +23,14 @@
 #     --notices <file>       games: the engine's THIRD_PARTY_NOTICES.md to ship
 #                            (default: found as below)
 #
+#   scripts/package-release.sh --check
+#     No build, no package: checks what packaging reads from the repository
+#     for all three OSes (templates, icons, licence texts, the scripts'
+#     syntax, scripts/third-party-notices.sh --check, which includes the Rust
+#     crates' licence texts after `cargo fetch`). CI runs it on every pull
+#     request that touches packaging and in the merge queue (ci.yml
+#     linux-packaging), because only release.yml packages for real.
+#
 # Layout (the executable finds its data next to itself - src/app/asset_root.hpp):
 #   linux:   <name>-<v>-linux-x64/{<exe>, lib/<libc++ runtime>, <data>, README-RUN.txt}
 #            -> .tar.gz; the executable's RUNPATH is $ORIGIN/lib. The Vulkan
@@ -62,15 +70,49 @@
 set -euo pipefail
 
 usage() {
-  sed -n '9,23p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '9,31p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
+root="$(cd "$(dirname "$0")/.." && pwd)"
+
+# check_inputs: the --check mode (see the header). Every file below is one a
+# package step reads from the repository on some OS; keep the list in step
+# with the script.
+check_inputs() {
+  local status=0 f s os
+  local files=(
+    LICENSE THIRD_PARTY_NOTICES.md
+    packaging/linux/quat-3d.desktop.in packaging/linux/install-desktop-entry.sh
+    packaging/macos/Info.plist.in assets/branding/quat-3d.svg
+    scripts/third-party-notices.sh scripts/rust-notices.py scripts/make-icns.sh
+    scripts/smoke-test-package.sh scripts/package-sdk.sh
+  )
+  for os in linux windows macos; do files+=("packaging/README-RUN-$os.txt"); done
+  for s in 16 24 32 48 64 128 256 512 1024; do files+=("assets/branding/png/quat-3d-$s.png"); done
+  for f in "${files[@]}"; do
+    [ -s "$root/$f" ] || { echo "package inputs: missing or empty: $f" >&2; status=1; }
+  done
+  [ -x "$root/packaging/linux/install-desktop-entry.sh" ] ||
+    { echo "package inputs: packaging/linux/install-desktop-entry.sh is not executable" >&2; status=1; }
+  for f in scripts/package-release.sh scripts/third-party-notices.sh scripts/smoke-test-package.sh \
+           scripts/package-sdk.sh scripts/make-icns.sh packaging/linux/install-desktop-entry.sh; do
+    bash -n "$root/$f" || { echo "package inputs: syntax error in $f" >&2; status=1; }
+  done
+  bash "$root/scripts/third-party-notices.sh" --check || status=1
+  [ "$status" = 0 ] && echo "package inputs: ok" >&2
+  return "$status"
+}
+if [ "${1:-}" = --check ]; then
+  [ $# -eq 1 ] || usage
+  check_inputs
+  exit
+fi
+
 [ $# -ge 3 ] || usage
 build_dir=$1
 out_dir=$2
 version=$3
 shift 3
-root="$(cd "$(dirname "$0")/.." && pwd)"
 
 exe=game
 package_exe=""

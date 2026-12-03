@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -84,8 +85,11 @@ struct Method {
     RpcServer::DeferredHandler   deferred;
 };
 
+using Clock = std::chrono::steady_clock;
+
 struct Client {
     std::uint32_t id = 0;
+    Clock::time_point accepted_at{};
     detail::Socket sock;
     std::string    inbuf;
     std::string    outbuf;
@@ -152,6 +156,13 @@ struct RpcServer::Impl {
 
     void deliver(std::uint32_t client, const Json& id, const RpcResult& result) {
         if (Client* c = find_client(client)) queue(*c, make_response(id, result));
+    }
+
+    // Longest line (and unread input) a client may send: session.hello is
+    // tiny, so an unauthenticated client gets a much smaller allowance.
+    [[nodiscard]] std::size_t line_limit(const Client& c) const {
+        return c.authed ? config.max_message_bytes
+                        : std::min(config.max_message_bytes, config.max_unauthenticated_bytes);
     }
 
     void register_builtins();
@@ -409,7 +420,8 @@ void RpcServer::Impl::read_client(Client& c) {
             return;
         }
         c.inbuf.append(buf, r.bytes);
-        if (c.inbuf.size() > config.max_message_bytes + sizeof(buf)) break; // checked below
+        // Checked below; stop reading once past the limit that applies.
+        if (c.inbuf.size() > line_limit(c) + sizeof(buf)) break;
     }
 }
 
@@ -455,6 +467,7 @@ void RpcServer::poll() {
         c.id = s.next_client++;
         if (s.next_client == 0) s.next_client = 1; // 0 means "no client"
         c.sock = std::move(*accepted);
+        c.accepted_at = Clock::now();
         s.clients.push_back(std::move(c));
     }
 
@@ -471,13 +484,14 @@ void RpcServer::poll() {
             const std::size_t nl = c.inbuf.find('\n', start);
             const std::size_t line_len =
                 (nl == std::string::npos ? c.inbuf.size() : nl) - start;
-            if (nl == std::string::npos || line_len > s.config.max_message_bytes) {
-                if (line_len > s.config.max_message_bytes) {
-                    s.queue(c, make_response(nullptr,
-                                             rpc_fail(rpc_code::invalid_request,
-                                                      "message exceeds " +
-                                                          std::to_string(s.config.max_message_bytes) +
-                                                          " bytes")));
+            const std::size_t limit = s.line_limit(c);
+            if (nl == std::string::npos || line_len > limit) {
+                if (line_len > limit) {
+                    s.queue(c, make_response(
+                                   nullptr,
+                                   rpc_fail(rpc_code::invalid_request,
+                                            "message exceeds " + std::to_string(limit) + " bytes" +
+                                                (c.authed ? "" : " (before session.hello)"))));
                     c.closing = true;
                 }
                 break;
@@ -490,6 +504,25 @@ void RpcServer::poll() {
         }
         Client& c = s.clients[i];
         if (start > 0) c.inbuf.erase(0, std::min(start, c.inbuf.size()));
+    }
+
+    // Authentication deadline (issue #71): a connection that has not sent a
+    // valid session.hello in time gives its slot back. One that is already
+    // closing (its error is queued) is dropped too, so a peer that never
+    // reads cannot keep the slot either.
+    const Clock::time_point now = Clock::now();
+    for (Client& c : s.clients) {
+        if (c.authed || c.dead || now - c.accepted_at < s.config.auth_timeout) continue;
+        if (!c.closing) {
+            s.queue(c, make_response(nullptr,
+                                     rpc_fail(rpc_code::unauthorized,
+                                              "no session.hello within " +
+                                                  std::to_string(s.config.auth_timeout.count()) +
+                                                  " ms of connecting")));
+            c.closing = true;
+            s.flush_client(c);
+        }
+        c.dead = true;
     }
 
     for (Client& c : s.clients) s.flush_client(c);

@@ -114,6 +114,12 @@ notes. A prerelease without a notes file gets the generated notes only.
    change is intended. `THIRD_PARTY_NOTICES.md` has a row with the right
    licence for every dependency added since the last release; CI's
    `scripts/check-third-party-notices.py` checks that each one is listed.
+   `bash scripts/package-release.sh --check` checks, without a build, what
+   packaging reads from the repository on every OS, and that every Rust
+   crate a release target ships has a licence text (its own file, or an
+   SPDX reference text in `packaging/licenses/spdx/`, verbatim from
+   spdx.org). CI's `Linux packaging check` runs it on PRs that touch
+   packaging and in the merge queue.
 4. **Tag `master`'s merge commit** and push the tag:
 
    ```sh

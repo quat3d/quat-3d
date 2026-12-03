@@ -81,7 +81,8 @@ permissions:
 jobs:
   # What a pull request requires (scripts/ci-changes.sh): `code` (anything
   # the build reads), `render` (anything that can change a CI capture), `rust`
-  # (anything quat-mcp reads), and `full` (the full tier: every event but
+  # (anything quat-mcp reads), `packaging` (anything release packaging
+  # reads), and `full` (the full tier: every event but
   # pull_request, and PRs labelled ci:full). Fails open: if this job fails,
   # every output is empty, and the jobs treat empty as true.
   changes:
@@ -96,6 +97,7 @@ jobs:
       render: ${{ steps.classify.outputs.render }}
       rust: ${{ steps.classify.outputs.rust }}
       macos: ${{ steps.classify.outputs.macos }}
+      packaging: ${{ steps.classify.outputs.packaging }}
       full: ${{ steps.classify.outputs.full }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,7 +116,7 @@ jobs:
           scripts/ci-full-rerun.sh --self-test
           scripts/fetch-pinned.sh --self-test
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            printf 'code=true\nrender=true\nrust=true\nmacos=true\nfull=true\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nrender=true\nrust=true\nmacos=true\npackaging=true\nfull=true\n' >> "$GITHUB_OUTPUT"
             echo "$GITHUB_EVENT_NAME run: full tier"
             exit 0
           fi
@@ -371,8 +373,12 @@ jobs:
       - name: Restore showcase cooked models
         id: showcase-cooked
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.CI_SHOTS == 'true' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Retried on a miss (#465): a rate-limited restore would re-cook
+        # every model.
+        uses: ./.github/actions/cache-restore-retry
         with:
+          label: showcase cooked models
+          miss-cost: every showcase model and terrain set is cooked again
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -572,8 +578,12 @@ jobs:
 
       - name: Restore showcase cooked models
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Retried on a miss (#465): a rate-limited restore would re-cook
+        # every model.
+        uses: ./.github/actions/cache-restore-retry
         with:
+          label: showcase cooked models
+          miss-cost: every showcase model and terrain set is cooked again
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -774,8 +784,12 @@ jobs:
           echo "sha256=$h" >> "$GITHUB_OUTPUT"
 
       - name: Restore showcase cooked models
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Retried on a miss (#465): a rate-limited restore would re-cook
+        # every model.
+        uses: ./.github/actions/cache-restore-retry
         with:
+          label: showcase cooked models
+          miss-cost: every showcase model and terrain set is cooked again
           path: |
             assets/meshes/polyhaven/*/*.glb
             assets/meshes/polyhaven/*/*.cook-stamp
@@ -998,9 +1012,58 @@ jobs:
   # fails unless it succeeded; a cancelled, failed or skipped expected job
   # fails it. always(): it also reports (as failed) when the run was
   # cancelled, instead of skipping, which would read as success.
+  # Release packaging without a build (scripts/package-release.sh --check):
+  # the files every OS's package reads from the repository, the licence
+  # texts (Rust crates included, for each release target), and the Poly Haven
+  # fetch script's tests (the Windows cooker path among them). Only
+  # release.yml packages for real, so an input it lost or a crate without a
+  # licence text used to surface at the next release (2 Dec 2026: all three
+  # release packages failed on inputs merged since the last release run).
+  # Every PR that touches packaging, and the full tier (merge queue).
+  linux-packaging:
+    name: Linux packaging check
+    needs: changes
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
+      (needs.changes.outputs.full != 'false' || needs.changes.outputs.packaging != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # cargo fetch and cargo metadata only: nothing is compiled.
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@fa51344246423bb1896f389ae2a83b9784ddb363 # 1.97.0
+        with:
+          toolchain: 1.97.0
+
+      - name: Package inputs and licence texts
+        run: bash scripts/package-release.sh --check
+
+      # Windows decodes subprocess output with its ANSI code page (cp1252)
+      # unless told otherwise, and crate metadata is UTF-8: the release's
+      # Windows package failed on it. A non-UTF-8 locale fails the same way
+      # here. (Not -I, which would ignore the PYTHON* variables.)
+      - name: Licence check under a non-UTF-8 locale
+        env:
+          LC_ALL: C
+          PYTHONCOERCECLOCALE: "0"
+          PYTHONUTF8: "0"
+        run: python3 scripts/rust-notices.py check tools/quat-mcp/Cargo.toml
+
+      - name: Third-party notices summary
+        run: python3 -I scripts/check-third-party-notices.py
+
+      - name: Poly Haven fetch script
+        run: python3 -I tests/scripts/fetch_polyhaven_test.py
+
   linux:
     name: Linux (clang + libc++, lavapipe)
-    needs: [changes, linux-build, linux-tests, linux-noeditor, linux-shots, linux-screenshots]
+    needs: [changes, linux-build, linux-tests, linux-noeditor, linux-shots, linux-screenshots, linux-packaging]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1011,11 +1074,13 @@ jobs:
           CODE: ${{ needs.changes.outputs.code != 'false' }}
           FULL: ${{ needs.changes.outputs.full != 'false' }}
           RENDER: ${{ needs.changes.outputs.render != 'false' }}
+          PACKAGING: ${{ needs.changes.outputs.packaging != 'false' }}
           BUILD: ${{ needs.linux-build.result }}
           TESTS: ${{ needs.linux-tests.result }}
           NOEDITOR: ${{ needs.linux-noeditor.result }}
           SHOTS: ${{ needs.linux-shots.result }}
           MERGE: ${{ needs.linux-screenshots.result }}
+          PACKAGE: ${{ needs.linux-packaging.result }}
         run: |
           status=0
           # check <job> <result> <expected: true|false>
@@ -1030,11 +1095,14 @@ jobs:
           if [ "$CODE" = true ] && { [ "$FULL" = true ] || [ "$RENDER" = true ]; }; then want_shots=true; fi
           want_full=false
           if [ "$CODE" = true ] && [ "$FULL" = true ]; then want_full=true; fi
+          want_packaging=false
+          if [ "$CODE" = true ] && { [ "$FULL" = true ] || [ "$PACKAGING" = true ]; }; then want_packaging=true; fi
           check linux-build "$BUILD" "$CODE"
           check linux-tests "$TESTS" "$want_full"
           check linux-noeditor "$NOEDITOR" "$want_full"
           check linux-shots "$SHOTS" "$want_shots"
           check linux-screenshots "$MERGE" "$want_shots"
+          check linux-packaging "$PACKAGE" "$want_packaging"
           exit "$status"
 
   # Commits the merged screenshots (linux-screenshots) to the ci-screenshots
@@ -1093,12 +1161,29 @@ jobs:
           BASE_REPO_ID: ${{ github.event.repository.id }}
         run: scripts/ci-publish-screenshots.sh screenshots
 
-  windows:
-    name: Windows (MSVC, lavapipe)
+  # Windows: one build, then (full tier) the GPU suite in three shards.
+  # Unsharded, the GPU step took 894-1776 s on lavapipe + validation
+  # (merge-queue runs 46929344830..46978220423) and hit its 1800 s timeout
+  # as runner speed varies about 2x. windows-build builds once, runs the CPU
+  # tests and the SDK check, and hands engine_tests (with its DLLs, the
+  # cooked shaders and the ctest files) to windows-gpu, whose three jobs only
+  # run their GoogleTest shard: one vcpkg restore and one build per run, as
+  # linux-build feeds the screenshot shards. (A first version built in every
+  # shard; two of three missed vcpkg's cache and rebuilt every dependency.)
+  # The required check `Windows (MSVC, lavapipe)` is the `windows` job, which
+  # needs both.
+  windows-build:
+    name: Windows build + CPU tests (MSVC)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-2022
-    timeout-minutes: 115   # p95 56 min; cold vcpkg measured 57 min
+    timeout-minutes: 100   # p95 56 min with the GPU suite; cold vcpkg measured 57 min
+    # The artifact the GPU shards download, named for the attempt that
+    # uploaded it, or empty when nothing was uploaded. A partial re-run
+    # ("re-run failed jobs") re-runs a shard but not this job, and reads this
+    # output from the attempt that ran it (#446's pattern for linux-game).
+    outputs:
+      tests: ${{ steps.upload-tests.outcome == 'success' && format('windows-gpu-tests-{0}', github.run_attempt) || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1139,6 +1224,7 @@ jobs:
           echo "vcpkg archives: ${VCPKG_ARCHIVES_RESTORED:-0} restored, $n now"
           if [ "$n" -gt "${VCPKG_ARCHIVES_RESTORED:-0}" ]; then echo new=true; else echo new=false; fi >> "$GITHUB_OUTPUT"
 
+      # Shard 1 only: the shards build the same tree, and one save per key.
       - name: Save vcpkg binary cache
         if: always() && steps.vcpkg-new.outputs.new == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1165,29 +1251,36 @@ jobs:
           QUAT_TEST_PROGRESS: 1
         run: ctest --test-dir build/windows-release -R '^engine_tests_cpu$' -V --timeout 900
 
-      # Under the SDK's validation layer (registered by setup-build),
-      # failing on any error-severity message as on Linux. Full tier only
-      # (merge queue, master, ci:full): pull requests run the GPU smoke
-      # subset on Linux's lavapipe.
-      - name: Tests (GPU on lavapipe, validation layer)
-        if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
-        # QUAT_TEST_TIMEOUT: per-test watchdog limit (#361). On master
-        # (job 143028601995) this step's stderr was silent for at most 342 s,
-        # which bounds any single GPU test here; 700 s is over twice that.
-        env:
-          GTEST_BRIEF: 1
-          QUAT_TEST_PROGRESS: 1
-          QUAT_TEST_TIMEOUT: 700
-          QUAT_VALIDATION: 1
-        run: |
-          vulkaninfoSDK --summary
-          ctest --test-dir build/windows-release -R '^engine_tests_gpu$' -V --timeout 1800
-
       # Engine SDK (P8): install into a fresh prefix, then build and test
       # examples/sdk-consumer and the public headers against it alone.
       - name: SDK (install + consumer)
         if: always() && steps.build.outcome == 'success'
         run: ctest --test-dir build/windows-release -L sdk --output-on-failure
+
+      # Full tier: what the GPU shards run, uploaded once the build passed
+      # (also when a CPU or SDK test failed: the GPU results still count).
+      # engine_tests reads the checkout and cooked/ through absolute paths
+      # compiled into it (the shards check out the same commit at the same
+      # workspace path), loads its vcpkg DLLs from its own directory
+      # (applocal) or vcpkg's bin/, and ctest needs the build tree's
+      # CTestTestfile.cmake files. The PDB, if any, lets the watchdog's
+      # thread dump (#361) name functions. Kept three days for re-runs.
+      - name: Upload engine_tests for the GPU shards
+        id: upload-tests
+        if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-gpu-tests-${{ github.run_attempt }}
+          path: |
+            build/windows-release/tests/*.exe
+            build/windows-release/tests/*.dll
+            build/windows-release/tests/*.pdb
+            build/windows-release/vcpkg_installed/x64-windows/bin/*.dll
+            build/windows-release/**/CTestTestfile.cmake
+            cooked/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 1
 
       - name: Upload logs on failure
         if: failure()
@@ -1199,6 +1292,122 @@ jobs:
             build/windows-release/Testing/Temporary/LastTest.log
             build/windows-release/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: ignore
+
+  windows-gpu:
+    name: Windows GPU tests ${{ matrix.shard }}/${{ strategy.job-total }} (lavapipe)
+    needs: [changes, windows-build]
+    # Full tier only (merge queue, master, ci:full): pull requests run the
+    # GPU smoke subset on Linux's lavapipe.
+    # Runs whenever windows-build uploaded the tests, even if one of its CPU
+    # or SDK tests failed; a failed build uploads nothing, and the aggregate
+    # reports the build.
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.code != 'false' &&
+      needs.changes.outputs.full != 'false' && needs.windows-build.outputs.tests != '' }}
+    runs-on: windows-2022
+    timeout-minutes: 45   # setup ~3 min + one shard (1500 s ctest limit)
+    permissions:
+      contents: read
+    strategy:
+      # Every shard runs its tests whatever another shard does.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Vulkan SDK, lavapipe and the validation layer, plus slangc (the
+      # shader compiler and hot-reload tests run it); no vcpkg, no compiler.
+      - name: Set up the test runtime
+        uses: ./.github/actions/setup-build
+        with:
+          toolchain: "false"
+          slang: "true"
+
+      # The name windows-build output (an empty name would download every
+      # artifact of the run).
+      - name: Download engine_tests
+        if: needs.windows-build.outputs.tests != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.windows-build.outputs.tests }}
+          path: .
+
+      # Under the SDK's validation layer (registered by setup-build),
+      # failing on any error-severity message as on Linux. Full tier only
+      # (merge queue, master, ci:full): pull requests run the GPU smoke
+      # subset on Linux's lavapipe.
+      - name: Tests (GPU on lavapipe, validation layer)
+        # QUAT_TEST_TIMEOUT: per-test watchdog limit (#361). On master
+        # (job 143028601995) this step's stderr was silent for at most 342 s,
+        # which bounds any single GPU test here; 700 s is over twice that.
+        # GoogleTest runs every SHARDS-th test of the Gpu* filter from
+        # SHARD - 1; ctest passes the variables through. A shard's whole run
+        # has 1500 s, about 2.5x a third of the slowest unsharded run, and
+        # its duration is logged as a notice. --no-tests=error: a bundle
+        # without the ctest files must fail the shard, not pass it with
+        # nothing run (ctest's default exits 0).
+        env:
+          GTEST_BRIEF: 1
+          QUAT_TEST_PROGRESS: 1
+          QUAT_TEST_TIMEOUT: 700
+          QUAT_VALIDATION: 1
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows\bin;$env:PATH"
+          $env:GTEST_TOTAL_SHARDS = $env:SHARDS
+          $env:GTEST_SHARD_INDEX = [int]$env:SHARD - 1
+          vulkaninfoSDK --summary
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          ctest --test-dir build/windows-release -R '^engine_tests_gpu$' -V --timeout 1500 --no-tests=error
+          $code = $LASTEXITCODE
+          $seconds = [int]$clock.Elapsed.TotalSeconds
+          Write-Output "::notice title=Windows GPU shard ${env:SHARD}/${env:SHARDS}::${seconds} s (ctest exit ${code})"
+          exit $code
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-gpu-logs-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: build/windows-release/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
+
+  # The required check `Windows (MSVC, lavapipe)`, like `linux`: the build
+  # ran and passed when code changed, and every GPU shard did on the full
+  # tier (nothing is needed for a docs-only change).
+  windows:
+    name: Windows (MSVC, lavapipe)
+    needs: [changes, windows-build, windows-gpu]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Check the Windows jobs
+        env:
+          CODE: ${{ needs.changes.outputs.code != 'false' }}
+          FULL: ${{ needs.changes.outputs.full != 'false' }}
+          BUILD: ${{ needs.windows-build.result }}
+          GPU: ${{ needs.windows-gpu.result }}
+        run: |
+          status=0
+          # check <job> <result> <expected: true|false>
+          check() {
+            if [ "$3" = true ]; then
+              if [ "$2" = success ]; then echo "$1: success"
+              else echo "::error title=Windows::$1: $2 (expected to run and pass)"; status=1; fi
+            elif [ "$2" = skipped ] || [ "$2" = success ]; then echo "$1: $2 (not needed for this run)"
+            else echo "::error title=Windows::$1: $2"; status=1; fi
+          }
+          want_gpu=false
+          if [ "$CODE" = true ] && [ "$FULL" = true ]; then want_gpu=true; fi
+          check windows-build "$BUILD" "$CODE"
+          check windows-gpu "$GPU" "$want_gpu"
+          exit "$status"
 
   # On a pull request the macOS job runs only when the PR touches something
   # that builds or behaves differently on macOS (`macos`, scripts/ci-changes.sh)
@@ -1386,6 +1595,27 @@ jobs:
           fi
           ctest --test-dir build/macos-release -R '^engine_tests_gpu$' -V --timeout 900
 
+      # A gate inside the informational suite: the vista exactness contract
+      # (#425). Every vista tile a GpuTileSource delivers equals the CPU
+      # reference: the GPU's where the device is exact, otherwise the CPU's
+      # through the runtime guard (GpuTerrainVistaGuard). This device's base
+      # is still 170 m off (#448), so the tests that drive TerrainVistaSynth
+      # past the guard measure and skip here (MoltenVK only).
+      # --require-gpu: a missing device fails instead of skipping.
+      - name: Tests (GPU on MoltenVK, strict-float kernels, gate)
+        if: always() && steps.build.outcome == 'success' && needs.changes.outputs.full != 'false'
+        env:
+          QUAT_TEST_TIMEOUT: 300
+        run: |
+          prefix="$(brew --prefix molten-vk)"
+          icd=""
+          for f in "$prefix"/etc/vulkan/icd.d/MoltenVK_icd.json "$prefix"/share/vulkan/icd.d/MoltenVK_icd.json; do
+            if [ -f "$f" ]; then icd=$f; break; fi
+          done
+          export VK_ICD_FILENAMES="$icd"
+          tests="$(find build/macos-release -name engine_tests -type f -perm -u+x | head -n1)"
+          "$tests" --require-gpu --gtest_filter='GpuTerrainVista.TilesTrackTheCpuReferenceOnTheSameWorld:GpuTerrainVista.GpuTileMeetsACpuNeighbourAtTheSeam:GpuTerrainVista.CpuTwinKernelsLoadWithoutContraction:GpuTerrainVistaGuard.*'
+
       # The GPU suites again on MoltenVK release builds other than
       # Homebrew's: every tag scripts/fetch-moltenvk-release.sh pins (by
       # SHA-256: the newest release, which Homebrew can lag, and 1.4.1, the
@@ -1552,7 +1782,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash ../../scripts/ci-sccache-stats.sh
 
-      # Every crate in Cargo.lock declares an accepted licence; release
-      # archives ship quat-mcp with its crates' licence texts.
+      # Every crate in Cargo.lock declares an accepted licence, and every
+      # crate a release target ships has a licence text (its own file or
+      # packaging/licenses/spdx/): release archives ship quat-mcp with its
+      # crates' licence texts. The check reads the crates' sources, for
+      # every target: fetch them first.
       - name: Licences
-        run: python3 -I ../../scripts/rust-notices.py check Cargo.toml
+        run: |
+          cargo fetch --locked --quiet
+          python3 -I ../../scripts/rust-notices.py check Cargo.toml

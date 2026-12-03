@@ -75,6 +75,17 @@ float4 surface_color(PbrMaterialParams m, float2 uv, float lod) {
     return c;
 }
 
+// Faces and edges lying exactly on voxel boundaries (lattice-aligned
+// geometry): the closed-box overlap test gave them the voxels on both sides,
+// so every aligned edge of an opening grew into it by a voxel (gi-room's
+// skylight lost a third of its area at 0.5 m voxels, #413). The test box
+// shrinks by this fraction of a voxel on every side, so a mere touch along
+// a boundary (zero area) no longer counts, and triangles move twice it
+// against their normal (compute_main), so a face coplanar with a voxel face
+// lands in the voxel behind it alone. Faces through a voxel's interior keep
+// it: the effect is 1/1000 of a voxel.
+static const float VOXEL_BOUNDARY_EPS = 1e-3;
+
 static const uint GROUP = 64;
 
 // The group's triangles (world space) and their column ranges.
@@ -123,7 +134,9 @@ void voxelize_column(VoxelSceneConstants v, PbrMaterialParams m, uint t, uint lo
     if (dlo > dhi) return;
 
     TriangleBoxTest test;
-    test.setup(p0, p1, p2, float3(vs, vs, vs));
+    // Shrunk by VOXEL_BOUNDARY_EPS on every side (boundary contacts).
+    float eps = VOXEL_BOUNDARY_EPS * vs;
+    test.setup(p0, p1, p2, float3(vs - 2.0 * eps, vs - 2.0 * eps, vs - 2.0 * eps));
     float3 e0 = p1 - p0;
     float3 e1 = p2 - p0;
     float d00 = dot(e0, e0);
@@ -141,7 +154,7 @@ void voxelize_column(VoxelSceneConstants v, PbrMaterialParams m, uint t, uint lo
         cell[w] = cw;
         cell[d] = cd;
         float3 corner = lo + float3(cell) * vs;
-        if (!test.overlaps(corner)) continue;
+        if (!test.overlaps(corner + eps)) continue;
         // The voxel centre projected onto the triangle (clamped).
         float3 q = corner + 0.5 * vs - p0;
         float d20 = dot(q, e0);
@@ -160,9 +173,21 @@ void voxelize_column(VoxelSceneConstants v, PbrMaterialParams m, uint t, uint lo
         // The surface point standing for this voxel: the projection of its
         // centre onto the triangle (barycentrics clamped above).
         float3 surface = p0 + e0 * bv + e1 * bw;
+        float3 offset = (surface - corner) * v.voxel.y;
+        // The part of the triangle in this voxel bounds its surface box
+        // (the sample point alone when the conservative test let through a
+        // triangle that only touches the voxel).
+        float3 bmin;
+        float3 bmax;
+        float3 box_lo = offset;
+        float3 box_hi = offset;
+        if (triangle_bounds_in_box(p0, p1, p2, corner, corner + vs, bmin, bmax)) {
+            box_lo = (bmin - corner) * v.voxel.y;
+            box_hi = (bmax - corner) * v.voxel.y;
+        }
         voxel_accumulate(g_accum, v, cell, col.rgb * diffuse,
-                         two_sided ? float3(0.0, 0.0, 0.0) : n, m.emissive_factor.xyz,
-                         (surface - corner) * v.voxel.y);
+                         two_sided ? float3(0.0, 0.0, 0.0) : n, m.emissive_factor.xyz, offset,
+                         saturate(box_lo), saturate(box_hi));
     }
 }
 
@@ -183,6 +208,16 @@ void compute_main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         float3 p2 = inst.world_position(c.position()).xyz;
         float3 nn = cross(p1 - p0, p2 - p0);
         float area2 = length(nn);
+        // Faces on voxel boundaries: see VOXEL_BOUNDARY_EPS. A surface bounds
+        // the solid behind it, so it moves 2 eps against its normal: a face
+        // coplanar with a voxel face then lies inside the voxel behind it,
+        // which the shrunk test box still sees.
+        if (area2 > 1e-12) {
+            float3 nudge = nn * (2.0 * VOXEL_BOUNDARY_EPS * v.voxel.x / area2);
+            p0 -= nudge;
+            p1 -= nudge;
+            p2 -= nudge;
+        }
         float3 lo = voxel_min_corner(v);
         // Clipped to the region this voxelisation rebuilds; clamped in
         // float first (one voxel beyond each side) so a far triangle's
