@@ -9,7 +9,7 @@ Fails when any workflow:
 - has a trigger that runs with secrets on behalf of other people's events
   (pull_request_target, workflow_run, issue_comment, repository_dispatch);
 - references a MODAL_* secret anywhere but the `env:` of the one step with
-  `id: modal` in ci.yml's `modal-gpu` job, passes all secrets on
+  `id: modal` in each of ci.yml's MODAL_JOBS (`modal-gpu`, `modal-screenshots`), passes all secrets on
   (`secrets: inherit`, `toJSON(secrets)`, `secrets[...]`), or names a secret
   in that env under another variable name;
 - lets that job or step run on anything but the merge queue, master pushes
@@ -42,6 +42,9 @@ def _events_only(cond: str) -> bool:
     return TRUSTED_EVENTS in flat and "pull_request" not in flat
 JOB = "modal-gpu"
 STEP_ID = "modal"
+# Every job that may hold the secrets, each in its one `id: modal` step:
+# the GPU tests and (S11.5 phase B) the screenshots and their admission.
+MODAL_JOBS = ("modal-gpu", "modal-admission", "modal-screenshots")
 ALLOWED_ENV = {
     "MODAL_TOKEN_ID": "${{ secrets.MODAL_TOKEN_ID }}",
     "MODAL_TOKEN_SECRET": "${{ secrets.MODAL_TOKEN_SECRET }}",
@@ -83,18 +86,20 @@ def check_workflow(name: str, text: str) -> list[str]:
     # Secrets: where MODAL_* (or every secret) may appear.
     allowed_lines: set[int] = set()
     if name == "ci.yml":
-        allowed_lines = _modal_job_checks(lines, errors, name)
+        for job in MODAL_JOBS:
+            allowed_lines |= _modal_job_checks(lines, errors, name, job)
     for i, line in enumerate(lines):
         code = _strip_comment(line)
         if _ALL_SECRETS.search(code):
             errors.append(f"{name}:{i + 1}: passes secrets on wholesale: {code.strip()}")
         if _MODAL_SECRET.search(code) and i not in allowed_lines:
             errors.append(f"{name}:{i + 1}: MODAL_* secret outside the `{STEP_ID}` step's env "
-                          f"in job `{JOB}`")
+                          f"in jobs {', '.join(MODAL_JOBS)}")
     return errors
 
 
-def _modal_job_checks(lines: list[str], errors: list[str], name: str) -> set[int]:
+def _modal_job_checks(lines: list[str], errors: list[str], name: str,
+                      JOB: str = JOB) -> set[int]:  # noqa: N803  (the module constant's name)
     """Checks the modal-gpu job and returns the lines allowed to name the
     secrets (its `id: modal` step's env entries)."""
     start = next((i for i, x in enumerate(lines) if re.match(rf"^  {re.escape(JOB)}:\s*$", x)),
@@ -259,6 +264,24 @@ def _self_test() -> int:
            "permissions")
     expect("no modal step", GOOD.replace(f"        id: {STEP_ID}\n", "        id: other\n"),
            "no step with")
+    def modal_job(job: str, cond: str) -> str:
+        return (f"  {job}:\n    if: ${{{{ !cancelled() && ({cond}) }}}}\n"
+                "    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n"
+                "    steps:\n      - name: Render\n        id: modal\n"
+                f"        if: ${{{{ {cond} }}}}\n"
+                "        env:\n          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}\n"
+                "          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}\n"
+                "        run: python3 tools/modal/ci_screenshots.py\n")
+    expect("a second Modal job, held to the same rules",
+           GOOD + modal_job("modal-screenshots", TRUSTED_EVENTS), None)
+    expect("the second job also on pull requests",
+           GOOD + modal_job("modal-screenshots",
+                            TRUSTED_EVENTS + " || github.event_name == 'pull_request'"),
+           "job `modal-screenshots` must run only")
+    expect("the admission job, held to the same rules",
+           GOOD + modal_job("modal-admission", "true"), "job `modal-admission` must run only")
+    expect("a third, unlisted job may not hold the secrets",
+           GOOD + modal_job("modal-other", TRUSTED_EVENTS), "outside")
 
     if failures:
         for f in failures:

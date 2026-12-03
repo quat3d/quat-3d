@@ -9,7 +9,9 @@
 #    (LOOKS_VENV, default $RUNNER_TEMP/looks-venv or .venv-looks) unless
 #    its python already imports them.
 # 2. Runs tests/scripts/look_targets_test.py with the packages required.
-# 3. Fetches each target's reference from the ci-screenshots branch: with
+# 3. Reads the run's renderer from OUT_DIR/renderer.txt (lavapipe when
+#    absent) and fetches each of that renderer's targets' references from the
+#    ci-screenshots branch: with
 #    REFS_REV set (a local clone, e.g. origin/ci-screenshots) through git;
 #    otherwise through the GitHub contents API (gh, GH_TOKEN,
 #    GITHUB_REPOSITORY), the store path first, then the run's own copy.
@@ -42,6 +44,13 @@ phase "packages ready"
 QUAT_LOOKS_REQUIRE_DEPS=1 "$PY" "$ROOT/tests/scripts/look_targets_test.py" 2>&1 | tail -n 3
 phase "tests passed"
 
+# The run's renderer (scripts/renderer_id.py, written by ci-screenshots.sh and
+# the shard merge): only its targets (tests/looks/<renderer>/, lavapipe's in
+# tests/looks/) are fetched and checked. Older outputs without the file were
+# all lavapipe's.
+renderer="$(cat "$OUT/renderer.txt" 2>/dev/null || echo lavapipe)"
+echo "ci-look-targets: renderer $renderer"
+
 refs_args=()
 if [ -n "${REFS_REV:-}" ]; then
   refs_args=(--refs-rev "$REFS_REV")
@@ -71,12 +80,13 @@ else
     echo "ci-look-targets: reference not on ci-screenshots: $1 or $2" >&2
   }
   export -f fetch
-  "$PY" "$ROOT/scripts/look_targets.py" refs | xargs -r -P 8 -n 2 bash -c 'fetch "$1" "$2"' _
+  "$PY" "$ROOT/scripts/look_targets.py" refs --renderer "$renderer" | xargs -r -P 8 -n 2 bash -c 'fetch "$1" "$2"' _
   refs_args=(--refs "$REFS")
   phase "references fetched"
 fi
 
-"$PY" "$ROOT/scripts/look_targets.py" check --images "$OUT" --results "$OUT/results.tsv" \
+"$PY" "$ROOT/scripts/look_targets.py" check --renderer "$renderer" --images "$OUT" \
+  --results "$OUT/results.tsv" \
   --report "$OUT/looks.md" --tsv "$OUT/looks.tsv" --summary "$OUT/looks-summary.tsv" \
   "${refs_args[@]}"
 phase "targets checked"

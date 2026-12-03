@@ -6,6 +6,8 @@
 #   runs/<key>/<short-sha>/<scene>.png   key = pr-<number> or the branch name
 #   runs/<key>/<short-sha>/entry.md      this run's section of the index
 #   runs/<key>/<short-sha>/looks.md      its look-target report (when checked)
+#   runs/<key>/<short-sha>/renderer.txt  the renderer that drew it (lavapipe,
+#                                        nvidia-l4, ...; scripts/renderer_id.py)
 #   runs/<key>/<short-sha>/incomplete.txt  present when scenes of the table
 #                                        have no result (a stopped shard):
 #                                        diffs should skip the run (#440)
@@ -81,6 +83,10 @@ epoch="$(date -u +%s.%N)"
 
 shopt -s nullglob
 pngs=("$OUT"/*.png)
+# Which renderer drew them (renderer.txt, scripts/renderer_id.py): recorded
+# with the run, so a comparison of two runs (compare_png_sets.py) or a bless
+# (look_targets.py --renderer) can tell a lavapipe run from a GPU one.
+renderer="$(cat "$OUT/renderer.txt" 2>/dev/null || echo lavapipe)"
 shopt -u nullglob
 
 # What this run rendered against the whole scene table (#440): a cancelled
@@ -113,7 +119,7 @@ entry="$(mktemp)"
 {
   echo "## $key @ \`$short\` — $when"
   echo
-  echo "[CI run]($run_url) · ref \`$ref\` · commit [\`$short\`]($SERVER/$GITHUB_REPOSITORY/commit/$sha)"
+  echo "[CI run]($run_url) · ref \`$ref\` · commit [\`$short\`]($SERVER/$GITHUB_REPOSITORY/commit/$sha) · renderer \`$renderer\`"
   echo
   # Rows without an image, named up front: a dropped row is easy to miss in
   # the table and reads like "no change" (#355). time-of-day-order is a check
@@ -202,7 +208,7 @@ apply_run() {
   rm -f "$work/$run_dir"/*.png
   for p in "${pngs[@]}"; do cp "$p" "$work/$run_dir/"; done
   cp "$entry" "$work/$run_dir/entry.md"
-  for f in looks.md looks.tsv; do
+  for f in looks.md looks.tsv renderer.txt; do
     if [ -f "$OUT/$f" ]; then cp "$OUT/$f" "$work/$run_dir/"; fi
   done
   # A partial run says so in a file of its own, for tools that pick the
@@ -239,7 +245,8 @@ apply_run() {
     echo "# CI screenshots"
     echo
     echo "Rendered by the Linux screenshot jobs of \`.github/workflows/ci.yml\` (lavapipe under"
-    echo "Xvfb, \`scripts/ci-screenshots.sh\`) for pushes and same-repository pull"
+    echo "Xvfb, or a Modal GPU headless; each entry names its renderer;"
+    echo "\`scripts/ci-screenshots.sh\`) for pushes and same-repository pull"
     echo "requests, and committed here by \`scripts/ci-publish-screenshots.sh\`."
     echo "Newest first. Images live under \`runs/<pr-N or branch>/<commit>/\`."
     echo

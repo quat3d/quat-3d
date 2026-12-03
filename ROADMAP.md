@@ -116,10 +116,11 @@ chain on separate workers; it does not reorder it.
        GPU instead of GitHub's CPU runners.** Phase A: the GPU test suite
        on a Modal L4 in CI now. Phase B: the screenshot suite once S11.3
        lands, with GPU-blessed references (the owner approves the re-bless).
-       It runs on PRs from this repo (never forks), the merge queue and
-       master, with the token in Actions secrets. The cost guard enforces a
-       daily cap ($0.80) and falls back to lavapipe, so budget never blocks
-       a merge.
+       **Owner's allocation (2026-12-02): the merge queue, master pushes and
+       manual runs only; pull requests keep lavapipe** and start no Modal
+       job. The token is in Actions secrets. The cost guard (lease admission
+       over Modal's app list, a token bucket refilling ≈ $0.83/day, the $25
+       monthly cap) falls back to lavapipe, so budget never blocks a merge.
     3. Lavapipe screenshots drop to a small sanity subset on PRs.
   - [ ] **S11.4 — Synchronisation validation in CI.** Run the GPU tests with
     the validation layer's synchronization validation on lavapipe, so

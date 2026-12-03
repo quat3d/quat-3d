@@ -258,6 +258,23 @@ if(Python3_Interpreter_FOUND)
     # include directories, so a path the target can't resolve fails (#241).
     add_test(NAME check_compile_include_paths
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_compile_test.py)
+    # CI's Modal screenshot job: path=modal or the lavapipe fallback for each
+    # outcome (L4 ok, budget or pacing cap, Modal error, failed scene).
+    add_test(NAME modal_ci_screenshots
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/modal_ci_screenshots_test.py)
+    # Which screenshot jobs run per MODAL_SCREENSHOTS setting and Modal
+    # outcome: ci.yml's real conditions (S11.5 phase B).
+    add_test(NAME ci_modal_screenshots_flow
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci_modal_screenshots_flow_test.py)
+    # Without PyYAML the test can't read ci.yml: reported as skipped.
+    set_tests_properties(ci_modal_screenshots_flow PROPERTIES SKIP_RETURN_CODE 77)
+    # GPU vs lavapipe screenshot sets, scene by scene (S11.5 phase B).
+    # Which renderer drew a screenshot set (look targets and publishing are
+    # per renderer: tests/looks/<renderer>/).
+    add_test(NAME renderer_id_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/renderer_id.py --self-test)
+    add_test(NAME compare_png_sets_self_test
+        COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/compare_png_sets.py --self-test)
     # ci.yml's Windows jobs: the GPU suite's shards, the required check
     # names and the aggregate job that needs every shard.
     add_test(NAME ci_windows_shards

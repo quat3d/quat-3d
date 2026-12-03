@@ -8,6 +8,11 @@ Target files are validated strictly (`scripts/look_target_schema.py`): an
 unknown field, a wrong type or an impossible band fails with the scene, the
 field and the reason.
 
+These files are **lavapipe's** targets. Another renderer's live in a
+subdirectory named after it (`nvidia-l4/<scene>.json`, `scripts/renderer_id.py`),
+in the same format; a run is checked only against its own renderer's
+(`renderer.txt`; docs/DEVELOPMENT.md, "Look targets").
+
 All measurements are on the 8-bit sRGB PNG CI publishes (the frame halved
 when it is 1280 px or wider), the same image a reference is blessed from.
 
