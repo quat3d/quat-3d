@@ -190,12 +190,14 @@ void WorldRuntime::init(const engine::rhi::Device& device, engine::rhi::GpuAlloc
                        project_root, k_frames_in_flight);
     precipitation_.emplace(device, allocator, pipeline_cache, shader_dir, k_frames_in_flight);
 
-    net_ = engine::net::NetSession::from_environment(scene.registry());
-
     // QUAT_TERRAIN=1: drop a procedural terrain tile under the showcase scene
     // (sunken so its mid heights sit near the platform) — exercises the full
     // async generate -> upload -> chunked LOD draw path without the editor.
     add_env_terrain(scene);
+}
+
+void WorldRuntime::start_network(engine::scene::Scene& scene) {
+    net_ = engine::net::NetSession::from_environment(scene.registry());
 }
 
 void WorldRuntime::init_audio(const std::filesystem::path& asset_root) {

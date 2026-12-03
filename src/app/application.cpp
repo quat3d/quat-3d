@@ -408,6 +408,7 @@ bool Application::init_subsystems() {
                   .game = config_.game ? &*config_.game : nullptr,
                   .build_job = &build_job_});
 #endif
+    world_.start_network(scene_); // last: see WorldRuntime::start_network
     return true;
 }
 
