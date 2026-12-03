@@ -518,6 +518,8 @@ TEST_F(BodyCommands, ATransformUpdateTeleportsBodiesAndCharacters) {
 // along too (#305 review): world.place_on_ground and scene.set_parent
 // {keep_world: false}.
 TEST_F(BodyCommands, PlacingAndReparentingTeleportBodies) {
+    // Placement queries the running world, as in play; the crate's own body
+    // is filtered out of the ray.
     services.physics_world = [this]() -> const PhysicsWorld* { return physics ? &*physics : nullptr; };
     register_commands();
     spawn("Floor", {{"transform", {{"position", {0, -1, 0}}}},
