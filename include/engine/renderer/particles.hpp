@@ -164,8 +164,14 @@ struct ParticleGpu {
     float         spin = 0.0F;     // radians / s
     float         size = 1.0F;     // start width, m
     std::uint32_t random = 0;      // per-particle random bits (flipbook phase, tint)
+    // A lit particle's ambient light (the radiance cache's mean radiance at
+    // its centre, or the frame's ambient), written by the simulation each
+    // frame; 0 at spawn. 64 bytes on purpose: see Particle in
+    // lib/particle_common.slang.
+    glm::vec3     ambient{0.0F};
+    float         ambient_pad = 0.0F;
 };
-static_assert(sizeof(ParticleGpu) == 48, "must match particle_common.slang Particle");
+static_assert(sizeof(ParticleGpu) == 64, "must match particle_common.slang Particle");
 
 // EmitterGpu::config.y bits.
 inline constexpr std::uint32_t particle_flag_local = 1U << 0;
