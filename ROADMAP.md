@@ -552,6 +552,18 @@ JSON-RPC over loopback TCP to the engine.
     estimate for ray hits beyond every cascade level's probes (their bounce
     is the open sky today). Real-GPU timings (desktop, Apple silicon) and
     any budget work they call for.
+    - [ ] **R15.2.1 GI for the forward passes.** Transparents, the ocean and
+      precipitation read the cache's irradiance and normalise their
+      environment specular through one shared lookup (`lib/gi_lookup.slang`);
+      froxel fog and lit particles read each probe's mean radiance (L0,
+      `blend_ambient`), interpolated between the lattice probes and weighted
+      by DDGI's Chebyshev visibility from the point (so probes beyond a wall
+      do not light the medium).
+    - [ ] **R15.2.2 Toroidal voxel scrolling** (#344), terrain tiles
+      re-voxelised by footprint, instances culled to the rebuilt region.
+    - [ ] **R15.2.3 Lighting at ray hits:** terrain albedo from the material
+      layers, cloud shadows on the sun, sky visibility beyond the probes.
+    - [ ] **R15.2.4 Real-GPU timings** and the budget work they call for.
 - [ ] **R16 — Water.** FFT ocean (JONSWAP) with single-layer water shading and
   Jolt buoyancy from a deterministic CPU height reference; later heightfield /
   shallow-water local sims and rivers from R10.2 erosion flow. *(medium)*
