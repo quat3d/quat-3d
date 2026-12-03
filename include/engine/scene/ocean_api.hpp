@@ -35,6 +35,13 @@ class Scene;
 [[nodiscard]] std::expected<nlohmann::json, core::Error> ocean_heights(Scene& scene,
                                                                        const nlohmann::json& params);
 
+// ocean.velocity (R16.3): the same points as ocean.height -> {velocity:
+// [x, y, z]} or {velocities: [...]}: the water's orbital velocity (m/s) at
+// the surface there, from the CPU reference wave-relative buoyancy drags
+// through, at the current wave time.
+[[nodiscard]] std::expected<nlohmann::json, core::Error> ocean_velocities(Scene& scene,
+                                                                          const nlohmann::json& params);
+
 // ocean.buoyancy: what the water did to `e`'s Buoyancy body at the last
 // physics tick (R16.2): `simulated` (false until a tick floated it), `step`,
 // `hull` {triangles, vertices, volume_m3, area_m2, length_m},

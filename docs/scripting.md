@@ -477,7 +477,8 @@ clipped at the waves every physics tick (R16.2).
 | `ocean.get()` | The ocean's fields plus `in_scene`, `sea_level`, `time_s`, `effective_wind_speed`, `significant_height_m`, `peak_period_s`. |
 | `ocean.set{...}` | Merge ocean fields (creating the ocean if needed), e.g. `{wind_from_weather = false, wind_speed = 15, sea_level = -1}`. Bad fields raise an error and change nothing. Returns `ocean.get()`. |
 | `ocean.height(x, z)` | The water surface's world y there, from the CPU wave model buoyancy uses. |
-| `ocean.buoyancy(entity)` | What the water did to the entity's `buoyancy` body at the last physics tick (R16.2): `simulated`, `submerged_fraction`, `submerged_volume_m3`, `wetted_area_m2`, `centre_of_buoyancy`, `force`, `torque`, `hydrostatic_force`, `drag_force`, `hull`. Raises an error without a `buoyancy` component. |
+| `ocean.velocity(x, z)` | The water's orbital velocity there, a vec3 in m/s (R16.3): what wave-relative buoyancy drags through. |
+| `ocean.buoyancy(entity)` | What the water did to the entity's `buoyancy` body at the last physics tick (R16.2): `simulated`, `submerged_fraction`, `submerged_volume_m3`, `wetted_area_m2`, `centre_of_buoyancy`, `force`, `torque`, `hydrostatic_force`, `drag_force`, `slamming_force`, `water_velocity`, `added_mass_kg`, `hull`. Raises an error without a `buoyancy` component. |
 
 ```lua
 -- Keep a buoy on the water.

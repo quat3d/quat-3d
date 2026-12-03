@@ -1,6 +1,7 @@
 // ocean.get / ocean.set / ocean.height (ROADMAP R16.1), ocean.buoyancy
 // (R16.2).
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -131,6 +132,29 @@ TEST_F(OceanCommands, BuoyancyReportsTheHullAndItsForces) {
     EXPECT_TRUE(contains(err("ocean.buoyancy", {{"entity", "Lamp"}}, code::invalid_params), "no buoyancy"));
     EXPECT_TRUE(contains(err("ocean.buoyancy", Json::object(), code::invalid_params), "entity"));
     EXPECT_TRUE(contains(err("ocean.buoyancy", {{"entity", "Crate"}, {"tick", 1}}, code::invalid_params), "tick"));
+}
+
+// R16.3: the waves' orbital velocity, for the same points as ocean.height.
+TEST_F(OceanCommands, VelocitySamplesTheReference) {
+    EXPECT_TRUE(contains(err("ocean.velocity", {{"x", 0}, {"z", 0}}, code::invalid_params), "no ocean"));
+    (void)ok("ocean.set", {{"amplitude", 0.0}, {"resolution", 64}, {"cascade_m", {200.0, 40.0, 8.0}}});
+    // Calm water stands still.
+    EXPECT_EQ(ok("ocean.velocity", {{"x", 10.0}, {"z", -4.0}})["velocity"], Json::array({0.0, 0.0, 0.0}));
+    (void)ok("ocean.set", {{"amplitude", 1.0}, {"wind_from_weather", false}, {"wind_speed", 12.0}});
+    const Json many = ok("ocean.velocity", {{"points", {{0.0, 0.0}, {25.0, 7.0}, {-90.0, 40.0}}}});
+    ASSERT_EQ(many["velocities"].size(), 3U);
+    const Json one = ok("ocean.velocity", {{"x", 25.0}, {"z", 7.0}});
+    ASSERT_EQ(one["velocity"].size(), 3U);
+    EXPECT_EQ(many["velocities"][1], one["velocity"]);
+    // Waves move the water: somewhere among a few points it is not still.
+    double speed = 0.0;
+    for (const Json& v : many["velocities"]) {
+        speed = std::max(speed, std::hypot(v[0].get<double>(), v[1].get<double>(), v[2].get<double>()));
+    }
+    EXPECT_GT(speed, 0.01);
+    EXPECT_TRUE(contains(err("ocean.velocity", {{"x", 1.0}}, code::invalid_params), "both"));
+    EXPECT_EQ(err("ocean.velocity", Json{{"points", {{1e30, 0.0}}}}, code::invalid_params),
+              "points[0]: x: expected a number in [-1000000, 1000000]");
 }
 
 } // namespace

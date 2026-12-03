@@ -107,29 +107,59 @@ std::expected<void, core::Error> set_ocean(Scene& scene, const Json& params) {
     return {};
 }
 
-std::expected<Json, core::Error> ocean_heights(Scene& scene, const Json& params) {
-    entt::registry& r = scene.registry();
+namespace {
+
+// The points of an ocean.height / ocean.velocity request: {x, z} (single)
+// or {points: [[x, z], ...]} (at most k_max_points), each within +-1e6 m.
+struct OceanPoints {
+    std::vector<glm::vec2> points;
+    bool                   single = false;
+};
+
+std::expected<OceanPoints, core::Error> ocean_points(entt::registry& r, const Json& params) {
     core::JsonFields f(params, "");
     float x = 0.0F;
     float z = 0.0F;
-    const bool single = f.has("x") || f.has("z");
+    OceanPoints out;
+    out.single = f.has("x") || f.has("z");
     f.number("x", x, -1.0e6F, 1.0e6F);
     f.number("z", z, -1.0e6F, 1.0e6F);
-    std::vector<glm::vec2> points;
-    f.vec2_list("points", points, k_max_points, -1.0e6F, 1.0e6F, "x", "z");
+    f.vec2_list("points", out.points, k_max_points, -1.0e6F, 1.0e6F, "x", "z");
     if (auto ok = f.finish(); !ok) return std::unexpected(ok.error());
     const auto pts = params.find("points");
     const bool many = pts != params.end() && !pts->is_null(); // null == absent
-    if (single == many) return fail("give either x and z, or points");
-    if (single && (!params.contains("x") || !params.contains("z"))) return fail("give both x and z");
+    if (out.single == many) return fail("give either x and z, or points");
+    if (out.single && (!params.contains("x") || !params.contains("z"))) return fail("give both x and z");
     const entt::entity e = find_ocean(r);
     if (e == entt::null) return fail("the scene has no ocean (add one with ocean.set)");
     if (!r.get<Ocean>(e).enabled) return fail("the ocean is disabled");
-    if (single) points.emplace_back(x, z);
-    const std::optional<std::vector<float>> h = ocean_heights_at(r, points);
+    if (out.single) out.points.emplace_back(x, z);
+    return out;
+}
+
+} // namespace
+
+std::expected<Json, core::Error> ocean_heights(Scene& scene, const Json& params) {
+    entt::registry& r = scene.registry();
+    auto req = ocean_points(r, params);
+    if (!req) return std::unexpected(req.error());
+    const std::optional<std::vector<float>> h = ocean_heights_at(r, req->points);
     if (!h) return fail("the ocean's cascade layout is invalid");
-    if (single) return Json{{"height", h->front()}};
+    if (req->single) return Json{{"height", h->front()}};
     return Json{{"heights", *h}};
+}
+
+std::expected<Json, core::Error> ocean_velocities(Scene& scene, const Json& params) {
+    entt::registry& r = scene.registry();
+    auto req = ocean_points(r, params);
+    if (!req) return std::unexpected(req.error());
+    const std::optional<std::vector<glm::vec3>> u = ocean_velocities_at(r, req->points);
+    if (!u) return fail("the ocean's cascade layout is invalid");
+    const auto vec = [](const glm::vec3& v) { return Json::array({v.x, v.y, v.z}); };
+    if (req->single) return Json{{"velocity", vec(u->front())}};
+    Json list = Json::array();
+    for (const glm::vec3& v : *u) list.push_back(vec(v));
+    return Json{{"velocities", std::move(list)}};
 }
 
 std::expected<Json, core::Error> buoyancy_report(const entt::registry& r, entt::entity e) {
