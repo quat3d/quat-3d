@@ -47,6 +47,7 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/core/error.hpp"
+#include "engine/core/generation.hpp"
 #include "engine/renderer/mesh_pass.hpp"
 #include "engine/renderer/pick_pass.hpp"
 #include "engine/renderer/shadow_pass.hpp"
@@ -269,6 +270,9 @@ private:
         rhi::ImageView        paint_view;
         rhi::DescriptorBuffer descriptor;
         std::uint32_t         resolution = 0;
+        // A new one for every tile built (a replaced tile is a new tile):
+        // TerrainHeightTile::revision.
+        std::uint64_t         revision = core::next_generation();
         float                 tile_size_m = 0.0F;
         float                 min_height = 0.0F;
         float                 max_height = 0.0F;

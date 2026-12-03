@@ -76,15 +76,40 @@ std::expected<std::unique_ptr<r::VoxelTracer>, Error> make_tracer(quat::test::Gp
     return r::VoxelTracer::create(g.device, g.allocator, g.cache, g.shader_dir, 1);
 }
 
-// The resolved albedo and surface volumes (every level), as bytes.
-std::expected<std::vector<std::byte>, Error> volumes(quat::test::GpuContext& g,
-                                                        const r::VoxelTracer& tracer) {
-    std::vector<std::byte> out;
-    for (const rhi::GpuImage* image : {tracer.albedo_volume(), tracer.position_volume()}) {
-        if (image == nullptr) return std::unexpected(Error{"no voxel volume"});
-        auto bytes = quat::test::read_image_bytes(g, image->handle(), image->extent(), 4);
+// The four resolved volumes (every level), as bytes: albedo (its first
+// `albedo` bytes, whose alpha says solid), surface position, normal and
+// emission (#501: all of them go through the same clip ownership).
+struct VolumeBytes {
+    std::vector<std::byte> bytes;
+    std::size_t            albedo = 0;
+    std::size_t            emissive = 0; // emission texels that are not black
+    [[nodiscard]] bool operator==(const VolumeBytes&) const = default;
+};
+
+std::expected<VolumeBytes, Error> volumes(quat::test::GpuContext& g, const r::VoxelTracer& tracer) {
+    struct Source {
+        const rhi::GpuImage* image;
+        std::uint32_t        texel_bytes;
+    };
+    VolumeBytes out;
+    const std::array<Source, 4> sources{{{tracer.albedo_volume(), 4},
+                                         {tracer.position_volume(), 4},
+                                         {tracer.normal_volume(), 4},
+                                         {tracer.emission_volume(), 8}}};
+    for (const Source& src : sources) {
+        if (src.image == nullptr) return std::unexpected(Error{"no voxel volume"});
+        auto bytes = quat::test::read_image_bytes(g, src.image->handle(), src.image->extent(),
+                                                  src.texel_bytes);
         if (!bytes) return std::unexpected(bytes.error());
-        out.insert(out.end(), bytes->begin(), bytes->end());
+        if (out.albedo == 0) out.albedo = bytes->size();
+        if (src.texel_bytes == 8) { // emission: RGBA16F, 8 bytes a texel
+            for (std::size_t i = 0; i + 7 < bytes->size(); i += 8) {
+                bool lit = false;
+                for (std::size_t k = 0; k < 6; ++k) lit = lit || (*bytes)[i + k] != std::byte{0};
+                out.emissive += lit ? 1 : 0;
+            }
+        }
+        out.bytes.insert(out.bytes.end(), bytes->begin(), bytes->end());
     }
     return out;
 }
@@ -97,10 +122,17 @@ std::expected<std::vector<std::byte>, Error> volumes(quat::test::GpuContext& g,
 struct ScrollScene {
     Scene                          scene;
     asset::MeshAsset               cube;
+    // One cube of the grid glows (#501): emission goes through the same
+    // clip ownership as albedo, and a walk that never voxelised any would
+    // compare an all-zero volume.
+    asset::MaterialAsset           glow;
+    static constexpr std::size_t   k_glowing_cube = 78; // x 6, z 6: by the origin, in every level
     std::vector<glm::mat4>         cubes;
     [[nodiscard]] std::vector<r::DrawItem> items() const {
         std::vector<r::DrawItem> out = scene.draws();
-        for (const glm::mat4& m : cubes) out.push_back({&cube, &scene.materials[1], m});
+        for (std::size_t i = 0; i < cubes.size(); ++i) {
+            out.push_back({&cube, i == k_glowing_cube ? &glow : &scene.materials[1], cubes[i]});
+        }
         return out;
     }
 };
@@ -119,6 +151,14 @@ std::expected<ScrollScene, Error> make_scroll_scene(quat::test::GpuContext& g) {
     auto cube = occ::upload_box(g, {-0.5F, -0.5F, -0.5F}, {0.5F, 0.5F, 0.5F});
     if (!cube) return std::unexpected(cube.error());
     s.cube = std::move(*cube);
+    asset::PbrMaterialParams glowing;
+    glowing.base_color_factor = {0.8F, 0.2F, 0.1F, 1.0F};
+    glowing.metallic_factor = 0.0F;
+    glowing.roughness_factor = 1.0F;
+    glowing.emissive_factor = {3.0F, 1.5F, 0.5F, 0.0F};
+    auto glow = asset::upload_material(glowing, asset::MaterialTextures{}, g.allocator, g.transfer);
+    if (!glow) return std::unexpected(glow.error());
+    s.glow = std::move(*glow);
     for (int z = 0; z < 12; ++z) {
         for (int x = 0; x < 12; ++x) {
             const float h = 1.0F + static_cast<float>((x * 7 + z * 3) % 5);
@@ -180,21 +220,24 @@ TEST(GpuGiVoxelScroll, AScrollRevoxelisesOnlyTheSlabsThatEntered) {
     for (int l = 0; l < cascade->count; ++l) EXPECT_TRUE((*tracer)->last_regions(l).empty());
 }
 
-// Texels (4 bytes each) in which two read-backs differ, and texels solid in
-// the second.
+// 4-byte words in which two read-backs differ, and texels solid in the
+// second.
 struct Comparison {
     std::size_t differ = 0;
     std::size_t solid = 0;
 };
 
-Comparison compare(const std::vector<std::byte>& a, const std::vector<std::byte>& b) {
+Comparison compare(const VolumeBytes& va, const VolumeBytes& vb) {
+    const std::vector<std::byte>& a = va.bytes;
+    const std::vector<std::byte>& b = vb.bytes;
     Comparison c;
     for (std::size_t i = 0; i + 3 < std::min(a.size(), b.size()); i += 4) {
         c.differ += (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] ||
                      a[i + 3] != b[i + 3])
                         ? 1
                         : 0;
-        c.solid += b[i + 3] != std::byte{0} ? 1 : 0;
+        // Solid voxels: the albedo's alpha (the volumes' first section).
+        if (i < vb.albedo) c.solid += b[i + 3] != std::byte{0} ? 1 : 0;
     }
     return c;
 }
@@ -332,9 +375,10 @@ TEST(GpuGiVoxelScroll, ScrolledVoxelsEqualAFreshVoxelisation) {
         ASSERT_OK(a);
         auto b = volumes(*g, **fresh);
         ASSERT_OK(b);
-        ASSERT_EQ(a->size(), b->size());
+        ASSERT_EQ(a->bytes.size(), b->bytes.size());
         const Comparison cmp = compare(*a, *b);
         EXPECT_GT(cmp.solid, 1000U) << "the scene fills the volume";
+        EXPECT_GT(b->emissive, 0U) << "the glowing cube is voxelised";
         EXPECT_EQ(cmp.differ, 0U) << "texels differing from a fresh voxelisation after step " << i;
         camera += glm::vec3(step(rng), 0.5F * step(rng), step(rng));
     }
@@ -378,7 +422,7 @@ TEST(GpuGiVoxelScroll, AStreamedInTerrainTileRevoxelisesOnlyItsFootprint) {
     ASSERT_OK(a);
     auto b = volumes(*g, **fresh);
     ASSERT_OK(b);
-    EXPECT_EQ(*a, *b);
+    EXPECT_EQ(a->bytes, b->bytes);
 }
 
 // #491 review: the app gathers InstancedMesh placements culled to the
@@ -484,6 +528,70 @@ TEST(GpuGiVoxelScroll, PlacementsGatheredAtTheVolumesEdgeDirtyNothing) {
     // The walk does what the test is for.
     EXPECT_GE(coarse_scrolls, 3);
     EXPECT_TRUE(list_changed) << "placements entered and left the gathered list";
+}
+
+// #501 (from the #491 review): the voxeliser culls an instance of a batch
+// against the clip boxes by its bounds with one voxel of margin
+// (instance_in_clips). Closed meshes need less, since the boundary nudge
+// moves their faces inward; a single-sided quad lying exactly on a voxel
+// plane is nudged against its normal, out of the instance's own bounds and
+// into the voxel row below. Here the quad stands on the plane the volume's
+// bottom face is on; a scroll one spacing down brings the row below it in as
+// the top row of a new slab, whose clip box the instance's bounds reach only
+// through the margin. With a margin of 0 the quad is culled there and the
+// kept volumes differ from a fresh voxelisation.
+TEST(GpuGiVoxelScroll, AnOpenQuadOnAVoxelPlaneIsVoxelisedInTheSlabBelowIt) {
+    QUAT_REQUIRE_GPU(g);
+    std::vector<asset::Vertex> verts(4);
+    const std::array<glm::vec3, 4> corners{{{0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F},
+                                            {1.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F}}};
+    for (std::size_t i = 0; i < 4; ++i) {
+        verts[i].position = corners[i];
+        verts[i].normal = {0.0F, 1.0F, 0.0F};
+        verts[i].uv = {corners[i].x, corners[i].z};
+        verts[i].tangent = {1.0F, 0.0F, 0.0F, 1.0F};
+    }
+    auto quad = quat::test::upload_mesh(*g, verts, std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3});
+    ASSERT_OK(quad);
+    auto stone = upload_color(*g, glm::vec3(0.7F));
+    ASSERT_OK(stone);
+    r::GiSettings s = test_gi();
+    s.cascades = 1;
+    const glm::vec3 camera{0.0F, 2.0F, 0.0F};
+    const r::ProbeCascade first = r::probe_cascade_around(s, camera, nullptr);
+    // The plane the first volume's bottom face is on (an exact multiple of
+    // the voxel size, which is a power of two here).
+    const float plane = r::voxel_volume_for(first.finest()).min_corner().y;
+    std::vector<r::DrawItem> items;
+    for (const float x : {-6.0F, -2.0F, 2.0F}) {
+        items.push_back({&*quad, &*stone,
+                         glm::scale(glm::translate(glm::mat4(1.0F), glm::vec3(x, plane, -2.0F)),
+                                    glm::vec3(3.0F, 1.0F, 3.0F))});
+    }
+    const r::InstancedDrawList draws = r::batch_draws(items);
+    ASSERT_EQ(draws.draws.size(), 1U) << "one batch: its instances are culled";
+    auto tracer = make_tracer(*g);
+    ASSERT_OK(tracer);
+    ASSERT_OK(prepare(*g, **tracer, first, draws));
+    const glm::ivec3 base_before = (*tracer)->volume().base;
+    // Down past 0.75 of a probe spacing: the volume scrolls one spacing.
+    const r::ProbeCascade second =
+        r::probe_cascade_around(s, camera - glm::vec3(0.0F, 1.6F, 0.0F), &first);
+    ASSERT_OK(prepare(*g, **tracer, second, draws));
+    ASSERT_LT((*tracer)->volume().base.y, base_before.y) << "the volume scrolled down";
+    ASSERT_FALSE((*tracer)->last_regions().empty());
+    auto fresh = make_tracer(*g);
+    ASSERT_OK(fresh);
+    ASSERT_OK(prepare(*g, **fresh, second, draws));
+    auto kept = volumes(*g, **tracer);
+    ASSERT_OK(kept);
+    auto from_scratch = volumes(*g, **fresh);
+    ASSERT_OK(from_scratch);
+    const Comparison cmp = compare(*kept, *from_scratch);
+    // The quads' voxels: three 3 x 3 m quads of 0.5 m voxels, in the row
+    // below the plane (which only the new slab holds).
+    EXPECT_GE(cmp.solid, 50U) << "the quads are voxelised from scratch";
+    EXPECT_EQ(cmp.differ, 0U) << "the scroll's slab holds the quads' voxels";
 }
 
 } // namespace

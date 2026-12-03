@@ -398,6 +398,7 @@ std::vector<TerrainHeightTile> TerrainPass::height_tiles(const glm::vec2& centre
         t.min_height = tile.min_height;
         t.max_height = tile.max_height;
         t.resolution = tile.resolution;
+        t.revision = tile.revision;
         found.emplace_back(dist, t);
     }
     std::ranges::sort(found, {}, &std::pair<float, TerrainHeightTile>::first);
