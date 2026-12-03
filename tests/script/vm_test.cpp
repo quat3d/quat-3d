@@ -19,7 +19,7 @@ TEST(ScriptVm, BindingDepthRecoversWhenABindingRaisesInACoroutine) {
     engine::scene::Scene scene;
     detail::ApiContext ctx; // outlives the state its bindings point at
     ctx.scene = &scene;
-    auto vm = detail::LuaVm::create(dir.path(), {});
+    auto vm = detail::LuaVm::create(engine::core::ConfinedRoot{dir.path(), {}}, {});
     ASSERT_OK(vm);
     detail::register_api(**vm, ctx);
     {

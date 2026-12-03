@@ -149,7 +149,7 @@ struct Rig {
     light.ambient = {0.3F, 0.3F, 0.3F, 0.0F};
     const r::DrawItem item{&*rig.top, &mat, glm::translate(glm::mat4(1.0F), {0.0F, k_top, 0.0F})};
     if (auto ok = rig.pass->add_to_graph(graph, hdr, gbuffer->depth, k_extent, vp, light, k_eye,
-                                         {&item, 1}, {}, *lights, 1.0F, {}, *clustered);
+                                         {&item, 1}, {}, *lights, 1.0F, {}, {}, *clustered);
         !ok) {
         return std::unexpected(ok.error());
     }

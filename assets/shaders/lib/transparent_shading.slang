@@ -18,6 +18,9 @@
 // front of every surface, as the composite put them in front of the opaque
 // image: blended surfaces take L T + S, glass only on the light it does not
 // transmit (the background it refracts is already hazed).
+// R15.2: where the radiance cache (b23..26) covers a surface, its indirect
+// diffuse light replaces the IBL / flat ambient and normalises the glass's
+// environment reflection, as in the deferred pass (lib/gi_lookup.slang).
 
 import instancing;
 import demote;
@@ -27,6 +30,8 @@ import pbr;
 import hdr;
 import diffuse_transmission; // thin-surface translucency (KHR_materials_diffuse_transmission)
 import media;
+import probe_volume;
+import gi_lookup;
 import forward_decal; // R24.2
 
 // Prefiltered specular cubemap mip count - 1. Must match ibl_pass.cpp.
@@ -71,6 +76,23 @@ struct PushConstants {
 [[vk::binding(20)]] Texture3D                     g_media_fog;
 [[vk::binding(21)]] Texture2D                     g_media_transmittance;
 [[vk::binding(22)]] TextureCube                   g_media_irradiance; // the fog's ambient
+// The radiance cache (R15.2; zeroed constants without one: covers nothing).
+[[vk::binding(23)]] ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
+[[vk::binding(24)]] Texture2D                     g_gi_irradiance;
+[[vk::binding(25)]] Texture2D                     g_gi_visibility;
+[[vk::binding(26)]] Texture2D                     g_gi_probe_data;
+
+// The cache's indirect light around `n` at `p` over `fallback`.
+GiSample gi_at(float3 p, float3 n, float3 view_dir, float3 fallback) {
+    ProbeVolumeCache cache;
+    cache.c = g_gi_volume;
+    cache.irradiance_atlas = g_gi_irradiance;
+    cache.visibility_atlas = g_gi_visibility;
+    cache.probe_data = g_gi_probe_data;
+    cache.linear_clamp = g_ibl_sampler;
+    cache.history_only = false; // drawn after this frame's blend
+    return gi_surface(cache, p, n, view_dir, fallback);
+}
 
 // The media between the camera and this fragment (rgb in-scattering, a
 // transmittance). The in-scattering is stored pre-exposed (907fe58e) while
@@ -298,12 +320,19 @@ public float4 transparent_fragment<D : IForwardDecals>(VsOut input, D decals) {
             transmitted *= exp(-sigma * thickness_world);
         }
 
+        // The radiance cache's indirect light where it covers the glass
+        // (else the IBL irradiance), and its normalisation of the
+        // environment's reflection (R15.2).
+        GiSample gi = gi_at(input.world_pos, world_n, -V,
+                            decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, world_n, 0.0)) *
+                                pc.camera_pos.w);
+
         // Environment reflection: split-sum IBL, same as the deferred pass.
         float3 R = reflect(-V, world_n);
         float3 prefiltered =
             decode_ibl(g_prefiltered.SampleLevel(g_ibl_sampler, R, roughness * PREFILTER_MAX_LOD));
         float2 brdf = g_brdf_lut.SampleLevel(g_ibl_sampler, float2(ndotv, roughness), 0.0).rg;
-        float3 spec_ibl = prefiltered * (F * brdf.x + brdf.y) * pc.camera_pos.w;
+        float3 spec_ibl = prefiltered * (F * brdf.x + brdf.y) * pc.camera_pos.w * gi.specular;
 
         // Sun: the specular highlight, and the diffuse of the fraction that
         // does not transmit.
@@ -319,9 +348,7 @@ public float4 transparent_fragment<D : IForwardDecals>(VsOut input, D decals) {
                              pc.light_color.rgb * pc.light_color.w;
 
         // The non-transmitted fraction shades as regular dielectric diffuse.
-        float3 irradiance =
-            decode_ibl(g_irradiance.SampleLevel(g_ibl_sampler, world_n, 0.0)) * pc.camera_pos.w;
-        float3 diffuse = irradiance * albedo * occ;
+        float3 diffuse = gi.irradiance * albedo * occ;
 
         float3 point_light = clustered_lighting(input.world_pos, world_n, V, albedo, metallic,
                                                roughness, f0, true, transmission_factor);
@@ -352,7 +379,7 @@ public float4 transparent_fragment<D : IForwardDecals>(VsOut input, D decals) {
                  pc.light_color.rgb * pc.light_color.w;
     lit += clustered_lighting(input.world_pos, world_n, V, albedo, metallic, roughness,
                               float3(0.04, 0.04, 0.04), false, transmission);
-    float3 ambient = pc.ambient.rgb * albedo * occ;
+    float3 ambient = gi_at(input.world_pos, world_n, -V, pc.ambient.rgb).irradiance * albedo * occ;
     float4 m = media_at(input); // pre-exposed, as the light
     return float4(hdr_store((lit + ambient + emissive) * pc.light_direction.w * m.a + m.rgb),
                   alpha);

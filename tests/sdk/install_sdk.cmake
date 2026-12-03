@@ -51,7 +51,9 @@ foreach(required
         # The quat-3d icon set games' bundles default to (#236).
         share/quat3d/assets/branding/png/quat-3d-1024.png
         # The list of the engine's runtime data (#260), checked below.
-        lib/cmake/quat3d/Quat3dRuntimeData.cmake)
+        lib/cmake/quat3d/Quat3dRuntimeData.cmake
+        # Cook rules depend on slangc's fingerprint (#213).
+        lib/cmake/quat3d/QuatToolStamp.cmake)
     if(NOT EXISTS "${PREFIX}/${required}")
         message(FATAL_ERROR "the installed SDK lacks ${required}")
     endif()

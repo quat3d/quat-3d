@@ -68,11 +68,13 @@ public:
     [[nodiscard]] const ProbeCascade& cascade() const;
 
     // The cache's atlases (gi_irradiance_format, gi_visibility_format,
-    // gi_probe_data_format), idle in SHADER_READ_ONLY_OPTIMAL between
-    // frames; for tests and debug views. Null before the first update().
+    // gi_probe_data_format, gi_ambient_format), idle in
+    // SHADER_READ_ONLY_OPTIMAL between frames; for tests and debug views.
+    // Null before the first update().
     [[nodiscard]] const rhi::GpuImage* irradiance_atlas() const;
     [[nodiscard]] const rhi::GpuImage* visibility_atlas() const;
     [[nodiscard]] const rhi::GpuImage* probe_data_atlas() const;
+    [[nodiscard]] const rhi::GpuImage* ambient_atlas() const;
 
 private:
     struct Impl;

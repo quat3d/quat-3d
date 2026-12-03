@@ -17,6 +17,7 @@
 #include <expected>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -36,6 +37,8 @@ struct AssetId {
 // xxHash64 (seed 0) of the lexically-normalised, forward-slash form of the
 // path so the same logical asset hashes identically across platforms.
 [[nodiscard]] AssetId asset_id_from_path(std::string_view relative_path);
+// The canonical key the id hashes: lexically normal, forward slashes.
+[[nodiscard]] std::string canonical_asset_key(std::string_view relative_path);
 
 // Lifecycle of a slot. `loading` is reserved for the Phase 6 async path; the
 // synchronous loader transitions not_loaded -> loaded or not_loaded -> failed.
@@ -51,6 +54,7 @@ enum class AssetState : std::uint8_t { not_loaded, loading, loaded, failed };
 template <typename T>
 struct AssetSlot {
     AssetId id{};
+    std::string key; // canonical_asset_key of the path it was loaded as (invalidate)
     std::atomic<AssetState> state{AssetState::not_loaded};
     T value{};
     std::shared_ptr<const T> fallback;
@@ -93,11 +97,27 @@ private:
     std::shared_ptr<AssetSlot<T>> slot_;
 };
 
+// What the manager does to every cache whatever its type.
+class AssetCacheBase {
+public:
+    AssetCacheBase() = default;
+    AssetCacheBase(const AssetCacheBase&) = delete;
+    AssetCacheBase& operator=(const AssetCacheBase&) = delete;
+    virtual ~AssetCacheBase() = default;
+    // Forgets the slots whose key is `key` or `key#...` (a file's sub-assets:
+    // a glTF's meshes, textures, clips). Handles keep their slot.
+    virtual std::size_t forget(std::string_view key) = 0;
+
+protected:
+    AssetCacheBase(AssetCacheBase&&) = default;
+    AssetCacheBase& operator=(AssetCacheBase&&) = default;
+};
+
 // Per-type cache: maps AssetId -> slot, plus the shared default asset that
-// unloaded slots resolve to. Type-erased behind a void shared_ptr in the
-// manager (see AssetManager::cache_for).
+// unloaded slots resolve to. Held behind AssetCacheBase in the manager (see
+// AssetManager::cache_for).
 template <typename T>
-class AssetCache {
+class AssetCache final : public AssetCacheBase {
 public:
     void set_default(T value) { default_ = std::make_shared<const T>(std::move(value)); }
 
@@ -115,6 +135,14 @@ public:
     void insert(std::shared_ptr<AssetSlot<T>> slot) { slots_[slot->id.value] = std::move(slot); }
 
     [[nodiscard]] std::size_t size() const noexcept { return slots_.size(); }
+
+    std::size_t forget(std::string_view key) override {
+        return std::erase_if(slots_, [key](const auto& entry) {
+            const std::string& k = entry.second->key;
+            return k.size() >= key.size() && std::string_view(k).substr(0, key.size()) == key &&
+                   (k.size() == key.size() || k[key.size()] == '#');
+        });
+    }
 
 private:
     std::unordered_map<std::uint64_t, std::shared_ptr<AssetSlot<T>>> slots_;
@@ -157,6 +185,7 @@ public:
         if (!slot) {
             slot = std::make_shared<AssetSlot<T>>();
             slot->id = id;
+            slot->key = canonical_asset_key(relative_path);
             slot->fallback = cache.default_ptr();
             cache.insert(slot);
         }
@@ -184,6 +213,26 @@ public:
         return cache_for<T>().size();
     }
 
+    // Forgets every cached asset loaded as `path` or as one of its
+    // sub-assets (`path#...`: a glTF's meshes, textures, materials,
+    // skeletons, clips), so the next load reads the file again (#305).
+    // Handles already held — entities spawned from the old file — keep their
+    // data until they let go. Returns how many slots were forgotten.
+    std::size_t invalidate(std::string_view path) {
+        const std::string key = canonical_asset_key(path);
+        std::size_t n = 0;
+        for (auto& [tag, cache] : caches_) n += cache->forget(key);
+        return n;
+    }
+
+    // Records `file`'s size and modification time as the source of the
+    // assets cached under `key`; when they differ from what the previous
+    // call for `key` recorded, first forgets those assets (invalidate), so
+    // the caller's loads read the file again. Every glTF instantiation calls
+    // it, so a model overwritten on disk shows its new content when spawned
+    // or loaded again (#305). Returns the number of slots forgotten.
+    std::size_t refresh_source(std::string_view key, const std::filesystem::path& file);
+
 private:
     // Stable, RTTI-free per-type tag: the address of a unique static is distinct
     // for each instantiation and constant for the program's lifetime.
@@ -200,11 +249,17 @@ private:
         if (it == caches_.end()) {
             it = caches_.emplace(key, std::make_shared<AssetCache<T>>()).first;
         }
-        return *std::static_pointer_cast<AssetCache<T>>(it->second);
+        return static_cast<AssetCache<T>&>(*it->second); // the tag names the type
     }
 
+    struct SourceStamp {
+        std::uintmax_t                  size = 0;
+        std::filesystem::file_time_type time{};
+    };
+
     std::filesystem::path asset_root_;
-    std::unordered_map<const void*, std::shared_ptr<void>> caches_;
+    std::unordered_map<const void*, std::shared_ptr<AssetCacheBase>> caches_;
+    std::unordered_map<std::string, SourceStamp> sources_; // by canonical key
 };
 
 } // namespace engine::asset

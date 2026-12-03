@@ -187,6 +187,13 @@ void joint_system(entt::registry& registry, physics::PhysicsWorld& world);
 // contacts the world had to drop as a gap. Call once after each
 // physics_system / PhysicsWorld::update.
 void publish_physics_events(const physics::PhysicsWorld& world, core::EventRing& ring);
+// Moves `e`'s physics presence to its Transform.world after an edit made
+// outside physics (a script's set_position, a remote transform update): its
+// rigid body (at the collider's offset) and its character controller. Without
+// it the next physics step writes the old pose back over the edit (#305).
+// No-op for an entity with neither, or whose body does not exist yet.
+void teleport_physics(entt::registry& registry, physics::PhysicsWorld& world, entt::entity e);
+
 // The body of `e`'s RigidBody, created now (as physics_system's first step
 // would) when it has none yet — so gameplay code can push a body it spawned
 // this frame. invalid_body without RigidBody + Collider + Transform.

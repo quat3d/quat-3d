@@ -5,7 +5,7 @@ flight, what is verified, what is blocked, and what to do next. Whoever ends a
 work session updates it (keep it short — history belongs in git and
 `ROADMAP.md`).
 
-_Last updated: 2026-12-02 14:05 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR` (new account, after the 2026-12-02 account move). This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
+_Last updated: 2026-12-03 14:45 UTC by the orchestrator session `session_01EzvFJjKtQS4jA7RFjNzhXR`. This file and the PR bodies are the whole state; cloud sessions do not carry over between accounts._
 
 ## How work runs
 
@@ -171,6 +171,8 @@ Merge rule (unchanged): CI green on every OS, no open blocking review, and rende
 
 ## Standing instructions from the owner
 
+- 2026-12-03 ~11:55: **Usage budget.** Reviewers run on Sonnet (effort medium), and only for non-trivial PRs; the orchestrator reviews docs, CI-script and small PRs itself. New workers run on Sonnet, up to 5–6 active; existing Opus workers finish their current items, then stop. Worker check-ins no closer than 30 min apart; no exploratory side work. (Supersedes the 2026-12-02 20:50 "all new workers on Opus" rule.)
+- 2026-12-03: **Screenshots stabilised before more blesses** (#518). Blesses only from branch `feat/modal-screenshots-bless`, regenerated, and only with the owner's approval of before/after images.
 - 2026-12-02 20:50: **All new workers run on Opus 5.5** (effort high), not Fable; Fable stays only on the existing #414 GI session. **v0.4.0 prioritised:** workers on R24 decals (`feat/r24-decals`), R14.2 foliage (`feat/r14-foliage`), R16.2 buoyancy (`feat/r16-buoyancy`); R15.2 GI follow-ups start after #414 merges; #192 in a later batch.
 - 2026-12-02 16:25: **GPU (Modal L4) allocation: merge-queue builds and master pushes only** (owner decision after the #407 review showed ~$0.056/run × 111–281 CI runs/day can't fit $30/month). PR runs keep lavapipe screenshots and GPU tests; in the queue and on master, replace mode runs the L4 with lavapipe only as the fallback.
 - 2026-12-02 15:50: **#414's GI session runs on Fable 5.2** (owner, 15:50); superseded at 20:50 for new workers (Opus 5.5). **Every new Opus session (workers, reviewers) is created with effort `high`.** Running sessions keep their effort until they're replaced at a natural break.
@@ -247,4 +249,20 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
   - **Issues filed:** #457, #459, #460, #464, #466, #469, #471.
   - **Owner decisions open:** #455 foliage look (wind as shown vs capped "calm" bend), #442 GI probe spacing, #367 tonemapper.
   - **Modal December spend:** about $3.80 of $30.
-
+- 2026-12-03 08:20: **Morning.**
+  - **Merged since the 02:25 entry:** #425, #432, #414, #419, #456, #379, #452, #467, #458, #472, #446, #475 (master ee4e0a37). #439 left the queue to wait for #438.
+  - **In the merge queue:** #400 (R28 POM), #406 (S11.5 Modal GPU in CI), #474, then #405, #453 (R24.1 decals), #481 (cache retry), #493 (Modal `--also-run-disabled`).
+  - **Ejected at 08:15:** #476, a semantic conflict with #379's new test (`-Wmissing-braces`); back with the remote/net worker.
+  - **Ready next:** #461 (G21.0.2, re-run of the flaky port test green), then #462/#463 retargeted. #485 (port fix) now #475 merged. #407 after #406 (conflicts with #446).
+  - **In review:** #486 R15.2.1 (2 blocking: media lookup leaks through walls, GPU lookup untested), #491 R15.2.2 toroidal voxels (L4 25/25), #489 cloud bounds (L4 9/9).
+  - **New:** #490 (#448 Metal gully probe: the gully filter differs on 61 368/65 536 inputs, vista_detail exact), #492 (A14.1 renderer-drawn debug overlays), #497 (#496 particle tests exact on NVIDIA), #498 (A14.2 Lua breakpoints/watches).
+  - **Owner decisions open:** #455 foliage look, #442 GI probe spacing, #367 tonemapper.
+  - **Modal December spend:** about $5.4 of $30.
+- 2026-12-03 14:45: **Afternoon.**
+  - **Merged since the 08:20 entry:** #474, #400 (R28 POM), #481, #493, #489, #461 (G21.0.2), #499 (docs), #485, #438 (build batch), #476, #506 (master ba182009).
+  - **In the merge queue:** #482 (R16.3a buoyancy), #492, #497 building; then #486, #490, #491, #498, #502, #505, #513, #462 (G21.0.3), #517, #519, #521 (owner's `.claude/settings.json`).
+  - **Ready next, waiting on CI:** #405 → #406 (S11; master merged after #438, ceb21c8c / 6617e2a3), then #407. #439 (reflected bindings, 3872eaf7). #516 (net e2e, b75de558 after a mutation run caught by 5 unit tests and both e2e phases). #463 after #462. #483 after #482.
+  - **Held for the owner:** #518 (screenshot stabilisation: editor captures pinned and bit-identical across runs; the vista noise is not explained by the runner CPU (same-host runs still differ), so it goes to a follow-up issue) needs a re-bless of the editor rows and maybe more. #453 (R24.1 decals) waits for #518. #455 (R14.2 foliage) waits for the current/calm pick, then a season-summer re-bless; its merge moved the foliage shading model to the albedo alpha (reviewed clean). #524 (R24.2 clustered decals, draft on #453).
+  - **Workers:** Sonnet: #518 screenshots; CI/test reliability (#427, #522, #520, #494); A14 follow-ups (#510, #511, #514, #515). Opus, finishing their items then stopping: S11 (#405–#407), G21 (#463), decals (#453/#524), foliage (#455), net (#516), reflected bindings (#439), buoyancy (#482/#483). Modal caps: $0 for every new worker.
+  - **Issues filed:** #522 (macOS profiler-test flake), #523 (auth timeout default).
+  - **Owner decisions open:** #455 foliage look; #523 auth timeout (5 s default vs 30 s); the #518 re-bless; merge-queue build limit (3 → 5, then 6 after #518); #442 GI probe spacing; #367 tonemapper; v0.4.0 and v1.0 scope.

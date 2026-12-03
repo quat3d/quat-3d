@@ -288,8 +288,10 @@ struct RemoteBridge::Impl {
         if (!loaded) return std::unexpected(loaded.error());
         // The file's HDRI (R21); a failed load is reported by environment.get.
         if (t.set_hdri) (void)t.set_hdri(environment.hdri);
-        // Rebind the loop's cached entities to the new scene.
-        if (t.spin_entity != nullptr) *t.spin_entity = entt::null;
+        // What belonged to the old scene goes, as with the editor's File >
+        // Open: its navmesh (the auto-bake re-arms) and the loop's cached
+        // entities (#503).
+        if (t.scene_replaced) t.scene_replaced("scene loaded");
 #ifdef ENGINE_EDITOR
         if (t.editor != nullptr) t.editor->set_selected(entt::null);
 #endif
@@ -388,6 +390,8 @@ struct RemoteBridge::Impl {
                 .view = t.game_camera_view == nullptr || *t.game_camera_view,
                 .viewing = t.viewing_game_camera && t.viewing_game_camera()};
         };
+        s.mouse_captured = t.mouse_captured;
+        s.release_mouse = t.release_mouse;
         s.render_settings = t.render_settings;
         s.dynamic_meshes = t.dynamic_meshes;
         s.wind_clock = t.wind_clock;
@@ -401,6 +405,14 @@ struct RemoteBridge::Impl {
         s.terrain_height = t.terrain_height;
         s.terrain_status = t.terrain_status;
         s.spawn_model = [this](const std::filesystem::path& p) { return spawn_model(p); };
+        s.reload_model = [this](const std::filesystem::path& p) {
+            // Spawns cache a model under its absolute path, scene files under
+            // the project-relative one they name it by.
+            std::size_t n = t.assets->invalidate(engine::core::path_to_generic_utf8(p));
+            const std::filesystem::path rel = p.lexically_relative(t.project_root);
+            if (!rel.empty()) n += t.assets->invalidate(engine::core::path_to_generic_utf8(rel));
+            return n;
+        };
         s.screenshot = [this](const remote::ScreenshotRequest& req, remote::Responder r) {
             shots.request(req, std::move(r));
         };
@@ -418,6 +430,9 @@ struct RemoteBridge::Impl {
         if (t.navmesh != nullptr) {
             s.nav_bake = [this] { return nav_bake(); };
             s.navmesh = [this]() -> const engine::nav::NavMesh* { return t.navmesh; };
+        }
+        if (t.debug_overlays != nullptr) {
+            s.debug_overlays = [this] { return t.debug_overlays; };
         }
         s.log_ring = &engine::core::log_ring();
         s.sim_clock = &clock;
@@ -785,6 +800,14 @@ std::optional<engine::remote::CameraPose> RemoteBridge::screenshot_view() {
     if (view || m.shot_frame_last) m.camera_cut = true;
     m.shot_frame_last = view.has_value();
     return view;
+#endif
+}
+
+std::optional<engine::scene::DebugOverlays> RemoteBridge::screenshot_overlays() const {
+#if defined(QUAT_SHIPPING)
+    return std::nullopt; // no remote screenshots
+#else
+    return impl_->shots.frame_overlays();
 #endif
 }
 

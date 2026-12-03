@@ -169,4 +169,24 @@ TEST(Parallax, SelfShadowFallsFromTheWallSide) {
     EXPECT_EQ(r::parallax_self_shadow(trench, f, hit, glm::vec3(1.0F, 0.0F, -0.1F), p), 1.0F);
 }
 
+// The shadow ray takes m - 1 height samples: the m-th would sit on the top
+// plane with weight 0 (#459).
+TEST(Parallax, SelfShadowSkipsTheZeroWeightSample) {
+    const r::ParallaxFrame f = plane_frame();
+    const r::HeightField trench = [](glm::vec2 uv) { return uv.x < 0.31F ? 0.0F : 1.0F; };
+    const r::ParallaxParams p = params(0.02F);
+    const r::ParallaxHit hit = r::parallax_march(trench, f, glm::vec3(0.0F, 0.0F, 1.0F), p);
+    ASSERT_GT(hit.depth, 0.0F);
+    int samples = 0;
+    const r::HeightField counted = [&](glm::vec2 uv) {
+        ++samples;
+        return trench(uv);
+    };
+    // Head-on light: no shift, so the step count is the minimum.
+    const float shadow =
+        r::parallax_self_shadow(counted, f, hit, glm::vec3(0.0F, 0.0F, 1.0F), p);
+    EXPECT_EQ(samples, static_cast<int>(r::parallax_min_shadow_steps) - 1);
+    EXPECT_EQ(shadow, 1.0F);
+}
+
 } // namespace

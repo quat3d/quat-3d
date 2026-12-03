@@ -14,7 +14,6 @@
 #include "engine/asset/material_asset.hpp"
 #include "engine/asset/mesh_asset.hpp"
 #include "engine/core/profile.hpp"
-#include "engine/core/xxhash64.hpp"
 #include "engine/rhi/device.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "voxel_tracer_impl.hpp"
@@ -32,7 +31,7 @@ using detail::groups_of;
 
 constexpr VkImageLayout k_ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr VkImageLayout k_general = VK_IMAGE_LAYOUT_GENERAL;
-constexpr std::uint32_t k_accum_stride_bytes = 15 * 4; // VOXEL_ACCUM_STRIDE uints
+constexpr std::uint32_t k_accum_stride_bytes = gi_voxel_accum_words * 4;
 constexpr std::uint32_t k_terrain_slots = gi_terrain_tiles;
 constexpr std::uint32_t k_no_texture = 0xffffffffU;
 
@@ -60,7 +59,7 @@ constexpr std::array<rhi::BindingRequest, 6> k_resolve{{
     {"g_positions", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
 }};
 
-// Mirrors VoxelizePush in gi_voxelize.slang (48 bytes).
+// Mirrors VoxelizePush in gi_voxelize.slang (80 bytes).
 struct VoxelizePush {
     VkDeviceAddress vertices = 0;
     VkDeviceAddress indices = 0;
@@ -70,8 +69,13 @@ struct VoxelizePush {
     std::uint32_t   triangle_count = 0;
     std::uint32_t   texture = k_no_texture;
     std::uint32_t   level = 0; // the voxel cascade level this dispatch fills
+    // xyz the mesh's object-space bounds; bounds_lo.w 1: workgroups skip
+    // instances whose world bounds miss the clip boxes (0: skinned meshes,
+    // which deform past them).
+    glm::vec4       bounds_lo{0.0F};
+    glm::vec4       bounds_hi{0.0F};
 };
-static_assert(sizeof(VoxelizePush) == 48, "must match gi_voxelize.slang VoxelizePush");
+static_assert(sizeof(VoxelizePush) == 80, "must match gi_voxelize.slang VoxelizePush");
 
 // Mirrors TerrainVoxelizePush in gi_voxelize_terrain.slang (48 bytes).
 struct TerrainVoxelizePush {
@@ -82,13 +86,15 @@ struct TerrainVoxelizePush {
     glm::uvec2    count{0};
     std::uint32_t tile = 0;
     std::uint32_t level = 0; // the voxel cascade level this dispatch fills
-    std::uint32_t pad[2]{};
+    std::uint32_t clip = 0;  // the clip box this dispatch builds
+    std::uint32_t pad = 0;
 };
 
 // Mirrors ResolvePush in gi_voxel_resolve.slang.
 struct ResolvePush {
     std::uint32_t level = 0;
-    std::uint32_t pad[3]{};
+    std::uint32_t clip = 0; // the clip box this dispatch covers
+    std::uint32_t pad[2]{};
 };
 static_assert(sizeof(TerrainVoxelizePush) == 48, "must match gi_voxelize_terrain.slang");
 
@@ -112,121 +118,24 @@ void hash_bytes(std::uint64_t& h, const T& v) {
     }
 }
 
-// What a change of re-voxelises the whole volume: its placement, the
-// terrain and the terrain albedo.
-std::uint64_t base_signature(const VoxelVolume& volume, const VoxelSceneInputs& in) {
+// What a change of rebuilds the whole level: its voxel size and dims (the
+// images' layout) and the terrain albedo. Its placement is not: a scroll
+// rebuilds the slabs it brings in (voxel_regions.hpp).
+std::uint64_t level_signature(const VoxelVolume& volume, const VoxelSceneInputs& in) {
     std::uint64_t h = 14695981039346656037ULL;
-    hash_bytes(h, volume.base);
     hash_bytes(h, volume.dims);
     hash_bytes(h, volume.voxel_size);
     hash_bytes(h, in.terrain_albedo);
-    for (const TerrainHeightTile& t : in.terrain) {
-        hash_bytes(h, t.view);
-        hash_bytes(h, t.origin_xz);
-        hash_bytes(h, t.size_m);
-        hash_bytes(h, t.base_y);
-    }
     return h;
-}
-
-// World-space bounds of `mesh` under `model`.
-void grow_bounds(glm::vec3& lo, glm::vec3& hi, const asset::Aabb& b, const glm::mat4& model) {
-    for (int k = 0; k < 8; ++k) {
-        const glm::vec3 corner((k & 1) != 0 ? b.max.x : b.min.x, (k & 2) != 0 ? b.max.y : b.min.y,
-                               (k & 4) != 0 ? b.max.z : b.min.z);
-        const glm::vec3 p = glm::vec3(model * glm::vec4(corner, 1.0F));
-        lo = glm::min(lo, p);
-        hi = glm::max(hi, p);
-    }
-}
-
-// Skinned meshes deform past their bind-pose bounds: their region grows by
-// this share of the bounds' extent on every side.
-constexpr float k_skinned_bounds_growth = 0.5F;
-
-// A batch's identity, transforms and world bounds, computed once a frame
-// (the levels differ only in the voxels the bounds touch).
-struct Footprint {
-    std::uint64_t key = 0;
-    std::uint64_t hash = 0;
-    bool          skinned = false;
-    glm::vec3     lo{1e30F};
-    glm::vec3     hi{-1e30F};
-};
-
-Footprint footprint(const InstancedDraw& d, const InstancedDrawList& list) {
-    Footprint f;
-    std::uint64_t key = 14695981039346656037ULL;
-    hash_bytes(key, d.mesh);
-    hash_bytes(key, d.material);
-    hash_bytes(key, d.skinned_vertices);
-    f.key = key;
-    const std::size_t first = std::min<std::size_t>(d.first_instance, list.instances.size());
-    const std::size_t count = std::min<std::size_t>(d.instance_count, list.instances.size() - first);
-    const std::span<const InstanceData> instances(list.instances.data() + first, count);
-    // Thousands of placements a frame: xxhash64 over the instance records.
-    f.hash = core::xxhash64(std::as_bytes(instances), key);
-    if (d.mesh != nullptr) {
-        for (const InstanceData& inst : instances) grow_bounds(f.lo, f.hi, d.mesh->bounds, inst.model);
-    }
-    f.skinned = d.skinned_vertices != VK_NULL_HANDLE;
-    if (f.skinned) {
-        const glm::vec3 grow = (f.hi - f.lo) * k_skinned_bounds_growth;
-        f.lo -= grow;
-        f.hi += grow;
-    }
-    return f;
-}
-
-// One (mesh, material) batch as the last voxelisation of a level saw it.
-VoxelTracer::Impl::Batch batch_record(const Footprint& f, const VoxelVolume& volume) {
-    VoxelTracer::Impl::Batch r;
-    r.key = f.key;
-    r.hash = f.hash;
-    r.skinned = f.skinned;
-    // One voxel of margin: conservative voxelisation reaches into it.
-    r.region = f.lo.x <= f.hi.x ? region_of_box(volume, f.lo, f.hi, 1) : VoxelRegion{};
-    return r;
-}
-
-// The voxels to rebuild: the old and new regions of every batch that
-// appeared, disappeared, moved or deforms (skinned). Batches are matched by
-// key and occurrence: several draws can share a (mesh, material, skinned)
-// key (InstancedMesh buckets split by LOD bias, an entity draw beside an
-// InstancedMesh of the same mesh), and the n-th of a key this frame is
-// compared with the n-th of the last voxelisation, so none reads as new.
-VoxelRegion dirty_region(const std::vector<VoxelTracer::Impl::Batch>& before,
-                         const std::vector<VoxelTracer::Impl::Batch>& now) {
-    struct Slots {
-        std::vector<const VoxelTracer::Impl::Batch*> batches;
-        std::size_t matched = 0;
-    };
-    std::unordered_map<std::uint64_t, Slots> old;
-    for (const auto& b : before) old[b.key].batches.push_back(&b);
-    VoxelRegion dirty;
-    for (const auto& b : now) {
-        const auto it = old.find(b.key);
-        if (it == old.end() || it->second.matched >= it->second.batches.size()) {
-            dirty = region_union(dirty, b.region);
-            continue;
-        }
-        const VoxelTracer::Impl::Batch& was = *it->second.batches[it->second.matched++];
-        if (was.hash != b.hash || b.skinned) {
-            dirty = region_union(dirty, region_union(was.region, b.region));
-        }
-    }
-    // Batches of the last voxelisation with no counterpart now: removed.
-    for (const auto& [key, slots] : old) {
-        for (std::size_t i = slots.matched; i < slots.batches.size(); ++i) {
-            dirty = region_union(dirty, slots.batches[i]->region);
-        }
-    }
-    return dirty;
 }
 
 [[nodiscard]] bool overlaps(const VoxelRegion& a, const VoxelRegion& b) {
     return !a.empty() && !b.empty() && glm::all(glm::lessThanEqual(a.lo, b.hi)) &&
            glm::all(glm::lessThanEqual(b.lo, a.hi));
+}
+
+[[nodiscard]] bool overlaps_any(const VoxelRegion& r, std::span<const VoxelRegion> clips) {
+    return std::ranges::any_of(clips, [&](const VoxelRegion& c) { return overlaps(r, c); });
 }
 
 } // namespace
@@ -236,8 +145,13 @@ VoxelTracer::~VoxelTracer() = default;
 
 std::uint64_t VoxelTracer::voxelisations() const { return impl_->voxelisation_count; }
 VoxelRegion VoxelTracer::last_region(int level) const {
+    VoxelRegion out;
+    for (const VoxelRegion& r : last_regions(level)) out = region_union(out, r);
+    return out;
+}
+std::span<const VoxelRegion> VoxelTracer::last_regions(int level) const {
     return impl_->level[static_cast<std::size_t>(std::clamp(level, 0, k_max_cascades - 1))]
-        .last_region;
+        .last_regions;
 }
 float VoxelTracer::hit_distance_error() const {
     return impl_ ? impl_->hit_error_spacings : 0.0F;
@@ -404,12 +318,15 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
     if (auto r = s.ensure(voxel_volume_for(cascade.finest()).dims, cascade.count); !r) {
         return std::unexpected(r.error());
     }
+    // Where each level stands now (s.level[i].volume is where it stood at
+    // its last voxelisation until the clip boxes are known).
+    std::array<VoxelVolume, k_max_cascades> now{};
     for (int l = 0; l < cascade.count; ++l) {
         const auto i = static_cast<std::size_t>(l);
-        s.level[i].volume = voxel_volume_for(cascade.levels[i]);
+        now[i] = voxel_volume_for(cascade.levels[i]);
     }
     // Voxel size and probe spacing both double per level: one ratio.
-    s.hit_error_spacings = 0.5F * s.level[0].volume.voxel_size / cascade.finest().spacing;
+    s.hit_error_spacings = 0.5F * now[0].voxel_size / cascade.finest().spacing;
     Impl::FrameSlot& slot = s.slots[slot_index];
 
     s.h_albedo = s.albedo.import(graph, "gi_voxel_albedo", false);
@@ -424,30 +341,39 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
         if (s.terrain_tiles.size() >= gi_terrain_tiles) break;
         s.terrain_tiles.push_back(GiTerrainTile{t.view, glm::vec4(t.origin_xz, t.size_m, t.base_y)});
     }
-    // What to rebuild, per level: everything when its volume or the terrain
-    // changed, else only the region around the draws that changed (a moving
-    // object re-voxelises its old and new footprint, not the whole volume).
-    std::vector<Footprint> footprints;
-    if (in.draws != nullptr) {
-        footprints.reserve(in.draws->draws.size());
-        for (const InstancedDraw& d : in.draws->draws) footprints.push_back(footprint(d, *in.draws));
-    }
-    std::array<VoxelRegion, k_max_cascades> clips{};
+    // What to rebuild, per level (R15.2, toroidal storage): everything when
+    // its voxel size or dims or the terrain albedo changed; else the slabs a
+    // scroll brought in (scroll_slabs) and the box around what changed in
+    // the scene (a moving object re-voxelises its old and new footprint, a
+    // terrain tile that streamed in its own), both tracked in absolute
+    // voxels so a scroll alone changes nothing else.
+    // The scene's changes, once a frame in world space (voxel_scene_changes.hpp).
+    const std::span<const detail::WorldBox> changed = s.changes.update(in.draws, in.terrain);
+    const std::span<const detail::DrawRecord> draw_records = s.changes.draws();
+    std::array<std::vector<VoxelRegion>, k_max_cascades> clips{};
     bool any = false;
     for (int l = 0; l < s.levels; ++l) {
-        Impl::Level& lv = s.level[static_cast<std::size_t>(l)];
-        const std::uint64_t whole = base_signature(lv.volume, in);
-        std::vector<Impl::Batch> batches;
-        batches.reserve(footprints.size());
-        for (const Footprint& f : footprints) batches.push_back(batch_record(f, lv.volume));
-        const bool full = !lv.voxelised || whole != lv.signature;
-        const VoxelRegion clip = full ? full_region(lv.volume) : dirty_region(lv.batches, batches);
-        lv.batches = std::move(batches);
+        const auto i = static_cast<std::size_t>(l);
+        Impl::Level& lv = s.level[i];
+        const VoxelVolume& vol = now[i];
+        const std::uint64_t whole = level_signature(vol, in);
+        std::vector<VoxelRegion> boxes;
+        if (!lv.voxelised || whole != lv.signature) {
+            boxes.push_back(full_region(vol));
+        } else {
+            boxes = scroll_slabs(lv.volume, vol);
+            // Changes inside the slabs are rebuilt with them.
+            std::vector<VoxelBox> covered;
+            for (const VoxelRegion& r : boxes) covered.push_back({r.lo + vol.base, r.hi + vol.base});
+            const VoxelRegion region = region_in(vol, detail::dirty_box(changed, vol, covered));
+            if (!region.empty()) boxes.push_back(region);
+        }
+        lv.volume = vol;
         lv.signature = whole;
         lv.voxelised = true;
-        lv.last_region = clip;
-        clips[static_cast<std::size_t>(l)] = clip;
-        any = any || !clip.empty();
+        lv.last_regions = boxes;
+        any = any || !boxes.empty();
+        clips[i] = std::move(boxes);
     }
     GpuVoxelCascade vc;
     vc.info = {s.levels, 0, 0, 0};
@@ -481,7 +407,9 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
             std::uint32_t level_mask = 0;
             for (int l = 0; l < s.levels; ++l) {
                 const auto i = static_cast<std::size_t>(l);
-                if (overlaps(s.level[i].batches[di].region, clips[i])) level_mask |= 1U << l;
+                const VoxelRegion r = region_in(
+                    s.level[i].volume, detail::world_voxel_box(s.level[i].volume, draw_records[di].bounds));
+                if (overlaps_any(r, clips[i])) level_mask |= 1U << l;
             }
             if (level_mask == 0) continue;
             // Skinned draws read this frame's skinned vertices (the skinning
@@ -502,6 +430,10 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
             md.push.material = mat->param_address;
             md.push.first_index = 0;
             md.push.triangle_count = mesh->index_count / 3;
+            // Instances are culled against the clip boxes by their bounds
+            // (skinned meshes deform past theirs: never culled).
+            md.push.bounds_lo = {mesh->bounds.min, d.skinned_vertices == VK_NULL_HANDLE ? 1.0F : 0.0F};
+            md.push.bounds_hi = {mesh->bounds.max, 0.0F};
             const asset::AssetHandle<asset::TextureAsset>& tex = mat->textures.base_color;
             if (tex.valid() && tex.is_loaded() && tex->valid()) {
                 const VkImageView view = tex->view.handle();
@@ -519,42 +451,48 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
             meshes.push_back(md);
         }
     }
-    // Terrain tiles, each dispatched per level over the columns of its
-    // rebuilt region that the tile covers.
+    // Terrain tiles, each dispatched per level and clip box over the
+    // columns of the box that the tile covers.
     std::vector<TerrainDispatch> tiles;
     std::vector<VkImageView>     tile_views;
     for (const TerrainHeightTile& t : in.terrain) {
         if (t.view == VK_NULL_HANDLE || !(t.size_m > 0.0F) || t.resolution == 0) continue;
         bool used = false;
-        for (int l = 0; l < s.levels; ++l) {
+        bool full = false;
+        for (int l = 0; l < s.levels && !full; ++l) {
             const auto i = static_cast<std::size_t>(l);
             const VoxelVolume& vol = s.level[i].volume;
-            const VoxelRegion& clip = clips[i];
-            if (clip.empty()) continue;
             const glm::vec3 lo = vol.min_corner();
             const float vs = vol.voxel_size;
-            const glm::ivec2 c0 =
-                glm::max(glm::ivec2(glm::floor((t.origin_xz - glm::vec2(lo.x, lo.z)) / vs)),
-                         glm::ivec2(clip.lo.x, clip.lo.z));
-            const glm::ivec2 c1 = glm::min(
-                glm::ivec2(glm::ceil((t.origin_xz + t.size_m - glm::vec2(lo.x, lo.z)) / vs)),
-                glm::ivec2(clip.hi.x + 1, clip.hi.z + 1));
-            if (c0.x >= c1.x || c0.y >= c1.y) continue;
             if (t.base_y + t.max_height < lo.y ||
                 t.base_y + t.min_height > lo.y + static_cast<float>(vol.dims.y) * vs) {
                 continue;
             }
-            if (!used && tile_views.size() >= k_terrain_slots) break; // a vast terrain: open issue
-            used = true;
-            TerrainDispatch td;
-            td.push.origin_xz = t.origin_xz;
-            td.push.size_m = t.size_m;
-            td.push.base_y = t.base_y;
-            td.push.first = c0;
-            td.push.count = glm::uvec2(c1 - c0);
-            td.push.tile = static_cast<std::uint32_t>(tile_views.size());
-            td.push.level = static_cast<std::uint32_t>(l);
-            tiles.push_back(td);
+            for (std::size_t c = 0; c < clips[i].size(); ++c) {
+                const VoxelRegion& clip = clips[i][c];
+                const glm::ivec2 c0 =
+                    glm::max(glm::ivec2(glm::floor((t.origin_xz - glm::vec2(lo.x, lo.z)) / vs)),
+                             glm::ivec2(clip.lo.x, clip.lo.z));
+                const glm::ivec2 c1 = glm::min(
+                    glm::ivec2(glm::ceil((t.origin_xz + t.size_m - glm::vec2(lo.x, lo.z)) / vs)),
+                    glm::ivec2(clip.hi.x + 1, clip.hi.z + 1));
+                if (c0.x >= c1.x || c0.y >= c1.y) continue;
+                if (!used && tile_views.size() >= k_terrain_slots) { // a vast terrain: open issue
+                    full = true;
+                    break;
+                }
+                used = true;
+                TerrainDispatch td;
+                td.push.origin_xz = t.origin_xz;
+                td.push.size_m = t.size_m;
+                td.push.base_y = t.base_y;
+                td.push.first = c0;
+                td.push.count = glm::uvec2(c1 - c0);
+                td.push.tile = static_cast<std::uint32_t>(tile_views.size());
+                td.push.level = static_cast<std::uint32_t>(l);
+                td.push.clip = static_cast<std::uint32_t>(c);
+                tiles.push_back(td);
+            }
         }
         if (used) tile_views.push_back(t.view);
     }
@@ -584,8 +522,8 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
     // buffer: voxelise level l, resolve it (which re-zeroes the records),
     // then the next level.
     for (int l = 0; l < s.levels; ++l) {
-        const VoxelRegion clip = clips[static_cast<std::size_t>(l)];
-        if (clip.empty()) continue;
+        const std::vector<VoxelRegion>& boxes = clips[static_cast<std::size_t>(l)];
+        if (boxes.empty()) continue;
         const auto level = static_cast<std::uint32_t>(l);
         graph.add_pass("gi_voxelize", rhi::PassType::compute)
             .writes(accum, rhi::ResourceUsage::buffer_write_compute)
@@ -638,10 +576,15 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
                     }
                 }
             });
-        // Only the rebuilt region resolves (the shader offsets by clip_lo).
-        const glm::uvec3 extent(clip.size());
-        const glm::uvec3 groups(groups_of(extent.x, 4), groups_of(extent.y, 4),
+        // Only the rebuilt boxes resolve, one dispatch each (the shader
+        // offsets by the box's clip_lo and writes the voxels the box owns,
+        // so the dispatches touch disjoint voxels and records).
+        std::vector<glm::uvec3> groups;
+        for (const VoxelRegion& box : boxes) {
+            const glm::uvec3 extent(box.size());
+            groups.emplace_back(groups_of(extent.x, 4), groups_of(extent.y, 4),
                                 groups_of(extent.z, 4));
+        }
         graph.add_pass("gi_voxel_resolve", rhi::PassType::compute)
             .writes(accum, rhi::ResourceUsage::buffer_write_compute)
             .writes(h_albedo, rhi::ResourceUsage::storage_write)
@@ -657,9 +600,13 @@ std::expected<void, core::Error> VoxelTracer::prepare(rhi::RenderGraph& graph,
                 d.write_storage_image(k[r_normals], ctx.resolve(h_normals).view, k_general);
                 d.write_storage_image(k[r_emission], ctx.resolve(h_emission).view, k_general);
                 d.write_storage_image(k[r_positions], ctx.resolve(h_positions).view, k_general);
-                ResolvePush push;
-                push.level = level;
-                impl->resolve.dispatch(ctx.cmd(), d, &push, groups.x, groups.y, groups.z);
+                for (std::size_t c = 0; c < groups.size(); ++c) {
+                    ResolvePush push;
+                    push.level = level;
+                    push.clip = static_cast<std::uint32_t>(c);
+                    impl->resolve.dispatch(ctx.cmd(), d, &push, groups[c].x, groups[c].y,
+                                           groups[c].z);
+                }
             });
     }
     s.accum_zeroed = true;

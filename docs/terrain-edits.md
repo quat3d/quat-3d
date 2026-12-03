@@ -114,7 +114,7 @@ a corner shared by four tiles). The GPU kernels reproduce the CPU reference
 **bit for bit**, so GPU- and CPU-edited texels never meet with a seam:
 
 - no fused multiply-adds anywhere: the CPU sources build with
-  `-ffp-contract=off` (MSVC `/fp:precise`), and the shader is loaded
+  `-ffp-contract=off` (MSVC `/fp:precise`; project-wide, #101), and the shader is loaded
   *strict float* (`PipelineCache::load(..., {.strict_float = true})`
   decorates every float arithmetic result `NoContraction`, since slangc
   drops `precise` on its direct SPIR-V path), so every `+ - *` is correctly

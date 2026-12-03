@@ -19,7 +19,7 @@ using nlohmann::json;
 class NativeModule : public ScriptTest {
 protected:
     engine::script::ScriptRuntime& start_with_module(bool with_call = true) {
-        engine::script::ScriptRuntime::Options options{dir.path(), {}, false};
+        engine::script::ScriptRuntime::Options options{.scripts = engine::core::ConfinedRoot{dir.path(), {}}};
         options.modules.push_back(
             {.name = "town",
              .functions = {{.name = "sum",

@@ -219,6 +219,21 @@ RpcResult nav_bake(Context& ctx, const Json& params) {
     return Json{{"polygons", *polygons}};
 }
 
+// asset.reload (#305): spawns and scene loads already re-read a file
+// overwritten since its last load (AssetManager::refresh_source); this
+// forces it, e.g. for a file changed within its timestamp's resolution.
+RpcResult reload_model(Context& ctx, const Json& params) {
+    core::JsonFields f(params, "");
+    std::string relative;
+    auto path = project_path(ctx, f, "path", relative);
+    if (auto ok = finish(f); !ok) return std::unexpected(ok.error());
+    if (!path) return std::unexpected(path.error());
+    if (!is_model(*path)) return bad_params("path: expected a .gltf or .glb file");
+    if (!ctx.services.reload_model) return unavailable("glTF loading");
+    const std::size_t dropped = ctx.services.reload_model(*path);
+    return Json{{"path", relative}, {"dropped", dropped}};
+}
+
 } // namespace
 
 void register_app_commands(RpcServer& server, const ContextPtr& ctx) {
@@ -231,6 +246,11 @@ void register_app_commands(RpcServer& server, const ContextPtr& ctx) {
                       "its root. A multi-root model is grouped under one entity when animated "
                       "or when name/parent/components are given.",
                       [ctx](const Json& p) { return spawn_model(*ctx, p); });
+    server.add_method("asset.reload",
+                      "Forget a model's cached meshes, textures and clips so the next spawn or "
+                      "scene load reads the file again: {path} -> {path, dropped}. Entities "
+                      "already spawned keep the old data until respawned.",
+                      [ctx](const Json& p) { return reload_model(*ctx, p); });
     server.add_method("sim.play", "Enter play mode (physics, AI): {playing}.",
                       [ctx](const Json& p) { return set_playing(*ctx, p, true); });
     server.add_method("sim.stop", "Leave play mode, restoring the edited scene: {playing}.",

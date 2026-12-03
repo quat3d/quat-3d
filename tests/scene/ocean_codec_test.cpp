@@ -95,7 +95,10 @@ TEST(BuoyancyCodec, RoundTripsAndValidates) {
                                   {"skin_friction", 2.0},
                                   {"added_mass", 1.0},
                                   {"linear_drag", 2.0},
-                                  {"angular_drag", 3.0}},
+                                  {"angular_drag", 3.0},
+                                  {"wave_relative", false},
+                                  {"slamming", 1.5},
+                                  {"slam_accel_max", 250.0}},
                                  true));
     const s::Buoyancy& b = r.get<s::Buoyancy>(e);
     EXPECT_EQ(b.hull, s::BuoyancyHull::box);
@@ -106,6 +109,9 @@ TEST(BuoyancyCodec, RoundTripsAndValidates) {
     EXPECT_NEAR(back["volume_scale"].get<double>(), 0.8, 1e-6);
     EXPECT_NEAR(back["resolution_m"].get<double>(), 0.25, 1e-6);
     EXPECT_NEAR(back["angular_drag"].get<double>(), 3.0, 1e-6);
+    EXPECT_EQ(back["wave_relative"], false); // R16.3
+    EXPECT_NEAR(back["slamming"].get<double>(), 1.5, 1e-6);
+    EXPECT_NEAR(back["slam_accel_max"].get<double>(), 250.0, 1e-6);
     // Round trip through a fresh entity gives the same fields.
     const entt::entity copy = r.create();
     ASSERT_OK(s::apply_component(r, copy, "buoyancy", back, true));
@@ -119,6 +125,9 @@ TEST(BuoyancyCodec, RoundTripsAndValidates) {
     EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"resolution_m", 0.001}}, true));
     EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"added_mass", 3.0}}, true));
     EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"linear_drag", -1.0}}, true));
+    EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"slamming", 5.0}}, true));
+    EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"slam_accel_max", 0.5}}, true));
+    EXPECT_FALSE(s::apply_component(r, e, "buoyancy", {{"wave_relative", 1}}, true));
     // R16.1 scenes still load: `drag` is the linear drag, `samples` is read
     // (and range-checked) but no longer used; neither is written back.
     const entt::entity old = r.create();
