@@ -98,14 +98,6 @@ if [ -z "${VK_ICD_FILENAMES:-}" ]; then
   [ -n "$icd" ] || die "no lavapipe ICD in /usr/share/vulkan/icd.d (apt install mesa-vulkan-drivers)"
   export VK_ICD_FILENAMES="$icd"
 fi
-# Hypothesis (S, #518): runner CPUs differ (AMD EPYC 7763 / 9V74, Intel Xeon
-# 8573C all seen in one run) and lavapipe's LLVM JIT picks its vector width
-# and instructions by CPU features, which would explain vista, vista-valley and
-# scatter-curves each flipping between two bit-identical variants from run to
-# run. Pinning the native vector width to 256 bits makes the generated code the
-# same on every host. Verify with the Host line of each shard's summary and
-# render_diff.py between runs; remove if rows still split by CPU.
-export LP_NATIVE_VECTOR_WIDTH="${LP_NATIVE_VECTOR_WIDTH:-256}"
 rows="$(rows_py rows)" || die "invalid screenshot rows (scripts/screenshots/)"
 hdris="$(rows_py hdris)" || die "invalid screenshot rows (scripts/screenshots/)"
 mkdir -p "$OUT" || die "cannot create $OUT"
