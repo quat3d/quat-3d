@@ -7,6 +7,7 @@
 // change the game (docs/scripting.md, "Breakpoints and watches").
 
 #include <cstdint>
+#include <limits>
 #include <string>
 
 #include <nlohmann/json.hpp>
@@ -92,9 +93,14 @@ template <typename RemoveOne, typename RemoveAll>
         all();
         return count;
     }
-    if (ref.is_number_integer()) {
-        const auto id = ref.get<std::int64_t>();
-        if (id >= 1 && id <= UINT32_MAX && one(static_cast<std::uint32_t>(id))) return 1;
+    if (ref.is_number()) {
+        // Through JsonFields like every external value: integral, in range.
+        const Json wrapped{{"remove", ref}}; // JsonFields reads it by reference
+        core::JsonFields f(wrapped, "");
+        std::uint32_t id = 0;
+        f.integer("remove", id, std::uint32_t{1}, std::numeric_limits<std::uint32_t>::max());
+        if (auto ok = f.finish(); !ok) return std::unexpected(bad_params(ok.error().message).error());
+        if (one(id)) return 1;
         return std::unexpected(
             bad_params("remove: no id " + std::to_string(id) + " (script.debug lists them)").error());
     }

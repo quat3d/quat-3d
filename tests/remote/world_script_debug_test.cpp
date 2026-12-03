@@ -147,7 +147,7 @@ TEST_F(WorldScriptDebug, BreakAndWatchCheckTheirParameters) {
     EXPECT_TRUE(has(err("script.break", {{"file", "../guard.lua"}, {"line", 2}}, code::invalid_params),
                     "relative"));
     EXPECT_TRUE(has(err("script.break", {{"file", "nope.lua"}, {"line", 2}}, code::invalid_params),
-                    "no script"));
+                    "cannot read nope.lua"));
     EXPECT_TRUE(has(err("script.break", {{"file", "guard.lua"}, {"line", 99}}, code::invalid_params),
                     "6 lines"));
     EXPECT_TRUE(has(err("script.break", {{"file", "guard.lua"}, {"line", 2}, {"condition", "self.hp >"}},

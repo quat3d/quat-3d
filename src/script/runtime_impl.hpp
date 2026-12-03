@@ -148,6 +148,10 @@ struct ScriptRuntime::Impl {
     void sync_line_hook();
     void debug_frame_begin();
     void debug_frame_end();
+    // A stop holds the rest of the frame it happened in: the frame loop may
+    // still call update() / dispatch_triggers() for its remaining simulation
+    // slices, and those must not run scripts past the breakpoint (#498).
+    [[nodiscard]] bool holding() const;
     // The LuaVm line hook while breakpoints exist; `user` is the Impl.
     static void on_line(lua_State* L, lua_Debug* ar, void* user);
 };

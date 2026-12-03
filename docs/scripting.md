@@ -140,8 +140,13 @@ Issue #331; quat-mcp `script_break`, `script_watch`, `script_debug`
   protected call in the frame loop), so it runs to its end. At the end of
   the update the first recorded hit whose condition holds becomes the stop:
   the simulation clock pauses, so the frame finishes and the game holds
-  before the next one. Continuing (`debug.resume`) or stepping
+  before the next one. A frame the loop splits into simulation slices
+  (a long or time-scaled frame) holds after the stop too: no script runs
+  in its later slices. Continuing (`debug.resume`) or stepping
   (`debug.step`) resumes exactly where the game was.
+- **Paths:** a breakpoint's file is read through the confined walk
+  (`core::read_confined` below `assets/scripts/`), so `..`, absolute paths
+  and symlinks leading out of the folder are refused.
 - **Watches** are expressions over a running script's `self`, evaluated
   once per simulated frame after the callbacks. `change` stops when the
   value differs from the previous frame's, `true` while it holds, `never`

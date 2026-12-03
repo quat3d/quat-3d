@@ -16,7 +16,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -26,6 +25,7 @@
 #include "engine/core/log.hpp"
 #include "engine/core/sim_clock.hpp"
 #include "engine/core/utf8_path.hpp"
+#include "engine/script/script_source.hpp"
 #include "engine/scene/scene.hpp"
 #include "engine/scene/scene_changes.hpp"
 #include "lua_snapshot.hpp"
@@ -110,29 +110,24 @@ constexpr std::uint64_t k_eval_instructions = 100'000;
     return {};
 }
 
-// A script path as script.list shows it, confined to the scripts folder.
-[[nodiscard]] std::expected<std::filesystem::path, core::Error>
-script_file(const std::filesystem::path& root, std::string_view path) {
+// The line count of a script path as script.list shows it. The file is read
+// through the confined walk (read_script: core::read_confined below
+// assets/scripts/), so a symlink cannot lead it out of the folder; the
+// lexical checks first give the precise errors.
+[[nodiscard]] std::expected<int, core::Error> script_lines(const std::filesystem::path& root,
+                                                           std::string_view path) {
     if (!core::is_valid_utf8(path)) return fail("file: not valid UTF-8");
     const std::filesystem::path rel = core::path_from_utf8(path);
-    if (path.empty() || rel.is_absolute() || rel.has_root_name() ||
+    if (path.empty() || rel.is_absolute() || rel.has_root_name() || rel.has_root_directory() ||
         std::ranges::any_of(rel, [](const std::filesystem::path& part) { return part == ".."; })) {
         return fail("file: a script path relative to assets/scripts/ (as script.list shows it)");
     }
     if (rel.extension() != ".lua") return fail("file: expected a .lua script");
-    std::error_code ec;
-    const std::filesystem::path absolute = root / rel;
-    if (!std::filesystem::is_regular_file(absolute, ec)) {
-        return fail("file: no script '" + std::string(path) + "' under assets/scripts/");
-    }
-    return absolute;
-}
-
-[[nodiscard]] int count_lines(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
+    auto source = read_script(root, path);
+    if (!source) return fail("file: " + source.error().message);
     int lines = 0;
-    std::string line;
-    while (std::getline(in, line)) ++lines;
+    for (const char c : *source) lines += c == '\n' ? 1 : 0;
+    if (!source->empty() && source->back() != '\n') ++lines; // a last line without newline
     return lines;
 }
 
@@ -187,10 +182,15 @@ void ScriptRuntime::Impl::sync_line_hook() {
     session->vm->set_line_hook(debugger.breakpoints.empty() ? nullptr : &on_line, this);
 }
 
+bool ScriptRuntime::Impl::holding() const {
+    const core::SimClock* clock = services.sim_clock;
+    return debugger.stop && clock != nullptr && clock->state().sim_frames == debugger.stop->frame;
+}
+
 void ScriptRuntime::Impl::debug_frame_begin() {
-    // update() runs only while the simulation advances (a paused clock gives
-    // dt = 0), so the game has moved past the previous stop (continue, step,
-    // debug.resume): it is history.
+    // update() runs past holding() only once the simulation advanced to a
+    // new frame (continue, step, debug.resume), or without a clock: the
+    // previous stop is history.
     debugger.hits.clear();
     debugger.stop.reset();
 }
@@ -320,9 +320,9 @@ ScriptRuntime::add_breakpoint(std::string_view path, int line, std::string_view 
     if (d.breakpoints.size() >= k_max_breakpoints) {
         return fail(std::format("at most {} breakpoints (remove some)", k_max_breakpoints));
     }
-    auto file = script_file(impl_->options.scripts_root, path);
-    if (!file) return std::unexpected(file.error());
-    const int lines = count_lines(*file);
+    auto counted = script_lines(impl_->options.scripts_root, path);
+    if (!counted) return std::unexpected(counted.error());
+    const int lines = *counted;
     if (line < 1 || line > lines) {
         return fail(std::format("line: {} has {} lines", path, lines));
     }

@@ -145,6 +145,7 @@ const std::filesystem::path& ScriptRuntime::scripts_root() const { return impl_-
 void ScriptRuntime::update(float dt) {
     detail::Session* s = impl_->session.get();
     if (s == nullptr || !(dt > 0.0F)) return; // paused: scripts hold too
+    if (impl_->holding()) return;            // a breakpoint stopped this frame
     QUAT_ZONE_N("script_update");
     s->ctx.dt = dt;
     s->ctx.elapsed_s += dt;
@@ -198,7 +199,7 @@ void ScriptRuntime::update(float dt) {
 
 void ScriptRuntime::dispatch_triggers(const physics::PhysicsWorld& world) {
     detail::Session* s = impl_->session.get();
-    if (s == nullptr) return;
+    if (s == nullptr || impl_->holding()) return;
     QUAT_ZONE_N("script_triggers");
     const entt::registry& r = s->ctx.scene->registry();
     const auto entity_of = [&](std::uint32_t body) {

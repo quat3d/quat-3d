@@ -4,11 +4,14 @@
 // change or a truthy value, and neither conditions nor watches can change the
 // game.
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include <nlohmann/json.hpp>
 
 #include "engine/core/sim_clock.hpp"
+#include "engine/core/utf8_path.hpp"
 #include "script/script_fixture.hpp"
 
 namespace quat::test {
@@ -46,11 +49,19 @@ protected:
         return r;
     }
 
-    // Runs updates the way the frame loop does: none while the clock holds.
+    // Frames the way the frame loop runs them: the clock advances (nothing
+    // while paused), then the scripts update with its dt.
+    void tick(int n = 1) {
+        for (int i = 0; i < n; ++i) {
+            const float dt = clock.advance(1.0F / 60.0F);
+            if (dt > 0.0F) runtime->update(dt);
+        }
+    }
+
     int run_until_stopped(int max_frames) {
         for (int i = 1; i <= max_frames; ++i) {
             if (clock.state().paused) return i - 1;
-            frames();
+            tick();
         }
         return max_frames;
     }
@@ -66,7 +77,7 @@ TEST_F(ScriptBreakpoints, ABreakpointStopsAtItsLineWithTheStackAndPausesTheClock
     ScriptRuntime& r = boot();
     auto bp = r.add_breakpoint("counter.lua", 9, "");
     ASSERT_TRUE(bp.has_value()) << bp.error().message;
-    frames();
+    tick();
     const auto& stop = r.stopped();
     ASSERT_TRUE(stop.has_value());
     EXPECT_TRUE(clock.state().paused);
@@ -93,22 +104,39 @@ TEST_F(ScriptBreakpoints, ABreakpointStopsAtItsLineWithTheStackAndPausesTheClock
 TEST_F(ScriptBreakpoints, ADefinitionLineStopsWhenTheModuleLoads) {
     ScriptRuntime& r = boot();
     ASSERT_TRUE(r.add_breakpoint("counter.lua", 2, "").has_value());
-    frames();
+    tick();
     ASSERT_TRUE(r.stopped().has_value());
     EXPECT_EQ(r.stopped()->entity, entt::entity{entt::null});
     EXPECT_EQ(r.stopped()->stack[0]["function"], "<chunk>");
 }
 
+// A frame the loop splits into simulation slices (sim dt above 8/120 s)
+// calls update() once per slice: a stop in the first slice holds the rest of
+// the frame, so no script runs past the breakpoint and the stop survives.
+TEST_F(ScriptBreakpoints, AStopHoldsTheRestOfItsFrame) {
+    ScriptRuntime& r = boot();
+    ASSERT_TRUE(r.add_breakpoint("counter.lua", 4, "").has_value());
+    const float dt = clock.advance(0.2F); // one long frame
+    ASSERT_GT(dt, 0.0F);
+    for (int slice = 0; slice < 3; ++slice) r.update(dt / 3.0F);
+    ASSERT_TRUE(r.stopped().has_value()) << "the later slices kept the stop";
+    EXPECT_FALSE(r.stopped()->stack.empty());
+    EXPECT_EQ(eval_ok("return self.n")[0], 1) << "no script ran past the breakpoint";
+    clock.resume(); // continue: the next frame runs and leaves the stop behind
+    tick();
+    EXPECT_EQ(eval_ok("return self.n")[0], 2);
+}
+
 TEST_F(ScriptBreakpoints, TheNextUpdateLeavesTheStopBehind) {
     ScriptRuntime& r = boot();
     ASSERT_TRUE(r.add_breakpoint("counter.lua", 4, "self.n == 2").has_value());
-    frames();
+    tick();
     EXPECT_FALSE(r.stopped().has_value());
-    frames();
+    tick();
     ASSERT_TRUE(r.stopped().has_value());
     const std::uint64_t first = r.stopped()->id;
     clock.resume(); // script.continue
-    frames();
+    tick();
     EXPECT_FALSE(r.stopped().has_value()); // self.n == 3: no stop
     EXPECT_FALSE(clock.state().paused);
     EXPECT_GT(r.breakpoints()[0].hits, 2U);
@@ -126,7 +154,7 @@ TEST_F(ScriptBreakpoints, ConditionsSeeTheLocalsOfTheLine) {
 TEST_F(ScriptBreakpoints, AFailingConditionIsReportedAndDoesNotStop) {
     ScriptRuntime& r = boot();
     ASSERT_TRUE(r.add_breakpoint("counter.lua", 4, "nothing.here > 1").has_value());
-    frames(2);
+    tick(2);
     EXPECT_FALSE(r.stopped().has_value());
     EXPECT_FALSE(r.breakpoints()[0].last_error.empty());
 }
@@ -146,17 +174,42 @@ TEST_F(ScriptBreakpoints, BreakpointsAreValidatedWhenSet) {
     EXPECT_TRUE(r.breakpoints().empty());
 }
 
+// Only the confinement refuses these: each names a real .lua file with a
+// valid extension, outside assets/scripts/ (and, on POSIX, through a
+// symlinked folder inside it).
+TEST_F(ScriptBreakpoints, PathsOutsideTheScriptsFolderAreRefused) {
+    ScriptRuntime& r = boot();
+    std::filesystem::path outside_dir = dir.path();
+    outside_dir += "-outside"; // a sibling of the scripts folder
+    std::filesystem::create_directories(outside_dir);
+    std::ofstream(outside_dir / "secret.lua") << "local x = 1\nreturn x\n";
+    const std::string sibling =
+        "../" + engine::core::path_to_generic_utf8(outside_dir.filename()) + "/secret.lua";
+    EXPECT_FALSE(r.add_breakpoint(sibling, 1, "").has_value()) << sibling;
+    const std::string absolute = engine::core::path_to_generic_utf8(outside_dir / "secret.lua");
+    EXPECT_FALSE(r.add_breakpoint(absolute, 1, "").has_value()) << absolute;
+    std::error_code ec;
+    std::filesystem::create_directory_symlink(outside_dir, dir.path() / "linked", ec);
+    if (!ec) {
+        auto linked = r.add_breakpoint("linked/secret.lua", 1, "");
+        ASSERT_FALSE(linked.has_value()) << "a symlinked folder leads outside";
+        EXPECT_NE(linked.error().message.find("outside"), std::string::npos) << linked.error().message;
+    }
+    EXPECT_TRUE(r.breakpoints().empty());
+    std::filesystem::remove_all(outside_dir, ec);
+}
+
 TEST_F(ScriptBreakpoints, RemovedBreakpointsNoLongerStop) {
     ScriptRuntime& r = boot();
     auto bp = r.add_breakpoint("counter.lua", 3, "");
     ASSERT_TRUE(bp.has_value());
     EXPECT_TRUE(r.remove_breakpoint(bp->id));
     EXPECT_FALSE(r.remove_breakpoint(bp->id));
-    frames(3);
+    tick(3);
     EXPECT_FALSE(r.stopped().has_value());
     ASSERT_TRUE(r.add_breakpoint("counter.lua", 3, "").has_value());
     r.clear_breakpoints();
-    frames();
+    tick();
     EXPECT_FALSE(r.stopped().has_value());
 }
 
@@ -165,7 +218,7 @@ TEST_F(ScriptBreakpoints, BreakpointsOutliveARestart) {
     ASSERT_TRUE(r.add_breakpoint("counter.lua", 3, "").has_value());
     r.stop();
     ASSERT_TRUE(r.start(scene).has_value());
-    frames();
+    tick();
     EXPECT_TRUE(r.stopped().has_value());
 }
 
@@ -190,7 +243,7 @@ TEST_F(ScriptBreakpoints, ATruthyWatchStopsWhenItHolds) {
 TEST_F(ScriptBreakpoints, AReportOnlyWatchNeverStops) {
     ScriptRuntime& r = boot();
     ASSERT_TRUE(r.add_watch("self.last", guard, WatchBreak::never).has_value());
-    frames(5);
+    tick(5);
     EXPECT_FALSE(r.stopped().has_value());
     EXPECT_EQ(r.watches()[0].value, 10);
     EXPECT_TRUE(r.watches()[0].error.empty());
@@ -205,7 +258,7 @@ TEST_F(ScriptBreakpoints, WatchesAndConditionsCannotChangeTheGame) {
     // No engine API, no require, no print, no globals to set.
     ASSERT_TRUE(r.add_watch("print('x')", guard, WatchBreak::never).has_value());
     ASSERT_TRUE(r.add_watch("require('counter')", guard, WatchBreak::never).has_value());
-    frames(3);
+    tick(3);
     EXPECT_EQ(eval_ok("return #self.list")[0], 0);
     EXPECT_FALSE(r.watches()[1].error.empty());
     EXPECT_FALSE(r.watches()[2].error.empty());
@@ -217,7 +270,7 @@ TEST_F(ScriptBreakpoints, WatchesCannotDrawRandomNumbers) {
     ScriptRuntime& r = boot();
     ASSERT_TRUE(r.add_watch("math.random()", guard, WatchBreak::never).has_value());
     ASSERT_TRUE(r.add_watch("math.floor(self.n / 2)", guard, WatchBreak::never).has_value());
-    frames(4);
+    tick(4);
     EXPECT_FALSE(r.watches()[0].error.empty());
     EXPECT_EQ(r.watches()[1].value, 2);
     EXPECT_TRUE(r.watches()[1].error.empty());
@@ -227,7 +280,7 @@ TEST_F(ScriptBreakpoints, AWatchThatRunsForeverIsCutShort) {
     ScriptRuntime& r = boot();
     ASSERT_TRUE(r.add_watch("(function() while true do end end)()", guard, WatchBreak::never)
                     .has_value());
-    frames(2);
+    tick(2);
     EXPECT_FALSE(r.watches()[0].error.empty());
     EXPECT_EQ(eval_ok("return self.n")[0], 2); // the game went on
 }
@@ -236,7 +289,7 @@ TEST_F(ScriptBreakpoints, AWatchOnAnEntityWithoutAScriptReportsIt) {
     ScriptRuntime& r = boot();
     const entt::entity plain = scene.create_entity("plain");
     ASSERT_TRUE(r.add_watch("self", plain, WatchBreak::change).has_value());
-    frames();
+    tick();
     EXPECT_FALSE(r.watches()[0].error.empty());
     EXPECT_FALSE(r.stopped().has_value());
 }
