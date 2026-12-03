@@ -288,8 +288,10 @@ struct RemoteBridge::Impl {
         if (!loaded) return std::unexpected(loaded.error());
         // The file's HDRI (R21); a failed load is reported by environment.get.
         if (t.set_hdri) (void)t.set_hdri(environment.hdri);
-        // Rebind the loop's cached entities to the new scene.
-        if (t.spin_entity != nullptr) *t.spin_entity = entt::null;
+        // What belonged to the old scene goes, as with the editor's File >
+        // Open: its navmesh (the auto-bake re-arms) and the loop's cached
+        // entities (#503).
+        if (t.scene_replaced) t.scene_replaced("scene loaded");
 #ifdef ENGINE_EDITOR
         if (t.editor != nullptr) t.editor->set_selected(entt::null);
 #endif
