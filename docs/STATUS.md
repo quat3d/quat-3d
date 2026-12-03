@@ -247,4 +247,12 @@ Cloud sessions, their IDs, containers and scheduled tasks do not carry over; onl
   - **Issues filed:** #457, #459, #460, #464, #466, #469, #471.
   - **Owner decisions open:** #455 foliage look (wind as shown vs capped "calm" bend), #442 GI probe spacing, #367 tonemapper.
   - **Modal December spend:** about $3.80 of $30.
-
+- 2026-12-03 08:20: **Morning.**
+  - **Merged since the 02:25 entry:** #425, #432, #414, #419, #456, #379, #452, #467, #458, #472, #446, #475 (master ee4e0a37). #439 left the queue to wait for #438.
+  - **In the merge queue:** #400 (R28 POM), #406 (S11.5 Modal GPU in CI), #474, then #405, #453 (R24.1 decals), #481 (cache retry), #493 (Modal `--also-run-disabled`).
+  - **Ejected at 08:15:** #476, a semantic conflict with #379's new test (`-Wmissing-braces`); back with the remote/net worker.
+  - **Ready next:** #461 (G21.0.2, re-run of the flaky port test green), then #462/#463 retargeted. #485 (port fix) now #475 merged. #407 after #406 (conflicts with #446).
+  - **In review:** #486 R15.2.1 (2 blocking: media lookup leaks through walls, GPU lookup untested), #491 R15.2.2 toroidal voxels (L4 25/25), #489 cloud bounds (L4 9/9).
+  - **New:** #490 (#448 Metal gully probe: the gully filter differs on 61 368/65 536 inputs, vista_detail exact), #492 (A14.1 renderer-drawn debug overlays), #497 (#496 particle tests exact on NVIDIA), #498 (A14.2 Lua breakpoints/watches).
+  - **Owner decisions open:** #455 foliage look, #442 GI probe spacing, #367 tonemapper.
+  - **Modal December spend:** about $5.4 of $30.

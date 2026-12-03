@@ -1247,3 +1247,12 @@ the queue is empty, or land them first and only then start the others' CI.
   - #438: clang -O2 constant-folds `a*b+c` as fused even without FMA hardware.
   - #455: set-less compute pipelines still need DESCRIPTOR_BUFFER_BIT (VUID-08117), and only `--validation` caught it.
 
+- **A queue merge logs a removal too** (#452). GitHub records `removed_from_merge_queue` when the queue merges a PR, so the watchdog called #452 ejected. → The watchdog ignores queue events on merged or closed PRs.
+- **Never run a second watchdog with its output discarded.** A stray one-minute copy (08:00) advanced the state file and could have swallowed events. → One watchdog, always via `run_in_background`, and a hand check of open PRs if a copy ever runs silently.
+- **A test added on master can break another PR at queue time** (#476, 08:15). #379 added a test that built `ScriptRuntime::Options{path, {}, false}`; #476 changed `Options`, and the merged tree failed `-Wmissing-braces` under `-Werror`. Neither PR's own CI could see it. → Build option structs with designated initialisers, and when a PR changes a struct, grep master's tests for brace-initialised uses before queueing.
+- **gtest's filter does not run `DISABLED_` tests** (#491, #493). A remote runner that takes only a filter can't reach an opt-in timing test. → Give remote runners an explicit pass-through (`gpu_tests.py --also-run-disabled`).
+- **Expected values that depend on filtering are not portable** (#496/#497). The particle tests drew the default soft sprite, whose mip-filtered centre alpha (~0.98) lands one fp16 step either side of the bound on NVIDIA and lavapipe. → Draw exact inputs (a 1×1 opaque sprite) so the expected value is exact, then use one fp16 step as the tolerance.
+- **Worker lessons:**
+  - #491: a "stale equals fresh" property test needs a scene that fills the volume and isn't periodic in it; compare after every step, and mutate the code to confirm the test fails.
+  - #491: compare an incremental cache with a fresh one built for the same placement, not the same camera (scroll hysteresis).
+  - #486 review: a second lookup path into the same cache (media vs opaque GI) must apply the same visibility test, or it leaks light the first path fixed.

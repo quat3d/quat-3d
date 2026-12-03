@@ -123,11 +123,9 @@ while IFS= read -r -u 3 hdri; do
   "$ROOT/scripts/fetch-hdri.sh" $hdri >/dev/null || echo "::warning::could not fetch HDRI $hdri"
 done 3<<<"$hdris"
 
-# The last $2 lines of log $1 without the line libc++'s libunwind prints for
-# every function lavapipe's LLVM JIT registers (hundreds per run; they would
-# push everything useful out of the tail).
+# The last $2 lines of log $1.
 log_tail() {
-  grep -v -e '__unw_add_dynamic_fde' "$1" | tail -n "$2"
+  tail -n "$2" "$1"
 }
 
 # PPM width from the header the engine writes ("P6\n<w> <h>\n255\n").
@@ -238,6 +236,11 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
     status="crashed (exit $code)"
   elif [ ! -s "$ppm" ]; then
     status="no image"
+  elif grep -q '^libunwind: ' "$log"; then
+    # lavapipe's JIT registered its unwind tables with LLVM's libunwind
+    # instead of libgcc_s (#194; engine_flags' link options in the root
+    # CMakeLists.txt keep libgcc_s first).
+    status="libunwind errors ($(grep -c '^libunwind: ' "$log") lines, #194)"
   else
     status="ok"
     # scripts/check_capture.py: no exact-black block (a NaN/Inf spreading

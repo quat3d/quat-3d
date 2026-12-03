@@ -1277,6 +1277,15 @@ the engine.
     `SimId` storage, the sim RNG, commands and their scheduler, `sim_state`
     serialisation, a per-tick state hash, record and replay, a cross-OS
     golden-hash test, `units.spawn`/`units.query`, and `sim.*` MCP and Lua.
+    - [x] **G21.0.1** `Fix32` / `Angle16` fixed-point math, the sim RNG, the
+      sim-rules lint and cross-OS math golden hashes (#456).
+    - [x] **G21.0.2** `SimId` storage, commands and their scheduler, the
+      fixed-tick scheduler, `sim_state` serialisation and the per-tick hash
+      (#461).
+    - [ ] **G21.0.3** Record and verified replay, and the cross-OS golden
+      skirmish hash test (#462).
+    - [ ] **G21.0.4** The `sim_world` component and the session in Play,
+      `units.spawn` / `units.query`, `sim.*` remote / MCP / Lua (#463).
   - [ ] **G21.0b Map bake** (M, after G21.0). An `*.rtsmap` holding the
     movement grid, sectors and portals, baked from terrain, colliders and the
     navmesh, with a stale check and `rts.map.bake`.
