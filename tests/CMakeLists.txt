@@ -82,14 +82,8 @@ target_compile_definitions(engine_tests PRIVATE
 add_dependencies(engine_tests shaders)
 
 # The geometry tests compare generated meshes with golden hashes that must
-# hold on every platform, so the inputs they compute follow engine_geometry's
-# floating-point rules too (no contraction; root CMakeLists.txt).
-file(GLOB ENGINE_GEOMETRY_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/geometry/*_test.cpp)
-if(MSVC)
-    set_source_files_properties(${ENGINE_GEOMETRY_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS /fp:precise)
-else()
-    set_source_files_properties(${ENGINE_GEOMETRY_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
-endif()
+# hold on every platform; like every test they compile without floating-point
+# contraction (engine_flags, root CMakeLists.txt, #101).
 
 add_test(NAME engine_tests_cpu COMMAND engine_tests "--gtest_filter=-Gpu*")
 add_test(NAME engine_tests_gpu COMMAND engine_tests "--gtest_filter=Gpu*" --require-gpu)
@@ -186,6 +180,18 @@ add_test(NAME registration_generator
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/registration_generator
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/registration_generator_test.cmake)
 
+# Cook rules re-run when the tool they run changes (#213): a fixture project
+# built twice with the generator of this build, around a changed "compiler".
+set(tool_stamp_make_program)
+if(CMAKE_MAKE_PROGRAM)
+    set(tool_stamp_make_program -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM})
+endif()
+add_test(NAME tool_stamp
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/tool_stamp
+            "-DGENERATOR=${CMAKE_GENERATOR}" ${tool_stamp_make_program}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/tool_stamp_test.cmake)
+
 # The cook-time SPIR-V gate (#136) rejects VUID-StandaloneSpirv-None-10684 and
 # accepts the fixed module; runs the real quat_spirv_validate_command.
 if(ENGINE_VALIDATE_SHADERS)
@@ -242,6 +248,10 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME modal_ci_isolation_self_test
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check-modal-ci.py --self-test)
+    # scripts/check-compile.sh compiles each file with its own target's
+    # include directories, so a path the target can't resolve fails (#241).
+    add_test(NAME check_compile_include_paths
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_compile_test.py)
     # ci.yml's Windows jobs: the GPU suite's shards, the required check
     # names and the aggregate job that needs every shard.
     add_test(NAME ci_windows_shards
