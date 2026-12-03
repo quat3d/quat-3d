@@ -45,6 +45,10 @@ struct AppConfig {
     // the exposure the scene settles at, however few frames it runs. On for
     // QUAT_MAX_FRAMES runs; QUAT_SETTLE_EXPOSURE=0/1 overrides.
     bool settle_exposure = false;
+    // Capture runs wait this many wall-clock seconds at most for asynchronous
+    // work before the captured frame (QUAT_SETTLE_TIMEOUT_S; 0: no wait;
+    // capture_settle.hpp).
+    double settle_timeout_s = 0.0;
     // QUAT_SCREENSHOT (with QUAT_MAX_FRAMES): the final frame as binary PPM.
     std::optional<std::filesystem::path> screenshot_path;
     // False with QUAT_NO_UI=1: no editor shell (deterministic headless renders).
@@ -67,6 +71,9 @@ struct AppConfig {
     int                                  window_height = 720;
     bool                                 fullscreen = false;
     std::optional<std::filesystem::path> window_icon; // PNG
+    // The game project holding window_icon: a game.json icon is read through
+    // core::read_confined from here (#385). Empty: read by path.
+    std::filesystem::path                window_icon_root;
 
     // Load this scene file at startup instead of a demo scene (the player:
     // game.json's start scene).

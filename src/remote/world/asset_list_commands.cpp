@@ -104,6 +104,7 @@ struct Query {
 // animation count (and `animation` when it has no meshes). Past the budget,
 // or when a file's prefix does not settle it, the extension kind stands.
 struct Checker {
+    fs::path    root; // files are read through core::open_confined from here (#385)
     std::size_t budget = k_sniff_budget;
     std::size_t unchecked = 0;
 
@@ -132,10 +133,10 @@ struct Classified {
     if ((!check_json && !check_gltf) || !checker.afford(c)) return out;
     std::size_t read = 0;
     if (check_json) {
-        const std::optional<bool> scene = sniff_scene_json(c.path, k_sniff_prefix_bytes, read);
+        const std::optional<bool> scene = sniff_scene_json(checker.root, c.rel, k_sniff_prefix_bytes, read);
         if (!scene) ++checker.unchecked;
         if (scene.value_or(false)) out.kind = AssetKind::scene;
-    } else if (const std::optional<GltfCounts> counts = sniff_gltf(c.path, k_sniff_prefix_bytes, read)) {
+    } else if (const std::optional<GltfCounts> counts = sniff_gltf(checker.root, c.rel, k_sniff_prefix_bytes, read)) {
         out.animations = counts->animations;
         if (counts->animations > 0 && counts->meshes == 0) out.kind = AssetKind::animation;
     } else {
@@ -215,6 +216,7 @@ RpcResult asset_list(Context& ctx, const Json& params) {
     std::sort(candidates.begin(), candidates.end(),
               [](const Candidate& a, const Candidate& b) { return a.rel < b.rel; });
     Checker checker;
+    checker.root = root;
     Json assets = Json::array();
     for (const Candidate& c : candidates) {
         const Classified k = classify(q, c, checker);

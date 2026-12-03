@@ -5,13 +5,13 @@
 // switches to the result; players' rebinds of actions that still exist are
 // kept (Actions::set_map).
 
-#include <fstream>
 #include <string>
 #include <system_error>
 #include <utility>
 
 #include <nlohmann/json.hpp>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/input/action_map.hpp"
 #include "engine/input/actions.hpp"
@@ -24,27 +24,21 @@ namespace {
 
 constexpr std::uintmax_t k_max_map_bytes = 1U << 20;
 
-// The open game's action map file (never the engine data root's).
-[[nodiscard]] std::expected<std::filesystem::path, RpcError> map_file(const Context& ctx) {
-    auto root = open_game_root(ctx);
-    if (!root) return std::unexpected(root.error());
-    return *root / core::path_from_utf8(std::string(project::k_input_action_map_file));
-}
-
-// The project's own entries (not merged with the defaults): the file's
-// document, or an empty map when there is none yet.
-[[nodiscard]] std::expected<Json, RpcError> read_project_map(const std::filesystem::path& file) {
-    std::error_code ec;
-    if (!std::filesystem::exists(file, ec)) {
+// The project's own entries (not merged with the defaults) in the open
+// game's action map file (never the engine data root's): the file's
+// document, or an empty map when there is none yet. Read through
+// core::read_confined (#385).
+[[nodiscard]] std::expected<Json, RpcError> read_project_map(const std::filesystem::path& root) {
+    auto bytes = core::read_confined(root, project::k_input_action_map_file, k_max_map_bytes);
+    if (!bytes && bytes.error().kind == core::ConfinedError::Kind::not_found) {
         return Json{{"contexts", Json::array()}, {"actions", Json::array()}};
     }
-    const std::uintmax_t size = std::filesystem::file_size(file, ec);
-    if (ec || size > k_max_map_bytes) {
+    if (!bytes) {
         return rpc_fail(rpc_code::failed, std::string(project::k_input_action_map_file) +
-                                              ": unreadable or larger than 1 MiB");
+                                              ": unreadable or larger than 1 MiB (" +
+                                              bytes.error().message + ")");
     }
-    std::ifstream in(file, std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
     Json doc = Json::parse(text, nullptr, /*allow_exceptions=*/false);
     if (doc.is_discarded() || !doc.is_object()) {
         return rpc_fail(rpc_code::failed, std::string(project::k_input_action_map_file) +
@@ -94,7 +88,7 @@ bool erase_named(Json& list, const std::string& name) {
 
 // Validates `doc` as the project's map, merges it over the defaults, checks
 // every action's context exists, writes the file and switches the live map.
-[[nodiscard]] std::expected<Json, RpcError> commit(Context& ctx, const std::filesystem::path& file,
+[[nodiscard]] std::expected<Json, RpcError> commit(Context& ctx, const std::filesystem::path& root,
                                                    const Json& doc) {
     auto project_map = input::parse_action_map(doc);
     if (!project_map) return bad_params(project_map.error().message);
@@ -109,7 +103,8 @@ bool erase_named(Json& list, const std::string& name) {
         }
     }
     const Json canonical = input::action_map_json(*project_map);
-    if (auto ok = write_project_file(file, canonical.dump(2) + "\n", project::k_input_action_map_file); !ok) {
+    if (auto ok = write_project_file(root, project::k_input_action_map_file, canonical.dump(2) + "\n",
+                                     project::k_input_action_map_file); !ok) {
         return std::unexpected(ok.error());
     }
     const std::size_t actions = merged.actions.size();
@@ -143,9 +138,9 @@ RpcResult input_define(Context& ctx, const Json& params) {
             return bad_params(std::string(key) + ": expected an object with a string `name`");
         }
     }
-    const auto file = map_file(ctx);
-    if (!file) return std::unexpected(file.error());
-    auto doc = read_project_map(*file);
+    const auto game = open_game_root(ctx);
+    if (!game) return std::unexpected(game.error());
+    auto doc = read_project_map(*game);
     if (!doc) return std::unexpected(doc.error());
     Json out = Json::object();
     if (context != nullptr) {
@@ -156,7 +151,7 @@ RpcResult input_define(Context& ctx, const Json& params) {
         out["action"] = {{"name", entry_name(*action)},
                          {"replaced", upsert((*doc)["actions"], *action)}};
     }
-    auto done = commit(ctx, *file, *doc);
+    auto done = commit(ctx, *game, *doc);
     if (!done) return std::unexpected(done.error());
     out.update(*done);
     return out;
@@ -174,9 +169,9 @@ RpcResult input_remove(Context& ctx, const Json& params) {
     if (action.empty() && context.empty()) {
         return bad_params("give `action` and/or `context` (a name in the project's actions.json)");
     }
-    const auto file = map_file(ctx);
-    if (!file) return std::unexpected(file.error());
-    auto doc = read_project_map(*file);
+    const auto game = open_game_root(ctx);
+    if (!game) return std::unexpected(game.error());
+    auto doc = read_project_map(*game);
     if (!doc) return std::unexpected(doc.error());
     const input::ActionMap defaults = input::default_action_map();
     if (!action.empty() && !erase_named((*doc)["actions"], action)) {
@@ -193,7 +188,7 @@ RpcResult input_remove(Context& ctx, const Json& params) {
                                                                    : ""));
         }
     }
-    auto done = commit(ctx, *file, *doc);
+    auto done = commit(ctx, *game, *doc);
     if (!done) return std::unexpected(done.error());
     Json out = *done;
     if (!action.empty()) out["removed_action"] = action;

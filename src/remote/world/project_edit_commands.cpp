@@ -53,8 +53,7 @@ RpcResult project_set(Context& ctx, const Json& params) {
         return bad_params(ok.error().message);
     }
     const Json canonical = project::game_project_json(*edited);
-    if (auto ok = write_project_file(game->root / core::path_from_utf8(std::string(k_game_file)),
-                                     canonical.dump(2) + "\n", k_game_file);
+    if (auto ok = write_project_file(game->root, k_game_file, canonical.dump(2) + "\n", k_game_file);
         !ok) {
         return std::unexpected(ok.error());
     }

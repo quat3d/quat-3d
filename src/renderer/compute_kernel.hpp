@@ -42,13 +42,15 @@ struct ComputeKernel {
 
 // Loads `spv` (cooked_shader_dir-relative name without extension) and builds
 // the kernel for `requests` from its entry point `entry`. `what` prefixes
-// errors.
+// errors. `strict_float` loads the module without floating-point contraction
+// (rhi::ShaderLoadOptions::strict_float), for a kernel that must reproduce a
+// CPU reference bit for bit.
 [[nodiscard]] std::expected<ComputeKernel, core::Error>
 build_compute_kernel(const rhi::Device& device, const rhi::DescriptorBufferFunctions& fns,
                      rhi::PipelineCache& cache, const std::string& cooked_shader_dir,
                      const char* shader, std::span<const rhi::BindingRequest> requests,
                      std::uint32_t push_bytes, const char* what,
-                     const char* entry = "compute_main");
+                     const char* entry = "compute_main", bool strict_float = false);
 
 // One descriptor set (buffer) for `kernel`.
 [[nodiscard]] std::expected<rhi::DescriptorBuffer, core::Error>
