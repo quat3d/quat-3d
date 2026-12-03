@@ -1,5 +1,6 @@
-//! Ocean tools (ROADMAP R16.1): the FFT ocean's sea state, look and
-//! buoyancy, and the water height buoyancy floats on. Descriptions live in
+//! Ocean tools (ROADMAP R16.1, R16.2): the FFT ocean's sea state, look and
+//! buoyancy, the water height buoyancy floats on, and what the water does to
+//! a floating body. Descriptions live in
 //! `content/tools/<tool>.md`; the engine methods are documented in
 //! docs/remote-control.md ("Ocean").
 
@@ -9,7 +10,7 @@ use rmcp::{tool, tool_router};
 
 use super::QuatServer;
 use super::results::{invalid_input, to_params};
-use crate::params::{OceanGetParams, OceanHeightParams, OceanSetParams};
+use crate::params::{EntityParams, OceanGetParams, OceanHeightParams, OceanSetParams};
 
 #[tool_router(router = ocean_tools, vis = "pub(super)")]
 impl QuatServer {
@@ -38,6 +39,12 @@ impl QuatServer {
         }
         self.run("ocean.height", Some(to_params(p))).await
     }
+
+    #[doc = include_str!("../../content/tools/ocean_buoyancy.md")]
+    #[tool]
+    async fn ocean_buoyancy(&self, params: Parameters<EntityParams>) -> CallToolResult {
+        self.run("ocean.buoyancy", Some(to_params(&params.0))).await
+    }
 }
 
 // ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
@@ -51,4 +58,5 @@ pub(super) const POLICIES: &[Policy] = &[
     // Creates or edits the scene's one ocean; every field can be set back.
     write("ocean_set", "Set ocean", World, true),
     read("ocean_height", "Sample water height", World),
+    read("ocean_buoyancy", "Read buoyancy", World),
 ];

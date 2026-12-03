@@ -140,6 +140,51 @@ class GeneratedSceneTest(unittest.TestCase):
             self.assertEqual(fields[0], "gi-room-off")
             self.assertEqual(fields[4], "300")  # the row's timeout column (#355)
 
+    def test_parallax_variants_are_generated(self):
+        """The R28 off / close-up rows render variants of parallax_courtyard.json
+        written into OUT_DIR: relief off, and the close-up camera."""
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = os.path.join(tmp, "bin")
+            os.makedirs(bin_dir)
+            for name, text in (("xvfb-run", FAKE_XVFB), ("game", FAKE_GAME)):
+                path = os.path.join(bin_dir, name)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
+            out = os.path.join(tmp, "out")
+            env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"],
+                       SCENES="parallax-courtyard-off parallax-closeup-off", SHARD="",
+                       VK_ICD_FILENAMES=os.devnull, FAKE_GAME_LOG=os.path.join(tmp, "log"),
+                       GITHUB_STEP_SUMMARY="")
+            subprocess.run(["bash", os.path.join(ROOT, "scripts", "ci-screenshots.sh"),
+                            os.path.join(bin_dir, "game"), out],
+                           env=env, capture_output=True, text=True, check=False)
+            with open(os.path.join(ROOT, "assets", "scenes", "parallax_courtyard.json"),
+                      encoding="utf-8") as fh:
+                base = json.load(fh)
+
+            def load(name):
+                with open(os.path.join(out, name), encoding="utf-8") as fh:
+                    return json.load(fh)
+
+            def camera(scene):
+                return next(e for e in scene["entities"] if e["name"] == "Camera")["transform"]
+
+            off, closeup, closeup_off = (load("parallax_courtyard_off.json"),
+                                         load("parallax_closeup.json"),
+                                         load("parallax_closeup_off.json"))
+            self.assertEqual(off["render_settings"]["parallax"], {"enabled": False})
+            self.assertEqual(closeup["render_settings"]["parallax"], {"enabled": True})
+            self.assertEqual(closeup_off["render_settings"]["parallax"], {"enabled": False})
+            self.assertEqual(camera(off), camera(base))
+            self.assertNotEqual(camera(closeup), camera(base))
+            self.assertEqual(camera(closeup), camera(closeup_off))
+            # Only the relief switch and the camera differ from the scene.
+            for scene in (off, closeup, closeup_off):
+                del scene["render_settings"]["parallax"]
+                camera(scene).update(camera(base))
+                self.assertEqual(scene, base)
+
 
 class FieldsTest(unittest.TestCase):
     def test_minimal_row(self):

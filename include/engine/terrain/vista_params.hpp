@@ -45,6 +45,8 @@ struct VistaParams {
     // Tile erosion: TerrainParams::grid (iterations, rates, talus), run over
     // blocks centred on tile corners (terrain::vista_block_layout) that the
     // 4 tiles around each corner blend.
+
+    friend bool operator==(const VistaParams&, const VistaParams&) = default;
 };
 
 // The largest stream_power_steps within max_world_texel_steps at

@@ -9,6 +9,14 @@
 //                               (this machine only). 0.0.0.0 opts in to every
 //                               interface (LAN / internet play).
 //   QUAT_NET_MAX_CLIENTS=<n>    host: connections held at once (default 8)
+//   QUAT_NET_MAX_PER_ADDRESS=<n> host: connections from one IPv4 address
+//                               (default 4; raise for players behind one NAT)
+//   QUAT_NET_RETRY_BACKOFF=<s>  host: seconds an address is refused after a
+//                               connection from it failed or quit before
+//                               authenticating (default 2, 0-60, 0 = off)
+//   QUAT_NET_LIMIT_LOOPBACK=1   host: apply those two limits to 127.0.0.0/8
+//                               too (a local relay or tunnel; 0 = exempt;
+//                               any core::parse_env_flag spelling)
 //   QUAT_NET_TOKEN=<secret>     host: token every joiner must present;
 //                               joiner: the token it presents
 //   QUAT_NET_OWNER_TOKEN=<s>    host: only a joiner presenting this token (as
@@ -30,6 +38,7 @@
 namespace engine::net {
 
 inline constexpr std::uint32_t max_max_clients = 1024;
+inline constexpr std::uint32_t max_retry_backoff_seconds = 60;
 
 struct HostConfig {
     ServerConfig server; // port, bind address, connection cap

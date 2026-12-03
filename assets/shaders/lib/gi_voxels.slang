@@ -14,6 +14,12 @@
 //     Hardware Rasterizer", OpenGL Insights 2012 (averaging voxel attributes
 //     with integer atomics, so the result does not depend on the order
 //     triangles land in).
+//   * Laine, Karras, "Efficient Sparse Voxel Octrees", I3D 2010 (contours:
+//     a voxel carries a bounding slab of the surface inside it, so the ray
+//     meets the surface and not the cube. The per-voxel surface plane and
+//     the axis-aligned surface box below are that idea for this dense grid).
+//   * Sutherland, Hodgman, "Reentrant Polygon Clipping", CACM 1974
+//     (triangle_bounds_in_box: the part of a triangle inside a voxel).
 //
 // CPU reference of the volume's placement: voxel_volume_for in
 // engine/renderer/probe_grid.hpp.
@@ -43,25 +49,50 @@ public struct VoxelCascadeConstants {
 
 // Accumulation record per voxel (uints): albedo sums (x 255), coverage
 // count, normal sums (x 127, signed), emission sums (x 64), surface
-// position sums (offset in the voxel, 0..1, x 255).
-public static const uint VOXEL_ACCUM_STRIDE = 13;
+// position sums (offset in the voxel, 0..1, x 255), and two words of slice
+// masks (the slices of the voxel its surfaces reach along x | y << 16, and
+// along z: voxel_accumulate).
+public static const uint VOXEL_ACCUM_STRIDE = 15;
 public static const float VOXEL_POSITION_SCALE = 255.0;
 // A voxel's surfaces form one plane only when their normals agree this well
-// (the mean normal's length); others (both sides of a thin wall, a box
-// edge) are hit where the ray enters them.
+// (the mean normal's length). Others (both sides of a thin slab, a box
+// edge) hold the bounding box of their surfaces instead: VoxelBox.
 public static const float VOXEL_PLANE_COHERENCE = 0.9;
+// The surface box of a voxel is stored in slices of 1 / VOXEL_BOX_SLICES of
+// the voxel per axis, rounded outward: it contains the voxel's surfaces and
+// reaches at most one slice beyond them.
+public static const int VOXEL_BOX_SLICES = 16;
+// The positions volume's alpha: what its xyz hold for a solid voxel.
+public static const float VOXEL_HOLDS_PLANE = 1.0;         // the mean surface point
+public static const float VOXEL_HOLDS_BOX = 128.0 / 255.0; // the surface box (VoxelBox)
 // How far (voxels) a point may lie in front of a voxel's stored plane and
 // still count as on it: the bound on the error of dot(p - q, n) from storage.
 // The plane point q is stored to 0.5 / VOXEL_POSITION_SCALE per axis, at most
-// 0.5 / 255 x |n|_1 <= 0.87 / 255 along n. The normal is RGBA8_UNORM with a
-// x 0.5 + 0.5 bias, so a 0 component sits on the 127.5 tie and either
-// neighbour is a valid conversion (+-1 / 255 per component, which is the
-// lavapipe / NVIDIA L4 difference of #389), at most 1 / 255 x |p - q|_1 <=
-// 3 / 255 for p anywhere in the voxel. Total ~3.9 / 255, rounded up to 4 / 255.
-// This is ~1.6 % of a voxel: it switches off only probes that touch a
-// surface and cannot hide a leak. (Storing normals in an SNORM view, where 0
-// is exact, would remove the tie term.)
+// 0.5 / 255 x |n|_1 <= 0.87 / 255 along n. The normal is stored in steps of
+// 1 / 127 with 0 exact (voxel_normal_encode), so an axis-aligned plane's
+// normal has no error; a slanted one's is at most 0.5 / 127 per component,
+// 0.5 / 127 x |p - q|_1 <= 3 / 255 for p anywhere in the voxel. Total
+// ~3.9 / 255, rounded up to 4 / 255. This is ~1.6 % of a voxel: it switches
+// off only probes that touch a surface and cannot hide a leak.
 public static const float VOXEL_PLANE_EPSILON = 4.0 / 255.0;
+
+// The normal volume's encoding (RGBA8_UNORM): n x 127 + 128 as a whole
+// number of 255ths, so a 0 component is exactly 128 on every driver. With
+// n x 0.5 + 0.5 it sat on the 127.5 rounding tie, which lavapipe and an
+// NVIDIA L4 resolve differently: an axis-aligned plane tilted by 1 / 255 one
+// way or the other, and a probe 2 / 255 of a voxel off it read as touching
+// it on one driver and clear of it on the other (#389, #414).
+public float3 voxel_normal_encode(float3 n) {
+    return (round(clamp(n, -1.0, 1.0) * VOXEL_NORMAL_SCALE) + 128.0) / 255.0;
+}
+
+public float3 voxel_normal_decode(float3 stored) {
+    return (round(stored * 255.0) - 128.0) / VOXEL_NORMAL_SCALE;
+}
+// Rounding slack (voxels) on a ray's parameters at a surface box's faces.
+public static const float VOXEL_BOX_EPSILON = 1e-4;
+// The positions volume's alpha above this: a plane (VOXEL_HOLDS_PLANE).
+public static const float VOXEL_HOLDS_PLANE_ABOVE = 0.75;
 public static const float VOXEL_ALBEDO_SCALE = 255.0;
 public static const float VOXEL_NORMAL_SCALE = 127.0;
 public static const float VOXEL_EMISSION_SCALE = 64.0;
@@ -124,13 +155,67 @@ public struct TriangleBoxTest {
     }
 }
 
+// The bounds of the part of triangle (p0, p1, p2) inside the box [lo, hi]
+// (Sutherland & Hodgman 1974: the triangle clipped against the six faces in
+// turn). False when nothing of it is inside.
+public bool triangle_bounds_in_box(float3 p0, float3 p1, float3 p2, float3 lo, float3 hi,
+                                   out float3 bmin, out float3 bmax) {
+    // A triangle clipped by six planes has at most nine vertices.
+    float3 poly[10];
+    float3 next[10];
+    int n = 3;
+    poly[0] = p0;
+    poly[1] = p1;
+    poly[2] = p2;
+    bmin = lo;
+    bmax = lo;
+    for (int face = 0; face < 6 && n > 0; ++face) {
+        int axis = face >> 1;
+        float bound = (face & 1) == 0 ? lo[axis] : hi[axis];
+        float sgn = (face & 1) == 0 ? 1.0 : -1.0;
+        int m = 0;
+        for (int i = 0; i < n; ++i) {
+            float3 a = poly[i];
+            float3 b = poly[i + 1 < n ? i + 1 : 0];
+            float da = sgn * (a[axis] - bound);
+            float db = sgn * (b[axis] - bound);
+            if (da >= 0.0 && m < 10) next[m++] = a;
+            if ((da >= 0.0) != (db >= 0.0) && m < 10) {
+                float3 x = a + (b - a) * (da / (da - db));
+                x[axis] = bound;
+                next[m++] = x;
+            }
+        }
+        n = m;
+        for (int k = 0; k < n; ++k) poly[k] = next[k];
+    }
+    if (n == 0) return false;
+    bmin = poly[0];
+    bmax = poly[0];
+    for (int j = 1; j < n; ++j) {
+        bmin = min(bmin, poly[j]);
+        bmax = max(bmax, poly[j]);
+    }
+    return true;
+}
+
+// The slices [lo, hi] (0..1 of the voxel along one axis) reach, as a mask.
+uint voxel_slice_mask(float lo, float hi) {
+    int last = VOXEL_BOX_SLICES - 1;
+    int a = clamp(int(floor(lo * float(VOXEL_BOX_SLICES))), 0, last);
+    int b = clamp(int(ceil(hi * float(VOXEL_BOX_SLICES))) - 1, a, last);
+    return ((2u << uint(b)) - 1u) & ~((1u << uint(a)) - 1u);
+}
+
 // Adds one surface sample to voxel `p`'s accumulation record.
 // `offset`: the surface point the sample stands for, in the voxel (0..1 per
 // axis): the mean of them places the voxel's surface plane, so rays are not
 // stopped by the part of a conservatively voxelised cell the surface does
-// not reach.
+// not reach. `box_lo` .. `box_hi`: the bounds of the surface in the voxel
+// (0..1), whose union over the samples is the voxel's surface box.
 public void voxel_accumulate(RWByteAddressBuffer accum, VoxelSceneConstants v, int3 p,
-                             float3 albedo, float3 normal, float3 emission, float3 offset) {
+                             float3 albedo, float3 normal, float3 emission, float3 offset,
+                             float3 box_lo, float3 box_hi) {
     uint at = voxel_linear(v, p) * VOXEL_ACCUM_STRIDE * 4;
     uint3 a = uint3(saturate(albedo) * VOXEL_ALBEDO_SCALE + 0.5);
     int3 nq = int3(round(clamp(normal, -1.0, 1.0) * VOXEL_NORMAL_SCALE));
@@ -151,6 +236,47 @@ public void voxel_accumulate(RWByteAddressBuffer accum, VoxelSceneConstants v, i
     accum.InterlockedAdd(at + 40, q.x);
     accum.InterlockedAdd(at + 44, q.y);
     accum.InterlockedAdd(at + 48, q.z);
+    accum.InterlockedOr(at + 52, voxel_slice_mask(box_lo.x, box_hi.x) |
+                                     (voxel_slice_mask(box_lo.y, box_hi.y) << 16));
+    accum.InterlockedOr(at + 56, voxel_slice_mask(box_lo.z, box_hi.z));
+}
+
+// The surface box of a voxel whose surfaces face several ways: the bounds of
+// the geometry inside it, an axis-aligned take on the contours of Laine &
+// Karras 2010. A ray hits such a voxel where it enters the box, so a 0.1 m
+// slab in a 0.5 m voxel is 0.1 m thick (0.125 m: slices round outward) and a
+// box's top edge is at the box's height. Concave contents (a floor meeting
+// a wall) fill the box, as the whole voxel did before; the box never reaches
+// beyond the voxel, so nothing leaks that the whole voxel stopped for a
+// reason.
+public struct VoxelBox {
+    public float3 lo; // voxel units, in the volume
+    public float3 hi;
+}
+
+// Packs slice ranges (first, last per axis) into the positions texel.
+public float4 voxel_box_pack(uint3 first, uint3 last) {
+    return float4(float3(first | (last << 4)) / 255.0, VOXEL_HOLDS_BOX);
+}
+
+public VoxelBox voxel_box_unpack(int3 cell, float4 stored) {
+    uint3 b = uint3(stored.xyz * 255.0 + 0.5);
+    VoxelBox box;
+    box.lo = float3(cell) + float3(b & 15u) / float(VOXEL_BOX_SLICES);
+    box.hi = float3(cell) + float3((b >> 4) + 1u) / float(VOXEL_BOX_SLICES);
+    return box;
+}
+
+// The parameters (voxel units) at which the ray o + dir * t is inside
+// `box`: x entry, y exit (entry > exit: it misses), and the axis of the
+// face it enters through.
+float2 voxel_box_span(VoxelBox box, float3 o, float3 inv, out int axis) {
+    float3 a = (box.lo - o) * inv;
+    float3 b = (box.hi - o) * inv;
+    float3 tn = min(a, b);
+    float3 tf = max(a, b);
+    axis = tn.x >= tn.y ? (tn.x >= tn.z ? 0 : 2) : (tn.y >= tn.z ? 1 : 2);
+    return float2(tn[axis], min(tf.x, min(tf.y, tf.z)));
 }
 
 // A ray's first solid voxel. `backface`: the ray started inside solid voxels
@@ -161,7 +287,14 @@ public struct VoxelHit {
     public bool   backface;
     public float  t;
     public int3   voxel;
-    public float3 face_normal; // the voxel face the ray entered through
+    // The normal of the surface hit: the voxel's plane or the face of its
+    // surface box, or the voxel face the ray entered through when it was
+    // behind them already.
+    public float3 face_normal;
+    // How far (m) the hit lies behind the voxel's plane (a ray that was
+    // behind it where it entered the voxel): `hit + face_normal * lift` is
+    // on the surface.
+    public float  lift;
 }
 
 // Distance (m) along unit `dir` from `origin` at which the ray leaves the
@@ -196,7 +329,9 @@ public bool voxel_solid(VoxelSceneConstants v, Texture3D<float4> albedo, int3 p)
 // cell stops nothing and hit distances are those of the surface, not of the
 // voxel's face (otherwise a floor 0.1 m into a 0.5 m voxel stands 0.4 m too
 // high, and points just above it read as occluded). Voxels holding
-// surfaces facing several ways (both sides of a thin wall) are hit at entry.
+// surfaces facing several ways (both sides of a thin slab, a box edge) are
+// hit where the ray enters their surface box (VoxelBox), for the same reason
+// (#413).
 // `t_min` (m) starts the march further along the ray (a ray continuing
 // in a coarser level from where it left a finer one); such a ray never
 // counts as starting inside geometry.
@@ -209,6 +344,7 @@ public VoxelHit voxel_march_from(VoxelSceneConstants v, Texture3D<float4> albedo
     h.t = t_max;
     h.voxel = int3(0, 0, 0);
     h.face_normal = -dir;
+    h.lift = 0.0;
 
     float inv_size = v.voxel.y;
     float3 o = (origin - voxel_min_corner(v)) * inv_size; // voxel units
@@ -236,39 +372,60 @@ public VoxelHit voxel_march_from(VoxelSceneConstants v, Texture3D<float4> albedo
     int axis = t_in.x >= t_in.y ? (t_in.x >= t_in.z ? 0 : 2) : (t_in.y >= t_in.z ? 1 : 2);
     float t = t_enter;
 
-    // Starting inside geometry: in a solid voxel without a plane, or behind
-    // its plane.
+    // Starting inside geometry: behind a solid voxel's plane, or in its
+    // surface box.
     bool inside_solid = false;
     if (t_enter <= 0.0 && voxel_solid(v, albedo, cell)) {
-        float3 n = normals.Load(int4(voxel_texel(v, cell), 0)).xyz * 2.0 - 1.0;
-        float coherence = length(n);
-        float3 q = float3(cell) + positions.Load(int4(voxel_texel(v, cell), 0)).xyz;
-        // A start within VOXEL_PLANE_EPSILON of the stored plane is on the
-        // surface, where the sign of its distance is rounding noise (#389).
-        // On the surface counts as inside, so such a probe is switched off
-        // rather than seeing half the surface beneath it.
-        inside_solid = coherence <= VOXEL_PLANE_COHERENCE ||
-                       dot(o - q, n) < coherence * VOXEL_PLANE_EPSILON;
+        float4 stored = positions.Load(int4(voxel_texel(v, cell), 0));
+        if (stored.a > VOXEL_HOLDS_PLANE_ABOVE) {
+            float3 n = voxel_normal_decode(normals.Load(int4(voxel_texel(v, cell), 0)).xyz);
+            float3 q = float3(cell) + stored.xyz;
+            // A start within VOXEL_PLANE_EPSILON of the stored plane is on the
+            // surface, where the sign of its distance is rounding noise (#389).
+            // On the surface counts as inside, so such a probe is switched off
+            // rather than seeing half the surface beneath it.
+            inside_solid = dot(o - q, n) < length(n) * VOXEL_PLANE_EPSILON;
+        } else {
+            // The box's bounds are slice numbers, exact on every driver: on
+            // its faces counts as inside too.
+            VoxelBox box = voxel_box_unpack(cell, stored);
+            inside_solid = all(o >= box.lo) && all(o <= box.hi);
+        }
     }
     int max_steps = v.dims.x + v.dims.y + v.dims.z;
     for (int i = 0; i < max_steps; ++i) {
         bool solid = voxel_solid(v, albedo, cell);
         float t_out = min(t_next.x, min(t_next.y, t_next.z));
+        // What a solid voxel holds: its plane's point or its surface box.
+        float4 stored = float4(0.0, 0.0, 0.0, 0.0);
+        if (solid) stored = positions.Load(int4(voxel_texel(v, cell), 0));
+        bool plane = stored.a > VOXEL_HOLDS_PLANE_ABOVE;
         if (inside_solid) {
-            if (!solid) {
-                // Left the geometry the ray started in: a back face.
+            // Left the geometry the ray started in: a back face, at the
+            // first empty voxel or where the ray leaves a surface box (at
+            // once, when the box does not reach where the ray enters its
+            // voxel).
+            float t_left = t;
+            bool left = !solid;
+            if (solid && !plane) {
+                int box_axis;
+                float2 span = voxel_box_span(voxel_box_unpack(cell, stored), o, inv, box_axis);
+                bool in_box = span.x <= t + VOXEL_BOX_EPSILON && span.y >= t;
+                left = !in_box || span.y < t_out - VOXEL_BOX_EPSILON;
+                t_left = in_box ? max(span.y, t) : t;
+            }
+            if (left) {
                 h.hit = true;
                 h.backface = true;
-                h.t = t * v.voxel.x;
+                h.t = t_left * v.voxel.x;
                 h.voxel = cell;
                 return h;
             }
         } else if (solid) {
-            float3 n = normals.Load(int4(voxel_texel(v, cell), 0)).xyz * 2.0 - 1.0;
-            float coherence = length(n);
-            if (coherence > VOXEL_PLANE_COHERENCE) {
-                n /= coherence;
-                float3 q = float3(cell) + positions.Load(int4(voxel_texel(v, cell), 0)).xyz;
+            if (plane) {
+                float3 n =
+                    normalize(voxel_normal_decode(normals.Load(int4(voxel_texel(v, cell), 0)).xyz));
+                float3 q = float3(cell) + stored.xyz;
                 float denom = dot(dir, n);
                 // Conservative: the ray passes only when it stays in front of
                 // the plane through the whole voxel. Neighbouring voxels'
@@ -286,17 +443,31 @@ public VoxelHit voxel_march_from(VoxelSceneConstants v, Texture3D<float4> albedo
                     h.voxel = cell;
                     h.face_normal = denom < 0.0 ? n : -n;
                     h.backface = crosses && denom > 0.25;
+                    // Behind the plane at entry, on the side its normal
+                    // points away from: that far behind the surface. (From
+                    // the other side the entry is already off it.)
+                    h.lift = (!crosses && denom < 0.0) ? max(-s_in, 0.0) * v.voxel.x : 0.0;
                     return h;
                 }
                 // The ray passes this voxel without crossing its surface.
             } else {
-                h.hit = true;
-                h.t = t * v.voxel.x;
-                h.voxel = cell;
-                float3 fn = float3(0.0, 0.0, 0.0);
-                fn[axis] = -float(step[axis]);
-                h.face_normal = fn;
-                return h;
+                int box_axis;
+                float2 span = voxel_box_span(voxel_box_unpack(cell, stored), o, inv, box_axis);
+                if (span.x <= span.y && span.y >= t) {
+                    // Entering the box inside the voxel: its face there.
+                    // Already in it where the ray enters the voxel: the
+                    // voxel's face, as for a voxel solid throughout.
+                    bool at_box = span.x > t;
+                    int face = at_box ? box_axis : axis;
+                    h.hit = true;
+                    h.t = max(span.x, t) * v.voxel.x;
+                    h.voxel = cell;
+                    float3 fn = float3(0.0, 0.0, 0.0);
+                    fn[face] = -float(step[face]);
+                    h.face_normal = fn;
+                    return h;
+                }
+                // The ray passes this voxel beside its surfaces.
             }
         }
         // Step to the next voxel along the axis whose boundary is nearest.

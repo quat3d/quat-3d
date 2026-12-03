@@ -96,7 +96,16 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             moved = offset - normalize(offset) * back;
             move = true;
         }
-        if (move && all(abs(moved) < MAX_OFFSET_SPACINGS * spacing)) offset = moved;
+        // Clamp, not reject: a move past the limit still goes as far as the
+        // limit allows (Majercik et al. 2021, sec. 5.2). Rejecting it left a
+        // probe inside a thin slab forever: the backface distance is
+        // quantised to the voxel exit (a 0.1 m floor in a 0.5 m voxel reads
+        // as 0.5 m), the move overshot the limit and was dropped, and the
+        // probe stayed buried and switched off (#413).
+        if (move) {
+            const float limit = MAX_OFFSET_SPACINGS * spacing;
+            offset = clamp(moved, -limit, limit);
+        }
     } else {
         offset = float3(0.0, 0.0, 0.0);
     }
