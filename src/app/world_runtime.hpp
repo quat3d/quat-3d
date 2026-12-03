@@ -23,6 +23,7 @@
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
 
+#include "app/capture_settle.hpp"
 #include "app/audio_runtime.hpp"
 #include "app/demo_scenes.hpp"
 #include "app/module_runtime.hpp"
@@ -60,7 +61,6 @@ class Scene;
 
 namespace quat::app {
 
-class CaptureSettle;
 struct RemoteBridgeTargets;
 
 // The navmesh and its bake requests. Bakes run in service_navmesh_request();
@@ -250,8 +250,11 @@ public:
     // running. Empty when a capture can be taken (capture_settle.hpp).
     void pending_async_work(std::vector<std::string_view>& out) const;
     // Before the captured frame of a bounded run: asks `settle` with this
-    // world's pending work at wall-clock `now_s`; true holds the frame.
-    [[nodiscard]] bool capture_holds(CaptureSettle& settle, double now_s) const;
+    // world's pending work at wall-clock `now_s` whether to hold, converge or
+    // capture.
+    [[nodiscard]] CaptureSettle::Step capture_step(CaptureSettle& settle, double now_s) const;
+    // Every rendered frame of a bounded capture: tells `settle` what is pending.
+    void observe_capture(CaptureSettle& settle) const;
     // Rain / snow / lightning (R13.2); null before init().
     [[nodiscard]] PrecipitationRuntime* precipitation() {
         return precipitation_ ? &*precipitation_ : nullptr;

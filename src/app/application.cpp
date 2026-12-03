@@ -91,7 +91,8 @@ Application::Platform::~Platform() {
 }
 
 Application::Application(AppConfig config)
-    : config_(std::move(config)), capture_settle_(config_.settle_timeout_s) {}
+    : config_(std::move(config)),
+      capture_settle_(config_.settle_timeout_s, k_capture_converge_frames) {}
 
 Application::~Application() {
     // ---- Teardown ----------------------------------------------------------
@@ -700,11 +701,21 @@ bool Application::run_frame() {
     const std::uint64_t max_frames = config_.max_frames;
     const bool capture_frame =
         max_frames != 0 && presented_ + 1 >= max_frames && config_.screenshot_path.has_value();
-    const bool hold = capture_frame && capture_settle_.enabled() &&
-                      world_.capture_holds(capture_settle_,
-                                           static_cast<double>(SDL_GetTicksNS()) * 1e-9);
+    const bool settling =
+        max_frames != 0 && config_.screenshot_path.has_value() && capture_settle_.enabled();
+    if (settling) world_.observe_capture(capture_settle_);
+    const CaptureSettle::Step settle_step =
+        capture_frame && settling
+            ? world_.capture_step(capture_settle_, static_cast<double>(SDL_GetTicksNS()) * 1e-9)
+            : CaptureSettle::Step::capture;
+    const bool hold = settle_step == CaptureSettle::Step::hold;
+    // Converge frames (capture_settle.hpp) render the settled world frozen,
+    // like held ones, from a reset history and a frame-counted index, so the
+    // shot does not depend on when the asynchronous work landed (#529).
+    const bool converge = settle_step == CaptureSettle::Step::converge;
+    const bool frozen = hold || converge;
     const float run_dt = config_.fixed_dt.value_or(measured_dt);
-    const float dt = hold ? 0.0F : run_dt;
+    const float dt = capture_frame_dt(config_.fixed_dt, measured_dt, frozen);
     renderer_.advance_time(dt);
     const float sim_dt = remote_->advance_sim(dt); // A5: pause / step / time scale
 
@@ -724,8 +735,15 @@ bool Application::run_frame() {
     // A camera cut (a remote teleport, or a screenshot's own camera and the
     // frame returning from it): the temporal history restarts instead of
     // blending across the jump (R11).
-    if (remote_->take_camera_cut()) renderer_.reset_temporal();
-    const FrameScene frame_scene = renderer_.gather(scene_, view, draw_extent, rendered_);
+    if (remote_->take_camera_cut() || (converge && capture_settle_.restarts_history())) {
+        renderer_.reset_temporal();
+    }
+    // The render-frame index drives TAA jitter and the sampling seeds. After
+    // a settle it counts from the (frame-counted) presented frames, not from
+    // the wall-clock-length wait.
+    const std::uint64_t render_index =
+        capture_render_index(capture_settle_.converged_frames(), converge, presented_, rendered_);
+    const FrameScene frame_scene = renderer_.gather(scene_, view, draw_extent, render_index);
 
     world_.update_terrain(scene_, cam.position, hold ? run_dt : dt); // fades go on
     camera_.pos.y += world_.take_demo_shift(); // the content moved onto the terrain (#7)
@@ -785,11 +803,11 @@ bool Application::run_frame() {
     remote_->record_capture(renderer_.command_buffer(), renderer_.frame_slot(),
                             renderer_.capture_source());
 
-    if (!renderer_.submit_and_present(max_frames != 0 && presented_ + 1 >= max_frames && !hold)) {
+    if (!renderer_.submit_and_present(max_frames != 0 && presented_ + 1 >= max_frames && !frozen)) {
         return false;
     }
     ++rendered_;
-    if (hold) return true; // the captured frame is still ahead: the world stays put
+    if (frozen) return true; // the captured frame is still ahead: the world stays put
     if (capture_frame && capture_settle_.enabled()) {
         report_capture_settle(*config_.screenshot_path, capture_settle_);
     }
