@@ -50,11 +50,18 @@ constexpr std::array<rhi::BindingRequest, 4> k_blend_visibility{{
     {"g_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
     {"g_visibility", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
 }};
+// blend_ambient: each probe's mean radiance (R15.2, the media's L0).
+enum AmbientSlot : std::uint8_t { m_volume, m_rays, m_ambient };
+constexpr std::array<rhi::BindingRequest, 3> k_blend_ambient{{
+    {"g_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_rays", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_ambient", VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+}};
 
 struct FrameSlot {
     rhi::GpuBuffer        constants;
     VkDeviceAddress       address = 0;
-    rhi::DescriptorBuffer relocate, blend_irradiance, blend_visibility;
+    rhi::DescriptorBuffer relocate, blend_irradiance, blend_visibility, blend_ambient;
 };
 
 [[nodiscard]] VkExtent3D extent_of(glm::ivec2 e) {
@@ -67,10 +74,10 @@ struct ProbeVolume::Impl {
     const rhi::Device*             device = nullptr;
     rhi::GpuAllocator*             allocator = nullptr;
     rhi::DescriptorBufferFunctions fns{};
-    ComputeKernel                  relocate, blend_irradiance, blend_visibility;
+    ComputeKernel                  relocate, blend_irradiance, blend_visibility, blend_ambient;
     std::vector<FrameSlot>         slots;
 
-    detail::TrackedImage irradiance, visibility, probe_data;
+    detail::TrackedImage irradiance, visibility, probe_data, ambient;
     glm::ivec3           counts{0}; // the atlases' probe counts
     int                  levels = 0;
 
@@ -116,6 +123,9 @@ ProbeVolume::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (auto r = build(s.blend_visibility, "gi_probe_blend", k_blend_visibility, "blend_visibility"); !r) {
         return std::unexpected(r.error());
     }
+    if (auto r = build(s.blend_ambient, "gi_probe_blend", k_blend_ambient, "blend_ambient"); !r) {
+        return std::unexpected(r.error());
+    }
     for (std::uint32_t i = 0; i < std::max(frames_in_flight, 1U); ++i) {
         FrameSlot slot;
         auto constants = allocator.create_buffer(
@@ -135,16 +145,20 @@ ProbeVolume::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         auto l = detail::make_descriptor(device, allocator, s.fns, s.relocate);
         auto bi = detail::make_descriptor(device, allocator, s.fns, s.blend_irradiance);
         auto bv = detail::make_descriptor(device, allocator, s.fns, s.blend_visibility);
-        if (!l || !bi || !bv) return fail("descriptor creation failed");
+        auto ba = detail::make_descriptor(device, allocator, s.fns, s.blend_ambient);
+        if (!l || !bi || !bv || !ba) return fail("descriptor creation failed");
         slot.relocate = std::move(*l);
         slot.blend_irradiance = std::move(*bi);
         slot.blend_visibility = std::move(*bv);
+        slot.blend_ambient = std::move(*ba);
         slot.relocate.write_uniform_buffer(s.relocate.slots[l_volume], slot.address,
                                            sizeof(GpuProbeVolume));
         slot.blend_irradiance.write_uniform_buffer(s.blend_irradiance.slots[b_volume],
                                                    slot.address, sizeof(GpuProbeVolume));
         slot.blend_visibility.write_uniform_buffer(s.blend_visibility.slots[b_volume],
                                                    slot.address, sizeof(GpuProbeVolume));
+        slot.blend_ambient.write_uniform_buffer(s.blend_ambient.slots[m_volume], slot.address,
+                                                sizeof(GpuProbeVolume));
     }
     return out;
 }
@@ -166,9 +180,13 @@ std::expected<void, core::Error> ProbeVolume::Impl::ensure(const glm::ivec3& c, 
     auto data = detail::TrackedImage::create(vk, *allocator, gi_probe_data_format,
                                              extent_of(glm::ivec2(c.x * c.y, c.z * l)));
     if (!data) return std::unexpected(data.error());
+    auto amb = detail::TrackedImage::create(vk, *allocator, gi_ambient_format,
+                                            extent_of(glm::ivec2(c.x * c.y, c.z * l)));
+    if (!amb) return std::unexpected(amb.error());
     irradiance = std::move(*irr);
     visibility = std::move(*vis);
     probe_data = std::move(*data);
+    ambient = std::move(*amb);
     counts = c;
     levels = l;
     history = false;
@@ -198,6 +216,9 @@ const rhi::GpuImage* ProbeVolume::visibility_atlas() const {
 }
 const rhi::GpuImage* ProbeVolume::probe_data_atlas() const {
     return impl_ ? image_of(impl_->probe_data) : nullptr;
+}
+const rhi::GpuImage* ProbeVolume::ambient_atlas() const {
+    return impl_ ? image_of(impl_->ambient) : nullptr;
 }
 
 std::expected<RadianceCacheView, core::Error>
@@ -231,9 +252,13 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
     const rhi::ResourceHandle irr = s.irradiance.import(graph, "gi_irradiance", false);
     const rhi::ResourceHandle vis = s.visibility.import(graph, "gi_visibility", false);
     const rhi::ResourceHandle data = s.probe_data.import(graph, "gi_probe_data", false);
+    const rhi::ResourceHandle amb = s.ambient.import(graph, "gi_ambient", false);
+    // TRANSFER_DST: a tracer may also fill the rays by copy (tests upload
+    // known ray results to check the cache's passes against their CPU
+    // references).
     const rhi::ResourceHandle rays = graph.create_transient_image(
         "gi_rays", gi_ray_format, {columns * gi_ray_probes_per_row, ray_rows},
-        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 
     ProbeTraceFrame job;
     job.slot = slot_index;
@@ -281,6 +306,16 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
     };
     blend("gi_probe_blend_irradiance", &Impl::blend_irradiance, &FrameSlot::blend_irradiance, irr);
     blend("gi_probe_blend_visibility", &Impl::blend_visibility, &FrameSlot::blend_visibility, vis);
+    graph.add_pass("gi_probe_blend_ambient", rhi::PassType::compute)
+        .reads(rays, rhi::ResourceUsage::sampled_compute)
+        .writes(amb, rhi::ResourceUsage::storage_read_write)
+        .execute([impl, fs, rays, amb, probes](rhi::PassContext& ctx) {
+            const auto& k = impl->blend_ambient.slots;
+            rhi::DescriptorBuffer& d = fs->blend_ambient;
+            d.write_sampled_image(k[m_rays], ctx.resolve(rays).view, k_ro);
+            d.write_storage_image(k[m_ambient], ctx.resolve(amb).view, k_general);
+            impl->blend_ambient.dispatch(ctx.cmd(), d, nullptr, groups_of(probes, 64), 1, 1);
+        });
 
     s.history = true;
     s.previous = cascade;
@@ -288,6 +323,7 @@ ProbeVolume::update(rhi::RenderGraph& graph, std::uint32_t slot_index, const GiS
     view.irradiance = irr;
     view.visibility = vis;
     view.probe_data = data;
+    view.ambient = amb;
     view.constants = slot.address;
     view.intensity = st.intensity;
     return view;

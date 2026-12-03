@@ -530,6 +530,7 @@ private:
                          const engine::renderer::CloudShadowMap& cloud_shadow,
                          const engine::renderer::ClusteredLights& lights,
                          const engine::renderer::IblViewSet& ibl,
+                         const engine::renderer::RadianceCacheView& gi,
                          const entt::registry* registry);
     // The media add_volumetrics composited this frame (none without
     // volumetrics), for the passes drawn over the composite (R27.4).
@@ -545,7 +546,8 @@ private:
                            const engine::scene::CameraMatrices& cam,
                            const engine::renderer::OceanSimOutput& sim,
                            const engine::renderer::GBufferTargets& gbuffer, engine::rhi::ResourceHandle hdr,
-                           const engine::renderer::IblViewSet& ibl);
+                           const engine::renderer::IblViewSet& ibl,
+                           const engine::renderer::RadianceCacheView& gi);
     // The editor's R12 settings (defaults in headless builds).
     // R22.2.1 night sky (frame_night_sky.cpp): the exposure this frame's
     // HDR is pre-exposed with, the sky-view LUT's extra lights, and the star

@@ -9,7 +9,10 @@
 //   3. light scattered toward the camera: the scene's directional light
 //      through the cascaded shadow map and the cloud shadow map, R10.1's
 //      clustered point / spot lights (the froxel's cluster list), and the
-//      sky's isotropic ambient, with a Henyey-Greenstein phase function;
+//      sky's isotropic ambient, with a Henyey-Greenstein phase function
+//      (R15.2: where the radiance cache covers the froxel, its mean
+//      incident radiance replaces the sky's ambient, so fog in a closed room
+//      is lit by the room and not by the sky outside; lib/gi_lookup.slang);
 //   4. reprojection into last frame's grid and an exponential blend with
 //      the history found there.
 // Output (history ping-pong): rgb = scattering coefficient x in-scattered
@@ -20,6 +23,8 @@ import fog;
 import csm;
 import clustered_lights;
 import cloud_shadow_common;
+import probe_volume;
+import gi_lookup;
 
 ConstantBuffer<FogFrame>            g_fog;
 StructuredBuffer<FogVolumeGpu>      g_volumes;
@@ -36,6 +41,10 @@ StructuredBuffer<uint2>             g_cluster_grid;
 StructuredBuffer<uint>              g_cluster_indices;
 TextureCube                         g_irradiance;
 Texture2D                           g_transmittance; // atmosphere LUT (atmosphere.x)
+// The radiance cache (R15.2): its constants (zeroed without one) and each
+// probe's mean radiance.
+ConstantBuffer<ProbeVolumeConstants> g_gi_volume;
+Texture2D                           g_gi_ambient;
 Texture3D                           g_history;
 [format("rgba16f")] RWTexture3D<float4> g_out;
 
@@ -102,7 +111,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     }
 
     // Light toward the camera.
-    float3 radiance = fog_ambient(g_irradiance, g_linear, g_fog.ambient.rgb, g_fog.jitter.w);
+    float3 radiance = gi_media(g_gi_volume, g_gi_ambient, p,
+                               fog_ambient(g_irradiance, g_linear, g_fog.ambient.rgb,
+                                           g_fog.jitter.w));
     float g = g_fog.height_fog.w;
     if (any(g_fog.sun_radiance.rgb > 0.0) && any(scatter > 0.0)) {
         float vis = 1.0;

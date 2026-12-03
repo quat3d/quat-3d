@@ -41,6 +41,7 @@
 
 #include "engine/core/error.hpp"
 #include "engine/renderer/light_cull_pass.hpp"
+#include "engine/renderer/radiance_cache.hpp"
 #include "engine/renderer/lighting_pass.hpp"
 #include "engine/renderer/media_frame.hpp"
 #include "engine/renderer/particles.hpp"
@@ -84,6 +85,9 @@ struct ParticleTargets {
     rhi::ResourceHandle hdr{};
     ClusteredLights     lights{};
     FrameMedia          media{}; // R27.4: the aerial perspective and fog in front (none: off)
+    // R15.2: lit particles take the radiance cache's mean radiance as their
+    // ambient where it covers them (invalid: the flat ambient).
+    RadianceCacheView   gi{};
 };
 
 // Per-frame GPU frame constants (std140, 384 bytes; ParticleFrame in

@@ -22,7 +22,7 @@ enum DrawSlot : std::uint8_t { d_frame, d_emitters, d_particles, d_alive, d_coun
                                d_texture,
                                d_sampler, d_cluster_params, d_lights, d_grid, d_indices,
                                d_media, d_media_ap, d_media_fog, d_media_transmittance,
-                               d_media_irradiance };
+                               d_media_irradiance, d_gi_volume, d_gi_ambient };
 enum CompositeSlot : std::uint8_t { c_accum, c_reveal };
 
 constexpr VkShaderStageFlags kDrawStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -108,6 +108,15 @@ declare_particle_draws(ParticlePass::State& s, ParticleSlot& slot, rhi::RenderGr
     auto media = slot.media->prepare(graph, targets.media, frame.extent);
     if (!media) return std::unexpected(media.error());
     const detail::MediaBinding::Frame media_frame = *media;
+    // R15.2: the radiance cache, the lit particles' ambient.
+    if (!slot.gi) {
+        auto gi = detail::GiBinding::create(*s.device, *s.allocator);
+        if (!gi) return std::unexpected(gi.error());
+        slot.gi = std::move(*gi);
+    }
+    const detail::GiSlots gi_slots{b[d_gi_volume].binding, detail::k_gi_unbound,
+                                   detail::k_gi_unbound, detail::k_gi_unbound,
+                                   b[d_gi_ambient].binding};
     const detail::MediaSlots media_slots{b[d_media].binding, b[d_media_ap].binding,
                                          b[d_media_fog].binding, b[d_media_transmittance].binding,
                                          b[d_media_irradiance].binding};
@@ -148,11 +157,13 @@ declare_particle_draws(ParticlePass::State& s, ParticleSlot& slot, rhi::RenderGr
             .reads(targets.depth, U::depth_read);
         read_clustered_lights(pass, targets.lights, U::buffer_read_vertex);
         detail::MediaBinding::declare(pass, media_frame, U::sampled_graphics);
+        detail::GiBinding::declare(pass, targets.gi, gi_slots, U::sampled_graphics);
     };
     // Records `items` with `pipeline` inside an active rendering scope.
     const auto record = [state = &s, sets = &slot.draw_sets, depth = targets.depth,
-                         args = context.draw_args, media_frame,
-                         media_slots](rhi::PassContext& ctx,
+                         args = context.draw_args, media_frame, media_slots,
+                         gi_binding = slot.gi.get(), gi = targets.gi,
+                         gi_slots](rhi::PassContext& ctx,
                                                    const rhi::ManagedPipeline& pipeline,
                                                    const std::vector<EmitterDraw>& items) {
         const VkCommandBuffer cmd = ctx.cmd();
@@ -165,6 +176,7 @@ declare_particle_draws(ParticlePass::State& s, ParticleSlot& slot, rhi::RenderGr
             set.write_sampled_image(state->draw_slots[d_depth].binding, depth_view,
                                     VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL);
             detail::MediaBinding::write_volumes(set, media_slots, media_frame, ctx);
+            gi_binding->write(set, gi_slots, gi, ctx);
             set.bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.layout(), 0);
             const ParticlePush push{item.emitter, 0, 0, 0};
             vkCmdPushConstants(cmd, pipeline.layout(), kDrawStages, 0, sizeof(push), &push);

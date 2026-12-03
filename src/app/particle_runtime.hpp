@@ -58,6 +58,7 @@ struct ParticleFrameInputs {
     float                                        sim_dt = 0.0F; // 0 = paused
     float                                        pre_exposure = 1.0F; // R22.2.1 HDR scale
     engine::renderer::FrameMedia                 media{};       // R27.4: haze in front
+    engine::renderer::RadianceCacheView          gi{};          // R15.2: lit particles' ambient
 };
 
 class ParticleRuntime {
