@@ -197,8 +197,8 @@ TEST(GpuFoliageShading, GBufferCarriesTheModelAndLobe) {
     auto plain = render(*g, f, {0.0F, 0.0F, -1.0F}, false);
     ASSERT_OK(plain);
     const glm::uvec2 c = leaf->material.centre();
-    const std::uint8_t leaf_code = leaf->albedo.rgba8(c.x, c.y).a;
-    EXPECT_TRUE(leaf_code == 253 || leaf_code == 254) << int(leaf_code); // a thin leaf
+    const int leaf_code = leaf->albedo.rgba8(c.x, c.y).a;
+    EXPECT_TRUE(leaf_code == 253 || leaf_code == 254) << leaf_code; // a thin leaf
     EXPECT_EQ(plain->albedo.rgba8(c.x, c.y).a, 255);
     EXPECT_EQ(leaf->material.rgba8(c.x, c.y).a, 255); // coverage, no relief shadow
     EXPECT_EQ(plain->material.rgba8(c.x, c.y).a, 255);
