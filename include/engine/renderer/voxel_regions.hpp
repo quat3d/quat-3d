@@ -69,7 +69,13 @@ struct VoxelBox {
 // level's volume grown by this many of its voxels: a placement that enters
 // or leaves the gathered set when the volume scrolls then lies beyond the
 // voxels the last voxelisation kept (a record's box has one voxel of
-// margin), inside the scroll slabs, so the change dirties nothing else.
+// margin), inside the scroll slabs, so the change dirties nothing else. One
+// voxel is the exact bound (the cull tests a bounding sphere, which holds
+// the box the record uses, so a placement that entered missed the old grown
+// volume by a voxel or more); the second absorbs the rounding of the
+// transformed corners and of the cull planes, which the exact bound has no
+// room for. (No test can tell 1 from 2 short of a placement landing within
+// a rounding error of the bound.)
 inline constexpr int k_voxel_gather_margin = 2;
 
 // The cull matrix (an orthographic view-projection, Vulkan [0, 1] depth)

@@ -393,14 +393,14 @@ TEST(GpuGiVoxelScroll, PlacementsGatheredAtTheVolumesEdgeDirtyNothing) {
     namespace a = engine::asset;
     namespace sc = engine::scene;
     a::AssetManager assets;
-    const auto mesh = assets.load<a::MeshAsset>("test/rock", [](const std::filesystem::path&) {
-        a::MeshAsset m;
-        m.bounds = {glm::vec3(-0.6F), glm::vec3(0.6F)};
-        return std::expected<a::MeshAsset, Error>(std::move(m));
+    // Real meshes (the voxeliser draws them): a 1.2 m cube.
+    const auto mesh = assets.load<a::MeshAsset>("test/rock", [&g](const std::filesystem::path&) {
+        return occ::upload_box(*g, glm::vec3(-0.6F), glm::vec3(0.6F));
     });
-    const auto material = assets.load<a::MaterialAsset>("test/stone", [](const std::filesystem::path&) {
-        return std::expected<a::MaterialAsset, Error>(a::MaterialAsset{});
+    const auto material = assets.load<a::MaterialAsset>("test/stone", [&g](const std::filesystem::path&) {
+        return upload_color(*g, glm::vec3(0.6F, 0.5F, 0.4F));
     });
+    ASSERT_TRUE(mesh.is_loaded() && material.is_loaded());
     // Rocks every 7 m (jittered, rotated, scaled) over 420 m square.
     entt::registry registry;
     const entt::entity field = registry.create();
@@ -462,8 +462,22 @@ TEST(GpuGiVoxelScroll, PlacementsGatheredAtTheVolumesEdgeDirtyNothing) {
                     EXPECT_EQ(rebuilt[k].lo, slabs[k].lo) << "step " << step << " level " << l;
                     EXPECT_EQ(rebuilt[k].hi, slabs[k].hi) << "step " << step << " level " << l;
                 }
-                if (l == coarsest && before.base != now.base) ++coarse_scrolls;
+                        if (l == coarsest && before.base != now.base) ++coarse_scrolls;
             }
+        }
+        // Every fourth step, the kept volumes equal a fresh voxelisation of
+        // the gathered placements (#491 re-review).
+        if (step % 4 == 3) {
+            auto fresh = make_tracer(*g);
+            ASSERT_OK(fresh);
+            ASSERT_OK(prepare(*g, **fresh, cascade, draws));
+            auto kept = volumes(*g, **tracer);
+            ASSERT_OK(kept);
+            auto from_scratch = volumes(*g, **fresh);
+            ASSERT_OK(from_scratch);
+            const Comparison cmp = compare(*kept, *from_scratch);
+            EXPECT_GT(cmp.solid, 100U) << "the placements fill the volumes";
+            EXPECT_EQ(cmp.differ, 0U) << "texels differing from a fresh voxelisation, step " << step;
         }
         previous = cascade;
     }

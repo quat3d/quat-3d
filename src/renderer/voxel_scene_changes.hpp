@@ -1,12 +1,21 @@
 #pragma once
 
-// What changed in the voxel scene since a level's last voxelisation
-// (R15.1; R15.2 in absolute voxel coordinates, so a scroll alone changes
-// nothing): the frame's draw instances and terrain tiles as records with
-// the voxels they touch, and the box around those that appeared,
-// disappeared, moved or deform. Private to voxel_scene.cpp.
+// What changed in the voxel scene since its last voxelisation (R15.1; R15.2
+// in world space, so a scroll alone changes nothing): the frame's draws and
+// terrain tiles against the last frame's, as the world boxes of what
+// appeared, disappeared, moved or deforms. Each level then rebuilds the
+// voxels of those boxes it holds (dirty_box). Private to voxel_scene.cpp.
 // Renderer-internal.
+//
+// The diff runs once a frame, not once per level, and costs little when
+// nothing changed: a draw whose instance records hash as last frame's is
+// skipped whole (#491 review: tens of thousands of placements a frame). Only
+// a draw that changed is diffed instance by instance — in list order with a
+// bounded lookahead, or as multisets of hashes when the list was reordered
+// — so placements gathered in or out at the volume's edge, or one entity of
+// many moving, change only their own boxes.
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -19,50 +28,64 @@
 
 namespace engine::renderer::detail {
 
-// A batch's identity, world bounds and each instance's, computed once a
-// frame (the levels differ only in the voxels the bounds touch).
-struct InstanceFootprint {
-    std::uint64_t hash = 0; // the batch key + the instance record
-    glm::vec3     lo{1e30F};
-    glm::vec3     hi{-1e30F};
-};
-struct Footprint {
-    std::uint64_t key = 0; // mesh, material, skinned buffer
-    bool          skinned = false;
-    glm::vec3     lo{1e30F}; // every instance (grown for a skinned mesh)
-    glm::vec3     hi{-1e30F};
-    std::vector<InstanceFootprint> instances;
-};
-[[nodiscard]] Footprint footprint(const InstancedDraw& d, const InstancedDrawList& list);
-
-// One instance or terrain tile as a level's last voxelisation saw it: its
-// identity, a hash of what it held, and the absolute voxels it touched
-// (clipped to the volume of the time: a part outside entered later in a
-// scroll slab, which rebuilt it).
-struct SceneRecord {
-    std::uint64_t key = 0;
-    std::uint64_t hash = 0;
-    bool          always_dirty = false; // deforms every frame (skinned)
-    VoxelBox      box{};
+// An axis-aligned world box (empty when lo > hi).
+struct WorldBox {
+    glm::vec3 lo{1e30F};
+    glm::vec3 hi{-1e30F};
+    [[nodiscard]] bool empty() const { return lo.x > hi.x; }
 };
 
-// A batch's records in `volume`: one per instance, or one for the whole
-// draw when it is skinned (it deforms past its bounds every frame).
-void append_records(const Footprint& f, const VoxelVolume& volume, std::vector<SceneRecord>& out);
-// The absolute voxels a batch touches in `volume` (its instances' union).
-[[nodiscard]] VoxelBox batch_box(const Footprint& f, const VoxelVolume& volume);
-[[nodiscard]] SceneRecord tile_record(const TerrainHeightTile& t, const VoxelVolume& volume);
+// One instance as the last voxelisation saw it.
+struct InstanceRecord {
+    std::uint64_t hash = 0; // the draw key + the instance record
+    WorldBox      box;
+};
 
-// The voxels of `volume` to rebuild: the boxes of every record that
-// appeared or disappeared, and the old and new boxes of those that always
-// change, clipped to `volume`; boxes inside `covered` (absolute; the scroll
-// slabs, rebuilt anyway) are left out. Records are matched as a multiset of
-// (key, hash): equal instances are interchangeable, so a batch whose
-// instance list changes (placements culled in or out at the volume's edge,
-// one entity of many moving) dirties only the instances that changed, and
-// a scroll alone, which changes no instance, dirties nothing.
-[[nodiscard]] VoxelBox dirty_box(std::span<const SceneRecord> before,
-                                 std::span<const SceneRecord> now, const VoxelVolume& volume,
+// One draw as the last voxelisation saw it.
+struct DrawRecord {
+    std::uint64_t key = 0;         // mesh, material, skinned buffer
+    std::uint64_t hash = 0;        // the key + every instance record, in order
+    bool          skinned = false; // deforms past its bounds every frame
+    WorldBox      bounds;          // every instance (grown when skinned)
+    std::vector<InstanceRecord> instances; // in list order (empty when skinned)
+};
+
+struct TileRecord {
+    std::uint64_t key = 0;  // origin, size
+    std::uint64_t hash = 0; // the key + what the tile holds
+    WorldBox      box;
+};
+
+class SceneChanges {
+public:
+    // Diffs this frame's draws and tiles against the last call's, keeps
+    // them for the next, and returns the world boxes that changed (valid
+    // until the next call). The first call reports every draw and tile.
+    [[nodiscard]] std::span<const WorldBox> update(const InstancedDrawList* draws,
+                                                   std::span<const TerrainHeightTile> tiles);
+
+    // This frame's draws, in draw order: their bounds pick the levels each
+    // draw is dispatched for.
+    [[nodiscard]] std::span<const DrawRecord> draws() const { return draws_; }
+    // Instances the last update() went through one by one (those of the
+    // draws whose hash changed): 0 for a frame like the last.
+    [[nodiscard]] std::size_t instances_diffed() const { return instances_diffed_; }
+
+private:
+    std::vector<DrawRecord> draws_;
+    std::vector<TileRecord> tiles_;
+    std::vector<WorldBox>   changed_;
+    std::size_t             instances_diffed_ = 0;
+};
+
+// The absolute voxels a world box touches in `volume`, one voxel of margin
+// (conservative voxelisation reaches into it); empty where it misses.
+[[nodiscard]] VoxelBox world_voxel_box(const VoxelVolume& volume, const WorldBox& box);
+
+// The voxels of `volume` to rebuild for the `changed` world boxes, clipped
+// to the volume; boxes inside `covered` (absolute; the scroll slabs,
+// rebuilt anyway) are left out.
+[[nodiscard]] VoxelBox dirty_box(std::span<const WorldBox> changed, const VoxelVolume& volume,
                                  std::span<const VoxelBox> covered = {});
 
 } // namespace engine::renderer::detail
