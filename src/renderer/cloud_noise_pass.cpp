@@ -13,11 +13,15 @@ namespace engine::renderer {
 namespace {
 
 struct BakePush {
-    std::uint32_t which = 0; // volume / texture index
-    std::uint32_t size = 0;
+    std::uint32_t which = 0;    // volume / texture index
+    std::uint32_t size = 0;     // a power of two (cloud_noise.hpp)
+    float         inv_size = 0; // 1 / size, exact
     std::uint32_t pad0 = 0;
-    std::uint32_t pad1 = 0;
 };
+
+[[nodiscard]] constexpr BakePush bake_push(std::uint32_t which, std::uint32_t size) {
+    return {which, size, 1.0F / static_cast<float>(size), 0};
+}
 
 // cloud_noise_mip.slang's push constants.
 struct MipPush {
@@ -44,8 +48,9 @@ constexpr VkImageUsageFlags k_usage =
 // The bakes write the UNORM16 bits themselves (lib/cloud_noise.slang
 // unorm16_bits) through an integer view of each texture: an image store's
 // float -> UNORM conversion rounds as the implementation chooses (it need not
-// be to nearest), so the CPU mirror could not predict it (#391). The mip
-// chain and every reader use the UNORM views.
+// be to nearest), so the CPU mirror could not predict it (#391). The detail
+// mip chain reads and writes the integer views too (cloud_noise_mip.slang,
+// #450); every reader samples the UNORM views.
 constexpr VkFormat k_store_format = VK_FORMAT_R16G16B16A16_UINT;
 constexpr std::array<VkFormat, 2> k_view_formats{cloud_noise_format, k_store_format};
 constexpr VkImageCreateFlags k_flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
@@ -59,10 +64,12 @@ CloudNoisePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!fns.valid()) {
         return std::unexpected(core::Error{"cloud noise: descriptor buffer functions unavailable"});
     }
-    // The bakes reproduce the CPU mirror (cloud_noise.cpp, built without
-    // contraction) texel for texel, so they load without contraction too: a
-    // driver fusing the interpolation's multiplies into adds (the NVIDIA L4
-    // does) moved 11.5 % of the base texels by one step (#391).
+    // The bakes reproduce the CPU twin (cloud_noise.cpp, compiled without FP
+    // contraction) to within the bound tests/renderer/cloud_noise_test.cpp
+    // derives from Vulkan's precision table. That derivation needs + - *
+    // correctly rounded on the device too, and Vulkan otherwise lets a driver
+    // fuse a multiply into an add, so the bakes load without contraction
+    // (#391, #450).
     auto volume_kernel = detail::build_compute_kernel(
         device, fns, cache, cooked_shader_dir, "cloud_noise_bake", k_volume_bindings,
         sizeof(BakePush), "cloud noise", "compute_main", true);
@@ -109,12 +116,11 @@ CloudNoisePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
                                      VK_IMAGE_ASPECT_COLOR_BIT, k_detail_mips,
                                      VK_IMAGE_VIEW_TYPE_3D);
     if (!dv) return std::unexpected(dv.error());
-    // One single-level view per detail mip: the bake writes level 0 (through
-    // its integer view below), each downsample reads level i and writes
-    // level i + 1.
+    // One single-level integer view per detail mip: the bake writes level 0,
+    // each downsample reads level i and writes level i + 1.
     std::array<rhi::ImageView, k_detail_mips> level_views;
     for (std::uint32_t i = 0; i < k_detail_mips; ++i) {
-        auto v = rhi::create_image_view(dev, out.detail_.handle(), cloud_noise_format,
+        auto v = rhi::create_image_view(dev, out.detail_.handle(), k_store_format,
                                         VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_VIEW_TYPE_3D, i);
         if (!v) return std::unexpected(v.error());
         level_views[i] = std::move(*v);
@@ -123,15 +129,11 @@ CloudNoisePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
     if (!cv) return std::unexpected(cv.error());
     auto wv = rhi::create_image_view(dev, out.weather_.handle(), cloud_noise_format);
     if (!wv) return std::unexpected(wv.error());
-    // The bakes' integer views (k_store_format), alive until the blocking
-    // bake below has run.
+    // The bakes' integer views (k_store_format; the detail's is level_views[0]),
+    // alive until the blocking bake below has run.
     auto base_store = rhi::create_image_view(dev, out.base_.handle(), k_store_format,
                                              VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_VIEW_TYPE_3D);
     if (!base_store) return std::unexpected(base_store.error());
-    auto detail_store = rhi::create_image_view(dev, out.detail_.handle(), k_store_format,
-                                               VK_IMAGE_ASPECT_COLOR_BIT, 1,
-                                               VK_IMAGE_VIEW_TYPE_3D, 0);
-    if (!detail_store) return std::unexpected(detail_store.error());
     auto curl_store = rhi::create_image_view(dev, out.curl_.handle(), k_store_format);
     if (!curl_store) return std::unexpected(curl_store.error());
     auto weather_store = rhi::create_image_view(dev, out.weather_.handle(), k_store_format);
@@ -157,17 +159,17 @@ CloudNoisePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator,
         std::array<std::uint32_t, 3> groups;
     };
     const std::array<Job, 4> jobs{{
-        {&*volume_kernel, out.base_.handle(), base_store->handle(), {0, k_base_size, 0, 0},
+        {&*volume_kernel, out.base_.handle(), base_store->handle(), bake_push(0, k_base_size),
          {detail::groups_of(k_base_size, 4), detail::groups_of(k_base_size, 4),
           detail::groups_of(k_base_size, 4)}},
-        {&*volume_kernel, out.detail_.handle(), detail_store->handle(),
-         {1, k_detail_size, 0, 0},
+        {&*volume_kernel, out.detail_.handle(), level_views[0].handle(),
+         bake_push(1, k_detail_size),
          {detail::groups_of(k_detail_size, 4), detail::groups_of(k_detail_size, 4),
           detail::groups_of(k_detail_size, 4)}},
-        {&*texture_kernel, out.curl_.handle(), curl_store->handle(), {0, k_curl_size, 0, 0},
+        {&*texture_kernel, out.curl_.handle(), curl_store->handle(), bake_push(0, k_curl_size),
          {detail::groups_of(k_curl_size), detail::groups_of(k_curl_size), 1}},
         {&*texture_kernel, out.weather_.handle(), weather_store->handle(),
-         {1, k_weather_size, 0, 0},
+         bake_push(1, k_weather_size),
          {detail::groups_of(k_weather_size), detail::groups_of(k_weather_size), 1}},
     }};
     std::array<rhi::DescriptorBuffer, 4> sets;
