@@ -55,6 +55,7 @@ std::expected<bool, core::Error> apply_foliage_extras(std::string_view extras_js
     out.foliage = glm::vec4(k_default_foliage_scatter, k_default_foliage_wrap, 0.0F,
                             out.foliage.w > 0.0F ? out.foliage.w : 1.5F);
     out.foliage_wind = glm::vec4(0.0F, 0.0F, 0.0F, 0.4F);
+    out.foliage_canopy = glm::vec4(0.0F);
 
     core::JsonFields f(*block, context);
     f.number("transmission", out.diffuse_transmission, 0.0F, 1.0F);
@@ -62,6 +63,7 @@ std::expected<bool, core::Error> apply_foliage_extras(std::string_view extras_js
     f.number("wrap", out.foliage.y, 0.0F, 1.0F);
     f.number("flutter", out.foliage.z, 0.0F, 1.0F);
     f.number("flutter_hz", out.foliage.w, 0.0F, 10.0F);
+    f.number("canopy_extinction", out.foliage_canopy.x, 0.0F, renderer::k_max_canopy_extinction);
     if (const nlohmann::json* wind = f.raw("wind"); wind != nullptr) {
         core::JsonFields w(*wind, context + ".wind");
         w.number("bend", out.foliage_wind.x, 0.0F, 1.0F);

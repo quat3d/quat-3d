@@ -369,6 +369,33 @@ float3 sun_visibility(int2 coord, uint2 size, float3 world_pos, float3 n, float3
     return vis;
 }
 
+// The sun reaching a crown-shell point lit from behind through its crown
+// (R14.2): csm_transmittance at the canopy extinction `sigma` (1/m), times
+// the cloud shadows (no contact shadows: the screen-space march would hit
+// the crown the light is meant to pass through). 1 without sun shadows.
+float3 sun_canopy_transmittance(int2 coord, float3 world_pos, float3 n, float3 ldir,
+                                float sigma) {
+    float tr = 1.0;
+    if (g_frame.camera_pos.w > 0.5) {
+        float4 clip = mul_cols(g_frame.view_proj, float4(world_pos, 1.0));
+        CsmFilter f;
+        f.pcf_radius = g_frame.csm_filter.x;
+        f.light_tan = g_frame.csm_filter.y;
+        f.normal_bias = g_frame.csm_filter.z;
+        f.depth_bias = g_frame.csm_filter.w;
+        float noise = interleaved_gradient_noise(float2(coord) + g_frame.csm_misc.y);
+        tr = csm_transmittance(g_cascades[0], g_shadow_map, g_point_sampler, world_pos, n, ldir,
+                               clip.w, f, noise, sigma);
+    }
+    if (g_frame.weather_b.x > 0.5 && tr > 0.0) {
+        CloudShadowProjection csp;
+        csp.u_axis = g_frame.cloud_shadow_u;
+        csp.v_axis = g_frame.cloud_shadow_v;
+        tr *= cloud_shadow_sample(g_cloud_shadow, g_ibl_sampler, csp, world_pos);
+    }
+    return float3(tr, tr, tr);
+}
+
 // Light through a thin surface from behind, by shading model (R14.2): the
 // foliage lobe (wrap + forward scatter) or KHR diffuse transmission.
 float3 thin_transmission(float3 n, float3 v, float3 l, float3 albedo, float t, bool foliage,
@@ -460,6 +487,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     // (it has no coat).
     const bool foliage = shading_model_decode(mat.a) == SHADING_MODEL_FOLIAGE;
     FoliageLobe lobe = foliage_lobe_unpack(coat);
+    // Crown shells: the canopy's extinction (0 = thin leaves).
+    const float canopy = foliage ? foliage_canopy_unpack(albedo.a) : 0.0;
     if (foliage) {
         cc = 0.0;
         ccr = 0.03;
@@ -549,10 +578,18 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     float3 sun    = surface_brdf(n, v, ldir, base_color, metallic, roughness, f0, energy,
                                  transmission);
     float3 color  = layer_clearcoat_direct(sun, n, v, ldir, cc, ccr) * sun_radiance * shadow;
-    // Thin surfaces lit from behind (leaves, grass): the same visibility.
+    // Thin surfaces lit from behind: the same visibility, except crown
+    // shells (foliage with a canopy extinction), whose casters toward the
+    // sun are their own crown: a leaf there is lit through it, attenuated by
+    // the thickness the shadow map holds (Beer-Lambert, csm_transmittance),
+    // not cut off by the crown's sun side.
+    float3 through = shadow;
+    if (canopy > 0.0 && transmission > 0.0 && dot(n, ldir) < 0.0) {
+        through = sun_canopy_transmittance(coord, shadow_pos, n_shadow, ldir, canopy);
+    }
     color += thin_transmission(n, v, ldir, base_color * (1.0 - metallic), transmission, foliage,
                                lobe) *
-             sun_radiance * shadow;
+             sun_radiance * through;
 
     // Clustered point/spot lights (no shadows): only this pixel's froxel list.
     if (g_cluster_params.dims.w > 0) {

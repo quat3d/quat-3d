@@ -47,6 +47,7 @@ enum Field : std::uint32_t {
     f_foliage,
     f_foliage_scatter,
     f_foliage_wrap,
+    f_canopy_extinction,
     f_leaf_flutter,
     f_leaf_flutter_hz,
     f_wind_bend,
@@ -105,6 +106,10 @@ constexpr std::array k_fields = {
     MaterialFieldInfo{"foliage_wrap", "back wrap", K::scalar, 0.0F, 1.0F,
                       "Foliage: back lighting reaching past the silhouette (wrap)",
                       bit(f_foliage_wrap), false, true},
+    MaterialFieldInfo{"canopy_extinction", "canopy extinction", K::scalar, 0.0F,
+                      renderer::k_max_canopy_extinction,
+                      "Foliage: crown shells lit through their thickness (1/m); 0 = thin leaves",
+                      bit(f_canopy_extinction), false, true},
     MaterialFieldInfo{"leaf_flutter", "leaf flutter", K::scalar, 0.0F, 1.0F,
                       "Foliage: leaf flutter amplitude (model units at 10 m/s)",
                       bit(f_leaf_flutter), false, true},
@@ -207,6 +212,7 @@ glm::vec4 material_field_value(const asset::PbrMaterialParams& p, const Material
     case f_foliage: return {asset::material_is_foliage(p) ? 1.0F : 0.0F, 0.0F, 0.0F, 0.0F};
     case f_foliage_scatter: return {p.foliage.x, 0.0F, 0.0F, 0.0F};
     case f_foliage_wrap: return {p.foliage.y, 0.0F, 0.0F, 0.0F};
+    case f_canopy_extinction: return {p.foliage_canopy.x, 0.0F, 0.0F, 0.0F};
     case f_leaf_flutter: return {p.foliage.z, 0.0F, 0.0F, 0.0F};
     case f_leaf_flutter_hz: return {p.foliage.w, 0.0F, 0.0F, 0.0F};
     case f_wind_bend: return {p.foliage_wind.x, 0.0F, 0.0F, 0.0F};
@@ -255,6 +261,7 @@ void set_material_field_value(asset::PbrMaterialParams& p, const MaterialFieldIn
         break;
     case f_foliage_scatter: p.foliage.x = v.x; break;
     case f_foliage_wrap: p.foliage.y = v.x; break;
+    case f_canopy_extinction: p.foliage_canopy.x = v.x; break;
     case f_leaf_flutter: p.foliage.z = v.x; break;
     case f_leaf_flutter_hz: p.foliage.w = v.x; break;
     case f_wind_bend: p.foliage_wind.x = v.x; break;

@@ -168,7 +168,8 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   (no single-pixel leaf speckle), with matching shadow coverage. Trees and
   bushes bend and sway in the weather's wind (main bend plus branch and leaf
   flutter, the same in shadows and motion vectors), and a two-sided foliage
-  shading model lets backlit leaves glow. Set per material in glTF extras
+  shading model lets backlit leaves glow, whole crowns included (the sun
+  crosses a crown dimmed by its thickness). Set per material in glTF extras
   (`quat_foliage`), tunable from the editor, Lua scenes and MCP.
 - Procedural terrain: seeded generation with erosion, level of detail, and
   seamless streaming for kilometre-scale worlds; tiles (noise + hydraulic /

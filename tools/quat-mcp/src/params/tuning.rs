@@ -596,6 +596,9 @@ pub struct MaterialValues {
     /// Foliage: back lighting reaching past the silhouette (wrap), 0..1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foliage_wrap: Option<f64>,
+    /// Foliage: crown shells lit from behind through their thickness, extinction in 1/m (0 = thin leaves; ~0.5 a broadleaf crown), 0..10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canopy_extinction: Option<f64>,
     /// Foliage: leaf flutter amplitude in model units at 10 m/s wind, 0..1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf_flutter: Option<f64>,

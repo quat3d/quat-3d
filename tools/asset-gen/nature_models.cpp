@@ -20,22 +20,29 @@ Material make_material(std::string name, const glm::vec3& color, float roughness
                     foliage};
 }
 
-// Foliage looks (R14.2). Needles let less light through than broad leaves
+// Foliage looks (R14.2). The crowns are closed shells standing for volumes of
+// leaves, lit from behind through their thickness at an extinction of half
+// the leaf area density (Ross's G = 0.5; foliage_shading.hpp): ~1 m^2/m^3 in
+// an open broadleaf crown, a little more in a bush, ~1.6 in a spruce.
+// Needles let less light through than broad leaves
 // and flutter less; a tall conifer bends least and sways slowest, a bush most
 // and fastest (natural frequencies fall with height: ~0.3 Hz for a 13 m
 // spruce, ~0.8 Hz for a 1.5 m bush).
 FoliageLook needle_look() {
-    return FoliageLook{.transmission = 0.2F, .scatter = 0.4F, .wrap = 0.3F, .flutter = 0.015F,
+    return FoliageLook{.transmission = 0.2F, .scatter = 0.4F, .wrap = 0.3F,
+                       .canopy_extinction = 0.8F, .flutter = 0.015F,
                        .flutter_hz = 1.2F, .bend = 0.02F, .branch = 0.06F, .sway = 0.35F,
                        .frequency_hz = 0.3F};
 }
 FoliageLook leaf_look() {
-    return FoliageLook{.transmission = 0.35F, .scatter = 0.55F, .wrap = 0.4F, .flutter = 0.04F,
+    return FoliageLook{.transmission = 0.35F, .scatter = 0.55F, .wrap = 0.4F,
+                       .canopy_extinction = 0.5F, .flutter = 0.04F,
                        .flutter_hz = 1.6F, .bend = 0.025F, .branch = 0.08F, .sway = 0.4F,
                        .frequency_hz = 0.35F};
 }
 FoliageLook bush_look() {
-    return FoliageLook{.transmission = 0.35F, .scatter = 0.5F, .wrap = 0.4F, .flutter = 0.03F,
+    return FoliageLook{.transmission = 0.35F, .scatter = 0.5F, .wrap = 0.4F,
+                       .canopy_extinction = 0.6F, .flutter = 0.03F,
                        .flutter_hz = 2.0F, .bend = 0.04F, .branch = 0.05F, .sway = 0.4F,
                        .frequency_hz = 0.8F};
 }

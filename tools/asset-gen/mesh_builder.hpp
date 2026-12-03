@@ -33,6 +33,7 @@ struct FoliageLook {
     float transmission = 0.35F;
     float scatter = 0.5F;
     float wrap = 0.3F;
+    float canopy_extinction = 0.0F; // 1/m: > 0 for closed crown shells
     float flutter = 0.0F;    // leaf flutter, metres at 10 m/s
     float flutter_hz = 1.5F;
     float bend = 0.0F;       // the model's tip bend at 10 m/s (fraction of the height)

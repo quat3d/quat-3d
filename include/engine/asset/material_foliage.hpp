@@ -24,6 +24,10 @@
 //       "wrap": 0.3,           // back-face wrap [0, 1]
 //       "flutter": 0.03,       // leaf flutter amplitude, model units at 10 m/s [0, 1]
 //       "flutter_hz": 1.5,     // detail wave rate [0, 10]
+//       "canopy_extinction": 0.5, // 1/m [0, 10]: > 0 for closed crown shells,
+//                              //   lit from behind through their thickness
+//                              //   (engine/renderer/foliage_shading.hpp);
+//                              //   0 (default) for thin leaves
 //       "wind": {              // the model's bending (optional: no bend)
 //           "bend": 0.04,      // tip deflection / height at 10 m/s [0, 1]
 //           "branch": 0.08,    // branch amplitude, model units at 10 m/s [0, 2]
@@ -32,16 +36,17 @@
 //       }
 //   }}
 //
-// Every field is optional; the defaults are a plain leaf (scatter 0.5, wrap
-// 0.3, no flutter, no bend). Scenes tune them per entity with the material
-// override fields (material_override.hpp) and per InstancedMesh with
-// `wind_scale`.
+// Every field is optional; the defaults are a plain thin leaf (scatter 0.5,
+// wrap 0.3, no canopy extinction, no flutter, no bend). Scenes tune them per
+// entity with the material override fields (material_override.hpp) and per
+// InstancedMesh with `wind_scale`.
 
 #include <expected>
 #include <string_view>
 
 #include "engine/asset/material_params.hpp"
 #include "engine/core/error.hpp"
+#include "engine/renderer/foliage_shading.hpp"
 #include "engine/renderer/foliage_wind.hpp"
 
 namespace engine::asset {

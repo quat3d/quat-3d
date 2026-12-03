@@ -88,6 +88,7 @@ void expect_params_layout(const char* shader) {
         {"season", offsetof(a::PbrMaterialParams, season)},
         {"foliage", offsetof(a::PbrMaterialParams, foliage)},
         {"foliage_wind", offsetof(a::PbrMaterialParams, foliage_wind)},
+        {"foliage_canopy", offsetof(a::PbrMaterialParams, foliage_canopy)},
     };
     // A path of object keys into `j`, or null where it is not there.
     const auto at = [](const json* j, std::initializer_list<const char*> keys) -> const json* {

@@ -83,6 +83,9 @@ public struct PbrMaterialParams {
     // The model's main / branch bending (x bend, y branch, z sway, w natural
     // frequency Hz): resolved per draw on the CPU (FoliageWindDraw), unread here.
     public float4 foliage_wind;
+    // x = canopy extinction (1/m; 0 = thin leaves): written to the GBuffer
+    // for the lighting pass's canopy transmission (lib/shading_model.slang).
+    public float4 foliage_canopy;
 }
 
 // Applies the KHR_texture_transform of `slot` to `uv`.

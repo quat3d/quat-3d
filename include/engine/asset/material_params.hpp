@@ -106,9 +106,15 @@ struct PbrMaterialParams {
     // y = branch amplitude (object units at 10 m/s), z = sway (fraction of
     // the bend), w = natural frequency (Hz). Read on the CPU only.
     glm::vec4 foliage_wind{0.0F, 0.0F, 0.0F, 0.4F};
+    // x = canopy extinction (1/m): 0 for thin leaves (cards, blades), whose
+    // sun from behind is shadowed like any surface's; > 0 for geometry that
+    // stands for a volume of leaves (closed crown shells), lit from behind
+    // through its own thickness (engine/renderer/foliage_shading.hpp); yzw
+    // spare.
+    glm::vec4 foliage_canopy{0.0F};
 };
-static_assert(sizeof(PbrMaterialParams) == 384,
-              "PbrMaterialParams must stay 384 bytes and std140-compatible to "
+static_assert(sizeof(PbrMaterialParams) == 400,
+              "PbrMaterialParams must stay 400 bytes and std140-compatible to "
               "match material.slang");
 
 } // namespace engine::asset

@@ -15,7 +15,12 @@
 //                           foliage_transmission) with its own parameters in
 //                           the clearcoat target (foliage has no coat):
 //                           r = forward-scatter anisotropy g / FOLIAGE_MAX_G,
-//                           g = wrap. emissive.a keeps the transmission share.
+//                           g = wrap. emissive.a keeps the transmission share,
+//                           and the albedo target's alpha (unread for other
+//                           models) the canopy extinction: 0 for thin leaves,
+//                           whose sun from behind is shadowed like any
+//                           surface's, > 0 for a crown shell lit through its
+//                           own thickness (csm_transmittance in lib/csm.slang).
 
 public static const uint SHADING_MODEL_STANDARD = 0u;
 public static const uint SHADING_MODEL_FOLIAGE = 1u;
@@ -43,6 +48,23 @@ public struct FoliageLobe {
 
 public float2 foliage_lobe_pack(float g, float wrap) {
     return float2(saturate(g / FOLIAGE_MAX_G), saturate(wrap));
+}
+
+// Largest canopy extinction (1/m) the GBuffer stores; mirrors
+// engine::renderer::k_max_canopy_extinction.
+public static const float FOLIAGE_MAX_CANOPY_EXTINCTION = 10.0;
+
+// The albedo target's alpha for a foliage pixel of canopy extinction `sigma`
+// (1/m): 1 - sqrt(sigma / max), so thin leaves keep the alpha of 1 every
+// other surface writes (tests read it as coverage), and the common crowns
+// (0.25-1 /m) get the finer steps (0.02 /m at 0.5 /m).
+public float foliage_canopy_pack(float sigma) {
+    return 1.0 - sqrt(saturate(sigma / FOLIAGE_MAX_CANOPY_EXTINCTION));
+}
+
+public float foliage_canopy_unpack(float a) {
+    const float s = 1.0 - saturate(a);
+    return s * s * FOLIAGE_MAX_CANOPY_EXTINCTION;
 }
 
 public FoliageLobe foliage_lobe_unpack(float2 packed) {

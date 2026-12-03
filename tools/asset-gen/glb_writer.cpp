@@ -140,6 +140,7 @@ std::vector<std::byte> write_glb(const Model& model) {
                 {"transmission", d(f.transmission)},
                 {"scatter", d(f.scatter)},
                 {"wrap", d(f.wrap)},
+                {"canopy_extinction", d(f.canopy_extinction)},
                 {"flutter", d(f.flutter)},
                 {"flutter_hz", d(f.flutter_hz)},
                 {"wind",

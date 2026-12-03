@@ -280,6 +280,7 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
     if ((g_material.params.flags & MATERIAL_FOLIAGE) != 0) {
         o.material.a = shading_model_encode(SHADING_MODEL_FOLIAGE);
         o.clearcoat = foliage_lobe_pack(g_material.params.foliage.x, g_material.params.foliage.y);
+        o.albedo.a = foliage_canopy_pack(g_material.params.foliage_canopy.x);
     }
     o.emissive  = float4(max(s.emissive, float3(0.0)), saturate(s.transmission));
     o.velocity  = surface_velocity(input.cur_clip, input.prev_clip, pc.jitter_ndc);

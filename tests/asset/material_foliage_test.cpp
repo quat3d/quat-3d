@@ -25,8 +25,8 @@ TEST(MaterialFoliageExtras, ReadsTheAuthoredBlock) {
     asset::PbrMaterialParams p;
     const auto r = asset::apply_foliage_extras(
         R"({"quat_foliage": {"transmission": 0.4, "scatter": 0.6, "wrap": 0.25, "flutter": 0.03,
-            "flutter_hz": 1.8, "wind": {"bend": 0.05, "branch": 0.1, "sway": 0.3,
-            "frequency_hz": 0.5}}})",
+            "flutter_hz": 1.8, "canopy_extinction": 0.6,
+            "wind": {"bend": 0.05, "branch": 0.1, "sway": 0.3, "frequency_hz": 0.5}}})",
         p);
     ASSERT_OK(r);
     EXPECT_TRUE(*r);
@@ -34,6 +34,7 @@ TEST(MaterialFoliageExtras, ReadsTheAuthoredBlock) {
     EXPECT_FLOAT_EQ(p.diffuse_transmission, 0.4F);
     EXPECT_EQ(p.foliage, glm::vec4(0.6F, 0.25F, 0.03F, 1.8F));
     EXPECT_EQ(p.foliage_wind, glm::vec4(0.05F, 0.1F, 0.3F, 0.5F));
+    EXPECT_FLOAT_EQ(p.foliage_canopy.x, 0.6F);
     const engine::renderer::FoliageWindSettings w = asset::foliage_wind_settings(p);
     EXPECT_FLOAT_EQ(w.bend, 0.05F);
     EXPECT_FLOAT_EQ(w.branch, 0.1F);
@@ -51,6 +52,7 @@ TEST(MaterialFoliageExtras, AnEmptyBlockIsAStillDefaultLeaf) {
     EXPECT_FLOAT_EQ(p.diffuse_transmission, 0.2F);
     EXPECT_FLOAT_EQ(p.foliage.x, asset::k_default_foliage_scatter);
     EXPECT_FLOAT_EQ(p.foliage.y, asset::k_default_foliage_wrap);
+    EXPECT_FLOAT_EQ(p.foliage_canopy.x, 0.0F); // a thin leaf
     EXPECT_FALSE(asset::foliage_wind_settings(p).moves());
 }
 
@@ -73,6 +75,7 @@ TEST(MaterialFoliageExtras, MalformedBlocksChangeNothing) {
         {R"({"quat_foliage": 3})", "expected an object"},
         {R"({"quat_foliage": {"scatter": 1.2}})", "scatter"},
         {R"({"quat_foliage": {"wrap": -1}})", "wrap"},
+        {R"({"quat_foliage": {"canopy_extinction": 50}})", "canopy_extinction"},
         {R"({"quat_foliage": {"wind": {"bend": "lots"}}})", "wind.bend"},
         {R"({"quat_foliage": {"wind": {"frequency_hz": 0}}})", "frequency_hz"},
         {R"({"quat_foliage": {"leaves": 1}})", "leaves"},
@@ -107,6 +110,7 @@ TEST(MaterialFoliageOverride, FieldsReachTheParameters) {
         {"leaf_flutter", 0.05F, &p.foliage.z},    {"leaf_flutter_hz", 2.5F, &p.foliage.w},
         {"wind_bend", 0.08F, &p.foliage_wind.x},  {"wind_branch", 0.3F, &p.foliage_wind.y},
         {"wind_sway", 0.6F, &p.foliage_wind.z},   {"wind_frequency", 0.9F, &p.foliage_wind.w},
+        {"canopy_extinction", 0.7F, &p.foliage_canopy.x},
     };
     for (const auto& f : fields) {
         const s::MaterialFieldInfo* info = s::find_material_field(f.name);

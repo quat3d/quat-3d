@@ -267,7 +267,8 @@ GBufferOut fragment_main(VsOut input) {
     const float occlusion = lerp(0.3, 1.0, sqrt(t));
 
     GBufferOut o;
-    o.albedo = float4(saturate(albedo), 1.0);
+    // Blades are thin leaves: no canopy extinction (alpha 1, lib/shading_model.slang).
+    o.albedo = float4(saturate(albedo), foliage_canopy_pack(0.0));
     o.normal = oct_encode(n);
     o.material = float4(0.0, GRASS_ROUGHNESS, occlusion,
                         shading_model_encode(SHADING_MODEL_FOLIAGE));
