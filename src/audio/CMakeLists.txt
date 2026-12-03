@@ -4,6 +4,7 @@
 # ---------------------------------------------------------------------------
 add_library(engine_audio STATIC
     audio_engine.cpp
+    confined_vfs.cpp
     miniaudio_impl.cpp)
 target_link_libraries(engine_audio PUBLIC engine_flags glm::glm)
 # miniaudio_headers is a local imported target holding a build-machine path:

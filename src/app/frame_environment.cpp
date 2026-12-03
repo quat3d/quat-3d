@@ -85,11 +85,10 @@ FrameRenderer::set_hdri(const std::string& relative, const std::filesystem::path
         return std::unexpected(engine::core::Error{std::move(why)});
     };
     if (!hdri_) return failed("the HDRI environment is unavailable (renderer setup failed)");
-    auto path = engine::core::confine_to_root(project_root, relative);
-    if (!path) return failed(path.error().message);
     const engine::asset::TextureLimits limits =
         engine::asset::clamp_to_device(engine::asset::TextureLimits{}, device_->texture_caps());
-    auto image = engine::asset::load_radiance_hdr(*path, limits);
+    // Confined and read in one walk from the project root (#385).
+    auto image = engine::asset::load_radiance_hdr(project_root, relative, limits);
     if (!image) return failed(image.error().message);
     auto uploaded = with_upload(*device_, [&](const engine::rhi::TransferContext& transfer) {
         return hdri_->set_image(*image, transfer);

@@ -167,19 +167,53 @@ tile edges too.
   macOS and Windows CI.
 - **Tiles: GPU vs CPU.** The GPU mirrors the CPU arithmetic, with every
   constant computed once on the CPU (`VistaShape`, the grid-erosion step).
-  The tolerances `GpuTerrainVista` asserts, on 2600 m of relief, against
-  values measured on lavapipe:
+  The refinement (`vista_height`) gives the same bits on both. GPUs don't
+  round sin, cos, pow, sqrt or division correctly, and Vulkan allows sin and
+  cos an absolute error of 2⁻¹¹. With them an NVIDIA L4 was 2.2 cm off the
+  CPU and lavapipe 0.6 mm (#392). So `src/terrain/det_float.cpp` and its
+  mirror `lib/det_float.slang` build those from + − ×, floor and bit casts
+  only:
+  - sin and cos: Cody–Waite reduction, then Cephes minimax kernels;
+  - pow: Cephes logf / expf;
+  - reciprocal and inverse square root: a bit-pattern seed plus fixed
+    Newton steps.
 
-  | Compared | Tolerance asserted | Measured on lavapipe |
+  Both sides compile without contraction (`-ffp-contract=off`;
+  `ShaderLoadOptions::strict_float`). On MoltenVK, NoContraction alone isn't
+  enough: a shader is compiled with Metal fast math unless it declares
+  `SignedZeroInfNanPreserve`, and with fast math the tiles were up to 170 m
+  off. So strict-float shaders also declare that execution mode where the
+  device offers it (`spirv_strict_float.hpp`), and CI's macOS job gates on
+  these tests. They also declare `RoundingModeRTE` and `DenormPreserve` for
+  32-bit floats where offered, pinning what Vulkan otherwise leaves to the
+  implementation; the CPU side asserts `FLT_EVAL_METHOD == 0`.
+  A driver may still ignore them (MoltenVK with `MVK_CONFIG_FAST_MATH_ENABLED=1`,
+  or one without `shaderSignedZeroInfNanPreserveFloat32`), so `GpuTileSource`
+  checks at run time too: the first vista request also synthesises one
+  un-eroded base tile on the GPU and on a CPU worker, holding vista results
+  until the two compare bit for bit. If they differ, the held and in-flight
+  tiles are regenerated on the CPU and vista generates on the CPU for the
+  rest of the session, logged once (`GpuTerrainVistaGuard`). CI's macOS
+  runner (MoltenVK 1.4.2 on a paravirtual Metal device) is such a device
+  today: its base tile is up to 170 m off, which no rounding difference
+  explains (#448), so vista runs on the CPU there. The macOS gate asserts the
+  contract (exact GPU tiles, or CPU tiles through the guard); the tests that
+  drive `TerrainVistaSynth` past the guard measure and skip on MoltenVK only.
+  `GpuDetFloat.MatchesTheCpuBitForBit` compares `det_float.slang` with
+  `det_float.cpp` on 65 536 inputs, with a one-ULP negative control. The same functions also make CPU
+  vista tiles identical across platforms, where libm's sin, cos and pow are
+  not. `GpuTerrainVista` asserts, on 2600 m of relief:
+
+  | Compared | Asserted | Measured on lavapipe |
   |---|---|---|
   | World | the same map object, the same bits as `build_world_map` | identical |
-  | Pre-erosion field | max < 1 cm | max 0.6 mm |
+  | Pre-erosion field | bit for bit | — |
   | Eroded tile | mean < 1 mm, max < 5 cm | mean < 0.1 mm, max 1 mm |
   | Seam between a GPU tile and a CPU tile | max < 5 cm | max 0.5 mm |
 
-  The tile kernels use pow, sin and cos, which are not correctly rounded on
-  GPUs, and erosion's erode-versus-deposit branch can flip on a last bit.
-  The 5 cm bound leaves room for devices less exact than lavapipe.
+  Erosion (`terrain_synth.slang`) still uses the built-ins, and its
+  erode-versus-deposit branch can flip on a last bit. The 5 cm bound leaves
+  room for devices less exact than lavapipe.
 - **Seams and slicing.** GPU tiles share bit-identical edges, heights and
   fields alike. Frame-sliced and unsliced runs give the same bits.
 
