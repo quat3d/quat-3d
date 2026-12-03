@@ -11,7 +11,8 @@ use super::EntityRef;
 pub type Vec3 = [f64; 3];
 
 /// A kind of engine event: physics contacts and triggers, scene changes,
-/// project file changes.
+/// project file changes, and gameplay state (script errors, play / pause,
+/// behaviour-tree status; scene stream).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
@@ -27,6 +28,12 @@ pub enum EventKind {
     SelectionChanged,
     ScriptChanged,
     ShaderChanged,
+    ScriptError,
+    PlayStarted,
+    PlayStopped,
+    SimPaused,
+    SimResumed,
+    BtStatus,
 }
 
 /// An engine event feed.

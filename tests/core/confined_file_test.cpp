@@ -1,0 +1,361 @@
+// core::read_confined / write_confined (#385): the file opened is the one
+// confined. A directory swapped for a symlink between the steps of the walk
+// (the check-then-use race of confine_to_root + open) cannot redirect a read
+// or a write outside the root; links that stay inside keep working.
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "engine/core/confined_file.hpp"
+#include "engine/core/path_confine.hpp"
+#include "engine/core/utf8_path.hpp"
+#include "support/expect_ok.hpp"
+#include "support/temp_project.hpp"
+
+namespace {
+
+namespace fs = std::filesystem;
+using engine::core::ConfinedError;
+using engine::core::read_confined;
+using engine::core::write_confined;
+using Kind = ConfinedError::Kind;
+
+constexpr std::uint64_t k_limit = 1U << 20;
+
+void put(const fs::path& file, std::string_view text) {
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << text;
+}
+
+[[nodiscard]] std::string slurp(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+[[nodiscard]] std::string text(const std::vector<std::byte>& bytes) {
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+[[nodiscard]] std::span<const std::byte> bytes_of(std::string_view s) {
+    return {reinterpret_cast<const std::byte*>(s.data()), s.size()};
+}
+
+// Kind of a failed result (io when it unexpectedly succeeded).
+template <typename T>
+[[nodiscard]] Kind kind(const std::expected<T, ConfinedError>& r) {
+    return r ? Kind::io : r.error().kind;
+}
+
+TEST(ConfinedFile, ReadsAndWritesInsideTheRoot) {
+    quat::test::TempProject root("quat_confined_rw");
+    put(root.path() / "assets" / "a.txt", "hello");
+    auto read = read_confined(root.path(), "assets/./x/../a.txt", k_limit);
+    ASSERT_TRUE(read.has_value()) << read.error().message;
+    EXPECT_EQ(text(*read), "hello");
+
+    ASSERT_TRUE(write_confined(root.path(), "new/dir/b.txt", bytes_of("made")).has_value());
+    EXPECT_EQ(slurp(root.path() / "new" / "dir" / "b.txt"), "made");
+    ASSERT_TRUE(write_confined(root.path(), "new/dir/b.txt", bytes_of("again")).has_value());
+    EXPECT_EQ(slurp(root.path() / "new" / "dir" / "b.txt"), "again");
+}
+
+TEST(ConfinedFile, RefusesMalformedMissingAndOversizedPaths) {
+    quat::test::TempProject root("quat_confined_bad");
+    put(root.path() / "big.bin", std::string(100, 'x'));
+    fs::create_directories(root.path() / "dir");
+    EXPECT_EQ(kind(read_confined(root.path(), "", k_limit)), Kind::invalid);
+    EXPECT_EQ(kind(read_confined(root.path(), ".", k_limit)), Kind::invalid);
+    EXPECT_EQ(kind(read_confined(root.path(), "/etc/passwd", k_limit)), Kind::invalid);
+    EXPECT_EQ(kind(read_confined(root.path(), std::string_view("a\0b", 3), k_limit)), Kind::invalid);
+    EXPECT_EQ(kind(read_confined(root.path(), "../x", k_limit)), Kind::escapes);
+    EXPECT_EQ(kind(read_confined(root.path(), "a/../../x", k_limit)), Kind::escapes);
+    EXPECT_EQ(kind(read_confined(root.path(), "missing.txt", k_limit)), Kind::not_found);
+    EXPECT_EQ(kind(read_confined(root.path(), "nope/missing.txt", k_limit)), Kind::not_found);
+    EXPECT_EQ(kind(read_confined(root.path(), "dir", k_limit)), Kind::not_regular);
+    EXPECT_EQ(kind(read_confined(root.path(), "big.bin", 99)), Kind::too_large);
+    EXPECT_TRUE(read_confined(root.path(), "big.bin", 100).has_value());
+    EXPECT_EQ(kind(write_confined(root.path(), "../out.txt", bytes_of("x"))), Kind::escapes);
+    EXPECT_EQ(kind(write_confined(root.path(), "dir", bytes_of("x"))), Kind::not_regular);
+}
+
+// Links inside the project keep working; links out of it are refused.
+TEST(ConfinedFile, FollowsLinksOnlyInsideTheRoot) {
+    quat::test::TempProject root("quat_confined_links");
+    quat::test::TempProject outside("quat_confined_outside");
+    put(root.path() / "real" / "a.txt", "inside");
+    put(outside.path() / "a.txt", "secret");
+    std::error_code ec;
+    fs::create_directory_symlink("real", root.path() / "rel", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    fs::create_directory_symlink(outside.path(), root.path() / "out", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    fs::create_directory_symlink(root.path() / "real", root.path() / "abs", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    fs::create_directory_symlink(fs::path("..") / "..", root.path() / "real" / "up", ec);
+    ASSERT_FALSE(ec) << ec.message();
+
+    auto via_rel = read_confined(root.path(), "rel/a.txt", k_limit);
+    ASSERT_TRUE(via_rel.has_value()) << via_rel.error().message;
+    EXPECT_EQ(text(*via_rel), "inside");
+    auto via_abs = read_confined(root.path(), "abs/a.txt", k_limit);
+    ASSERT_TRUE(via_abs.has_value()) << via_abs.error().message;
+    EXPECT_EQ(text(*via_abs), "inside");
+
+    EXPECT_EQ(kind(read_confined(root.path(), "out/a.txt", k_limit)), Kind::escapes);
+    const std::string up_name = "real/up/" + engine::core::path_to_utf8(outside.path().filename()) + "/a.txt";
+    const auto up = read_confined(root.path(), up_name, k_limit);
+    EXPECT_FALSE(up.has_value()) << "read through a link above the root";
+    EXPECT_FALSE(write_confined(root.path(), "out/w.txt", bytes_of("x")).has_value());
+    EXPECT_FALSE(fs::exists(outside.path() / "w.txt"));
+}
+
+// The #385 race: `assets` is a real directory when the path is checked and a
+// symlink out of the project by the time it is opened.
+struct Swap {
+    fs::path dir;     // the directory to replace
+    fs::path target;  // where the symlink that replaces it points
+    bool     done = false;
+    bool     failed = false;
+};
+
+void swap_now(void* user, std::size_t step) {
+    auto& s = *static_cast<Swap*>(user);
+    if (s.done || step != 0) return;
+    s.done = true;
+    std::error_code ec;
+    fs::rename(s.dir, fs::path(s.dir) += "_old", ec);
+    if (!ec) fs::create_directory_symlink(s.target, s.dir, ec);
+    s.failed = static_cast<bool>(ec);
+}
+
+class ConfinedFileRace : public ::testing::Test {
+protected:
+    void SetUp() override {
+        put(root.path() / "assets" / "a.txt", "inside");
+        put(outside.path() / "a.txt", "secret");
+        std::error_code ec;
+        fs::create_directory_symlink(outside.path(), root.path() / "probe", ec);
+        if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+        fs::remove(root.path() / "probe");
+        swap.dir = root.path() / "assets";
+        swap.target = outside.path();
+    }
+    void TearDown() override { engine::core::detail::set_confine_step_hook(nullptr, nullptr); }
+
+    quat::test::TempProject root{"quat_confined_race"};
+    quat::test::TempProject outside{"quat_confined_race_out"};
+    Swap                    swap;
+};
+
+TEST_F(ConfinedFileRace, CheckThenOpenByPathEscapes) {
+    // What every confine_to_root caller did before #385: the check passes,
+    // then the path is opened after the swap and the read leaves the root.
+    auto checked = engine::core::confine_to_root(root.path(), "assets/a.txt");
+    ASSERT_TRUE(checked.has_value());
+    swap_now(&swap, 0);
+    ASSERT_FALSE(swap.failed);
+    EXPECT_EQ(slurp(*checked), "secret") << "the unconfined open no longer escapes?";
+}
+
+TEST_F(ConfinedFileRace, ReadIsNotRedirected) {
+    engine::core::detail::set_confine_step_hook(&swap_now, &swap);
+    auto read = read_confined(root.path(), "assets/a.txt", k_limit);
+    ASSERT_TRUE(swap.done && !swap.failed);
+    ASSERT_FALSE(read.has_value()) << "read '" << text(*read) << "' through the swapped link";
+    EXPECT_EQ(read.error().kind, Kind::escapes) << read.error().message;
+}
+
+TEST_F(ConfinedFileRace, WriteIsNotRedirected) {
+    engine::core::detail::set_confine_step_hook(&swap_now, &swap);
+    auto wrote = write_confined(root.path(), "assets/a.txt", bytes_of("pwned"));
+    ASSERT_TRUE(swap.done && !swap.failed);
+    EXPECT_FALSE(wrote.has_value()) << "wrote through the swapped link";
+    EXPECT_EQ(slurp(outside.path() / "a.txt"), "secret");
+}
+
+// A symlink at the target itself is replaced (or deleted), never written or
+// deleted through.
+TEST(ConfinedFile, LeafLinksAreReplacedAndRemovedNotFollowed) {
+    quat::test::TempProject root("quat_confined_leaf");
+    put(root.path() / "real.txt", "target");
+    std::error_code ec;
+    fs::create_symlink("real.txt", root.path() / "link.txt", ec);
+    if (ec) GTEST_SKIP() << "no symlinks here: " << ec.message();
+    fs::create_symlink("real.txt", root.path() / "link2.txt", ec);
+    ASSERT_FALSE(ec) << ec.message();
+
+    ASSERT_TRUE(write_confined(root.path(), "link.txt", bytes_of("new")).has_value());
+    EXPECT_FALSE(fs::is_symlink(root.path() / "link.txt"));
+    EXPECT_EQ(slurp(root.path() / "link.txt"), "new");
+    EXPECT_EQ(slurp(root.path() / "real.txt"), "target");
+
+    ASSERT_TRUE(engine::core::remove_confined(root.path(), "link2.txt").has_value());
+    EXPECT_FALSE(fs::exists(fs::symlink_status(root.path() / "link2.txt")));
+    EXPECT_TRUE(fs::exists(root.path() / "real.txt"));
+}
+
+TEST(ConfinedFile, RemoveRefusesMissingDirectoriesAndEscapes) {
+    quat::test::TempProject root("quat_confined_rm");
+    put(root.path() / "a" / "f.txt", "x");
+    EXPECT_EQ(kind(engine::core::remove_confined(root.path(), "a/missing.txt")), Kind::not_found);
+    EXPECT_EQ(kind(engine::core::remove_confined(root.path(), "a")), Kind::not_regular);
+    EXPECT_EQ(kind(engine::core::remove_confined(root.path(), "../x")), Kind::escapes);
+    ASSERT_TRUE(engine::core::remove_confined(root.path(), "a/f.txt").has_value());
+    EXPECT_FALSE(fs::exists(root.path() / "a" / "f.txt"));
+}
+
+TEST(ConfinedFile, HandleReadsAndSeeks) {
+    quat::test::TempProject root("quat_confined_handle");
+    put(root.path() / "h.bin", "0123456789");
+    auto file = engine::core::open_confined(root.path(), "h.bin");
+    ASSERT_TRUE(file.has_value()) << file.error().message;
+    EXPECT_EQ(file->size(), 10U);
+    std::vector<std::byte> buf(4);
+    file->seek(6);
+    auto n = file->read(buf);
+    ASSERT_TRUE(n.has_value());
+    EXPECT_EQ(*n, 4U);
+    EXPECT_EQ(text(buf), "6789");
+    EXPECT_EQ(file->tell(), 10U);
+    auto end = file->read(buf);
+    ASSERT_TRUE(end.has_value());
+    EXPECT_EQ(*end, 0U);
+}
+
+TEST_F(ConfinedFileRace, RemoveIsNotRedirected) {
+    engine::core::detail::set_confine_step_hook(&swap_now, &swap);
+    auto removed = engine::core::remove_confined(root.path(), "assets/a.txt");
+    ASSERT_TRUE(swap.done && !swap.failed);
+    EXPECT_FALSE(removed.has_value());
+    EXPECT_TRUE(fs::exists(outside.path() / "a.txt"));
+}
+
+// A base below the root (#434, the review of #432): `assets/data` is reached
+// by a confined walk, then paths are confined to it, so a folder under it
+// linked elsewhere in the project (game.json's folder) is refused.
+TEST(ConfinedFile, BaseBoundaryHoldsInsideTheProject) {
+    quat::test::TempProject root("quat_confined_base");
+    put(root.path() / "game.json", "project");
+    put(root.path() / "assets" / "data" / "units.json", "units");
+    const engine::core::ConfinedRoot data{root.path(), "assets/data"};
+    auto units = read_confined(data, "units.json", k_limit);
+    ASSERT_TRUE(units.has_value()) << units.error().message;
+    EXPECT_EQ(text(*units), "units");
+    EXPECT_EQ(kind(read_confined(data, "../../game.json", k_limit)), Kind::escapes);
+
+    std::error_code ec;
+    fs::create_directory_symlink(fs::path("..") / "..", root.path() / "assets" / "data" / "up", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    EXPECT_FALSE(read_confined(data, "up/game.json", k_limit).has_value());
+    EXPECT_FALSE(write_confined(data, "up/game.json", bytes_of("pwned")).has_value());
+    EXPECT_EQ(slurp(root.path() / "game.json"), "project");
+    // The same paths from the project root itself are fine: the base is what
+    // narrows them.
+    EXPECT_TRUE(read_confined(root.path(), "assets/data/up/game.json", k_limit).has_value());
+}
+
+// The review's scenario as a race: `assets/data/sub` is a real folder when
+// the path is checked and a link to the project root when it is walked.
+TEST(ConfinedFile, BaseBoundaryHoldsAgainstASwapBelowIt) {
+    quat::test::TempProject root("quat_confined_base_race");
+    put(root.path() / "game.json", "project");
+    put(root.path() / "assets" / "data" / "sub" / "game.json", "data");
+    std::error_code ec;
+    fs::create_directory_symlink(root.path(), root.path() / "probe", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    fs::remove(root.path() / "probe");
+
+    // `sub -> ../..`: the project root, reached the way #434 describes.
+    Swap swap{root.path() / "assets" / "data" / "sub", fs::path("..") / ".."};
+    // The walk opens "assets", then "data" (the base), then "sub": swap
+    // right before the third step, the first one below the base.
+    struct Late {
+        Swap*       inner;
+        std::size_t calls = 0;
+    } late{&swap};
+    engine::core::detail::set_confine_step_hook(
+        [](void* user, std::size_t) {
+            auto& l = *static_cast<Late*>(user);
+            if (++l.calls == 3) swap_now(l.inner, 0);
+        },
+        &late);
+    auto wrote = write_confined(engine::core::ConfinedRoot{root.path(), "assets/data"}, "sub/game.json",
+                                bytes_of("pwned"));
+    engine::core::detail::set_confine_step_hook(nullptr, nullptr);
+    ASSERT_TRUE(swap.done && !swap.failed);
+    EXPECT_FALSE(wrote.has_value());
+    EXPECT_EQ(slurp(root.path() / "game.json"), "project");
+}
+
+// Review of #432: after the walk, right before the file is created and
+// renamed, the leaf's parent is renamed away and a link out put in its place.
+// Windows: the pinned parent cannot be renamed (the swap fails) and the write
+// lands where it should. POSIX: the write follows the walked directory's
+// descriptor into its new name inside the root. Either way nothing is
+// written outside the root.
+TEST(ConfinedFile, ParentSwappedAfterTheWalkIsNotWrittenThrough) {
+    quat::test::TempProject root("quat_confined_after");
+    quat::test::TempProject outside("quat_confined_after_out");
+    put(root.path() / "assets" / "scenes" / "level.json", "old");
+    std::error_code ec;
+    fs::create_directory_symlink(outside.path(), root.path() / "probe", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    fs::remove(root.path() / "probe");
+
+    Swap swap{root.path() / "assets" / "scenes", outside.path()};
+    engine::core::detail::set_confine_step_hook(
+        [](void* user, std::size_t step) {
+            if (step == engine::core::detail::k_step_after_walk) swap_now(user, 0);
+        },
+        &swap);
+    auto wrote = write_confined(root.path(), "assets/scenes/level.json", bytes_of("new"));
+    engine::core::detail::set_confine_step_hook(nullptr, nullptr);
+    ASSERT_TRUE(swap.done);
+    EXPECT_FALSE(fs::exists(outside.path() / "level.json")) << "written through the swapped link";
+    if (swap.failed) {
+        // The parent was pinned (Windows): the write landed in place.
+        ASSERT_TRUE(wrote.has_value()) << wrote.error().message;
+        EXPECT_EQ(slurp(root.path() / "assets" / "scenes" / "level.json"), "new");
+    } else if (wrote) {
+        // The walked directory moved inside the root (POSIX): so did the write.
+        EXPECT_EQ(slurp(root.path() / "assets" / "scenes_old" / "level.json"), "new");
+    }
+}
+
+// Review of #432: swapping the base folder itself for a link elsewhere in the
+// project (`data -> ../scenes`) must not move the boundary there.
+TEST(ConfinedFile, BaseThatIsALinkIsRefused) {
+    quat::test::TempProject root("quat_confined_base_link");
+    put(root.path() / "assets" / "scenes" / "level.json", "scene");
+    std::error_code ec;
+    fs::create_directory_symlink("scenes", root.path() / "assets" / "data", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    const engine::core::ConfinedRoot data{root.path(), "assets/data"};
+    EXPECT_EQ(kind(read_confined(data, "level.json", k_limit)), Kind::escapes);
+    EXPECT_EQ(kind(write_confined(data, "level.json", bytes_of("pwned"))), Kind::escapes);
+    EXPECT_EQ(slurp(root.path() / "assets" / "scenes" / "level.json"), "scene");
+}
+
+// A write creates a missing base (asset.write_text into a project without
+// assets/data yet); a read of a missing base is simply not found.
+TEST(ConfinedFile, WriteCreatesAMissingBase) {
+    quat::test::TempProject root("quat_confined_base_new");
+    const engine::core::ConfinedRoot data{root.path(), "assets/data"};
+    EXPECT_EQ(kind(read_confined(data, "units.json", k_limit)), Kind::not_found);
+    auto wrote = write_confined(data, "units.json", bytes_of("{}"));
+    ASSERT_TRUE(wrote.has_value()) << wrote.error().message;
+    EXPECT_EQ(slurp(root.path() / "assets" / "data" / "units.json"), "{}");
+}
+
+} // namespace

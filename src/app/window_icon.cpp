@@ -1,5 +1,6 @@
 #include "app/window_icon.hpp"
 
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -9,6 +10,8 @@
 #include <SDL3/SDL.h>
 #include <stb_image.h>
 
+#include "engine/core/confined_file.hpp"
+#include "engine/core/path_confine.hpp"
 #include "engine/core/utf8_path.hpp"
 
 namespace quat::app {
@@ -25,15 +28,27 @@ constexpr int            k_max_icon_extent = 1024;
 } // namespace
 
 std::expected<void, engine::core::Error> set_window_icon(SDL_Window* window,
-                                                         const std::filesystem::path& png) {
+                                                         const std::filesystem::path& png,
+                                                         const std::filesystem::path& project_root) {
     const std::string name = engine::core::path_to_utf8(png);
-    std::error_code ec;
-    const std::uintmax_t size = std::filesystem::file_size(png, ec);
-    if (ec || size == 0 || size > k_max_icon_bytes) return fail("icon '" + name + "': cannot read");
-    // Read through std::filesystem (wide paths on Windows), decode from memory.
-    std::ifstream in(png, std::ios::binary);
-    const std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(in),
-                                           std::istreambuf_iterator<char>()};
+    std::vector<unsigned char> bytes;
+    if (const std::filesystem::path rel =
+            project_root.empty() ? std::filesystem::path() : engine::core::relative_inside(project_root, png);
+        !rel.empty()) {
+        // A game.json icon: walked from the project root (#385).
+        auto read = engine::core::read_confined(project_root, engine::core::path_to_generic_utf8(rel),
+                                                k_max_icon_bytes);
+        if (!read || read->empty()) return fail("icon '" + name + "': cannot read");
+        bytes.resize(read->size());
+        std::memcpy(bytes.data(), read->data(), read->size());
+    } else {
+        std::error_code ec;
+        const std::uintmax_t size = std::filesystem::file_size(png, ec);
+        if (ec || size == 0 || size > k_max_icon_bytes) return fail("icon '" + name + "': cannot read");
+        // Read through std::filesystem (wide paths on Windows), decode from memory.
+        std::ifstream in(png, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
     int w = 0;
     int h = 0;
     int channels = 0;

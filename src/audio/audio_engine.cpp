@@ -14,7 +14,8 @@
 
 #include <miniaudio.h>
 
-#include "engine/core/path_confine.hpp"
+#include "confined_vfs.hpp"
+#include "engine/core/confined_file.hpp"
 #include "engine/core/utf8_path.hpp"
 
 namespace engine::audio {
@@ -50,15 +51,11 @@ constexpr std::size_t max_sounds = 0xFFFFU;
 // file-size gate before it). An unknown length is refused: such a clip can
 // only be streamed.
 [[nodiscard]] std::expected<void, core::Error>
-check_decoded_size(const std::filesystem::path& path, const std::string& clip,
+check_decoded_size(ConfinedVfs& vfs, const std::string& relative, const std::string& clip,
                    ma_uint32 sample_rate, ma_uint32 engine_channels, std::uint64_t max_bytes) {
     const ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, sample_rate);
     ma_decoder decoder;
-#ifdef _WIN32
-    ma_result r = ma_decoder_init_file_w(path.c_str(), &cfg, &decoder);
-#else
-    ma_result r = ma_decoder_init_file(path.c_str(), &cfg, &decoder);
-#endif
+    ma_result r = ma_decoder_init_vfs(&vfs, relative.c_str(), &cfg, &decoder);
     if (r != MA_SUCCESS) {
         return clip_error(clip, std::string("cannot decode: ") + ma_result_description(r));
     }
@@ -90,20 +87,24 @@ check_decoded_size(const std::filesystem::path& path, const std::string& clip,
 // /proc path can't block the main thread and a huge file is never read; the
 // decoded size is checked next (check_decoded_size). Messages carry the clip
 // as given, not the resolved path.
-[[nodiscard]] std::expected<std::filesystem::path, core::Error>
-resolve_clip(const std::filesystem::path& asset_root, const std::string& clip, bool stream,
-             std::uint64_t max_decoded_bytes) {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const fs::path root = asset_root.empty() ? fs::current_path(ec) : asset_root;
-    if (ec) return clip_error(clip, "cannot resolve the asset root: " + ec.message());
-    auto path = core::confine_to_root(root, clip);
-    if (!path) return clip_error(clip, path.error().message);
-    const fs::file_status st = fs::status(*path, ec); // follows symlinks (confined above)
-    if (!fs::exists(st)) return clip_error(clip, "no such file");
-    if (!fs::is_regular_file(st)) return clip_error(clip, "not a regular file");
-    const std::uintmax_t size = fs::file_size(*path, ec);
-    if (ec) return clip_error(clip, "cannot read its size: " + ec.message());
+[[nodiscard]] std::expected<std::string, core::Error>
+resolve_clip(ConfinedVfs& vfs, const std::string& clip, bool stream, std::uint64_t max_decoded_bytes) {
+    // Opened through the confined walk (#385) only to check it; miniaudio
+    // opens it again through the same VFS, which walks again, so the check
+    // and every later read are confined, whatever changes in between.
+    auto file = core::open_confined(vfs.root, clip);
+    if (!file) {
+        using Kind = core::ConfinedError::Kind;
+        switch (file.error().kind) {
+        case Kind::not_found:
+            return clip_error(clip, "no such file");
+        case Kind::not_regular:
+            return clip_error(clip, "not a regular file");
+        default:
+            return clip_error(clip, file.error().message);
+        }
+    }
+    const std::uint64_t size = file->size();
     // Cheap first gate: no decoder even opens a file over the cap.
     if (!stream && size > max_decoded_bytes) {
         return clip_error(clip, "the file is " + bytes_text(size) + ", over the " +
@@ -111,7 +112,7 @@ resolve_clip(const std::filesystem::path& asset_root, const std::string& clip, b
                                     " limit for clips decoded into memory; use a streaming bus "
                                     "(music, ambience)");
     }
-    return std::move(*path);
+    return core::path_to_generic_utf8(core::path_from_utf8(clip).lexically_normal());
 }
 
 } // namespace
@@ -131,7 +132,8 @@ struct AudioEngine::Impl {
     std::array<ma_sound_group, bus_count> groups{}; // [master] unused: master is the engine
     std::size_t                           groups_ready = 0; // groups[1..groups_ready] are live
     bool                                  has_device = false;
-    std::filesystem::path                 asset_root;
+    // Every clip is opened through this (#385); never moves (Impl is on the heap).
+    ConfinedVfs                           vfs;
     std::uint64_t                         max_decoded_clip_bytes = 0;
     std::vector<Slot>                     slots;
     std::vector<std::uint16_t>            free_slots;
@@ -188,7 +190,14 @@ std::expected<AudioEngine, core::Error> AudioEngine::create(const AudioEngineCon
     out.impl_ = std::make_unique<Impl>();
     Impl& impl = *out.impl_;
 
+    std::error_code root_ec;
+    std::filesystem::path root = config.asset_root.empty() ? std::filesystem::current_path(root_ec)
+                                                           : config.asset_root;
+    if (root_ec) return std::unexpected(core::Error{"audio: cannot resolve the asset root: " + root_ec.message()});
+    init_confined_vfs(impl.vfs, std::move(root));
+
     ma_engine_config cfg = ma_engine_config_init();
+    cfg.pResourceManagerVFS = &impl.vfs;
     cfg.listenerCount = 1;
     cfg.noDevice = config.no_device ? MA_TRUE : MA_FALSE;
     // Without a device miniaudio cannot infer the format; it must be explicit.
@@ -201,7 +210,6 @@ std::expected<AudioEngine, core::Error> AudioEngine::create(const AudioEngineCon
     }
     impl.engine_ready = true;
     impl.has_device = !config.no_device;
-    impl.asset_root = config.asset_root;
     impl.max_decoded_clip_bytes = config.max_decoded_clip_bytes;
 
     // Sub-mix buses, each feeding the engine endpoint (= the master bus).
@@ -251,12 +259,11 @@ std::expected<SoundHandle, core::Error> AudioEngine::load(const SoundDesc& desc)
     if (static_cast<std::size_t>(desc.bus) >= bus_count) {
         return std::unexpected(core::Error{"audio: invalid bus"});
     }
-    auto resolved = resolve_clip(impl.asset_root, desc.path, desc.stream,
-                                 impl.max_decoded_clip_bytes);
+    auto resolved = resolve_clip(impl.vfs, desc.path, desc.stream, impl.max_decoded_clip_bytes);
     if (!resolved) return std::unexpected(resolved.error());
-    const std::filesystem::path& path = *resolved;
+    const std::string& path = *resolved; // project-relative, opened by impl.vfs
     if (!desc.stream) {
-        auto fits = check_decoded_size(path, desc.path, ma_engine_get_sample_rate(&impl.engine),
+        auto fits = check_decoded_size(impl.vfs, path, desc.path, ma_engine_get_sample_rate(&impl.engine),
                                        ma_engine_get_channels(&impl.engine),
                                        impl.max_decoded_clip_bytes);
         if (!fits) return std::unexpected(fits.error());
@@ -272,13 +279,8 @@ std::expected<SoundHandle, core::Error> AudioEngine::load(const SoundDesc& desc)
     ma_uint32 flags = desc.stream ? MA_SOUND_FLAG_STREAM : MA_SOUND_FLAG_DECODE;
     if (!desc.spatial) flags |= MA_SOUND_FLAG_NO_SPATIALIZATION;
     auto sound = std::make_unique<ma_sound>();
-#ifdef _WIN32
-    const ma_result r = ma_sound_init_from_file_w(&impl.engine, path.c_str(), flags,
-                                                  impl.group(desc.bus), nullptr, sound.get());
-#else
     const ma_result r = ma_sound_init_from_file(&impl.engine, path.c_str(), flags,
                                                 impl.group(desc.bus), nullptr, sound.get());
-#endif
     if (r != MA_SUCCESS) {
         return std::unexpected(ma_error("cannot load '" + desc.path + "'", r));
     }

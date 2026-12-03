@@ -33,3 +33,13 @@ GBufferOut fragment_main(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
     LodDithered::test(input);
     return gbuffer_pack(input, s, front_face);
 }
+
+// The pick pass (render.pick, lib/pick.slang): the same coverage as
+// fragment_main (the material's own cut-out, then the crossfade dither).
+[shader("fragment")]
+PickOut pick_main(GBufferVsOut input, bool front_face : SV_IsFrontFace) {
+    SurfaceSample s = gbuffer_evaluate<SurfaceMaterial>(input);
+    if (s.alpha < 0.5) demote_fragment();
+    LodDithered::test(input);
+    return gbuffer_pick(input, front_face);
+}

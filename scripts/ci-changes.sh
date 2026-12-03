@@ -4,7 +4,7 @@
 #   <changed paths, one per line> | scripts/ci-changes.sh
 #   scripts/ci-changes.sh --self-test
 #
-# Prints four lines for $GITHUB_OUTPUT on stdout, and one summary line per
+# Prints five lines for $GITHUB_OUTPUT on stdout, and one summary line per
 # answer on stderr:
 #   code=true|false    anything the build or tests read changed. On false the
 #                      Windows, macOS and quat-mcp jobs and every Linux job
@@ -23,6 +23,11 @@
 #                      `ci:full`, always runs it). The plan has 5 concurrent
 #                      macOS runners, and jobs GitHub cannot place are
 #                      cancelled, which drops PRs from the merge queue.
+#   packaging=true|false  anything release packaging reads changed: the
+#                      linux-packaging job (scripts/package-release.sh
+#                      --check, no build) runs on a PR only then. Only
+#                      release.yml packages for real, so without it a broken
+#                      packaging input surfaced at the next release.
 #
 # code: the rules mirror the `push` paths filter in .github/workflows/ci.yml,
 # in the same order (a later rule wins): everything is code, except Markdown
@@ -36,7 +41,8 @@
 # render: a code path renders unless it is on the short list below of things
 # the CI scenes cannot reach (scripts/ci-screenshots.sh runs `game` with no
 # remote endpoint, network session, audio or game project). Unknown paths
-# render, so a new directory is covered until someone lists it here.
+# render, so a new directory is covered until someone lists it here. Any
+# edit to ci.yml renders.
 #
 # rust: tools/quat-mcp/**, the engine's remote protocol (src/remote/**,
 # include/engine/remote/**), the files quat-mcp's build and tests read from
@@ -59,6 +65,13 @@
 # on macOS. Such macOS-only compile breaks in other code are caught by the
 # merge queue (at the cost of one dropped queue entry); label a PR ci:full
 # when in doubt.
+#
+# packaging: what scripts/package-release.sh --check and release.yml's
+# package job read without building: packaging/, the packaging, notices,
+# licence and Poly Haven fetch scripts and their test, release.yml, the
+# dependency manifests whose licences ship (vcpkg.json, ports/, quat-mcp's
+# Cargo files), the licence and notices files, the fonts and icons, the
+# vendored code's licences, the terrain manifest, and CI's definition.
 #
 # Fails open: an empty list (no files reported) or GitHub's 3000-file cap on
 # the PR files API answers true everywhere, so an uncertain answer builds.
@@ -83,7 +96,9 @@ is_render() {
         scripts/ci-changes.sh|scripts/ci-sccache-stats.sh) return 0 ;;
         scripts/ci-screenshots.sh|scripts/ci-publish-screenshots.sh) return 0 ;;
         scripts/ci-screenshots-merge.sh|scripts/ci-look-targets.sh) return 0 ;;
-        # Look targets (S10): the checker and the targets the captures meet.
+        # Look targets (S10): the checker and the targets the captures meet,
+        # and its tests and their data, whose metric tests run with their
+        # dependencies only in linux-screenshots (scripts/ci-look-targets.sh).
         scripts/look_*.py|scripts/requirements-looks.*|tests/looks/*) return 0 ;;
         tests/scripts/look_targets_test.py|tests/scripts/data/*) return 0 ;;
         scripts/screenshots/*|scripts/screenshot_rows.py) return 0 ;;
@@ -96,7 +111,9 @@ is_render() {
         # the docs that count as code (read by quat-mcp and an SDK check),
         # scripts no capture runs and CMake's test-time check scripts.
         .github/*|.claude-plugin/*) return 1 ;;
-        tools/quat-mcp/*|tools/quat-pack/*) return 1 ;;
+        # quat-mcp, the packager and the real-GPU test runner (Modal); the
+        # cooker and the asset generator still render (they make the assets).
+        tools/quat-mcp/*|tools/quat-pack/*|tools/modal/*) return 1 ;;
         src/remote/*|include/engine/remote/*) return 1 ;;
         src/net/*|include/engine/net/*) return 1 ;;
         src/audio/*|include/engine/audio/*) return 1 ;;
@@ -149,6 +166,19 @@ is_macos() {
     esac
 }
 
+is_packaging() {
+    case "$1" in
+        packaging/*|LICENSE|THIRD_PARTY_NOTICES.md) return 0 ;;
+        scripts/package-release.sh|scripts/package-sdk.sh|scripts/smoke-test-package.sh) return 0 ;;
+        scripts/third-party-notices.sh|scripts/rust-notices.py|scripts/check-third-party-notices.py) return 0 ;;
+        scripts/make-icns.sh|scripts/fetch-polyhaven.py|tests/scripts/fetch_polyhaven_test.py) return 0 ;;
+        vcpkg.json|ports/*|tools/quat-mcp/Cargo.toml|tools/quat-mcp/Cargo.lock) return 0 ;;
+        assets/fonts/*|assets/branding/*|assets/terrain/layers.json|src/*/vendor/*) return 0 ;;
+        .github/workflows/release.yml|.github/workflows/ci.yml|.github/actions/*|scripts/ci-changes.sh) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 if [ "${1:-}" = --self-test ]; then
     fail=0
     check() { # <predicate> <expected 0|1> <path>
@@ -189,6 +219,14 @@ if [ "${1:-}" = --self-test ]; then
     check is_render 0 scripts/look_targets.py
     check is_render 0 scripts/ci-look-targets.sh
     check is_render 1 tests/scripts/check_capture_test.py
+    check is_render 0 tests/scripts/look_targets_test.py
+    check is_render 0 tests/scripts/data/night.ppm
+    check is_render 1 tests/scripts/screenshot_rows_test.py
+    check is_render 1 tests/scripts/modal_gpu_guard_test.py
+    check is_render 1 tools/modal/gpu_tests.py
+    check is_render 1 tools/modal/gpu_guard.py
+    check is_render 1 scripts/pack-gpu-tests.sh
+    check is_render 0 tools/asset-gen/main.cpp
     check is_render 0 src/terrain/erosion.cpp
     check is_render 0 src/cook/texture_cook.cpp
     check is_render 0 src/editor/inspector.cpp
@@ -288,24 +326,48 @@ if [ "${1:-}" = --self-test ]; then
     check is_macos 1 .github/workflows/release.yml
     check is_macos 1 scripts/ci-screenshots.sh
 
-    expect "code=true render=true rust=true macos=true " "empty list" ""
-    expect "code=false render=false rust=false macos=false " "docs-only" README.md docs/STATUS.md
-    expect "code=true render=true rust=false macos=true " "mixed docs + app layer" README.md src/app/app.cpp
-    expect "code=true render=false rust=true macos=false " "remote + MCP" src/remote/world/scene_commands.cpp tools/quat-mcp/src/lib.rs docs/remote-control.md
-    expect "code=true render=false rust=false macos=false " "tests only" tests/core/log_test.cpp
-    expect "code=true render=true rust=false macos=false " "renderer only" src/renderer/mesh_pass.cpp
-    expect "code=true render=true rust=false macos=true " "RHI" src/rhi/device.cpp
-    expect "code=true render=true rust=false macos=true " "a shader" assets/shaders/mesh.slang
-    expect "code=true render=false rust=false macos=false " "the ci:full label workflow" .github/workflows/ci-full-label.yml scripts/ci-full-rerun.sh
-    expect "code=true render=false rust=true macos=false " "scripting reference" docs/scripting.md
-    expect "code=true render=false rust=true macos=false " "plugin skill only" tools/quat-mcp/plugin/skills/design-npc/SKILL.md
+    check is_packaging 0 packaging/licenses/spdx/MPL-2.0.txt
+    check is_packaging 0 packaging/README-RUN-linux.txt
+    check is_packaging 0 scripts/package-release.sh
+    check is_packaging 0 scripts/rust-notices.py
+    check is_packaging 0 scripts/fetch-polyhaven.py
+    check is_packaging 0 .github/workflows/release.yml
+    check is_packaging 0 vcpkg.json
+    check is_packaging 0 ports/ktx/portfile.cmake
+    check is_packaging 0 tools/quat-mcp/Cargo.lock
+    check is_packaging 0 assets/fonts/inter/OFL.txt
+    check is_packaging 0 src/cook/vendor/ufbx/LICENSE
+    check is_packaging 0 LICENSE
+    check is_packaging 1 tools/quat-mcp/src/main.rs
+    check is_packaging 1 src/renderer/mesh_pass.cpp
+    check is_packaging 1 scripts/ci-screenshots.sh
+
+    expect "code=true render=true rust=true macos=true packaging=true " "empty list" ""
+    expect "code=false render=false rust=false macos=false packaging=false " "docs-only" README.md docs/STATUS.md
+    expect "code=true render=true rust=false macos=true packaging=false " "mixed docs + app layer" README.md src/app/app.cpp
+    expect "code=true render=false rust=true macos=false packaging=false " "remote + MCP" src/remote/world/scene_commands.cpp tools/quat-mcp/src/lib.rs docs/remote-control.md
+    expect "code=true render=false rust=false macos=false packaging=false " "tests only" tests/core/log_test.cpp
+    expect "code=true render=true rust=false macos=false packaging=false " "renderer only" src/renderer/mesh_pass.cpp
+    expect "code=true render=true rust=false macos=true packaging=false " "RHI" src/rhi/device.cpp
+    expect "code=true render=true rust=false macos=true packaging=false " "a shader" assets/shaders/mesh.slang
+    expect "code=true render=false rust=false macos=false packaging=false " "the ci:full label workflow" .github/workflows/ci-full-label.yml scripts/ci-full-rerun.sh
+    expect "code=true render=false rust=true macos=false packaging=false " "scripting reference" docs/scripting.md
+    expect "code=true render=false rust=true macos=false packaging=false " "plugin skill only" tools/quat-mcp/plugin/skills/design-npc/SKILL.md
+    expect "code=true render=false rust=false macos=true packaging=false " "real-GPU runner (#387 without ci.yml; a CMakeLists is macOS)" tools/modal/gpu_tests.py tools/modal/gpu_guard.py tests/scripts/modal_gpu_guard_test.py scripts/pack-gpu-tests.sh tests/CMakeLists.txt docs/DEVELOPMENT.md
+    expect "code=true render=true rust=true macos=true packaging=true " "any ci.yml edit" .github/workflows/ci.yml
+    expect "code=true render=true rust=false macos=false packaging=false " "a scene" assets/scenes/gi_room.json
     mapfile -t capped < <(seq 3000 | sed 's/$/.md/')
-    expect "code=true render=true rust=true macos=true " "capped list" "${capped[@]}"
+    expect "code=false render=false rust=false macos=false packaging=false " "packaging docs only" docs/RELEASING.md
+    expect "code=true render=false rust=false macos=false packaging=true " "a licence text" packaging/licenses/spdx/MPL-2.0.txt
+    expect "code=true render=false rust=true macos=false packaging=true " "the licence check" scripts/rust-notices.py
+    expect "code=true render=false rust=false macos=false packaging=true " "the release workflow" .github/workflows/release.yml
+    expect "code=true render=true rust=true macos=true packaging=true " "capped list" "${capped[@]}"
     [ "$fail" = 0 ] && echo "ci-changes self-test: ok" >&2
     exit "$fail"
 fi
 
-total=0 code=0 render=0 rust=0 macos=0 first_code="" first_render="" first_rust="" first_macos=""
+total=0 code=0 render=0 rust=0 macos=0 packaging=0
+first_code="" first_render="" first_rust="" first_macos="" first_packaging=""
 while IFS= read -r path; do
     [ -n "$path" ] || continue
     total=$((total + 1))
@@ -324,11 +386,15 @@ while IFS= read -r path; do
         macos=$((macos + 1))
         [ -n "$first_macos" ] || first_macos=$path
     fi
+    if is_packaging "$path"; then
+        packaging=$((packaging + 1))
+        [ -n "$first_packaging" ] || first_packaging=$path
+    fi
 done
 
 if [ "$total" -eq 0 ] || [ "$total" -ge 3000 ]; then
     echo "ci-changes: $total changed files reported (none, or the API's cap); running everything" >&2
-    printf 'code=true\nrender=true\nrust=true\nmacos=true\n'
+    printf 'code=true\nrender=true\nrust=true\nmacos=true\npackaging=true\n'
     exit 0
 fi
 
@@ -345,3 +411,4 @@ answer code "$code" "$first_code" "are code"
 answer render "$render" "$first_render" "can change a CI capture"
 answer rust "$rust" "$first_rust" "affect quat-mcp"
 answer macos "$macos" "$first_macos" "can build or run differently on macOS"
+answer packaging "$packaging" "$first_packaging" "affect release packaging"

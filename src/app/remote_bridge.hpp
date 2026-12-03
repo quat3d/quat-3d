@@ -58,6 +58,7 @@
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
 
+#include "app/pick_readback.hpp"      // PickQuery, PickAnswer
 #include "app/screenshot_capture.hpp" // CaptureSource
 #include "app/view_owner.hpp"
 #include "engine/core/stderr_capture.hpp"
@@ -228,6 +229,15 @@ public:
     void release_retired();
     void record_capture(VkCommandBuffer cmd, std::uint32_t frame_slot, const CaptureSource& source);
     void on_frame_complete(std::uint32_t frame_slot);
+    // render.pick (#333): the point the coming frame should pick (once per
+    // frame, not on a frame rendered from a screenshot's camera), and a
+    // completed frame's answer.
+    [[nodiscard]] std::optional<PickQuery> pick_query();
+    void answer_pick(const PickAnswer& answer);
+    // Replies to render.pick requests past their deadline (PickRequests::
+    // expire). Once per main-loop iteration; `drawing` false on iterations
+    // that draw nothing (minimised window).
+    void expire_picks(bool drawing);
 
     // Simulation dt for this frame given the real frame time `real_dt`.
     [[nodiscard]] float advance_sim(float real_dt);

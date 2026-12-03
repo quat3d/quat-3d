@@ -176,27 +176,34 @@ TerrainVistaSynth::create(const rhi::Device& device, rhi::GpuAllocator& allocato
     ctx.fns = rhi::DescriptorBufferFunctions::load(device.handle());
     if (!ctx.fns.valid()) return fail("terrain vista: descriptor buffer functions unavailable");
     using namespace terrain_vista;
+    // The block and compose kernels port vista_synth.cpp operation for
+    // operation (built with -ffp-contract=off), so they load without
+    // contraction too: a driver fusing their multiplies into adds (the NVIDIA
+    // L4 does) put the base field 2.2 cm off the CPU reference (#392).
+    // terrain_synth.spv stays as TerrainSynthPass loads it (one module per
+    // cache): erosion is held to the CPU by tolerance, not bit for bit.
     const auto kernels = [&](KernelSet& set, const char* file, auto resources, auto entries,
-                             std::uint32_t push) -> std::expected<void, core::Error> {
+                             std::uint32_t push, bool strict) -> std::expected<void, core::Error> {
         auto s = create_kernel_set(device, ctx.fns, cache, cooked_shader_dir + "/" + file,
-                                   resources, entries, push);
+                                   resources, entries, push, strict);
         if (!s) return std::unexpected(s.error());
         set = std::move(*s);
         return {};
     };
     if (auto r = kernels(ctx.block, "terrain_vista_block.spv", std::span(kBlockResources),
-                         std::span(kBlockEntries), sizeof(BlockPush));
+                         std::span(kBlockEntries), sizeof(BlockPush), true);
         !r) {
         return std::unexpected(r.error());
     }
     constexpr std::array<const char*, 1> compose_entries{"vista_compose"};
     if (auto r = kernels(ctx.compose, "terrain_vista_compose.spv", std::span(kComposeResources),
-                         std::span(compose_entries), 0);
+                         std::span(compose_entries), 0, true);
         !r) {
         return std::unexpected(r.error());
     }
     if (auto r = kernels(ctx.synth, "terrain_synth.spv", std::span(terrain_synth::kResources),
-                         std::span(terrain_synth::kEntries), sizeof(terrain_synth::SynthPush));
+                         std::span(terrain_synth::kEntries), sizeof(terrain_synth::SynthPush),
+                         false);
         !r) {
         return std::unexpected(r.error());
     }

@@ -8,6 +8,7 @@
 #include <system_error>
 #include <utility>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/utf8_path.hpp"
 
 namespace engine::asset {
@@ -179,6 +180,23 @@ std::expected<CubeLut, core::Error> load_cube_lut(const std::filesystem::path& p
         return fail("cube LUT: short read on '" + name + "'");
     }
     auto lut = parse_cube_lut(text);
+    if (!lut) return fail("'" + name + "': " + lut.error().message);
+    return lut;
+}
+
+std::expected<CubeLut, core::Error> load_cube_lut(const std::filesystem::path& root,
+                                                  std::string_view relative) {
+    const std::string name(relative);
+    auto bytes = core::read_confined(root, relative, CubeLut::k_max_file_bytes);
+    if (!bytes) {
+        if (bytes.error().kind == core::ConfinedError::Kind::too_large) {
+            return fail("cube LUT: '" + name + "' is larger than " +
+                        std::to_string(CubeLut::k_max_file_bytes >> 20U) + " MiB");
+        }
+        return fail("cube LUT: '" + name + "': " + bytes.error().message);
+    }
+    auto lut = parse_cube_lut(
+        std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
     if (!lut) return fail("'" + name + "': " + lut.error().message);
     return lut;
 }

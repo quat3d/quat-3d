@@ -32,7 +32,8 @@ namespace {
 
 [[nodiscard]] bool matches(const LogLine& line, const LogQuery& q) {
     return line.level >= q.min_level && (q.category.empty() || line.category == q.category) &&
-           (q.contains.empty() || line.message.find(q.contains) != std::string::npos);
+           (q.contains.empty() || line.message.find(q.contains) != std::string::npos) &&
+           (!q.entity || line.entity == *q.entity);
 }
 
 } // namespace
@@ -74,12 +75,14 @@ LogRing::LogRing(std::size_t capacity)
     lines_.reserve(capacity_);
 }
 
-std::uint64_t LogRing::push(LogLevel level, std::string_view category, std::string_view message) {
+std::uint64_t LogRing::push(LogLevel level, std::string_view category, std::string_view message,
+                            std::uint32_t entity) {
     // The process log also feeds the crash tail a crash report ends with.
     if (this == &log_ring()) {
         crash_tail_note(category, level == LogLevel::info ? std::string_view() : to_string(level), message);
     }
     LogLine line;
+    line.entity = entity;
     line.level = level;
     line.category = std::string(clip_utf8(category, 64));
     line.message = std::string(clip_utf8(message, max_message_bytes));
@@ -103,6 +106,10 @@ std::uint64_t LogRing::push(LogLevel level, std::string_view category, std::stri
         head_ = (head_ + 1) % capacity_;
     }
     return seq;
+}
+
+double LogRing::now_s() const {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_).count();
 }
 
 LogCounts LogRing::counts() const {
@@ -205,8 +212,9 @@ ParsedLine parse_stderr_line(std::string_view line) {
 
 // ---- log() ---------------------------------------------------------------------------
 
-void log_message(LogLevel level, std::string_view category, std::string_view message) {
-    log_ring().push(level, category, message);
+std::uint64_t log_message(LogLevel level, std::string_view category, std::string_view message,
+                          std::uint32_t entity) {
+    const std::uint64_t seq = log_ring().push(level, category, message, entity);
     std::string text;
     text.reserve(category.size() + message.size() + 16);
     text += '[';
@@ -221,6 +229,7 @@ void log_message(LogLevel level, std::string_view category, std::string_view mes
     text += message;
     text += '\n';
     write_real_stderr(text);
+    return seq;
 }
 
 } // namespace engine::core

@@ -217,6 +217,7 @@ void NetSession::host_event(entt::registry& registry, entt::entity character,
         return;
     case HostAccess::Verdict::authenticated:
         std::fprintf(stderr, "[net] client %u authenticated\n", ev.client);
+        server_->mark_authenticated(ev.client); // never evicted for a newcomer (#75)
         replication_.request_keyframe(); // it has no baseline yet
         sync_owner(registry, character);
         return;
@@ -309,6 +310,7 @@ void NetSession::client_update(entt::registry& registry, physics::PhysicsWorld* 
             hello_sent_ = false;
             hello_refusals_ = 0;
             predictor_.reset();
+            receiver_.reset(); // a later host never inherits this one's poses (#249)
             if (character != entt::null && registry.valid(character)) {
                 registry.remove<scene::NetDriven>(character); // local simulation resumes
             }
@@ -319,7 +321,7 @@ void NetSession::client_update(entt::registry& registry, physics::PhysicsWorld* 
         if (decode_character_state(ev.payload, acked, server)) {
             if (!latest || acked > latest->first) latest.emplace(acked, server);
         } else {
-            receiver_.receive(ev.payload);
+            receiver_.receive(registry, ev.payload);
         }
     }
     // A hello the transport refused is retried every frame until it goes out

@@ -21,6 +21,7 @@
 #include "engine/scene/component_json.hpp"
 #include "engine/scene/components.hpp"
 #include "engine/scene/scene.hpp"
+#include "engine/core/confined_file.hpp"
 #include "internal.hpp"
 
 namespace engine::remote {
@@ -77,6 +78,18 @@ std::expected<entt::entity, RpcError> resolve_entity(const entt::registry& regis
         return rpc_fail(rpc_code::not_found, f + ": no entity with id " + std::to_string(id));
     }
     return e;
+}
+
+std::expected<std::uint32_t, RpcError> entity_id_ref(const entt::registry& registry, const Json& ref,
+                                                     std::string_view field) {
+    // 0xFFFFFFFF is entt::null (and core::Event::no_entity): never an entity.
+    constexpr std::int64_t k_max_id = 0xFFFFFFFELL;
+    if (std::int64_t id = 0; core::JsonFields::read_int(ref, id) && id >= 0 && id <= k_max_id) {
+        return static_cast<std::uint32_t>(id);
+    }
+    auto e = resolve_entity(registry, ref, field);
+    if (!e) return std::unexpected(e.error());
+    return static_cast<std::uint32_t>(entt::to_integral(*e));
 }
 
 std::expected<entt::entity, RpcError> resolve_parent(const entt::registry& registry,
@@ -247,10 +260,10 @@ std::expected<std::filesystem::path, RpcError> open_game_root(const Context& ctx
     return game->root;
 }
 
-std::expected<void, RpcError> write_project_file(const std::filesystem::path& file, std::string_view text,
-                                                 std::string_view what) {
+std::expected<void, RpcError> write_project_file(const std::filesystem::path& root, std::string_view relative,
+                                                 std::string_view text, std::string_view what) {
     const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
-    if (auto ok = core::write_file_durably(file, std::span<const std::byte>(bytes, text.size())); !ok) {
+    if (auto ok = core::write_confined(root, relative, std::span<const std::byte>(bytes, text.size())); !ok) {
         return rpc_fail(rpc_code::failed, "could not write " + std::string(what) + ": " + ok.error().message);
     }
     return {};

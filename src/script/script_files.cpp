@@ -119,7 +119,7 @@ void ScriptRuntime::reload(std::string_view path_view) {
     // Edit mode: only check the file, so the editor shows errors before Play.
     auto file = script_file(impl_->options.scripts_root, path);
     if (!file) return;
-    auto source = read_script(*file);
+    auto source = read_script(impl_->options.scripts_root, path);
     if (!source) {
         if (const auto it = std::ranges::find(impl_->statuses, path, &ScriptStatus::path);
             it != impl_->statuses.end()) {
@@ -167,7 +167,7 @@ void ScriptRuntime::Impl::reload_running(const std::string& path) {
     std::expected<sol::table, std::string> fresh = std::unexpected(std::string());
     if (!file) {
         fresh = std::unexpected(file.error().message);
-    } else if (auto source = read_script(*file); !source) {
+    } else if (auto source = read_script(options.scripts_root, path); !source) {
         fresh = std::unexpected(source.error().message);
     } else {
         s.ctx.current_path = path;
@@ -226,7 +226,7 @@ ScriptRuntime::declared_properties(std::string_view path_view) {
     d.stamp = stamp.time;
     d.size = stamp.size;
     d.properties = [&]() -> std::expected<std::vector<scene::ScriptProperty>, core::Error> {
-        auto source = read_script(*file);
+        auto source = read_script(impl_->options.scripts_root, path);
         if (!source) return std::unexpected(source.error());
         detail::ApiContext ctx; // no scene: top-level code cannot touch it; outlives the state
         auto vm = detail::LuaVm::create(impl_->options.scripts_root, k_describe_limits);

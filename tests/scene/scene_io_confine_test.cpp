@@ -215,4 +215,23 @@ TEST(GpuSceneIoConfine, AProjectRootIsRequired) {
     EXPECT_ERR(s::load_scene(scene, file, g->allocator, g->transfer, assets, {}));
 }
 
+// #385 / review of #432: a scene file spelled inside the project whose
+// folder was swapped for a link out before the load is refused, not read
+// by path. (Resolving the path would report "outside" and used to fall back
+// to opening it.)
+TEST(GpuSceneIoConfine, ASceneFolderLinkedOutIsNotRead) {
+    QUAT_REQUIRE_GPU(g);
+    quat::test::TempDir project("scene-confine-swap");
+    quat::test::TempDir outside("scene-confine-swap-out");
+    std::ofstream(outside.path() / "level.json") << R"({"entities": [{"name": "Outside"}]})";
+    std::error_code ec;
+    fs::create_directory_symlink(outside.path(), project.path() / "scenes", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    engine::asset::AssetManager assets;
+    s::Scene scene;
+    EXPECT_ERR(s::load_scene(scene, project.path() / "scenes" / "level.json", g->allocator, g->transfer,
+                             assets, {.project_root = project.path()}));
+    EXPECT_TRUE(scene.registry().view<entt::entity>().empty()) << "read the outside scene";
+}
+
 } // namespace
