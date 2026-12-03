@@ -170,5 +170,9 @@ private:
                                                                    const std::filesystem::path& path);
 // An action map asset read from disk (at most 1 MiB).
 [[nodiscard]] std::expected<ActionMap, core::Error> load_action_map_file(const std::filesystem::path& path);
+// The same for an untrusted project-relative path, read through
+// core::read_confined (no check-then-open race, #385).
+[[nodiscard]] std::expected<ActionMap, core::Error> load_action_map_file(const std::filesystem::path& root,
+                                                                         std::string_view relative);
 
 } // namespace engine::input

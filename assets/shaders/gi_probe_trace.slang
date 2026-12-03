@@ -61,6 +61,13 @@ static const float TRACE_PI = 3.14159265358979;
 // scene with more lights inside the voxel volume lights its bounce with the
 // first ones).
 static const uint TRACE_MAX_LIGHTS = 32;
+// How far (voxels) off the surface a hit's shadow marches start. The hit is
+// on the voxel's plane or surface box, but its neighbours' stand up to one
+// box slice (1 / VOXEL_BOX_SLICES) further out, and their planes' storage
+// differs by VOXEL_PLANE_EPSILON: two slices clear both. (A full voxel, as
+// before #413, put the start of a march from a box's top 0.5 m above it,
+// into light the surface never sees.)
+static const float TRACE_SURFACE_OFFSET = 2.0 / float(VOXEL_BOX_SLICES);
 
 float3 sky_radiance(float3 dir) {
     if (g_trace.sun_radiance.w > 0.5) {
@@ -158,6 +165,7 @@ VoxelHit cascade_march(int first, float3 origin, float3 dir, float t_max, out in
     h.t = t_max;
     h.voxel = int3(0, 0, 0);
     h.face_normal = -dir;
+    h.lift = 0.0;
     level = first;
     float t_min = 0.0;
     int levels = max(g_voxels.info.x, 1);
@@ -228,16 +236,15 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         g_rays[out_texel] = float4(0.0, 0.0, 0.0, -PROBE_BACKFACE_SCALE * h.t);
         return;
     }
-    // Shade the hit with the voxel's surface (its stored normal where its
-    // surfaces agree and face the ray, else the face the ray entered).
+    // Shade the hit with the surface the march found: the voxel's plane or
+    // the face of its surface box.
     float4 albedo = g_vox_albedo.Load(int4(voxel_texel(v, h.voxel), 0));
-    float3 stored = g_vox_normals.Load(int4(voxel_texel(v, h.voxel), 0)).xyz * 2.0 - 1.0;
-    float3 n = (length(stored) > 0.5 && dot(stored, dir) < 0.0) ? normalize(stored) : h.face_normal;
+    float3 n = h.face_normal;
     float3 emission = g_vox_emission.Load(int4(voxel_texel(v, h.voxel), 0)).rgb;
     float vs = v.voxel.x;
     float3 hit = origin + dir * h.t;
-    // Leave the hit voxel along the face normal before the shadow marches.
-    float3 surface = hit + h.face_normal * (0.5 * vs) + n * (0.5 * vs);
+    // The shadow marches start just off the surface (TRACE_SURFACE_OFFSET).
+    float3 surface = hit + n * (h.lift + TRACE_SURFACE_OFFSET * vs);
 
     float3 irradiance = float3(0.0, 0.0, 0.0); // E (not / pi) from the direct lights
     float3 ldir = normalize(g_trace.sun_dir.xyz);
