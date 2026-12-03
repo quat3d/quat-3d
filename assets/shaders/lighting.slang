@@ -527,7 +527,16 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         sun_visibility(coord, uint2(width, height), shadow_pos, n_shadow, ldir, cascade);
     // R28: the relief's own soft self-shadow (parallax occlusion), finer than
     // the cascades resolve. Exactly 1 without relief (a = 1, code 255).
-    shadow *= relief_shadow_decode(mat.a);
+    // Where the cascade does resolve the relief (its casters draw it), the
+    // cascade already holds the same occluders: the soft term fades out there
+    // (#459, relief_shadow_weight), and is kept whole, bit for bit, where it
+    // does not.
+    const float relief_weight =
+        cascade < CSM_MAX_CASCADES
+            ? relief_shadow_weight(relief_depth_decode(albedo.a), dot(n, ldir),
+                                   g_cascades[0].texel_world[cascade], g_frame.csm_filter.x)
+            : 1.0;
+    shadow *= relief_self_shadow(relief_shadow_decode(mat.a), relief_weight);
     if (g_frame.weather_b.x > 0.5 && max(shadow.r, max(shadow.g, shadow.b)) > 0.0) {
         // Cloud shadows: the sun through the cloud layer above this point
         // (grey: composes with the coloured transmissive-caster shadow).

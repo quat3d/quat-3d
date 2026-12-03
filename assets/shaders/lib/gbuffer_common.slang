@@ -115,7 +115,7 @@ public struct GBufferVsOut {
 }
 
 public struct GBufferOut {
-    public float4 albedo    : SV_Target0;   // rgb albedo, a = alpha
+    public float4 albedo    : SV_Target0;   // rgb albedo, a relief depth code (relief_shadow.slang)
     public float2 normal    : SV_Target1;   // oct-encoded world normal
     public float4 material  : SV_Target2;   // r metallic, g roughness, b occlusion
     public float2 clearcoat : SV_Target3;   // r coat strength, g coat perceptual roughness
@@ -231,6 +231,7 @@ public struct GBufferRelief {
     public float2 uv;
     public float3 offset;    // world-space, displaced point minus the polygon point
     public float  shadow;    // 1 lit .. 0 (the sun only)
+    public float  depth_m;   // the relief's full depth in metres (0: none)
     public float2 ddx_uv;    // the undisplaced pixel's uv derivatives
     public float2 ddy_uv;
 }
@@ -263,6 +264,7 @@ public struct ParallaxOcclusion : IRelief {
         r.uv = input.uv;
         r.offset = float3(0.0, 0.0, 0.0);
         r.shadow = 1.0;
+        r.depth_m = 0.0;
         const PbrMaterialParams mp = g_material.params;
         const float3 n = gbuffer_side_normal(input, front_face);
         const ParallaxFrame frame = parallax_frame(dpdx, dpdy, r.ddx_uv, r.ddy_uv, n);
@@ -283,6 +285,8 @@ public struct ParallaxOcclusion : IRelief {
         r.uv = hit.uv;
         r.offset = -to_eye * hit.travel;
         if (pc.sun.w > 0.0) r.shadow = parallax_self_shadow(field, frame, hit, pc.sun.xyz, p);
+        // hit.scale is 0 where the relief has faded out with the mip level.
+        if (frame.valid) r.depth_m = hit.scale * frame.world_per_uv;
         return r;
     }
     public static SurfaceSample evaluate(GBufferVsOut input, GBufferRelief relief) {
@@ -311,11 +315,14 @@ public struct GBufferReliefOut {
 // surfaces), and the self-shadow in the material target's alpha. The alpha
 // stays the coverage mask (>= 0.5 on geometry): the shadow sits on the 8-bit
 // codes 128..255 (lib/relief_shadow.slang), which lighting.slang decodes; 1
-// (no relief shadow) everywhere else.
+// (no relief shadow) everywhere else. The albedo's alpha carries the
+// relief's depth (relief_depth_encode), which lighting weighs against the
+// cascade's resolution to fade the self-shadow where the cascade draws the
+// relief itself.
 public GBufferReliefOut gbuffer_relief_output(GBufferVsOut input, GBufferRelief relief,
                                               GBufferOut g) {
     GBufferReliefOut o;
-    o.albedo = g.albedo;
+    o.albedo = float4(g.albedo.rgb, relief_depth_encode(relief.depth_m));
     o.normal = g.normal;
     o.material = float4(g.material.rgb, relief_shadow_encode(relief.shadow));
     o.clearcoat = g.clearcoat;
@@ -361,7 +368,9 @@ public GBufferOut gbuffer_pack(GBufferVsOut input, SurfaceSample s, bool front_f
     float coat_roughness = pbr_specular_aa(world_n, saturate(s.clearcoat_roughness));
 
     GBufferOut o;
-    o.albedo    = float4(saturate(s.albedo), s.alpha);
+    // Alpha: the relief depth code (lib/relief_shadow.slang), 1.0 = no
+    // relief; gbuffer_relief_output writes the relief's.
+    o.albedo    = float4(saturate(s.albedo), 1.0);
     o.normal    = oct_encode(world_n);
     o.material  = float4(saturate(s.metallic), roughness, saturate(s.occlusion), 1.0);
     o.clearcoat = float2(saturate(s.clearcoat), coat_roughness);
