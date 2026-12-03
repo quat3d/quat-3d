@@ -137,40 +137,47 @@ TEST(CloudNoise, SamplersFilterLikeTheGpu) {
 // The bakes load with strict float (NoContraction on every operation) and the
 // CPU twin is compiled without FP contraction, so + - * are correctly rounded
 // on both sides and give equal bits on equal inputs. The inputs are equal: the
-// lattice hashes are integers, the texel centre (i + 0.5) * (1 / size) is
-// exact for a power-of-two size, and so is uvw times a power-of-two frequency
-// (#450). What the table leaves inexact on a bake's path:
-//   - sqrt in worley_noise, inherited from 1 / inversesqrt (2 + 2.5 ULP); 5 ULP
-//     of a value <= 1 is a safe bound: <= 5 * 2^-24;
-//   - perlin_fbm's sum / norm: 2.5 ULP of a value in [-1, 1], then * 0.5:
-//     <= 1.25 * 2^-24;
-//   - remap's division by hi - lo: 2.5 ULP of its result.
+// lattice hashes are integers and the texel centre (i + 0.5) * (1 / size) is
+// exact for a power-of-two size (#450); everything computed from it, uvw *
+// freq included, is then the same on both sides. What the table leaves
+// inexact on a bake's path, counted as the difference between the two sides
+// (the device's error plus the CPU's own half ULP for a correctly rounded op):
+//   - sqrt in worley_noise, inherited from 1 / inversesqrt. inversesqrt's
+//     2 ULP are ULPs of r = 1 / s, which for s just below a power of two is
+//     4 ULP of s; the reciprocal adds 2.5: the device is within 6.5 ULP of s,
+//     the CPU within 0.5, so they differ by <= 7 ULP of s <= 1: 7 * 2^-24;
+//   - perlin_fbm's sum / norm: 2.5 + 0.5 = 3 ULP of a value in [-1, 1], then
+//     * 0.5: <= 1.5 * 2^-24;
+//   - remap's division by hi - lo: 3 ULP of its result.
 // Nothing else: worley_noise sums dot_ref in glm's order (no OpDot), lerp_ref
 // replaces FMix, and floor / min / saturate are exact.
 //
 // Base red channel, the longest path: saturate(remap(p, 0, 1, w, 1)), computed
 // as w + (p - 0) * (1 - w) / (1 - 0) = w + p (1 - w). Its sensitivities to p
 // and w are 1 - w and 1 - p, both <= 1 on [0, 1]. So it carries at most
-// worley_fbm's error (5 * 2^-24: the octave weights sum to 1), perlin_fbm's
-// (1.25 * 2^-24) and the division's (2.5 ULP of a result < 1: 2.5 * 2^-24).
-// Every correctly rounded operation after inputs that differ can add one ULP
-// (each side rounds by half), and about a dozen are on the path (the octave
-// weights and sums, perlin's * 0.5 + 0.5, remap's four): <= 12 * 2^-24.
-// Total <= 20.75 * 2^-24 = 0.081 steps of 65535. Quantising, x * 65535 + 0.5
-// rounds twice more, by at most 2^-9 steps each. The bound, 2^-19 = 0.125
-// steps, leaves a margin of about 1.5. The other base channels and the detail
-// volume are Worley fBm only (<= 10 * 2^-24), inside it too.
+// worley_fbm's difference (7 * 2^-24: the octave weights sum to 1),
+// perlin_fbm's (1.5 * 2^-24) and the division's (3 ULP of a result < 1:
+// 3 * 2^-24). Every correctly rounded operation after inputs that differ can
+// add one ULP (each side rounds by half), and at most a dozen are on the path
+// (the octave weights and sums, perlin's * 0.5 + 0.5, remap's four; some, like
+// 1 - s for s >= 1/2, are exact): <= 12 * 2^-24. Total <= 23.5 * 2^-24 =
+// 0.092 steps of 65535. Quantising, x * 65535 + 0.5 rounds twice more on the
+// device, by at most 2^-9 steps each: 0.096 steps. The bound, 2^-19 = 0.125
+// steps, leaves a margin of 1.3. The other base channels and the detail volume
+// are Worley fBm only (7 + 3 = 10 * 2^-24), well inside it.
 //
 // Both sides then round x * 65535 + 0.5 down (unorm16_bits, to_unorm16), so a
 // device's value must be floor(x + 0.5 - b) or floor(x + 0.5 + b), with x the
 // CPU's unquantised value in steps and b the bound: different from the CPU
 // only near a half step, and only towards it.
 constexpr double k_bake_error_steps = 65535.0 / 524288.0; // 2^-19 in steps
-// The weather's coverage stretches the base's Perlin-Worley by 1 / (0.92 -
-// 0.55) = 2.7 in remap, and remap's division acts on a result up to 1.2:
-// about 2.7 * 20.75 + 5 + 6 = 67 * 2^-24, under 2^-17 = 0.5 steps. With that
-// bound a device's value is one of the two steps around x.
-constexpr double k_weather_error_steps = 65535.0 / 131072.0; // 2^-17 in steps
+// The weather's coverage stretches the base's Perlin-Worley (23.5 * 2^-24,
+// plus one ULP for remap's v - lo) by 1 / (0.92 - 0.55) = 2.7, and remap's
+// division adds 3 ULP of a result up to 1.2 (6 * 2^-24): about 2.7 * 24.5 + 6
+// = 72 * 2^-24 = 0.28 steps. The bound, 0.375 steps (96 * 2^-24), leaves a
+// margin of 1.3 and, unlike a bound of half a step, still rejects a value on
+// the wrong side of x (#471).
+constexpr double k_weather_error_steps = 0.375;
 
 // The texel centre the bakes evaluate (cloud_noise_bake.slang).
 [[nodiscard]] float centre(std::uint32_t i, std::uint32_t size) {
@@ -202,7 +209,7 @@ template <typename Value>
             if (g != lo && g != hi) ++outside;
         }
     }
-    std::printf("[cloud noise] %s: %zu of %zu texels differ by a step; the farthest from a "
+    std::printf("[cloud noise] %s: %zu of %zu texels differ; the farthest from a "
                 "half step by %.4f steps (bound %.4f); %zu channels outside it\n",
                 name, differing, gpu.size(), worst, bound, outside);
     return outside;
