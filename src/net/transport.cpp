@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -56,7 +58,8 @@ static_assert(in_app_range(CloseReason::server_full) && in_app_range(CloseReason
                   in_app_range(CloseReason::rate_limited) && in_app_range(CloseReason::kicked) &&
                   in_app_range(CloseReason::shutdown) &&
                   in_app_range(CloseReason::address_limit) &&
-                  in_app_range(CloseReason::retry_later) && in_app_range(CloseReason::evicted),
+                  in_app_range(CloseReason::retry_later) && in_app_range(CloseReason::evicted) &&
+                  in_app_range(CloseReason::unsupported_address),
               "close reasons must be in GNS's application range");
 
 void close_with(ISteamNetworkingSockets* sockets, HSteamNetConnection conn, CloseReason reason) {
@@ -150,8 +153,13 @@ void NetServer::Impl::on_status(SteamNetConnectionStatusChangedCallback_t* info)
         // Admission only (admission.hpp); authentication is the session's
         // (host_access.hpp). Handshaking connections count, so a flood of
         // half-open connections cannot exceed the cap either.
-        const std::uint32_t address = info->m_info.m_addrRemote.GetIPv4();
-        const ConnectionAdmission::Decision d = admission.request(info->m_hConn, address, now());
+        const std::optional<std::uint32_t> address =
+            ipv4_of_peer(std::span<const std::uint8_t, 16>(info->m_info.m_addrRemote.m_ipv6));
+        if (!address) {
+            close_with(sockets, info->m_hConn, CloseReason::unsupported_address);
+            break;
+        }
+        const ConnectionAdmission::Decision d = admission.request(info->m_hConn, *address, now());
         if (!d.admit) {
             close_with(sockets, info->m_hConn, d.refusal);
             break;
@@ -189,7 +197,7 @@ void NetServer::Impl::on_status(SteamNetConnectionStatusChangedCallback_t* info)
             }
             clients.erase(it);
         }
-        admission.closed(info->m_hConn, CloseReason::none, now());
+        admission.closed_by_peer(info->m_hConn, now());
         sockets->CloseConnection(info->m_hConn, 0, nullptr, false);
         break;
     }
@@ -271,6 +279,7 @@ std::expected<NetServer, core::Error> NetServer::listen(const ServerConfig& conf
 
 std::vector<NetEvent> NetServer::poll() {
     if (!valid()) return {};
+    impl_->admission.tick(impl_->now());
     impl_->sockets->RunCallbacks();
 
     std::vector<NetEvent> events = std::move(impl_->pending);

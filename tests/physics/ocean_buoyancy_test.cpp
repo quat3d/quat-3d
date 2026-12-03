@@ -1,4 +1,4 @@
-// Buoyancy on the FFT ocean (ROADMAP R16.1): a box floats at its Archimedes
+// Buoyancy on the FFT ocean (ROADMAP R16.1, hull forces R16.2): a box floats at its Archimedes
 // draft on calm water, rides the waves of the CPU reference, runs
 // deterministically, and the ocean clock is advanced once per physics tick.
 
@@ -62,9 +62,7 @@ protected:
         rb.mass = mass;
         rb.linear_damping = 0.0F;
         rb.angular_damping = 0.0F;
-        s::Buoyancy hull;
-        hull.half_extents = glm::vec3(1.0F, 0.5F, 1.0F);
-        registry.emplace<s::Buoyancy>(b, hull);
+        registry.emplace<s::Buoyancy>(b); // the collider's hull
         return b;
     }
     void frames(int n) {
@@ -89,7 +87,7 @@ TEST_F(OceanBuoyancy, BoxFloatsAtItsArchimedesDraft) {
     add_ocean(2.0F, 0.0F);
     const entt::entity box = add_box(glm::vec3(0.0F, 3.0F, 0.0F), 1000.0F);
     // Strong drag settles the heave (natural period ~1 s) within the run.
-    registry.get<s::Buoyancy>(box).drag = 4.0F;
+    registry.get<s::Buoyancy>(box).linear_drag = 4.0F;
     frames(120 * 20);
     const float draft = 1000.0F / (1025.0F * 4.0F);
     const glm::vec3 p = body_position(box);
@@ -148,12 +146,14 @@ TEST_F(OceanBuoyancy, RunsAreDeterministic) {
         const entt::entity b = put(glm::vec3(1.0F, 0.3F, -2.0F));
         r.emplace<s::Collider>(b, s::ColliderShape::box, glm::vec3(1.0F, 0.5F, 1.0F), glm::vec3(0.0F));
         r.emplace<s::RigidBody>(b).mass = 800.0F;
-        r.emplace<s::Buoyancy>(b).half_extents = glm::vec3(1.0F, 0.5F, 1.0F);
+        r.emplace<s::Buoyancy>(b);
         std::vector<glm::vec3> trace;
         for (int i = 0; i < 600; ++i) {
             s::physics_system(r, *wd, k_dt);
             s::ocean_system(r, k_dt);
-            trace.push_back(wd->body_state(r.get<s::RigidBody>(b).body)->position);
+            const auto st = wd->body_state(r.get<s::RigidBody>(b).body);
+            trace.push_back(st->position);
+            trace.emplace_back(st->rotation.x, st->rotation.y, st->rotation.z);
         }
         return trace;
     };
@@ -207,7 +207,7 @@ FrameRateRun run_at(float frame_dt, float seconds) {
     const entt::entity b = put(glm::vec3(1.0F, 0.3F, -2.0F));
     r.emplace<s::Collider>(b, s::ColliderShape::box, glm::vec3(1.0F, 0.5F, 1.0F), glm::vec3(0.0F));
     r.emplace<s::RigidBody>(b).mass = 800.0F;
-    r.emplace<s::Buoyancy>(b).half_extents = glm::vec3(1.0F, 0.5F, 1.0F);
+    r.emplace<s::Buoyancy>(b);
     const int frames = static_cast<int>(std::lround(seconds / frame_dt));
     double simulated = 0.0; // frame time handed to physics
     for (int i = 0; i < frames; ++i) {

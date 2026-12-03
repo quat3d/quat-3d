@@ -132,4 +132,33 @@ std::expected<Json, core::Error> ocean_heights(Scene& scene, const Json& params)
     return Json{{"heights", *h}};
 }
 
+std::expected<Json, core::Error> buoyancy_report(const entt::registry& r, entt::entity e) {
+    if (!r.valid(e) || !r.all_of<Buoyancy>(e)) return fail("the entity has no buoyancy component");
+    const auto vec = [](const glm::vec3& v) { return Json::array({v.x, v.y, v.z}); };
+    const auto* rt = r.try_get<BuoyancyRuntime>(e);
+    Json out;
+    out["simulated"] = rt != nullptr && rt->built;
+    if (rt == nullptr || !rt->built) {
+        out["hull"] = nullptr;
+        return out;
+    }
+    out["step"] = rt->step;
+    out["hull"] = {{"triangles", rt->hull.indices.size() / 3},
+                   {"vertices", rt->hull.vertices.size()},
+                   {"volume_m3", rt->hull.volume},
+                   {"area_m2", rt->hull.area},
+                   {"length_m", rt->hull.length}};
+    const water::HullForces& f = rt->forces;
+    out["submerged_volume_m3"] = f.submerged_volume;
+    out["submerged_fraction"] = f.submerged_fraction;
+    out["wetted_area_m2"] = f.wetted_area;
+    out["centre_of_buoyancy"] = vec(f.centre_of_buoyancy);
+    out["hydrostatic_force"] = vec(f.hydrostatic_force);
+    out["drag_force"] = vec(f.drag_force);
+    out["added_mass_kg"] = rt->added_mass;
+    out["force"] = vec(rt->applied_force);
+    out["torque"] = vec(rt->applied_torque);
+    return out;
+}
+
 } // namespace engine::scene

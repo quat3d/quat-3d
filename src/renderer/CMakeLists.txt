@@ -64,6 +64,7 @@ add_library(engine_renderer STATIC
     taa_pass.cpp
     jitter.cpp
     velocity.cpp
+    parallax.cpp
     velocity_pass.cpp
     motion_history.cpp
     upscaler.cpp

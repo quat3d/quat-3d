@@ -31,6 +31,7 @@ public static const uint MATERIAL_TRANSMISSION = 1u << 6; // KHR_materials_trans
 public static const uint MATERIAL_DOUBLE_SIDED = 1u << 7; // glTF doubleSided
 public static const uint MATERIAL_ALPHA_MASK   = 1u << 9; // glTF MASK (lib/alpha_test.slang)
 public static const uint MATERIAL_SEASONAL     = 1u << 10; // seasonal foliage (lib/seasonal.slang)
+public static const uint MATERIAL_HAS_HEIGHT   = 1u << 11; // parallax occlusion (lib/parallax.slang, R28)
 
 // Texture slot indices for the per-slot KHR_texture_transform arrays. Mirrors
 // engine::asset::MaterialTextureSlot.
@@ -42,7 +43,7 @@ public static const uint MATERIAL_SLOT_OCCLUSION          = 4;
 public static const uint MATERIAL_SLOT_THICKNESS          = 5;
 
 // Scalar material parameters. Layout mirrors engine::asset::PbrMaterialParams
-// (std140, 352 bytes) exactly — keep the two definitions in sync.
+// (std140, 368 bytes) exactly — keep the two definitions in sync.
 public struct PbrMaterialParams {
     public float4 base_color_factor;
     public float4 emissive_factor;     // xyz used; w is padding
@@ -74,6 +75,16 @@ public struct PbrMaterialParams {
     // season at its middle, rgb = base-colour multiplier, a = foliage density.
     public float4 season_ramp[4];
     public float4 season; // x = per-instance phase spread (years)
+    // Parallax occlusion (MATERIAL_HAS_HEIGHT, R28): x = height scale
+    // (TEXCOORD_0 units), y = reference plane (height-map value on the
+    // polygon). The height map uses the normal slot's texture transform.
+    public float4 parallax;
+}
+
+// Whether the material draws relief (a height map and a scale > 0); the
+// engine::asset::material_has_relief test.
+public bool material_has_relief(PbrMaterialParams p) {
+    return (p.flags & MATERIAL_HAS_HEIGHT) != 0 && p.parallax.x > 0.0;
 }
 
 // Applies the KHR_texture_transform of `slot` to `uv`.
@@ -136,6 +147,34 @@ public struct StandardMaterial : IMaterial {
     public static SurfaceSample evaluate(MaterialInput input) { return input.standard; }
 }
 
+// How PbrMaterial reads its textures: implicit derivatives (the plain
+// pass), or the gradients of the undisplaced pixel (relief, R28: a texture
+// read at a parallax-displaced uv keeps the mip of the surface it shows
+// instead of the march's discontinuous derivatives).
+public interface ITextureLookup {
+    float4 sample(Texture2D tex, SamplerState samp, PbrMaterialParams p, uint slot, float2 uv);
+}
+
+public struct ImplicitLookup : ITextureLookup {
+    public float4 sample(Texture2D tex, SamplerState samp, PbrMaterialParams p, uint slot,
+                         float2 uv) {
+        return tex.Sample(samp, material_transform_uv(p, slot, uv));
+    }
+}
+
+// SampleGrad with raw-uv derivatives, transformed per slot.
+public struct GradientLookup : ITextureLookup {
+    public float2 ddx_uv;
+    public float2 ddy_uv;
+    public float4 sample(Texture2D tex, SamplerState samp, PbrMaterialParams p, uint slot,
+                         float2 uv) {
+        const float4 m = p.uv_mat[slot];
+        const float2 dx = float2(m.x * ddx_uv.x + m.y * ddx_uv.y, m.z * ddx_uv.x + m.w * ddx_uv.y);
+        const float2 dy = float2(m.x * ddy_uv.x + m.y * ddy_uv.y, m.z * ddy_uv.x + m.w * ddy_uv.y);
+        return tex.SampleGrad(samp, material_transform_uv(p, slot, uv), dx, dy);
+    }
+}
+
 // glTF metallic-roughness PBR parameter block. Parameters live in a constant
 // buffer; the five optional glTF textures share one sampler. Absent textures
 // are skipped via `flags`, so unbound descriptors are never sampled.
@@ -147,14 +186,21 @@ public struct PbrMaterial {
     public Texture2D    emissive_tex;
     public Texture2D    occlusion_tex;
     public SamplerState samp;
+    // Parallax height map (MATERIAL_HAS_HEIGHT, R28; binding 7, after the
+    // sampler, so the earlier bindings keep their slots).
+    public Texture2D    height_tex;
 
     public SurfaceSample evaluate(float2 uv) {
+        ImplicitLookup lookup;
+        return evaluate_with(uv, lookup);
+    }
+
+    public SurfaceSample evaluate_with<L : ITextureLookup>(float2 uv, L lookup) {
         SurfaceSample s;
 
         float4 base = params.base_color_factor;
         if ((params.flags & MATERIAL_HAS_BASE_COLOR) != 0) {
-            base *= base_color_tex.Sample(
-                samp, material_transform_uv(params, MATERIAL_SLOT_BASE_COLOR, uv));
+            base *= lookup.sample(base_color_tex, samp, params, MATERIAL_SLOT_BASE_COLOR, uv);
         }
         s.albedo = base.rgb;
         s.alpha  = base.a;
@@ -163,8 +209,8 @@ public struct PbrMaterial {
         float roughness = params.roughness_factor;
         if ((params.flags & MATERIAL_HAS_METALLIC_ROUGHNESS) != 0) {
             // glTF packs roughness in G, metallic in B.
-            float3 mr = metallic_roughness_tex.Sample(
-                samp, material_transform_uv(params, MATERIAL_SLOT_METALLIC_ROUGHNESS, uv)).rgb;
+            float3 mr = lookup.sample(metallic_roughness_tex, samp, params,
+                                    MATERIAL_SLOT_METALLIC_ROUGHNESS, uv).rgb;
             roughness *= mr.g;
             metallic  *= mr.b;
         }
@@ -176,9 +222,7 @@ public struct PbrMaterial {
             // Reconstruct Z from XY instead of trusting the blue channel: equal
             // for well-formed maps, but keeps mip-filtered or degenerate texels
             // (e.g. pure black) from producing backward-facing normals.
-            float2 nxy = normal_tex.Sample(
-                             samp, material_transform_uv(params, MATERIAL_SLOT_NORMAL, uv)).xy *
-                             2.0 - 1.0;
+            float2 nxy = lookup.sample(normal_tex, samp, params, MATERIAL_SLOT_NORMAL, uv).xy * 2.0 - 1.0;
             nxy *= params.normal_scale;
             float nz = sqrt(saturate(1.0 - dot(nxy, nxy)));
             n = normalize(float3(nxy, max(nz, 1e-3)));
@@ -188,16 +232,14 @@ public struct PbrMaterial {
         float occ = 1.0;
         if ((params.flags & MATERIAL_HAS_OCCLUSION) != 0) {
             occ = lerp(1.0,
-                       occlusion_tex.Sample(
-                           samp, material_transform_uv(params, MATERIAL_SLOT_OCCLUSION, uv)).r,
+                       lookup.sample(occlusion_tex, samp, params, MATERIAL_SLOT_OCCLUSION, uv).r,
                        params.occlusion_strength);
         }
         s.occlusion = occ;
 
         float3 emissive = params.emissive_factor.rgb;
         if ((params.flags & MATERIAL_HAS_EMISSIVE) != 0) {
-            emissive *= emissive_tex.Sample(
-                samp, material_transform_uv(params, MATERIAL_SLOT_EMISSIVE, uv)).rgb;
+            emissive *= lookup.sample(emissive_tex, samp, params, MATERIAL_SLOT_EMISSIVE, uv).rgb;
         }
         s.emissive = emissive;
 

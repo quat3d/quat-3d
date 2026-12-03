@@ -79,6 +79,15 @@ public:
     // emission schedules (and one-shot bursts) from the beginning.
     void reset_all() { table_.reset_all(); }
 
+    // A flipbook is decoding (until then its emitters draw the built-in
+    // disc). Capture runs settle on it (capture_settle.hpp, #215).
+    [[nodiscard]] bool decoding() const {
+        for (const auto& [path, book] : flipbooks_) {
+            if (book.pending.valid()) return true;
+        }
+        return false;
+    }
+
 private:
     using Clock = std::chrono::steady_clock;
     using Decoded = std::expected<engine::scene::TextureData, engine::core::Error>;

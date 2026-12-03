@@ -1,0 +1,19 @@
+{
+  "order": 2350,
+  "frames": 90,
+  "env": {
+    "QUAT_NO_UI": "1",
+    "QUAT_PLAY": "1",
+    "QUAT_SCENE": "assets/scenes/ocean_buoyancy.json",
+    "QUAT_TIME": "2026-06-21T15:30:00+00:00",
+    "QUAT_LATLON": "36.5,-10.0"
+  },
+  "caption": "Hull buoyancy (R16.2): a barge, crates, a barrel and a buoy riding a 7 m/s wind sea",
+  "notes": [
+    "R16.2: every body's collider is a hull clipped at the waves of the",
+    "deterministic CPU ocean each physics tick (Kerner 2015): the light crate",
+    "rides high, the heavy one low, the barrel lies half under, the barge",
+    "pitches and rolls on the swell. 90 frames lets the drop from the",
+    "authored poses settle into the wave motion."
+  ]
+}

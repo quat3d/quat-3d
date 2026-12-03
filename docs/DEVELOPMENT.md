@@ -72,7 +72,8 @@ the game finds `assets/` + `cooked/shaders/` next to its executable or in
 Targets: the engine libraries (`engine_core`, `engine_rhi`, `engine_renderer`,
 `engine_scene`, `engine_physics`, `engine_animation`, `engine_terrain`,
 `engine_nav`, `engine_net`, `engine_remote`, `engine_audio`, `engine_project`,
-`engine_editor`), the `game` executable (the editor when `ENGINE_EDITOR` is
+`engine_sim` (the deterministic fixed-point simulation core, G21; no float in
+its sources, see `tests/sim/sim_rules_test.cpp`), `engine_editor`), the `game` executable (the editor when `ENGINE_EDITOR` is
 on), `quat-player` (the runtime player games ship with — always without the
 editor) and `quat-player-shipping` (the same with remote control compiled out,
 `QUAT_SHIPPING`; what shipping packages contain), the game packager
@@ -570,9 +571,25 @@ balanced on lavapipe render times; the last shard takes every row that
 names none, and keeps the time-of-day
 rows together, though the merge job also re-runs their order check over
 all shards' rows, so it does not depend on where they land. The determinism
-step fails if `mountain-forest` or `showcase` is no longer a scene. Shard
-artifacts are named per run attempt, and a shard that uploads nothing
-fails, so a re-run never merges an earlier attempt's frames. A vcpkg
+step fails if `mountain-forest` or `showcase` is no longer a scene.
+
+**Re-runs and artifacts.** "Re-run failed jobs" re-runs only the failed jobs
+and their dependents, so a job re-run in attempt 2 must find the artifacts
+of jobs it didn't re-run. A consumer never downloads by
+`${{ github.run_attempt }}`; it uses what its producer says it uploaded:
+- the shards download the name `linux-build` outputs (`game`, e.g.
+  `linux-game-1`). Without one (no game uploaded) the shard fails, and an
+  empty name, which would fetch every artifact, is never requested;
+- shard results are `linux-screenshots-shard-<index>-<attempt>`. The merge
+  downloads them all and reads each shard's newest attempt
+  (`scripts/ci_shard_attempts.py`), so the shards that passed in attempt 1
+  stay merged.
+
+Before this, every partial re-run of a screenshot failure looked for
+`linux-game-2` and failed (#425, #419), and its merge dropped the shards
+that had passed. `tests/scripts/ci_rerun_artifacts_test.py` (ctest
+`ci_rerun_artifacts`) pins these rules in `ci.yml`. A shard that uploads
+nothing still fails. A vcpkg
 dependency change builds the ports in `linux-build`, `linux-tests` and
 `linux-noeditor` at once on the full tier: the wall clock is unchanged, the
 runner minutes triple for that run.
@@ -812,9 +829,26 @@ Gates and policies:
   scripts use 1/15 s, the span their frame counts were tuned for), and its
   auto exposure settles every frame (`QUAT_SETTLE_EXPOSURE`). The
   simulation, wind, weather, water, clouds, the material clock and TAA
-  history follow that frame clock. Not yet: async asset loads and particle
-  flipbook decoding finish when their worker thread does, so a scene that
-  depends on them can differ between runs (#215). The `Determinism check`
+  history follow that frame clock. Asynchronous work finishes in wall-clock
+  time instead (terrain tiles, the vista, the far field, terrain texture
+  sets, particle flipbooks), so a capture **settles** first
+  (`src/app/capture_settle.hpp`, #408 / #409 / #215). When the next frame
+  would be the captured one and that work is still pending, the app keeps
+  rendering it with simulation and render time frozen. Only terrain tile
+  fades and the render-frame index advance; the index drives TAA jitter and
+  the sampling seeds, so the temporal history keeps converging on the static
+  view. The captured frame therefore shows the same world however long the
+  wait. `QUAT_SETTLE_TIMEOUT_S` bounds the wait (default 120 s, 0 disables;
+  `ci-screenshots.sh` sets a third of the row's timeout, at most 120 s, so a
+  timed-out settle still reports before the row is killed). On a timeout the
+  capture is taken anyway and
+  marked: the run logs `[capture] settle timed out ...; still pending: ...`
+  and writes `<screenshot>.settle.tsv` (`waited_s`, `held_frames`,
+  `timed_out`, `pending`; also written when it settled), which
+  `scripts/ci-screenshots.sh` reads. Before settling, the frame count raced
+  the async work, and lavapipe's seconds-long frames hid it: an NVIDIA L4
+  rendered the vista scene in 2 s and captured its placeholder. The
+  `Determinism check`
   step renders `mountain-forest` and `showcase` a second time, in the
   screenshot shard that rendered them, with the same binary, and requires
   the PPM to be bit-identical to the Screenshots step's
@@ -1112,7 +1146,17 @@ a scene skipped because its downloaded assets are missing passes. A scene no
 shard reported gets a `no result` row in the merged table (unless no shard
 reported anything: the empty table fails as such), and the published
 `entry.md` names every scene without an image on a **Not rendered** line, so
-a dropped row never reads as "no change" (#355). A scene that rendered but
+a dropped row never reads as "no change" (#355). That line comes from the
+whole scene table, not from the rows that exist, and an `ok` row also needs
+its PNG for the capture checks to pass. A run with no image at all (a
+cancelled build, every shard stopped) is **not published**, so it never
+becomes the newest run that diffs compare against (#440). A partial one is
+published with an **Incomplete run** banner and an `incomplete.txt` beside
+its images. The roles that compare runs (docs/FACTORY.md: Visual QA, the
+Reviewer) take the newest run *without* it as their baseline. A run whose
+scenes all ran and failed (a PR that breaks start-up) is a result, not a
+stopped one: it is published, with every scene on its Not rendered line.
+A scene that rendered but
 used 80 % or more of its timeout passes with a `::warning` and a line in the
 job summary: raise that row's `SCENE_TIMEOUT` before it starts timing out.
 The frame
