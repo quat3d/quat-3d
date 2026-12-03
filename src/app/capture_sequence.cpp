@@ -101,6 +101,7 @@ std::expected<CaptureSequence, Error> CaptureSequence::parse(std::string_view ra
     CaptureSequence seq;
     seq.first_ = *first;
     seq.last_ = *last;
+    seq.directory_ = pattern.parent_path();
     seq.prefix_ = text.substr(0, percent);
     seq.width_ = static_cast<std::uint32_t>(text[percent + 2] - '0');
     seq.suffix_ = text.substr(percent + 4);

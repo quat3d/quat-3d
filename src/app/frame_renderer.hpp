@@ -406,6 +406,9 @@ public:
     // QUAT_SCREENSHOT_SEQUENCE: every frame of the range is written as its own
     // image (capture_sequence.hpp); none: no sequence.
     void set_capture_sequence(std::optional<CaptureSequence> sequence);
+    // Frames of the sequence that could not be written (known once its last
+    // frame is done): the run must then exit non-zero.
+    [[nodiscard]] std::uint64_t capture_failures() const { return capture_failures_; }
     // Bounded captures (AppConfig::settle_exposure): auto exposure seeds from
     // each frame's metering instead of adapting toward it.
     void set_settle_exposure(bool settle) { settle_exposure_ = settle; }
@@ -716,6 +719,7 @@ private:
 
     std::optional<std::filesystem::path> screenshot_path_;
     std::unique_ptr<CaptureSequenceWriter> sequence_; // QUAT_SCREENSHOT_SEQUENCE
+    std::uint64_t capture_failures_ = 0;
     engine::rhi::GpuBuffer     screenshot_buffer_;
 
     // R4: GPU pass timing and the scratch its results / counters reuse.

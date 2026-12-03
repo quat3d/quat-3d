@@ -56,6 +56,9 @@ public:
     [[nodiscard]] bool contains(std::uint64_t frame) const {
         return frame >= first_ && frame <= last_;
     }
+    // The directory the files go to (empty: the working directory). Parsing
+    // does not look at the file system; the caller checks it exists.
+    [[nodiscard]] const std::filesystem::path& directory() const { return directory_; }
     // The file frame `frame` is written to (the frame index, not its position
     // in the range, numbers the file).
     [[nodiscard]] std::filesystem::path path_for(std::uint64_t frame) const;
@@ -63,6 +66,7 @@ public:
 private:
     std::uint64_t first_ = 0;
     std::uint64_t last_ = 0;
+    std::filesystem::path directory_;
     std::string   prefix_; // the pattern around its conversion, UTF-8
     std::string   suffix_;
     std::uint32_t width_ = 0;

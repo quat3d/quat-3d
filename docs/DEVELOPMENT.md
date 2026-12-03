@@ -900,7 +900,16 @@ Gates and policies:
   threads (four in flight at most), so only the last frame waits for the GPU,
   as a single capture does. The settle wait (above) runs before the first
   frame of the range only; holding mid-range would freeze the motion being
-  recorded. PPM, not PNG: the PNG encoder lives in the remote library, which
+  recorded. So "frame k equals the single capture of `QUAT_MAX_FRAMES=k+1`"
+  holds when nothing asynchronous is pending (always the case with
+  `QUAT_SETTLE_TIMEOUT_S=0` and a scene that has finished loading): a single
+  capture settles before frame k, and a hold advances the render-frame index
+  (TAA jitter) that the sequence's frame k does not see. A missing output
+  directory is refused at config time (the engine does not create it), and
+  a run in which any frame could not be written exits 1 (`wrote N frames (M
+  failed)`). `scripts/ci-sequence-check.sh` runs all of this end to end
+  through `Application` in CI (headless, `noon`: files 0..3, frame 3 byte-equal
+  to the `QUAT_MAX_FRAMES=4` capture, both refusals). PPM, not PNG: the PNG encoder lives in the remote library, which
   shipping players do not link. Turn the frames into a video with
   `ffmpeg -framerate 60 -i out/frame_%05d.ppm -pix_fmt yuv420p out.mp4`.
 - **Docs-only pull requests:** pushes skip CI by path, but every pull

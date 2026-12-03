@@ -138,6 +138,11 @@ int Application::run() {
         return status;
     }
     report_stats();
+    if (const std::uint64_t failed = renderer_.capture_failures(); failed != 0) {
+        std::fprintf(stderr, "[fatal] %llu frame(s) of QUAT_SCREENSHOT_SEQUENCE could not be written\n",
+                     static_cast<unsigned long long>(failed));
+        return 1;
+    }
     return 0;
 }
 

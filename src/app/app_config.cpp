@@ -2,6 +2,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <system_error>
 #include <format>
 #include <string_view>
 #include <utility>
@@ -28,6 +30,16 @@ void apply_screenshot_sequence(AppConfig& config) {
     auto sequence = CaptureSequence::parse(range, *config.screenshot_path);
     if (!sequence) {
         config.config_error = sequence.error().message;
+        return;
+    }
+    // Fail now, not after rendering up to 3600 frames that cannot be written.
+    std::error_code ec;
+    if (!sequence->directory().empty() && !std::filesystem::is_directory(sequence->directory(), ec)) {
+        config.config_error = std::format(
+            "QUAT_SCREENSHOT='{}': the directory '{}' does not exist; create it first (the "
+            "engine does not)",
+            engine::core::path_to_utf8(*config.screenshot_path),
+            engine::core::path_to_utf8(sequence->directory()));
         return;
     }
     const std::uint64_t frames = sequence->last() + 1;

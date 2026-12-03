@@ -120,8 +120,14 @@ TEST(CaptureSequenceParse, PatternErrorsNameTheProblem) {
     }
 }
 
+// A pattern in an existing directory (config checks the directory exists).
+[[nodiscard]] std::string pattern_in(const quat::test::TempDir& dir) {
+    return engine::core::path_to_utf8(dir.path() / "frame_%05d.ppm");
+}
+
 TEST(CaptureSequenceConfig, SequenceBoundsTheRunAndSetsTheCaptureDefaults) {
-    const ScopedEnv shot("QUAT_SCREENSHOT", "out/frame_%05d.ppm");
+    const quat::test::TempDir dir("capture-sequence-config");
+    const ScopedEnv shot("QUAT_SCREENSHOT", pattern_in(dir).c_str());
     const ScopedEnv range("QUAT_SCREENSHOT_SEQUENCE", "60:179");
     const ScopedEnv frames("QUAT_MAX_FRAMES", nullptr);
     const ScopedEnv dt("QUAT_FIXED_DT", nullptr);
@@ -135,7 +141,8 @@ TEST(CaptureSequenceConfig, SequenceBoundsTheRunAndSetsTheCaptureDefaults) {
 }
 
 TEST(CaptureSequenceConfig, MatchingMaxFramesIsAccepted) {
-    const ScopedEnv shot("QUAT_SCREENSHOT", "out/frame_%05d.ppm");
+    const quat::test::TempDir dir("capture-sequence-config");
+    const ScopedEnv shot("QUAT_SCREENSHOT", pattern_in(dir).c_str());
     const ScopedEnv range("QUAT_SCREENSHOT_SEQUENCE", "0:2");
     const ScopedEnv frames("QUAT_MAX_FRAMES", "3");
     const auto config = quat::app::app_config_from_environment();
@@ -159,13 +166,27 @@ TEST(CaptureSequenceConfig, BadRequestsStopTheRun) {
         EXPECT_NE(config.config_error.find("exactly one %0<N>d"), std::string::npos);
     }
     {
-        const ScopedEnv shot("QUAT_SCREENSHOT", "out/frame_%05d.ppm");
+        const quat::test::TempDir dir("capture-sequence-config");
+        const ScopedEnv shot("QUAT_SCREENSHOT", pattern_in(dir).c_str());
         const ScopedEnv range("QUAT_SCREENSHOT_SEQUENCE", "0:2");
         const ScopedEnv conflicting("QUAT_MAX_FRAMES", "10");
         const auto config = quat::app::app_config_from_environment();
         EXPECT_NE(config.config_error.find("conflicts"), std::string::npos);
         EXPECT_NE(config.config_error.find("needs 3"), std::string::npos);
     }
+}
+
+TEST(CaptureSequenceConfig, MissingDirectoryStopsTheRunAtOnce) {
+    const quat::test::TempDir dir("capture-sequence-config");
+    const std::string pattern = engine::core::path_to_utf8(dir.path() / "no_such_dir" /
+                                                           "frame_%05d.ppm");
+    const ScopedEnv shot("QUAT_SCREENSHOT", pattern.c_str());
+    const ScopedEnv range("QUAT_SCREENSHOT_SEQUENCE", "0:2");
+    const ScopedEnv frames("QUAT_MAX_FRAMES", nullptr);
+    const auto config = quat::app::app_config_from_environment();
+    EXPECT_NE(config.config_error.find("no_such_dir' does not exist"), std::string::npos)
+        << config.config_error;
+    EXPECT_FALSE(config.screenshot_sequence.has_value());
 }
 
 TEST(CaptureSequenceConfig, WithoutASequenceNothingChanges) {
@@ -434,6 +455,28 @@ TEST(GpuCaptureSequence, HeadlessPresentTargetRingWritesTheSequence) {
         EXPECT_EQ(read_file(dir.path() / ("h_0000" + std::to_string(k) + ".ppm")), expected_ppm(k))
             << "frame " << k;
     }
+}
+
+// A directory that vanishes (or cannot be written) mid-run is counted, and the
+// run exits non-zero on it (Application::run).
+TEST(GpuCaptureSequence, UnwritableFilesAreCountedAsFailed) {
+    QUAT_REQUIRE_GPU(g);
+    const quat::test::TempDir dir("capture-sequence-unwritable");
+    auto seq = CaptureSequence::parse("0:1", dir.path() / "gone" / "f_%02d.ppm"); // never created
+    ASSERT_OK(seq);
+    MiniFrameLoop         loop(*g);
+    CaptureSequenceWriter writer(*seq, k_slots);
+    for (std::uint64_t k = 0; k < 2; ++k) {
+        const std::uint32_t slot = loop.begin(k);
+        writer.on_slot_complete(slot);
+        loop.render(k, slot, [&](VkCommandBuffer cmd, std::uint32_t s) {
+            EXPECT_TRUE(writer.record(cmd, s, k, loop.source(k), g->allocator));
+        });
+    }
+    loop.wait_all();
+    writer.flush();
+    EXPECT_EQ(writer.written(), 0U);
+    EXPECT_EQ(writer.failed(), 2U);
 }
 
 TEST(GpuCaptureSequence, FramesOutsideTheRangeAreNotCaptured) {

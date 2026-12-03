@@ -432,6 +432,7 @@ void FrameRenderer::destroy_frame_sync() {
     material_overrides_.clear(); // the device is idle: no frame reads them
     if (sequence_) { // copies that landed before the run ended still get written
         sequence_->flush();
+        capture_failures_ = sequence_->failed();
         sequence_.reset();
     }
     dynamic_meshes_.clear();
@@ -559,8 +560,10 @@ bool FrameRenderer::submit_and_present(bool screenshot_frame,
     VkCommandBuffer cmd = command_buffers_[frame_];
     const bool screenshot_recorded =
         screenshot_frame && screenshot_path_.has_value() && record_screenshot_copy(cmd);
-    const bool sequence_recorded =
-        sequence_frame.has_value() && record_sequence_copy(cmd, *sequence_frame);
+    if (sequence_frame.has_value() && !record_sequence_copy(cmd, *sequence_frame)) {
+        std::fprintf(stderr, "[screenshot] frame %llu could not be recorded\n",
+                     static_cast<unsigned long long>(*sequence_frame));
+    }
 
     gpu_profiler_.end_frame(cmd);
     vkEndCommandBuffer(cmd);
@@ -641,7 +644,7 @@ bool FrameRenderer::submit_and_present(bool screenshot_frame,
         }
         write_screenshot();
     }
-    if (sequence_recorded && *sequence_frame == sequence_->sequence().last()) {
+    if (sequence_ && sequence_frame && *sequence_frame == sequence_->sequence().last()) {
         // The last frame ends the run: every copy must have landed before the
         // files are finished. The only wait of a sequence.
         if (auto waited = fences_.wait_all(); !waited) {
@@ -649,6 +652,7 @@ bool FrameRenderer::submit_and_present(bool screenshot_frame,
             return false;
         }
         sequence_->flush();
+        capture_failures_ = sequence_->failed();
         std::fprintf(stderr, "[screenshot] wrote %llu frames (%llu failed)\n",
                      static_cast<unsigned long long>(sequence_->written()),
                      static_cast<unsigned long long>(sequence_->failed()));
