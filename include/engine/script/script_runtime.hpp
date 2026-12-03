@@ -44,10 +44,14 @@
 
 #include <entt/entity/entity.hpp>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/error.hpp"
 #include "engine/script/module_bind.hpp"
 #include "engine/scene/components.hpp"
 
+namespace engine::core {
+class SimClock;
+}
 namespace engine::physics {
 class PhysicsWorld;
 }
@@ -100,13 +104,66 @@ struct ScriptServices {
     std::filesystem::path project_root; // spawn_model paths are relative to it
     // Runtime-generated meshes (R23.2): the `geometry` table submits here.
     scene::DynamicMeshStore* dynamic_meshes = nullptr;
+    // The simulation clock a breakpoint or watch stop pauses (#331); without
+    // it stops are still recorded, but the game runs on.
+    core::SimClock* sim_clock = nullptr;
+};
+
+// ---- Breakpoints and watches (ROADMAP A14.2, #331) ---------------------------
+
+// A line breakpoint in a script file. `condition`, when set, is a Lua
+// expression over the locals at the line (and `self`), evaluated at the end
+// of the frame on copies of their values: true stops.
+struct ScriptBreakpoint {
+    std::uint32_t id = 0;
+    std::string   path; // relative to assets/scripts/, as script.list shows it
+    int           line = 0;
+    std::string   condition;
+    std::uint64_t hits = 0;    // times the line ran this session
+    std::string   last_error;  // the condition's last error, if any
+};
+
+// When a watch stops the game.
+enum class WatchBreak : std::uint8_t {
+    change, // its value differs from the previous frame's
+    truthy, // it is neither nil nor false
+    never,  // only reported
+};
+
+// A Lua expression over an instance's `self` (a copy), evaluated at the end
+// of every simulated frame.
+struct ScriptWatch {
+    std::uint32_t  id = 0;
+    std::string    expr;
+    entt::entity   entity = entt::null;
+    WatchBreak     mode = WatchBreak::change;
+    nlohmann::json value;        // the last value (null before the first frame)
+    bool           evaluated = false;
+    std::string    error;        // the last evaluation's error, if any
+};
+
+// Why and where the game stopped: the stack (innermost frame first, each
+// with its locals) at a breakpoint's line, or the watch that changed.
+struct ScriptStop {
+    std::uint64_t  id = 0;       // increasing per runtime
+    std::string    reason;       // "breakpoint" or "watch"
+    std::uint32_t  source = 0;   // the breakpoint's or watch's id
+    entt::entity   entity = entt::null;
+    std::string    path;         // breakpoint: the script and line
+    int            line = 0;
+    nlohmann::json stack = nlohmann::json::array(); // [{function, path, line, locals}]
+    nlohmann::json watches = nlohmann::json::array(); // every watch's value at the stop
+    std::uint64_t  frame = 0;    // the simulated frame (SimClock sim_frames) it happened in
 };
 
 class ScriptRuntime {
 public:
     struct Options {
-        std::filesystem::path scripts_root; // absolute path of assets/scripts/
-        ScriptLimits          limits;
+        // The scripts folder every script is read from, confined to it:
+        // script::project_scripts(<absolute project root>) in the engine
+        // (assets/scripts/, reached without following links; #434).
+        core::ConfinedRoot    scripts{};
+        ScriptLimits          limits{};
         bool                  watch = false; // hot reload through a FileWatcher
         // Native Lua modules (G17.1): require("<name>") in every session.
         std::vector<LuaModuleDesc> modules{};
@@ -189,6 +246,32 @@ public:
     [[nodiscard]] std::expected<EvalResult, core::Error>
     eval(std::string_view code, std::optional<entt::entity> entity, std::uint64_t instructions);
 
+    // Breakpoints and watches (#331), docs/scripting.md "Breakpoints and
+    // watches". They outlive sessions (set them before Play). A line hit is
+    // recorded from inside the callback, with no script code run and nothing
+    // allocated in Lua; conditions and watches run at the end of update(), in
+    // an environment holding copies of the values and the pure libraries
+    // (math, string, table, utf8) only, so they cannot change the game. The
+    // first stop of a frame pauses services.sim_clock: the frame finishes and
+    // the simulation holds before the next one (deterministic), and a
+    // script_stopped event is noted. The stop stays current until the clock
+    // runs another frame.
+    [[nodiscard]] std::expected<ScriptBreakpoint, core::Error>
+    add_breakpoint(std::string_view path, int line, std::string_view condition);
+    bool remove_breakpoint(std::uint32_t id);
+    void clear_breakpoints();
+    [[nodiscard]] const std::vector<ScriptBreakpoint>& breakpoints() const;
+    [[nodiscard]] std::expected<ScriptWatch, core::Error>
+    add_watch(std::string_view expr, entt::entity entity, WatchBreak mode);
+    bool remove_watch(std::uint32_t id);
+    void clear_watches();
+    [[nodiscard]] const std::vector<ScriptWatch>& watches() const;
+    // The current stop, if the game is held at one.
+    [[nodiscard]] const std::optional<ScriptStop>& stopped() const;
+    // Forgets the current stop (script.continue / script.step resume the
+    // clock themselves).
+    void clear_stop();
+
     // ---- Files ----------------------------------------------------------------
     // Polls the file watcher (when on) and reloads changed scripts.
     void poll_changes();
@@ -205,7 +288,8 @@ public:
     [[nodiscard]] std::expected<std::vector<scene::ScriptProperty>, core::Error>
     declared_properties(std::string_view path);
 
-    [[nodiscard]] const std::filesystem::path& scripts_root() const;
+    // The scripts folder (for listings; reads go through options.scripts).
+    [[nodiscard]] std::filesystem::path scripts_root() const;
 
 private:
     struct Impl;

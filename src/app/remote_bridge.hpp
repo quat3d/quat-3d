@@ -152,14 +152,17 @@ struct RemoteBridgeTargets {
     const engine::terrain::Heightmap* terrain_heightmap = nullptr;
     const glm::vec3*                  terrain_anchor = nullptr;
     engine::nav::NavMesh*             navmesh = nullptr;
+    // The debug overlay toggles (#277): debug.overlays reads and writes them.
+    engine::scene::DebugOverlays* debug_overlays = nullptr;
 
     // Physics worlds the debug and physics.* methods use: the demo modes' world
     // and the editor's play-mode world (whichever is engaged).
     std::optional<engine::physics::PhysicsWorld>* demo_physics = nullptr;
     std::optional<engine::physics::PhysicsWorld>* play_physics = nullptr;
 
-    // Loop-cached entity dropped when a scene file replaces the scene.
-    entt::entity* spin_entity = nullptr;
+    // A loaded scene file replaced the scene: drops what belonged to the old
+    // one (WorldRuntime::on_scene_replaced, #503).
+    std::function<void(const char* why)> scene_replaced;
 
     // The renderer's settings (render.settings.*, environment.* clouds,
     // scene files).
@@ -188,6 +191,9 @@ struct RemoteBridgeTargets {
     // whether the view renders through the scene's active camera right now.
     bool*                  game_camera_view = nullptr;
     std::function<bool()> viewing_game_camera;
+    // Mouse capture (input.mouse, #305): the fly look's, and its release.
+    std::function<bool()> mouse_captured;
+    std::function<void()> release_mouse;
     // Gameplay scripts (G7): script.* statuses and reloads (may be null).
     engine::script::ScriptRuntime* scripts = nullptr;
     // The lighting environment's HDRI (R21): environment.* and scene files
@@ -258,6 +264,9 @@ public:
     // screenshot needs this frame rendered from (issue #41), or nullopt for
     // the viewport camera. The viewport camera is not modified.
     [[nodiscard]] std::optional<engine::remote::CameraPose> screenshot_view();
+    // After screenshot_view(): the debug overlays the frame's screenshot
+    // asked for (#277), or nullopt for the current toggles.
+    [[nodiscard]] std::optional<engine::scene::DebugOverlays> screenshot_overlays() const;
 
     // Instantiates a glTF/GLB file into the scene (blocking upload), as
     // asset.spawn_model does; gameplay scripts reuse it.

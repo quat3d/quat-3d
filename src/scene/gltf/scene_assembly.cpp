@@ -28,6 +28,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
 
+#include "engine/core/log.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/animation/clip.hpp"
 #include "engine/animation/skeleton.hpp"
@@ -88,7 +89,7 @@ assemble_scene(const fastgltf::Asset& a, const std::string& key_prefix,
     // Textures: decode + upload each image once, cached by "<path>#img<i>".
     // CPU decode / KTX2 transcode runs on worker threads inside
     // extract_textures; only the uploads below touch the device.
-    auto tex_datas = extract_textures(a, transfer.texture_caps);
+    auto tex_datas = extract_textures(a, transfer.texture_caps, {}, extras);
     if (!tex_datas) return std::unexpected(tex_datas.error());
     std::vector<asset::AssetHandle<asset::TextureAsset>> tex_handles(a.images.size());
     for (std::size_t i = 0; i < a.images.size(); ++i) {
@@ -172,6 +173,12 @@ GltfLoader::instantiate(const std::filesystem::path& file, const std::string& ke
                         const std::filesystem::path& uri_root, rhi::GpuAllocator& allocator,
                         const rhi::TransferContext& transfer, asset::AssetManager& assets,
                         Scene& scene) {
+    // A file overwritten since it was last instantiated: its cached meshes,
+    // textures and clips are forgotten so this load shows it as it is now.
+    if (const std::size_t n = assets.refresh_source(key, file); n > 0) {
+        core::log(core::LogLevel::info, "gltf", "{} changed on disk: reloaded ({} cached assets dropped)",
+                  core::path_to_utf8(file), n);
+    }
     auto data = read_gltf_file(file, uri_root);
     if (!data) return std::unexpected(data.error());
     GltfExtras extras;

@@ -16,6 +16,7 @@
 // frame's dt, so the time constant is the configured one and consecutive
 // frames never alternate between two independently adapting values.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -158,6 +159,8 @@ private:
     rhi::DescriptorBufferFunctions db_fns_{};
     rhi::DescriptorSetLayout       histogram_layout_; // sampled image, storage buffer
     rhi::DescriptorSetLayout       average_layout_;   // storage buffer, storage buffer
+    std::array<std::uint32_t, 2>   histogram_slots_{}; // reflected bindings (exposure_pass.cpp)
+    std::array<std::uint32_t, 2>   average_slots_{};
     rhi::ManagedPipeline           histogram_pipeline_;
     rhi::ManagedPipeline           average_pipeline_;
 

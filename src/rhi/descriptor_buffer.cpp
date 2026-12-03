@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "engine/rhi/device.hpp"
+#include "set_layout_registry.hpp"
 
 namespace engine::rhi {
 
@@ -91,6 +92,9 @@ DescriptorSetLayout::create(const Device& device, const DescriptorBufferFunction
         r != VK_SUCCESS) {
         return fail("vkCreateDescriptorSetLayout (descriptor buffer) failed");
     }
+    out.bindings_.assign(bindings.begin(), bindings.end());
+    out.registry_ = device.set_layout_registry();
+    if (out.registry_) out.registry_->add(out.layout_, out.bindings_);
 
     if (classic) {
         // No driver layout-size/offset queries on this backend; record the pool
@@ -125,8 +129,11 @@ VkDeviceSize DescriptorSetLayout::binding_offset(std::uint32_t binding) const {
 
 void DescriptorSetLayout::destroy() noexcept {
     if (layout_ != VK_NULL_HANDLE && device_ != VK_NULL_HANDLE) {
+        if (registry_) registry_->remove(layout_);
         vkDestroyDescriptorSetLayout(device_, layout_, nullptr);
     }
+    registry_.reset();
+    bindings_.clear();
     device_ = VK_NULL_HANDLE;
     layout_ = VK_NULL_HANDLE;
     size_ = 0;
@@ -150,6 +157,8 @@ DescriptorSetLayout& DescriptorSetLayout::operator=(DescriptorSetLayout&& other)
         offsets_    = std::move(other.offsets_);
         classic_    = std::exchange(other.classic_, false);
         pool_sizes_ = std::move(other.pool_sizes_);
+        bindings_   = std::move(other.bindings_);
+        registry_   = std::move(other.registry_);
     }
     return *this;
 }

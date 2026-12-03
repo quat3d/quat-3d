@@ -10,7 +10,7 @@ use super::QuatServer;
 use super::results::{error_result, invalid_input, to_params};
 use crate::params::{
     AssetListParams, CameraFrameParams, CameraSetParams, EnvironmentSetParams, GroundHeightParams,
-    PlaceOnGroundParams, ScreenshotParams, SpawnModelParams,
+    PlaceOnGroundParams, ReloadModelParams, ScreenshotParams, SpawnModelParams,
 };
 
 /// Most `world_ground_height` points one call may carry (contract limit).
@@ -172,6 +172,12 @@ impl QuatServer {
         self.run_long("asset.spawn_model", Some(to_params(&params.0)))
             .await
     }
+
+    #[doc = include_str!("../../content/tools/asset_reload.md")]
+    #[tool]
+    async fn asset_reload(&self, params: Parameters<ReloadModelParams>) -> CallToolResult {
+        self.run("asset.reload", Some(to_params(&params.0))).await
+    }
 }
 
 // ---- policy (annotations, icons, outputs, confirmation: super::policy) ----
@@ -198,6 +204,7 @@ pub(super) const POLICIES: &[Policy] = &[
     read("screenshot", "Screenshot", Camera),
     read("asset_list", "List assets", Asset).large(),
     read("asset_list_models", "List models", Asset),
+    write("asset_reload", "Reload model from disk", Asset, true),
     write("asset_spawn_model", "Spawn model", Asset, false)
         .link(Link::Entity),
 ];

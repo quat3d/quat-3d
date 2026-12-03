@@ -13,6 +13,7 @@
 #include "engine/rhi/graphics_pipeline.hpp"
 #include "engine/rhi/pipeline_cache.hpp"
 #include "engine/terrain/cdlod.hpp"
+#include "gi_binding.hpp"
 #include "media_binding.hpp"
 
 namespace engine::renderer {
@@ -20,7 +21,6 @@ namespace engine::renderer {
 namespace {
 
 constexpr VkShaderStageFlags k_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-constexpr detail::MediaSlots k_media_slots{12, 13, 14, 15, 16};
 constexpr std::uint32_t k_max_patches = 16384;
 constexpr float k_prefilter_max_lod = 4.0F; // ibl_pass.hpp: prefiltered mip count - 1
 
@@ -28,27 +28,38 @@ constexpr float k_prefilter_max_lod = 4.0F; // ibl_pass.hpp: prefiltered mip cou
     return std::unexpected(core::Error{"ocean surface: " + std::move(what)});
 }
 
-[[nodiscard]] std::array<rhi::DescriptorBinding, 17> bindings() {
-    return {{
-        {0, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, k_stages},
-        {0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, k_stages},
-        {0, 2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-        {0, 3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-        {0, 4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-        {0, 5, VK_DESCRIPTOR_TYPE_SAMPLER, 1, k_stages},
-        {0, 6, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-        {0, 7, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-        {0, 8, VK_DESCRIPTOR_TYPE_SAMPLER, 1, k_stages},
-        {0, 9, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-        {0, 10, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-        {0, 11, VK_DESCRIPTOR_TYPE_SAMPLER, 1, k_stages},
-        {0, 12, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, k_stages},
-        {0, 13, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-        {0, 14, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-        {0, 15, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-        {0, 16, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, k_stages},
-    }};
-}
+// The resources ocean_surface.slang declares, bound by name (slots from its
+// reflection); `Slot` indexes slots_.
+enum Slot : std::size_t {
+    s_frame, s_patches, s_displacement, s_derivatives, s_turbulence, s_ocean_sampler,
+    s_scene_color, s_scene_depth, s_screen_sampler, s_irradiance, s_prefiltered, s_ibl_sampler,
+    s_media, s_media_ap, s_media_fog, s_media_transmittance, s_media_irradiance,
+    s_gi_volume, s_gi_irradiance, s_gi_visibility, s_gi_probe_data, s_count
+};
+constexpr std::array<rhi::BindingRequest, s_count> k_resources{{
+    {"g_frame", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_patches", VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    {"g_displacement", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_derivatives", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_turbulence", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_ocean_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_scene_color", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_scene_depth", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_screen_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_prefiltered", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_ibl_sampler", VK_DESCRIPTOR_TYPE_SAMPLER},
+    {"g_media", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_media_ap", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_media_fog", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_media_transmittance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_media_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    // The radiance cache (R15.2): constants, irradiance, visibility, probe data.
+    {"g_gi_volume", VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+    {"g_gi_irradiance", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_visibility", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+    {"g_gi_probe_data", VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE},
+}};
 
 std::vector<std::uint16_t> patch_indices() {
     const std::uint32_t q = k_ocean_patch_quads;
@@ -110,17 +121,22 @@ OceanSurfacePass::create(const rhi::Device& device, rhi::GpuAllocator& allocator
     auto media = detail::MediaBinding::create(device, allocator);
     if (!media) return std::unexpected(media.error());
     out.media_ = std::move(*media);
+    auto gi = detail::GiBinding::create(device, allocator);
+    if (!gi) return std::unexpected(gi.error());
+    out.gi_ = std::move(*gi);
 
-    const auto b = bindings();
-    auto layout = rhi::DescriptorSetLayout::create(device, *out.db_fns_, b);
+    auto shader = cache.load(cooked_shader_dir + "/ocean_surface.spv");
+    if (!shader) return std::unexpected(shader.error());
+    auto b = rhi::reflected_bindings((*shader)->reflection, k_resources, k_stages);
+    if (!b) return fail(b.error().message);
+    static_assert(std::tuple_size_v<decltype(out.slots_)> == s_count);
+    for (std::size_t i = 0; i < s_count; ++i) out.slots_[i] = (*b)[i].binding;
+    auto layout = rhi::DescriptorSetLayout::create(device, *out.db_fns_, *b);
     if (!layout) return std::unexpected(layout.error());
     out.layout_ = std::make_unique<rhi::DescriptorSetLayout>(std::move(*layout));
     auto set = rhi::DescriptorBuffer::create(device, allocator, *out.db_fns_, *out.layout_);
     if (!set) return std::unexpected(set.error());
     out.set_ = std::move(*set);
-
-    auto shader = cache.load(cooked_shader_dir + "/ocean_surface.spv");
-    if (!shader) return std::unexpected(shader.error());
     const std::array<VkFormat, 2> color_formats{hdr_color_format, velocity_format};
     const VkDescriptorSetLayout set_layout = out.layout_->handle();
     rhi::GraphicsPipeline::CreateInfo info{};
@@ -270,19 +286,25 @@ std::expected<void, core::Error> OceanSurfacePass::add_to_graph(rhi::RenderGraph
     if (!mf) return std::unexpected(mf.error());
     const detail::MediaBinding::Frame media_frame = *mf;
     const IblViewSet ibl = in.ibl.valid() ? in.ibl : fallback_ibl_.views();
-    set_.write_uniform_buffer(0, rhi::buffer_device_address(device_->handle(), frame_), sizeof(f));
-    set_.write_storage_buffer(1, rhi::buffer_device_address(device_->handle(), patches_), patches_.size());
-    set_.write_sampled_image(2, sim.displacement_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    set_.write_sampled_image(3, sim.derivatives_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    set_.write_sampled_image(4, sim.turbulence_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    set_.write_sampler(5, ocean_sampler_.handle());
-    set_.write_sampled_image(6, scene_color_view_.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    set_.write_sampled_image(7, scene_depth_view_.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    set_.write_sampler(8, screen_sampler_.handle());
-    set_.write_sampled_image(9, ibl.irradiance, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    set_.write_sampled_image(10, ibl.prefiltered, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    set_.write_sampler(11, ibl.sampler);
-    media_->write_static(set_, k_media_slots, media_frame);
+    const auto& sl = slots_;
+    const VkDevice dev = device_->handle();
+    constexpr VkImageLayout ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    set_.write_uniform_buffer(sl[s_frame], rhi::buffer_device_address(dev, frame_), sizeof(f));
+    set_.write_storage_buffer(sl[s_patches], rhi::buffer_device_address(dev, patches_),
+                              patches_.size());
+    set_.write_sampled_image(sl[s_displacement], sim.displacement_view, ro);
+    set_.write_sampled_image(sl[s_derivatives], sim.derivatives_view, ro);
+    set_.write_sampled_image(sl[s_turbulence], sim.turbulence_view, ro);
+    set_.write_sampler(sl[s_ocean_sampler], ocean_sampler_.handle());
+    set_.write_sampled_image(sl[s_scene_color], scene_color_view_.handle(), ro);
+    set_.write_sampled_image(sl[s_scene_depth], scene_depth_view_.handle(), ro);
+    set_.write_sampler(sl[s_screen_sampler], screen_sampler_.handle());
+    set_.write_sampled_image(sl[s_irradiance], ibl.irradiance, ro);
+    set_.write_sampled_image(sl[s_prefiltered], ibl.prefiltered, ro);
+    set_.write_sampler(sl[s_ibl_sampler], ibl.sampler);
+    const detail::MediaSlots media_slots{sl[s_media], sl[s_media_ap], sl[s_media_fog],
+                                         sl[s_media_transmittance], sl[s_media_irradiance]};
+    media_->write_static(set_, media_slots, media_frame);
 
     auto pass = graph.add_pass("ocean_surface", rhi::PassType::graphics);
     pass.writes(hdr, rhi::ResourceUsage::color_attachment)
@@ -294,9 +316,14 @@ std::expected<void, core::Error> OceanSurfacePass::add_to_graph(rhi::RenderGraph
         .reads(sim.derivatives, rhi::ResourceUsage::sampled)
         .reads(sim.turbulence, rhi::ResourceUsage::sampled);
     detail::MediaBinding::declare(pass, media_frame, rhi::ResourceUsage::sampled);
-    pass.execute([this, hdr, velocity, depth, extent, media_frame, count = patch_count_](rhi::PassContext& ctx) {
+    const detail::GiSlots gi_slots{sl[s_gi_volume], sl[s_gi_irradiance], sl[s_gi_visibility],
+                                   sl[s_gi_probe_data], detail::k_gi_unbound};
+    detail::GiBinding::declare(pass, in.gi, gi_slots, rhi::ResourceUsage::sampled);
+    pass.execute([this, hdr, velocity, depth, extent, media_frame, media_slots, gi_slots,
+                  gi = in.gi, count = patch_count_](rhi::PassContext& ctx) {
         const VkCommandBuffer cmd = ctx.cmd();
-        detail::MediaBinding::write_volumes(set_, k_media_slots, media_frame, ctx);
+        detail::MediaBinding::write_volumes(set_, media_slots, media_frame, ctx);
+        gi_->write(set_, gi_slots, gi, ctx);
         std::array<VkRenderingAttachmentInfo, 2> color{};
         for (std::size_t i = 0; i < color.size(); ++i) {
             color[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;

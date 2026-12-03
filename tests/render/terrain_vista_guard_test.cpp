@@ -14,7 +14,6 @@
 #include <vulkan/vulkan.h>
 
 #include "engine/renderer/terrain_gpu_tiles.hpp"
-#include "engine/rhi/driver_info.hpp"
 #include "engine/rhi/render_graph.hpp"
 #include "engine/terrain/generator.hpp"
 #include "engine/terrain/world_map.hpp"
@@ -83,19 +82,10 @@ TEST(GpuTerrainVistaGuard, ExactDeviceReleasesTheHeldGpuTiles) {
     std::future<t::Heightmap> f = src.generate(p, {});
     const t::Heightmap tile = wait(*g, src, f, [&] { src.tick(); });
     ASSERT_TRUE(tile.valid());
-    if (!src.gpu_vista_enabled()) {
-        // The guard found this device inexact: the user-visible contract
-        // still holds (the CPU reference's tile), the GPU path is not used.
-        EXPECT_EQ(tile.gpu_tile, 0U);
-        EXPECT_EQ(tile.heights, t::generate(p).heights);
-        ASSERT_EQ(rhi::query_driver_info(g->device.physical_device()).driver_id,
-                  VK_DRIVER_ID_MOLTENVK)
-            << "vista is exact on every device but MoltenVK (#448)";
-        GTEST_SKIP() << "the vista base differs from the CPU on MoltenVK (#448); the guard "
-                        "delivered the CPU tile";
-    }
+    // Vista is exact on every device CI runs, MoltenVK included since #448's
+    // scalar-lane gully filter: the guard must release the GPU tiles.
+    ASSERT_TRUE(src.gpu_vista_enabled()) << "the guard found this device's vista inexact";
     EXPECT_TRUE(Access::vista_verified(src));
-    EXPECT_TRUE(src.gpu_vista_enabled());
     EXPECT_NE(tile.gpu_tile, 0U) << "the held tile is delivered as the GPU's";
     EXPECT_TRUE(src.take_image(tile.gpu_tile).has_value());
 }
@@ -140,12 +130,7 @@ TEST(GpuTerrainVistaGuard, ANewShapeIsCheckedAgain) {
     EXPECT_TRUE(Access::vista_probing(src));
     const t::Heightmap first = wait(*g, src, f, [&] { src.tick(); });
     ASSERT_TRUE(first.valid());
-    if (!src.gpu_vista_enabled()) {
-        ASSERT_EQ(rhi::query_driver_info(g->device.physical_device()).driver_id,
-                  VK_DRIVER_ID_MOLTENVK)
-            << "vista is exact on every device but MoltenVK (#448)";
-        GTEST_SKIP() << "the vista base differs from the CPU on MoltenVK (#448)";
-    }
+    ASSERT_TRUE(src.gpu_vista_enabled()) << "the guard found this device's vista inexact";
     ASSERT_TRUE(Access::vista_verified(src));
 
     // The same shape elsewhere: no new probe.
@@ -184,7 +169,7 @@ TEST(GpuTerrainVistaGuard, AShapeRequestedDuringAProbeIsProbedToo) {
         ASSERT_OK(created);
         r::GpuTileSource& src = **created;
         t::TerrainParams p = vista_params({0, 0});
-        p.vista.gullies = 0.0F; // exact on every device we know, MoltenVK included (#448)
+        p.vista.gullies = 0.0F;
         t::TerrainParams q = p;
         q.world_tile = {1, 0};
         q.vista.gullies = 0.5F;
@@ -199,12 +184,8 @@ TEST(GpuTerrainVistaGuard, AShapeRequestedDuringAProbeIsProbedToo) {
         const t::Heightmap tile_p = wait(*g, src, fp, tick);
         ASSERT_TRUE(tile_q.valid());
         ASSERT_TRUE(tile_p.valid());
-        if (Access::vista_shapes_verified(src) == 0) {
-            ASSERT_EQ(rhi::query_driver_info(g->device.physical_device()).driver_id,
-                      VK_DRIVER_ID_MOLTENVK)
-                << "the gully-free vista base is exact on every device but MoltenVK";
-            GTEST_SKIP() << "the first shape's probe was inexact here (#448)";
-        }
+        ASSERT_NE(Access::vista_shapes_verified(src), 0U)
+            << "the first shape's probe was inexact on this device";
         EXPECT_EQ(tile_q.gpu_tile, 0U)
             << "a tile of a shape never probed exact went out as the GPU's";
         EXPECT_EQ(tile_q.heights, t::generate(q).heights);

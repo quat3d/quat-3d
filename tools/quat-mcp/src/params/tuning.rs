@@ -586,7 +586,7 @@ pub struct MaterialValues {
     /// Light let through thin surfaces lit from behind (leaves, grass), 0..1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffuse_transmission: Option<f64>,
-    /// Parallax relief depth in texture (UV) units, 0..0.25; 0 = off. Needs a height map (`textures` lists "height"); 0.01 on a texture tiled every 2 m is 2 cm deep.
+    /// Parallax relief depth in UV units, 0..0.25; 0 = off; needs a height map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_scale: Option<f64>,
     /// Height-map value lying on the surface, 0..1: 0 = the map's top (everything recessed), 1 = its bottom.

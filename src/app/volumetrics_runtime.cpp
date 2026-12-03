@@ -247,6 +247,7 @@ VolumetricsRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t 
         fi.cloud_shadow = in.cloud_shadow;
         fi.lights = in.lights;
         fi.irradiance = in.irradiance;
+        fi.gi = in.gi;
         fi.transmittance = comp.transmittance;
         fi.pre_exposure = in.pre_exposure;
         fi.previous_pre_exposure = in.previous_pre_exposure;

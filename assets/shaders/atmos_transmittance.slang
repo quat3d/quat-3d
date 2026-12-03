@@ -13,7 +13,7 @@ struct MediumPush {
 }
 [[vk::push_constant]] MediumPush pc;
 
-[[vk::binding(0)]] [format("rgba16f")] RWTexture2D<float4> g_out;
+[format("rgba16f")] RWTexture2D<float4> g_out;
 
 static const int STEPS = 40;
 

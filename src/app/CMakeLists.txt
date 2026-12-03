@@ -89,12 +89,14 @@ set(QUAT_APP_SOURCES
     game_boot.cpp
     game_startup.cpp
     input_sampler.cpp
+    present_mode.cpp
     module_methods.cpp
     pick_readback.cpp
     pick_requests.cpp
     remote_bridge.cpp
     run_game.cpp
     screenshot_capture.cpp
+    debug_overlays.cpp
     window_display.cpp
     window_icon.cpp
     asset_root.cpp)

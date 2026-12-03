@@ -1,5 +1,7 @@
 #include "engine/asset/material_asset.hpp"
 
+#include "engine/asset/material_parallax.hpp"
+
 #include <utility>
 
 namespace engine::asset {
@@ -47,6 +49,18 @@ derive_material(const MaterialAsset& base, const PbrMaterialParams& params,
         return std::unexpected(ok.error());
     }
     return derived;
+}
+
+// R28: declared in material_parallax.hpp, defined here beside the asset (the
+// parallax parameters' own file stays graphics-free).
+bool material_asks_for_relief(const MaterialAsset& material) {
+    return material.shader.empty() && material_has_relief(material.params);
+}
+
+bool material_draws_relief(const MaterialAsset& material) {
+    const AssetHandle<TextureAsset>& height = material.textures.height;
+    return material_asks_for_relief(material) && height.valid() && height.is_loaded() &&
+           height->valid();
 }
 
 } // namespace engine::asset

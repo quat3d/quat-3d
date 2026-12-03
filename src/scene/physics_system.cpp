@@ -467,4 +467,25 @@ bool update_height_field_body(physics::PhysicsWorld& world, std::uint32_t body,
     return world.update_height_field(body, x0, z0, w, h, block_samples, w);
 }
 
+void teleport_physics(entt::registry& registry, physics::PhysicsWorld& world, entt::entity e) {
+    const auto* t = registry.try_get<Transform>(e);
+    if (t == nullptr) return;
+    const glm::vec3 position(t->world[3]);
+    const glm::vec3 scale(glm::length(glm::vec3(t->world[0])), glm::length(glm::vec3(t->world[1])),
+                          glm::length(glm::vec3(t->world[2])));
+    glm::mat3 basis(t->world);
+    for (glm::length_t c = 0; c < 3; ++c) basis[c] = scale[c] > 1e-12F ? basis[c] / scale[c] : glm::vec3(0.0F);
+    const glm::quat rotation = glm::normalize(glm::quat_cast(basis));
+    if (const auto* rb = registry.try_get<RigidBody>(e);
+        rb != nullptr && rb->body != physics::PhysicsWorld::invalid_body) {
+        glm::vec3 offset(0.0F);
+        if (const auto* col = registry.try_get<Collider>(e)) offset = rotation * (scale * col->offset);
+        world.set_body_transform(rb->body, position + offset, rotation);
+    }
+    if (const auto* cc = registry.try_get<CharacterController>(e);
+        cc != nullptr && cc->character != physics::PhysicsWorld::invalid_body) {
+        world.character_set_position(cc->character, position);
+    }
+}
+
 } // namespace engine::scene

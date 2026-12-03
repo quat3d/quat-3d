@@ -14,11 +14,9 @@ class Scene;
 namespace engine::editor {
 
 // Draws the "Animation" window for the selected entity's Animator (timeline
-// scrubber, play/pause, loop, speed) and — when enabled — overlays the
-// skeleton's joint hierarchy over the viewport (`viewport_rect` = panel image
-// min/max in screen pixels, `view_proj` = the scene camera's matrix).
+// scrubber, play/pause, loop, speed) and the skeleton overlay toggle
+// (`overlays`, may be null; the renderer draws the bones, #277).
 void draw_animation_preview(scene::Scene& scene, entt::entity selected,
-                            const glm::mat4& view_proj, const float viewport_rect[4],
-                            AnimationPreviewState& state);
+                            AnimationPreviewState& state, scene::DebugOverlays* overlays);
 
 } // namespace engine::editor

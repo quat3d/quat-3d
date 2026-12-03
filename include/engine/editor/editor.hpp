@@ -48,6 +48,7 @@ struct RenderSettings;
 }
 namespace engine::scene {
 class Scene;
+struct DebugOverlays;
 }
 namespace engine::script {
 class ScriptRuntime;
@@ -72,18 +73,7 @@ struct ExportRequest {
 // Animation panel state owned by EditorLayer (editor state stays out of the
 // ECS).
 struct AnimationPreviewState {
-    bool  show_joints  = true;
     float resume_speed = 1.0F; // speed restored by the play button after pause
-};
-
-// Physics overlay state owned by EditorLayer. The overlay defaults ON so a
-// freshly added collider is immediately visible.
-struct PhysicsDebugState {
-    bool enabled      = true;
-    bool show_static  = true;
-    bool show_dynamic = true; // dynamic + kinematic bodies
-    bool show_sensors = true;
-    bool show_navmesh = true; // overlay the baked navmesh polygons (13.1)
 };
 
 // Toast severity for EditorLayer::notify.
@@ -176,13 +166,18 @@ struct EditorContext {
         bool      add_waypoint = false; // true = Shift (append), false = Ctrl (go)
     };
     std::optional<GroundClick>* ground_click = nullptr;
-    // In: polygon edges of the baked navmesh for the overlay (may be null).
+    // In: polygon edges of the baked navmesh (the Physics panel counts them;
+    // may be null).
     const std::vector<std::pair<glm::vec3, glm::vec3>>* nav_edges = nullptr;
+    // In/out: the debug overlay toggles (colliders, navmesh, joints, routes;
+    // #277). The renderer draws them over the viewport; the remote endpoint
+    // reads and writes the same state. May be null (no toggles shown).
+    scene::DebugOverlays* debug_overlays = nullptr;
     // In: the last navmesh bake / invalidation, shown in the Physics panel
     // (failed bakes must not go unnoticed; may be null).
     const std::string* nav_status = nullptr;
     // The scene camera's (unjittered) view-projection — used by panels that
-    // project world-space overlays into the viewport (joints, physics shapes)
+    // project world-space overlays into the viewport (patrol-route editing)
     // and to build picking rays. Carries the renderer's Vulkan Y flip.
     glm::mat4 view_proj{1.0F};
     // Separate view + projection for ImGuizmo, WITHOUT the Vulkan Y flip (the
@@ -283,6 +278,10 @@ public:
     // False: start from the default layout and never write the layout file
     // (QUAT_EDITOR_LAYOUT=default; headless captures, tests).
     void use_saved_layout(bool use);
+    // Deterministic captures (QUAT_EDITOR_CAPTURE=1): fixed fps / frame-time
+    // text, and the Assets panel lists the fixture project at `asset_root`
+    // (UTF-8) instead of the live tree. See src/editor/shell/capture_mode.hpp.
+    void set_capture_mode(const std::string& asset_root);
 
     // Frame flow: begin_frame() right after event processing, build_ui() once
     // the frame's numbers are known, end_frame() to obtain the draw data for

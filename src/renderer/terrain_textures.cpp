@@ -114,7 +114,7 @@ TerrainTextures::set_dir(const std::string& set) const {
     const std::filesystem::path root = project_root_.empty() ? std::filesystem::path(".") : project_root_;
     auto dir = core::confine_to_root(root, set);
     if (!dir) return fail("'" + set + "': " + dir.error().message);
-    switch (terrain::texture_set_state(*dir)) {
+    switch (terrain::texture_set_state(core::ConfinedRoot{root, set})) {
         case terrain::TextureSetState::missing:
             return fail("no folder '" + set + "' in the project");
         case terrain::TextureSetState::uncooked:

@@ -7,10 +7,13 @@ add_library(engine_rhi STATIC
     driver_info.cpp
     queue_selection.cpp
     swapchain.cpp
+    offscreen_present_target.cpp
     gpu_allocator.cpp
     image_upload.cpp
     vma_impl.cpp
     shader_reflection.cpp
+    spirv_interface.cpp
+    pipeline_layout_check.cpp
     pipeline_cache.cpp
     pipeline_cache_store.cpp
     pipeline_cache_envelope.cpp

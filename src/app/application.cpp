@@ -25,6 +25,7 @@
 #include "app/device_loss.hpp"
 #include "app/follow_rigs.hpp"
 #include "app/net_status.hpp"
+#include "app/present_mode.hpp"
 #include "app/window_display.hpp"
 #include "app/window_icon.hpp"
 #include "engine/core/event_ring.hpp"
@@ -105,7 +106,8 @@ Application::~Application() {
         vkDeviceWaitIdle(device_.handle());
         world_.shutdown(); // waits for a running terrain job, frees its upload pool
         renderer_.destroy_frame_sync();
-        swapchain_ = engine::rhi::Swapchain{}; // destroy swapchain before surface
+        window_swapchain_ = nullptr;
+        present_target_.reset(); // destroy the swapchain before the surface
     }
 }
 
@@ -154,8 +156,16 @@ bool Application::init_platform() {
     if (!SDL_SetAppMetadata(config_.window_title.c_str(), nullptr, config_.app_id.c_str())) {
         std::fprintf(stderr, "[warn] SDL_SetAppMetadata failed: %s\n", SDL_GetError());
     }
+    const PresentMode mode = config_.headless ? PresentMode::headless : PresentMode::window;
+    if (const char* driver = sdl_video_driver(mode); driver != nullptr) {
+        // Headless (S11.3): SDL's offscreen driver gives a window with a size
+        // and events but no display; nothing presents to it. Over any
+        // SDL_VIDEO_DRIVER in the environment: headless never opens a display.
+        SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, driver, SDL_HINT_OVERRIDE);
+    }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
-        SDL_Log("SDL_Init failed: %s", SDL_GetError());
+        SDL_Log("SDL_Init failed (%s present mode): %s", present_mode_name(mode),
+                SDL_GetError());
         return false;
     }
     platform_.sdl_initialized = true;
@@ -165,9 +175,11 @@ bool Application::init_platform() {
     // the window's point size x its pixel density); without it the OS
     // renders the window at 1x and upscales it, blurring the scene and the
     // UI. On Windows and X11 windows are already sized in pixels.
-    SDL_WindowFlags flags =
-        SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (config_.fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    // Headless renders at the requested size: no Vulkan surface, and no
+    // fullscreen (the offscreen driver's display size is arbitrary).
+    if (mode == PresentMode::window) flags |= SDL_WINDOW_VULKAN;
+    if (config_.fullscreen && mode == PresentMode::window) flags |= SDL_WINDOW_FULLSCREEN;
     platform_.window = SDL_CreateWindow(config_.window_title.c_str(), config_.window_width,
                                         config_.window_height, flags);
     if (platform_.window == nullptr) {
@@ -188,30 +200,34 @@ bool Application::init_platform() {
         }
     }
 
-    Uint32 sdl_ext_count = 0;
-    const char* const* sdl_extensions = SDL_Vulkan_GetInstanceExtensions(&sdl_ext_count);
-    if (sdl_extensions == nullptr) {
-        SDL_Log("SDL_Vulkan_GetInstanceExtensions failed: %s", SDL_GetError());
-        return false;
-    }
-
-    // The window surface is created between the instance and the physical
-    // device choice, so only a GPU that can present to this window is picked.
-    SDL_Window* window = platform_.window;
-    auto device_result = engine::rhi::Device::create({
-        .instance_extensions = {sdl_extensions, sdl_ext_count},
+    // Headless: a surface-less device (any GPU that draws), as the GPU
+    // tests use. Windowed: the surface is created between the instance and
+    // the physical device choice, so only a GPU that can present to this
+    // window is picked.
+    engine::rhi::Device::CreateInfo device_info{
         .enable_validation = k_enable_validation,
         .application_name = config_.window_title.c_str(),
-        .create_surface = [window](VkInstance instance)
-            -> std::expected<VkSurfaceKHR, engine::core::Error> {
+    };
+    if (mode == PresentMode::window) {
+        Uint32 sdl_ext_count = 0;
+        const char* const* sdl_extensions = SDL_Vulkan_GetInstanceExtensions(&sdl_ext_count);
+        if (sdl_extensions == nullptr) {
+            SDL_Log("SDL_Vulkan_GetInstanceExtensions failed: %s", SDL_GetError());
+            return false;
+        }
+        device_info.instance_extensions = {sdl_extensions, sdl_ext_count};
+        SDL_Window* window = platform_.window;
+        device_info.create_surface =
+            [window](VkInstance instance) -> std::expected<VkSurfaceKHR, engine::core::Error> {
             VkSurfaceKHR surface = VK_NULL_HANDLE;
             if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) {
                 return std::unexpected(engine::core::Error{
                     std::string("SDL_Vulkan_CreateSurface failed: ") + SDL_GetError()});
             }
             return surface;
-        },
-    });
+        };
+    }
+    auto device_result = engine::rhi::Device::create(device_info);
     if (!device_result) {
         std::fprintf(stderr, "[fatal] device creation failed: %s\n",
                      device_result.error().message.c_str());
@@ -230,17 +246,18 @@ bool Application::init_platform() {
     // QUAT_NO_MUTABLE_SWAPCHAIN=1: behave as a driver without
     // VK_KHR_swapchain_mutable_format, so the editor UI takes its
     // copy-composite fallback (checking it on a machine that has the extension).
-    if (std::getenv("QUAT_NO_MUTABLE_SWAPCHAIN") != nullptr) {
-        device_.simulate_missing_swapchain_mutable_format(true);
-    }
-    auto swapchain_result = engine::rhi::Swapchain::create(
-        device_, device_.surface(), window_pixel_extent(platform_.window));
-    if (!swapchain_result) {
-        std::fprintf(stderr, "[fatal] swapchain creation failed: %s\n",
-                     swapchain_result.error().message.c_str());
+    const bool no_mutable = std::getenv("QUAT_NO_MUTABLE_SWAPCHAIN") != nullptr;
+    if (no_mutable) device_.simulate_missing_swapchain_mutable_format(true);
+    auto targets = create_present_targets(mode, device_, allocator_,
+                                          window_pixel_extent(platform_.window),
+                                          k_frames_in_flight, !no_mutable);
+    if (!targets) {
+        std::fprintf(stderr, "[fatal] %s present target creation failed: %s\n",
+                     present_mode_name(mode), targets.error().message.c_str());
         return false;
     }
-    swapchain_ = std::move(*swapchain_result);
+    present_target_ = std::move(targets->target);
+    window_swapchain_ = targets->window_swapchain;
     {
         // One line that tells a HiDPI problem apart from a rendering one: the
         // window's size in points, its density, and the swapchain in pixels
@@ -248,7 +265,7 @@ bool Application::init_platform() {
         int pw = 0;
         int ph = 0;
         (void)SDL_GetWindowSize(platform_.window, &pw, &ph);
-        const VkExtent2D e = swapchain_.extent();
+        const VkExtent2D e = present_target_->extent();
         std::fprintf(stderr,
                      "[app] swapchain %ux%u px for a %dx%d window (pixel density %.2f, "
                      "display scale %.2f)\n",
@@ -314,7 +331,7 @@ bool Application::init_subsystems() {
 
     // Per-frame-in-flight deferred chains + shared temporal state.
     const bool frames_ok = renderer_.create_passes(device_, allocator_, pipeline_cache_,
-                                                   setup_transfer, shader_dir_, swapchain_,
+                                                   setup_transfer, shader_dir_, *present_target_,
                                                    with_ui);
 
     // QUAT_GLTF=<path> instantiates a real glTF scene graph; otherwise a
@@ -381,7 +398,13 @@ bool Application::init_subsystems() {
     }
     renderer_.set_screenshot_path(config_.screenshot_path);
     // VK_ERROR_SURFACE_LOST_KHR: a new surface from the same window (#234).
-    renderer_.set_surface_recreate([this] { return device_.recreate_surface(); });
+    // Headless has no surface to lose.
+    if (window_swapchain_ != nullptr) {
+        renderer_.set_window_surface([this] { return device_.recreate_surface(); },
+                                     [this](VkSurfaceKHR surface) {
+                                         window_swapchain_->set_surface(surface);
+                                     });
+    }
     display_watch_.reset(query_window_display(platform_.window));
     renderer_.set_settle_exposure(config_.settle_exposure);
 
@@ -397,6 +420,7 @@ bool Application::init_subsystems() {
                   .world = &world_,
                   .camera = &camera_,
                   .play_mode = &play_mode_,
+                  .debug_overlays = &debug_overlays_.overlays(),
                   .shader_reload = shader_reload_.get(),
                   .render_settings = &renderer_.render_settings(),
                   .reset_temporal = [this] { renderer_.reset_temporal(); },
@@ -407,6 +431,15 @@ bool Application::init_subsystems() {
                   .remote = &*remote_,
                   .game = config_.game ? &*config_.game : nullptr,
                   .build_job = &build_job_});
+    // The editor shows colliders, the navmesh and patrol routes by default,
+    // as it did before they moved to the renderer (#277); a game without the
+    // editor UI starts with every overlay off.
+    if (editor_.active()) {
+        engine::scene::DebugOverlays& overlays = debug_overlays_.overlays();
+        overlays.colliders = true;
+        overlays.navmesh = true;
+        overlays.routes = true;
+    }
 #endif
     world_.start_network(scene_); // last: see WorldRuntime::start_network
     return true;
@@ -428,6 +461,8 @@ void Application::init_scripts() {
     services.spawn_model = [this](const std::filesystem::path& absolute) {
         return remote_->spawn_model(absolute);
     };
+    // Script breakpoints and watches (#331) stop the game by pausing it.
+    services.sim_clock = &remote_->sim_clock();
     world_.init_scripts(project_root(), std::move(services));
     // Start in Play (the transition runs on the first frame) for QUAT_PLAY=1
     // and, without the editor, for a QUAT_SCENE game. The showcase, glTF and
@@ -486,6 +521,17 @@ void Application::connect_remote() {
     remote_targets.material_overrides = &renderer_.material_overrides();
     remote_targets.dynamic_meshes = &renderer_.dynamic_meshes();
     remote_targets.reset_temporal = [this] { renderer_.reset_temporal(); };
+    remote_targets.mouse_captured = [this] { return camera_.looking(); };
+    remote_targets.release_mouse = [this] { // as the right button's release does (#235)
+        if (!camera_.looking()) return;
+        const auto anchor = camera_.look_anchor();
+        camera_.end_look(platform_.window, true);
+#ifdef ENGINE_EDITOR
+        editor_.set_mouse_look(false, anchor[0], anchor[1]);
+#else
+        (void)anchor;
+#endif
+    };
     remote_targets.input = &input_runtime_;
     remote_targets.viewing_game_camera = [this] {
 #ifdef ENGINE_EDITOR
@@ -528,6 +574,7 @@ void Application::connect_remote() {
     remote_targets.allow_endpoint = config_.remote_allowed;
     remote_targets.game = config_.game ? &*config_.game : nullptr;
     remote_targets.build_job = &build_job_;
+    remote_targets.debug_overlays = &debug_overlays_.overlays(); // debug.overlays (#277)
     remote_.emplace(std::move(remote_targets), k_frames_in_flight);
 }
 
@@ -707,9 +754,13 @@ bool Application::run_frame() {
     // #41); terrain streaming, audio and the editor UI stay with the user's view.
 #if defined(QUAT_SHIPPING)
     const engine::scene::CameraMatrices& view = cam; // no remote screenshots
+    const std::optional<engine::scene::DebugOverlays> shot_overlays;
 #else
     const std::optional<engine::remote::CameraPose> shot = remote_->screenshot_view();
     const engine::scene::CameraMatrices view = shot ? shot_view(*shot, aspect) : cam;
+    // A screenshot that names its overlays draws those this frame (#277).
+    const std::optional<engine::scene::DebugOverlays> shot_overlays =
+        remote_->screenshot_overlays();
 #endif
     // A camera cut (a remote teleport, or a screenshot's own camera and the
     // frame returning from it): the temporal history restarts instead of
@@ -741,6 +792,8 @@ bool Application::run_frame() {
     // rendered from a screenshot's own camera.
     if (!shot) frame_inputs.pick = remote_->pick_query();
 #endif
+    frame_inputs.debug_lines =
+        debug_overlays_.collect(scene_.registry(), &world_.navmesh().mesh, shot_overlays);
     frame_inputs.grass = world_.grass();
     frame_inputs.particles = world_.particles();
     if (PrecipitationRuntime* precipitation = world_.precipitation()) {

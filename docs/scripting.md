@@ -125,7 +125,40 @@ over the remote endpoint (ROADMAP A10.3, issue #327; quat-mcp
   `self` is bound when an entity is given, and `print` is captured into the
   reply.
 
-### Threat model
+### Breakpoints and watches
+
+Issue #331; quat-mcp `script_break`, `script_watch`, `script_debug`
+([remote-control.md](remote-control.md#breakpoints-and-watches-331)).
+
+- **Breakpoints** name a file and line (and optionally a condition). While
+  any exist, the VM's line hook is installed (it costs every script line,
+  so it is removed with the last breakpoint). When a breakpoint's line runs,
+  the hook records the call stack with each frame's locals, read raw (no
+  metamethod runs, nothing is allocated in Lua). At most 64 hits per frame
+  are kept, and an unconditional breakpoint keeps only its first.
+- **The stop:** a callback cannot be suspended mid-frame (it runs inside a
+  protected call in the frame loop), so it runs to its end. At the end of
+  the update the first recorded hit whose condition holds becomes the stop:
+  the simulation clock pauses, so the frame finishes and the game holds
+  before the next one. A frame the loop splits into simulation slices
+  (a long or time-scaled frame) holds after the stop too: no script runs
+  in its later slices. Continuing (`debug.resume`) or stepping
+  (`debug.step`) resumes exactly where the game was.
+- **Paths:** a breakpoint's file is read through the confined walk
+  (`core::read_confined` below `assets/scripts/`), so `..`, absolute paths
+  and symlinks leading out of the folder are refused.
+- **Watches** are expressions over a running script's `self`, evaluated
+  once per simulated frame after the callbacks. `change` stops when the
+  value differs from the previous frame's, `true` while it holds, `never`
+  only records it.
+- **Conditions and watches cannot change the game.** They compile as text
+  (`return (<expr>)`), run in an environment over the pure libraries only
+  (`string`, `table`, `math`, `utf8` and the side-effect-free base
+  functions: no engine API, `require` or `print`), on copies of the values
+  (locals two levels deep, `self` three), and under a 100,000-instruction
+  budget. An error is recorded on the breakpoint or watch and never stops
+  the game.
+
 
 Who can reach these calls:
 
@@ -528,7 +561,8 @@ clipped at the waves every physics tick (R16.2).
 | `ocean.get()` | The ocean's fields plus `in_scene`, `sea_level`, `time_s`, `effective_wind_speed`, `significant_height_m`, `peak_period_s`. |
 | `ocean.set{...}` | Merge ocean fields (creating the ocean if needed), e.g. `{wind_from_weather = false, wind_speed = 15, sea_level = -1}`. Bad fields raise an error and change nothing. Returns `ocean.get()`. |
 | `ocean.height(x, z)` | The water surface's world y there, from the CPU wave model buoyancy uses. |
-| `ocean.buoyancy(entity)` | What the water did to the entity's `buoyancy` body at the last physics tick (R16.2): `simulated`, `submerged_fraction`, `submerged_volume_m3`, `wetted_area_m2`, `centre_of_buoyancy`, `force`, `torque`, `hydrostatic_force`, `drag_force`, `hull`. Raises an error without a `buoyancy` component. |
+| `ocean.velocity(x, z)` | The water's orbital velocity there, a vec3 in m/s (R16.3): what wave-relative buoyancy drags through. |
+| `ocean.buoyancy(entity)` | What the water did to the entity's `buoyancy` body at the last physics tick (R16.2): `simulated`, `submerged_fraction`, `submerged_volume_m3`, `wetted_area_m2`, `centre_of_buoyancy`, `force`, `torque`, `hydrostatic_force`, `drag_force`, `slamming_force`, `water_velocity`, `added_mass_kg`, `hull`. Raises an error without a `buoyancy` component. |
 
 ```lua
 -- Keep a buoy on the water.

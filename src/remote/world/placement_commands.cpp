@@ -68,13 +68,14 @@ Json bounds_json(const std::optional<asset::Aabb>& box) {
 
 namespace {
 
-// Sets `e`'s world matrix (through its parent's space) and refreshes the
-// world transforms below it.
-void set_world_matrix(entt::registry& r, entt::entity e, const glm::mat4& world) {
+// Sets `e`'s world matrix (through its parent's space), refreshes the world
+// transforms below it and takes their physics presence along (#305).
+void set_world_matrix(const Context& ctx, entt::registry& r, entt::entity e, const glm::mat4& world) {
     const entt::entity parent = parent_of(r, e);
     const glm::mat4 parent_world = parent == entt::null ? glm::mat4(1.0F) : world_matrix(r, parent);
     r.get<scene::Transform>(e).local = glm::inverse(parent_world) * world;
     refresh_world(r, e);
+    teleport_subtree(ctx, r, e);
 }
 
 // Rotation taking unit `from` onto unit `to`, limited to `max_rad`.
@@ -159,7 +160,7 @@ RpcResult place_on_ground(Context& ctx, const Json& params) {
         if (has_at) {
             world[3].x = at.x;
             world[3].z = at.y;
-            set_world_matrix(r, *e, world);
+            set_world_matrix(ctx, r, *e, world);
         }
         const auto bounds_now = [&] {
             const glm::vec3 p(world_matrix(r, *e)[3]);
@@ -180,7 +181,7 @@ RpcResult place_on_ground(Context& ctx, const Json& params) {
             const glm::vec3 pivot(world[3]);
             world = glm::translate(glm::mat4(1.0F), pivot) * glm::mat4_cast(q) *
                     glm::translate(glm::mat4(1.0F), -pivot) * world;
-            set_world_matrix(r, *e, world);
+            set_world_matrix(ctx, r, *e, world);
             tilt_deg = glm::degrees(std::acos(glm::clamp(glm::dot(glm::normalize(glm::vec3(world[1])),
                                                                   glm::vec3(0.0F, 1.0F, 0.0F)),
                                                          -1.0F, 1.0F)));
@@ -219,7 +220,7 @@ RpcResult place_on_ground(Context& ctx, const Json& params) {
         }
         dy += offset;
         world = glm::translate(glm::mat4(1.0F), glm::vec3(0.0F, dy, 0.0F)) * world;
-        set_world_matrix(r, *e, world);
+        set_world_matrix(ctx, r, *e, world);
 
         const Surface* under = top_surface(centre);
         const asset::Aabb placed = bounds_now();

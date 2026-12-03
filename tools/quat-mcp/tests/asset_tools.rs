@@ -176,11 +176,9 @@ async fn search_and_fetch_through_the_server() {
 
 #[tokio::test]
 async fn unreachable_api_is_a_clear_error() {
-    // Nothing listens on this port.
-    let port = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    };
+    // Nothing listens on this port, and no other test can be given it.
+    let (_held, addr) = common::closed_port();
+    let port = addr.port();
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(root.path().join("assets")).unwrap();
     let client = connect(config(root.path(), format!("http://127.0.0.1:{port}"))).await;

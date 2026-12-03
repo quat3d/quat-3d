@@ -84,6 +84,31 @@ class Args(unittest.TestCase):
         with self.assertRaises(guard.GuardError):
             guard.parse_args(["--filter", "Gpu*; rm -rf /"])
 
+    def test_no_capture_by_default(self):
+        a = guard.parse_args([])
+        self.assertEqual(a.capture_frames, 0)
+        self.assertEqual(a.capture_env, {})
+
+    def test_capture_takes_engine_settings_only(self):
+        a = guard.parse_args(["--capture-frames", "30", "--capture-env",
+                              "QUAT_SCENE=assets/scenes/gi_room.json",
+                              "--capture-env", "QUAT_NO_UI=1"])
+        self.assertEqual(a.capture_frames, 30)
+        self.assertEqual(a.capture_env, {"QUAT_SCENE": "assets/scenes/gi_room.json",
+                                         "QUAT_NO_UI": "1"})
+        for bad in ["LD_PRELOAD=/x.so", "VK_ICD_FILENAMES=/x.json", "QUAT_SCENE",
+                    "quat_scene=x", "QUAT_HEADLESS=0", "QUAT_SCREENSHOT=/etc/x",
+                    "QUAT_MAX_FRAMES=9", "QUAT_SCENE=a\nb"]:
+            with self.assertRaises(guard.GuardError, msg=bad):
+                guard.parse_args(["--capture-frames", "30", "--capture-env", bad])
+
+    def test_capture_frames_are_bounded(self):
+        for bad in ["-1", str(guard.MAX_CAPTURE_FRAMES + 1)]:
+            with self.assertRaises(guard.GuardError):
+                guard.parse_args(["--capture-frames", bad])
+        with self.assertRaises(guard.GuardError):
+            guard.parse_args(["--capture-env", "QUAT_NO_UI=1"])  # without a capture
+
     def test_gtest_args(self):
         self.assertEqual(guard.gtest_args(guard.parse_args([])),
                          ["--gtest_filter=Gpu*", "--require-gpu", "--validation"])

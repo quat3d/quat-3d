@@ -111,8 +111,9 @@ constexpr std::array<core::EventKind, core::k_event_kind_count> k_event_kinds = 
     core::EventKind::script_changed,    core::EventKind::shader_changed,
     core::EventKind::script_error,      core::EventKind::play_started,
     core::EventKind::play_stopped,      core::EventKind::sim_paused,
-    core::EventKind::sim_resumed,       core::EventKind::bt_status};
-static_assert(static_cast<std::size_t>(core::EventKind::bt_status) + 1 == core::k_event_kind_count);
+    core::EventKind::sim_resumed,       core::EventKind::bt_status,
+    core::EventKind::script_stopped};
+static_assert(static_cast<std::size_t>(core::EventKind::script_stopped) + 1 == core::k_event_kind_count);
 
 // Codec names of the components a component_changed event names.
 [[nodiscard]] Json component_names_json(std::uint64_t bits) {
@@ -158,6 +159,7 @@ Json event_json(const entt::registry& r, const core::Event& e) {
     if (e.kind == core::EventKind::scene_changed) out["count"] = e.components;
     // The debug.log line that says why the script stopped.
     if (e.kind == core::EventKind::script_error) out["log_seq"] = e.components;
+    if (e.kind == core::EventKind::script_stopped) out["stop"] = e.components;
     if (e.kind == core::EventKind::bt_status) {
         static constexpr const char* k_status[] = {"success", "failure", "running"};
         out["status"] = e.components < 3 ? k_status[e.components] : "unknown";
@@ -432,9 +434,9 @@ void register_physics_commands(RpcServer& server, const ContextPtr& ctx) {
                       "kinds?:[physics: contact_added|contact_removed|trigger_enter|trigger_exit; "
                       "scene: entity_created|entity_destroyed|component_changed|scene_changed|"
                       "scene_loaded|selection_changed|script_changed|shader_changed|script_error|"
-                      "play_started|play_stopped|sim_paused|sim_resumed|bt_status], entity?} -> "
+                      "play_started|play_stopped|sim_paused|sim_resumed|bt_status|script_stopped], entity?} -> "
                       "{events:[{seq, kind, time_s, entity_a, entity_b, point?, normal?, impulse?, "
-                      "components?, count?, log_seq?, status?}], cursor, more, dropped, oldest_seq, last_seq, "
+                      "components?, count?, log_seq?, status?, stop?}], cursor, more, dropped, oldest_seq, last_seq, "
                       "capacity, stream, run}.",
                       [ctx](const Json& p) { return events_poll(*ctx, p); });
 }

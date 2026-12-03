@@ -74,6 +74,20 @@ void count_hook(lua_State* L, lua_Debug* /*ar*/) {
     luaL_error(L, "%s", vm->abort_message);
 }
 
+// The state's one debug hook: instruction counting, and line events while a
+// line hook is installed. A line hook must not raise: it is called with the
+// count hook's C frame semantics but holds C++ objects.
+void vm_hook(lua_State* L, lua_Debug* ar) {
+    if (ar->event == LUA_HOOKLINE) {
+        VmState* vm = vm_of(L);
+        if (vm->line_hook != nullptr && vm->call_depth > 0 && !vm->aborting && !vm->unlimited) {
+            vm->line_hook(L, ar, vm->line_hook_user);
+        }
+        return;
+    }
+    count_hook(L, ar);
+}
+
 int vm_panic(lua_State* L) {
     const char* msg = lua_tostring(L, -1);
     std::fprintf(stderr, "[script][error] unprotected Lua error: %s\n",
@@ -232,11 +246,11 @@ int sandbox_require(lua_State* L) {
     bool compiled = false;
     {
         const std::string rel(chunk);
-        auto file = script_file(vm_of(L)->scripts_root, rel);
+        auto file = script_file(scripts_dir(vm_of(L)->scripts), rel);
         if (!file) {
             std::snprintf(error, sizeof(error), "require '%s': %s", name,
                           file.error().message.c_str());
-        } else if (auto source = read_script(vm_of(L)->scripts_root, rel); !source) {
+        } else if (auto source = read_script(vm_of(L)->scripts, rel); !source) {
             std::snprintf(error, sizeof(error), "require '%s': %s", name,
                           source.error().message.c_str());
         } else {
@@ -282,17 +296,17 @@ bool native_leave(lua_State* L) {
 
 const char* abort_message(lua_State* L) { return vm_of(L)->abort_message; }
 
-std::expected<std::unique_ptr<LuaVm>, core::Error> LuaVm::create(const std::filesystem::path& scripts_root,
+std::expected<std::unique_ptr<LuaVm>, core::Error> LuaVm::create(const core::ConfinedRoot& scripts,
                                                                  const VmLimits& limits) {
     auto vm = std::make_unique<LuaVm>(Token{});
     vm->vm_ = std::make_unique<VmState>();
     vm->vm_->limits = limits;
-    vm->vm_->scripts_root = scripts_root;
+    vm->vm_->scripts = scripts;
     vm->lua_ = std::make_unique<sol::state>(&vm_panic, &vm_alloc, vm->vm_.get());
     if (vm->lua_->lua_state() == nullptr) {
         return std::unexpected(core::Error{"cannot create a Lua state"});
     }
-    lua_sethook(vm->state(), &count_hook, LUA_MASKCOUNT, k_hook_interval);
+    lua_sethook(vm->state(), &vm_hook, LUA_MASKCOUNT, k_hook_interval);
     vm->build_sandbox();
     return vm;
 }
@@ -307,7 +321,8 @@ void LuaVm::preload(std::string_view name, const sol::object& value) {
 }
 
 LuaVm::~LuaVm() {
-    sandbox_ = sol::table(); // release the reference before the state closes
+    sandbox_ = sol::table(); // release the references before the state closes
+    pure_ = sol::table();
 }
 
 void LuaVm::build_sandbox() {
@@ -345,6 +360,38 @@ void LuaVm::build_sandbox() {
         lua_setfield(L, box, lib);
         lua_pop(L, 1);
     }
+    // The pure subset for breakpoint conditions and watches: the read-only
+    // libraries and the base functions that touch no state.
+    lua_newtable(L);
+    static constexpr const char* k_pure[] = {"assert",  "error",  "ipairs", "next",   "pairs",
+                                             "select",  "tonumber", "tostring", "type",
+                                             "rawequal", "rawget", "rawlen", "_VERSION", "string",
+                                             "table",   "utf8"};
+    for (const char* name : k_pure) {
+        lua_getfield(L, box, name);
+        lua_setfield(L, -2, name);
+    }
+    // math without random / randomseed: they advance the game's shared
+    // generator, so a watch calling them would change what scripts draw.
+    lua_newtable(L);
+    lua_getglobal(L, "math");
+    lua_pushnil(L);
+    while (lua_next(L, -2) != 0) {
+        const char* key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "";
+        if (std::strcmp(key, "random") != 0 && std::strcmp(key, "randomseed") != 0) {
+            lua_pushvalue(L, -2);
+            lua_insert(L, -2);
+            lua_rawset(L, -5); // copy[key] = value
+        } else {
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1); // math
+    push_readonly(L, -1);
+    lua_setfield(L, -3, "math");
+    lua_pop(L, 1); // the copy
+    pure_ = sol::table(L, -1);
+    lua_pop(L, 1);
     lua_pushvalue(L, box);
     lua_setfield(L, LUA_REGISTRYINDEX, "quat.sandbox");
     lua_newtable(L);
@@ -418,8 +465,36 @@ std::expected<sol::table, std::string> LuaVm::load_chunk(std::string_view code,
     return env;
 }
 
+std::expected<sol::table, std::string> LuaVm::load_expression(std::string_view expr,
+                                                              std::string_view name) {
+    lua_State* L = state();
+    const int base = lua_gettop(L);
+    // A newline before the parenthesis: a trailing comment cannot swallow it.
+    const std::string code = "return (" + std::string(expr) + "\n)";
+    const std::string chunk_name = "=" + std::string(name);
+    if (luaL_loadbufferx(L, code.data(), code.size(), chunk_name.c_str(), "t") != LUA_OK) {
+        std::string msg = lua_tostring(L, -1) != nullptr ? lua_tostring(L, -1) : "compile error";
+        lua_settop(L, base);
+        return std::unexpected(std::move(msg));
+    }
+    pure_.push(L);
+    set_environment(L, base + 1, -1);
+    lua_pop(L, 1);
+    lua_getupvalue(L, base + 1, 1); // the environment
+    sol::table env(L, -1);
+    lua_pop(L, 1); // leaves the function on top
+    return env;
+}
+
 std::uint64_t LuaVm::set_call_instructions(std::uint64_t instructions) {
     return std::exchange(vm_->limits.call_instructions, instructions);
+}
+
+void LuaVm::set_line_hook(LineHook hook, void* user) {
+    vm_->line_hook = hook;
+    vm_->line_hook_user = user;
+    lua_sethook(state(), &vm_hook, LUA_MASKCOUNT | (hook != nullptr ? LUA_MASKLINE : 0),
+                k_hook_interval);
 }
 
 std::expected<void, std::string> LuaVm::finish_call(int base, int nargs, int nresults) {

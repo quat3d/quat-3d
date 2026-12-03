@@ -93,9 +93,26 @@ TEST_F(ScriptTest, LibraryEditsReloadTheScriptsUsingThem) {
     EXPECT_TRUE(has_line(log, "word\tgoodbye"));
 }
 
+// #305: a script edited on disk while stopped (no watcher, no
+// script.update) runs as edited at the next Play: every session reads its
+// files afresh.
+TEST_F(ScriptTest, EditsMadeWhileStoppedRunAtTheNextPlay) {
+    write("hero.lua", "function on_start(self) print('version one') end");
+    (void)scripted("hero", "hero.lua");
+    engine::script::ScriptRuntime& rt = start();
+    frames();
+    rt.stop();
+    write("hero.lua", "function on_start(self) print('version two') end");
+    ASSERT_TRUE(rt.start(scene).has_value());
+    frames();
+    const auto log = script_log();
+    EXPECT_TRUE(has_line(log, "version one")) << ::testing::PrintToString(log);
+    EXPECT_TRUE(has_line(log, "version two")) << ::testing::PrintToString(log);
+}
+
 TEST_F(ScriptTest, EditModeReloadChecksSyntax) {
     write("draft.lua", "function on_start(self\nend");
-    runtime.emplace(engine::script::ScriptRuntime::Options{dir.path(), {}, false});
+    runtime.emplace(engine::script::ScriptRuntime::Options{.scripts = engine::core::ConfinedRoot{dir.path(), {}}});
     runtime->reload("draft.lua");
     const ScriptStatus* s = status("draft.lua");
     ASSERT_NE(s, nullptr);
@@ -106,7 +123,7 @@ TEST_F(ScriptTest, EditModeReloadChecksSyntax) {
 TEST_F(ScriptTest, FileWatcherTriggersTheReload) {
     write("watched.lua", "function on_update(self, dt) print('before') end");
     scripted("w", "watched.lua");
-    runtime.emplace(engine::script::ScriptRuntime::Options{dir.path(), {}, true});
+    runtime.emplace(engine::script::ScriptRuntime::Options{.scripts = engine::core::ConfinedRoot{dir.path(), {}}, .watch = true});
     ASSERT_OK(runtime->start(scene));
     frames();
     ASSERT_TRUE(has_line(script_log(), "before"));
