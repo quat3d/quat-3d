@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -302,7 +303,8 @@ TEST(ConfinedFile, BaseBoundaryHoldsAgainstASwapBelowIt) {
         std::size_t calls = 0;
     } late{&swap};
     engine::core::detail::set_confine_step_hook(
-        [](void* user, std::size_t) {
+        [](void* user, std::size_t step) {
+            if (step == engine::core::detail::k_step_before_dir_open) return;
             auto& l = *static_cast<Late*>(user);
             if (++l.calls == 3) swap_now(l.inner, 0);
         },
@@ -379,6 +381,87 @@ TEST(ConfinedFile, BaseThatIsAFileStyleLinkIsRefused) {
     EXPECT_EQ(kind(read_confined(data, "missing.json", k_limit)), Kind::escapes);
     EXPECT_EQ(kind(write_confined(data, "level.json", bytes_of("pwned"))), Kind::escapes);
     EXPECT_EQ(slurp(root.path() / "assets" / "scenes" / "level.json"), "scene");
+}
+
+// Review of #476: a folder that becomes a symlink between the walk's fstatat
+// and its O_DIRECTORY | O_NOFOLLOW openat. Linux answers that openat with
+// ENOTDIR, not ELOOP; it must still read as a link (followed inside the
+// root, an escape otherwise), never as "not found", which callers such as
+// terrain_set.json treat as "use the defaults". POSIX only: Windows pins
+// each folder by handle and reports no such step.
+struct LateSwap {
+    fs::path    dir;    // replaced by a symlink to `target`
+    fs::path    target;
+    std::size_t at = 1; // on the at-th directory open
+    std::size_t seen = 0;
+    bool        done = false;
+    bool        failed = false;
+};
+
+void swap_before_dir_open(void* user, std::size_t step) {
+    auto& s = *static_cast<LateSwap*>(user);
+    if (s.done || step != engine::core::detail::k_step_before_dir_open || ++s.seen != s.at) return;
+    s.done = true;
+    std::error_code ec;
+    fs::rename(s.dir, fs::path(s.dir) += "_old", ec);
+    if (!ec) fs::create_directory_symlink(s.target, s.dir, ec);
+    s.failed = static_cast<bool>(ec);
+}
+
+TEST(ConfinedFile, FolderTurnedIntoALinkBeforeItsOpenIsALink) {
+    quat::test::TempProject root("quat_confined_late_link");
+    quat::test::TempProject outside("quat_confined_late_link_out");
+    std::error_code ec;
+    fs::create_directory_symlink(outside.path(), root.path() / "probe", ec);
+    if (ec) GTEST_SKIP() << "no directory symlinks here: " << ec.message();
+    fs::remove(root.path() / "probe");
+    put(outside.path() / "a.txt", "secret");
+    put(outside.path() / "terrain_set.json", "secret");
+
+    struct Case {
+        const char*                 what;
+        engine::core::ConfinedRoot  at;
+        std::string                 relative;
+        fs::path                    dir;
+        fs::path                    target;
+        std::size_t                 open_index; // which directory open to race
+        std::optional<std::string>  expect_text; // nullopt: an escape
+    };
+    put(root.path() / "real" / "a.txt", "inside");
+    const Case cases[] = {
+        // The base's own open (after "assets" was opened): an escape.
+        {"a base swapped for a link", {root.path(), "assets/sets"}, "terrain_set.json",
+         root.path() / "assets" / "sets", outside.path(), 2, std::nullopt},
+        // An inner folder swapped for a link out of the root: an escape.
+        {"an inner folder linked out", {root.path(), {}}, "sub/a.txt", root.path() / "sub",
+         outside.path(), 1, std::nullopt},
+        // An inner folder swapped for a link inside the root: followed.
+        {"an inner folder linked inside", {root.path(), {}}, "sub/a.txt", root.path() / "sub",
+         root.path() / "real", 1, std::string("inside")},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        fs::remove_all(root.path() / "assets");
+        fs::remove_all(root.path() / "sub");
+        fs::remove_all(root.path() / "sub_old");
+        put(root.path() / "assets" / "sets" / "terrain_set.json", "{}");
+        put(root.path() / "sub" / "a.txt", "original");
+        LateSwap swap{c.dir, c.target, c.open_index};
+        engine::core::detail::set_confine_step_hook(&swap_before_dir_open, &swap);
+        auto read = read_confined(c.at, c.relative, k_limit);
+        engine::core::detail::set_confine_step_hook(nullptr, nullptr);
+        if (!swap.done) GTEST_SKIP() << "this platform's walk reports no directory-open step";
+        ASSERT_FALSE(swap.failed);
+        if (c.expect_text) {
+            ASSERT_TRUE(read.has_value()) << read.error().message;
+            EXPECT_EQ(text(*read), *c.expect_text);
+        } else {
+            ASSERT_FALSE(read.has_value()) << "read '" << text(*read) << "'";
+            EXPECT_EQ(read.error().kind, Kind::escapes) << read.error().message;
+        }
+        fs::remove(c.dir);
+        fs::remove_all(fs::path(c.dir) += "_old");
+    }
 }
 
 // A write creates a missing base (asset.write_text into a project without
