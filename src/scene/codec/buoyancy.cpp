@@ -29,7 +29,8 @@ constexpr EnumName<BuoyancyHull> k_hulls[] = {{"collider", BuoyancyHull::collide
 std::expected<void, core::Error> register_buoyancy(ComponentRegistry& registry) {
     ComponentCodec codec{.name = "buoyancy",
                          .summary = "Floats the entity's rigid body on the ocean: hull (collider or "
-                                    "box), resolution, hydrostatic scale, drag and added mass",
+                                    "box), resolution, hydrostatic scale, drag through the waves, "
+                                    "slamming and added mass",
                          .addable = true,
                          .writable = true,
                          .order = 1970,
@@ -45,7 +46,10 @@ std::expected<void, core::Error> register_buoyancy(ComponentRegistry& registry) 
                      {"skin_friction", b.skin_friction},
                      {"added_mass", b.added_mass},
                      {"linear_drag", b.linear_drag},
-                     {"angular_drag", b.angular_drag}});
+                     {"angular_drag", b.angular_drag},
+                     {"wave_relative", b.wave_relative},
+                     {"slamming", b.slamming},
+                     {"slam_accel_max", b.slam_accel_max}});
     };
     codec.apply = [](entt::registry& r, entt::entity e, const json& v, bool strict)
         -> std::expected<void, core::Error> {
@@ -74,6 +78,9 @@ std::expected<void, core::Error> register_buoyancy(ComponentRegistry& registry) 
             f.integer("samples", legacy_samples, 1, 8);
             f.number("linear_drag", b.linear_drag, 0.0F, 50.0F);
             f.number("angular_drag", b.angular_drag, 0.0F, 50.0F);
+            f.boolean("wave_relative", b.wave_relative);
+            f.number("slamming", b.slamming, 0.0F, 4.0F);
+            f.number("slam_accel_max", b.slam_accel_max, 1.0F, 10000.0F);
         });
     };
     return registry.add(typed_codec<Buoyancy>(std::move(codec)));

@@ -460,7 +460,8 @@ shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 below: `hull` collider/box, `half_extents` (the box hull), `resolution_m`
 0.02..50, `volume_scale` 0..4, `pressure_drag` / `suction_drag` /
 `skin_friction` 0..10, `added_mass` 0..2, `linear_drag` / `angular_drag`
-0..50 /s),
+0..50 /s, `wave_relative` (drag through the waves' moving water), `slamming`
+0..4 and `slam_accel_max` 1..10000 m/s²),
 `audio_source` (`clip`: a project-relative file — absolute paths, `..`
 escapes, symlinks leading out of the project and non-regular files are
 refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
@@ -1999,6 +2000,17 @@ and rolls ~22 % slower: per-axis added mass is #457), and implicit
 `linear_drag` / `angular_drag` (1/s at full submersion, scaled by the
 submerged fraction; default 1). Everything runs on the CPU reference in a
 fixed order, so runs are deterministic. `ocean.buoyancy` reports the result.
+**Wave-relative hydrodynamics (R16.3).** The CPU reference also evaluates
+the waves' orbital velocity, the analytic time derivative of the same
+spectrum (decaying below the surface as Airy's e^{k z}, per cascade). With
+`wave_relative` (the default), the drag terms act on the hull's velocity
+relative to that moving water. Faces hitting the water get Kerner's
+slamming force: the force that would stop their share of the hull's
+momentum within the tick, relaxed by how fast the water they sweep changes
+against `slam_accel_max` (squared ramp); `slamming` multiplies it. A hull's
+first tick (after spawning, play start or a shape change) only records what
+its faces sweep, so a body placed afloat in moving water does not slam.
+`ocean.velocity` samples the water's velocity.
 R16.1 scene files still load: without a `hull`, their `samples` / `drag`
 keys mark them as R16.1, so they float their `half_extents` box
 (`hull: "box"`) as before; `drag` is read as `linear_drag` and `samples`
@@ -2009,7 +2021,8 @@ keys mark them as R16.1, so they float their `half_extents` box
 | `ocean.get` | `{}` | ocean fields + `in_scene`, `entity`, `sea_level`, `time_s` (the wave clock; repeats every 256 s), `effective_wind_speed`, `effective_wind_dir_deg`, `significant_height_m`, `peak_period_s` |
 | `ocean.set` | any ocean field, plus `sea_level` (world y) | `ocean.get` result; creates the ocean; all or nothing |
 | `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
-| `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force`, `added_mass_kg`, and the `force` / `torque` the water applied (N, N m, world). Fails without a `buoyancy` component |
+| `ocean.velocity` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{velocity: [x, y, z]}` or `{velocities: [...]}`: the water's orbital velocity (m/s, world) at the surface, from the CPU reference (every cascade) |
+| `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force` (with `slamming_force`, its water-entry part), `water_velocity` (mean over the wetted hull), `added_mass_kg`, and the `force` / `torque` the water applied (N, N m, world). Fails without a `buoyancy` component |
 
 ## Crash reports (ROADMAP A14.2)
 

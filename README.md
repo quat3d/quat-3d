@@ -214,8 +214,10 @@ The editor (dark theme; a light theme is one click away in View > Theme):
   the water column over what lies beneath, and light through thin crests;
   boats and crates float on it (`buoyancy` component): their hulls are
   clipped at the waves of a deterministic CPU model of the same sea and
-  feel hydrostatic pressure, drag and added mass per triangle (`ocean.set`,
-  `ocean.buoyancy`, Lua `ocean`, MCP `ocean_set` / `ocean_buoyancy`)
+  feel hydrostatic pressure, drag through the waves' moving water, slamming
+  on water entry and added mass per triangle (`ocean.set`, `ocean.velocity`,
+  `ocean.buoyancy`, Lua `ocean`, MCP `ocean_set` / `ocean_velocity` /
+  `ocean_buoyancy`)
 - Jolt physics: rigid bodies, character controllers that collide with each
   other, triggers, terrain collision, joints (fixed, point, hinge, slider,
   distance) with limits and motors, contact and trigger events, and gravity

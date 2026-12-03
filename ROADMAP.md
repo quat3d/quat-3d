@@ -567,8 +567,11 @@ JSON-RPC over loopback TCP to the engine.
     `ocean.buoyancy` (remote, Lua, MCP), an inspector readout and an
     `ocean-buoyancy` screenshot row.
   - [ ] **R16.3 Wave-relative hydrodynamics.** Drag against the waves'
-    orbital velocity (the CPU reference differenced in time), Kerner's
-    slamming force, and hull wakes and foam fed into the ocean simulation.
+    orbital velocity (the analytic time derivative of the CPU reference's
+    spectrum, Airy-decayed with depth), Kerner's slamming force, and hull
+    wakes and foam fed into the ocean rendering. Split in two: R16.3a (the
+    CPU hydrodynamics, #482) and R16.3b (the GPU interaction foam map,
+    #483), which completes the item.
   - [ ] **R16.4 Local water simulation.** A heightfield / shallow-water sim
     around the camera with two-way coupling to floating bodies.
   - [ ] **R16.5 Rivers and lakes** from R10.2's erosion flow.

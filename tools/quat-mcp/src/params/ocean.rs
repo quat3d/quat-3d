@@ -1,4 +1,5 @@
-//! Inputs of the ocean tools (`ocean_get`, `ocean_set`, `ocean_height`;
+//! Inputs of the ocean tools (`ocean_get`, `ocean_set`, `ocean_height`,
+//! `ocean_velocity` (the same points as `ocean_height`), `ocean_buoyancy`;
 //! docs/remote-control.md "Ocean"). The engine range-checks every value and
 //! names the field in its errors.
 
