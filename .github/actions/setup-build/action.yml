@@ -510,8 +510,12 @@ runs:
     - name: Restore vcpkg binary cache
       id: vcpkg-cache
       if: inputs.toolchain != 'false'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Retried on a miss (#465): a rate-limited restore reads as a miss and
+      # would cold-build every dependency.
+      uses: ./.github/actions/cache-restore-retry
       with:
+        label: vcpkg binary cache
+        miss-cost: every vcpkg dependency is built from source (about 47 min on Windows)
         path: ${{ github.workspace }}/.vcpkg-archives
         key: vcpkg-${{ runner.os == 'Linux' && 'linux' || runner.os == 'Windows' && 'windows' || 'macos' }}-${{ inputs.vcpkg-commit }}-${{ hashFiles('vcpkg.json', 'triplets/**', 'ports/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |

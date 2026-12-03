@@ -754,6 +754,19 @@ dependency change) pays for the full dependency build (cold: ~17 min macOS,
 a run fails. The Windows and macOS test steps print GoogleTest's brief summary
 (`GTEST_BRIEF=1`), so skipped GPU tests are visible in the log.
 
+GitHub's cache service rate-limits restores under load. `actions/cache/restore`
+reports a refused restore (`(429) Too Many Requests`) only as a warning and
+a miss, and a vcpkg "miss" cold-builds every dependency (about 47 min on
+Windows). The caches whose miss is that expensive, vcpkg's binary cache
+(`setup-build`) and the showcase's cooked models, restore through
+`.github/actions/cache-restore-retry`. It retries a miss 20 s and then
+60 s later, and warns with the cache's name in the run's annotations when
+all three attempts missed (#465). A genuine miss, from a new key, costs
+those 80 s. Caches whose miss only re-downloads a verified file (apt,
+Vulkan SDK, Slang, vcpkg's tools, showcase downloads) restore once: waiting
+would cost as much as the download. `tests/scripts/ci_cache_restore_retry_test.py`
+checks the wrapper and where it must be used.
+
 Gates and policies:
 
 - **Warnings are errors** on every OS: CI configures with
