@@ -325,6 +325,43 @@ void Swapchain::destroy() noexcept {
     surface_ = VK_NULL_HANDLE;
 }
 
+const char* present_target_kind_name(PresentTargetKind kind) {
+    switch (kind) {
+    case PresentTargetKind::window: return "window";
+    case PresentTargetKind::offscreen: return "offscreen";
+    }
+    return "unknown";
+}
+
+bool Swapchain::present_fences_supported() const {
+    return device_ != nullptr && device_->swapchain_maintenance1();
+}
+
+VkResult Swapchain::acquire(std::uint64_t timeout_ns, VkSemaphore image_ready,
+                            std::uint32_t& index) {
+    return vkAcquireNextImageKHR(device_->handle(), swapchain_, timeout_ns, image_ready,
+                                 VK_NULL_HANDLE, &index);
+}
+
+VkResult Swapchain::present(VkSemaphore render_done, std::uint32_t index,
+                            VkFence present_fence) {
+    // The present's own fence (VK_EXT_swapchain_maintenance1), so a rebuild
+    // can tell when this present is done (#234).
+    VkSwapchainPresentFenceInfoEXT fence_info{};
+    fence_info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT;
+    fence_info.swapchainCount = 1;
+    fence_info.pFences = &present_fence;
+    VkPresentInfoKHR info{};
+    info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    if (present_fence != VK_NULL_HANDLE) info.pNext = &fence_info;
+    info.waitSemaphoreCount = 1;
+    info.pWaitSemaphores = &render_done;
+    info.swapchainCount = 1;
+    info.pSwapchains = &swapchain_;
+    info.pImageIndices = &index;
+    return vkQueuePresentKHR(device_->present_queue(), &info);
+}
+
 Swapchain::~Swapchain() {
     destroy();
 }

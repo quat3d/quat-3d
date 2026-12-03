@@ -96,6 +96,8 @@ AppConfig app_config_from_environment() {
                                   : 0.0;
     // QUAT_NO_UI=1 disables the editor shell (deterministic headless renders).
     config.editor_ui = !engine::core::env_flag("QUAT_NO_UI");
+    // QUAT_HEADLESS=1: render without a window surface (present_mode.hpp).
+    config.headless = engine::core::env_flag("QUAT_HEADLESS");
     // QUAT_FREE_CAMERA=1: debug free-fly view over a game's own camera.
     config.debug_free_camera = engine::core::env_flag("QUAT_FREE_CAMERA");
     // QUAT_WINDOW_SIZE=<w>x<h> sets the initial window size (e.g. 1600x900 for

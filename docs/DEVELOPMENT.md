@@ -828,7 +828,7 @@ without progress held `apt-get update` until a 75-min job timeout twice
 around the whole run (5 min for update, 10 min for install), so a hang
 becomes a failure and setup-build falls back to archive.ubuntu.com. The
 `dpkg --configure -a` repair before the fallback is bounded the same way
-(5 min). With both mirrors stalling, the step fails after about 38 min,
+(5 min). With both mirrors stalling, the step fails after about 40 min (the dpkg repair and the 2.5-min autoclean included),
 inside every job's timeout (#473). `tests/scripts/ci_apt_timeouts_test.py`
 checks every apt-get under `.github/`. It also runs the install step against
 a stub mirror that hangs.
@@ -882,7 +882,7 @@ Gates and policies:
   (`scripts/compare_ppm.py`); on failure the PPMs are uploaded as
   `linux-determinism-<shard index>`. New per-frame state must read the frame
   `dt`, not a clock.
-- **Frame sequences (#455):** `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>`
+- **Frame sequences (#455; with `QUAT_HEADLESS=1` too):** `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>`
   with `QUAT_SCREENSHOT=<dir>/frame_%05d.ppm` writes every frame of the
   inclusive range, numbered by frame index, and ends the run after `last`
   (`max_frames = last + 1`; `QUAT_MAX_FRAMES` may be set but must equal
@@ -1166,6 +1166,54 @@ whose `manifest.json` says `development` (missing or invalid: shipping), and
 `QUAT_GAME` cannot raise that. `quat-pack --out` / `project.build` `output`
 may not equal, lie inside or contain a content root or the start scene's
 folder.
+### Headless present mode
+
+`QUAT_HEADLESS=1` renders with no window surface (ROADMAP S11.3, #394). The
+device is surface-less, as the GPU tests' is, so any Vulkan GPU works,
+including ones that cannot present (NVIDIA on Modal has no
+`VK_EXT_headless_surface`) and machines with no display server. SDL still
+runs, on its `offscreen` video driver, for events, timing and the editor's
+input backend; its window has the `QUAT_WINDOW_SIZE` size and no display.
+
+The frame loop draws into an `engine::rhi::PresentTarget`
+(`include/engine/rhi/present_target.hpp`). For a window that is the
+`Swapchain`. Headless it is an `OffscreenPresentTarget`: one image per frame
+in flight, in the format a window would get (B8G8R8A8_SRGB where the device
+renders to it), with the same usage and, as with
+`VK_KHR_swapchain_mutable_format`, a UNORM view per image for the editor UI.
+Acquire and present keep the window's synchronisation: acquire signals the
+frame's image-ready semaphore with an empty `vkQueueSubmit2`, and present
+waits the render-finished semaphore and signals the present fence. The frame
+leaves its image in `TRANSFER_SRC_OPTIMAL` instead of `PRESENT_SRC_KHR`.
+Screenshots (`QUAT_SCREENSHOT`), remote captures (`render.screenshot`,
+`render.pick`, `profile_capture`) and `QUAT_MAX_FRAMES` work unchanged. A
+window resize (remote or scripted) rebuilds the ring through the same
+rebuild sequence as a swapchain (`ensure_swapchain`, #234). The mode is
+explicit and never a fallback: a windowed run that gets no surface still
+fails.
+
+On lavapipe, headless frames are **byte-identical** to the windowed ones
+under Xvfb. CI checks this on every run: the `Headless check` step of the
+screenshot job (`scripts/ci-headless-check.sh`) renders `editor-inspector`
+and `noon` again with `HEADLESS=1` and compares the PPMs with no tolerance,
+except where the editor prints the measured frame time (the status bar and
+the viewport overlay's fps line), which differs between any two runs,
+windowed or not.
+`tests/rhi/offscreen_present_target_test.cpp` covers the target itself: N
+frames read back, a resolution change, and the same frames through a real
+`Swapchain` on `VK_EXT_headless_surface`, byte for byte.
+
+```sh
+QUAT_HEADLESS=1 QUAT_NO_UI=1 QUAT_MAX_FRAMES=30 QUAT_SCREENSHOT=/tmp/f.ppm build/release/game
+HEADLESS=1 scripts/ci-screenshots.sh build/release/game shots   # the CI set, no Xvfb
+```
+
+The screenshot jobs still render under Xvfb. To switch them over, set
+`HEADLESS: 1` on the `Screenshots` step, drop `xvfb` from the runtime
+packages, and keep the headless check the other way round (a windowed render
+of two scenes compared with the headless ones) until the windowed path is
+covered elsewhere.
+
 ### Screenshots
 
 In the `linux-shots` jobs (also when the tests fail; see "What runs when"
@@ -1317,6 +1365,13 @@ Check a new row with `python3 scripts/screenshot_rows.py table` and
 (also run by CTest as `screenshot_rows`).
 
 ### Look targets
+
+**Editor rows are pinned (`QUAT_EDITOR_CAPTURE=1`).** The editor-* rows set
+it: fps and frame-time text shows a fixed 60 fps / 16.67 ms, and the Assets
+panel lists the fixture project `tests/fixtures/editor-capture` instead of the
+repository's `assets/` tree, so a PR that adds an asset folder or a run on a
+slower runner does not move them. Changing the fixture changes those
+captures; bless them like any look change.
 
 Every CI scene has a **look target**, `tests/looks/<scene>.json` (ROADMAP
 S10, #321): what the capture must look like, not just that it rendered.
@@ -1589,13 +1644,31 @@ The whole `Gpu*` suite (477 tests) takes about 65 s on the L4, about 70 s
 of container time, and costs about $0.02. Lavapipe takes 230 s on 4 cores
 for the same suite.
 
-**Rendering a game frame there (not built yet).** NVIDIA's driver on Modal
-does not offer `VK_EXT_headless_surface`, so the
-`GpuDevicePresent.HeadlessSurface…` and swapchain-rebuild tests skip.
-Xvfb gives it no presentable surface either. The game, and with it
-`profile_capture`, will run there only once the app has a present path with
-no surface: a surface-less device, with the frame graph rendering into an
-offscreen target that the screenshot capture reads.
+**Rendering a game frame there.** NVIDIA's driver on Modal does not offer
+`VK_EXT_headless_surface`, so the `GpuDevicePresent.HeadlessSurface…` and
+swapchain-rebuild tests skip, and Xvfb gives it no presentable surface
+either. The game runs there in [headless present mode](#headless-present-mode)
+(`QUAT_HEADLESS=1`). When the bundle holds `build/release/game` (CI's
+pull-request tier packs it), `--capture-frames N` runs it after the tests for
+N frames and writes the last one to `--capture-out` (default
+`modal-capture.ppm`; `scripts/ppm_to_png.py` converts it). `--capture-env
+QUAT_X=value` (repeatable, `QUAT_*` settings only) picks the scene:
+
+```sh
+python3 tools/modal/gpu_tests.py --branch feat/x --filter 'GpuOffscreenPresent.*' \
+  --timeout 200 --capture-frames 30 --capture-env QUAT_WINDOW_SIZE=960x540 \
+  --capture-env QUAT_SCENE=assets/scenes/gi_room.json --capture-env QUAT_NO_UI=1
+```
+
+The result comes back inline: with `restrict_modal_access` the container
+cannot upload a blob, and a result over Modal's inline limit (about 2 MiB)
+fails with `AuthError 401`, taking the test report with it. The frame
+travels zlib-compressed and must stay under 1.5 MB, so capture at a modest
+`QUAT_WINDOW_SIZE` (960x540 is about 0.4 MB compressed). On the L4 that run
+takes 18 s of container time (15 s of tests, 14 s for the 30-frame capture).
+
+Remote control (`profile_capture` over `QUAT_REMOTE`) works headless too; a
+runner mode that drives it on Modal is a follow-up.
 
 **Cost guard** (`tools/modal/gpu_guard.py`). The owner's Modal plan
 includes a **$30 monthly allowance** that resets on the 1st. The guard counts

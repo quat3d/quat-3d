@@ -173,6 +173,10 @@ void EditorLayer::use_saved_layout(bool use) {
     if (shell_ != nullptr) shell_->set_use_saved_layout(use);
 }
 
+void EditorLayer::set_capture_mode(const std::string& asset_root) {
+    if (shell_ != nullptr) shell_->set_capture_mode({true, asset_root});
+}
+
 void EditorLayer::begin_frame() {
     if (!initialized_) return;
     // Theme and display-scale changes apply before the frame starts.

@@ -98,11 +98,16 @@ chain on separate workers; it does not reorder it.
   - [ ] **S11.2 — NVIDIA-only failures.** #389 GI occlusion (high), #388 night
     IBL, #390 instance LOD, #391 cloud-noise bake, #392 terrain height, #393
     PBR blue, #237 half-float ULPs.
-  - [ ] **S11.3 — Headless present mode** (#394; owner: top priority). The app renders without a
-    window surface: an offscreen image ring behind a swapchain interface, on
-    a surface-less device. NVIDIA on Modal has no `VK_EXT_headless_surface`.
-    This unlocks real-GPU profiling (the #285 GI timings on A10G, after
-    #389) and lets the CI screenshots drop Xvfb.
+  - [x] **S11.3 — Headless present mode (#394).** `QUAT_HEADLESS=1`: a
+    surface-less device and an offscreen "virtual swapchain" behind a
+    `PresentTarget` interface shared with the window `Swapchain` (same
+    formats, usage, frames in flight and synchronisation), so the game,
+    screenshots and remote control (`profile_capture`) run on GPUs with no
+    presentable surface and without Xvfb. Frames byte-identical to the
+    windowed path on lavapipe (CI's headless check); one headless frame and
+    one scene capture proven on a Modal L4. Follow-ups: switch the
+    screenshot jobs to headless; a runner mode that drives remote control
+    on Modal (`profile_capture` on the A10G).
   - [ ] **S11.5 — Fast PR feedback** *(owner, 2026-12-02: "don't want to
     wait 60 mins for a PR"; top priority with S11.3)*. Three steps:
     1. PR screenshots in three shards, with a tighter render classifier so

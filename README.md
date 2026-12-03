@@ -516,8 +516,10 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NO_UI=1` | Run without the editor UI |
 | `QUAT_EDITOR_THEME=light` | Start the editor in the light theme |
 | `QUAT_EDITOR_LAYOUT=default` | Start from the default layout and do not save it (captures, tests) |
+| `QUAT_EDITOR_CAPTURE=1` | Deterministic editor captures: fixed fps / frame-time text, and the Assets panel lists `tests/fixtures/editor-capture` instead of the live tree (CI editor rows) |
 | `QUAT_EDITOR_SELECT=<name>` / `QUAT_EDITOR_FOCUS=<panel>` | Select an entity / bring a panel forward at startup (`scripts/editor-screenshots.sh`) |
-| `QUAT_WINDOW_SIZE=<w>x<h>` | Initial window size (default 1280x720) |
+| `QUAT_WINDOW_SIZE=<w>x<h>` | Initial window size (default 1280x720); in headless mode, the render resolution |
+| `QUAT_HEADLESS=1` | Headless present mode: render with no window surface and no display server, into offscreen images on any Vulkan GPU (for GPUs that cannot present, such as NVIDIA on Modal, and CI without Xvfb). Screenshots (`QUAT_SCREENSHOT`), `QUAT_MAX_FRAMES` and remote control work as usual, and frames are byte-identical to windowed ones — see [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#headless-present-mode) |
 | `QUAT_NO_VSYNC=1` | Disable vsync |
 | `QUAT_NO_MUTABLE_SWAPCHAIN=1` | Act as a driver without `VK_KHR_swapchain_mutable_format`: the editor UI composites through a scratch image and a copy instead of a UNORM view of the swapchain (same pixels; for checking that fallback, which MoltenVK older than 1.4.3 always uses) |
 | `QUAT_NO_AUDIO=1` | Mute: run audio without opening a playback device |
@@ -525,7 +527,7 @@ Environment variables switch on extra modes. On/off switches read `1`,
 | `QUAT_NO_CRASH_HANDLER=1` | Install no crash handler (leave crashes to a debugger) |
 | `QUAT_NON_FINITE_CHECK=1` | Count NaN/Inf values the bloom / TAA guards replace and log them per frame (always on in debug builds) |
 | `QUAT_MAX_FRAMES=<n>` + `QUAT_SCREENSHOT=<file.ppm>` | Render n frames, save the last one, exit (headless checks). Frames then advance by a fixed 1/60 s, so the capture is the same on every machine |
-| `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>` + `QUAT_SCREENSHOT=<dir>/frame_%05d.ppm` | Save every frame from `first` to `last` (inclusive frame indices, at most 3600 frames) as numbered PPMs, then exit; the file name holds one `%0<N>d` (N = 1..9). Frame k is the frame `QUAT_MAX_FRAMES=k+1` captures alone, so a video of a run is `ffmpeg -framerate 60 -i frame_%05d.ppm out.mp4`. `QUAT_MAX_FRAMES` is optional (it must be `last+1`); a malformed range or pattern stops the run with the reason |
+| `QUAT_SCREENSHOT_SEQUENCE=<first>:<last>` + `QUAT_SCREENSHOT=<dir>/frame_%05d.ppm` | Save every frame from `first` to `last` (inclusive frame indices, at most 3600 frames) as numbered PPMs, then exit; the file name holds one `%0<N>d` (N = 1..9). Frame k is the frame `QUAT_MAX_FRAMES=k+1` captures alone, so a video of a run is `ffmpeg -framerate 60 -i frame_%05d.ppm out.mp4`. `QUAT_MAX_FRAMES` is optional (it must be `last+1`); a malformed range or pattern stops the run with the reason. Works with `QUAT_HEADLESS=1` (no window) |
 | `QUAT_FIXED_DT=<seconds>` | Advance every frame by this fixed time instead of the measured one (`0`: measured, also in `QUAT_MAX_FRAMES` runs). CI's captures use 1/15 s |
 | `QUAT_SETTLE_TIMEOUT_S=<s>` | Longest wall-clock wait, in a `QUAT_MAX_FRAMES` + `QUAT_SCREENSHOT` run, for asynchronous work (terrain tiles, vista, texture sets, flipbooks) before the captured frame; the world is frozen while it waits (default 120, 0: no wait; writes `<screenshot>.settle.tsv`) |
 | `QUAT_SETTLE_EXPOSURE=0\|1` | Auto exposure takes each frame's metered value at once instead of adapting over time (default: on in `QUAT_MAX_FRAMES` runs, so a short capture shows the settled exposure) |

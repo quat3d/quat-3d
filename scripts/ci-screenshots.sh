@@ -36,7 +36,10 @@
 # CAPTURE_DT (seconds each frame advances, default 8/120 = 1/15 s; a row may
 # set its own QUAT_FIXED_DT), SHARD (K/N: render only shard K of N, see the
 # rows' "shard" below; CI's full tier renders three shards on parallel
-# runners, #270).
+# runners, #270), HEADLESS (1: render in headless present mode,
+# QUAT_HEADLESS=1, without Xvfb or a window surface — ROADMAP S11.3; the
+# frames are byte-identical to the windowed ones, which
+# scripts/ci-headless-check.sh verifies in CI).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -91,7 +94,18 @@ CAPTURE_DT="${CAPTURE_DT:-0.0666667}"
 die() { echo "ci-screenshots: $*" >&2; exit 2; }
 
 [ -x "$GAME" ] || die "game binary not found or not executable: $GAME"
-command -v xvfb-run >/dev/null || die "xvfb-run not found (apt install xvfb)"
+HEADLESS="${HEADLESS:-0}"
+case "$HEADLESS" in 0|1) ;; *) die "HEADLESS='$HEADLESS': expected 0 or 1" ;; esac
+# How each scene's game is started: under Xvfb with SDL's X11 driver, or in
+# headless present mode (no display server at all).
+if [ "$HEADLESS" = 1 ]; then
+  launch=(env -u DISPLAY -u SDL_VIDEO_DRIVER QUAT_HEADLESS=1)
+  mode_note="in headless present mode (QUAT_HEADLESS=1, no window surface)"
+else
+  command -v xvfb-run >/dev/null || die "xvfb-run not found (apt install xvfb)"
+  launch=(xvfb-run -a -s "-screen 0 1920x1080x24" env SDL_VIDEO_DRIVER=x11)
+  mode_note="under Xvfb"
+fi
 command -v python3 >/dev/null || die "python3 not found"
 if [ -z "${VK_ICD_FILENAMES:-}" ]; then
   icd="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' 2>/dev/null | sort | head -n1)"
@@ -122,6 +136,13 @@ ppm_width() {
   printf '%s' "$w"
 }
 
+# The runner's CPU model: lavapipe's LLVM JIT picks code by CPU features, so
+# runs on different hosts can differ by a few levels. Recorded in host.txt
+# (uploaded with the shard) and the summary, to tell host noise from a real
+# nondeterminism.
+host_cpu="$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/^[^:]*: *//')"
+[ -n "$host_cpu" ] || host_cpu="unknown CPU"
+printf '%s\n' "$host_cpu" >"$OUT/host.txt"
 results="$OUT/results.tsv"
 summary="$OUT/summary.md"
 : >"$results"
@@ -129,7 +150,9 @@ summary="$OUT/summary.md"
 {
   echo "## Screenshots"
   echo
-  echo "Rendered on lavapipe under Xvfb (\`scripts/ci-screenshots.sh\`, ${TIMEOUT} s timeout per scene unless a scene sets more)."
+  echo "Rendered on lavapipe $mode_note (\`scripts/ci-screenshots.sh\`, ${TIMEOUT} s timeout per scene unless a scene sets more)."
+  echo
+  echo "Host: ${host_cpu} (lavapipe JIT code depends on the CPU; compare it when a row moves by a few levels with no render change)."
   echo
   echo "| Scene | Result | Time | Setup |"
   echo "|---|---|---|---|"
@@ -221,10 +244,9 @@ while IFS='|' read -r -u 3 name frames row_timeout editor row_checks scene_env m
   echo "::group::scene $name ($frames frames${scene_env:+, $scene_env})"
   start=$SECONDS
   # shellcheck disable=SC2086 # scene_env is a list of VAR=value words
-  xvfb-run -a -s "-screen 0 1920x1080x24" \
-    env SDL_VIDEO_DRIVER=x11 QUAT_NO_AUDIO=1 QUAT_NO_VSYNC=1 QUAT_NON_FINITE_CHECK=1 \
-        QUAT_MAX_FRAMES="$frames" QUAT_FIXED_DT="$CAPTURE_DT" QUAT_SCREENSHOT="$ppm" \
-        QUAT_SETTLE_TIMEOUT_S="$settle_s" $scene_env \
+  "${launch[@]}" QUAT_NO_AUDIO=1 QUAT_NO_VSYNC=1 QUAT_NON_FINITE_CHECK=1 \
+      QUAT_MAX_FRAMES="$frames" QUAT_FIXED_DT="$CAPTURE_DT" QUAT_SCREENSHOT="$ppm" \
+      QUAT_SETTLE_TIMEOUT_S="$settle_s" $scene_env \
     timeout --kill-after=15 "$row_timeout" "$GAME" >"$log" 2>&1
   code=$?
   elapsed=$((SECONDS - start))

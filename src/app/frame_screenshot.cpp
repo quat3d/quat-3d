@@ -11,7 +11,7 @@
 #include "app/frame_renderer.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/rhi/gpu_allocator.hpp"
-#include "engine/rhi/swapchain.hpp"
+#include "engine/rhi/present_target.hpp"
 
 namespace quat::app {
 
@@ -27,22 +27,23 @@ std::optional<PickAnswer> FrameRenderer::take_pick(std::uint32_t slot) {
 }
 
 bool FrameRenderer::record_screenshot_copy(VkCommandBuffer cmd) {
-    // Screenshot capture on the final frame: the graph leaves the swapchain
-    // image in PRESENT_SRC — round-trip it through TRANSFER_SRC and copy to
-    // a host-visible buffer, written out as PPM after the queue idles.
-    const VkExtent2D present_extent = swapchain_->extent();
+    // Screenshot capture on the final frame: the graph leaves the present
+    // image in the target's present layout (PRESENT_SRC for a window,
+    // TRANSFER_SRC offscreen) — round-trip it through TRANSFER_SRC and copy
+    // to a host-visible buffer, written out as PPM after the queue idles.
+    const VkExtent2D present_extent = present_target_->extent();
     if (screenshot_buffer_.handle() == VK_NULL_HANDLE) {
         screenshot_buffer_ = create_readback_buffer(*allocator_, present_extent);
     }
     if (screenshot_buffer_.handle() == VK_NULL_HANDLE) return false;
-    record_readback_copy(cmd, swapchain_capture_source(), screenshot_buffer_.handle());
+    record_readback_copy(cmd, present_capture_source(), screenshot_buffer_.handle());
     return true;
 }
 
-ReadbackSource FrameRenderer::swapchain_capture_source() const {
+ReadbackSource FrameRenderer::present_capture_source() const {
     // Chained onto by the render-finished signal (see k_present_signal_stage).
-    return {swapchain_->images()[image_index_], swapchain_->format(), swapchain_->extent(),
-            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, k_present_signal_stage};
+    return {present_target_->images()[image_index_], present_target_->format(), present_target_->extent(),
+            present_target_->present_layout(), k_present_signal_stage};
 }
 
 void FrameRenderer::set_capture_sequence(std::optional<CaptureSequence> sequence) {
@@ -54,7 +55,7 @@ void FrameRenderer::set_capture_sequence(std::optional<CaptureSequence> sequence
 }
 
 bool FrameRenderer::record_sequence_copy(VkCommandBuffer cmd, std::uint64_t frame) {
-    return sequence_ && sequence_->record(cmd, frame_, frame, swapchain_capture_source(),
+    return sequence_ && sequence_->record(cmd, frame_, frame, present_capture_source(),
                                           *allocator_);
 }
 
@@ -66,8 +67,8 @@ void FrameRenderer::write_screenshot() const {
         std::fprintf(stderr, "[screenshot] %s\n", seen.error().message.c_str());
         return;
     }
-    const auto written = write_ppm(*screenshot_path_, swapchain_->extent(),
-                                   is_bgra(swapchain_->format()),
+    const auto written = write_ppm(*screenshot_path_, present_target_->extent(),
+                                   is_bgra(present_target_->format()),
                                    static_cast<const std::uint8_t*>(screenshot_buffer_.mapped()));
     if (written) {
         std::fprintf(stderr, "[screenshot] wrote %s\n", shown.c_str());

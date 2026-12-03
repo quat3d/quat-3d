@@ -7,8 +7,10 @@
 // frame k of a sequence is the frame QUAT_MAX_FRAMES=k+1 captures alone, and
 // under QUAT_FIXED_DT it is the same image.
 //
-// Window-free on purpose (no SDL, no swapchain): the application layer drives
-// it from FrameRenderer, and the GPU tests drive it on a surface-less device.
+// Window-free on purpose (no SDL, no swapchain): it copies whatever present
+// image the frame ends in, a window's or QUAT_HEADLESS's offscreen ring. The
+// application layer drives it from FrameRenderer, and the GPU tests drive it
+// on a surface-less device.
 //
 // The readback never stalls the GPU per frame. Each frame-in-flight slot owns
 // a host-visible buffer (a ring); record() adds a copy to the frame's command

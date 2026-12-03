@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -19,6 +21,7 @@
 #include "app/capture_sequence.hpp"
 #include "engine/core/utf8_path.hpp"
 #include "engine/rhi/device.hpp"
+#include "engine/rhi/offscreen_present_target.hpp"
 #include "support/expect_ok.hpp"
 #include "support/gpu_context.hpp"
 #include "support/scoped_env.hpp"
@@ -198,6 +201,17 @@ constexpr std::uint32_t k_slots = 2;                       // frames in flight
 // again, and `capture(cmd, slot, frame, source)` adds the copy to the frame.
 class MiniFrameLoop {
 public:
+    // Renders into a ring of images the caller owns (a present target's), each
+    // left in `layout` as the frame ends, as the frame loop leaves them.
+    MiniFrameLoop(quat::test::GpuContext& g, std::span<const VkImage> ring, VkFormat format,
+                  VkImageLayout layout)
+        : MiniFrameLoop(g) {
+        owned_.reset();
+        ring_.assign(ring.begin(), ring.end());
+        format_ = format;
+        layout_ = layout;
+        used_.assign(ring_.size(), false);
+    }
     explicit MiniFrameLoop(quat::test::GpuContext& g) : g_(g) {
         VkCommandPoolCreateInfo pool_info{};
         pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -220,7 +234,11 @@ public:
             k_format, k_extent,
             VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         EXPECT_OK(image);
-        if (image) image_ = std::move(*image);
+        if (image) {
+            owned_ = std::move(*image);
+            ring_ = {owned_->handle()};
+            used_ = {false};
+        }
     }
     ~MiniFrameLoop() {
         wait_all();
@@ -230,8 +248,9 @@ public:
     MiniFrameLoop(const MiniFrameLoop&) = delete;
     MiniFrameLoop& operator=(const MiniFrameLoop&) = delete;
 
-    [[nodiscard]] quat::app::ReadbackSource source() const {
-        return {image_.handle(), k_format, k_extent, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    // Frame k's image, as the frame leaves it.
+    [[nodiscard]] quat::app::ReadbackSource source(std::uint64_t k) const {
+        return {ring_[k % ring_.size()], format_, k_extent, layout_,
                 VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
     }
     // Waits the slot of frame k (the frame loop's wait_for_slot) and returns it.
@@ -256,11 +275,14 @@ public:
         to_dst.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT;
         to_dst.dstStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT;
         to_dst.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        to_dst.oldLayout = k == 0 ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        const std::size_t index = k % ring_.size();
+        const VkImage     image = ring_[index];
+        to_dst.oldLayout = used_[index] ? layout_ : VK_IMAGE_LAYOUT_UNDEFINED;
+        used_[index] = true;
         to_dst.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         to_dst.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         to_dst.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        to_dst.image = image_.handle();
+        to_dst.image = image;
         to_dst.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         VkDependencyInfo dep{};
         dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
@@ -269,8 +291,17 @@ public:
         vkCmdPipelineBarrier2(cmd, &dep);
         const VkClearColorValue color = frame_color(k);
         const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdClearColorImage(cmd, image_.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &color, 1,
-                             &range);
+        vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &color, 1, &range);
+        // The frame ends in its layout (what the graph leaves a present image in).
+        VkImageMemoryBarrier2 to_end = to_dst;
+        to_end.srcStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT;
+        to_end.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        to_end.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        to_end.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+        to_end.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_end.newLayout = layout_;
+        dep.pImageMemoryBarriers = &to_end;
+        vkCmdPipelineBarrier2(cmd, &dep);
         capture(cmd, slot);
         EXPECT_EQ(vkEndCommandBuffer(cmd), VK_SUCCESS);
 
@@ -294,7 +325,11 @@ private:
     VkCommandPool                       pool_ = VK_NULL_HANDLE;
     std::array<VkCommandBuffer, k_slots> cmds_{};
     std::array<VkFence, k_slots>        fences_{};
-    engine::rhi::GpuImage               image_;
+    std::optional<engine::rhi::GpuImage> owned_;
+    std::vector<VkImage>                ring_;
+    std::vector<bool>                   used_;
+    VkFormat                            format_ = k_format;
+    VkImageLayout                       layout_ = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 };
 
 // What a PPM of frame k must hold: header + every pixel's RGB.
@@ -325,7 +360,7 @@ TEST(GpuCaptureSequence, ThreeFramesWriteThreeNamedFilesAndFrame2MatchesTheSingl
             const std::uint32_t slot = loop.begin(k);
             writer.on_slot_complete(slot); // the slot's earlier capture has landed
             loop.render(k, slot, [&](VkCommandBuffer cmd, std::uint32_t s) {
-                EXPECT_TRUE(writer.record(cmd, s, k, loop.source(), g->allocator));
+                EXPECT_TRUE(writer.record(cmd, s, k, loop.source(k), g->allocator));
             });
         }
         loop.wait_all();
@@ -344,7 +379,7 @@ TEST(GpuCaptureSequence, ThreeFramesWriteThreeNamedFilesAndFrame2MatchesTheSingl
         for (std::uint64_t k = 0; k < 3; ++k) {
             const std::uint32_t slot = loop.begin(k);
             loop.render(k, slot, [&](VkCommandBuffer cmd, std::uint32_t) {
-                if (k == 2) quat::app::record_readback_copy(cmd, loop.source(), buffer.handle());
+                if (k == 2) quat::app::record_readback_copy(cmd, loop.source(k), buffer.handle());
             });
         }
         loop.wait_all();
@@ -365,6 +400,42 @@ TEST(GpuCaptureSequence, ThreeFramesWriteThreeNamedFilesAndFrame2MatchesTheSingl
     EXPECT_EQ(read_file(dir.path() / "frame_00002.ppm"), single_bytes);
 }
 
+// QUAT_HEADLESS=1 (S11.3): frames render into an offscreen present target's
+// ring and leave it in TRANSFER_SRC, with no swapchain at all. The sequence
+// captures from that ring exactly as from a window's.
+TEST(GpuCaptureSequence, HeadlessPresentTargetRingWritesTheSequence) {
+    QUAT_REQUIRE_GPU(g);
+    const quat::test::TempDir dir("capture-sequence-headless");
+    auto target = engine::rhi::OffscreenPresentTarget::create(
+        g->device, g->allocator, k_extent,
+        {.image_count = k_slots, .mutable_format = false, .format = k_format});
+    ASSERT_OK(target);
+    ASSERT_EQ(target->images().size(), k_slots);
+    ASSERT_EQ(target->format(), k_format);
+    ASSERT_EQ(target->extent().width, k_extent.width);
+    auto seq = CaptureSequence::parse("0:2", dir.path() / "h_%05d.ppm");
+    ASSERT_OK(seq);
+    {
+        MiniFrameLoop loop(*g, target->images(), target->format(), target->present_layout());
+        CaptureSequenceWriter writer(*seq, k_slots);
+        for (std::uint64_t k = 0; k < 3; ++k) {
+            const std::uint32_t slot = loop.begin(k);
+            writer.on_slot_complete(slot);
+            loop.render(k, slot, [&](VkCommandBuffer cmd, std::uint32_t s) {
+                EXPECT_TRUE(writer.record(cmd, s, k, loop.source(k), g->allocator));
+            });
+        }
+        loop.wait_all();
+        writer.flush();
+        EXPECT_EQ(writer.written(), 3U);
+        EXPECT_EQ(writer.failed(), 0U);
+    }
+    for (std::uint64_t k = 0; k < 3; ++k) {
+        EXPECT_EQ(read_file(dir.path() / ("h_0000" + std::to_string(k) + ".ppm")), expected_ppm(k))
+            << "frame " << k;
+    }
+}
+
 TEST(GpuCaptureSequence, FramesOutsideTheRangeAreNotCaptured) {
     QUAT_REQUIRE_GPU(g);
     const quat::test::TempDir dir("capture-sequence-range");
@@ -377,7 +448,7 @@ TEST(GpuCaptureSequence, FramesOutsideTheRangeAreNotCaptured) {
             const std::uint32_t slot = loop.begin(k);
             writer.on_slot_complete(slot);
             loop.render(k, slot, [&](VkCommandBuffer cmd, std::uint32_t s) {
-                EXPECT_EQ(writer.record(cmd, s, k, loop.source(), g->allocator), k == 1 || k == 2)
+                EXPECT_EQ(writer.record(cmd, s, k, loop.source(k), g->allocator), k == 1 || k == 2)
                     << k;
             });
         }
