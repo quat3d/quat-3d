@@ -135,7 +135,7 @@ If you read only a few things, read these. They underpin most of the engine.
 | 🗺 | **Lumen: Real-time Global Illumination in Unreal Engine 5** — Wright et al., SIGGRAPH 2022. [PDF](https://advances.realtimerendering.com/s2022/SIGGRAPH2022-Advances-Lumen-Wright%20et%20al.pdf) | GI track |
 
 | 🔧 | **Screen Space Decals in Warhammer 40,000: Space Marine** — Pope Kim (Relic), SIGGRAPH 2012 Talks. | R24.1 deferred box-projected decals: the GBuffer position moved into the decal box, angle fade against the GBuffer normal, sort order — `assets/shaders/decal_apply.slang`, `include/engine/renderer/decal.hpp` |
-| 🔧 | **Fixing screen-space deferred decals** — Wronski, 2015 (blog). Why quad derivatives of the box coordinates break at depth edges. [bartwronski.com](https://bartwronski.com/) | R24.1 texture footprints from ray differentials instead (`lib/decal.slang` `decal_uv_gradients`) |
+| 🔧 | **Fixing screen-space deferred decals** — Wronski, 2015 (blog). Why quad derivatives of the box coordinates break at depth edges. [blog](https://bartwronski.com/2015/03/12/fixing-screen-space-deferred-decals/) | R24.1 texture footprints from ray differentials instead (`lib/decal.slang` `decal_uv_gradients`) |
 | 🔧 | **Tracing Ray Differentials** — Igehy, SIGGRAPH 1999. | R24.1: the decal's uv footprint from the neighbouring pixels' rays hitting the surface plane (`lib/decal.slang`, CPU reference `decal_uv_gradients` in `src/renderer/decal.cpp`) |
 | 🔧 | **DirectX 11 Rendering in Battlefield 3** — Andersson (DICE), GDC 2011. Tiled deferred shading in one compute shader. | R24.1: decals binned per 16x16 tile in shared memory (a bit per decal keeps the draw order), then applied per pixel — `decal_apply.slang` |
 

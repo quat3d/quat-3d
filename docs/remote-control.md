@@ -1864,7 +1864,10 @@ the GBuffer's albedo, normal, roughness and metallic there before the wet
 surfaces, GTAO, SSR and the lighting, so it is lit, shadowed, wet and
 reflected with the surface. Culled on the GPU and applied per 16x16 screen
 tile (`DecalPass`), at most 1024 per frame (the nearest) and 64 distinct
-textures in view.
+textures in view. A decal draws only once every texture it names has loaded:
+while one is loading it is skipped. When one fails (a wrong path, a broken
+image) it stays hidden, and the log says once which file failed and why.
+A decal whose textures would pass the 64 is skipped too, with one warning.
 
 Placement (the `decal.*` methods, world space): `position` (the box centre on
 the surface, required by `decal.place`), `normal` (the surface's normal:

@@ -5,7 +5,9 @@
 // orders them (engine/renderer/decal.hpp), resolves their textures
 // (DecalTextures) and declares each frame slot's DecalPass between the
 // GBuffer writers and the wet surfaces. The passes and the texture cache
-// are created on first use, so a scene without decals pays nothing.
+// are created on first use, so a scene without decals pays nothing. A decal
+// draws only once every texture it names has loaded (and fits the frame's
+// texture table); until then it is skipped, never drawn untextured.
 
 #include <cstdint>
 #include <filesystem>
@@ -55,6 +57,16 @@ public:
 
     // Decals drawn by the last frame (debug stats).
     [[nodiscard]] std::uint32_t drawn() const { return drawn_; }
+    // Decals the last frame skipped because a texture was loading, failed or
+    // did not fit.
+    [[nodiscard]] std::uint32_t skipped() const { return skipped_; }
+    // Whether a decal texture is still loading (pending work for a capture).
+    [[nodiscard]] bool loading() const { return textures_ && textures_->loading(); }
+    // Blocks until every texture load started so far has finished and been
+    // uploaded (tests, tools).
+    void wait_for_textures() {
+        if (textures_) (void)textures_->wait();
+    }
 
 private:
     const engine::rhi::Device&          device_;
@@ -71,6 +83,7 @@ private:
     std::vector<entt::entity>                     entities_;   // parallel to candidates_
     std::vector<engine::renderer::DecalGpu>       list_;       // draw order
     std::uint32_t                       drawn_ = 0;
+    std::uint32_t                       skipped_ = 0;
     bool                                warned_overflow_ = false;
 };
 

@@ -195,7 +195,12 @@ void compute_main(uint3 group : SV_GroupID, uint3 tid : SV_DispatchThreadID,
                 const float nz = sqrt(saturate(1.0 - dot(nxy, nxy)));
                 const float3 ts = normalize(float3(nxy, max(nz, 1e-3)));
                 const float3 decal_n = decal_reorient_normal(d, n, ts);
-                n = normalize(lerp(n, decal_n, alpha));
+                // decal_n lies in n's hemisphere (ts.z > 0), so the blend
+                // cannot cancel for a unit n; the guard keeps a malformed
+                // GBuffer normal from turning into NaN.
+                const float3 blended = lerp(n, decal_n, alpha);
+                const float len2 = dot(blended, blended);
+                n = len2 > 1e-12 ? blended * rsqrt(len2) : decal_n;
                 normal_changed = true;
             }
         }

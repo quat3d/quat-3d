@@ -55,6 +55,7 @@ void DecalRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
                                 const glm::vec3& camera) {
     QUAT_ZONE_C("decals", engine::core::ProfileCategory::system);
     drawn_ = 0;
+    skipped_ = 0;
     if (textures_) (void)textures_->poll();
     const auto view = registry.view<const sc::Transform, const sc::Decal>();
     if (view.begin() == view.end() || failed_ || slot >= passes_.size()) return;
@@ -87,22 +88,33 @@ void DecalRuntime::add_to_graph(engine::rhi::RenderGraph& graph, std::uint32_t s
         pass.emplace(std::move(*created));
     }
 
-    // Texture slots for the selected decals only, in draw order.
+    // Texture slots for the selected decals only, in draw order. A decal
+    // whose textures are not all ready is skipped: drawn without its albedo's
+    // alpha it would cover its whole box with the flat tint. A failed load
+    // is reported once by the texture cache.
     textures_->begin_frame();
     list_.clear();
     for (const std::uint32_t i : order) {
         const sc::Decal& d = registry.get<sc::Decal>(entities_[i]);
+        const auto slots = textures_->slots(d.albedo, d.normal_map, d.orm);
+        if (!slots) {
+            ++skipped_;
+            continue;
+        }
         r::DecalGpu g = candidates_[i].gpu;
-        g.textures.x = textures_->slot(d.albedo, r::DecalTextureKind::albedo);
-        g.textures.y = textures_->slot(d.normal_map, r::DecalTextureKind::normal);
-        g.textures.z = textures_->slot(d.orm, r::DecalTextureKind::orm);
+        g.textures.x = slots->x;
+        g.textures.y = slots->y;
+        g.textures.z = slots->z;
         list_.push_back(g);
     }
     if (textures_->overflowed() && !warned_overflow_) {
-        std::fprintf(stderr, "[warn] decals: more than %u textures in view; the rest draw untextured\n",
+        std::fprintf(stderr,
+                     "[warn] decals: more than %u textures in view; the decals past them are not "
+                     "drawn\n",
                      r::decal_max_textures);
         warned_overflow_ = true;
     }
+    if (list_.empty()) return;
     const r::DecalPassInputs in{.decals = list_,
                                 .textures = textures_->views(),
                                 .view_proj = view_proj,

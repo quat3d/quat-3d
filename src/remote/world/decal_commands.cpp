@@ -112,8 +112,9 @@ RpcResult decal_query(Context& ctx, const Json& params) {
 void register_decal_commands(RpcServer& server, const ContextPtr& ctx) {
     server.add_method("decal.place",
                       "Place a decal: position (centre on the surface), normal?, size? [w, h] m, "
-                      "depth? m, rotation_deg?, name?, plus any decal field (albedo, normal, orm, "
-                      "color, opacity, roughness, metallic, channels, ...). Returns its report.",
+                      "depth? m, rotation_deg?, name?, plus any decal field (albedo, normal_map, "
+                      "orm, color, opacity, roughness, metallic, channels, ...). Returns its "
+                      "report.",
                       [ctx](const Json& p) { return decal_place(*ctx, p); });
     server.add_method("decal.edit",
                       "Edit a decal {entity, ...}: any placement field (position, normal, size, "

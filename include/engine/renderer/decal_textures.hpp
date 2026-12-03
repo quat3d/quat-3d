@@ -16,9 +16,10 @@
 // disk. Replaced textures are released a few frames later, so a frame in
 // flight never samples a destroyed view.
 //
-// Per frame: begin_frame(), then slot() for each decal texture, then views()
-// is the slot table DecalPass binds. A texture not loaded yet (or failed)
-// has no slot; the decal draws without it.
+// Per frame: begin_frame(), then slots() for each decal, then views() is the
+// slot table DecalPass binds. A decal draws only once every texture it names
+// is loaded and fits in the table: without its albedo's alpha it would paint
+// its whole box (review of #453), so slots() reports why it cannot draw yet.
 
 #include <chrono>
 #include <cstdint>
@@ -35,6 +36,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include <glm/vec3.hpp>
+
 #include "engine/asset/texture_asset.hpp"
 #include "engine/asset/texture_data.hpp"
 #include "engine/core/error.hpp"
@@ -50,6 +53,18 @@ enum class DecalTextureState : std::uint8_t { loading, loaded, failed };
 struct DecalTextureStatus {
     DecalTextureState state = DecalTextureState::loading;
     std::string       error; // failed: why
+};
+
+// Why a decal cannot draw this frame (DecalTextures::slots).
+struct DecalSlotMiss {
+    enum class Reason : std::uint8_t {
+        loading, // a texture is still decoding or not uploaded yet
+        failed,  // a texture failed to load (missing file, bad image)
+        full,    // its textures do not fit in this frame's table
+    };
+    Reason           reason = Reason::loading;
+    std::string_view path; // the texture that is loading / failed (empty for full)
+    DecalTextureKind kind = DecalTextureKind::albedo;
 };
 
 class DecalTextures {
@@ -70,11 +85,13 @@ public:
 
     // Clears this frame's slot table.
     void begin_frame();
-    // The slot of `path` loaded as `kind` in this frame's table (added on
-    // first use), or decal_no_texture while it is loading, when it failed,
-    // when the path is empty, or when the table is full (decal_max_textures).
-    // Starts loading a path not seen before.
-    [[nodiscard]] std::uint32_t slot(std::string_view path, DecalTextureKind kind);
+    // The slots of one decal's albedo, normal map and ORM in this frame's
+    // table (decal_no_texture for an empty path), all added together or none:
+    // a miss when one of them is loading or failed, or when they do not fit
+    // (decal_max_textures). Starts loading paths not seen before. The miss's
+    // path views the argument it names.
+    [[nodiscard]] std::expected<glm::uvec3, DecalSlotMiss>
+    slots(std::string_view albedo, std::string_view normal, std::string_view orm);
     // This frame's table: slot -> image view.
     [[nodiscard]] std::span<const VkImageView> views() const { return views_; }
     // Whether the last frame asked for more textures than fit.
@@ -86,6 +103,9 @@ public:
     bool poll();
     // Blocks until every pending load finished, then poll()s (tests, tools).
     bool wait();
+    // Whether a load is still running or waiting for poll() to upload it
+    // (pending work for a capture to wait on).
+    [[nodiscard]] bool loading() const;
 
     // The load state of `path` as `kind`; nullopt when it was never asked for.
     [[nodiscard]] std::optional<DecalTextureStatus> status(std::string_view path,

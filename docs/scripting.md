@@ -489,7 +489,8 @@ end
 
 Deferred decals (R24.1): the same surface as the remote `decal.*` methods
 ([`remote-control.md`](remote-control.md#decals-roadmap-r241)), which lists
-the placement and decal fields.
+the placement and decal fields. Texture paths are not checked here. A decal
+whose texture is missing is not drawn, and the log names the file.
 
 | Call | Returns |
 |---|---|

@@ -2,6 +2,7 @@
 
 #include "engine/renderer/decal_textures.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdio>
 #include <fstream>
@@ -92,22 +93,54 @@ void DecalTextures::begin_frame() {
     overflowed_ = false;
 }
 
-std::uint32_t DecalTextures::slot(std::string_view path, DecalTextureKind kind) {
-    if (path.empty()) return decal_no_texture;
-    Key key{std::string(path), kind};
-    if (const auto it = frame_slots_.find(key); it != frame_slots_.end()) return it->second;
-    auto [it, added] = entries_.try_emplace(key);
-    Entry& entry = it->second;
-    if (added) start(key, entry);
-    if (!entry.texture) return decal_no_texture;
-    if (views_.size() >= decal_max_textures) {
-        overflowed_ = true;
-        return decal_no_texture;
+std::expected<glm::uvec3, DecalSlotMiss>
+DecalTextures::slots(std::string_view albedo, std::string_view normal, std::string_view orm) {
+    const std::array<std::pair<std::string_view, DecalTextureKind>, 3> wanted{{
+        {albedo, DecalTextureKind::albedo},
+        {normal, DecalTextureKind::normal},
+        {orm, DecalTextureKind::orm},
+    }};
+    // Check all three first, so a decal that cannot draw takes no slot.
+    std::array<Entry*, 3> fresh{};
+    std::uint32_t added = 0;
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        const auto [path, kind] = wanted[i];
+        if (path.empty()) continue;
+        Key key{std::string(path), kind};
+        if (frame_slots_.contains(key)) continue;
+        auto [it, inserted] = entries_.try_emplace(std::move(key));
+        Entry& entry = it->second;
+        if (inserted) start(it->first, entry);
+        if (!entry.texture) {
+            // A failed reload keeps its texture, so no texture means the
+            // first load is running, or ended in an error.
+            const auto reason = entry.pending.valid() ? DecalSlotMiss::Reason::loading
+                                                      : DecalSlotMiss::Reason::failed;
+            return std::unexpected(DecalSlotMiss{reason, path, kind});
+        }
+        fresh[i] = &entry;
+        ++added;
     }
-    const auto s = static_cast<std::uint32_t>(views_.size());
-    views_.push_back(entry.texture->view.handle());
-    frame_slots_.emplace(std::move(key), s);
-    return s;
+    if (views_.size() + added > decal_max_textures) {
+        overflowed_ = true;
+        return std::unexpected(
+            DecalSlotMiss{DecalSlotMiss::Reason::full, {}, DecalTextureKind::albedo});
+    }
+    glm::uvec3 out(decal_no_texture);
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        const auto [path, kind] = wanted[i];
+        if (path.empty()) continue;
+        Key key{std::string(path), kind};
+        if (fresh[i] == nullptr) {
+            out[static_cast<glm::length_t>(i)] = frame_slots_.at(key);
+            continue;
+        }
+        const auto s = static_cast<std::uint32_t>(views_.size());
+        views_.push_back(fresh[i]->texture->view.handle());
+        frame_slots_.emplace(std::move(key), s);
+        out[static_cast<glm::length_t>(i)] = s;
+    }
+    return out;
 }
 
 std::expected<std::filesystem::path, core::Error>
@@ -172,10 +205,14 @@ bool DecalTextures::poll() {
                               std::unexpected(core::Error{"no device"})))
                  : std::unexpected(data.error());
         if (!texture) {
-            // A failed reload keeps the texture it had.
+            // A failed reload keeps the texture it had. Once per path and
+            // error: a load retried only when the file changes.
             if (entry.error != texture.error().message) {
-                std::fprintf(stderr, "[decals] %s texture '%s': %s\n", kind_name(key.second),
-                             key.first.c_str(), texture.error().message.c_str());
+                std::fprintf(stderr, "[warn] decals: %s texture '%s': %s; %s\n",
+                             kind_name(key.second), key.first.c_str(),
+                             texture.error().message.c_str(),
+                             entry.texture ? "keeping the previous version"
+                                           : "decals using it are not drawn");
             }
             entry.error = texture.error().message;
             continue;
@@ -193,6 +230,13 @@ bool DecalTextures::wait() {
         if (entry.pending.valid()) entry.pending.wait();
     }
     return poll();
+}
+
+bool DecalTextures::loading() const {
+    for (const auto& [key, entry] : entries_) {
+        if (entry.pending.valid()) return true;
+    }
+    return false;
 }
 
 std::optional<DecalTextureStatus> DecalTextures::status(std::string_view path,
