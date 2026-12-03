@@ -66,7 +66,7 @@ TEST(GpuParticleAmbient, LitParticlesStoreTheFlatAmbientWithoutACache) {
     unlit.base = 16;
     const std::vector<r::ParticleEmitterInput> inputs{lit.input(k_dt), unlit.input(k_dt)};
     r::ParticleFrame frame = quat::test::make_frame(inputs, k_cam, k_dt);
-    frame.ambient = glm::vec4(0.03F, 0.05F, 0.07F, 0.0F);
+    frame.light.ambient = glm::vec4(0.03F, 0.05F, 0.07F, 0.0F);
     auto snap = quat::test::run_particle_frame(*g, *pass, frame);
     ASSERT_OK(snap);
     const auto lit_particles = snap->drawn_particles(lit);
