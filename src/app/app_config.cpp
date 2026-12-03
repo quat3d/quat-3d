@@ -51,8 +51,6 @@ AppConfig app_config_from_environment() {
     config.settle_timeout_s = config.max_frames != 0
                                   ? settle_timeout_from_env(std::getenv("QUAT_SETTLE_TIMEOUT_S"))
                                   : 0.0;
-    config.capture_converge =
-        config.max_frames != 0 && engine::core::env_flag("QUAT_CAPTURE_CONVERGE");
     // QUAT_SCREENSHOT, combined with QUAT_MAX_FRAMES, writes the final presented
     // frame to the given path as binary PPM — headless visual verification.
     // Read as a path (UTF-16 environment on Windows), not via std::getenv.

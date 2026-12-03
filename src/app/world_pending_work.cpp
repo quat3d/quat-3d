@@ -22,16 +22,10 @@ void WorldRuntime::pending_async_work(std::vector<std::string_view>& out) const 
     if (particles_ && particles_->decoding()) out.emplace_back("particle flipbooks");
 }
 
-CaptureSettle::Step WorldRuntime::capture_step(CaptureSettle& settle, double now_s) const {
+bool WorldRuntime::capture_holds(CaptureSettle& settle, double now_s) const {
     std::vector<std::string_view> pending;
     pending_async_work(pending);
-    return settle.step(pending, now_s);
-}
-
-void WorldRuntime::observe_capture(CaptureSettle& settle) const {
-    std::vector<std::string_view> pending;
-    pending_async_work(pending);
-    settle.observe(pending);
+    return settle.step(pending, now_s) == CaptureSettle::Step::hold;
 }
 
 } // namespace quat::app

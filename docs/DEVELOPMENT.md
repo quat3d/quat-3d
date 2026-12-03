@@ -851,7 +851,11 @@ Gates and policies:
   scripts use 1/15 s, the span their frame counts were tuned for), and its
   auto exposure settles every frame (`QUAT_SETTLE_EXPOSURE`). The
   simulation, wind, weather, water, clouds, the material clock and TAA
-  history follow that frame clock. Asynchronous work finishes in wall-clock
+  history follow that frame clock (`capture_frame_dt()` is the one place a
+  frame's dt is chosen: a fixed-dt run never reads the measured frame time).
+  Each CI shard also publishes `meta.txt` (runner CPU model, lavapipe / LLVM
+  build) so a row that differs between runs of one commit can be traced to its
+  runner. Asynchronous work finishes in wall-clock
   time instead (terrain tiles, the vista, the far field, terrain texture
   sets, particle flipbooks), so a capture **settles** first
   (`src/app/capture_settle.hpp`, #408 / #409 / #215). When the next frame
@@ -860,19 +864,7 @@ Gates and policies:
   fades and the render-frame index advance; the index drives TAA jitter and
   the sampling seeds, so the temporal history keeps converging on the static
   view. The captured frame therefore shows the same world however long the
-  wait. When the run held, or asynchronous work landed within the last
-  32 frames before the shot (#529) and the row sets `QUAT_CAPTURE_CONVERGE=1`
-  (opt-in: it moves frame-indexed effects, so only the vista rows use it),
-  the settled world is then replayed:
-  `reset_temporal()` restarts the TAA, sky / cloud, fog and GI history and the
-  app renders `k_capture_converge_frames` (32) more frozen frames, indexed
-  from the presented-frame count, before the shot. The shot's history and its
-  jitter / sampling phase are then a function of the settled world, not of
-  the frame a tile landed on or how long the wait was. Work that landed
-  earlier leaves the run untouched. `capture_frame_dt()` is the one place a
-  frame's dt is chosen: a fixed-dt run (every capture) never reads the
-  measured frame time, so physics and every other system see the same
-  dt however a runner's frames jitter. `QUAT_SETTLE_TIMEOUT_S` bounds the wait (default 120 s, 0 disables;
+  wait. `QUAT_SETTLE_TIMEOUT_S` bounds the wait (default 120 s, 0 disables;
   `ci-screenshots.sh` sets a third of the row's timeout, at most 120 s, so a
   timed-out settle still reports before the row is killed). On a timeout the
   capture is taken anyway and

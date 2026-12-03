@@ -4,7 +4,6 @@
   "timeout": 1200,
   "env": {
     "QUAT_NO_UI": "1",
-    "QUAT_CAPTURE_CONVERGE": "1",
     "QUAT_DEMO": "vista",
     "QUAT_CAMERA": "vista",
     "QUAT_WINDOW_SIZE": "1280x720"

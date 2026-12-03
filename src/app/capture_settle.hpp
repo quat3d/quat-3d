@@ -35,30 +35,16 @@ namespace quat::app {
 
 inline constexpr double k_default_settle_timeout_s = 120.0;
 
-// Frames a settled capture renders, frozen and with its history reset, before
-// the captured one (#529). Held frames run in wall-clock time, so the history
-// the shot inherits (TAA, sky / cloud / fog / GI accumulation) and its jitter
-// and sampling phase depended on how long the wait was, and on the frame an
-// asynchronous job happened to land. Restarting the history from the settled
-// world and counting a fixed number of frames makes the shot a function of the
-// world alone.
-inline constexpr std::uint32_t k_capture_converge_frames = 32;
-
 // QUAT_SETTLE_TIMEOUT_S: seconds in [0, 3600] (0 disables settling); null or
 // malformed (reported on stderr) gives the default.
 [[nodiscard]] double settle_timeout_from_env(const char* value);
 
 class CaptureSettle {
 public:
-    // hold: asynchronous work is pending. converge: nothing is pending but
-    // the work landed in wall-clock time close to (or after) this capture, so
-    // the frame is a fixed-count, history-reset frame ahead of the shot.
-    enum class Step : std::uint8_t { capture, hold, converge };
+    enum class Step : std::uint8_t { capture, hold };
 
-    // `converge_frames` 0 turns the converge phase off (hold, then capture).
-    explicit CaptureSettle(double timeout_s = k_default_settle_timeout_s,
-                           std::uint32_t converge_frames = 0)
-        : timeout_s_(timeout_s), converge_frames_(converge_frames) {}
+    explicit CaptureSettle(double timeout_s = k_default_settle_timeout_s)
+        : timeout_s_(timeout_s) {}
 
     [[nodiscard]] bool enabled() const { return timeout_s_ > 0.0; }
 
@@ -66,24 +52,6 @@ public:
     // asynchronous work still pending and the wall clock (seconds, any
     // epoch): hold while work is pending and the limit is not reached.
     [[nodiscard]] Step step(std::span<const std::string_view> pending, double now_s);
-
-    // Once per rendered frame of a bounded run, with the pending work then:
-    // remembers the last frame that had any, so step() knows whether this
-    // run's history can still depend on when that work landed.
-    void observe(std::span<const std::string_view> pending);
-
-    // Converge frames returned since the last hold (0 before the first).
-    [[nodiscard]] std::uint32_t converged_frames() const { return converged_; }
-    // True right after step() returned the first converge frame: the caller
-    // restarts the temporal history for it.
-    [[nodiscard]] bool restarts_history() const { return converged_ == 1; }
-    // The configured converge length (0: converge is off for this run), and how
-    // many observed frames ago work was last pending (nullopt: never).
-    [[nodiscard]] std::uint32_t converge_frames() const { return converge_frames_; }
-    [[nodiscard]] std::optional<std::uint64_t> frames_since_pending() const {
-        if (!last_pending_frame_) return std::nullopt;
-        return observed_frames_ - *last_pending_frame_;
-    }
 
     [[nodiscard]] double        waited_s() const { return waited_s_; }
     [[nodiscard]] std::uint64_t held_frames() const { return held_frames_; }
@@ -96,10 +64,6 @@ public:
 
 private:
     double                timeout_s_;
-    std::uint32_t         converge_frames_;
-    std::uint32_t         converged_ = 0;
-    std::uint64_t         observed_frames_ = 0;
-    std::optional<std::uint64_t> last_pending_frame_;
     std::optional<double> start_s_;
     double                waited_s_ = 0.0;
     std::uint64_t         held_frames_ = 0;
@@ -107,34 +71,23 @@ private:
     std::string           pending_;
 };
 
-// The simulated seconds a frame advances: nothing while frozen (held or
-// converging), else the run's fixed dt, else the measured frame time. A run
-// with a fixed dt never sees the wall clock here, however long a frame took.
-[[nodiscard]] inline float capture_frame_dt(std::optional<float> fixed_dt, float measured_dt,
-                                            bool frozen) {
-    if (frozen) return 0.0F;
-    return fixed_dt.value_or(measured_dt);
-}
-
-// The render-frame index of a frame (TAA jitter, sampling seeds, temporal
-// sequences). Before any converge phase it is the count of rendered frames;
-// from the first converge frame on it counts the presented frames plus the
-// converge frames so far, which a wall-clock-length wait cannot change.
-// `converged` is CaptureSettle::converged_frames() and `converging` whether
-// this frame is itself a converge frame.
-[[nodiscard]] inline std::uint64_t capture_render_index(std::uint32_t converged, bool converging,
-                                                        std::uint64_t presented,
-                                                        std::uint64_t rendered) {
-    if (converged == 0) return rendered;
-    return presented + converged - (converging ? 1U : 0U);
-}
-
 // An asynchronous job is pending until the main thread has consumed its
 // result (get()), not only until it is ready: a finished tile is applied
 // later in the frame (after the scene is gathered), so the frame it arrives
 // on would still show the world without it.
 template <typename T> [[nodiscard]] bool pending_until_consumed(const std::future<T>& job) {
     return job.valid();
+}
+
+// The dt a frame advances the simulation by. A capture (fixed_dt set) never
+// reads the measured frame time, so physics, animation and every other system
+// see the same dt however a runner's real frames jitter (#529); a held frame
+// (the captured frame is still ahead) advances nothing. Normal play (no
+// fixed_dt) uses the measured time unchanged.
+[[nodiscard]] inline float capture_frame_dt(std::optional<float> fixed_dt, float measured_dt,
+                                            bool held) {
+    if (held) return 0.0F;
+    return fixed_dt.value_or(measured_dt);
 }
 
 // Logs the settle on stderr ("[capture] settled after ..." or "[capture]

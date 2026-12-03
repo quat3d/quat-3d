@@ -49,11 +49,6 @@ struct AppConfig {
     // work before the captured frame (QUAT_SETTLE_TIMEOUT_S; 0: no wait;
     // capture_settle.hpp).
     double settle_timeout_s = 0.0;
-    // QUAT_CAPTURE_CONVERGE=1: after a capture hold, or work that landed within
-    // k_capture_converge_frames, reset the temporal history and replay that many
-    // frozen frames, so a shot does not depend on when the work landed (#529).
-    // Opt-in per capture row (it moves frame-indexed effects such as lightning).
-    bool capture_converge = false;
     // QUAT_SCREENSHOT (with QUAT_MAX_FRAMES): the final frame as binary PPM.
     std::optional<std::filesystem::path> screenshot_path;
     // False with QUAT_NO_UI=1: no editor shell (deterministic headless renders).
