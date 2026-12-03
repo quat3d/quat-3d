@@ -411,7 +411,8 @@ struct RemoteBridge::Impl {
             if (is_playing()) return fail("stop play mode first (sim.stop)");
             engine::scene::SceneEnvironment environment;
             if (t.hdri_info) environment.hdri = t.hdri_info().path;
-            return engine::scene::save_scene(*t.scene, p, t.render_settings, &environment);
+            return engine::scene::save_scene(*t.scene, p, t.render_settings, &environment,
+                                             t.project_root);
         };
         s.load_scene = [this](const std::filesystem::path& p) { return load_scene(p); };
         if (t.navmesh != nullptr) {

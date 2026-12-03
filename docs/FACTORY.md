@@ -17,7 +17,7 @@ problems, fix them, review each other and merge what is green.
 
 ## Roles
 
-### Scanner (hourly, its own session)
+### Scanner (every 4 hours, its own session)
 - Works on the latest `master`, read-only: never pushes, never edits files in
   the repository, never opens pull requests.
 - Each run picks the **next area in rotation** (below) so successive runs
@@ -30,8 +30,13 @@ problems, fix them, review each other and merge what is green.
   or a tiny test.
 - **Before opening an issue**, searches open and recently closed issues for
   the same problem (and `docs/audit/`) — no duplicates.
-- Opens at most **5 issues per run**, using the template below and the labels
-  `factory`, `bug` (or `rule`/`perf`), one `severity:*` and one `area:*`.
+- Opens at most **2 issues per run**, only for findings of **severity medium
+  or higher**, using the template below and the labels `factory`, `bug` (or
+  `rule`/`perf`), one `severity:*` and one `area:*`.
+- **Low-severity findings get no issue of their own** (owner, 2026-12-02: the
+  backlog grew faster than it closed). Each becomes a checklist line (file:line
+  plus one sentence) in that area's rolling `[papercuts] <area>` issue, labelled
+  `factory`, `papercuts`, `area:<area>`. Workers fix papercuts in batches.
 - If it finds nothing solid, opens nothing. Precision over volume.
 
 Area rotation: `rhi` (device, allocator, pipeline cache, render graph,
@@ -40,7 +45,7 @@ scene files, glTF) → `physics` + `nav` + `ai` → `remote` + `tools/quat-mcp` 
 `app` + `editor` → `terrain` + `audio` + `net` → `build` (CMake, CI, vcpkg,
 platform code) → back to `rhi`.
 
-### Visual QA (hourly, its own session)
+### Visual QA (every 4 hours, its own session)
 Code review can't see what the engine draws. Visual QA looks at real renders.
 - Source: the CI screenshot pipeline publishes every run's renders to the
   `ci-screenshots` branch (`runs/<pr-N or branch>/<sha>/<scene>.png`, plus
@@ -48,6 +53,10 @@ Code review can't see what the engine draws. Visual QA looks at real renders.
   and PR. Fetch with `git fetch origin ci-screenshots`.
 - Each run: inspect the newest renders for `master` and every open PR, and
   compare each scene against the previous run of the same scene (regressions).
+  A baseline ("previous run", "master's latest") is always the newest run
+  **without `incomplete.txt`**: a run directory holding that file stopped
+  before every scene had a result (a cancelled build or shard). Review an
+  incomplete run only for the scenes it rendered, never as a baseline.
 - Looks for: wrong or missing materials (black/unlit/NaN pixels, missing
   emission), lighting/shadow defects (acne, peter-panning, cascade seams,
   light leaks, missing contact shadows/AO), objects floating or buried,
@@ -55,8 +64,9 @@ Code review can't see what the engine draws. Visual QA looks at real renders.
   sky/horizon/fog errors, LOD pops, terrain/foliage problems, and in the
   **editor**: overlapping or clipped panels, unreadable text, broken icons,
   layout regressions, missing panels, wrong selection gizmos.
-- Opens at most 5 issues per run, labelled `factory`, `visual`, a severity
-  and an area, linking the exact image (blob URL pinned to the commit) and the
+- Opens at most 2 issues per run, only for severity medium or higher (minor
+  looks go into the rolling `[papercuts] visual` issue as a checklist line with
+  an image link), labelled `factory`, `visual`, a severity and an area, linking the exact image (blob URL pinned to the commit) and the
   previous good image for regressions, with a concrete description and the
   likely cause; de-duplicates against open issues first. Never edits code.
 - Also proposes **missing coverage**: scenes or editor states that should be
@@ -66,12 +76,16 @@ Code review can't see what the engine draws. Visual QA looks at real renders.
 - Created by the orchestrator when a PR opens; reviews the full diff against
   CLAUDE.md, ROADMAP.md scope and docs/LEARNINGS.md.
 - Also checks the PR's renders on the `ci-screenshots` branch
-  (`runs/pr-<N>/<sha>/`) against `master`'s latest; a visual regression is
-  a blocking finding.
+  (`runs/pr-<N>/<sha>/`) against `master`'s latest complete run (the newest
+  `runs/master/<sha>/` without `incomplete.txt`); a visual regression is a
+  blocking finding. A PR run with `incomplete.txt` is reviewed only for the
+  scenes it rendered.
 - Posts one review on the PR: inline comments for concrete defects (with a
   failure scenario and a suggested fix), a summary comment with an overall
   verdict. Severity on every comment: **blocking** (bug, rule violation, missing
   test for new behaviour) or **non-blocking** (nit, follow-up).
+- Non-blocking follow-ups the PR doesn't fix go into **one** follow-up issue
+  per PR (a checklist), never one issue each, labelled `backlog`.
 - Never pushes, never approves, never merges. When asked to re-review after
   fixes, reviews only what changed and resolves threads that are addressed.
 - Every comment ends with the attribution footer:
@@ -135,7 +149,10 @@ _Generated by [Claude Code](https://claude.ai/code)_
 ## Labels
 `factory` (opened by the scanner or Visual QA) · `visual` · `bug` / `rule` / `perf` ·
 `severity:high|medium|low` · `area:<area>` · `triaged` (orchestrator verified)
-· `in-progress` (a worker owns it) · `wontfix` (with a reason).
+· `in-progress` (a worker owns it) · `wontfix` (with a reason) · `backlog`
+(an enhancement or follow-up that is planned work, not a defect: the open
+*bug* count is the health number) · `papercuts` (a rolling checklist issue
+per area, fixed in batches).
 
 ## Scheduled tasks
 
@@ -150,8 +167,8 @@ branch the orchestrator may push to in its prompt.
 | Task | Schedule (UTC) | Session |
 |---|---|---|
 | `quat-3d improvement cycle (this session)` | hourly, minute 33 | the orchestrator |
-| `quat-3d factory: hourly scan` | hourly, minute 32 | the Scanner |
-| `quat-3d factory: hourly visual QA` | hourly, minute 5 | Visual QA |
+| `quat-3d factory: hourly scan` | every 4 h, minute 32 | the Scanner |
+| `quat-3d factory: hourly visual QA` | every 4 h, minute 5 | Visual QA |
 
 **Orchestrator check-in prompt:**
 
@@ -192,25 +209,27 @@ never force-push or push to master directly.
 **Scanner prompt:**
 
 ```text
-Hourly scan: fetch the latest master, scan the next area in your rotation per
-your Scanner role (docs/FACTORY.md), open at most 5 verified, de-duplicated
-issues, and end with your 3-line summary.
+Scan (every 4 hours): fetch the latest master, scan the next area in your
+rotation per your Scanner role (docs/FACTORY.md), open at most 2 verified,
+de-duplicated issues of severity medium or higher (low ones go into the area's
+[papercuts] issue), and end with your 3-line summary.
 ```
 
 **Visual QA prompt:**
 
 ```text
-Hourly visual QA: fetch the ci-screenshots branch, review the newest renders
-for master and every open PR against their previous runs, open at most 5
-de-duplicated [visual] issues with pinned image links, and end with your
-3-line summary.
+Visual QA (every 4 hours): fetch the ci-screenshots branch, review the newest
+renders for master and every open PR against their previous complete runs
+(newest without incomplete.txt), open at most 2 de-duplicated [visual] issues
+of severity medium or higher with pinned image links (minor looks go into
+[papercuts] visual), and end with your 3-line summary.
 ```
 
 Workers also set one-shot reminders ("re-check PR #N CI") in their own
 sessions. Those are not recreated: the PR body's next steps replace them.
 
 ## Limits
-- Scanner: ≤ 5 issues/run, hourly. Reviewer: one review pass per push.
+- Scanner and Visual QA: ≤ 2 issues/run (medium+), every 4 hours. Reviewer: one review pass per push, one follow-up issue per PR.
 - Agents never merge non-cycle PRs from people, never force-push, never push
   to `master` directly, never skip or disable tests to get green.
 

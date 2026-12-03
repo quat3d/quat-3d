@@ -5,7 +5,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
+#include <span>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -13,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "engine/core/confined_file.hpp"
 #include "engine/core/utf8_path.hpp"
 
 namespace engine::remote::world {
@@ -23,10 +24,15 @@ namespace fs = std::filesystem;
 using Json = nlohmann::json;
 
 // Reads up to `max_bytes` from `in` (already positioned).
-[[nodiscard]] std::string read_prefix(std::ifstream& in, std::size_t max_bytes) {
+[[nodiscard]] std::string read_prefix(core::ConfinedFile& in, std::size_t max_bytes) {
     std::string out(max_bytes, '\0');
-    in.read(out.data(), static_cast<std::streamsize>(max_bytes));
-    out.resize(static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0)));
+    std::size_t got = 0;
+    while (got < max_bytes) {
+        auto n = in.read(std::as_writable_bytes(std::span<char>(out.data() + got, max_bytes - got)));
+        if (!n || *n == 0) break;
+        got += *n;
+    }
+    out.resize(got);
     return out;
 }
 
@@ -129,17 +135,17 @@ void sax(const std::string& text, TopLevelSniffer& sniffer) {
 
 // The JSON of a glTF file: a .gltf's prefix, or the prefix of a .glb's JSON
 // chunk (binary glTF 2.0: 12-byte header, then an 8-byte chunk header).
-[[nodiscard]] std::optional<std::string> gltf_json_prefix(const fs::path& path, std::size_t max_bytes,
-                                                          std::size_t& bytes_read) {
-    std::ifstream in(path, std::ios::binary);
+[[nodiscard]] std::optional<std::string> gltf_json_prefix(const fs::path& root, std::string_view relative,
+                                                          std::size_t max_bytes, std::size_t& bytes_read) {
+    auto in = core::open_confined(root, relative);
     if (!in) return std::nullopt;
-    if (lower_extension(path) != ".glb") {
-        std::string text = read_prefix(in, max_bytes);
+    if (lower_extension(core::path_from_utf8(relative)) != ".glb") {
+        std::string text = read_prefix(*in, max_bytes);
         bytes_read += text.size();
         return text;
     }
-    std::array<char, 20> head{};
-    if (!in.read(head.data(), head.size())) return std::nullopt;
+    const std::string head = read_prefix(*in, 20);
+    if (head.size() != 20) return std::nullopt;
     bytes_read += head.size();
     const auto u32 = [&head](std::size_t at) {
         std::uint32_t v = 0;
@@ -149,17 +155,18 @@ void sax(const std::string& text, TopLevelSniffer& sniffer) {
     constexpr std::uint32_t k_magic = 0x46546C67U; // "glTF"
     constexpr std::uint32_t k_json = 0x4E4F534AU;  // "JSON"
     if (u32(0) != k_magic || u32(16) != k_json) return std::nullopt;
-    std::string text = read_prefix(in, std::min<std::size_t>(u32(12), max_bytes));
+    std::string text = read_prefix(*in, std::min<std::size_t>(u32(12), max_bytes));
     bytes_read += text.size();
     return text;
 }
 
 } // namespace
 
-std::optional<bool> sniff_scene_json(const fs::path& path, std::size_t max_bytes, std::size_t& bytes_read) {
-    std::ifstream in(path, std::ios::binary);
+std::optional<bool> sniff_scene_json(const fs::path& root, std::string_view relative, std::size_t max_bytes,
+                                     std::size_t& bytes_read) {
+    auto in = core::open_confined(root, relative);
     if (!in) return std::nullopt;
-    const std::string text = read_prefix(in, max_bytes);
+    const std::string text = read_prefix(*in, max_bytes);
     bytes_read += text.size();
     TopLevelSniffer sniffer(TopLevelSniffer::Mode::scene);
     sax(text, sniffer);
@@ -168,8 +175,9 @@ std::optional<bool> sniff_scene_json(const fs::path& path, std::size_t max_bytes
     return std::nullopt;
 }
 
-std::optional<GltfCounts> sniff_gltf(const fs::path& path, std::size_t max_bytes, std::size_t& bytes_read) {
-    const std::optional<std::string> text = gltf_json_prefix(path, max_bytes, bytes_read);
+std::optional<GltfCounts> sniff_gltf(const fs::path& root, std::string_view relative, std::size_t max_bytes,
+                                     std::size_t& bytes_read) {
+    const std::optional<std::string> text = gltf_json_prefix(root, relative, max_bytes, bytes_read);
     if (!text) return std::nullopt;
     TopLevelSniffer sniffer(TopLevelSniffer::Mode::gltf);
     sax(*text, sniffer);

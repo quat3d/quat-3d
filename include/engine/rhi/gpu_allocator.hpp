@@ -179,12 +179,19 @@ public:
 
     // A VK_IMAGE_TYPE_3D image (e.g. a colour-grading LUT), single-level
     // unless `mip_levels` > 1 (each level halves all three dimensions).
-    // Vulkan guarantees maxImageDimension3D >= 256.
+    // Vulkan guarantees maxImageDimension3D >= 256. `flags` / `view_formats`
+    // as for create_image (a mutable-format image lists its view formats).
     [[nodiscard]] std::expected<GpuImage, core::Error>
     create_image_3d(VkFormat format, VkExtent3D extent, VkImageUsageFlags usage,
-                    std::uint32_t mip_levels = 1);
+                    std::uint32_t mip_levels = 1, VkImageCreateFlags flags = 0,
+                    std::span<const VkFormat> view_formats = {});
 
 private:
+    // create_image / create_image_3d: `info` with `view_formats` chained as
+    // its VkImageFormatListCreateInfo when not empty.
+    [[nodiscard]] std::expected<GpuImage, core::Error>
+    create_image_from(VkImageCreateInfo info, std::span<const VkFormat> view_formats);
+
     VmaAllocator allocator_ = nullptr;
 };
 
@@ -285,14 +292,18 @@ upload_device_image_array_levels(GpuAllocator& allocator, const TransferContext&
 // 2D colour view of mip 0; the extra parameters cover cube views
 // (VK_IMAGE_VIEW_TYPE_CUBE, layer_count = 6), single-mip array views for storage
 // writes (VK_IMAGE_VIEW_TYPE_2D_ARRAY, base_mip = mip, layer_count = 6),
-// channel swizzles (`components`, identity by default), etc.
+// channel swizzles (`components`, identity by default), etc. A non-zero
+// `usage` restricts the view to those usages (VkImageViewUsageCreateInfo): an
+// image created with VK_IMAGE_CREATE_EXTENDED_USAGE_BIT may carry usages its
+// format lacks as long as each view's format supports its own.
 [[nodiscard]] std::expected<ImageView, core::Error>
 create_image_view(VkDevice device, VkImage image, VkFormat format,
                   VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT,
                   std::uint32_t mip_levels = 1,
                   VkImageViewType view_type = VK_IMAGE_VIEW_TYPE_2D,
                   std::uint32_t base_mip = 0, std::uint32_t base_layer = 0,
-                  std::uint32_t layer_count = 1, VkComponentMapping components = {});
+                  std::uint32_t layer_count = 1, VkComponentMapping components = {},
+                  VkImageUsageFlags usage = 0);
 
 // Sampler addressing modes for create_sampler. Filtering is always linear with a
 // linear mip mode.

@@ -7,6 +7,7 @@ add_library(engine_physics STATIC
     physics_character.cpp
     physics_queries.cpp
     physics_events.cpp
+    physics_added_mass.cpp
     physics_body_control.cpp
     physics_shape_queries.cpp
     physics_joints.cpp)

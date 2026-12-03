@@ -109,9 +109,33 @@ public:
     // False once a GPU-edited tile differed from the CPU reference.
     [[nodiscard]] bool gpu_edits_enabled() const { return gpu_edits_enabled_; }
 
+    // Vista exactness guard (#425): the first vista request also synthesises
+    // one un-eroded base tile on the GPU and on a CPU worker, and vista
+    // results are held until the two have been compared bit for bit. The
+    // vista kernels reproduce the CPU reference exactly only where the
+    // driver honours strict float, and on CI's MoltenVK device the gully
+    // filter path does not (#448). A device that differs gets its held and
+    // in-flight vista tiles regenerated on the CPU, and vista generates on the
+    // CPU for the rest of the session (logged once).
+    //
+    // A verdict holds for the shape it probed: everything vista_shape() reads,
+    // the world included. A request with another shape, which may run kernel
+    // paths the probe never did (gullies 0 -> 0.5), is probed first, including
+    // one requested while another shape's probe runs. Shapes probed exact stay
+    // verified, so no GPU tile of a shape not probed exact is delivered.
+    //
+    // Seams: within one shape, GPU and CPU tiles never meet. If a later shape
+    // is found inexact after an earlier one's GPU tiles are resident, the
+    // earlier shape's further tiles come from the CPU and meet those within
+    // the eroded seam bound (5 cm); the pre-erosion fields still match
+    // exactly.
+    // False once the check found this device inexact.
+    [[nodiscard]] bool gpu_vista_enabled() const { return vista_check_ != VistaCheck::inexact; }
+
     // Tiles queued or in flight (frames must keep calling add_to_graph).
     [[nodiscard]] bool busy() const {
-        return !pending_.empty() || !synth_.idle() || (vista_.valid() && !vista_.idle());
+        return !pending_.empty() || !synth_.idle() || (vista_.valid() && !vista_.idle()) ||
+               vista_check_ == VistaCheck::probing;
     }
 
     // Delivered images awaiting adoption, and jobs whose resources await
@@ -167,6 +191,22 @@ private:
 
     // The exactness guard above; true when `result` may be used as is.
     bool verify_edits(TerrainSynthPass::Result& result, const Pending& pending);
+
+    // The vista exactness guard (gpu_vista_enabled).
+    enum class VistaCheck : std::uint8_t { unchecked, probing, exact, inexact };
+    VistaCheck                             vista_check_ = VistaCheck::unchecked;
+    std::uint64_t                          vista_probe_id_ = 0; // vista_ request id
+    std::optional<terrain::Heightmap>      vista_probe_gpu_;    // once collected
+    std::future<terrain::Heightmap>        vista_probe_cpu_;    // on a cpu_fallbacks_ worker
+    std::vector<TerrainVistaSynth::Result> held_vista_;         // while probing
+    terrain::TerrainParams                 vista_probed_;       // the running probe's shape
+    std::vector<terrain::TerrainParams>    vista_verified_;     // shapes probed exact
+    [[nodiscard]] bool vista_shape_verified(const terrain::TerrainParams& params) const;
+    void start_vista_check(const terrain::TerrainParams& params);
+    // Concludes the check once both probe tiles are in.
+    void advance_vista_check();
+    void conclude_vista_check(const terrain::Heightmap& gpu, const terrain::Heightmap& cpu);
+    void reset_vista_check();
 };
 
 } // namespace engine::renderer

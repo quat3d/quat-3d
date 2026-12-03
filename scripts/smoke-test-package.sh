@@ -205,6 +205,14 @@ case "$archive" in
   icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
   export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-${icds[0]}}"
   (cd "$scratch" && xvfb-run -a -s "-screen 0 1280x720x24" "$dir/$exe") 2>&1 | tee "$log"
+  # lavapipe's JIT registers its unwind tables with libgcc's __register_frame;
+  # if the package's libunwind answers instead it logs "bad fde" for every
+  # shader (#194: the engine links libgcc_s first).
+  if grep -q '^libunwind: ' "$log"; then
+    grep -m 3 '^libunwind: ' "$log" >&2
+    echo "the player's unwind-table registrations reached libunwind (#194)" >&2
+    exit 1
+  fi
   if [ "$engine_pkg" = 1 ]; then mcp_version=$("$dir/quat-mcp" --version); fi
   ;;
 *windows-x64.zip)

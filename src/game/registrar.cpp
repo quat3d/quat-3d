@@ -155,12 +155,8 @@ void Registrar::lua_module(script::LuaModuleDesc desc) {
 
 void Registrar::input_actions(std::string_view project_path) {
     const std::string where = "input actions '" + std::string(project_path) + "'";
-    auto path = core::confine_to_root(impl_->project_root, project_path);
-    if (!path) {
-        fail(where + ": " + path.error().message);
-        return;
-    }
-    auto map = input::load_action_map_file(*path);
+    // Confined and read in one walk from the project root (#385).
+    auto map = input::load_action_map_file(impl_->project_root, project_path);
     if (!map) {
         fail(where + ": " + map.error().message);
         return;

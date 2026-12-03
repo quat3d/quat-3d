@@ -292,8 +292,10 @@ StarFieldPass::add_to_graph(rhi::RenderGraph& graph, rhi::ResourceHandle hdr,
             // The previous use of these buffers (this slot's last frame) is
             // fenced; order this frame's clear and writes after nothing else.
             vkCmdFillBuffer(cmd, counts, 0, tiles * sizeof(std::uint32_t), 0);
+            // A fill is a transfer command (copy stage), not a clear: wait on
+            // ALL_TRANSFER (#389).
             const std::array<VkBuffer, 1> clear{counts};
-            buffer_barrier(cmd, clear, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+            buffer_barrier(cmd, clear, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
                            VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                            VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
                                VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);

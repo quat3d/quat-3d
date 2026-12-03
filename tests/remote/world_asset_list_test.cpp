@@ -168,28 +168,28 @@ TEST_F(AssetList, ContentChecksAreBounded) {
     put("scenes/late_scene.json", R"({"notes": ")" + padding + R"(", "entities": []})");
 
     std::size_t read = 0;
-    EXPECT_EQ(w::sniff_scene_json(project.path() / "scenes/big_scene.json", w::k_sniff_prefix_bytes, read), true);
+    EXPECT_EQ(w::sniff_scene_json(project.path(), "scenes/big_scene.json", w::k_sniff_prefix_bytes, read), true);
     EXPECT_LE(read, w::k_sniff_prefix_bytes) << "stops reading at the prefix";
     read = 0;
-    EXPECT_EQ(w::sniff_scene_json(project.path() / "scenes/late_scene.json", w::k_sniff_prefix_bytes, read),
+    EXPECT_EQ(w::sniff_scene_json(project.path(), "scenes/late_scene.json", w::k_sniff_prefix_bytes, read),
               std::nullopt)
         << "not settled within the prefix";
     EXPECT_LE(read, w::k_sniff_prefix_bytes);
     read = 0;
-    EXPECT_EQ(w::sniff_scene_json(project.path() / "assets/input/actions.json", w::k_sniff_prefix_bytes, read),
+    EXPECT_EQ(w::sniff_scene_json(project.path(), "assets/input/actions.json", w::k_sniff_prefix_bytes, read),
               false);
 
     // glTF: counts settle once both arrays closed, before a huge buffer.
     put("assets/meshes/embedded.gltf", R"({"meshes": [{}, {}], "animations": [{}], "buffers": [{"uri": ")" +
                                            padding + R"("}]})");
     read = 0;
-    const auto counts = w::sniff_gltf(project.path() / "assets/meshes/embedded.gltf", w::k_sniff_prefix_bytes, read);
+    const auto counts = w::sniff_gltf(project.path(), "assets/meshes/embedded.gltf", w::k_sniff_prefix_bytes, read);
     ASSERT_TRUE(counts.has_value());
     EXPECT_EQ(counts->meshes, 2U);
     EXPECT_EQ(counts->animations, 1U);
     EXPECT_LE(read, w::k_sniff_prefix_bytes);
     read = 0;
-    EXPECT_EQ(w::sniff_gltf(project.path() / "assets/textures/bark.PNG", w::k_sniff_prefix_bytes, read), std::nullopt)
+    EXPECT_EQ(w::sniff_gltf(project.path(), "assets/textures/bark.PNG", w::k_sniff_prefix_bytes, read), std::nullopt)
         << "not glTF";
 
     const Json scenes = ok("asset.list", {{"under", "scenes"}});

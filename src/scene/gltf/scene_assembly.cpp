@@ -116,6 +116,7 @@ assemble_scene(const fastgltf::Asset& a, const std::string& key_prefix,
         textures.emissive = tex_or_null(md.emissive_image);
         textures.occlusion = tex_or_null(md.occlusion_image);
         textures.thickness = tex_or_null(md.thickness_image);
+        textures.height = tex_or_null(md.height_image);
         const std::string k = key_prefix + "#mat" + std::to_string(i);
         mat_handles[i] = assets.load<asset::MaterialAsset>(
             k, [&](const std::filesystem::path&) {
@@ -171,16 +172,13 @@ GltfLoader::instantiate(const std::filesystem::path& file, const std::string& ke
                         const std::filesystem::path& uri_root, rhi::GpuAllocator& allocator,
                         const rhi::TransferContext& transfer, asset::AssetManager& assets,
                         Scene& scene) {
-    auto data = fastgltf::GltfDataBuffer::FromPath(file);
-    if (data.error() != fastgltf::Error::None) {
-        return fail("fastgltf: could not read '" + core::path_to_utf8(file) + "': " +
-                    std::string(fastgltf::getErrorMessage(data.error())));
-    }
+    auto data = read_gltf_file(file, uri_root);
+    if (!data) return std::unexpected(data.error());
     GltfExtras extras;
-    auto parsed = parse_gltf(data.get(), file.parent_path(), &extras, uri_root);
+    auto parsed = parse_gltf(*data, file.parent_path(), &extras, uri_root);
     if (!parsed) return std::unexpected(parsed.error());
     return assemble_scene(*parsed, key, allocator, transfer, assets, scene, &extras,
-                          read_mesh_lods(file_bytes(data.get()), *parsed));
+                          read_mesh_lods(file_bytes(*data), *parsed));
 }
 
 // ---------------------------------------------------------------------------

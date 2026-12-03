@@ -65,7 +65,10 @@ requests.
 The first call on every connection must be `session.hello` with the session
 token; any other first call, a missing token or a wrong one gets an
 `unauthorized` error (`-32001`) and the connection is closed. The comparison
-is constant-time.
+is constant-time. A connection that has not authenticated within 5 s of
+connecting gets the same error and is closed, and before `session.hello` a
+client may send at most 4 KiB (a longer first line is refused with
+`-32600`), so idle local processes cannot hold the four client slots.
 
 ### Session token
 
@@ -453,8 +456,11 @@ shading, `stream_radius` resizes the streaming window keeping loaded tiles,
 `fog_volume` (a local fog volume placed by the transform: `shape` box/ellipsoid,
 `density` 0..1 /m, `albedo`, `edge_fade` 0..1, `height_falloff` 0..20),
 `ocean` (the scene's FFT ocean, one per scene; see "Ocean" below),
-`buoyancy` (floats the entity's dynamic rigid body on the ocean: `half_extents`,
-`samples` 1..8, `drag` 0..50 /s, `volume_scale` 0..4),
+`buoyancy` (floats the entity's dynamic rigid body on the ocean; see "Ocean"
+below: `hull` collider/box, `half_extents` (the box hull), `resolution_m`
+0.02..50, `volume_scale` 0..4, `pressure_drag` / `suction_drag` /
+`skin_friction` 0..10, `added_mass` 0..2, `linear_drag` / `angular_drag`
+0..50 /s),
 `audio_source` (`clip`: a project-relative file — absolute paths, `..`
 escapes, symlinks leading out of the project and non-regular files are
 refused, and clips decoded into memory (sfx/ui) are capped at 64 MiB;
@@ -822,6 +828,54 @@ sim_time_s}`. `engine.info` also reports `paused`.
   kept entry. `dropped` counts entries a ring overwrote before the read.
   An id traces a destroyed entity too (`destroyed: true`).
 
+### Snapshots and diffs (A14.2)
+
+`scene.snapshot` records the world, and `scene.diff` reports what changed
+between two snapshots, or between one and the live scene (issue #328).
+quat-mcp exposes them as `scene_snapshot`, `scene_snapshots` and
+`scene_diff`.
+
+| Method | Params | Result |
+|---|---|---|
+| `scene.snapshot` | `{label?}` (≤ 64 chars, not `"now"`) | `{id, label, entities, bytes, frame?, sim_time_s?, expires_in_s, evicted:[ids]}` |
+| `scene.snapshots` | `{delete?: id \| "all"}` | `{snapshots:[{id, label, entities, bytes, frame?, sim_time_s?, expires_in_s}], bytes, limits:{count, bytes, ttl_s}}` |
+| `scene.diff` | `{a, b?="now", entities?:[ids or names] (≤ 256), components?:[names] (≤ 64), epsilon?=0, max_changes?=500}` (max_changes 1..5000) | `{a, b, added:[{entity, name}], removed:[{entity, name}], changed:[{entity, name, name_change?:{old,new}, parent_change?:{old,new}, components:[{component, op, path, old?, new?, length?}]}], counts:{added, removed, changed, field_changes}, truncated}` |
+
+- **What a snapshot holds:** every entity's id, name, parent and components,
+  encoded as `scene.get` shows them. The components are stored as compact
+  JSON text, so a diff compares entities with a string compare and only
+  walks the ones that differ.
+- **Limits:** at most 16 snapshots and 256 MiB of records, each kept for 30
+  minutes. A new snapshot evicts the oldest when it needs room (`evicted`).
+  A scene whose record alone is over the byte budget is `failed`.
+  Snapshots belong to the endpoint and are shared by every client on it.
+- **Sides:** `a` and `b` are a snapshot id, a label (the newest snapshot
+  with it), or `"now"`. An unknown or expired snapshot is `invalid_params`,
+  and the message lists the live snapshots.
+- **Identity:** entities are matched by their full id, version included. A
+  destroyed entity whose slot was reused shows as removed plus added, never
+  as changed.
+- **Field changes:** objects are walked key by key, and other lists index
+  by index (`lights[2].color`). Short numeric lists (up to four numbers:
+  vectors, colours, quaternions) are compared as a whole. `op` is
+  `changed`, `added` or `removed`; an empty `path` means the whole
+  component was added or removed. Numbers within `epsilon` of each other
+  are equal.
+- **Lists that grew or shrank:** one `{op: "resized", path, length: {old,
+  new}}` entry, then per-index changes over the common prefix and one
+  `added` or `removed` entry per extra index (`points[4000]`), never both
+  lists whole.
+- **Large values:** an `old` or `new` value over ~4 KiB serialized is
+  elided as `{elided: "array" | "object" | "string", length}`; read it
+  whole with `scene.get`.
+- **Filters:** `entities` takes ids as given (including entities that exist
+  on one side only) and resolves names against the live scene. With a
+  `components` filter, name and parent changes are not reported.
+- **Truncation:** detail entries (added, removed and field changes) stop at
+  `max_changes` or at ~256 KiB of reply, whichever comes first, and either
+  sets `truncated`; the detail is then a prefix of the full diff. `counts`
+  always covers everything.
+
 ## Look tuning (ROADMAP A8)
 
 Every tunable renderer parameter, and the PBR factors an entity is drawn
@@ -851,6 +905,7 @@ Settings groups (the renderer implements exactly these):
 | `lod` | instance levels of detail (ROADMAP R9.4.2; meshes cooked with `quat-cook --lods`): `enabled` (off: full detail everywhere), `screen_threshold_1` / `_2` / `_3` [0, 4] (screen size — bounding diameter over screen height — below which LOD 1 / 2 / 3 is drawn; kept descending), `hysteresis` [0, 0.5] (relative band a size must cross past a threshold to change level), `crossfade_frames` integer [0, 64] (frames a camera-view level change dithers over; 0 = switch at once; shadow views always switch at once). Per model: `instanced_mesh.lod_bias` |
 | `ao` | GTAO: `enabled`, `radius` [0.05, 10] m, `strength` [0.5, 5], `falloff_range` [0, 1], `sample_distribution_power` [1, 4], `thin_occluder_compensation` [0, 0.7], `depth_mip_offset` [0, 8], `slices` integer [1, 9], `steps_per_slice` integer [1, 8], `denoise_passes` integer [0, 3], `denoise_blur_beta` [0.1, 10], `bent_normals`, `specular_occlusion`, `multi_bounce` |
 | `contact_shadows` | `enabled`, `length` [0.01, 4] m, `steps` integer [2, 64], `thickness` [0.01, 4] m, `intensity` [0, 1] |
+| `parallax` | `enabled` (default on): parallax occlusion relief (R28) of materials with a height map and `height_scale` > 0, in the GBuffer, the shadow cascades and the relief self-shadow; off draws them flat (their normal map only), a quality switch and an A/B comparison |
 | `ibl` | `intensity` [0, 4] — scales image-based ambient light and reflections |
 | `gi` | diffuse global illumination (ROADMAP R15.1: a DDGI-style probe volume around the camera, traced through a voxel scene; specular stays with `ibl` / `ssr`): `enabled` (default off), `probe_spacing_m` [0.25, 8] m, `probes_xz` integer [4, 32] and `probes_y` integer [2, 16] (the volume is counts × spacing, centred on the camera; outside it the IBL / flat ambient lights), `cascades` integer [1, 3] (each further volume doubles the spacing and the extent: 24, 48 and 96 m across at the defaults; the finest covering a point lights it), `rays_per_probe` integer [32, 256] (cost grows with probes × rays × cascades), `hysteresis` [0.5, 0.995] (history kept per frame), `update_period` integer [1, 8] (default 4: each frame traces and blends 1/N of the probes, round robin, with hysteresis^N per update so the light follows changes as fast; probes scrolling in update at once), `intensity` [0, 4], `normal_bias` / `view_bias` [0, 1] probe spacings (DDGI's surface bias: more = less leaking through thin walls, less contact), `relocation` (move probes out of walls), `classification` (switch off probes inside geometry or with nothing near). Where it covers a point, its indirect light replaces the IBL / flat ambient's diffuse irradiance, and the environment's specular reflection is scaled by the cache's irradiance over the IBL's (environment-map normalisation, at most 1: rooms do not reflect the open sky; screen-space reflections are unaffected); GTAO still darkens contact detail below the probe spacing. Per-pass GPU times: `profile_capture` zones `gi_voxelize`, `gi_voxel_resolve`, `gi_probe_trace`, `gi_probe_relocate`, `gi_probe_blend_irradiance`, `gi_probe_blend_visibility` (the cache lookup itself is part of `lighting`) |
 | `clouds` | as `environment.*`: `enabled`, `coverage` [0, 1], `density` [0, 128] /km, `bottom_km` [0.2, 15], `thickness_km` [0.2, 10], `size_km` [1, 80], `detail` [0, 1], `wind_speed` [0, 100] m/s, `wind_dir_deg` [-180, 180], `shadows` (with weather: clouds shadow the sun on the ground). While the scene has a weather, its `cloud_cover` replaces `coverage` and its wind drives the drift |
@@ -879,7 +934,11 @@ scene data: `environment.*`. Field types in the schema: `boolean`, `number`,
   [0, 1e6] or `"#rrggbb"`; replaced `emissive` in R22.2.1), `metallic`, `roughness`, `occlusion_strength`,
   `alpha_cutoff`, `transmission`, `clearcoat`, `clearcoat_roughness` [0, 1],
   `normal_scale` [0, 4], `ior` [1, 3], `attenuation_color` [0, 1] RGB,
-  `attenuation_distance` and `thickness` [0, 10000]. On a primitive,
+  `attenuation_distance` and `thickness` [0, 10000], `diffuse_transmission`
+  [0, 1], and parallax occlusion (R28) `height_scale` [0, 0.25] (relief depth
+  in texture units; 0 = off; drawn only when the material has a height map,
+  listed as `"height"` in `textures`) and `height_reference` [0, 1] (the
+  height-map value on the surface). On a primitive,
   `base_color`, `metallic`, `roughness` and `emissive_nits` write the `primitive`
   component itself (and drop a `material` override of that field); every
   other field — and every field of a glTF / code-created material — is stored
@@ -1283,6 +1342,37 @@ session runs scripts.
 - `script.delete` does not detach the file from entities; running instances
   keep their loaded code until the session ends.
 
+## Script debugging (A14.2)
+
+Issue #327. Running gameplay scripts, inspected and driven in play mode.
+The sandbox and the threat model are in
+[scripting.md](scripting.md#debugging-scripts). Outside play mode each method
+fails with `failed` ("scripts run in play mode"); without a script runtime,
+`unavailable`.
+
+| Method | Params | Result |
+|---|---|---|
+| `script.inspect` | `{entity, path? ("a.b" or ["a", "b"]), depth?=3 (1..8), max_entries?=200 (1..2000)}` | `{entity, script, failed, value, truncated}` |
+| `script.call` | `{entity, fn, args?: [values] (at most 16)}` | `{results, truncated}` |
+| `script.eval` | `{code (at most 16 KiB), entity?, instructions?=1000000}` | `{values, output: [lines], truncated}` |
+
+- **Conversions:** `value`, `results` and `values` are JSON. `vec3` values
+  become `[x, y, z]`, quaternions `{quat: [x, y, z, w]}` and entities
+  `{entity: id}`. Functions show as `"<function>"`, cycles as `"<cycle>"`
+  and tables past `depth` as `"<table>"`; `truncated` says something was
+  cut. `args` convert the other way, so `[x, y, z]` arrays become `vec3`.
+- **Bounds:** strings are cut at 1 KiB, and one reply carries at most 1 MiB
+  of strings and keys. `results` and `values` hold at most 64 return values
+  and 200 entries in all (inspect: `max_entries`).
+- **`script.call` rules:** `fn` must be an identifier naming a Lua function
+  in the script's `self` or module table, read raw. Anything else fails, and
+  so does a function erroring or hitting a limit, which also disables the
+  instance.
+- **`script.eval` limits:** `instructions` is capped at the callback
+  budget. The snippet's `print` lines come back in `output` (at most 200
+  lines and 16 KiB); compile errors and limits fail with `failed` and the
+  message.
+
 ## Profiling (ROADMAP R4)
 
 The built-in frame profiler (`engine/core/frame_profiler.hpp`, see
@@ -1618,7 +1708,7 @@ target, then renamed over it).
     game's root.
   - **Canonical rewrite:** `game.json` is rewritten from the parsed
     project (`game_project_json`), with two-space indents and keys in alphabetical
-    order. The file's own formatting, key order and any unknown keys
+    order. The file's own formatting and key order
     are not kept, which is why the quat-mcp tool asks first.
   - **On success:** the file is written and the application adopts the
     project (`services.game_project_updated`).
@@ -1847,11 +1937,36 @@ decreasing patch sizes; each at most resolution / 12 times the next); look
 physics `density_kg_m3` (1..5000) and `physics_cascades` (1..3: buoyancy
 samples the longest waves, by default leaving out the centimetre cascade).
 
+**Buoyancy (R16.2).** A `buoyancy` body's hull is a closed triangle mesh:
+its collider (box, sphere or capsule, scaled as the body; spheres and
+capsules enclose exactly the collider's volume) or, with `hull: "box"`, the
+box `half_extents` around the centre of mass, subdivided to edges of about
+`resolution_m` (default 0.5 m). Before every physics tick each vertex samples
+the wave height, every triangle is clipped at the waterline and the forces
+are integrated per triangle (Kerner 2015): hydrostatic pressure (exact
+Archimedes on calm water; `volume_scale` multiplies it), pressure drag on
+faces moving into the water (`pressure_drag`, a drag coefficient, default 1)
+and suction on faces moving away (`suction_drag`, default 0.5), viscous skin
+friction from the ITTC 1957 line (`skin_friction` multiplies it), added mass
+(`added_mass` times the displaced mass, default 0.5; the physics solver
+carries it each tick, isotropically, so contacts, joints and loads on deck
+move hull and water together while the weight stays m g; at the default a
+floating body also carries +50 % in surge and sway, more than a ship's ~5-10 %,
+and rolls ~22 % slower: per-axis added mass is #457), and implicit
+`linear_drag` / `angular_drag` (1/s at full submersion, scaled by the
+submerged fraction; default 1). Everything runs on the CPU reference in a
+fixed order, so runs are deterministic. `ocean.buoyancy` reports the result.
+R16.1 scene files still load: without a `hull`, their `samples` / `drag`
+keys mark them as R16.1, so they float their `half_extents` box
+(`hull: "box"`) as before; `drag` is read as `linear_drag` and `samples`
+(1..8) is accepted and ignored; neither is written back.
+
 | Method | Params | Result |
 |---|---|---|
 | `ocean.get` | `{}` | ocean fields + `in_scene`, `entity`, `sea_level`, `time_s` (the wave clock; repeats every 256 s), `effective_wind_speed`, `effective_wind_dir_deg`, `significant_height_m`, `peak_period_s` |
 | `ocean.set` | any ocean field, plus `sea_level` (world y) | `ocean.get` result; creates the ocean; all or nothing |
 | `ocean.height` | `{x, z}` or `{points: [[x, z], ...]}` (at most 1024) | `{height}` or `{heights: [...]}`: the surface's world y from the CPU reference (every cascade) |
+| `ocean.buoyancy` | `{entity}` (id or unique name) | the last physics tick of its `buoyancy` body: `entity`, `simulated` (false, with `hull` null, before one), `step`, `hull` `{triangles, vertices, volume_m3, area_m2, length_m}`, `submerged_volume_m3`, `submerged_fraction`, `wetted_area_m2`, `centre_of_buoyancy`, `hydrostatic_force`, `drag_force`, `added_mass_kg`, and the `force` / `torque` the water applied (N, N m, world). Fails without a `buoyancy` component |
 
 ## Crash reports (ROADMAP A14.2)
 

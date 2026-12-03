@@ -107,6 +107,57 @@ error yourself.
   `__tostring`.
 - Use `time` instead of `os.clock`, and the log instead of `io.write`.
 
+## Debugging scripts
+
+While the game plays, a model or a tool can read and drive running scripts
+over the remote endpoint (ROADMAP A10.3, issue #327; quat-mcp
+`script_inspect`, `script_call`, `script_eval`; [remote-control.md](remote-control.md#script-debugging-a142)):
+
+- **`script.inspect {entity, path?}`** returns a script's `self` as JSON.
+  The read is raw (no metamethod and no script code runs), bounded in depth
+  and size, and cycle-safe.
+- **`script.call {entity, fn, args?}`** calls `fn(self, args...)`. `fn` is
+  only a function the script itself defines on `self` or its module, looked
+  up raw by a plain name: never a dotted path, a global, or a library or
+  engine function. It runs under the callback limits, and an error disables
+  the instance as an error in `on_update` would.
+- **`script.eval {code, entity?}`** runs a snippet in the play session.
+  `self` is bound when an entity is given, and `print` is captured into the
+  reply.
+
+### Threat model
+
+Who can reach these calls:
+
+- **Network:** the endpoint listens on loopback only. A `QUAT_REMOTE_TOKEN`
+  gates it, and quat-mcp passes the token on.
+- **Build:** remote control is compiled out of the shipping player
+  (`quat-player-shipping`, what `quat-pack --config shipping` ships).
+- **Session:** the calls work only in play mode, on the game's own Lua
+  state. There is none outside play.
+- **Consent:** quat-mcp asks the user to confirm every `script_call` and
+  `script_eval`.
+
+What a snippet can do: exactly what a game script can do, and no more.
+
+- **The sandbox:** it compiles as text, never bytecode. It runs in a fresh
+  environment over the scripts' sandbox ([Limits and
+  sandbox](#limits-and-sandbox)): no `io`, `os`, `debug`, `package`,
+  `load`, `loadfile`, `dofile` or `collectgarbage`, and `require` reaches
+  only `assets/scripts/`.
+- **Shared tables stay unchanged:** the library and engine tables are
+  read-only proxies, so `string.rep = nil`, `rawset(string, …)` and their
+  like fail, and every game script keeps seeing the real library.
+  `getmetatable` returns nothing for engine values (`vec3`, entities) and
+  `false` for environments, so their metatables cannot be reached either.
+- **Globals do not leak:** globals the snippet defines live in its own
+  environment and are gone when it ends.
+- **The limits hold:** a snippet runs under at most the callback's
+  instruction budget (the `instructions` parameter can only lower it) and
+  the callback's memory budget. Hitting a limit is sticky until the call
+  returns, so `pcall`, `xpcall` and coroutines inside the snippet cannot
+  catch their way past it, and the session survives.
+
 ## Math: `vec3`, `quat`
 
 ```lua
@@ -469,13 +520,15 @@ weather.set({ precipitation = 0.95, cloud_cover = 1, wind_speed = 16, lightning 
 
 The scene's FFT ocean (R16.1): the same surface as the remote `ocean.*`
 methods ([`remote-control.md`](remote-control.md#ocean-roadmap-r161)).
-Bodies with a `buoyancy` component float on it.
+Bodies with a `buoyancy` component float on it: their collider's hull is
+clipped at the waves every physics tick (R16.2).
 
 | Call | Returns |
 |---|---|
 | `ocean.get()` | The ocean's fields plus `in_scene`, `sea_level`, `time_s`, `effective_wind_speed`, `significant_height_m`, `peak_period_s`. |
 | `ocean.set{...}` | Merge ocean fields (creating the ocean if needed), e.g. `{wind_from_weather = false, wind_speed = 15, sea_level = -1}`. Bad fields raise an error and change nothing. Returns `ocean.get()`. |
 | `ocean.height(x, z)` | The water surface's world y there, from the CPU wave model buoyancy uses. |
+| `ocean.buoyancy(entity)` | What the water did to the entity's `buoyancy` body at the last physics tick (R16.2): `simulated`, `submerged_fraction`, `submerged_volume_m3`, `wetted_area_m2`, `centre_of_buoyancy`, `force`, `torque`, `hydrostatic_force`, `drag_force`, `hull`. Raises an error without a `buoyancy` component. |
 
 ```lua
 -- Keep a buoy on the water.

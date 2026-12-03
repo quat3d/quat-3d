@@ -31,6 +31,8 @@ std::uint32_t PhysicsWorld::dropped_contact_events() const {
 
 std::uint64_t PhysicsWorld::step_count() const { return impl_ ? impl_->steps : 0; }
 
+std::uint64_t PhysicsWorld::instance_id() const { return impl_ ? impl_->instance_id : 0; }
+
 double PhysicsWorld::simulated_time() const {
     return static_cast<double>(step_count()) * static_cast<double>(fixed_timestep);
 }

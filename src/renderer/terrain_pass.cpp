@@ -242,6 +242,14 @@ bool TerrainPass::far_drawn() const {
            std::ranges::any_of(far_, [](const std::optional<FarLevel>& f) { return f.has_value(); });
 }
 
+bool TerrainPass::fading() const {
+    if (!fading_.empty()) return true;
+    for (const auto& [coord, tile] : tiles_) {
+        if (tile.presence < 1.0F) return true;
+    }
+    return false;
+}
+
 void TerrainPass::tick(float dt_s) {
     // Destroy retired tiles once every frame that could have referenced them
     // has left the GPU.

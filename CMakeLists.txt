@@ -103,6 +103,58 @@ else()
         -fno-exceptions -fno-rtti)
 endif()
 
+# No floating-point contraction anywhere in first-party code (#101). Fusing
+# a*b+c into one FMA rounds once instead of twice, and whether a compiler
+# fuses depends on the compiler and the target: clang contracts within an
+# expression by default (-ffp-contract=on), which emits FMAs on arm64 (Apple
+# silicon) and on x86-64 with -mfma; GCC defaults to `fast` (across
+# statements); MSVC contracts only under /fp:contract or /fp:fast. Several
+# systems promise the same bits on every OS and compiler (fixed-step nav and
+# networked prediction, scatter, splines, terrain and water CPU references
+# mirrored on the GPU, the astronomy clock), so contraction is off
+# project-wide rather than per file, including inline engine headers compiled
+# into games (exported, like -fno-exceptions). Code that wants an FMA for
+# speed or accuracy writes std::fma explicitly. Contraction does not stop the
+# loop or SLP vectorisers; it only stops fusing the multiply into the add.
+if(MSVC)
+    # /fp:precise is MSVC's default and does not contract (VS 2022); stated
+    # so a global /fp:fast cannot slip in. /fp:contract is refused below.
+    target_compile_options(engine_flags INTERFACE /fp:precise)
+else()
+    target_compile_options(engine_flags INTERFACE -ffp-contract=off)
+endif()
+# A global flag that reintroduces contraction or value-changing float
+# optimisation would undo the above for every target (the options above come
+# after CMAKE_CXX_FLAGS, but -ffast-math / /fp:fast also reassociate).
+foreach(flags_var IN ITEMS CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_DEBUG CMAKE_CXX_FLAGS_RELEASE
+        CMAKE_CXX_FLAGS_RELWITHDEBINFO CMAKE_CXX_FLAGS_MINSIZEREL)
+    if(${flags_var} MATCHES "(^| )(/fp:fast|/fp:contract|-ffast-math|-Ofast|-ffp-contract=(fast|on)|-funsafe-math-optimizations)( |$)")
+        message(FATAL_ERROR "${flags_var} contains '${CMAKE_MATCH_2}', which changes "
+            "floating-point results between compilers and platforms; the engine builds "
+            "without contraction (#101, see the comment above engine_flags' /fp options)")
+    endif()
+endforeach()
+
+# Linux: libgcc_s ahead of libunwind in the process's symbol lookup (#194).
+# Ubuntu's libc++ pulls in LLVM's libunwind (libc++.so.1 needs
+# libunwind.so.1), which also exports __register_frame. Mesa's llvmpipe /
+# lavapipe JIT (LLVM's RuntimeDyld, built against libgcc) calls
+# __register_frame@GCC_3.0 with a whole .eh_frame section, as libgcc's
+# version expects; libunwind's unversioned definition satisfies that
+# reference when it is found first, reads the section's leading CIE as an
+# FDE and prints "libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a
+# CIE" for every JIT-compiled shader, leaving the JIT frames unregistered.
+# Naming libgcc_s as the first needed library makes every _Unwind_* and
+# __register_frame lookup resolve to libgcc_s (clang's default unwinder on
+# Linux, ABI-compatible with libc++abi); libunwind stays loaded but unused.
+# LINK_OPTIONS come before the objects and the driver's -lc++, so this is
+# the first DT_NEEDED entry. Exported: games linked against the SDK load the
+# same runtimes (tests/core/unwinder_test.cpp checks the resolution).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT MSVC)
+    target_link_options(engine_flags INTERFACE
+        "LINKER:--push-state,--no-as-needed,-lgcc_s,--pop-state")
+endif()
+
 # Warnings as errors for first-party code (CI turns it on on every OS; see
 # docs/DEVELOPMENT.md, "CI"). Only engine_flags carries it, so vcpkg ports,
 # FetchContent dependencies and the third-party TUs below (-w) are unaffected.
@@ -237,6 +289,7 @@ add_subdirectory(src/asset)
 add_subdirectory(src/animation)
 add_subdirectory(src/astro)
 add_subdirectory(src/geometry)
+add_subdirectory(src/sim)
 add_subdirectory(src/physics)
 add_subdirectory(src/scene)
 add_subdirectory(src/script)
