@@ -124,6 +124,13 @@ ppm_width() {
   printf '%s' "$w"
 }
 
+# The runner's CPU model: lavapipe's LLVM JIT picks code by CPU features, so
+# runs on different hosts can differ by a few levels. Recorded in host.txt
+# (uploaded with the shard) and the summary, to tell host noise from a real
+# nondeterminism.
+host_cpu="$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/^[^:]*: *//')"
+[ -n "$host_cpu" ] || host_cpu="unknown CPU"
+printf '%s\n' "$host_cpu" >"$OUT/host.txt"
 results="$OUT/results.tsv"
 summary="$OUT/summary.md"
 : >"$results"
@@ -132,6 +139,8 @@ summary="$OUT/summary.md"
   echo "## Screenshots"
   echo
   echo "Rendered on lavapipe under Xvfb (\`scripts/ci-screenshots.sh\`, ${TIMEOUT} s timeout per scene unless a scene sets more)."
+  echo
+  echo "Host: ${host_cpu} (lavapipe JIT code depends on the CPU; compare it when a row moves by a few levels with no render change)."
   echo
   echo "| Scene | Result | Time | Setup |"
   echo "|---|---|---|---|"
