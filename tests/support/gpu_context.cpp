@@ -83,6 +83,8 @@ GpuContext* gpu_context(std::string& why) {
             return nullptr;
         }
         auto device = engine::rhi::Device::create({.enable_validation = gpu_options().validation,
+                                                   .synchronization_validation =
+                                                       gpu_options().sync_validation,
                                                    .application_name = "engine_tests",
                                                    .on_debug_message = report_validation_message});
         if (!device) {

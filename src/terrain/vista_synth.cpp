@@ -1,6 +1,9 @@
 // Vista tile refinement on the CPU (ROADMAP R27.1): world map + ridged
 // multifractal detail with derivative damping + the gully filter. The
-// reference assets/shaders/lib/terrain_vista_common.slang mirrors op for op.
+// reference assets/shaders/lib/terrain_vista_common.slang mirrors op for op,
+// bit for bit: every function that is not + - * (sin, cos, pow, sqrt, the
+// per-texel divisions, smoothstep) comes from det_float.hpp, which the GPU
+// mirrors in det_float.slang (#392).
 
 #include "engine/terrain/vista_synth.hpp"
 
@@ -10,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "det_float.hpp"
 #include "noise.hpp"
 #include "vista_eval.hpp"
 
@@ -104,8 +108,21 @@ WorldSample world_at(const VistaShape& k, const WorldMap& map, glm::vec2 p) {
     return s;
 }
 
-// x^e for x in [0, 1] (0 stays 0: pow(0, e) with e >= 1).
-[[nodiscard]] float pow01(float x, float e) { return x > 0.0F ? std::pow(x, e) : 0.0F; }
+// detail::fbm with its division by the amplitude total as detf::rcp, as the
+// GPU computes it (terrain_vista_common.slang fbm_det).
+[[nodiscard]] float fbm_det(const detail::GradientNoise& noise, glm::vec2 p, int octaves,
+                            float lacunarity, float gain) {
+    float value = 0.0F;
+    float amplitude = 0.5F;
+    float total = 0.0F;
+    for (int i = 0; i < octaves; ++i) {
+        value += amplitude * noise.sample(p);
+        total += amplitude;
+        p *= lacunarity;
+        amplitude *= gain;
+    }
+    return value * detf::rcp(total);
+}
 
 } // namespace
 
@@ -184,7 +201,7 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
     // Detail envelope: valley floors stay smooth, ranges carry the full
     // detail, ridge lines a little more (world masks).
     const float altitude = glm::clamp(w.height * k.inv_relief, 0.0F, 1.0F);
-    const float envelope = (0.08F + 0.92F * glm::smoothstep(0.02F, 0.45F, altitude)) *
+    const float envelope = (0.08F + 0.92F * detf::smoothstep(0.02F, 0.45F, altitude)) *
                            (0.55F + 0.45F * w.uplift) * (1.0F + 0.5F * w.ridge);
     const float amp_m = k.detail_m * envelope;
 
@@ -192,8 +209,8 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
     // left out of the gradient: the warp bends features, it adds no slope).
     const glm::vec2 p(gf.x * k.noise_scale, gf.y * k.noise_scale);
     const glm::vec2 q =
-        p + k.warp * glm::vec2(fbm(noise, p + glm::vec2(5.2F, 1.3F), 4, k.lacunarity, k.gain),
-                               fbm(noise, p + glm::vec2(9.7F, 8.3F), 4, k.lacunarity, k.gain));
+        p + k.warp * glm::vec2(fbm_det(noise, p + glm::vec2(5.2F, 1.3F), 4, k.lacunarity, k.gain),
+                               fbm_det(noise, p + glm::vec2(9.7F, 8.3F), 4, k.lacunarity, k.gain));
 
     // Ridged multifractal (Musgrave, in Ebert et al., "Texturing & Modeling:
     // A Procedural Approach", ch. 16) with derivative damping (Quilez,
@@ -219,8 +236,10 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
         // octaves keep the plain ridge, or every texel-scale crest would
         // become a crease.
         const float e = o < 3 ? k.sharpness : 2.0F;
-        const float ridge = pow01(s, e);
-        const float dridge = e * pow01(s, e - 1.0F);
+        float ridge = 0.0F;
+        float s_e1 = 0.0F;
+        detf::pow01_pair(s, e, ridge, s_e1);
+        const float dridge = e * s_e1;
         const float r = ridge * weight;
         const float to_slope = weight * amplitude * amp_m * frequency * k.noise_per_m;
         // The damping accumulates the smooth noise's slope, not the ridge's:
@@ -228,7 +247,7 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
         // from it would jump there and crease the surface along every crest
         // of every octave.
         slope += n.grad * to_slope;
-        const float damp = 1.0F / (1.0F + k.damping * glm::dot(slope, slope));
+        const float damp = detf::rcp(1.0F + k.damping * glm::dot(slope, slope));
         sum += amplitude * r * damp;
         dgrad += ds * (dridge * to_slope * damp); // this octave's slope, m/m
         total += amplitude;
@@ -237,7 +256,7 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
         amplitude *= k.gain;
     }
     // 0 when the band limit left no octave (a coarse far-field lattice).
-    const float inv_total = total > 0.0F ? 1.0F / total : 0.0F;
+    const float inv_total = total > 0.0F ? detf::rcp(total) : 0.0F;
     float height = w.height + amp_m * (sum * inv_total - k_ridged_mean);
     glm::vec2 grad = w.grad + dgrad * inv_total;
 
@@ -251,7 +270,8 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
     for (std::size_t o = 0; o < vista_gully_octaves && k.gullies > 0.0F; ++o) {
         const float len2 = glm::dot(grad, grad);
         if (len2 < 1e-8F) break;
-        const glm::vec2 dir = grad * (1.0F / std::sqrt(len2));
+        const float inv_len = detf::rsqrt(len2);
+        const glm::vec2 dir = grad * inv_len;
         const glm::vec2 across(-dir.y, dir.x);
         if (k.gully_wavelength_m[o] < k.min_wavelength_m) break; // band limit (far field)
         const float inv_l = k.gully_inv_wavelength[o];
@@ -272,18 +292,24 @@ VistaTexel vista_height_at(const GradientNoise& noise, const VistaShape& k, cons
                 const float d2 = glm::dot(off, off);
                 // Radius one wavelength: a point outside the 3x3 cells is
                 // at least 1.1 wavelengths away (jitter keeps points 0.1
-                // from their cell's sides), so none is ever cut off.
+                // from their cell's sides), so none is ever cut off. A point
+                // at d2 >= 1 has weight exactly 0, and adding its +-0 terms
+                // changes no bit: skip its sincos (the GPU does the same).
+                if (d2 >= 1.0F) continue;
                 const float fall = glm::max(0.0F, 1.0F - d2);
                 const float wgt = fall * fall;
                 const float phase = glm::dot(off, across) * k_two_pi;
-                v += wgt * std::cos(phase);
-                dv += (wgt * -std::sin(phase) * k_two_pi * inv_l) * across;
+                float sin_phase = 0.0F;
+                float cos_phase = 0.0F;
+                detf::sincos(phase, sin_phase, cos_phase);
+                v += wgt * cos_phase;
+                dv += (wgt * -sin_phase * k_two_pi * inv_l) * across;
                 wsum += wgt;
             }
         }
         if (wsum <= 0.0F) continue;
-        const float inv_w = 1.0F / wsum;
-        const float steep = glm::smoothstep(0.08F, 0.6F, std::sqrt(len2));
+        const float inv_w = detf::rcp(wsum);
+        const float steep = detf::smoothstep(0.08F, 0.6F, len2 * inv_len);
         const float a = k.gullies * 0.12F * k.gully_wavelength_m[o] * steep;
         height += a * v * inv_w;
         grad += a * inv_w * dv;

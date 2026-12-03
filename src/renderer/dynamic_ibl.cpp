@@ -423,6 +423,16 @@ void DynamicIbl::record_step(VkCommandBuffer cmd, std::uint32_t step, std::uint3
         if (step == 0) {
             // env: last cycle's convolution reads (or init) -> this cycle's writes.
             transition(cmd, env_.handle(), kGen, kGen, cs, r | w, cs, w, 1, 6);
+        } else {
+            // Every later env step reads the cycle's exponent back from texel
+            // (0, 0, 0), which step 0 wrote (ibl_bake_env.slang): its write
+            // must be visible first. The initial bake records all steps in
+            // one command buffer and each frame's step is a graph pass that
+            // declares nothing, so this barrier is the only ordering. Without
+            // it an NVIDIA L4 baked the night with a stale (daytime, ~0)
+            // exponent (#388); lavapipe runs the dispatches serially.
+            transition(cmd, env_.handle(), kGen, kGen, cs, w, cs,
+                       VK_ACCESS_2_SHADER_STORAGE_READ_BIT | w, 1, 6);
         }
         const bool atmos =
             params.skyview != VK_NULL_HANDLE && params.transmittance != VK_NULL_HANDLE;
